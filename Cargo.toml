@@ -1,3 +1,31 @@
+# =============================================================================
+# 项目：configen
+# -----------------------------------------------------------------------------
+# 这是一个 JSON 驱动的桌面配置编辑器：读取 schema.json 动态生成 UI，
+# 用户编辑后实时保存到 output.json（由 schema 指定路径）。
+#
+# 技术栈：
+#   - Rust 2021 edition
+#   - egui 0.32 + eframe 0.32（原生窗口框架，跨平台 GUI）
+#   - serde + serde_json（schema 与 values 的反/序列化）
+#   - rfd（Rust File Dialogs，原生文件对话框：open 按钮切换 output 路径）
+#   - directories（解析 ~/configen 这种路径）
+#   - font-kit（fallback 用；启动期 macOS 走硬编码 STHeiti 快速路径，失败时回退）
+#
+# 体积优化路线图（macOS arm64 实测，参考 json_egui）：
+#   ┌──────────────────────────────┬──────────┐
+#   │ 配置                         │ 大小     │
+#   ├──────────────────────────────┼──────────┤
+#   │ 1. baseline (默认 release)    │ ~14 MB   │
+#   │ 2. + LTO/strip/opt=s/panic=abort │ ~7 MB │  ← 当前 Cargo.toml 启用
+#   └──────────────────────────────┴──────────┘
+#
+# 进一步优化（**未启用**，可按需打开）：
+#   - 关 `eframe/default_fonts` 省 ~3 MB（需自己注册字体；本项目已用 STHeiti fast path 满足）
+#   - 关 `accesskit`（无障碍适配，桌面配置编辑器用不到）
+#   - 关 `wayland/x11`（Linux 桌面协议，macOS only 项目不需要）
+# =============================================================================
+
 [package]
 name = "configen"
 version = "0.1.0"
@@ -19,3 +47,73 @@ font-kit = "0.14"
 
 [dev-dependencies]
 tempfile = "3"
+
+# =============================================================================
+# 编译优化（减小 release 二进制体积）
+# -----------------------------------------------------------------------------
+# 优化策略（按性价比排序）：
+#   1. `codegen-units = 1`：单 codegen unit，跨 crate 内联更彻底（~10-15%）
+#   2. `lto = "thin"`：跨 crate link-time 优化，剥离未用代码（~15-25%）
+#   3. `panic = "abort"`：去掉 unwinding 表 (~200 KB)，代价是无 panic backtrace
+#   4. `strip = "symbols"`：剥离调试符号（开发期符号不进 release）
+#   5. `opt-level = "s"`：体积优先（vs "3" 速度 / "z" 极致）
+#
+# 取舍：
+#   - debug 保持：lto 编译慢，调试效率优先
+#   - release 启用全部：用户拿到的就是最小二进制
+# =============================================================================
+
+[profile.dev]
+opt-level = 0
+
+[profile.release]
+# 体积优化策略：极致压缩，编译慢一点没关系（用户 release 不频繁）。
+codegen-units = 1 # 单 codegen unit → 跨 crate 内联彻底
+lto = "thin"
+opt-level = "s"   # 体积优先（vs "s" 平衡 / "3" 速度）
+panic = "abort"   # 去掉 unwinding 表，省 ~200 KB
+strip = "symbols" # 剥离符号表（仍保留 panic 消息必要的 DWARF）
+
+# =============================================================================
+# [package.metadata.bundle] —— cargo-bundle 配置
+# -----------------------------------------------------------------------------
+# 作用：`cargo install cargo-bundle && cargo bundle --release` 会基于这段
+# 元数据自动生成 macOS `.app` bundle（输出到 target/release/bundle/osx/）。
+#
+# 直接双击 .app 即可启动 GUI，**不再弹出终端窗口**（这是和直接跑裸二进制
+# 的核心区别 —— 裸二进制是 Mach-O entry point，OS 把它当 CLI 启动；
+# .app 走 NSApplication 路径，天然就是 GUI 进程）。
+#
+# 必填字段（cargo-bundle 强制要求）：
+#   - `identifier`：反向 DNS 形式的 bundle ID（用作 CFBundleIdentifier）。
+#     整个 macOS 系统里这个值必须唯一，否则 Launchpad/Finder 行为异常。
+#   - `name`：CFBundleName / CFBundleDisplayName。
+#
+# 可选但强烈建议的字段：
+#   - `osx_minimum_system_version`：决定 Info.plist 里的 LSMinimumSystemVersion。
+#   - `category`：决定 Launchpad 里 configen 归到哪一类（"Developer Tool"）。
+#   - `icon`：给 .app 一个像样的图标。如果不写，cargo-bundle 会用默认占位符。
+#     当前省略；后续可准备 icon/icon.icns 后加上 `icon = ["icon/icon.icns"]`。
+#
+# 怎么用：
+#   make app         # 一键 cargo build --release + cargo bundle --release
+#   make run-app     # 构建 + 直接打开 .app
+# =============================================================================
+[package.metadata.bundle]
+name = "Configen"
+identifier = "io.github.llq-emoji.configen"
+version = "0.1.0"
+copyright = "Copyright (c) 2026 llq"
+category = "Developer Tool"
+short_description = "A schema-driven configuration editor built with egui"
+long_description = """
+configen is a lightweight, native JSON-driven configuration editor for macOS.
+
+Features:
+  - Schema-driven UI: edit a JSON schema, get a form
+  - Real-time save: every change is written to the configured output path
+  - Cross-platform field types: boolean, enum, integer, number, string
+  - Open the output file's parent folder directly from the UI
+  - Live CJK font loading (macOS fast path: STHeiti Medium.ttc)
+"""
+osx_minimum_system_version = "10.15"
