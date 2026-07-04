@@ -88,7 +88,9 @@ fn render_string(ui: &mut Ui, state: &mut AppState, item: &ConfigItem, on_change
         .to_string();
     let prev = s.clone();
     ui.label(&item.label);
-    let resp = ui.add(TextEdit::singleline(&mut s).hint_text(&item.label));
+    // 不设 hint_text：左侧 label 已说明字段含义；空内容时不再用 placeholder
+    // 重复显示 label（之前会和 label 形成两处相同文字的视觉干扰）
+    let resp = ui.add(TextEdit::singleline(&mut s));
     if s != prev {
         state.set(&item.key, Value::String(s));
         on_change();

@@ -231,7 +231,8 @@ impl eframe::App for ConfigApp {
         // 顶部：不显示 heading（窗口标题栏已显示 title，避免重复）
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(self.source.label()).small().weak());
+                // 字体稍大一点，让路径信息更醒目（不再 .small()）
+                ui.label(egui::RichText::new(self.source.label()).weak());
             });
 
             // 当前 output 路径 + open 按钮
@@ -239,18 +240,14 @@ impl eframe::App for ConfigApp {
                 ui.label("output:");
                 match &self.output_path {
                     Some(p) => {
+                        // 路径字体稍大（去掉 .small()），让用户更容易看清当前 output 在哪
                         ui.label(
-                            egui::RichText::new(p.display().to_string())
-                                .small()
-                                .strong(),
+                            egui::RichText::new(p.display().to_string()).strong(),
                         );
                     }
                     None => {
                         ui.label(
-                            egui::RichText::new("（未设置）")
-                                .small()
-                                .weak()
-                                .italics(),
+                            egui::RichText::new("（未设置）").weak().italics(),
                         );
                     }
                 }
