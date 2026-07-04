@@ -520,3 +520,57 @@ fn multiline_only_applies_to_string_type() {
     // multiline 字段被读出但 UI 不管
     assert!(s.configs[0].multiline);
 }
+
+// ============================================================================
+// expand_tilde 边界测试
+// ============================================================================
+
+#[test]
+fn expand_tilde_only_works() {
+    use configen::schema::expand_tilde;
+    let p = std::path::Path::new("~");
+    let expanded = expand_tilde(p);
+    // HOME 存在时应该是 home 目录
+    if std::env::var("HOME").is_ok() {
+        assert!(expanded.starts_with("/") || expanded.starts_with("/Users/"),
+                "expanded ~ = {}, expected absolute path", expanded.display());
+    }
+}
+
+#[test]
+fn expand_tilde_with_subpath() {
+    use configen::schema::expand_tilde;
+    let p = std::path::Path::new("~/configen/schema.json");
+    let expanded = expand_tilde(p);
+    if std::env::var("HOME").is_ok() {
+        assert!(expanded.to_string_lossy().contains("configen/schema.json"));
+        // 不应该还含 ~（说明展开了）
+        assert!(!expanded.to_string_lossy().contains("~"));
+    }
+}
+
+#[test]
+fn expand_tilde_absolute_path_passes_through() {
+    use configen::schema::expand_tilde;
+    let p = std::path::Path::new("/etc/hosts");
+    let expanded = expand_tilde(p);
+    assert_eq!(expanded, p);
+}
+
+#[test]
+fn expand_tilde_relative_path_passes_through() {
+    use configen::schema::expand_tilde;
+    let p = std::path::Path::new("./local/file.json");
+    let expanded = expand_tilde(p);
+    assert_eq!(expanded, p);
+}
+
+#[test]
+fn expand_tilde_handles_tildeuser_as_literal() {
+    // ~/other/... 不展开（user-specific 形式不支持）
+    use configen::schema::expand_tilde;
+    let p = std::path::Path::new("~other/foo");
+    let expanded = expand_tilde(p);
+    // 应该原样返回（因为不匹配 ~/ 模式）
+    assert_eq!(expanded, p);
+}
