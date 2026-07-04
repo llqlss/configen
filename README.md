@@ -88,10 +88,14 @@ cargo run --release
 ## 打包成 macOS APP
 
 ```bash
-make app         # cargo build --release + cargo bundle --release
+make app         # 同时输出 .app 和 .dmg
 make run-app     # 构建 + 启动 .app
 open target/release/bundle/osx/Configen.app
 ```
+
+输出位置（cargo-bundle 默认）：
+- `target/release/bundle/osx/Configen.app`（4.0 MB）
+- `target/release/bundle/dmg/Configen.dmg`（2.0 MB，压缩后）
 
 `Cargo.toml` 里已配 `[profile.release]` 体积优化（codegen-units=1 + lto=thin + opt-level=s + panic=abort + strip=symbols）和 `[package.metadata.bundle]`（macOS .app 元数据）。
 
