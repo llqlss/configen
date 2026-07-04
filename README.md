@@ -21,6 +21,7 @@ JSON 驱动的桌面配置编辑器（Rust + egui）。读取 `schema.json` 动�
 |---|---|
 | Cmd+Z / Ctrl+Z | 撤销 |
 | Cmd+Shift+Z / Ctrl+Y | 重做 |
+| Cmd+Shift+R / Ctrl+Shift+R | 重置全部为默认 |
 | ? | 打开/关闭帮助 |
 | 右键控件 | 重置该字段为默认 |
 

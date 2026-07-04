@@ -11,6 +11,9 @@
 - 快捷键帮助 modal（按 `?` 弹）
 - 状态栏：保存状态 + undo/redo 可用性
 - 亮/暗主题切换（状态栏按钮）
+- 「重置全部」按钮 + Cmd+Shift+R 快捷键
+- `CONFIGEN_QUIET=1` 环境变量抑制启动期日志
+- 单元测试加固（schema 29→49, state 13→21）
 - 打包成 macOS .app（`make app`）
 - GitHub Actions CI（test + bundle）
 
