@@ -44,6 +44,9 @@ fn default_true() -> bool {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ConfigSchema {
+    /// 应用标题（heading + 窗口标题）；缺省时使用 DEFAULT_TITLE
+    #[serde(default)]
+    pub title: Option<String>,
     #[serde(default)]
     pub window: Option<WindowConfig>,
     #[serde(default)]
@@ -51,6 +54,9 @@ pub struct ConfigSchema {
     #[serde(default)]
     pub configs: Vec<ConfigItem>,
 }
+
+/// 默认应用标题
+pub const DEFAULT_TITLE: &str = "Configen";
 
 /// 默认窗口尺寸
 pub const DEFAULT_WINDOW: WindowConfig = WindowConfig {
@@ -61,6 +67,7 @@ pub const DEFAULT_WINDOW: WindowConfig = WindowConfig {
 /// 内置默认 schema
 pub fn default_schema() -> ConfigSchema {
     ConfigSchema {
+        title: None,
         window: Some(DEFAULT_WINDOW),
         output: None,
         configs: vec![
@@ -189,6 +196,16 @@ pub fn expand_tilde(path: &std::path::Path) -> std::path::PathBuf {
         }
     }
     path.to_path_buf()
+}
+
+/// 取 schema 标题，缺省回退 DEFAULT_TITLE
+pub fn effective_title(schema: &ConfigSchema) -> &str {
+    schema
+        .title
+        .as_deref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_TITLE)
 }
 
 /// 校验 OutputConfig；path 必须非空；同时展开 `~`。

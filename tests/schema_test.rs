@@ -182,3 +182,21 @@ fn output_path_with_tilde_is_expanded() {
         .unwrap();
     assert_eq!(out.path, home.join("foo.json"));
 }
+
+#[test]
+fn effective_title_returns_default_when_missing() {
+    let s = parse_schema("{}");
+    assert_eq!(configen::schema::effective_title(&s), "Configen");
+}
+
+#[test]
+fn effective_title_returns_schema_title() {
+    let s = parse_schema(r#"{"title":"我的配置"}"#);
+    assert_eq!(configen::schema::effective_title(&s), "我的配置");
+}
+
+#[test]
+fn effective_title_falls_back_on_empty_or_whitespace() {
+    let s = parse_schema(r#"{"title":"   "}"#);
+    assert_eq!(configen::schema::effective_title(&s), "Configen");
+}

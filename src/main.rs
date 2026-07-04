@@ -1,15 +1,16 @@
 use configen::app::ConfigApp;
 use configen::fonts::install_cjk;
-use configen::schema::validate_window;
+use configen::schema::{effective_title, validate_window};
 
 fn main() -> eframe::Result<()> {
     let app = ConfigApp::new();
     let size = validate_window(app.schema.window);
+    let title = effective_title(&app.schema).to_string();
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([size.width as f32, size.height as f32])
-            .with_title("Configen"),
+            .with_title(title),
         ..Default::default()
     };
 
