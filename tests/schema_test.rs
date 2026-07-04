@@ -290,3 +290,188 @@ fn validation_error_display_messages_are_informative() {
     assert!(msg.contains("z"), "应包含 default: {msg}");
     assert!(msg.contains("x"), "应包含 options: {msg}");
 }
+
+// ============================================================================
+// 增量 edge case 测试（R1 之后加固）
+// ============================================================================
+
+#[test]
+fn empty_schema_is_legal() {
+    let s = parse_schema(r#"{}"#);
+    assert!(s.configs.is_empty());
+    assert!(s.window.is_some()); // window 缺省回退
+    assert!(s.title.is_none());
+    assert!(s.output.is_none());
+}
+
+#[test]
+fn duplicate_keys_loses_dupes() {
+    // 同一 key 出现两次时，deduplicate_keys 保留第一次出现
+    let raw = r#"{"configs":[
+        {"key":"x","label":"X1","type":"boolean","default":true},
+        {"key":"x","label":"X2","type":"boolean","default":false}
+    ]}"#;
+    let mut s = parse_schema(raw);
+    deduplicate_keys(&mut s);
+    assert_eq!(s.configs.len(), 1);
+    assert_eq!(s.configs[0].label, "X1"); // 第一次的 label
+}
+
+#[test]
+fn options_containing_default_string_is_valid() {
+    // 边界：default == options[0] 时不应该报 DefaultNotInOptions
+    let raw = r#"{"configs":[
+        {"key":"k","label":"K","type":"string_enum","default":"a","options":["a","b"]}
+    ]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.configs.len(), 1);
+}
+
+#[test]
+fn default_in_suboption_count_is_valid() {
+    let raw = r#"{"configs":[
+        {"key":"k","label":"K","type":"string_enum","default":"b","options":["a","b","c"]}
+    ]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.configs.len(), 1);
+}
+
+#[test]
+fn whitespace_only_title_falls_back_to_default() {
+    let s = parse_schema(r#"{"title":"   ","configs":[]}"#);
+    // effective_title 把空 / 纯空白 title 当 None
+    assert_eq!(effective_title(&s), DEFAULT_TITLE);
+}
+
+#[test]
+fn integer_default_4294967295_is_valid() {
+    // u32::MAX 在 i64 范围内应被接受为 integer
+    let raw = r#"{"configs":[
+        {"key":"k","label":"K","type":"integer","default":4294967295}
+    ]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.configs.len(), 1);
+    assert_eq!(s.configs[0].default.as_i64(), Some(4294967295));
+}
+
+#[test]
+fn integer_default_negative_is_valid() {
+    let raw = r#"{"configs":[
+        {"key":"k","label":"K","type":"integer","default":-100}
+    ]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.configs.len(), 1);
+}
+
+#[test]
+fn number_default_zero_is_valid() {
+    let raw = r#"{"configs":[
+        {"key":"k","label":"K","type":"number","default":0}
+    ]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.configs.len(), 1);
+}
+
+#[test]
+fn number_default_whole_number_is_valid() {
+    // number 接受整数形式的 number
+    let raw = r#"{"configs":[
+        {"key":"k","label":"K","type":"number","default":42}
+    ]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.configs.len(), 1);
+}
+
+#[test]
+fn string_default_empty_is_valid() {
+    let raw = r#"{"configs":[
+        {"key":"k","label":"K","type":"string","default":""}
+    ]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.configs.len(), 1);
+}
+
+#[test]
+fn string_default_chinese_is_valid() {
+    let raw = r#"{"configs":[
+        {"key":"k","label":"K","type":"string","default":"你好世界"}
+    ]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.configs.len(), 1);
+}
+
+#[test]
+fn boolean_default_false_is_distinct_from_missing() {
+    // boolean default=false 必须与"key 缺失"区分开
+    // 通过 validate_item 看是否通过
+    let item = ConfigItem {
+        key: "k".into(),
+        label: "K".into(),
+        r#type: ConfigType::Boolean,
+        default: serde_json::json!(false),
+        options: None,
+    };
+    assert!(validate_item(&item).is_ok());
+}
+
+#[test]
+fn window_exactly_min_size_is_valid() {
+    let raw = r#"{"window":{"width":320,"height":320},"configs":[]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.window.unwrap().width, 320.0);
+}
+
+#[test]
+fn window_exactly_max_size_is_valid() {
+    let raw = r#"{"window":{"width":8000,"height":8000},"configs":[]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.window.unwrap().width, 8000.0);
+}
+
+#[test]
+fn window_below_min_falls_back() {
+    let raw = r#"{"window":{"width":100,"height":100},"configs":[]}"#;
+    let s = parse_schema(raw);
+    // validate_window 强制回退到 DEFAULT_WINDOW
+    assert_eq!(s.window.unwrap().width, DEFAULT_WINDOW.width);
+}
+
+#[test]
+fn window_above_max_falls_back() {
+    let raw = r#"{"window":{"width":99999,"height":99999},"configs":[]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.window.unwrap().width, DEFAULT_WINDOW.width);
+}
+
+#[test]
+fn window_with_nan_falls_back() {
+    let raw = r#"{"window":{"width":"NaN","height":600},"configs":[]}"#;
+    // NaN 用字符串是 parse 失败 → 整个 schema fallback default_schema
+    // 但 window 字段会被 serde 视为 invalid 类型
+    let s = parse_schema(raw);
+    // 整个 parse 失败 → default_schema
+    assert_eq!(s.configs.len(), default_schema().configs.len());
+}
+
+#[test]
+fn output_with_relative_path_kept_as_is() {
+    let raw = r#"{"output":{"path":"./config.json","create_parents":true},"configs":[]}"#;
+    let s = parse_schema(raw);
+    let out = s.output.unwrap();
+    assert_eq!(out.path.to_str().unwrap(), "./config.json");
+}
+
+#[test]
+fn output_create_parents_default_is_true() {
+    // 不写 create_parents → 默认 true
+    let raw = r#"{"output":{"path":"./x.json"},"configs":[]}"#;
+    let s = parse_schema(raw);
+    assert!(s.output.unwrap().create_parents);
+}
+
+#[test]
+fn output_create_parents_explicit_false() {
+    let raw = r#"{"output":{"path":"./x.json","create_parents":false},"configs":[]}"#;
+    let s = parse_schema(raw);
+    assert!(!s.output.unwrap().create_parents);
+}
