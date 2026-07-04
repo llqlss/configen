@@ -1,3 +1,4 @@
+use crate::log;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -64,24 +65,24 @@ impl ConfigApp {
             if cfg.path.is_file() {
                 match crate::io::read_output(&cfg.path) {
                     Ok(overrides) => {
-                        eprintln!(
-                            "[configen] 从 {} 读取已有 values（{} 个 key）",
+                        log::info!(
+                            "从 {} 读取已有 values（{} 个 key）",
                             cfg.path.display(),
                             overrides.len()
                         );
                         AppState::from_schema_with_overrides(&schema, &overrides)
                     }
                     Err(e) => {
-                        eprintln!(
-                            "[configen] 读取 {} 失败: {e}，使用 schema default",
+                        log::info!(
+                            "读取 {} 失败: {e}，使用 schema default",
                             cfg.path.display()
                         );
                         AppState::from_schema(&schema)
                     }
                 }
             } else {
-                eprintln!(
-                    "[configen] output 文件不存在（{}），使用 schema default 初始化",
+                log::info!(
+                    "output 文件不存在（{}），使用 schema default 初始化",
                     cfg.path.display()
                 );
                 AppState::from_schema(&schema)
@@ -91,9 +92,9 @@ impl ConfigApp {
         };
         let output_path = schema.output.as_ref().map(|o| o.path.clone());
         if let Some(p) = &output_path {
-            eprintln!("[configen] 默认 output 路径: {}", p.display());
+            log::info!("默认 output 路径: {}", p.display());
         } else {
-            eprintln!("[configen] schema 未指定 output 路径，启动后请点 open 选择");
+            log::info!("schema 未指定 output 路径，启动后请点 open 选择");
         }
         // 提前算 schema_mtime（source 之后会被 move 进 struct）
         let schema_mtime = match &source {
@@ -188,7 +189,7 @@ impl ConfigApp {
                 self.last_write = Instant::now();
             }
             Err(e) => {
-                eprintln!("[configen] 自动保存失败 ({}): {e:?}", path.display());
+                log::info!("自动保存失败 ({}): {e:?}", path.display());
                 self.show_toast(format!("保存失败：{e}"), ToastKind::Error);
                 // BUG 修复：不清 dirty → 下次 update 走完 debounce 后自动重试
                 // （清 dirty 会让磁盘满 / 权限错 / 文件被锁 一次性失败后永远不再写，

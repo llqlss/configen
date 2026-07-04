@@ -1,3 +1,4 @@
+use crate::log;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -60,7 +61,7 @@ pub fn load_schema() -> (ConfigSchema, SchemaSource) {
                 return (schema, SchemaSource::File(path));
             }
             Err(e) => {
-                eprintln!("[configen] 读取 {} 失败: {e}，使用内置默认", path.display());
+                log::info!("读取 {} 失败: {e}，使用内置默认", path.display());
             }
         }
     } else {
