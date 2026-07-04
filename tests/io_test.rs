@@ -1,7 +1,7 @@
 use std::fs;
 
-use configen::io::{load_schema, write_output, SchemaSource};
-use configen::schema::parse_schema;
+use configen::io::{load_schema, write_output, write_output_from_cfg, SchemaSource};
+use configen::schema::{parse_schema, OutputConfig};
 use configen::state::AppState;
 use serde_json::Value;
 use tempfile::tempdir;
@@ -18,7 +18,7 @@ fn write_output_creates_file_with_schema_keys_only() {
     let mut state = AppState::from_schema(&schema);
     state.set("a", serde_json::json!(false));
 
-    write_output(&path, &schema, &state).unwrap();
+    write_output(&path, &schema, &state, true).unwrap();
 
     let raw = fs::read_to_string(&path).unwrap();
     let v: Value = serde_json::from_str(&raw).unwrap();
@@ -37,7 +37,7 @@ fn write_output_overwrites_existing() {
         {"key":"a","label":"A","type":"integer","default":1}
     ]}"#);
     let state = AppState::from_schema(&schema);
-    write_output(&path, &schema, &state).unwrap();
+    write_output(&path, &schema, &state, true).unwrap();
 
     let raw = fs::read_to_string(&path).unwrap();
     let v: Value = serde_json::from_str(&raw).unwrap();
@@ -54,10 +54,38 @@ fn write_output_is_pretty() {
         {"key":"a","label":"A","type":"string","default":"x"}
     ]}"#);
     let state = AppState::from_schema(&schema);
-    write_output(&path, &schema, &state).unwrap();
+    write_output(&path, &schema, &state, true).unwrap();
 
     let raw = fs::read_to_string(&path).unwrap();
     assert!(raw.contains('\n'));
+}
+
+#[test]
+fn write_output_creates_parents() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("sub/dir/that/does/not/exist/output.json");
+
+    let schema = parse_schema(r#"{"configs":[
+        {"key":"a","label":"A","type":"boolean","default":true}
+    ]}"#);
+    let state = AppState::from_schema(&schema);
+    write_output(&path, &schema, &state, true).unwrap();
+
+    assert!(path.is_file());
+}
+
+#[test]
+fn write_output_from_cfg_works() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("out.json");
+    let cfg = OutputConfig { path: path.clone(), create_parents: true };
+    let schema = parse_schema(r#"{"configs":[
+        {"key":"x","label":"X","type":"string","default":"hello"}
+    ]}"#);
+    let state = AppState::from_schema(&schema);
+    write_output_from_cfg(&cfg, &schema, &state).unwrap();
+    let raw = fs::read_to_string(&path).unwrap();
+    assert!(raw.contains("hello"));
 }
 
 #[test]
@@ -65,7 +93,6 @@ fn load_schema_uses_default_when_no_file() {
     let dir = tempdir().unwrap();
     let original = std::env::var("CONFIGEN_SCHEMA").ok();
     std::env::set_var("CONFIGEN_SCHEMA", dir.path().join("nope.json"));
-    // 切到 tempdir 以避免误读 CWD 下的 schema.json
     let original_cwd = std::env::current_dir().unwrap();
     std::env::set_current_dir(dir.path()).unwrap();
     let (schema, source) = load_schema();
@@ -78,6 +105,7 @@ fn load_schema_uses_default_when_no_file() {
 
     assert!(matches!(source, SchemaSource::Builtin));
     assert_eq!(schema.configs.len(), 2);
+    assert!(schema.output.is_none(), "内置默认 schema 不应有 output");
 }
 
 #[test]
@@ -86,7 +114,7 @@ fn load_schema_picks_env_var_path() {
     let p = dir.path().join("my_schema.json");
     fs::write(
         &p,
-        r#"{"configs":[{"key":"k","label":"K","type":"boolean","default":false}]}"#,
+        r#"{"output":{"path":"/tmp/foo.json","create_parents":true},"configs":[{"key":"k","label":"K","type":"boolean","default":false}]}"#,
     )
     .unwrap();
     let original = std::env::var("CONFIGEN_SCHEMA").ok();
@@ -99,4 +127,5 @@ fn load_schema_picks_env_var_path() {
     }
     assert!(matches!(source, SchemaSource::File(_)));
     assert_eq!(schema.configs[0].key, "k");
+    assert_eq!(schema.output.unwrap().path.to_str().unwrap(), "/tmp/foo.json");
 }

@@ -1,5 +1,6 @@
 {
   "window": { "width": 620, "height": 480 },
+  "output": { "path": "./config.json", "create_parents": true },
   "configs": [
     { "key": "enable_logging",  "label": "启用日志",     "type": "boolean",     "default": true },
     { "key": "log_level",       "label": "日志级别",     "type": "string_enum", "default": "info",

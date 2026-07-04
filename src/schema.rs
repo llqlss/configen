@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -26,10 +28,26 @@ pub struct WindowConfig {
     pub height: f32,
 }
 
+/// 输出路径的可选附加配置
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OutputConfig {
+    /// 默认输出文件路径（绝对路径或相对 CWD 的相对路径）
+    pub path: PathBuf,
+    /// 写入前是否创建父目录（默认 true）
+    #[serde(default = "default_true")]
+    pub create_parents: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ConfigSchema {
     #[serde(default)]
     pub window: Option<WindowConfig>,
+    #[serde(default)]
+    pub output: Option<OutputConfig>,
     #[serde(default)]
     pub configs: Vec<ConfigItem>,
 }
@@ -40,10 +58,11 @@ pub const DEFAULT_WINDOW: WindowConfig = WindowConfig {
     height: 460.0,
 };
 
-/// 内置默认 schema（启动时若加载失败使用此值）
+/// 内置默认 schema
 pub fn default_schema() -> ConfigSchema {
     ConfigSchema {
         window: Some(DEFAULT_WINDOW),
+        output: None,
         configs: vec![
             ConfigItem {
                 key: "enable_logging".into(),
@@ -137,6 +156,17 @@ pub fn validate_window(w: Option<WindowConfig>) -> WindowConfig {
     }
 }
 
+/// 校验 OutputConfig；path 必须非空
+pub fn validate_output(o: Option<OutputConfig>) -> Option<OutputConfig> {
+    o.and_then(|cfg| {
+        if cfg.path.as_os_str().is_empty() {
+            None
+        } else {
+            Some(cfg)
+        }
+    })
+}
+
 /// 从原始 JSON 解析为 ConfigSchema，自动丢弃非法项。
 /// 解析整体失败时返回 `default_schema()`。
 pub fn parse_schema(raw: &str) -> ConfigSchema {
@@ -148,6 +178,7 @@ pub fn parse_schema(raw: &str) -> ConfigSchema {
         }
     };
     schema.window = Some(validate_window(schema.window));
+    schema.output = validate_output(schema.output);
     schema.configs.retain(|item| {
         let ok = validate_item(item).is_some();
         if !ok {

@@ -3,17 +3,28 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use crate::io::{load_schema, write_output, SchemaSource};
-use crate::schema::ConfigSchema;
+use crate::io::{
+    load_schema, write_output_from_cfg, SchemaSource,
+};
+use crate::schema::{validate_window, ConfigSchema, OutputConfig};
 use crate::state::AppState;
 use crate::ui::render_item;
 
 const TOAST_DURATION: Duration = Duration::from_secs(3);
+/// 实时保存最小间隔：避免 DragValue 拖动时每帧 IO
+const WRITE_DEBOUNCE: Duration = Duration::from_millis(150);
 
 pub struct ConfigApp {
     pub schema: ConfigSchema,
     pub state: AppState,
     pub source: SchemaSource,
+    /// 当前输出文件路径（启动时从 schema 读，可被 "open" 按钮改）
+    pub output_path: Option<PathBuf>,
+    /// "open" 按钮下次弹出文件对话框的请求
+    pub open_requested: bool,
+    /// 实时保存的 debounce
+    dirty: bool,
+    last_write: Instant,
     pub toast: Option<Toast>,
 }
 
@@ -34,12 +45,27 @@ impl ConfigApp {
     pub fn new() -> Self {
         let (schema, source) = load_schema();
         let state = AppState::from_schema(&schema);
-        Self {
+        let output_path = schema.output.as_ref().map(|o| o.path.clone());
+        if let Some(p) = &output_path {
+            eprintln!("[configen] 默认 output 路径: {}", p.display());
+        } else {
+            eprintln!("[configen] schema 未指定 output 路径，启动后请点 open 选择");
+        }
+        let mut me = Self {
             schema,
             state,
             source,
+            output_path: output_path.clone(),
+            open_requested: false,
+            dirty: true, // 启动时立即写一次（创建文件 + 应用 default）
+            last_write: Instant::now() - WRITE_DEBOUNCE,
             toast: None,
+        };
+        // 启动时主动写一次（不依赖 update 循环）
+        if output_path.is_some() {
+            me.flush_if_dirty();
         }
+        me
     }
 
     pub fn show_toast(&mut self, text: impl Into<String>, kind: ToastKind) {
@@ -58,10 +84,7 @@ impl ConfigApp {
                 ToastKind::Info => egui::Color32::from_rgb(60, 100, 180),
             };
             egui::Area::new(egui::Id::new("configen_toast"))
-                .anchor(
-                    egui::Align2::CENTER_BOTTOM,
-                    egui::vec2(0.0, -40.0),
-                )
+                .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -40.0))
                 .show(ctx, |ui| {
                     egui::Frame::popup(ui.style())
                         .fill(fill)
@@ -77,18 +100,65 @@ impl ConfigApp {
         }
     }
 
-    fn export(&mut self, path: PathBuf) {
-        match write_output(&path, &self.schema, &self.state) {
+    /// 标记 state 已变更，下次 update 末尾会写盘
+    pub fn mark_dirty(&mut self) {
+        self.dirty = true;
+    }
+
+    /// 实时保存：若 dirty 且距上次写入 ≥ WRITE_DEBOUNCE，则写盘
+    fn flush_if_dirty(&mut self) {
+        if !self.dirty {
+            return;
+        }
+        if self.last_write.elapsed() < WRITE_DEBOUNCE {
+            return;
+        }
+        let Some(path) = self.output_path.clone() else {
+            // 没设输出路径 → 不写，只清 dirty
+            self.dirty = false;
+            return;
+        };
+        let cfg = OutputConfig {
+            path: path.clone(),
+            create_parents: self
+                .schema
+                .output
+                .as_ref()
+                .map(|o| o.create_parents)
+                .unwrap_or(true),
+        };
+        match write_output_from_cfg(&cfg, &self.schema, &self.state) {
             Ok(()) => {
-                self.show_toast(
-                    format!("已保存到 {}", path.display()),
-                    ToastKind::Success,
-                );
+                self.dirty = false;
+                self.last_write = Instant::now();
             }
             Err(e) => {
-                eprintln!("[configen] 写入失败: {e:?}");
+                eprintln!("[configen] 自动保存失败 ({}): {e:?}", path.display());
+                // 不清 dirty，下次再试；显示错误 toast
                 self.show_toast(format!("保存失败：{e}"), ToastKind::Error);
+                self.dirty = false;
             }
+        }
+    }
+
+    /// 打开文件对话框，让用户选新 output 路径
+    fn open_dialog(&mut self) {
+        let mut dlg = rfd::FileDialog::new().add_filter("JSON", &["json"]);
+        if let Some(p) = &self.output_path {
+            if let Some(parent) = p.parent() {
+                dlg = dlg.set_directory(parent);
+            }
+            if let Some(name) = p.file_name() {
+                dlg = dlg.set_file_name(name.to_string_lossy().into_owned());
+            }
+        }
+        if let Some(path) = dlg.save_file() {
+            self.output_path = Some(path.clone());
+            self.mark_dirty();
+            self.show_toast(
+                format!("输出已切换到 {}", path.display()),
+                ToastKind::Info,
+            );
         }
     }
 }
@@ -101,58 +171,59 @@ impl Default for ConfigApp {
 
 impl eframe::App for ConfigApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // 快捷键 Cmd/Ctrl+S 导出
-        let cmd = ctx.input(|i| i.modifiers.command);
-        if cmd && ctx.input(|i| i.key_pressed(egui::Key::S)) {
-            if let Some(path) = rfd::FileDialog::new()
-                .set_file_name("output.json")
-                .add_filter("JSON", &["json"])
-                .save_file()
-            {
-                self.export(path);
-            }
-        }
-
+        // 顶部
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading("Configen");
-            ui.label(
-                egui::RichText::new(self.source.label())
-                    .small()
-                    .weak(),
-            );
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(self.source.label()).small().weak());
+            });
+
+            // 当前 output 路径 + open 按钮
+            ui.horizontal(|ui| {
+                ui.label("output:");
+                match &self.output_path {
+                    Some(p) => {
+                        ui.label(
+                            egui::RichText::new(p.display().to_string())
+                                .small()
+                                .strong(),
+                        );
+                    }
+                    None => {
+                        ui.label(
+                            egui::RichText::new("（未设置）")
+                                .small()
+                                .weak()
+                                .italics(),
+                        );
+                    }
+                }
+                if ui.button("open").clicked() {
+                    self.open_dialog();
+                }
+            });
+
             ui.separator();
 
+            // 配置项
             egui::ScrollArea::vertical().show(ui, |ui| {
                 let items: Vec<_> = self.schema.configs.clone();
+                let mut dirty = false;
                 if items.is_empty() {
                     ui.weak("暂无配置项");
                 } else {
                     for item in &items {
-                        render_item(ui, &mut self.state, item);
+                        render_item(ui, &mut self.state, item, || dirty = true);
                     }
                 }
-            });
-
-            ui.separator();
-            ui.horizontal(|ui| {
-                if ui.button("重置为默认").clicked() {
-                    self.state.reset(&self.schema);
-                    self.show_toast("已重置为默认", ToastKind::Info);
-                }
-                if ui
-                    .button(egui::RichText::new("导出配置").strong())
-                    .clicked()
-                {
-                    if let Some(path) = rfd::FileDialog::new()
-                        .set_file_name("output.json")
-                        .add_filter("JSON", &["json"])
-                        .save_file()
-                    {
-                        self.export(path);
-                    }
+                if dirty {
+                    self.mark_dirty();
                 }
             });
         });
+
+        // 实时保存
+        self.flush_if_dirty();
 
         // toast 过期
         if let Some(t) = &self.toast {
@@ -162,4 +233,10 @@ impl eframe::App for ConfigApp {
         }
         self.render_toast(ctx);
     }
+}
+
+// 让 main 仍能复用 validate_window（不被编译器移除）
+#[allow(dead_code)]
+pub(crate) fn _link() {
+    let _ = validate_window(None);
 }

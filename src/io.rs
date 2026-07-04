@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use directories::UserDirs;
 
-use crate::schema::{default_schema, parse_schema, ConfigSchema};
+use crate::schema::{default_schema, parse_schema, ConfigSchema, OutputConfig};
 use crate::state::AppState;
 
-/// 4 级回退查找 schema 路径。返回 (path, found)。
+/// 4 级回退查找 schema 路径。
 pub fn locate_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
     let mut tried = Vec::new();
 
@@ -49,7 +49,7 @@ pub fn locate_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
     (None, tried)
 }
 
-/// 加载 schema：按 4 级回退；全部失败时使用默认 schema 并把过程报告到 stderr。
+/// 加载 schema：按 4 级回退；全部失败时使用默认 schema。
 pub fn load_schema() -> (ConfigSchema, SchemaSource) {
     let (path_opt, tried) = locate_schema();
     if let Some(path) = path_opt {
@@ -86,22 +86,41 @@ impl SchemaSource {
     }
 }
 
-/// 写入 output.json：缩进 2 空格；按 schema 顺序输出 key。
+/// 写入 output 文件：缩进 2 空格；按 schema 顺序输出 key；必要时创建父目录。
 pub fn write_output(
     path: &Path,
     schema: &ConfigSchema,
     state: &AppState,
+    create_parents: bool,
 ) -> Result<()> {
+    if create_parents {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)
+                    .with_context(|| format!("创建父目录 {} 失败", parent.display()))?;
+            }
+        }
+    }
+
     let mut obj = serde_json::Map::new();
     for (k, v) in state.ordered_pairs(schema) {
         obj.insert(k.to_string(), v.clone());
     }
     let body = serde_json::to_vec_pretty(&serde_json::Value::Object(obj))
         .context("序列化 output JSON 失败")?;
-    let mut f = fs::File::create(path)
-        .with_context(|| format!("创建 {} 失败", path.display()))?;
+    let mut f =
+        fs::File::create(path).with_context(|| format!("创建 {} 失败", path.display()))?;
     f.write_all(&body)
         .with_context(|| format!("写入 {} 失败", path.display()))?;
     f.write_all(b"\n").ok();
     Ok(())
+}
+
+/// 辅助：从 OutputConfig 直接调 write_output
+pub fn write_output_from_cfg(
+    cfg: &OutputConfig,
+    schema: &ConfigSchema,
+    state: &AppState,
+) -> Result<()> {
+    write_output(&cfg.path, schema, state, cfg.create_parents)
 }
