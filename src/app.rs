@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
+use crate::fonts::CjkFontLoader;
 use crate::io::{
     load_schema, write_output_from_cfg, SchemaSource,
 };
@@ -26,6 +27,8 @@ pub struct ConfigApp {
     dirty: bool,
     last_write: Instant,
     pub toast: Option<Toast>,
+    /// 后台加载 CJK 字体的句柄（启动期异步，update() 开头 poll）
+    cjk_loader: CjkFontLoader,
 }
 
 pub struct Toast {
@@ -89,6 +92,7 @@ impl ConfigApp {
             dirty: true, // 启动时立即写一次（创建文件 + 应用 default）
             last_write: Instant::now() - WRITE_DEBOUNCE,
             toast: None,
+            cjk_loader: CjkFontLoader::spawn(),
         };
         // 启动时主动写一次（不依赖 update 循环）
         if output_path.is_some() {
@@ -200,6 +204,11 @@ impl Default for ConfigApp {
 
 impl eframe::App for ConfigApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // 后台 CJK 字体加载完成？若完成，set_fonts（必须在主线程调）
+        if let Some(fonts) = self.cjk_loader.try_take() {
+            ctx.set_fonts(fonts);
+        }
+
         // 顶部：不显示 heading（窗口标题栏已显示 title，避免重复）
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.horizontal(|ui| {
