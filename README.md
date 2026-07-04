@@ -13,7 +13,12 @@ JSON 驱动的桌面配置编辑器（Rust + egui）。读取 `schema.json` 动�
 - **CJK 字体**：启动时后台加载 STHeiti Medium.ttc（fast path ~10ms）
 - **5 种类型**：`boolean` / `string_enum` / `integer` / `number` / `string`
 - **自定义窗口尺寸**：在 schema 里指定
-- **打包成 .app**：`make app` → `target/release/bundle/osx/Configen.app`
+- **string 多行编辑**：`"multiline": true` 切换多行 TextEdit
+- **菜单栏**：顶部 File / Edit / View 三个下拉（macOS 风格）
+- **亮/暗主题切换**：状态栏按钮
+- **hover key 提示**：鼠标悬停 label 显示 `key: xxx`（方便复制给代码）
+- **CONFIGEN_QUIET=1**：抑制启动期日志（适合 .app 静默启动）
+- **打包成 .app**：`make app` → 同时输出 .app（4 MB）和 .dmg（2 MB）
 
 ## 快捷键
 

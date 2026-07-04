@@ -15,6 +15,9 @@
 - `CONFIGEN_QUIET=1` 环境变量抑制启动期日志
 - 单元测试加固（schema 29→52, state 13→21）
 - `string` 类型支持 `multiline` 字段（多行编辑框）
+- 顶部菜单栏 File / Edit / View（macOS 风格）
+- 控件 label hover 显示字段 key（方便复制给代码引用）
+- main.rs 启动期输出总耗时（实测 dev ~2ms）
 - 打包成 macOS .app（`make app`）
 - GitHub Actions CI（test + bundle）
 
