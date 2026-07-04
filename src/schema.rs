@@ -28,6 +28,37 @@ pub struct ConfigItem {
     pub multiline: bool,
 }
 
+impl ConfigItem {
+    /// 创建一个新 ConfigItem（options=None, multiline=false）
+    pub fn new(
+        key: impl Into<String>,
+        label: impl Into<String>,
+        r#type: ConfigType,
+        default: serde_json::Value,
+    ) -> Self {
+        Self {
+            key: key.into(),
+            label: label.into(),
+            r#type,
+            default,
+            options: None,
+            multiline: false,
+        }
+    }
+
+    /// 设置 string_enum 的 options（链式）
+    pub fn with_options(mut self, options: Vec<String>) -> Self {
+        self.options = Some(options);
+        self
+    }
+
+    /// 标记 string 类型为多行（链式）
+    pub fn multiline(mut self) -> Self {
+        self.multiline = true;
+        self
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct WindowConfig {
     pub width: f32,
@@ -88,59 +119,14 @@ pub fn default_schema() -> ConfigSchema {
             create_parents: true,
         }),
         configs: vec![
-            ConfigItem {
-                key: "enable_logging".into(),
-                label: "启用日志".into(),
-                r#type: ConfigType::Boolean,
-                default: serde_json::json!(true),
-                options: None,
-                multiline: false,
-            },
-            ConfigItem {
-                key: "log_level".into(),
-                label: "日志级别".into(),
-                r#type: ConfigType::StringEnum,
-                default: serde_json::json!("info"),
-                options: Some(vec![
-                    "debug".into(),
-                    "info".into(),
-                    "warn".into(),
-                    "error".into(),
-                ]),
-                multiline: false,
-            },
-            ConfigItem {
-                key: "max_connections".into(),
-                label: "最大连接数".into(),
-                r#type: ConfigType::Integer,
-                default: serde_json::json!(100),
-                options: None,
-                multiline: false,
-            },
-            ConfigItem {
-                key: "timeout_secs".into(),
-                label: "超时(秒)".into(),
-                r#type: ConfigType::Number,
-                default: serde_json::json!(30.5),
-                options: None,
-                multiline: false,
-            },
-            ConfigItem {
-                key: "api_token".into(),
-                label: "API Token".into(),
-                r#type: ConfigType::String,
-                default: serde_json::json!(""),
-                options: None,
-                multiline: false,
-            },
-            ConfigItem {
-                key: "custom_template".into(),
-                label: "自定义模板".into(),
-                r#type: ConfigType::String,
-                default: serde_json::json!(""),
-                options: None,
-                multiline: true,
-            },
+            ConfigItem::new("enable_logging", "启用日志", ConfigType::Boolean, serde_json::json!(true)),
+            ConfigItem::new("log_level", "日志级别", ConfigType::StringEnum, serde_json::json!("info"))
+                .with_options(vec!["debug".into(), "info".into(), "warn".into(), "error".into()]),
+            ConfigItem::new("max_connections", "最大连接数", ConfigType::Integer, serde_json::json!(100)),
+            ConfigItem::new("timeout_secs", "超时(秒)", ConfigType::Number, serde_json::json!(30.5)),
+            ConfigItem::new("api_token", "API Token", ConfigType::String, serde_json::json!("")),
+            ConfigItem::new("custom_template", "自定义模板", ConfigType::String, serde_json::json!(""))
+                .multiline(),
         ],
     }
 }
