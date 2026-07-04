@@ -133,6 +133,14 @@ pub fn default_schema() -> ConfigSchema {
                 options: None,
                 multiline: false,
             },
+            ConfigItem {
+                key: "custom_template".into(),
+                label: "自定义模板".into(),
+                r#type: ConfigType::String,
+                default: serde_json::json!(""),
+                options: None,
+                multiline: true,
+            },
         ],
     }
 }

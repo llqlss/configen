@@ -1,7 +1,7 @@
 use std::fs;
 
 use configen::io::{load_schema, write_output, write_output_from_cfg, SchemaSource};
-use configen::schema::{parse_schema, OutputConfig};
+use configen::schema::{parse_schema, OutputConfig, default_schema};
 use configen::state::AppState;
 use serde_json::Value;
 use tempfile::tempdir;
@@ -114,8 +114,8 @@ fn load_schema_uses_default_when_no_file() {
     }
 
     assert!(matches!(source, SchemaSource::Builtin));
-    // 默认 schema 现在跟 schema.example.json 对齐：5 项 + output
-    assert_eq!(schema.configs.len(), 5);
+    // 默认 schema 项数 = default_schema().configs.len()（避免以后加 multiline 例子又碎）
+    assert_eq!(schema.configs.len(), default_schema().configs.len());
     assert!(schema.output.is_some(), "内置默认 schema 应该有 output path");
 }
 
