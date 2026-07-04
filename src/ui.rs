@@ -4,6 +4,11 @@ use serde_json::Value;
 use crate::schema::{ConfigItem, ConfigType};
 use crate::state::{AppState, UndoStack};
 
+/// 取 item 的当前 value（None 时返回 Value::Null）
+pub fn current_value(state: &AppState, item: &ConfigItem) -> Value {
+    state.get(&item.key).cloned().unwrap_or(Value::Null)
+}
+
 /// 渲染单个配置项。
 /// 控件变更时通过 `set_with_undo` 自动记录撤销快照（无变化不入栈）。
 /// 每个控件都支持右键菜单"重置为默认"。
