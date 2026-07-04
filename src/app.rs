@@ -28,6 +28,8 @@ pub struct ConfigApp {
     /// 实时保存的 debounce
     dirty: bool,
     last_write: Instant,
+    /// 快捷键帮助弹窗
+    show_help: bool,
     /// 撤销/重做栈（每次 set 前 push 旧快照）
     undo_stack: UndoStack,
     /// 当前 schema 文件 mtime（用于检测外部改动）
@@ -104,6 +106,7 @@ impl ConfigApp {
             open_requested: false,
             dirty: true, // 启动时立即写一次（创建文件 + 应用 default）
             last_write: Instant::now() - WRITE_DEBOUNCE,
+            show_help: false,
             toast: None,
             cjk_loader: CjkFontLoader::spawn(),
             undo_stack: UndoStack::new(),
@@ -397,6 +400,54 @@ impl eframe::App for ConfigApp {
             }
         }
         self.render_toast(ctx);
+
+        // ? 键：弹快捷键帮助
+        let help_pressed = ctx.input(|i| i.key_pressed(egui::Key::Questionmark));
+        if help_pressed {
+            self.show_help = !self.show_help;
+        }
+        if self.show_help {
+            self.render_help(ctx);
+        }
+    }
+}
+
+/// 渲染快捷键帮助 modal
+impl ConfigApp {
+    fn render_help(&mut self, ctx: &egui::Context) {
+        egui::Window::new("快捷键")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.vertical(|ui| {
+                    ui.add_space(8.0);
+                    let cmd = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+                    let row = |ui: &mut egui::Ui, keys: &str, desc: &str| {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(keys).strong().monospace());
+                            ui.label(desc);
+                        });
+                    };
+                    row(ui, &format!("{cmd} + Z"),        "撤销");
+                    row(ui, &format!("{cmd} + Shift + Z"),"重做");
+                    row(ui, &format!("{cmd} + Y"),        "重做（Windows 习惯）");
+                    row(ui, "?",                          "打开 / 关闭本帮助");
+                    ui.add_space(4.0);
+                    row(ui, "右键控件",                    "重置该字段为默认");
+                    row(ui, "open 按钮",                   "切换 output 文件路径");
+                    row(ui, "Show in Finder",              "在 Finder 中定位 output");
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("关闭").clicked() {
+                            self.show_help = false;
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(egui::RichText::new("按 ? 也可关闭").weak());
+                        });
+                    });
+                });
+            });
     }
 }
 
