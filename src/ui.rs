@@ -114,7 +114,12 @@ fn render_string(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, 
     ui.label(&item.label);
     // 不设 hint_text：左侧 label 已说明字段含义；空内容时不再用 placeholder
     // 重复显示 label（之前会和 label 形成两处相同文字的视觉干扰）
-    let resp = ui.add(TextEdit::singleline(&mut s));
+    // multiline → 多行 TextEdit（适合大段文本，如配置 JSON / 模板）
+    let resp = if item.multiline {
+        ui.add(TextEdit::multiline(&mut s).desired_rows(4))
+    } else {
+        ui.add(TextEdit::singleline(&mut s))
+    };
     if s != prev {
         state.set_with_undo(undo_stack, &item.key, Value::String(s));
     }

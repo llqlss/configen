@@ -4,9 +4,10 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ConfigType {
+    #[default]
     Boolean,
     StringEnum,
     Number,
@@ -14,7 +15,7 @@ pub enum ConfigType {
     String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ConfigItem {
     pub key: String,
     pub label: String,
@@ -22,6 +23,9 @@ pub struct ConfigItem {
     pub default: serde_json::Value,
     #[serde(default)]
     pub options: Option<Vec<String>>,
+    /// string 类型专用：true → 多行编辑框（适合大段文本）
+    #[serde(default)]
+    pub multiline: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -90,6 +94,7 @@ pub fn default_schema() -> ConfigSchema {
                 r#type: ConfigType::Boolean,
                 default: serde_json::json!(true),
                 options: None,
+                multiline: false,
             },
             ConfigItem {
                 key: "log_level".into(),
@@ -102,6 +107,7 @@ pub fn default_schema() -> ConfigSchema {
                     "warn".into(),
                     "error".into(),
                 ]),
+                multiline: false,
             },
             ConfigItem {
                 key: "max_connections".into(),
@@ -109,6 +115,7 @@ pub fn default_schema() -> ConfigSchema {
                 r#type: ConfigType::Integer,
                 default: serde_json::json!(100),
                 options: None,
+                multiline: false,
             },
             ConfigItem {
                 key: "timeout_secs".into(),
@@ -116,6 +123,7 @@ pub fn default_schema() -> ConfigSchema {
                 r#type: ConfigType::Number,
                 default: serde_json::json!(30.5),
                 options: None,
+                multiline: false,
             },
             ConfigItem {
                 key: "api_token".into(),
@@ -123,6 +131,7 @@ pub fn default_schema() -> ConfigSchema {
                 r#type: ConfigType::String,
                 default: serde_json::json!(""),
                 options: None,
+                multiline: false,
             },
         ],
     }

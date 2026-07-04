@@ -70,6 +70,7 @@ fn reject_number_with_string_default() {
         r#type: ConfigType::Number,
         default: serde_json::json!("not a number"),
         options: None,
+        multiline: false,
     };
     assert!(validate_item(&item).is_err());
 }
@@ -82,6 +83,7 @@ fn accept_number_finite() {
         r#type: ConfigType::Number,
         default: serde_json::json!(3.1),
         options: None,
+        multiline: false,
     };
     assert!(validate_item(&item).is_ok());
 }
@@ -219,6 +221,7 @@ fn empty_key_returns_empty_key_error() {
         r#type: ConfigType::Boolean,
         default: serde_json::json!(true),
         options: None,
+        multiline: false,
     };
     assert_eq!(validate_item(&item), Err(ValidationError::EmptyKey));
 }
@@ -232,6 +235,7 @@ fn type_mismatch_returns_error() {
         r#type: ConfigType::Boolean,
         default: serde_json::json!("not a bool"),
         options: None,
+        multiline: false,
     };
     assert!(matches!(validate_item(&item), Err(ValidationError::TypeMismatch { .. })));
 }
@@ -245,6 +249,7 @@ fn string_enum_missing_options_errors() {
         r#type: ConfigType::StringEnum,
         default: serde_json::json!("x"),
         options: None,
+        multiline: false,
     };
     assert_eq!(validate_item(&item), Err(ValidationError::MissingOrEmptyOptions));
 }
@@ -258,6 +263,7 @@ fn string_enum_duplicate_options_errors() {
         r#type: ConfigType::StringEnum,
         default: serde_json::json!("x"),
         options: Some(vec!["x".into(), "x".into(), "y".into()]),
+        multiline: false,
     };
     assert_eq!(validate_item(&item), Err(ValidationError::DuplicateOptions));
 }
@@ -271,6 +277,7 @@ fn string_enum_default_not_in_options_errors() {
         r#type: ConfigType::StringEnum,
         default: serde_json::json!("z"),
         options: Some(vec!["x".into(), "y".into()]),
+        multiline: false,
     };
     assert!(matches!(
         validate_item(&item),
@@ -410,6 +417,7 @@ fn boolean_default_false_is_distinct_from_missing() {
         r#type: ConfigType::Boolean,
         default: serde_json::json!(false),
         options: None,
+        multiline: false,
     };
     assert!(validate_item(&item).is_ok());
 }
@@ -474,4 +482,41 @@ fn output_create_parents_explicit_false() {
     let raw = r#"{"output":{"path":"./x.json","create_parents":false},"configs":[]}"#;
     let s = parse_schema(raw);
     assert!(!s.output.unwrap().create_parents);
+}
+
+// ============================================================================
+// multiline field 测试
+// ============================================================================
+
+#[test]
+fn multiline_field_default_is_false() {
+    // 不写 multiline → 默认 false
+    let raw = r#"{"configs":[
+        {"key":"k","label":"K","type":"string","default":""}
+    ]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.configs.len(), 1);
+    assert!(!s.configs[0].multiline);
+}
+
+#[test]
+fn multiline_field_explicit_true() {
+    let raw = r#"{"configs":[
+        {"key":"k","label":"K","type":"string","default":"","multiline":true}
+    ]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.configs.len(), 1);
+    assert!(s.configs[0].multiline);
+}
+
+#[test]
+fn multiline_only_applies_to_string_type() {
+    // 其他类型设 multiline 不会报错（只是不生效）
+    let raw = r#"{"configs":[
+        {"key":"k","label":"K","type":"boolean","default":true,"multiline":true}
+    ]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.configs.len(), 1);
+    // multiline 字段被读出但 UI 不管
+    assert!(s.configs[0].multiline);
 }
