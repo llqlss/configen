@@ -1,6 +1,7 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use anyhow::{Context, Result};
 use directories::UserDirs;
@@ -180,4 +181,11 @@ pub fn reveal_in_file_manager(path: &Path) -> Result<()> {
         anyhow::bail!("{cmd} 退出码 {status:?}");
     }
     Ok(())
+}
+
+
+/// 读文件 mtime（如果文件不存在或权限不足返回 None）。
+/// 用于检测外部编辑器修改 schema.json 后自动重载。
+pub fn read_mtime(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).ok().and_then(|m| m.modified().ok())
 }

@@ -1,5 +1,7 @@
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
+
+use crate::io::read_mtime;
 
 use eframe::egui;
 
@@ -28,6 +30,10 @@ pub struct ConfigApp {
     last_write: Instant,
     /// 撤销/重做栈（每次 set 前 push 旧快照）
     undo_stack: UndoStack,
+    /// 当前 schema 文件 mtime（用于检测外部改动）
+    schema_mtime: Option<SystemTime>,
+    /// 上次 check schema mtime 的时间（节流 2s）
+    last_schema_check: Instant,
     pub toast: Option<Toast>,
     /// 后台加载 CJK 字体的句柄（启动期异步，update() 开头 poll）
     cjk_loader: CjkFontLoader,
@@ -85,6 +91,11 @@ impl ConfigApp {
         } else {
             eprintln!("[configen] schema 未指定 output 路径，启动后请点 open 选择");
         }
+        // 提前算 schema_mtime（source 之后会被 move 进 struct）
+        let schema_mtime = match &source {
+            crate::io::SchemaSource::File(p) => read_mtime(p),
+            crate::io::SchemaSource::Builtin => None,
+        };
         let mut me = Self {
             schema,
             state,
@@ -96,6 +107,8 @@ impl ConfigApp {
             toast: None,
             cjk_loader: CjkFontLoader::spawn(),
             undo_stack: UndoStack::new(),
+            schema_mtime,
+            last_schema_check: Instant::now(),
         };
         // 启动时主动写一次（不依赖 update 循环）
         if output_path.is_some() {
@@ -203,6 +216,52 @@ impl ConfigApp {
         }
     }
 
+    /// 每 2s 检查一次 schema 文件 mtime；变了就重载 + toast 提示
+    fn check_schema_reload(&mut self) {
+        // 节流：2s 一次
+        if self.last_schema_check.elapsed() < Duration::from_secs(2) {
+            return;
+        }
+        self.last_schema_check = Instant::now();
+
+        // 内置默认 schema 没文件，不检查
+        let schema_path = match &self.source {
+            crate::io::SchemaSource::File(p) => p.clone(),
+            crate::io::SchemaSource::Builtin => return,
+        };
+
+        // 读当前 mtime
+        let current_mtime = match read_mtime(&schema_path) {
+            Some(t) => t,
+            None => {
+                // 文件被删了 / 不可读 → 不动（保留旧 schema 继续工作）
+                return;
+            }
+        };
+
+        // 没变
+        if Some(current_mtime) == self.schema_mtime {
+            return;
+        }
+
+        // 变了 → 读 + parse
+        match std::fs::read_to_string(&schema_path) {
+            Ok(raw) => {
+                let new_schema = crate::schema::parse_schema(&raw);
+                self.schema = new_schema;
+                self.schema_mtime = Some(current_mtime);
+                // 同步 state：保留同 key 旧值；新 key 用 default；旧 key 不在 schema 里 → 丢
+                self.state.retain_for_schema(&self.schema);
+                // 不重置 undo 栈（用户最近的改动可能仍可撤销）
+                self.mark_dirty();
+                self.show_toast("schema 已重新加载", ToastKind::Info);
+            }
+            Err(e) => {
+                self.show_toast(format!("schema 重载失败：{e}"), ToastKind::Error);
+            }
+        }
+    }
+
     /// 在系统文件管理器中定位当前 output 文件
     fn reveal_in_finder(&mut self) {
         let Some(path) = self.output_path.clone() else {
@@ -235,6 +294,9 @@ impl eframe::App for ConfigApp {
         if let Some(fonts) = self.cjk_loader.try_take() {
             ctx.set_fonts(fonts);
         }
+
+        // Schema 自动重载：每 2s 检查 mtime，变了就重载
+        self.check_schema_reload();
 
         // 撤销/重做快捷键（macOS 用 cmd，其他平台用 ctrl）
         let cmd_or_ctrl = if cfg!(target_os = "macos") {

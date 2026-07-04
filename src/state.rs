@@ -151,3 +151,15 @@ impl UndoStack {
 impl Default for UndoStack {
     fn default() -> Self { Self::new() }
 }
+
+
+impl AppState {
+    /// 重载 schema 后调用：保留 schema 中仍存在的 key 的值；
+    /// schema 移除的 key 从 values 里删掉。
+    /// 新 key 不会被自动加（依赖 render 时 from_schema 行为）。
+    pub fn retain_for_schema(&mut self, schema: &ConfigSchema) {
+        use std::collections::HashSet;
+        let valid: HashSet<&str> = schema.configs.iter().map(|i| i.key.as_str()).collect();
+        self.values.retain(|k, _| valid.contains(k.as_str()));
+    }
+}
