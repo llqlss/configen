@@ -1,9 +1,9 @@
 //! CJK 字体加载：在 egui 默认字体中注册一组支持中英文字符的系统字体。
 //!
 //! 实现策略（参考 egui_json 项目）：
-//! 1. **macOS 快速路径**：硬编码 PingFangUI.ttc 路径直接 `std::fs::read`，
+//! 1. **macOS 快速路径**：硬编码 STHeiti Medium.ttc face 1 路径直接 `std::fs::read`，
 //!    跳过 font-kit 慢的 `select_best_match`（实测 font-kit 在 macOS 上
-//!    查 CoreText 字体注册表一次要 1.5s，std::fs::read 56MB 只需 100ms）。
+//!    查 CoreText 字体注册表选 PingFang SC 等变体字体要 1.26s，std::fs::read 56MB 只需 ~9ms）。
 //! 2. **fallback 链**：fast path 失败时（其他平台 / 系统文件位置变了），
 //!    用 font-kit 跨平台发现字体（macOS CoreText / Windows DirectWrite / Linux fontconfig）。
 //! 3. 候选字体名按"具体→通用"顺序排列；OS 字体匹配 API 自动选择合适的 face index。
@@ -11,6 +11,7 @@
 //!
 //! 为什么不用 fontdb：fontdb 也提供 face id，但 face index 仍需手动探测；
 //! font-kit 的 `select_best_match` + `font.copy_font_data()` 一行拿到 OS 选好的 face。
+//! （fast path 是首选，只有 fallback 才走 font-kit。）
 
 use std::sync::Arc;
 use std::time::Instant;
