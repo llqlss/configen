@@ -326,6 +326,18 @@ impl eframe::App for ConfigApp {
         }) || ctx.input(|i| {
             i.key_pressed(egui::Key::Y) && i.modifiers.contains(cmd_or_ctrl)
         });
+        // Cmd+Shift+R / Ctrl+Shift+R：重置全部
+        let reset_all_pressed = ctx.input(|i| {
+            i.key_pressed(egui::Key::R)
+                && i.modifiers.contains(cmd_or_ctrl)
+                && i.modifiers.shift
+        });
+        if reset_all_pressed {
+            self.state.reset(&self.schema);
+            self.undo_stack = UndoStack::new();
+            self.mark_dirty();
+            self.show_toast("已重置全部为默认", ToastKind::Info);
+        }
         if undo_pressed && self.undo_stack.can_undo() {
             let current = self.state.values.clone();
             if let Some(prev) = self.undo_stack.undo(current) {
@@ -378,6 +390,14 @@ impl eframe::App for ConfigApp {
                 if self.output_path.is_none() {
                     reveal_btn
                         .on_disabled_hover_text("请先点 open 选择 output 路径");
+                }
+                // 重置全部：把 state 重建为 schema default
+                // 注：走 state.reset 不经过 undo_stack（彻底重置，无 undo 价值）
+                if ui.button("重置全部").clicked() {
+                    self.state.reset(&self.schema);
+                    self.undo_stack = UndoStack::new();
+                    self.mark_dirty();
+                    self.show_toast("已重置全部为默认", ToastKind::Info);
                 }
             });
 
