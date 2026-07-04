@@ -24,6 +24,12 @@ pub fn render_item(
     });
 }
 
+
+/// 在 label 上挂 hover 提示（显示字段 key，方便用户复制给代码引用）
+fn labelled_with_key(ui: &mut Ui, item: &ConfigItem) {
+    ui.label(&item.label).on_hover_text(format!("key: {}", item.key));
+}
+
 /// 在 response 上挂"重置为默认"右键菜单。
 /// 只在当前值 != default 时显示菜单项（否则没意义）。
 fn attach_reset_menu(resp: &Response, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
@@ -46,7 +52,7 @@ fn render_bool(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, it
         .unwrap_or(false);
     // label 在左、checkbox 在右，与其他类型保持一致
     // （Checkbox widget 自带的 label 画在勾选框右侧，破坏布局对齐）
-    ui.label(&item.label);
+    labelled_with_key(ui, item);
     let resp = ui.checkbox(&mut b, "");
     if resp.changed() {
         state.set_with_undo(undo_stack, &item.key, Value::Bool(b));
@@ -62,7 +68,7 @@ fn render_enum(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, it
         .unwrap_or("")
         .to_string();
     let mut cur = prev.clone();
-    ui.label(&item.label);
+    labelled_with_key(ui, item);
     let resp = ComboBox::from_id_salt(&item.key)
         .selected_text(cur.clone())
         .show_ui(ui, |ui| {
@@ -82,7 +88,7 @@ fn render_number(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, 
         .and_then(Value::as_f64)
         .unwrap_or(0.0);
     let mut f = prev;
-    ui.label(&item.label);
+    labelled_with_key(ui, item);
     let resp = ui.add(DragValue::new(&mut f));
     if resp.changed() {
         state.set_with_undo(undo_stack, &item.key, serde_json::json!(f));
@@ -96,7 +102,7 @@ fn render_integer(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack,
         .and_then(Value::as_i64)
         .unwrap_or(0);
     let mut i = prev;
-    ui.label(&item.label);
+    labelled_with_key(ui, item);
     let resp = ui.add(DragValue::new(&mut i));
     if resp.changed() {
         state.set_with_undo(undo_stack, &item.key, serde_json::json!(i));
@@ -111,7 +117,7 @@ fn render_string(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, 
         .unwrap_or("")
         .to_string();
     let prev = s.clone();
-    ui.label(&item.label);
+    labelled_with_key(ui, item);
     // 不设 hint_text：左侧 label 已说明字段含义；空内容时不再用 placeholder
     // 重复显示 label（之前会和 label 形成两处相同文字的视觉干扰）
     // multiline → 多行 TextEdit（适合大段文本，如配置 JSON / 模板）
