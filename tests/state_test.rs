@@ -152,3 +152,107 @@ fn read_output_missing_file_errors() {
     let p = dir.path().join("nope.json");
     assert!(read_output(&p).is_err());
 }
+
+// ============================================================================
+// UndoStack 测试（R1.1 新增功能）
+// ============================================================================
+
+use configen::state::UndoStack;
+
+fn snapshot(pairs: &[(&str, &str)]) -> HashMap<String, serde_json::Value> {
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), serde_json::Value::String(v.to_string())))
+        .collect()
+}
+
+#[test]
+fn undo_stack_starts_empty() {
+    let s = UndoStack::new();
+    assert!(!s.can_undo());
+    assert!(!s.can_redo());
+}
+
+#[test]
+fn push_enables_undo_clears_redo() {
+    let mut s = UndoStack::new();
+    s.push(snapshot(&[("a", "1")]));
+    s.push(snapshot(&[("a", "2")]));
+    assert!(s.can_undo());
+    s.push(snapshot(&[("a", "3")]));
+    // redo 应该已被 push 清空
+    assert!(!s.can_redo());
+}
+
+#[test]
+fn undo_returns_previous_snapshot() {
+    let mut s = UndoStack::new();
+    let s1 = snapshot(&[("a", "1")]);
+    let s2 = snapshot(&[("a", "2")]);
+    s.push(s1.clone());
+    let current = s2.clone();
+    let prev = s.undo(current).unwrap();
+    assert_eq!(prev.get("a").unwrap().as_str(), Some("1"));
+    assert!(s.can_redo());
+}
+
+#[test]
+fn redo_restores_next_snapshot() {
+    let mut s = UndoStack::new();
+    let s1 = snapshot(&[("a", "1")]);
+    let s2 = snapshot(&[("a", "2")]);
+    s.push(s1.clone());
+    let current = s2.clone();
+    let prev = s.undo(current.clone()).unwrap();
+    let next = s.redo(current).unwrap();
+    assert_eq!(prev.get("a").unwrap().as_str(), Some("1"));
+    assert_eq!(next.get("a").unwrap().as_str(), Some("2"));
+}
+
+#[test]
+fn undo_on_empty_returns_none() {
+    let mut s = UndoStack::new();
+    let current = snapshot(&[("a", "1")]);
+    assert!(s.undo(current).is_none());
+}
+
+#[test]
+fn redo_on_empty_returns_none() {
+    let mut s = UndoStack::new();
+    let current = snapshot(&[("a", "1")]);
+    assert!(s.redo(current).is_none());
+}
+
+#[test]
+fn undo_caps_at_limit() {
+    use configen::state::UNDO_LIMIT;
+    let mut s = UndoStack::new();
+    for i in 0..UNDO_LIMIT + 10 {
+        s.push(snapshot(&[("a", &i.to_string())]));
+    }
+    // 容量限制后栈深度应 == UNDO_LIMIT
+    // 测：连续 undo 超过 UNDO_LIMIT 次，第二次开始返回 None
+    let mut count = 0;
+    let mut current = snapshot(&[("a", "999")]);
+    while let Some(_prev) = s.undo(current.clone()) {
+        count += 1;
+        current = snapshot(&[("a", "x")]);
+        if count > UNDO_LIMIT + 5 {
+            panic!("undo 超过 UNDO_LIMIT + 5 次没停止：count={count}");
+        }
+    }
+    assert_eq!(count, UNDO_LIMIT);
+}
+
+#[test]
+fn new_push_clears_redo_stack() {
+    let mut s = UndoStack::new();
+    s.push(snapshot(&[("a", "1")]));
+    s.push(snapshot(&[("a", "2")]));
+    // undo 一次让 redo 可用
+    let _ = s.undo(snapshot(&[("a", "3")]));
+    assert!(s.can_redo());
+    // 新 push 清 redo
+    s.push(snapshot(&[("a", "4")]));
+    assert!(!s.can_redo());
+}
