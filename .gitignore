@@ -1,3 +1,6 @@
 # 用户运行 app 时生成的 output 文件（每次都会重建）
 # 实际路径由 schema.json 中的 output.path 决定；这里只忽略常见名
 config.json
+
+# Rust 编译产物
+/target

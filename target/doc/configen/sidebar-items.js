@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"mod":["app","fonts","io","schema","state","ui"]};

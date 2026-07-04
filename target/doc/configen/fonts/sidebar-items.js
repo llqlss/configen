@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"fn":["install_cjk","load_cjk_font"]};

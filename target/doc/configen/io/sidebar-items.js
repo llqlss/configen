@@ -1,1 +1,0 @@
-window.SIDEBAR_ITEMS = {"enum":["SchemaSource"],"fn":["load_schema","locate_schema","write_output"]};
