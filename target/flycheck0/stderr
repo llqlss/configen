@@ -1,0 +1,198 @@
+   0.188931625s  INFO prepare_target{force=false package_id=configen v0.1.0 (/Users/example/Local_Git/configen) target="configen"}: cargo::core::compiler::fingerprint: fingerprint error for configen v0.1.0 (/Users/example/Local_Git/configen)/Check { test: false }/TargetInner { name_inferred: true, ..: lib_target("configen", ["lib"], "/Users/example/Local_Git/configen/src/lib.rs", Edition2021) }
+   0.188952750s  INFO prepare_target{force=false package_id=configen v0.1.0 (/Users/example/Local_Git/configen) target="configen"}: cargo::core::compiler::fingerprint:     err: failed to read `/Users/example/Local_Git/configen/target/debug/.fingerprint/configen-6296cd73099acbc6/lib-configen`
+
+Caused by:
+    No such file or directory (os error 2)
+
+Stack backtrace:
+   0: <std::backtrace::Backtrace>::create
+   1: cargo_util::paths::read_bytes
+   2: cargo_util::paths::read
+   3: cargo::core::compiler::fingerprint::_compare_old_fingerprint
+   4: cargo::core::compiler::fingerprint::prepare_target
+   5: cargo::core::compiler::compile
+   6: <cargo::core::compiler::build_runner::BuildRunner>::compile
+   7: cargo::ops::cargo_compile::compile_ws
+   8: cargo::ops::cargo_compile::compile_with_exec
+   9: cargo::ops::cargo_compile::compile
+  10: cargo::commands::check::exec
+  11: <cargo::cli::Exec>::exec
+  12: cargo::main
+  13: std::sys::backtrace::__rust_begin_short_backtrace::<fn(), ()>
+  14: std::rt::lang_start::<()>::{closure#0}
+  15: std::rt::lang_start_internal
+  16: _main
+   0.198874875s  INFO prepare_target{force=false package_id=font-kit v0.14.3 target="font_kit"}: cargo::core::compiler::fingerprint: fingerprint error for font-kit v0.14.3/Check { test: false }/TargetInner { ..: lib_target("font_kit", ["lib"], "/Users/example/.cargo/registry/src/mirrors.aliyun.com-0671735e7cc7f5e7/font-kit-0.14.3/src/lib.rs", Edition2018) }
+   0.198891875s  INFO prepare_target{force=false package_id=font-kit v0.14.3 target="font_kit"}: cargo::core::compiler::fingerprint:     err: failed to read `/Users/example/Local_Git/configen/target/debug/.fingerprint/font-kit-bf41dafc37c069ef/lib-font_kit`
+
+Caused by:
+    No such file or directory (os error 2)
+
+Stack backtrace:
+   0: <std::backtrace::Backtrace>::create
+   1: cargo_util::paths::read_bytes
+   2: cargo_util::paths::read
+   3: cargo::core::compiler::fingerprint::_compare_old_fingerprint
+   4: cargo::core::compiler::fingerprint::prepare_target
+   5: cargo::core::compiler::compile
+   6: cargo::core::compiler::compile
+   7: <cargo::core::compiler::build_runner::BuildRunner>::compile
+   8: cargo::ops::cargo_compile::compile_ws
+   9: cargo::ops::cargo_compile::compile_with_exec
+  10: cargo::ops::cargo_compile::compile
+  11: cargo::commands::check::exec
+  12: <cargo::cli::Exec>::exec
+  13: cargo::main
+  14: std::sys::backtrace::__rust_begin_short_backtrace::<fn(), ()>
+  15: std::rt::lang_start::<()>::{closure#0}
+  16: std::rt::lang_start_internal
+  17: _main
+   0.200991333s  INFO prepare_target{force=false package_id=configen v0.1.0 (/Users/example/Local_Git/configen) target="configen"}: cargo::core::compiler::fingerprint: fingerprint error for configen v0.1.0 (/Users/example/Local_Git/configen)/Check { test: true }/TargetInner { name_inferred: true, ..: lib_target("configen", ["lib"], "/Users/example/Local_Git/configen/src/lib.rs", Edition2021) }
+   0.200997750s  INFO prepare_target{force=false package_id=configen v0.1.0 (/Users/example/Local_Git/configen) target="configen"}: cargo::core::compiler::fingerprint:     err: failed to read `/Users/example/Local_Git/configen/target/debug/.fingerprint/configen-a608476483488c66/test-lib-configen`
+
+Caused by:
+    No such file or directory (os error 2)
+
+Stack backtrace:
+   0: <std::backtrace::Backtrace>::create
+   1: cargo_util::paths::read_bytes
+   2: cargo_util::paths::read
+   3: cargo::core::compiler::fingerprint::_compare_old_fingerprint
+   4: cargo::core::compiler::fingerprint::prepare_target
+   5: cargo::core::compiler::compile
+   6: <cargo::core::compiler::build_runner::BuildRunner>::compile
+   7: cargo::ops::cargo_compile::compile_ws
+   8: cargo::ops::cargo_compile::compile_with_exec
+   9: cargo::ops::cargo_compile::compile
+  10: cargo::commands::check::exec
+  11: <cargo::cli::Exec>::exec
+  12: cargo::main
+  13: std::sys::backtrace::__rust_begin_short_backtrace::<fn(), ()>
+  14: std::rt::lang_start::<()>::{closure#0}
+  15: std::rt::lang_start_internal
+  16: _main
+   0.201888667s  INFO prepare_target{force=false package_id=configen v0.1.0 (/Users/example/Local_Git/configen) target="configen"}: cargo::core::compiler::fingerprint: fingerprint error for configen v0.1.0 (/Users/example/Local_Git/configen)/Check { test: false }/TargetInner { name: "configen", doc: true, ..: with_path("/Users/example/Local_Git/configen/src/main.rs", Edition2021) }
+   0.201894000s  INFO prepare_target{force=false package_id=configen v0.1.0 (/Users/example/Local_Git/configen) target="configen"}: cargo::core::compiler::fingerprint:     err: failed to read `/Users/example/Local_Git/configen/target/debug/.fingerprint/configen-dd192c78d6fdddd5/bin-configen`
+
+Caused by:
+    No such file or directory (os error 2)
+
+Stack backtrace:
+   0: <std::backtrace::Backtrace>::create
+   1: cargo_util::paths::read_bytes
+   2: cargo_util::paths::read
+   3: cargo::core::compiler::fingerprint::_compare_old_fingerprint
+   4: cargo::core::compiler::fingerprint::prepare_target
+   5: cargo::core::compiler::compile
+   6: <cargo::core::compiler::build_runner::BuildRunner>::compile
+   7: cargo::ops::cargo_compile::compile_ws
+   8: cargo::ops::cargo_compile::compile_with_exec
+   9: cargo::ops::cargo_compile::compile
+  10: cargo::commands::check::exec
+  11: <cargo::cli::Exec>::exec
+  12: cargo::main
+  13: std::sys::backtrace::__rust_begin_short_backtrace::<fn(), ()>
+  14: std::rt::lang_start::<()>::{closure#0}
+  15: std::rt::lang_start_internal
+  16: _main
+   0.202371583s  INFO prepare_target{force=false package_id=configen v0.1.0 (/Users/example/Local_Git/configen) target="configen"}: cargo::core::compiler::fingerprint: fingerprint error for configen v0.1.0 (/Users/example/Local_Git/configen)/Check { test: true }/TargetInner { name: "configen", doc: true, ..: with_path("/Users/example/Local_Git/configen/src/main.rs", Edition2021) }
+   0.202376042s  INFO prepare_target{force=false package_id=configen v0.1.0 (/Users/example/Local_Git/configen) target="configen"}: cargo::core::compiler::fingerprint:     err: failed to read `/Users/example/Local_Git/configen/target/debug/.fingerprint/configen-3a6395452fba90cf/test-bin-configen`
+
+Caused by:
+    No such file or directory (os error 2)
+
+Stack backtrace:
+   0: <std::backtrace::Backtrace>::create
+   1: cargo_util::paths::read_bytes
+   2: cargo_util::paths::read
+   3: cargo::core::compiler::fingerprint::_compare_old_fingerprint
+   4: cargo::core::compiler::fingerprint::prepare_target
+   5: cargo::core::compiler::compile
+   6: <cargo::core::compiler::build_runner::BuildRunner>::compile
+   7: cargo::ops::cargo_compile::compile_ws
+   8: cargo::ops::cargo_compile::compile_with_exec
+   9: cargo::ops::cargo_compile::compile
+  10: cargo::commands::check::exec
+  11: <cargo::cli::Exec>::exec
+  12: cargo::main
+  13: std::sys::backtrace::__rust_begin_short_backtrace::<fn(), ()>
+  14: std::rt::lang_start::<()>::{closure#0}
+  15: std::rt::lang_start_internal
+  16: _main
+   0.202879083s  INFO prepare_target{force=false package_id=configen v0.1.0 (/Users/example/Local_Git/configen) target="io_test"}: cargo::core::compiler::fingerprint: fingerprint error for configen v0.1.0 (/Users/example/Local_Git/configen)/Check { test: true }/TargetInner { kind: "test", name: "io_test", benched: false, ..: with_path("/Users/example/Local_Git/configen/tests/io_test.rs", Edition2021) }
+   0.202884167s  INFO prepare_target{force=false package_id=configen v0.1.0 (/Users/example/Local_Git/configen) target="io_test"}: cargo::core::compiler::fingerprint:     err: failed to read `/Users/example/Local_Git/configen/target/debug/.fingerprint/configen-820acfbddc2b022b/test-integration-test-io_test`
+
+Caused by:
+    No such file or directory (os error 2)
+
+Stack backtrace:
+   0: <std::backtrace::Backtrace>::create
+   1: cargo_util::paths::read_bytes
+   2: cargo_util::paths::read
+   3: cargo::core::compiler::fingerprint::_compare_old_fingerprint
+   4: cargo::core::compiler::fingerprint::prepare_target
+   5: cargo::core::compiler::compile
+   6: <cargo::core::compiler::build_runner::BuildRunner>::compile
+   7: cargo::ops::cargo_compile::compile_ws
+   8: cargo::ops::cargo_compile::compile_with_exec
+   9: cargo::ops::cargo_compile::compile
+  10: cargo::commands::check::exec
+  11: <cargo::cli::Exec>::exec
+  12: cargo::main
+  13: std::sys::backtrace::__rust_begin_short_backtrace::<fn(), ()>
+  14: std::rt::lang_start::<()>::{closure#0}
+  15: std::rt::lang_start_internal
+  16: _main
+   0.203393167s  INFO prepare_target{force=false package_id=configen v0.1.0 (/Users/example/Local_Git/configen) target="schema_test"}: cargo::core::compiler::fingerprint: fingerprint error for configen v0.1.0 (/Users/example/Local_Git/configen)/Check { test: true }/TargetInner { kind: "test", name: "schema_test", benched: false, ..: with_path("/Users/example/Local_Git/configen/tests/schema_test.rs", Edition2021) }
+   0.203398042s  INFO prepare_target{force=false package_id=configen v0.1.0 (/Users/example/Local_Git/configen) target="schema_test"}: cargo::core::compiler::fingerprint:     err: failed to read `/Users/example/Local_Git/configen/target/debug/.fingerprint/configen-fd279a47f17a89bb/test-integration-test-schema_test`
+
+Caused by:
+    No such file or directory (os error 2)
+
+Stack backtrace:
+   0: <std::backtrace::Backtrace>::create
+   1: cargo_util::paths::read_bytes
+   2: cargo_util::paths::read
+   3: cargo::core::compiler::fingerprint::_compare_old_fingerprint
+   4: cargo::core::compiler::fingerprint::prepare_target
+   5: cargo::core::compiler::compile
+   6: <cargo::core::compiler::build_runner::BuildRunner>::compile
+   7: cargo::ops::cargo_compile::compile_ws
+   8: cargo::ops::cargo_compile::compile_with_exec
+   9: cargo::ops::cargo_compile::compile
+  10: cargo::commands::check::exec
+  11: <cargo::cli::Exec>::exec
+  12: cargo::main
+  13: std::sys::backtrace::__rust_begin_short_backtrace::<fn(), ()>
+  14: std::rt::lang_start::<()>::{closure#0}
+  15: std::rt::lang_start_internal
+  16: _main
+   0.203898667s  INFO prepare_target{force=false package_id=configen v0.1.0 (/Users/example/Local_Git/configen) target="state_test"}: cargo::core::compiler::fingerprint: fingerprint error for configen v0.1.0 (/Users/example/Local_Git/configen)/Check { test: true }/TargetInner { kind: "test", name: "state_test", benched: false, ..: with_path("/Users/example/Local_Git/configen/tests/state_test.rs", Edition2021) }
+   0.203903458s  INFO prepare_target{force=false package_id=configen v0.1.0 (/Users/example/Local_Git/configen) target="state_test"}: cargo::core::compiler::fingerprint:     err: failed to read `/Users/example/Local_Git/configen/target/debug/.fingerprint/configen-54cd177da839413a/test-integration-test-state_test`
+
+Caused by:
+    No such file or directory (os error 2)
+
+Stack backtrace:
+   0: <std::backtrace::Backtrace>::create
+   1: cargo_util::paths::read_bytes
+   2: cargo_util::paths::read
+   3: cargo::core::compiler::fingerprint::_compare_old_fingerprint
+   4: cargo::core::compiler::fingerprint::prepare_target
+   5: cargo::core::compiler::compile
+   6: <cargo::core::compiler::build_runner::BuildRunner>::compile
+   7: cargo::ops::cargo_compile::compile_ws
+   8: cargo::ops::cargo_compile::compile_with_exec
+   9: cargo::ops::cargo_compile::compile
+  10: cargo::commands::check::exec
+  11: <cargo::cli::Exec>::exec
+  12: cargo::main
+  13: std::sys::backtrace::__rust_begin_short_backtrace::<fn(), ()>
+  14: std::rt::lang_start::<()>::{closure#0}
+  15: std::rt::lang_start_internal
+  16: _main
+    Checking font-kit v0.14.3
+    Checking configen v0.1.0 (/Users/example/Local_Git/configen)
+error: could not compile `configen` (lib) due to 3 previous errors
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `configen` (lib test) due to 3 previous errors; 1 warning emitted

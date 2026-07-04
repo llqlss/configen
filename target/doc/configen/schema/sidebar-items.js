@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_WINDOW"],"enum":["ConfigType"],"fn":["deduplicate_keys","default_schema","parse_schema","validate_item","validate_window"],"struct":["ConfigItem","ConfigSchema","WindowConfig"]};

@@ -1,4 +1,5 @@
 use configen::app::ConfigApp;
+use configen::fonts::install_cjk;
 use configen::schema::validate_window;
 
 fn main() -> eframe::Result<()> {
@@ -15,6 +16,10 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Configen",
         options,
-        Box::new(|_cc| Ok(Box::new(app))),
+        Box::new(|cc| {
+            // 在 ctx 创建后、首次渲染前设置 CJK 字体
+            install_cjk(&cc.egui_ctx);
+            Ok(Box::new(app))
+        }),
     )
 }
