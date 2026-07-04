@@ -65,8 +65,8 @@ pub fn load_schema() -> (ConfigSchema, SchemaSource) {
             }
         }
     } else {
-        eprintln!(
-            "[configen] 未找到 schema.json（已尝试 {} 个位置），使用内置默认",
+        info!(
+            "未找到 schema.json（已尝试 {} 个位置），使用内置默认",
             tried.len()
         );
     }
