@@ -1,4 +1,4 @@
-use crate::log;
+use crate::info;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -311,7 +311,7 @@ pub fn parse_schema(raw: &str) -> ConfigSchema {
     let mut schema: ConfigSchema = match serde_json::from_str(raw) {
         Ok(s) => s,
         Err(e) => {
-            log::info!("schema 解析失败: {e}，使用内置默认");
+            info!("schema 解析失败: {e}，使用内置默认");
             return default_schema();
         }
     };

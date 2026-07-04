@@ -15,7 +15,7 @@
 
 use std::sync::Arc;
 use std::time::Instant;
-use crate::log;
+use crate::info;
 
 use eframe::egui::{Context, FontData, FontDefinitions, FontFamily};
 use font_kit::{
@@ -47,7 +47,7 @@ fn try_load_stheiti_fast_path() -> Option<Arc<Vec<u8>>> {
     let t0 = Instant::now();
     match std::fs::read(STHEITI_TTC) {
         Ok(bytes) if !bytes.is_empty() => {
-            log::info!(
+            info!(
                 "macOS 快速路径命中: STHeiti Medium.ttc face {FACE_INDEX} (Heiti SC Medium, {} bytes, {:?})",
                 bytes.len(),
                 t0.elapsed()
@@ -55,11 +55,11 @@ fn try_load_stheiti_fast_path() -> Option<Arc<Vec<u8>>> {
             Some(Arc::new(bytes))
         }
         Ok(_) => {
-            log::info!("macOS 快速路径读到空文件，fallback 到 font-kit");
+            info!("macOS 快速路径读到空文件，fallback 到 font-kit");
             None
         }
         Err(e) => {
-            log::info!("macOS 快速路径失败 ({e})，fallback 到 font-kit");
+            info!("macOS 快速路径失败 ({e})，fallback 到 font-kit");
             None
         }
     }
@@ -124,13 +124,13 @@ pub fn build_cjk_font_definitions() -> FontDefinitions {
                     .font_data
                     .insert(name.clone(), Arc::new(FontData::from_owned((*bytes).clone())));
                 inserted.push(name.clone());
-                log::info!("CJK 字体命中: {real} ({} bytes)", bytes.len());
+                info!("CJK 字体命中: {real} ({} bytes)", bytes.len());
             }
         }
     }
 
     if inserted.is_empty() {
-        log::info!(
+        info!(
             "警告：未找到 CJK 字体（已尝试 {} 个候选），中文 label 可能显示为方块",
             cjk_families().len()
         );
@@ -144,7 +144,7 @@ pub fn build_cjk_font_definitions() -> FontDefinitions {
     if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
         mono.extend(inserted.iter().cloned());
     }
-    log::info!("CJK 字体已构建（{} 个 fallback）", inserted.len());
+    info!("CJK 字体已构建（{} 个 fallback）", inserted.len());
     fonts
 }
 

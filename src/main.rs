@@ -1,8 +1,14 @@
+use std::time::Instant;
+
 use configen::app::ConfigApp;
+use configen::info;
 use configen::schema::{effective_title, validate_window};
 
 fn main() -> eframe::Result<()> {
+    let t_total = Instant::now();
     let app = ConfigApp::new();
+    info!("总启动耗时: {:?}", t_total.elapsed());
+
     let size = validate_window(app.schema.window);
     let title = effective_title(&app.schema).to_string();
 

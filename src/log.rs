@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 static QUIET: OnceLock<bool> = OnceLock::new();
 
-pub(crate) fn is_quiet() -> bool {
+pub fn is_quiet() -> bool {
     *QUIET.get_or_init(|| {
         std::env::var("CONFIGEN_QUIET")
             .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
@@ -18,6 +18,7 @@ pub(crate) fn is_quiet() -> bool {
     })
 }
 
+#[macro_export]
 macro_rules! info {
     ($($arg:tt)*) => {{
         if !$crate::log::is_quiet() {
@@ -26,4 +27,3 @@ macro_rules! info {
     }};
 }
 
-pub(crate) use info;
