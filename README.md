@@ -68,6 +68,7 @@ cargo run --release
 
 支持的 `type`：`boolean` / `string_enum` / `number` / `integer` / `string`。
 `string_enum` 必须有非空 `options`，且 `default` 必须在其中。
+`string` 可加 `"multiline": true` 切换多行编辑框（适合大段文本/模板）。
 
 非法项会被丢弃并打印警告到 stderr；其余项继续加载。
 

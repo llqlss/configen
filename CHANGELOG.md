@@ -13,7 +13,8 @@
 - 亮/暗主题切换（状态栏按钮）
 - 「重置全部」按钮 + Cmd+Shift+R 快捷键
 - `CONFIGEN_QUIET=1` 环境变量抑制启动期日志
-- 单元测试加固（schema 29→49, state 13→21）
+- 单元测试加固（schema 29→52, state 13→21）
+- `string` 类型支持 `multiline` 字段（多行编辑框）
 - 打包成 macOS .app（`make app`）
 - GitHub Actions CI（test + bundle）
 
