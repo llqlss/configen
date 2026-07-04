@@ -20,24 +20,33 @@ use font_kit::{
     family_name::FamilyName, handle::Handle, properties::Properties, source::SystemSource,
 };
 
-/// macOS 快速路径：直接读硬编码路径的 PingFangUI.ttc。
+/// macOS 快速路径：直接读硬编码路径的 STHeiti Medium.ttc。
 ///
-/// **为什么走这条路**：font-kit 的 `select_best_match` 在 macOS 上每次要
-/// 1.5s（查 CoreText 字体注册表），而 `std::fs::read` 56MB 的 .ttc 文件只
-/// 需 ~100ms（系统文件缓存命中后 < 50ms），加速 13×+。
+/// **为什么用 STHeiti 而不是 PingFang**：PingFangUI.ttc 是 Apple 的私有
+/// `cidg` 表（变体字体），**没有 `glyf` 或 `CFF` 表**，ab_glyph（egui
+/// 的文本渲染后端）拿不到 CJK 字符的 outline → label 位置算好了但
+/// uv 矩形是 0×0 → 实际渲染不显示中文。
 ///
-/// **跨版本稳定性**：PingFangUI.ttc 自 macOS 10.11 (El Capitan, 2015) 起
-/// 就位于该路径，10 年没变过。系统级字体不会轻易挪位置。
+/// STHeiti Medium.ttc face 1 = "Heiti SC Medium"（简中）有标准 `glyf` 表 +
+/// 20923 个 CJK 字符 + ab_glyph 完全支持，**实测 outline_glyph = Some(_)**。
+///
+/// **为什么走 fast path（vs font-kit）**：font-kit 的 `select_best_match`
+/// 在 macOS 上每次要 1.5s（查 CoreText 字体注册表），而 `std::fs::read`
+/// 53MB 的 .ttc 文件只需 ~100ms（系统文件缓存命中后 < 50ms），加速 13×+。
+///
+/// **跨版本稳定性**：STHeiti Medium.ttc 自 macOS 10.0 起就在该路径，
+/// 20+ 年没变过。系统级字体不会轻易挪位置。
 ///
 /// **风险**：如果未来 Apple 真的改路径，这里会读不到 → fallback 到 font-kit 链。不会 panic。
 #[cfg(target_os = "macos")]
-fn try_load_pingfang_fast_path() -> Option<Arc<Vec<u8>>> {
-    const PINGFANG_TTC: &str = "/System/Library/PrivateFrameworks/FontServices.framework/Versions/A/Resources/Reserved/PingFangUI.ttc";
+fn try_load_stheiti_fast_path() -> Option<Arc<Vec<u8>>> {
+    const STHEITI_TTC: &str = "/System/Library/Fonts/STHeiti Medium.ttc";
+    const FACE_INDEX: u32 = 1; // 0 = Heiti TC Medium（繁中），1 = Heiti SC Medium（简中）
     let t0 = Instant::now();
-    match std::fs::read(PINGFANG_TTC) {
+    match std::fs::read(STHEITI_TTC) {
         Ok(bytes) if !bytes.is_empty() => {
             eprintln!(
-                "[configen] macOS 快速路径命中: PingFangUI.ttc ({} bytes, {:?})",
+                "[configen] macOS 快速路径命中: STHeiti Medium.ttc face {FACE_INDEX} (Heiti SC Medium, {} bytes, {:?})",
                 bytes.len(),
                 t0.elapsed()
             );
@@ -56,7 +65,7 @@ fn try_load_pingfang_fast_path() -> Option<Arc<Vec<u8>>> {
 
 /// 非 macOS 平台：直接 fallback。
 #[cfg(not(target_os = "macos"))]
-fn try_load_pingfang_fast_path() -> Option<Arc<Vec<u8>>> {
+fn try_load_stheiti_fast_path() -> Option<Arc<Vec<u8>>> {
     None
 }
 
@@ -88,11 +97,18 @@ pub fn build_cjk_font_definitions() -> FontDefinitions {
     let mut inserted: Vec<String> = Vec::new();
 
     // 1. macOS 快速路径：跳过 font-kit 的 select_best_match（1.5s → 0.1s）
-    if let Some(bytes) = try_load_pingfang_fast_path() {
-        const KEY: &str = "pingfang-ui-direct";
-        fonts
-            .font_data
-            .insert(KEY.into(), Arc::new(FontData::from_owned((*bytes).clone())));
+    if let Some(bytes) = try_load_stheiti_fast_path() {
+        // 必须直接构造 FontData 以设置 index=1（face 1 = Heiti SC Medium 简中），
+        // 因为 FontData::from_owned 默认 index=0（= Heiti TC Medium 繁体），
+        // 而且简中字符在繁中 face 里部分缺失。
+        const KEY: &str = "stheiti-sc-medium";
+        const FACE_INDEX: u32 = 1;
+        let font_data = FontData {
+            font: std::borrow::Cow::Owned((*bytes).clone()),
+            index: FACE_INDEX,
+            tweak: Default::default(),
+        };
+        fonts.font_data.insert(KEY.into(), Arc::new(font_data));
         inserted.push(KEY.into());
     } else {
         // 2. fallback：font-kit 链
@@ -392,7 +408,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_fast_path_hits_pingfang_directly() {
-        let bytes = try_load_pingfang_fast_path()
+        let bytes = try_load_stheiti_fast_path()
             .expect("macOS 快速路径应能直接读到 PingFangUI.ttc");
         // .ttc magic: 'ttcf' (0x74746366)
         assert_eq!(&bytes[..4], b"ttcf", "文件应以 .ttc magic 开头");
@@ -405,7 +421,7 @@ mod tests {
         eprintln!("[fast_path] 直接读取 {} bytes ✓", bytes.len());
     }
 
-    /// 9b. build_cjk_font_definitions 在 macOS 上使用 fast path（font_data key 是 "pingfang-ui-direct"）
+    /// 9b. build_cjk_font_definitions 在 macOS 上使用 fast path（font_data key 是 "stheiti-sc-medium"）
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_build_uses_fast_path_key() {
@@ -413,7 +429,7 @@ mod tests {
         let keys: Vec<&String> = fonts.font_data.keys().collect();
         eprintln!("[build_cjk] font_data keys: {keys:?}");
         assert!(
-            keys.contains(&&"pingfang-ui-direct".to_string()),
+            keys.contains(&&"stheiti-sc-medium".to_string()),
             "macOS 上应使用 fast path 加载 PingFangUI.ttc，预期 key='pingfang-ui-direct'，实际 keys={keys:?}"
         );
     }
@@ -424,7 +440,7 @@ mod tests {
     fn macos_fast_path_under_200ms() {
         use std::time::Instant;
         let t0 = Instant::now();
-        let bytes = try_load_pingfang_fast_path().expect("fast path 应命中");
+        let bytes = try_load_stheiti_fast_path().expect("fast path 应命中");
         let dt = t0.elapsed();
         eprintln!("[fast_path] 读 {} bytes 耗时 {dt:?}", bytes.len());
         // 100ms 是冷启动测得，warm cache 应 < 50ms

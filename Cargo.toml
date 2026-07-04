@@ -14,7 +14,7 @@ rfd = "0.15"
 directories = "5"
 anyhow = "1"
 thiserror = "1"
-# font-kit：跨平台系统字体发现（macOS CoreText / Windows DirectWrite / Linux fontconfig）
+# font-kit：fallback 用（macOS 快速路径失败时回退到 font-kit 链）
 font-kit = "0.14"
 
 [dev-dependencies]
