@@ -7,7 +7,7 @@ JSON 驱动的桌面配置编辑器（Rust + egui）。读取 `schema.json` 动�
 - **实时保存**：控件变化 → 自动写 output 文件（150ms debounce）
 - **撤销/重做**：Cmd+Z / Cmd+Shift+Z（Windows 用 Ctrl+Z / Ctrl+Y），每字段最多 50 步
 - **右键菜单**：单字段「重置为默认」
-- **自动重载**：外部编辑器改 `schema.json` 后 UI 自动刷新（2s 检测一次）
+- **自动重载**：外部编辑器改 `schema.json` 后 UI 自动刷新（5s 检测一次）
 - **快捷键帮助**：按 `?` 弹出
 - **状态栏**：底部显示保存状态 + undo/redo 可用性
 - **CJK 字体**：启动时后台加载 STHeiti Medium.ttc（fast path ~10ms）
@@ -83,7 +83,7 @@ cargo run --release
 2. 立即写入一次（创建文件 + 应用 schema 中的 default 值）
 3. 打开窗口，显示配置项
 4. 控件变化 → 150ms debounce 后自动写盘
-5. 外部编辑 `schema.json` → 2s 内自动重载 UI
+5. 外部编辑 `schema.json` → 5s 内自动重载 UI
 6. 点 `open` → rfd 文件对话框选新路径 → 立即写一次到新路径
 
 ## 错误处理
