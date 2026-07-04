@@ -7,7 +7,7 @@ use crate::fonts::CjkFontLoader;
 use crate::io::{
     load_schema, write_output_from_cfg, SchemaSource,
 };
-use crate::schema::{validate_window, ConfigSchema, OutputConfig};
+use crate::schema::{ConfigSchema, OutputConfig};
 use crate::state::AppState;
 use crate::ui::render_item;
 
@@ -167,9 +167,10 @@ impl ConfigApp {
             }
             Err(e) => {
                 eprintln!("[configen] 自动保存失败 ({}): {e:?}", path.display());
-                // 不清 dirty，下次再试；显示错误 toast
                 self.show_toast(format!("保存失败：{e}"), ToastKind::Error);
-                self.dirty = false;
+                // BUG 修复：不清 dirty → 下次 update 走完 debounce 后自动重试
+                // （清 dirty 会让磁盘满 / 权限错 / 文件被锁 一次性失败后永远不再写，
+                //   用户后续修改再也不会落盘）。last_write 不更新，让 debounce 重置生效。
             }
         }
     }
@@ -297,8 +298,3 @@ impl eframe::App for ConfigApp {
     }
 }
 
-// 让 main 仍能复用 validate_window（不被编译器移除）
-#[allow(dead_code)]
-pub(crate) fn _link() {
-    let _ = validate_window(None);
-}

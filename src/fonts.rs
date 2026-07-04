@@ -363,8 +363,7 @@ mod tests {
         assert!(load_handle_bytes(&handle).is_none());
     }
 
-    /// 8. 核心：install_cjk + begin_pass 后，egui 能渲染中英文字符
-    /// （日/韩文不在支持范围内——用户主动声明只需中英）
+    /// 8. 核心：install_cjk + begin_pass 后，egui 能渲染中英文字符（日 / 韩文不在支持范围——用户主动声明只需中英）
     #[test]
     fn installed_font_supports_zh_en_glyphs() {
         let ctx = Context::default();
@@ -404,18 +403,18 @@ mod tests {
         assert!(has_cjk, "macOS 上 build_cjk_font_definitions 应至少返回 1 个字体");
     }
 
-    /// 9a. macOS 快速路径：直接命中硬编码路径，跳过 font-kit
+    /// 9a. macOS 快速路径：直接命中硬编码 STHeiti Medium.ttc face 1，跳过 font-kit
     #[cfg(target_os = "macos")]
     #[test]
-    fn macos_fast_path_hits_pingfang_directly() {
+    fn macos_fast_path_hits_stheiti_directly() {
         let bytes = try_load_stheiti_fast_path()
-            .expect("macOS 快速路径应能直接读到 PingFangUI.ttc");
+            .expect("macOS 快速路径应能直接读到 STHeiti Medium.ttc");
         // .ttc magic: 'ttcf' (0x74746366)
         assert_eq!(&bytes[..4], b"ttcf", "文件应以 .ttc magic 开头");
-        // PingFangUI.ttc 实测 56MB 左右
+        // STHeiti Medium.ttc 实测 53MB 左右
         assert!(
             bytes.len() > 10_000_000,
-            "PingFangUI.ttc 应 > 10MB（实际 {} bytes），否则可能读错文件",
+            "STHeiti Medium.ttc 应 > 10MB（实际 {} bytes），否则可能读错文件",
             bytes.len()
         );
         eprintln!("[fast_path] 直接读取 {} bytes ✓", bytes.len());
@@ -430,7 +429,7 @@ mod tests {
         eprintln!("[build_cjk] font_data keys: {keys:?}");
         assert!(
             keys.contains(&&"stheiti-sc-medium".to_string()),
-            "macOS 上应使用 fast path 加载 PingFangUI.ttc，预期 key='pingfang-ui-direct'，实际 keys={keys:?}"
+            "macOS 上应使用 fast path 加载 STHeiti Medium.ttc，预期 key='stheiti-sc-medium'，实际 keys={keys:?}"
         );
     }
 

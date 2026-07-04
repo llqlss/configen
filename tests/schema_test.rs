@@ -80,7 +80,7 @@ fn accept_number_finite() {
         key: "n".into(),
         label: "N".into(),
         r#type: ConfigType::Number,
-        default: serde_json::json!(3.14),
+        default: serde_json::json!(3.1),
         options: None,
     };
     assert!(validate_item(&item).is_ok());

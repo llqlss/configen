@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use configen::io::read_output;
-use configen::schema::{parse_schema, ConfigItem, ConfigType};
+use configen::schema::parse_schema;
 use configen::state::AppState;
 use serde_json::json;
 use tempfile::tempdir;
