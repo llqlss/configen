@@ -7,7 +7,7 @@
 ### Added
 - 撤销/重做（Cmd+Z / Cmd+Shift+Z，容量 50 步）
 - 右键菜单「重置为默认」单字段
-- 外部编辑 `schema.json` 自动重载（2s 检测 mtime）
+- 外部编辑 `schema.json` 自动重载（5s 检测 mtime）
 - 快捷键帮助 modal（按 `?` 弹）
 - 状态栏：保存状态 + undo/redo 可用性
 - 亮/暗主题切换（状态栏按钮）

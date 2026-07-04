@@ -226,10 +226,10 @@ impl ConfigApp {
         }
     }
 
-    /// 每 2s 检查一次 schema 文件 mtime；变了就重载 + toast 提示
+    /// 每 5s 检查一次 schema 文件 mtime；变了就重载 + toast 提示
     fn check_schema_reload(&mut self) {
-        // 节流：2s 一次
-        if self.last_schema_check.elapsed() < Duration::from_secs(2) {
+        // 节流：5s 一次（避免高频 stat 浪费 IO）
+        if self.last_schema_check.elapsed() < Duration::from_secs(5) {
             return;
         }
         self.last_schema_check = Instant::now();
