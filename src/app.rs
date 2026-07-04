@@ -59,6 +59,7 @@ pub enum ToastKind {
 
 impl ConfigApp {
     pub fn new() -> Self {
+        let t_start = Instant::now();
         let (schema, source) = load_schema();
         // 启动时若 output 文件存在，优先用其值（手动改 / 上次会话保留）；否则用 schema default
         let state = if let Some(cfg) = &schema.output {
@@ -121,6 +122,8 @@ impl ConfigApp {
         if output_path.is_some() {
             me.flush_if_dirty();
         }
+        // 输出启动耗时（dev 模式实测 ~2ms）
+        info!("ConfigApp::new() 总耗时: {:?}", t_start.elapsed());
         me
     }
 
