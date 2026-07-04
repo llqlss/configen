@@ -188,6 +188,10 @@ impl ConfigApp {
         }
         if let Some(path) = dlg.save_file() {
             self.output_path = Some(path.clone());
+            // 立即写一次到新路径：用户期待"点 open → 文件立刻被创建"
+            // 走 mark_dirty + debounce 150ms 后才写会有可感知的延迟。
+            // 重置 last_write 让 flush_if_dirty() 走完 if 分支直接写。
+            self.last_write = Instant::now() - WRITE_DEBOUNCE;
             self.mark_dirty();
             self.show_toast(
                 format!("输出已切换到 {}", path.display()),
