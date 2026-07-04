@@ -372,6 +372,32 @@ impl eframe::App for ConfigApp {
 
             ui.separator();
 
+            // 状态栏
+            ui.horizontal(|ui| {
+                if self.dirty {
+                    ui.label(
+                        egui::RichText::new("● 未保存")
+                            .color(egui::Color32::from_rgb(200, 150, 50))
+                            .small(),
+                    );
+                } else if let Some(p) = &self.output_path {
+                    ui.label(
+                        egui::RichText::new(format!("✓ 已保存到 {}", p.display()))
+                            .weak()
+                            .small(),
+                    );
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if self.undo_stack.can_undo() {
+                        ui.label(egui::RichText::new("可以撤销").weak().small());
+                    }
+                    if self.undo_stack.can_redo() {
+                        ui.label(egui::RichText::new("可以重做").weak().small());
+                    }
+                });
+            });
+            ui.separator();
+
             // 配置项
             egui::ScrollArea::vertical().show(ui, |ui| {
                 let items: Vec<_> = self.schema.configs.clone();
