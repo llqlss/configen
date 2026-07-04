@@ -150,28 +150,50 @@ pub fn read_output(path: &Path) -> Result<std::collections::HashMap<String, serd
 /// - Linux：尽力 `xdg-open <parent>`（多数发行版的文件管理器）
 ///
 /// 返回任何错误（命令找不到、IO 错误）让调用方用 toast 反馈。
+/// 在系统文件管理器中定位（reveal）一个路径。
+/// - macOS：`open -R <path>` —— Finder 中高亮选中（路径不存在时高亮最近父目录）
+/// - Windows：`explorer /select,<path>`
+/// - Linux：尽力 `xdg-open <parent>`（多数发行版的文件管理器）
+///
+/// 文件不存在时优雅退化：
+/// - macOS：仍然 `open -R`，Finder 会高亮最近存在的父目录
+/// - 其他：fallback 到父目录
+///
+/// 返回任何错误（命令找不到、IO 错误）让调用方用 toast 反馈。
 pub fn reveal_in_file_manager(path: &Path) -> Result<()> {
     if path.as_os_str().is_empty() {
         anyhow::bail!("路径为空");
     }
+    // path 不存在时退到父目录
+    let target = if path.exists() {
+        path
+    } else if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() && parent.exists() {
+            parent
+        } else {
+            path
+        }
+    } else {
+        path
+    };
     let (cmd, args): (&str, Vec<String>) = {
         #[cfg(target_os = "macos")]
         {
-            ("open", vec!["-R".into(), path.to_string_lossy().into_owned()])
+            ("open", vec!["-R".into(), target.to_string_lossy().into_owned()])
         }
         #[cfg(target_os = "windows")]
         {
             // explorer 需要完整路径，不能用 to_string_lossy 拿不规范的 Unicode
             (
                 "explorer",
-                vec![format!("/select,{}", path.display())],
+                vec![format!("/select,{}", target.display())],
             )
         }
         #[cfg(all(unix, not(target_os = "macos")))]
         {
             // Linux：reveal 父目录；用户需要再点一次进入
-            let target = path.parent().unwrap_or(path);
-            ("xdg-open", vec![target.to_string_lossy().into_owned()])
+            let final_target = target.parent().unwrap_or(target);
+            ("xdg-open", vec![final_target.to_string_lossy().into_owned()])
         }
     };
     let status = std::process::Command::new(cmd)
