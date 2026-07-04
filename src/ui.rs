@@ -23,7 +23,10 @@ fn render_bool(ui: &mut Ui, state: &mut AppState, item: &ConfigItem, on_change: 
         .get(&item.key)
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    if ui.checkbox(&mut b, &item.label).changed() {
+    // label 在左、checkbox 在右，与其他类型保持一致
+    // （Checkbox widget 自带的 label 画在勾选框右侧，破坏布局对齐）
+    ui.label(&item.label);
+    if ui.checkbox(&mut b, "").changed() {
         state.set(&item.key, Value::Bool(b));
         on_change();
     }
