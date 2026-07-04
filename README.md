@@ -130,3 +130,28 @@ cp schema.example.json schema.json
 cargo run --release
 # 启动后立即在当前目录看到 config.json
 ```
+
+## 架构（简化）
+
+```mermaid
+flowchart TB
+    A[main.rs] -->|load| B[ConfigApp::new]
+    B -->|load_schema| C[io::load_schema]
+    C -->|4级回退| D[schema.json]
+    C -->|失败| E[default_schema]
+    B -->|spawn| F[CjkFontLoader 后台]
+    F -->|9.5ms warm| G[STHeiti fast path]
+    B -->|State| H[AppState + UndoStack]
+    
+    A -->|run_native| I[eframe loop]
+    I -->|update 每帧| J[中央面板]
+    J -->|menu| K[File/Edit/View]
+    J -->|status bar| L[保存状态+撤销]
+    J -->|config items| M[render_item]
+    M -->|boolean/enum/number/integer/string| N[widget]
+    N -->|change| H
+    H -->|set_with_undo| H
+    I -->|150ms debounce| O[io::write_output]
+    I -->|5s check| P[schema mtime]
+    P -->|变了| C
+```
