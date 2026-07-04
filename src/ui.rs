@@ -84,8 +84,8 @@ fn render_string(ui: &mut Ui, state: &mut AppState, item: &ConfigItem, on_change
         .unwrap_or("")
         .to_string();
     let prev = s.clone();
-    let resp = ui.add(TextEdit::singleline(&mut s).hint_text(&item.label));
     ui.label(&item.label);
+    let resp = ui.add(TextEdit::singleline(&mut s).hint_text(&item.label));
     if s != prev {
         state.set(&item.key, Value::String(s));
         on_change();
