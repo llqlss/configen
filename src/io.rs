@@ -141,3 +141,43 @@ pub fn read_output(path: &Path) -> Result<std::collections::HashMap<String, serd
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect())
 }
+
+/// 在系统文件管理器中定位（reveal）一个路径。
+/// - macOS：`open -R <path>` —— Finder 中高亮选中（路径不存在时高亮最近父目录）
+/// - Windows：`explorer /select,<path>`
+/// - Linux：尽力 `xdg-open <parent>`（多数发行版的文件管理器）
+///
+/// 返回任何错误（命令找不到、IO 错误）让调用方用 toast 反馈。
+pub fn reveal_in_file_manager(path: &Path) -> Result<()> {
+    if path.as_os_str().is_empty() {
+        anyhow::bail!("路径为空");
+    }
+    let (cmd, args): (&str, Vec<String>) = {
+        #[cfg(target_os = "macos")]
+        {
+            ("open", vec!["-R".into(), path.to_string_lossy().into_owned()])
+        }
+        #[cfg(target_os = "windows")]
+        {
+            // explorer 需要完整路径，不能用 to_string_lossy 拿不规范的 Unicode
+            (
+                "explorer",
+                vec![format!("/select,{}", path.display())],
+            )
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            // Linux：reveal 父目录；用户需要再点一次进入
+            let target = path.parent().unwrap_or(path);
+            ("xdg-open", vec![target.to_string_lossy().into_owned()])
+        }
+    };
+    let status = std::process::Command::new(cmd)
+        .args(&args)
+        .status()
+        .with_context(|| format!("启动 {cmd} 失败"))?;
+    if !status.success() {
+        anyhow::bail!("{cmd} 退出码 {status:?}");
+    }
+    Ok(())
+}

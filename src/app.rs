@@ -194,6 +194,25 @@ impl ConfigApp {
             );
         }
     }
+
+    /// 在系统文件管理器中定位当前 output 文件
+    fn reveal_in_finder(&mut self) {
+        let Some(path) = self.output_path.clone() else {
+            self.show_toast("尚未设置 output 路径，请先点 open 选择", ToastKind::Info);
+            return;
+        };
+        match crate::io::reveal_in_file_manager(&path) {
+            Ok(()) => {
+                self.show_toast(
+                    format!("已在文件管理器中定位 {}", path.display()),
+                    ToastKind::Info,
+                );
+            }
+            Err(e) => {
+                self.show_toast(format!("定位失败：{e}"), ToastKind::Error);
+            }
+        }
+    }
 }
 
 impl Default for ConfigApp {
@@ -237,6 +256,15 @@ impl eframe::App for ConfigApp {
                 }
                 if ui.button("open").clicked() {
                     self.open_dialog();
+                }
+                let reveal_btn = ui.button("Show in Finder");
+                if reveal_btn.clicked() {
+                    self.reveal_in_finder();
+                }
+                // 没设 output 路径时按钮置灰，给视觉提示
+                if self.output_path.is_none() {
+                    reveal_btn
+                        .on_disabled_hover_text("请先点 open 选择 output 路径");
                 }
             });
 

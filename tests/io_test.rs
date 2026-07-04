@@ -139,3 +139,24 @@ fn load_schema_picks_env_var_path() {
     assert_eq!(schema.configs[0].key, "k");
     assert_eq!(schema.output.unwrap().path.to_str().unwrap(), "/tmp/foo.json");
 }
+
+#[test]
+fn reveal_in_file_manager_does_not_panic_for_existing_file() {
+    // 用一个肯定存在的路径（/tmp）
+    let p = std::path::PathBuf::from("/tmp");
+    // 不应 panic；macOS 上应成功；其他平台允许返回错误（不保证 GUI 工具）
+    let r = configen::io::reveal_in_file_manager(&p);
+    #[cfg(target_os = "macos")]
+    assert!(r.is_ok(), "macOS 上 reveal /tmp 应成功：{r:?}");
+    // 其他平台只断言"不 panic"
+    let _ = r;
+}
+
+#[test]
+fn reveal_in_file_manager_handles_nonexistent_path() {
+    // 不存在的路径：macOS 上 open -R 会落到最近父目录（仍然 ok）；
+    // 我们的实现接受这一点（不强行要求文件存在），但传一个空路径应返回错误
+    let p = std::path::PathBuf::from("");
+    let r = configen::io::reveal_in_file_manager(&p);
+    assert!(r.is_err(), "空路径应返回错误（无法 reveal）：{r:?}");
+}
