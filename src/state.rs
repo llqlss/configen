@@ -22,6 +22,28 @@ impl AppState {
         Self { values }
     }
 
+    /// 从 schema + overrides 重建：每个 schema item 的值取自 overrides（若类型匹配），
+    /// 否则回退 schema default。schema 中未声明的 override key 会被忽略。
+    /// **不会**自动写盘——调用方负责。
+    pub fn from_schema_with_overrides(
+        schema: &ConfigSchema,
+        overrides: &HashMap<String, serde_json::Value>,
+    ) -> Self {
+        use crate::schema::value_matches_item_type;
+        let mut values = HashMap::new();
+        for item in &schema.configs {
+            if validate_item(item).is_some() {
+                let v = overrides
+                    .get(&item.key)
+                    .filter(|v| value_matches_item_type(v, item))
+                    .cloned()
+                    .unwrap_or_else(|| item.default.clone());
+                values.insert(item.key.clone(), v);
+            }
+        }
+        Self { values }
+    }
+
     /// 重置：重新从 schema 的 default 重建
     pub fn reset(&mut self, schema: &ConfigSchema) {
         *self = Self::from_schema(schema);

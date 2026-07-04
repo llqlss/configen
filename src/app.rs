@@ -44,7 +44,36 @@ pub enum ToastKind {
 impl ConfigApp {
     pub fn new() -> Self {
         let (schema, source) = load_schema();
-        let state = AppState::from_schema(&schema);
+        // 启动时若 output 文件存在，优先用其值（手动改 / 上次会话保留）；否则用 schema default
+        let state = if let Some(cfg) = &schema.output {
+            if cfg.path.is_file() {
+                match crate::io::read_output(&cfg.path) {
+                    Ok(overrides) => {
+                        eprintln!(
+                            "[configen] 从 {} 读取已有 values（{} 个 key）",
+                            cfg.path.display(),
+                            overrides.len()
+                        );
+                        AppState::from_schema_with_overrides(&schema, &overrides)
+                    }
+                    Err(e) => {
+                        eprintln!(
+                            "[configen] 读取 {} 失败: {e}，使用 schema default",
+                            cfg.path.display()
+                        );
+                        AppState::from_schema(&schema)
+                    }
+                }
+            } else {
+                eprintln!(
+                    "[configen] output 文件不存在（{}），使用 schema default 初始化",
+                    cfg.path.display()
+                );
+                AppState::from_schema(&schema)
+            }
+        } else {
+            AppState::from_schema(&schema)
+        };
         let output_path = schema.output.as_ref().map(|o| o.path.clone());
         if let Some(p) = &output_path {
             eprintln!("[configen] 默认 output 路径: {}", p.display());

@@ -124,3 +124,20 @@ pub fn write_output_from_cfg(
 ) -> Result<()> {
     write_output(&cfg.path, schema, state, cfg.create_parents)
 }
+
+/// 从 output 文件读出已存在的 values（HashMap）。
+/// 顶层必须是 object；非 object 返回错误。
+/// **不**校验 key 是否在 schema 中——由调用方（from_schema_with_overrides）过滤。
+pub fn read_output(path: &Path) -> Result<std::collections::HashMap<String, serde_json::Value>> {
+    let raw = fs::read_to_string(path)
+        .with_context(|| format!("读取 {} 失败", path.display()))?;
+    let v: serde_json::Value =
+        serde_json::from_str(&raw).context("解析 output JSON 失败")?;
+    let obj = v
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("output 顶层必须是 object"))?;
+    Ok(obj
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect())
+}

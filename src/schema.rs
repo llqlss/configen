@@ -116,6 +116,24 @@ pub fn validate_item(item: &ConfigItem) -> Option<()> {
     }
 }
 
+/// 校验某个 value 是否与 item 的 type 兼容（type + options）。
+/// 用于启动时从 output.json 加载已有 values：类型不匹配的 key 回退 default。
+pub fn value_matches_item_type(value: &serde_json::Value, item: &ConfigItem) -> bool {
+    if !matches_type(value, item.r#type, item.options.as_deref()) {
+        return false;
+    }
+    if item.r#type == ConfigType::StringEnum {
+        // matches_type 已检查类型，但还需检查 value ∈ options
+        if let Some(s) = value.as_str() {
+            if let Some(opts) = &item.options {
+                return opts.iter().any(|o| o == s);
+            }
+        }
+        return false;
+    }
+    true
+}
+
 fn matches_type(
     value: &serde_json::Value,
     ty: ConfigType,
