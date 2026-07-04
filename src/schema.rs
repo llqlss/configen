@@ -65,12 +65,23 @@ pub const DEFAULT_WINDOW: WindowConfig = WindowConfig {
     height: 460.0,
 };
 
-/// 内置默认 schema
+/// 内置默认 schema：与仓库根 `schema.example.json` 完全对齐。
+///
+/// 设计目的：让"模版"和"内置回退"等价。
+///   - 用户首次体验：`cp schema.example.json schema.json && cargo run` → 与内置默认行为一致
+///   - 用户删了 schema.json：自动回退到这份内容，UI 立刻能展示 5 种类型
+///
+/// 同步维护规则（见 docs/superpowers/specs/2026-07-04-configen-design.md §5.2）：
+///   - 增加了新 `type` / 新顶层字段 → 同步更新本函数和 `schema.example.json`
+///   - 改了 `schema.example.json` 的 label / key / default → 同步更新本函数
 pub fn default_schema() -> ConfigSchema {
     ConfigSchema {
-        title: None,
-        window: Some(DEFAULT_WINDOW),
-        output: None,
+        title: Some("标题名称".to_string()),
+        window: Some(WindowConfig { width: 600.0, height: 500.0 }),
+        output: Some(OutputConfig {
+            path: PathBuf::from("~/default_config.json"),
+            create_parents: true,
+        }),
         configs: vec![
             ConfigItem {
                 key: "enable_logging".into(),
@@ -90,6 +101,27 @@ pub fn default_schema() -> ConfigSchema {
                     "warn".into(),
                     "error".into(),
                 ]),
+            },
+            ConfigItem {
+                key: "max_connections".into(),
+                label: "最大连接数".into(),
+                r#type: ConfigType::Integer,
+                default: serde_json::json!(100),
+                options: None,
+            },
+            ConfigItem {
+                key: "timeout_secs".into(),
+                label: "超时(秒)".into(),
+                r#type: ConfigType::Number,
+                default: serde_json::json!(30.5),
+                options: None,
+            },
+            ConfigItem {
+                key: "api_token".into(),
+                label: "API Token".into(),
+                r#type: ConfigType::String,
+                default: serde_json::json!(""),
+                options: None,
             },
         ],
     }

@@ -114,8 +114,9 @@ fn load_schema_uses_default_when_no_file() {
     }
 
     assert!(matches!(source, SchemaSource::Builtin));
-    assert_eq!(schema.configs.len(), 2);
-    assert!(schema.output.is_none(), "内置默认 schema 不应有 output");
+    // 默认 schema 现在跟 schema.example.json 对齐：5 项 + output
+    assert_eq!(schema.configs.len(), 5);
+    assert!(schema.output.is_some(), "内置默认 schema 应该有 output path");
 }
 
 #[test]

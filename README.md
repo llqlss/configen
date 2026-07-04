@@ -23,7 +23,7 @@ cargo run --release
 3. 可执行文件同目录的 `schema.json`
 4. `~/configen/schema.json`
 
-全部未找到或解析失败 → 使用内置默认 schema（启用日志 / 日志级别）。
+全部未找到或解析失败 → 使用内置默认 schema（与 `schema.example.json` 模版一致：5 种类型 + 自定义窗口 + output 路径）。
 
 ## Schema 格式
 

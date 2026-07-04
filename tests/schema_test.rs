@@ -2,10 +2,16 @@ use configen::schema::*;
 
 #[test]
 fn default_schema_is_valid() {
+    // 与 schema.example.json + 设计文档 §5.2 同步：5 种类型全覆盖 + window + output + title
     let s = default_schema();
-    assert_eq!(s.configs.len(), 2);
-    assert!(validate_item(&s.configs[0]).is_ok());
-    assert!(validate_item(&s.configs[1]).is_ok());
+    assert_eq!(s.configs.len(), 5);
+    for item in &s.configs {
+        assert!(validate_item(item).is_ok(), "项 {:?} 校验失败", item.key);
+    }
+    // 顶层字段也有回退
+    assert!(s.title.is_some(), "默认 schema 应该有 title");
+    assert!(s.window.is_some(), "默认 schema 应该有 window");
+    assert!(s.output.is_some(), "默认 schema 应该有 output path");
 }
 
 #[test]
@@ -46,11 +52,14 @@ fn reject_string_enum_default_not_in_options() {
 
 #[test]
 fn reject_unknown_type() {
+    // 未知 type 让整个 JSON 反序列化失败 → parse_schema 回退到 default_schema()。
+    // 断言用 default_schema().configs.len() 跟默认 schema 长度解耦，
+    // 默认改 N 项这里也不用动。
     let raw = r#"{"configs":[
         {"key":"x","label":"X","type":"foo","default":1}
     ]}"#;
     let s = parse_schema(raw);
-    assert_eq!(s.configs.len(), 2);
+    assert_eq!(s.configs.len(), default_schema().configs.len());
 }
 
 #[test]
