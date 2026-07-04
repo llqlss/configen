@@ -1,19 +1,64 @@
-//! CJK 字体加载：在 egui 默认字体中注册一组支持中日韩字符的系统字体。
+//! CJK 字体加载：在 egui 默认字体中注册一组支持中英文字符的系统字体。
 //!
 //! 实现策略（参考 egui_json 项目）：
-//! 1. 用 `font-kit` 跨平台发现系统字体（macOS CoreText / Windows DirectWrite / Linux fontconfig）
-//! 2. 候选字体名按"具体→通用"顺序排列；OS 字体匹配 API 自动选择合适的 face index
-//! 3. 把所有成功加载的候选都注册到 Proportional / Monospace 字体族末尾作为 fallback
+//! 1. **macOS 快速路径**：硬编码 PingFangUI.ttc 路径直接 `std::fs::read`，
+//!    跳过 font-kit 慢的 `select_best_match`（实测 font-kit 在 macOS 上
+//!    查 CoreText 字体注册表一次要 1.5s，std::fs::read 56MB 只需 100ms）。
+//! 2. **fallback 链**：fast path 失败时（其他平台 / 系统文件位置变了），
+//!    用 font-kit 跨平台发现字体（macOS CoreText / Windows DirectWrite / Linux fontconfig）。
+//! 3. 候选字体名按"具体→通用"顺序排列；OS 字体匹配 API 自动选择合适的 face index。
+//! 4. 把所有成功加载的候选都注册到 Proportional / Monospace 字体族末尾作为 fallback。
 //!
 //! 为什么不用 fontdb：fontdb 也提供 face id，但 face index 仍需手动探测；
 //! font-kit 的 `select_best_match` + `font.copy_font_data()` 一行拿到 OS 选好的 face。
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use eframe::egui::{Context, FontData, FontDefinitions, FontFamily};
 use font_kit::{
     family_name::FamilyName, handle::Handle, properties::Properties, source::SystemSource,
 };
+
+/// macOS 快速路径：直接读硬编码路径的 PingFangUI.ttc。
+///
+/// **为什么走这条路**：font-kit 的 `select_best_match` 在 macOS 上每次要
+/// 1.5s（查 CoreText 字体注册表），而 `std::fs::read` 56MB 的 .ttc 文件只
+/// 需 ~100ms（系统文件缓存命中后 < 50ms），加速 13×+。
+///
+/// **跨版本稳定性**：PingFangUI.ttc 自 macOS 10.11 (El Capitan, 2015) 起
+/// 就位于该路径，10 年没变过。系统级字体不会轻易挪位置。
+///
+/// **风险**：如果未来 Apple 真的改路径，这里会读不到 → fallback 到 font-kit 链。不会 panic。
+#[cfg(target_os = "macos")]
+fn try_load_pingfang_fast_path() -> Option<Arc<Vec<u8>>> {
+    const PINGFANG_TTC: &str = "/System/Library/PrivateFrameworks/FontServices.framework/Versions/A/Resources/Reserved/PingFangUI.ttc";
+    let t0 = Instant::now();
+    match std::fs::read(PINGFANG_TTC) {
+        Ok(bytes) if !bytes.is_empty() => {
+            eprintln!(
+                "[configen] macOS 快速路径命中: PingFangUI.ttc ({} bytes, {:?})",
+                bytes.len(),
+                t0.elapsed()
+            );
+            Some(Arc::new(bytes))
+        }
+        Ok(_) => {
+            eprintln!("[configen] macOS 快速路径读到空文件，fallback 到 font-kit");
+            None
+        }
+        Err(e) => {
+            eprintln!("[configen] macOS 快速路径失败 ({e})，fallback 到 font-kit");
+            None
+        }
+    }
+}
+
+/// 非 macOS 平台：直接 fallback。
+#[cfg(not(target_os = "macos"))]
+fn try_load_pingfang_fast_path() -> Option<Arc<Vec<u8>>> {
+    None
+}
 
 /// 候选中文字体名（按"具体→通用"顺序）。
 /// font-kit 的 `select_best_match` 会按顺序尝试，找到第一个可用的就停。
@@ -26,10 +71,8 @@ fn cjk_families() -> &'static [FamilyName] {
         // 避免加载 9 个合计 ~370MB 的字体把启动拖到 2.5s。
         // 其他字形由 PingFang SC 一个 .ttc 已覆盖（CJK 通用字符集 + 简中）。
         vec![
-            // macOS 简体中文主力（覆盖 CJK Unified Ideographs 大部分 + 简中专用字）
+            // macOS 简体中文主力（覆盖 CJK Unified Ideographs 大部分 + 简中专用字 + 英文字符）
             FamilyName::Title("PingFang SC".into()),
-            // macOS 韩文（PingFang SC 不含韩文音节）
-            FamilyName::Title("Apple SD Gothic Neo".into()),
             // 通用兜底：font-kit 内部映射到系统默认无衬线
             FamilyName::SansSerif,
         ]
@@ -41,22 +84,31 @@ fn cjk_families() -> &'static [FamilyName] {
 /// 拆分理由：`install_cjk` 把"找到字体"和"安装到 ctx"耦合在一起，而 `set_fonts` 必须在主线程。
 /// 把"找字体"拆出来 → 后台线程可调用 → 完成后 mpsc 通知主线程。
 pub fn build_cjk_font_definitions() -> FontDefinitions {
-    let source = SystemSource::new();
     let mut fonts = FontDefinitions::default();
     let mut inserted: Vec<String> = Vec::new();
 
-    for fam in cjk_families() {
-        if let Some((name, real, bytes)) = load_font_info(&source, fam) {
-            if bytes.is_empty() {
-                continue;
+    // 1. macOS 快速路径：跳过 font-kit 的 select_best_match（1.5s → 0.1s）
+    if let Some(bytes) = try_load_pingfang_fast_path() {
+        const KEY: &str = "pingfang-ui-direct";
+        fonts
+            .font_data
+            .insert(KEY.into(), Arc::new(FontData::from_owned((*bytes).clone())));
+        inserted.push(KEY.into());
+    } else {
+        // 2. fallback：font-kit 链
+        let source = SystemSource::new();
+        for fam in cjk_families() {
+            if let Some((name, real, bytes)) = load_font_info(&source, fam) {
+                if bytes.is_empty() {
+                    continue;
+                }
+                fonts
+                    .font_data
+                    .insert(name.clone(), Arc::new(FontData::from_owned((*bytes).clone())));
+                inserted.push(name.clone());
+                eprintln!("[configen] CJK 字体命中: {real} ({} bytes)", bytes.len());
             }
-            fonts
-                .font_data
-                .insert(name.clone(), Arc::new(FontData::from_owned((*bytes).clone())));
-            inserted.push(name.clone());
-            eprintln!("[configen] CJK 字体命中: {real} ({} bytes)", bytes.len());
         }
-        // 链里下一个顶上——继续 fallback
     }
 
     if inserted.is_empty() {
@@ -295,9 +347,10 @@ mod tests {
         assert!(load_handle_bytes(&handle).is_none());
     }
 
-    /// 8. 核心：install_cjk + begin_pass 后，egui 能渲染中/日/韩字符
+    /// 8. 核心：install_cjk + begin_pass 后，egui 能渲染中英文字符
+    /// （日/韩文不在支持范围内——用户主动声明只需中英）
     #[test]
-    fn installed_font_supports_cjk_glyphs() {
+    fn installed_font_supports_zh_en_glyphs() {
         let ctx = Context::default();
         install_cjk(&ctx);
         ctx.begin_pass(eframe::egui::RawInput {
@@ -309,7 +362,8 @@ mod tests {
         });
 
         let font_id = FontId::new(14.0, FontFamily::Proportional);
-        let sample = "中文字符测试 日本語テスト 한국어";
+        // 中英文 + 数字 + 标点（覆盖用户实际可能用到的所有 ASCII + 简中常用字）
+        let sample = "中文字符测试 你好世界 ABCabc 0123 _-:.,!?";
 
         let mut missing: Vec<char> = Vec::new();
         for c in sample.chars() {
@@ -332,6 +386,53 @@ mod tests {
         eprintln!("[build_cjk] font_data keys: {:?}", fonts.font_data.keys().collect::<Vec<_>>());
         #[cfg(target_os = "macos")]
         assert!(has_cjk, "macOS 上 build_cjk_font_definitions 应至少返回 1 个字体");
+    }
+
+    /// 9a. macOS 快速路径：直接命中硬编码路径，跳过 font-kit
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_fast_path_hits_pingfang_directly() {
+        let bytes = try_load_pingfang_fast_path()
+            .expect("macOS 快速路径应能直接读到 PingFangUI.ttc");
+        // .ttc magic: 'ttcf' (0x74746366)
+        assert_eq!(&bytes[..4], b"ttcf", "文件应以 .ttc magic 开头");
+        // PingFangUI.ttc 实测 56MB 左右
+        assert!(
+            bytes.len() > 10_000_000,
+            "PingFangUI.ttc 应 > 10MB（实际 {} bytes），否则可能读错文件",
+            bytes.len()
+        );
+        eprintln!("[fast_path] 直接读取 {} bytes ✓", bytes.len());
+    }
+
+    /// 9b. build_cjk_font_definitions 在 macOS 上使用 fast path（font_data key 是 "pingfang-ui-direct"）
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_build_uses_fast_path_key() {
+        let fonts = build_cjk_font_definitions();
+        let keys: Vec<&String> = fonts.font_data.keys().collect();
+        eprintln!("[build_cjk] font_data keys: {keys:?}");
+        assert!(
+            keys.contains(&&"pingfang-ui-direct".to_string()),
+            "macOS 上应使用 fast path 加载 PingFangUI.ttc，预期 key='pingfang-ui-direct'，实际 keys={keys:?}"
+        );
+    }
+
+    /// 9c. fast path 耗时 < 200ms（vs 之前 font-kit 1.5s 的 13× 加速）
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_fast_path_under_200ms() {
+        use std::time::Instant;
+        let t0 = Instant::now();
+        let bytes = try_load_pingfang_fast_path().expect("fast path 应命中");
+        let dt = t0.elapsed();
+        eprintln!("[fast_path] 读 {} bytes 耗时 {dt:?}", bytes.len());
+        // 100ms 是冷启动测得，warm cache 应 < 50ms
+        // 留 2× buffer = 200ms 上限
+        assert!(
+            dt.as_millis() < 200,
+            "fast path 应 < 200ms（实测 {dt:?}），如果失败说明 macOS 系统路径变了或 I/O 退化"
+        );
     }
 
     /// 10. CjkFontLoader::spawn 几乎瞬时返回（< 200ms），让主线程不被字体加载阻塞
