@@ -101,6 +101,7 @@ strip = "symbols" # 剥离符号表（仍保留 panic 消息必要的 DWARF）
 # =============================================================================
 [package.metadata.bundle]
 name = "Configen"
+icon = ["icon/icon.icns"]
 identifier = "io.github.llq-emoji.configen"
 version = "0.1.0"
 copyright = "Copyright (c) 2026 llq"
