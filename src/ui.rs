@@ -2,23 +2,28 @@ use egui::{ComboBox, DragValue, TextEdit, Ui};
 use serde_json::Value;
 
 use crate::schema::{ConfigItem, ConfigType};
-use crate::state::AppState;
+use crate::state::{AppState, UndoStack};
 
 /// 渲染单个配置项。
-/// 控件变更时调用 `on_change` 回调（通常是 `mark_dirty`）。
-pub fn render_item(ui: &mut Ui, state: &mut AppState, item: &ConfigItem, mut on_change: impl FnMut()) {
+/// 控件变更时通过 `set_with_undo` 自动记录撤销快照（无变化不入栈）。
+pub fn render_item(
+    ui: &mut Ui,
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    item: &ConfigItem,
+) {
     ui.horizontal(|ui| {
         match item.r#type {
-            ConfigType::Boolean => render_bool(ui, state, item, &mut on_change),
-            ConfigType::StringEnum => render_enum(ui, state, item, &mut on_change),
-            ConfigType::Number => render_number(ui, state, item, &mut on_change),
-            ConfigType::Integer => render_integer(ui, state, item, &mut on_change),
-            ConfigType::String => render_string(ui, state, item, &mut on_change),
+            ConfigType::Boolean => render_bool(ui, state, undo_stack, item),
+            ConfigType::StringEnum => render_enum(ui, state, undo_stack, item),
+            ConfigType::Number => render_number(ui, state, undo_stack, item),
+            ConfigType::Integer => render_integer(ui, state, undo_stack, item),
+            ConfigType::String => render_string(ui, state, undo_stack, item),
         }
     });
 }
 
-fn render_bool(ui: &mut Ui, state: &mut AppState, item: &ConfigItem, on_change: &mut dyn FnMut()) {
+fn render_bool(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
     let mut b = state
         .get(&item.key)
         .and_then(Value::as_bool)
@@ -27,12 +32,11 @@ fn render_bool(ui: &mut Ui, state: &mut AppState, item: &ConfigItem, on_change: 
     // （Checkbox widget 自带的 label 画在勾选框右侧，破坏布局对齐）
     ui.label(&item.label);
     if ui.checkbox(&mut b, "").changed() {
-        state.set(&item.key, Value::Bool(b));
-        on_change();
+        state.set_with_undo(undo_stack, &item.key, Value::Bool(b));
     }
 }
 
-fn render_enum(ui: &mut Ui, state: &mut AppState, item: &ConfigItem, on_change: &mut dyn FnMut()) {
+fn render_enum(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
     let options = item.options.clone().unwrap_or_default();
     let prev = state
         .get(&item.key)
@@ -49,12 +53,11 @@ fn render_enum(ui: &mut Ui, state: &mut AppState, item: &ConfigItem, on_change: 
             }
         });
     if cur != prev {
-        state.set(&item.key, Value::String(cur));
-        on_change();
+        state.set_with_undo(undo_stack, &item.key, Value::String(cur));
     }
 }
 
-fn render_number(ui: &mut Ui, state: &mut AppState, item: &ConfigItem, on_change: &mut dyn FnMut()) {
+fn render_number(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
     let prev = state
         .get(&item.key)
         .and_then(Value::as_f64)
@@ -62,12 +65,11 @@ fn render_number(ui: &mut Ui, state: &mut AppState, item: &ConfigItem, on_change
     let mut f = prev;
     ui.label(&item.label);
     if ui.add(DragValue::new(&mut f)).changed() {
-        state.set(&item.key, serde_json::json!(f));
-        on_change();
+        state.set_with_undo(undo_stack, &item.key, serde_json::json!(f));
     }
 }
 
-fn render_integer(ui: &mut Ui, state: &mut AppState, item: &ConfigItem, on_change: &mut dyn FnMut()) {
+fn render_integer(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
     let prev = state
         .get(&item.key)
         .and_then(Value::as_i64)
@@ -75,12 +77,11 @@ fn render_integer(ui: &mut Ui, state: &mut AppState, item: &ConfigItem, on_chang
     let mut i = prev;
     ui.label(&item.label);
     if ui.add(DragValue::new(&mut i)).changed() {
-        state.set(&item.key, serde_json::json!(i));
-        on_change();
+        state.set_with_undo(undo_stack, &item.key, serde_json::json!(i));
     }
 }
 
-fn render_string(ui: &mut Ui, state: &mut AppState, item: &ConfigItem, on_change: &mut dyn FnMut()) {
+fn render_string(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
     let mut s = state
         .get(&item.key)
         .and_then(Value::as_str)
@@ -92,8 +93,7 @@ fn render_string(ui: &mut Ui, state: &mut AppState, item: &ConfigItem, on_change
     // 重复显示 label（之前会和 label 形成两处相同文字的视觉干扰）
     let resp = ui.add(TextEdit::singleline(&mut s));
     if s != prev {
-        state.set(&item.key, Value::String(s));
-        on_change();
+        state.set_with_undo(undo_stack, &item.key, Value::String(s));
     }
     let _ = resp;
 }

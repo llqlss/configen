@@ -8,7 +8,7 @@ use crate::io::{
     load_schema, write_output_from_cfg, SchemaSource,
 };
 use crate::schema::{ConfigSchema, OutputConfig};
-use crate::state::AppState;
+use crate::state::{AppState, UndoStack};
 use crate::ui::render_item;
 
 const TOAST_DURATION: Duration = Duration::from_secs(3);
@@ -26,6 +26,8 @@ pub struct ConfigApp {
     /// 实时保存的 debounce
     dirty: bool,
     last_write: Instant,
+    /// 撤销/重做栈（每次 set 前 push 旧快照）
+    undo_stack: UndoStack,
     pub toast: Option<Toast>,
     /// 后台加载 CJK 字体的句柄（启动期异步，update() 开头 poll）
     cjk_loader: CjkFontLoader,
@@ -93,6 +95,7 @@ impl ConfigApp {
             last_write: Instant::now() - WRITE_DEBOUNCE,
             toast: None,
             cjk_loader: CjkFontLoader::spawn(),
+            undo_stack: UndoStack::new(),
         };
         // 启动时主动写一次（不依赖 update 循环）
         if output_path.is_some() {
@@ -233,6 +236,38 @@ impl eframe::App for ConfigApp {
             ctx.set_fonts(fonts);
         }
 
+        // 撤销/重做快捷键（macOS 用 cmd，其他平台用 ctrl）
+        let cmd_or_ctrl = if cfg!(target_os = "macos") {
+            egui::Modifiers::COMMAND
+        } else {
+            egui::Modifiers::CTRL
+        };
+        let undo_pressed = ctx.input(|i| {
+            i.key_pressed(egui::Key::Z) && i.modifiers.contains(cmd_or_ctrl) && !i.modifiers.shift
+        });
+        let redo_pressed = ctx.input(|i| {
+            i.key_pressed(egui::Key::Z) && i.modifiers.contains(cmd_or_ctrl) && i.modifiers.shift
+        }) || ctx.input(|i| {
+            i.key_pressed(egui::Key::Y) && i.modifiers.contains(cmd_or_ctrl)
+        });
+        if undo_pressed && self.undo_stack.can_undo() {
+            let current = self.state.values.clone();
+            if let Some(prev) = self.undo_stack.undo(current) {
+                self.state.values = prev;
+                self.mark_dirty();
+                self.show_toast("撤销", ToastKind::Info);
+            }
+        }
+        if redo_pressed && self.undo_stack.can_redo() {
+            let current = self.state.values.clone();
+            if let Some(next) = self.undo_stack.redo(current) {
+                self.state.values = next;
+                self.mark_dirty();
+                self.show_toast("重做", ToastKind::Info);
+            }
+        }
+
+
         // 顶部：不显示 heading（窗口标题栏已显示 title，避免重复）
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -275,15 +310,16 @@ impl eframe::App for ConfigApp {
             // 配置项
             egui::ScrollArea::vertical().show(ui, |ui| {
                 let items: Vec<_> = self.schema.configs.clone();
-                let mut dirty = false;
                 if items.is_empty() {
                     ui.weak("暂无配置项");
                 } else {
                     for item in &items {
-                        render_item(ui, &mut self.state, item, || dirty = true);
+                        // render_item 内部用 set_with_undo 记录撤销快照；
+                        // state.set_with_undo 不再单独 mark_dirty，由 app 在
+                        // flush_if_dirty 之前显式 mark（避免重复 IO）。
+                        render_item(ui, &mut self.state, &mut self.undo_stack, item);
                     }
-                }
-                if dirty {
+                    // 配置项有变化 → 标记 dirty 让 flush_if_dirty 写盘
                     self.mark_dirty();
                 }
             });
