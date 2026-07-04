@@ -269,6 +269,28 @@ impl ConfigApp {
         }
     }
 
+    /// 菜单触发的撤销（复用 cmd+z 逻辑）
+    fn undo_via_menu(&mut self) {
+        if !self.undo_stack.can_undo() { return; }
+        let current = self.state.values.clone();
+        if let Some(prev) = self.undo_stack.undo(current) {
+            self.state.values = prev;
+            self.mark_dirty();
+            self.show_toast("撤销", ToastKind::Info);
+        }
+    }
+
+    /// 菜单触发的重做（复用 cmd+shift+z 逻辑）
+    fn redo_via_menu(&mut self) {
+        if !self.undo_stack.can_redo() { return; }
+        let current = self.state.values.clone();
+        if let Some(next) = self.undo_stack.redo(current) {
+            self.state.values = next;
+            self.mark_dirty();
+            self.show_toast("重做", ToastKind::Info);
+        }
+    }
+
     /// 在系统文件管理器中定位当前 output 文件
     fn reveal_in_finder(&mut self) {
         let Some(path) = self.output_path.clone() else {
@@ -358,6 +380,55 @@ impl eframe::App for ConfigApp {
 
         // 顶部：不显示 heading（窗口标题栏已显示 title，避免重复）
         egui::CentralPanel::default().show(ctx, |ui| {
+            // 顶部菜单栏（macOS / 跨平台通用样式）
+            egui::MenuBar::new().ui(ui, |ui| {
+                ui.menu_button("File", |ui| {
+                    if ui.button("Open output 路径…").clicked() {
+                        self.open_dialog();
+                        ui.close();
+                    }
+                    if let crate::io::SchemaSource::File(_) = &self.source {
+                        if ui.button("重载 schema").clicked() {
+                            // 强制重载（把 schema_mtime 设为 None 让下一次 check 立即生效）
+                            self.schema_mtime = None;
+                            ui.close();
+                        }
+                    }
+                });
+                ui.menu_button("Edit", |ui| {
+                    let undo_label = if self.undo_stack.can_undo() { "撤销" } else { "撤销 (无可用)" };
+                    if ui.button(undo_label).clicked() {
+                        self.undo_via_menu();
+                        ui.close();
+                    }
+                    let redo_label = if self.undo_stack.can_redo() { "重做" } else { "重做 (无可用)" };
+                    if ui.button(redo_label).clicked() {
+                        self.redo_via_menu();
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button("重置全部为默认").clicked() {
+                        self.state.reset(&self.schema);
+                        self.undo_stack = UndoStack::new();
+                        self.mark_dirty();
+                        self.show_toast("已重置全部为默认", ToastKind::Info);
+                        ui.close();
+                    }
+                });
+                ui.menu_button("View", |ui| {
+                    let theme_label = if self.dark_theme { "切换到亮色" } else { "切换到暗色" };
+                    if ui.button(theme_label).clicked() {
+                        self.dark_theme = !self.dark_theme;
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button("快捷键帮助").clicked() {
+                        self.show_help = !self.show_help;
+                        ui.close();
+                    }
+                });
+            });
+
             ui.horizontal(|ui| {
                 // 字体稍大一点，让路径信息更醒目（不再 .small()）
                 ui.label(egui::RichText::new(self.source.label()).weak());
