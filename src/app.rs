@@ -6,7 +6,7 @@ use eframe::egui;
 use crate::io::{
     load_schema, write_output_from_cfg, SchemaSource,
 };
-use crate::schema::{effective_title, validate_window, ConfigSchema, OutputConfig};
+use crate::schema::{validate_window, ConfigSchema, OutputConfig};
 use crate::state::AppState;
 use crate::ui::render_item;
 
@@ -200,9 +200,8 @@ impl Default for ConfigApp {
 
 impl eframe::App for ConfigApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // 顶部
+        // 顶部：不显示 heading（窗口标题栏已显示 title，避免重复）
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading(effective_title(&self.schema));
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(self.source.label()).small().weak());
             });
