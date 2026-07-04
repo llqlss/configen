@@ -30,6 +30,8 @@ pub struct ConfigApp {
     last_write: Instant,
     /// 快捷键帮助弹窗
     show_help: bool,
+    /// 暗色主题（true = 暗，false = 亮；默认暗色）
+    dark_theme: bool,
     /// 撤销/重做栈（每次 set 前 push 旧快照）
     undo_stack: UndoStack,
     /// 当前 schema 文件 mtime（用于检测外部改动）
@@ -107,6 +109,7 @@ impl ConfigApp {
             dirty: true, // 启动时立即写一次（创建文件 + 应用 default）
             last_write: Instant::now() - WRITE_DEBOUNCE,
             show_help: false,
+            dark_theme: true,
             toast: None,
             cjk_loader: CjkFontLoader::spawn(),
             undo_stack: UndoStack::new(),
@@ -298,6 +301,13 @@ impl eframe::App for ConfigApp {
             ctx.set_fonts(fonts);
         }
 
+        // 主题切换（应用 dark_theme 状态）
+        if self.dark_theme {
+            ctx.set_visuals(egui::Visuals::dark());
+        } else {
+            ctx.set_visuals(egui::Visuals::light());
+        }
+
         // Schema 自动重载：每 2s 检查 mtime，变了就重载
         self.check_schema_reload();
 
@@ -388,6 +398,10 @@ impl eframe::App for ConfigApp {
                     );
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let theme_label = if self.dark_theme { "☀ 亮色" } else { "☾ 暗色" };
+                    if ui.button(theme_label).clicked() {
+                        self.dark_theme = !self.dark_theme;
+                    }
                     if self.undo_stack.can_undo() {
                         ui.label(egui::RichText::new("可以撤销").weak().small());
                     }
