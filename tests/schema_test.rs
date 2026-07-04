@@ -136,3 +136,49 @@ fn empty_configs_is_legal() {
     assert!(s.configs.is_empty());
     assert_eq!(s.window, Some(DEFAULT_WINDOW));
 }
+
+#[test]
+fn expand_tilde_resolves_home() {
+    use std::path::Path;
+    let home = directories::UserDirs::new()
+        .map(|u| u.home_dir().to_path_buf())
+        .expect("home dir should exist on this machine");
+    let expanded = configen::schema::expand_tilde(Path::new("~/Desktop/foo.json"));
+    assert_eq!(expanded, home.join("Desktop/foo.json"));
+}
+
+#[test]
+fn expand_tilde_alone_resolves_home() {
+    use std::path::Path;
+    if let Some(home) = directories::UserDirs::new().map(|u| u.home_dir().to_path_buf()) {
+        let expanded = configen::schema::expand_tilde(Path::new("~"));
+        assert_eq!(expanded, home);
+    }
+}
+
+#[test]
+fn expand_tilde_passes_through_absolute() {
+    use std::path::Path;
+    let p = Path::new("/absolute/path/file.json");
+    let expanded = configen::schema::expand_tilde(p);
+    assert_eq!(expanded, p);
+}
+
+#[test]
+fn expand_tilde_passes_through_relative() {
+    use std::path::Path;
+    let p = Path::new("relative/file.json");
+    let expanded = configen::schema::expand_tilde(p);
+    assert_eq!(expanded, p);
+}
+
+#[test]
+fn output_path_with_tilde_is_expanded() {
+    let raw = r#"{"output":{"path":"~/foo.json"},"configs":[]}"#;
+    let s = parse_schema(raw);
+    let out = s.output.expect("output should be set");
+    let home = directories::UserDirs::new()
+        .map(|u| u.home_dir().to_path_buf())
+        .unwrap();
+    assert_eq!(out.path, home.join("foo.json"));
+}

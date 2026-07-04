@@ -1,0 +1,7 @@
+{
+  "enable_logging": true,
+  "log_level": "info",
+  "max_connections": 100,
+  "timeout_secs": 30.5,
+  "api_token": ""
+}
