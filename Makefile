@@ -66,3 +66,34 @@ rebuild-app: clean-app app ## clean + 重新打 .app
 install-bundler: ## 一次安装 cargo-bundle（系统级 cargo subcommand）
 	@echo ">> 安装 cargo-bundle ..."
 	@cargo install cargo-bundle
+
+# -----------------------------------------------------------------------------
+# 辅助目标：测试 / lint / fmt（开发循环）
+# -----------------------------------------------------------------------------
+
+.PHONY: test test-release lint fmt fmt-check check ci dev quiet
+
+test: ## 跑全套测试（--test-threads=1 兼容 io_test 的 env 隔离问题）
+	@cargo test -- --test-threads=1
+
+test-release: ## 跑 release 模式测试（编译慢但能发现 release-only 问题）
+	@cargo test --release -- --test-threads=1
+
+lint: ## clippy -D warnings（CI 等价）
+	@cargo clippy --all-targets -- -D warnings
+
+fmt: ## 自动格式化所有 .rs
+	@cargo fmt --all
+
+fmt-check: ## 仅检查格式不修改（CI 用）
+	@cargo fmt --all -- --check
+
+check: ## 快速过编译错误
+	@cargo check --all-targets
+
+ci: check lint test ## CI 风格：check + lint + test
+
+dev: fmt check lint test ## 本地开发循环：fmt + check + lint + test
+
+quiet: ## CONFIGEN_QUIET=1 跑一遍（验证 log 抑制）
+	@CONFIGEN_QUIET=1 cargo run --quiet --release 2>&1 | head -5 || true
