@@ -321,8 +321,8 @@ pub fn parse_schema(raw: &str) -> ConfigSchema {
         match validate_item(item) {
             Ok(()) => true,
             Err(err) => {
-                eprintln!(
-                    "[configen] 丢弃非法配置项: key={:?} 原因：{err}",
+                info!(
+                    "丢弃非法配置项: key={:?} 原因：{err}",
                     item.key
                 );
                 false
