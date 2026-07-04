@@ -15,7 +15,7 @@ impl AppState {
     pub fn from_schema(schema: &ConfigSchema) -> Self {
         let mut values = HashMap::new();
         for item in &schema.configs {
-            if validate_item(item).is_some() {
+            if validate_item(item).is_ok() {
                 values.insert(item.key.clone(), item.default.clone());
             }
         }
@@ -32,7 +32,7 @@ impl AppState {
         use crate::schema::value_matches_item_type;
         let mut values = HashMap::new();
         for item in &schema.configs {
-            if validate_item(item).is_some() {
+            if validate_item(item).is_ok() {
                 let v = overrides
                     .get(&item.key)
                     .filter(|v| value_matches_item_type(v, item))

@@ -4,8 +4,8 @@ use configen::schema::*;
 fn default_schema_is_valid() {
     let s = default_schema();
     assert_eq!(s.configs.len(), 2);
-    assert!(validate_item(&s.configs[0]).is_some());
-    assert!(validate_item(&s.configs[1]).is_some());
+    assert!(validate_item(&s.configs[0]).is_ok());
+    assert!(validate_item(&s.configs[1]).is_ok());
 }
 
 #[test]
@@ -62,7 +62,7 @@ fn reject_number_with_string_default() {
         default: serde_json::json!("not a number"),
         options: None,
     };
-    assert!(validate_item(&item).is_none());
+    assert!(validate_item(&item).is_err());
 }
 
 #[test]
@@ -74,7 +74,7 @@ fn accept_number_finite() {
         default: serde_json::json!(3.14),
         options: None,
     };
-    assert!(validate_item(&item).is_some());
+    assert!(validate_item(&item).is_ok());
 }
 
 #[test]
@@ -199,4 +199,85 @@ fn effective_title_returns_schema_title() {
 fn effective_title_falls_back_on_empty_or_whitespace() {
     let s = parse_schema(r#"{"title":"   "}"#);
     assert_eq!(configen::schema::effective_title(&s), "Configen");
+}
+
+#[test]
+fn empty_key_returns_empty_key_error() {
+    use configen::schema::{ConfigItem, ConfigType, ValidationError};
+    let item = ConfigItem {
+        key: "".into(),
+        label: "".into(),
+        r#type: ConfigType::Boolean,
+        default: serde_json::json!(true),
+        options: None,
+    };
+    assert_eq!(validate_item(&item), Err(ValidationError::EmptyKey));
+}
+
+#[test]
+fn type_mismatch_returns_error() {
+    use configen::schema::{ConfigItem, ConfigType, ValidationError};
+    let item = ConfigItem {
+        key: "a".into(),
+        label: "A".into(),
+        r#type: ConfigType::Boolean,
+        default: serde_json::json!("not a bool"),
+        options: None,
+    };
+    assert!(matches!(validate_item(&item), Err(ValidationError::TypeMismatch { .. })));
+}
+
+#[test]
+fn string_enum_missing_options_errors() {
+    use configen::schema::{ConfigItem, ConfigType, ValidationError};
+    let item = ConfigItem {
+        key: "a".into(),
+        label: "A".into(),
+        r#type: ConfigType::StringEnum,
+        default: serde_json::json!("x"),
+        options: None,
+    };
+    assert_eq!(validate_item(&item), Err(ValidationError::MissingOrEmptyOptions));
+}
+
+#[test]
+fn string_enum_duplicate_options_errors() {
+    use configen::schema::{ConfigItem, ConfigType, ValidationError};
+    let item = ConfigItem {
+        key: "a".into(),
+        label: "A".into(),
+        r#type: ConfigType::StringEnum,
+        default: serde_json::json!("x"),
+        options: Some(vec!["x".into(), "x".into(), "y".into()]),
+    };
+    assert_eq!(validate_item(&item), Err(ValidationError::DuplicateOptions));
+}
+
+#[test]
+fn string_enum_default_not_in_options_errors() {
+    use configen::schema::{ConfigItem, ConfigType, ValidationError};
+    let item = ConfigItem {
+        key: "a".into(),
+        label: "A".into(),
+        r#type: ConfigType::StringEnum,
+        default: serde_json::json!("z"),
+        options: Some(vec!["x".into(), "y".into()]),
+    };
+    assert!(matches!(
+        validate_item(&item),
+        Err(ValidationError::DefaultNotInOptions { .. })
+    ));
+}
+
+#[test]
+fn validation_error_display_messages_are_informative() {
+    use configen::schema::ValidationError;
+    assert_eq!(ValidationError::EmptyKey.to_string(), "key 为空");
+    let err = ValidationError::DefaultNotInOptions {
+        default: "z".into(),
+        options: vec!["x".into(), "y".into()],
+    };
+    let msg = err.to_string();
+    assert!(msg.contains("z"), "应包含 default: {msg}");
+    assert!(msg.contains("x"), "应包含 options: {msg}");
 }

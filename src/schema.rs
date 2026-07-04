@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -94,32 +95,64 @@ pub fn default_schema() -> ConfigSchema {
     }
 }
 
-/// 校验单个 ConfigItem；返回 None 表示应丢弃
-pub fn validate_item(item: &ConfigItem) -> Option<()> {
+/// 单个 ConfigItem 校验失败的具体原因
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum ValidationError {
+    #[error("key 为空")]
+    EmptyKey,
+    #[error("default 与 type 不匹配（{ty:?} 期望的值类型不对）")]
+    TypeMismatch { ty: ConfigType },
+    #[error("string_enum 必须有非空 options")]
+    MissingOrEmptyOptions,
+    #[error("string_enum options 含重复值")]
+    DuplicateOptions,
+    #[error("string_enum default {default:?} 不在 options 中（options = {options:?}）")]
+    DefaultNotInOptions {
+        default: String,
+        options: Vec<String>,
+    },
+}
+
+/// 校验单个 ConfigItem；返回 Err 表明应丢弃（err 携带具体原因）。
+pub fn validate_item(item: &ConfigItem) -> Result<(), ValidationError> {
     if item.key.is_empty() {
-        return None;
-    }
-    if !matches_type(&item.default, item.r#type, item.options.as_deref()) {
-        return None;
+        return Err(ValidationError::EmptyKey);
     }
     match item.r#type {
-        ConfigType::StringEnum => match &item.options {
-            Some(opts) if !opts.is_empty() => {
-                let unique: std::collections::HashSet<&String> = opts.iter().collect();
-                if unique.len() != opts.len() {
-                    return None;
-                }
-                if !opts.iter().any(|o| Some(o.as_str()) == item.default.as_str()) {
-                    return None;
-                }
-                Some(())
+        ConfigType::StringEnum => {
+            // string_enum 必有非空 options
+            let opts = item
+                .options
+                .as_ref()
+                .filter(|o| !o.is_empty())
+                .ok_or(ValidationError::MissingOrEmptyOptions)?;
+            // default 类型必须是 string
+            if !item.default.is_string() {
+                return Err(ValidationError::TypeMismatch { ty: item.r#type });
             }
-            _ => None,
-        },
+            // options 不能重复
+            let unique: std::collections::HashSet<&String> = opts.iter().collect();
+            if unique.len() != opts.len() {
+                return Err(ValidationError::DuplicateOptions);
+            }
+            // default 必须在 options 中
+            if !opts.iter().any(|o| Some(o.as_str()) == item.default.as_str()) {
+                return Err(ValidationError::DefaultNotInOptions {
+                    default: item.default.as_str().unwrap_or("").to_string(),
+                    options: opts.clone(),
+                });
+            }
+            Ok(())
+        }
         ConfigType::Boolean
         | ConfigType::Number
         | ConfigType::Integer
-        | ConfigType::String => Some(()),
+        | ConfigType::String => {
+            if !matches_type(&item.default, item.r#type, item.options.as_deref()) {
+                return Err(ValidationError::TypeMismatch { ty: item.r#type });
+            }
+            Ok(())
+        }
     }
 }
 
@@ -235,11 +268,16 @@ pub fn parse_schema(raw: &str) -> ConfigSchema {
     schema.window = Some(validate_window(schema.window));
     schema.output = validate_output(schema.output);
     schema.configs.retain(|item| {
-        let ok = validate_item(item).is_some();
-        if !ok {
-            eprintln!("[configen] 丢弃非法配置项: key={:?}", item.key);
+        match validate_item(item) {
+            Ok(()) => true,
+            Err(err) => {
+                eprintln!(
+                    "[configen] 丢弃非法配置项: key={:?} 原因：{err}",
+                    item.key
+                );
+                false
+            }
         }
-        ok
     });
     schema
 }
