@@ -1,4 +1,4 @@
-use egui::{ComboBox, DragValue, TextEdit, Ui};
+use egui::{ComboBox, DragValue, Response, TextEdit, Ui};
 use serde_json::Value;
 
 use crate::schema::{ConfigItem, ConfigType};
@@ -6,6 +6,7 @@ use crate::state::{AppState, UndoStack};
 
 /// 渲染单个配置项。
 /// 控件变更时通过 `set_with_undo` 自动记录撤销快照（无变化不入栈）。
+/// 每个控件都支持右键菜单"重置为默认"。
 pub fn render_item(
     ui: &mut Ui,
     state: &mut AppState,
@@ -23,6 +24,21 @@ pub fn render_item(
     });
 }
 
+/// 在 response 上挂"重置为默认"右键菜单。
+/// 只在当前值 != default 时显示菜单项（否则没意义）。
+fn attach_reset_menu(resp: &Response, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
+    let current = state.get(&item.key);
+    let is_default = current.map(|v| v == &item.default).unwrap_or(false);
+    if is_default {
+        return;
+    }
+    resp.context_menu(|ui| {
+        if ui.button("重置为默认").clicked() {
+            state.set_with_undo(undo_stack, &item.key, item.default.clone());
+        }
+    });
+}
+
 fn render_bool(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
     let mut b = state
         .get(&item.key)
@@ -31,9 +47,11 @@ fn render_bool(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, it
     // label 在左、checkbox 在右，与其他类型保持一致
     // （Checkbox widget 自带的 label 画在勾选框右侧，破坏布局对齐）
     ui.label(&item.label);
-    if ui.checkbox(&mut b, "").changed() {
+    let resp = ui.checkbox(&mut b, "");
+    if resp.changed() {
         state.set_with_undo(undo_stack, &item.key, Value::Bool(b));
     }
+    attach_reset_menu(&resp, state, undo_stack, item);
 }
 
 fn render_enum(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
@@ -45,7 +63,7 @@ fn render_enum(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, it
         .to_string();
     let mut cur = prev.clone();
     ui.label(&item.label);
-    ComboBox::from_id_salt(&item.key)
+    let resp = ComboBox::from_id_salt(&item.key)
         .selected_text(cur.clone())
         .show_ui(ui, |ui| {
             for opt in &options {
@@ -55,6 +73,7 @@ fn render_enum(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, it
     if cur != prev {
         state.set_with_undo(undo_stack, &item.key, Value::String(cur));
     }
+    attach_reset_menu(&resp.response, state, undo_stack, item);
 }
 
 fn render_number(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
@@ -64,9 +83,11 @@ fn render_number(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, 
         .unwrap_or(0.0);
     let mut f = prev;
     ui.label(&item.label);
-    if ui.add(DragValue::new(&mut f)).changed() {
+    let resp = ui.add(DragValue::new(&mut f));
+    if resp.changed() {
         state.set_with_undo(undo_stack, &item.key, serde_json::json!(f));
     }
+    attach_reset_menu(&resp, state, undo_stack, item);
 }
 
 fn render_integer(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
@@ -76,9 +97,11 @@ fn render_integer(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack,
         .unwrap_or(0);
     let mut i = prev;
     ui.label(&item.label);
-    if ui.add(DragValue::new(&mut i)).changed() {
+    let resp = ui.add(DragValue::new(&mut i));
+    if resp.changed() {
         state.set_with_undo(undo_stack, &item.key, serde_json::json!(i));
     }
+    attach_reset_menu(&resp, state, undo_stack, item);
 }
 
 fn render_string(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
@@ -95,5 +118,5 @@ fn render_string(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, 
     if s != prev {
         state.set_with_undo(undo_stack, &item.key, Value::String(s));
     }
-    let _ = resp;
+    attach_reset_menu(&resp, state, undo_stack, item);
 }
