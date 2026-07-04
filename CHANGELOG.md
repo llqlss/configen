@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-07-05
+
 ### Added
 - 撤销/重做（Cmd+Z / Cmd+Shift+Z，容量 50 步）
 - 右键菜单「重置为默认」单字段
@@ -41,5 +43,6 @@
 - CJK 字体加载（macOS STHeiti Medium.ttc 快速路径 + font-kit fallback）
 - 65+ 个单元测试（schema 29 + state 13 + io 9 + fonts 14）
 
-[Unreleased]: https://github.com/llq-emoji/configen/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/llq-emoji/configen/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/llq-emoji/configen/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/llq-emoji/configen/releases/tag/v0.1.0

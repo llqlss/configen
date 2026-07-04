@@ -28,7 +28,7 @@
 
 [package]
 name = "configen"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "JSON-driven configuration editor built with egui"
 license = "MIT OR Apache-2.0"
@@ -109,7 +109,7 @@ strip = "symbols" # 剥离符号表（仍保留 panic 消息必要的 DWARF）
 name = "Configen"
 icon = ["icon/icon.icns"]
 identifier = "io.github.llq-emoji.configen"
-version = "0.1.0"
+version = "0.2.0"
 copyright = "Copyright (c) 2026 llq"
 category = "Developer Tool"
 short_description = "A schema-driven configuration editor built with egui"
