@@ -90,14 +90,24 @@ fn write_output_from_cfg_works() {
 
 #[test]
 fn load_schema_uses_default_when_no_file() {
-    let dir = tempdir().unwrap();
-    let original = std::env::var("CONFIGEN_SCHEMA").ok();
-    std::env::set_var("CONFIGEN_SCHEMA", dir.path().join("nope.json"));
+    // 用临时 HOME 避免被用户 ~/configen/schema.json 干扰
+    let home_dir = tempdir().unwrap();
+    let work_dir = tempdir().unwrap();
+    let original_home = std::env::var("HOME").ok();
+    let original_schema = std::env::var("CONFIGEN_SCHEMA").ok();
+    std::env::set_var("HOME", home_dir.path());
+    std::env::set_var("CONFIGEN_SCHEMA", work_dir.path().join("nope.json"));
     let original_cwd = std::env::current_dir().unwrap();
-    std::env::set_current_dir(dir.path()).unwrap();
+    std::env::set_current_dir(work_dir.path()).unwrap();
     let (schema, source) = load_schema();
     std::env::set_current_dir(original_cwd).unwrap();
-    if let Some(v) = original {
+    // 恢复
+    if let Some(v) = original_home {
+        std::env::set_var("HOME", v);
+    } else {
+        std::env::remove_var("HOME");
+    }
+    if let Some(v) = original_schema {
         std::env::set_var("CONFIGEN_SCHEMA", v);
     } else {
         std::env::remove_var("CONFIGEN_SCHEMA");
