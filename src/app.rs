@@ -496,8 +496,11 @@ impl ConfigApp {
                     row(ui, "?",                          "打开 / 关闭本帮助");
                     ui.add_space(4.0);
                     row(ui, "右键控件",                    "重置该字段为默认");
+                    row(ui, &format!("{cmd} + Shift + R"),"重置全部为默认");
+                    row(ui, "重置全部按钮",                "重置全部为默认");
                     row(ui, "open 按钮",                   "切换 output 文件路径");
                     row(ui, "Show in Finder",              "在 Finder 中定位 output");
+                    row(ui, "☀/☾ 按钮",                    "切换亮 / 暗主题");
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if ui.button("关闭").clicked() {
