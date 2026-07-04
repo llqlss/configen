@@ -1,0 +1,11 @@
+{
+  "window": { "width": 620, "height": 480 },
+  "configs": [
+    { "key": "enable_logging",  "label": "启用日志",     "type": "boolean",     "default": true },
+    { "key": "log_level",       "label": "日志级别",     "type": "string_enum", "default": "info",
+      "options": ["debug", "info", "warn", "error"] },
+    { "key": "max_connections", "label": "最大连接数",   "type": "integer",     "default": 100 },
+    { "key": "timeout_secs",    "label": "超时（秒）",   "type": "number",      "default": 30.5 },
+    { "key": "api_token",       "label": "API Token",    "type": "string",      "default": "" }
+  ]
+}
