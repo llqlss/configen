@@ -272,6 +272,15 @@ impl ConfigApp {
         }
     }
 
+    /// 应用 dark_theme 到 ctx 的 visuals
+    fn apply_theme(&self, ctx: &egui::Context) {
+        if self.dark_theme {
+            ctx.set_visuals(egui::Visuals::dark());
+        } else {
+            ctx.set_visuals(egui::Visuals::light());
+        }
+    }
+
     /// 菜单触发的撤销（复用 cmd+z 逻辑）
     fn undo_via_menu(&mut self) {
         if !self.undo_stack.can_undo() { return; }
@@ -328,11 +337,7 @@ impl eframe::App for ConfigApp {
         }
 
         // 主题切换（应用 dark_theme 状态）
-        if self.dark_theme {
-            ctx.set_visuals(egui::Visuals::dark());
-        } else {
-            ctx.set_visuals(egui::Visuals::light());
-        }
+        self.apply_theme(ctx);
 
         // Schema 自动重载：每 2s 检查 mtime，变了就重载
         self.check_schema_reload();
