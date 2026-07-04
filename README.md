@@ -53,15 +53,18 @@ cargo run --release
   "window": { "width": 600, "height": 500 },
   "output": { "path": "./config.json", "create_parents": true },
   "configs": [
-    { "key": "enable_logging", "label": "启用日志", "type": "boolean",     "default": true },
-    { "key": "log_level",      "label": "日志级别", "type": "string_enum", "default": "info",
+    { "key": "启用日志",   "label": "是否开启",  "type": "boolean",     "default": true },
+    { "key": "日志级别",   "label": "输出级别",  "type": "string_enum", "default": "info",
       "options": ["debug", "info", "warn", "error"] },
-    { "key": "max_connections","label": "最大连接数", "type": "integer",   "default": 100 },
-    { "key": "timeout_secs",   "label": "超时(秒)", "type": "number",    "default": 30.5 },
-    { "key": "api_token",      "label": "API Token",  "type": "string",    "default": "" }
+    { "key": "最大连接数", "label": "上限",     "type": "integer",     "default": 100 },
+    { "key": "超时秒数",   "label": "秒",       "type": "number",      "default": 30.5 },
+    { "key": "API Token",  "label": "鉴权",     "type": "string",      "default": "" },
+    { "key": "自定义模板", "label": "多行内容",  "type": "string",      "default": "", "multiline": true }
   ]
 }
 ```
+
+注：`key` 字段支持任意 Unicode（不只是 ASCII）。上面示例用中文 key 是合法的，output.json 会写出 `{"启用日志": true, ...}`。
 
 | 字段 | 说明 |
 |------|------|
