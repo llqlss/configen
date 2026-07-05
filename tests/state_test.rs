@@ -409,7 +409,6 @@ fn apply_undo_with_same_snapshot_does_not_mark_dirty() {
 fn apply_now_success_clears_dirty_and_pending() {
     use configen::state::{AppState, UndoStack};
     use configen::schema::parse_schema;
-    use std::collections::HashMap;
 
     // 模拟：auto 模式 控件改变 → state.dirty=true，mark_dirty → dirty=true
     // 或 manual 模式 → state.dirty=true，mark_dirty → manual_pending=true
@@ -421,12 +420,9 @@ fn apply_now_success_clears_dirty_and_pending() {
     state.set_with_undo(&mut undo, "x", serde_json::json!(true));
     assert!(state.is_dirty(), "set_with_undo 后应 dirty");
 
-    // 2. 模拟 manual 模式的 mark_dirty：manual_pending=true
-    let mut manual_pending = true;
-
-    // 3. 模拟 do_write 成功（直接调内部清理逻辑）
+    // 2. 模拟 do_write 成功后的状态：manual_pending=false（fix 修复点）
+    let manual_pending = false;
     state.clear_dirty();
-    manual_pending = false;
     let last_save_at: Option<std::time::SystemTime> = Some(std::time::SystemTime::now());
 
     // 4. 验证：下一帧状态栏应进入"已保存"分支
