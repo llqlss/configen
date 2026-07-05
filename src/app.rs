@@ -382,57 +382,6 @@ impl eframe::App for ConfigApp {
                 self.show_toast("重做", ToastKind::Info);
             }
         }
-        let ctx: &egui::Context = ui.ctx();
-        // 后台 CJK 字体加载完成？若完成，set_fonts（必须在主线程调）
-        if let Some(fonts) = self.cjk_loader.try_take() {
-            ctx.set_fonts(fonts);
-        }
-
-        // 主题切换（应用 dark_theme 状态）
-        self.apply_theme(ui.ctx());
-
-        // Schema 自动重载：每 2s 检查 mtime，变了就重载
-        self.check_schema_reload();
-
-        // 撤销/重做快捷键（macOS 用 cmd，其他平台用 ctrl）
-        let cmd_or_ctrl = if cfg!(target_os = "macos") {
-            egui::Modifiers::COMMAND
-        } else {
-            egui::Modifiers::CTRL
-        };
-        let undo_pressed = ctx.input(|i| {
-            i.key_pressed(egui::Key::Z) && i.modifiers.contains(cmd_or_ctrl) && !i.modifiers.shift
-        });
-        // 重做只走 Cmd+Shift+Z（之前还有 Cmd+Y 兼容 Windows，已删除）
-        let redo_pressed = ctx.input(|i| {
-            i.key_pressed(egui::Key::Z) && i.modifiers.contains(cmd_or_ctrl) && i.modifiers.shift
-        });
-        // Cmd+Shift+R / Ctrl+Shift+R：重置全部
-        let reset_all_pressed = ctx.input(|i| {
-            i.key_pressed(egui::Key::R) && i.modifiers.contains(cmd_or_ctrl) && i.modifiers.shift
-        });
-        if reset_all_pressed {
-            self.state.reset(&self.schema);
-            self.undo_stack = UndoStack::new();
-            self.mark_dirty();
-            self.show_toast("已重置全部为默认", ToastKind::Info);
-        }
-        if undo_pressed && self.undo_stack.can_undo() {
-            let current = self.state.values.clone();
-            if let Some(prev) = self.undo_stack.undo(current) {
-                self.state.values = prev;
-                self.mark_dirty();
-                self.show_toast("撤销", ToastKind::Info);
-            }
-        }
-        if redo_pressed && self.undo_stack.can_redo() {
-            let current = self.state.values.clone();
-            if let Some(next) = self.undo_stack.redo(current) {
-                self.state.values = next;
-                self.mark_dirty();
-                self.show_toast("重做", ToastKind::Info);
-            }
-        }
 
         // 顶部：不显示 heading（窗口标题栏已显示 title，避免重复）
         egui::CentralPanel::default().show(ui, |ui| {

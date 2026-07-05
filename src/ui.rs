@@ -74,6 +74,20 @@ fn labelled_with_key(ui: &mut Ui, item: &ConfigItem) {
 
 /// 在 response 上挂"重置为默认"右键菜单。
 /// 只在当前值 != default 时显示菜单项（否则没意义）。
+///
+/// ⚠️ 必须用独立 id 派生 context menu popup！
+/// egui 0.35 的 `Memory` 每个视口只缓存 1 个 popup
+/// （`Memory::open_popup` 走 `self.popups.insert(viewport_id, ...)`，
+///  key 是 viewport 不是 popup_id —— 见 egui-0.35.0/src/memory/mod.rs:1083）。
+/// `Response::context_menu` 内部用 `default_response_id(resp) = resp.id.with("popup")`，
+/// 而 `ComboBox::widget_to_popup_id(button_id) = button_id.with("popup")`。
+/// 当 attach_reset_menu 和 ComboBox 拿到**同一个** `Response`（button_id）时，
+/// 两个 popup 共享同一内存 slot：
+///   - 左键点击 → ComboBox toggle 打开 → context_menu 立刻关掉
+///   - 用户视觉：dropdown 一闪而过 / 完全打不开
+///
+/// 修复：用 `resp.id.with("__configen_reset_menu")` 派生独立 popup id，
+/// 让 context menu 走自己的内存 slot，不再和 ComboBox 抢。
 fn attach_reset_menu(
     resp: &Response,
     state: &mut AppState,
@@ -85,11 +99,15 @@ fn attach_reset_menu(
     if is_default {
         return;
     }
-    resp.context_menu(|ui| {
-        if ui.button("重置为默认").clicked() {
-            state.set_with_undo(undo_stack, &item.key, item.default.clone());
-        }
-    });
+    // 独立 id：和 ComboBox 的 `button_id.with("popup")` 区分
+    let menu_id = resp.id.with("__configen_reset_menu");
+    egui::Popup::context_menu(resp)
+        .id(menu_id)
+        .show(|ui| {
+            if ui.button("重置为默认").clicked() {
+                state.set_with_undo(undo_stack, &item.key, item.default.clone());
+            }
+        });
 }
 
 fn render_bool(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
