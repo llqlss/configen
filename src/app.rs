@@ -413,22 +413,14 @@ impl eframe::App for ConfigApp {
                 ui.label(egui::RichText::new(self.source.label()).weak());
             });
 
-            // 当前 output 路径 + open 按钮
+            // 当前 output 路径 + Show in Finder
+            // 渲染方式跟 schema 那行完全一致：整段 .weak()，label 和 value 同色
             ui.horizontal(|ui| {
-                ui.label("output:");
-                match &self.output_path {
-                    Some(p) => {
-                        // 跟 schema 那行对齐：弱色（避免 .strong() 在暗色下白得突兀）
-                        ui.label(
-                            egui::RichText::new(p.display().to_string()).weak(),
-                        );
-                    }
-                    None => {
-                        ui.label(
-                            egui::RichText::new("（未设置）").weak().italics(),
-                        );
-                    }
-                }
+                let output_text = match &self.output_path {
+                    Some(p) => format!("output: {}", p.display()),
+                    None => "output: （未设置）".to_string(),
+                };
+                ui.label(egui::RichText::new(output_text).weak());
                 let reveal_btn = ui.button("Show in Finder");
                 if reveal_btn.clicked() {
                     self.reveal_in_finder();
