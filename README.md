@@ -13,9 +13,8 @@ JSON 驱动的桌面配置编辑器（Rust + egui）。读取 `schema.json` 动�
 - **CJK 字体**：启动时后台加载 STHeiti Medium.ttc（fast path ~10ms）
 - **5 种类型**：`boolean` / `string_enum` / `integer` / `number` / `string`
 - **自定义窗口尺寸**：在 schema 里指定
-- **string 多行编辑**：`"multiline": true` 切换多行 TextEdit
+- **string 多行编辑**：`"multiline_rows": <N>`（N>0）开启多行 TextEdit 并指定默认显示行数
 - **string 控件宽度**：`"text_width": <像素>` 控制 TextEdit 宽度（缺省占满行内剩余空间）
-- **string 多行行数**：`"multiline_rows": <整数>` 控制多行 TextEdit 默认显示行数（缺省 4）
 - **菜单栏**：顶部 File / Edit / View 三个下拉（macOS 风格）
 - **亮/暗主题切换**：状态栏按钮
 - **hover key 提示**：鼠标悬停 label 显示 `key: xxx`（方便复制给代码）
@@ -61,7 +60,7 @@ cargo run --release
     { "key": "最大连接数", "label": "上限",     "type": "integer",     "default": 100 },
     { "key": "超时秒数",   "label": "秒",       "type": "number",      "default": 30.5 },
     { "key": "API Token",  "label": "鉴权",     "type": "string",      "default": "", "text_width": 500 },
-    { "key": "自定义模板", "label": "多行内容",  "type": "string",      "default": "", "multiline": true, "text_width": 600, "multiline_rows": 8 }
+    { "key": "自定义模板", "label": "多行内容",  "type": "string",      "default": "", "text_width": 600, "multiline_rows": 8 }
   ]
 }
 ```
@@ -78,9 +77,12 @@ cargo run --release
 
 支持的 `type`：`boolean` / `string_enum` / `number` / `integer` / `string`。
 `string_enum` 必须有非空 `options`，且 `default` 必须在其中。
-`string` 可加 `"multiline": true` 切换多行编辑框（适合大段文本/模板）。
 `string` 可加 `"text_width": 500`（像素）控制 TextEdit 宽度；缺省时占满行内剩余空间（响应式跟随窗口）。
-`string` 可加 `"multiline_rows": N` 控制多行编辑框默认显示行数（缺省 4，参考 egui 0.35 默认）；设了非零行数会隐式开启多行模式（即便 `multiline: false`）。
+`string` 可加 `"multiline_rows": N` 控制多行 TextEdit 默认显示行数（合并自原 `multiline: true`）：
+  - 未设置（None）→ 单行（TextEdit::singleline）
+  - `0` → 单行（同未设置）
+  - `1` → 多行，TextEdit 默认显示 1 行（可随用户输入扩展）
+  - `N > 1` → 多行，TextEdit 默认显示 N 行
 
 非法项会被丢弃并打印警告到 stderr；其余项继续加载。
 

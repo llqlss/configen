@@ -70,7 +70,6 @@ fn reject_number_with_string_default() {
         r#type: ConfigType::Number,
         default: serde_json::json!("not a number"),
         options: None,
-        multiline: false,
         size: None,
         color: None,
         text_width: None,
@@ -87,7 +86,6 @@ fn accept_number_finite() {
         r#type: ConfigType::Number,
         default: serde_json::json!(3.1),
         options: None,
-        multiline: false,
         size: None,
         color: None,
         text_width: None,
@@ -229,7 +227,6 @@ fn empty_key_returns_empty_key_error() {
         r#type: ConfigType::Boolean,
         default: serde_json::json!(true),
         options: None,
-        multiline: false,
         size: None,
         color: None,
         text_width: None,
@@ -247,7 +244,6 @@ fn type_mismatch_returns_error() {
         r#type: ConfigType::Boolean,
         default: serde_json::json!("not a bool"),
         options: None,
-        multiline: false,
         size: None,
         color: None,
         text_width: None,
@@ -268,7 +264,6 @@ fn string_enum_missing_options_errors() {
         r#type: ConfigType::StringEnum,
         default: serde_json::json!("x"),
         options: None,
-        multiline: false,
         size: None,
         color: None,
         text_width: None,
@@ -289,7 +284,6 @@ fn string_enum_duplicate_options_errors() {
         r#type: ConfigType::StringEnum,
         default: serde_json::json!("x"),
         options: Some(vec!["x".into(), "x".into(), "y".into()]),
-        multiline: false,
         size: None,
         color: None,
         text_width: None,
@@ -307,7 +301,6 @@ fn string_enum_default_not_in_options_errors() {
         r#type: ConfigType::StringEnum,
         default: serde_json::json!("z"),
         options: Some(vec!["x".into(), "y".into()]),
-        multiline: false,
         size: None,
         color: None,
         text_width: None,
@@ -451,7 +444,6 @@ fn boolean_default_false_is_distinct_from_missing() {
         r#type: ConfigType::Boolean,
         default: serde_json::json!(false),
         options: None,
-        multiline: false,
         size: None,
         color: None,
         text_width: None,
@@ -523,40 +515,56 @@ fn output_create_parents_explicit_false() {
 }
 
 // ============================================================================
-// multiline field 测试
+// multiline_rows 字段测试（合并自原 multiline: true）
 // ============================================================================
 
 #[test]
-fn multiline_field_default_is_false() {
-    // 不写 multiline → 默认 false
+fn multiline_rows_default_is_none() {
+    // 不写 multiline_rows → 默认 None（单行）
     let raw = r#"{"configs":[
         {"key":"k","label":"K","type":"string","default":""}
     ]}"#;
     let s = parse_schema(raw);
     assert_eq!(s.configs.len(), 1);
-    assert!(!s.configs[0].multiline);
+    assert_eq!(s.configs[0].multiline_rows, None);
+    assert!(!s.configs[0].effective_multiline());
 }
 
 #[test]
-fn multiline_field_explicit_true() {
+fn multiline_rows_zero_means_singleline() {
+    // multiline_rows: 0 → 单行（不开启多行）
     let raw = r#"{"configs":[
-        {"key":"k","label":"K","type":"string","default":"","multiline":true}
+        {"key":"k","label":"K","type":"string","default":"","multiline_rows":0}
     ]}"#;
     let s = parse_schema(raw);
     assert_eq!(s.configs.len(), 1);
-    assert!(s.configs[0].multiline);
+    assert_eq!(s.configs[0].multiline_rows, Some(0));
+    assert!(!s.configs[0].effective_multiline());
 }
 
 #[test]
-fn multiline_only_applies_to_string_type() {
-    // 其他类型设 multiline 不会报错（只是不生效）
+fn multiline_rows_positive_means_multiline() {
+    // multiline_rows > 0 → 多行，默认显示 N 行
     let raw = r#"{"configs":[
-        {"key":"k","label":"K","type":"boolean","default":true,"multiline":true}
+        {"key":"k","label":"K","type":"string","default":"","multiline_rows":6}
     ]}"#;
     let s = parse_schema(raw);
     assert_eq!(s.configs.len(), 1);
-    // multiline 字段被读出但 UI 不管
-    assert!(s.configs[0].multiline);
+    assert_eq!(s.configs[0].multiline_rows, Some(6));
+    assert!(s.configs[0].effective_multiline());
+    assert_eq!(s.configs[0].effective_multiline_rows(), 6);
+}
+
+#[test]
+fn multiline_rows_one_means_one_row_visible_but_growable() {
+    // multiline_rows: 1 → 多行，默认显示 1 行（可随输入扩展）
+    let raw = r#"{"configs":[
+        {"key":"k","label":"K","type":"string","default":"","multiline_rows":1}
+    ]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.configs.len(), 1);
+    assert!(s.configs[0].effective_multiline());
+    assert_eq!(s.configs[0].effective_multiline_rows(), 1);
 }
 
 // ============================================================================

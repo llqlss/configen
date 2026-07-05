@@ -392,7 +392,6 @@ fn text_width_negative_is_rejected() {
         r#type: ConfigType::String,
         default: serde_json::json!(""),
         options: None,
-        multiline: false,
         size: None,
         color: None,
         text_width: Some(-100.0),
@@ -453,7 +452,7 @@ fn multiline_rows_optional_defaults_to_none() {
     assert_eq!(item.multiline_rows, None);
 }
 
-/// `multiline_rows` 隐式开启多行模式：不需要同时设 `multiline: true`
+/// `multiline_rows > 0` 开启多行模式（合并自 `multiline: true`）
 #[test]
 fn multiline_rows_implicitly_enables_multiline() {
     use configen::schema::ConfigItem;
@@ -463,40 +462,39 @@ fn multiline_rows_implicitly_enables_multiline() {
         r#type: configen::schema::ConfigType::String,
         default: serde_json::json!(""),
         options: None,
-        multiline: false, // 显式 false
         size: None,
         color: None,
         text_width: None,
-        multiline_rows: Some(6), // 但设了行数
+        multiline_rows: Some(6),
     };
-    assert!(item.effective_multiline(), "multiline_rows 设了之后应该隐式开启多行");
+    assert!(item.effective_multiline(), "multiline_rows > 0 应该开启多行");
     assert_eq!(item.effective_multiline_rows(), 6);
 }
 
+/// `multiline_rows: None` 默认为单行（不进入多行）
 #[test]
-fn multiline_rows_default_is_4() {
-    use configen::schema::{ConfigItem, ConfigType, DEFAULT_MULTILINE_ROWS};
+fn multiline_rows_none_means_singleline() {
+    use configen::schema::{ConfigItem, ConfigType};
     let item = ConfigItem {
         key: "k".into(),
         label: "L".into(),
         r#type: ConfigType::String,
         default: serde_json::json!(""),
         options: None,
-        multiline: true,
         size: None,
         color: None,
         text_width: None,
         multiline_rows: None,
     };
-    assert_eq!(item.effective_multiline_rows(), DEFAULT_MULTILINE_ROWS);
-    assert_eq!(DEFAULT_MULTILINE_ROWS, 4, "egui 0.35 TextEdit multiline 默认 4 行");
+    assert!(!item.effective_multiline(), "multiline_rows=None 应该是单行");
+    // effective_multiline_rows 只有在多行时才调用；这里不测
 }
 
 #[test]
-fn multiline_rows_with_builder_method_implies_multiline() {
+fn multiline_rows_with_builder_method_just_sets_field() {
     use configen::schema::{ConfigItem, ConfigType};
     let item = ConfigItem::new("k", "L", ConfigType::String, serde_json::json!(""))
         .with_multiline_rows(10);
-    assert!(item.multiline, "with_multiline_rows 应该隐式设置 multiline=true");
     assert_eq!(item.multiline_rows, Some(10));
+    assert!(item.effective_multiline());
 }

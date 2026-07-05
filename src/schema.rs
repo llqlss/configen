@@ -23,12 +23,12 @@ pub struct ConfigItem {
     pub default: serde_json::Value,
     #[serde(default)]
     pub options: Option<Vec<String>>,
-    /// string 类型专用：true → 多行编辑框（适合大段文本）
-    #[serde(default)]
-    pub multiline: bool,
-    /// string 类型专用：多行编辑框的默认行数（缺省 4，参考 egui 0.35 默認）。
-    /// 设了任何正整数都会隐式开启多行模式（即便 multiline=false）。
-    /// 设 0 或负数会被 validate_item 拒絕。
+    /// string 类型专用：是否多行 + 多行时的默认显示行数（合并 `multiline: true`）。
+    ///
+    /// - `None` 或 `Some(0)` → 单行（`TextEdit::singleline`）
+    /// - `Some(N)`，N > 0 → 多行，`TextEdit::multiline` 默认显示 N 行（可随用户输入扩展）
+    /// - 0 在 egui 内部 `.at_least(1)` 兜底 → 至少 1 行
+    /// - serde 不允许 u32 负数；负数会让整条 item 解析失败被丢弃
     #[serde(default)]
     pub multiline_rows: Option<u32>,
     /// label 字号（pt 数字）。缺省 None → 主题默认。
@@ -46,8 +46,9 @@ pub struct ConfigItem {
 }
 
 impl ConfigItem {
-    /// 创建一个新 ConfigItem（options=None, multiline=false, size=None, color=None,
-    /// text_width=None, multiline_rows=None）
+    /// 创建一个新 ConfigItem（options=None, multiline_rows=None, size=None, color=None,
+    /// text_width=None）
+    /// 默认单行；设 `multiline_rows=Some(N>0)` 切到多行。
     pub fn new(
         key: impl Into<String>,
         label: impl Into<String>,
@@ -60,7 +61,6 @@ impl ConfigItem {
             r#type,
             default,
             options: None,
-            multiline: false,
             size: None,
             color: None,
             text_width: None,
@@ -86,22 +86,17 @@ impl ConfigItem {
         self
     }
 
-    /// 标记 string 类型为多行（链式，保留向后兼容）
-    pub fn multiline(mut self) -> Self {
-        self.multiline = true;
-        self
-    }
-
     /// 设置 string 类型的 TextEdit desired_width（链式，单位像素）
     pub fn with_text_width(mut self, width: f32) -> Self {
         self.text_width = Some(width);
         self
     }
 
-    /// 设置多行 TextEdit 的行数（链式）。同时隐式开启 multiline=true。
+    /// 设置多行 TextEdit 的行数（链式）。
+    /// - rows == 0：单行（等同于 None）
+    /// - rows > 0：多行，默认显示 rows 行
     pub fn with_multiline_rows(mut self, rows: u32) -> Self {
         self.multiline_rows = Some(rows);
-        self.multiline = true;
         self
     }
 }
@@ -220,7 +215,7 @@ pub fn default_schema() -> ConfigSchema {
                 ConfigType::String,
                 serde_json::json!(""),
             )
-            .multiline(),
+            .with_multiline_rows(4),  // 默认多行 4 行
         ],
     }
 }
@@ -419,8 +414,7 @@ pub fn deduplicate_keys(schema: &mut ConfigSchema) {
     schema.configs.retain(|item| seen.insert(item.key.clone()));
 }
 
-/// string 类型多行模式下的默认行数（egui 0.35 TextEdit multiline 默认值）
-pub const DEFAULT_MULTILINE_ROWS: u32 = 4;
+
 
 impl ConfigItem {
     /// 直接返回 size（已经是 f32）。保留为方法是为了和 label_color 风格统一。
@@ -428,14 +422,16 @@ impl ConfigItem {
         self.size
     }
 
-    /// 解析后的实际多行模式：multiline=true 或显式设了 multiline_rows 都算多行
+    /// 解析后的实际多行模式：multiline_rows > 0 时才算多行
+    /// 0 和 None 都是单行
     pub fn effective_multiline(&self) -> bool {
-        self.multiline || self.multiline_rows.is_some()
+        self.multiline_rows.map(|n| n > 0).unwrap_or(false)
     }
 
-    /// 解析后的实际行数：未设时回退 DEFAULT_MULTILINE_ROWS
+    /// 解析后的实际行数：仅在多行时调用；0 在调用方已被过滤，所以这里直接 unwrap
     pub fn effective_multiline_rows(&self) -> u32 {
-        self.multiline_rows.unwrap_or(DEFAULT_MULTILINE_ROWS)
+        // 调用方保证 effective_multiline() == true，所以这里 unwrap_or 是安全的
+        self.multiline_rows.filter(|&n| n > 0).unwrap_or(1)
     }
 
     /// color 字符串 → egui::Color32。
