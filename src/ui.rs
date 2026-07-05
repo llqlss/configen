@@ -213,7 +213,10 @@ fn render_string(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, 
     labelled_with_key(ui, item);
     // 不设 hint_text：左侧 label 已说明字段含义；空内容时不再用 placeholder
     // 重复显示 label（之前会和 label 形成两处相同文字的视觉干扰）
-    // multiline → 多行 TextEdit（适合大段文本，如配置 JSON / 模板）
+    //
+    // multiline 解析：
+    //   - item.multiline = true  → 多行（向后兼容）
+    //   - item.multiline_rows.is_some() → 也算多行（隐式开启）
     //
     // text_width：
     //   - None（缺省）→ f32::INFINITY（占满行内剩余空间，响应式跟随窗口宽度）。
@@ -221,10 +224,11 @@ fn render_string(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, 
     //   - Some(0.0) → 紧贴文字（最小宽度）
     //   - Some(正数) → 固定宽度（被 available_width 截断）
     let desired_width = item.text_width.unwrap_or(f32::INFINITY);
-    let resp = if item.multiline {
+    let resp = if item.effective_multiline() {
+        let rows = item.effective_multiline_rows();
         ui.add(
             TextEdit::multiline(&mut s)
-                .desired_rows(4)
+                .desired_rows(rows as usize)
                 .desired_width(desired_width),
         )
     } else {

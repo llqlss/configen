@@ -56,7 +56,8 @@
       "type": "string",
       "default": "",
       "multiline": true,
-      "text_width": 600.0
+      "text_width": 600.0,
+      "multiline_rows": 8
     }
   ]
 }

@@ -396,6 +396,7 @@ fn text_width_negative_is_rejected() {
         size: None,
         color: None,
         text_width: Some(-100.0),
+        multiline_rows: None,
     };
     let err = validate_item(&item).unwrap_err();
     assert!(
@@ -410,4 +411,92 @@ fn text_width_with_text_width_builder_method() {
     let item = ConfigItem::new("k", "L", ConfigType::String, serde_json::json!(""))
         .with_text_width(420.0);
     assert_eq!(item.text_width, Some(420.0));
+}
+
+/// `multiline_rows` 字段：string 类型多行 TextEdit 的默认行数配置
+#[test]
+fn multiline_rows_field_parses_correctly() {
+    let schema = parse_schema(
+        r#"{
+            "configs": [
+                {
+                    "key": "k",
+                    "label": "L",
+                    "type": "string",
+                    "default": "",
+                    "multiline": true,
+                    "multiline_rows": 12
+                }
+            ]
+        }"#,
+    );
+    let item = &schema.configs[0];
+    assert_eq!(item.multiline_rows, Some(12));
+}
+
+#[test]
+fn multiline_rows_optional_defaults_to_none() {
+    let schema = parse_schema(
+        r#"{
+            "configs": [
+                {
+                    "key": "k",
+                    "label": "L",
+                    "type": "string",
+                    "default": "",
+                    "multiline": true
+                }
+            ]
+        }"#,
+    );
+    let item = &schema.configs[0];
+    assert_eq!(item.multiline_rows, None);
+}
+
+/// `multiline_rows` 隐式开启多行模式：不需要同时设 `multiline: true`
+#[test]
+fn multiline_rows_implicitly_enables_multiline() {
+    use configen::schema::ConfigItem;
+    let item = ConfigItem {
+        key: "k".into(),
+        label: "L".into(),
+        r#type: configen::schema::ConfigType::String,
+        default: serde_json::json!(""),
+        options: None,
+        multiline: false, // 显式 false
+        size: None,
+        color: None,
+        text_width: None,
+        multiline_rows: Some(6), // 但设了行数
+    };
+    assert!(item.effective_multiline(), "multiline_rows 设了之后应该隐式开启多行");
+    assert_eq!(item.effective_multiline_rows(), 6);
+}
+
+#[test]
+fn multiline_rows_default_is_4() {
+    use configen::schema::{ConfigItem, ConfigType, DEFAULT_MULTILINE_ROWS};
+    let item = ConfigItem {
+        key: "k".into(),
+        label: "L".into(),
+        r#type: ConfigType::String,
+        default: serde_json::json!(""),
+        options: None,
+        multiline: true,
+        size: None,
+        color: None,
+        text_width: None,
+        multiline_rows: None,
+    };
+    assert_eq!(item.effective_multiline_rows(), DEFAULT_MULTILINE_ROWS);
+    assert_eq!(DEFAULT_MULTILINE_ROWS, 4, "egui 0.35 TextEdit multiline 默认 4 行");
+}
+
+#[test]
+fn multiline_rows_with_builder_method_implies_multiline() {
+    use configen::schema::{ConfigItem, ConfigType};
+    let item = ConfigItem::new("k", "L", ConfigType::String, serde_json::json!(""))
+        .with_multiline_rows(10);
+    assert!(item.multiline, "with_multiline_rows 应该隐式设置 multiline=true");
+    assert_eq!(item.multiline_rows, Some(10));
 }

@@ -26,6 +26,11 @@ pub struct ConfigItem {
     /// string 类型专用：true → 多行编辑框（适合大段文本）
     #[serde(default)]
     pub multiline: bool,
+    /// string 类型专用：多行编辑框的默认行数（缺省 4，参考 egui 0.35 默認）。
+    /// 设了任何正整数都会隐式开启多行模式（即便 multiline=false）。
+    /// 设 0 或负数会被 validate_item 拒絕。
+    #[serde(default)]
+    pub multiline_rows: Option<u32>,
     /// label 字号（pt 数字）。缺省 None → 主题默认。
     #[serde(default)]
     pub size: Option<f32>,
@@ -42,7 +47,7 @@ pub struct ConfigItem {
 
 impl ConfigItem {
     /// 创建一个新 ConfigItem（options=None, multiline=false, size=None, color=None,
-    /// text_width=None）
+    /// text_width=None, multiline_rows=None）
     pub fn new(
         key: impl Into<String>,
         label: impl Into<String>,
@@ -59,6 +64,7 @@ impl ConfigItem {
             size: None,
             color: None,
             text_width: None,
+            multiline_rows: None,
         }
     }
 
@@ -80,7 +86,7 @@ impl ConfigItem {
         self
     }
 
-    /// 标记 string 类型为多行（链式）
+    /// 标记 string 类型为多行（链式，保留向后兼容）
     pub fn multiline(mut self) -> Self {
         self.multiline = true;
         self
@@ -89,6 +95,13 @@ impl ConfigItem {
     /// 设置 string 类型的 TextEdit desired_width（链式，单位像素）
     pub fn with_text_width(mut self, width: f32) -> Self {
         self.text_width = Some(width);
+        self
+    }
+
+    /// 设置多行 TextEdit 的行数（链式）。同时隐式开启 multiline=true。
+    pub fn with_multiline_rows(mut self, rows: u32) -> Self {
+        self.multiline_rows = Some(rows);
+        self.multiline = true;
         self
     }
 }
@@ -406,10 +419,23 @@ pub fn deduplicate_keys(schema: &mut ConfigSchema) {
     schema.configs.retain(|item| seen.insert(item.key.clone()));
 }
 
+/// string 类型多行模式下的默认行数（egui 0.35 TextEdit multiline 默认值）
+pub const DEFAULT_MULTILINE_ROWS: u32 = 4;
+
 impl ConfigItem {
     /// 直接返回 size（已经是 f32）。保留为方法是为了和 label_color 风格统一。
     pub fn label_font_size(&self) -> Option<f32> {
         self.size
+    }
+
+    /// 解析后的实际多行模式：multiline=true 或显式设了 multiline_rows 都算多行
+    pub fn effective_multiline(&self) -> bool {
+        self.multiline || self.multiline_rows.is_some()
+    }
+
+    /// 解析后的实际行数：未设时回退 DEFAULT_MULTILINE_ROWS
+    pub fn effective_multiline_rows(&self) -> u32 {
+        self.multiline_rows.unwrap_or(DEFAULT_MULTILINE_ROWS)
     }
 
     /// color 字符串 → egui::Color32。
