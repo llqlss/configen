@@ -529,9 +529,6 @@ impl ConfigApp {
                         if ui.button("关闭").clicked() {
                             self.show_help = false;
                         }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(egui::RichText::new("手动打开和关闭").weak());
-                        });
                     });
                 });
             });
