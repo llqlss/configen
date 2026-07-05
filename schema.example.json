@@ -8,6 +8,8 @@
     "path": "~/default_config.json",
     "create_parents": true
   },
+  "theme": "light",
+  "show_open_button": true,
   "configs": [
     {
       "key": "enable_logging",

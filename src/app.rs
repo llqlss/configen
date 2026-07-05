@@ -11,6 +11,12 @@ use crate::io::{
     load_schema, write_output_from_cfg, SchemaSource,
 };
 use crate::schema::{ConfigSchema, OutputConfig};
+
+/// 根据 schema.theme 决定 dark_theme 标志。
+/// 缺省 / 无法识别 → 浅色（用户要求默认亮色）。
+pub fn theme_is_dark(schema: &ConfigSchema) -> bool {
+    schema.theme.as_deref() == Some("dark")
+}
 use crate::state::{AppState, UndoStack};
 use crate::ui::render_item;
 
@@ -102,6 +108,8 @@ impl ConfigApp {
             crate::io::SchemaSource::File(p) => read_mtime(p),
             crate::io::SchemaSource::Builtin => None,
         };
+        // schema 马上要被 move 进 struct，先把 dark_theme 算出来
+        let dark_theme = theme_is_dark(&schema);
         let mut me = Self {
             schema,
             state,
@@ -111,7 +119,7 @@ impl ConfigApp {
             dirty: true, // 启动时立即写一次（创建文件 + 应用 default）
             last_write: Instant::now() - WRITE_DEBOUNCE,
             show_help: false,
-            dark_theme: true,
+            dark_theme,
             toast: None,
             cjk_loader: CjkFontLoader::spawn(),
             undo_stack: UndoStack::new(),
@@ -390,7 +398,10 @@ impl eframe::App for ConfigApp {
             // 顶部菜单栏（macOS / 跨平台通用样式）
             egui::MenuBar::new().ui(ui, |ui| {
                 ui.menu_button("File", |ui| {
-                    if ui.button("Open output 路径…").clicked() {
+                    // 是否显示 Open 由 schema.show_open_button 决定（默认 true）
+                    if self.schema.show_open_button.unwrap_or(true)
+                        && ui.button("Open").clicked()
+                    {
                         self.open_dialog();
                         ui.close();
                     }
@@ -422,13 +433,8 @@ impl eframe::App for ConfigApp {
                         ui.close();
                     }
                 });
+                // View 菜单：主题由 schema 决定，UI 不再提供切换；只保留帮助入口
                 ui.menu_button("View", |ui| {
-                    let theme_label = if self.dark_theme { "切换到亮色" } else { "切换到暗色" };
-                    if ui.button(theme_label).clicked() {
-                        self.dark_theme = !self.dark_theme;
-                        ui.close();
-                    }
-                    ui.separator();
                     if ui.button("帮助").clicked() {
                         self.show_help = !self.show_help;
                         ui.close();
@@ -456,7 +462,7 @@ impl eframe::App for ConfigApp {
                 // 没设 output 路径时按钮置灰，给视觉提示
                 if self.output_path.is_none() {
                     reveal_btn
-                        .on_disabled_hover_text("请通过 File → Open output 路径… 选择");
+                        .on_disabled_hover_text("请通过 File → Open 菜单项选择");
                 }
             });
 
@@ -521,10 +527,9 @@ impl ConfigApp {
                     ui.add_space(4.0);
                     row(ui, "右键控件",                    "重置该字段为默认");
                     row(ui, &format!("{cmd} + Shift + R"),"重置全部为默认");
-                    row(ui, "File → Open output 路径…",    "切换 output 文件路径");
+                    row(ui, "File → Open",                "切换 output 文件路径（需 schema.show_open_button）");
                     row(ui, "Show in Finder",              "在 Finder 中定位 output");
-                    row(ui, "Edit 菜单 → 切换亮/暗",         "切换亮 / 暗主题");
-                    ui.add_space(8.0);
+                                        ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if ui.button("关闭").clicked() {
                             self.show_help = false;

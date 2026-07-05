@@ -88,6 +88,13 @@ pub struct ConfigSchema {
     pub window: Option<WindowConfig>,
     #[serde(default)]
     pub output: Option<OutputConfig>,
+    /// UI 主题："light" 或 "dark"。缺省 "light"。
+    /// 主题由 schema 决定，UI 不再提供切换入口。
+    #[serde(default)]
+    pub theme: Option<String>,
+    /// File 菜单是否显示 "Open" 按钮（切换 output 路径）。None = 显示。
+    #[serde(default)]
+    pub show_open_button: Option<bool>,
     #[serde(default)]
     pub configs: Vec<ConfigItem>,
 }
@@ -118,6 +125,8 @@ pub fn default_schema() -> ConfigSchema {
             path: PathBuf::from("~/default_config.json"),
             create_parents: true,
         }),
+        theme: Some("light".to_string()),
+        show_open_button: Some(true),
         configs: vec![
             ConfigItem::new("enable_logging", "启用日志", ConfigType::Boolean, serde_json::json!(true)),
             ConfigItem::new("log_level", "日志级别", ConfigType::StringEnum, serde_json::json!("info"))

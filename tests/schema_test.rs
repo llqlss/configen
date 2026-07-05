@@ -574,3 +574,90 @@ fn expand_tilde_handles_tildeuser_as_literal() {
     // 应该原样返回（因为不匹配 ~/ 模式）
     assert_eq!(expanded, p);
 }
+
+// ============================================================================
+// 顶层可选字段：theme / show_open_button
+// ============================================================================
+
+#[test]
+fn parse_schema_default_theme_is_light() {
+    // 不指定 theme → 解析为 None，app 端按缺省走 light
+    let raw = r#"{
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    assert_eq!(s.theme, None, "无 theme 字段时为 None");
+    assert_eq!(s.show_open_button, None, "无 show_open_button 字段时为 None");
+}
+
+#[test]
+fn parse_schema_explicit_dark_theme() {
+    let raw = r#"{
+        "theme": "dark",
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    assert_eq!(s.theme.as_deref(), Some("dark"));
+}
+
+#[test]
+fn parse_schema_explicit_light_theme() {
+    let raw = r#"{
+        "theme": "light",
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    assert_eq!(s.theme.as_deref(), Some("light"));
+}
+
+#[test]
+fn parse_schema_show_open_button_true() {
+    let raw = r#"{
+        "show_open_button": true,
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    assert_eq!(s.show_open_button, Some(true));
+}
+
+#[test]
+fn parse_schema_show_open_button_false() {
+    let raw = r#"{
+        "show_open_button": false,
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    assert_eq!(s.show_open_button, Some(false));
+}
+
+#[test]
+fn default_schema_has_light_theme_and_open_button() {
+    let s = configen::schema::default_schema();
+    assert_eq!(s.theme.as_deref(), Some("light"), "默认 light");
+    assert_eq!(s.show_open_button, Some(true), "默认显示 Open");
+}
+
+#[test]
+fn theme_is_dark_helper() {
+    use configen::app::theme_is_dark;
+    let mut s = configen::schema::default_schema();
+    assert!(!theme_is_dark(&s), "默认 light → false");
+    s.theme = Some("dark".into());
+    assert!(theme_is_dark(&s), "dark → true");
+    s.theme = Some("light".into());
+    assert!(!theme_is_dark(&s), "light → false");
+    s.theme = Some("invalid".into()); // 任何非 "dark" 字符串都视作 light
+    assert!(!theme_is_dark(&s), "未知值 → light");
+    s.theme = None;
+    assert!(!theme_is_dark(&s), "缺省 → light");
+}
