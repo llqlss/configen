@@ -30,9 +30,17 @@ pub fn render_item(
 }
 
 
-/// 在 label 上挂 hover 提示（显示字段 key，方便用户复制给代码引用）
+/// 在 label 上挂 hover 提示（显示字段 key，方便用户复制给代码引用）。
+/// 应用 schema 配置的 size（label 字号）和 color（label 文字色）。
 fn labelled_with_key(ui: &mut Ui, item: &ConfigItem) {
-    ui.label(&item.label).on_hover_text(format!("key: {}", item.key));
+    let mut text = egui::RichText::new(&item.label);
+    if let Some(sz) = item.label_font_size() {
+        text = text.size(sz);
+    }
+    if let Some(c) = item.label_color() {
+        text = text.color(c);
+    }
+    ui.label(text).on_hover_text(format!("key: {}", item.key));
 }
 
 /// 在 response 上挂"重置为默认"右键菜单。

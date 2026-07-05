@@ -15,7 +15,9 @@
       "key": "enable_logging",
       "label": "启用日志",
       "type": "boolean",
-      "default": true
+      "default": true,
+      "size": "large",
+      "color": "blue"
     },
     {
       "key": "log_level",

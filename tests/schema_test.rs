@@ -71,6 +71,8 @@ fn reject_number_with_string_default() {
         default: serde_json::json!("not a number"),
         options: None,
         multiline: false,
+    size: None,
+    color: None,
     };
     assert!(validate_item(&item).is_err());
 }
@@ -84,6 +86,8 @@ fn accept_number_finite() {
         default: serde_json::json!(3.1),
         options: None,
         multiline: false,
+    size: None,
+    color: None,
     };
     assert!(validate_item(&item).is_ok());
 }
@@ -222,6 +226,8 @@ fn empty_key_returns_empty_key_error() {
         default: serde_json::json!(true),
         options: None,
         multiline: false,
+    size: None,
+    color: None,
     };
     assert_eq!(validate_item(&item), Err(ValidationError::EmptyKey));
 }
@@ -236,6 +242,8 @@ fn type_mismatch_returns_error() {
         default: serde_json::json!("not a bool"),
         options: None,
         multiline: false,
+    size: None,
+    color: None,
     };
     assert!(matches!(validate_item(&item), Err(ValidationError::TypeMismatch { .. })));
 }
@@ -250,6 +258,8 @@ fn string_enum_missing_options_errors() {
         default: serde_json::json!("x"),
         options: None,
         multiline: false,
+    size: None,
+    color: None,
     };
     assert_eq!(validate_item(&item), Err(ValidationError::MissingOrEmptyOptions));
 }
@@ -264,6 +274,8 @@ fn string_enum_duplicate_options_errors() {
         default: serde_json::json!("x"),
         options: Some(vec!["x".into(), "x".into(), "y".into()]),
         multiline: false,
+    size: None,
+    color: None,
     };
     assert_eq!(validate_item(&item), Err(ValidationError::DuplicateOptions));
 }
@@ -278,6 +290,8 @@ fn string_enum_default_not_in_options_errors() {
         default: serde_json::json!("z"),
         options: Some(vec!["x".into(), "y".into()]),
         multiline: false,
+    size: None,
+    color: None,
     };
     assert!(matches!(
         validate_item(&item),
@@ -418,6 +432,8 @@ fn boolean_default_false_is_distinct_from_missing() {
         default: serde_json::json!(false),
         options: None,
         multiline: false,
+    size: None,
+    color: None,
     };
     assert!(validate_item(&item).is_ok());
 }
@@ -660,4 +676,126 @@ fn theme_is_dark_helper() {
     assert!(!theme_is_dark(&s), "未知值 → light");
     s.theme = None;
     assert!(!theme_is_dark(&s), "缺省 → light");
+}
+
+// ============================================================================
+// 控件 label 样式：size + color
+// ============================================================================
+
+#[test]
+fn parse_size_and_color_optional() {
+    let raw = r#"{
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    assert_eq!(s.configs[0].size, None);
+    assert_eq!(s.configs[0].color, None);
+    assert_eq!(s.configs[0].label_font_size(), None);
+    assert_eq!(s.configs[0].label_color(), None);
+}
+
+#[test]
+fn parse_size_small_normal_large() {
+    let raw = r#"{
+        "configs": [
+            {"key":"a","label":"A","type":"boolean","default":true,"size":"small"},
+            {"key":"b","label":"B","type":"boolean","default":true,"size":"normal"},
+            {"key":"c","label":"C","type":"boolean","default":true,"size":"large"}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    assert_eq!(s.configs[0].label_font_size(), Some(11.0));
+    assert_eq!(s.configs[1].label_font_size(), Some(14.0));
+    assert_eq!(s.configs[2].label_font_size(), Some(18.0));
+}
+
+#[test]
+fn parse_size_unknown_returns_none() {
+    let raw = r#"{
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true,"size":"huge"}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    assert_eq!(s.configs[0].label_font_size(), None);
+}
+
+#[test]
+fn parse_color_named() {
+    let raw = r#"{
+        "configs": [
+            {"key":"a","label":"A","type":"boolean","default":true,"color":"red"},
+            {"key":"b","label":"B","type":"boolean","default":true,"color":"blue"},
+            {"key":"c","label":"C","type":"boolean","default":true,"color":"gray"}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    assert!(s.configs[0].label_color().is_some());
+    assert!(s.configs[1].label_color().is_some());
+    assert!(s.configs[2].label_color().is_some());
+    let raw2 = r#"{
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true,"color":"RED"}
+        ]
+    }"#;
+    let s2 = configen::schema::parse_schema(raw2);
+    assert!(s2.configs[0].label_color().is_some(), "大写也解析");
+}
+
+#[test]
+fn parse_color_hex_full() {
+    // 用 format! 拼字符串避免 raw string 嵌套问题
+    let raw = format!(
+        r#"{{"configs":[{{"key":"k","label":"L","type":"boolean","default":true,"color":"{}"}}]}}"#,
+        "#FF8040"
+    );
+    let s = configen::schema::parse_schema(&raw);
+    let c = s.configs[0].label_color().unwrap();
+    assert_eq!(c.to_tuple(), (255, 128, 64, 255));
+}
+
+#[test]
+fn parse_color_hex_short() {
+    let raw = format!(
+        r#"{{"configs":[{{"key":"k","label":"L","type":"boolean","default":true,"color":"{}"}}]}}"#,
+        "#f80"
+    );
+    let s = configen::schema::parse_schema(&raw);
+    let c = s.configs[0].label_color().unwrap();
+    assert_eq!(c.to_tuple(), (255, 136, 0, 255));
+}
+
+#[test]
+fn parse_color_no_hash_prefix() {
+    let raw = format!(
+        r#"{{"configs":[{{"key":"k","label":"L","type":"boolean","default":true,"color":"{}"}}]}}"#,
+        "FF8040"
+    );
+    let s = configen::schema::parse_schema(&raw);
+    assert!(s.configs[0].label_color().is_some());
+}
+
+#[test]
+fn parse_color_invalid_returns_none() {
+    let raw = r#"{
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true,"color":"not-a-color"}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    assert_eq!(s.configs[0].label_color(), None);
+}
+
+#[test]
+fn config_item_builder_with_size_color() {
+    use configen::schema::{ConfigItem, ConfigType};
+    let item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true))
+        .with_size("large")
+        .with_color("red");
+    assert_eq!(item.size.as_deref(), Some("large"));
+    assert_eq!(item.color.as_deref(), Some("red"));
+    assert_eq!(item.label_font_size(), Some(18.0));
+    assert!(item.label_color().is_some());
 }

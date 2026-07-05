@@ -26,10 +26,16 @@ pub struct ConfigItem {
     /// string 类型专用：true → 多行编辑框（适合大段文本）
     #[serde(default)]
     pub multiline: bool,
+    /// label 字号："small" / "normal" / "large"。缺省 None → 主题默认。
+    #[serde(default)]
+    pub size: Option<String>,
+    /// label 文字色：hex "#RRGGBB" / named color。缺省 None → 主题默认。
+    #[serde(default)]
+    pub color: Option<String>,
 }
 
 impl ConfigItem {
-    /// 创建一个新 ConfigItem（options=None, multiline=false）
+    /// 创建一个新 ConfigItem（options=None, multiline=false, size=None, color=None）
     pub fn new(
         key: impl Into<String>,
         label: impl Into<String>,
@@ -43,7 +49,21 @@ impl ConfigItem {
             default,
             options: None,
             multiline: false,
+            size: None,
+            color: None,
         }
+    }
+
+    /// 设置 label 字号（链式）："small" / "normal" / "large"
+    pub fn with_size(mut self, size: impl Into<String>) -> Self {
+        self.size = Some(size.into());
+        self
+    }
+
+    /// 设置 label 文字色（链式）：hex "#RRGGBB" 或 named color
+    pub fn with_color(mut self, color: impl Into<String>) -> Self {
+        self.color = Some(color.into());
+        self
     }
 
     /// 设置 string_enum 的 options（链式）
@@ -332,4 +352,72 @@ pub fn deduplicate_keys(schema: &mut ConfigSchema) {
     use std::collections::HashSet;
     let mut seen: HashSet<String> = HashSet::new();
     schema.configs.retain(|item| seen.insert(item.key.clone()));
+}
+
+impl ConfigItem {
+    /// size 字符串 → label 字号 (pt)。
+    /// - None / 未知值 → None（让 UI 用主题默认）
+    /// - "small" → 11.0
+    /// - "normal" → 14.0
+    /// - "large" → 18.0
+    pub fn label_font_size(&self) -> Option<f32> {
+        match self.size.as_deref()? {
+            "small" => Some(11.0),
+            "normal" => Some(14.0),
+            "large" => Some(18.0),
+            _ => None,
+        }
+    }
+
+    /// color 字符串 → egui::Color32。
+    /// 接受 hex "#RRGGBB" / "#RGB"（缩写），或 named color。
+    /// 解析失败 / 缺省 → None（让 UI 用主题默认）
+    pub fn label_color(&self) -> Option<egui::Color32> {
+        let raw = self.color.as_deref()?;
+        parse_color(raw)
+    }
+}
+
+/// 解析颜色字符串为 egui::Color32。
+/// - hex "#RRGGBB" / "#RGB" / 不带 # 的 hex
+/// - named: red / green / blue / yellow / orange / purple / gray / black / white
+pub fn parse_color(s: &str) -> Option<egui::Color32> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    // 命名色
+    match s.to_ascii_lowercase().as_str() {
+        "red"     => return Some(egui::Color32::from_rgb(220,  80,  80)),
+        "green"   => return Some(egui::Color32::from_rgb( 80, 180,  80)),
+        "blue"    => return Some(egui::Color32::from_rgb( 80, 140, 220)),
+        "yellow"  => return Some(egui::Color32::from_rgb(220, 200,  60)),
+        "orange"  => return Some(egui::Color32::from_rgb(230, 150,  50)),
+        "purple"  => return Some(egui::Color32::from_rgb(160,  90, 200)),
+        "gray" | "grey" => return Some(egui::Color32::from_rgb(140, 140, 140)),
+        "black"   => return Some(egui::Color32::BLACK),
+        "white"   => return Some(egui::Color32::WHITE),
+        _ => {}
+    }
+    // hex
+    let hex = s.strip_prefix('#').unwrap_or(s);
+    let parse_byte = |pair: &str| u8::from_str_radix(pair, 16).ok();
+    let bytes = match hex.len() {
+        3 => {
+            // #RGB → #RRGGBB
+            let mut chars = hex.chars();
+            let r = chars.next()?.to_digit(16)?;
+            let g = chars.next()?.to_digit(16)?;
+            let b = chars.next()?.to_digit(16)?;
+            Some((r as u8 * 17, g as u8 * 17, b as u8 * 17))
+        }
+        6 => {
+            let r = parse_byte(&hex[0..2])?;
+            let g = parse_byte(&hex[2..4])?;
+            let b = parse_byte(&hex[4..6])?;
+            Some((r, g, b))
+        }
+        _ => None,
+    }?;
+    Some(egui::Color32::from_rgb(bytes.0, bytes.1, bytes.2))
 }
