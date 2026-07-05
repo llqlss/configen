@@ -443,8 +443,10 @@ impl ConfigApp {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     // 模式指示
+                    // - auto：显示 (Xms) 节流间隔（给用户反馈多久写一次盘）
+                    // - manual：节流间隔不生效（Apply 立即写），不显示避免误导
                     let mode_text = if self.is_manual_mode() {
-                        format!("mode: manual ({}ms)", self.write_debounce().as_millis())
+                        "mode: manual".to_string()
                     } else {
                         format!("mode: auto ({}ms)", self.write_debounce().as_millis())
                     };

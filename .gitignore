@@ -4,3 +4,6 @@ config.json
 
 # Rust 编译产物
 /target
+
+
+/tmp
