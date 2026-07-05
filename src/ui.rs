@@ -29,34 +29,63 @@ pub fn render_item(
     });
 }
 
-/// 临时把 ui 的字体 + 控件高度改成指定字号，闭包结束后还原。
-/// 临时把 ui 内 widget 的字体放大（按 TextStyle 预设），闭包结束后还原。
-/// 改 text_styles（Body/Button/Small 等 FontId.size），不破坏 widget hitbox。
-/// - size=None → 不改 style
-/// - size=Some(sz) → 所有 TextStyle 字号设为 sz（保留 family）
+/// 临时把 ui 的字体 + 相关 spacing 改成指定字号，闭包结束后还原。
+///
+/// 改两个东西：
+/// 1. text_styles（Body/Button/Small/Monospace 等 FontId.size）—— 文字大小
+/// 2. spacing（icon_width / icon_width_inner / interact_size.y / button_padding.y /
+///    icon_spacing）—— 控件大小（checkbox box、button 高度、padding 等）
+///
+/// scale = sz / 13.0（13.0 是 egui 默认 Body 字号）。
+/// spacing 按 scale 等比缩放，让 label 和控件（checkbox / ComboBox / DragValue / TextEdit）
+/// 在视觉上**等比变大**。
 ///
 /// 为什么用 text_styles 而不是 override_font_id：
 /// override_font_id 会强制所有 widget 字号 → 大字号 + 默认 interact_size.y
-/// 会让 widget 文字溢出，hitbox 也不稳定（点不到）。
+/// 会让 widget 文字溢出 hitbox → 视觉'点不中'。
 /// text_styles 让 widget 按自己 spacing 渲染，layout 稳定。
+///
+/// 为什么还要改 spacing：
+/// egui 的 checkbox 框大小由 spacing.icon_width 决定（不是 text_styles），
+/// button/combobox/dragvalue 的 min height 由 interact_size.y 决定。
+/// 之前只改 text_styles → label 变大、控件本身大小不变 → 视觉不协调。
+/// 暴露给测试用：直接调 with_size 验证 spacing/text_styles 缩放逻辑。
+pub fn with_size_for_test<R>(ui: &mut Ui, size: Option<f32>, f: impl FnOnce(&mut Ui) -> R) -> R {
+    with_size(ui, size, f)
+}
+
 fn with_size<R>(ui: &mut Ui, size: Option<f32>, f: impl FnOnce(&mut Ui) -> R) -> R {
     let Some(sz) = size else {
         return f(ui);
     };
-    // 备份原 text_styles（只备份 size，family 不动）
-    let saved: std::collections::BTreeMap<egui::TextStyle, egui::FontId> =
+    // 备份原 text_styles（只备份 size，family 不动）和 spacing（整体）
+    let saved_text_styles: std::collections::BTreeMap<egui::TextStyle, egui::FontId> =
         ui.style().text_styles.clone();
+    let saved_spacing = ui.style().spacing.clone();
     // 把所有 TextStyle 字号改成 sz
     for (_, font) in ui.style_mut().text_styles.iter_mut() {
         font.size = sz;
     }
+    // 按 scale 缩放 spacing
+    // 默认 Body 字号 13.0 → scale = sz / 13.0
+    const DEFAULT_BODY_SIZE: f32 = 13.0;
+    let scale = sz / DEFAULT_BODY_SIZE;
+    let spacing = &mut ui.style_mut().spacing;
+    spacing.icon_width *= scale;
+    spacing.icon_width_inner *= scale;
+    spacing.interact_size.y *= scale;
+    spacing.button_padding.y *= scale;
+    spacing.icon_spacing *= scale;
+
     let r = f(ui);
     // 还原 text_styles
-    for (k, v) in saved {
+    for (k, v) in saved_text_styles {
         if let Some(font) = ui.style_mut().text_styles.get_mut(&k) {
             *font = v;
         }
     }
+    // 还原 spacing
+    ui.style_mut().spacing = saved_spacing;
     r
 }
 

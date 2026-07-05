@@ -162,3 +162,142 @@ fn non_default_string_enum_value_is_preserved_across_reset() {
     let is_default = current.map(|v| v == &item.default).unwrap_or(false);
     assert!(is_default, "重置后 is_default = true → context menu 早返回，不再干扰 ComboBox");
 }
+
+/// `with_size` 现在会同时缩放 text_styles 和 spacing，
+/// 确保 checkbox box / button height / dragvalue 都跟着 label 等比变大。
+///
+/// 这里用 egui::__run_test_ui 跑一个空 callback，验证回调里 spacing
+/// 是放大的、回调结束后 spacing 是还原的。
+#[test]
+fn with_size_scales_spacing_for_visual_consistency() {
+    use configen::ui;
+
+    // 默认 spacing（egui 默认 light 主题）
+    let mut before_icon_width: f32 = 0.0;
+    let mut before_interact_y: f32 = 0.0;
+    let mut inside_icon_width: f32 = 0.0;
+    let mut inside_interact_y: f32 = 0.0;
+    let mut inside_body_size: f32 = 0.0;
+    let mut after_icon_width: f32 = 0.0;
+    let mut after_interact_y: f32 = 0.0;
+    let mut after_body_size: f32 = 0.0;
+
+    let ctx = egui::Context::default();
+    ctx.set_fonts(egui::FontDefinitions::empty());
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        // 进入前
+        before_icon_width = ui.spacing().icon_width;
+        before_interact_y = ui.spacing().interact_size.y;
+
+        // 模拟 with_size(30.0, ...) 的内部状态
+        ui::with_size_for_test(ui, Some(30.0), |ui| {
+            inside_icon_width = ui.spacing().icon_width;
+            inside_interact_y = ui.spacing().interact_size.y;
+            inside_body_size = ui
+                .style()
+                .text_styles
+                .get(&egui::TextStyle::Body)
+                .map(|f| f.size)
+                .unwrap_or(0.0);
+        });
+
+        // 退出后：应该还原
+        after_icon_width = ui.spacing().icon_width;
+        after_interact_y = ui.spacing().interact_size.y;
+        after_body_size = ui
+            .style()
+            .text_styles
+            .get(&egui::TextStyle::Body)
+            .map(|f| f.size)
+            .unwrap_or(0.0);
+    });
+
+    let scale = 30.0_f32 / 13.0_f32;
+
+    // 内部：spacing 和 text_styles 都应该被放大
+    assert!(
+        (inside_icon_width - before_icon_width * scale).abs() < 0.01,
+        "with_size 内部 icon_width 应放大 (before={before_icon_width}, inside={inside_icon_width}, expected={})",
+        before_icon_width * scale
+    );
+    assert!(
+        (inside_interact_y - before_interact_y * scale).abs() < 0.01,
+        "with_size 内部 interact_size.y 应放大 (before={before_interact_y}, inside={inside_interact_y}, expected={})",
+        before_interact_y * scale
+    );
+    assert!(
+        (inside_body_size - 30.0).abs() < 0.01,
+        "with_size 内部 Body 字号应为 30.0（实际 {inside_body_size}）"
+    );
+
+    // 外部：应完全还原
+    assert!(
+        (after_icon_width - before_icon_width).abs() < 0.01,
+        "with_size 结束后 icon_width 应还原（还原失败：before={before_icon_width}, after={after_icon_width}）"
+    );
+    assert!(
+        (after_interact_y - before_interact_y).abs() < 0.01,
+        "with_size 结束后 interact_size.y 应还原"
+    );
+    assert!(
+        (after_body_size - 13.0).abs() < 0.01,
+        "with_size 结束后 Body 字号应还原 13.0（实际 {after_body_size}）"
+    );
+}
+
+/// with_size(None) 不应改任何样式。
+#[test]
+fn with_size_none_does_not_modify_style() {
+    use configen::ui;
+
+    let ctx = egui::Context::default();
+    ctx.set_fonts(egui::FontDefinitions::empty());
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        let before = ui.style().spacing.clone();
+        ui::with_size_for_test(ui, None, |_ui| {});
+        let after = ui.style().spacing.clone();
+        assert_eq!(before.icon_width, after.icon_width);
+        assert_eq!(before.interact_size.y, after.interact_size.y);
+    });
+}
+
+/// 模拟"render_item 渲染多个 item"的真实场景：
+/// 每个 item 都有自己的 size 字段，with_size 在每个 item 内部缩放，
+/// 渲染结束后还原。如果某个 item 不还原，下一个 item 会看到污染的 spacing。
+///
+/// 这是 regression 测试 —— 之前 0.32 时代的 with_size 改 override_font_id
+/// 不还原，第二个 item 会继续放大字体 → 视觉爆炸。
+#[test]
+fn with_size_isolates_spacing_changes_between_items() {
+    use configen::ui;
+
+    let ctx = egui::Context::default();
+    ctx.set_fonts(egui::FontDefinitions::empty());
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        let initial = ui.style().spacing.clone();
+
+        // item 1: size=30
+        ui::with_size_for_test(ui, Some(30.0), |ui| {
+            assert!((ui.spacing().interact_size.y - initial.interact_size.y * (30.0 / 13.0)).abs() < 0.01);
+        });
+
+        // item 1 结束 → 全部还原
+        assert_eq!(ui.spacing().interact_size.y, initial.interact_size.y);
+        assert_eq!(ui.spacing().icon_width, initial.icon_width);
+
+        // item 2: size=80
+        ui::with_size_for_test(ui, Some(80.0), |ui| {
+            assert!((ui.spacing().interact_size.y - initial.interact_size.y * (80.0 / 13.0)).abs() < 0.01);
+        });
+
+        // item 2 结束 → 全部还原
+        assert_eq!(ui.spacing().interact_size.y, initial.interact_size.y);
+        assert_eq!(ui.spacing().icon_width, initial.icon_width);
+
+        // item 3: size=None（用默认）→ 不改
+        ui::with_size_for_test(ui, None, |ui| {
+            assert_eq!(ui.spacing().interact_size.y, initial.interact_size.y);
+        });
+        assert_eq!(ui.spacing().interact_size.y, initial.interact_size.y);
+    });
+}
