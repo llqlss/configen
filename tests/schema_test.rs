@@ -787,3 +787,22 @@ fn config_item_builder_with_size_color() {
     assert_eq!(item.label_font_size(), Some(18.0));
     assert!(item.label_color().is_some());
 }
+
+// ============================================================================
+// size 字段影响范围（已通过 UI 渲染层 with_size 覆盖所有 5 种 widget）
+// 单元测试只验证 label_font_size() 返回值正确（其余需手动 cargo run 验证）
+// ============================================================================
+
+#[test]
+fn size_field_is_passthrough_to_label_font_size() {
+    // 保证 with_size 闭包能拿到正确的字号（不论是 11/14/18 或任意值）
+    let raw = r#"{
+        "configs": [
+            {"key":"a","label":"A","type":"boolean","default":true,"size":11.0},
+            {"key":"b","label":"B","type":"boolean","default":true,"size":24.5}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    assert_eq!(s.configs[0].label_font_size(), Some(11.0));
+    assert_eq!(s.configs[1].label_font_size(), Some(24.5), "任意 pt 值都支持");
+}

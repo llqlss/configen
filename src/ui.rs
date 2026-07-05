@@ -1,4 +1,4 @@
-use egui::{ComboBox, DragValue, Response, TextEdit, Ui};
+use egui::{ComboBox, DragValue, FontId, Response, TextEdit, Ui};
 use serde_json::Value;
 
 use crate::schema::{ConfigItem, ConfigType};
@@ -18,15 +18,36 @@ pub fn render_item(
     undo_stack: &mut UndoStack,
     item: &ConfigItem,
 ) {
-    ui.horizontal(|ui| {
-        match item.r#type {
-            ConfigType::Boolean => render_bool(ui, state, undo_stack, item),
-            ConfigType::StringEnum => render_enum(ui, state, undo_stack, item),
-            ConfigType::Number => render_number(ui, state, undo_stack, item),
-            ConfigType::Integer => render_integer(ui, state, undo_stack, item),
-            ConfigType::String => render_string(ui, state, undo_stack, item),
-        }
+    with_size(ui, item.label_font_size(), |ui| {
+        ui.horizontal(|ui| {
+            match item.r#type {
+                ConfigType::Boolean => render_bool(ui, state, undo_stack, item),
+                ConfigType::StringEnum => render_enum(ui, state, undo_stack, item),
+                ConfigType::Number => render_number(ui, state, undo_stack, item),
+                ConfigType::Integer => render_integer(ui, state, undo_stack, item),
+                ConfigType::String => render_string(ui, state, undo_stack, item),
+            }
+        });
     });
+}
+
+/// 临时把 ui 的字体 + 控件高度改成指定字号，闭包结束后还原。
+/// - size=None → 不改 style（等同普通调用）
+/// - size=Some(sz) → override_font_id = FontId::proportional(sz)
+///   + interact_size.y 按比例放大（保持视觉协调）
+fn with_size<R>(ui: &mut Ui, size: Option<f32>, f: impl FnOnce(&mut Ui) -> R) -> R {
+    let Some(sz) = size else {
+        return f(ui);
+    };
+    let font = FontId::proportional(sz);
+    let saved_font = ui.style().override_font_id.clone();
+    let saved_h = ui.style().spacing.interact_size.y;
+    ui.style_mut().override_font_id = Some(font);
+    ui.style_mut().spacing.interact_size.y = saved_h * (sz / 14.0);
+    let r = f(ui);
+    ui.style_mut().override_font_id = saved_font;
+    ui.style_mut().spacing.interact_size.y = saved_h;
+    r
 }
 
 
