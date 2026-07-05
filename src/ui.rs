@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use egui::{ComboBox, DragValue, Response, TextEdit, Ui};
 use serde_json::Value;
 
@@ -58,35 +59,40 @@ fn with_size<R>(ui: &mut Ui, size: Option<f32>, f: impl FnOnce(&mut Ui) -> R) ->
     let Some(sz) = size else {
         return f(ui);
     };
-    // 备份原 text_styles（只备份 size，family 不动）和 spacing（整体）
-    let saved_text_styles: std::collections::BTreeMap<egui::TextStyle, egui::FontId> =
-        ui.style().text_styles.clone();
-    let saved_spacing = ui.style().spacing.clone();
+    // 备份原 style（Arc<Style>，clone 廉价）并构造应用了 size 的新 style
+    let saved_style = ui.style().clone();
+    let mut new_style = (*saved_style).clone();
+    apply_size_to_style(&mut new_style, sz);
+    // 整个 style 替换（set_style 直接换 Arc，不触发 Arc::make_mut 多次 clone）
+    ui.set_style(Arc::new(new_style));
+
+    let r = f(ui);
+    // 还原
+    ui.set_style(saved_style);
+    r
+}
+
+/// 把 style 的 text_styles 全部改成 sz，并把 spacing 按 scale 等比缩放。
+///
+/// 提取出来的纯函数：可以被 `with_size`（闭包内应用）、以及 ComboBox 的
+/// `popup_style(StyleModifier)`（popup 渲染时 apply）共用。
+///
+/// **不**保存也不还原：调用方负责。原 style 中的非 scale 字段（item_spacing、
+/// window_margin、override_text_style 等）保持不变。
+pub fn apply_size_to_style(style: &mut egui::Style, sz: f32) {
     // 把所有 TextStyle 字号改成 sz
-    for (_, font) in ui.style_mut().text_styles.iter_mut() {
+    for (_, font) in style.text_styles.iter_mut() {
         font.size = sz;
     }
-    // 按 scale 缩放 spacing
-    // 默认 Body 字号 13.0 → scale = sz / 13.0
+    // 按 scale 缩放 spacing（默认 Body 字号 13.0）
     const DEFAULT_BODY_SIZE: f32 = 13.0;
     let scale = sz / DEFAULT_BODY_SIZE;
-    let spacing = &mut ui.style_mut().spacing;
+    let spacing = &mut style.spacing;
     spacing.icon_width *= scale;
     spacing.icon_width_inner *= scale;
     spacing.interact_size.y *= scale;
     spacing.button_padding.y *= scale;
     spacing.icon_spacing *= scale;
-
-    let r = f(ui);
-    // 还原 text_styles
-    for (k, v) in saved_text_styles {
-        if let Some(font) = ui.style_mut().text_styles.get_mut(&k) {
-            *font = v;
-        }
-    }
-    // 还原 spacing
-    ui.style_mut().spacing = saved_spacing;
-    r
 }
 
 /// 在 label 上挂 hover 提示（显示字段 key，方便用户复制给代码引用）。
@@ -163,8 +169,20 @@ fn render_enum(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, it
         .to_string();
     let mut cur = prev.clone();
     labelled_with_key(ui, item);
+
+    // popup 候选项字号同步：ComboBox 的 popup 是延迟渲染的（点击后才在 Area 内
+    // 打开），那时候 with_size 的 scope 已经退出、style 已经还原。
+    // 解决办法：给 ComboBox 设 `popup_style(StyleModifier)`，让 popup 渲染时
+    // 同步 apply size 到 popup 自己的 style（不影响外层 ctx style）。
+    let popup_style = item.label_font_size().map(|sz| {
+        egui::style::StyleModifier::new(move |style: &mut egui::Style| {
+            apply_size_to_style(style, sz);
+        })
+    });
+
     let resp = ComboBox::from_id_salt(&item.key)
         .selected_text(cur.clone())
+        .popup_style(popup_style.unwrap_or_default())
         .show_ui(ui, |ui| {
             for opt in &options {
                 ui.selectable_value(&mut cur, opt.clone(), opt);

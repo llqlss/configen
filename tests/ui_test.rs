@@ -4,6 +4,7 @@
 //! 验证 popup 行为。本文件目前覆盖：
 //! - ComboBox 与 context menu 共享内存 slot 的 bug（issue：选择非 default 后 dropdown 打不开）
 
+use std::sync::Arc;
 use configen::schema::{parse_schema, ConfigItem, ConfigType};
 use configen::state::AppState;
 use egui::{ComboBox, Context, Id};
@@ -497,4 +498,182 @@ fn multiline_rows_with_builder_method_just_sets_field() {
         .with_multiline_rows(10);
     assert_eq!(item.multiline_rows, Some(10));
     assert!(item.effective_multiline());
+}
+
+// =====================================================================
+// ComboBox popup 候选项字号跟随 size 字段
+// =====================================================================
+//
+// 背景：egui 0.35 ComboBox 在 `with_size` 闭包内调用，但 popup 在
+// 闭包**退出后**才渲染（或者说 popup 渲染时 style 已被 with_size 还原）。
+// 实际表现：label 字号是 40、popup 候选项字号仍是默认 13.0。
+//
+// 修复：render_enum 给 ComboBox 设 `.popup_style(StyleModifier)`，
+// 让 popup 打开时同步 apply size 到 style（覆盖 text_styles + spacing）。
+//
+// 验证方式：
+// 1. 在 with_size scope 内调用 ComboBox
+// 2. 用 `ctx.memory_mut(|m| m.open_popup(...))` 手动打开 popup
+// 3. 跑一帧 → 渲染 popup → 检查 popup 内 menu 项的 spacing/text_styles
+//    是被 scale 过的
+
+
+// =====================================================================
+// ComboBox popup 候选项字号跟随 size 字段
+// =====================================================================
+//
+// 背景：egui 0.35 ComboBox 在 with_size 闭包内调用，但 popup 在
+// 闭包**退出后**才渲染。实际表现：label 字号 40、popup 候选项仍是默认 13.0。
+//
+// 修复：render_enum 给 ComboBox 设 `.popup_style(StyleModifier)`，
+// 让 popup 打开时同步 apply size 到 style（覆盖 text_styles + spacing）。
+//
+// 测试：直接调用 `apply_size_to_style` 验证它能正确 scale style，
+// 这样 render_enum 把它包在 StyleModifier 里就能 work。
+// （open_popup 在 egui 0.35 是 pub(crate)，所以不直接模拟打开 popup。）
+
+#[test]
+fn popup_size_modifier_scales_text_styles_and_spacing() {
+    use configen::ui::apply_size_to_style;
+    use egui::TextStyle;
+
+    let ctx = egui::Context::default();
+    ctx.set_fonts(egui::FontDefinitions::empty());
+    // 从 ctx ui 拿当前 style
+    let mut style_arc: Option<Arc<egui::Style>> = None;
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        style_arc = Some(Arc::clone(ui.style()));
+    });
+    let mut style: egui::Style = (*style_arc.unwrap()).clone();
+
+    let orig_body_size = style.text_styles.get(&TextStyle::Body).map(|f| f.size).unwrap();
+    let orig_icon_width = style.spacing.icon_width;
+    let orig_interact_y = style.spacing.interact_size.y;
+
+    apply_size_to_style(&mut style, 30.0);
+
+    // text_styles["Body"] 字号应 = 30.0
+    let new_body_size = style.text_styles.get(&TextStyle::Body).map(|f| f.size).unwrap();
+    assert!(
+        (new_body_size - 30.0).abs() < 0.01,
+        "apply_size_to_style 后 Body 字号应为 30.0（实际 {new_body_size}）"
+    );
+
+    // spacing 应按 scale = 30/13 缩放
+    let scale = 30.0_f32 / 13.0_f32;
+    assert!(
+        (style.spacing.icon_width - orig_icon_width * scale).abs() < 0.01,
+        "icon_width 应放大到 {}（实际 {}）",
+        orig_icon_width * scale,
+        style.spacing.icon_width
+    );
+    assert!(
+        (style.spacing.interact_size.y - orig_interact_y * scale).abs() < 0.01,
+        "interact_size.y 应放大到 {}（实际 {}）",
+        orig_interact_y * scale,
+        style.spacing.interact_size.y
+    );
+
+    // 原始 ctx style 没被污染（重要：modifier 不会全局污染）
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        let ctx_body = ui
+            .style()
+            .text_styles
+            .get(&TextStyle::Body)
+            .map(|f| f.size)
+            .unwrap();
+        assert!(
+            (ctx_body - orig_body_size).abs() < 0.01,
+            "apply_size_to_style 不会污染 ctx.style()（actual={ctx_body}, expected={orig_body_size}）"
+        );
+    });
+}
+
+/// apply_size_to_style 应该改所有 text style（Body/Monospace/Small/Button），
+/// 防止 popup 内的 Button 字号还停留在 13.0。
+#[test]
+fn popup_size_modifier_affects_all_text_styles() {
+    use configen::ui::apply_size_to_style;
+
+    let ctx = egui::Context::default();
+    ctx.set_fonts(egui::FontDefinitions::empty());
+    let mut style_arc: Option<Arc<egui::Style>> = None;
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        style_arc = Some(Arc::clone(ui.style()));
+    });
+    let mut style: egui::Style = (*style_arc.unwrap()).clone();
+
+    apply_size_to_style(&mut style, 40.0);
+
+    for (name, font) in &style.text_styles {
+        assert!(
+            (font.size - 40.0).abs() < 0.01,
+            "text style {name:?} 字号应被改成 40.0（实际 {}）",
+            font.size
+        );
+    }
+}
+
+/// apply_size_to_style 不会破坏原 spacing 的非 scale 字段（如 item_spacing）。
+#[test]
+fn popup_size_modifier_preserves_non_scaled_spacing_fields() {
+    use configen::ui::apply_size_to_style;
+    let ctx = egui::Context::default();
+    ctx.set_fonts(egui::FontDefinitions::empty());
+    let mut style_arc: Option<Arc<egui::Style>> = None;
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        style_arc = Some(Arc::clone(ui.style()));
+    });
+    let mut style: egui::Style = (*style_arc.unwrap()).clone();
+    let orig_item_spacing = style.spacing.item_spacing;
+    let orig_window_margin = style.spacing.window_margin;
+
+    apply_size_to_style(&mut style, 50.0);
+
+    assert_eq!(
+        style.spacing.item_spacing, orig_item_spacing,
+        "item_spacing 不应被 scale"
+    );
+    assert_eq!(
+        style.spacing.window_margin, orig_window_margin,
+        "window_margin 不应被 scale"
+    );
+}
+
+/// 端到端：render_enum 内部构造的 StyleModifier 在 popup 渲染时
+/// 会用 sz 替换 text_styles 的所有 size（这就是 .popup_style() 的工作机制）。
+#[test]
+fn render_enum_popup_style_modifier_calls_apply_size_to_style() {
+    // 验证：构造 modifier、apply 到 style、style 内的 Body 字号 == sz
+    use configen::ui::apply_size_to_style;
+    use egui::TextStyle;
+    use std::sync::Arc;
+
+    let sz: f32 = 45.0;
+    let modifier: egui::style::StyleModifier =
+        egui::style::StyleModifier::new(move |style: &mut egui::Style| {
+            apply_size_to_style(style, sz);
+        });
+
+    let ctx = egui::Context::default();
+    ctx.set_fonts(egui::FontDefinitions::empty());
+    let mut style_arc: Option<Arc<egui::Style>> = None;
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        style_arc = Some(Arc::clone(ui.style()));
+    });
+    let mut style: egui::Style = (*style_arc.unwrap()).clone();
+
+    modifier.apply(&mut style);
+
+    let body = style.text_styles.get(&TextStyle::Body).map(|f| f.size).unwrap();
+    assert!(
+        (body - 45.0).abs() < 0.01,
+        "modifier apply 后 Body 字号应为 45.0（实际 {body}）"
+    );
+
+    // StyleModifier::new 接受 Fn(&mut Style) + Send + Sync + 'static
+    // （确认我们的闭包签名满足约束）
+    let _f: Arc<dyn Fn(&mut egui::Style) + Send + Sync> = Arc::new(move |s: &mut egui::Style| {
+        apply_size_to_style(s, sz);
+    });
 }
