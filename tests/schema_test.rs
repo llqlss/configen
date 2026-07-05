@@ -73,6 +73,7 @@ fn reject_number_with_string_default() {
         multiline: false,
         size: None,
         color: None,
+        text_width: None,
     };
     assert!(validate_item(&item).is_err());
 }
@@ -88,6 +89,7 @@ fn accept_number_finite() {
         multiline: false,
         size: None,
         color: None,
+        text_width: None,
     };
     assert!(validate_item(&item).is_ok());
 }
@@ -228,6 +230,7 @@ fn empty_key_returns_empty_key_error() {
         multiline: false,
         size: None,
         color: None,
+        text_width: None,
     };
     assert_eq!(validate_item(&item), Err(ValidationError::EmptyKey));
 }
@@ -244,6 +247,7 @@ fn type_mismatch_returns_error() {
         multiline: false,
         size: None,
         color: None,
+        text_width: None,
     };
     assert!(matches!(
         validate_item(&item),
@@ -263,6 +267,7 @@ fn string_enum_missing_options_errors() {
         multiline: false,
         size: None,
         color: None,
+        text_width: None,
     };
     assert_eq!(
         validate_item(&item),
@@ -282,6 +287,7 @@ fn string_enum_duplicate_options_errors() {
         multiline: false,
         size: None,
         color: None,
+        text_width: None,
     };
     assert_eq!(validate_item(&item), Err(ValidationError::DuplicateOptions));
 }
@@ -298,6 +304,7 @@ fn string_enum_default_not_in_options_errors() {
         multiline: false,
         size: None,
         color: None,
+        text_width: None,
     };
     assert!(matches!(
         validate_item(&item),
@@ -440,6 +447,7 @@ fn boolean_default_false_is_distinct_from_missing() {
         multiline: false,
         size: None,
         color: None,
+        text_width: None,
     };
     assert!(validate_item(&item).is_ok());
 }

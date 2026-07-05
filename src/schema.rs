@@ -32,10 +32,17 @@ pub struct ConfigItem {
     /// label 文字色：hex "#RRGGBB" / named color。缺省 None → 主题默认。
     #[serde(default)]
     pub color: Option<String>,
+    /// string 类型专用：TextEdit 的 desired_width（像素）。
+    /// 缺省 None → 用 f32::INFINITY（占满行内剩余空间，响应式跟随窗口宽度）。
+    /// 设 0.0 → 尽可能小（让 TextEdit 紧贴文字）。
+    /// 设正数 → 固定宽度（被 available_width 截断）。
+    #[serde(default)]
+    pub text_width: Option<f32>,
 }
 
 impl ConfigItem {
-    /// 创建一个新 ConfigItem（options=None, multiline=false, size=None, color=None）
+    /// 创建一个新 ConfigItem（options=None, multiline=false, size=None, color=None,
+    /// text_width=None）
     pub fn new(
         key: impl Into<String>,
         label: impl Into<String>,
@@ -51,6 +58,7 @@ impl ConfigItem {
             multiline: false,
             size: None,
             color: None,
+            text_width: None,
         }
     }
 
@@ -75,6 +83,12 @@ impl ConfigItem {
     /// 标记 string 类型为多行（链式）
     pub fn multiline(mut self) -> Self {
         self.multiline = true;
+        self
+    }
+
+    /// 设置 string 类型的 TextEdit desired_width（链式，单位像素）
+    pub fn with_text_width(mut self, width: f32) -> Self {
+        self.text_width = Some(width);
         self
     }
 }
@@ -199,7 +213,7 @@ pub fn default_schema() -> ConfigSchema {
 }
 
 /// 单个 ConfigItem 校验失败的具体原因
-#[derive(Debug, Error, PartialEq, Eq)]
+#[derive(Debug, Error, PartialEq)]
 pub enum ValidationError {
     #[error("key 为空")]
     EmptyKey,
@@ -214,6 +228,8 @@ pub enum ValidationError {
         default: String,
         options: Vec<String>,
     },
+    #[error("text_width 非法：{value}（必须 ≥ 0；负数没意义）")]
+    InvalidTextWidth { value: f32 },
 }
 
 /// 校验单个 ConfigItem；返回 Err 表明应丢弃（err 携带具体原因）。
@@ -222,41 +238,48 @@ pub fn validate_item(item: &ConfigItem) -> Result<(), ValidationError> {
         return Err(ValidationError::EmptyKey);
     }
     match item.r#type {
-        ConfigType::StringEnum => {
-            // string_enum 必有非空 options
-            let opts = item
-                .options
-                .as_ref()
-                .filter(|o| !o.is_empty())
-                .ok_or(ValidationError::MissingOrEmptyOptions)?;
-            // default 类型必须是 string
-            if !item.default.is_string() {
-                return Err(ValidationError::TypeMismatch { ty: item.r#type });
-            }
-            // options 不能重复
-            let unique: std::collections::HashSet<&String> = opts.iter().collect();
-            if unique.len() != opts.len() {
-                return Err(ValidationError::DuplicateOptions);
-            }
-            // default 必须在 options 中
-            if !opts
-                .iter()
-                .any(|o| Some(o.as_str()) == item.default.as_str())
-            {
-                return Err(ValidationError::DefaultNotInOptions {
-                    default: item.default.as_str().unwrap_or("").to_string(),
-                    options: opts.clone(),
-                });
-            }
-            Ok(())
-        }
+        ConfigType::StringEnum => validate_string_enum(item),
         ConfigType::Boolean | ConfigType::Number | ConfigType::Integer | ConfigType::String => {
             if !matches_type(&item.default, item.r#type, item.options.as_deref()) {
                 return Err(ValidationError::TypeMismatch { ty: item.r#type });
             }
             Ok(())
         }
+    }?;
+    // text_width 校验：负数没意义（0.0 表示尽可能小，正数表示固定像素，
+    // f32::INFINITY 表示占满可用空间，都合法）
+    if let Some(w) = item.text_width {
+        if w < 0.0 {
+            return Err(ValidationError::InvalidTextWidth { value: w });
+        }
     }
+    Ok(())
+}
+
+/// 校验 string_enum 类型项：必填 options、非空、不重复、default ∈ options
+fn validate_string_enum(item: &ConfigItem) -> Result<(), ValidationError> {
+    let opts = item
+        .options
+        .as_ref()
+        .filter(|o| !o.is_empty())
+        .ok_or(ValidationError::MissingOrEmptyOptions)?;
+    if !item.default.is_string() {
+        return Err(ValidationError::TypeMismatch { ty: item.r#type });
+    }
+    let unique: std::collections::HashSet<&String> = opts.iter().collect();
+    if unique.len() != opts.len() {
+        return Err(ValidationError::DuplicateOptions);
+    }
+    if !opts
+        .iter()
+        .any(|o| Some(o.as_str()) == item.default.as_str())
+    {
+        return Err(ValidationError::DefaultNotInOptions {
+            default: item.default.as_str().unwrap_or("").to_string(),
+            options: opts.clone(),
+        });
+    }
+    Ok(())
 }
 
 /// 校验某个 value 是否与 item 的 type 兼容（type + options）。

@@ -14,6 +14,7 @@ JSON 驱动的桌面配置编辑器（Rust + egui）。读取 `schema.json` 动�
 - **5 种类型**：`boolean` / `string_enum` / `integer` / `number` / `string`
 - **自定义窗口尺寸**：在 schema 里指定
 - **string 多行编辑**：`"multiline": true` 切换多行 TextEdit
+- **string 控件宽度**：`"text_width": <像素>` 控制 TextEdit 宽度（缺省占满行内剩余空间）
 - **菜单栏**：顶部 File / Edit / View 三个下拉（macOS 风格）
 - **亮/暗主题切换**：状态栏按钮
 - **hover key 提示**：鼠标悬停 label 显示 `key: xxx`（方便复制给代码）
@@ -58,8 +59,8 @@ cargo run --release
       "options": ["debug", "info", "warn", "error"] },
     { "key": "最大连接数", "label": "上限",     "type": "integer",     "default": 100 },
     { "key": "超时秒数",   "label": "秒",       "type": "number",      "default": 30.5 },
-    { "key": "API Token",  "label": "鉴权",     "type": "string",      "default": "" },
-    { "key": "自定义模板", "label": "多行内容",  "type": "string",      "default": "", "multiline": true }
+    { "key": "API Token",  "label": "鉴权",     "type": "string",      "default": "", "text_width": 500 },
+    { "key": "自定义模板", "label": "多行内容",  "type": "string",      "default": "", "multiline": true, "text_width": 600 }
   ]
 }
 ```
@@ -77,6 +78,7 @@ cargo run --release
 支持的 `type`：`boolean` / `string_enum` / `number` / `integer` / `string`。
 `string_enum` 必须有非空 `options`，且 `default` 必须在其中。
 `string` 可加 `"multiline": true` 切换多行编辑框（适合大段文本/模板）。
+`string` 可加 `"text_width": 500`（像素）控制 TextEdit 宽度；缺省时占满行内剩余空间（响应式跟随窗口）。
 
 非法项会被丢弃并打印警告到 stderr；其余项继续加载。
 

@@ -301,3 +301,113 @@ fn with_size_isolates_spacing_changes_between_items() {
         assert_eq!(ui.spacing().interact_size.y, initial.interact_size.y);
     });
 }
+
+/// `text_width` 字段：string 类型 TextEdit 控件的 desired_width 配置
+#[test]
+fn text_width_field_parses_correctly() {
+    let schema = parse_schema(
+        r#"{
+            "configs": [
+                {
+                    "key": "api_token",
+                    "label": "API Token",
+                    "type": "string",
+                    "default": "",
+                    "text_width": 500.0
+                }
+            ]
+        }"#,
+    );
+    let item = &schema.configs[0];
+    assert_eq!(item.text_width, Some(500.0));
+}
+
+#[test]
+fn text_width_optional_defaults_to_none() {
+    let schema = parse_schema(
+        r#"{
+            "configs": [
+                {
+                    "key": "api_token",
+                    "label": "API Token",
+                    "type": "string",
+                    "default": ""
+                }
+            ]
+        }"#,
+    );
+    let item = &schema.configs[0];
+    assert_eq!(item.text_width, None);
+}
+
+#[test]
+fn text_width_zero_is_legal() {
+    use configen::schema::validate_item;
+    let schema = parse_schema(
+        r#"{
+            "configs": [
+                {
+                    "key": "k",
+                    "label": "L",
+                    "type": "string",
+                    "default": "",
+                    "text_width": 0.0
+                }
+            ]
+        }"#,
+    );
+    assert!(validate_item(&schema.configs[0]).is_ok());
+}
+
+#[test]
+fn text_width_infinity_is_legal() {
+    use configen::schema::validate_item;
+    // JSON 不能表示 f32::INFINITY，但用一个很大的正数（远超 0）和 INFINITY 行为一致
+    // （都会让 TextEdit 占满可用空间）
+    let schema = parse_schema(&format!(
+        r#"{{
+            "configs": [
+                {{
+                    "key": "k",
+                    "label": "L",
+                    "type": "string",
+                    "default": "",
+                    "text_width": {}
+                }}
+            ]
+        }}"#,
+        1.0e30_f32
+    ));
+    assert!(validate_item(&schema.configs[0]).is_ok());
+}
+
+#[test]
+fn text_width_negative_is_rejected() {
+    use configen::schema::{validate_item, ConfigItem, ConfigType, ValidationError};
+    // 直接构造 item（不走 parse_schema，因为 parse_schema 会把非法项丢弃掉，
+    // 不利于断言"被拒"）
+    let item = ConfigItem {
+        key: "k".into(),
+        label: "L".into(),
+        r#type: ConfigType::String,
+        default: serde_json::json!(""),
+        options: None,
+        multiline: false,
+        size: None,
+        color: None,
+        text_width: Some(-100.0),
+    };
+    let err = validate_item(&item).unwrap_err();
+    assert!(
+        matches!(err, ValidationError::InvalidTextWidth { value } if (value - (-100.0)).abs() < 0.01),
+        "expected InvalidTextWidth(-100.0), got {err:?}"
+    );
+}
+
+#[test]
+fn text_width_with_text_width_builder_method() {
+    use configen::schema::{ConfigItem, ConfigType};
+    let item = ConfigItem::new("k", "L", ConfigType::String, serde_json::json!(""))
+        .with_text_width(420.0);
+    assert_eq!(item.text_width, Some(420.0));
+}

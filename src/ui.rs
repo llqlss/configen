@@ -214,10 +214,21 @@ fn render_string(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, 
     // 不设 hint_text：左侧 label 已说明字段含义；空内容时不再用 placeholder
     // 重复显示 label（之前会和 label 形成两处相同文字的视觉干扰）
     // multiline → 多行 TextEdit（适合大段文本，如配置 JSON / 模板）
+    //
+    // text_width：
+    //   - None（缺省）→ f32::INFINITY（占满行内剩余空间，响应式跟随窗口宽度）。
+    //     比 egui 默认 280.0 更适合 1000px+ 的现代窗口。
+    //   - Some(0.0) → 紧贴文字（最小宽度）
+    //   - Some(正数) → 固定宽度（被 available_width 截断）
+    let desired_width = item.text_width.unwrap_or(f32::INFINITY);
     let resp = if item.multiline {
-        ui.add(TextEdit::multiline(&mut s).desired_rows(4))
+        ui.add(
+            TextEdit::multiline(&mut s)
+                .desired_rows(4)
+                .desired_width(desired_width),
+        )
     } else {
-        ui.add(TextEdit::singleline(&mut s))
+        ui.add(TextEdit::singleline(&mut s).desired_width(desired_width))
     };
     if s != prev {
         state.set_with_undo(undo_stack, &item.key, Value::String(s));

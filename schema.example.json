@@ -47,14 +47,16 @@
       "key": "api_token",
       "label": "API Token",
       "type": "string",
-      "default": ""
+      "default": "",
+      "text_width": 500.0
     },
     {
       "key": "custom_template",
       "label": "自定义模板",
       "type": "string",
       "default": "",
-      "multiline": true
+      "multiline": true,
+      "text_width": 600.0
     }
   ]
 }
