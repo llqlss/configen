@@ -7,9 +7,7 @@ use crate::io::read_mtime;
 use eframe::egui;
 
 use crate::fonts::CjkFontLoader;
-use crate::io::{
-    load_schema, write_output_from_cfg, SchemaSource,
-};
+use crate::io::{load_schema, write_output_from_cfg, SchemaSource};
 use crate::schema::{ConfigSchema, OutputConfig};
 
 /// 根据 schema.theme 决定 dark_theme 标志。
@@ -80,10 +78,7 @@ impl ConfigApp {
                         AppState::from_schema_with_overrides(&schema, &overrides)
                     }
                     Err(e) => {
-                        info!(
-                            "读取 {} 失败: {e}，使用 schema default",
-                            cfg.path.display()
-                        );
+                        info!("读取 {} 失败: {e}，使用 schema default", cfg.path.display());
                         AppState::from_schema(&schema)
                     }
                 }
@@ -158,10 +153,7 @@ impl ConfigApp {
                         .corner_radius(egui::CornerRadius::same(6))
                         .inner_margin(egui::Margin::same(10))
                         .show(ui, |ui| {
-                            ui.label(
-                                egui::RichText::new(&t.text)
-                                    .color(egui::Color32::WHITE),
-                            );
+                            ui.label(egui::RichText::new(&t.text).color(egui::Color32::WHITE));
                         });
                 });
         }
@@ -227,10 +219,7 @@ impl ConfigApp {
             // 重置 last_write 让 flush_if_dirty() 走完 if 分支直接写。
             self.last_write = Instant::now() - WRITE_DEBOUNCE;
             self.mark_dirty();
-            self.show_toast(
-                format!("输出已切换到 {}", path.display()),
-                ToastKind::Info,
-            );
+            self.show_toast(format!("输出已切换到 {}", path.display()), ToastKind::Info);
         }
     }
 
@@ -291,7 +280,9 @@ impl ConfigApp {
 
     /// 菜单触发的撤销（复用 cmd+z 逻辑）
     fn undo_via_menu(&mut self) {
-        if !self.undo_stack.can_undo() { return; }
+        if !self.undo_stack.can_undo() {
+            return;
+        }
         let current = self.state.values.clone();
         if let Some(prev) = self.undo_stack.undo(current) {
             self.state.values = prev;
@@ -302,7 +293,9 @@ impl ConfigApp {
 
     /// 菜单触发的重做（复用 cmd+shift+z 逻辑）
     fn redo_via_menu(&mut self) {
-        if !self.undo_stack.can_redo() { return; }
+        if !self.undo_stack.can_redo() {
+            return;
+        }
         let current = self.state.values.clone();
         if let Some(next) = self.undo_stack.redo(current) {
             self.state.values = next;
@@ -338,14 +331,65 @@ impl Default for ConfigApp {
 }
 
 impl eframe::App for ConfigApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // 后台 CJK 字体加载完成？若完成，set_fonts（必须在主线程调）
+        if let Some(fonts) = self.cjk_loader.try_take() {
+            ui.ctx().set_fonts(fonts);
+        }
+
+        // 主题切换（应用 dark_theme 状态）
+        self.apply_theme(ui.ctx());
+
+        // Schema 自动重载：每 2s 检查 mtime，变了就重载
+        self.check_schema_reload();
+
+        // 撤销/重做快捷键（macOS 用 cmd，其他平台用 ctrl）
+        let cmd_or_ctrl = if cfg!(target_os = "macos") {
+            egui::Modifiers::COMMAND
+        } else {
+            egui::Modifiers::CTRL
+        };
+        let undo_pressed = ui.ctx().input(|i| {
+            i.key_pressed(egui::Key::Z) && i.modifiers.contains(cmd_or_ctrl) && !i.modifiers.shift
+        });
+        // 重做只走 Cmd+Shift+Z（之前还有 Cmd+Y 兼容 Windows，已删除）
+        let redo_pressed = ui.ctx().input(|i| {
+            i.key_pressed(egui::Key::Z) && i.modifiers.contains(cmd_or_ctrl) && i.modifiers.shift
+        });
+        // Cmd+Shift+R / Ctrl+Shift+R：重置全部
+        let reset_all_pressed = ui.ctx().input(|i| {
+            i.key_pressed(egui::Key::R) && i.modifiers.contains(cmd_or_ctrl) && i.modifiers.shift
+        });
+        if reset_all_pressed {
+            self.state.reset(&self.schema);
+            self.undo_stack = UndoStack::new();
+            self.mark_dirty();
+            self.show_toast("已重置全部为默认", ToastKind::Info);
+        }
+        if undo_pressed && self.undo_stack.can_undo() {
+            let current = self.state.values.clone();
+            if let Some(prev) = self.undo_stack.undo(current) {
+                self.state.values = prev;
+                self.mark_dirty();
+                self.show_toast("撤销", ToastKind::Info);
+            }
+        }
+        if redo_pressed && self.undo_stack.can_redo() {
+            let current = self.state.values.clone();
+            if let Some(next) = self.undo_stack.redo(current) {
+                self.state.values = next;
+                self.mark_dirty();
+                self.show_toast("重做", ToastKind::Info);
+            }
+        }
+        let ctx: &egui::Context = ui.ctx();
         // 后台 CJK 字体加载完成？若完成，set_fonts（必须在主线程调）
         if let Some(fonts) = self.cjk_loader.try_take() {
             ctx.set_fonts(fonts);
         }
 
         // 主题切换（应用 dark_theme 状态）
-        self.apply_theme(ctx);
+        self.apply_theme(ui.ctx());
 
         // Schema 自动重载：每 2s 检查 mtime，变了就重载
         self.check_schema_reload();
@@ -365,9 +409,7 @@ impl eframe::App for ConfigApp {
         });
         // Cmd+Shift+R / Ctrl+Shift+R：重置全部
         let reset_all_pressed = ctx.input(|i| {
-            i.key_pressed(egui::Key::R)
-                && i.modifiers.contains(cmd_or_ctrl)
-                && i.modifiers.shift
+            i.key_pressed(egui::Key::R) && i.modifiers.contains(cmd_or_ctrl) && i.modifiers.shift
         });
         if reset_all_pressed {
             self.state.reset(&self.schema);
@@ -392,16 +434,13 @@ impl eframe::App for ConfigApp {
             }
         }
 
-
         // 顶部：不显示 heading（窗口标题栏已显示 title，避免重复）
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             // 顶部菜单栏（macOS / 跨平台通用样式）
             egui::MenuBar::new().ui(ui, |ui| {
                 ui.menu_button("File", |ui| {
                     // 是否显示 Open 由 schema.show_open_button 决定（默认 true）
-                    if self.schema.show_open_button.unwrap_or(true)
-                        && ui.button("Open").clicked()
-                    {
+                    if self.schema.show_open_button.unwrap_or(true) && ui.button("Open").clicked() {
                         self.open_dialog();
                         ui.close();
                     }
@@ -414,12 +453,20 @@ impl eframe::App for ConfigApp {
                     }
                 });
                 ui.menu_button("Edit", |ui| {
-                    let undo_label = if self.undo_stack.can_undo() { "撤销" } else { "撤销 (无可用)" };
+                    let undo_label = if self.undo_stack.can_undo() {
+                        "撤销"
+                    } else {
+                        "撤销 (无可用)"
+                    };
                     if ui.button(undo_label).clicked() {
                         self.undo_via_menu();
                         ui.close();
                     }
-                    let redo_label = if self.undo_stack.can_redo() { "重做" } else { "重做 (无可用)" };
+                    let redo_label = if self.undo_stack.can_redo() {
+                        "重做"
+                    } else {
+                        "重做 (无可用)"
+                    };
                     if ui.button(redo_label).clicked() {
                         self.redo_via_menu();
                         ui.close();
@@ -461,8 +508,7 @@ impl eframe::App for ConfigApp {
                 }
                 // 没设 output 路径时按钮置灰，给视觉提示
                 if self.output_path.is_none() {
-                    reveal_btn
-                        .on_disabled_hover_text("请通过 File → Open 菜单项选择");
+                    reveal_btn.on_disabled_hover_text("请通过 File → Open 菜单项选择");
                 }
             });
 
@@ -495,11 +541,11 @@ impl eframe::App for ConfigApp {
                 self.toast = None;
             }
         }
-        self.render_toast(ctx);
+        self.render_toast(ui.ctx());
 
         // 帮助弹窗：只能通过顶部 "帮助" 按钮手动打开/关闭（避免和文本框输入 ? 冲突）
         if self.show_help {
-            self.render_help(ctx);
+            self.render_help(ui.ctx());
         }
     }
 }
@@ -514,22 +560,30 @@ impl ConfigApp {
             .show(ctx, |ui| {
                 ui.vertical(|ui| {
                     ui.add_space(8.0);
-                    let cmd = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+                    let cmd = if cfg!(target_os = "macos") {
+                        "Cmd"
+                    } else {
+                        "Ctrl"
+                    };
                     let row = |ui: &mut egui::Ui, keys: &str, desc: &str| {
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new(keys).strong().monospace());
                             ui.label(desc);
                         });
                     };
-                    row(ui, &format!("{cmd} + Z"),        "撤销");
-                    row(ui, &format!("{cmd} + Shift + Z"),"重做");
+                    row(ui, &format!("{cmd} + Z"), "撤销");
+                    row(ui, &format!("{cmd} + Shift + Z"), "重做");
                     // 注：已删除 Cmd+Y（避免冗余）和 ? 键（避免和文本框输入 ? 冲突）
                     ui.add_space(4.0);
-                    row(ui, "右键控件",                    "重置该字段为默认");
-                    row(ui, &format!("{cmd} + Shift + R"),"重置全部为默认");
-                    row(ui, "File → Open",                "切换 output 文件路径（需 schema.show_open_button）");
-                    row(ui, "Show in Finder",              "在 Finder 中定位 output");
-                                        ui.add_space(8.0);
+                    row(ui, "右键控件", "重置该字段为默认");
+                    row(ui, &format!("{cmd} + Shift + R"), "重置全部为默认");
+                    row(
+                        ui,
+                        "File → Open",
+                        "切换 output 文件路径（需 schema.show_open_button）",
+                    );
+                    row(ui, "Show in Finder", "在 Finder 中定位 output");
+                    ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if ui.button("关闭").clicked() {
                             self.show_help = false;
@@ -539,4 +593,3 @@ impl ConfigApp {
             });
     }
 }
-

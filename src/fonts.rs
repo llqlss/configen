@@ -13,9 +13,9 @@
 //! font-kit 的 `select_best_match` + `font.copy_font_data()` 一行拿到 OS 选好的 face。
 //! （fast path 是首选，只有 fallback 才走 font-kit。）
 
+use crate::info;
 use std::sync::Arc;
 use std::time::Instant;
-use crate::info;
 
 use eframe::egui::{Context, FontData, FontDefinitions, FontFamily};
 use font_kit::{
@@ -120,9 +120,10 @@ pub fn build_cjk_font_definitions() -> FontDefinitions {
                 if bytes.is_empty() {
                     continue;
                 }
-                fonts
-                    .font_data
-                    .insert(name.clone(), Arc::new(FontData::from_owned((*bytes).clone())));
+                fonts.font_data.insert(
+                    name.clone(),
+                    Arc::new(FontData::from_owned((*bytes).clone())),
+                );
                 inserted.push(name.clone());
                 info!("CJK 字体命中: {real} ({} bytes)", bytes.len());
             }
@@ -268,9 +269,7 @@ pub fn load_font_info(
 fn load_handle_bytes(handle: &Handle) -> Option<Arc<Vec<u8>>> {
     match handle {
         Handle::Memory { bytes, .. } => Some(bytes.clone()),
-        Handle::Path { path, .. } => {
-            std::fs::read(path).ok().map(Arc::new)
-        }
+        Handle::Path { path, .. } => std::fs::read(path).ok().map(Arc::new),
     }
 }
 
@@ -288,7 +287,7 @@ fn font_real_name_from_path(handle: &Handle) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eframe::egui::{FontId, FontFamily};
+    use eframe::egui::{FontFamily, FontId};
 
     /// 1. setup 不应 panic
     #[test]
@@ -342,7 +341,10 @@ mod tests {
     #[test]
     fn font_real_name_falls_back_for_memory() {
         let bytes = Arc::new(b"fake".to_vec());
-        let handle = Handle::Memory { bytes, font_index: 0 };
+        let handle = Handle::Memory {
+            bytes,
+            font_index: 0,
+        };
         assert_eq!(font_real_name_from_path(&handle), "<unknown>");
     }
 
@@ -350,7 +352,10 @@ mod tests {
     #[test]
     fn load_handle_bytes_memory() {
         let bytes = Arc::new(b"abc".to_vec());
-        let handle = Handle::Memory { bytes, font_index: 0 };
+        let handle = Handle::Memory {
+            bytes,
+            font_index: 0,
+        };
         let r = load_handle_bytes(&handle).unwrap();
         assert_eq!(r.len(), 3);
     }
@@ -382,16 +387,11 @@ mod tests {
         // 中英文 + 数字 + 标点（覆盖用户实际可能用到的所有 ASCII + 简中常用字）
         let sample = "中文字符测试 你好世界 ABCabc 0123 _-:.,!?";
 
-        let mut missing: Vec<char> = Vec::new();
-        for c in sample.chars() {
-            let has = ctx.fonts(|f| f.has_glyph(&font_id, c));
-            if !has {
-                missing.push(c);
-            }
-        }
+        // 0.35：FontsView::has_glyphs(&mut self, &FontId, &str) -> bool
+        let all_present = ctx.fonts_mut(|f| f.has_glyphs(&font_id, sample));
         assert!(
-            missing.is_empty(),
-            "以下字符在 Proportional 字体族中仍无 glyph（仍是方块）：{missing:?}"
+            all_present,
+            "部分字符在 Proportional 字体族中仍无 glyph（仍是方块），sample={sample:?}"
         );
     }
 
@@ -400,17 +400,23 @@ mod tests {
     fn build_cjk_font_definitions_is_pure() {
         let fonts = build_cjk_font_definitions();
         let has_cjk = !fonts.font_data.is_empty();
-        eprintln!("[build_cjk] font_data keys: {:?}", fonts.font_data.keys().collect::<Vec<_>>());
+        eprintln!(
+            "[build_cjk] font_data keys: {:?}",
+            fonts.font_data.keys().collect::<Vec<_>>()
+        );
         #[cfg(target_os = "macos")]
-        assert!(has_cjk, "macOS 上 build_cjk_font_definitions 应至少返回 1 个字体");
+        assert!(
+            has_cjk,
+            "macOS 上 build_cjk_font_definitions 应至少返回 1 个字体"
+        );
     }
 
     /// 9a. macOS 快速路径：直接命中硬编码 STHeiti Medium.ttc face 1，跳过 font-kit
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_fast_path_hits_stheiti_directly() {
-        let bytes = try_load_stheiti_fast_path()
-            .expect("macOS 快速路径应能直接读到 STHeiti Medium.ttc");
+        let bytes =
+            try_load_stheiti_fast_path().expect("macOS 快速路径应能直接读到 STHeiti Medium.ttc");
         // .ttc magic: 'ttcf' (0x74746366)
         assert_eq!(&bytes[..4], b"ttcf", "文件应以 .ttc magic 开头");
         // STHeiti Medium.ttc 实测 53MB 左右
@@ -480,6 +486,9 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
         assert!(got.is_some(), "5s 内应能从 loader 拿到 fonts");
-        assert!(loader.try_take().is_none(), "take 后再次 try_take 应为 None");
+        assert!(
+            loader.try_take().is_none(),
+            "take 后再次 try_take 应为 None"
+        );
     }
 }

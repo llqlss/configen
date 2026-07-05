@@ -110,8 +110,7 @@ pub fn write_output(
     }
     let body = serde_json::to_vec_pretty(&serde_json::Value::Object(obj))
         .context("序列化 output JSON 失败")?;
-    let mut f =
-        fs::File::create(path).with_context(|| format!("创建 {} 失败", path.display()))?;
+    let mut f = fs::File::create(path).with_context(|| format!("创建 {} 失败", path.display()))?;
     f.write_all(&body)
         .with_context(|| format!("写入 {} 失败", path.display()))?;
     f.write_all(b"\n").ok();
@@ -131,19 +130,13 @@ pub fn write_output_from_cfg(
 /// 顶层必须是 object；非 object 返回错误。
 /// **不**校验 key 是否在 schema 中——由调用方（from_schema_with_overrides）过滤。
 pub fn read_output(path: &Path) -> Result<std::collections::HashMap<String, serde_json::Value>> {
-    let raw = fs::read_to_string(path)
-        .with_context(|| format!("读取 {} 失败", path.display()))?;
-    let v: serde_json::Value =
-        serde_json::from_str(&raw).context("解析 output JSON 失败")?;
+    let raw = fs::read_to_string(path).with_context(|| format!("读取 {} 失败", path.display()))?;
+    let v: serde_json::Value = serde_json::from_str(&raw).context("解析 output JSON 失败")?;
     let obj = v
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("output 顶层必须是 object"))?;
-    Ok(obj
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect())
+    Ok(obj.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
 }
-
 
 /// 抽象的 reveal 执行器，让测试可以注入 mock（不真的去 fork `open -R` 弹 Finder）。
 pub trait RevealExecutor {
@@ -161,21 +154,24 @@ impl RevealExecutor for SystemReveal {
         let (cmd, args): (&str, Vec<String>) = {
             #[cfg(target_os = "macos")]
             {
-                ("open", vec!["-R".into(), target.to_string_lossy().into_owned()])
+                (
+                    "open",
+                    vec!["-R".into(), target.to_string_lossy().into_owned()],
+                )
             }
             #[cfg(target_os = "windows")]
             {
                 // explorer 需要完整路径，不能用 to_string_lossy 拿不规范的 Unicode
-                (
-                    "explorer",
-                    vec![format!("/select,{}", target.display())],
-                )
+                ("explorer", vec![format!("/select,{}", target.display())])
             }
             #[cfg(all(unix, not(target_os = "macos")))]
             {
                 // Linux：reveal 父目录；用户需要再点一次进入
                 let final_target = target.parent().unwrap_or(target);
-                ("xdg-open", vec![final_target.to_string_lossy().into_owned()])
+                (
+                    "xdg-open",
+                    vec![final_target.to_string_lossy().into_owned()],
+                )
             }
         };
         let status = std::process::Command::new(cmd)
@@ -215,11 +211,10 @@ pub fn reveal_in_file_manager(path: &Path) -> Result<()> {
 }
 
 pub fn reveal_in_file_manager_with(path: &Path, exec: &impl RevealExecutor) -> Result<()> {
-    let target = reveal_target(path)
-        .ok_or_else(|| anyhow::anyhow!("路径为空或无父目录可 reveal"))?;
+    let target =
+        reveal_target(path).ok_or_else(|| anyhow::anyhow!("路径为空或无父目录可 reveal"))?;
     exec.reveal(&target)
 }
-
 
 /// 读文件 mtime（如果文件不存在或权限不足返回 None）。
 /// 用于检测外部编辑器修改 schema.json 后自动重载。

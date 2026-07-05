@@ -1,7 +1,7 @@
 use std::fs;
 
 use configen::io::{load_schema, read_output, write_output, write_output_from_cfg, SchemaSource};
-use configen::schema::{parse_schema, OutputConfig, default_schema};
+use configen::schema::{default_schema, parse_schema, OutputConfig};
 use configen::state::AppState;
 use serde_json::Value;
 use tempfile::tempdir;
@@ -11,10 +11,12 @@ fn write_output_creates_file_with_schema_keys_only() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("output.json");
 
-    let schema = parse_schema(r#"{"configs":[
+    let schema = parse_schema(
+        r#"{"configs":[
         {"key":"a","label":"A","type":"boolean","default":true},
         {"key":"b","label":"B","type":"string","default":"x"}
-    ]}"#);
+    ]}"#,
+    );
     let mut state = AppState::from_schema(&schema);
     state.set("a", serde_json::json!(false));
 
@@ -33,9 +35,11 @@ fn write_output_overwrites_existing() {
     let path = dir.path().join("output.json");
     fs::write(&path, r#"{"old":"data","a":1}"#).unwrap();
 
-    let schema = parse_schema(r#"{"configs":[
+    let schema = parse_schema(
+        r#"{"configs":[
         {"key":"a","label":"A","type":"integer","default":1}
-    ]}"#);
+    ]}"#,
+    );
     let state = AppState::from_schema(&schema);
     write_output(&path, &schema, &state, true).unwrap();
 
@@ -50,9 +54,11 @@ fn write_output_is_pretty() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("output.json");
 
-    let schema = parse_schema(r#"{"configs":[
+    let schema = parse_schema(
+        r#"{"configs":[
         {"key":"a","label":"A","type":"string","default":"x"}
-    ]}"#);
+    ]}"#,
+    );
     let state = AppState::from_schema(&schema);
     write_output(&path, &schema, &state, true).unwrap();
 
@@ -65,9 +71,11 @@ fn write_output_creates_parents() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("sub/dir/that/does/not/exist/output.json");
 
-    let schema = parse_schema(r#"{"configs":[
+    let schema = parse_schema(
+        r#"{"configs":[
         {"key":"a","label":"A","type":"boolean","default":true}
-    ]}"#);
+    ]}"#,
+    );
     let state = AppState::from_schema(&schema);
     write_output(&path, &schema, &state, true).unwrap();
 
@@ -78,10 +86,15 @@ fn write_output_creates_parents() {
 fn write_output_from_cfg_works() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("out.json");
-    let cfg = OutputConfig { path: path.clone(), create_parents: true };
-    let schema = parse_schema(r#"{"configs":[
+    let cfg = OutputConfig {
+        path: path.clone(),
+        create_parents: true,
+    };
+    let schema = parse_schema(
+        r#"{"configs":[
         {"key":"x","label":"X","type":"string","default":"hello"}
-    ]}"#);
+    ]}"#,
+    );
     let state = AppState::from_schema(&schema);
     write_output_from_cfg(&cfg, &schema, &state).unwrap();
     let raw = fs::read_to_string(&path).unwrap();
@@ -116,7 +129,10 @@ fn load_schema_uses_default_when_no_file() {
     assert!(matches!(source, SchemaSource::Builtin));
     // 默认 schema 项数 = default_schema().configs.len()（避免以后加 multiline 例子又碎）
     assert_eq!(schema.configs.len(), default_schema().configs.len());
-    assert!(schema.output.is_some(), "内置默认 schema 应该有 output path");
+    assert!(
+        schema.output.is_some(),
+        "内置默认 schema 应该有 output path"
+    );
 }
 
 #[test]
@@ -138,7 +154,10 @@ fn load_schema_picks_env_var_path() {
     }
     assert!(matches!(source, SchemaSource::File(_)));
     assert_eq!(schema.configs[0].key, "k");
-    assert_eq!(schema.output.unwrap().path.to_str().unwrap(), "/tmp/foo.json");
+    assert_eq!(
+        schema.output.unwrap().path.to_str().unwrap(),
+        "/tmp/foo.json"
+    );
 }
 
 // ============================================================================
@@ -146,8 +165,8 @@ fn load_schema_picks_env_var_path() {
 // 关键：使用 RecordingReveal mock，绝不真的去 fork `open -R` 弹 Finder。
 // ============================================================================
 
-use std::path::{Path, PathBuf};
 use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 
 use configen::io::{reveal_in_file_manager_with, reveal_target, RevealExecutor};
 
@@ -228,7 +247,10 @@ fn reveal_in_file_manager_errors_on_empty_path() {
 
 #[test]
 fn reveal_in_file_manager_propagates_executor_error() {
-    let exec = RecordingReveal { fail: true, ..Default::default() };
+    let exec = RecordingReveal {
+        fail: true,
+        ..Default::default()
+    };
     let p = PathBuf::from("/tmp");
     let r = reveal_in_file_manager_with(&p, &exec);
     assert!(r.is_err());
@@ -252,11 +274,7 @@ fn read_output_empty_object_returns_empty_map() {
 fn read_output_with_null_values_parses_correctly() {
     let dir = tempdir().unwrap();
     let p = dir.path().join("nulls.json");
-    fs::write(
-        &p,
-        r#"{"a": null, "b": null, "c": "not null"}"#,
-    )
-    .unwrap();
+    fs::write(&p, r#"{"a": null, "b": null, "c": "not null"}"#).unwrap();
     let v = read_output(&p).unwrap();
     assert_eq!(v.len(), 3);
     assert!(v.get("a").unwrap().is_null());
@@ -268,11 +286,7 @@ fn read_output_with_null_values_parses_correctly() {
 fn read_output_with_nested_objects_keeps_them() {
     let dir = tempdir().unwrap();
     let p = dir.path().join("nested.json");
-    fs::write(
-        &p,
-        r#"{"nested": {"a": 1, "b": [1,2,3]}, "top": "x"}"#,
-    )
-    .unwrap();
+    fs::write(&p, r#"{"nested": {"a": 1, "b": [1,2,3]}, "top": "x"}"#).unwrap();
     let v = read_output(&p).unwrap();
     assert_eq!(v.len(), 2);
     assert!(v.get("nested").unwrap().is_object());

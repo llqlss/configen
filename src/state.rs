@@ -92,7 +92,6 @@ impl AppState {
     }
 }
 
-
 /// 撤销/重做栈：每次 set() 之前 push 当前快照。
 /// 容量上限 50 步，避免内存无限增长（高频改动时 50 步已经能覆盖大部分误操作）。
 pub const UNDO_LIMIT: usize = 50;
@@ -104,7 +103,10 @@ pub struct UndoStack {
 
 impl UndoStack {
     pub fn new() -> Self {
-        Self { undo: Vec::new(), redo: Vec::new() }
+        Self {
+            undo: Vec::new(),
+            redo: Vec::new(),
+        }
     }
 
     /// 记录一次变更前的快照（每次用户改一个字段前调用）。
@@ -144,14 +146,19 @@ impl UndoStack {
         Some(next)
     }
 
-    pub fn can_undo(&self) -> bool { !self.undo.is_empty() }
-    pub fn can_redo(&self) -> bool { !self.redo.is_empty() }
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
 }
 
 impl Default for UndoStack {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
-
 
 impl AppState {
     /// 重载 schema 后调用：保留 schema 中仍存在的 key 的值；

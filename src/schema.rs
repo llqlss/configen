@@ -140,7 +140,10 @@ pub const DEFAULT_WINDOW: WindowConfig = WindowConfig {
 pub fn default_schema() -> ConfigSchema {
     ConfigSchema {
         title: Some("标题名称".to_string()),
-        window: Some(WindowConfig { width: 600.0, height: 500.0 }),
+        window: Some(WindowConfig {
+            width: 600.0,
+            height: 500.0,
+        }),
         output: Some(OutputConfig {
             path: PathBuf::from("~/default_config.json"),
             create_parents: true,
@@ -148,14 +151,49 @@ pub fn default_schema() -> ConfigSchema {
         theme: Some("light".to_string()),
         show_open_button: Some(true),
         configs: vec![
-            ConfigItem::new("enable_logging", "启用日志", ConfigType::Boolean, serde_json::json!(true)),
-            ConfigItem::new("log_level", "日志级别", ConfigType::StringEnum, serde_json::json!("info"))
-                .with_options(vec!["debug".into(), "info".into(), "warn".into(), "error".into()]),
-            ConfigItem::new("max_connections", "最大连接数", ConfigType::Integer, serde_json::json!(100)),
-            ConfigItem::new("timeout_secs", "超时(秒)", ConfigType::Number, serde_json::json!(30.5)),
-            ConfigItem::new("api_token", "API Token", ConfigType::String, serde_json::json!("")),
-            ConfigItem::new("custom_template", "自定义模板", ConfigType::String, serde_json::json!(""))
-                .multiline(),
+            ConfigItem::new(
+                "enable_logging",
+                "启用日志",
+                ConfigType::Boolean,
+                serde_json::json!(true),
+            ),
+            ConfigItem::new(
+                "log_level",
+                "日志级别",
+                ConfigType::StringEnum,
+                serde_json::json!("info"),
+            )
+            .with_options(vec![
+                "debug".into(),
+                "info".into(),
+                "warn".into(),
+                "error".into(),
+            ]),
+            ConfigItem::new(
+                "max_connections",
+                "最大连接数",
+                ConfigType::Integer,
+                serde_json::json!(100),
+            ),
+            ConfigItem::new(
+                "timeout_secs",
+                "超时(秒)",
+                ConfigType::Number,
+                serde_json::json!(30.5),
+            ),
+            ConfigItem::new(
+                "api_token",
+                "API Token",
+                ConfigType::String,
+                serde_json::json!(""),
+            ),
+            ConfigItem::new(
+                "custom_template",
+                "自定义模板",
+                ConfigType::String,
+                serde_json::json!(""),
+            )
+            .multiline(),
         ],
     }
 }
@@ -201,7 +239,10 @@ pub fn validate_item(item: &ConfigItem) -> Result<(), ValidationError> {
                 return Err(ValidationError::DuplicateOptions);
             }
             // default 必须在 options 中
-            if !opts.iter().any(|o| Some(o.as_str()) == item.default.as_str()) {
+            if !opts
+                .iter()
+                .any(|o| Some(o.as_str()) == item.default.as_str())
+            {
                 return Err(ValidationError::DefaultNotInOptions {
                     default: item.default.as_str().unwrap_or("").to_string(),
                     options: opts.clone(),
@@ -209,10 +250,7 @@ pub fn validate_item(item: &ConfigItem) -> Result<(), ValidationError> {
             }
             Ok(())
         }
-        ConfigType::Boolean
-        | ConfigType::Number
-        | ConfigType::Integer
-        | ConfigType::String => {
+        ConfigType::Boolean | ConfigType::Number | ConfigType::Integer | ConfigType::String => {
             if !matches_type(&item.default, item.r#type, item.options.as_deref()) {
                 return Err(ValidationError::TypeMismatch { ty: item.r#type });
             }
@@ -239,18 +277,14 @@ pub fn value_matches_item_type(value: &serde_json::Value, item: &ConfigItem) -> 
     true
 }
 
-fn matches_type(
-    value: &serde_json::Value,
-    ty: ConfigType,
-    options: Option<&[String]>,
-) -> bool {
+fn matches_type(value: &serde_json::Value, ty: ConfigType, options: Option<&[String]>) -> bool {
     use serde_json::Value::*;
     match (ty, value) {
         (ConfigType::Boolean, Bool(_)) => true,
         (ConfigType::String, String(_)) => true,
-        (ConfigType::StringEnum, String(s)) => options
-            .map(|o| o.iter().any(|x| x == s))
-            .unwrap_or(false),
+        (ConfigType::StringEnum, String(s)) => {
+            options.map(|o| o.iter().any(|x| x == s)).unwrap_or(false)
+        }
         (ConfigType::Number, Number(n)) => n.as_f64().map(|f| f.is_finite()).unwrap_or(false),
         (ConfigType::Integer, Number(n)) => n
             .as_i64()
@@ -332,16 +366,11 @@ pub fn parse_schema(raw: &str) -> ConfigSchema {
     };
     schema.window = Some(validate_window(schema.window));
     schema.output = validate_output(schema.output);
-    schema.configs.retain(|item| {
-        match validate_item(item) {
-            Ok(()) => true,
-            Err(err) => {
-                info!(
-                    "丢弃非法配置项: key={:?} 原因：{err}",
-                    item.key
-                );
-                false
-            }
+    schema.configs.retain(|item| match validate_item(item) {
+        Ok(()) => true,
+        Err(err) => {
+            info!("丢弃非法配置项: key={:?} 原因：{err}", item.key);
+            false
         }
     });
     schema
@@ -379,15 +408,15 @@ pub fn parse_color(s: &str) -> Option<egui::Color32> {
     }
     // 命名色
     match s.to_ascii_lowercase().as_str() {
-        "red"     => return Some(egui::Color32::from_rgb(220,  80,  80)),
-        "green"   => return Some(egui::Color32::from_rgb( 80, 180,  80)),
-        "blue"    => return Some(egui::Color32::from_rgb( 80, 140, 220)),
-        "yellow"  => return Some(egui::Color32::from_rgb(220, 200,  60)),
-        "orange"  => return Some(egui::Color32::from_rgb(230, 150,  50)),
-        "purple"  => return Some(egui::Color32::from_rgb(160,  90, 200)),
+        "red" => return Some(egui::Color32::from_rgb(220, 80, 80)),
+        "green" => return Some(egui::Color32::from_rgb(80, 180, 80)),
+        "blue" => return Some(egui::Color32::from_rgb(80, 140, 220)),
+        "yellow" => return Some(egui::Color32::from_rgb(220, 200, 60)),
+        "orange" => return Some(egui::Color32::from_rgb(230, 150, 50)),
+        "purple" => return Some(egui::Color32::from_rgb(160, 90, 200)),
         "gray" | "grey" => return Some(egui::Color32::from_rgb(140, 140, 140)),
-        "black"   => return Some(egui::Color32::BLACK),
-        "white"   => return Some(egui::Color32::WHITE),
+        "black" => return Some(egui::Color32::BLACK),
+        "white" => return Some(egui::Color32::WHITE),
         _ => {}
     }
     // hex

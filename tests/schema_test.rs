@@ -71,8 +71,8 @@ fn reject_number_with_string_default() {
         default: serde_json::json!("not a number"),
         options: None,
         multiline: false,
-    size: None,
-    color: None,
+        size: None,
+        color: None,
     };
     assert!(validate_item(&item).is_err());
 }
@@ -86,8 +86,8 @@ fn accept_number_finite() {
         default: serde_json::json!(3.1),
         options: None,
         multiline: false,
-    size: None,
-    color: None,
+        size: None,
+        color: None,
     };
     assert!(validate_item(&item).is_ok());
 }
@@ -226,8 +226,8 @@ fn empty_key_returns_empty_key_error() {
         default: serde_json::json!(true),
         options: None,
         multiline: false,
-    size: None,
-    color: None,
+        size: None,
+        color: None,
     };
     assert_eq!(validate_item(&item), Err(ValidationError::EmptyKey));
 }
@@ -242,10 +242,13 @@ fn type_mismatch_returns_error() {
         default: serde_json::json!("not a bool"),
         options: None,
         multiline: false,
-    size: None,
-    color: None,
+        size: None,
+        color: None,
     };
-    assert!(matches!(validate_item(&item), Err(ValidationError::TypeMismatch { .. })));
+    assert!(matches!(
+        validate_item(&item),
+        Err(ValidationError::TypeMismatch { .. })
+    ));
 }
 
 #[test]
@@ -258,10 +261,13 @@ fn string_enum_missing_options_errors() {
         default: serde_json::json!("x"),
         options: None,
         multiline: false,
-    size: None,
-    color: None,
+        size: None,
+        color: None,
     };
-    assert_eq!(validate_item(&item), Err(ValidationError::MissingOrEmptyOptions));
+    assert_eq!(
+        validate_item(&item),
+        Err(ValidationError::MissingOrEmptyOptions)
+    );
 }
 
 #[test]
@@ -274,8 +280,8 @@ fn string_enum_duplicate_options_errors() {
         default: serde_json::json!("x"),
         options: Some(vec!["x".into(), "x".into(), "y".into()]),
         multiline: false,
-    size: None,
-    color: None,
+        size: None,
+        color: None,
     };
     assert_eq!(validate_item(&item), Err(ValidationError::DuplicateOptions));
 }
@@ -290,8 +296,8 @@ fn string_enum_default_not_in_options_errors() {
         default: serde_json::json!("z"),
         options: Some(vec!["x".into(), "y".into()]),
         multiline: false,
-    size: None,
-    color: None,
+        size: None,
+        color: None,
     };
     assert!(matches!(
         validate_item(&item),
@@ -432,8 +438,8 @@ fn boolean_default_false_is_distinct_from_missing() {
         default: serde_json::json!(false),
         options: None,
         multiline: false,
-    size: None,
-    color: None,
+        size: None,
+        color: None,
     };
     assert!(validate_item(&item).is_ok());
 }
@@ -548,8 +554,11 @@ fn expand_tilde_only_works() {
     let expanded = expand_tilde(p);
     // HOME 存在时应该是 home 目录
     if std::env::var("HOME").is_ok() {
-        assert!(expanded.starts_with("/") || expanded.starts_with("/Users/"),
-                "expanded ~ = {}, expected absolute path", expanded.display());
+        assert!(
+            expanded.starts_with("/") || expanded.starts_with("/Users/"),
+            "expanded ~ = {}, expected absolute path",
+            expanded.display()
+        );
     }
 }
 
@@ -605,7 +614,10 @@ fn parse_schema_default_theme_is_light() {
     }"#;
     let s = configen::schema::parse_schema(raw);
     assert_eq!(s.theme, None, "无 theme 字段时为 None");
-    assert_eq!(s.show_open_button, None, "无 show_open_button 字段时为 None");
+    assert_eq!(
+        s.show_open_button, None,
+        "无 show_open_button 字段时为 None"
+    );
 }
 
 #[test]
@@ -708,8 +720,6 @@ fn parse_size_numeric_value() {
     assert_eq!(s.configs[0].label_font_size(), Some(18.0));
 }
 
-
-
 #[test]
 fn parse_color_named() {
     let raw = r#"{
@@ -804,5 +814,9 @@ fn size_field_is_passthrough_to_label_font_size() {
     }"#;
     let s = configen::schema::parse_schema(raw);
     assert_eq!(s.configs[0].label_font_size(), Some(11.0));
-    assert_eq!(s.configs[1].label_font_size(), Some(24.5), "任意 pt 值都支持");
+    assert_eq!(
+        s.configs[1].label_font_size(),
+        Some(24.5),
+        "任意 pt 值都支持"
+    );
 }

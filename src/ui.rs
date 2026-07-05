@@ -19,14 +19,12 @@ pub fn render_item(
     item: &ConfigItem,
 ) {
     with_size(ui, item.label_font_size(), |ui| {
-        ui.horizontal(|ui| {
-            match item.r#type {
-                ConfigType::Boolean => render_bool(ui, state, undo_stack, item),
-                ConfigType::StringEnum => render_enum(ui, state, undo_stack, item),
-                ConfigType::Number => render_number(ui, state, undo_stack, item),
-                ConfigType::Integer => render_integer(ui, state, undo_stack, item),
-                ConfigType::String => render_string(ui, state, undo_stack, item),
-            }
+        ui.horizontal(|ui| match item.r#type {
+            ConfigType::Boolean => render_bool(ui, state, undo_stack, item),
+            ConfigType::StringEnum => render_enum(ui, state, undo_stack, item),
+            ConfigType::Number => render_number(ui, state, undo_stack, item),
+            ConfigType::Integer => render_integer(ui, state, undo_stack, item),
+            ConfigType::String => render_string(ui, state, undo_stack, item),
         });
     });
 }
@@ -46,10 +44,8 @@ fn with_size<R>(ui: &mut Ui, size: Option<f32>, f: impl FnOnce(&mut Ui) -> R) ->
         return f(ui);
     };
     // 备份原 text_styles（只备份 size，family 不动）
-    let saved: std::collections::BTreeMap<egui::TextStyle, egui::FontId> = ui
-        .style()
-        .text_styles
-        .clone();
+    let saved: std::collections::BTreeMap<egui::TextStyle, egui::FontId> =
+        ui.style().text_styles.clone();
     // 把所有 TextStyle 字号改成 sz
     for (_, font) in ui.style_mut().text_styles.iter_mut() {
         font.size = sz;
@@ -63,7 +59,6 @@ fn with_size<R>(ui: &mut Ui, size: Option<f32>, f: impl FnOnce(&mut Ui) -> R) ->
     }
     r
 }
-
 
 /// 在 label 上挂 hover 提示（显示字段 key，方便用户复制给代码引用）。
 /// 应用 schema 配置的 size（label 字号）和 color（label 文字色）。
@@ -79,7 +74,12 @@ fn labelled_with_key(ui: &mut Ui, item: &ConfigItem) {
 
 /// 在 response 上挂"重置为默认"右键菜单。
 /// 只在当前值 != default 时显示菜单项（否则没意义）。
-fn attach_reset_menu(resp: &Response, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
+fn attach_reset_menu(
+    resp: &Response,
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    item: &ConfigItem,
+) {
     let current = state.get(&item.key);
     let is_default = current.map(|v| v == &item.default).unwrap_or(false);
     if is_default {
@@ -130,10 +130,7 @@ fn render_enum(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, it
 }
 
 fn render_number(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
-    let prev = state
-        .get(&item.key)
-        .and_then(Value::as_f64)
-        .unwrap_or(0.0);
+    let prev = state.get(&item.key).and_then(Value::as_f64).unwrap_or(0.0);
     let mut f = prev;
     labelled_with_key(ui, item);
     let resp = ui.add(DragValue::new(&mut f));
@@ -143,11 +140,13 @@ fn render_number(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, 
     attach_reset_menu(&resp, state, undo_stack, item);
 }
 
-fn render_integer(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
-    let prev = state
-        .get(&item.key)
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
+fn render_integer(
+    ui: &mut Ui,
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    item: &ConfigItem,
+) {
+    let prev = state.get(&item.key).and_then(Value::as_i64).unwrap_or(0);
     let mut i = prev;
     labelled_with_key(ui, item);
     let resp = ui.add(DragValue::new(&mut i));
