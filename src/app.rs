@@ -29,7 +29,7 @@ pub struct ConfigApp {
     /// 实时保存的 debounce
     dirty: bool,
     last_write: Instant,
-    /// 快捷键帮助弹窗
+    /// 帮助弹窗
     show_help: bool,
     /// 暗色主题（true = 暗，false = 亮；默认暗色）
     dark_theme: bool,
@@ -430,7 +430,7 @@ impl eframe::App for ConfigApp {
                         ui.close();
                     }
                     ui.separator();
-                    if ui.button("快捷键帮助").clicked() {
+                    if ui.button("帮助").clicked() {
                         self.show_help = !self.show_help;
                         ui.close();
                     }
@@ -492,7 +492,7 @@ impl eframe::App for ConfigApp {
         }
         self.render_toast(ctx);
 
-        // ? 键：弹快捷键帮助
+        // ? 键：弹帮助
         let help_pressed = ctx.input(|i| i.key_pressed(egui::Key::Questionmark));
         if help_pressed {
             self.show_help = !self.show_help;
@@ -503,10 +503,10 @@ impl eframe::App for ConfigApp {
     }
 }
 
-/// 渲染快捷键帮助 modal
+/// 渲染帮助 modal
 impl ConfigApp {
     fn render_help(&mut self, ctx: &egui::Context) {
-        egui::Window::new("快捷键")
+        egui::Window::new("帮助")
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -527,9 +527,9 @@ impl ConfigApp {
                     ui.add_space(4.0);
                     row(ui, "右键控件",                    "重置该字段为默认");
                     row(ui, &format!("{cmd} + Shift + R"),"重置全部为默认");
-                    row(ui, "open 按钮",                   "切换 output 文件路径");
+                    row(ui, "File → Open output 路径…",    "切换 output 文件路径");
                     row(ui, "Show in Finder",              "在 Finder 中定位 output");
-                    row(ui, "☀/☾ 按钮",                    "切换亮 / 暗主题");
+                    row(ui, "Edit 菜单 → 切换亮/暗",         "切换亮 / 暗主题");
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if ui.button("关闭").clicked() {
