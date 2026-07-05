@@ -351,10 +351,9 @@ impl eframe::App for ConfigApp {
         let undo_pressed = ctx.input(|i| {
             i.key_pressed(egui::Key::Z) && i.modifiers.contains(cmd_or_ctrl) && !i.modifiers.shift
         });
+        // 重做只走 Cmd+Shift+Z（之前还有 Cmd+Y 兼容 Windows，已删除）
         let redo_pressed = ctx.input(|i| {
             i.key_pressed(egui::Key::Z) && i.modifiers.contains(cmd_or_ctrl) && i.modifiers.shift
-        }) || ctx.input(|i| {
-            i.key_pressed(egui::Key::Y) && i.modifiers.contains(cmd_or_ctrl)
         });
         // Cmd+Shift+R / Ctrl+Shift+R：重置全部
         let reset_all_pressed = ctx.input(|i| {
@@ -492,11 +491,7 @@ impl eframe::App for ConfigApp {
         }
         self.render_toast(ctx);
 
-        // ? 键：弹帮助
-        let help_pressed = ctx.input(|i| i.key_pressed(egui::Key::Questionmark));
-        if help_pressed {
-            self.show_help = !self.show_help;
-        }
+        // 帮助弹窗：只能通过顶部 "帮助" 按钮手动打开/关闭（避免和文本框输入 ? 冲突）
         if self.show_help {
             self.render_help(ctx);
         }
@@ -522,8 +517,7 @@ impl ConfigApp {
                     };
                     row(ui, &format!("{cmd} + Z"),        "撤销");
                     row(ui, &format!("{cmd} + Shift + Z"),"重做");
-                    row(ui, &format!("{cmd} + Y"),        "重做（Windows 习惯）");
-                    row(ui, "?",                          "打开 / 关闭本帮助");
+                    // 注：已删除 Cmd+Y（避免冗余）和 ? 键（避免和文本框输入 ? 冲突）
                     ui.add_space(4.0);
                     row(ui, "右键控件",                    "重置该字段为默认");
                     row(ui, &format!("{cmd} + Shift + R"),"重置全部为默认");
@@ -536,7 +530,7 @@ impl ConfigApp {
                             self.show_help = false;
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(egui::RichText::new("按 ? 也可关闭").weak());
+                            ui.label(egui::RichText::new("手动打开和关闭").weak());
                         });
                     });
                 });
