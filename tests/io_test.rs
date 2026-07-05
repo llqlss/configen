@@ -1,7 +1,7 @@
 use std::fs;
 
 use configen::io::{load_schema, read_output, write_output, write_output_from_cfg, SchemaSource};
-use configen::schema::{default_schema, parse_schema, OutputConfig};
+use configen::schema::{default_schema, parse_schema, OutputConfig, SaveMode};
 use configen::state::AppState;
 use serde_json::Value;
 use tempfile::tempdir;
@@ -89,6 +89,8 @@ fn write_output_from_cfg_works() {
     let cfg = OutputConfig {
         path: path.clone(),
         create_parents: true,
+        save_mode: SaveMode::Auto,
+        auto_save_interval_ms: Some(150),
     };
     let schema = parse_schema(
         r#"{"configs":[

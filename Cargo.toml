@@ -50,6 +50,8 @@ anyhow = "1.0.103"
 thiserror = "2"
 # font-kit：fallback 用（macOS 快速路径失败时回退到 font-kit 链）
 font-kit = "0.14.3"
+# time: 状态栏显示本地时间（"2026-07-05 20:30:45"）用；default-features=false 避免拉 std 大杂烩
+time = { version = "0.3", default-features = false, features = ["formatting", "macros", "local-offset"] }
 
 [dev-dependencies]
 tempfile = "3.27"

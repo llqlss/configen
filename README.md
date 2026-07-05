@@ -4,19 +4,21 @@ JSON 驱动的桌面配置编辑器（Rust + egui）。读取 `schema.json` 动�
 
 ## 特性
 
-- **实时保存**：控件变化 → 自动写 output 文件（150ms debounce）
+- **实时保存**（auto 模式，默认）：控件变化 → 自动写 output 文件（150ms debounce，可通过 `output.auto_save_interval_ms` 调整）
+- **手动保存**（manual 模式）：控件变化 → 状态栏显示"unsaved"；点 Apply（菜单/状态栏）才写盘
 - **撤销/重做**：Cmd+Z / Cmd+Shift+Z（Windows 用 Ctrl+Z / Ctrl+Y），每字段最多 50 步
 - **右键菜单**：单字段「重置为默认」
 - **自动重载**：外部编辑器改 `schema.json` 后 UI 自动刷新（5s 检测一次）
 - **快捷键帮助**：按 `?` 弹出
-- **状态栏**：底部显示保存状态 + undo/redo 可用性
+- **状态栏**：底部 `mode: auto/manual (Xms)` + 保存状态（`● saved at HH:MM:SS` / `● unsaved changes` / `● save failed`）+ manual 模式 Apply 按钮
+- **保存模式**：schema `output.save_mode` = `auto`（默认，实时写盘）/ `manual`（点 Apply 才写盘）
 - **CJK 字体**：启动时后台加载 STHeiti Medium.ttc（fast path ~10ms）
 - **5 种类型**：`boolean` / `string_enum` / `integer` / `number` / `string`
 - **自定义窗口尺寸**：在 schema 里指定
 - **string 多行编辑**：`"multiline_rows": <N>`（N>0）开启多行 TextEdit 并指定默认显示行数
 - **string 控件宽度**：`"text_width": <像素>` 控制 TextEdit 宽度（缺省占满行内剩余空间）
 - **菜单栏**：顶部 File / Edit / View 三个下拉（macOS 风格）
-- **亮/暗主题切换**：状态栏按钮
+- **主题由 schema 决定**：`"theme": "dark"` 启用暗色，缺省亮色
 - **hover key 提示**：鼠标悬停 label 显示 `key: xxx`（方便复制给代码）
 - **CONFIGEN_QUIET=1**：抑制启动期日志（适合 .app 静默启动）
 - **打包成 .app**：`make app` → 同时输出 .app（4 MB）和 .dmg（2 MB）
@@ -28,7 +30,7 @@ JSON 驱动的桌面配置编辑器（Rust + egui）。读取 `schema.json` 动�
 | Cmd+Z / Ctrl+Z | 撤销 |
 | Cmd+Shift+Z / Ctrl+Y | 重做 |
 | Cmd+Shift+R / Ctrl+Shift+R | 重置全部为默认 |
-| ? | 打开/关闭帮助 |
+| Apply（菜单/状态栏） | manual 模式下应用未保存的修改 |
 | 右键控件 | 重置该字段为默认 |
 
 ## 运行
@@ -52,7 +54,12 @@ cargo run --release
 {
   "title": "我的应用配置",
   "window": { "width": 600, "height": 500 },
-  "output": { "path": "./config.json", "create_parents": true },
+  "output": {
+    "path": "./config.json",
+    "create_parents": true,
+    "save_mode": "auto",
+    "auto_save_interval_ms": 200
+  },
   "configs": [
     { "key": "启用日志",   "label": "是否开启",  "type": "boolean",     "default": true },
     { "key": "日志级别",   "label": "输出级别",  "type": "string_enum", "default": "info",
@@ -73,6 +80,8 @@ cargo run --release
 | `window` | 可选；width/height 范围 [320, 8000] |
 | `output.path` | 可选；output 文件路径（绝对、相对、或 `~/...` 都会被展开） |
 | `output.create_parents` | 可选，默认 true；自动创建父目录 |
+| `output.save_mode` | 可选，`auto`（默认，控件变化自动写盘）/ `manual`（点 Apply 才写盘） |
+| `output.auto_save_interval_ms` | 可选，auto 模式下两次写盘最小间隔毫秒（1-60000，缺省 150） |
 | `configs` | 配置项列表 |
 
 支持的 `type`：`boolean` / `string_enum` / `number` / `integer` / `string`。
@@ -91,7 +100,9 @@ cargo run --release
 1. 加载 schema，读取 `output.path` 作为默认输出路径
 2. 立即写入一次（创建文件 + 应用 schema 中的 default 值）
 3. 打开窗口，显示配置项
-4. 控件变化 → 150ms debounce 后自动写盘
+4. 控件变化：
+   - **auto** 模式 → 150ms（`auto_save_interval_ms`）debounce 后自动写盘
+   - **manual** 模式 → 状态栏显示 "unsaved changes"；点 Apply（菜单 / 状态栏按钮）才写盘
 5. 外部编辑 `schema.json` → 5s 内自动重载 UI
 6. 点 `open` → rfd 文件对话框选新路径 → 立即写一次到新路径
 
@@ -120,7 +131,7 @@ open target/release/bundle/osx/Configen.app
 ```
 src/
 ├─ main.rs    # eframe::run_native 入口
-├─ app.rs     # ConfigApp + eframe::App（实时保存 + open 按钮 + 撤销/重做 + 状态栏 + schema 自动重载 + 快捷键帮助）
+├─ app.rs     # ConfigApp + eframe::App（auto/manual 保存 + open 按钮 + 撤销/重做 + 状态栏 + schema 自动重载 + 快捷键帮助）
 ├─ schema.rs  # ConfigSchema / ConfigItem / ConfigType / WindowConfig / OutputConfig + 校验 + 默认 schema
 ├─ state.rs   # AppState（HashMap<String, Value>） + UndoStack
 ├─ io.rs      # load_schema / write_output / read_mtime / reveal_in_file_manager
@@ -155,7 +166,7 @@ flowchart TB
     A -->|run_native| I[eframe loop]
     I -->|update 每帧| J[中央面板]
     J -->|menu| K[File/Edit/View]
-    J -->|status bar| L[保存状态+撤销]
+    J -->|status bar| L[模式+状态+时间]
     J -->|config items| M[render_item]
     M -->|boolean/enum/number/integer/string| N[widget]
     N -->|change| H

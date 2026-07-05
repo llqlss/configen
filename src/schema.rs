@@ -107,7 +107,19 @@ pub struct WindowConfig {
     pub height: f32,
 }
 
-/// 输出路径的可选附加配置
+/// 保存模式：自动 / 手动
+///
+/// - `Auto`  （默认）：控件变化 → 按 `auto_save_interval_ms` 节流自动写盘
+/// - `Manual`           ：控件变化只在状态栏显示"未应用"；需要点 Apply 按钮才写盘
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SaveMode {
+    #[default]
+    Auto,
+    Manual,
+}
+
+/// 输出路径 + 保存行为
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OutputConfig {
     /// 默认输出文件路径（绝对路径或相对 CWD 的相对路径）
@@ -115,6 +127,14 @@ pub struct OutputConfig {
     /// 写入前是否创建父目录（默认 true）
     #[serde(default = "default_true")]
     pub create_parents: bool,
+    /// 保存模式：auto / manual。缺省 → auto（实时保存）。
+    #[serde(default)]
+    pub save_mode: SaveMode,
+    /// 自动保存模式下两次写盘的最小间隔（毫秒）。
+    /// None / 0 → 使用内置默认 150ms。
+    /// 范围 [1, 60000]；超出范围 → 静默回退 150ms（不报错）。
+    #[serde(default)]
+    pub auto_save_interval_ms: Option<u64>,
 }
 
 fn default_true() -> bool {
@@ -169,6 +189,8 @@ pub fn default_schema() -> ConfigSchema {
         output: Some(OutputConfig {
             path: PathBuf::from("~/default_config.json"),
             create_parents: true,
+            save_mode: SaveMode::Auto,
+            auto_save_interval_ms: Some(150),
         }),
         theme: Some("light".to_string()),
         show_open_button: Some(true),
@@ -371,18 +393,38 @@ pub fn effective_title(schema: &ConfigSchema) -> &str {
         .unwrap_or(DEFAULT_TITLE)
 }
 
+/// 默认自动保存间隔（毫秒）
+pub const DEFAULT_AUTO_SAVE_INTERVAL_MS: u64 = 150;
+/// 自动保存间隔最大允许值（60s）。超过视为非法 → 静默回退默认。
+pub const MAX_AUTO_SAVE_INTERVAL_MS: u64 = 60_000;
+
 /// 校验 OutputConfig；path 必须非空；同时展开 `~`。
+///  - `save_mode` 缺省 → Auto
+///  - `auto_save_interval_ms` None / 0 / 越界 → DEFAULT_AUTO_SAVE_INTERVAL_MS
 pub fn validate_output(o: Option<OutputConfig>) -> Option<OutputConfig> {
     o.and_then(|cfg| {
         if cfg.path.as_os_str().is_empty() {
-            None
-        } else {
-            Some(OutputConfig {
-                path: expand_tilde(&cfg.path),
-                create_parents: cfg.create_parents,
-            })
+            return None;
         }
+        let interval = match cfg.auto_save_interval_ms {
+            None | Some(0) => DEFAULT_AUTO_SAVE_INTERVAL_MS,
+            Some(n) if n > MAX_AUTO_SAVE_INTERVAL_MS => DEFAULT_AUTO_SAVE_INTERVAL_MS,
+            Some(n) => n,
+        };
+        Some(OutputConfig {
+            path: expand_tilde(&cfg.path),
+            create_parents: cfg.create_parents,
+            save_mode: cfg.save_mode,
+            auto_save_interval_ms: Some(interval),
+        })
     })
+}
+
+/// 解析后的自动保存间隔（毫秒）。保证 ≥ 1、≤ MAX_AUTO_SAVE_INTERVAL_MS。
+pub fn effective_auto_save_interval_ms(o: &OutputConfig) -> u64 {
+    o.auto_save_interval_ms
+        .unwrap_or(DEFAULT_AUTO_SAVE_INTERVAL_MS)
+        .clamp(1, MAX_AUTO_SAVE_INTERVAL_MS)
 }
 
 /// 从原始 JSON 解析为 ConfigSchema，自动丢弃非法项。

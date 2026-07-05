@@ -6,7 +6,9 @@
   },
   "output": {
     "path": "~/default_config.json",
-    "create_parents": true
+    "create_parents": true,
+    "save_mode": "auto",
+    "auto_save_interval_ms": 150
   },
   "theme": "light",
   "show_open_button": true,

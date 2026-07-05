@@ -8,7 +8,7 @@ use eframe::egui;
 
 use crate::fonts::CjkFontLoader;
 use crate::io::{load_schema, write_output_from_cfg, SchemaSource};
-use crate::schema::{ConfigSchema, OutputConfig};
+use crate::schema::{effective_auto_save_interval_ms, ConfigSchema, OutputConfig, SaveMode};
 
 /// 根据 schema.theme 决定 dark_theme 标志。
 /// 缺省 / 无法识别 → 浅色（用户要求默认亮色）。
@@ -19,8 +19,11 @@ use crate::state::{AppState, UndoStack};
 use crate::ui::render_item;
 
 const TOAST_DURATION: Duration = Duration::from_secs(3);
-/// 实时保存最小间隔：避免 DragValue 拖动时每帧 IO
-const WRITE_DEBOUNCE: Duration = Duration::from_millis(150);
+/// 实时保存默认最小间隔：避免 DragValue 拖动时每帧 IO。
+/// 实际间隔由 schema.output.auto_save_interval_ms 决定；缺省走 DEFAULT_AUTO_SAVE_INTERVAL_MS。
+fn default_write_debounce() -> Duration {
+    Duration::from_millis(crate::schema::DEFAULT_AUTO_SAVE_INTERVAL_MS)
+}
 
 pub struct ConfigApp {
     pub schema: ConfigSchema,
@@ -30,9 +33,16 @@ pub struct ConfigApp {
     pub output_path: Option<PathBuf>,
     /// "open" 按钮下次弹出文件对话框的请求
     pub open_requested: bool,
-    /// 实时保存的 debounce
+    /// 自动保存模式下：是否有未写盘的修改（trigger debounce flush）
+    /// 手动保存模式下：忽略此字段
     dirty: bool,
+    /// 手动保存模式下：是否有"未应用"修改（影响状态栏 + Apply 按钮 enable）
+    manual_pending: bool,
     last_write: Instant,
+    /// 上次成功写盘的时间（Instant）。失败 / 未写盘 → None。
+    last_save_at: Option<SystemTime>,
+    /// 上次写盘的错误消息。成功 → None。启动后未写盘 → None。
+    last_save_error: Option<String>,
     /// 帮助弹窗
     show_help: bool,
     /// 暗色主题（true = 暗，false = 亮；默认暗色）
@@ -59,6 +69,22 @@ pub enum ToastKind {
     Success,
     Error,
     Info,
+}
+
+/// 把 SystemTime 格式化为 "YYYY-MM-DD HH:MM:SS"（本地时区）。
+/// 失败回退 "?" 字符串。状态栏专用，体积小。
+fn format_save_time(t: SystemTime) -> String {
+    use time::macros::format_description;
+    use time::OffsetDateTime;
+    let dur = t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let Ok(dt) = OffsetDateTime::from_unix_timestamp(dur.as_secs() as i64) else {
+        return "?".into();
+    };
+    // 尝试拿本地时区偏移；失败时用 UTC
+    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
+    let local = dt.to_offset(offset);
+    let fmt = format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
+    local.format(&fmt).unwrap_or_else(|_| "?".into())
 }
 
 impl ConfigApp {
@@ -105,14 +131,24 @@ impl ConfigApp {
         };
         // schema 马上要被 move 进 struct，先把 dark_theme 算出来
         let dark_theme = theme_is_dark(&schema);
+        // 启动时是否需要立即写一次：仅当 output 存在且为自动模式
+        let me_dirty_at_start = schema
+            .output
+            .as_ref()
+            .map(|o| matches!(o.save_mode, SaveMode::Auto))
+            .unwrap_or(false);
         let mut me = Self {
             schema,
             state,
             source,
             output_path: output_path.clone(),
             open_requested: false,
-            dirty: true, // 启动时立即写一次（创建文件 + 应用 default）
-            last_write: Instant::now() - WRITE_DEBOUNCE,
+            // 自动模式 → 立即写一次；手动模式 → 不写（dirty=false，manual_pending=false）
+            dirty: me_dirty_at_start,
+            manual_pending: false,
+            last_write: Instant::now() - default_write_debounce(),
+            last_save_at: None,
+            last_save_error: None,
             show_help: false,
             dark_theme,
             toast: None,
@@ -159,22 +195,66 @@ impl ConfigApp {
         }
     }
 
-    /// 标记 state 已变更，下次 update 末尾会写盘
+    /// 标记 state 已变更。
+    /// - 自动模式：dirty=true → debounce 后自动 flush
+    /// - 手动模式：manual_pending=true → 状态栏显示"未应用"；Apply 按钮置可点
     pub fn mark_dirty(&mut self) {
-        self.dirty = true;
+        if self.is_manual_mode() {
+            self.manual_pending = true;
+        } else {
+            self.dirty = true;
+        }
     }
 
-    /// 实时保存：若 dirty 且距上次写入 ≥ WRITE_DEBOUNCE，则写盘
+    /// 当前是否手动模式（schema.output.save_mode == Manual）
+    pub fn is_manual_mode(&self) -> bool {
+        matches!(
+            self.schema.output.as_ref().map(|o| o.save_mode),
+            Some(SaveMode::Manual)
+        )
+    }
+
+    /// 实际生效的自动保存 debounce。
+    /// schema.output.auto_save_interval_ms → 缺省 DEFAULT_AUTO_SAVE_INTERVAL_MS。
+    pub fn write_debounce(&self) -> Duration {
+        Duration::from_millis(
+            self.schema
+                .output
+                .as_ref()
+                .map(effective_auto_save_interval_ms)
+                .unwrap_or(crate::schema::DEFAULT_AUTO_SAVE_INTERVAL_MS),
+        )
+    }
+
+    /// 自动保存：自动模式下若 dirty 且距上次写入 ≥ debounce，则写盘。
+    /// 手动模式下不做任何事（写盘由 Apply 按钮触发）。
     fn flush_if_dirty(&mut self) {
+        if self.is_manual_mode() {
+            // 手动模式 → 不自动写；dirty 状态置灰（已被 mark_dirty 路由到 manual_pending）
+            self.dirty = false;
+            return;
+        }
         if !self.dirty {
             return;
         }
-        if self.last_write.elapsed() < WRITE_DEBOUNCE {
+        let debounce = self.write_debounce();
+        if self.last_write.elapsed() < debounce {
             return;
         }
+        self.do_write();
+    }
+
+    /// 立即写盘到当前 output_path。成功后更新 last_save_at / 清 last_save_error。
+    /// 用于：
+    ///   1. 自动模式的 debounce flush
+    ///   2. 手动模式的 Apply 按钮
+    ///   3. 启动期首次写
+    ///   4. open_dialog 切路径后立即写
+    fn do_write(&mut self) {
         let Some(path) = self.output_path.clone() else {
-            // 没设输出路径 → 不写，只清 dirty
+            // 没设输出路径 → 不写，只清 dirty / pending
             self.dirty = false;
+            self.manual_pending = false;
             return;
         };
         let cfg = OutputConfig {
@@ -185,19 +265,56 @@ impl ConfigApp {
                 .as_ref()
                 .map(|o| o.create_parents)
                 .unwrap_or(true),
+            save_mode: self
+                .schema
+                .output
+                .as_ref()
+                .map(|o| o.save_mode)
+                .unwrap_or_default(),
+            auto_save_interval_ms: self
+                .schema
+                .output
+                .as_ref()
+                .and_then(|o| o.auto_save_interval_ms),
         };
         match write_output_from_cfg(&cfg, &self.schema, &self.state) {
             Ok(()) => {
                 self.dirty = false;
-                self.last_write = Instant::now();
+                self.manual_pending = false;
+                let now = Instant::now();
+                self.last_write = now;
+                // 用 SystemTime（绝对时间）给 status bar 显示；Instant 是相对启动时间
+                self.last_save_at = Some(SystemTime::now());
+                self.last_save_error = None;
             }
             Err(e) => {
-                info!("自动保存失败 ({}): {e:?}", path.display());
+                info!("保存失败 ({}): {e:?}", path.display());
+                self.last_save_error = Some(format!("{e}"));
                 self.show_toast(format!("保存失败：{e}"), ToastKind::Error);
-                // BUG 修复：不清 dirty → 下次 update 走完 debounce 后自动重试
+                // BUG 修复：不清 dirty / manual_pending → 下次 update 走完 debounce 后自动重试
                 // （清 dirty 会让磁盘满 / 权限错 / 文件被锁 一次性失败后永远不再写，
                 //   用户后续修改再也不会落盘）。last_write 不更新，让 debounce 重置生效。
             }
+        }
+    }
+
+    /// Apply 按钮回调：手动模式下立即写盘。
+    /// 自动模式下也可调用（等价于 do_write）。
+    fn apply_now(&mut self) {
+        if self.output_path.is_none() {
+            self.show_toast("未设置 output 路径，请先通过 File → Open 选择", ToastKind::Error);
+            return;
+        }
+        if !self.manual_pending && !self.dirty {
+            // 没东西可写
+            self.show_toast("没有未应用的修改", ToastKind::Info);
+            return;
+        }
+        // 强制立即写（绕过 debounce）
+        self.last_write = Instant::now() - self.write_debounce();
+        self.do_write();
+        if self.last_save_error.is_none() {
+            self.show_toast("已应用修改", ToastKind::Success);
         }
     }
 
@@ -216,9 +333,11 @@ impl ConfigApp {
             self.output_path = Some(path.clone());
             // 立即写一次到新路径：用户期待"点 open → 文件立刻被创建"
             // 走 mark_dirty + debounce 150ms 后才写会有可感知的延迟。
-            // 重置 last_write 让 flush_if_dirty() 走完 if 分支直接写。
-            self.last_write = Instant::now() - WRITE_DEBOUNCE;
+            // 重置 last_write 让 do_write() 走完 if 分支直接写。
+            self.last_write = Instant::now() - self.write_debounce();
             self.mark_dirty();
+            // 强制立即 flush（不靠 update 循环）
+            self.do_write();
             self.show_toast(format!("输出已切换到 {}", path.display()), ToastKind::Info);
         }
     }
@@ -302,6 +421,77 @@ impl ConfigApp {
             self.mark_dirty();
             self.show_toast("重做", ToastKind::Info);
         }
+    }
+
+    /// 渲染底部状态栏：模式 + 保存状态 + 时间 [+ Apply 按钮（手动模式）]
+    fn render_status_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            // 模式指示
+            let mode_text = if self.is_manual_mode() {
+                format!("mode: manual ({}ms)", self.write_debounce().as_millis())
+            } else {
+                format!("mode: auto ({}ms)", self.write_debounce().as_millis())
+            };
+            ui.label(egui::RichText::new(mode_text).weak());
+            ui.separator();
+
+            // 保存状态 + 时间
+            let (status_text, status_color) = self.status_summary();
+            ui.colored_label(status_color, status_text);
+            ui.separator();
+
+            // 手动模式：显示 Apply 按钮
+            if self.is_manual_mode() {
+                let can_apply = self.manual_pending && self.output_path.is_some();
+                let apply_btn = ui.add_enabled(can_apply, egui::Button::new("Apply"));
+                if apply_btn.clicked() {
+                    self.apply_now();
+                }
+                if !can_apply {
+                    apply_btn.on_disabled_hover_text(if self.output_path.is_none() {
+                        "请先通过 File → Open 选择 output 路径"
+                    } else {
+                        "无未应用修改"
+                    });
+                }
+            }
+        });
+    }
+
+    /// 状态栏的"保存状态"摘要：颜色 + 文本
+    /// 返回 (text, color) — 包含时间戳（如果已写成功）
+    fn status_summary(&self) -> (String, egui::Color32) {
+        // 1. 手动模式 + 有未应用 → 黄色
+        if self.is_manual_mode() && self.manual_pending {
+            return (
+                "● unsaved changes".to_string(),
+                egui::Color32::from_rgb(220, 170, 50),
+            );
+        }
+        // 2. 最近一次写盘失败 → 红色（无论自动/手动）
+        if let Some(err) = &self.last_save_error {
+            let time = self
+                .last_save_at
+                .as_ref()
+                .map(|t| format_save_time(*t))
+                .unwrap_or_default();
+            return (
+                format!("● save failed ({time}): {err}"),
+                egui::Color32::from_rgb(200, 70, 70),
+            );
+        }
+        // 3. 成功写盘过 → 绿色 + 时间
+        if let Some(t) = &self.last_save_at {
+            return (
+                format!("● saved at {}", format_save_time(*t)),
+                egui::Color32::from_rgb(80, 170, 80),
+            );
+        }
+        // 4. 启动后还没写 → 灰色
+        (
+            "○ not saved yet".to_string(),
+            egui::Color32::from_gray(140),
+        )
     }
 
     /// 在系统文件管理器中定位当前 output 文件
@@ -402,6 +592,19 @@ impl eframe::App for ConfigApp {
                     }
                 });
                 ui.menu_button("Edit", |ui| {
+                    // Apply 仅在 manual 模式显示；disabled 时无意义
+                    if self.is_manual_mode() {
+                        let apply_label = if self.manual_pending {
+                            "Apply"
+                        } else {
+                            "Apply (无可用)"
+                        };
+                        if ui.button(apply_label).clicked() {
+                            self.apply_now();
+                            ui.close();
+                        }
+                        ui.separator();
+                    }
                     let undo_label = if self.undo_stack.can_undo() {
                         "撤销"
                     } else {
@@ -475,13 +678,18 @@ impl eframe::App for ConfigApp {
                         // flush_if_dirty 之前显式 mark（避免重复 IO）。
                         render_item(ui, &mut self.state, &mut self.undo_stack, item);
                     }
-                    // 配置项有变化 → 标记 dirty 让 flush_if_dirty 写盘
+                    // 配置项有变化 → 标记 dirty（自动模式→flush，手动模式→pending）
                     self.mark_dirty();
                 }
             });
+
+            ui.separator();
+
+            // 底部状态栏 + Apply 按钮（手动模式）
+            self.render_status_bar(ui);
         });
 
-        // 实时保存
+        // 自动保存（手动模式下 noop）
         self.flush_if_dirty();
 
         // toast 过期
@@ -526,12 +734,22 @@ impl ConfigApp {
                     ui.add_space(4.0);
                     row(ui, "右键控件", "重置该字段为默认");
                     row(ui, &format!("{cmd} + Shift + R"), "重置全部为默认");
+                    if self.is_manual_mode() {
+                        row(ui, "Apply (菜单/状态栏)", "应用未保存的修改");
+                    }
                     row(
                         ui,
                         "File → Open",
                         "切换 output 文件路径（需 schema.show_open_button）",
                     );
                     row(ui, "Show in Finder", "在 Finder 中定位 output");
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "当前模式：{}",
+                            if self.is_manual_mode() { "manual (Apply 触发写盘)" } else { "auto (实时写盘)" }
+                        )).weak(),
+                    );
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if ui.button("关闭").clicked() {

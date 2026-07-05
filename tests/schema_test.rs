@@ -844,3 +844,134 @@ fn size_field_is_passthrough_to_label_font_size() {
         "任意 pt 值都支持"
     );
 }
+
+// ============================================================================
+// SaveMode：自动 / 手动保存模式（schema 决定 UI 行为）
+// ============================================================================
+
+#[test]
+fn save_mode_default_is_auto() {
+    // 没指定 save_mode → 默认 auto（保持历史行为：实时写盘）
+    use configen::schema::{OutputConfig, SaveMode};
+    use std::path::PathBuf;
+    let cfg = OutputConfig {
+        path: PathBuf::from("/tmp/x.json"),
+        create_parents: true,
+        save_mode: SaveMode::default(),
+        auto_save_interval_ms: None,
+    };
+    assert_eq!(cfg.save_mode, SaveMode::Auto);
+}
+
+#[test]
+fn save_mode_parses_auto_string() {
+    let raw = r#"{"output":{"path":"x.json","save_mode":"auto"},"configs":[]}"#;
+    let s = configen::schema::parse_schema(raw);
+    let cfg = s.output.expect("output should parse");
+    assert_eq!(cfg.save_mode, configen::schema::SaveMode::Auto);
+}
+
+#[test]
+fn save_mode_parses_manual_string() {
+    let raw = r#"{"output":{"path":"x.json","save_mode":"manual"},"configs":[]}"#;
+    let s = configen::schema::parse_schema(raw);
+    let cfg = s.output.expect("output should parse");
+    assert_eq!(cfg.save_mode, configen::schema::SaveMode::Manual);
+}
+
+#[test]
+fn save_mode_missing_defaults_to_auto() {
+    let raw = r#"{"output":{"path":"x.json"},"configs":[]}"#;
+    let s = configen::schema::parse_schema(raw);
+    let cfg = s.output.expect("output should parse");
+    assert_eq!(cfg.save_mode, configen::schema::SaveMode::Auto);
+}
+
+#[test]
+fn save_mode_unknown_value_falls_back_to_auto() {
+    // 解析失败 → serde 给 default（Auto）— 不报错、不丢整条 output
+    let raw = r#"{"output":{"path":"x.json","save_mode":"nonsense"},"configs":[]}"#;
+    let s = configen::schema::parse_schema(raw);
+    let cfg = s.output.expect("output should still parse despite bad enum");
+    assert_eq!(cfg.save_mode, configen::schema::SaveMode::Auto);
+}
+
+// ============================================================================
+// auto_save_interval_ms：自动保存间隔（毫秒）+ 范围校验
+// ============================================================================
+
+#[test]
+fn auto_save_interval_ms_parses_optional() {
+    use configen::schema::{effective_auto_save_interval_ms, OutputConfig, SaveMode};
+    use std::path::PathBuf;
+    let cfg = OutputConfig {
+        path: PathBuf::from("/tmp/x.json"),
+        create_parents: true,
+        save_mode: SaveMode::Auto,
+        auto_save_interval_ms: Some(500),
+    };
+    assert_eq!(effective_auto_save_interval_ms(&cfg), 500);
+}
+
+#[test]
+fn auto_save_interval_ms_none_uses_default() {
+    use configen::schema::{effective_auto_save_interval_ms, OutputConfig, SaveMode};
+    use std::path::PathBuf;
+    let cfg = OutputConfig {
+        path: PathBuf::from("/tmp/x.json"),
+        create_parents: true,
+        save_mode: SaveMode::Auto,
+        auto_save_interval_ms: None,
+    };
+    assert_eq!(
+        effective_auto_save_interval_ms(&cfg),
+        configen::schema::DEFAULT_AUTO_SAVE_INTERVAL_MS
+    );
+}
+
+#[test]
+fn auto_save_interval_ms_zero_clamps_to_default() {
+    // schema 里 0 应该被视为"未设置"，回退 150ms
+    let raw = r#"{"output":{"path":"x.json","auto_save_interval_ms":0},"configs":[]}"#;
+    let s = configen::schema::parse_schema(raw);
+    let cfg = s.output.unwrap();
+    assert_eq!(cfg.auto_save_interval_ms, Some(configen::schema::DEFAULT_AUTO_SAVE_INTERVAL_MS));
+}
+
+#[test]
+fn auto_save_interval_ms_too_large_clamps_to_default() {
+    // > 60_000 → 静默回退 150ms（不报错）
+    let raw = r#"{"output":{"path":"x.json","auto_save_interval_ms":999999},"configs":[]}"#;
+    let s = configen::schema::parse_schema(raw);
+    let cfg = s.output.unwrap();
+    assert_eq!(cfg.auto_save_interval_ms, Some(configen::schema::DEFAULT_AUTO_SAVE_INTERVAL_MS));
+}
+
+#[test]
+fn auto_save_interval_ms_in_range_preserved() {
+    let raw = r#"{"output":{"path":"x.json","auto_save_interval_ms":1500},"configs":[]}"#;
+    let s = configen::schema::parse_schema(raw);
+    let cfg = s.output.unwrap();
+    assert_eq!(cfg.auto_save_interval_ms, Some(1500));
+}
+
+#[test]
+fn auto_save_interval_ms_missing_uses_default() {
+    let raw = r#"{"output":{"path":"x.json"},"configs":[]}"#;
+    let s = configen::schema::parse_schema(raw);
+    let cfg = s.output.unwrap();
+    assert_eq!(cfg.auto_save_interval_ms, Some(configen::schema::DEFAULT_AUTO_SAVE_INTERVAL_MS));
+}
+
+// ============================================================================
+// OutputConfig 与 default_schema 一致性：5 种类型 + save_mode 字段都覆盖
+// ============================================================================
+
+#[test]
+fn default_schema_uses_auto_save_mode() {
+    // 内置默认 schema 必须是 auto（保持历史行为，向后兼容）
+    let s = configen::schema::default_schema();
+    let cfg = s.output.expect("default schema must have output");
+    assert_eq!(cfg.save_mode, configen::schema::SaveMode::Auto);
+    assert_eq!(cfg.auto_save_interval_ms, Some(configen::schema::DEFAULT_AUTO_SAVE_INTERVAL_MS));
+}
