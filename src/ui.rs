@@ -1,4 +1,4 @@
-use egui::{ComboBox, DragValue, FontId, Response, TextEdit, Ui};
+use egui::{ComboBox, DragValue, Response, TextEdit, Ui};
 use serde_json::Value;
 
 use crate::schema::{ConfigItem, ConfigType};
@@ -32,22 +32,35 @@ pub fn render_item(
 }
 
 /// 临时把 ui 的字体 + 控件高度改成指定字号，闭包结束后还原。
-/// - size=None → 不改 style（等同普通调用）
-/// - size=Some(sz) → override_font_id = FontId::proportional(sz)
-///   + interact_size.y 按比例放大（保持视觉协调）
-/// 临时把 ui 的字体改成指定字号，闭包结束后还原。
-/// 只改 override_font_id，不动 interact_size.y（之前改过 height 引发 layout 不稳定问题）。
-/// - size=None → 不改 style（等同普通调用）
-/// - size=Some(sz) → override_font_id = FontId::proportional(sz)
+/// 临时把 ui 内 widget 的字体放大（按 TextStyle 预设），闭包结束后还原。
+/// 改 text_styles（Body/Button/Small 等 FontId.size），不破坏 widget hitbox。
+/// - size=None → 不改 style
+/// - size=Some(sz) → 所有 TextStyle 字号设为 sz（保留 family）
+///
+/// 为什么用 text_styles 而不是 override_font_id：
+/// override_font_id 会强制所有 widget 字号 → 大字号 + 默认 interact_size.y
+/// 会让 widget 文字溢出，hitbox 也不稳定（点不到）。
+/// text_styles 让 widget 按自己 spacing 渲染，layout 稳定。
 fn with_size<R>(ui: &mut Ui, size: Option<f32>, f: impl FnOnce(&mut Ui) -> R) -> R {
     let Some(sz) = size else {
         return f(ui);
     };
-    let font = FontId::proportional(sz);
-    let saved_font = ui.style().override_font_id.clone();
-    ui.style_mut().override_font_id = Some(font);
+    // 备份原 text_styles（只备份 size，family 不动）
+    let saved: std::collections::BTreeMap<egui::TextStyle, egui::FontId> = ui
+        .style()
+        .text_styles
+        .clone();
+    // 把所有 TextStyle 字号改成 sz
+    for (_, font) in ui.style_mut().text_styles.iter_mut() {
+        font.size = sz;
+    }
     let r = f(ui);
-    ui.style_mut().override_font_id = saved_font;
+    // 还原 text_styles
+    for (k, v) in saved {
+        if let Some(font) = ui.style_mut().text_styles.get_mut(&k) {
+            *font = v;
+        }
+    }
     r
 }
 
@@ -55,10 +68,9 @@ fn with_size<R>(ui: &mut Ui, size: Option<f32>, f: impl FnOnce(&mut Ui) -> R) ->
 /// 在 label 上挂 hover 提示（显示字段 key，方便用户复制给代码引用）。
 /// 应用 schema 配置的 size（label 字号）和 color（label 文字色）。
 fn labelled_with_key(ui: &mut Ui, item: &ConfigItem) {
+    // 字号：靠 with_size 改 text_styles["Body"] 自动生效（保持 widget 视觉一致）
+    // 颜色：只 label 文字染色（不影响控件）
     let mut text = egui::RichText::new(&item.label);
-    if let Some(sz) = item.label_font_size() {
-        text = text.size(sz);
-    }
     if let Some(c) = item.label_color() {
         text = text.color(c);
     }
