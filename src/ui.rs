@@ -35,18 +35,19 @@ pub fn render_item(
 /// - size=None → 不改 style（等同普通调用）
 /// - size=Some(sz) → override_font_id = FontId::proportional(sz)
 ///   + interact_size.y 按比例放大（保持视觉协调）
+/// 临时把 ui 的字体改成指定字号，闭包结束后还原。
+/// 只改 override_font_id，不动 interact_size.y（之前改过 height 引发 layout 不稳定问题）。
+/// - size=None → 不改 style（等同普通调用）
+/// - size=Some(sz) → override_font_id = FontId::proportional(sz)
 fn with_size<R>(ui: &mut Ui, size: Option<f32>, f: impl FnOnce(&mut Ui) -> R) -> R {
     let Some(sz) = size else {
         return f(ui);
     };
     let font = FontId::proportional(sz);
     let saved_font = ui.style().override_font_id.clone();
-    let saved_h = ui.style().spacing.interact_size.y;
     ui.style_mut().override_font_id = Some(font);
-    ui.style_mut().spacing.interact_size.y = saved_h * (sz / 14.0);
     let r = f(ui);
     ui.style_mut().override_font_id = saved_font;
-    ui.style_mut().spacing.interact_size.y = saved_h;
     r
 }
 
