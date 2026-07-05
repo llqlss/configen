@@ -8,6 +8,7 @@
 #   - Rust 2021 edition
 #   - egui 0.32 + eframe 0.32（原生窗口框架，跨平台 GUI）
 #   - serde + serde_json（schema 与 values 的反/序列化）
+#   - rfd（Rust File Dialogs，File → Open output 路径… 用的原生文件对话框）
 #   - directories（解析 ~/configen 这种路径）
 #   - font-kit（fallback 用；启动期 macOS 走硬编码 STHeiti 快速路径，失败时回退）
 #
@@ -43,6 +44,7 @@ eframe = "0.32"
 egui = "0.32"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+rfd = "0.15"
 directories = "5"
 anyhow = "1"
 thiserror = "1"

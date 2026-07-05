@@ -201,6 +201,31 @@ impl ConfigApp {
         }
     }
 
+    /// 打开文件对话框，让用户选新 output 路径
+    fn open_dialog(&mut self) {
+        let mut dlg = rfd::FileDialog::new().add_filter("JSON", &["json"]);
+        if let Some(p) = &self.output_path {
+            if let Some(parent) = p.parent() {
+                dlg = dlg.set_directory(parent);
+            }
+            if let Some(name) = p.file_name() {
+                dlg = dlg.set_file_name(name.to_string_lossy().into_owned());
+            }
+        }
+        if let Some(path) = dlg.save_file() {
+            self.output_path = Some(path.clone());
+            // 立即写一次到新路径：用户期待"点 open → 文件立刻被创建"
+            // 走 mark_dirty + debounce 150ms 后才写会有可感知的延迟。
+            // 重置 last_write 让 flush_if_dirty() 走完 if 分支直接写。
+            self.last_write = Instant::now() - WRITE_DEBOUNCE;
+            self.mark_dirty();
+            self.show_toast(
+                format!("输出已切换到 {}", path.display()),
+                ToastKind::Info,
+            );
+        }
+    }
+
     /// 每 5s 检查一次 schema 文件 mtime；变了就重载 + toast 提示
     fn check_schema_reload(&mut self) {
         // 节流：5s 一次（避免高频 stat 浪费 IO）
@@ -366,6 +391,10 @@ impl eframe::App for ConfigApp {
             // 顶部菜单栏（macOS / 跨平台通用样式）
             egui::MenuBar::new().ui(ui, |ui| {
                 ui.menu_button("File", |ui| {
+                    if ui.button("Open output 路径…").clicked() {
+                        self.open_dialog();
+                        ui.close();
+                    }
                     if let crate::io::SchemaSource::File(_) = &self.source {
                         if ui.button("重载 schema").clicked() {
                             // 强制重载（把 schema_mtime 设为 None 让下一次 check 立即生效）
@@ -428,7 +457,7 @@ impl eframe::App for ConfigApp {
                 // 没设 output 路径时按钮置灰，给视觉提示
                 if self.output_path.is_none() {
                     reveal_btn
-                        .on_disabled_hover_text("请先在 schema.json 中配置 output.path");
+                        .on_disabled_hover_text("请通过 File → Open output 路径… 选择");
                 }
             });
 
