@@ -447,9 +447,9 @@ impl eframe::App for ConfigApp {
                 ui.label("output:");
                 match &self.output_path {
                     Some(p) => {
-                        // 路径字体稍大（去掉 .small()），让用户更容易看清当前 output 在哪
+                        // 跟 schema 那行对齐：弱色（避免 .strong() 在暗色下白得突兀）
                         ui.label(
-                            egui::RichText::new(p.display().to_string()).strong(),
+                            egui::RichText::new(p.display().to_string()).weak(),
                         );
                     }
                     None => {
