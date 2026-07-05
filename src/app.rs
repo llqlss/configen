@@ -7,7 +7,10 @@ use crate::io::read_mtime;
 use eframe::egui;
 
 use crate::fonts::CjkFontLoader;
-use crate::io::{load_schema, write_output_from_cfg, SchemaSource};
+use crate::io::{
+    load_schema_with_warning, write_output_from_cfg, SchemaSource,
+};
+use crate::schema::SchemaLoadWarning;
 use crate::schema::{effective_auto_save_interval_ms, ConfigSchema, OutputConfig, SaveMode};
 
 /// 根据 schema.theme 决定 dark_theme 标志。
@@ -56,6 +59,10 @@ pub struct ConfigApp {
     pub toast: Option<Toast>,
     /// 后台加载 CJK 字体的句柄（启动期异步，update() 开头 poll）
     cjk_loader: CjkFontLoader,
+    /// 启动时 schema 加载告警（None = 加载成功或无 schema 文件；
+    /// Some = 解析/读取失败，已 fallback 内置默认）。
+    /// 渲染时弹窗显示，用户点 OK 后置 None。
+    schema_load_warning: Option<SchemaLoadWarning>,
 }
 
 pub struct Toast {
@@ -90,7 +97,15 @@ fn format_save_time(t: SystemTime) -> String {
 impl ConfigApp {
     pub fn new() -> Self {
         let t_start = Instant::now();
-        let (schema, source) = load_schema();
+        let (schema, source, schema_load_warning) = load_schema_with_warning();
+        // 启动期解析/读取失败时弹窗提示（不影响使用，已经 fallback 内置默认）
+        if let Some(w) = &schema_load_warning {
+            info!(
+                "[启动告警] schema {:?}: {}",
+                w.kind,
+                w.detail
+            );
+        }
         // 启动时若 output 文件存在，优先用其值（手动改 / 上次会话保留）；否则用 schema default
         let state = if let Some(cfg) = &schema.output {
             if cfg.path.is_file() {
@@ -156,6 +171,7 @@ impl ConfigApp {
             undo_stack: UndoStack::new(),
             schema_mtime,
             last_schema_check: Instant::now(),
+            schema_load_warning,
         };
         // 启动时主动写一次（不依赖 update 循环）
         if output_path.is_some() {
@@ -733,11 +749,63 @@ impl eframe::App for ConfigApp {
         if self.show_help {
             self.render_help(ui.ctx());
         }
+
+        // schema 加载告警弹窗：启动期解析/读取失败时显示，OK 关闭
+        if self.schema_load_warning.is_some() {
+            self.render_schema_warning(ui.ctx());
+        }
     }
 }
 
 /// 渲染帮助 modal
 impl ConfigApp {
+/// 渲染 schema 加载告警弹窗。
+/// 启动期 schema 解析/读取失败时显示，OK 按钮关闭（不影响使用）。
+fn render_schema_warning(&mut self, ctx: &egui::Context) {
+    let Some(warning) = self.schema_load_warning.clone() else {
+        return;
+    };
+    let title = match warning.kind {
+        crate::schema::SchemaLoadWarningKind::Parse => "schema 解析失败",
+        crate::schema::SchemaLoadWarningKind::Read => "schema 读取失败",
+    };
+    egui::Window::new(title)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.vertical(|ui| {
+                ui.add_space(8.0);
+                // 错误信息（红色高亮）
+                let err_color = if ui.visuals().dark_mode {
+                    egui::Color32::from_rgb(255, 150, 150)
+                } else {
+                    egui::Color32::from_rgb(180, 30, 30)
+                };
+                ui.label(egui::RichText::new(&warning.detail).color(err_color));
+                // 路径
+                if let Some(p) = &warning.path {
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new(p.display().to_string()).weak());
+                }
+                ui.add_space(6.0);
+                // 行为说明（两行：fallback + 重载提示）
+                ui.label(
+                    egui::RichText::new(
+                        "已使用内置默认 schema 继续运行。\n修复文件后，可通过 File → 重载 schema 重试。",
+                    )
+                    .weak(),
+                );
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("OK").clicked() {
+                        self.schema_load_warning = None;
+                    }
+                });
+            });
+        });
+}
+
     fn render_help(&mut self, ctx: &egui::Context) {
         egui::Window::new("帮助")
             .collapsible(false)

@@ -7,7 +7,9 @@ use std::time::SystemTime;
 use anyhow::{Context, Result};
 use directories::UserDirs;
 
-use crate::schema::{default_schema, parse_schema, ConfigSchema, OutputConfig};
+use crate::schema::{
+    default_schema, parse_schema_with_warnings, ConfigSchema, OutputConfig, SchemaLoadWarning,
+};
 use crate::state::AppState;
 
 /// 4 级回退查找 schema 路径。
@@ -51,17 +53,36 @@ pub fn locate_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
     (None, tried)
 }
 
-/// 加载 schema：按 4 级回退；全部失败时使用默认 schema。
-pub fn load_schema() -> (ConfigSchema, SchemaSource) {
+/// 加载 schema（带告警）。
+///
+/// 行为与 `load_schema` 一致，但额外返回 `Option<SchemaLoadWarning>`，
+/// 让 UI 能在启动时弹窗提示用户 schema 解析/读取失败。
+/// - 找不到任何 schema.json → `None`（首次运行正常路径，不打扰用户）
+/// - 找到了但 JSON 解析失败 → `Some(Parse)`（用户最关心的场景）
+/// - 找到了但 IO 失败（权限等）→ `Some(Read)`
+pub fn load_schema_with_warning() -> (ConfigSchema, SchemaSource, Option<SchemaLoadWarning>) {
     let (path_opt, tried) = locate_schema();
     if let Some(path) = path_opt {
         match fs::read_to_string(&path) {
             Ok(raw) => {
-                let schema = parse_schema(&raw);
-                return (schema, SchemaSource::File(path));
+                let (schema, warnings) = parse_schema_with_warnings(&raw, Some(&path));
+                // 只挑"整体解析失败"的告警；单项丢弃的继续走 log，不弹窗
+                let warning = warnings
+                    .into_iter()
+                    .find(|w| w.kind == crate::schema::SchemaLoadWarningKind::Parse);
+                return (schema, SchemaSource::File(path), warning);
             }
             Err(e) => {
                 info!("读取 {} 失败: {e}，使用内置默认", path.display());
+                return (
+                    default_schema(),
+                    SchemaSource::Builtin,
+                    Some(SchemaLoadWarning {
+                        kind: crate::schema::SchemaLoadWarningKind::Read,
+                        path: Some(path),
+                        detail: format!("{e}"),
+                    }),
+                );
             }
         }
     } else {
@@ -70,7 +91,14 @@ pub fn load_schema() -> (ConfigSchema, SchemaSource) {
             tried.len()
         );
     }
-    (default_schema(), SchemaSource::Builtin)
+    (default_schema(), SchemaSource::Builtin, None)
+}
+
+/// 加载 schema：按 4 级回退；全部失败时使用默认 schema。
+/// 不返回告警（保留旧 API；新代码用 `load_schema_with_warning`）。
+pub fn load_schema() -> (ConfigSchema, SchemaSource) {
+    let (s, src, _warn) = load_schema_with_warning();
+    (s, src)
 }
 
 #[derive(Debug, Clone)]

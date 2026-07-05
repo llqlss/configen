@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Added
+- 启动期 schema 解析/读取失败时，在 UI 弹窗显示错误详情 + 文件路径，点 OK 关闭（不影响使用，fallback 内置默认 schema）。新增 `SchemaLoadWarning` / `SchemaLoadWarningKind` 类型 + `load_schema_with_warning` / `parse_schema_with_warnings` 函数。
+
 ## [0.2.0] - 2026-07-05
 
 ### Added

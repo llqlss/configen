@@ -1,7 +1,12 @@
 use std::fs;
 
-use configen::io::{load_schema, read_output, write_output, write_output_from_cfg, SchemaSource};
-use configen::schema::{default_schema, parse_schema, OutputConfig, SaveMode};
+use configen::io::{
+    load_schema, load_schema_with_warning, read_output, write_output, write_output_from_cfg,
+    SchemaSource,
+};
+use configen::schema::{
+    default_schema, parse_schema, OutputConfig, SaveMode, SchemaLoadWarningKind,
+};
 use configen::state::AppState;
 use serde_json::Value;
 use tempfile::tempdir;
@@ -364,4 +369,82 @@ fn read_output_rejects_empty_file() {
     fs::write(&p, "").unwrap();
     let r = read_output(&p);
     assert!(r.is_err());
+}
+
+// ============================================================================
+// load_schema_with_warning：返回 schema 加载告警
+// ============================================================================
+
+#[test]
+fn load_schema_with_warning_returns_parse_warning_for_bad_json() {
+    let dir = tempdir().unwrap();
+    let p = dir.path().join("bad.json");
+    // trailing comma → serde parse fail
+    fs::write(&p, r#"{"configs": [{"key":"x","label":"X","type":"boolean","default":true,},]}"#).unwrap();
+    let original = std::env::var("CONFIGEN_SCHEMA").ok();
+    std::env::set_var("CONFIGEN_SCHEMA", &p);
+    let (schema, source, warning) = load_schema_with_warning();
+    if let Some(v) = original {
+        std::env::set_var("CONFIGEN_SCHEMA", v);
+    } else {
+        std::env::remove_var("CONFIGEN_SCHEMA");
+    }
+    // 应该 fallback 到 default_schema
+    assert_eq!(schema.configs.len(), default_schema().configs.len());
+    // source 仍是 File（path 是用户实际配置文件，方便 UI 提示）
+    assert!(matches!(source, SchemaSource::File(_)));
+    // 1 个 Parse 告警
+    let w = warning.expect("bad JSON 应产生 Parse 告警");
+    assert_eq!(w.kind, SchemaLoadWarningKind::Parse);
+    assert_eq!(w.path.as_deref(), Some(p.as_path()));
+    assert!(!w.detail.is_empty());
+}
+
+#[test]
+fn load_schema_with_warning_returns_none_warning_for_valid_json() {
+    let dir = tempdir().unwrap();
+    let p = dir.path().join("good.json");
+    fs::write(
+        &p,
+        r#"{"output":{"path":"/tmp/x.json"},"configs":[{"key":"k","label":"K","type":"boolean","default":false}]}"#,
+    )
+    .unwrap();
+    let original = std::env::var("CONFIGEN_SCHEMA").ok();
+    std::env::set_var("CONFIGEN_SCHEMA", &p);
+    let (_schema, source, warning) = load_schema_with_warning();
+    if let Some(v) = original {
+        std::env::set_var("CONFIGEN_SCHEMA", v);
+    } else {
+        std::env::remove_var("CONFIGEN_SCHEMA");
+    }
+    assert!(matches!(source, SchemaSource::File(_)));
+    assert!(warning.is_none(), "合法 JSON 不应产生告警");
+}
+
+#[test]
+fn load_schema_with_warning_returns_none_warning_when_no_file() {
+    // 跟 load_schema_uses_default_when_no_file 一样的隔离手法
+    let home_dir = tempdir().unwrap();
+    let work_dir = tempdir().unwrap();
+    let original_home = std::env::var("HOME").ok();
+    let original_schema = std::env::var("CONFIGEN_SCHEMA").ok();
+    std::env::set_var("HOME", home_dir.path());
+    std::env::set_var("CONFIGEN_SCHEMA", work_dir.path().join("nope.json"));
+    let original_cwd = std::env::current_dir().unwrap();
+    std::env::set_current_dir(work_dir.path()).unwrap();
+    let (_schema, source, warning) = load_schema_with_warning();
+    std::env::set_current_dir(original_cwd).unwrap();
+    if let Some(v) = original_home {
+        std::env::set_var("HOME", v);
+    } else {
+        std::env::remove_var("HOME");
+    }
+    if let Some(v) = original_schema {
+        std::env::set_var("CONFIGEN_SCHEMA", v);
+    } else {
+        std::env::remove_var("CONFIGEN_SCHEMA");
+    }
+    assert!(matches!(source, SchemaSource::Builtin));
+    // 没找到文件时不弹窗（首次运行的正常路径，不打扰用户）
+    assert!(warning.is_none());
 }

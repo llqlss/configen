@@ -1,5 +1,5 @@
 use crate::info;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -427,14 +427,52 @@ pub fn effective_auto_save_interval_ms(o: &OutputConfig) -> u64 {
         .clamp(1, MAX_AUTO_SAVE_INTERVAL_MS)
 }
 
+/// Schema 加载/解析过程中的告警（用于 UI 弹窗）。
+///
+/// 目前 UI 只在启动时弹"Parse"（整体 JSON 解析失败）这一类；
+/// 单项丢弃的走 log，不打扰用户。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchemaLoadWarning {
+    pub kind: SchemaLoadWarningKind,
+    pub path: Option<PathBuf>,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SchemaLoadWarningKind {
+    /// 整体 JSON 反序列化失败（trailing comma、缺括号等）。
+    Parse,
+    /// 文件存在但读不出来（权限、IO 错）。
+    Read,
+    // NotFound 也属于告警的一种，但 io 层选择不弹窗（首次运行正常路径）
+}
+
 /// 从原始 JSON 解析为 ConfigSchema，自动丢弃非法项。
-/// 解析整体失败时返回 `default_schema()`。
+/// 解析整体失败时返回 `default_schema()`（不返回告警；新代码用
+/// `parse_schema_with_warnings`）。
 pub fn parse_schema(raw: &str) -> ConfigSchema {
+    let (s, _warnings) = parse_schema_with_warnings(raw, None);
+    s
+}
+
+/// 带告警的 schema 解析。
+///
+/// - 整体 JSON 失败 → 返回 `(default_schema(), vec![Parse warning])`
+/// - 成功 → 返回 `(schema, vec![])`；单项非法仍然丢弃（走 log）
+pub fn parse_schema_with_warnings(
+    raw: &str,
+    source_path: Option<&Path>,
+) -> (ConfigSchema, Vec<SchemaLoadWarning>) {
     let mut schema: ConfigSchema = match serde_json::from_str(raw) {
         Ok(s) => s,
         Err(e) => {
+            let warning = SchemaLoadWarning {
+                kind: SchemaLoadWarningKind::Parse,
+                path: source_path.map(|p| p.to_path_buf()),
+                detail: format!("{e}"),
+            };
             info!("schema 解析失败: {e}，使用内置默认");
-            return default_schema();
+            return (default_schema(), vec![warning]);
         }
     };
     schema.window = Some(validate_window(schema.window));
@@ -446,7 +484,7 @@ pub fn parse_schema(raw: &str) -> ConfigSchema {
             false
         }
     });
-    schema
+    (schema, Vec::new())
 }
 
 /// 校验 key 唯一性

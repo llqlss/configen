@@ -975,3 +975,48 @@ fn default_schema_uses_auto_save_mode() {
     assert_eq!(cfg.save_mode, configen::schema::SaveMode::Auto);
     assert_eq!(cfg.auto_save_interval_ms, Some(configen::schema::DEFAULT_AUTO_SAVE_INTERVAL_MS));
 }
+
+// ============================================================================
+// parse_schema_with_warnings：解析失败时返回告警
+// ============================================================================
+
+#[test]
+fn parse_schema_with_warnings_returns_parse_warning_on_trailing_comma() {
+    // trailing comma 让 serde_json 失败
+    let raw = r#"{
+        "configs": [
+            {"key":"x","label":"X","type":"boolean","default":true,},
+        ],
+    }"#;
+    let (schema, warnings) =
+        configen::schema::parse_schema_with_warnings(raw, None);
+    // fallback 到 default_schema
+    assert_eq!(schema.configs.len(), configen::schema::default_schema().configs.len());
+    // 1 个 Parse 告警
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(
+        warnings[0].kind,
+        configen::schema::SchemaLoadWarningKind::Parse
+    );
+    assert!(!warnings[0].detail.is_empty(), "detail 应含 serde 错误信息");
+}
+
+#[test]
+fn parse_schema_with_warnings_returns_empty_on_valid_input() {
+    let raw = r#"{"configs":[{"key":"x","label":"X","type":"boolean","default":true}]}"#;
+    let (schema, warnings) =
+        configen::schema::parse_schema_with_warnings(raw, None);
+    assert_eq!(schema.configs.len(), 1);
+    assert!(warnings.is_empty(), "合法 JSON 不应产生告警");
+}
+
+#[test]
+fn parse_schema_with_warnings_propagates_source_path() {
+    // 用一个不存在的路径也行（仅是展示用）
+    let raw = "not valid json";
+    let path = std::path::Path::new("/tmp/should_not_be_read.json");
+    let (_schema, warnings) =
+        configen::schema::parse_schema_with_warnings(raw, Some(path));
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].path.as_deref(), Some(path));
+}
