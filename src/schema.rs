@@ -26,9 +26,9 @@ pub struct ConfigItem {
     /// string 类型专用：true → 多行编辑框（适合大段文本）
     #[serde(default)]
     pub multiline: bool,
-    /// label 字号："small" / "normal" / "large"。缺省 None → 主题默认。
+    /// label 字号（pt 数字）。缺省 None → 主题默认。
     #[serde(default)]
-    pub size: Option<String>,
+    pub size: Option<f32>,
     /// label 文字色：hex "#RRGGBB" / named color。缺省 None → 主题默认。
     #[serde(default)]
     pub color: Option<String>,
@@ -54,9 +54,9 @@ impl ConfigItem {
         }
     }
 
-    /// 设置 label 字号（链式）："small" / "normal" / "large"
-    pub fn with_size(mut self, size: impl Into<String>) -> Self {
-        self.size = Some(size.into());
+    /// 设置 label 字号（链式，单位 pt）
+    pub fn with_size(mut self, size: f32) -> Self {
+        self.size = Some(size);
         self
     }
 
@@ -355,18 +355,9 @@ pub fn deduplicate_keys(schema: &mut ConfigSchema) {
 }
 
 impl ConfigItem {
-    /// size 字符串 → label 字号 (pt)。
-    /// - None / 未知值 → None（让 UI 用主题默认）
-    /// - "small" → 11.0
-    /// - "normal" → 14.0
-    /// - "large" → 18.0
+    /// 直接返回 size（已经是 f32）。保留为方法是为了和 label_color 风格统一。
     pub fn label_font_size(&self) -> Option<f32> {
-        match self.size.as_deref()? {
-            "small" => Some(11.0),
-            "normal" => Some(14.0),
-            "large" => Some(18.0),
-            _ => None,
-        }
+        self.size
     }
 
     /// color 字符串 → egui::Color32。

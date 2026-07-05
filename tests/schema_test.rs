@@ -697,30 +697,18 @@ fn parse_size_and_color_optional() {
 }
 
 #[test]
-fn parse_size_small_normal_large() {
+fn parse_size_numeric_value() {
     let raw = r#"{
         "configs": [
-            {"key":"a","label":"A","type":"boolean","default":true,"size":"small"},
-            {"key":"b","label":"B","type":"boolean","default":true,"size":"normal"},
-            {"key":"c","label":"C","type":"boolean","default":true,"size":"large"}
+            {"key":"k","label":"L","type":"boolean","default":true,"size":18.0}
         ]
     }"#;
     let s = configen::schema::parse_schema(raw);
-    assert_eq!(s.configs[0].label_font_size(), Some(11.0));
-    assert_eq!(s.configs[1].label_font_size(), Some(14.0));
-    assert_eq!(s.configs[2].label_font_size(), Some(18.0));
+    assert_eq!(s.configs[0].size, Some(18.0));
+    assert_eq!(s.configs[0].label_font_size(), Some(18.0));
 }
 
-#[test]
-fn parse_size_unknown_returns_none() {
-    let raw = r#"{
-        "configs": [
-            {"key":"k","label":"L","type":"boolean","default":true,"size":"huge"}
-        ]
-    }"#;
-    let s = configen::schema::parse_schema(raw);
-    assert_eq!(s.configs[0].label_font_size(), None);
-}
+
 
 #[test]
 fn parse_color_named() {
@@ -792,9 +780,9 @@ fn parse_color_invalid_returns_none() {
 fn config_item_builder_with_size_color() {
     use configen::schema::{ConfigItem, ConfigType};
     let item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true))
-        .with_size("large")
+        .with_size(18.0)
         .with_color("red");
-    assert_eq!(item.size.as_deref(), Some("large"));
+    assert_eq!(item.size, Some(18.0));
     assert_eq!(item.color.as_deref(), Some("red"));
     assert_eq!(item.label_font_size(), Some(18.0));
     assert!(item.label_color().is_some());

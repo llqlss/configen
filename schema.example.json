@@ -16,7 +16,7 @@
       "label": "启用日志",
       "type": "boolean",
       "default": true,
-      "size": "large",
+      "size": 18.0,
       "color": "blue"
     },
     {
