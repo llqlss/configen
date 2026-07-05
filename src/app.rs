@@ -281,6 +281,7 @@ impl ConfigApp {
             Ok(()) => {
                 self.dirty = false;
                 self.manual_pending = false;
+                self.state.clear_dirty();
                 let now = Instant::now();
                 self.last_write = now;
                 // 用 SystemTime（绝对时间）给 status bar 显示；Instant 是相对启动时间
@@ -404,7 +405,7 @@ impl ConfigApp {
         }
         let current = self.state.values.clone();
         if let Some(prev) = self.undo_stack.undo(current) {
-            self.state.values = prev;
+            self.state.apply_undo(prev);
             self.mark_dirty();
             self.show_toast("撤销", ToastKind::Info);
         }
@@ -417,45 +418,61 @@ impl ConfigApp {
         }
         let current = self.state.values.clone();
         if let Some(next) = self.undo_stack.redo(current) {
-            self.state.values = next;
+            self.state.apply_undo(next);
             self.mark_dirty();
             self.show_toast("重做", ToastKind::Info);
         }
     }
 
     /// 渲染底部状态栏：模式 + 保存状态 + 时间 [+ Apply 按钮（手动模式）]
+    /// 用 TopBottomPanel 固定在窗口底部，自动跟窗口 resize 调整。
+    /// 顶部加细线 + 浅灰背景，让"状态栏"语义在视觉上明显。
     fn render_status_bar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            // 模式指示
-            let mode_text = if self.is_manual_mode() {
-                format!("mode: manual ({}ms)", self.write_debounce().as_millis())
-            } else {
-                format!("mode: auto ({}ms)", self.write_debounce().as_millis())
-            };
-            ui.label(egui::RichText::new(mode_text).weak());
-            ui.separator();
-
-            // 保存状态 + 时间
-            let (status_text, status_color) = self.status_summary();
-            ui.colored_label(status_color, status_text);
-            ui.separator();
-
-            // 手动模式：显示 Apply 按钮
-            if self.is_manual_mode() {
-                let can_apply = self.manual_pending && self.output_path.is_some();
-                let apply_btn = ui.add_enabled(can_apply, egui::Button::new("Apply"));
-                if apply_btn.clicked() {
-                    self.apply_now();
-                }
-                if !can_apply {
-                    apply_btn.on_disabled_hover_text(if self.output_path.is_none() {
-                        "请先通过 File → Open 选择 output 路径"
+        // 顶部 1 像素细线（用 separator 简化实现；egui 没原生 border）
+        ui.add(egui::Separator::default().spacing(0.0));
+        // 给整个状态栏一个浅色 frame（亮色：浅灰；暗色：跟随 theme 调暗）
+        let is_dark = ui.visuals().dark_mode;
+        let bg = if is_dark {
+            egui::Color32::from_rgb(30, 30, 32)
+        } else {
+            egui::Color32::from_rgb(245, 245, 247)
+        };
+        egui::Frame::new()
+            .fill(bg)
+            .inner_margin(egui::Margin::symmetric(8, 4))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    // 模式指示
+                    let mode_text = if self.is_manual_mode() {
+                        format!("mode: manual ({}ms)", self.write_debounce().as_millis())
                     } else {
-                        "无未应用修改"
-                    });
-                }
-            }
-        });
+                        format!("mode: auto ({}ms)", self.write_debounce().as_millis())
+                    };
+                    ui.label(egui::RichText::new(mode_text).weak());
+                    ui.separator();
+
+                    // 保存状态 + 时间
+                    let (status_text, status_color) = self.status_summary();
+                    ui.colored_label(status_color, status_text);
+                    ui.separator();
+
+                    // 手动模式：显示 Apply 按钮
+                    if self.is_manual_mode() {
+                        let can_apply = self.manual_pending && self.output_path.is_some();
+                        let apply_btn = ui.add_enabled(can_apply, egui::Button::new("Apply"));
+                        if apply_btn.clicked() {
+                            self.apply_now();
+                        }
+                        if !can_apply {
+                            apply_btn.on_disabled_hover_text(if self.output_path.is_none() {
+                                "请先通过 File → Open 选择 output 路径"
+                            } else {
+                                "无未应用修改"
+                            });
+                        }
+                    }
+                });
+            });
     }
 
     /// 状态栏的"保存状态"摘要：颜色 + 文本
@@ -550,6 +567,13 @@ impl eframe::App for ConfigApp {
         let reset_all_pressed = ui.ctx().input(|i| {
             i.key_pressed(egui::Key::R) && i.modifiers.contains(cmd_or_ctrl) && i.modifiers.shift
         });
+        // Cmd+Enter / Ctrl+Enter：Apply（manual 模式专用 / auto 模式无操作）
+        let apply_pressed = ui.ctx().input(|i| {
+            i.key_pressed(egui::Key::Enter) && i.modifiers.contains(cmd_or_ctrl) && !i.modifiers.shift
+        });
+        if apply_pressed && self.is_manual_mode() {
+            self.apply_now();
+        }
         if reset_all_pressed {
             self.state.reset(&self.schema);
             self.undo_stack = UndoStack::new();
@@ -559,7 +583,7 @@ impl eframe::App for ConfigApp {
         if undo_pressed && self.undo_stack.can_undo() {
             let current = self.state.values.clone();
             if let Some(prev) = self.undo_stack.undo(current) {
-                self.state.values = prev;
+                self.state.apply_undo(prev);
                 self.mark_dirty();
                 self.show_toast("撤销", ToastKind::Info);
             }
@@ -567,13 +591,19 @@ impl eframe::App for ConfigApp {
         if redo_pressed && self.undo_stack.can_redo() {
             let current = self.state.values.clone();
             if let Some(next) = self.undo_stack.redo(current) {
-                self.state.values = next;
+                self.state.apply_undo(next);
                 self.mark_dirty();
                 self.show_toast("重做", ToastKind::Info);
             }
         }
 
         // 顶部：不显示 heading（窗口标题栏已显示 title，避免重复）
+        // ⚠ 顺序：side panel 必须在 CentralPanel 之前（egui 0.35 强制）
+        egui::Panel::bottom("configen_status_bar")
+            .resizable(false)
+            .show(ui, |ui| {
+                self.render_status_bar(ui);
+            });
         egui::CentralPanel::default().show(ui, |ui| {
             // 顶部菜单栏（macOS / 跨平台通用样式）
             egui::MenuBar::new().ui(ui, |ui| {
@@ -664,9 +694,8 @@ impl eframe::App for ConfigApp {
                 }
             });
 
-            ui.separator();
-
             // 配置项
+            // ScrollArea 自动填满剩余空间（CentralPanel 已被 TopBottomPanel::bottom 挤压）
             egui::ScrollArea::vertical().show(ui, |ui| {
                 let items: Vec<_> = self.schema.configs.clone();
                 if items.is_empty() {
@@ -674,19 +703,17 @@ impl eframe::App for ConfigApp {
                 } else {
                     for item in &items {
                         // render_item 内部用 set_with_undo 记录撤销快照；
-                        // state.set_with_undo 不再单独 mark_dirty，由 app 在
-                        // flush_if_dirty 之前显式 mark（避免重复 IO）。
+                        // set_with_undo 会更新 state.dirty。
                         render_item(ui, &mut self.state, &mut self.undo_stack, item);
                     }
-                    // 配置项有变化 → 标记 dirty（自动模式→flush，手动模式→pending）
+                }
+                // **只有 state 真有未保存修改时才 mark**——避免每帧无脑 mark
+                // 把 manual 模式刚 Apply 清掉的 manual_pending 立刻置回 true。
+                if self.state.is_dirty() {
                     self.mark_dirty();
+                    self.state.clear_dirty();
                 }
             });
-
-            ui.separator();
-
-            // 底部状态栏 + Apply 按钮（手动模式）
-            self.render_status_bar(ui);
         });
 
         // 自动保存（手动模式下 noop）

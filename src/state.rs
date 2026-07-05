@@ -8,9 +8,26 @@ use crate::schema::{validate_item, ConfigSchema};
 pub struct AppState {
     /// schema 中每个合法 key 对应当前值；顺序由 schema 决定
     pub values: HashMap<String, Value>,
+    /// 自从上次 `reset` / `from_schema*` / `do_write` 成功后，values 是否被修改过。
+    /// 由 `set_with_undo` / `apply_undo` / `apply_redo` 维护；
+    /// 由 `AppState::clear_dirty()` / `from_schema*` / `reset` 清零。
+    /// **不**是"是否要写盘"——那是 app 层 mark_dirty() 的事。
+    /// 这个 dirty 只表示"值变了"，给 app 用作 mark_dirty 的前置判断，
+    /// 避免 ScrollArea 渲染后每帧无脑 mark_dirty() 把 manual_pending 永远置 true。
+    dirty: bool,
 }
 
 impl AppState {
+    /// 当前 values 是否有未保存的修改（自从上次 reset/load 以来）
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    /// 清 dirty 标志（写盘成功后由 app 调用）
+    pub fn clear_dirty(&mut self) {
+        self.dirty = false;
+    }
+
     /// 从 schema 重建：以合法项的 default 填充 values
     pub fn from_schema(schema: &ConfigSchema) -> Self {
         let mut values = HashMap::new();
@@ -19,7 +36,7 @@ impl AppState {
                 values.insert(item.key.clone(), item.default.clone());
             }
         }
-        Self { values }
+        Self { values, dirty: false }
     }
 
     /// 从 schema + overrides 重建：每个 schema item 的值取自 overrides（若类型匹配），
@@ -41,7 +58,8 @@ impl AppState {
                 values.insert(item.key.clone(), v);
             }
         }
-        Self { values }
+        // dirty=false：从 output 加载的值就是"已保存的状态"
+        Self { values, dirty: false }
     }
 
     /// 重置：重新从 schema 的 default 重建
@@ -75,6 +93,19 @@ impl AppState {
             undo_stack.push(snapshot);
         }
         self.values.insert(key, value);
+        // 值变了 → dirty（给 app 用作 mark_dirty 的前置判断）
+        self.dirty = true;
+    }
+
+    /// 应用 undo/redo 恢复的 snapshot。
+    /// 单独 API 让 undo/redo 路径也能正确维护 dirty：
+    ///   - snapshot 与当前 values 不一样 → dirty = true（undo/redo 后值变了）
+    ///   - dirty 由调用方决定要不要在写盘后清
+    pub fn apply_undo(&mut self, snapshot: HashMap<String, Value>) {
+        if self.values != snapshot {
+            self.dirty = true;
+        }
+        self.values = snapshot;
     }
 
     /// 取出某个 key 的当前值
