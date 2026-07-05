@@ -144,66 +144,80 @@ pub fn read_output(path: &Path) -> Result<std::collections::HashMap<String, serd
         .collect())
 }
 
-/// 在系统文件管理器中定位（reveal）一个路径。
+
+/// 抽象的 reveal 执行器，让测试可以注入 mock（不真的去 fork `open -R` 弹 Finder）。
+pub trait RevealExecutor {
+    fn reveal(&self, target: &Path) -> Result<()>;
+}
+
+/// 默认实现：fork 系统命令在文件管理器中定位目标。
 /// - macOS：`open -R <path>` —— Finder 中高亮选中（路径不存在时高亮最近父目录）
 /// - Windows：`explorer /select,<path>`
 /// - Linux：尽力 `xdg-open <parent>`（多数发行版的文件管理器）
-///
-/// 返回任何错误（命令找不到、IO 错误）让调用方用 toast 反馈。
+pub struct SystemReveal;
+
+impl RevealExecutor for SystemReveal {
+    fn reveal(&self, target: &Path) -> Result<()> {
+        let (cmd, args): (&str, Vec<String>) = {
+            #[cfg(target_os = "macos")]
+            {
+                ("open", vec!["-R".into(), target.to_string_lossy().into_owned()])
+            }
+            #[cfg(target_os = "windows")]
+            {
+                // explorer 需要完整路径，不能用 to_string_lossy 拿不规范的 Unicode
+                (
+                    "explorer",
+                    vec![format!("/select,{}", target.display())],
+                )
+            }
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                // Linux：reveal 父目录；用户需要再点一次进入
+                let final_target = target.parent().unwrap_or(target);
+                ("xdg-open", vec![final_target.to_string_lossy().into_owned()])
+            }
+        };
+        let status = std::process::Command::new(cmd)
+            .args(&args)
+            .status()
+            .with_context(|| format!("启动 {cmd} 失败"))?;
+        if !status.success() {
+            anyhow::bail!("{cmd} 退出码 {status:?}");
+        }
+        Ok(())
+    }
+}
+
+/// 纯函数：把任意输入 path 解析成一个最适合 reveal 的目标。
+/// 规则：
+/// - 空路径 → None
+/// - 存在 → Some(path)
+/// - 不存在但有存在的父目录 → Some(parent)
+/// - 都不存在 → None（让调用方决定是否仍要尝试）
+pub fn reveal_target(path: &Path) -> Option<PathBuf> {
+    if path.as_os_str().is_empty() {
+        return None;
+    }
+    if path.exists() {
+        return Some(path.to_path_buf());
+    }
+    path.parent()
+        .filter(|p| !p.as_os_str().is_empty() && p.exists())
+        .map(|p| p.to_path_buf())
+}
+
 /// 在系统文件管理器中定位（reveal）一个路径。
-/// - macOS：`open -R <path>` —— Finder 中高亮选中（路径不存在时高亮最近父目录）
-/// - Windows：`explorer /select,<path>`
-/// - Linux：尽力 `xdg-open <parent>`（多数发行版的文件管理器）
-///
-/// 文件不存在时优雅退化：
-/// - macOS：仍然 `open -R`，Finder 会高亮最近存在的父目录
-/// - 其他：fallback 到父目录
-///
+/// 文件不存在时优雅退化：`reveal_target()` 会解析到最近存在的父目录。
 /// 返回任何错误（命令找不到、IO 错误）让调用方用 toast 反馈。
 pub fn reveal_in_file_manager(path: &Path) -> Result<()> {
-    if path.as_os_str().is_empty() {
-        anyhow::bail!("路径为空");
-    }
-    // path 不存在时退到父目录
-    let target = if path.exists() {
-        path
-    } else if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() && parent.exists() {
-            parent
-        } else {
-            path
-        }
-    } else {
-        path
-    };
-    let (cmd, args): (&str, Vec<String>) = {
-        #[cfg(target_os = "macos")]
-        {
-            ("open", vec!["-R".into(), target.to_string_lossy().into_owned()])
-        }
-        #[cfg(target_os = "windows")]
-        {
-            // explorer 需要完整路径，不能用 to_string_lossy 拿不规范的 Unicode
-            (
-                "explorer",
-                vec![format!("/select,{}", target.display())],
-            )
-        }
-        #[cfg(all(unix, not(target_os = "macos")))]
-        {
-            // Linux：reveal 父目录；用户需要再点一次进入
-            let final_target = target.parent().unwrap_or(target);
-            ("xdg-open", vec![final_target.to_string_lossy().into_owned()])
-        }
-    };
-    let status = std::process::Command::new(cmd)
-        .args(&args)
-        .status()
-        .with_context(|| format!("启动 {cmd} 失败"))?;
-    if !status.success() {
-        anyhow::bail!("{cmd} 退出码 {status:?}");
-    }
-    Ok(())
+    reveal_in_file_manager_with(path, &SystemReveal)
+}
+
+pub fn reveal_in_file_manager_with(path: &Path, exec: &impl RevealExecutor) -> Result<()> {
+    let target = reveal_target(path)
+        .ok_or_else(|| anyhow::anyhow!("路径为空或无父目录可 reveal"))?;
+    exec.reveal(&target)
 }
 
 

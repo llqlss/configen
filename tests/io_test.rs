@@ -141,25 +141,98 @@ fn load_schema_picks_env_var_path() {
     assert_eq!(schema.output.unwrap().path.to_str().unwrap(), "/tmp/foo.json");
 }
 
-#[test]
-fn reveal_in_file_manager_does_not_panic_for_existing_file() {
-    // 用一个肯定存在的路径（/tmp）
-    let p = std::path::PathBuf::from("/tmp");
-    // 不应 panic；macOS 上应成功；其他平台允许返回错误（不保证 GUI 工具）
-    let r = configen::io::reveal_in_file_manager(&p);
-    #[cfg(target_os = "macos")]
-    assert!(r.is_ok(), "macOS 上 reveal /tmp 应成功：{r:?}");
-    // 其他平台只断言"不 panic"
-    let _ = r;
+// ============================================================================
+// reveal_in_file_manager 测试
+// 关键：使用 RecordingReveal mock，绝不真的去 fork `open -R` 弹 Finder。
+// ============================================================================
+
+use std::path::{Path, PathBuf};
+use std::cell::RefCell;
+
+use configen::io::{reveal_in_file_manager_with, reveal_target, RevealExecutor};
+
+#[derive(Default)]
+struct RecordingReveal {
+    targets: RefCell<Vec<PathBuf>>,
+    fail: bool,
+}
+
+impl RevealExecutor for RecordingReveal {
+    fn reveal(&self, target: &Path) -> anyhow::Result<()> {
+        self.targets.borrow_mut().push(target.to_path_buf());
+        if self.fail {
+            anyhow::bail!("mock 故意失败")
+        } else {
+            Ok(())
+        }
+    }
 }
 
 #[test]
-fn reveal_in_file_manager_handles_nonexistent_path() {
-    // 不存在的路径：macOS 上 open -R 会落到最近父目录（仍然 ok）；
-    // 我们的实现接受这一点（不强行要求文件存在），但传一个空路径应返回错误
-    let p = std::path::PathBuf::from("");
-    let r = configen::io::reveal_in_file_manager(&p);
-    assert!(r.is_err(), "空路径应返回错误（无法 reveal）：{r:?}");
+fn reveal_target_returns_path_for_existing() {
+    // /tmp 在三大平台都存在
+    let p = PathBuf::from("/tmp");
+    assert_eq!(reveal_target(&p), Some(PathBuf::from("/tmp")));
+}
+
+#[test]
+fn reveal_target_falls_back_to_existing_parent() {
+    let p = PathBuf::from("/tmp/configen_definitely_does_not_exist_xyz_12345");
+    let r = reveal_target(&p);
+    assert_eq!(r, Some(PathBuf::from("/tmp")));
+}
+
+#[test]
+fn reveal_target_returns_none_for_empty() {
+    let p = PathBuf::from("");
+    assert_eq!(reveal_target(&p), None);
+}
+
+#[test]
+fn reveal_target_returns_none_for_rootless_garbage() {
+    // 完全没有父目录且自身也不存在（这里手动构造一个怪路径）
+    // 实际上一个 Path 总是有 parent()，所以这条只验证空 path
+    let p = PathBuf::from("");
+    assert!(reveal_target(&p).is_none());
+}
+
+#[test]
+fn reveal_in_file_manager_uses_executor_for_existing_path() {
+    // 不真的 fork open -R：用 mock
+    let exec = RecordingReveal::default();
+    let p = PathBuf::from("/tmp");
+    let r = reveal_in_file_manager_with(&p, &exec);
+    assert!(r.is_ok(), "mock 应成功：{r:?}");
+    assert_eq!(*exec.targets.borrow(), vec![PathBuf::from("/tmp")]);
+}
+
+#[test]
+fn reveal_in_file_manager_falls_back_to_existing_parent() {
+    let exec = RecordingReveal::default();
+    let p = PathBuf::from("/tmp/configen_no_such_file_xyz_99999");
+    let r = reveal_in_file_manager_with(&p, &exec);
+    assert!(r.is_ok());
+    // 应回退到 /tmp
+    assert_eq!(*exec.targets.borrow(), vec![PathBuf::from("/tmp")]);
+}
+
+#[test]
+fn reveal_in_file_manager_errors_on_empty_path() {
+    let exec = RecordingReveal::default();
+    let p = PathBuf::from("");
+    let r = reveal_in_file_manager_with(&p, &exec);
+    assert!(r.is_err(), "空路径应返回错误");
+    // 没真去 reveal
+    assert!(exec.targets.borrow().is_empty());
+}
+
+#[test]
+fn reveal_in_file_manager_propagates_executor_error() {
+    let exec = RecordingReveal { fail: true, ..Default::default() };
+    let p = PathBuf::from("/tmp");
+    let r = reveal_in_file_manager_with(&p, &exec);
+    assert!(r.is_err());
+    assert!(r.unwrap_err().to_string().contains("mock 故意失败"));
 }
 
 // ============================================================================
