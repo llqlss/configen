@@ -150,15 +150,92 @@ cargo run --release
 
 ## 打包成 macOS APP
 
+提供两条构建路径，**推荐用 universal（双架构）做正式发布**：
+
+### 单架构（host arch，最快，开发用）
+
 ```bash
-make app         # 同时输出 .app 和 .dmg
+make app         # cargo bundle --release → 单 arch .app（host arch）
 make run-app     # 构建 + 启动 .app
 open target/release/bundle/osx/Configen.app
 ```
 
 输出位置（cargo-bundle 默认）：
-- `target/release/bundle/osx/Configen.app`（4.0 MB）
-- `target/release/bundle/dmg/Configen.dmg`（2.0 MB，压缩后）
+- `target/release/bundle/osx/Configen.app`（约 7.9 MB，arm64 only）
+- `target/release/bundle/dmg/Configen.dmg`（约 2.0 MB，压缩后）
+
+只构建当前 host 架构；本机是 M 系列 → 出 arm64 only .app，**Intel Mac 上无法运行**。
+
+### 按架构灵活构建
+
+每个架构都支持独立打包 `.app` 或 `.dmg`；universal = 两个架构合一个胖二进制。**推荐发布走 `make release-universal`（或简写 `make release`）**。
+
+| `make` 目标 | 产物 | 输出位置 |
+|---|---|---|
+| `make app-arm64` | arm64-only `.app` | `target/aarch64-apple-darwin/bundle/osx/Configen.app` |
+| `make dmg-arm64` | arm64-only `.dmg` | `target/aarch64-apple-darwin/bundle/dmg/Configen.dmg` |
+| `make app-x86_64` | x86_64-only `.app` | `target/x86_64-apple-darwin/bundle/osx/Configen.app` |
+| `make dmg-x86_64` | x86_64-only `.dmg` | `target/x86_64-apple-darwin/bundle/dmg/Configen.dmg` |
+| `make app-universal` | 胖二进制 `.app`（两种 Mac 都原生跑） | `target/universal/bundle/osx/Configen.app` |
+| `make dmg-universal` | 胖二进制 `.dmg`（通用安装器） | `target/universal/bundle/dmg/Configen.dmg` |
+| `make build-universal` | 只合成胖二进制（不打包） | `target/Configen-universal` |
+| `make release-arm64` | 一键：arm64 .app + .dmg | (上面两路径) |
+| `make release-x86_64` | 一键：x86_64 .app + .dmg | (上面两路径) |
+| `make release-universal` | 一键：universal .app + .dmg（**默认 release**） | (上面两路径) |
+| `make release` | = `make release-universal` | (同上) |
+| `make clean-arm64` / `clean-x86_64` / `clean-universal` / `clean-cross` | 清对应架构产物 | — |
+
+**用法示例：**
+
+```bash
+# 只给 Intel Mac 发布：
+make release-x86_64
+# → 产出 target/x86_64-apple-darwin/bundle/{osx/Configen.app, dmg/Configen.dmg}
+
+# 只给 M 系列发布：
+make release-arm64
+# → 产出 target/aarch64-apple-darwin/bundle/{osx/Configen.app, dmg/Configen.dmg}
+
+# 同时给两种 Mac 发布（一个 .app + 一个 .dmg 都支持）：
+make release
+# → 产出 target/universal/bundle/{osx/Configen.app, dmg/Configen.dmg}
+
+# 顺手本地试跑：
+make run-arm64        # 仅本机 M 系列用
+make run-x86_64       # 在 M 系列上用 Rosetta 跑（验证 .app 在 Intel Mac 上也能起）
+make run-universal    # 通用起
+```
+
+**universal 选择建议**：
+
+| 场景 | 推荐 |
+|---|---|
+| 本机 / 私用 | `release-universal`（一个 .app 跨所有 Mac） |
+| 公开网盘分发 | `release-universal`（一个 .dmg 覆盖所有 Mac） |
+| 只在自己 M 系列 Mac 跑 | `release-arm64`（体积小 ~3.8 MB .dmg） |
+| 只在自己 Intel Mac 跑 | `release-x86_64`（体积小 ~4.3 MB .dmg） |
+| App Store / Developer ID 正式分发 | 在 `universal` 上加 Developer ID 签名（后续 TODO） |
+
+**前提**：rustup 已装两个 target std（用户本机已 OK）：
+
+```bash
+rustup target list --installed    # 应能看到 aarch64-apple-darwin 和 x86_64-apple-darwin
+```
+
+没装的话：
+
+```bash
+rustup target add aarch64-apple-darwin
+rustup target add x86_64-apple-darwin
+```
+
+跑 `make build-x86_64` 时会提示 missing linker；本项目无 C 依赖（eframe / egui / serde / font-kit / rfd / time 等都是纯 Rust + 系统 framework 自动绑定），跨编译 ≈45s～1m20s（首次），增量编译几秒。其它无 C 依赖的 Rust 项目同理。
+
+### 为什么不用 cargo-bundle 出 universal？
+
+[cargo-bundle](https://github.com/burrowers/cargo-bundle) 没有 first-class 双架构支持，只能为 host arch 出单 .app。本项目用 `lipo` 合成胖二进制 + 手动拼 .app 结构（`scripts/write_info_plist.py` 从环境变量读 metadata，python 的 plistlib 出**保证合法**的 XML plist），**不依赖 cargo-bundle**。
+
+构造完成会自动 `codesign --force --deep --sign -` 做 **ad-hoc 签名**（Apple Silicon 上无障碍启动必备），个人/本机/小范围分发够用；要正式分发到别处再加 Developer ID 签名。
 
 `Cargo.toml` 里已配 `[profile.release]` 体积优化（codegen-units=1 + lto=thin + opt-level=s + panic=abort + strip=symbols）和 `[package.metadata.bundle]`（macOS .app 元数据）。
 
@@ -175,6 +252,8 @@ src/
 └─ ui.rs      # 控件渲染分发 + 右键重置菜单
 
 tests/         # 集成测试（29 schema + 13 state + 9 io + 14 fonts = 65 个）
+scripts/
+└─ write_info_plist.py   # 给 universal .app 生成 Info.plist（Makefile 调用）
 ```
 
 ## 示例

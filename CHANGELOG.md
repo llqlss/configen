@@ -6,6 +6,21 @@
 
 ### Added
 - 启动期 schema 解析/读取失败时，在 UI 弹窗显示错误详情 + 文件路径，点 OK 关闭（不影响使用，fallback 内置默认 schema）。新增 `SchemaLoadWarning` / `SchemaLoadWarningKind` 类型 + `load_schema_with_warning` / `parse_schema_with_warnings` 函数。
+- **双架构 universal .app / .dmg 构建**：
+  - `make app-universal`：自动编译 `aarch64-apple-darwin` + `x86_64-apple-darwin` 两个 target，`lipo -create` 合成胖二进制，手动拼 .app 结构（含 Info.plist / icon）并 ad-hoc 签名（`codesign --force --deep --sign -`），输出到 `target/universal/bundle/osx/Configen.app`。**一个 .app 同时支持 Apple Silicon（M 系列）和 Intel Mac，原生运行，无 Rosetta**。
+  - `make dmg-universal`：在 universal .app 基础上用 `hdiutil` 出 UDZO 压缩 .dmg，输出到 `target/universal/bundle/dmg/Configen.dmg`（约 7.9 MB）。
+  - `make release`（= `make release-universal`）：一键发布 = universal .app + .dmg。
+  - `make release-arm64` / `make release-x86_64`：分架构一键发布（只发 arm64-only 或 x86_64-only 安装包）。
+  - 子步骤：`make build-arm64` / `make build-x86_64` / `make build-universal` / `make run-universal` / `make clean-universal`。
+  - `scripts/write_info_plist.py`：从 `BUNDLE_NAME` / `BUNDLE_ID` / `BUNDLE_VERSION` / `BUNDLE_BUILD` / `OSX_MIN_VERSION` / `COPYRIGHT` 环境变量用 python `plistlib` 生成保证合法的 XML plist（绕开 Makefile heredoc / echo 转义陷阱）。
+  - 跨编译到 x86_64 走 rustup target，无 C 依赖时纯 Rust 链（eframe / egui / serde / rfd / font-kit / time 等皆为 Rust + 系统 framework 绑定），首次 ~1m20s，增量几秒。
+- **Per-arch .app / .dmg 独立打包**（除 universal 之外，三种 `make` 路径自由组合）：
+  - `make app-arm64` / `dmg-arm64`：仅 arm64 架构的产物，输出到 `target/aarch64-apple-darwin/bundle/{osx,dmg}/`（约 3.8 MB .dmg）。
+  - `make app-x86_64` / `dmg-x86_64`：仅 x86_64 架构的产物，输出到 `target/x86_64-apple-darwin/bundle/{osx,dmg}/`（约 4.3 MB .dmg）。
+  - `make run-arm64` / `run-x86_64` / `run-universal`：build + open 对应 .app。
+  - 内部把 .app 和 .dmg 的构造 recipe 抽成 `build_app_recipe` / `build_dmg_recipe` 两个 `define` 宏，三个架构（arm64 / x86_64 / universal）共用一份代码。新增 phony 别名 = 复用 file rule，所以 `make dmg-x86_64` 等链路自动按需 build $(X86_BIN) → $(X86_APP) → $(X86_DMG)。
+  - `make clean-arm64` / `clean-x86_64` / `clean-universal`：各自清自己的产物；`make clean-cross` 一并清 arm64 + x86_64（保留 universal）。
+- `make help`：列出全部目标（单 / 双架构两条路径 + 开发循环）。
 
 ## [0.2.0] - 2026-07-05
 
