@@ -22,6 +22,7 @@ JSON 驱动的桌面配置编辑器（Rust + egui）。读取 `schema.json` 动�
 - **hover key 提示**：鼠标悬停 label 显示 `key: xxx`（方便复制给代码）
 - **CONFIGEN_QUIET=1**：抑制启动期日志（适合 .app 静默启动）
 - **打包成 .app**：`make app` → 同时输出 .app（4 MB）和 .dmg（2 MB）
+- **保存后钩子**：在 schema 里声明 `post_save.commands`，每次成功保存后在后台线程顺序执行若干 shell 命令（支持多参数、`${output_path}` 占位符、超时、stop_on_error）
 
 ## 快捷键
 
@@ -68,7 +69,17 @@ cargo run --release
     { "key": "超时秒数",   "label": "秒",       "type": "number",      "default": 30.5 },
     { "key": "API Token",  "label": "鉴权",     "type": "string",      "default": "", "text_width": 500 },
     { "key": "自定义模板", "label": "多行内容",  "type": "string",      "default": "", "text_width": 600, "multiline_rows": 8 }
-  ]
+  ],
+  "post_save": {
+    "enabled": false,
+    "timeout_ms": 30000,
+    "stop_on_error": false,
+    "commands": [
+      { "command": "echo",                     "args": ["saved to ${output_path}"] },
+      { "command": "osascript",                "args": ["-e", "display notification \"Config saved\""] },
+      { "command": "echo config-saved >> ~/Desktop/cfg.log", "shell": true }
+    ]
+  }
 }
 ```
 
@@ -82,6 +93,7 @@ cargo run --release
 | `output.create_parents` | 可选，默认 true；自动创建父目录 |
 | `output.save_mode` | 可选，`auto`（默认，控件变化自动写盘）/ `manual`（点 Apply 才写盘） |
 | `output.auto_save_interval_ms` | 可选，auto 模式下两次写盘最小间隔毫秒（1-60000，缺省 150） |
+| `post_save` | 可选；保存成功后要执行的 shell 命令集合（见下）。None 或 `enabled:false` → 不执行 |
 | `configs` | 配置项列表 |
 
 支持的 `type`：`boolean` / `string_enum` / `number` / `integer` / `string`。
@@ -92,6 +104,29 @@ cargo run --release
   - `0` → 单行（同未设置）
   - `1` → 多行，TextEdit 默认显示 1 行（可随用户输入扩展）
   - `N > 1` → 多行，TextEdit 默认显示 N 行
+
+`post_save` 子字段：
+
+| 字段 | 说明 |
+|------|------|
+| `enabled` | 可选，默认 `false`。`false` / 缺省 → 不执行任何命令 |
+每条命令支持两种模式（用 `shell` 切换）：
+
+- **普通模式（`shell: false`，默认）**：`command` 是可执行路径，`args` 是参数数组。
+  优点：参数安全（不会被 shell 解析）、跨平台行为一致。
+- **shell 模式（`shell: true`）**：把 `command` 整串交给 `/bin/sh -c`（Unix）/ `cmd /C`（Windows）执行。
+  `args` 字段被忽略。能用 `>` / `|` / `&&` / `~` / `*` 等 shell 功能，但参数需要自己写引号转义。
+
+| 字段 | 说明 |
+|------|------|
+| `command` | 普通模式：可执行路径或 `$PATH` 中的命令；shell 模式：要执行的 shell 命令字符串 |
+| `args` | 普通模式：参数数组，支持任意 Unicode；shell 模式：忽略 |
+| `shell` | 可选，默认 `false`。`true` → 把 `command` 交给 shell 解释（用于 `>` 重定向、`|` 管道等） |
+| `timeout_ms` | 可选，单条命令最大执行时间；None / 0 → 30000；范围 [1, 600000]，超出 → 静默回退默认 |
+| `stop_on_error` | 可选，默认 `false`。`true` 时遇到失败立即停止后续命令 |
+
+`args` 里的 `${output_path}` 会被替换成当前 output 文件的绝对路径字符串（多次出现都替换；不区分大小写）。
+命令在后台线程顺序执行，所以 UI 不会被阻塞；失败的命令会用一个红色 toast 汇报首条错误（仍不影响"已保存"的事实——output 文件已落盘）。
 
 非法项会被丢弃并打印警告到 stderr；其余项继续加载。
 

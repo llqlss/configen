@@ -1,14 +1,18 @@
 use crate::info;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::process::{Command, ExitStatus, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result};
 use directories::UserDirs;
 
 use crate::schema::{
-    default_schema, parse_schema_with_warnings, ConfigSchema, OutputConfig, SchemaLoadWarning,
+    default_schema, effective_post_save_timeout_ms, parse_schema_with_warnings, ConfigSchema,
+    OutputConfig, PostSaveConfig, SchemaLoadWarning, ShellCommand,
 };
 use crate::state::AppState;
 
@@ -248,4 +252,273 @@ pub fn reveal_in_file_manager_with(path: &Path, exec: &impl RevealExecutor) -> R
 /// 用于检测外部编辑器修改 schema.json 后自动重载。
 pub fn read_mtime(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).ok().and_then(|m| m.modified().ok())
+}
+
+/// 单条命令执行结果。
+///
+/// - `status` ：退出状态
+/// - `stdout` / `stderr` ：stdout / stderr 的 UTF-8 字符串（非 UTF-8 字节被替换为 U+FFFD）
+#[derive(Debug, Clone)]
+pub struct CommandOutput {
+    pub status: ExitStatus,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// 命令执行器抽象。让测试可以注入 mock 记录调用参数 / 返回任意结果，
+/// 不真的 fork 子进程（默认实现是 [`SystemCommandExecutor`]）。
+pub trait CommandExecutor {
+    fn run(&mut self, command: &ShellCommand, timeout: Duration) -> Result<CommandOutput>;
+}
+
+/// 默认执行器：用 `std::process::Command` 真实 fork 子进程。
+///
+/// - stdout / stderr 都 pipe 住，方便后续读出
+/// - 通过 try_wait 轮询实现 timeout：到时强制 kill 子进程并返回 timeout 错误
+pub struct SystemCommandExecutor;
+
+impl CommandExecutor for SystemCommandExecutor {
+    fn run(&mut self, command: &ShellCommand, timeout: Duration) -> Result<CommandOutput> {
+        // shell 模式：把整条 command 字符串交给 /bin/sh -c (Unix) / cmd /C (Windows) 执行。
+        // 此时 `args` 字段被忽略（shell 模式按 shell 字符串解析），但 args 里如果写了
+        // `${output_path}` 占位符仍会被外层 substitute_output_path 替换到 command 里。
+        let mut cmd = if command.shell {
+            #[cfg(windows)]
+            {
+                let mut c = Command::new("cmd");
+                c.arg("/C").arg(&command.command);
+                c
+            }
+            #[cfg(not(windows))]
+            {
+                let mut c = Command::new("/bin/sh");
+                c.arg("-c").arg(&command.command);
+                c
+            }
+        } else {
+            let mut c = Command::new(&command.command);
+            c.args(&command.args);
+            c
+        };
+        cmd.stdout(Stdio::piped());
+        cmd.stderr(Stdio::piped());
+
+        let mut child = cmd
+            .spawn()
+            .with_context(|| format!("启动 {} 失败", command.command))?;
+
+        let poll = Duration::from_millis(50);
+        let start = Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    let mut stdout_buf = Vec::new();
+                    let mut stderr_buf = Vec::new();
+                    if let Some(mut s) = child.stdout.take() {
+                        let _ = s.read_to_end(&mut stdout_buf);
+                    }
+                    if let Some(mut s) = child.stderr.take() {
+                        let _ = s.read_to_end(&mut stderr_buf);
+                    }
+                    return Ok(CommandOutput {
+                        status,
+                        stdout: String::from_utf8_lossy(&stdout_buf).into_owned(),
+                        stderr: String::from_utf8_lossy(&stderr_buf).into_owned(),
+                    });
+                }
+                Ok(None) => {
+                    if start.elapsed() >= timeout {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        anyhow::bail!(
+                            "命令 {} 超时（{}ms）",
+                            command.command,
+                            timeout.as_millis()
+                        );
+                    }
+                    thread::sleep(poll);
+                }
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(anyhow::Error::from(e)
+                        .context(format!("等待 {} 退出失败", command.command)));
+                }
+            }
+        }
+    }
+}
+
+/// 替换 `${output_path}` 占位符为实际的 output 文件绝对路径字符串。
+/// - 占位符**不**区分大小写；多次出现都替换
+/// - 普通模式只对 `args` 替换；shell 模式只对 `command` 字符串替换
+///   （shell 模式下 args 被 sh 忽略，所以只替 command 才有意义）
+fn substitute_output_path_args(args: &[String], output_path: &Path) -> Vec<String> {
+    let replacement = output_path.to_string_lossy();
+    substitute_placeholder(args, &replacement)
+}
+
+fn substitute_output_path_command(command: &str, output_path: &Path) -> String {
+    command.replace("${output_path}", &output_path.to_string_lossy())
+}
+
+fn substitute_placeholder(items: &[String], replacement: &str) -> Vec<String> {
+    items
+        .iter()
+        .map(|a| a.replace("${output_path}", replacement))
+        .collect()
+}
+
+/// 执行 post_save 里的所有命令（顺序执行；任一失败按 `stop_on_error` 决定是否停止）。
+/// 返回每条命令的执行结果（成功 → `Ok(CommandOutput)`；失败 → `Err`）。
+///
+/// - `cfg.enabled == false` 或 `cfg.commands.is_empty()` → 直接返回空 Vec
+/// - `output_path` 用于 `${output_path}` 占位符替换；不影响文件 IO（这里不写文件）
+pub fn run_post_save(
+    cfg: &PostSaveConfig,
+    output_path: &Path,
+) -> Vec<Result<CommandOutput>> {
+    run_post_save_with(cfg, output_path, &mut SystemCommandExecutor)
+}
+
+/// 同 [`run_post_save`]，但允许注入自定义 executor（测试用）。
+pub fn run_post_save_with(
+    cfg: &PostSaveConfig,
+    output_path: &Path,
+    exec: &mut impl CommandExecutor,
+) -> Vec<Result<CommandOutput>> {
+    if !cfg.enabled || cfg.commands.is_empty() {
+        return Vec::new();
+    }
+    let timeout = Duration::from_millis(effective_post_save_timeout_ms(cfg));
+    let mut results = Vec::with_capacity(cfg.commands.len());
+    for cmd in &cfg.commands {
+        // 把 `${output_path}` 替换成实际路径后传给 executor：
+        // - 普通模式：替换 args 数组
+        // - shell 模式：替换 command 字符串（args 被 sh -c 忽略）
+        let resolved = ShellCommand {
+            command: if cmd.shell {
+                substitute_output_path_command(&cmd.command, output_path)
+            } else {
+                cmd.command.clone()
+            },
+            args: if cmd.shell {
+                cmd.args.clone()
+            } else {
+                substitute_output_path_args(&cmd.args, output_path)
+            },
+            shell: cmd.shell,
+        };
+        info!(
+            "post_save 执行: {} {:?}（timeout {}ms）",
+            resolved.command, resolved.args, timeout.as_millis()
+        );
+        match exec.run(&resolved, timeout) {
+            Ok(out) => {
+                if out.status.success() {
+                    info!(
+                        "post_save 成功: {} (exit {:?})",
+                        resolved.command,
+                        out.status.code()
+                    );
+                } else {
+                    info!(
+                        "post_save 失败: {} (exit {:?}) stderr={}",
+                        resolved.command,
+                        out.status.code(),
+                        truncate_for_log(&out.stderr, 200)
+                    );
+                }
+                let stop = !out.status.success() && cfg.stop_on_error;
+                results.push(Ok(out));
+                if stop {
+                    break;
+                }
+            }
+            Err(e) => {
+                info!("post_save 执行异常: {} 原因：{e}", resolved.command);
+                let stop = cfg.stop_on_error;
+                results.push(Err(e));
+                if stop {
+                    break;
+                }
+            }
+        }
+    }
+    results
+}
+
+/// 把 stderr / 错误字符串截短并去掉换行，便于在 toast / log 里展示。
+pub fn truncate_for_log(s: &str, max: usize) -> String {
+    let cleaned: String = s
+        .chars()
+        .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
+        .collect();
+    if cleaned.chars().count() <= max {
+        cleaned
+    } else {
+        let truncated: String = cleaned.chars().take(max).collect();
+        format!("{truncated}…")
+    }
+}
+
+/// post_save 后台线程 → UI 线程的事件通道 payload。
+///
+/// 每个 [`PostSaveSummary`] 描述"一次保存触发的整批 post_save 命令的执行情况"，
+/// 让 UI 用一个 toast 反馈结果，避免每条命令失败各弹一次打扰用户。
+#[derive(Debug, Clone)]
+pub struct PostSaveSummary {
+    /// 本次执行的命令总数
+    pub total: usize,
+    /// 失败（exit != 0 或 spawn 异常）的命令条数
+    pub failed: usize,
+    /// 第一条失败命令的详情（display 用）。所有都成功则为 None。
+    pub first_failure: Option<String>,
+}
+
+/// 在后台线程跑 post_save，把结果汇总成一个 [`PostSaveSummary`] 通过 `tx` 发回。
+///
+/// `tx` 是 `mpsc::Sender`，发送失败（UI 端 rx 已 drop）就静默忽略。
+pub fn run_post_save_async(
+    cfg: PostSaveConfig,
+    output_path: PathBuf,
+    tx: mpsc::Sender<PostSaveSummary>,
+) {
+    thread::spawn(move || {
+        let results = run_post_save(&cfg, &output_path);
+        let total = results.len();
+        let mut failed = 0usize;
+        let mut first_failure: Option<String> = None;
+        for (cmd, res) in cfg.commands.iter().take(total).zip(results) {
+            match res {
+                Ok(out) if out.status.success() => {}
+                Ok(out) => {
+                    failed += 1;
+                    if first_failure.is_none() {
+                        first_failure = Some(format!(
+                            "{} 退出码 {:?}{}",
+                            cmd.command,
+                            out.status.code(),
+                            if out.stderr.is_empty() {
+                                String::new()
+                            } else {
+                                format!("：{}", truncate_for_log(&out.stderr, 120))
+                            }
+                        ));
+                    }
+                }
+                Err(e) => {
+                    failed += 1;
+                    if first_failure.is_none() {
+                        first_failure = Some(format!("{} 启动失败：{e}", cmd.command));
+                    }
+                }
+            }
+        }
+        let _ = tx.send(PostSaveSummary {
+            total,
+            failed,
+            first_failure,
+        });
+    });
 }

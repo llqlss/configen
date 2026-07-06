@@ -8,7 +8,8 @@ use eframe::egui;
 
 use crate::fonts::CjkFontLoader;
 use crate::io::{
-    load_schema_with_warning, write_output_from_cfg, SchemaSource,
+    load_schema_with_warning, run_post_save_async, truncate_for_log, write_output_from_cfg,
+    PostSaveSummary, SchemaSource,
 };
 use crate::schema::SchemaLoadWarning;
 use crate::schema::{effective_auto_save_interval_ms, ConfigSchema, OutputConfig, SaveMode};
@@ -59,6 +60,11 @@ pub struct ConfigApp {
     pub toast: Option<Toast>,
     /// 后台加载 CJK 字体的句柄（启动期异步，update() 开头 poll）
     cjk_loader: CjkFontLoader,
+    /// post_save 后台线程 → UI 线程的事件通道。保存成功后 fork 出去的
+    /// "跑 shell 命令" 线程用这个把执行汇总发回来；update() 每帧 try_recv 一次。
+    post_save_rx: std::sync::mpsc::Receiver<PostSaveSummary>,
+    /// 给后台线程 clone 的 Sender（多线程共用一个 channel）。
+    post_save_tx: std::sync::mpsc::Sender<PostSaveSummary>,
     /// 启动时 schema 加载告警（None = 加载成功或无 schema 文件；
     /// Some = 解析/读取失败，已 fallback 内置默认）。
     /// 渲染时弹窗显示，用户点 OK 后置 None。
@@ -97,6 +103,7 @@ fn format_save_time(t: SystemTime) -> String {
 impl ConfigApp {
     pub fn new() -> Self {
         let t_start = Instant::now();
+        let (post_save_tx, post_save_rx) = std::sync::mpsc::channel::<PostSaveSummary>();
         let (schema, source, schema_load_warning) = load_schema_with_warning();
         // 启动期解析/读取失败时弹窗提示（不影响使用，已经 fallback 内置默认）
         if let Some(w) = &schema_load_warning {
@@ -172,6 +179,8 @@ impl ConfigApp {
             schema_mtime,
             last_schema_check: Instant::now(),
             schema_load_warning,
+            post_save_rx,
+            post_save_tx,
         };
         // 启动时主动写一次（不依赖 update 循环）
         if output_path.is_some() {
@@ -303,6 +312,13 @@ impl ConfigApp {
                 // 用 SystemTime（绝对时间）给 status bar 显示；Instant 是相对启动时间
                 self.last_save_at = Some(SystemTime::now());
                 self.last_save_error = None;
+                // 保存成功后：若 schema 配置了 post_save 且 enabled，
+                // 在后台线程跑命令；汇总结果通过 channel 发回 UI 线程显示 toast。
+                if let Some(cfg) = self.schema.post_save.clone() {
+                    if cfg.enabled && !cfg.commands.is_empty() {
+                        run_post_save_async(cfg, path.clone(), self.post_save_tx.clone());
+                    }
+                }
             }
             Err(e) => {
                 info!("保存失败 ({}): {e:?}", path.display());
@@ -441,12 +457,8 @@ impl ConfigApp {
     }
 
     /// 渲染底部状态栏：模式 + 保存状态 + 时间 [+ Apply 按钮（手动模式）]
-    /// 用 TopBottomPanel 固定在窗口底部，自动跟窗口 resize 调整。
-    /// 顶部加细线 + 浅灰背景，让"状态栏"语义在视觉上明显。
     fn render_status_bar(&mut self, ui: &mut egui::Ui) {
-        // 顶部 1 像素细线（用 separator 简化实现；egui 没原生 border）
-        ui.add(egui::Separator::default().spacing(0.0));
-        // 给整个状态栏一个浅色 frame（亮色：浅灰；暗色：跟随 theme 调暗）
+        // 浅灰背景 + 底部 panel 自带边框，让"状态栏"语义在视觉上明显。
         let is_dark = ui.visuals().dark_mode;
         let bg = if is_dark {
             egui::Color32::from_rgb(30, 30, 32)
@@ -733,6 +745,25 @@ impl eframe::App for ConfigApp {
                 }
             });
         });
+
+        // post_save 后台线程 → UI：try_recv 所有待处理汇总（非阻塞）。
+        // 失败 ≥ 1 条时弹一个 toast（合并多条失败成一次提示，避免连刷）。
+        while let Ok(summary) = self.post_save_rx.try_recv() {
+            if summary.failed > 0 {
+                let detail = summary
+                    .first_failure
+                    .unwrap_or_else(|| "(未知错误)".to_string());
+                let msg = truncate_for_log(
+                    &format!(
+                        "post_save：{}/{} 条失败（首条：{}）",
+                        summary.failed, summary.total, detail
+                    ),
+                    240,
+                );
+                self.show_toast(msg, ToastKind::Error);
+            }
+            // 全部成功时保持静默，不打扰用户
+        }
 
         // 自动保存（手动模式下 noop）
         self.flush_if_dirty();

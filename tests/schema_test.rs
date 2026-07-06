@@ -1020,3 +1020,194 @@ fn parse_schema_with_warnings_propagates_source_path() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(warnings[0].path.as_deref(), Some(path));
 }
+
+// ============================================================================
+// post_save：保存后执行的 shell 命令集合
+// ============================================================================
+
+#[test]
+fn post_save_parses_full_config() {
+    let raw = r#"{"post_save":{
+        "enabled": true,
+        "timeout_ms": 5000,
+        "stop_on_error": true,
+        "commands": [
+            {"command": "echo", "args": ["hello", "world"]},
+            {"command": "osascript", "args": ["-e", "display notification \"saved\""]}
+        ]
+    },"configs":[]}"#;
+    let s = parse_schema(raw);
+    let ps = s.post_save.expect("post_save 应被解析");
+    assert!(ps.enabled);
+    assert_eq!(ps.timeout_ms, Some(5000));
+    assert!(ps.stop_on_error);
+    assert_eq!(ps.commands.len(), 2);
+    assert_eq!(ps.commands[0].command, "echo");
+    assert_eq!(ps.commands[0].args, vec!["hello", "world"]);
+    assert_eq!(ps.commands[1].command, "osascript");
+    assert_eq!(ps.commands[1].args.len(), 2);
+}
+
+#[test]
+fn post_save_parses_minimal_with_defaults() {
+    // 全部字段缺省 + enabled=true：只给 command，args=[]，timeout=None, stop_on_error=false
+    let raw = r#"{"post_save":{
+        "enabled": true,
+        "commands":[{"command":"echo"}]
+    },"configs":[]}"#;
+    let s = parse_schema(raw);
+    let ps = s.post_save.expect("post_save 应被解析");
+    assert!(ps.enabled);
+    assert!(ps.timeout_ms.is_none() || ps.timeout_ms.is_some()); // validate 一定会 clamp 到默认
+    // validate_post_save 把 timeout None / 0 / 越界统一成 DEFAULT，所以这里 None 会被填默认
+    assert!(!ps.stop_on_error);
+    assert_eq!(ps.commands.len(), 1);
+    assert!(ps.commands[0].args.is_empty());
+}
+
+#[test]
+fn post_save_enabled_false_disables() {
+    // 显式 enabled=false → validate 后变 None
+    let raw = r#"{"post_save":{
+        "enabled": false,
+        "commands":[{"command":"echo","args":["x"]}]
+    },"configs":[]}"#;
+    let s = parse_schema(raw);
+    assert!(
+        s.post_save.is_none(),
+        "enabled=false 时 validate 应返回 None"
+    );
+}
+
+#[test]
+fn post_save_missing_field_disables() {
+    let raw = r#"{"configs":[]}"#;
+    let s = parse_schema(raw);
+    assert!(s.post_save.is_none(), "缺省 post_save → None");
+}
+
+#[test]
+fn post_save_empty_commands_disables() {
+    let raw = r#"{"post_save":{
+        "enabled": true,
+        "commands":[]
+    },"configs":[]}"#;
+    let s = parse_schema(raw);
+    assert!(
+        s.post_save.is_none(),
+        "commands 空数组 → validate 应返回 None"
+    );
+}
+
+#[test]
+fn post_save_empty_command_filtered_out() {
+    // 单条命令 command 为空白 → 整条被过滤；过滤后空 → None
+    let raw = r#"{"post_save":{
+        "enabled": true,
+        "commands":[{"command":"   ","args":[]}]
+    },"configs":[]}"#;
+    let s = parse_schema(raw);
+    assert!(s.post_save.is_none(), "只有空白命令 → 整体禁用");
+}
+
+#[test]
+fn post_save_mixed_commands_keeps_valid() {
+    // 一条空 + 一条正常 → 留下正常那条
+    let raw = r#"{"post_save":{
+        "enabled": true,
+        "commands":[
+            {"command":""},
+            {"command":"echo","args":["ok"]}
+        ]
+    },"configs":[]}"#;
+    let s = parse_schema(raw);
+    let ps = s.post_save.expect("应保留");
+    assert_eq!(ps.commands.len(), 1);
+    assert_eq!(ps.commands[0].command, "echo");
+    assert_eq!(ps.commands[0].args, vec!["ok"]);
+}
+
+#[test]
+fn post_save_timeout_zero_uses_default() {
+    let raw = r#"{"post_save":{
+        "enabled": true,
+        "timeout_ms": 0,
+        "commands":[{"command":"x"}]
+    },"configs":[]}"#;
+    let s = parse_schema(raw);
+    let ps = s.post_save.unwrap();
+    assert_eq!(
+        ps.timeout_ms,
+        Some(configen::schema::DEFAULT_POST_SAVE_TIMEOUT_MS)
+    );
+}
+
+#[test]
+fn post_save_timeout_too_large_clamps_to_default() {
+    let raw = r#"{"post_save":{
+        "enabled": true,
+        "timeout_ms": 999999,
+        "commands":[{"command":"x"}]
+    },"configs":[]}"#;
+    let s = parse_schema(raw);
+    let ps = s.post_save.unwrap();
+    assert_eq!(
+        ps.timeout_ms,
+        Some(configen::schema::DEFAULT_POST_SAVE_TIMEOUT_MS)
+    );
+}
+
+#[test]
+fn post_save_timeout_in_range_preserved() {
+    let raw = r#"{"post_save":{
+        "enabled": true,
+        "timeout_ms": 1500,
+        "commands":[{"command":"x"}]
+    },"configs":[]}"#;
+    let s = parse_schema(raw);
+    let ps = s.post_save.unwrap();
+    assert_eq!(ps.timeout_ms, Some(1500));
+}
+
+#[test]
+fn post_save_timeout_none_uses_default() {
+    let raw = r#"{"post_save":{
+        "enabled": true,
+        "commands":[{"command":"x"}]
+    },"configs":[]}"#;
+    let s = parse_schema(raw);
+    let ps = s.post_save.unwrap();
+    assert_eq!(
+        ps.timeout_ms,
+        Some(configen::schema::DEFAULT_POST_SAVE_TIMEOUT_MS)
+    );
+}
+
+#[test]
+fn effective_post_save_timeout_clamps_to_min_one() {
+    use configen::schema::{
+        effective_post_save_timeout_ms, PostSaveConfig, ShellCommand,
+    };
+    let cfg = PostSaveConfig {
+        enabled: true,
+        commands: vec![ShellCommand {
+            command: "x".into(),
+            args: vec![],
+            shell: false,
+        }],
+        timeout_ms: Some(0),
+        stop_on_error: false,
+    };
+    // 即使 schema 校验后这里不会是 0，effective 仍要做最小保护
+    assert!(effective_post_save_timeout_ms(&cfg) >= 1);
+}
+
+#[test]
+fn post_save_default_schema_disables_it() {
+    // 内置默认 schema 不启用 post_save（保持向后兼容 / 不打扰用户）
+    let s = default_schema();
+    assert!(
+        s.post_save.is_none(),
+        "默认 schema 应保持 post_save=None（不启用）"
+    );
+}

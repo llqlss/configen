@@ -60,5 +60,29 @@
       "text_width": 600.0,
       "multiline_rows": 8
     }
-  ]
+  ],
+  "post_save": {
+    "enabled": false,
+    "timeout_ms": 30000,
+    "stop_on_error": false,
+    "commands": [
+      {
+        "command": "echo",
+        "args": [
+          "config saved to ${output_path}"
+        ]
+      },
+      {
+        "command": "osascript",
+        "args": [
+          "-e",
+          "display notification \"Config saved\" with title \"Configen\""
+        ]
+      },
+      {
+        "command": "echo config-saved >> ~/Desktop/cfg.log",
+        "shell": true
+      }
+    ]
+  }
 }

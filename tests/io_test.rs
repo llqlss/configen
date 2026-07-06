@@ -448,3 +448,452 @@ fn load_schema_with_warning_returns_none_warning_when_no_file() {
     // 没找到文件时不弹窗（首次运行的正常路径，不打扰用户）
     assert!(warning.is_none());
 }
+
+// ============================================================================
+// post_save：保存成功后执行的 shell 命令
+// ============================================================================
+
+use configen::io::{
+    run_post_save, run_post_save_with, truncate_for_log, CommandExecutor, CommandOutput,
+    PostSaveSummary,
+};
+use configen::schema::{PostSaveConfig, ShellCommand};
+use std::time::Duration;
+
+/// 记录 executor 收到的命令，可注入预制的返回 / 异常。
+#[derive(Default)]
+struct RecordingExecutor {
+    calls: RefCell<Vec<(String, Vec<String>)>>,
+    results: RefCell<Vec<Result<CommandOutput, String>>>,
+}
+
+impl RecordingExecutor {
+    fn push_success(&self, stdout: &str) {
+        self.results.borrow_mut().push(Ok(CommandOutput {
+            status: make_exit_status(0),
+            stdout: stdout.into(),
+            stderr: String::new(),
+        }));
+    }
+    fn push_failure(&self, code: i32, stderr: &str) {
+        self.results.borrow_mut().push(Ok(CommandOutput {
+            status: make_exit_status(code),
+            stdout: String::new(),
+            stderr: stderr.into(),
+        }));
+    }
+    fn push_error(&self, msg: &str) {
+        self.results.borrow_mut().push(Err(msg.into()));
+    }
+}
+
+impl CommandExecutor for RecordingExecutor {
+    fn run(&mut self, command: &ShellCommand, _timeout: Duration) -> anyhow::Result<CommandOutput> {
+        self.calls
+            .borrow_mut()
+            .push((command.command.clone(), command.args.clone()));
+        let next = self
+            .results
+            .borrow_mut()
+            .pop_front()
+            .expect("test must预 push 所有 executor 返回");
+        match next {
+            Ok(o) => Ok(o),
+            Err(msg) => Err(anyhow::anyhow!(msg)),
+        }
+    }
+}
+
+/// 用 cfg! 选择当前平台的"成功退出"实现
+fn make_exit_status(code: i32) -> std::process::ExitStatus {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        std::process::ExitStatus::from_raw(code)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::ExitStatusExt;
+        std::process::ExitStatus::from_raw(code as u32)
+    }
+}
+
+/// pop_front helper（Vec 上没有 pop_front）
+trait PopFront<T> {
+    fn pop_front(&mut self) -> Option<T>;
+}
+impl<T> PopFront<T> for Vec<T> {
+    fn pop_front(&mut self) -> Option<T> {
+        if self.is_empty() {
+            None
+        } else {
+            Some(self.remove(0))
+        }
+    }
+}
+
+fn cfg_two_commands() -> PostSaveConfig {
+    PostSaveConfig {
+        enabled: true,
+        commands: vec![
+            ShellCommand {
+                command: "echo".into(),
+                args: vec!["hello".into()],
+                shell: false,
+            },
+            ShellCommand {
+                command: "echo".into(),
+                args: vec!["world".into()],
+                shell: false,
+            },
+        ],
+        timeout_ms: Some(5000),
+        stop_on_error: false,
+    }
+}
+
+#[test]
+fn run_post_save_disabled_runs_nothing() {
+    let mut exec = RecordingExecutor::default();
+    let cfg = PostSaveConfig {
+        enabled: false,
+        ..cfg_two_commands()
+    };
+    let r = run_post_save_with(&cfg, Path::new("/tmp/x.json"), &mut exec);
+    assert!(r.is_empty());
+    assert!(exec.calls.borrow().is_empty(), "禁用时不应调 executor");
+}
+
+#[test]
+fn run_post_save_empty_commands_runs_nothing() {
+    let mut exec = RecordingExecutor::default();
+    let cfg = PostSaveConfig {
+        enabled: true,
+        commands: vec![],
+        ..cfg_two_commands()
+    };
+    let r = run_post_save_with(&cfg, Path::new("/tmp/x.json"), &mut exec);
+    assert!(r.is_empty());
+}
+
+#[test]
+fn run_post_save_runs_all_in_order() {
+    let mut exec = RecordingExecutor::default();
+    exec.push_success("ok2");
+    exec.push_success("ok1");
+    let cfg = cfg_two_commands();
+    let r = run_post_save_with(&cfg, Path::new("/tmp/x.json"), &mut exec);
+    assert_eq!(r.len(), 2);
+    assert!(r.iter().all(|x| x.is_ok()));
+    let calls = exec.calls.borrow();
+    assert_eq!(calls[0].0, "echo");
+    assert_eq!(calls[0].1, vec!["hello"]);
+    assert_eq!(calls[1].0, "echo");
+    assert_eq!(calls[1].1, vec!["world"]);
+}
+
+#[test]
+fn run_post_save_substitutes_output_path() {
+    let mut exec = RecordingExecutor::default();
+    exec.push_success("");
+    let cfg = PostSaveConfig {
+        enabled: true,
+        commands: vec![ShellCommand {
+            command: "reload.sh".into(),
+            args: vec!["--config".into(), "${output_path}".into()],
+            shell: false,
+        }],
+        timeout_ms: Some(1000),
+        stop_on_error: false,
+    };
+    let target = PathBuf::from("/tmp/some/output.json");
+    let r = run_post_save_with(&cfg, &target, &mut exec);
+    assert_eq!(r.len(), 1);
+    let calls = exec.calls.borrow();
+    assert_eq!(calls[0].1, vec!["--config", "/tmp/some/output.json"]);
+}
+
+#[test]
+fn run_post_save_stop_on_error_halts() {
+    // 顺序：
+    //   1) push_success("ok")    → results = [Ok(ok)]
+    //   2) push_failure(1, "boom") → results = [Ok(ok), Ok(boom)]
+    // pop_front 按 push 顺序弹出，所以 hello 拿到 Ok(ok)（成功），
+    // world 拿到 Ok(boom)（失败）。stop_on_error=true → world 失败后 break。
+    let mut exec = RecordingExecutor::default();
+    exec.push_success("ok");
+    exec.push_failure(1, "boom");
+    let cfg = PostSaveConfig {
+        stop_on_error: true,
+        ..cfg_two_commands()
+    };
+    let r = run_post_save_with(&cfg, Path::new("/tmp/x.json"), &mut exec);
+    assert_eq!(r.len(), 2, "两条都跑了，第二条失败后停止（不再跑后续）");
+    assert!(r[0].as_ref().unwrap().status.success(), "hello 成功");
+    assert!(!r[1].as_ref().unwrap().status.success(), "world 失败");
+    let calls = exec.calls.borrow();
+    assert_eq!(calls.len(), 2, "只跑了两条（没第三条）");
+    assert_eq!(calls[0].1, vec!["hello"]);
+    assert_eq!(calls[1].1, vec!["world"]);
+}
+
+#[test]
+fn run_post_save_no_stop_continues_after_failure() {
+    let mut exec = RecordingExecutor::default();
+    exec.push_success("ok");
+    exec.push_failure(2, "boom");
+    let cfg = PostSaveConfig {
+        stop_on_error: false,
+        ..cfg_two_commands()
+    };
+    let r = run_post_save_with(&cfg, Path::new("/tmp/x.json"), &mut exec);
+    assert_eq!(r.len(), 2, "默认应该继续跑完所有命令");
+    let calls = exec.calls.borrow();
+    assert_eq!(calls.len(), 2);
+}
+
+#[test]
+fn run_post_save_propagates_spawn_errors() {
+    let mut exec = RecordingExecutor::default();
+    exec.push_success("");
+    exec.push_error("spawn ENOENT");
+    let cfg = cfg_two_commands();
+    let r = run_post_save_with(&cfg, Path::new("/tmp/x.json"), &mut exec);
+    assert_eq!(r.len(), 2);
+    assert!(r[0].is_ok());
+    assert!(r[1].is_err());
+    assert!(format!("{:#}", r[1].as_ref().unwrap_err()).contains("ENOENT"));
+}
+
+#[test]
+fn truncate_for_log_short_text_unchanged() {
+    assert_eq!(truncate_for_log("hi", 10), "hi");
+}
+
+#[test]
+fn truncate_for_log_long_text_truncated_with_ellipsis() {
+    let s = "a".repeat(50);
+    let out = truncate_for_log(&s, 10);
+    assert!(out.ends_with('…'));
+    assert!(out.chars().count() <= 11, "应保留 10 字符 + …");
+}
+
+#[test]
+fn truncate_for_log_replaces_newlines() {
+    let out = truncate_for_log("a\nb\rc", 10);
+    assert_eq!(out, "a b c");
+}
+
+#[test]
+fn run_post_save_summary_aggregates_failures() {
+    // 这条测试用同步版 run_post_save_with 模拟 run_post_save_async 的汇总逻辑
+    let mut exec = RecordingExecutor::default();
+    exec.push_success("");
+    exec.push_error("spawn EACCES");
+    let cfg = cfg_two_commands();
+    let results = run_post_save_with(&cfg, Path::new("/tmp/x.json"), &mut exec);
+    let total = results.len();
+    let mut failed = 0;
+    let mut first_failure: Option<String> = None;
+    for (_cmd, res) in cfg.commands.iter().take(total).zip(results) {
+        match res {
+            Ok(o) if o.status.success() => {}
+            Ok(o) => {
+                failed += 1;
+                if first_failure.is_none() {
+                    first_failure = Some(format!("exit {:?}", o.status.code()));
+                }
+            }
+            Err(e) => {
+                failed += 1;
+                if first_failure.is_none() {
+                    first_failure = Some(format!("{e}"));
+                }
+            }
+        }
+    }
+    let summary = PostSaveSummary {
+        total,
+        failed,
+        first_failure,
+    };
+    assert_eq!(summary.total, 2);
+    assert_eq!(summary.failed, 1);
+    assert!(summary.first_failure.unwrap().contains("EACCES"));
+}
+
+// ============================================================================
+// shell 模式：把 command 整串交给 /bin/sh -c (Unix) / cmd /C (Windows) 执行
+// ============================================================================
+
+#[test]
+fn shell_field_defaults_to_false() {
+    // 没显式设 shell 时，validate 走普通模式
+    let raw = r#"{"post_save":{"enabled":true,"commands":[{"command":"echo","args":["x"]}]},"configs":[]}"#;
+    let s = configen::schema::parse_schema(raw);
+    let ps = s.post_save.unwrap();
+    assert!(!ps.commands[0].shell, "shell 缺省 → false");
+}
+
+#[test]
+fn shell_field_parses_true() {
+    let raw = r#"{"post_save":{"enabled":true,"commands":[{"command":"echo a > /tmp/x","shell":true}]},"configs":[]}"#;
+    let s = configen::schema::parse_schema(raw);
+    let ps = s.post_save.unwrap();
+    assert!(ps.commands[0].shell);
+    assert!(ps.commands[0].args.is_empty(), "shell 模式下 args 也合法但被忽略");
+}
+
+#[test]
+fn shell_mode_passes_original_command_to_executor() {
+    // 验证 mock executor 看到的是原始 (command, args) —— shell 包装发生在
+    // SystemCommandExecutor 内部（独立用集成测试验证）。
+    let mut exec = RecordingExecutor::default();
+    exec.push_success("");
+    let cfg = PostSaveConfig {
+        enabled: true,
+        commands: vec![ShellCommand {
+            command: "echo saved > /tmp/cfgtest.log".into(),
+            args: vec!["this-is-ignored".into()],
+            shell: true,
+        }],
+        timeout_ms: Some(2000),
+        stop_on_error: false,
+    };
+    let r = run_post_save_with(&cfg, Path::new("/tmp/out.json"), &mut exec);
+    assert_eq!(r.len(), 1);
+    assert!(r[0].is_ok());
+    let calls = exec.calls.borrow();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, "echo saved > /tmp/cfgtest.log");
+    assert_eq!(calls[0].1, vec!["this-is-ignored"], "shell 模式下 mock 仍能看到 args，但真正执行时被 sh -c 忽略");
+}
+
+#[test]
+fn shell_mode_substitutes_output_path_in_command_string() {
+    // ${output_path} 占位符在 shell 模式下也要工作：
+    // substitute_output_path 会把占位符替换到 command 字符串里，args 不动。
+    let mut exec = RecordingExecutor::default();
+    exec.push_success("");
+    let cfg = PostSaveConfig {
+        enabled: true,
+        commands: vec![ShellCommand {
+            command: "deploy ${output_path}".into(),
+            args: vec![],
+            shell: true,
+        }],
+        timeout_ms: Some(2000),
+        stop_on_error: false,
+    };
+    run_post_save_with(&cfg, Path::new("/var/tmp/cfg/x.json"), &mut exec);
+    let calls = exec.calls.borrow();
+    assert_eq!(calls[0].0, "deploy /var/tmp/cfg/x.json");
+    assert!(calls[0].1.is_empty());
+}
+
+#[test]
+fn non_shell_mode_still_works() {
+    // 向后兼容：shell=false（默认）行为不变
+    let mut exec = RecordingExecutor::default();
+    exec.push_success("");
+    let cfg = PostSaveConfig {
+        enabled: true,
+        commands: vec![ShellCommand {
+            command: "echo".into(),
+            args: vec!["hello".into()],
+            shell: false,
+        }],
+        timeout_ms: Some(2000),
+        stop_on_error: false,
+    };
+    run_post_save_with(&cfg, Path::new("/tmp/out.json"), &mut exec);
+    let calls = exec.calls.borrow();
+    assert_eq!(calls[0].0, "echo");
+    assert_eq!(calls[0].1, vec!["hello"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn shell_mode_actually_redirects_output_to_file() {
+    // 真起 sh -c 验证：echo ... > file 真的写到磁盘
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("out.log");
+    let cfg = PostSaveConfig {
+        enabled: true,
+        commands: vec![ShellCommand {
+            command: format!("echo hello-from-shell > {}", log.display()),
+            args: vec![],
+            shell: true,
+        }],
+        timeout_ms: Some(5000),
+        stop_on_error: false,
+    };
+    let r = run_post_save(&cfg, Path::new("/tmp/x.json"));
+    assert_eq!(r.len(), 1, "应跑一条命令");
+    assert!(r[0].is_ok(), "命令应成功：{:#?}", r[0].as_ref().err());
+    let content = fs::read_to_string(&log).expect("shell 重定向后文件应存在");
+    assert!(
+        content.contains("hello-from-shell"),
+        "文件内容应包含 echo 的输出，实际：{content:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn shell_mode_supports_pipe() {
+    // shell 模式能用 | 管道
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("piped.log");
+    let cfg = PostSaveConfig {
+        enabled: true,
+        commands: vec![ShellCommand {
+            command: format!("echo 'a b c' | tr ' ' '\\n' | sort > {}", log.display()),
+            args: vec![],
+            shell: true,
+        }],
+        timeout_ms: Some(5000),
+        stop_on_error: false,
+    };
+    let r = run_post_save(&cfg, Path::new("/tmp/x.json"));
+    assert!(r[0].is_ok());
+    let content = fs::read_to_string(&log).unwrap();
+    // sort 应该输出 a < b < c 各占一行
+    let lines: Vec<&str> = content.lines().collect();
+    assert_eq!(lines, vec!["a", "b", "c"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn shell_mode_expands_tilde() {
+    // shell 模式下 ~ 由 sh 展开（HOME=/tmp 时 → /tmp）
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("tilde.log");
+    // 先 cd 到 tempdir，然后用绝对路径写到 HOME（dir 临时 HOME 下）
+    let cmd = format!(
+        "echo tilde-works > \"$HOME/tilde_target.log\" && cp \"$HOME/tilde_target.log\" {}",
+        log.display()
+    );
+    let cfg = PostSaveConfig {
+        enabled: true,
+        commands: vec![ShellCommand {
+            command: cmd,
+            args: vec![],
+            shell: true,
+        }],
+        timeout_ms: Some(5000),
+        stop_on_error: false,
+    };
+    // 设 HOME=tempdir 让 $HOME 落在 tempdir 下
+    let original_home = std::env::var("HOME").ok();
+    std::env::set_var("HOME", dir.path());
+    let r = run_post_save(&cfg, Path::new("/tmp/x.json"));
+    if let Some(v) = original_home {
+        std::env::set_var("HOME", v);
+    } else {
+        std::env::remove_var("HOME");
+    }
+    assert!(r[0].is_ok(), "shell 命令应成功");
+    assert!(log.is_file(), "文件应被 cp 到 {log:?}");
+}

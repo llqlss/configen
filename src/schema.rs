@@ -107,6 +107,55 @@ pub struct WindowConfig {
     pub height: f32,
 }
 
+/// 单条 shell 命令
+///
+/// - **普通模式（`shell: false`，默认）**：`command` 是可执行文件路径
+///   （绝对路径 / 相对 CWD / `$PATH` 中的命令都行），`args` 是按顺序传入的参数列表
+///   （支持任意 Unicode，含空格等特殊字符不需要额外转义）。
+/// - **shell 模式（`shell: true`）**：把整个 `command` 字符串交给 shell 解释
+///   （Unix: `/bin/sh -c`；Windows: `cmd /C`）。此时 `args` 字段被忽略。
+///   shell 模式能用 `>` 重定向、`|` 管道、`&&` 串联、`~` 展开、glob 等 shell 功能，
+///   这些在普通模式下做不到（因为 `std::process::Command` 不解析 shell 语法）。
+///
+/// 两种模式下，args / command 里的 `${output_path}` 都会被替换为当前 output 文件的绝对路径。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShellCommand {
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// 设为 `true` 时：把 `command` 整串交给 shell 执行（Unix → `sh -c`，Windows → `cmd /C`）。
+    /// 此时 `args` 字段被忽略。
+    #[serde(default)]
+    pub shell: bool,
+}
+
+/// 保存成功后执行的 shell 命令集合
+///
+/// - `enabled`       ：总开关；缺省 false（不启用）。schema 里整段缺省也等同于禁用
+/// - `commands`      ：顺序执行的命令列表；任一失败后行为由 `stop_on_error` 决定
+/// - `timeout_ms`    ：单条命令的最大执行时间；None / 0 → DEFAULT_POST_SAVE_TIMEOUT_MS
+///   范围 [1, MAX_POST_SAVE_TIMEOUT_MS]；超出 → 静默回退默认
+/// - `stop_on_error` ：true 时遇到失败立刻停止后续命令；false（默认）继续跑
+///
+/// 注意：post_save 命令的执行结果独立于 save 本身——即使全部失败也不会回滚
+/// 已写入的 output 文件；UI 用 toast 提示哪条命令失败。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PostSaveConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub commands: Vec<ShellCommand>,
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub stop_on_error: bool,
+}
+
+/// 默认 post_save 单条命令超时（毫秒）
+pub const DEFAULT_POST_SAVE_TIMEOUT_MS: u64 = 30_000;
+/// post_save 单条命令超时上限（10 分钟）。超过视为非法 → 静默回退默认。
+pub const MAX_POST_SAVE_TIMEOUT_MS: u64 = 600_000;
+
 /// 保存模式：自动 / 手动
 ///
 /// - `Auto`  （默认）：控件变化 → 按 `auto_save_interval_ms` 节流自动写盘
@@ -157,6 +206,10 @@ pub struct ConfigSchema {
     /// File 菜单是否显示 "Open" 按钮（切换 output 路径）。None = 显示。
     #[serde(default)]
     pub show_open_button: Option<bool>,
+    /// 保存成功后执行的 shell 命令集合。None / 未启用 → 不执行任何命令。
+    /// 见 [`PostSaveConfig`]。
+    #[serde(default)]
+    pub post_save: Option<PostSaveConfig>,
     #[serde(default)]
     pub configs: Vec<ConfigItem>,
 }
@@ -239,6 +292,8 @@ pub fn default_schema() -> ConfigSchema {
             )
             .with_multiline_rows(4),  // 默认多行 4 行
         ],
+        // 默认不启用 post_save（用户显式配置后再执行 shell 命令）
+        post_save: None,
     }
 }
 
@@ -398,6 +453,44 @@ pub const DEFAULT_AUTO_SAVE_INTERVAL_MS: u64 = 150;
 /// 自动保存间隔最大允许值（60s）。超过视为非法 → 静默回退默认。
 pub const MAX_AUTO_SAVE_INTERVAL_MS: u64 = 60_000;
 
+/// 校验 PostSaveConfig：
+/// - `enabled == false` → 返回 None（按"未启用"处理）
+/// - `commands` 为空 → 返回 None（没东西可执行）
+/// - 每条命令的 `command` 必须非空（trim 后）；空命令会被丢弃
+/// - `timeout_ms` None / 0 / 越界 → DEFAULT_POST_SAVE_TIMEOUT_MS
+pub fn validate_post_save(p: Option<PostSaveConfig>) -> Option<PostSaveConfig> {
+    let cfg = p?;
+    if !cfg.enabled {
+        return None;
+    }
+    let commands: Vec<ShellCommand> = cfg
+        .commands
+        .into_iter()
+        .filter(|c| !c.command.trim().is_empty())
+        .collect();
+    if commands.is_empty() {
+        return None;
+    }
+    let timeout_ms = match cfg.timeout_ms {
+        None | Some(0) => DEFAULT_POST_SAVE_TIMEOUT_MS,
+        Some(n) if n > MAX_POST_SAVE_TIMEOUT_MS => DEFAULT_POST_SAVE_TIMEOUT_MS,
+        Some(n) => n,
+    };
+    Some(PostSaveConfig {
+        enabled: true,
+        commands,
+        timeout_ms: Some(timeout_ms),
+        stop_on_error: cfg.stop_on_error,
+    })
+}
+
+/// 解析后的 post_save 单条命令超时。保证 ≥ 1、≤ MAX_POST_SAVE_TIMEOUT_MS。
+pub fn effective_post_save_timeout_ms(p: &PostSaveConfig) -> u64 {
+    p.timeout_ms
+        .unwrap_or(DEFAULT_POST_SAVE_TIMEOUT_MS)
+        .clamp(1, MAX_POST_SAVE_TIMEOUT_MS)
+}
+
 /// 校验 OutputConfig；path 必须非空；同时展开 `~`。
 ///  - `save_mode` 缺省 → Auto
 ///  - `auto_save_interval_ms` None / 0 / 越界 → DEFAULT_AUTO_SAVE_INTERVAL_MS
@@ -477,6 +570,7 @@ pub fn parse_schema_with_warnings(
     };
     schema.window = Some(validate_window(schema.window));
     schema.output = validate_output(schema.output);
+    schema.post_save = validate_post_save(schema.post_save);
     schema.configs.retain(|item| match validate_item(item) {
         Ok(()) => true,
         Err(err) => {
