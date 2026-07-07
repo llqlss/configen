@@ -7,8 +7,21 @@
 # 当前配置:把 macOS 的链接器从系统 ld 换成 LLD(LLVM linker)
 #   加速:链接阶段 -50%+(实测从 ~2s → <1s),零体积代价
 #   安装:brew install lld
-#   兼容:lld 未装时 cargo 不会自动回退 —— 会报 linker not found
+#   兼容:lld/clang 未装时 cargo 不会自动回退 —— 会报 linker not found
 #         此时要么 brew install lld,要么临时删掉这个文件
+#
+# ── 为什么用 clang 当链接"驱动",而不是直接用 ld.lld? ────────────────────
+# 直接 `linker = "ld.lld"` 在 macOS 上会立刻报:
+#   ld.lld: error: unable to find library -lSystem
+#   ld.lld: error: cannot open <MacOSX.sdk>: Is a directory
+#
+# 原因:lld 是 LLVM 出的,不懂 Apple SDK 布局;系统 ld (ld64) 才是 Apple
+# 自家的,知道怎么从 Xcode SDK 找 libSystem / libc / libiconv 这些 .tbd
+#
+# 修法:让 clang 当"包工头" —— rustc 调 clang,clang 自己补 SDK 路径,
+# 然后 clang 内部通过 `-fuse-ld=lld` 把活儿派给 ld.lld。
+# 最终链接器还是 lld(性能优势保留),但 SDK 路径由 clang 注入。
+# 这是 LLVM/Apple/Rust 社区通用的 macOS + lld 配方。
 #
 # 为什么用 lld 而不是 zld?
 #   - zld 不在 Homebrew 公式库(brew install zld 会报 "No available formula")
@@ -18,11 +31,13 @@
 
 # Apple Silicon(arm64) —— 当前开发机
 [target.aarch64-apple-darwin]
-linker = "ld.lld"
+linker = "clang"
+rustflags = ["-C", "link-arg=-fuse-ld=lld"]
 
 # Intel Mac(x86_64) —— 给同项目跨机器开发兜底(本机是 arm64 时本节不生效)
 [target.x86_64-apple-darwin]
-linker = "ld.lld"
+linker = "clang"
+rustflags = ["-C", "link-arg=-fuse-ld=lld"]
 
 # 注:这里只覆盖 darwin target,因为:
 #   - 项目本身 macOS-only(osx_minimum_system_version = "10.15")
