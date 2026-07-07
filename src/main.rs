@@ -53,7 +53,13 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([size.width as f32, size.height as f32])
-            .with_title(title),
+            .with_title(title)
+            // ⚠️ 必须显式设 IconData::default(),否则 eframe 会用内嵌的 egui 蓝 e
+            // 调用 NSApplication.setApplicationIconImage,覆盖掉 .app 自带的 icon.icns。
+            // 设为 default 后,eframe 内部转成 None,跳过覆盖 → macOS 走
+            // Contents/Resources/icon.icns(Dock/cmd+Tab 显示我们自己设的图标)。
+            // 证据:eframe-0.34.3/src/native/app_icon.rs:16-22 + epi.rs:328
+            .with_icon(eframe::egui::IconData::default()),
         ..Default::default()
     };
 
