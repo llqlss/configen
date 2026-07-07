@@ -12,21 +12,18 @@
 #   - directories 6（解析 ~/configen 这种路径）
 #   - font-kit（fallback 用；启动期 macOS 走硬编码 STHeiti 快速路径，失败时回退）
 #
-# 体积优化路线图(macOS arm64 实测,参考 json_egui):
-#   ┌──────────────────────────────────────┬──────────┐
-#   │ 配置                                 │ .app 大小 │
-#   ├──────────────────────────────────────┼──────────┤
-#   │ 1. baseline (默认 release)            │ ~14 MB   │
-#   │ 2. + LTO/strip/opt=s/panic=abort     │ ~7 MB    │
-#   │ 3. + 关 eframe/default_fonts         │ ~5 MB    │
-#   │ 4. + wgpu → glow(本次提交)           │ ~4.8 MB  │ ← 当前
-#   └──────────────────────────────────────┴──────────┘
+# 体积优化路线图（macOS arm64 实测，参考 json_egui）：
+#   ┌──────────────────────────────┬──────────┐
+#   │ 配置                         │ 大小     │
+#   ├──────────────────────────────┼──────────┤
+#   │ 1. baseline (默认 release)    │ ~14 MB   │
+#   │ 2. + LTO/strip/opt=s/panic=abort │ ~7 MB │  ← 当前 Cargo.toml 启用
+#   └──────────────────────────────┴──────────┘
 #
-# 关键决策(本提交):
-#   - eframe/egui 均 `default-features = false`,只显式启用 `glow`
-#   - 砍掉:wgpu 后端(~4 MB naga+wgpu-core)、accesskit、wayland/x11、web_screen_reader
-#   - 字体:本项目自己走 STHeiti fast path + Apple Symbols.ttf(replacement_face role)
-#   - opt-in 用法:`cargo build --features default-fonts` 恢复 egui 内置字体
+# 进一步优化（**未启用**，可按需打开）：
+#   - 关 `eframe/default_fonts` 省 ~3 MB（需自己注册字体；本项目已用 STHeiti fast path 满足）
+#   - 关 `accesskit`（无障碍适配，桌面配置编辑器用不到）
+#   - 关 `wayland/x11`（Linux 桌面协议，macOS only 项目不需要）
 # =============================================================================
 
 [package]
@@ -42,41 +39,9 @@ keywords = ["config", "editor", "gui", "egui", "json"]
 categories = ["config", "gui", "command-line-utilities"]
 authors = ["llq <llq@example.com>"]
 
-# =============================================================================
-# [features] —— 切换"是否自带字体"
-# -----------------------------------------------------------------------------
-# `default-fonts` off(默认):eframe 不打包内置字体,~3 MB 节省。本项目自己用
-#   `src/fonts::install_cjk` 注册 macOS 系统字体(STHeiti / PingFang SC 兜底)。
-# `default-fonts` on(`cargo build --features default-fonts`):恢复 egui 内置字体,
-#   体积 +3 MB,但跨环境一致(CI / 沙盒 / 其他 macOS 版本字体行为一致)。
-#
-# 注:`default-fonts` 也可写成 `default = ["default-fonts"]` 一键切换默认行为 —— 但
-# 本项目走体积优先路线,故意默认关掉,需要的人显式 opt-in。
-# =============================================================================
-[features]
-# 同时打开 eframe 和 egui 两边的 default_fonts —— 单独开一个会留下另一个的残影
-# (egui 默认 features 还包含 default_fonts,会绕过 eframe 路径把字体重新塞回去)
-default-fonts = ["eframe/default_fonts", "egui/default_fonts"]
-
 [dependencies]
-# eframe 体积优化：default-features=false 关掉全部默认(wgpu/accesskit/default_fonts/wayland/x11),
-# 只显式启用 glow(OpenGL 后端,macOS 系统自带,~1MB)。
-#   - wgpu 后端 → naga + Metal/Vulkan/DX12 ~4 MB → 砍
-#   - accesskit → 屏幕阅读器 ~0.3 MB → 砍
-#   - wayland/x11 → Linux 桌面协议 → 砍(macOS only)
-#   - web_screen_reader → wasm 屏幕阅读器 → 砍(desktop only)
-#   - default_fonts → egui 内置 ~3 MB 字体 → 砍(本项目 src/fonts.rs 走 STHeiti fast path)
-# 注:去掉 wgpu/winit 后,cargo 会自动把 `wgpu-core` / `naga` 等 ~4MB 的依赖树整个断开。
-eframe = { version = "0.35", default-features = false, features = [
-    "glow",
-    # 注:feature 名不能含 "/" —— "winit/default" 必须显式声明 eframe 是否把 winit 的
-    # default feature 透出来,而 eframe 0.35 没有,所以这里不列。eframe 的 `glow` feature
-    # 内部已通过 `dep:glutin-winit` 引入 winit(由 glutin-winit 自己控制 features),
-    # macOS 上不需要 additional winit features。
-] }
-# egui 同样 default-features=false —— egui 自己默认开 `default_fonts` (3MB 内置字体),
-# 通过本 crate 的 [features] 表条件启用(与 eframe 联动,见下)。
-egui = { version = "0.35", default-features = false }
+eframe = "0.35"
+egui = "0.35"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.150", features = ["preserve_order"] }
 rfd = "0.17"
