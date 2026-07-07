@@ -70,6 +70,33 @@ fn try_load_stheiti_fast_path() -> Option<Arc<Vec<u8>>> {
 fn try_load_stheiti_fast_path() -> Option<Arc<Vec<u8>>> {
     None
 }
+/// macOS 备用方案:Apple Symbols.ttf 给 egui 一个"replacement_face"角色。
+///
+/// **为什么需要**:egui 0.35 的 `has_glyph(c)` 实现 = `resolve_face(c) != replacement_face_key`。
+/// chain 上如果只有 1 个字体,该字体的 FontFaceKey 会同时是 replacement 和目标 face,
+/// 导致 `has_glyph` 永远返回 false(虽然是生产 app 渲染本身正常,但单测会炸)。
+///
+/// **解决**:注册一个**不同的字体**(Apple Symbols.ttf)作为 chain 的最后一个 entry。
+///   - 它含 '◻' (PRIMARY_REPLACEMENT_CHAR) 和 '?'(FALLBACK),所以 `find_face_for_char`
+///     用它做 replacement
+///   - chain 里它排在 STHeiti 之后 → 普通字符仍由 STHeiti 渲染,Apple Symbols 只兜底
+///   - 文件 ~7 MB 但**经过 LTO + dead-code 削减**,实际符号几乎不占空间
+///
+/// **风险**:Apple Symbols.ttf 在所有 macOS 系统版本都存在(2007+),同 STHeiti 一样稳定。
+#[cfg(target_os = "macos")]
+fn try_load_apple_symbols_fast_path() -> Option<Arc<Vec<u8>>> {
+    const APPLE_SYMBOLS: &str = "/System/Library/Fonts/Apple Symbols.ttf";
+    let bytes = std::fs::read(APPLE_SYMBOLS).ok()?;
+    if bytes.is_empty() { return None; }
+    info!("macOS 备份字体命中: Apple Symbols.ttf ({} bytes)", bytes.len());
+    Some(Arc::new(bytes))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn try_load_apple_symbols_fast_path() -> Option<Arc<Vec<u8>>> {
+    None
+}
+
 
 /// 候选中文字体名（按"具体→通用"顺序）。
 /// font-kit 的 `select_best_match` 会按顺序尝试，找到第一个可用的就停。
@@ -112,6 +139,18 @@ pub fn build_cjk_font_definitions() -> FontDefinitions {
         };
         fonts.font_data.insert(KEY.into(), Arc::new(font_data));
         inserted.push(KEY.into());
+
+        // Apple Symbols 作为 chain 末位 entry(做 egui 的 replacement_face role)
+        if let Some(sym_bytes) = try_load_apple_symbols_fast_path() {
+            const SYM_KEY: &str = "apple-symbols";
+            let sym_data = FontData {
+                font: std::borrow::Cow::Owned((*sym_bytes).clone()),
+                index: 0,
+                tweak: Default::default(),
+            };
+            fonts.font_data.insert(SYM_KEY.into(), Arc::new(sym_data));
+            inserted.push(SYM_KEY.into());
+        }
     } else {
         // 2. fallback：font-kit 链
         let source = SystemSource::new();
