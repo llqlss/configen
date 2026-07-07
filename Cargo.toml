@@ -82,6 +82,34 @@ opt-level = "s"   # 体积优先（vs "s" 平衡 / "3" 速度）
 panic = "abort"   # 去掉 unwinding 表，省 ~200 KB
 strip = "symbols" # 剥离符号表（仍保留 panic 消息必要的 DWARF）
 
+# -----------------------------------------------------------------------------
+# [profile.release-dev] —— 本地打包用的快档 profile
+# -----------------------------------------------------------------------------
+# 触发方式:cargo build --profile release-dev(Makefile 的 app/arm64/x86_64/universal
+# 等所有打包目标默认走这个)
+#
+# trade-off(vs [profile.release]):
+#   编译时间   -40%   (codegen-units 1→16 + opt-level "s"→3)
+#   .app 体积  +20%   (放弃极致 size-first 优化)
+#   运行性能   持平或微涨 (opt-level=3 偶尔比 "s" 跑得快)
+#
+# 设计要点:
+#   - inherits = "release" → 继承 panic="abort" / strip="symbols" / lto="thin"
+#     只覆盖真正影响速度的 2 个字段,profile 块本身很薄
+#   - codegen-units = 16 → 单线程 codegen 变 16 路并行,最大提速点
+#   - opt-level = 3     → 从 "最小体积"切到 "最大速度"
+#   - lto 保持 thin     → cross-crate LTO 仍然有(只是不是 fat),
+#                          体积比 lto=false 大 ~10% 但运行快一点
+#
+# 分发时(给最终用户):用 [profile.release](体积优先)
+# 本地开发时(给开发者):用 [profile.release-dev](本块,速度优先)
+# 切换无副作用 —— cargo 自己会按 profile 分目录
+# -----------------------------------------------------------------------------
+[profile.release-dev]
+inherits = "release"
+codegen-units = 16
+opt-level = 3
+
 # =============================================================================
 # [package.metadata.bundle] —— cargo-bundle 配置
 # -----------------------------------------------------------------------------

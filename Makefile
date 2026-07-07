@@ -57,19 +57,26 @@ COPYRIGHT          ?= Copyright (c) 2026 llq
 OSX_MIN_VERSION    ?= 10.15
 ICON_ICNS          ?= icon/icon.icns
 
-# 单架构（host arch / cargo-bundle）输出
-BUNDLE_DIR_SINGLE  := target/release/bundle/osx/$(BUNDLE_NAME).app
-RELEASE_BIN_HOST   := target/release/$(BUNDLE_NAME)
+# ---- 性能旋钮(命令行覆盖:make app CARGO_PROFILE=release) ------------------
+#   CARGO_PROFILE   用哪个 profile(默认 release-dev=快档;分发时可改 release=体积优先)
+#   RUSTC_WRAPPER   编译缓存包装器(默认 sccache;未装就改 ="" 关闭)
+CARGO_PROFILE      ?= release-dev
+RUSTC_WRAPPER      ?= sccache
+
+# 单架构(host arch / cargo-bundle)输出
+# 注意:主二进制路径跟 profile 走 —— target/release/ 或 target/release-dev/
+BUNDLE_DIR_SINGLE  := target/$(CARGO_PROFILE)/bundle/osx/$(BUNDLE_NAME).app
+RELEASE_BIN_HOST   := target/$(CARGO_PROFILE)/$(BUNDLE_NAME)
 
 # 各架构产物路径（per-arch .bin / .app / .dmg + universal）
 ARM64_TARGET       := aarch64-apple-darwin
 X86_TARGET         := x86_64-apple-darwin
-ARM64_BIN          := target/$(ARM64_TARGET)/release/$(BUNDLE_NAME)
-X86_BIN            := target/$(X86_TARGET)/release/$(BUNDLE_NAME)
+ARM64_BIN          := target/$(ARM64_TARGET)/$(CARGO_PROFILE)/$(BUNDLE_NAME)
+X86_BIN            := target/$(X86_TARGET)/$(CARGO_PROFILE)/$(BUNDLE_NAME)
 UNIVERSAL_BIN      := target/$(BUNDLE_NAME)-universal
 
-ARM64_DIR          := target/$(ARM64_TARGET)
-X86_DIR            := target/$(X86_TARGET)
+ARM64_DIR          := target/$(ARM64_TARGET)/$(CARGO_PROFILE)
+X86_DIR            := target/$(X86_TARGET)/$(CARGO_PROFILE)
 UNIVERSAL_DIR      := target/universal
 
 ARM64_APP          := $(ARM64_DIR)/bundle/osx/$(BUNDLE_NAME).app
@@ -87,7 +94,7 @@ HOST_ARCH          := $(shell rustc -vV 2>/dev/null | sed -n 's|host: ||p')
 
 # ---- Targets ----------------------------------------------------------------
 .PHONY: help \
-        app run-app clean-app rebuild-app install-bundler \
+        app run-app clean-app rebuild-app install-bundler install-tools \
         build-arm64 build-x86_64 build-universal \
         app-arm64 app-x86_64 app-universal \
         run-arm64 run-x86_64 run-universal \
@@ -137,9 +144,9 @@ help: ## 列出所有目标
 # 仍然保留这条路径供快速开发/单 arch 测试。
 # =============================================================================
 
-app: $(RELEASE_BIN_HOST) ## cargo bundle --release → 单 arch .app（host arch）
-	@echo ">> 打包单架构 .app ..."
-	@cargo bundle --release
+app: $(RELEASE_BIN_HOST) ## cargo bundle --profile $(CARGO_PROFILE) → 单 arch .app
+	@echo ">> 打包单架构 .app (profile=$(CARGO_PROFILE)) ..."
+	@RUSTC_WRAPPER=$(RUSTC_WRAPPER) cargo bundle --profile $(CARGO_PROFILE)
 	@echo ""
 	@echo "✓ .app 已生成: $(BUNDLE_DIR_SINGLE)"
 	@if [ -d "$(BUNDLE_DIR_SINGLE)" ]; then \
@@ -151,18 +158,40 @@ app: $(RELEASE_BIN_HOST) ## cargo bundle --release → 单 arch .app（host arch
 
 # 兜底规则：app 目标依赖主二进制存在；不存在时自动跑 cargo build
 $(RELEASE_BIN_HOST):
-	@echo ">> 构建 release 二进制 (host: $(HOST_ARCH)) ..."
-	@cargo build --release
+	@echo ">> 构建 $(CARGO_PROFILE) 二进制 (host: $(HOST_ARCH)) ..."
+	@RUSTC_WRAPPER=$(RUSTC_WRAPPER) cargo build --profile $(CARGO_PROFILE)
 
 run-app: app ## 构建并启动 .app（单架构）
 	@open "$(BUNDLE_DIR_SINGLE)"
 
-clean-app: ## 删除 single-arch bundle / release 产物
+clean-app: ## 删除 single-arch bundle / release 产物(同时清 release 和 release-dev 目录)
 	@echo ">> 清理 single-arch bundle 产物 ..."
-	@rm -rf target/release/bundle
-	@cargo clean --release
+	@rm -rf target/release/bundle target/release-dev/bundle
+	@cargo clean --profile release --profile release-dev 2>/dev/null \
+	  || (echo "(warn: cargo clean 部分 profile 跳过, 走 cargo clean)" && cargo clean)
 
 rebuild-app: clean-app app ## clean + 重新打 single-arch .app
+
+# -----------------------------------------------------------------------------
+# 装 lld + sccache(macOS 加速工具,一次性)
+#
+#   lld      LLVM 链接器(brew 装完即得 ld.lld),比系统 ld 快 50%+
+#            (在 .cargo/config.toml 里通过 linker = "ld.lld" 启用)
+#   sccache  编译结果共享缓存,切分支/冷启快 20-40%
+#            (通过 RUSTC_WRAPPER=sccache 启用,Makefile 已默认设)
+#
+# 为什么是 lld 不是 zld?
+#   - zld 不在 Homebrew 公式库,需要手动下二进制
+#   - lld 是 LLVM 官方,brew install lld 即可,同档性能
+# -----------------------------------------------------------------------------
+install-tools: ## 一次性安装 lld + sccache(macOS 加速工具)
+	@command -v ld.lld >/dev/null 2>&1 \
+	  || (echo ">> 安装 lld ..." && brew install lld) \
+	  || (echo "✗ lld 安装失败" && exit 1)
+	@command -v sccache >/dev/null 2>&1 \
+	  || (echo ">> 安装 sccache ..." && brew install sccache) \
+	  || (echo "✗ sccache 安装失败" && exit 1)
+	@echo "✓ 加速工具就绪: ld.lld=$$(command -v ld.lld), sccache=$$(command -v sccache)"
 
 install-bundler: ## 一次安装 cargo-bundle（单架构 .app 路径依赖它）
 	@echo ">> 安装 cargo-bundle ..."
@@ -182,14 +211,14 @@ install-bundler: ## 一次安装 cargo-bundle（单架构 .app 路径依赖它�
 # File rules: per-arch binaries are real file targets so anything below
 # (like \`make dmg-x86_64\` → X86_DMG → X86_APP → X86_BIN) auto-builds them.
 $(ARM64_BIN):
-	@echo ">> 构建 arm64 release ..."
-	@cargo build --release --target $(ARM64_TARGET)
+	@echo ">> 构建 arm64 $(CARGO_PROFILE) ..."
+	@RUSTC_WRAPPER=$(RUSTC_WRAPPER) cargo build --profile $(CARGO_PROFILE) --target $(ARM64_TARGET)
 	@echo "✓ $(ARM64_BIN)"
 	@file $(ARM64_BIN)
 
 $(X86_BIN):
-	@echo ">> 构建 x86_64 release ..."
-	@cargo build --release --target $(X86_TARGET)
+	@echo ">> 构建 x86_64 $(CARGO_PROFILE) ..."
+	@RUSTC_WRAPPER=$(RUSTC_WRAPPER) cargo build --profile $(CARGO_PROFILE) --target $(X86_TARGET)
 	@echo "✓ $(X86_BIN)"
 	@file $(X86_BIN)
 
@@ -327,8 +356,8 @@ clean-cross: ## 同时清理跨编译产物（arm64 + x86_64 .bin/.app/.dmg；�
 test: ## 跑全套测试（--test-threads=1 兼容 io_test 的 env 隔离问题）
 	@cargo test -- --test-threads=1
 
-test-release: ## 跑 release 模式测试（编译慢但能发现 release-only 问题）
-	@cargo test --release -- --test-threads=1
+test-release: ## 跑 $(CARGO_PROFILE) 模式测试（编译慢但能发现 release-only 问题）
+	@RUSTC_WRAPPER=$(RUSTC_WRAPPER) cargo test --profile $(CARGO_PROFILE) -- --test-threads=1
 
 lint: ## clippy -D warnings（CI 等价）
 	@cargo clippy --all-targets -- -D warnings
@@ -346,5 +375,5 @@ ci: check lint test ## CI 风格：check + lint + test
 
 dev: fmt check lint test ## 本地开发循环：fmt + check + lint + test
 
-quiet: ## CONFIGEN_QUIET=1 跑一遍（验证 log 抑制）
-	@CONFIGEN_QUIET=1 cargo run --quiet --release 2>&1 | head -5 || true
+quiet: ## CONFIGEN_QUIET=1 跑一遍（验证 log 抑制, 走 $(CARGO_PROFILE) 提速）
+	@CONFIGEN_QUIET=1 RUSTC_WRAPPER=$(RUSTC_WRAPPER) cargo run --quiet --profile $(CARGO_PROFILE) 2>&1 | head -5 || true

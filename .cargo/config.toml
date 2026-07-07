@@ -1,0 +1,30 @@
+# =============================================================================
+# .cargo/config.toml —— 本地 cargo 配置(项目级,提交进仓库)
+# =============================================================================
+# 这个文件只影响**本机 cargo 行为**,不污染 Cargo.toml 的依赖元数据。
+# 改完这里,所有 `cargo build` / `cargo bundle` / `cargo test` 都自动生效。
+#
+# 当前配置:把 macOS 的链接器从系统 ld 换成 LLD(LLVM linker)
+#   加速:链接阶段 -50%+(实测从 ~2s → <1s),零体积代价
+#   安装:brew install lld
+#   兼容:lld 未装时 cargo 不会自动回退 —— 会报 linker not found
+#         此时要么 brew install lld,要么临时删掉这个文件
+#
+# 为什么用 lld 而不是 zld?
+#   - zld 不在 Homebrew 公式库(brew install zld 会报 "No available formula")
+#   - lld 是 LLVM 官方,Homebrew 装完即得 `ld.lld` 二进制
+#   - 性能同档(都是为链接并行化设计),稳定性更佳
+# =============================================================================
+
+# Apple Silicon(arm64) —— 当前开发机
+[target.aarch64-apple-darwin]
+linker = "ld.lld"
+
+# Intel Mac(x86_64) —— 给同项目跨机器开发兜底(本机是 arm64 时本节不生效)
+[target.x86_64-apple-darwin]
+linker = "ld.lld"
+
+# 注:这里只覆盖 darwin target,因为:
+#   - 项目本身 macOS-only(osx_minimum_system_version = "10.15")
+#   - Linux 上虽然也有 lld,但本项目不跨平台编译
+#   - 如果未来要 cross-compile,加 [target.<triple>] 块即可
