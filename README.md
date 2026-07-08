@@ -36,9 +36,8 @@ JSON 驱动的桌面配置编辑器（Rust + egui）。读取 `schema.json` 动�
 
 ## 运行
 
-```bash
-cargo run --release
-```
+推荐用 `make run-app`(host arch 一键 .app + open,走 sccache 缓存);
+手动 `cargo run` 也走 sccache——所有 cargo 子命令自动享受编译缓存。
 
 启动时按下列顺序查找 `schema.json`：
 
@@ -48,6 +47,24 @@ cargo run --release
 4. `~/configen/schema.json`
 
 全部未找到或解析失败 → 使用内置默认 schema（与 `schema.example.json` 模版一致：5 种类型 + 自定义窗口 + output 路径）。
+
+## 常用工作流
+
+所有命令都走 sccache 编译缓存(配置在 `.cargo/config.toml` 的 `[build].rustc-wrapper`),
+**手动 `cargo` 和 `make` 同样享受缓存**;sccache 未装时 cargo 自动降级,不会卡构建。
+
+| 场景 | 命令 | 说明 |
+|------|------|------|
+| 日常开发 | `make dev` | fmt + check + lint + test(提交前跑一次) |
+| 跑应用(host arch)| `make run-app` | 编译 + cargo-bundle + open,最快路径 |
+| 跑应用(开发模式)| `cargo run` | 手动 `cargo`,**也走 sccache** |
+| 测体积/性能 | `cargo build --release` | 走 `[profile.release]`(size-first, ~7 MB) |
+| 单 arch 打包 | `make app-arm64` / `make app-x86_64` | 仅本地测试用 |
+| 发布(推荐)| `make release` | = `make release-universal`,胖二进制 .app + .dmg |
+| 清空构建 | `make clean-all` | 删 target/,下次重建走 sccache 秒过 |
+| 全部 help | `make help` | 列出所有 make 目标 |
+
+完整发布流程、双架构 lipo 合成、.dmg 打包等见 [打包成 macOS APP](#打包成-macos-app) 一节。
 
 ## Schema 格式
 

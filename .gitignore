@@ -7,3 +7,7 @@ config.json
 
 
 /tmp
+# 历史备份目录(之前的 R3 调试残留)
+/.bk/
+# macOS 文件系统元数据
+.DS_Store

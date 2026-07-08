@@ -40,6 +40,7 @@
 #     make clean-x86_64        删 x86_64 产物
 #     make clean-universal     删 universal 产物
 #     make clean-cross         删 arm64 + x86_64（保留 universal）
+#     make clean-all         清空 target/ 全部产物（debug + release + release-dev + 各跨编译 target/）
 #
 #   ---- 开发循环 ----
 #     make test / test-release / lint / fmt / fmt-check / check / ci / dev / quiet
@@ -57,11 +58,10 @@ COPYRIGHT          ?= Copyright (c) 2026 llq
 OSX_MIN_VERSION    ?= 10.15
 ICON_ICNS          ?= icon/icon.icns
 
-# ---- 性能旋钮(命令行覆盖:make app CARGO_PROFILE=release) ------------------
+# ---- 性能旋钮(命令行覆盖:make app CARGO_PROFILE=release) --------------------
 #   CARGO_PROFILE   用哪个 profile(默认 release-dev=快档;分发时可改 release=体积优先)
-#   RUSTC_WRAPPER   编译缓存包装器(默认 sccache;未装就改 ="" 关闭)
+#   注:编译缓存(sccache)已下沉到 .cargo/config.toml [build].rustc-wrapper,不在这里
 CARGO_PROFILE      ?= release-dev
-RUSTC_WRAPPER      ?= sccache
 
 # 单架构(host arch / cargo-bundle)输出
 # 注意:主二进制路径跟 profile 走 —— target/release/ 或 target/release-dev/
@@ -100,7 +100,7 @@ HOST_ARCH          := $(shell rustc -vV 2>/dev/null | sed -n 's|host: ||p')
         run-arm64 run-x86_64 run-universal \
         dmg-arm64 dmg-x86_64 dmg-universal \
         release-arm64 release-x86_64 release-universal release \
-        clean-arm64 clean-x86_64 clean-universal \
+        clean-arm64 clean-x86_64 clean-universal clean-cross clean-all \
         test test-release lint fmt fmt-check check ci dev quiet
 
 help: ## 列出所有目标
@@ -132,6 +132,7 @@ help: ## 列出所有目标
 	@echo "  make clean-arm64       删 arm64 产物"
 	@echo "  make clean-x86_64      删 x86_64 产物"
 	@echo "  make clean-universal   删 universal 产物"
+	@echo "  make clean-all         清空 target/（下次重建走 sccache 秒过）"
 	@echo "  make clean-cross       删 arm64 + x86_64（保留 universal）"
 	@echo ""
 	@echo "开发循环:"
@@ -146,7 +147,7 @@ help: ## 列出所有目标
 
 app: $(RELEASE_BIN_HOST) ## cargo bundle --profile $(CARGO_PROFILE) → 单 arch .app
 	@echo ">> 打包单架构 .app (profile=$(CARGO_PROFILE)) ..."
-	@RUSTC_WRAPPER=$(RUSTC_WRAPPER) cargo bundle --profile $(CARGO_PROFILE)
+	@cargo bundle --profile $(CARGO_PROFILE)
 	@echo ""
 	@echo "✓ .app 已生成: $(BUNDLE_DIR_SINGLE)"
 	@if [ -d "$(BUNDLE_DIR_SINGLE)" ]; then \
@@ -159,7 +160,7 @@ app: $(RELEASE_BIN_HOST) ## cargo bundle --profile $(CARGO_PROFILE) → 单 arch
 # 兜底规则：app 目标依赖主二进制存在；不存在时自动跑 cargo build
 $(RELEASE_BIN_HOST):
 	@echo ">> 构建 $(CARGO_PROFILE) 二进制 (host: $(HOST_ARCH)) ..."
-	@RUSTC_WRAPPER=$(RUSTC_WRAPPER) cargo build --profile $(CARGO_PROFILE)
+	@cargo build --profile $(CARGO_PROFILE)
 
 run-app: app ## 构建并启动 .app（单架构）
 	@open "$(BUNDLE_DIR_SINGLE)"
@@ -178,7 +179,7 @@ rebuild-app: clean-app app ## clean + 重新打 single-arch .app
 #   lld      LLVM 链接器(brew 装完即得 ld.lld),比系统 ld 快 50%+
 #            (在 .cargo/config.toml 里通过 linker = "ld.lld" 启用)
 #   sccache  编译结果共享缓存,切分支/冷启快 20-40%
-#            (通过 RUSTC_WRAPPER=sccache 启用,Makefile 已默认设)
+#            (在 .cargo/config.toml 的 [build].rustc-wrapper 启用,所有 cargo 子命令自动生效)
 #
 # 为什么是 lld 不是 zld?
 #   - zld 不在 Homebrew 公式库,需要手动下二进制
@@ -212,13 +213,13 @@ install-bundler: ## 一次安装 cargo-bundle（单架构 .app 路径依赖它�
 # (like \`make dmg-x86_64\` → X86_DMG → X86_APP → X86_BIN) auto-builds them.
 $(ARM64_BIN):
 	@echo ">> 构建 arm64 $(CARGO_PROFILE) ..."
-	@RUSTC_WRAPPER=$(RUSTC_WRAPPER) cargo build --profile $(CARGO_PROFILE) --target $(ARM64_TARGET)
+	@cargo build --profile $(CARGO_PROFILE) --target $(ARM64_TARGET)
 	@echo "✓ $(ARM64_BIN)"
 	@file $(ARM64_BIN)
 
 $(X86_BIN):
 	@echo ">> 构建 x86_64 $(CARGO_PROFILE) ..."
-	@RUSTC_WRAPPER=$(RUSTC_WRAPPER) cargo build --profile $(CARGO_PROFILE) --target $(X86_TARGET)
+	@cargo build --profile $(CARGO_PROFILE) --target $(X86_TARGET)
 	@echo "✓ $(X86_BIN)"
 	@file $(X86_BIN)
 
@@ -349,6 +350,11 @@ clean-cross: ## 同时清理跨编译产物（arm64 + x86_64 .bin/.app/.dmg；�
 	@$(MAKE) clean-arm64
 	@$(MAKE) clean-x86_64
 
+clean-all: ## 清空 target/ 全部产物（debug + release + release-dev + 跨编译 target/）
+	@echo ">> 清理 target/ 全部产物 ..."
+	@rm -rf target/
+	@echo "✓ target/ 已清空（下次 cargo 重建会走 sccache 增量）"
+
 # =============================================================================
 # 辅助目标：测试 / lint / fmt（开发循环）
 # =============================================================================
@@ -357,7 +363,7 @@ test: ## 跑全套测试（--test-threads=1 兼容 io_test 的 env 隔离问题�
 	@cargo test -- --test-threads=1
 
 test-release: ## 跑 $(CARGO_PROFILE) 模式测试（编译慢但能发现 release-only 问题）
-	@RUSTC_WRAPPER=$(RUSTC_WRAPPER) cargo test --profile $(CARGO_PROFILE) -- --test-threads=1
+	@cargo test --profile $(CARGO_PROFILE) -- --test-threads=1
 
 lint: ## clippy -D warnings（CI 等价）
 	@cargo clippy --all-targets -- -D warnings
@@ -376,4 +382,4 @@ ci: check lint test ## CI 风格：check + lint + test
 dev: fmt check lint test ## 本地开发循环：fmt + check + lint + test
 
 quiet: ## CONFIGEN_QUIET=1 跑一遍（验证 log 抑制, 走 $(CARGO_PROFILE) 提速）
-	@CONFIGEN_QUIET=1 RUSTC_WRAPPER=$(RUSTC_WRAPPER) cargo run --quiet --profile $(CARGO_PROFILE) 2>&1 | head -5 || true
+	@CONFIGEN_QUIET=1 cargo run --quiet --profile $(CARGO_PROFILE) 2>&1 | head -5 || true

@@ -29,6 +29,26 @@
 #   - 性能同档(都是为链接并行化设计),稳定性更佳
 # =============================================================================
 
+# =============================================================================
+# [build] —— 编译缓存(sccache)
+# -----------------------------------------------------------------------------
+# 把 sccache 装为 rustc 的 wrapper —— **所有** cargo 子命令(build/test/check/
+# bundle)都自动走 sccache 缓存,无需在 shell rc 里 export RUSTC_WRAPPER,也不用
+# 在 Makefile 每个 recipe 里手写。
+#
+# 命中逻辑:sccache 用 (crate metadata hash + rustc version + 编译参数) 做 key,
+# 第二次编译**秒过**(增量场景 5x~20x)。
+#
+# 自动降级:sccache 0.5+ 检测到自身未在 PATH 中时,cargo 不会报错 —— 会打印一行
+# warning 然后**直接调 rustc**(相当于 wrapper 不存在)。所以在没装 sccache 的
+# 机器上(比如 CI runner)这个配置是 no-op,不会卡构建。
+#
+# 装:brew install sccache
+# 验证:sccache --show-stats
+# =============================================================================
+[build]
+rustc-wrapper = "sccache"
+
 # Apple Silicon(arm64) —— 当前开发机
 [target.aarch64-apple-darwin]
 linker = "clang"
