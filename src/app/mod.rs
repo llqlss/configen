@@ -51,6 +51,8 @@ pub struct ConfigApp {
     show_help: bool,
     /// 暗色主题（true = 暗，false = 亮；默认暗色）
     dark_theme: bool,
+    /// theme 是否已应用过 ctx（启动后 apply 一次；schema reload 时重置 → 再 apply 一次）
+    theme_applied: bool,
     /// 撤销/重做栈（每次 set 前 push 旧快照）
     undo_stack: UndoStack,
     /// 当前 schema 文件 mtime（用于检测外部改动）
@@ -102,17 +104,24 @@ fn format_save_time(t: SystemTime) -> String {
 
 impl ConfigApp {
     pub fn new() -> Self {
-        let t_start = Instant::now();
+        // R6:启动期分阶段 telemetry —— 把 R5 之前末尾的"总耗时"一句话
+        // 拆成 5 个 phase,dev/调优时能定位慢在哪一环。
+        // 数据结构见 `crate::telemetry::StartupTimings`。
+        let t_total = Instant::now();
+        let mut timings = crate::telemetry::StartupTimings::default();
         let (post_save_tx, post_save_rx) = std::sync::mpsc::channel::<PostSaveSummary>();
+
+        // ---- Phase 1: schema 加载 ----
+        let t = Instant::now();
         let (schema, source, schema_load_warning) = load_schema_with_warning();
         // 启动期解析/读取失败时弹窗提示（不影响使用，已经 fallback 内置默认）
         if let Some(w) = &schema_load_warning {
-            info!(
-                "[启动告警] schema {:?}: {}",
-                w.kind,
-                w.detail
-            );
+            info!("[启动告警] schema {:?}: {}", w.kind, w.detail);
         }
+        timings.schema_load = t.elapsed();
+
+        // ---- Phase 2: state 初始化 ----
+        let t = Instant::now();
         // 启动时若 output 文件存在，优先用其值（手动改 / 上次会话保留）；否则用 schema default
         let state = if let Some(cfg) = &schema.output {
             if cfg.path.is_file() {
@@ -140,6 +149,10 @@ impl ConfigApp {
         } else {
             AppState::from_schema(&schema)
         };
+        timings.state_init = t.elapsed();
+
+        // ---- Phase 3: derived 派生计算 ----
+        let t = Instant::now();
         let output_path = schema.output.as_ref().map(|o| o.path.clone());
         if let Some(p) = &output_path {
             info!("默认 output 路径: {}", p.display());
@@ -159,6 +172,10 @@ impl ConfigApp {
             .as_ref()
             .map(|o| matches!(o.save_mode, SaveMode::Auto))
             .unwrap_or(false);
+        timings.derived = t.elapsed();
+
+        // ---- Phase 4: struct 字面量 + channel 构造 ----
+        let t = Instant::now();
         let mut me = Self {
             schema,
             state,
@@ -173,6 +190,7 @@ impl ConfigApp {
             last_save_error: None,
             show_help: false,
             dark_theme,
+            theme_applied: false,
             toast: None,
             cjk_loader: CjkFontLoader::spawn(),
             undo_stack: UndoStack::new(),
@@ -182,12 +200,19 @@ impl ConfigApp {
             post_save_rx,
             post_save_tx,
         };
-        // 启动时主动写一次（不依赖 update 循环）
+        timings.struct_init = t.elapsed();
+
+        // ---- Phase 5: 启动期 first flush ----
+        let t = Instant::now();
         if output_path.is_some() {
             me.flush_if_dirty();
         }
-        // 输出启动耗时（dev 模式实测 ~2ms）
-        info!("ConfigApp::new() 总耗时: {:?}", t_start.elapsed());
+        timings.first_flush = t.elapsed();
+
+        // ---- 总耗时 + 输出 telemetry ----
+        timings.total = t_total.elapsed();
+        // 替代 R5 的 "ConfigApp::new() 总耗时: {:?}",现在能看到 5 阶段分布
+        info!("[启动 telemetry] {}", timings.format_summary());
         me
     }
 
@@ -335,7 +360,10 @@ impl ConfigApp {
     /// 自动模式下也可调用（等价于 do_write）。
     fn apply_now(&mut self) {
         if self.output_path.is_none() {
-            self.show_toast("未设置 output 路径，请先通过 File → Open 选择", ToastKind::Error);
+            self.show_toast(
+                "未设置 output 路径，请先通过 File → Open 选择",
+                ToastKind::Error,
+            );
             return;
         }
         if !self.manual_pending && !self.dirty {
@@ -407,6 +435,10 @@ impl ConfigApp {
         match std::fs::read_to_string(&schema_path) {
             Ok(raw) => {
                 let new_schema = crate::schema::parse_schema(&raw);
+                // 重新评估 dark_theme(schema 的 theme 字段可能变了)
+                self.dark_theme = theme_is_dark(&new_schema);
+                // 让下一次 update() 自动把新 theme 应用到 ctx
+                self.theme_applied = false;
                 self.schema = new_schema;
                 self.schema_mtime = Some(current_mtime);
                 // 同步 state：保留同 key 旧值；新 key 用 default；旧 key 不在 schema 里 → 丢
@@ -421,13 +453,20 @@ impl ConfigApp {
         }
     }
 
-    /// 应用 dark_theme 到 ctx 的 visuals
-    fn apply_theme(&self, ctx: &egui::Context) {
+    /// 应用 dark_theme 到 ctx 的 visuals。**幂等**：只有 theme_applied=false 时
+    /// 才真正调 set_visuals。避免每帧重建 Visuals（Visuals::dark() 会克隆整个
+    /// 默认 Style,大概 ~30+ 个嵌套结构,即使数据未变每帧都重做也是纯浪费）。
+    /// schema 重新加载时把 theme_applied 置 false → 下次调用自动重 apply。
+    fn apply_theme(&mut self, ctx: &egui::Context) {
+        if self.theme_applied {
+            return;
+        }
         if self.dark_theme {
             ctx.set_visuals(egui::Visuals::dark());
         } else {
             ctx.set_visuals(egui::Visuals::light());
         }
+        self.theme_applied = true;
     }
 
     /// 菜单触发的撤销（复用 cmd+z 逻辑）
@@ -435,9 +474,8 @@ impl ConfigApp {
         if !self.undo_stack.can_undo() {
             return;
         }
-        let current = self.state.values.clone();
-        if let Some(prev) = self.undo_stack.undo(current) {
-            self.state.apply_undo(prev);
+        if let Some(prev) = self.undo_stack.undo(&self.state) {
+            self.state.apply_undo_entry(prev);
             self.mark_dirty();
             self.show_toast("撤销", ToastKind::Info);
         }
@@ -448,97 +486,11 @@ impl ConfigApp {
         if !self.undo_stack.can_redo() {
             return;
         }
-        let current = self.state.values.clone();
-        if let Some(next) = self.undo_stack.redo(current) {
-            self.state.apply_undo(next);
+        if let Some(next) = self.undo_stack.redo(&self.state) {
+            self.state.apply_undo_entry(next);
             self.mark_dirty();
             self.show_toast("重做", ToastKind::Info);
         }
-    }
-
-    /// 渲染底部状态栏：模式 + 保存状态 + 时间 [+ Apply 按钮（手动模式）]
-    fn render_status_bar(&mut self, ui: &mut egui::Ui) {
-        // 浅灰背景 + 底部 panel 自带边框，让"状态栏"语义在视觉上明显。
-        let is_dark = ui.visuals().dark_mode;
-        let bg = if is_dark {
-            egui::Color32::from_rgb(30, 30, 32)
-        } else {
-            egui::Color32::from_rgb(245, 245, 247)
-        };
-        egui::Frame::new()
-            .fill(bg)
-            .inner_margin(egui::Margin::symmetric(8, 4))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    // 模式指示
-                    // - auto：显示 (Xms) 节流间隔（给用户反馈多久写一次盘）
-                    // - manual：节流间隔不生效（Apply 立即写），不显示避免误导
-                    let mode_text = if self.is_manual_mode() {
-                        "mode: manual".to_string()
-                    } else {
-                        format!("mode: auto ({}ms)", self.write_debounce().as_millis())
-                    };
-                    ui.label(egui::RichText::new(mode_text).weak());
-                    ui.separator();
-
-                    // 保存状态 + 时间
-                    let (status_text, status_color) = self.status_summary();
-                    ui.colored_label(status_color, status_text);
-                    ui.separator();
-
-                    // 手动模式：显示 Apply 按钮
-                    if self.is_manual_mode() {
-                        let can_apply = self.manual_pending && self.output_path.is_some();
-                        let apply_btn = ui.add_enabled(can_apply, egui::Button::new("Apply"));
-                        if apply_btn.clicked() {
-                            self.apply_now();
-                        }
-                        if !can_apply {
-                            apply_btn.on_disabled_hover_text(if self.output_path.is_none() {
-                                "请先通过 File → Open 选择 output 路径"
-                            } else {
-                                "无未应用修改"
-                            });
-                        }
-                    }
-                });
-            });
-    }
-
-    /// 状态栏的"保存状态"摘要：颜色 + 文本
-    /// 返回 (text, color) — 包含时间戳（如果已写成功）
-    fn status_summary(&self) -> (String, egui::Color32) {
-        // 1. 手动模式 + 有未应用 → 黄色
-        if self.is_manual_mode() && self.manual_pending {
-            return (
-                "● unsaved changes".to_string(),
-                egui::Color32::from_rgb(220, 170, 50),
-            );
-        }
-        // 2. 最近一次写盘失败 → 红色（无论自动/手动）
-        if let Some(err) = &self.last_save_error {
-            let time = self
-                .last_save_at
-                .as_ref()
-                .map(|t| format_save_time(*t))
-                .unwrap_or_default();
-            return (
-                format!("● save failed ({time}): {err}"),
-                egui::Color32::from_rgb(200, 70, 70),
-            );
-        }
-        // 3. 成功写盘过 → 绿色 + 时间
-        if let Some(t) = &self.last_save_at {
-            return (
-                format!("● saved at {}", format_save_time(*t)),
-                egui::Color32::from_rgb(80, 170, 80),
-            );
-        }
-        // 4. 启动后还没写 → 灰色
-        (
-            "○ not saved yet".to_string(),
-            egui::Color32::from_gray(140),
-        )
     }
 
     /// 在系统文件管理器中定位当前 output 文件
@@ -574,132 +526,25 @@ impl eframe::App for ConfigApp {
             ui.ctx().set_fonts(fonts);
         }
 
+        // 快捷键处理(undo/redo/reset/apply)
+        keyboard::handle_keyboard_input(self, ui.ctx());
+
         // 主题切换（应用 dark_theme 状态）
         self.apply_theme(ui.ctx());
 
         // Schema 自动重载：每 2s 检查 mtime，变了就重载
         self.check_schema_reload();
 
-        // 撤销/重做快捷键（macOS 用 cmd，其他平台用 ctrl）
-        let cmd_or_ctrl = if cfg!(target_os = "macos") {
-            egui::Modifiers::COMMAND
-        } else {
-            egui::Modifiers::CTRL
-        };
-        let undo_pressed = ui.ctx().input(|i| {
-            i.key_pressed(egui::Key::Z) && i.modifiers.contains(cmd_or_ctrl) && !i.modifiers.shift
-        });
-        // 重做只走 Cmd+Shift+Z（之前还有 Cmd+Y 兼容 Windows，已删除）
-        let redo_pressed = ui.ctx().input(|i| {
-            i.key_pressed(egui::Key::Z) && i.modifiers.contains(cmd_or_ctrl) && i.modifiers.shift
-        });
-        // Cmd+Shift+R / Ctrl+Shift+R：重置全部
-        let reset_all_pressed = ui.ctx().input(|i| {
-            i.key_pressed(egui::Key::R) && i.modifiers.contains(cmd_or_ctrl) && i.modifiers.shift
-        });
-        // Cmd+Enter / Ctrl+Enter：Apply（manual 模式专用 / auto 模式无操作）
-        let apply_pressed = ui.ctx().input(|i| {
-            i.key_pressed(egui::Key::Enter) && i.modifiers.contains(cmd_or_ctrl) && !i.modifiers.shift
-        });
-        if apply_pressed && self.is_manual_mode() {
-            self.apply_now();
-        }
-        if reset_all_pressed {
-            self.state.reset(&self.schema);
-            self.undo_stack = UndoStack::new();
-            self.mark_dirty();
-            self.show_toast("已重置全部为默认", ToastKind::Info);
-        }
-        if undo_pressed && self.undo_stack.can_undo() {
-            let current = self.state.values.clone();
-            if let Some(prev) = self.undo_stack.undo(current) {
-                self.state.apply_undo(prev);
-                self.mark_dirty();
-                self.show_toast("撤销", ToastKind::Info);
-            }
-        }
-        if redo_pressed && self.undo_stack.can_redo() {
-            let current = self.state.values.clone();
-            if let Some(next) = self.undo_stack.redo(current) {
-                self.state.apply_undo(next);
-                self.mark_dirty();
-                self.show_toast("重做", ToastKind::Info);
-            }
-        }
-
         // 顶部：不显示 heading（窗口标题栏已显示 title，避免重复）
         // ⚠ 顺序：side panel 必须在 CentralPanel 之前（egui 0.35 强制）
         egui::Panel::bottom("configen_status_bar")
             .resizable(false)
             .show(ui, |ui| {
-                self.render_status_bar(ui);
+                status_bar::render_status_bar(self, ui);
             });
         egui::CentralPanel::default().show(ui, |ui| {
             // 顶部菜单栏（macOS / 跨平台通用样式）
-            egui::MenuBar::new().ui(ui, |ui| {
-                ui.menu_button("File", |ui| {
-                    // 是否显示 Open 由 schema.show_open_button 决定（默认 true）
-                    if self.schema.show_open_button.unwrap_or(true) && ui.button("Open").clicked() {
-                        self.open_dialog();
-                        ui.close();
-                    }
-                    if let crate::io::SchemaSource::File(_) = &self.source {
-                        if ui.button("重载 schema").clicked() {
-                            // 强制重载（把 schema_mtime 设为 None 让下一次 check 立即生效）
-                            self.schema_mtime = None;
-                            ui.close();
-                        }
-                    }
-                });
-                ui.menu_button("Edit", |ui| {
-                    // Apply 仅在 manual 模式显示；disabled 时无意义
-                    if self.is_manual_mode() {
-                        let apply_label = if self.manual_pending {
-                            "Apply"
-                        } else {
-                            "Apply (无可用)"
-                        };
-                        if ui.button(apply_label).clicked() {
-                            self.apply_now();
-                            ui.close();
-                        }
-                        ui.separator();
-                    }
-                    let undo_label = if self.undo_stack.can_undo() {
-                        "撤销"
-                    } else {
-                        "撤销 (无可用)"
-                    };
-                    if ui.button(undo_label).clicked() {
-                        self.undo_via_menu();
-                        ui.close();
-                    }
-                    let redo_label = if self.undo_stack.can_redo() {
-                        "重做"
-                    } else {
-                        "重做 (无可用)"
-                    };
-                    if ui.button(redo_label).clicked() {
-                        self.redo_via_menu();
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui.button("重置全部为默认").clicked() {
-                        self.state.reset(&self.schema);
-                        self.undo_stack = UndoStack::new();
-                        self.mark_dirty();
-                        self.show_toast("已重置全部为默认", ToastKind::Info);
-                        ui.close();
-                    }
-                });
-                // View 菜单：主题由 schema 决定，UI 不再提供切换；只保留帮助入口
-                ui.menu_button("View", |ui| {
-                    if ui.button("帮助").clicked() {
-                        self.show_help = !self.show_help;
-                        ui.close();
-                    }
-                });
-            });
+            menu::render_menu_bar(self, ui);
 
             ui.horizontal(|ui| {
                 // 字体稍大一点，让路径信息更醒目（不再 .small()）
@@ -714,11 +559,14 @@ impl eframe::App for ConfigApp {
                     None => "output: （未设置）".to_string(),
                 };
                 ui.label(egui::RichText::new(output_text).weak());
-                let reveal_btn = ui.button("Show in Finder");
+                // 缺路径时按钮禁用(不只是 hover 提示)——视觉上明显是 disabled 状态
+                let reveal_btn = ui.add_enabled(
+                    self.output_path.is_some(),
+                    egui::Button::new("Show in Finder"),
+                );
                 if reveal_btn.clicked() {
                     self.reveal_in_finder();
                 }
-                // 没设 output 路径时按钮置灰，给视觉提示
                 if self.output_path.is_none() {
                     reveal_btn.on_disabled_hover_text("请通过 File → Open 菜单项选择");
                 }
@@ -727,11 +575,13 @@ impl eframe::App for ConfigApp {
             // 配置项
             // ScrollArea 自动填满剩余空间（CentralPanel 已被 TopBottomPanel::bottom 挤压）
             egui::ScrollArea::vertical().show(ui, |ui| {
-                let items: Vec<_> = self.schema.configs.clone();
-                if items.is_empty() {
+                // 直接 iter &self.schema.configs —— ConfigItem 实现了 Clone 但这里只读
+                // 不需要 clone。每帧 clone 整个 Vec(ConfigItem 字段含 String/Option/Value)
+                // 在 50+ 项 schema 下是几百 KB 的栈分配 + 深拷贝,纯浪费。
+                if self.schema.configs.is_empty() {
                     ui.weak("暂无配置项");
                 } else {
-                    for item in &items {
+                    for item in &self.schema.configs {
                         // render_item 内部用 set_with_undo 记录撤销快照；
                         // set_with_undo 会更新 state.dirty。
                         render_item(ui, &mut self.state, &mut self.undo_stack, item);
@@ -778,113 +628,20 @@ impl eframe::App for ConfigApp {
 
         // 帮助弹窗：只能通过顶部 "帮助" 按钮手动打开/关闭（避免和文本框输入 ? 冲突）
         if self.show_help {
-            self.render_help(ui.ctx());
+            modals::render_help(self, ui.ctx());
         }
 
         // schema 加载告警弹窗：启动期解析/读取失败时显示，OK 关闭
         if self.schema_load_warning.is_some() {
-            self.render_schema_warning(ui.ctx());
+            modals::render_schema_warning(self, ui.ctx());
         }
     }
 }
 
 /// 渲染帮助 modal
-impl ConfigApp {
-/// 渲染 schema 加载告警弹窗。
-/// 启动期 schema 解析/读取失败时显示，OK 按钮关闭（不影响使用）。
-fn render_schema_warning(&mut self, ctx: &egui::Context) {
-    let Some(warning) = self.schema_load_warning.clone() else {
-        return;
-    };
-    let title = match warning.kind {
-        crate::schema::SchemaLoadWarningKind::Parse => "schema 解析失败",
-        crate::schema::SchemaLoadWarningKind::Read => "schema 读取失败",
-    };
-    egui::Window::new(title)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ctx, |ui| {
-            ui.vertical(|ui| {
-                ui.add_space(8.0);
-                // 错误信息（红色高亮）
-                let err_color = if ui.visuals().dark_mode {
-                    egui::Color32::from_rgb(255, 150, 150)
-                } else {
-                    egui::Color32::from_rgb(180, 30, 30)
-                };
-                ui.label(egui::RichText::new(&warning.detail).color(err_color));
-                // 路径
-                if let Some(p) = &warning.path {
-                    ui.add_space(4.0);
-                    ui.label(egui::RichText::new(p.display().to_string()).weak());
-                }
-                ui.add_space(6.0);
-                // 行为说明（两行：fallback + 重载提示）
-                ui.label(
-                    egui::RichText::new(
-                        "已使用内置默认 schema 继续运行。\n修复文件后，可通过 File → 重载 schema 重试。",
-                    )
-                    .weak(),
-                );
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui.button("OK").clicked() {
-                        self.schema_load_warning = None;
-                    }
-                });
-            });
-        });
-}
-
-    fn render_help(&mut self, ctx: &egui::Context) {
-        egui::Window::new("帮助")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.vertical(|ui| {
-                    ui.add_space(8.0);
-                    let cmd = if cfg!(target_os = "macos") {
-                        "Cmd"
-                    } else {
-                        "Ctrl"
-                    };
-                    let row = |ui: &mut egui::Ui, keys: &str, desc: &str| {
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(keys).strong().monospace());
-                            ui.label(desc);
-                        });
-                    };
-                    row(ui, &format!("{cmd} + Z"), "撤销");
-                    row(ui, &format!("{cmd} + Shift + Z"), "重做");
-                    // 注：已删除 Cmd+Y（避免冗余）和 ? 键（避免和文本框输入 ? 冲突）
-                    ui.add_space(4.0);
-                    row(ui, "右键控件", "重置该字段为默认");
-                    row(ui, &format!("{cmd} + Shift + R"), "重置全部为默认");
-                    if self.is_manual_mode() {
-                        row(ui, "Apply (菜单/状态栏)", "应用未保存的修改");
-                    }
-                    row(
-                        ui,
-                        "File → Open",
-                        "切换 output 文件路径（需 schema.show_open_button）",
-                    );
-                    row(ui, "Show in Finder", "在 Finder 中定位 output");
-                    ui.add_space(4.0);
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "当前模式：{}",
-                            if self.is_manual_mode() { "manual (Apply 触发写盘)" } else { "auto (实时写盘)" }
-                        )).weak(),
-                    );
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("关闭").clicked() {
-                            self.show_help = false;
-                        }
-                    });
-                });
-            });
-    }
-}
+// =============================================================================
+// =============================================================================
+mod keyboard;
+mod menu;
+mod modals;
+mod status_bar;

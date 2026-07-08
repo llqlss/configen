@@ -330,11 +330,7 @@ impl CommandExecutor for SystemCommandExecutor {
                     if start.elapsed() >= timeout {
                         let _ = child.kill();
                         let _ = child.wait();
-                        anyhow::bail!(
-                            "命令 {} 超时（{}ms）",
-                            command.command,
-                            timeout.as_millis()
-                        );
+                        anyhow::bail!("命令 {} 超时（{}ms）", command.command, timeout.as_millis());
                     }
                     thread::sleep(poll);
                 }
@@ -374,10 +370,7 @@ fn substitute_placeholder(items: &[String], replacement: &str) -> Vec<String> {
 ///
 /// - `cfg.enabled == false` 或 `cfg.commands.is_empty()` → 直接返回空 Vec
 /// - `output_path` 用于 `${output_path}` 占位符替换；不影响文件 IO（这里不写文件）
-pub fn run_post_save(
-    cfg: &PostSaveConfig,
-    output_path: &Path,
-) -> Vec<Result<CommandOutput>> {
+pub fn run_post_save(cfg: &PostSaveConfig, output_path: &Path) -> Vec<Result<CommandOutput>> {
     run_post_save_with(cfg, output_path, &mut SystemCommandExecutor)
 }
 
@@ -411,7 +404,9 @@ pub fn run_post_save_with(
         };
         info!(
             "post_save 执行: {} {:?}（timeout {}ms）",
-            resolved.command, resolved.args, timeout.as_millis()
+            resolved.command,
+            resolved.args,
+            timeout.as_millis()
         );
         match exec.run(&resolved, timeout) {
             Ok(out) => {

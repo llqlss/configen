@@ -233,7 +233,7 @@ pub const DEFAULT_WINDOW: WindowConfig = WindowConfig {
 ///   - 增加了新 `type` / 新顶层字段 → 同步更新本函数和 `schema.example.json`
 ///   - 改了 `schema.example.json` 的 label / key / default → 同步更新本函数
 pub fn default_schema() -> ConfigSchema {
-    ConfigSchema {
+    let mut schema = ConfigSchema {
         title: Some("标题名称".to_string()),
         window: Some(WindowConfig {
             width: 600.0,
@@ -290,11 +290,23 @@ pub fn default_schema() -> ConfigSchema {
                 ConfigType::String,
                 serde_json::json!(""),
             )
-            .with_multiline_rows(4),  // 默认多行 4 行
+            .with_multiline_rows(4), // 默认多行 4 行
         ],
         // 默认不启用 post_save（用户显式配置后再执行 shell 命令）
         post_save: None,
-    }
+    };
+
+    // 归一化：跟 schema.example.json 走 parse_schema_with_warnings 路径走过的
+    // 同一组校验函数(windows/output/post_save 三个),保证 default_schema() 和
+    // "用户自带 schema.json" 在 app 看到时是等价的:
+    //   - expand_tilde(`~/...`) → /Users/example/...   ← 不归一化会导致
+    //     fs::File::create("~/...") 在 CWD 创建一个字面 `~` 文件
+    //   - validate_window 兜底非法尺寸
+    //   - validate_post_save 清空 disabled/empty
+    schema.window = Some(validate_window(schema.window));
+    schema.output = validate_output(schema.output);
+    schema.post_save = validate_post_save(schema.post_save);
+    schema
 }
 
 /// 单个 ConfigItem 校验失败的具体原因
@@ -588,8 +600,6 @@ pub fn deduplicate_keys(schema: &mut ConfigSchema) {
     schema.configs.retain(|item| seen.insert(item.key.clone()));
 }
 
-
-
 impl ConfigItem {
     /// 直接返回 size（已经是 f32）。保留为方法是为了和 label_color 风格统一。
     pub fn label_font_size(&self) -> Option<f32> {
@@ -659,4 +669,75 @@ pub fn parse_color(s: &str) -> Option<egui::Color32> {
         _ => None,
     }?;
     Some(egui::Color32::from_rgb(bytes.0, bytes.1, bytes.2))
+}
+
+#[cfg(test)]
+mod default_schema_sync_tests {
+    //! 防止 `default_schema()` 与 `schema.example.json` 在 CI 静默漂移。
+    //!
+    //! 背景：CHANGELOG / Cargo 注释都说 "用户首次体验：cp schema.example.json
+    //! schema.json && cargo run → 与内置默认行为一致"。但没有任何测试保证两边
+    //! 同步 —— 改了一边忘了另一边，silent drift，CI 通过但用户拿到的内置默认
+    //! 跟 README 里写的不一样。
+    //!
+    //! 这个测试只校验"用户实际能看到的"几个关键字段（configs / title / window /
+    //! output / theme），不强制 post_save 一致（默认 None vs 示例的 enabled=false
+    //! 行为等价，没必要锁）。
+
+    use super::*;
+
+    fn load_example_schema() -> ConfigSchema {
+        // CARGO_MANIFEST_DIR 在 cargo test 时指向当前 crate 的根
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("schema.example.json");
+        let raw = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("读取 {} 失败: {e}", path.display()));
+        parse_schema(&raw)
+    }
+
+    #[test]
+    fn default_schema_configs_match_example() {
+        let example = load_example_schema();
+        let default = default_schema();
+        assert_eq!(
+            default.configs.len(),
+            example.configs.len(),
+            "configs 数量不一致：default={} vs example={}",
+            default.configs.len(),
+            example.configs.len()
+        );
+        // 逐项比对 key + type + default + label
+        for (d, e) in default.configs.iter().zip(example.configs.iter()) {
+            assert_eq!(d.key, e.key, "configs 顺序或 key 不一致");
+            assert_eq!(d.r#type, e.r#type, "key={} 的 type 不一致", d.key);
+            assert_eq!(d.label, e.label, "key={} 的 label 不一致", d.key);
+            assert_eq!(
+                d.default, e.default,
+                "key={} 的 default 不一致（default={:?} vs example={:?}）",
+                d.key, d.default, e.default
+            );
+        }
+    }
+
+    #[test]
+    fn default_schema_top_level_matches_example() {
+        let example = load_example_schema();
+        let default = default_schema();
+        assert_eq!(default.title, example.title, "title 不一致");
+        assert_eq!(default.window, example.window, "window 不一致");
+        assert_eq!(
+            default.output.as_ref().map(|o| &o.path),
+            example.output.as_ref().map(|o| &o.path),
+            "output.path 不一致"
+        );
+        assert_eq!(
+            default.output.as_ref().map(|o| o.save_mode),
+            example.output.as_ref().map(|o| o.save_mode),
+            "output.save_mode 不一致"
+        );
+        assert_eq!(default.theme, example.theme, "theme 不一致");
+        assert_eq!(
+            default.show_open_button, example.show_open_button,
+            "show_open_button 不一致"
+        );
+    }
 }

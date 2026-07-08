@@ -4,11 +4,11 @@
 //! 验证 popup 行为。本文件目前覆盖：
 //! - ComboBox 与 context menu 共享内存 slot 的 bug（issue：选择非 default 后 dropdown 打不开）
 
-use std::sync::Arc;
 use configen::schema::{parse_schema, ConfigItem, ConfigType};
 use configen::state::AppState;
 use egui::{ComboBox, Context, Id};
 use serde_json::json;
+use std::sync::Arc;
 
 /// 核心 bug 回归测试：
 /// ComboBox 的 popup id 用 `button_id.with("popup")`，
@@ -152,7 +152,10 @@ fn non_default_string_enum_value_is_preserved_across_reset() {
     // 验证 attach_reset_menu 逻辑：非 default → 会创建 context menu
     let current = state.get(&item.key);
     let is_default = current.map(|v| v == &item.default).unwrap_or(false);
-    assert!(!is_default, "选了 'warn' 后 is_default 必须为 false → context menu 才会创建");
+    assert!(
+        !is_default,
+        "选了 'warn' 后 is_default 必须为 false → context menu 才会创建"
+    );
 
     // 模拟用户右键 → 点击"重置为默认" → state 变回 "info"
     state.set(&item.key, item.default.clone());
@@ -161,7 +164,10 @@ fn non_default_string_enum_value_is_preserved_across_reset() {
     // 此时 is_default = true → context menu 不再创建
     let current = state.get(&item.key);
     let is_default = current.map(|v| v == &item.default).unwrap_or(false);
-    assert!(is_default, "重置后 is_default = true → context menu 早返回，不再干扰 ComboBox");
+    assert!(
+        is_default,
+        "重置后 is_default = true → context menu 早返回，不再干扰 ComboBox"
+    );
 }
 
 /// `with_size` 现在会同时缩放 text_styles 和 spacing，
@@ -279,7 +285,10 @@ fn with_size_isolates_spacing_changes_between_items() {
 
         // item 1: size=30
         ui::with_size_for_test(ui, Some(30.0), |ui| {
-            assert!((ui.spacing().interact_size.y - initial.interact_size.y * (30.0 / 13.0)).abs() < 0.01);
+            assert!(
+                (ui.spacing().interact_size.y - initial.interact_size.y * (30.0 / 13.0)).abs()
+                    < 0.01
+            );
         });
 
         // item 1 结束 → 全部还原
@@ -288,7 +297,10 @@ fn with_size_isolates_spacing_changes_between_items() {
 
         // item 2: size=80
         ui::with_size_for_test(ui, Some(80.0), |ui| {
-            assert!((ui.spacing().interact_size.y - initial.interact_size.y * (80.0 / 13.0)).abs() < 0.01);
+            assert!(
+                (ui.spacing().interact_size.y - initial.interact_size.y * (80.0 / 13.0)).abs()
+                    < 0.01
+            );
         });
 
         // item 2 结束 → 全部还原
@@ -408,8 +420,8 @@ fn text_width_negative_is_rejected() {
 #[test]
 fn text_width_with_text_width_builder_method() {
     use configen::schema::{ConfigItem, ConfigType};
-    let item = ConfigItem::new("k", "L", ConfigType::String, serde_json::json!(""))
-        .with_text_width(420.0);
+    let item =
+        ConfigItem::new("k", "L", ConfigType::String, serde_json::json!("")).with_text_width(420.0);
     assert_eq!(item.text_width, Some(420.0));
 }
 
@@ -468,7 +480,10 @@ fn multiline_rows_implicitly_enables_multiline() {
         text_width: None,
         multiline_rows: Some(6),
     };
-    assert!(item.effective_multiline(), "multiline_rows > 0 应该开启多行");
+    assert!(
+        item.effective_multiline(),
+        "multiline_rows > 0 应该开启多行"
+    );
     assert_eq!(item.effective_multiline_rows(), 6);
 }
 
@@ -487,7 +502,10 @@ fn multiline_rows_none_means_singleline() {
         text_width: None,
         multiline_rows: None,
     };
-    assert!(!item.effective_multiline(), "multiline_rows=None 应该是单行");
+    assert!(
+        !item.effective_multiline(),
+        "multiline_rows=None 应该是单行"
+    );
     // effective_multiline_rows 只有在多行时才调用；这里不测
 }
 
@@ -517,7 +535,6 @@ fn multiline_rows_with_builder_method_just_sets_field() {
 // 3. 跑一帧 → 渲染 popup → 检查 popup 内 menu 项的 spacing/text_styles
 //    是被 scale 过的
 
-
 // =====================================================================
 // ComboBox popup 候选项字号跟随 size 字段
 // =====================================================================
@@ -546,14 +563,22 @@ fn popup_size_modifier_scales_text_styles_and_spacing() {
     });
     let mut style: egui::Style = (*style_arc.unwrap()).clone();
 
-    let orig_body_size = style.text_styles.get(&TextStyle::Body).map(|f| f.size).unwrap();
+    let orig_body_size = style
+        .text_styles
+        .get(&TextStyle::Body)
+        .map(|f| f.size)
+        .unwrap();
     let orig_icon_width = style.spacing.icon_width;
     let orig_interact_y = style.spacing.interact_size.y;
 
     apply_size_to_style(&mut style, 30.0);
 
     // text_styles["Body"] 字号应 = 30.0
-    let new_body_size = style.text_styles.get(&TextStyle::Body).map(|f| f.size).unwrap();
+    let new_body_size = style
+        .text_styles
+        .get(&TextStyle::Body)
+        .map(|f| f.size)
+        .unwrap();
     assert!(
         (new_body_size - 30.0).abs() < 0.01,
         "apply_size_to_style 后 Body 字号应为 30.0（实际 {new_body_size}）"
@@ -665,7 +690,11 @@ fn render_enum_popup_style_modifier_calls_apply_size_to_style() {
 
     modifier.apply(&mut style);
 
-    let body = style.text_styles.get(&TextStyle::Body).map(|f| f.size).unwrap();
+    let body = style
+        .text_styles
+        .get(&TextStyle::Body)
+        .map(|f| f.size)
+        .unwrap();
     assert!(
         (body - 45.0).abs() < 0.01,
         "modifier apply 后 Body 字号应为 45.0（实际 {body}）"

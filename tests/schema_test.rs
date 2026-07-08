@@ -892,7 +892,9 @@ fn save_mode_unknown_value_falls_back_to_auto() {
     // 解析失败 → serde 给 default（Auto）— 不报错、不丢整条 output
     let raw = r#"{"output":{"path":"x.json","save_mode":"nonsense"},"configs":[]}"#;
     let s = configen::schema::parse_schema(raw);
-    let cfg = s.output.expect("output should still parse despite bad enum");
+    let cfg = s
+        .output
+        .expect("output should still parse despite bad enum");
     assert_eq!(cfg.save_mode, configen::schema::SaveMode::Auto);
 }
 
@@ -935,7 +937,10 @@ fn auto_save_interval_ms_zero_clamps_to_default() {
     let raw = r#"{"output":{"path":"x.json","auto_save_interval_ms":0},"configs":[]}"#;
     let s = configen::schema::parse_schema(raw);
     let cfg = s.output.unwrap();
-    assert_eq!(cfg.auto_save_interval_ms, Some(configen::schema::DEFAULT_AUTO_SAVE_INTERVAL_MS));
+    assert_eq!(
+        cfg.auto_save_interval_ms,
+        Some(configen::schema::DEFAULT_AUTO_SAVE_INTERVAL_MS)
+    );
 }
 
 #[test]
@@ -944,7 +949,10 @@ fn auto_save_interval_ms_too_large_clamps_to_default() {
     let raw = r#"{"output":{"path":"x.json","auto_save_interval_ms":999999},"configs":[]}"#;
     let s = configen::schema::parse_schema(raw);
     let cfg = s.output.unwrap();
-    assert_eq!(cfg.auto_save_interval_ms, Some(configen::schema::DEFAULT_AUTO_SAVE_INTERVAL_MS));
+    assert_eq!(
+        cfg.auto_save_interval_ms,
+        Some(configen::schema::DEFAULT_AUTO_SAVE_INTERVAL_MS)
+    );
 }
 
 #[test]
@@ -960,7 +968,10 @@ fn auto_save_interval_ms_missing_uses_default() {
     let raw = r#"{"output":{"path":"x.json"},"configs":[]}"#;
     let s = configen::schema::parse_schema(raw);
     let cfg = s.output.unwrap();
-    assert_eq!(cfg.auto_save_interval_ms, Some(configen::schema::DEFAULT_AUTO_SAVE_INTERVAL_MS));
+    assert_eq!(
+        cfg.auto_save_interval_ms,
+        Some(configen::schema::DEFAULT_AUTO_SAVE_INTERVAL_MS)
+    );
 }
 
 // ============================================================================
@@ -973,7 +984,10 @@ fn default_schema_uses_auto_save_mode() {
     let s = configen::schema::default_schema();
     let cfg = s.output.expect("default schema must have output");
     assert_eq!(cfg.save_mode, configen::schema::SaveMode::Auto);
-    assert_eq!(cfg.auto_save_interval_ms, Some(configen::schema::DEFAULT_AUTO_SAVE_INTERVAL_MS));
+    assert_eq!(
+        cfg.auto_save_interval_ms,
+        Some(configen::schema::DEFAULT_AUTO_SAVE_INTERVAL_MS)
+    );
 }
 
 // ============================================================================
@@ -988,10 +1002,12 @@ fn parse_schema_with_warnings_returns_parse_warning_on_trailing_comma() {
             {"key":"x","label":"X","type":"boolean","default":true,},
         ],
     }"#;
-    let (schema, warnings) =
-        configen::schema::parse_schema_with_warnings(raw, None);
+    let (schema, warnings) = configen::schema::parse_schema_with_warnings(raw, None);
     // fallback 到 default_schema
-    assert_eq!(schema.configs.len(), configen::schema::default_schema().configs.len());
+    assert_eq!(
+        schema.configs.len(),
+        configen::schema::default_schema().configs.len()
+    );
     // 1 个 Parse 告警
     assert_eq!(warnings.len(), 1);
     assert_eq!(
@@ -1004,8 +1020,7 @@ fn parse_schema_with_warnings_returns_parse_warning_on_trailing_comma() {
 #[test]
 fn parse_schema_with_warnings_returns_empty_on_valid_input() {
     let raw = r#"{"configs":[{"key":"x","label":"X","type":"boolean","default":true}]}"#;
-    let (schema, warnings) =
-        configen::schema::parse_schema_with_warnings(raw, None);
+    let (schema, warnings) = configen::schema::parse_schema_with_warnings(raw, None);
     assert_eq!(schema.configs.len(), 1);
     assert!(warnings.is_empty(), "合法 JSON 不应产生告警");
 }
@@ -1015,8 +1030,7 @@ fn parse_schema_with_warnings_propagates_source_path() {
     // 用一个不存在的路径也行（仅是展示用）
     let raw = "not valid json";
     let path = std::path::Path::new("/tmp/should_not_be_read.json");
-    let (_schema, warnings) =
-        configen::schema::parse_schema_with_warnings(raw, Some(path));
+    let (_schema, warnings) = configen::schema::parse_schema_with_warnings(raw, Some(path));
     assert_eq!(warnings.len(), 1);
     assert_eq!(warnings[0].path.as_deref(), Some(path));
 }
@@ -1059,7 +1073,7 @@ fn post_save_parses_minimal_with_defaults() {
     let ps = s.post_save.expect("post_save 应被解析");
     assert!(ps.enabled);
     assert!(ps.timeout_ms.is_none() || ps.timeout_ms.is_some()); // validate 一定会 clamp 到默认
-    // validate_post_save 把 timeout None / 0 / 越界统一成 DEFAULT，所以这里 None 会被填默认
+                                                                 // validate_post_save 把 timeout None / 0 / 越界统一成 DEFAULT，所以这里 None 会被填默认
     assert!(!ps.stop_on_error);
     assert_eq!(ps.commands.len(), 1);
     assert!(ps.commands[0].args.is_empty());
@@ -1185,9 +1199,7 @@ fn post_save_timeout_none_uses_default() {
 
 #[test]
 fn effective_post_save_timeout_clamps_to_min_one() {
-    use configen::schema::{
-        effective_post_save_timeout_ms, PostSaveConfig, ShellCommand,
-    };
+    use configen::schema::{effective_post_save_timeout_ms, PostSaveConfig, ShellCommand};
     let cfg = PostSaveConfig {
         enabled: true,
         commands: vec![ShellCommand {

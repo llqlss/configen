@@ -1,6 +1,6 @@
-use std::sync::Arc;
 use egui::{ComboBox, DragValue, Response, TextEdit, Ui};
 use serde_json::Value;
+use std::sync::Arc;
 
 use crate::schema::{ConfigItem, ConfigType};
 use crate::state::{AppState, UndoStack};
@@ -136,13 +136,11 @@ fn attach_reset_menu(
     }
     // 独立 id：和 ComboBox 的 `button_id.with("popup")` 区分
     let menu_id = resp.id.with("__configen_reset_menu");
-    egui::Popup::context_menu(resp)
-        .id(menu_id)
-        .show(|ui| {
-            if ui.button("重置为默认").clicked() {
-                state.set_with_undo(undo_stack, &item.key, item.default.clone());
-            }
-        });
+    egui::Popup::context_menu(resp).id(menu_id).show(|ui| {
+        if ui.button("重置为默认").clicked() {
+            state.set_with_undo(undo_stack, &item.key, item.default.clone());
+        }
+    });
 }
 
 fn render_bool(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {

@@ -380,7 +380,11 @@ fn load_schema_with_warning_returns_parse_warning_for_bad_json() {
     let dir = tempdir().unwrap();
     let p = dir.path().join("bad.json");
     // trailing comma → serde parse fail
-    fs::write(&p, r#"{"configs": [{"key":"x","label":"X","type":"boolean","default":true,},]}"#).unwrap();
+    fs::write(
+        &p,
+        r#"{"configs": [{"key":"x","label":"X","type":"boolean","default":true,},]}"#,
+    )
+    .unwrap();
     let original = std::env::var("CONFIGEN_SCHEMA").ok();
     std::env::set_var("CONFIGEN_SCHEMA", &p);
     let (schema, source, warning) = load_schema_with_warning();
@@ -741,7 +745,10 @@ fn shell_field_parses_true() {
     let s = configen::schema::parse_schema(raw);
     let ps = s.post_save.unwrap();
     assert!(ps.commands[0].shell);
-    assert!(ps.commands[0].args.is_empty(), "shell 模式下 args 也合法但被忽略");
+    assert!(
+        ps.commands[0].args.is_empty(),
+        "shell 模式下 args 也合法但被忽略"
+    );
 }
 
 #[test]
@@ -766,7 +773,11 @@ fn shell_mode_passes_original_command_to_executor() {
     let calls = exec.calls.borrow();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].0, "echo saved > /tmp/cfgtest.log");
-    assert_eq!(calls[0].1, vec!["this-is-ignored"], "shell 模式下 mock 仍能看到 args，但真正执行时被 sh -c 忽略");
+    assert_eq!(
+        calls[0].1,
+        vec!["this-is-ignored"],
+        "shell 模式下 mock 仍能看到 args，但真正执行时被 sh -c 忽略"
+    );
 }
 
 #[test]
