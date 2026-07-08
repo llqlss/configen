@@ -36,7 +36,10 @@ impl AppState {
                 values.insert(item.key.clone(), item.default.clone());
             }
         }
-        Self { values, dirty: false }
+        Self {
+            values,
+            dirty: false,
+        }
     }
 
     /// 从 schema + overrides 重建：每个 schema item 的值取自 overrides（若类型匹配），
@@ -59,7 +62,10 @@ impl AppState {
             }
         }
         // dirty=false：从 output 加载的值就是"已保存的状态"
-        Self { values, dirty: false }
+        Self {
+            values,
+            dirty: false,
+        }
     }
 
     /// 重置：重新从 schema 的 default 重建
@@ -73,8 +79,11 @@ impl AppState {
         self.values.insert(key.into(), value);
     }
 
-    /// 写入一个值，并在变化前 push 旧快照到 undo 栈。
+    /// 写入一个值，并在变化前把 `(key, old_value)` 入 undo 栈。
     /// 若新值 == 旧值则不记录（避免无意义撤销步骤）。
+    ///
+    /// R6 优化:从「克隆整个 HashMap 作为 snapshot」改为「只记一个 (key, old_value) delta」，
+    /// 内存从 50×O(n_fields) 降到 50×O(1),见 `UndoStack` 文档。
     pub fn set_with_undo(
         &mut self,
         undo_stack: &mut UndoStack,
@@ -87,25 +96,25 @@ impl AppState {
             return; // 无变化，不入栈
         }
         if let Some(prev) = prev {
-            // 复制整个当前 values 作为快照（简单可靠；O(n) 内存但 n 通常 < 100）
-            let mut snapshot = self.values.clone();
-            snapshot.insert(key.clone(), prev);
-            undo_stack.push(snapshot);
+            // 只记一个 (key, old_value) delta —— 旧方案是克隆整个 HashMap
+            undo_stack.record(key.clone(), prev);
         }
         self.values.insert(key, value);
         // 值变了 → dirty（给 app 用作 mark_dirty 的前置判断）
         self.dirty = true;
     }
 
-    /// 应用 undo/redo 恢复的 snapshot。
-    /// 单独 API 让 undo/redo 路径也能正确维护 dirty：
-    ///   - snapshot 与当前 values 不一样 → dirty = true（undo/redo 后值变了）
-    ///   - dirty 由调用方决定要不要在写盘后清
-    pub fn apply_undo(&mut self, snapshot: HashMap<String, Value>) {
-        if self.values != snapshot {
+    /// 应用一个 undo/redo entry(单个 key + 旧值)。
+    /// 旧 API `apply_undo(HashMap)` 接收全量 snapshot —— R6 改 delta 后,这个 API
+    /// 被 `apply_undo_entry(UndoEntry)` 替代(单 key + 旧值,内存 O(1) 而非 O(n))。
+    ///
+    /// dirty 处理:如果 entry.old_value 与当前 values[key] 不同 → 标 dirty。
+    pub fn apply_undo_entry(&mut self, entry: UndoEntry) {
+        let current = self.values.get(&entry.key);
+        if current != Some(&entry.old_value) {
             self.dirty = true;
         }
-        self.values = snapshot;
+        self.values.insert(entry.key, entry.old_value);
     }
 
     /// 取出某个 key 的当前值
@@ -123,13 +132,34 @@ impl AppState {
     }
 }
 
-/// 撤销/重做栈：每次 set() 之前 push 当前快照。
-/// 容量上限 50 步，避免内存无限增长（高频改动时 50 步已经能覆盖大部分误操作）。
+/// 撤销/重做栈:每次 `set_with_undo` 之前 push 一个 (key, old_value) delta。
+/// 容量上限 50 步,避免内存无限增长(高频改动时 50 步已经能覆盖大部分误操作)。
+///
+/// # R6 优化:从 snapshot 改成 delta
+///
+/// 旧设计:每次 set_with_undo 克隆整个 `AppState.values`(50 步 = 50 个完整 HashMap 拷贝)。
+/// 新设计:每次 set_with_undo 只存一个 (key, old_value) 对 —— 单步内存从 O(n_fields) 降到 O(1)。
+///
+/// 内存估算(20 字段配置、undo 满 50 步):
+///   - 旧方案:50 × 20 × ~30B ≈ 30 KB(每步整个 HashMap 拷贝)
+///   - 新方案:50 × ~30B      ≈ 1.5 KB(每步一个 entry)
+///
+/// 行为 API 完全兼容(set_with_undo / undo / redo / can_undo / can_redo),
+/// 内部表示换了。 `UndoEntry` 暴露 `key`/`old_value` 字段给测试和 debug。
 pub const UNDO_LIMIT: usize = 50;
 
+/// 单步 undo/redo 记录:`state.values[key]` 在这一步前是 `old_value`,之后是别的东西。
+/// 撤销:取出 entry,把 state.values[key] 设回 old_value。
+/// 重做:取出 entry(从 redo 栈),把 state.values[key] 设成 entry.old_value(其实是"新值",命名遗留)。
+#[derive(Debug, Clone, PartialEq)]
+pub struct UndoEntry {
+    pub key: String,
+    pub old_value: Value,
+}
+
 pub struct UndoStack {
-    undo: Vec<std::collections::HashMap<String, Value>>,
-    redo: Vec<std::collections::HashMap<String, Value>>,
+    undo: Vec<UndoEntry>,
+    redo: Vec<UndoEntry>,
 }
 
 impl UndoStack {
@@ -140,39 +170,46 @@ impl UndoStack {
         }
     }
 
-    /// 记录一次变更前的快照（每次用户改一个字段前调用）。
-    /// 新改动会清空 redo 栈（标准 undo/redo 语义）。
-    pub fn push(&mut self, snapshot: std::collections::HashMap<String, Value>) {
-        self.undo.push(snapshot);
+    /// 记录一次变更前的 delta(每次用户改一个字段前调用,内部由 set_with_undo 调用)。
+    /// 新改动会清空 redo 栈(标准 undo/redo 语义)。
+    pub fn record(&mut self, key: String, old_value: Value) {
+        self.undo.push(UndoEntry { key, old_value });
         if self.undo.len() > UNDO_LIMIT {
             self.undo.remove(0);
         }
         self.redo.clear();
     }
 
-    /// 撤销：返回上一步的快照；调用方负责 apply。
-    /// 当前快照由调用方传入，push 到 redo 栈。
-    pub fn undo(
-        &mut self,
-        current: std::collections::HashMap<String, Value>,
-    ) -> Option<std::collections::HashMap<String, Value>> {
+    /// 撤销:pop 一个 entry,返回 (key, old_value) 给调用方 apply。
+    /// 同时把"当前 state.values[key]"记录到 redo 栈(供后续 redo 恢复)。
+    /// `state` 参数仅用于读当前值,不修改。
+    pub fn undo(&mut self, state: &AppState) -> Option<UndoEntry> {
         let prev = self.undo.pop()?;
-        self.redo.push(current);
-        if self.redo.len() > UNDO_LIMIT {
-            self.redo.remove(0);
+        // 记录 redo entry:key 不变,old_value = 撤销前的当前值
+        if let Some(current_value) = state.values.get(&prev.key).cloned() {
+            self.redo.push(UndoEntry {
+                key: prev.key.clone(),
+                old_value: current_value,
+            });
+            if self.redo.len() > UNDO_LIMIT {
+                self.redo.remove(0);
+            }
         }
         Some(prev)
     }
 
-    /// 重做：返回下一步的快照；调用方负责 apply。
-    pub fn redo(
-        &mut self,
-        current: std::collections::HashMap<String, Value>,
-    ) -> Option<std::collections::HashMap<String, Value>> {
+    /// 重做:从 redo 栈 pop,返回 entry 供调用方 apply。
+    /// 同时把"当前 state.values[key]"记录回 undo 栈(支持再次 undo)。
+    pub fn redo(&mut self, state: &AppState) -> Option<UndoEntry> {
         let next = self.redo.pop()?;
-        self.undo.push(current);
-        if self.undo.len() > UNDO_LIMIT {
-            self.undo.remove(0);
+        if let Some(current_value) = state.values.get(&next.key).cloned() {
+            self.undo.push(UndoEntry {
+                key: next.key.clone(),
+                old_value: current_value,
+            });
+            if self.undo.len() > UNDO_LIMIT {
+                self.undo.remove(0);
+            }
         }
         Some(next)
     }
@@ -182,6 +219,13 @@ impl UndoStack {
     }
     pub fn can_redo(&self) -> bool {
         !self.redo.is_empty()
+    }
+
+    /// 测试用:返回 undo 栈当前长度(用于验证 UNDO_LIMIT 截断)。
+    /// 生产代码不要用 —— 这是为了测试 delta 存储的有效性。
+    #[doc(hidden)]
+    pub fn undo_len(&self) -> usize {
+        self.undo.len()
     }
 }
 
