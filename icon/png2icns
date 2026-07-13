@@ -1,0 +1,412 @@
+#!/usr/bin/env bash
+# =============================================================================
+# png2icns.sh —— 把 PNG 图片打包成 macOS .icns  (v2: iconutil 主导 + 自动抠底 + padding)
+# =============================================================================
+# 工作流:
+#
+#   Step 0 [可选]  flood fill 抠掉背景白色
+#   Step 0.6[可选] 自动 padding (主体居中, 留出 macOS 标准 10% 安全区)
+#   Step 1 [辅助]  sips      生成 .iconset 里的 10 个尺寸 PNG
+#   Step 2 [核心]  iconutil  把 .iconset 打包成 .icns         ★
+#
+# macOS 应用图标标准: 主体占画布 80% (左右各 10% padding)
+#   Terminal/Calculator/Safari: 81.2%
+#   VSCode: 80.9%
+#   BetterZip: 99.8% (贴边党少数派)
+# =============================================================================
+
+set -euo pipefail
+
+# ---- 配色 ----
+if [[ -t 1 ]]; then
+    RED=$'\033[0;31m'; GREEN=$'\033[0;32m'; YELLOW=$'\033[0;33m'
+    BLUE=$'\033[0;34m'; CYAN=$'\033[0;36m'; BOLD=$'\033[1m'; NC=$'\033[0m'
+else
+    RED=''; GREEN=''; YELLOW=''; BLUE=''; CYAN=''; BOLD=''; NC=''
+fi
+
+# ---- 帮助 ----
+usage() {
+    cat <<EOF
+${BLUE}用法:${NC} $0 <图片文件> [选项]
+
+${BLUE}选项:${NC}
+  -o, --output <路径>         输出 .icns 路径 (默认: ./icon.icns)
+  --preview <路径>            同时导出 1024x1024 预览 PNG
+  --auto-trim-bg              自动抠掉连通到边缘的白色背景 (BFS)
+  --trim-bg-keep <路径>       抠底后的中间 PNG 保存路径 (调试)
+  --pad <百分比>              主体占画布百分比 (默认 80, macOS 标准)
+                             100 = 完全贴边 (BetterZip 风格)
+  --pad-keep <路径>           padding 后的中间 PNG 保存路径 (调试)
+  --keep-png                  保留临时 .iconset 目录
+  --no-backup                 不备份已存在的 icon.icns
+  --yes                       跳过交互确认
+  -h, --help                  显示帮助
+
+${BLUE}示例:${NC}
+  $0 1.png --auto-trim-bg                                # 默认 80% 主体
+  $0 1.png --auto-trim-bg --pad 85                       # 主体稍大
+  $0 1.png --auto-trim-bg --pad 100                      # 完全贴边
+  $0 my_icon.png -o app.icns --preview app_1024.png
+
+${YELLOW}参考:${NC} macOS 应用图标主体占比: Terminal 81.2%, VSCode 80.9%, Preview 84.0%
+EOF
+}
+
+# ---- 工具函数 ----
+has_alpha() {
+    sips -g hasAlpha "$1" 2>/dev/null | tail -1 | awk -F': ' '{print $2}'
+}
+
+has_real_transparency() {
+    python3 - "$1" <<'PY' 2>/dev/null
+from PIL import Image
+import sys
+img = Image.open(sys.argv[1]).convert('RGBA')
+print('yes' if 0 in img.split()[-1].getdata() else 'no')
+PY
+}
+
+# 自动抠底: 从图像 4 条边 BFS, 抠 RGB>=200 的连通区域
+auto_trim_bg() {
+    python3 - "$1" "$2" <<'PY'
+from PIL import Image
+import numpy as np
+from collections import deque
+import sys
+
+src, out = sys.argv[1], sys.argv[2]
+img = np.array(Image.open(src).convert('RGBA'))
+H, W = img.shape[:2]
+total = H * W
+alpha = img[..., 3].copy()
+rgb = img[..., :3].astype(np.int16)
+visited = np.zeros((H, W), dtype=bool)
+queue = deque()
+
+for y in range(H):
+    for x in (0, W-1):
+        visited[y, x] = True
+        queue.append((y, x))
+for x in range(W):
+    for y in (0, H-1):
+        visited[y, x] = True
+        queue.append((y, x))
+
+def is_bg(r, g, b): return r >= 200 and g >= 200 and b >= 200
+while queue:
+    y, x = queue.popleft()
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            if dy == 0 and dx == 0: continue
+            ny, nx = y+dy, x+dx
+            if 0 <= ny < H and 0 <= nx < W and not visited[ny, nx]:
+                if is_bg(*rgb[ny, nx]):
+                    visited[ny, nx] = True
+                    queue.append((ny, nx))
+
+n = int(visited.sum())
+new_alpha = np.where(visited, 0, alpha).astype(np.uint8)
+Image.fromarray(np.dstack([img[..., :3], new_alpha]), 'RGBA').save(out)
+print(f'  抠底: {n}/{total} 像素 ({n/total*100:.1f}%)')
+PY
+}
+
+# 自动 padding: 把主体居中, 让主体占画布指定百分比
+auto_pad() {
+    python3 - "$1" "$2" "$3" <<'PY'
+from PIL import Image
+import numpy as np
+import sys
+
+src, out, ratio = sys.argv[1], sys.argv[2], float(sys.argv[3])
+img = Image.open(src).convert('RGBA')
+W, H = img.size
+
+arr = np.array(img)
+mask = arr[..., 3] > 30
+rows = np.any(mask, axis=1)
+cols = np.any(mask, axis=0)
+
+if not rows.any() or not cols.any():
+    print(f'  padding: 主体为空, 跳过')
+    img.save(out)
+    sys.exit(0)
+
+y_min, y_max = np.where(rows)[0][[0, -1]]
+x_min, x_max = np.where(cols)[0][[0, -1]]
+
+crop_box = (max(0, x_min-3), max(0, y_min-3), min(W, x_max+4), min(H, y_max+4))
+subject = img.crop(crop_box)
+sw, sh = subject.size
+
+new_h = int(H * ratio / 100)
+new_w = int(new_h * sw / sh)
+subject_resized = subject.resize((new_w, new_h), Image.LANCZOS)
+
+new_img = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+x_off = (W - new_w) // 2
+y_off = (H - new_h) // 2
+new_img.paste(subject_resized, (x_off, y_off), subject_resized)
+new_img.save(out)
+
+pad_pct = (W - new_w) / 2 / W * 100
+print(f'  padding: 主体 {new_w}x{new_h}px ({new_w/W*100:.1f}% x {new_h/H*100:.1f}%), padding 各 {pad_pct:.1f}%')
+PY
+}
+
+# ---- 参数解析 ----
+SRC=""
+OUTPUT="icon.icns"
+KEEP_PNG=false
+NO_BACKUP=false
+PREVIEW_PNG=""
+ASSUME_YES=false
+AUTO_TRIM=false
+TRIM_KEEP=""
+PAD_RATIO=80
+PAD_KEEP=""
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -h|--help) usage; exit 0 ;;
+        -o|--output) OUTPUT="$2"; shift 2 ;;
+        --preview) PREVIEW_PNG="$2"; shift 2 ;;
+        --auto-trim-bg) AUTO_TRIM=true; shift ;;
+        --trim-bg-keep) TRIM_KEEP="$2"; shift 2 ;;
+        --pad) PAD_RATIO="$2"; shift 2 ;;
+        --pad-keep) PAD_KEEP="$2"; shift 2 ;;
+        --keep-png) KEEP_PNG=true; shift ;;
+        --no-backup) NO_BACKUP=true; shift ;;
+        --yes|-y) ASSUME_YES=true; shift ;;
+        -*) echo -e "${RED}✗ 未知参数: $1${NC}" >&2; usage; exit 1 ;;
+        *)
+            if [[ -z "$SRC" ]]; then SRC="$1"
+            else echo -e "${RED}✗ 只接受一个源图,多余参数: $1${NC}" >&2; exit 1
+            fi
+            shift ;;
+    esac
+done
+
+# ---- 校验 ----
+if [[ -z "$SRC" ]]; then
+    echo -e "${RED}✗ 缺少源图参数${NC}" >&2; usage; exit 1
+fi
+if [[ ! -f "$SRC" ]]; then
+    echo -e "${RED}✗ 源图不存在: $SRC${NC}" >&2; exit 1
+fi
+if ! [[ "$PAD_RATIO" =~ ^[0-9]+(\.[0-9]+)?$ ]] || (( $(echo "$PAD_RATIO > 100" | bc -l) )); then
+    echo -e "${RED}✗ --pad 必须是 0~100 的数字${NC}" >&2; exit 1
+fi
+for cmd in sips iconutil python3; do
+    command -v "$cmd" >/dev/null 2>&1 || {
+        echo -e "${RED}✗ 缺少依赖: $cmd${NC}" >&2; exit 1
+    }
+done
+
+# ---- 路径处理 ----
+SRC="$(cd "$(dirname "$SRC")" && pwd)/$(basename "$SRC")"
+[[ "$OUTPUT" = /* ]] && OUTPUT_ABS="$OUTPUT" || OUTPUT_ABS="$PWD/$OUTPUT"
+TMP_DIR="${TMPDIR:-/tmp}/png2icns.$$.iconset"
+
+SIZES=(
+    "16:icon_16x16.png"
+    "32:icon_16x16@2x.png"
+    "32:icon_32x32.png"
+    "64:icon_32x32@2x.png"
+    "128:icon_128x128.png"
+    "256:icon_128x128@2x.png"
+    "256:icon_256x256.png"
+    "512:icon_256x256@2x.png"
+    "512:icon_512x512.png"
+    "1024:icon_512x512@2x.png"
+)
+
+# ---- 头部信息 ----
+echo -e "${BOLD}${BLUE}png2icns v2${NC}  ${CYAN}(iconutil 主导)${NC}"
+echo -e "  源图:     $SRC"
+echo -e "  输出:     $OUTPUT_ABS"
+echo -e "  临时目录: $TMP_DIR"
+[[ "$AUTO_TRIM" == true ]] && echo -e "  ${YELLOW}自动抠底: 开启${NC}"
+echo -e "  ${YELLOW}主体占比: ${PAD_RATIO}% (macOS 标准 80%, BetterZip 贴边 100%)${NC}"
+echo ""
+
+# ---- Step 0: 源图诊断 ----
+echo -e "${BOLD}>> Step 0/3  ${CYAN}源图诊断${NC}"
+SRC_DIMS=$(sips -g pixelWidth -g pixelHeight "$SRC" 2>/dev/null \
+    | tail -2 | awk '{print $2}' | xargs)
+SRC_SPACE=$(sips -g space "$SRC" 2>/dev/null \
+    | tail -1 | awk -F': ' '{print $2}')
+SRC_HASALPHA=$(has_alpha "$SRC")
+SRC_REAL_TRANS=$(has_real_transparency "$SRC")
+echo -e "   尺寸: ${BOLD}$SRC_DIMS${NC}"
+echo -e "   色彩: ${BOLD}$SRC_SPACE${NC}"
+if [[ "$SRC_HASALPHA" == "yes" && "$SRC_REAL_TRANS" == "yes" ]]; then
+    echo -e "   Alpha: ${GREEN}${BOLD}真透明${NC}"
+elif [[ "$SRC_HASALPHA" == "yes" ]]; then
+    echo -e "   Alpha: ${YELLOW}${BOLD}假透明${NC}  ${YELLOW}(格式 RGBA 但 alpha 全 255)${NC}"
+else
+    echo -e "   Alpha: ${YELLOW}${BOLD}无${NC}"
+fi
+
+# ---- Step 0.5: 自动抠底 ----
+WORK_SRC="$SRC"
+if [[ "$AUTO_TRIM" == true ]]; then
+    echo ""
+    echo -e "${BOLD}>> Step 0.5  ${CYAN}自动抠底 (BFS)${NC}"
+    TRIM_OUT="${TRIM_KEEP:-${TMPDIR:-/tmp}/png2icns_trim_$$.png}"
+    mkdir -p "$(dirname "$TRIM_OUT")"
+    auto_trim_bg "$SRC" "$TRIM_OUT"
+    echo -e "   ${GREEN}✓${NC} 抠底结果: $TRIM_OUT"
+    WORK_SRC="$TRIM_OUT"
+fi
+
+# ---- Step 0.6: padding ----
+if [[ "$PAD_RATIO" != "100" ]]; then
+    echo ""
+    echo -e "${BOLD}>> Step 0.6  ${CYAN}主体居中 padding (${PAD_RATIO}%)${NC}"
+    PAD_OUT="${PAD_KEEP:-${TMPDIR:-/tmp}/png2icns_pad_$$.png}"
+    mkdir -p "$(dirname "$PAD_OUT")"
+    auto_pad "$WORK_SRC" "$PAD_OUT" "$PAD_RATIO"
+    echo -e "   ${GREEN}✓${NC} padding 后: $PAD_OUT"
+    WORK_SRC="$PAD_OUT"
+fi
+
+# 检测是否需要警告
+NEEDS_TRIM=false
+if [[ "$AUTO_TRIM" == false ]]; then
+    if [[ "$SRC_HASALPHA" == "no" ]] || \
+       ([[ "$SRC_HASALPHA" == "yes" ]] && [[ "$SRC_REAL_TRANS" == "no" ]]); then
+        NEEDS_TRIM=true
+    fi
+fi
+
+if [[ "$NEEDS_TRIM" == true ]]; then
+    echo ""
+    echo -e "   ${YELLOW}${BOLD}⚠ 源图没有真实透明通道${NC}"
+    echo -e "   ${YELLOW}  建议加 --auto-trim-bg 参数自动抠白底${NC}"
+    echo ""
+    if [[ "$ASSUME_YES" == false && -t 0 ]]; then
+        read -r -p "   是否继续 (输出会是白底)? [y/N] " CONT
+        [[ "$CONT" =~ ^[Yy]$ ]] || { echo -e "${RED}✗ 已取消${NC}"; exit 1; }
+    fi
+fi
+
+# 备份
+if [[ -f "$OUTPUT_ABS" && "$NO_BACKUP" == false ]]; then
+    cp "$OUTPUT_ABS" "${OUTPUT_ABS}.bak"
+    echo -e "${YELLOW}⚠ 已备份: ${OUTPUT_ABS}.bak${NC}"
+fi
+
+# ---- Step 1: sips 生成 .iconset ----
+echo ""
+echo -e "${BOLD}>> Step 1/3  ${CYAN}sips 生成 .iconset  ${NC}${YELLOW}(辅助)${NC}"
+
+rm -rf "$TMP_DIR"
+mkdir -p "$TMP_DIR"
+SEED="$TMP_DIR/_seed.png"
+
+sips -s format png "$WORK_SRC" --out "$SEED" > /dev/null 2>&1 || {
+    echo -e "${RED}✗ sips 无法读取源图${NC}" >&2; exit 1
+}
+SEED_INFO=$(sips -g hasAlpha "$SEED" 2>/dev/null | tail -1 | awk -F': ' '{print $2}')
+echo -e "   种子: ${BOLD}alpha=$SEED_INFO${NC}"
+
+echo -e "   生成 ${#SIZES[@]} 个尺寸 (并行) ..."
+T0=$(date +%s)
+PIDS=()
+for entry in "${SIZES[@]}"; do
+    size="${entry%%:*}"
+    name="${entry##*:}"
+    ( sips -z "$size" "$size" "$SEED" --out "$TMP_DIR/$name" > /dev/null 2>&1 ) &
+    PIDS+=($!)
+done
+FAIL=0
+for pid in "${PIDS[@]}"; do
+    wait "$pid" || FAIL=1
+done
+T1=$(date +%s)
+[[ $FAIL -ne 0 ]] && {
+    echo -e "${RED}✗ sips 生成失败${NC}" >&2
+    [[ "$KEEP_PNG" == false ]] && rm -rf "$TMP_DIR"
+    exit 1
+}
+echo -e "   ${GREEN}✓ 完成${NC} ${CYAN}(耗时 $((T1-T0))s)${NC}"
+
+echo -e "   验证 alpha 通道:"
+MISSING=0
+for entry in "${SIZES[@]}"; do
+    name="${entry##*:}"
+    ha=$(has_alpha "$TMP_DIR/$name")
+    if [[ "$ha" == "yes" ]]; then
+        echo -e "     ${GREEN}✓${NC} $name"
+    else
+        echo -e "     ${YELLOW}⚠${NC} $name: ${YELLOW}无 alpha${NC}"
+        MISSING=$((MISSING+1))
+    fi
+done
+
+# ---- Step 2: iconutil 打包 (核心) ----
+echo ""
+echo -e "${BOLD}>> Step 2/3  ${CYAN}iconutil 打包  ${NC}${GREEN}${BOLD}★ 核心步骤${NC}"
+if ! iconutil -c icns "$TMP_DIR" -o "$OUTPUT_ABS" 2>&1; then
+    echo -e "${RED}✗ iconutil 打包失败${NC}" >&2
+    [[ "$KEEP_PNG" == false ]] && rm -rf "$TMP_DIR"
+    exit 1
+fi
+echo -e "   ${GREEN}${BOLD}✓ 打包成功${NC}"
+
+# ---- Step 3: 验证 ----
+echo ""
+echo -e "${BOLD}>> Step 3/3  ${CYAN}输出验证${NC}"
+
+ICNS_TYPE=$(file -b "$OUTPUT_ABS" | grep -oE '"ic[0-9]+"' | tr -d '"')
+case "$ICNS_TYPE" in
+    ic09) DESC="(512x512, 标准)" ;;
+    ic10) DESC="(1024x1024, 高清)" ;;
+    ic12) DESC="(1024x1024, 紧凑, 推荐)" ;;
+    *)    DESC="" ;;
+esac
+echo -e "   icns 格式: ${BOLD}${GREEN}$ICNS_TYPE${NC} $DESC"
+
+VERIFY_DIR=$(mktemp -d)
+if iconutil -c iconset "$OUTPUT_ABS" -o "$VERIFY_DIR/verify.iconset" 2>/dev/null; then
+    VERIFY_COUNT=0; VERIFY_RGBA=0
+    for f in "$VERIFY_DIR/verify.iconset"/*.png; do
+        VERIFY_COUNT=$((VERIFY_COUNT + 1))
+        ha=$(has_alpha "$f")
+        [[ "$ha" == "yes" ]] && VERIFY_RGBA=$((VERIFY_RGBA + 1))
+    done
+    echo -e "   解包验证: ${BOLD}$VERIFY_COUNT${NC} 个 PNG, ${BOLD}$VERIFY_RGBA${NC} 个带 alpha"
+    if [[ -f "$VERIFY_DIR/verify.iconset/icon_512x512@2x.png" ]]; then
+        VERIFY_PCT=$(python3 - "$VERIFY_DIR/verify.iconset/icon_512x512@2x.png" <<'PY' 2>/dev/null
+from PIL import Image
+import sys
+img = Image.open(sys.argv[1]).convert('RGBA')
+total = img.width * img.height
+transp = sum(1 for p in img.getdata() if p[3] == 0)
+print(f'{transp/total*100:.1f}%')
+PY
+        )
+        echo -e "   1024x1024 透明像素: ${BOLD}${GREEN}$VERIFY_PCT${NC}"
+    fi
+    rm -rf "$VERIFY_DIR"
+fi
+
+if [[ -n "$PREVIEW_PNG" ]]; then
+    sips -z 1024 1024 "$SEED" --out "$PREVIEW_PNG" > /dev/null 2>&1
+    echo -e "   ${GREEN}✓${NC} 预览图: $PREVIEW_PNG"
+fi
+
+# 清理
+if [[ "$KEEP_PNG" == false ]]; then
+    rm -rf "$TMP_DIR"
+    [[ "$AUTO_TRIM" == true && -z "$TRIM_KEEP" ]] && rm -f "$TRIM_OUT" 2>/dev/null || true
+    [[ "$PAD_RATIO" != "100" && -z "$PAD_KEEP" ]] && rm -f "$PAD_OUT" 2>/dev/null || true
+else
+    echo -e "   ${YELLOW}⚠ 临时目录保留: $TMP_DIR${NC}"
+fi
+
+echo ""
+echo -e "${GREEN}${BOLD}✓ 打包成功${NC}"
+file "$OUTPUT_ABS"
