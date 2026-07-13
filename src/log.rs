@@ -1,10 +1,6 @@
-//! 启动期日志工具
+//! 轻量启动日志.
 //!
-//! 默认通过 stderr 输出(开发期友好).
-//! 设置 `CONFIGEN_QUIET=1` 可抑制所有 info 日志(适合 .app GUI 启动).
-//!
-//! 用法:
-//!   `use crate::log;` 然后 `log::info!("foo {}", bar);`
+//! 默认写入 stderr,设置 `CONFIGEN_QUIET=1` 可让 GUI 启动保持安静.
 
 use std::sync::OnceLock;
 

@@ -325,9 +325,7 @@ fn validation_error_display_messages_are_informative() {
     assert!(msg.contains("x"), "应包含 options: {msg}");
 }
 
-// ============================================================================
-// 增量 edge case 测试(R1 之后加固)
-// ============================================================================
+// schema 边界条件.
 
 #[test]
 fn empty_schema_is_legal() {
@@ -514,9 +512,7 @@ fn output_create_parents_explicit_false() {
     assert!(!s.output.unwrap().create_parents);
 }
 
-// ============================================================================
-// multiline_rows 字段测试(合并自原 multiline: true)
-// ============================================================================
+// multiline_rows 字段.
 
 #[test]
 fn multiline_rows_default_is_none() {
@@ -851,7 +847,7 @@ fn size_field_is_passthrough_to_label_font_size() {
 
 #[test]
 fn save_mode_default_is_auto() {
-    // 没指定 save_mode → 默认 auto(保持历史行为:实时写盘)
+    // auto 默认值让简单 schema 无需额外字段即可实时保存.
     use configen::schema::{OutputConfig, SaveMode};
     use std::path::PathBuf;
     let cfg = OutputConfig {
@@ -980,14 +976,11 @@ fn auto_save_interval_ms_missing_uses_default() {
 
 #[test]
 fn default_schema_uses_auto_save_mode() {
-    // 内置默认 schema 必须是 auto(保持历史行为,向后兼容)
+    // 内置 schema 使用 auto,确保示例配置可直接展示实时保存行为.
     let s = configen::schema::default_schema();
     let cfg = s.output.expect("default schema must have output");
     assert_eq!(cfg.save_mode, configen::schema::SaveMode::Auto);
-    assert_eq!(
-        cfg.auto_save_interval_ms,
-        Some(configen::schema::DEFAULT_AUTO_SAVE_INTERVAL_MS)
-    );
+    assert_eq!(cfg.auto_save_interval_ms, Some(200));
 }
 
 // ============================================================================
@@ -1216,7 +1209,7 @@ fn effective_post_save_timeout_clamps_to_min_one() {
 
 #[test]
 fn post_save_default_schema_disables_it() {
-    // 内置默认 schema 不启用 post_save(保持向后兼容 / 不打扰用户)
+    // 外部命令默认禁用,避免内置配置产生系统副作用.
     let s = default_schema();
     assert!(
         s.post_save.is_none(),

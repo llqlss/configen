@@ -177,12 +177,7 @@ fn read_output_missing_file_errors() {
     assert!(read_output(&p).is_err());
 }
 
-// ============================================================================
-// UndoStack 测试(R1.1 + R6 改写为 delta 存储)
-// ============================================================================
-// R6 改 UndoStack 内部从 Vec<HashMap> 改为 Vec<UndoEntry { key, value }>.
-// 行为不变:set_with_undo / undo / redo / can_undo / can_redo,只是
-// 内部表示换了.下面的测试用 delta API 验证 LIFO/redo 截断/容量限制.
+// UndoStack 使用单字段 delta,以下测试覆盖 LIFO/redo 清理和容量限制.
 
 use configen::state::UndoStack;
 
@@ -204,7 +199,6 @@ fn undo_stack_starts_empty() {
 
 #[test]
 fn record_enables_undo_clears_redo() {
-    // 对应旧 push_enables_undo_clears_redo
     let mut s = UndoStack::new();
     s.record("a".into(), serde_json::json!("1"));
     s.record("a".into(), serde_json::json!("2"));
@@ -216,10 +210,9 @@ fn record_enables_undo_clears_redo() {
 
 #[test]
 fn undo_returns_previous_entry() {
-    // 对应旧 undo_returns_previous_snapshot
     let mut s = UndoStack::new();
     s.record("a".into(), serde_json::json!("1"));
-    // 当前 state 假设 a="2"(之后被 set_with_undo 改成 2 时的值)
+    // state 保存变更后的值,undo entry 保存变更前的值.
     let state = make_state(&[("a", "2")]);
     let prev = s.undo(&state).unwrap();
     assert_eq!(prev.key, "a");
@@ -296,8 +289,7 @@ fn new_record_clears_redo_stack() {
 // AppState::dirty 标志:跟踪 values 自从上次 load/reset 后是否变化
 // ============================================================================
 //
-// 设计目的:app 层 mark_dirty() 之前用 is_dirty() 判断,避免每帧无脑 mark
-// 把 manual 模式刚 Apply 清掉的 manual_pending 立刻置回 true.
+// dirty 只在值变化时置位,避免渲染帧误触发保存状态.
 
 #[test]
 fn new_appstate_is_not_dirty() {
@@ -398,7 +390,6 @@ fn reset_clears_dirty() {
 
 #[test]
 fn apply_undo_entry_with_different_value_marks_dirty() {
-    // R6 改:旧 apply_undo(HashMap) → apply_undo_entry(UndoEntry)
     use configen::state::{AppState, UndoEntry};
     let mut s = AppState::default();
     s.clear_dirty();
@@ -414,8 +405,7 @@ fn apply_undo_entry_with_different_value_marks_dirty() {
 
 #[test]
 fn apply_undo_entry_with_same_value_does_not_mark_dirty() {
-    // R6 改:旧 apply_undo(empty HashMap) 不 dirty → 新 API: entry.old_value 等于
-    // 当前 values[key] 时也不 dirty(对应 undo 到原值的"无变化"分支)
+    // entry 与当前值相同表示状态没有变化,因此不应置 dirty.
     use configen::state::{AppState, UndoEntry};
     let mut s = AppState::default();
     s.set("a", serde_json::json!(42)); // 当前 a=42
@@ -430,10 +420,7 @@ fn apply_undo_entry_with_same_value_does_not_mark_dirty() {
     assert!(!s.is_dirty(), "应用与当前相同的 entry 不应 dirty");
 }
 
-// ============================================================================
-// apply_now 模拟:模拟 do_write 成功后的状态清理
-// 验证 BUG 修复:manual 模式 Apply 写盘成功后 manual_pending 必须被清
-// ============================================================================
+// 模拟 do_write 成功后的状态清理.
 
 #[test]
 fn apply_now_success_clears_dirty_and_pending() {
@@ -451,7 +438,7 @@ fn apply_now_success_clears_dirty_and_pending() {
     state.set_with_undo(&mut undo, "x", serde_json::json!(true));
     assert!(state.is_dirty(), "set_with_undo 后应 dirty");
 
-    // 2. 模拟 do_write 成功后的状态:manual_pending=false(fix 修复点)
+    // 2. 写盘成功后同时清理 state dirty 和 manual pending.
     let manual_pending = false;
     state.clear_dirty();
     let last_save_at: Option<std::time::SystemTime> = Some(std::time::SystemTime::now());
@@ -461,12 +448,7 @@ fn apply_now_success_clears_dirty_and_pending() {
     assert!(!manual_pending, "do_write 成功后 manual_pending=false");
     assert!(last_save_at.is_some(), "last_save_at 已设置");
 
-    // 5. 下一帧 ScrollArea 渲染:state.is_dirty() == false → 不 mark_dirty
-    // 6. 状态栏走 case 3:显示 "saved at ..."(绿色)
-    //
-    // 如果 fix 漏掉 state.clear_dirty(),下一帧 state.dirty=true → mark_dirty
-    // → manual_pending 重新变 true → 状态栏卡在 "unsaved" 黄色.
-    // 这个测试通过即证明 fix 完整.
+    // 5. 下一帧渲染不会再次标记未保存状态.
 }
 
 #[test]
@@ -513,16 +495,7 @@ fn no_dirty_state_does_not_trigger_mark_on_next_frame() {
     }
 }
 
-// ============================================================================
-// R6 -- Delta-based undo storage 测试
-// ----------------------------------------------------------------------------
-// 把 UndoStack 内部从 `Vec<HashMap<String, Value>>`(每个 snapshot 全量)
-// 改成 `Vec<UndoEntry { key, value }>`(每个 entry 只存变动的字段).
-// 内存估算:50 步 undo,20 个字段的配置:
-//   旧方案:50 × 20 × (key+value 平均 30B) ≈ 30 KB
-//   新方案:50 × 1 × (key+value 平均 30B)   ≈ 1.5 KB
-// 行为 API 完全兼容:set_with_undo / undo / redo / can_undo / can_redo
-// ============================================================================
+// Delta-based undo storage:每步只保存发生变化的字段.
 
 /// 验证 `UndoEntry` 存在,且是 delta 存储(只存 key + 旧值)
 #[test]
@@ -536,8 +509,7 @@ fn undo_entry_is_delta_only() {
     assert_eq!(e.old_value, serde_json::json!("info"));
 }
 
-/// 改 1 个字段 → undo 恢复原值,redo 重做
-/// (替代旧的 undo_returns_previous_snapshot)
+/// 改 1 个字段后,undo 恢复原值,redo 恢复新值.
 #[test]
 fn set_with_undo_delta_single_field_undo_redo() {
     use configen::schema::parse_schema;
@@ -676,8 +648,7 @@ fn set_with_undo_delta_same_key_multi_changes() {
     );
 }
 
-/// 内存:delta 存储 50 步后,UndoStack 内部 Vec 长度仍为 50(只存 delta)
-/// (而旧方案是 50 个 HashMap 克隆,内部会有 50× 字段数的 key-value 对)
+/// delta 存储达到 50 步后仍遵守固定容量限制.
 #[test]
 fn undo_stack_50_steps_deltas_only() {
     use configen::schema::parse_schema;

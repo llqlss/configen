@@ -1,6 +1,6 @@
-//! 只 parse schema 不启动 GUI 的 demo
+//! 仅解析 schema,便于在不启动 GUI 的情况下检查配置.
 //!
-//! 用法：cargo run --example parse_only -- path/to/schema.json
+//! 用法: `cargo run --example parse_only -- path/to/schema.json`
 
 use std::path::PathBuf;
 
@@ -18,7 +18,7 @@ fn main() {
         std::process::exit(1);
     });
     let schema = parse_schema(&raw);
-    println!("schema parse 成功（非法项已自动丢弃）");
+    println!("schema parse 成功(非法项已自动丢弃)");
     println!("configs 数量: {}", schema.configs.len());
     for item in &schema.configs {
         println!("  {} ({:?}) = {:?}", item.key, item.r#type, item.default);

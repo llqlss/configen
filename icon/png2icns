@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# =============================================================================
-# png2icns.sh —— 把 PNG 图片打包成 macOS .icns  (v2: iconutil 主导 + 自动抠底 + padding)
-# =============================================================================
+# 将 PNG 图片处理并打包为 macOS .icns.
 # 工作流:
 #
 #   Step 0 [可选]  flood fill 抠掉背景白色
@@ -223,7 +221,7 @@ SIZES=(
 )
 
 # ---- 头部信息 ----
-echo -e "${BOLD}${BLUE}png2icns v2${NC}  ${CYAN}(iconutil 主导)${NC}"
+echo -e "${BOLD}${BLUE}png2icns${NC}  ${CYAN}(iconutil 主导)${NC}"
 echo -e "  源图:     $SRC"
 echo -e "  输出:     $OUTPUT_ABS"
 echo -e "  临时目录: $TMP_DIR"

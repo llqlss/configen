@@ -1,13 +1,11 @@
-# 用户运行 app 时生成的 output 文件（每次都会重建）
-# 实际路径由 schema.json 中的 output.path 决定；这里只忽略常见名
+# 示例配置生成的默认 output 文件.
+# 实际路径由 schema.json 的 output.path 决定,这里只忽略仓库内常用文件名.
 config.json
 
 # Rust 编译产物
 /target
-
-
 /tmp
-# 历史备份目录(之前的 R3 调试残留)
+# 本地备份目录
 /.bk/
 # macOS 文件系统元数据
 .DS_Store

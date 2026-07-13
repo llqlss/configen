@@ -1,4 +1,4 @@
-//! 状态栏渲染:底部一行显示当前 mode / 保存状态 / 时间,manual 模式额外显示 Apply 按钮.
+//! 底部状态栏,集中显示保存模式/保存结果和 post_save 错误入口.
 
 use super::{format_save_time, ConfigApp};
 use eframe::egui;
@@ -17,9 +17,7 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
         .inner_margin(egui::Margin::symmetric(8, 4))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                // 模式指示
-                // - auto:显示 (Xms) 节流间隔(给用户反馈多久写一次盘)
-                // - manual:节流间隔不生效(Apply 立即写),不显示避免误导
+                // auto 模式显示节流间隔;manual 模式隐藏无效的间隔信息.
                 let mode_text = if app.is_manual_mode() {
                     "mode: manual".to_string()
                 } else {
@@ -49,35 +47,28 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                     }
                 }
 
-                // post_save 错误红点(右对齐):有错误时显示,点开看错误历史
+                // 错误入口固定在右侧,避免影响保存状态信息的位置.
                 let err_count = app.post_save_error_count();
                 if err_count > 0 {
-                    // 用 grow / right_to_left 推到右侧
-                    ui.with_layout(
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            let label = if err_count == 1 {
-                                "● 1 error".to_string()
-                            } else {
-                                format!("● {err_count} errors")
-                            };
-                            let dot = ui.colored_label(
-                                egui::Color32::from_rgb(200, 60, 60),
-                                label,
-                            );
-                            if dot.clicked() {
-                                app.show_post_save_errors_window = true;
-                            }
-                            dot.on_hover_text("点开查看 post_save 错误历史");
-                        },
-                    );
+                    // right_to_left 让入口在窗口缩放时仍贴住右边缘.
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let label = if err_count == 1 {
+                            "● 1 error".to_string()
+                        } else {
+                            format!("● {err_count} errors")
+                        };
+                        let dot = ui.colored_label(egui::Color32::from_rgb(200, 60, 60), label);
+                        if dot.clicked() {
+                            app.show_post_save_errors_window = true;
+                        }
+                        dot.on_hover_text("点开查看 post_save 错误历史");
+                    });
                 }
             });
         });
 }
 
-/// 状态栏的"保存状态"摘要:颜色 + 文本
-/// 返回 (text, color) -- 包含时间戳(如果已写成功)
+/// 返回保存状态文本和颜色,成功或失败时附带可用的时间信息.
 pub fn status_summary(app: &ConfigApp) -> (String, egui::Color32) {
     // 1. 手动模式 + 有未应用 → 黄色
     if app.is_manual_mode() && app.manual_pending {

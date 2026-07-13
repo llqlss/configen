@@ -8,12 +8,8 @@ use crate::schema::{validate_item, ConfigSchema};
 pub struct AppState {
     /// schema 中每个合法 key 对应当前值;顺序由 schema 决定
     pub values: HashMap<String, Value>,
-    /// 自从上次 `reset` / `from_schema*` / `do_write` 成功后,values 是否被修改过.
-    /// 由 `set_with_undo` / `apply_undo` / `apply_redo` 维护;
-    /// 由 `AppState::clear_dirty()` / `from_schema*` / `reset` 清零.
-    /// **不**是"是否要写盘"----那是 app 层 mark_dirty() 的事.
-    /// 这个 dirty 只表示"值变了",给 app 用作 mark_dirty 的前置判断,
-    /// 避免 ScrollArea 渲染后每帧无脑 mark_dirty() 把 manual_pending 永远置 true.
+    /// values 是否在载入或写盘后发生变化.
+    /// 该标志只描述状态变化,写盘调度由 app 层负责,从而分离数据状态与保存策略.
     dirty: bool,
 }
 
@@ -42,9 +38,8 @@ impl AppState {
         }
     }
 
-    /// 从 schema + overrides 重建:每个 schema item 的值取自 overrides(若类型匹配),
-    /// 否则回退 schema default.schema 中未声明的 override key 会被忽略.
-    /// **不会**自动写盘----调用方负责.
+    /// 从 schema + overrides 重建.类型匹配的 override 优先,其余使用 default;
+    /// schema 未声明的 key 会被忽略,以保证输出结构受 schema 控制.
     pub fn from_schema_with_overrides(
         schema: &ConfigSchema,
         overrides: &HashMap<String, serde_json::Value>,
@@ -61,7 +56,7 @@ impl AppState {
                 values.insert(item.key.clone(), v);
             }
         }
-        // dirty=false:从 output 加载的值就是"已保存的状态"
+        // 从 output 载入的值代表已保存状态.
         Self {
             values,
             dirty: false,
@@ -79,11 +74,8 @@ impl AppState {
         self.values.insert(key.into(), value);
     }
 
-    /// 写入一个值,并在变化前把 `(key, old_value)` 入 undo 栈.
-    /// 若新值 == 旧值则不记录(避免无意义撤销步骤).
-    ///
-    /// R6 优化:从"克隆整个 HashMap 作为 snapshot"改为"只记一个 (key, old_value) delta",
-    /// 内存从 50×O(n_fields) 降到 50×O(1),见 `UndoStack` 文档.
+    /// 写入一个值,并在变化前把 `(key, old_value)` 记录到 undo 栈.
+    /// 相同值不会产生撤销记录,单字段 delta 也能让内存占用与字段总数解耦.
     pub fn set_with_undo(
         &mut self,
         undo_stack: &mut UndoStack,
@@ -93,22 +85,17 @@ impl AppState {
         let key = key.into();
         let prev = self.values.get(&key).cloned();
         if prev.as_ref() == Some(&value) {
-            return; // 无变化,不入栈
+            return;
         }
         if let Some(prev) = prev {
-            // 只记一个 (key, old_value) delta ---- 旧方案是克隆整个 HashMap
             undo_stack.record(key.clone(), prev);
         }
         self.values.insert(key, value);
-        // 值变了 → dirty(给 app 用作 mark_dirty 的前置判断)
+        // app 层据此决定自动保存或显示未应用状态.
         self.dirty = true;
     }
 
-    /// 应用一个 undo/redo entry(单个 key + 旧值).
-    /// 旧 API `apply_undo(HashMap)` 接收全量 snapshot ---- R6 改 delta 后,这个 API
-    /// 被 `apply_undo_entry(UndoEntry)` 替代(单 key + 旧值,内存 O(1) 而非 O(n)).
-    ///
-    /// dirty 处理:如果 entry.old_value 与当前 values[key] 不同 → 标 dirty.
+    /// 应用单字段 undo/redo 记录.值发生变化时同步标记 dirty.
     pub fn apply_undo_entry(&mut self, entry: UndoEntry) {
         let current = self.values.get(&entry.key);
         if current != Some(&entry.old_value) {
@@ -132,25 +119,13 @@ impl AppState {
     }
 }
 
-/// 撤销/重做栈:每次 `set_with_undo` 之前 push 一个 (key, old_value) delta.
-/// 容量上限 50 步,避免内存无限增长(高频改动时 50 步已经能覆盖大部分误操作).
-///
-/// # R6 优化:从 snapshot 改成 delta
-///
-/// 旧设计:每次 set_with_undo 克隆整个 `AppState.values`(50 步 = 50 个完整 HashMap 拷贝).
-/// 新设计:每次 set_with_undo 只存一个 (key, old_value) 对 ---- 单步内存从 O(n_fields) 降到 O(1).
-///
-/// 内存估算(20 字段配置,undo 满 50 步):
-///   - 旧方案:50 × 20 × ~30B ≈ 30 KB(每步整个 HashMap 拷贝)
-///   - 新方案:50 × ~30B      ≈ 1.5 KB(每步一个 entry)
-///
-/// 行为 API 完全兼容(set_with_undo / undo / redo / can_undo / can_redo),
-/// 内部表示换了. `UndoEntry` 暴露 `key`/`old_value` 字段给测试和 debug.
+/// 撤销/重做栈.每一步仅保存 `(key, old_value)` delta,
+/// 并限制为 50 步,以较低且可预测的内存成本覆盖常见误操作.
 pub const UNDO_LIMIT: usize = 50;
 
-/// 单步 undo/redo 记录:`state.values[key]` 在这一步前是 `old_value`,之后是别的东西.
+/// 单步 undo/redo 记录:`state.values[key]` 应恢复为 `old_value`.
 /// 撤销:取出 entry,把 state.values[key] 设回 old_value.
-/// 重做:取出 entry(从 redo 栈),把 state.values[key] 设成 entry.old_value(其实是"新值",命名遗留).
+/// 重做:redo 栈中的 old_value 保存撤销前的值,因此使用同一应用逻辑即可恢复.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UndoEntry {
     pub key: String,
@@ -221,8 +196,7 @@ impl UndoStack {
         !self.redo.is_empty()
     }
 
-    /// 测试用:返回 undo 栈当前长度(用于验证 UNDO_LIMIT 截断).
-    /// 生产代码不要用 ---- 这是为了测试 delta 存储的有效性.
+    /// 返回 undo 栈长度,仅用于验证容量上限.
     #[doc(hidden)]
     pub fn undo_len(&self) -> usize {
         self.undo.len()
@@ -236,9 +210,7 @@ impl Default for UndoStack {
 }
 
 impl AppState {
-    /// 重载 schema 后调用:保留 schema 中仍存在的 key 的值;
-    /// schema 移除的 key 从 values 里删掉.
-    /// 新 key 不会被自动加(依赖 render 时 from_schema 行为).
+    /// 重载 schema 后仅保留仍被声明的 key,避免已删除字段重新进入输出.
     pub fn retain_for_schema(&mut self, schema: &ConfigSchema) {
         use std::collections::HashSet;
         let valid: HashSet<&str> = schema.configs.iter().map(|i| i.key.as_str()).collect();

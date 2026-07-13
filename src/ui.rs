@@ -11,7 +11,7 @@ pub fn current_value(state: &AppState, item: &ConfigItem) -> Value {
 }
 
 /// 渲染单个配置项.
-/// 控件变更时通过 `set_with_undo` 自动记录撤销快照(无变化不入栈).
+/// 控件变更时通过 `set_with_undo` 记录单字段撤销数据(无变化不入栈).
 /// 每个控件都支持右键菜单"重置为默认".
 pub fn render_item(
     ui: &mut Ui,
@@ -30,7 +30,7 @@ pub fn render_item(
     });
 }
 
-/// 临时把 ui 的字体 + 相关 spacing 改成指定字号,闭包结束后还原.
+/// 在闭包范围内同步缩放字体和控件 spacing,结束后恢复原样式.
 ///
 /// 改两个东西:
 /// 1. text_styles(Body/Button/Small/Monospace 等 FontId.size)---- 文字大小
@@ -41,15 +41,8 @@ pub fn render_item(
 /// spacing 按 scale 等比缩放,让 label 和控件(checkbox / ComboBox / DragValue / TextEdit)
 /// 在视觉上**等比变大**.
 ///
-/// 为什么用 text_styles 而不是 override_font_id:
-/// override_font_id 会强制所有 widget 字号 → 大字号 + 默认 interact_size.y
-/// 会让 widget 文字溢出 hitbox → 视觉'点不中'.
-/// text_styles 让 widget 按自己 spacing 渲染,layout 稳定.
-///
-/// 为什么还要改 spacing:
-/// egui 的 checkbox 框大小由 spacing.icon_width 决定(不是 text_styles),
-/// button/combobox/dragvalue 的 min height 由 interact_size.y 决定.
-/// 之前只改 text_styles → label 变大,控件本身大小不变 → 视觉不协调.
+/// 使用 text_styles 而不是 override_font_id,可让不同 widget 保留各自的字体语义.
+/// 同步缩放 spacing 是为了让点击区域/图标和文字保持一致比例.
 /// 暴露给测试用:直接调 with_size 验证 spacing/text_styles 缩放逻辑.
 pub fn with_size_for_test<R>(ui: &mut Ui, size: Option<f32>, f: impl FnOnce(&mut Ui) -> R) -> R {
     with_size(ui, size, f)
@@ -59,25 +52,23 @@ fn with_size<R>(ui: &mut Ui, size: Option<f32>, f: impl FnOnce(&mut Ui) -> R) ->
     let Some(sz) = size else {
         return f(ui);
     };
-    // 备份原 style(Arc<Style>,clone 廉价)并构造应用了 size 的新 style
+    // Arc clone 成本低,并可在闭包结束后完整恢复样式.
     let saved_style = ui.style().clone();
     let mut new_style = (*saved_style).clone();
     apply_size_to_style(&mut new_style, sz);
-    // 整个 style 替换(set_style 直接换 Arc,不触发 Arc::make_mut 多次 clone)
+    // 一次替换整个 style,避免多次触发 Arc::make_mut.
     ui.set_style(Arc::new(new_style));
 
     let r = f(ui);
-    // 还原
     ui.set_style(saved_style);
     r
 }
 
 /// 把 style 的 text_styles 全部改成 sz,并把 spacing 按 scale 等比缩放.
 ///
-/// 提取出来的纯函数:可以被 `with_size`(闭包内应用),以及 ComboBox 的
-/// `popup_style(StyleModifier)`(popup 渲染时 apply)共用.
+/// 纯函数可同时用于普通控件和延迟渲染的 ComboBox popup.
 ///
-/// **不**保存也不还原:调用方负责.原 style 中的非 scale 字段(item_spacing,
+/// 本函数不保存或还原 style,由调用方管理.非缩放字段(item_spacing,
 /// window_margin,override_text_style 等)保持不变.
 pub fn apply_size_to_style(style: &mut egui::Style, sz: f32) {
     // 把所有 TextStyle 字号改成 sz
@@ -108,21 +99,8 @@ fn labelled_with_key(ui: &mut Ui, item: &ConfigItem) {
 }
 
 /// 在 response 上挂"重置为默认"右键菜单.
-/// 只在当前值 != default 时显示菜单项(否则没意义).
-///
-/// ⚠️ 必须用独立 id 派生 context menu popup!
-/// egui 0.35 的 `Memory` 每个视口只缓存 1 个 popup
-/// (`Memory::open_popup` 走 `self.popups.insert(viewport_id, ...)`,
-///  key 是 viewport 不是 popup_id ---- 见 egui-0.35.0/src/memory/mod.rs:1083).
-/// `Response::context_menu` 内部用 `default_response_id(resp) = resp.id.with("popup")`,
-/// 而 `ComboBox::widget_to_popup_id(button_id) = button_id.with("popup")`.
-/// 当 attach_reset_menu 和 ComboBox 拿到**同一个** `Response`(button_id)时,
-/// 两个 popup 共享同一内存 slot:
-///   - 左键点击 → ComboBox toggle 打开 → context_menu 立刻关掉
-///   - 用户视觉:dropdown 一闪而过 / 完全打不开
-///
-/// 修复:用 `resp.id.with("__configen_reset_menu")` 派生独立 popup id,
-/// 让 context menu 走自己的内存 slot,不再和 ComboBox 抢.
+/// 仅在当前值与 default 不同时显示,并使用独立 popup id,
+/// 避免与 ComboBox 的 popup 共享 egui 内存槽.
 fn attach_reset_menu(
     resp: &Response,
     state: &mut AppState,
@@ -134,7 +112,7 @@ fn attach_reset_menu(
     if is_default {
         return;
     }
-    // 独立 id:和 ComboBox 的 `button_id.with("popup")` 区分
+    // 独立 salt 保证右键菜单和下拉列表可同时正确管理开关状态.
     let menu_id = resp.id.with("__configen_reset_menu");
     egui::Popup::context_menu(resp).id(menu_id).show(|ui| {
         if ui.button("重置为默认").clicked() {
@@ -168,10 +146,7 @@ fn render_enum(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, it
     let mut cur = prev.clone();
     labelled_with_key(ui, item);
 
-    // popup 候选项字号同步:ComboBox 的 popup 是延迟渲染的(点击后才在 Area 内
-    // 打开),那时候 with_size 的 scope 已经退出,style 已经还原.
-    // 解决办法:给 ComboBox 设 `popup_style(StyleModifier)`,让 popup 渲染时
-    // 同步 apply size 到 popup 自己的 style(不影响外层 ctx style).
+    // ComboBox popup 延迟渲染,因此单独应用同样的字号缩放,且不污染外层 style.
     let popup_style = item.label_font_size().map(|sz| {
         egui::style::StyleModifier::new(move |style: &mut egui::Style| {
             apply_size_to_style(style, sz);
@@ -227,13 +202,7 @@ fn render_string(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, 
         .to_string();
     let prev = s.clone();
     labelled_with_key(ui, item);
-    // 不设 hint_text:左侧 label 已说明字段含义;空内容时不再用 placeholder
-    // 重复显示 label(之前会和 label 形成两处相同文字的视觉干扰)
-    //
-    // multiline 解析:
-    //   - item.multiline = true  → 多行(向后兼容)
-    //   - item.multiline_rows.is_some() → 也算多行(隐式开启)
-    //
+    // 左侧 label 已说明字段含义,因此 TextEdit 不重复显示 placeholder.
     // text_width:
     //   - None(缺省)→ f32::INFINITY(占满行内剩余空间,响应式跟随窗口宽度).
     //     比 egui 默认 280.0 更适合 1000px+ 的现代窗口.

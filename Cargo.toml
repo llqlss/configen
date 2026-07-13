@@ -1,30 +1,5 @@
-# =============================================================================
-# 项目：configen
-# -----------------------------------------------------------------------------
-# 这是一个 JSON 驱动的桌面配置编辑器：读取 schema.json 动态生成 UI，
-# 用户编辑后实时保存到 output.json（由 schema 指定路径）。
-#
-# 技术栈：
-#   - Rust 2021 edition
-#   - egui 0.35 + eframe 0.35（原生窗口框架，跨平台 GUI）
-#   - serde + serde_json（schema 与 values 的反/序列化）
-#   - rfd 0.17（Rust File Dialogs，File → Open output 路径… 用的原生文件对话框）
-#   - directories 6（解析 ~/configen 这种路径）
-#   - font-kit（fallback 用；启动期 macOS 走硬编码 STHeiti 快速路径，失败时回退）
-#
-# 体积优化路线图（macOS arm64 实测，参考 json_egui）：
-#   ┌──────────────────────────────┬──────────┐
-#   │ 配置                         │ 大小     │
-#   ├──────────────────────────────┼──────────┤
-#   │ 1. baseline (默认 release)    │ ~14 MB   │
-#   │ 2. + LTO/strip/opt=s/panic=abort │ ~7 MB │  ← 当前 Cargo.toml 启用
-#   └──────────────────────────────┴──────────┘
-#
-# 进一步优化（**未启用**，可按需打开）：
-#   - 关 `eframe/default_fonts` 省 ~3 MB（需自己注册字体；本项目已用 STHeiti fast path 满足）
-#   - 关 `accesskit`（无障碍适配，桌面配置编辑器用不到）
-#   - 关 `wayland/x11`（Linux 桌面协议，macOS only 项目不需要）
-# =============================================================================
+# Configen 是基于 Rust 和 egui 的 schema 驱动配置编辑器.
+# Cargo.toml 只保留影响依赖选择/构建性能和应用打包的必要说明.
 
 [package]
 name = "configen"
@@ -48,62 +23,40 @@ rfd = "0.17"
 directories = "6"
 anyhow = "1.0.103"
 thiserror = "2"
-# font-kit：fallback 用（macOS 快速路径失败时回退到 font-kit 链）
+# font-kit 在直接字体路径不可用时提供跨平台系统字体发现.
 font-kit = "0.14.3"
-# time: 状态栏显示本地时间（"2026-07-05 20:30:45"）用；default-features=false 避免拉 std 大杂烩
+# 只启用本地时间格式化所需功能,减少无关依赖.
 time = { version = "0.3", default-features = false, features = ["formatting", "macros", "local-offset"] }
 
 [dev-dependencies]
 tempfile = "3.27"
 
 # =============================================================================
-# 编译优化（减小 release 二进制体积）
+# 编译优化(减小 release 二进制体积)
 # -----------------------------------------------------------------------------
-# 优化策略（按性价比排序）：
-#   1. `codegen-units = 1`：单 codegen unit，跨 crate 内联更彻底（~10-15%）
-#   2. `lto = "thin"`：跨 crate link-time 优化，剥离未用代码（~15-25%）
-#   3. `panic = "abort"`：去掉 unwinding 表 (~200 KB)，代价是无 panic backtrace
-#   4. `strip = "symbols"`：剥离调试符号（开发期符号不进 release）
-#   5. `opt-level = "s"`：体积优先（vs "3" 速度 / "z" 极致）
+# release 使用单 codegen unit/ThinLTO/体积优化和符号剥离,
+# 让分发包更小;panic=abort 的代价是 release 中不提供栈展开.
 #
-# 取舍：
-#   - debug 保持：lto 编译慢，调试效率优先
-#   - release 启用全部：用户拿到的就是最小二进制
-# =============================================================================
 
 [profile.dev]
 opt-level = 0
 
 [profile.release]
-# 体积优化策略：极致压缩，编译慢一点没关系（用户 release 不频繁）。
-codegen-units = 1 # 单 codegen unit → 跨 crate 内联彻底
+# 分发构建优先减小体积.
+codegen-units = 1 # 单 codegen unit 提高跨 crate 优化效果
 lto = "thin"
-opt-level = "s"   # 体积优先（vs "s" 平衡 / "3" 速度）
-panic = "abort"   # 去掉 unwinding 表，省 ~200 KB
-strip = "symbols" # 剥离符号表（仍保留 panic 消息必要的 DWARF）
+opt-level = "s"
+panic = "abort"
+strip = "symbols"
 
 # -----------------------------------------------------------------------------
-# [profile.release-dev] —— 本地打包用的快档 profile
+# [profile.release-dev] - 本地打包用的快速 profile
 # -----------------------------------------------------------------------------
 # 触发方式:cargo build --profile release-dev(Makefile 的 app/arm64/x86_64/universal
 # 等所有打包目标默认走这个)
 #
-# trade-off(vs [profile.release]):
-#   编译时间   -40%   (codegen-units 1→16 + opt-level "s"→3)
-#   .app 体积  +20%   (放弃极致 size-first 优化)
-#   运行性能   持平或微涨 (opt-level=3 偶尔比 "s" 跑得快)
-#
-# 设计要点:
-#   - inherits = "release" → 继承 panic="abort" / strip="symbols" / lto="thin"
-#     只覆盖真正影响速度的 2 个字段,profile 块本身很薄
-#   - codegen-units = 16 → 单线程 codegen 变 16 路并行,最大提速点
-#   - opt-level = 3     → 从 "最小体积"切到 "最大速度"
-#   - lto 保持 thin     → cross-crate LTO 仍然有(只是不是 fat),
-#                          体积比 lto=false 大 ~10% 但运行快一点
-#
-# 分发时(给最终用户):用 [profile.release](体积优先)
-# 本地开发时(给开发者):用 [profile.release-dev](本块,速度优先)
-# 切换无副作用 —— cargo 自己会按 profile 分目录
+# release-dev 继承 release 的运行时属性,仅增加 codegen 并行度并使用速度优化,
+# 以较大的本地产物换取更短的开发打包时间.
 # -----------------------------------------------------------------------------
 [profile.release-dev]
 inherits = "release"
@@ -111,29 +64,10 @@ codegen-units = 16
 opt-level = 3
 
 # =============================================================================
-# [package.metadata.bundle] —— cargo-bundle 配置
+# [package.metadata.bundle] - cargo-bundle 配置
 # -----------------------------------------------------------------------------
-# 作用：`cargo install cargo-bundle && cargo bundle --release` 会基于这段
-# 元数据自动生成 macOS `.app` bundle（输出到 target/release/bundle/osx/）。
-#
-# 直接双击 .app 即可启动 GUI，**不再弹出终端窗口**（这是和直接跑裸二进制
-# 的核心区别 —— 裸二进制是 Mach-O entry point，OS 把它当 CLI 启动；
-# .app 走 NSApplication 路径，天然就是 GUI 进程）。
-#
-# 必填字段（cargo-bundle 强制要求）：
-#   - `identifier`：反向 DNS 形式的 bundle ID（用作 CFBundleIdentifier）。
-#     整个 macOS 系统里这个值必须唯一，否则 Launchpad/Finder 行为异常。
-#   - `name`：CFBundleName / CFBundleDisplayName。
-#
-# 可选但强烈建议的字段：
-#   - `osx_minimum_system_version`：决定 Info.plist 里的 LSMinimumSystemVersion。
-#   - `category`：决定 Launchpad 里 configen 归到哪一类（"Developer Tool"）。
-#   - `icon`：给 .app 一个像样的图标。如果不写，cargo-bundle 会用默认占位符。
-#     当前省略；后续可准备 icon/icon.icns 后加上 `icon = ["icon/icon.icns"]`。
-#
-# 怎么用：
-#   make app         # 一键 cargo build --release + cargo bundle --release
-#   make run-app     # 构建 + 直接打开 .app
+# cargo-bundle 使用这些元数据生成可双击启动的 macOS GUI 应用.
+# 稳定且唯一的 identifier 可避免 Finder 和 Launchpad 混淆应用身份.
 # =============================================================================
 [package.metadata.bundle]
 name = "Configen"

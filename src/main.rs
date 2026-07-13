@@ -54,22 +54,10 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([size.width as f32, size.height as f32])
             .with_title(title)
-            // ⚠️ 必须显式设 IconData::default(),否则 eframe 会用内嵌的 egui 蓝 e
-            // 调用 NSApplication.setApplicationIconImage,覆盖掉 .app 自带的 icon.icns.
-            // 设为 default 后,eframe 内部转成 None,跳过覆盖 → macOS 走
-            // Contents/Resources/icon.icns(Dock/cmd+Tab 显示我们自己设的图标).
-            // 证据:eframe-0.34.3/src/native/app_icon.rs:16-22 + epi.rs:328
+            // 空 IconData 会阻止 eframe 注入默认图标,让 macOS 使用 .app 内的 icon.icns.
             .with_icon(eframe::egui::IconData::default()),
         ..Default::default()
     };
 
-    eframe::run_native(
-        "Configen",
-        options,
-        Box::new(|_cc| {
-            // CJK 字体改为后台线程异步加载(避免启动被 font-kit 的 copy_font_data 阻塞 1.5s+).
-            // 在 ConfigApp::update() 开头 poll 拿到结果后再 ctx.set_fonts().
-            Ok(Box::new(app))
-        }),
-    )
+    eframe::run_native("Configen", options, Box::new(|_cc| Ok(Box::new(app))))
 }

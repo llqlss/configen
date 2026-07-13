@@ -1,21 +1,18 @@
 #!/usr/bin/env python3
-# =============================================================================
-# write_info_plist.py —— 给 universal .app 生成 Info.plist
-# -----------------------------------------------------------------------------
-# 用法（Makefile 调用）：
+# 为 universal .app 生成合法的 XML Info.plist.
+#
+# 用法(Makefile 调用):
 #   python3 scripts/write_info_plist.py <output_path>
 #
-# 从环境变量读取元数据：
+# 元数据由环境变量提供:
 #   BUNDLE_NAME       CFBundleName / CFBundleDisplayName / CFBundleExecutable
 #   BUNDLE_ID         CFBundleIdentifier
 #   BUNDLE_VERSION    CFBundleShortVersionString
-#   BUNDLE_BUILD      CFBundleVersion（发布构建号）
+#   BUNDLE_BUILD      CFBundleVersion(发布构建号)
 #   OSX_MIN_VERSION   LSMinimumSystemVersion
 #   COPYRIGHT         NSHumanReadableCopyright
 #
-# 用 python3 + plistlib（macOS 自带）生成**保证合法的 XML plist**，不会出引号转义错。
-# 比 Makefile heredoc / echo -e 更可靠。
-# =============================================================================
+# plistlib 负责 XML 编码和转义,避免手工拼接 plist 产生无效包元数据.
 import os
 import plistlib
 import sys

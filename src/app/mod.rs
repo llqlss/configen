@@ -51,11 +51,11 @@ pub struct ConfigApp {
     last_save_error: Option<String>,
     /// 帮助弹窗
     show_help: bool,
-    /// 暗色主题(true = 暗,false = 亮;默认暗色)
+    /// 暗色主题(true = 暗,false = 亮;默认亮色)
     dark_theme: bool,
     /// theme 是否已应用过 ctx(启动后 apply 一次;schema reload 时重置 → 再 apply 一次)
     theme_applied: bool,
-    /// 撤销/重做栈(每次 set 前 push 旧快照)
+    /// 撤销/重做栈(每次 set 前记录单字段 delta)
     undo_stack: UndoStack,
     /// 当前 schema 文件 mtime(用于检测外部改动)
     schema_mtime: Option<SystemTime>,
@@ -114,9 +114,7 @@ fn format_save_time(t: SystemTime) -> String {
 
 impl ConfigApp {
     pub fn new() -> Self {
-        // R6:启动期分阶段 telemetry ---- 把 R5 之前末尾的"总耗时"一句话
-        // 拆成 5 个 phase,dev/调优时能定位慢在哪一环.
-        // 数据结构见 `crate::telemetry::StartupTimings`.
+        // 分阶段统计启动耗时,便于直接定位 schema/状态或写盘瓶颈.
         let t_total = Instant::now();
         let mut timings = crate::telemetry::StartupTimings::default();
         let (post_save_tx, post_save_rx) = std::sync::mpsc::channel::<PostSaveSummary>();
@@ -223,7 +221,6 @@ impl ConfigApp {
 
         // ---- 总耗时 + 输出 telemetry ----
         timings.total = t_total.elapsed();
-        // 替代 R5 的 "ConfigApp::new() 总耗时: {:?}",现在能看到 5 阶段分布
         info!("[启动 telemetry] {}", timings.format_summary());
         me
     }
@@ -279,9 +276,7 @@ impl ConfigApp {
                         // horizontal_wrapped: 横向排,空间不够时自动换到下一行
                         // (普通 ui.horizontal 不会换 → 长 toast 会撑出屏幕右边)
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(
-                                egui::RichText::new(&t.text).color(egui::Color32::WHITE),
-                            );
+                            ui.label(egui::RichText::new(&t.text).color(egui::Color32::WHITE));
                             if t.persistent {
                                 ui.add_space(8.0);
                                 // 关闭按钮:白字无边框,hover 时高亮.
@@ -289,7 +284,8 @@ impl ConfigApp {
                                 // egui 默认 OpenSans 字体里这两个都不一定有 glyph,
                                 // 渲染会变 .notdef(豆腐块)."X" 100% 在所有字体里.
                                 let close_btn = egui::Button::new(
-                                    egui::RichText::new("X").strong()
+                                    egui::RichText::new("X")
+                                        .strong()
                                         .color(egui::Color32::from_rgb(255, 255, 255)),
                                 )
                                 .frame(false)
@@ -407,9 +403,7 @@ impl ConfigApp {
                 info!("保存失败 ({}): {e:?}", path.display());
                 self.last_save_error = Some(format!("{e}"));
                 self.show_toast_error(format!("保存失败:{e}"));
-                // BUG 修复:不清 dirty / manual_pending → 下次 update 走完 debounce 后自动重试
-                // (清 dirty 会让磁盘满 / 权限错 / 文件被锁 一次性失败后永远不再写,
-                //   用户后续修改再也不会落盘).last_write 不更新,让 debounce 重置生效.
+                // 保留 dirty / manual_pending 且不更新 last_write,让临时 IO 故障可自动重试.
             }
         }
     }
@@ -418,9 +412,7 @@ impl ConfigApp {
     /// 自动模式下也可调用(等价于 do_write).
     fn apply_now(&mut self) {
         if self.output_path.is_none() {
-            self.show_toast_error(
-                "未设置 output 路径,请先通过 File → Open 选择",
-            );
+            self.show_toast_error("未设置 output 路径,请先通过 File → Open 选择");
             return;
         }
         if !self.manual_pending && !self.dirty {
@@ -478,7 +470,7 @@ impl ConfigApp {
         let current_mtime = match read_mtime(&schema_path) {
             Some(t) => t,
             None => {
-                // 文件被删了 / 不可读 → 不动(保留旧 schema 继续工作)
+                // 文件暂时不可读时保留内存中的 schema,避免界面失去可用配置.
                 return;
             }
         };
@@ -498,7 +490,7 @@ impl ConfigApp {
                 self.theme_applied = false;
                 self.schema = new_schema;
                 self.schema_mtime = Some(current_mtime);
-                // 同步 state:保留同 key 旧值;新 key 用 default;旧 key 不在 schema 里 → 丢
+                // 仅保留新 schema 仍声明的值,避免已删除字段重新写回 output.
                 self.state.retain_for_schema(&self.schema);
                 // 不重置 undo 栈(用户最近的改动可能仍可撤销)
                 self.mark_dirty();
@@ -592,8 +584,7 @@ impl eframe::App for ConfigApp {
         // Schema 自动重载:每 2s 检查 mtime,变了就重载
         self.check_schema_reload();
 
-        // 顶部:不显示 heading(窗口标题栏已显示 title,避免重复)
-        // ⚠ 顺序:side panel 必须在 CentralPanel 之前(egui 0.35 强制)
+        // Panel 必须先于 CentralPanel 创建,以符合 egui 的布局约束.
         egui::Panel::bottom("configen_status_bar")
             .resizable(false)
             .show(ui, |ui| {
@@ -604,7 +595,7 @@ impl eframe::App for ConfigApp {
             menu::render_menu_bar(self, ui);
 
             ui.horizontal(|ui| {
-                // 字体稍大一点,让路径信息更醒目(不再 .small())
+                // schema 来源使用弱化颜色,同时保持足够字号便于定位路径.
                 ui.label(egui::RichText::new(self.source.label()).weak());
             });
 
@@ -758,10 +749,7 @@ impl ConfigApp {
                             let num = total - i;
                             ui.group(|ui| {
                                 ui.horizontal(|ui| {
-                                    ui.label(
-                                        egui::RichText::new(format!("#{num}"))
-                                            .strong(),
-                                    );
+                                    ui.label(egui::RichText::new(format!("#{num}")).strong());
                                     ui.label(&err.command);
                                     let exit_text = match err.exit_code {
                                         Some(c) => format!("exit {c}"),
@@ -794,11 +782,7 @@ impl ConfigApp {
                                     );
                                 }
                                 if !err.stdout.is_empty() {
-                                    ui.label(
-                                        egui::RichText::new(&err.stdout)
-                                            .monospace()
-                                            .weak(),
-                                    );
+                                    ui.label(egui::RichText::new(&err.stdout).monospace().weak());
                                 }
                             });
                             ui.add_space(4.0);

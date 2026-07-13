@@ -1,14 +1,14 @@
 {
-  "title": "标题名称",
+  "title": "Configen 示例配置",
   "window": {
-    "width": 600,
-    "height": 500
+    "width": 720,
+    "height": 560
   },
   "output": {
-    "path": "~/default_config.json",
+    "path": "~/.config/configen/example-output.json",
     "create_parents": true,
     "save_mode": "auto",
-    "auto_save_interval_ms": 150
+    "auto_save_interval_ms": 200
   },
   "theme": "light",
   "show_open_button": true,
@@ -26,6 +26,8 @@
       "label": "日志级别",
       "type": "string_enum",
       "default": "info",
+      "size": 16.0,
+      "color": "#4A90E2",
       "options": [
         "debug",
         "info",
@@ -37,27 +39,31 @@
       "key": "max_connections",
       "label": "最大连接数",
       "type": "integer",
-      "default": 100
+      "default": 100,
+      "size": 15.0,
+      "color": "green"
     },
     {
       "key": "timeout_secs",
       "label": "超时(秒)",
       "type": "number",
-      "default": 30.5
+      "default": 30.5,
+      "color": "orange"
     },
     {
       "key": "api_token",
       "label": "API Token",
       "type": "string",
       "default": "",
-      "text_width": 500.0
+      "text_width": 480.0,
+      "color": "gray"
     },
     {
       "key": "custom_template",
       "label": "自定义模板",
       "type": "string",
       "default": "",
-      "text_width": 600.0,
+      "text_width": 640.0,
       "multiline_rows": 8
     }
   ],
@@ -73,18 +79,18 @@
         ]
       },
       {
-        "command": "osascript",
+        "command": "/usr/bin/osascript",
         "args": [
           "-e",
           "display notification \"Config saved\" with title \"Configen\""
         ]
       },
       {
-        "command": "echo config-saved at $(date) >> ~/.configen/cfg_history.log",
+        "command": "printf '%s\\n' 'config saved to ${output_path}' >> ~/.configen/save-history.log",
         "shell": true
       },
       {
-        "command": "./scripts/reload.sh --config ${output_path} --no-backup",
+        "command": "./scripts/reload.sh --config \"${output_path}\" --no-backup",
         "shell": true
       }
     ]

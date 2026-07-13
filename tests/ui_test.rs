@@ -1,8 +1,7 @@
-//! UI 渲染相关的回归测试.
+//! UI 样式/popup 隔离和配置控件测试.
 //!
 //! 这些测试需要在 egui Context 下运行,用 `egui::Context` + `egui::Memory`
-//! 验证 popup 行为.本文件目前覆盖:
-//! - ComboBox 与 context menu 共享内存 slot 的 bug(issue:选择非 default 后 dropdown 打不开)
+//! 验证 popup id/样式作用域和字段展示行为.
 
 use configen::schema::{parse_schema, ConfigItem, ConfigType};
 use configen::state::AppState;
@@ -10,7 +9,9 @@ use egui::{ComboBox, Context, Id};
 use serde_json::json;
 use std::sync::Arc;
 
-/// 核心 bug 回归测试:
+/// ComboBox 和右键菜单都从 Response id 派生 popup id,
+/// 因此 reset menu 必须使用独立 salt 以避免争用同一内存槽.
+///
 /// ComboBox 的 popup id 用 `button_id.with("popup")`,
 /// `Response::context_menu` 的 popup id 用 `response.id.with("popup")`,
 /// 两者的 `button_id` 就是 ComboBox 内部的 `Response.id` ---- 完全相同!
@@ -18,8 +19,6 @@ use std::sync::Arc;
 /// 这意味着 attach_reset_menu 直接用 `resp.context_menu(...)` 会和 ComboBox
 /// 抢同一个 `egui::Memory::popups` slot(每个视口只存一个 popup).
 ///
-/// 修复:attach_reset_menu 必须用独立 salt(`resp.id.with("__configen_reset_menu")`)
-/// 派生 context menu 的 id.
 #[test]
 fn combobox_and_context_menu_share_popup_id_on_same_response() {
     let ctx = Context::default();
@@ -43,7 +42,7 @@ fn combobox_and_context_menu_share_popup_id_on_same_response() {
          这就是 bug 的根因(争用 Memory.popups slot)."
     );
 
-    // 修复方案:用独立 salt 派生 id
+    // reset menu 使用独立 salt.
     let reset_menu_id: Id = button_id.with("__configen_reset_menu");
     assert_ne!(
         combo_popup_id, reset_menu_id,
@@ -90,8 +89,7 @@ fn string_enum_non_default_value_round_trips_through_state() {
     assert_eq!(state.get("log_level"), Some(&json!("info")));
 }
 
-/// 单元测试:`parse_schema` 仍正确处理 string_enum 的 options 字段.
-/// (之前测试已覆盖,但这里显式声明,因为是 bug 修复的一部分.)
+/// parse_schema 保留 string_enum 的 options 字段.
 #[test]
 fn parse_schema_preserves_string_enum_options() {
     let schema = parse_schema(
@@ -272,8 +270,7 @@ fn with_size_none_does_not_modify_style() {
 /// 每个 item 都有自己的 size 字段,with_size 在每个 item 内部缩放,
 /// 渲染结束后还原.如果某个 item 不还原,下一个 item 会看到污染的 spacing.
 ///
-/// 这是 regression 测试 ---- 之前 0.32 时代的 with_size 改 override_font_id
-/// 不还原,第二个 item 会继续放大字体 → 视觉爆炸.
+/// 每个 item 结束后必须恢复 style,避免字号影响后续控件.
 #[test]
 fn with_size_isolates_spacing_changes_between_items() {
     use configen::ui;
@@ -465,7 +462,7 @@ fn multiline_rows_optional_defaults_to_none() {
     assert_eq!(item.multiline_rows, None);
 }
 
-/// `multiline_rows > 0` 开启多行模式(合并自 `multiline: true`)
+/// `multiline_rows > 0` 开启多行模式.
 #[test]
 fn multiline_rows_implicitly_enables_multiline() {
     use configen::schema::ConfigItem;
@@ -518,36 +515,8 @@ fn multiline_rows_with_builder_method_just_sets_field() {
     assert!(item.effective_multiline());
 }
 
-// =====================================================================
-// ComboBox popup 候选项字号跟随 size 字段
-// =====================================================================
-//
-// 背景:egui 0.35 ComboBox 在 `with_size` 闭包内调用,但 popup 在
-// 闭包**退出后**才渲染(或者说 popup 渲染时 style 已被 with_size 还原).
-// 实际表现:label 字号是 40,popup 候选项字号仍是默认 13.0.
-//
-// 修复:render_enum 给 ComboBox 设 `.popup_style(StyleModifier)`,
-// 让 popup 打开时同步 apply size 到 style(覆盖 text_styles + spacing).
-//
-// 验证方式:
-// 1. 在 with_size scope 内调用 ComboBox
-// 2. 用 `ctx.memory_mut(|m| m.open_popup(...))` 手动打开 popup
-// 3. 跑一帧 → 渲染 popup → 检查 popup 内 menu 项的 spacing/text_styles
-//    是被 scale 过的
-
-// =====================================================================
-// ComboBox popup 候选项字号跟随 size 字段
-// =====================================================================
-//
-// 背景:egui 0.35 ComboBox 在 with_size 闭包内调用,但 popup 在
-// 闭包**退出后**才渲染.实际表现:label 字号 40,popup 候选项仍是默认 13.0.
-//
-// 修复:render_enum 给 ComboBox 设 `.popup_style(StyleModifier)`,
-// 让 popup 打开时同步 apply size 到 style(覆盖 text_styles + spacing).
-//
-// 测试:直接调用 `apply_size_to_style` 验证它能正确 scale style,
-// 这样 render_enum 把它包在 StyleModifier 里就能 work.
-// (open_popup 在 egui 0.35 是 pub(crate),所以不直接模拟打开 popup.)
+// ComboBox popup 在 with_size 作用域结束后渲染,因此需要独立的 StyleModifier.
+// 直接验证纯样式函数可覆盖 popup 使用的相同缩放逻辑.
 
 #[test]
 fn popup_size_modifier_scales_text_styles_and_spacing() {

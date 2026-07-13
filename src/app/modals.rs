@@ -4,10 +4,7 @@ use eframe::egui;
 
 use super::ConfigApp;
 
-///
-/// 性能注意:只克隆需要的字符串字段进 closure(egui label 要 owned),
-/// 不克隆整个 `SchemaLoadWarning`.后者含 `Option<PathBuf>`,每帧 clone
-/// 在大路径串下会触发几百字节拷贝.
+/// 只为 egui closure 克隆展示字段,避免每帧复制完整告警对象.
 pub fn render_schema_warning(app: &mut ConfigApp, ctx: &egui::Context) {
     let Some(warning) = app.schema_load_warning.as_ref() else {
         return;
@@ -16,7 +13,7 @@ pub fn render_schema_warning(app: &mut ConfigApp, ctx: &egui::Context) {
         crate::schema::SchemaLoadWarningKind::Parse => "schema 解析失败",
         crate::schema::SchemaLoadWarningKind::Read => "schema 读取失败",
     };
-    // 提前把要显示的 owned 字符串算出来,避免 closure 内借用 self
+    // 提前准备 owned 文本,让 closure 不持有对 self 的冲突借用.
     let detail = warning.detail.clone();
     let path_display = warning.path.as_ref().map(|p| p.display().to_string());
     let mut dismiss = false;
@@ -82,7 +79,7 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
                 row(ui, &format!("{cmd} + Z"), "撤销");
                 row(ui, &format!("{cmd} + Shift + Z"), "重做");
                 row(ui, "Esc", "关闭此弹窗(或 schema 加载告警弹窗)");
-                // 注:已删除 Cmd+Y(避免冗余)和 ? 键(避免和文本框输入 ? 冲突)
+                // 仅列出不会与文本输入产生冲突的快捷键.
                 ui.add_space(4.0);
                 row(ui, "右键控件", "重置该字段为默认");
                 row(ui, &format!("{cmd} + Shift + R"), "重置全部为默认");

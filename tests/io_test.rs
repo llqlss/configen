@@ -806,7 +806,7 @@ fn shell_mode_substitutes_output_path_in_command_string() {
 
 #[test]
 fn non_shell_mode_still_works() {
-    // 向后兼容:shell=false(默认)行为不变
+    // shell=false 使用直接执行模式,参数不会经过 shell 解析.
     let mut exec = RecordingExecutor::default();
     exec.push_success("");
     let cfg = PostSaveConfig {
@@ -1034,7 +1034,10 @@ fn with_log_file_writes_log_and_returns_path() {
 
     // 路径在 log_dir 下
     let dir = log_dir().expect("应能拿 log_dir");
-    assert!(path.starts_with(&dir), "log 应在 log_dir 下, 实际: {path:?}");
+    assert!(
+        path.starts_with(&dir),
+        "log 应在 log_dir 下, 实际: {path:?}"
+    );
     // 文件存在
     let body = std::fs::read_to_string(&path).expect("log 文件应可读");
     // 内容包含关键字段
@@ -1077,8 +1080,8 @@ fn with_log_file_handles_spawn_error() {
 #[test]
 fn run_post_save_async_attaches_log_path_to_errors() {
     // 端到端:真起一个失败的命令,验证发回的 PostSaveError 含 log_path
-    use std::time::Duration;
     use configen::io::{run_post_save_async, PostSaveSummary};
+    use std::time::Duration;
     let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
     let cfg = PostSaveConfig {
         enabled: true,

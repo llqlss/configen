@@ -23,12 +23,11 @@ pub struct ConfigItem {
     pub default: serde_json::Value,
     #[serde(default)]
     pub options: Option<Vec<String>>,
-    /// string 类型专用:是否多行 + 多行时的默认显示行数(合并 `multiline: true`).
+    /// string 类型专用:多行编辑器的默认显示行数.
     ///
     /// - `None` 或 `Some(0)` → 单行(`TextEdit::singleline`)
     /// - `Some(N)`,N > 0 → 多行,`TextEdit::multiline` 默认显示 N 行(可随用户输入扩展)
-    /// - 0 在 egui 内部 `.at_least(1)` 兜底 → 至少 1 行
-    /// - serde 不允许 u32 负数;负数会让整条 item 解析失败被丢弃
+    /// - 负数无法反序列化为 u32,对应配置项会被丢弃
     #[serde(default)]
     pub multiline_rows: Option<u32>,
     /// label 字号(pt 数字).缺省 None → 主题默认.
@@ -107,15 +106,15 @@ pub struct WindowConfig {
     pub height: f32,
 }
 
-/// 单条 shell 命令
+/// 单条保存后命令.
 ///
 /// - **普通模式(`shell: false`,默认)**:`command` 是可执行文件路径
 ///   (绝对路径 / 相对 CWD / `$PATH` 中的命令都行),`args` 是按顺序传入的参数列表
 ///   (支持任意 Unicode,含空格等特殊字符不需要额外转义).
 /// - **shell 模式(`shell: true`)**:把整个 `command` 字符串交给 shell 解释
 ///   (Unix: `/bin/sh -c`;Windows: `cmd /C`).此时 `args` 字段被忽略.
-///   shell 模式能用 `>` 重定向,`|` 管道,`&&` 串联,`~` 展开,glob 等 shell 功能,
-///   这些在普通模式下做不到(因为 `std::process::Command` 不解析 shell 语法).
+///   shell 模式适用于 `>`/`|`/`&&`/`~` 和 glob 等 shell 语法;
+///   普通模式不经过 shell,因此参数边界更明确也更安全.
 ///
 /// 两种模式下,args / command 里的 `${output_path}` 都会被替换为当前 output 文件的绝对路径.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -129,7 +128,7 @@ pub struct ShellCommand {
     pub shell: bool,
 }
 
-/// 保存成功后执行的 shell 命令集合
+/// 保存成功后顺序执行的命令集合.
 ///
 /// - `enabled`       :总开关;缺省 false(不启用).schema 里整段缺省也等同于禁用
 /// - `commands`      :顺序执行的命令列表;任一失败后行为由 `stop_on_error` 决定
@@ -137,8 +136,8 @@ pub struct ShellCommand {
 ///   范围 [1, MAX_POST_SAVE_TIMEOUT_MS];超出 → 静默回退默认
 /// - `stop_on_error` :true 时遇到失败立刻停止后续命令;false(默认)继续跑
 ///
-/// 注意:post_save 命令的执行结果独立于 save 本身----即使全部失败也不会回滚
-/// 已写入的 output 文件;UI 用 toast 提示哪条命令失败.
+/// post_save 与文件保存分离:命令失败不会回滚已写入的 output 文件,
+/// 从而保证配置数据不会因外部工具故障而丢失.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PostSaveConfig {
     #[serde(default)]
@@ -200,7 +199,7 @@ pub struct ConfigSchema {
     #[serde(default)]
     pub output: Option<OutputConfig>,
     /// UI 主题:"light" 或 "dark".缺省 "light".
-    /// 主题由 schema 决定,UI 不再提供切换入口.
+    /// 主题由 schema 唯一决定,确保界面与配置保持一致.
     #[serde(default)]
     pub theme: Option<String>,
     /// File 菜单是否显示 "Open" 按钮(切换 output 路径).None = 显示.
@@ -223,27 +222,20 @@ pub const DEFAULT_WINDOW: WindowConfig = WindowConfig {
     height: 460.0,
 };
 
-/// 内置默认 schema:与仓库根 `schema.example.json` 完全对齐.
-///
-/// 设计目的:让"模版"和"内置回退"等价.
-///   - 用户首次体验:`cp schema.example.json schema.json && cargo run` → 与内置默认行为一致
-///   - 用户删了 schema.json:自动回退到这份内容,UI 立刻能展示 5 种类型
-///
-/// 同步维护规则(见 docs/superpowers/specs/2026-07-04-configen-design.md §5.2):
-///   - 增加了新 `type` / 新顶层字段 → 同步更新本函数和 `schema.example.json`
-///   - 改了 `schema.example.json` 的 label / key / default → 同步更新本函数
+/// 内置默认 schema,核心字段与仓库根目录的 `schema.example.json` 保持一致.
+/// 统一的默认内容既能提供可用的回退界面,也让示例文件可以直接作为起点.
 pub fn default_schema() -> ConfigSchema {
     let mut schema = ConfigSchema {
-        title: Some("标题名称".to_string()),
+        title: Some("Configen 示例配置".to_string()),
         window: Some(WindowConfig {
-            width: 600.0,
-            height: 500.0,
+            width: 720.0,
+            height: 560.0,
         }),
         output: Some(OutputConfig {
-            path: PathBuf::from("~/default_config.json"),
+            path: PathBuf::from("~/.config/configen/example-output.json"),
             create_parents: true,
             save_mode: SaveMode::Auto,
-            auto_save_interval_ms: Some(150),
+            auto_save_interval_ms: Some(200),
         }),
         theme: Some("light".to_string()),
         show_open_button: Some(true),
@@ -290,19 +282,13 @@ pub fn default_schema() -> ConfigSchema {
                 ConfigType::String,
                 serde_json::json!(""),
             )
-            .with_multiline_rows(4), // 默认多行 4 行
+            .with_multiline_rows(4),
         ],
-        // 默认不启用 post_save(用户显式配置后再执行 shell 命令)
+        // 外部命令必须由用户显式启用,避免默认配置产生系统副作用.
         post_save: None,
     };
 
-    // 归一化:跟 schema.example.json 走 parse_schema_with_warnings 路径走过的
-    // 同一组校验函数(windows/output/post_save 三个),保证 default_schema() 和
-    // "用户自带 schema.json" 在 app 看到时是等价的:
-    //   - expand_tilde(`~/...`) → /Users/example/...   ← 不归一化会导致
-    //     fs::File::create("~/...") 在 CWD 创建一个字面 `~` 文件
-    //   - validate_window 兜底非法尺寸
-    //   - validate_post_save 清空 disabled/empty
+    // 内置配置与文件配置复用同一组归一化规则,保证路径展开和边界处理一致.
     schema.window = Some(validate_window(schema.window));
     schema.output = validate_output(schema.output);
     schema.post_save = validate_post_save(schema.post_save);
@@ -553,8 +539,8 @@ pub enum SchemaLoadWarningKind {
 }
 
 /// 从原始 JSON 解析为 ConfigSchema,自动丢弃非法项.
-/// 解析整体失败时返回 `default_schema()`(不返回告警;新代码用
-/// `parse_schema_with_warnings`).
+/// 整体解析失败时返回 `default_schema()`;需要错误详情时使用
+/// `parse_schema_with_warnings`.
 pub fn parse_schema(raw: &str) -> ConfigSchema {
     let (s, _warnings) = parse_schema_with_warnings(raw, None);
     s
@@ -601,7 +587,7 @@ pub fn deduplicate_keys(schema: &mut ConfigSchema) {
 }
 
 impl ConfigItem {
-    /// 直接返回 size(已经是 f32).保留为方法是为了和 label_color 风格统一.
+    /// 返回 label 字号,与其他展示属性保持统一的访问方式.
     pub fn label_font_size(&self) -> Option<f32> {
         self.size
     }
@@ -673,16 +659,9 @@ pub fn parse_color(s: &str) -> Option<egui::Color32> {
 
 #[cfg(test)]
 mod default_schema_sync_tests {
-    //! 防止 `default_schema()` 与 `schema.example.json` 在 CI 静默漂移.
+    //! 保证内置回退与示例 schema 的可见核心字段一致.
     //!
-    //! 背景:CHANGELOG / Cargo 注释都说 "用户首次体验:cp schema.example.json
-    //! schema.json && cargo run → 与内置默认行为一致".但没有任何测试保证两边
-    //! 同步 ---- 改了一边忘了另一边,silent drift,CI 通过但用户拿到的内置默认
-    //! 跟 README 里写的不一样.
-    //!
-    //! 这个测试只校验"用户实际能看到的"几个关键字段(configs / title / window /
-    //! output / theme),不强制 post_save 一致(默认 None vs 示例的 enabled=false
-    //! 行为等价,没必要锁).
+    //! post_save 不参与比较,因为 `None` 与 `enabled: false` 都不会执行外部命令.
 
     use super::*;
 

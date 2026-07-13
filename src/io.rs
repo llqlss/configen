@@ -57,20 +57,16 @@ pub fn locate_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
     (None, tried)
 }
 
-/// 加载 schema(带告警).
-///
-/// 行为与 `load_schema` 一致,但额外返回 `Option<SchemaLoadWarning>`,
-/// 让 UI 能在启动时弹窗提示用户 schema 解析/读取失败.
-/// - 找不到任何 schema.json → `None`(首次运行正常路径,不打扰用户)
-/// - 找到了但 JSON 解析失败 → `Some(Parse)`(用户最关心的场景)
-/// - 找到了但 IO 失败(权限等)→ `Some(Read)`
+/// 加载 schema 并返回需要展示的告警.
+/// 未找到文件属于可用的默认启动路径,不会产生告警;
+/// 已定位文件但解析或读取失败时返回具体错误,便于 UI 指导用户修正.
 pub fn load_schema_with_warning() -> (ConfigSchema, SchemaSource, Option<SchemaLoadWarning>) {
     let (path_opt, tried) = locate_schema();
     if let Some(path) = path_opt {
         match fs::read_to_string(&path) {
             Ok(raw) => {
                 let (schema, warnings) = parse_schema_with_warnings(&raw, Some(&path));
-                // 只挑"整体解析失败"的告警;单项丢弃的继续走 log,不弹窗
+                // 单项非法不会阻止其余配置工作,因此只弹出整体解析失败告警.
                 let warning = warnings
                     .into_iter()
                     .find(|w| w.kind == crate::schema::SchemaLoadWarningKind::Parse);
@@ -98,8 +94,8 @@ pub fn load_schema_with_warning() -> (ConfigSchema, SchemaSource, Option<SchemaL
     (default_schema(), SchemaSource::Builtin, None)
 }
 
-/// 加载 schema:按 4 级回退;全部失败时使用默认 schema.
-/// 不返回告警(保留旧 API;新代码用 `load_schema_with_warning`).
+/// 按 4 级回退加载 schema,全部失败时使用默认 schema.
+/// 该便捷接口忽略 UI 告警信息.
 pub fn load_schema() -> (ConfigSchema, SchemaSource) {
     let (s, src, _warn) = load_schema_with_warning();
     (s, src)
@@ -170,7 +166,7 @@ pub fn read_output(path: &Path) -> Result<std::collections::HashMap<String, serd
     Ok(obj.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
 }
 
-/// 抽象的 reveal 执行器,让测试可以注入 mock(不真的去 fork `open -R` 弹 Finder).
+/// 文件定位执行器,通过依赖注入避免测试启动真实文件管理器.
 pub trait RevealExecutor {
     fn reveal(&self, target: &Path) -> Result<()>;
 }
@@ -265,8 +261,7 @@ pub struct CommandOutput {
     pub stderr: String,
 }
 
-/// 命令执行器抽象.让测试可以注入 mock 记录调用参数 / 返回任意结果,
-/// 不真的 fork 子进程(默认实现是 [`SystemCommandExecutor`]).
+/// 命令执行器抽象,便于测试参数/超时和失败分支而不启动真实子进程.
 pub trait CommandExecutor {
     fn run(&mut self, command: &ShellCommand, timeout: Duration) -> Result<CommandOutput>;
 }
@@ -279,9 +274,7 @@ pub struct SystemCommandExecutor;
 
 impl CommandExecutor for SystemCommandExecutor {
     fn run(&mut self, command: &ShellCommand, timeout: Duration) -> Result<CommandOutput> {
-        // shell 模式:把整条 command 字符串交给 /bin/sh -c (Unix) / cmd /C (Windows) 执行.
-        // 此时 `args` 字段被忽略(shell 模式按 shell 字符串解析),但 args 里如果写了
-        // `${output_path}` 占位符仍会被外层 substitute_output_path 替换到 command 里.
+        // shell 模式由平台 shell 解析 command 字符串,args 不参与执行.
         let mut cmd = if command.shell {
             #[cfg(windows)]
             {
@@ -459,8 +452,7 @@ pub fn truncate_for_log(s: &str, max: usize) -> String {
 
 /// 单条 post_save 命令失败时的完整信息.
 ///
-/// 包含足够多的字段让 UI 弹一个"错误历史"窗口:用户可以点开看 stderr / stdout 全貌
-/// (不被 toast 截短到 120 字符).
+/// 保存完整 stdout/stderr 和日志路径,让 UI 可展示不受 toast 长度限制的诊断信息.
 #[derive(Debug, Clone)]
 pub struct PostSaveError {
     pub command: String,
@@ -470,16 +462,15 @@ pub struct PostSaveError {
     pub stdout: String,
     /// 错误发生时间(io 层生成 summary 时填)
     pub at: SystemTime,
-    /// 失败时落盘的完整日志文件路径. None = 写日志失败(或 OS 不支持).
-    /// UI 用这个响应 "Open log" 按钮 -> reveal_in_file_manager.
+    /// 失败日志路径.None 表示日志未能写入.
     pub log_path: Option<PathBuf>,
 }
 
-/// post_save 后台线程 → UI 线程的事件通道 payload.
+/// post_save 后台线程发送给 UI 线程的汇总事件.
 ///
 /// 每个 [`PostSaveSummary`] 描述"一次保存触发的整批 post_save 命令的执行情况":
 /// - 全部成功 → `failed == 0`,UI 静默
-/// - 任意失败 → toast 弹首条详情 + 错误历史窗口收集所有 [`PostSaveError`]
+/// - 任意失败 → toast 展示首条摘要,错误列表保留所有 [`PostSaveError`]
 #[derive(Debug, Clone)]
 pub struct PostSaveSummary {
     pub total: usize,
@@ -490,8 +481,8 @@ pub struct PostSaveSummary {
     pub errors: Vec<PostSaveError>,
 }
 
-/// post_save 日志根目录: `$HOME/.configen/logs/post_save/`
-/// 跨平台统一,简单可靠,不依赖平台特定的 `~/Library/Logs/` 等.
+/// post_save 日志根目录: `$HOME/.configen/logs/post_save/`.
+/// 统一位置便于跨平台定位和文档说明.
 pub fn log_dir() -> Option<PathBuf> {
     let home = UserDirs::new()?.home_dir().to_path_buf();
     Some(home.join(".configen").join("logs").join("post_save"))
@@ -507,8 +498,7 @@ pub fn log_dir() -> Option<PathBuf> {
 /// - stderr / stdout (前后带分隔符,空内容标注 "(empty)")
 /// - 文件末尾一行 `--- end ---` 方便 grep
 ///
-/// 用途:用户点错误历史里的 "Open log" 按钮 -> reveal_in_file_manager 在
-/// Finder/Explorer 中定位这个文件,然后用文本编辑器或 cat 看完整输出.
+/// 日志文件可由错误列表直接定位,便于使用系统文本工具查看完整输出.
 pub fn with_log_file(mut err: PostSaveError) -> PostSaveError {
     let Some(dir) = log_dir() else {
         return err;
@@ -551,9 +541,8 @@ fn format_log_body(err: &PostSaveError) -> String {
     if let Ok(t) = err.at.duration_since(std::time::UNIX_EPOCH) {
         if let Ok(dt) = time::OffsetDateTime::from_unix_timestamp(t.as_secs() as i64) {
             let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
-            let fmt = time::macros::format_description!(
-                "[year]-[month]-[day] [hour]:[minute]:[second]"
-            );
+            let fmt =
+                time::macros::format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
             let _ = writeln!(
                 s,
                 "# Configen post_save error log @ {}",

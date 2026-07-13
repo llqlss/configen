@@ -1,0 +1,114 @@
+# Configen 架构说明
+
+本文描述 Configen 的当前模块边界/数据流和关键设计约束.
+
+## 目标
+
+Configen 将 schema 定义/运行时值/文件写入和界面渲染分离.这种结构让 schema 校验与 IO 可以独立测试,同时保持 egui 更新循环简洁.
+
+## 模块
+
+| 模块 | 职责 |
+|---|---|
+| `src/main.rs` | CLI 参数/窗口尺寸和 eframe 入口 |
+| `src/schema.rs` | schema 数据结构/默认值/校验和路径归一化 |
+| `src/state.rs` | 运行时 values/dirty 标志和撤销 / 重做 |
+| `src/io.rs` | schema 定位/output 读写/文件定位和 post_save |
+| `src/ui.rs` | 单个配置项的控件渲染和样式作用域 |
+| `src/app/mod.rs` | 保存调度/schema 重载/toast 和线程事件编排 |
+| `src/app/keyboard.rs` | 快捷键分发 |
+| `src/app/menu.rs` | 顶部菜单 |
+| `src/app/modals.rs` | 帮助和 schema 告警窗口 |
+| `src/app/status_bar.rs` | 保存状态和 post_save 错误入口 |
+| `src/fonts.rs` | CJK 字体发现/后台构建和主线程安装 |
+| `src/telemetry.rs` | 启动阶段耗时统计 |
+
+## 启动数据流
+
+```text
+locate_schema
+  -> load_schema_with_warning
+  -> parse_schema_with_warnings
+  -> validate window / output / post_save / config items
+  -> read_output
+  -> AppState::from_schema_with_overrides
+  -> ConfigApp
+  -> eframe update loop
+```
+
+schema 查找失败时使用内置默认值.已定位文件但读取或解析失败时,告警信息进入 UI,应用仍使用默认 schema 保持可用.
+
+## Schema 和 State
+
+`ConfigSchema` 决定字段顺序/控件类型/默认值和输出结构.`AppState` 只保存 schema 中合法 key 的运行时值.
+
+从已有 output 加载时,只有类型匹配的值会覆盖 default.未在 schema 中声明的 key 被忽略,因此 schema 始终是输出结构的唯一来源.
+
+`AppState::dirty` 只表示 values 是否变化.自动保存/manual pending 和 debounce 由 `ConfigApp` 管理.这种分层可避免渲染帧被误判为用户修改.
+
+## 保存流程
+
+```text
+widget change
+  -> AppState::set_with_undo
+  -> ConfigApp::mark_dirty
+  -> auto debounce or manual Apply
+  -> write_output_from_cfg
+  -> clear dirty state
+  -> run_post_save_async
+```
+
+写盘按 schema 顺序生成新的 JSON object,因此 output 不会保留 schema 未声明的 key.保存失败时 dirty 状态保持不变,临时权限/磁盘或锁定问题恢复后可以继续重试.
+
+## 撤销和重做
+
+每次字段变化记录一个 `UndoEntry { key, old_value }`.撤销时将当前值写入 redo 栈,再恢复 old_value.重做使用相同的数据结构执行反向过程.
+
+单字段 delta 让每一步的内存开销与 schema 总字段数无关.栈容量固定为 50,避免高频编辑导致无界增长.
+
+## Post Save
+
+post_save 只在 output 写入成功后启动.命令在后台线程顺序执行,执行汇总通过 mpsc channel 返回 UI.
+
+该流程遵守以下边界:
+
+- 文件保存与外部命令互不回滚.
+- 每条命令使用独立超时.
+- `stop_on_error` 决定失败后是否继续.
+- UI 线程只做非阻塞 `try_recv`.
+- 完整错误写入 `~/.configen/logs/post_save/`.
+- 内存错误列表最多保留 20 条.
+
+直接执行模式通过 `std::process::Command` 保持参数边界.shell 模式只在需要重定向/管道或变量展开时使用平台 shell.
+
+## UI 更新循环
+
+每帧按以下顺序处理:
+
+1. 安装已完成的 CJK 字体.
+2. 处理文件对话框请求.
+3. 处理快捷键.
+4. 应用 schema 主题.
+5. 检查 schema mtime.
+6. 渲染状态栏/菜单和配置项.
+7. 接收 post_save 执行结果.
+8. 执行自动保存和 toast 生命周期管理.
+9. 渲染帮助/告警和错误列表.
+
+egui 要求 Panel 在 CentralPanel 之前创建.字体 `set_fonts` 也由主线程调用,因此后台线程只构建 `FontDefinitions`.
+
+## 字体策略
+
+macOS 直接读取 `/System/Library/Fonts/STHeiti Medium.ttc` 的简体中文 face.该字体提供 ab_glyph 可读取的轮廓,并避免完整系统字体匹配开销.
+
+直接路径不可用时,font-kit 按候选顺序发现系统字体.构建发生在后台线程,窗口可以先显示;结果到达后由 update loop 安装到 egui Context.
+
+## 测试边界
+
+- `tests/schema_test.rs` 覆盖解析/默认值/边界和非法项过滤.
+- `tests/state_test.rs` 覆盖状态恢复/dirty 和撤销 / 重做.
+- `tests/io_test.rs` 覆盖 schema 定位/output 读写/文件定位和 post_save.
+- `tests/ui_test.rs` 覆盖控件样式/popup id 和文本属性.
+- `tests/telemetry_test.rs` 覆盖启动统计格式.
+
+需要修改全局环境变量或工作目录的 IO 测试应单线程运行,避免测试之间共享进程状态.

@@ -64,7 +64,7 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 ui.close();
             }
         });
-        // View 菜单:主题由 schema 决定,UI 不再提供切换;只保留帮助入口
+        // 主题由 schema 统一管理,View 菜单只提供不会改变配置的帮助入口.
         ui.menu_button("View", |ui| {
             if ui.button("帮助").clicked() {
                 app.show_help = !app.show_help;
