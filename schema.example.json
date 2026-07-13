@@ -80,7 +80,11 @@
         ]
       },
       {
-        "command": "echo config-saved >> ~/Desktop/cfg.log",
+        "command": "echo config-saved at $(date) >> ~/.configen/cfg_history.log",
+        "shell": true
+      },
+      {
+        "command": "./scripts/reload.sh --config ${output_path} --no-backup",
         "shell": true
       }
     ]

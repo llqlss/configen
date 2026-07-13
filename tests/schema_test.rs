@@ -2,7 +2,7 @@ use configen::schema::*;
 
 #[test]
 fn default_schema_is_valid() {
-    // 与 schema.example.json + 设计文档 §5.2 同步：5 种类型全覆盖 + window + output + title
+    // 与 schema.example.json + 设计文档 §5.2 同步:5 种类型全覆盖 + window + output + title
     let s = default_schema();
     assert_eq!(s.configs.len(), 6);
     for item in &s.configs {
@@ -52,9 +52,9 @@ fn reject_string_enum_default_not_in_options() {
 
 #[test]
 fn reject_unknown_type() {
-    // 未知 type 让整个 JSON 反序列化失败 → parse_schema 回退到 default_schema()。
-    // 断言用 default_schema().configs.len() 跟默认 schema 长度解耦，
-    // 默认改 N 项这里也不用动。
+    // 未知 type 让整个 JSON 反序列化失败 → parse_schema 回退到 default_schema().
+    // 断言用 default_schema().configs.len() 跟默认 schema 长度解耦,
+    // 默认改 N 项这里也不用动.
     let raw = r#"{"configs":[
         {"key":"x","label":"X","type":"foo","default":1}
     ]}"#;
@@ -326,7 +326,7 @@ fn validation_error_display_messages_are_informative() {
 }
 
 // ============================================================================
-// 增量 edge case 测试（R1 之后加固）
+// 增量 edge case 测试(R1 之后加固)
 // ============================================================================
 
 #[test]
@@ -340,7 +340,7 @@ fn empty_schema_is_legal() {
 
 #[test]
 fn duplicate_keys_loses_dupes() {
-    // 同一 key 出现两次时，deduplicate_keys 保留第一次出现
+    // 同一 key 出现两次时,deduplicate_keys 保留第一次出现
     let raw = r#"{"configs":[
         {"key":"x","label":"X1","type":"boolean","default":true},
         {"key":"x","label":"X2","type":"boolean","default":false}
@@ -353,7 +353,7 @@ fn duplicate_keys_loses_dupes() {
 
 #[test]
 fn options_containing_default_string_is_valid() {
-    // 边界：default == options[0] 时不应该报 DefaultNotInOptions
+    // 边界:default == options[0] 时不应该报 DefaultNotInOptions
     let raw = r#"{"configs":[
         {"key":"k","label":"K","type":"string_enum","default":"a","options":["a","b"]}
     ]}"#;
@@ -515,12 +515,12 @@ fn output_create_parents_explicit_false() {
 }
 
 // ============================================================================
-// multiline_rows 字段测试（合并自原 multiline: true）
+// multiline_rows 字段测试(合并自原 multiline: true)
 // ============================================================================
 
 #[test]
 fn multiline_rows_default_is_none() {
-    // 不写 multiline_rows → 默认 None（单行）
+    // 不写 multiline_rows → 默认 None(单行)
     let raw = r#"{"configs":[
         {"key":"k","label":"K","type":"string","default":""}
     ]}"#;
@@ -532,7 +532,7 @@ fn multiline_rows_default_is_none() {
 
 #[test]
 fn multiline_rows_zero_means_singleline() {
-    // multiline_rows: 0 → 单行（不开启多行）
+    // multiline_rows: 0 → 单行(不开启多行)
     let raw = r#"{"configs":[
         {"key":"k","label":"K","type":"string","default":"","multiline_rows":0}
     ]}"#;
@@ -544,7 +544,7 @@ fn multiline_rows_zero_means_singleline() {
 
 #[test]
 fn multiline_rows_positive_means_multiline() {
-    // multiline_rows > 0 → 多行，默认显示 N 行
+    // multiline_rows > 0 → 多行,默认显示 N 行
     let raw = r#"{"configs":[
         {"key":"k","label":"K","type":"string","default":"","multiline_rows":6}
     ]}"#;
@@ -557,7 +557,7 @@ fn multiline_rows_positive_means_multiline() {
 
 #[test]
 fn multiline_rows_one_means_one_row_visible_but_growable() {
-    // multiline_rows: 1 → 多行，默认显示 1 行（可随输入扩展）
+    // multiline_rows: 1 → 多行,默认显示 1 行(可随输入扩展)
     let raw = r#"{"configs":[
         {"key":"k","label":"K","type":"string","default":"","multiline_rows":1}
     ]}"#;
@@ -593,7 +593,7 @@ fn expand_tilde_with_subpath() {
     let expanded = expand_tilde(p);
     if std::env::var("HOME").is_ok() {
         assert!(expanded.to_string_lossy().contains("configen/schema.json"));
-        // 不应该还含 ~（说明展开了）
+        // 不应该还含 ~(说明展开了)
         assert!(!expanded.to_string_lossy().contains("~"));
     }
 }
@@ -616,21 +616,21 @@ fn expand_tilde_relative_path_passes_through() {
 
 #[test]
 fn expand_tilde_handles_tildeuser_as_literal() {
-    // ~/other/... 不展开（user-specific 形式不支持）
+    // ~/other/... 不展开(user-specific 形式不支持)
     use configen::schema::expand_tilde;
     let p = std::path::Path::new("~other/foo");
     let expanded = expand_tilde(p);
-    // 应该原样返回（因为不匹配 ~/ 模式）
+    // 应该原样返回(因为不匹配 ~/ 模式)
     assert_eq!(expanded, p);
 }
 
 // ============================================================================
-// 顶层可选字段：theme / show_open_button
+// 顶层可选字段:theme / show_open_button
 // ============================================================================
 
 #[test]
 fn parse_schema_default_theme_is_light() {
-    // 不指定 theme → 解析为 None，app 端按缺省走 light
+    // 不指定 theme → 解析为 None,app 端按缺省走 light
     let raw = r#"{
         "configs": [
             {"key":"k","label":"L","type":"boolean","default":true}
@@ -715,7 +715,7 @@ fn theme_is_dark_helper() {
 }
 
 // ============================================================================
-// 控件 label 样式：size + color
+// 控件 label 样式:size + color
 // ============================================================================
 
 #[test]
@@ -823,13 +823,13 @@ fn config_item_builder_with_size_color() {
 }
 
 // ============================================================================
-// size 字段影响范围（已通过 UI 渲染层 with_size 覆盖所有 5 种 widget）
-// 单元测试只验证 label_font_size() 返回值正确（其余需手动 cargo run 验证）
+// size 字段影响范围(已通过 UI 渲染层 with_size 覆盖所有 5 种 widget)
+// 单元测试只验证 label_font_size() 返回值正确(其余需手动 cargo run 验证)
 // ============================================================================
 
 #[test]
 fn size_field_is_passthrough_to_label_font_size() {
-    // 保证 with_size 闭包能拿到正确的字号（不论是 11/14/18 或任意值）
+    // 保证 with_size 闭包能拿到正确的字号(不论是 11/14/18 或任意值)
     let raw = r#"{
         "configs": [
             {"key":"a","label":"A","type":"boolean","default":true,"size":11.0},
@@ -846,12 +846,12 @@ fn size_field_is_passthrough_to_label_font_size() {
 }
 
 // ============================================================================
-// SaveMode：自动 / 手动保存模式（schema 决定 UI 行为）
+// SaveMode:自动 / 手动保存模式(schema 决定 UI 行为)
 // ============================================================================
 
 #[test]
 fn save_mode_default_is_auto() {
-    // 没指定 save_mode → 默认 auto（保持历史行为：实时写盘）
+    // 没指定 save_mode → 默认 auto(保持历史行为:实时写盘)
     use configen::schema::{OutputConfig, SaveMode};
     use std::path::PathBuf;
     let cfg = OutputConfig {
@@ -889,7 +889,7 @@ fn save_mode_missing_defaults_to_auto() {
 
 #[test]
 fn save_mode_unknown_value_falls_back_to_auto() {
-    // 解析失败 → serde 给 default（Auto）— 不报错、不丢整条 output
+    // 解析失败 → serde 给 default(Auto)-- 不报错,不丢整条 output
     let raw = r#"{"output":{"path":"x.json","save_mode":"nonsense"},"configs":[]}"#;
     let s = configen::schema::parse_schema(raw);
     let cfg = s
@@ -899,7 +899,7 @@ fn save_mode_unknown_value_falls_back_to_auto() {
 }
 
 // ============================================================================
-// auto_save_interval_ms：自动保存间隔（毫秒）+ 范围校验
+// auto_save_interval_ms:自动保存间隔(毫秒)+ 范围校验
 // ============================================================================
 
 #[test]
@@ -933,7 +933,7 @@ fn auto_save_interval_ms_none_uses_default() {
 
 #[test]
 fn auto_save_interval_ms_zero_clamps_to_default() {
-    // schema 里 0 应该被视为"未设置"，回退 150ms
+    // schema 里 0 应该被视为"未设置",回退 150ms
     let raw = r#"{"output":{"path":"x.json","auto_save_interval_ms":0},"configs":[]}"#;
     let s = configen::schema::parse_schema(raw);
     let cfg = s.output.unwrap();
@@ -945,7 +945,7 @@ fn auto_save_interval_ms_zero_clamps_to_default() {
 
 #[test]
 fn auto_save_interval_ms_too_large_clamps_to_default() {
-    // > 60_000 → 静默回退 150ms（不报错）
+    // > 60_000 → 静默回退 150ms(不报错)
     let raw = r#"{"output":{"path":"x.json","auto_save_interval_ms":999999},"configs":[]}"#;
     let s = configen::schema::parse_schema(raw);
     let cfg = s.output.unwrap();
@@ -975,12 +975,12 @@ fn auto_save_interval_ms_missing_uses_default() {
 }
 
 // ============================================================================
-// OutputConfig 与 default_schema 一致性：5 种类型 + save_mode 字段都覆盖
+// OutputConfig 与 default_schema 一致性:5 种类型 + save_mode 字段都覆盖
 // ============================================================================
 
 #[test]
 fn default_schema_uses_auto_save_mode() {
-    // 内置默认 schema 必须是 auto（保持历史行为，向后兼容）
+    // 内置默认 schema 必须是 auto(保持历史行为,向后兼容)
     let s = configen::schema::default_schema();
     let cfg = s.output.expect("default schema must have output");
     assert_eq!(cfg.save_mode, configen::schema::SaveMode::Auto);
@@ -991,7 +991,7 @@ fn default_schema_uses_auto_save_mode() {
 }
 
 // ============================================================================
-// parse_schema_with_warnings：解析失败时返回告警
+// parse_schema_with_warnings:解析失败时返回告警
 // ============================================================================
 
 #[test]
@@ -1027,7 +1027,7 @@ fn parse_schema_with_warnings_returns_empty_on_valid_input() {
 
 #[test]
 fn parse_schema_with_warnings_propagates_source_path() {
-    // 用一个不存在的路径也行（仅是展示用）
+    // 用一个不存在的路径也行(仅是展示用)
     let raw = "not valid json";
     let path = std::path::Path::new("/tmp/should_not_be_read.json");
     let (_schema, warnings) = configen::schema::parse_schema_with_warnings(raw, Some(path));
@@ -1036,7 +1036,7 @@ fn parse_schema_with_warnings_propagates_source_path() {
 }
 
 // ============================================================================
-// post_save：保存后执行的 shell 命令集合
+// post_save:保存后执行的 shell 命令集合
 // ============================================================================
 
 #[test]
@@ -1064,7 +1064,7 @@ fn post_save_parses_full_config() {
 
 #[test]
 fn post_save_parses_minimal_with_defaults() {
-    // 全部字段缺省 + enabled=true：只给 command，args=[]，timeout=None, stop_on_error=false
+    // 全部字段缺省 + enabled=true:只给 command,args=[],timeout=None, stop_on_error=false
     let raw = r#"{"post_save":{
         "enabled": true,
         "commands":[{"command":"echo"}]
@@ -1073,7 +1073,7 @@ fn post_save_parses_minimal_with_defaults() {
     let ps = s.post_save.expect("post_save 应被解析");
     assert!(ps.enabled);
     assert!(ps.timeout_ms.is_none() || ps.timeout_ms.is_some()); // validate 一定会 clamp 到默认
-                                                                 // validate_post_save 把 timeout None / 0 / 越界统一成 DEFAULT，所以这里 None 会被填默认
+                                                                 // validate_post_save 把 timeout None / 0 / 越界统一成 DEFAULT,所以这里 None 会被填默认
     assert!(!ps.stop_on_error);
     assert_eq!(ps.commands.len(), 1);
     assert!(ps.commands[0].args.is_empty());
@@ -1115,7 +1115,7 @@ fn post_save_empty_commands_disables() {
 
 #[test]
 fn post_save_empty_command_filtered_out() {
-    // 单条命令 command 为空白 → 整条被过滤；过滤后空 → None
+    // 单条命令 command 为空白 → 整条被过滤;过滤后空 → None
     let raw = r#"{"post_save":{
         "enabled": true,
         "commands":[{"command":"   ","args":[]}]
@@ -1210,16 +1210,16 @@ fn effective_post_save_timeout_clamps_to_min_one() {
         timeout_ms: Some(0),
         stop_on_error: false,
     };
-    // 即使 schema 校验后这里不会是 0，effective 仍要做最小保护
+    // 即使 schema 校验后这里不会是 0,effective 仍要做最小保护
     assert!(effective_post_save_timeout_ms(&cfg) >= 1);
 }
 
 #[test]
 fn post_save_default_schema_disables_it() {
-    // 内置默认 schema 不启用 post_save（保持向后兼容 / 不打扰用户）
+    // 内置默认 schema 不启用 post_save(保持向后兼容 / 不打扰用户)
     let s = default_schema();
     assert!(
         s.post_save.is_none(),
-        "默认 schema 应保持 post_save=None（不启用）"
+        "默认 schema 应保持 post_save=None(不启用)"
     );
 }

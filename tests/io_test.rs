@@ -134,7 +134,7 @@ fn load_schema_uses_default_when_no_file() {
     }
 
     assert!(matches!(source, SchemaSource::Builtin));
-    // 默认 schema 项数 = default_schema().configs.len()（避免以后加 multiline 例子又碎）
+    // 默认 schema 项数 = default_schema().configs.len()(避免以后加 multiline 例子又碎)
     assert_eq!(schema.configs.len(), default_schema().configs.len());
     assert!(
         schema.output.is_some(),
@@ -169,7 +169,7 @@ fn load_schema_picks_env_var_path() {
 
 // ============================================================================
 // reveal_in_file_manager 测试
-// 关键：使用 RecordingReveal mock，绝不真的去 fork `open -R` 弹 Finder。
+// 关键:使用 RecordingReveal mock,绝不真的去 fork `open -R` 弹 Finder.
 // ============================================================================
 
 use std::cell::RefCell;
@@ -216,19 +216,19 @@ fn reveal_target_returns_none_for_empty() {
 
 #[test]
 fn reveal_target_returns_none_for_rootless_garbage() {
-    // 完全没有父目录且自身也不存在（这里手动构造一个怪路径）
-    // 实际上一个 Path 总是有 parent()，所以这条只验证空 path
+    // 完全没有父目录且自身也不存在(这里手动构造一个怪路径)
+    // 实际上一个 Path 总是有 parent(),所以这条只验证空 path
     let p = PathBuf::from("");
     assert!(reveal_target(&p).is_none());
 }
 
 #[test]
 fn reveal_in_file_manager_uses_executor_for_existing_path() {
-    // 不真的 fork open -R：用 mock
+    // 不真的 fork open -R:用 mock
     let exec = RecordingReveal::default();
     let p = PathBuf::from("/tmp");
     let r = reveal_in_file_manager_with(&p, &exec);
-    assert!(r.is_ok(), "mock 应成功：{r:?}");
+    assert!(r.is_ok(), "mock 应成功:{r:?}");
     assert_eq!(*exec.targets.borrow(), vec![PathBuf::from("/tmp")]);
 }
 
@@ -372,7 +372,7 @@ fn read_output_rejects_empty_file() {
 }
 
 // ============================================================================
-// load_schema_with_warning：返回 schema 加载告警
+// load_schema_with_warning:返回 schema 加载告警
 // ============================================================================
 
 #[test]
@@ -395,7 +395,7 @@ fn load_schema_with_warning_returns_parse_warning_for_bad_json() {
     }
     // 应该 fallback 到 default_schema
     assert_eq!(schema.configs.len(), default_schema().configs.len());
-    // source 仍是 File（path 是用户实际配置文件，方便 UI 提示）
+    // source 仍是 File(path 是用户实际配置文件,方便 UI 提示)
     assert!(matches!(source, SchemaSource::File(_)));
     // 1 个 Parse 告警
     let w = warning.expect("bad JSON 应产生 Parse 告警");
@@ -449,22 +449,22 @@ fn load_schema_with_warning_returns_none_warning_when_no_file() {
         std::env::remove_var("CONFIGEN_SCHEMA");
     }
     assert!(matches!(source, SchemaSource::Builtin));
-    // 没找到文件时不弹窗（首次运行的正常路径，不打扰用户）
+    // 没找到文件时不弹窗(首次运行的正常路径,不打扰用户)
     assert!(warning.is_none());
 }
 
 // ============================================================================
-// post_save：保存成功后执行的 shell 命令
+// post_save:保存成功后执行的 shell 命令
 // ============================================================================
 
 use configen::io::{
-    run_post_save, run_post_save_with, truncate_for_log, CommandExecutor, CommandOutput,
-    PostSaveSummary,
+    run_post_save, run_post_save_async, run_post_save_with, truncate_for_log, CommandExecutor,
+    CommandOutput, PostSaveSummary,
 };
 use configen::schema::{PostSaveConfig, ShellCommand};
 use std::time::Duration;
 
-/// 记录 executor 收到的命令，可注入预制的返回 / 异常。
+/// 记录 executor 收到的命令,可注入预制的返回 / 异常.
 #[derive(Default)]
 struct RecordingExecutor {
     calls: RefCell<Vec<(String, Vec<String>)>>,
@@ -522,7 +522,7 @@ fn make_exit_status(code: i32) -> std::process::ExitStatus {
     }
 }
 
-/// pop_front helper（Vec 上没有 pop_front）
+/// pop_front helper(Vec 上没有 pop_front)
 trait PopFront<T> {
     fn pop_front(&mut self) -> Option<T>;
 }
@@ -619,11 +619,11 @@ fn run_post_save_substitutes_output_path() {
 
 #[test]
 fn run_post_save_stop_on_error_halts() {
-    // 顺序：
+    // 顺序:
     //   1) push_success("ok")    → results = [Ok(ok)]
     //   2) push_failure(1, "boom") → results = [Ok(ok), Ok(boom)]
-    // pop_front 按 push 顺序弹出，所以 hello 拿到 Ok(ok)（成功），
-    // world 拿到 Ok(boom)（失败）。stop_on_error=true → world 失败后 break。
+    // pop_front 按 push 顺序弹出,所以 hello 拿到 Ok(ok)(成功),
+    // world 拿到 Ok(boom)(失败).stop_on_error=true → world 失败后 break.
     let mut exec = RecordingExecutor::default();
     exec.push_success("ok");
     exec.push_failure(1, "boom");
@@ -632,11 +632,11 @@ fn run_post_save_stop_on_error_halts() {
         ..cfg_two_commands()
     };
     let r = run_post_save_with(&cfg, Path::new("/tmp/x.json"), &mut exec);
-    assert_eq!(r.len(), 2, "两条都跑了，第二条失败后停止（不再跑后续）");
+    assert_eq!(r.len(), 2, "两条都跑了,第二条失败后停止(不再跑后续)");
     assert!(r[0].as_ref().unwrap().status.success(), "hello 成功");
     assert!(!r[1].as_ref().unwrap().status.success(), "world 失败");
     let calls = exec.calls.borrow();
-    assert_eq!(calls.len(), 2, "只跑了两条（没第三条）");
+    assert_eq!(calls.len(), 2, "只跑了两条(没第三条)");
     assert_eq!(calls[0].1, vec!["hello"]);
     assert_eq!(calls[1].1, vec!["world"]);
 }
@@ -678,8 +678,9 @@ fn truncate_for_log_short_text_unchanged() {
 fn truncate_for_log_long_text_truncated_with_ellipsis() {
     let s = "a".repeat(50);
     let out = truncate_for_log(&s, 10);
-    assert!(out.ends_with('…'));
-    assert!(out.chars().count() <= 11, "应保留 10 字符 + …");
+    assert!(out.ends_with("..."));
+    // max=10 + 三点 "..." = 13 字符总长
+    assert!(out.chars().count() <= 13, "应保留 10 字符 + ...");
 }
 
 #[test]
@@ -720,6 +721,7 @@ fn run_post_save_summary_aggregates_failures() {
         total,
         failed,
         first_failure,
+        errors: Vec::new(), // 不在本测试中验证 errors 字段
     };
     assert_eq!(summary.total, 2);
     assert_eq!(summary.failed, 1);
@@ -727,12 +729,12 @@ fn run_post_save_summary_aggregates_failures() {
 }
 
 // ============================================================================
-// shell 模式：把 command 整串交给 /bin/sh -c (Unix) / cmd /C (Windows) 执行
+// shell 模式:把 command 整串交给 /bin/sh -c (Unix) / cmd /C (Windows) 执行
 // ============================================================================
 
 #[test]
 fn shell_field_defaults_to_false() {
-    // 没显式设 shell 时，validate 走普通模式
+    // 没显式设 shell 时,validate 走普通模式
     let raw = r#"{"post_save":{"enabled":true,"commands":[{"command":"echo","args":["x"]}]},"configs":[]}"#;
     let s = configen::schema::parse_schema(raw);
     let ps = s.post_save.unwrap();
@@ -753,8 +755,8 @@ fn shell_field_parses_true() {
 
 #[test]
 fn shell_mode_passes_original_command_to_executor() {
-    // 验证 mock executor 看到的是原始 (command, args) —— shell 包装发生在
-    // SystemCommandExecutor 内部（独立用集成测试验证）。
+    // 验证 mock executor 看到的是原始 (command, args) ---- shell 包装发生在
+    // SystemCommandExecutor 内部(独立用集成测试验证).
     let mut exec = RecordingExecutor::default();
     exec.push_success("");
     let cfg = PostSaveConfig {
@@ -776,14 +778,14 @@ fn shell_mode_passes_original_command_to_executor() {
     assert_eq!(
         calls[0].1,
         vec!["this-is-ignored"],
-        "shell 模式下 mock 仍能看到 args，但真正执行时被 sh -c 忽略"
+        "shell 模式下 mock 仍能看到 args,但真正执行时被 sh -c 忽略"
     );
 }
 
 #[test]
 fn shell_mode_substitutes_output_path_in_command_string() {
-    // ${output_path} 占位符在 shell 模式下也要工作：
-    // substitute_output_path 会把占位符替换到 command 字符串里，args 不动。
+    // ${output_path} 占位符在 shell 模式下也要工作:
+    // substitute_output_path 会把占位符替换到 command 字符串里,args 不动.
     let mut exec = RecordingExecutor::default();
     exec.push_success("");
     let cfg = PostSaveConfig {
@@ -804,7 +806,7 @@ fn shell_mode_substitutes_output_path_in_command_string() {
 
 #[test]
 fn non_shell_mode_still_works() {
-    // 向后兼容：shell=false（默认）行为不变
+    // 向后兼容:shell=false(默认)行为不变
     let mut exec = RecordingExecutor::default();
     exec.push_success("");
     let cfg = PostSaveConfig {
@@ -826,7 +828,7 @@ fn non_shell_mode_still_works() {
 #[cfg(unix)]
 #[test]
 fn shell_mode_actually_redirects_output_to_file() {
-    // 真起 sh -c 验证：echo ... > file 真的写到磁盘
+    // 真起 sh -c 验证:echo ... > file 真的写到磁盘
     use std::fs;
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("out.log");
@@ -842,11 +844,11 @@ fn shell_mode_actually_redirects_output_to_file() {
     };
     let r = run_post_save(&cfg, Path::new("/tmp/x.json"));
     assert_eq!(r.len(), 1, "应跑一条命令");
-    assert!(r[0].is_ok(), "命令应成功：{:#?}", r[0].as_ref().err());
+    assert!(r[0].is_ok(), "命令应成功:{:#?}", r[0].as_ref().err());
     let content = fs::read_to_string(&log).expect("shell 重定向后文件应存在");
     assert!(
         content.contains("hello-from-shell"),
-        "文件内容应包含 echo 的输出，实际：{content:?}"
+        "文件内容应包含 echo 的输出,实际:{content:?}"
     );
 }
 
@@ -878,10 +880,10 @@ fn shell_mode_supports_pipe() {
 #[cfg(unix)]
 #[test]
 fn shell_mode_expands_tilde() {
-    // shell 模式下 ~ 由 sh 展开（HOME=/tmp 时 → /tmp）
+    // shell 模式下 ~ 由 sh 展开(HOME=/tmp 时 → /tmp)
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("tilde.log");
-    // 先 cd 到 tempdir，然后用绝对路径写到 HOME（dir 临时 HOME 下）
+    // 先 cd 到 tempdir,然后用绝对路径写到 HOME(dir 临时 HOME 下)
     let cmd = format!(
         "echo tilde-works > \"$HOME/tilde_target.log\" && cp \"$HOME/tilde_target.log\" {}",
         log.display()
@@ -907,4 +909,199 @@ fn shell_mode_expands_tilde() {
     }
     assert!(r[0].is_ok(), "shell 命令应成功");
     assert!(log.is_file(), "文件应被 cp 到 {log:?}");
+}
+
+// ============================================================================
+// PostSaveError / PostSaveSummary.errors 字段
+// ============================================================================
+
+#[cfg(unix)]
+#[test]
+fn run_post_save_async_populates_error_details() {
+    // 真起一个 shell 跑失败的命令,验证 run_post_save_async 发回的 summary.errors
+    // 含完整的 command / exit_code / stderr
+    use std::time::Duration;
+    let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
+    let cfg = PostSaveConfig {
+        enabled: true,
+        commands: vec![ShellCommand {
+            command: "echo error-from-stderr 1>&2; exit 42".into(),
+            args: vec![],
+            shell: true,
+        }],
+        timeout_ms: Some(5000),
+        stop_on_error: false,
+    };
+    run_post_save_async(cfg, PathBuf::from("/tmp/x.json"), tx);
+    let summary = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("应在 10s 内收到 summary");
+    assert_eq!(summary.total, 1);
+    assert_eq!(summary.failed, 1);
+    assert!(summary.first_failure.is_some());
+    assert_eq!(summary.errors.len(), 1);
+    let err = &summary.errors[0];
+    assert!(err.command.contains("echo error-from-stderr"));
+    assert_eq!(err.exit_code, Some(42));
+    assert!(
+        err.stderr.contains("error-from-stderr"),
+        "stderr 应包含 echo 的输出,实际:{:?}",
+        err.stderr
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn run_post_save_async_collects_multiple_failures() {
+    use std::time::Duration;
+    let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
+    let cfg = PostSaveConfig {
+        enabled: true,
+        commands: vec![
+            ShellCommand {
+                command: "exit 11".into(),
+                args: vec![],
+                shell: true,
+            },
+            ShellCommand {
+                command: "exit 22".into(),
+                args: vec![],
+                shell: true,
+            },
+            ShellCommand {
+                command: "echo ok".into(),
+                args: vec![],
+                shell: true,
+            },
+        ],
+        timeout_ms: Some(5000),
+        stop_on_error: false,
+    };
+    run_post_save_async(cfg, PathBuf::from("/tmp/x.json"), tx);
+    let summary = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("应在 10s 内收到 summary");
+    assert_eq!(summary.total, 3);
+    assert_eq!(summary.failed, 2);
+    assert_eq!(summary.errors.len(), 2);
+    // errors 顺序对应 commands 顺序
+    assert_eq!(summary.errors[0].exit_code, Some(11));
+    assert_eq!(summary.errors[1].exit_code, Some(22));
+}
+
+#[cfg(unix)]
+#[test]
+fn run_post_save_async_success_has_empty_errors() {
+    use std::time::Duration;
+    let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
+    let cfg = PostSaveConfig {
+        enabled: true,
+        commands: vec![ShellCommand {
+            command: "echo hello".into(),
+            args: vec![],
+            shell: true,
+        }],
+        timeout_ms: Some(5000),
+        stop_on_error: false,
+    };
+    run_post_save_async(cfg, PathBuf::from("/tmp/x.json"), tx);
+    let summary = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("应在 10s 内收到 summary");
+    assert_eq!(summary.failed, 0);
+    assert!(summary.first_failure.is_none());
+    assert!(summary.errors.is_empty());
+}
+
+// ============================================================================
+// post_save 日志落盘:with_log_file + log_dir
+// ============================================================================
+
+#[cfg(unix)]
+#[test]
+fn with_log_file_writes_log_and_returns_path() {
+    use configen::io::{log_dir, with_log_file, PostSaveError};
+    let err = PostSaveError {
+        command: "echo something-bad > /nonexistent 1>&2; exit 7".into(),
+        exit_code: Some(7),
+        stderr: "something bad happened\nline 2".into(),
+        stdout: "before the fail".into(),
+        at: std::time::SystemTime::now(),
+        log_path: None,
+    };
+    let with_log = with_log_file(err);
+    let path = with_log.log_path.expect("应写出日志路径");
+
+    // 路径在 log_dir 下
+    let dir = log_dir().expect("应能拿 log_dir");
+    assert!(path.starts_with(&dir), "log 应在 log_dir 下, 实际: {path:?}");
+    // 文件存在
+    let body = std::fs::read_to_string(&path).expect("log 文件应可读");
+    // 内容包含关键字段
+    assert!(body.contains("command:"), "应包含 command: 行");
+    assert!(body.contains("exit_code: 7"), "应包含 exit_code: 7");
+    assert!(
+        body.contains("something bad happened"),
+        "应包含 stderr 内容"
+    );
+    assert!(body.contains("before the fail"), "应包含 stdout 内容");
+    assert!(body.contains("--- end ---"), "应以 --- end --- 结尾");
+
+    // 清理
+    let _ = std::fs::remove_file(&path);
+}
+
+#[cfg(unix)]
+#[test]
+fn with_log_file_handles_spawn_error() {
+    use configen::io::{with_log_file, PostSaveError};
+    let err = PostSaveError {
+        command: "/nonexistent/path/script.sh".into(),
+        exit_code: None, // spawn 失败 → None
+        stderr: "No such file or directory (os error 2)".into(),
+        stdout: String::new(),
+        at: std::time::SystemTime::now(),
+        log_path: None,
+    };
+    let with_log = with_log_file(err);
+    let path = with_log.log_path.expect("也应能写日志");
+    let body = std::fs::read_to_string(&path).unwrap();
+    assert!(body.contains("exit_code: spawn_err"));
+    assert!(body.contains("No such file or directory"));
+    assert!(body.contains("--- stdout (0) ---"));
+    assert!(body.contains("(empty)"), "空 stdout 应标注 (empty)");
+    let _ = std::fs::remove_file(&path);
+}
+
+#[cfg(unix)]
+#[test]
+fn run_post_save_async_attaches_log_path_to_errors() {
+    // 端到端:真起一个失败的命令,验证发回的 PostSaveError 含 log_path
+    use std::time::Duration;
+    use configen::io::{run_post_save_async, PostSaveSummary};
+    let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
+    let cfg = PostSaveConfig {
+        enabled: true,
+        commands: vec![ShellCommand {
+            command: "echo boom 1>&2; exit 9".into(),
+            args: vec![],
+            shell: true,
+        }],
+        timeout_ms: Some(5000),
+        stop_on_error: false,
+    };
+    run_post_save_async(cfg, PathBuf::from("/tmp/x.json"), tx);
+    let summary = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("应在 10s 内收到 summary");
+    assert_eq!(summary.errors.len(), 1);
+    let err = &summary.errors[0];
+    assert!(
+        err.log_path.is_some(),
+        "真实失败命令的 PostSaveError 应含 log_path"
+    );
+    // 验证文件真的写出了
+    let path = err.log_path.as_ref().unwrap();
+    assert!(path.is_file(), "log 文件应存在: {path:?}");
+    let _ = std::fs::remove_file(path);
 }

@@ -1,8 +1,8 @@
-//! UI 渲染相关的回归测试。
+//! UI 渲染相关的回归测试.
 //!
-//! 这些测试需要在 egui Context 下运行，用 `egui::Context` + `egui::Memory`
-//! 验证 popup 行为。本文件目前覆盖：
-//! - ComboBox 与 context menu 共享内存 slot 的 bug（issue：选择非 default 后 dropdown 打不开）
+//! 这些测试需要在 egui Context 下运行,用 `egui::Context` + `egui::Memory`
+//! 验证 popup 行为.本文件目前覆盖:
+//! - ComboBox 与 context menu 共享内存 slot 的 bug(issue:选择非 default 后 dropdown 打不开)
 
 use configen::schema::{parse_schema, ConfigItem, ConfigType};
 use configen::state::AppState;
@@ -10,16 +10,16 @@ use egui::{ComboBox, Context, Id};
 use serde_json::json;
 use std::sync::Arc;
 
-/// 核心 bug 回归测试：
-/// ComboBox 的 popup id 用 `button_id.with("popup")`，
-/// `Response::context_menu` 的 popup id 用 `response.id.with("popup")`，
-/// 两者的 `button_id` 就是 ComboBox 内部的 `Response.id` —— 完全相同！
+/// 核心 bug 回归测试:
+/// ComboBox 的 popup id 用 `button_id.with("popup")`,
+/// `Response::context_menu` 的 popup id 用 `response.id.with("popup")`,
+/// 两者的 `button_id` 就是 ComboBox 内部的 `Response.id` ---- 完全相同!
 ///
 /// 这意味着 attach_reset_menu 直接用 `resp.context_menu(...)` 会和 ComboBox
-/// 抢同一个 `egui::Memory::popups` slot（每个视口只存一个 popup）。
+/// 抢同一个 `egui::Memory::popups` slot(每个视口只存一个 popup).
 ///
-/// 修复：attach_reset_menu 必须用独立 salt（`resp.id.with("__configen_reset_menu")`）
-/// 派生 context menu 的 id。
+/// 修复:attach_reset_menu 必须用独立 salt(`resp.id.with("__configen_reset_menu")`)
+/// 派生 context menu 的 id.
 #[test]
 fn combobox_and_context_menu_share_popup_id_on_same_response() {
     let ctx = Context::default();
@@ -39,11 +39,11 @@ fn combobox_and_context_menu_share_popup_id_on_same_response() {
 
     assert_eq!(
         combo_popup_id, context_menu_id,
-        "ComboBox popup id 和 Response::context_menu id 在同一 Response 上必然相同 — \
-         这就是 bug 的根因（争用 Memory.popups slot）。"
+        "ComboBox popup id 和 Response::context_menu id 在同一 Response 上必然相同 -- \
+         这就是 bug 的根因(争用 Memory.popups slot)."
     );
 
-    // 修复方案：用独立 salt 派生 id
+    // 修复方案:用独立 salt 派生 id
     let reset_menu_id: Id = button_id.with("__configen_reset_menu");
     assert_ne!(
         combo_popup_id, reset_menu_id,
@@ -51,14 +51,14 @@ fn combobox_and_context_menu_share_popup_id_on_same_response() {
     );
 }
 
-/// 验证 schema 解析 + state 状态保留的完整链路：
+/// 验证 schema 解析 + state 状态保留的完整链路:
 /// 1. 解析一个 string_enum 配置项
-/// 2. 模拟用户选了一个非 default 值（"warn"）
+/// 2. 模拟用户选了一个非 default 值("warn")
 /// 3. 验证 state 里这个值被正确存储
 /// 4. 模拟"重置为默认"操作 → 验证状态变回 default
 ///
-/// 这覆盖了 bug 触发的前置条件（非 default 值），但不直接测 UI 行为
-/// （UI 行为通过上面的 popup id 隔离测试间接保证）。
+/// 这覆盖了 bug 触发的前置条件(非 default 值),但不直接测 UI 行为
+/// (UI 行为通过上面的 popup id 隔离测试间接保证).
 #[test]
 fn string_enum_non_default_value_round_trips_through_state() {
     let schema = parse_schema(
@@ -81,7 +81,7 @@ fn string_enum_non_default_value_round_trips_through_state() {
     let mut state = AppState::from_schema(&schema);
     assert_eq!(state.get("log_level"), Some(&json!("info")));
 
-    // 用户选了 "warn"（非 default）
+    // 用户选了 "warn"(非 default)
     state.set("log_level", json!("warn"));
     assert_eq!(state.get("log_level"), Some(&json!("warn")));
 
@@ -90,8 +90,8 @@ fn string_enum_non_default_value_round_trips_through_state() {
     assert_eq!(state.get("log_level"), Some(&json!("info")));
 }
 
-/// 单元测试：`parse_schema` 仍正确处理 string_enum 的 options 字段。
-/// （之前测试已覆盖，但这里显式声明，因为是 bug 修复的一部分。）
+/// 单元测试:`parse_schema` 仍正确处理 string_enum 的 options 字段.
+/// (之前测试已覆盖,但这里显式声明,因为是 bug 修复的一部分.)
 #[test]
 fn parse_schema_preserves_string_enum_options() {
     let schema = parse_schema(
@@ -121,8 +121,8 @@ fn parse_schema_preserves_string_enum_options() {
     );
 }
 
-/// 端到端验证：value 变成非 default 后，attach_reset_menu 的早返回逻辑
-/// 不会让非 default 值"漏过去"被遗忘。
+/// 端到端验证:value 变成非 default 后,attach_reset_menu 的早返回逻辑
+/// 不会让非 default 值"漏过去"被遗忘.
 #[test]
 fn non_default_string_enum_value_is_preserved_across_reset() {
     let schema = parse_schema(
@@ -144,12 +144,12 @@ fn non_default_string_enum_value_is_preserved_across_reset() {
     };
     let mut state = AppState::from_schema(&schema);
 
-    // 模拟用户选了 "warn"（非 default）
+    // 模拟用户选了 "warn"(非 default)
     let warn = json!("warn");
     state.set(&item.key, warn.clone());
     assert_eq!(state.get(&item.key), Some(&warn));
 
-    // 验证 attach_reset_menu 逻辑：非 default → 会创建 context menu
+    // 验证 attach_reset_menu 逻辑:非 default → 会创建 context menu
     let current = state.get(&item.key);
     let is_default = current.map(|v| v == &item.default).unwrap_or(false);
     assert!(
@@ -166,20 +166,20 @@ fn non_default_string_enum_value_is_preserved_across_reset() {
     let is_default = current.map(|v| v == &item.default).unwrap_or(false);
     assert!(
         is_default,
-        "重置后 is_default = true → context menu 早返回，不再干扰 ComboBox"
+        "重置后 is_default = true → context menu 早返回,不再干扰 ComboBox"
     );
 }
 
-/// `with_size` 现在会同时缩放 text_styles 和 spacing，
-/// 确保 checkbox box / button height / dragvalue 都跟着 label 等比变大。
+/// `with_size` 现在会同时缩放 text_styles 和 spacing,
+/// 确保 checkbox box / button height / dragvalue 都跟着 label 等比变大.
 ///
-/// 这里用 egui::__run_test_ui 跑一个空 callback，验证回调里 spacing
-/// 是放大的、回调结束后 spacing 是还原的。
+/// 这里用 egui::__run_test_ui 跑一个空 callback,验证回调里 spacing
+/// 是放大的,回调结束后 spacing 是还原的.
 #[test]
 fn with_size_scales_spacing_for_visual_consistency() {
     use configen::ui;
 
-    // 默认 spacing（egui 默认 light 主题）
+    // 默认 spacing(egui 默认 light 主题)
     let mut before_icon_width: f32 = 0.0;
     let mut before_interact_y: f32 = 0.0;
     let mut inside_icon_width: f32 = 0.0;
@@ -208,7 +208,7 @@ fn with_size_scales_spacing_for_visual_consistency() {
                 .unwrap_or(0.0);
         });
 
-        // 退出后：应该还原
+        // 退出后:应该还原
         after_icon_width = ui.spacing().icon_width;
         after_interact_y = ui.spacing().interact_size.y;
         after_body_size = ui
@@ -221,7 +221,7 @@ fn with_size_scales_spacing_for_visual_consistency() {
 
     let scale = 30.0_f32 / 13.0_f32;
 
-    // 内部：spacing 和 text_styles 都应该被放大
+    // 内部:spacing 和 text_styles 都应该被放大
     assert!(
         (inside_icon_width - before_icon_width * scale).abs() < 0.01,
         "with_size 内部 icon_width 应放大 (before={before_icon_width}, inside={inside_icon_width}, expected={})",
@@ -234,13 +234,13 @@ fn with_size_scales_spacing_for_visual_consistency() {
     );
     assert!(
         (inside_body_size - 30.0).abs() < 0.01,
-        "with_size 内部 Body 字号应为 30.0（实际 {inside_body_size}）"
+        "with_size 内部 Body 字号应为 30.0(实际 {inside_body_size})"
     );
 
-    // 外部：应完全还原
+    // 外部:应完全还原
     assert!(
         (after_icon_width - before_icon_width).abs() < 0.01,
-        "with_size 结束后 icon_width 应还原（还原失败：before={before_icon_width}, after={after_icon_width}）"
+        "with_size 结束后 icon_width 应还原(还原失败:before={before_icon_width}, after={after_icon_width})"
     );
     assert!(
         (after_interact_y - before_interact_y).abs() < 0.01,
@@ -248,11 +248,11 @@ fn with_size_scales_spacing_for_visual_consistency() {
     );
     assert!(
         (after_body_size - 13.0).abs() < 0.01,
-        "with_size 结束后 Body 字号应还原 13.0（实际 {after_body_size}）"
+        "with_size 结束后 Body 字号应还原 13.0(实际 {after_body_size})"
     );
 }
 
-/// with_size(None) 不应改任何样式。
+/// with_size(None) 不应改任何样式.
 #[test]
 fn with_size_none_does_not_modify_style() {
     use configen::ui;
@@ -268,12 +268,12 @@ fn with_size_none_does_not_modify_style() {
     });
 }
 
-/// 模拟"render_item 渲染多个 item"的真实场景：
-/// 每个 item 都有自己的 size 字段，with_size 在每个 item 内部缩放，
-/// 渲染结束后还原。如果某个 item 不还原，下一个 item 会看到污染的 spacing。
+/// 模拟"render_item 渲染多个 item"的真实场景:
+/// 每个 item 都有自己的 size 字段,with_size 在每个 item 内部缩放,
+/// 渲染结束后还原.如果某个 item 不还原,下一个 item 会看到污染的 spacing.
 ///
-/// 这是 regression 测试 —— 之前 0.32 时代的 with_size 改 override_font_id
-/// 不还原，第二个 item 会继续放大字体 → 视觉爆炸。
+/// 这是 regression 测试 ---- 之前 0.32 时代的 with_size 改 override_font_id
+/// 不还原,第二个 item 会继续放大字体 → 视觉爆炸.
 #[test]
 fn with_size_isolates_spacing_changes_between_items() {
     use configen::ui;
@@ -307,7 +307,7 @@ fn with_size_isolates_spacing_changes_between_items() {
         assert_eq!(ui.spacing().interact_size.y, initial.interact_size.y);
         assert_eq!(ui.spacing().icon_width, initial.icon_width);
 
-        // item 3: size=None（用默认）→ 不改
+        // item 3: size=None(用默认)→ 不改
         ui::with_size_for_test(ui, None, |ui| {
             assert_eq!(ui.spacing().interact_size.y, initial.interact_size.y);
         });
@@ -315,7 +315,7 @@ fn with_size_isolates_spacing_changes_between_items() {
     });
 }
 
-/// `text_width` 字段：string 类型 TextEdit 控件的 desired_width 配置
+/// `text_width` 字段:string 类型 TextEdit 控件的 desired_width 配置
 #[test]
 fn text_width_field_parses_correctly() {
     let schema = parse_schema(
@@ -375,8 +375,8 @@ fn text_width_zero_is_legal() {
 #[test]
 fn text_width_infinity_is_legal() {
     use configen::schema::validate_item;
-    // JSON 不能表示 f32::INFINITY，但用一个很大的正数（远超 0）和 INFINITY 行为一致
-    // （都会让 TextEdit 占满可用空间）
+    // JSON 不能表示 f32::INFINITY,但用一个很大的正数(远超 0)和 INFINITY 行为一致
+    // (都会让 TextEdit 占满可用空间)
     let schema = parse_schema(&format!(
         r#"{{
             "configs": [
@@ -397,8 +397,8 @@ fn text_width_infinity_is_legal() {
 #[test]
 fn text_width_negative_is_rejected() {
     use configen::schema::{validate_item, ConfigItem, ConfigType, ValidationError};
-    // 直接构造 item（不走 parse_schema，因为 parse_schema 会把非法项丢弃掉，
-    // 不利于断言"被拒"）
+    // 直接构造 item(不走 parse_schema,因为 parse_schema 会把非法项丢弃掉,
+    // 不利于断言"被拒")
     let item = ConfigItem {
         key: "k".into(),
         label: "L".into(),
@@ -425,7 +425,7 @@ fn text_width_with_text_width_builder_method() {
     assert_eq!(item.text_width, Some(420.0));
 }
 
-/// `multiline_rows` 字段：string 类型多行 TextEdit 的默认行数配置
+/// `multiline_rows` 字段:string 类型多行 TextEdit 的默认行数配置
 #[test]
 fn multiline_rows_field_parses_correctly() {
     let schema = parse_schema(
@@ -465,7 +465,7 @@ fn multiline_rows_optional_defaults_to_none() {
     assert_eq!(item.multiline_rows, None);
 }
 
-/// `multiline_rows > 0` 开启多行模式（合并自 `multiline: true`）
+/// `multiline_rows > 0` 开启多行模式(合并自 `multiline: true`)
 #[test]
 fn multiline_rows_implicitly_enables_multiline() {
     use configen::schema::ConfigItem;
@@ -487,7 +487,7 @@ fn multiline_rows_implicitly_enables_multiline() {
     assert_eq!(item.effective_multiline_rows(), 6);
 }
 
-/// `multiline_rows: None` 默认为单行（不进入多行）
+/// `multiline_rows: None` 默认为单行(不进入多行)
 #[test]
 fn multiline_rows_none_means_singleline() {
     use configen::schema::{ConfigItem, ConfigType};
@@ -506,7 +506,7 @@ fn multiline_rows_none_means_singleline() {
         !item.effective_multiline(),
         "multiline_rows=None 应该是单行"
     );
-    // effective_multiline_rows 只有在多行时才调用；这里不测
+    // effective_multiline_rows 只有在多行时才调用;这里不测
 }
 
 #[test]
@@ -522,14 +522,14 @@ fn multiline_rows_with_builder_method_just_sets_field() {
 // ComboBox popup 候选项字号跟随 size 字段
 // =====================================================================
 //
-// 背景：egui 0.35 ComboBox 在 `with_size` 闭包内调用，但 popup 在
-// 闭包**退出后**才渲染（或者说 popup 渲染时 style 已被 with_size 还原）。
-// 实际表现：label 字号是 40、popup 候选项字号仍是默认 13.0。
+// 背景:egui 0.35 ComboBox 在 `with_size` 闭包内调用,但 popup 在
+// 闭包**退出后**才渲染(或者说 popup 渲染时 style 已被 with_size 还原).
+// 实际表现:label 字号是 40,popup 候选项字号仍是默认 13.0.
 //
-// 修复：render_enum 给 ComboBox 设 `.popup_style(StyleModifier)`，
-// 让 popup 打开时同步 apply size 到 style（覆盖 text_styles + spacing）。
+// 修复:render_enum 给 ComboBox 设 `.popup_style(StyleModifier)`,
+// 让 popup 打开时同步 apply size 到 style(覆盖 text_styles + spacing).
 //
-// 验证方式：
+// 验证方式:
 // 1. 在 with_size scope 内调用 ComboBox
 // 2. 用 `ctx.memory_mut(|m| m.open_popup(...))` 手动打开 popup
 // 3. 跑一帧 → 渲染 popup → 检查 popup 内 menu 项的 spacing/text_styles
@@ -539,15 +539,15 @@ fn multiline_rows_with_builder_method_just_sets_field() {
 // ComboBox popup 候选项字号跟随 size 字段
 // =====================================================================
 //
-// 背景：egui 0.35 ComboBox 在 with_size 闭包内调用，但 popup 在
-// 闭包**退出后**才渲染。实际表现：label 字号 40、popup 候选项仍是默认 13.0。
+// 背景:egui 0.35 ComboBox 在 with_size 闭包内调用,但 popup 在
+// 闭包**退出后**才渲染.实际表现:label 字号 40,popup 候选项仍是默认 13.0.
 //
-// 修复：render_enum 给 ComboBox 设 `.popup_style(StyleModifier)`，
-// 让 popup 打开时同步 apply size 到 style（覆盖 text_styles + spacing）。
+// 修复:render_enum 给 ComboBox 设 `.popup_style(StyleModifier)`,
+// 让 popup 打开时同步 apply size 到 style(覆盖 text_styles + spacing).
 //
-// 测试：直接调用 `apply_size_to_style` 验证它能正确 scale style，
-// 这样 render_enum 把它包在 StyleModifier 里就能 work。
-// （open_popup 在 egui 0.35 是 pub(crate)，所以不直接模拟打开 popup。）
+// 测试:直接调用 `apply_size_to_style` 验证它能正确 scale style,
+// 这样 render_enum 把它包在 StyleModifier 里就能 work.
+// (open_popup 在 egui 0.35 是 pub(crate),所以不直接模拟打开 popup.)
 
 #[test]
 fn popup_size_modifier_scales_text_styles_and_spacing() {
@@ -581,25 +581,25 @@ fn popup_size_modifier_scales_text_styles_and_spacing() {
         .unwrap();
     assert!(
         (new_body_size - 30.0).abs() < 0.01,
-        "apply_size_to_style 后 Body 字号应为 30.0（实际 {new_body_size}）"
+        "apply_size_to_style 后 Body 字号应为 30.0(实际 {new_body_size})"
     );
 
     // spacing 应按 scale = 30/13 缩放
     let scale = 30.0_f32 / 13.0_f32;
     assert!(
         (style.spacing.icon_width - orig_icon_width * scale).abs() < 0.01,
-        "icon_width 应放大到 {}（实际 {}）",
+        "icon_width 应放大到 {}(实际 {})",
         orig_icon_width * scale,
         style.spacing.icon_width
     );
     assert!(
         (style.spacing.interact_size.y - orig_interact_y * scale).abs() < 0.01,
-        "interact_size.y 应放大到 {}（实际 {}）",
+        "interact_size.y 应放大到 {}(实际 {})",
         orig_interact_y * scale,
         style.spacing.interact_size.y
     );
 
-    // 原始 ctx style 没被污染（重要：modifier 不会全局污染）
+    // 原始 ctx style 没被污染(重要:modifier 不会全局污染)
     let _ = ctx.run_ui(Default::default(), |ui| {
         let ctx_body = ui
             .style()
@@ -609,13 +609,13 @@ fn popup_size_modifier_scales_text_styles_and_spacing() {
             .unwrap();
         assert!(
             (ctx_body - orig_body_size).abs() < 0.01,
-            "apply_size_to_style 不会污染 ctx.style()（actual={ctx_body}, expected={orig_body_size}）"
+            "apply_size_to_style 不会污染 ctx.style()(actual={ctx_body}, expected={orig_body_size})"
         );
     });
 }
 
-/// apply_size_to_style 应该改所有 text style（Body/Monospace/Small/Button），
-/// 防止 popup 内的 Button 字号还停留在 13.0。
+/// apply_size_to_style 应该改所有 text style(Body/Monospace/Small/Button),
+/// 防止 popup 内的 Button 字号还停留在 13.0.
 #[test]
 fn popup_size_modifier_affects_all_text_styles() {
     use configen::ui::apply_size_to_style;
@@ -633,13 +633,13 @@ fn popup_size_modifier_affects_all_text_styles() {
     for (name, font) in &style.text_styles {
         assert!(
             (font.size - 40.0).abs() < 0.01,
-            "text style {name:?} 字号应被改成 40.0（实际 {}）",
+            "text style {name:?} 字号应被改成 40.0(实际 {})",
             font.size
         );
     }
 }
 
-/// apply_size_to_style 不会破坏原 spacing 的非 scale 字段（如 item_spacing）。
+/// apply_size_to_style 不会破坏原 spacing 的非 scale 字段(如 item_spacing).
 #[test]
 fn popup_size_modifier_preserves_non_scaled_spacing_fields() {
     use configen::ui::apply_size_to_style;
@@ -665,11 +665,11 @@ fn popup_size_modifier_preserves_non_scaled_spacing_fields() {
     );
 }
 
-/// 端到端：render_enum 内部构造的 StyleModifier 在 popup 渲染时
-/// 会用 sz 替换 text_styles 的所有 size（这就是 .popup_style() 的工作机制）。
+/// 端到端:render_enum 内部构造的 StyleModifier 在 popup 渲染时
+/// 会用 sz 替换 text_styles 的所有 size(这就是 .popup_style() 的工作机制).
 #[test]
 fn render_enum_popup_style_modifier_calls_apply_size_to_style() {
-    // 验证：构造 modifier、apply 到 style、style 内的 Body 字号 == sz
+    // 验证:构造 modifier,apply 到 style,style 内的 Body 字号 == sz
     use configen::ui::apply_size_to_style;
     use egui::TextStyle;
     use std::sync::Arc;
@@ -697,11 +697,11 @@ fn render_enum_popup_style_modifier_calls_apply_size_to_style() {
         .unwrap();
     assert!(
         (body - 45.0).abs() < 0.01,
-        "modifier apply 后 Body 字号应为 45.0（实际 {body}）"
+        "modifier apply 后 Body 字号应为 45.0(实际 {body})"
     );
 
     // StyleModifier::new 接受 Fn(&mut Style) + Send + Sync + 'static
-    // （确认我们的闭包签名满足约束）
+    // (确认我们的闭包签名满足约束)
     let _f: Arc<dyn Fn(&mut egui::Style) + Send + Sync> = Arc::new(move |s: &mut egui::Style| {
         apply_size_to_style(s, sz);
     });

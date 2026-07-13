@@ -147,7 +147,7 @@ fn overrides_preserve_schema_order() {
     assert_eq!(pairs[0].0, "z");
     assert_eq!(pairs[0].1, &json!("ZZ"));
     assert_eq!(pairs[1].0, "a");
-    assert_eq!(pairs[1].1, &json!("a")); // override 没设，用 default
+    assert_eq!(pairs[1].1, &json!("a")); // override 没设,用 default
 }
 
 // === read_output 测试 ===
@@ -180,9 +180,9 @@ fn read_output_missing_file_errors() {
 // ============================================================================
 // UndoStack 测试(R1.1 + R6 改写为 delta 存储)
 // ============================================================================
-// R6 改 UndoStack 内部从 Vec<HashMap> 改为 Vec<UndoEntry { key, value }>。
+// R6 改 UndoStack 内部从 Vec<HashMap> 改为 Vec<UndoEntry { key, value }>.
 // 行为不变:set_with_undo / undo / redo / can_undo / can_redo,只是
-// 内部表示换了。下面的测试用 delta API 验证 LIFO/redo 截断/容量限制。
+// 内部表示换了.下面的测试用 delta API 验证 LIFO/redo 截断/容量限制.
 
 use configen::state::UndoStack;
 
@@ -293,11 +293,11 @@ fn new_record_clears_redo_stack() {
 }
 
 // ============================================================================
-// AppState::dirty 标志：跟踪 values 自从上次 load/reset 后是否变化
+// AppState::dirty 标志:跟踪 values 自从上次 load/reset 后是否变化
 // ============================================================================
 //
-// 设计目的：app 层 mark_dirty() 之前用 is_dirty() 判断，避免每帧无脑 mark
-// 把 manual 模式刚 Apply 清掉的 manual_pending 立刻置回 true。
+// 设计目的:app 层 mark_dirty() 之前用 is_dirty() 判断,避免每帧无脑 mark
+// 把 manual 模式刚 Apply 清掉的 manual_pending 立刻置回 true.
 
 #[test]
 fn new_appstate_is_not_dirty() {
@@ -328,7 +328,7 @@ fn from_schema_with_overrides_starts_clean() {
     let s = AppState::from_schema_with_overrides(&schema, &overrides);
     assert!(
         !s.is_dirty(),
-        "从 output 文件加载的值视为'已保存'，dirty=false"
+        "从 output 文件加载的值视为'已保存',dirty=false"
     );
 }
 
@@ -431,8 +431,8 @@ fn apply_undo_entry_with_same_value_does_not_mark_dirty() {
 }
 
 // ============================================================================
-// apply_now 模拟：模拟 do_write 成功后的状态清理
-// 验证 BUG 修复：manual 模式 Apply 写盘成功后 manual_pending 必须被清
+// apply_now 模拟:模拟 do_write 成功后的状态清理
+// 验证 BUG 修复:manual 模式 Apply 写盘成功后 manual_pending 必须被清
 // ============================================================================
 
 #[test]
@@ -440,8 +440,8 @@ fn apply_now_success_clears_dirty_and_pending() {
     use configen::schema::parse_schema;
     use configen::state::{AppState, UndoStack};
 
-    // 模拟：auto 模式 控件改变 → state.dirty=true，mark_dirty → dirty=true
-    // 或 manual 模式 → state.dirty=true，mark_dirty → manual_pending=true
+    // 模拟:auto 模式 控件改变 → state.dirty=true,mark_dirty → dirty=true
+    // 或 manual 模式 → state.dirty=true,mark_dirty → manual_pending=true
     let schema =
         parse_schema(r#"{"configs":[{"key":"x","label":"X","type":"boolean","default":false}]}"#);
     let mut state = AppState::from_schema(&schema);
@@ -451,22 +451,22 @@ fn apply_now_success_clears_dirty_and_pending() {
     state.set_with_undo(&mut undo, "x", serde_json::json!(true));
     assert!(state.is_dirty(), "set_with_undo 后应 dirty");
 
-    // 2. 模拟 do_write 成功后的状态：manual_pending=false（fix 修复点）
+    // 2. 模拟 do_write 成功后的状态:manual_pending=false(fix 修复点)
     let manual_pending = false;
     state.clear_dirty();
     let last_save_at: Option<std::time::SystemTime> = Some(std::time::SystemTime::now());
 
-    // 4. 验证：下一帧状态栏应进入"已保存"分支
+    // 4. 验证:下一帧状态栏应进入"已保存"分支
     assert!(!state.is_dirty(), "do_write 成功后 state.dirty=false");
     assert!(!manual_pending, "do_write 成功后 manual_pending=false");
     assert!(last_save_at.is_some(), "last_save_at 已设置");
 
-    // 5. 下一帧 ScrollArea 渲染：state.is_dirty() == false → 不 mark_dirty
-    // 6. 状态栏走 case 3：显示 "saved at ..."（绿色）
+    // 5. 下一帧 ScrollArea 渲染:state.is_dirty() == false → 不 mark_dirty
+    // 6. 状态栏走 case 3:显示 "saved at ..."(绿色)
     //
-    // 如果 fix 漏掉 state.clear_dirty()，下一帧 state.dirty=true → mark_dirty
-    // → manual_pending 重新变 true → 状态栏卡在 "unsaved" 黄色。
-    // 这个测试通过即证明 fix 完整。
+    // 如果 fix 漏掉 state.clear_dirty(),下一帧 state.dirty=true → mark_dirty
+    // → manual_pending 重新变 true → 状态栏卡在 "unsaved" 黄色.
+    // 这个测试通过即证明 fix 完整.
 }
 
 #[test]
@@ -481,7 +481,7 @@ fn apply_now_does_not_reset_values() {
     state.set_with_undo(&mut undo, "x", serde_json::json!(true));
     state.set_with_undo(&mut undo, "y", serde_json::json!(42));
 
-    // 模拟 do_write 成功：clear dirty 不动 values
+    // 模拟 do_write 成功:clear dirty 不动 values
     state.clear_dirty();
 
     assert_eq!(
@@ -495,7 +495,7 @@ fn apply_now_does_not_reset_values() {
 
 #[test]
 fn no_dirty_state_does_not_trigger_mark_on_next_frame() {
-    // 核心不变量：state.dirty=false 时，下一帧 mark_dirty 不该被调
+    // 核心不变量:state.dirty=false 时,下一帧 mark_dirty 不该被调
     use configen::schema::parse_schema;
     use configen::state::AppState;
     let schema =
@@ -504,7 +504,7 @@ fn no_dirty_state_does_not_trigger_mark_on_next_frame() {
     state.clear_dirty();
     assert!(!state.is_dirty());
 
-    // 模拟 100 帧渲染（每帧检查 is_dirty，无 set_with_udo）
+    // 模拟 100 帧渲染(每帧检查 is_dirty,无 set_with_udo)
     for _ in 0..100 {
         assert!(
             !state.is_dirty(),
@@ -514,10 +514,10 @@ fn no_dirty_state_does_not_trigger_mark_on_next_frame() {
 }
 
 // ============================================================================
-// R6 — Delta-based undo storage 测试
+// R6 -- Delta-based undo storage 测试
 // ----------------------------------------------------------------------------
 // 把 UndoStack 内部从 `Vec<HashMap<String, Value>>`(每个 snapshot 全量)
-// 改成 `Vec<UndoEntry { key, value }>`(每个 entry 只存变动的字段)。
+// 改成 `Vec<UndoEntry { key, value }>`(每个 entry 只存变动的字段).
 // 内存估算:50 步 undo,20 个字段的配置:
 //   旧方案:50 × 20 × (key+value 平均 30B) ≈ 30 KB
 //   新方案:50 × 1 × (key+value 平均 30B)   ≈ 1.5 KB

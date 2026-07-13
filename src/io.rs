@@ -16,7 +16,7 @@ use crate::schema::{
 };
 use crate::state::AppState;
 
-/// 4 级回退查找 schema 路径。
+/// 4 级回退查找 schema 路径.
 pub fn locate_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
     let mut tried = Vec::new();
 
@@ -57,27 +57,27 @@ pub fn locate_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
     (None, tried)
 }
 
-/// 加载 schema（带告警）。
+/// 加载 schema(带告警).
 ///
-/// 行为与 `load_schema` 一致，但额外返回 `Option<SchemaLoadWarning>`，
-/// 让 UI 能在启动时弹窗提示用户 schema 解析/读取失败。
-/// - 找不到任何 schema.json → `None`（首次运行正常路径，不打扰用户）
-/// - 找到了但 JSON 解析失败 → `Some(Parse)`（用户最关心的场景）
-/// - 找到了但 IO 失败（权限等）→ `Some(Read)`
+/// 行为与 `load_schema` 一致,但额外返回 `Option<SchemaLoadWarning>`,
+/// 让 UI 能在启动时弹窗提示用户 schema 解析/读取失败.
+/// - 找不到任何 schema.json → `None`(首次运行正常路径,不打扰用户)
+/// - 找到了但 JSON 解析失败 → `Some(Parse)`(用户最关心的场景)
+/// - 找到了但 IO 失败(权限等)→ `Some(Read)`
 pub fn load_schema_with_warning() -> (ConfigSchema, SchemaSource, Option<SchemaLoadWarning>) {
     let (path_opt, tried) = locate_schema();
     if let Some(path) = path_opt {
         match fs::read_to_string(&path) {
             Ok(raw) => {
                 let (schema, warnings) = parse_schema_with_warnings(&raw, Some(&path));
-                // 只挑"整体解析失败"的告警；单项丢弃的继续走 log，不弹窗
+                // 只挑"整体解析失败"的告警;单项丢弃的继续走 log,不弹窗
                 let warning = warnings
                     .into_iter()
                     .find(|w| w.kind == crate::schema::SchemaLoadWarningKind::Parse);
                 return (schema, SchemaSource::File(path), warning);
             }
             Err(e) => {
-                info!("读取 {} 失败: {e}，使用内置默认", path.display());
+                info!("读取 {} 失败: {e},使用内置默认", path.display());
                 return (
                     default_schema(),
                     SchemaSource::Builtin,
@@ -91,15 +91,15 @@ pub fn load_schema_with_warning() -> (ConfigSchema, SchemaSource, Option<SchemaL
         }
     } else {
         info!(
-            "未找到 schema.json（已尝试 {} 个位置），使用内置默认",
+            "未找到 schema.json(已尝试 {} 个位置),使用内置默认",
             tried.len()
         );
     }
     (default_schema(), SchemaSource::Builtin, None)
 }
 
-/// 加载 schema：按 4 级回退；全部失败时使用默认 schema。
-/// 不返回告警（保留旧 API；新代码用 `load_schema_with_warning`）。
+/// 加载 schema:按 4 级回退;全部失败时使用默认 schema.
+/// 不返回告警(保留旧 API;新代码用 `load_schema_with_warning`).
 pub fn load_schema() -> (ConfigSchema, SchemaSource) {
     let (s, src, _warn) = load_schema_with_warning();
     (s, src)
@@ -120,7 +120,7 @@ impl SchemaSource {
     }
 }
 
-/// 写入 output 文件：缩进 2 空格；按 schema 顺序输出 key；必要时创建父目录。
+/// 写入 output 文件:缩进 2 空格;按 schema 顺序输出 key;必要时创建父目录.
 pub fn write_output(
     path: &Path,
     schema: &ConfigSchema,
@@ -149,7 +149,7 @@ pub fn write_output(
     Ok(())
 }
 
-/// 辅助：从 OutputConfig 直接调 write_output
+/// 辅助:从 OutputConfig 直接调 write_output
 pub fn write_output_from_cfg(
     cfg: &OutputConfig,
     schema: &ConfigSchema,
@@ -158,9 +158,9 @@ pub fn write_output_from_cfg(
     write_output(&cfg.path, schema, state, cfg.create_parents)
 }
 
-/// 从 output 文件读出已存在的 values（HashMap）。
-/// 顶层必须是 object；非 object 返回错误。
-/// **不**校验 key 是否在 schema 中——由调用方（from_schema_with_overrides）过滤。
+/// 从 output 文件读出已存在的 values(HashMap).
+/// 顶层必须是 object;非 object 返回错误.
+/// **不**校验 key 是否在 schema 中----由调用方(from_schema_with_overrides)过滤.
 pub fn read_output(path: &Path) -> Result<std::collections::HashMap<String, serde_json::Value>> {
     let raw = fs::read_to_string(path).with_context(|| format!("读取 {} 失败", path.display()))?;
     let v: serde_json::Value = serde_json::from_str(&raw).context("解析 output JSON 失败")?;
@@ -170,15 +170,15 @@ pub fn read_output(path: &Path) -> Result<std::collections::HashMap<String, serd
     Ok(obj.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
 }
 
-/// 抽象的 reveal 执行器，让测试可以注入 mock（不真的去 fork `open -R` 弹 Finder）。
+/// 抽象的 reveal 执行器,让测试可以注入 mock(不真的去 fork `open -R` 弹 Finder).
 pub trait RevealExecutor {
     fn reveal(&self, target: &Path) -> Result<()>;
 }
 
-/// 默认实现：fork 系统命令在文件管理器中定位目标。
-/// - macOS：`open -R <path>` —— Finder 中高亮选中（路径不存在时高亮最近父目录）
-/// - Windows：`explorer /select,<path>`
-/// - Linux：尽力 `xdg-open <parent>`（多数发行版的文件管理器）
+/// 默认实现:fork 系统命令在文件管理器中定位目标.
+/// - macOS:`open -R <path>` ---- Finder 中高亮选中(路径不存在时高亮最近父目录)
+/// - Windows:`explorer /select,<path>`
+/// - Linux:尽力 `xdg-open <parent>`(多数发行版的文件管理器)
 pub struct SystemReveal;
 
 impl RevealExecutor for SystemReveal {
@@ -193,12 +193,12 @@ impl RevealExecutor for SystemReveal {
             }
             #[cfg(target_os = "windows")]
             {
-                // explorer 需要完整路径，不能用 to_string_lossy 拿不规范的 Unicode
+                // explorer 需要完整路径,不能用 to_string_lossy 拿不规范的 Unicode
                 ("explorer", vec![format!("/select,{}", target.display())])
             }
             #[cfg(all(unix, not(target_os = "macos")))]
             {
-                // Linux：reveal 父目录；用户需要再点一次进入
+                // Linux:reveal 父目录;用户需要再点一次进入
                 let final_target = target.parent().unwrap_or(target);
                 (
                     "xdg-open",
@@ -217,12 +217,12 @@ impl RevealExecutor for SystemReveal {
     }
 }
 
-/// 纯函数：把任意输入 path 解析成一个最适合 reveal 的目标。
-/// 规则：
+/// 纯函数:把任意输入 path 解析成一个最适合 reveal 的目标.
+/// 规则:
 /// - 空路径 → None
 /// - 存在 → Some(path)
 /// - 不存在但有存在的父目录 → Some(parent)
-/// - 都不存在 → None（让调用方决定是否仍要尝试）
+/// - 都不存在 → None(让调用方决定是否仍要尝试)
 pub fn reveal_target(path: &Path) -> Option<PathBuf> {
     if path.as_os_str().is_empty() {
         return None;
@@ -235,9 +235,9 @@ pub fn reveal_target(path: &Path) -> Option<PathBuf> {
         .map(|p| p.to_path_buf())
 }
 
-/// 在系统文件管理器中定位（reveal）一个路径。
-/// 文件不存在时优雅退化：`reveal_target()` 会解析到最近存在的父目录。
-/// 返回任何错误（命令找不到、IO 错误）让调用方用 toast 反馈。
+/// 在系统文件管理器中定位(reveal)一个路径.
+/// 文件不存在时优雅退化:`reveal_target()` 会解析到最近存在的父目录.
+/// 返回任何错误(命令找不到,IO 错误)让调用方用 toast 反馈.
 pub fn reveal_in_file_manager(path: &Path) -> Result<()> {
     reveal_in_file_manager_with(path, &SystemReveal)
 }
@@ -248,16 +248,16 @@ pub fn reveal_in_file_manager_with(path: &Path, exec: &impl RevealExecutor) -> R
     exec.reveal(&target)
 }
 
-/// 读文件 mtime（如果文件不存在或权限不足返回 None）。
-/// 用于检测外部编辑器修改 schema.json 后自动重载。
+/// 读文件 mtime(如果文件不存在或权限不足返回 None).
+/// 用于检测外部编辑器修改 schema.json 后自动重载.
 pub fn read_mtime(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).ok().and_then(|m| m.modified().ok())
 }
 
-/// 单条命令执行结果。
+/// 单条命令执行结果.
 ///
-/// - `status` ：退出状态
-/// - `stdout` / `stderr` ：stdout / stderr 的 UTF-8 字符串（非 UTF-8 字节被替换为 U+FFFD）
+/// - `status` :退出状态
+/// - `stdout` / `stderr` :stdout / stderr 的 UTF-8 字符串(非 UTF-8 字节被替换为 U+FFFD)
 #[derive(Debug, Clone)]
 pub struct CommandOutput {
     pub status: ExitStatus,
@@ -265,23 +265,23 @@ pub struct CommandOutput {
     pub stderr: String,
 }
 
-/// 命令执行器抽象。让测试可以注入 mock 记录调用参数 / 返回任意结果，
-/// 不真的 fork 子进程（默认实现是 [`SystemCommandExecutor`]）。
+/// 命令执行器抽象.让测试可以注入 mock 记录调用参数 / 返回任意结果,
+/// 不真的 fork 子进程(默认实现是 [`SystemCommandExecutor`]).
 pub trait CommandExecutor {
     fn run(&mut self, command: &ShellCommand, timeout: Duration) -> Result<CommandOutput>;
 }
 
-/// 默认执行器：用 `std::process::Command` 真实 fork 子进程。
+/// 默认执行器:用 `std::process::Command` 真实 fork 子进程.
 ///
-/// - stdout / stderr 都 pipe 住，方便后续读出
-/// - 通过 try_wait 轮询实现 timeout：到时强制 kill 子进程并返回 timeout 错误
+/// - stdout / stderr 都 pipe 住,方便后续读出
+/// - 通过 try_wait 轮询实现 timeout:到时强制 kill 子进程并返回 timeout 错误
 pub struct SystemCommandExecutor;
 
 impl CommandExecutor for SystemCommandExecutor {
     fn run(&mut self, command: &ShellCommand, timeout: Duration) -> Result<CommandOutput> {
-        // shell 模式：把整条 command 字符串交给 /bin/sh -c (Unix) / cmd /C (Windows) 执行。
-        // 此时 `args` 字段被忽略（shell 模式按 shell 字符串解析），但 args 里如果写了
-        // `${output_path}` 占位符仍会被外层 substitute_output_path 替换到 command 里。
+        // shell 模式:把整条 command 字符串交给 /bin/sh -c (Unix) / cmd /C (Windows) 执行.
+        // 此时 `args` 字段被忽略(shell 模式按 shell 字符串解析),但 args 里如果写了
+        // `${output_path}` 占位符仍会被外层 substitute_output_path 替换到 command 里.
         let mut cmd = if command.shell {
             #[cfg(windows)]
             {
@@ -330,7 +330,7 @@ impl CommandExecutor for SystemCommandExecutor {
                     if start.elapsed() >= timeout {
                         let _ = child.kill();
                         let _ = child.wait();
-                        anyhow::bail!("命令 {} 超时（{}ms）", command.command, timeout.as_millis());
+                        anyhow::bail!("命令 {} 超时({}ms)", command.command, timeout.as_millis());
                     }
                     thread::sleep(poll);
                 }
@@ -345,10 +345,10 @@ impl CommandExecutor for SystemCommandExecutor {
     }
 }
 
-/// 替换 `${output_path}` 占位符为实际的 output 文件绝对路径字符串。
-/// - 占位符**不**区分大小写；多次出现都替换
-/// - 普通模式只对 `args` 替换；shell 模式只对 `command` 字符串替换
-///   （shell 模式下 args 被 sh 忽略，所以只替 command 才有意义）
+/// 替换 `${output_path}` 占位符为实际的 output 文件绝对路径字符串.
+/// - 占位符**不**区分大小写;多次出现都替换
+/// - 普通模式只对 `args` 替换;shell 模式只对 `command` 字符串替换
+///   (shell 模式下 args 被 sh 忽略,所以只替 command 才有意义)
 fn substitute_output_path_args(args: &[String], output_path: &Path) -> Vec<String> {
     let replacement = output_path.to_string_lossy();
     substitute_placeholder(args, &replacement)
@@ -365,16 +365,16 @@ fn substitute_placeholder(items: &[String], replacement: &str) -> Vec<String> {
         .collect()
 }
 
-/// 执行 post_save 里的所有命令（顺序执行；任一失败按 `stop_on_error` 决定是否停止）。
-/// 返回每条命令的执行结果（成功 → `Ok(CommandOutput)`；失败 → `Err`）。
+/// 执行 post_save 里的所有命令(顺序执行;任一失败按 `stop_on_error` 决定是否停止).
+/// 返回每条命令的执行结果(成功 → `Ok(CommandOutput)`;失败 → `Err`).
 ///
 /// - `cfg.enabled == false` 或 `cfg.commands.is_empty()` → 直接返回空 Vec
-/// - `output_path` 用于 `${output_path}` 占位符替换；不影响文件 IO（这里不写文件）
+/// - `output_path` 用于 `${output_path}` 占位符替换;不影响文件 IO(这里不写文件)
 pub fn run_post_save(cfg: &PostSaveConfig, output_path: &Path) -> Vec<Result<CommandOutput>> {
     run_post_save_with(cfg, output_path, &mut SystemCommandExecutor)
 }
 
-/// 同 [`run_post_save`]，但允许注入自定义 executor（测试用）。
+/// 同 [`run_post_save`],但允许注入自定义 executor(测试用).
 pub fn run_post_save_with(
     cfg: &PostSaveConfig,
     output_path: &Path,
@@ -386,9 +386,9 @@ pub fn run_post_save_with(
     let timeout = Duration::from_millis(effective_post_save_timeout_ms(cfg));
     let mut results = Vec::with_capacity(cfg.commands.len());
     for cmd in &cfg.commands {
-        // 把 `${output_path}` 替换成实际路径后传给 executor：
-        // - 普通模式：替换 args 数组
-        // - shell 模式：替换 command 字符串（args 被 sh -c 忽略）
+        // 把 `${output_path}` 替换成实际路径后传给 executor:
+        // - 普通模式:替换 args 数组
+        // - shell 模式:替换 command 字符串(args 被 sh -c 忽略)
         let resolved = ShellCommand {
             command: if cmd.shell {
                 substitute_output_path_command(&cmd.command, output_path)
@@ -403,7 +403,7 @@ pub fn run_post_save_with(
             shell: cmd.shell,
         };
         info!(
-            "post_save 执行: {} {:?}（timeout {}ms）",
+            "post_save 执行: {} {:?}(timeout {}ms)",
             resolved.command,
             resolved.args,
             timeout.as_millis()
@@ -431,7 +431,7 @@ pub fn run_post_save_with(
                 }
             }
             Err(e) => {
-                info!("post_save 执行异常: {} 原因：{e}", resolved.command);
+                info!("post_save 执行异常: {} 原因:{e}", resolved.command);
                 let stop = cfg.stop_on_error;
                 results.push(Err(e));
                 if stop {
@@ -443,7 +443,7 @@ pub fn run_post_save_with(
     results
 }
 
-/// 把 stderr / 错误字符串截短并去掉换行，便于在 toast / log 里展示。
+/// 把 stderr / 错误字符串截短并去掉换行,便于在 toast / log 里展示.
 pub fn truncate_for_log(s: &str, max: usize) -> String {
     let cleaned: String = s
         .chars()
@@ -453,27 +453,141 @@ pub fn truncate_for_log(s: &str, max: usize) -> String {
         cleaned
     } else {
         let truncated: String = cleaned.chars().take(max).collect();
-        format!("{truncated}…")
+        format!("{truncated}...")
     }
 }
 
-/// post_save 后台线程 → UI 线程的事件通道 payload。
+/// 单条 post_save 命令失败时的完整信息.
 ///
-/// 每个 [`PostSaveSummary`] 描述"一次保存触发的整批 post_save 命令的执行情况"，
-/// 让 UI 用一个 toast 反馈结果，避免每条命令失败各弹一次打扰用户。
+/// 包含足够多的字段让 UI 弹一个"错误历史"窗口:用户可以点开看 stderr / stdout 全貌
+/// (不被 toast 截短到 120 字符).
 #[derive(Debug, Clone)]
-pub struct PostSaveSummary {
-    /// 本次执行的命令总数
-    pub total: usize,
-    /// 失败（exit != 0 或 spawn 异常）的命令条数
-    pub failed: usize,
-    /// 第一条失败命令的详情（display 用）。所有都成功则为 None。
-    pub first_failure: Option<String>,
+pub struct PostSaveError {
+    pub command: String,
+    /// 子进程退出码;spawn 失败 / 超时则为 None
+    pub exit_code: Option<i32>,
+    pub stderr: String,
+    pub stdout: String,
+    /// 错误发生时间(io 层生成 summary 时填)
+    pub at: SystemTime,
+    /// 失败时落盘的完整日志文件路径. None = 写日志失败(或 OS 不支持).
+    /// UI 用这个响应 "Open log" 按钮 -> reveal_in_file_manager.
+    pub log_path: Option<PathBuf>,
 }
 
-/// 在后台线程跑 post_save，把结果汇总成一个 [`PostSaveSummary`] 通过 `tx` 发回。
+/// post_save 后台线程 → UI 线程的事件通道 payload.
 ///
-/// `tx` 是 `mpsc::Sender`，发送失败（UI 端 rx 已 drop）就静默忽略。
+/// 每个 [`PostSaveSummary`] 描述"一次保存触发的整批 post_save 命令的执行情况":
+/// - 全部成功 → `failed == 0`,UI 静默
+/// - 任意失败 → toast 弹首条详情 + 错误历史窗口收集所有 [`PostSaveError`]
+#[derive(Debug, Clone)]
+pub struct PostSaveSummary {
+    pub total: usize,
+    pub failed: usize,
+    /// 第一条失败命令的简短描述(display 用).所有都成功则为 None.
+    pub first_failure: Option<String>,
+    /// 每条失败命令的完整信息(用于错误历史窗口).全成功时为空 Vec.
+    pub errors: Vec<PostSaveError>,
+}
+
+/// post_save 日志根目录: `$HOME/.configen/logs/post_save/`
+/// 跨平台统一,简单可靠,不依赖平台特定的 `~/Library/Logs/` 等.
+pub fn log_dir() -> Option<PathBuf> {
+    let home = UserDirs::new()?.home_dir().to_path_buf();
+    Some(home.join(".configen").join("logs").join("post_save"))
+}
+
+/// 把 PostSaveError 的完整信息落盘到 `<log_dir>/<timestamp>_<safe_cmd>.log`,
+/// 返回写出的路径. 失败时返回原 err (log_path 仍为 None).
+///
+/// 文件格式:人类可读的纯文本,包含:
+/// - 时间戳(本地时区,格式 YYYY-MM-DD HH:MM:SS)
+/// - 完整 command
+/// - 退出码 / spawn 错误
+/// - stderr / stdout (前后带分隔符,空内容标注 "(empty)")
+/// - 文件末尾一行 `--- end ---` 方便 grep
+///
+/// 用途:用户点错误历史里的 "Open log" 按钮 -> reveal_in_file_manager 在
+/// Finder/Explorer 中定位这个文件,然后用文本编辑器或 cat 看完整输出.
+pub fn with_log_file(mut err: PostSaveError) -> PostSaveError {
+    let Some(dir) = log_dir() else {
+        return err;
+    };
+    if let Err(e) = fs::create_dir_all(&dir) {
+        info!("post_save 日志目录创建失败 {}: {e}", dir.display());
+        return err;
+    }
+    let secs = err
+        .at
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let safe_cmd: String = err
+        .command
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(40)
+        .collect();
+    let filename = format!("{secs}_{safe_cmd}.log");
+    let path = dir.join(filename);
+    let body = format_log_body(&err);
+    if let Err(e) = fs::write(&path, &body) {
+        info!("post_save 日志写入失败 {}: {e}", path.display());
+        return err;
+    }
+    err.log_path = Some(path);
+    err
+}
+
+fn format_log_body(err: &PostSaveError) -> String {
+    use std::fmt::Write;
+    let mut s = String::new();
+    if let Ok(t) = err.at.duration_since(std::time::UNIX_EPOCH) {
+        if let Ok(dt) = time::OffsetDateTime::from_unix_timestamp(t.as_secs() as i64) {
+            let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
+            let fmt = time::macros::format_description!(
+                "[year]-[month]-[day] [hour]:[minute]:[second]"
+            );
+            let _ = writeln!(
+                s,
+                "# Configen post_save error log @ {}",
+                dt.to_offset(offset).format(&fmt).unwrap_or_default()
+            );
+        }
+    }
+    let _ = writeln!(s, "command: {}", err.command);
+    let _ = writeln!(
+        s,
+        "exit_code: {}",
+        err.exit_code
+            .map(|c| c.to_string())
+            .unwrap_or_else(|| "spawn_err".to_string())
+    );
+    let _ = writeln!(s, "--- stderr ({}) ---", err.stderr.len());
+    if err.stderr.is_empty() {
+        let _ = writeln!(s, "(empty)");
+    } else {
+        let _ = write!(s, "{}", err.stderr);
+    }
+    let _ = writeln!(s, "--- stdout ({}) ---", err.stdout.len());
+    if err.stdout.is_empty() {
+        let _ = writeln!(s, "(empty)");
+    } else {
+        let _ = write!(s, "{}", err.stdout);
+    }
+    let _ = writeln!(s, "--- end ---");
+    s
+}
+
+/// 在后台线程跑 post_save,把结果汇总成一个 [`PostSaveSummary`] 通过 `tx` 发回.
+///
+/// `tx` 是 `mpsc::Sender`,发送失败(UI 端 rx 已 drop)就静默忽略.
 pub fn run_post_save_async(
     cfg: PostSaveConfig,
     output_path: PathBuf,
@@ -482,8 +596,10 @@ pub fn run_post_save_async(
     thread::spawn(move || {
         let results = run_post_save(&cfg, &output_path);
         let total = results.len();
+        let now = SystemTime::now();
         let mut failed = 0usize;
         let mut first_failure: Option<String> = None;
+        let mut errors: Vec<PostSaveError> = Vec::new();
         for (cmd, res) in cfg.commands.iter().take(total).zip(results) {
             match res {
                 Ok(out) if out.status.success() => {}
@@ -497,16 +613,34 @@ pub fn run_post_save_async(
                             if out.stderr.is_empty() {
                                 String::new()
                             } else {
-                                format!("：{}", truncate_for_log(&out.stderr, 120))
+                                format!(":{}", truncate_for_log(&out.stderr, 120))
                             }
                         ));
                     }
+                    let err_info = PostSaveError {
+                        command: cmd.command.clone(),
+                        exit_code: out.status.code(),
+                        stderr: out.stderr,
+                        stdout: out.stdout,
+                        at: now,
+                        log_path: None,
+                    };
+                    errors.push(with_log_file(err_info));
                 }
                 Err(e) => {
                     failed += 1;
                     if first_failure.is_none() {
-                        first_failure = Some(format!("{} 启动失败：{e}", cmd.command));
+                        first_failure = Some(format!("{} 启动失败:{e}", cmd.command));
                     }
+                    let err_info = PostSaveError {
+                        command: cmd.command.clone(),
+                        exit_code: None,
+                        stderr: format!("{e}"),
+                        stdout: String::new(),
+                        at: now,
+                        log_path: None,
+                    };
+                    errors.push(with_log_file(err_info));
                 }
             }
         }
@@ -514,6 +648,7 @@ pub fn run_post_save_async(
             total,
             failed,
             first_failure,
+            errors,
         });
     });
 }
