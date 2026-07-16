@@ -175,6 +175,25 @@ impl CjkFontLoader {
         }
     }
 
+    /// 后台加载是否已经结束(成功 take,或线程已退出).
+    /// `true` 之后主循环就不必再为字体做短间隔 repaint 轮询.
+    pub fn is_done(&self) -> bool {
+        self.taken
+    }
+
+    /// 构造一个"已完成"的占位 loader,仅供测试避免 spawn 真实线程.
+    /// `is_done() = true`,`try_take() = None`.
+    #[doc(hidden)]
+    pub fn done() -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        drop(tx);
+        Self {
+            receiver: rx,
+            handle: None,
+            taken: true,
+        }
+    }
+
     /// 带超时等待后台完成,仅供测试使用.
     #[cfg(test)]
     pub fn join_timeout(&mut self, timeout: std::time::Duration) -> Option<FontDefinitions> {

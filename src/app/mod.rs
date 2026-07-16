@@ -27,6 +27,56 @@ use crate::state::{AppState, UndoStack};
 use crate::ui::render_item;
 
 const TOAST_DURATION: Duration = Duration::from_secs(3);
+/// schema mtime 轮询节流间隔.
+const SCHEMA_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+/// in-flight / 字体未就绪时的短轮询间隔.
+const FAST_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// 纯函数:综合各路"时间依赖"信号,给出下一次唤醒时机.
+/// 所有参数都来自调用方的当前状态,函数本身无副作用,便于单测覆盖分支.
+///
+/// 优先级(取最早醒来的那个):
+/// 1. 字体未就绪 / 后台任务 in-flight → 100ms 短轮询.
+/// 2. toast 非 persistent → 剩余有效时长(`TOAST_DURATION - shown_at_elapsed`).
+/// 3. dirty 且未过 debounce → 剩余 debounce.
+/// 4. dirty 且已过 debounce → ZERO(立即唤醒让 flush 写盘).
+/// 5. schema mtime 节流剩余时间.
+#[doc(hidden)]
+pub fn compute_repaint_strategy(
+    cjk_loader_done: bool,
+    post_save_task_pending: bool,
+    toast: Option<(bool, Duration)>,
+    dirty: bool,
+    last_write_elapsed: Duration,
+    debounce: Duration,
+    last_schema_check_elapsed: Duration,
+) -> Option<Duration> {
+    if !cjk_loader_done || post_save_task_pending {
+        return Some(FAST_POLL_INTERVAL);
+    }
+    let mut next: Option<Duration> = None;
+    let mut consider = |d: Duration| {
+        next = Some(match next {
+            Some(prev) => prev.min(d),
+            None => d,
+        });
+    };
+    if let Some((persistent, shown_elapsed)) = toast {
+        if !persistent {
+            consider(TOAST_DURATION.saturating_sub(shown_elapsed));
+        }
+    }
+    if dirty {
+        if last_write_elapsed < debounce {
+            consider(debounce - last_write_elapsed);
+        } else {
+            return Some(Duration::ZERO);
+        }
+    }
+    consider(SCHEMA_CHECK_INTERVAL.saturating_sub(last_schema_check_elapsed));
+    next
+}
+
 /// 状态栏右侧"错误历史"小红点保留的最大错误条数
 const POST_SAVE_ERROR_LIMIT: usize = 20;
 /// 实时保存默认最小间隔:避免 DragValue 拖动时每帧 IO.
@@ -82,6 +132,11 @@ pub struct ConfigApp {
     post_save_errors: std::collections::VecDeque<crate::io::PostSaveError>,
     /// 错误历史窗口是否打开
     show_post_save_errors_window: bool,
+    /// 是否有尚未消化完的后台任务在飞.
+    /// 由 spawn 处置 true,update 循环成功 drain 出 summary 后置 false.
+    /// schedule_next_repaint 据此判断要不要继续做短间隔 repaint 轮询,
+    /// 否则鼠标不动时后台执行结果永远卡在 channel 里.
+    post_save_task_pending: bool,
 }
 
 #[derive(Clone)]
@@ -215,6 +270,7 @@ impl ConfigApp {
             post_save_tx,
             post_save_errors: std::collections::VecDeque::new(),
             show_post_save_errors_window: false,
+            post_save_task_pending: false,
         };
         timings.struct_init = t.elapsed();
 
@@ -435,6 +491,9 @@ impl ConfigApp {
                             None,
                             None,
                         );
+                        // 标记有 in-flight 任务,让 schedule_next_repaint
+                        // 在没有输入事件时也能短间隔唤醒去 drain 汇总.
+                        self.post_save_task_pending = true;
                     }
                 }
             }
@@ -529,6 +588,8 @@ impl ConfigApp {
             Some(success_text),
             Some(success_bg),
         );
+        // 同 do_write: 通知 update 循环有 in-flight 任务需要轮询.
+        self.post_save_task_pending = true;
     }
 
     /// 打开文件对话框,让用户选新 output 路径
@@ -671,11 +732,54 @@ impl Default for ConfigApp {
     }
 }
 
+impl ConfigApp {
+    /// 测试 / 集成测试用构造函数:不启动 CJK 字体后台线程,
+    /// 跳过 telemetry 计时,默认不脏、不挂 toast.
+    /// 集成测试在 `tests/` 下作为独立 crate 编译,无法使用
+    /// `#[cfg(test)]` 标注的方法,所以这里用 `#[doc(hidden)]` 暴露.
+    #[doc(hidden)]
+    pub fn new_for_test() -> Self {
+        let (post_save_tx, post_save_rx) = std::sync::mpsc::channel();
+        let schema = crate::schema::default_schema();
+        let dark_theme = theme_is_dark(&schema);
+        let state = AppState::from_schema(&schema);
+        Self {
+            schema,
+            state,
+            source: crate::io::SchemaSource::Builtin,
+            output_path: None,
+            open_requested: false,
+            dirty: false,
+            manual_pending: false,
+            last_write: Instant::now(),
+            last_save_at: None,
+            last_save_error: None,
+            show_help: false,
+            dark_theme,
+            theme_applied: true,
+            toast: None,
+            cjk_loader: CjkFontLoader::done(),
+            undo_stack: UndoStack::new(),
+            schema_mtime: None,
+            last_schema_check: Instant::now(),
+            schema_load_warning: None,
+            post_save_rx,
+            post_save_tx,
+            post_save_errors: std::collections::VecDeque::new(),
+            show_post_save_errors_window: false,
+            post_save_task_pending: false,
+        }
+    }
+}
+
 impl eframe::App for ConfigApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        // 后台 CJK 字体加载完成?若完成,set_fonts(必须在主线程调)
+        // 后台 CJK 字体加载完成?若完成,set_fonts(必须在主线程调).
+        // set_fonts 标记字体需要重建,当前帧仍用旧字;立即 request_repaint
+        // 让下一帧以新字体渲染,避免中文豆腐块在鼠标不动时持续可见.
         if let Some(fonts) = self.cjk_loader.try_take() {
             ui.ctx().set_fonts(fonts);
+            ui.ctx().request_repaint();
         }
 
         // 快捷键处理(undo/redo/reset/apply)
@@ -753,7 +857,11 @@ impl eframe::App for ConfigApp {
 
         // post_save 后台线程 → UI:try_recv 所有待处理汇总(非阻塞).
         // 失败 >= 1 条时弹一个 toast(合并多条失败成一次提示,避免连刷).
+        // 成功 drain 至少一条 → 之前的 spawn 已经完成,可以摘掉 pending 标记.
+        // Empty 时不动 flag:同帧内可能刚 spawn,绝不能误清.
+        let mut post_save_drained_any = false;
         while let Ok(summary) = self.post_save_rx.try_recv() {
+            post_save_drained_any = true;
             if summary.failed > 0 {
                 // 1. 弹一个 persistent 红色 toast(带 X 按钮),用户必须主动关掉
                 let detail = summary
@@ -785,6 +893,9 @@ impl eframe::App for ConfigApp {
             }
             // post_save 全部成功时保持静默,不打扰用户(沿用旧行为).
         }
+        if post_save_drained_any {
+            self.post_save_task_pending = false;
+        }
 
         // 自动保存(手动模式下 noop)
         self.flush_if_dirty();
@@ -811,6 +922,12 @@ impl eframe::App for ConfigApp {
         if self.show_post_save_errors_window {
             self.render_post_save_errors_window(ui.ctx());
         }
+
+        // egui 默认只在收到输入事件时才重绘.但 configen 几条路径
+        // (CJK 字体加载、后台任务回收、toast 自动消失、debounce 写盘、
+        // schema mtime 轮询)依赖时间推进,不主动唤醒就"鼠标不动就卡住".
+        // 在 update 末尾统一次性 schedule 下次必要的唤醒时刻.
+        self.schedule_next_repaint(ui.ctx());
     }
 }
 
@@ -823,6 +940,47 @@ mod modals;
 mod status_bar;
 
 impl ConfigApp {
+    /// 计算并安排下一次必要的 UI 重绘.
+    ///
+    /// 取以下路径中最早需要醒来的时刻,统一用 `request_repaint_after` 安排:
+    /// 1. **CJK 字体未就绪**:100ms 轮询直到 `set_fonts` 完成.
+    /// 2. **后台任务 in-flight**(`post_save_task_pending`):100ms 轮询
+    ///    直到 drain 出汇总;否则后台结果永远卡在 channel 里.
+    /// 3. **toast 非 persistent**:剩余有效时长(`TOAST_DURATION - elapsed`).
+    /// 4. **auto save debounce**:dirty 时距离可写盘的剩余时间.
+    /// 5. **schema mtime 节流**:距离下次检查的剩余时间(5s).
+    ///
+    /// 空闲时只用一次 schedule 覆盖所有待办;最坏延迟就是这里算出来的间隔.
+    /// 计算下一次必要的 repaint 间隔.
+    ///
+    /// 约定:
+    /// - `None`            :无待办,可以完全 idle,不安排唤醒.
+    /// - `Some(ZERO)`      :有任务已到期(如 debounce),应立即唤醒.
+    /// - `Some(d > 0)`     :d 毫秒后唤醒.
+    ///
+    /// 实际计算委托给纯函数 [`compute_repaint_strategy`],此处只收集状态.
+    fn compute_next_repaint(&self) -> Option<Duration> {
+        compute_repaint_strategy(
+            self.cjk_loader.is_done(),
+            self.post_save_task_pending,
+            self.toast
+                .as_ref()
+                .map(|t| (t.persistent, t.shown_at.elapsed())),
+            self.dirty,
+            self.last_write.elapsed(),
+            self.write_debounce(),
+            self.last_schema_check.elapsed(),
+        )
+    }
+
+    fn schedule_next_repaint(&self, ctx: &egui::Context) {
+        match self.compute_next_repaint() {
+            Some(Duration::ZERO) => ctx.request_repaint(),
+            Some(d) => ctx.request_repaint_after(d),
+            None => {} // 完全 idle,不唤醒
+        }
+    }
+
     /// 当前累积的 post_save 错误数(供状态栏红点显示)
     pub fn post_save_error_count(&self) -> usize {
         self.post_save_errors.len()
