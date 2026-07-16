@@ -11,8 +11,9 @@ use anyhow::{Context, Result};
 use directories::UserDirs;
 
 use crate::schema::{
-    default_schema, effective_post_save_timeout_ms, parse_schema_with_warnings, ConfigSchema,
-    OutputConfig, PostSaveConfig, SchemaLoadWarning, ShellCommand,
+    default_schema, effective_item_action_timeout_ms, effective_post_save_timeout_ms,
+    parse_schema_with_warnings, ConfigSchema, ItemAction, OutputConfig, PostSaveConfig,
+    SchemaLoadWarning, ShellCommand,
 };
 use crate::state::AppState;
 
@@ -455,6 +456,9 @@ pub fn truncate_for_log(s: &str, max: usize) -> String {
 /// 保存完整 stdout/stderr 和日志路径,让 UI 可展示不受 toast 长度限制的诊断信息.
 #[derive(Debug, Clone)]
 pub struct PostSaveError {
+    /// 来源标签:`"post_save"` 表示来自保存后钩子,
+    /// `"action:<key>.<label>"` 表示来自字段旁的命令按钮.
+    pub origin: String,
     pub command: String,
     /// 子进程退出码;spawn 失败 / 超时则为 None
     pub exit_code: Option<i32>,
@@ -473,6 +477,16 @@ pub struct PostSaveError {
 /// - 任意失败 → toast 展示首条摘要,错误列表保留所有 [`PostSaveError`]
 #[derive(Debug, Clone)]
 pub struct PostSaveSummary {
+    /// 来源标签,同 [`PostSaveError::origin`].
+    pub origin: String,
+    /// 字段命令按钮的展示 label(如 "上传");post_save 时为 None.
+    /// UI 在全部成功时用此弹出"已完成"提示;不影响错误路径(origin 已含 label).
+    pub action_label: Option<String>,
+    /// 全部成功 toast 文案(已解析默认值);仅 action 路径使用,post_save 始终 None.
+    pub success_text: Option<String>,
+    /// 全部成功 toast 背景色字符串(hex / named color,已解析默认值);
+    /// 仅 action 路径使用,UI 层用 [`crate::schema::parse_color`] 解析.
+    pub success_background: Option<String>,
     pub total: usize,
     pub failed: usize,
     /// 第一条失败命令的简短描述(display 用).所有都成功则为 None.
@@ -550,6 +564,7 @@ fn format_log_body(err: &PostSaveError) -> String {
             );
         }
     }
+    let _ = writeln!(s, "origin: {}", err.origin);
     let _ = writeln!(s, "command: {}", err.command);
     let _ = writeln!(
         s,
@@ -577,10 +592,37 @@ fn format_log_body(err: &PostSaveError) -> String {
 /// 在后台线程跑 post_save,把结果汇总成一个 [`PostSaveSummary`] 通过 `tx` 发回.
 ///
 /// `tx` 是 `mpsc::Sender`,发送失败(UI 端 rx 已 drop)就静默忽略.
+/// 把 [`ItemAction`] 转成 [`PostSaveConfig`] 供统一的执行/错误通道复用.
+///
+/// 按钮本身就是触发器,因此强制 `enabled = true`;`timeout_ms` /
+/// `stop_on_error` 直接从 action 透传,无值时回退默认.
+pub fn item_action_post_save(action: &ItemAction) -> PostSaveConfig {
+    PostSaveConfig {
+        enabled: true,
+        commands: action.commands.clone(),
+        timeout_ms: Some(effective_item_action_timeout_ms(action)),
+        stop_on_error: action.stop_on_error,
+    }
+}
+
+/// 在后台线程跑一组命令,把结果汇总成一个 [`PostSaveSummary`] 通过 `tx` 发回.
+///
+/// 同时支持保存后钩子和字段命令按钮:
+/// - `origin`            :来源标签,落到 [`PostSaveSummary::origin`] 和日志,例如
+///   `"post_save"` 或 `"action:<item_key>.<label>"`.
+/// - `action_label`      :字段按钮的展示 label,只在 action 路径有值;UI 用它弹"已完成"提示.
+/// - `success_text`      :全部成功时的 toast 文案(已应用默认值);post_save 时 None.
+/// - `success_background`:全部成功时的 toast 背景色字符串(已应用默认值);post_save 时 None.
+///
+/// `tx` 是 `mpsc::Sender`,发送失败(UI 端 rx 已 drop)就静默忽略.
 pub fn run_post_save_async(
     cfg: PostSaveConfig,
     output_path: PathBuf,
     tx: mpsc::Sender<PostSaveSummary>,
+    origin: String,
+    action_label: Option<String>,
+    success_text: Option<String>,
+    success_background: Option<String>,
 ) {
     thread::spawn(move || {
         let results = run_post_save(&cfg, &output_path);
@@ -607,6 +649,7 @@ pub fn run_post_save_async(
                         ));
                     }
                     let err_info = PostSaveError {
+                        origin: origin.clone(),
                         command: cmd.command.clone(),
                         exit_code: out.status.code(),
                         stderr: out.stderr,
@@ -622,6 +665,7 @@ pub fn run_post_save_async(
                         first_failure = Some(format!("{} 启动失败:{e}", cmd.command));
                     }
                     let err_info = PostSaveError {
+                        origin: origin.clone(),
                         command: cmd.command.clone(),
                         exit_code: None,
                         stderr: format!("{e}"),
@@ -634,6 +678,10 @@ pub fn run_post_save_async(
             }
         }
         let _ = tx.send(PostSaveSummary {
+            origin,
+            action_label,
+            success_text,
+            success_background,
             total,
             failed,
             first_failure,

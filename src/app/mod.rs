@@ -8,11 +8,15 @@ use eframe::egui;
 
 use crate::fonts::CjkFontLoader;
 use crate::io::{
-    load_schema_with_warning, run_post_save_async, truncate_for_log, write_output_from_cfg,
-    PostSaveSummary, SchemaSource,
+    item_action_post_save, load_schema_with_warning, run_post_save_async, truncate_for_log,
+    write_output_from_cfg, PostSaveSummary, SchemaSource,
 };
 use crate::schema::SchemaLoadWarning;
-use crate::schema::{effective_auto_save_interval_ms, ConfigSchema, OutputConfig, SaveMode};
+use crate::schema::{
+    effective_auto_save_interval_ms, effective_pending_background, effective_pending_text,
+    effective_success_background, effective_success_text, parse_color, ConfigSchema, OutputConfig,
+    SaveMode,
+};
 
 /// 根据 schema.theme 决定 dark_theme 标志.
 /// 缺省 / 无法识别 → 浅色(用户要求默认亮色).
@@ -87,6 +91,8 @@ pub struct Toast {
     pub shown_at: Instant,
     /// true → 不自动过期,需用户点 X 关闭(错误 toast 永远需要确认)
     pub persistent: bool,
+    /// 自定义背景色;None → render_toast 按 kind 选用默认色
+    pub background: Option<egui::Color32>,
 }
 
 #[derive(Clone, Copy)]
@@ -238,6 +244,29 @@ impl ConfigApp {
             kind,
             shown_at: Instant::now(),
             persistent: false,
+            background: None,
+        });
+    }
+
+    /// 同 `show_toast`,但允许指定自定义背景色.用于 action toast
+    /// (浅蓝 = 进行中,绿色 = 已完成)等需要区分通用 kind 默认色的场景.
+    pub fn show_toast_with_bg(
+        &mut self,
+        text: impl Into<String>,
+        kind: ToastKind,
+        background: Option<egui::Color32>,
+    ) {
+        if let Some(existing) = &self.toast {
+            if existing.persistent {
+                return;
+            }
+        }
+        self.toast = Some(Toast {
+            text: text.into(),
+            kind,
+            shown_at: Instant::now(),
+            persistent: false,
+            background,
         });
     }
 
@@ -249,6 +278,7 @@ impl ConfigApp {
             kind: ToastKind::Error,
             shown_at: Instant::now(),
             persistent: true,
+            background: None,
         });
     }
 
@@ -256,11 +286,12 @@ impl ConfigApp {
         let Some(t) = self.toast.clone() else {
             return;
         };
-        let fill = match t.kind {
+        // 自定义背景色优先;None 时按 ToastKind 选用通用默认
+        let fill = t.background.unwrap_or_else(|| match t.kind {
             ToastKind::Success => egui::Color32::from_rgb(40, 160, 80),
             ToastKind::Error => egui::Color32::from_rgb(200, 60, 60),
             ToastKind::Info => egui::Color32::from_rgb(60, 100, 180),
-        };
+        });
         // 限制 toast 最大宽度 = 屏幕宽度 - 40px 边距,长文本自动换行不会超出屏幕
         // egui 0.35 用 ctx.viewport_rect() 拿视口大小;留 40px 左右边距避免贴边
         let max_w = (ctx.viewport_rect().width() - 40.0).max(200.0);
@@ -282,7 +313,7 @@ impl ConfigApp {
                                 // 关闭按钮:白字无边框,hover 时高亮.
                                 // 用 ASCII "X" 而不是 "×"(U+00D7) 或 "✕"(U+2715),
                                 // egui 默认 OpenSans 字体里这两个都不一定有 glyph,
-                                // 渲染会变 .notdef(豆腐块)."X" 100% 在所有字体里.
+                                // 渲染会变.notdef(豆腐块)."X" 100% 在所有字体里.
                                 let close_btn = egui::Button::new(
                                     egui::RichText::new("X")
                                         .strong()
@@ -330,7 +361,7 @@ impl ConfigApp {
         )
     }
 
-    /// 自动保存:自动模式下若 dirty 且距上次写入 ≥ debounce,则写盘.
+    /// 自动保存:自动模式下若 dirty 且距上次写入 >= debounce,则写盘.
     /// 手动模式下不做任何事(写盘由 Apply 按钮触发).
     fn flush_if_dirty(&mut self) {
         if self.is_manual_mode() {
@@ -350,10 +381,10 @@ impl ConfigApp {
 
     /// 立即写盘到当前 output_path.成功后更新 last_save_at / 清 last_save_error.
     /// 用于:
-    ///   1. 自动模式的 debounce flush
-    ///   2. 手动模式的 Apply 按钮
-    ///   3. 启动期首次写
-    ///   4. open_dialog 切路径后立即写
+    /// 1. 自动模式的 debounce flush
+    /// 2. 手动模式的 Apply 按钮
+    /// 3. 启动期首次写
+    /// 4. open_dialog 切路径后立即写
     fn do_write(&mut self) {
         let Some(path) = self.output_path.clone() else {
             // 没设输出路径 → 不写,只清 dirty / pending
@@ -395,7 +426,15 @@ impl ConfigApp {
                 // 在后台线程跑命令;汇总结果通过 channel 发回 UI 线程显示 toast.
                 if let Some(cfg) = self.schema.post_save.clone() {
                     if cfg.enabled && !cfg.commands.is_empty() {
-                        run_post_save_async(cfg, path.clone(), self.post_save_tx.clone());
+                        run_post_save_async(
+                            cfg,
+                            path.clone(),
+                            self.post_save_tx.clone(),
+                            "post_save".to_string(),
+                            None,
+                            None,
+                            None,
+                        );
                     }
                 }
             }
@@ -426,6 +465,70 @@ impl ConfigApp {
         if self.last_save_error.is_none() {
             self.show_toast("已应用修改", ToastKind::Success);
         }
+    }
+
+    /// 读出 ui 层塞进 egui memory 的按钮点击队列,逐条转给 `run_action`.
+    /// 每帧清空,避免重复触发.
+    fn poll_action_clicks(&mut self, ctx: &egui::Context) {
+        let id = egui::Id::new(crate::ui::ACTION_CLICK_KEY);
+        let pending: Vec<(String, usize)> = ctx.memory(|m| m.data.get_temp(id).unwrap_or_default());
+        if pending.is_empty() {
+            return;
+        }
+        ctx.memory_mut(|m| m.data.remove::<Vec<(String, usize)>>(id));
+        for (item_key, action_idx) in pending {
+            self.run_action(&item_key, action_idx);
+        }
+    }
+
+    /// 处理单个字段命令按钮的点击:
+    /// 1. 若有未保存修改,先 `do_write` 落盘(确保 `${output_path}` 替换的是最新文件)
+    /// 2. 在后台线程跑该按钮的 `commands`
+    ///
+    /// 失败/缺路径/按钮找不到都通过 toast 反馈用户;成功则静默,与 post_save 一致.
+    ///
+    /// 注意:`do_write` 自身也会触发 `post_save`(若配置并启用),所以一次按钮点击可能
+    /// 同时跑出"保存后钩子"和"按钮命令"两组 background 任务,这是预期行为:
+    /// 按钮命令是 post_save 之外的补充,二者各自带独立 origin 标签.
+    fn run_action(&mut self, item_key: &str, action_idx: usize) {
+        let Some(path) = self.output_path.clone() else {
+            self.show_toast_error("未设置 output 路径,请先通过 File -> Open 选择");
+            return;
+        };
+        // 仅在有未落盘修改时才写,避免 auto 模式下文件本就最新时做无谓 IO
+        if self.dirty || self.manual_pending {
+            self.do_write();
+            if self.last_save_error.is_some() {
+                // do_write 内部已弹过 toast,不再重复
+                return;
+            }
+        }
+        let Some(item) = self.schema.configs.iter().find(|i| i.key == item_key) else {
+            self.show_toast_error(format!("未找到 item: {item_key}"));
+            return;
+        };
+        let Some(action) = item.actions.as_ref().and_then(|a| a.get(action_idx)) else {
+            self.show_toast_error(format!("未找到 action: {item_key}[{action_idx}]"));
+            return;
+        };
+        let label = action.label.clone();
+        let pending_text = effective_pending_text(action);
+        let pending_bg = parse_color(&effective_pending_background(action));
+        let success_text = effective_success_text(action);
+        let success_bg = effective_success_background(action);
+        let origin = format!("action:{}.{}", item_key, label);
+        let cfg = item_action_post_save(action);
+        // 立即提示用户点击已生效,避免命令耗时长时无反馈.浅蓝色背景区分通用 Info toast.
+        self.show_toast_with_bg(pending_text, ToastKind::Info, pending_bg);
+        run_post_save_async(
+            cfg,
+            path,
+            self.post_save_tx.clone(),
+            origin,
+            Some(label),
+            Some(success_text),
+            Some(success_bg),
+        );
     }
 
     /// 打开文件对话框,让用户选新 output 路径
@@ -600,7 +703,7 @@ impl eframe::App for ConfigApp {
             });
 
             // 当前 output 路径 + Show in Finder
-            // 渲染方式跟 schema 那行完全一致:整段 .weak(),label 和 value 同色
+            // 渲染方式跟 schema 那行完全一致:整段.weak(),label 和 value 同色
             ui.horizontal(|ui| {
                 let output_text = match &self.output_path {
                     Some(p) => format!("output: {}", p.display()),
@@ -644,8 +747,12 @@ impl eframe::App for ConfigApp {
             });
         });
 
+        // 字段命令按钮点击 -> 先保存再后台跑命令(与 post_save 走同一条通道).
+        // 每条点击独立处理,避免一次保存后按钮被丢弃.
+        self.poll_action_clicks(ui.ctx());
+
         // post_save 后台线程 → UI:try_recv 所有待处理汇总(非阻塞).
-        // 失败 ≥ 1 条时弹一个 toast(合并多条失败成一次提示,避免连刷).
+        // 失败 >= 1 条时弹一个 toast(合并多条失败成一次提示,避免连刷).
         while let Ok(summary) = self.post_save_rx.try_recv() {
             if summary.failed > 0 {
                 // 1. 弹一个 persistent 红色 toast(带 X 按钮),用户必须主动关掉
@@ -654,8 +761,8 @@ impl eframe::App for ConfigApp {
                     .unwrap_or_else(|| "(未知错误)".to_string());
                 let msg = truncate_for_log(
                     &format!(
-                        "post_save:{}/{} 条失败(首条:{})",
-                        summary.failed, summary.total, detail
+                        "{}:{}/{} 条失败(首条:{})",
+                        summary.origin, summary.failed, summary.total, detail
                     ),
                     240,
                 );
@@ -667,8 +774,16 @@ impl eframe::App for ConfigApp {
                         self.post_save_errors.pop_front();
                     }
                 }
+            } else if let Some(label) = &summary.action_label {
+                // 字段命令按钮全部成功 → 弹 Success toast(绿色背景),3s 自动消失.
+                let text = summary
+                    .success_text
+                    .clone()
+                    .unwrap_or_else(|| format!("已完成: {label}"));
+                let bg = summary.success_background.as_deref().and_then(parse_color);
+                self.show_toast_with_bg(text, ToastKind::Success, bg);
             }
-            // 全部成功时保持静默,不打扰用户
+            // post_save 全部成功时保持静默,不打扰用户(沿用旧行为).
         }
 
         // 自动保存(手动模式下 noop)
@@ -682,7 +797,7 @@ impl eframe::App for ConfigApp {
         }
         self.render_toast(ui.ctx());
 
-        // 帮助弹窗:只能通过顶部 "帮助" 按钮手动打开/关闭(避免和文本框输入 ? 冲突)
+        // 帮助弹窗:只能通过顶部 "帮助" 按钮手动打开/关闭(避免和文本框输入? 冲突)
         if self.show_help {
             modals::render_help(self, ui.ctx());
         }
@@ -722,7 +837,7 @@ impl ConfigApp {
         let mut open = true;
         let mut clear = false;
         let mut reveal_target: Option<std::path::PathBuf> = None;
-        egui::Window::new(format!("post_save 错误历史(共 {total} 条)"))
+        egui::Window::new(format!("错误历史(共 {total} 条)"))
             .collapsible(false)
             .resizable(true)
             .default_width(720.0)
@@ -750,6 +865,7 @@ impl ConfigApp {
                             ui.group(|ui| {
                                 ui.horizontal(|ui| {
                                     ui.label(egui::RichText::new(format!("#{num}")).strong());
+                                    ui.weak(format!("[{}]", err.origin));
                                     ui.label(&err.command);
                                     let exit_text = match err.exit_code {
                                         Some(c) => format!("exit {c}"),

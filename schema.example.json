@@ -33,6 +33,24 @@
         "info",
         "warn",
         "error"
+      ],
+      "actions": [
+        {
+          "label": "show",
+          "size": 13.0,
+          "color": "#0066CC",
+          "background": "#E6F2FF",
+          "pending_text": "正在记录...",
+          "pending_background": "#82B4E6",
+          "success_text": "已记录",
+          "success_background": "#4FA85F",
+          "commands": [
+            {
+              "command": "printf '%s\\n' 'log_level changed; output at ${output_path}' >> ~/.configen/example.log",
+              "shell": true
+            }
+          ]
+        }
       ]
     },
     {

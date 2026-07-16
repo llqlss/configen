@@ -76,6 +76,18 @@ post_save 同时包含进程管理/线程通信/错误展示和日志写入.修�
 
 优先在 `tests/io_test.rs` 使用 mock executor 验证参数和停止策略.只有 shell 解析行为需要启动真实 shell.
 
+## 修改 Item Actions
+
+字段命令按钮是 `post_save` 的简化版,行为约束基本一致,但需要额外注意:
+
+- `ItemAction` 不含 `enabled` 字段:点击本身就是启用.校验时不要硬塞冗余开关.
+- 校验函数 `validate_actions` 静默丢弃空 label / 空 commands,保证单条按钮配置错误不影响整个 item.
+- 按钮点击通过 `egui::Memory` 临时槽传给 app 层 (`ACTION_CLICK_KEY`),不要改 `render_item` 签名.
+- 新增 origin 字段后,`PostSaveError` / `PostSaveSummary` / 日志正文都要携带来源标签.
+- toast 文案根据 origin 分支:`"post_save"` 显示为 `post_save:...`,其他显示完整 origin(例如 `action:product_config.upload:...`).
+
+修改涉及 schema / io / ui / app 四层时,按 `tests/schema_test.rs` -> `tests/io_test.rs` -> `tests/ui_test.rs` 顺序验证.
+
 ## 修改 UI
 
 egui 是 immediate mode UI,每帧都会重新执行渲染代码.注释应解释借用边界/样式恢复/popup id 和线程限制,不要记录开发过程.

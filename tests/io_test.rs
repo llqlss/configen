@@ -718,6 +718,10 @@ fn run_post_save_summary_aggregates_failures() {
         }
     }
     let summary = PostSaveSummary {
+        action_label: None,
+        success_text: None,
+        success_background: None,
+        origin: "post_save".to_string(),
         total,
         failed,
         first_failure,
@@ -932,7 +936,15 @@ fn run_post_save_async_populates_error_details() {
         timeout_ms: Some(5000),
         stop_on_error: false,
     };
-    run_post_save_async(cfg, PathBuf::from("/tmp/x.json"), tx);
+    run_post_save_async(
+        cfg,
+        PathBuf::from("/tmp/x.json"),
+        tx,
+        "post_save".to_string(),
+        None,
+        None,
+        None,
+    );
     let summary = rx
         .recv_timeout(Duration::from_secs(10))
         .expect("应在 10s 内收到 summary");
@@ -977,7 +989,15 @@ fn run_post_save_async_collects_multiple_failures() {
         timeout_ms: Some(5000),
         stop_on_error: false,
     };
-    run_post_save_async(cfg, PathBuf::from("/tmp/x.json"), tx);
+    run_post_save_async(
+        cfg,
+        PathBuf::from("/tmp/x.json"),
+        tx,
+        "post_save".to_string(),
+        None,
+        None,
+        None,
+    );
     let summary = rx
         .recv_timeout(Duration::from_secs(10))
         .expect("应在 10s 内收到 summary");
@@ -1004,7 +1024,15 @@ fn run_post_save_async_success_has_empty_errors() {
         timeout_ms: Some(5000),
         stop_on_error: false,
     };
-    run_post_save_async(cfg, PathBuf::from("/tmp/x.json"), tx);
+    run_post_save_async(
+        cfg,
+        PathBuf::from("/tmp/x.json"),
+        tx,
+        "post_save".to_string(),
+        None,
+        None,
+        None,
+    );
     let summary = rx
         .recv_timeout(Duration::from_secs(10))
         .expect("应在 10s 内收到 summary");
@@ -1022,6 +1050,7 @@ fn run_post_save_async_success_has_empty_errors() {
 fn with_log_file_writes_log_and_returns_path() {
     use configen::io::{log_dir, with_log_file, PostSaveError};
     let err = PostSaveError {
+        origin: "post_save".to_string(),
         command: "echo something-bad > /nonexistent 1>&2; exit 7".into(),
         exit_code: Some(7),
         stderr: "something bad happened\nline 2".into(),
@@ -1059,6 +1088,7 @@ fn with_log_file_writes_log_and_returns_path() {
 fn with_log_file_handles_spawn_error() {
     use configen::io::{with_log_file, PostSaveError};
     let err = PostSaveError {
+        origin: "post_save".to_string(),
         command: "/nonexistent/path/script.sh".into(),
         exit_code: None, // spawn 失败 → None
         stderr: "No such file or directory (os error 2)".into(),
@@ -1093,7 +1123,15 @@ fn run_post_save_async_attaches_log_path_to_errors() {
         timeout_ms: Some(5000),
         stop_on_error: false,
     };
-    run_post_save_async(cfg, PathBuf::from("/tmp/x.json"), tx);
+    run_post_save_async(
+        cfg,
+        PathBuf::from("/tmp/x.json"),
+        tx,
+        "post_save".to_string(),
+        None,
+        None,
+        None,
+    );
     let summary = rx
         .recv_timeout(Duration::from_secs(10))
         .expect("应在 10s 内收到 summary");
@@ -1107,4 +1145,234 @@ fn run_post_save_async_attaches_log_path_to_errors() {
     let path = err.log_path.as_ref().unwrap();
     assert!(path.is_file(), "log 文件应存在: {path:?}");
     let _ = std::fs::remove_file(path);
+}
+
+// ============================================================================
+// item_action_post_save + origin 字段传递
+// ============================================================================
+
+#[test]
+fn item_action_post_save_returns_enabled_post_save_config() {
+    use configen::io::item_action_post_save;
+    use configen::schema::{ItemAction, ShellCommand};
+    let action = ItemAction {
+        label: "upload".into(),
+        size: Some(18.0),
+        color: Some("#0066CC".into()),
+        background: None,
+        timeout_ms: Some(15000),
+        stop_on_error: true,
+        commands: vec![ShellCommand {
+            command: "echo".into(),
+            args: vec!["hi".into()],
+            shell: false,
+        }],
+        pending_text: None,
+        pending_background: None,
+        success_text: None,
+        success_background: None,
+    };
+    let ps = item_action_post_save(&action);
+    // 按钮永远是启用的
+    assert!(ps.enabled);
+    assert_eq!(ps.timeout_ms, Some(15000));
+    assert!(ps.stop_on_error);
+    assert_eq!(ps.commands.len(), 1);
+    assert_eq!(ps.commands[0].command, "echo");
+    assert_eq!(ps.commands[0].args, vec!["hi"]);
+}
+
+#[test]
+fn item_action_post_save_clamps_timeout_to_default_when_missing() {
+    use configen::io::item_action_post_save;
+    use configen::schema::{ItemAction, ShellCommand};
+    let action = ItemAction {
+        label: "x".into(),
+        size: None,
+        color: None,
+        background: None,
+        timeout_ms: None,
+        stop_on_error: false,
+        commands: vec![ShellCommand {
+            command: "echo".into(),
+            args: vec![],
+            shell: false,
+        }],
+        pending_text: None,
+        pending_background: None,
+        success_text: None,
+        success_background: None,
+    };
+    let ps = item_action_post_save(&action);
+    // effective_item_action_timeout_ms 在 None 时回退到 DEFAULT,这里也应填该值
+    assert_eq!(
+        ps.timeout_ms,
+        Some(configen::schema::DEFAULT_POST_SAVE_TIMEOUT_MS)
+    );
+}
+
+#[test]
+fn run_post_save_async_propagates_origin_to_summary_and_errors() {
+    use configen::io::run_post_save_async;
+    use configen::schema::{PostSaveConfig, ShellCommand};
+    use std::path::PathBuf;
+    use std::sync::mpsc;
+
+    // 起一个一定失败的命令,这样会同时有 summary.failed > 0 和一条 error.
+    let cfg = PostSaveConfig {
+        enabled: true,
+        commands: vec![ShellCommand {
+            command: "false".into(),
+            args: vec![],
+            shell: false,
+        }],
+        timeout_ms: Some(5000),
+        stop_on_error: false,
+    };
+    let (tx, rx) = mpsc::channel();
+    run_post_save_async(
+        cfg,
+        PathBuf::from("/tmp/x.json"),
+        tx,
+        "action:product_config.upload".to_string(),
+        None,
+        None,
+        None,
+    );
+    let summary = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("应在 10s 内收到 summary");
+    assert_eq!(summary.origin, "action:product_config.upload");
+    assert_eq!(summary.failed, 1);
+    assert_eq!(summary.errors.len(), 1);
+    assert_eq!(summary.errors[0].origin, "action:product_config.upload");
+    // 清理日志
+    if let Some(p) = &summary.errors[0].log_path {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+#[test]
+fn run_post_save_async_success_still_propagates_origin() {
+    use configen::io::run_post_save_async;
+    use configen::schema::{PostSaveConfig, ShellCommand};
+    use std::path::PathBuf;
+    use std::sync::mpsc;
+
+    // 跨平台成功的命令:echo 输出 0 退出码
+    let cmd = if cfg!(target_os = "windows") {
+        "cmd"
+    } else {
+        "true"
+    };
+    let cfg = PostSaveConfig {
+        enabled: true,
+        commands: vec![ShellCommand {
+            command: cmd.into(),
+            args: vec![],
+            shell: false,
+        }],
+        timeout_ms: Some(5000),
+        stop_on_error: false,
+    };
+    let (tx, rx) = mpsc::channel();
+    run_post_save_async(
+        cfg,
+        PathBuf::from("/tmp/x.json"),
+        tx,
+        "post_save".to_string(),
+        None,
+        None,
+        None,
+    );
+    let summary = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("应在 10s 内收到 summary");
+    assert_eq!(summary.origin, "post_save");
+    assert_eq!(summary.failed, 0);
+    assert!(summary.errors.is_empty());
+}
+
+#[test]
+fn run_post_save_async_action_success_carries_label_to_summary() {
+    use configen::io::run_post_save_async;
+    use configen::schema::{PostSaveConfig, ShellCommand};
+    use std::path::PathBuf;
+    use std::sync::mpsc;
+
+    let cmd = if cfg!(target_os = "windows") {
+        "cmd"
+    } else {
+        "true"
+    };
+    let cfg = PostSaveConfig {
+        enabled: true,
+        commands: vec![ShellCommand {
+            command: cmd.into(),
+            args: vec![],
+            shell: false,
+        }],
+        timeout_ms: Some(5000),
+        stop_on_error: false,
+    };
+    let (tx, rx) = mpsc::channel();
+    run_post_save_async(
+        cfg,
+        PathBuf::from("/tmp/x.json"),
+        tx,
+        "action:product_config.upload".to_string(),
+        Some("upload".to_string()),
+        None,
+        None,
+    );
+    let summary = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("应在 10s 内收到 summary");
+    assert_eq!(summary.origin, "action:product_config.upload");
+    assert_eq!(
+        summary.action_label,
+        Some("upload".to_string()),
+        "action_label 应原样传给 summary,供 UI 弹'已完成'提示"
+    );
+    assert_eq!(summary.failed, 0);
+    assert!(summary.errors.is_empty());
+}
+
+#[test]
+fn run_post_save_async_post_save_success_has_none_label() {
+    use configen::io::run_post_save_async;
+    use configen::schema::{PostSaveConfig, ShellCommand};
+    use std::path::PathBuf;
+    use std::sync::mpsc;
+
+    let cmd = if cfg!(target_os = "windows") {
+        "cmd"
+    } else {
+        "true"
+    };
+    let cfg = PostSaveConfig {
+        enabled: true,
+        commands: vec![ShellCommand {
+            command: cmd.into(),
+            args: vec![],
+            shell: false,
+        }],
+        timeout_ms: Some(5000),
+        stop_on_error: false,
+    };
+    let (tx, rx) = mpsc::channel();
+    run_post_save_async(
+        cfg,
+        PathBuf::from("/tmp/x.json"),
+        tx,
+        "post_save".to_string(),
+        None,
+        None,
+        None,
+    );
+    let summary = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("应在 10s 内收到 summary");
+    assert_eq!(summary.action_label, None);
+    assert_eq!(summary.failed, 0);
 }

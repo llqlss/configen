@@ -42,12 +42,18 @@ pub struct ConfigItem {
     /// 设正数 → 固定宽度(被 available_width 截断).
     #[serde(default)]
     pub text_width: Option<f32>,
+    /// 字段旁的命令按钮列表.每个按钮与控件同行,点击后先保存当前配置
+    /// 再在后台执行该按钮的 commands,失败反馈复用 post_save 通道.
+    /// None / 空 Vec → 不渲染按钮,行为等同未配置.
+    #[serde(default)]
+    pub actions: Option<Vec<ItemAction>>,
 }
 
 impl ConfigItem {
     /// 创建一个新 ConfigItem(options=None, multiline_rows=None, size=None, color=None,
-    /// text_width=None)
+    /// text_width=None, actions=None)
     /// 默认单行;设 `multiline_rows=Some(N>0)` 切到多行.
+    /// 字段旁的命令按钮不在 `new` 里设置,通过 `with_actions` 链式追加.
     pub fn new(
         key: impl Into<String>,
         label: impl Into<String>,
@@ -64,6 +70,7 @@ impl ConfigItem {
             color: None,
             text_width: None,
             multiline_rows: None,
+            actions: None,
         }
     }
 
@@ -98,6 +105,55 @@ impl ConfigItem {
         self.multiline_rows = Some(rows);
         self
     }
+
+    /// 设置字段旁的命令按钮(链式).空 Vec 等同于不配置.
+    pub fn with_actions(mut self, actions: Vec<ItemAction>) -> Self {
+        self.actions = if actions.is_empty() {
+            None
+        } else {
+            Some(actions)
+        };
+        self
+    }
+}
+
+/// 字段旁的命令按钮.
+///
+/// - `label`:按钮显示文字(必填;trim 后空字符串会被 validate 过滤)
+/// - `size`:按钮文字字号(pt 数字,缺省 None → 沿用控件默认)
+/// - `color`:按钮文字色,hex "#RRGGBB" / named color(缺省 None → 主题默认)
+/// - `background`:按钮填充色,hex / named color(缺省 None → 主题默认)
+/// - `timeout_ms`:单条命令的最大执行时间,None / 0 / 越界 → DEFAULT_POST_SAVE_TIMEOUT_MS
+/// - `stop_on_error`:失败时是否停止后续命令
+/// - `commands`:顺序执行的命令列表,语法与 [`ShellCommand`] 相同,`${output_path}` 占位符同样会被替换
+///
+/// 没有 `enabled` 字段:按钮本身就是触发器,被点击即视为启用.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ItemAction {
+    pub label: String,
+    #[serde(default)]
+    pub size: Option<f32>,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub background: Option<String>,
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub stop_on_error: bool,
+    /// 点击瞬间 toast 文案;None → "正在执行: <label>"
+    #[serde(default)]
+    pub pending_text: Option<String>,
+    /// 点击瞬间 toast 背景色(hex / named color);None → [DEFAULT_PENDING_BACKGROUND]
+    #[serde(default)]
+    pub pending_background: Option<String>,
+    /// 全部成功 toast 文案;None → "已完成: <label>"
+    #[serde(default)]
+    pub success_text: Option<String>,
+    /// 全部成功 toast 背景色(hex / named color);None → [DEFAULT_SUCCESS_BACKGROUND]
+    #[serde(default)]
+    pub success_background: Option<String>,
+    pub commands: Vec<ShellCommand>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -108,13 +164,12 @@ pub struct WindowConfig {
 
 /// 单条保存后命令.
 ///
-/// - **普通模式(`shell: false`,默认)**:`command` 是可执行文件路径
-///   (绝对路径 / 相对 CWD / `$PATH` 中的命令都行),`args` 是按顺序传入的参数列表
-///   (支持任意 Unicode,含空格等特殊字符不需要额外转义).
+/// - **普通模式(`shell: false`,默认)**:`command` 是可执行文件路径(绝对路径 / 相对 CWD
+///   / `$PATH` 中的命令都行),`args` 是按顺序传入的参数列表(支持任意 Unicode,含空格
+///   等特殊字符不需要额外转义).普通模式不经过 shell,因此参数边界更明确也更安全.
 /// - **shell 模式(`shell: true`)**:把整个 `command` 字符串交给 shell 解释
 ///   (Unix: `/bin/sh -c`;Windows: `cmd /C`).此时 `args` 字段被忽略.
-///   shell 模式适用于 `>`/`|`/`&&`/`~` 和 glob 等 shell 语法;
-///   普通模式不经过 shell,因此参数边界更明确也更安全.
+///   shell 模式适用于 `>` / `|` / `&&` / `~` 和 glob 等 shell 语法.
 ///
 /// 两种模式下,args / command 里的 `${output_path}` 都会被替换为当前 output 文件的绝对路径.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -130,11 +185,11 @@ pub struct ShellCommand {
 
 /// 保存成功后顺序执行的命令集合.
 ///
-/// - `enabled`       :总开关;缺省 false(不启用).schema 里整段缺省也等同于禁用
-/// - `commands`      :顺序执行的命令列表;任一失败后行为由 `stop_on_error` 决定
-/// - `timeout_ms`    :单条命令的最大执行时间;None / 0 → DEFAULT_POST_SAVE_TIMEOUT_MS
-///   范围 [1, MAX_POST_SAVE_TIMEOUT_MS];超出 → 静默回退默认
-/// - `stop_on_error` :true 时遇到失败立刻停止后续命令;false(默认)继续跑
+/// - `enabled`:总开关;缺省 false(不启用).schema 里整段缺省也等同于禁用
+/// - `commands`:顺序执行的命令列表;任一失败后行为由 `stop_on_error` 决定
+/// - `timeout_ms`:单条命令的最大执行时间;None / 0 回退 DEFAULT_POST_SAVE_TIMEOUT_MS,
+///   范围 [1, MAX_POST_SAVE_TIMEOUT_MS],超出静默回退默认.
+/// - `stop_on_error`:true 时遇到失败立刻停止后续命令;false(默认)继续跑
 ///
 /// post_save 与文件保存分离:命令失败不会回滚已写入的 output 文件,
 /// 从而保证配置数据不会因外部工具故障而丢失.
@@ -157,8 +212,8 @@ pub const MAX_POST_SAVE_TIMEOUT_MS: u64 = 600_000;
 
 /// 保存模式:自动 / 手动
 ///
-/// - `Auto`  (默认):控件变化 → 按 `auto_save_interval_ms` 节流自动写盘
-/// - `Manual`           :控件变化只在状态栏显示"未应用";需要点 Apply 按钮才写盘
+/// - `Auto` (默认):控件变化 → 按 `auto_save_interval_ms` 节流自动写盘
+/// - `Manual`:控件变化只在状态栏显示"未应用";需要点 Apply 按钮才写盘
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SaveMode {
@@ -311,7 +366,7 @@ pub enum ValidationError {
         default: String,
         options: Vec<String>,
     },
-    #[error("text_width 非法:{value}(必须 ≥ 0;负数没意义)")]
+    #[error("text_width 非法:{value}(必须 >= 0;负数没意义)")]
     InvalidTextWidth { value: f32 },
 }
 
@@ -482,16 +537,108 @@ pub fn validate_post_save(p: Option<PostSaveConfig>) -> Option<PostSaveConfig> {
     })
 }
 
-/// 解析后的 post_save 单条命令超时.保证 ≥ 1,≤ MAX_POST_SAVE_TIMEOUT_MS.
+/// 解析后的 post_save 单条命令超时.保证 >= 1,<= MAX_POST_SAVE_TIMEOUT_MS.
 pub fn effective_post_save_timeout_ms(p: &PostSaveConfig) -> u64 {
     p.timeout_ms
         .unwrap_or(DEFAULT_POST_SAVE_TIMEOUT_MS)
         .clamp(1, MAX_POST_SAVE_TIMEOUT_MS)
 }
 
+/// 校验并归一化 [`ConfigItem`] 的命令按钮列表.
+///
+/// - `None` / 空 Vec → 返回 `None`(等同未配置,不渲染按钮)
+/// - 空 `label`(trim 后)→ 丢弃该按钮
+/// - 空 `commands`(每条 `command` 必须 trim 后非空)→ 丢弃该按钮
+/// - `timeout_ms` None / 0 / 越界 → DEFAULT_POST_SAVE_TIMEOUT_MS
+///
+/// 错误只丢弃,不抛 Err,保证单条按钮配置错误不影响整个 item.
+pub fn validate_actions(actions: Option<Vec<ItemAction>>) -> Option<Vec<ItemAction>> {
+    let actions = actions?;
+    let mut out: Vec<ItemAction> = Vec::with_capacity(actions.len());
+    for mut a in actions {
+        if a.label.trim().is_empty() {
+            continue;
+        }
+        a.label = a.label.trim().to_string();
+        let commands: Vec<ShellCommand> = a
+            .commands
+            .into_iter()
+            .filter(|c| !c.command.trim().is_empty())
+            .collect();
+        if commands.is_empty() {
+            continue;
+        }
+        a.commands = commands;
+        a.timeout_ms = match a.timeout_ms {
+            None | Some(0) => Some(DEFAULT_POST_SAVE_TIMEOUT_MS),
+            Some(n) if n > MAX_POST_SAVE_TIMEOUT_MS => Some(DEFAULT_POST_SAVE_TIMEOUT_MS),
+            Some(n) => Some(n),
+        };
+        out.push(a);
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+/// 解析后的 item action 单条命令超时.保证 >= 1,<= MAX_POST_SAVE_TIMEOUT_MS.
+pub fn effective_item_action_timeout_ms(a: &ItemAction) -> u64 {
+    a.timeout_ms
+        .unwrap_or(DEFAULT_POST_SAVE_TIMEOUT_MS)
+        .clamp(1, MAX_POST_SAVE_TIMEOUT_MS)
+}
+
+/// 点击瞬间 toast 默认背景色:浅蓝色,白字可读.
+pub const DEFAULT_PENDING_BACKGROUND: &str = "#82B4E6";
+/// 全部成功 toast 默认背景色:中绿色,与已有的 ToastKind::Success 深绿区分,
+/// 区分动作触发的"已完成"和通用 Save 成功提示.
+pub const DEFAULT_SUCCESS_BACKGROUND: &str = "#4FA85F";
+
+/// 解析后的点击瞬间 toast 文案.空字符串回退默认.
+pub fn effective_pending_text(a: &ItemAction) -> String {
+    a.pending_text
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("正在执行: {}", a.label))
+}
+
+/// 解析后的全部成功 toast 文案.空字符串回退默认.
+pub fn effective_success_text(a: &ItemAction) -> String {
+    a.success_text
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("已完成: {}", a.label))
+}
+
+/// 解析后的点击瞬间 toast 背景色字符串.空字符串回退默认.
+pub fn effective_pending_background(a: &ItemAction) -> String {
+    a.pending_background
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_PENDING_BACKGROUND)
+        .to_string()
+}
+
+/// 解析后的全部成功 toast 背景色字符串.空字符串回退默认.
+pub fn effective_success_background(a: &ItemAction) -> String {
+    a.success_background
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_SUCCESS_BACKGROUND)
+        .to_string()
+}
+
 /// 校验 OutputConfig;path 必须非空;同时展开 `~`.
-///  - `save_mode` 缺省 → Auto
-///  - `auto_save_interval_ms` None / 0 / 越界 → DEFAULT_AUTO_SAVE_INTERVAL_MS
+/// - `save_mode` 缺省 → Auto
+/// - `auto_save_interval_ms` None / 0 / 越界 → DEFAULT_AUTO_SAVE_INTERVAL_MS
 pub fn validate_output(o: Option<OutputConfig>) -> Option<OutputConfig> {
     o.and_then(|cfg| {
         if cfg.path.as_os_str().is_empty() {
@@ -511,7 +658,7 @@ pub fn validate_output(o: Option<OutputConfig>) -> Option<OutputConfig> {
     })
 }
 
-/// 解析后的自动保存间隔(毫秒).保证 ≥ 1,≤ MAX_AUTO_SAVE_INTERVAL_MS.
+/// 解析后的自动保存间隔(毫秒).保证 >= 1,<= MAX_AUTO_SAVE_INTERVAL_MS.
 pub fn effective_auto_save_interval_ms(o: &OutputConfig) -> u64 {
     o.auto_save_interval_ms
         .unwrap_or(DEFAULT_AUTO_SAVE_INTERVAL_MS)
@@ -576,6 +723,10 @@ pub fn parse_schema_with_warnings(
             false
         }
     });
+    // 归一化每个保留 item 的 actions(空 label / 空 commands 静默丢弃,timeout clamp 到默认)
+    for item in &mut schema.configs {
+        item.actions = validate_actions(item.actions.take());
+    }
     (schema, Vec::new())
 }
 

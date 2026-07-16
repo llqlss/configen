@@ -14,7 +14,7 @@ Configen 将 schema 定义/运行时值/文件写入和界面渲染分离.这种
 | `src/schema.rs` | schema 数据结构/默认值/校验和路径归一化 |
 | `src/state.rs` | 运行时 values/dirty 标志和撤销 / 重做 |
 | `src/io.rs` | schema 定位/output 读写/文件定位和 post_save |
-| `src/ui.rs` | 单个配置项的控件渲染和样式作用域 |
+| `src/ui.rs` | 单个配置项的控件渲染/样式作用域和字段命令按钮 |
 | `src/app/mod.rs` | 保存调度/schema 重载/toast 和线程事件编排 |
 | `src/app/keyboard.rs` | 快捷键分发 |
 | `src/app/menu.rs` | 顶部菜单 |
@@ -29,7 +29,7 @@ Configen 将 schema 定义/运行时值/文件写入和界面渲染分离.这种
 locate_schema
   -> load_schema_with_warning
   -> parse_schema_with_warnings
-  -> validate window / output / post_save / config items
+  -> validate window / output / post_save / config items (含 actions)
   -> read_output
   -> AppState::from_schema_with_overrides
   -> ConfigApp
@@ -55,7 +55,12 @@ widget change
   -> auto debounce or manual Apply
   -> write_output_from_cfg
   -> clear dirty state
-  -> run_post_save_async
+  -> run_post_save_async (cfg.post_save, origin = "post_save")
+
+field action button click
+  -> ConfigApp::run_action
+  -> write_output_from_cfg (save-if-dirty)
+  -> run_post_save_async (item_action_post_save, origin = "action:<key>.<label>")
 ```
 
 写盘按 schema 顺序生成新的 JSON object,因此 output 不会保留 schema 未声明的 key.保存失败时 dirty 状态保持不变,临时权限/磁盘或锁定问题恢复后可以继续重试.
@@ -81,6 +86,25 @@ post_save 只在 output 写入成功后启动.命令在后台线程顺序执行,
 
 直接执行模式通过 `std::process::Command` 保持参数边界.shell 模式只在需要重定向/管道或变量展开时使用平台 shell.
 
+## Item Actions
+
+字段旁的命令按钮(`ConfigItem::actions`)复用 `post_save` 的执行与错误通道.差异点:
+
+- 触发时机:用户点击按钮 → `ConfigApp::run_action` 先 `do_write` 保存再后台执行.
+- 来源标签:`origin = "action:<item_key>.<label>"`,UI 用它区分 toast 与错误历史中的来源.
+- 按钮无 `enabled` 字段;点击即为启用.
+- `ItemAction::commands` 直接是 `Vec<ShellCommand>`,不需要 `enabled` / `stop_on_error` 的嵌套包装层.
+- toast 文案与背景色完全可配置:`pending_text` / `pending_background` / `success_text` / `success_background`,缺省走 helper 函数 `effective_pending_text` / `effective_success_text` 等.
+
+Toast 颜色与文案传递:
+
+- `run_action` 解析 `effective_pending_*` 用于立即的浅蓝 Info toast.
+- 通过 `run_post_save_async` 把 `effective_success_*` 解析结果放进 `PostSaveSummary.success_text` / `success_background`.
+- `try_recv` 收到 summary 时按 origin 区分:post_save 静默,action 弹带自定义背景色的 Success toast.
+- `Toast` 结构有 `background: Option<egui::Color32>` 字段,`render_toast` 优先用它,缺省走 kind 默认色.
+
+按钮点击通过 `egui::Memory` 临时槽传给 app 层(避免改 `render_item` 签名).每帧 `poll_action_clicks` 取出并清空,保证一次点击只触发一次.
+
 ## UI 更新循环
 
 每帧按以下顺序处理:
@@ -91,9 +115,10 @@ post_save 只在 output 写入成功后启动.命令在后台线程顺序执行,
 4. 应用 schema 主题.
 5. 检查 schema mtime.
 6. 渲染状态栏/菜单和配置项.
-7. 接收 post_save 执行结果.
-8. 执行自动保存和 toast 生命周期管理.
-9. 渲染帮助/告警和错误列表.
+7. 处理字段命令按钮点击(`poll_action_clicks`)→ 触发 `run_action`.
+8. 接收 post_save 执行结果.
+9. 执行自动保存和 toast 生命周期管理.
+10. 渲染帮助/告警和错误列表.
 
 egui 要求 Panel 在 CentralPanel 之前创建.字体 `set_fonts` 也由主线程调用,因此后台线程只构建 `FontDefinitions`.
 

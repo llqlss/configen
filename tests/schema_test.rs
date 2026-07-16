@@ -74,6 +74,7 @@ fn reject_number_with_string_default() {
         color: None,
         text_width: None,
         multiline_rows: None,
+        actions: None,
     };
     assert!(validate_item(&item).is_err());
 }
@@ -90,6 +91,7 @@ fn accept_number_finite() {
         color: None,
         text_width: None,
         multiline_rows: None,
+        actions: None,
     };
     assert!(validate_item(&item).is_ok());
 }
@@ -231,6 +233,7 @@ fn empty_key_returns_empty_key_error() {
         color: None,
         text_width: None,
         multiline_rows: None,
+        actions: None,
     };
     assert_eq!(validate_item(&item), Err(ValidationError::EmptyKey));
 }
@@ -248,6 +251,7 @@ fn type_mismatch_returns_error() {
         color: None,
         text_width: None,
         multiline_rows: None,
+        actions: None,
     };
     assert!(matches!(
         validate_item(&item),
@@ -268,6 +272,7 @@ fn string_enum_missing_options_errors() {
         color: None,
         text_width: None,
         multiline_rows: None,
+        actions: None,
     };
     assert_eq!(
         validate_item(&item),
@@ -288,6 +293,7 @@ fn string_enum_duplicate_options_errors() {
         color: None,
         text_width: None,
         multiline_rows: None,
+        actions: None,
     };
     assert_eq!(validate_item(&item), Err(ValidationError::DuplicateOptions));
 }
@@ -305,6 +311,7 @@ fn string_enum_default_not_in_options_errors() {
         color: None,
         text_width: None,
         multiline_rows: None,
+        actions: None,
     };
     assert!(matches!(
         validate_item(&item),
@@ -446,6 +453,7 @@ fn boolean_default_false_is_distinct_from_missing() {
         color: None,
         text_width: None,
         multiline_rows: None,
+        actions: None,
     };
     assert!(validate_item(&item).is_ok());
 }
@@ -1215,4 +1223,424 @@ fn post_save_default_schema_disables_it() {
         s.post_save.is_none(),
         "默认 schema 应保持 post_save=None(不启用)"
     );
+}
+
+// ============================================================================
+// item actions:字段旁的命令按钮
+// ============================================================================
+
+#[test]
+fn item_action_parses_full_config() {
+    let raw = r##"{"configs":[{
+        "key":"k","label":"K","type":"string_enum","default":"a","options":["a","b"],
+        "actions":[
+            {
+                "label":"upload",
+                "size":18.0,
+                "color":"#0066CC",
+                "background":"#E6F2FF",
+                "timeout_ms":15000,
+                "stop_on_error":false,
+                "commands":[
+                    {"command":"~/Library/SampleApp/Customize/upload.sh","shell":true}
+                ]
+            }
+        ]
+    }]}"##;
+    let s = parse_schema(raw);
+    let item = &s.configs[0];
+    let actions = item.actions.as_ref().expect("actions 应被解析");
+    assert_eq!(actions.len(), 1);
+    let a = &actions[0];
+    assert_eq!(a.label, "upload");
+    assert_eq!(a.size, Some(18.0));
+    assert_eq!(a.color.as_deref(), Some("#0066CC"));
+    assert_eq!(a.background.as_deref(), Some("#E6F2FF"));
+    assert_eq!(a.timeout_ms, Some(15000));
+    assert!(!a.stop_on_error);
+    assert_eq!(a.commands.len(), 1);
+    assert_eq!(
+        a.commands[0].command,
+        "~/Library/SampleApp/Customize/upload.sh"
+    );
+    assert!(a.commands[0].shell);
+}
+
+#[test]
+fn item_action_minimal_defaults_are_applied() {
+    let raw = r##"{"configs":[{
+        "key":"k","label":"K","type":"boolean","default":true,
+        "actions":[{"label":"Run","commands":[{"command":"echo","shell":false}]}]
+    }]}"##;
+    let s = parse_schema(raw);
+    let a = &s.configs[0].actions.as_ref().unwrap()[0];
+    assert_eq!(a.label, "Run");
+    assert_eq!(a.size, None);
+    assert_eq!(a.color, None);
+    assert_eq!(a.background, None);
+    assert_eq!(
+        a.timeout_ms,
+        Some(configen::schema::DEFAULT_POST_SAVE_TIMEOUT_MS)
+    );
+    assert!(!a.stop_on_error);
+}
+
+#[test]
+fn item_action_empty_label_is_dropped() {
+    let raw = r##"{"configs":[{
+        "key":"k","label":"K","type":"boolean","default":true,
+        "actions":[
+            {"label":"   ","commands":[{"command":"echo"}]},
+            {"label":"keep","commands":[{"command":"echo"}]}
+        ]
+    }]}"##;
+    let s = parse_schema(raw);
+    let actions = s.configs[0].actions.as_ref().expect("至少保留 1 条");
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].label, "keep");
+}
+
+#[test]
+fn item_action_empty_commands_is_dropped() {
+    let raw = r##"{"configs":[{
+        "key":"k","label":"K","type":"boolean","default":true,
+        "actions":[
+            {"label":"empty","commands":[]},
+            {"label":"with-args-but-no-cmd","commands":[{"command":""}]},
+            {"label":"ok","commands":[{"command":"echo"}]}
+        ]
+    }]}"##;
+    let s = parse_schema(raw);
+    let actions = s.configs[0].actions.as_ref().unwrap();
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].label, "ok");
+}
+
+#[test]
+fn item_action_all_invalid_results_in_none() {
+    let raw = r##"{"configs":[{
+        "key":"k","label":"K","type":"boolean","default":true,
+        "actions":[
+            {"label":"","commands":[]},
+            {"label":"   ","commands":[{"command":""}]}
+        ]
+    }]}"##;
+    let s = parse_schema(raw);
+    assert!(
+        s.configs[0].actions.is_none(),
+        "全部非法 → actions 应为 None"
+    );
+}
+
+#[test]
+fn item_action_timeout_is_clamped_to_default() {
+    let raw = r##"{"configs":[{
+        "key":"k","label":"K","type":"boolean","default":true,
+        "actions":[
+            {"label":"zero","timeout_ms":0,"commands":[{"command":"echo"}]},
+            {"label":"huge","timeout_ms":99999999,"commands":[{"command":"echo"}]},
+            {"label":"normal","timeout_ms":15000,"commands":[{"command":"echo"}]}
+        ]
+    }]}"##;
+    let s = parse_schema(raw);
+    let actions = s.configs[0].actions.as_ref().unwrap();
+    assert_eq!(actions.len(), 3);
+    assert_eq!(
+        actions[0].timeout_ms,
+        Some(configen::schema::DEFAULT_POST_SAVE_TIMEOUT_MS)
+    );
+    assert_eq!(
+        actions[1].timeout_ms,
+        Some(configen::schema::DEFAULT_POST_SAVE_TIMEOUT_MS)
+    );
+    assert_eq!(actions[2].timeout_ms, Some(15000));
+}
+
+#[test]
+fn item_action_with_actions_builder_round_trip() {
+    use configen::schema::{ConfigItem, ConfigType, ItemAction, ShellCommand};
+    let item = ConfigItem::new("k", "K", ConfigType::StringEnum, serde_json::json!("a"))
+        .with_options(vec!["a".into(), "b".into()])
+        .with_actions(vec![ItemAction {
+            label: "Run".into(),
+            size: None,
+            color: None,
+            background: None,
+            timeout_ms: None,
+            stop_on_error: false,
+            commands: vec![ShellCommand {
+                command: "echo".into(),
+                args: vec![],
+                shell: false,
+            }],
+            pending_text: None,
+            pending_background: None,
+            success_text: None,
+            success_background: None,
+        }]);
+    let json = serde_json::to_string(&item).unwrap();
+    assert!(json.contains("\"actions\""));
+    assert!(json.contains("\"Run\""));
+}
+
+#[test]
+fn item_action_default_schema_has_no_actions() {
+    let s = default_schema();
+    for item in &s.configs {
+        assert!(
+            item.actions.is_none(),
+            "默认 schema 的 item {} 不应预置 actions",
+            item.key
+        );
+    }
+}
+
+#[test]
+fn item_action_works_for_any_type() {
+    let raw = r##"{"configs":[
+        {"key":"b","label":"B","type":"boolean","default":true,
+         "actions":[{"label":"t","commands":[{"command":"echo"}]}]},
+        {"key":"n","label":"N","type":"integer","default":1,
+         "actions":[{"label":"t","commands":[{"command":"echo"}]}]},
+        {"key":"s","label":"S","type":"string","default":"x",
+         "actions":[{"label":"t","commands":[{"command":"echo"}]}]},
+        {"key":"e","label":"E","type":"string_enum","default":"a","options":["a","b"],
+         "actions":[{"label":"t","commands":[{"command":"echo"}]}]}
+    ]}"##;
+    let s = parse_schema(raw);
+    assert_eq!(s.configs.len(), 4);
+    for item in &s.configs {
+        assert!(
+            item.actions.is_some(),
+            "类型 {:?} 应允许 actions",
+            item.r#type
+        );
+    }
+}
+
+#[test]
+fn validate_actions_returns_none_for_none_input() {
+    let result = configen::schema::validate_actions(None);
+    assert!(result.is_none());
+}
+
+#[test]
+fn validate_actions_drops_all_invalid_then_returns_none() {
+    use configen::schema::{ItemAction, ShellCommand};
+    let actions = vec![
+        ItemAction {
+            label: "".into(),
+            size: None,
+            color: None,
+            background: None,
+            timeout_ms: None,
+            stop_on_error: false,
+            commands: vec![],
+            pending_text: None,
+            pending_background: None,
+            success_text: None,
+            success_background: None,
+        },
+        ItemAction {
+            label: "  ".into(),
+            size: None,
+            color: None,
+            background: None,
+            timeout_ms: None,
+            stop_on_error: false,
+            commands: vec![ShellCommand {
+                command: "".into(),
+                args: vec![],
+                shell: false,
+            }],
+            pending_text: None,
+            pending_background: None,
+            success_text: None,
+            success_background: None,
+        },
+    ];
+    let result = configen::schema::validate_actions(Some(actions));
+    assert!(result.is_none());
+}
+
+#[test]
+fn validate_actions_trims_label_whitespace() {
+    use configen::schema::{ItemAction, ShellCommand};
+    let actions = vec![ItemAction {
+        label: "  hello  ".into(),
+        size: None,
+        color: None,
+        background: None,
+        timeout_ms: None,
+        stop_on_error: false,
+        commands: vec![ShellCommand {
+            command: "echo".into(),
+            args: vec![],
+            shell: false,
+        }],
+        pending_text: None,
+        pending_background: None,
+        success_text: None,
+        success_background: None,
+    }];
+    let result = configen::schema::validate_actions(Some(actions)).unwrap();
+    assert_eq!(result.len(), 1);
+    assert_eq!(result[0].label, "hello");
+}
+
+#[test]
+fn effective_item_action_timeout_clamps_to_min_one() {
+    use configen::schema::{effective_item_action_timeout_ms, ItemAction, ShellCommand};
+    let mk = |ms: Option<u64>| ItemAction {
+        label: "x".into(),
+        size: None,
+        color: None,
+        background: None,
+        timeout_ms: ms,
+        stop_on_error: false,
+        commands: vec![ShellCommand {
+            command: "x".into(),
+            args: vec![],
+            shell: false,
+        }],
+        pending_text: None,
+        pending_background: None,
+        success_text: None,
+        success_background: None,
+    };
+    assert!(effective_item_action_timeout_ms(&mk(Some(0))) >= 1);
+    assert!(effective_item_action_timeout_ms(&mk(None)) >= 1);
+    assert_eq!(effective_item_action_timeout_ms(&mk(Some(15000))), 15000);
+}
+
+#[test]
+fn with_actions_empty_vec_treated_as_none() {
+    use configen::schema::{ConfigItem, ConfigType};
+    let item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true))
+        .with_actions(vec![]);
+    assert!(item.actions.is_none(), "空 Vec 应被 with_actions 转成 None");
+}
+
+#[test]
+fn item_action_effective_pending_text_defaults() {
+    use configen::schema::{effective_pending_text, ItemAction};
+    let mk = |pt: Option<&str>| ItemAction {
+        label: "upload".into(),
+        size: None,
+        color: None,
+        background: None,
+        timeout_ms: None,
+        stop_on_error: false,
+        pending_text: pt.map(String::from),
+        pending_background: None,
+        success_text: None,
+        success_background: None,
+        commands: vec![],
+    };
+    assert_eq!(effective_pending_text(&mk(None)), "正在执行: upload");
+    assert_eq!(effective_pending_text(&mk(Some(""))), "正在执行: upload");
+    assert_eq!(effective_pending_text(&mk(Some("   "))), "正在执行: upload");
+    assert_eq!(effective_pending_text(&mk(Some("上传中..."))), "上传中...");
+}
+
+#[test]
+fn item_action_effective_success_text_defaults() {
+    use configen::schema::{effective_success_text, ItemAction};
+    let mk = |st: Option<&str>| ItemAction {
+        label: "upload".into(),
+        size: None,
+        color: None,
+        background: None,
+        timeout_ms: None,
+        stop_on_error: false,
+        pending_text: None,
+        pending_background: None,
+        success_text: st.map(String::from),
+        success_background: None,
+        commands: vec![],
+    };
+    assert_eq!(effective_success_text(&mk(None)), "已完成: upload");
+    assert_eq!(effective_success_text(&mk(Some(""))), "已完成: upload");
+    assert_eq!(effective_success_text(&mk(Some("上传成功!"))), "上传成功!");
+}
+
+#[test]
+fn item_action_effective_pending_background_defaults() {
+    use configen::schema::{effective_pending_background, ItemAction, DEFAULT_PENDING_BACKGROUND};
+    let mk = |bg: Option<&str>| ItemAction {
+        label: "x".into(),
+        size: None,
+        color: None,
+        background: None,
+        timeout_ms: None,
+        stop_on_error: false,
+        pending_text: None,
+        pending_background: bg.map(String::from),
+        success_text: None,
+        success_background: None,
+        commands: vec![],
+    };
+    assert_eq!(
+        effective_pending_background(&mk(None)),
+        DEFAULT_PENDING_BACKGROUND
+    );
+    assert_eq!(
+        effective_pending_background(&mk(Some(""))),
+        DEFAULT_PENDING_BACKGROUND
+    );
+    assert_eq!(
+        effective_pending_background(&mk(Some("   "))),
+        DEFAULT_PENDING_BACKGROUND
+    );
+    assert_eq!(
+        effective_pending_background(&mk(Some("#FF0000"))),
+        "#FF0000"
+    );
+}
+
+#[test]
+fn item_action_effective_success_background_defaults() {
+    use configen::schema::{effective_success_background, ItemAction, DEFAULT_SUCCESS_BACKGROUND};
+    let mk = |bg: Option<&str>| ItemAction {
+        label: "x".into(),
+        size: None,
+        color: None,
+        background: None,
+        timeout_ms: None,
+        stop_on_error: false,
+        pending_text: None,
+        pending_background: None,
+        success_text: None,
+        success_background: bg.map(String::from),
+        commands: vec![],
+    };
+    assert_eq!(
+        effective_success_background(&mk(None)),
+        DEFAULT_SUCCESS_BACKGROUND
+    );
+    assert_eq!(
+        effective_success_background(&mk(Some("#00FF00"))),
+        "#00FF00"
+    );
+}
+
+#[test]
+fn item_action_round_trips_toast_fields() {
+    let raw = r##"{"configs":[{
+        "key":"k","label":"K","type":"boolean","default":true,
+        "actions":[{
+            "label":"upload",
+            "pending_text":"uploading",
+            "pending_background":"#82B4E6",
+            "success_text":"upload done",
+            "success_background":"#4FA85F",
+            "commands":[{"command":"echo"}]
+        }]
+    }]}"##;
+    let s = parse_schema(raw);
+    let a = &s.configs[0].actions.as_ref().expect("actions should parse")[0];
+    assert_eq!(a.pending_text.as_deref(), Some("uploading"));
+    assert_eq!(a.pending_background.as_deref(), Some("#82B4E6"));
+    assert_eq!(a.success_text.as_deref(), Some("upload done"));
+    assert_eq!(a.success_background.as_deref(), Some("#4FA85F"));
 }

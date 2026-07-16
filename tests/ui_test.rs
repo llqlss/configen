@@ -406,6 +406,7 @@ fn text_width_negative_is_rejected() {
         color: None,
         text_width: Some(-100.0),
         multiline_rows: None,
+        actions: None,
     };
     let err = validate_item(&item).unwrap_err();
     assert!(
@@ -476,6 +477,7 @@ fn multiline_rows_implicitly_enables_multiline() {
         color: None,
         text_width: None,
         multiline_rows: Some(6),
+        actions: None,
     };
     assert!(
         item.effective_multiline(),
@@ -498,6 +500,7 @@ fn multiline_rows_none_means_singleline() {
         color: None,
         text_width: None,
         multiline_rows: None,
+        actions: None,
     };
     assert!(
         !item.effective_multiline(),
@@ -674,4 +677,111 @@ fn render_enum_popup_style_modifier_calls_apply_size_to_style() {
     let _f: Arc<dyn Fn(&mut egui::Style) + Send + Sync> = Arc::new(move |s: &mut egui::Style| {
         apply_size_to_style(s, sz);
     });
+}
+
+// ============================================================================
+// item actions:字段旁的命令按钮
+// ============================================================================
+
+fn make_enum_item_with_actions(
+    actions: Vec<configen::schema::ItemAction>,
+) -> configen::schema::ConfigItem {
+    use configen::schema::{ConfigItem, ConfigType};
+    let mut item = ConfigItem::new("k", "K", ConfigType::StringEnum, serde_json::json!("a"));
+    item.options = Some(vec!["a".into(), "b".into()]);
+    item.actions = if actions.is_empty() {
+        None
+    } else {
+        Some(actions)
+    };
+    item
+}
+
+fn make_action(label: &str) -> configen::schema::ItemAction {
+    use configen::schema::{ItemAction, ShellCommand};
+    ItemAction {
+        label: label.into(),
+        size: None,
+        color: None,
+        background: None,
+        timeout_ms: None,
+        stop_on_error: false,
+        commands: vec![ShellCommand {
+            command: "echo".into(),
+            args: vec![],
+            shell: false,
+        }],
+        pending_text: None,
+        pending_background: None,
+        success_text: None,
+        success_background: None,
+    }
+}
+
+fn make_minimal_state(item: configen::schema::ConfigItem) -> configen::state::AppState {
+    configen::state::AppState::from_schema(&configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        show_open_button: None,
+        post_save: None,
+        configs: vec![item],
+    })
+}
+
+#[test]
+fn render_item_without_actions_does_not_panic() {
+    let item = make_enum_item_with_actions(vec![]);
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+
+    let ctx = egui::Context::default();
+    ctx.set_fonts(egui::FontDefinitions::empty());
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        configen::ui::render_item(ui, &mut state, &mut stack, &item);
+    });
+    // 渲染后 memory 队列应为 None/空
+    let pending: Option<Vec<(String, usize)>> = ctx.memory(|m| {
+        m.data
+            .get_temp(egui::Id::new(configen::ui::ACTION_CLICK_KEY))
+    });
+    assert!(
+        pending.as_deref().unwrap_or_default().is_empty(),
+        "无 actions 时不应有 click 入队"
+    );
+}
+
+#[test]
+fn render_item_with_actions_renders_buttons_without_panic() {
+    let item = make_enum_item_with_actions(vec![make_action("a1"), make_action("a2")]);
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+
+    let ctx = egui::Context::default();
+    ctx.set_fonts(egui::FontDefinitions::empty());
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        configen::ui::render_item(ui, &mut state, &mut stack, &item);
+    });
+    // 单纯验证渲染成功;按钮的点击逻辑在 app 集成层验证
+}
+
+#[test]
+fn render_item_with_actions_does_not_break_state() {
+    // 即使 actions 渲染失败,控件本身应该还能响应(default 选项)
+    let item = make_enum_item_with_actions(vec![make_action("run")]);
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+
+    let ctx = egui::Context::default();
+    ctx.set_fonts(egui::FontDefinitions::empty());
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        configen::ui::render_item(ui, &mut state, &mut stack, &item);
+    });
+    // state 默认值 "a" 应保持
+    assert_eq!(
+        state.get(&item.key),
+        Some(&serde_json::json!("a")),
+        "actions 渲染不应影响 state"
+    );
 }

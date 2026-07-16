@@ -151,6 +151,7 @@ cargo run
 | `color` | string | 否 | label 颜色 |
 | `text_width` | number | 否 | string 编辑器宽度,单位像素 |
 | `multiline_rows` | integer | 否 | string 多行编辑器的默认行数 |
+| `actions` | array | 否 | 字段旁的命令按钮列表,适用所有字段类型 |
 
 鼠标悬停 label 会显示字段 key.字段值不同于 default 时,右键控件可选择"重置为默认".
 
@@ -204,6 +205,92 @@ cargo run
 - `text_width > 0` 请求固定宽度,但仍受窗口可用宽度限制.
 - `multiline_rows` 缺失或为 `0` 时使用单行编辑器.
 - `multiline_rows > 0` 时使用多行编辑器并设置默认显示行数.
+
+## 字段命令按钮 (`actions`)
+
+`configs[].actions` 在每个字段控件的右侧追加可点击的命令按钮.点击按钮会先保存当前配置,然后在后台线程执行该按钮的 `commands`,失败反馈复用 `post_save` 的 toast / 状态栏红点 / 错误历史窗口.
+
+> 点击按钮触发的"先保存"会顺带执行 `post_save`(若启用),所以一次点击可能同时跑出"保存后钩子"和"按钮命令"两组后台任务.二者各自带独立 origin 标签,日志和错误历史可分别追溯.
+
+按钮结构和 [`ShellCommand`](#-post_save) 共享同一种 `commands` 语法,因此 `${output_path}` 占位符和 shell 模式都适用.按钮适用于所有字段类型(`boolean` / `string_enum` / `number` / `integer` / `string`).
+
+```json
+{
+  "key": "product_config",
+  "label": "成品料号上传信息:",
+  "type": "string_enum",
+  "default": "819G-A928-K271",
+  "options": ["819G-A928-K271", "819G-A928-K371", "819G-A928-K471"],
+  "actions": [
+    {
+      "label": "上传",
+      "size": 16.0,
+      "color": "#0066CC",
+      "background": "#E6F2FF",
+      "timeout_ms": 15000,
+      "commands": [
+        {
+          "command": "~/Library/SampleApp/Customize/upload_product_config.sh",
+          "shell": true
+        }
+      ]
+    },
+    {
+      "label": "同步",
+      "size": 16.0,
+      "color": "#009966",
+      "background": "#E6F8F0",
+      "timeout_ms": 15000,
+      "commands": [
+        {
+          "command": "~/Library/SampleApp/Customize/rsync_config.sh",
+          "shell": true
+        }
+      ]
+    }
+  ]
+}
+```
+
+### 按钮字段
+
+| 字段 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `label` | string | 必填 | 按钮显示文字;trim 后空字符串会被丢弃 |
+| `size` | number | None | 按钮文字字号,单位 pt |
+| `color` | string | None | 按钮文字色,hex / 命名色 |
+| `background` | string | None | 按钮填充色,hex / 命名色 |
+| `pending_text` | string | `正在执行: <label>` | 点击瞬间弹出的 toast 文案 |
+| `pending_background` | string | `#82B4E6`(浅蓝) | 点击瞬间 toast 背景色 |
+| `success_text` | string | `已完成: <label>` | 全部成功时弹出的 toast 文案 |
+| `success_background` | string | `#4FA85F`(绿色) | 全部成功 toast 背景色 |
+| `timeout_ms` | integer | `30000` | 每条命令独立超时,范围 `1..=600000` |
+| `stop_on_error` | boolean | `false` | 失败时是否停止后续命令 |
+| `commands` | array | 必填 | 顺序执行的命令列表 |
+
+### 校验规则
+
+- 空 `label` / 空 `commands` 的按钮会被静默丢弃,不影响其他按钮或整个 item.
+- 全部按钮非法时 `actions` 等同未配置,UI 不渲染按钮.
+- 按钮不区分 `enabled` 字段(点击本身就是触发器).
+
+### 提示与反馈
+
+按钮点击后的完整生命周期(每段 toast 都可以通过 `pending_text` / `pending_background` / `success_text` / `success_background` 字段自定义):
+
+- 点击瞬间:**浅蓝** Info toast,3s 自动消失.
+- 全部成功:**绿色** Success toast,3s 自动消失.
+- 任一失败:红色 persistent toast(需手动关闭),例如 `action:product_config.upload:1/2 条失败(...)`.
+
+默认 toast 颜色:
+
+| 阶段 | 默认背景色 | 说明 |
+|---|---|---|
+| 点击瞬间 | `#82B4E6`(浅蓝) | 与按钮通用 Info toast 的深蓝区分 |
+| 全部成功 | `#4FA85F`(绿色) | 与通用 ToastKind::Success 深绿区分 |
+| 失败 | 红 | 复用已有错误 toast |
+
+后台线程串行执行 `commands`,与 `post_save` 共用一条事件通道.失败时状态栏红点 + 错误历史窗口都标注来源;错误历史窗口每条带 `[action:product_config.upload]` 来源标签和 `Open log` 入口.错误日志写入 `~/.configen/logs/post_save/`(与 `post_save` 同目录),可通过 `Open log` 在 Finder / Explorer 中定位.
 
 ## `post_save`
 

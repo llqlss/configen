@@ -1,8 +1,8 @@
-use egui::{ComboBox, DragValue, Response, TextEdit, Ui};
+use egui::{ComboBox, DragValue, Response, RichText, TextEdit, Ui};
 use serde_json::Value;
 use std::sync::Arc;
 
-use crate::schema::{ConfigItem, ConfigType};
+use crate::schema::{parse_color, ConfigItem, ConfigType};
 use crate::state::{AppState, UndoStack};
 
 /// 取 item 的当前 value(None 时返回 Value::Null)
@@ -10,9 +10,17 @@ pub fn current_value(state: &AppState, item: &ConfigItem) -> Value {
     state.get(&item.key).cloned().unwrap_or(Value::Null)
 }
 
+/// 字段命令按钮的待处理点击队列在 egui memory 里的 key.
+///
+/// `render_actions` 写入,app 在 update 循环里读出并清空.
+/// 用 `Vec<(String, usize)>` 表示"按下时 item key + action index".
+pub const ACTION_CLICK_KEY: &str = "configen_action_clicks";
+
 /// 渲染单个配置项.
 /// 控件变更时通过 `set_with_undo` 记录单字段撤销数据(无变化不入栈).
 /// 每个控件都支持右键菜单"重置为默认".
+/// 若 item 配置了 `actions`,在控件右侧追加命令按钮,与 `with_size` 作用域
+/// 内其他控件共用同一字号栈,保证行内视觉一致.
 pub fn render_item(
     ui: &mut Ui,
     state: &mut AppState,
@@ -20,14 +28,50 @@ pub fn render_item(
     item: &ConfigItem,
 ) {
     with_size(ui, item.label_font_size(), |ui| {
-        ui.horizontal(|ui| match item.r#type {
-            ConfigType::Boolean => render_bool(ui, state, undo_stack, item),
-            ConfigType::StringEnum => render_enum(ui, state, undo_stack, item),
-            ConfigType::Number => render_number(ui, state, undo_stack, item),
-            ConfigType::Integer => render_integer(ui, state, undo_stack, item),
-            ConfigType::String => render_string(ui, state, undo_stack, item),
+        ui.horizontal(|ui| {
+            match item.r#type {
+                ConfigType::Boolean => render_bool(ui, state, undo_stack, item),
+                ConfigType::StringEnum => render_enum(ui, state, undo_stack, item),
+                ConfigType::Number => render_number(ui, state, undo_stack, item),
+                ConfigType::Integer => render_integer(ui, state, undo_stack, item),
+                ConfigType::String => render_string(ui, state, undo_stack, item),
+            }
+            render_actions(ui, item);
         });
     });
+}
+
+/// 在字段右侧渲染该 item 的命令按钮.无 actions 时直接返回.
+/// 点击事件通过 egui memory 槽传给 app 层,避免改 render_item 签名.
+fn render_actions(ui: &mut Ui, item: &ConfigItem) {
+    let Some(actions) = &item.actions else {
+        return;
+    };
+    let click_id = egui::Id::new(ACTION_CLICK_KEY);
+    for (idx, action) in actions.iter().enumerate() {
+        let mut text = RichText::new(&action.label);
+        if let Some(sz) = action.size {
+            text = text.size(sz);
+        }
+        if let Some(c) = action.color.as_deref().and_then(parse_color) {
+            text = text.color(c);
+        }
+        let mut btn = egui::Button::new(text);
+        if let Some(bg) = action.background.as_deref().and_then(parse_color) {
+            btn = btn.fill(bg);
+        }
+        if ui.add(btn).clicked() {
+            // 推一条 (item_key, action_idx) 到 egui memory 队列,app 层下一帧消费.
+            // 用 insert_temp(id, ...) 整 Vec 覆盖;多按钮同帧点击会按顺序入队.
+            let mut pending: Vec<(String, usize)> = ui
+                .ctx()
+                .memory(|m| m.data.get_temp(click_id).unwrap_or_default());
+            pending.push((item.key.clone(), idx));
+            ui.ctx().memory_mut(|m| {
+                m.data.insert_temp(click_id, pending);
+            });
+        }
+    }
 }
 
 /// 在闭包范围内同步缩放字体和控件 spacing,结束后恢复原样式.
