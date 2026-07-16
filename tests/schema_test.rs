@@ -1644,3 +1644,70 @@ fn item_action_round_trips_toast_fields() {
     assert_eq!(a.success_text.as_deref(), Some("upload done"));
     assert_eq!(a.success_background.as_deref(), Some("#4FA85F"));
 }
+
+// =============================================================================
+// repaint_interval_ms 校验测试
+// =============================================================================
+
+#[test]
+fn repaint_interval_none_disables() {
+    let raw = r#"{"configs":[]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.repaint_interval_ms, None);
+}
+
+#[test]
+fn repaint_interval_zero_disables() {
+    // 0 等价于"禁用"
+    let raw = r#"{"repaint_interval_ms":0,"configs":[]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.repaint_interval_ms, None);
+}
+
+#[test]
+fn repaint_interval_normal_kept() {
+    let raw = r#"{"repaint_interval_ms":1000,"configs":[]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.repaint_interval_ms, Some(1000));
+}
+
+#[test]
+fn repaint_interval_min_kept() {
+    let raw = r#"{"repaint_interval_ms":1,"configs":[]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.repaint_interval_ms, Some(1));
+}
+
+#[test]
+fn repaint_interval_max_kept() {
+    let raw = r#"{"repaint_interval_ms":3600000,"configs":[]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.repaint_interval_ms, Some(3_600_000));
+}
+
+#[test]
+fn repaint_interval_above_max_disables() {
+    // 超过 1 小时视为非法 → 静默禁用
+    let raw = r#"{"repaint_interval_ms":3600001,"configs":[]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.repaint_interval_ms, None);
+}
+
+#[test]
+fn repaint_interval_huge_disables() {
+    let raw = r#"{"repaint_interval_ms":99999999999,"configs":[]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.repaint_interval_ms, None);
+}
+
+#[test]
+fn effective_repaint_interval_returns_duration() {
+    let mut schema = default_schema();
+    schema.repaint_interval_ms = Some(500);
+    assert_eq!(
+        effective_repaint_interval(&schema),
+        Some(std::time::Duration::from_millis(500))
+    );
+    schema.repaint_interval_ms = None;
+    assert_eq!(effective_repaint_interval(&schema), None);
+}

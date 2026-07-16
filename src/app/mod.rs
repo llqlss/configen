@@ -37,11 +37,14 @@ const FAST_POLL_INTERVAL: Duration = Duration::from_millis(100);
 ///
 /// 优先级(取最早醒来的那个):
 /// 1. 字体未就绪 / 后台任务 in-flight → 100ms 短轮询.
-/// 2. toast 非 persistent → 剩余有效时长(`TOAST_DURATION - shown_at_elapsed`).
-/// 3. dirty 且未过 debounce → 剩余 debounce.
-/// 4. dirty 且已过 debounce → ZERO(立即唤醒让 flush 写盘).
-/// 5. schema mtime 节流剩余时间.
+/// 2. 固定重绘间隔已到期 → ZERO(立即唤醒,周期性心跳).
+/// 3. toast 非 persistent → 剩余有效时长(`TOAST_DURATION - shown_at_elapsed`).
+/// 4. dirty 且未过 debounce → 剩余 debounce.
+/// 5. dirty 且已过 debounce → ZERO(立即唤醒让 flush 写盘).
+/// 6. schema mtime 节流剩余时间.
+/// 7. 固定重绘间隔未到期 → 剩余时长(与 toast/dirty/schema 取最早).
 #[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
 pub fn compute_repaint_strategy(
     cjk_loader_done: bool,
     post_save_task_pending: bool,
@@ -50,6 +53,8 @@ pub fn compute_repaint_strategy(
     last_write_elapsed: Duration,
     debounce: Duration,
     last_schema_check_elapsed: Duration,
+    fixed_interval: Option<Duration>,
+    last_repaint_elapsed: Duration,
 ) -> Option<Duration> {
     if !cjk_loader_done || post_save_task_pending {
         return Some(FAST_POLL_INTERVAL);
@@ -61,6 +66,14 @@ pub fn compute_repaint_strategy(
             None => d,
         });
     };
+    // 固定间隔已过期 → 必须立即唤醒(优先级高于 toast/dirty/schema).
+    // 已到期后下一帧 ui() 会更新 last_repaint_at,interval 重新开始计时.
+    if let Some(interval) = fixed_interval {
+        if last_repaint_elapsed >= interval {
+            return Some(Duration::ZERO);
+        }
+        consider(interval - last_repaint_elapsed);
+    }
     if let Some((persistent, shown_elapsed)) = toast {
         if !persistent {
             consider(TOAST_DURATION.saturating_sub(shown_elapsed));
@@ -99,6 +112,9 @@ pub struct ConfigApp {
     /// 手动保存模式下:是否有"未应用"修改(影响状态栏 + Apply 按钮 enable)
     manual_pending: bool,
     last_write: Instant,
+    /// 上次实际绘制一帧的时间(Instant).
+    /// 用于 `compute_repaint_strategy` 计算"距离下次固定重绘还剩多久".
+    last_repaint_at: Instant,
     /// 上次成功写盘的时间(Instant).失败 / 未写盘 → None.
     last_save_at: Option<SystemTime>,
     /// 上次写盘的错误消息.成功 → None.启动后未写盘 → None.
@@ -255,6 +271,7 @@ impl ConfigApp {
             dirty: me_dirty_at_start,
             manual_pending: false,
             last_write: Instant::now() - default_write_debounce(),
+            last_repaint_at: Instant::now(),
             last_save_at: None,
             last_save_error: None,
             show_help: false,
@@ -752,6 +769,7 @@ impl ConfigApp {
             dirty: false,
             manual_pending: false,
             last_write: Instant::now(),
+            last_repaint_at: Instant::now(),
             last_save_at: None,
             last_save_error: None,
             show_help: false,
@@ -774,6 +792,9 @@ impl ConfigApp {
 
 impl eframe::App for ConfigApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // 记录本次实际绘制时间;`compute_repaint_strategy` 用来算
+        // "距离下次固定重绘(若配置)还剩多久".
+        self.last_repaint_at = Instant::now();
         // 后台 CJK 字体加载完成?若完成,set_fonts(必须在主线程调).
         // set_fonts 标记字体需要重建,当前帧仍用旧字;立即 request_repaint
         // 让下一帧以新字体渲染,避免中文豆腐块在鼠标不动时持续可见.
@@ -970,6 +991,8 @@ impl ConfigApp {
             self.last_write.elapsed(),
             self.write_debounce(),
             self.last_schema_check.elapsed(),
+            crate::schema::effective_repaint_interval(&self.schema),
+            self.last_repaint_at.elapsed(),
         )
     }
 

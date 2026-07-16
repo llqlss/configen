@@ -726,6 +726,7 @@ fn make_minimal_state(item: configen::schema::ConfigItem) -> configen::state::Ap
         theme: None,
         show_open_button: None,
         post_save: None,
+        repaint_interval_ms: None,
         configs: vec![item],
     })
 }

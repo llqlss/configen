@@ -112,5 +112,6 @@
         "shell": true
       }
     ]
-  }
+  },
+  "repaint_interval_ms": 1000
 }

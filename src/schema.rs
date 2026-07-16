@@ -264,6 +264,15 @@ pub struct ConfigSchema {
     /// 见 [`PostSaveConfig`].
     #[serde(default)]
     pub post_save: Option<PostSaveConfig>,
+    /// 固定重绘间隔(毫秒).None / 0 → 不做固定周期重绘(默认),
+    /// 纯依赖输入事件和后台任务回收;正整数 → 每 N 毫秒强制唤醒一帧.
+    /// 适用于:
+    /// - 状态栏展示活动时钟 / 计时器
+    /// - 轮询某个外部文件状态
+    /// - 简单动画 / loading 旋转
+    ///   范围 [1, MAX_REPAINT_INTERVAL_MS];越界静默回退 None.
+    #[serde(default)]
+    pub repaint_interval_ms: Option<u64>,
     #[serde(default)]
     pub configs: Vec<ConfigItem>,
 }
@@ -341,12 +350,15 @@ pub fn default_schema() -> ConfigSchema {
         ],
         // 外部命令必须由用户显式启用,避免默认配置产生系统副作用.
         post_save: None,
+        // 默认不做固定重绘;用户按需在 schema.json 里开启.
+        repaint_interval_ms: None,
     };
 
     // 内置配置与文件配置复用同一组归一化规则,保证路径展开和边界处理一致.
     schema.window = Some(validate_window(schema.window));
     schema.output = validate_output(schema.output);
     schema.post_save = validate_post_save(schema.post_save);
+    schema.repaint_interval_ms = validate_repaint_interval(schema.repaint_interval_ms);
     schema
 }
 
@@ -505,6 +517,26 @@ pub fn effective_title(schema: &ConfigSchema) -> &str {
 pub const DEFAULT_AUTO_SAVE_INTERVAL_MS: u64 = 150;
 /// 自动保存间隔最大允许值(60s).超过视为非法 → 静默回退默认.
 pub const MAX_AUTO_SAVE_INTERVAL_MS: u64 = 60_000;
+/// 固定重绘间隔最大允许值(1 小时).超过视为非法 → 静默回退 None(不重绘).
+pub const MAX_REPAINT_INTERVAL_MS: u64 = 3_600_000;
+
+/// 校验 `repaint_interval_ms`:
+/// - `None` 或 `Some(0)` → 返回 `None`,禁用固定重绘.
+/// - `Some(n)` 范围 [1, MAX_REPAINT_INTERVAL_MS] → 原样返回.
+/// - 越界 → 返回 `None`(静默禁用,不报错).
+pub fn validate_repaint_interval(ms: Option<u64>) -> Option<u64> {
+    match ms {
+        Some(n) if (1..=MAX_REPAINT_INTERVAL_MS).contains(&n) => Some(n),
+        _ => None,
+    }
+}
+
+/// 取 schema 配置的固定重绘间隔(已校验/归一化),None = 不做固定重绘.
+pub fn effective_repaint_interval(schema: &ConfigSchema) -> Option<std::time::Duration> {
+    schema
+        .repaint_interval_ms
+        .map(std::time::Duration::from_millis)
+}
 
 /// 校验 PostSaveConfig:
 /// - `enabled == false` → 返回 None(按"未启用"处理)
@@ -716,6 +748,7 @@ pub fn parse_schema_with_warnings(
     schema.window = Some(validate_window(schema.window));
     schema.output = validate_output(schema.output);
     schema.post_save = validate_post_save(schema.post_save);
+    schema.repaint_interval_ms = validate_repaint_interval(schema.repaint_interval_ms);
     schema.configs.retain(|item| match validate_item(item) {
         Ok(()) => true,
         Err(err) => {

@@ -14,16 +14,6 @@ fn approx_eq(a: Duration, b: Duration, tol: Duration) -> bool {
     a.abs_diff(b) <= tol
 }
 
-/// 让所有"软"信号(toast/dirty)都能比 schema 心跳更早触发的便捷包装.
-/// 让测试专注于要验证的那条路径.
-fn with_far_schema<F>(f: F) -> Duration
-where
-    F: FnOnce() -> Option<Duration>,
-{
-    // 调用方负责自己传 last_schema_check_elapsed
-    f().expect("expected Some")
-}
-
 #[test]
 fn post_save_pending_triggers_short_poll() {
     let next = compute_repaint_strategy(
@@ -34,6 +24,8 @@ fn post_save_pending_triggers_short_poll() {
         Duration::ZERO,
         Duration::from_millis(500),
         Duration::from_secs(6),
+        None,
+        Duration::ZERO,
     );
     assert_eq!(next, Some(Duration::from_millis(100)));
 }
@@ -48,13 +40,14 @@ fn cjk_loader_pending_triggers_short_poll() {
         Duration::ZERO,
         Duration::from_millis(500),
         Duration::from_secs(6),
+        None,
+        Duration::ZERO,
     );
     assert_eq!(next, Some(Duration::from_millis(100)));
 }
 
 #[test]
 fn schema_check_overdue_returns_immediate() {
-    // schema 5s 间隔已过 → 立即唤醒
     let next = compute_repaint_strategy(
         true,
         false,
@@ -63,13 +56,14 @@ fn schema_check_overdue_returns_immediate() {
         Duration::ZERO,
         Duration::from_millis(500),
         Duration::from_secs(6),
+        None,
+        Duration::ZERO,
     );
     assert_eq!(next, Some(Duration::ZERO));
 }
 
 #[test]
 fn schema_check_within_throttle_returns_remaining() {
-    // schema 检查刚做过,剩余 ~5s
     let next = compute_repaint_strategy(
         true,
         false,
@@ -77,6 +71,8 @@ fn schema_check_within_throttle_returns_remaining() {
         false,
         Duration::ZERO,
         Duration::from_millis(500),
+        Duration::ZERO,
+        None,
         Duration::ZERO,
     );
     let got = next.expect("schema check should schedule");
@@ -89,7 +85,6 @@ fn schema_check_within_throttle_returns_remaining() {
 
 #[test]
 fn schema_check_throttle_less_when_partially_elapsed() {
-    // 距上次 4s → 剩余 ~1s
     let next = compute_repaint_strategy(
         true,
         false,
@@ -98,6 +93,8 @@ fn schema_check_throttle_less_when_partially_elapsed() {
         Duration::ZERO,
         Duration::from_millis(500),
         Duration::from_secs(4),
+        None,
+        Duration::ZERO,
     );
     let got = next.expect("schema check should schedule");
     assert!(approx_eq(
@@ -118,8 +115,9 @@ fn non_persistent_toast_returns_remaining_lifetime() {
         Duration::ZERO,
         Duration::from_millis(500),
         Duration::from_secs(6),
+        None,
+        Duration::ZERO,
     );
-    // schema overdue → 立即唤醒(>= toast 的 2s 需求)
     assert_eq!(next, Some(Duration::ZERO));
 }
 
@@ -134,8 +132,10 @@ fn non_persistent_toast_wins_over_schema_when_sooner() {
         Duration::ZERO,
         Duration::from_millis(500),
         Duration::ZERO,
+        None,
+        Duration::ZERO,
     );
-    let got = with_far_schema(|| next);
+    let got = next.expect("toast should schedule");
     assert!(approx_eq(
         got,
         Duration::from_secs(2),
@@ -154,6 +154,8 @@ fn persistent_toast_falls_through_to_schema() {
         Duration::ZERO,
         Duration::from_millis(500),
         Duration::ZERO,
+        None,
+        Duration::ZERO,
     );
     let got = next.expect("schema check still active");
     assert!(approx_eq(
@@ -165,7 +167,6 @@ fn persistent_toast_falls_through_to_schema() {
 
 #[test]
 fn dirty_within_debounce_returns_remaining() {
-    // dirty 0.4s 剩余 vs schema 5s → min = 0.4s
     let next = compute_repaint_strategy(
         true,
         false,
@@ -173,6 +174,8 @@ fn dirty_within_debounce_returns_remaining() {
         true,
         Duration::from_millis(100),
         Duration::from_millis(500),
+        Duration::ZERO,
+        None,
         Duration::ZERO,
     );
     let got = next.expect("dirty should schedule");
@@ -193,13 +196,14 @@ fn dirty_past_debounce_returns_immediate() {
         Duration::from_secs(60),
         Duration::from_millis(500),
         Duration::from_secs(6),
+        None,
+        Duration::ZERO,
     );
     assert_eq!(next, Some(Duration::ZERO));
 }
 
 #[test]
 fn post_save_pending_takes_priority_over_dirty_and_toast() {
-    // pending 直接 100ms short poll,跳过其他所有计算
     let next = compute_repaint_strategy(
         true,
         true,
@@ -207,6 +211,8 @@ fn post_save_pending_takes_priority_over_dirty_and_toast() {
         true,
         Duration::ZERO,
         Duration::from_millis(500),
+        Duration::ZERO,
+        None,
         Duration::ZERO,
     );
     assert_eq!(next, Some(Duration::from_millis(100)));
@@ -221,6 +227,8 @@ fn cjk_pending_takes_priority_over_toast_and_dirty() {
         true,
         Duration::ZERO,
         Duration::from_millis(500),
+        Duration::ZERO,
+        None,
         Duration::ZERO,
     );
     assert_eq!(next, Some(Duration::from_millis(100)));
@@ -237,6 +245,8 @@ fn multiple_signals_takes_earliest() {
         Duration::from_millis(900),
         Duration::from_millis(1500),
         Duration::ZERO,
+        None,
+        Duration::ZERO,
     );
     let got = next.expect("expected a wakeup");
     assert!(approx_eq(
@@ -248,7 +258,6 @@ fn multiple_signals_takes_earliest() {
 
 #[test]
 fn dirty_immediate_overrides_toast() {
-    // dirty 已过 debounce → 立即(ZERO),不再等 toast 的 2s
     let next = compute_repaint_strategy(
         true,
         false,
@@ -257,6 +266,209 @@ fn dirty_immediate_overrides_toast() {
         Duration::from_secs(60),
         Duration::from_millis(500),
         Duration::from_secs(6),
+        None,
+        Duration::ZERO,
     );
     assert_eq!(next, Some(Duration::ZERO));
+}
+
+// =============================================================================
+// fixed interval (repaint_interval_ms) 测试
+// =============================================================================
+
+#[test]
+fn fixed_interval_not_set_falls_through_to_other_signals() {
+    // None = 不做固定重绘,行为与之前完全一致
+    let next = compute_repaint_strategy(
+        true,
+        false,
+        None,
+        false,
+        Duration::ZERO,
+        Duration::from_millis(500),
+        Duration::ZERO,
+        None,
+        Duration::from_secs(99), // 即使很久没 repaint,没有 interval 也不触发
+    );
+    let got = next.expect("schema still active");
+    assert!(approx_eq(
+        got,
+        Duration::from_secs(5),
+        Duration::from_millis(10)
+    ));
+}
+
+#[test]
+fn fixed_interval_within_returns_remaining() {
+    // interval = 1000ms,距上次 200ms → 剩余 800ms
+    // schema 设 0(剩余 5s > 800ms),确保 fixed interval 不会被覆盖
+    let next = compute_repaint_strategy(
+        true,
+        false,
+        None,
+        false,
+        Duration::ZERO,
+        Duration::from_millis(500),
+        Duration::ZERO,
+        Some(Duration::from_millis(1000)),
+        Duration::from_millis(200),
+    );
+    let got = next.expect("fixed interval should schedule");
+    assert!(approx_eq(
+        got,
+        Duration::from_millis(800),
+        Duration::from_millis(10)
+    ));
+}
+
+#[test]
+fn fixed_interval_overdue_returns_immediate() {
+    // interval = 1000ms,已过 1500ms → 立即唤醒
+    let next = compute_repaint_strategy(
+        true,
+        false,
+        None,
+        false,
+        Duration::ZERO,
+        Duration::from_millis(500),
+        Duration::from_secs(6),
+        Some(Duration::from_millis(1000)),
+        Duration::from_millis(1500),
+    );
+    assert_eq!(next, Some(Duration::ZERO));
+}
+
+#[test]
+fn fixed_interval_exactly_at_boundary_returns_immediate() {
+    // 边界:elapsed == interval → 立即(>= 触发)
+    let next = compute_repaint_strategy(
+        true,
+        false,
+        None,
+        false,
+        Duration::ZERO,
+        Duration::from_millis(500),
+        Duration::from_secs(6),
+        Some(Duration::from_millis(1000)),
+        Duration::from_millis(1000),
+    );
+    assert_eq!(next, Some(Duration::ZERO));
+}
+
+#[test]
+fn fixed_interval_overrides_toast_and_dirty_when_sooner() {
+    // 各项剩余:interval 800ms < toast 2000ms < dirty 1900ms < schema 5000ms
+    // → 取 800ms (fixed interval)
+    let next = compute_repaint_strategy(
+        true,
+        false,
+        Some((false, Duration::from_secs(1))),
+        true,
+        Duration::from_millis(100),  // last_write 100ms ago
+        Duration::from_millis(2000), // debounce 2000ms → dirty 剩 1900ms
+        Duration::ZERO,              // schema 0s → 5s remaining
+        Some(Duration::from_millis(1000)),
+        Duration::from_millis(200), // last_repaint 200ms → interval 剩 800ms
+    );
+    let got = next.expect("expected wakeup");
+    assert!(approx_eq(
+        got,
+        Duration::from_millis(800),
+        Duration::from_millis(20)
+    ));
+}
+
+#[test]
+fn fixed_interval_loses_to_toast_when_toast_sooner() {
+    // toast 100ms, interval 1000ms → 取 100ms
+    let next = compute_repaint_strategy(
+        true,
+        false,
+        Some((false, Duration::from_millis(2900))),
+        false,
+        Duration::ZERO,
+        Duration::from_millis(500),
+        Duration::ZERO, // schema 设 0 → 剩余 5s,不抢优先级
+        Some(Duration::from_millis(1000)),
+        Duration::ZERO,
+    );
+    let got = next.expect("expected wakeup");
+    assert!(approx_eq(
+        got,
+        Duration::from_millis(100),
+        Duration::from_millis(20)
+    ));
+}
+
+#[test]
+fn fixed_interval_overdue_takes_priority_over_dirty_within_debounce() {
+    // interval 已过期 → 立即唤醒(覆盖 dirty 还在 debounce 中)
+    let next = compute_repaint_strategy(
+        true,
+        false,
+        None,
+        true,
+        Duration::from_millis(100),
+        Duration::from_millis(500),
+        Duration::ZERO,
+        Some(Duration::from_millis(1000)),
+        Duration::from_millis(2000),
+    );
+    assert_eq!(next, Some(Duration::ZERO));
+}
+
+#[test]
+fn fixed_interval_disabled_when_post_save_pending() {
+    // pending 仍然走 100ms 短轮询,不与 fixed interval 冲突
+    let next = compute_repaint_strategy(
+        true,
+        true,
+        None,
+        false,
+        Duration::ZERO,
+        Duration::from_millis(500),
+        Duration::from_secs(6),
+        Some(Duration::from_millis(1000)),
+        Duration::from_secs(5),
+    );
+    assert_eq!(next, Some(Duration::from_millis(100)));
+}
+
+#[test]
+fn fixed_interval_disabled_when_cjk_pending() {
+    let next = compute_repaint_strategy(
+        false,
+        false,
+        None,
+        false,
+        Duration::ZERO,
+        Duration::from_millis(500),
+        Duration::from_secs(6),
+        Some(Duration::from_millis(1000)),
+        Duration::from_secs(5),
+    );
+    assert_eq!(next, Some(Duration::from_millis(100)));
+}
+
+#[test]
+fn fixed_interval_keeps_idle_alive_when_no_other_signals() {
+    // 没 toast / 没 dirty → 没有 fixed interval 时会落到 schema (5s)
+    // 加 fixed interval = 100ms → 100ms 后唤醒,保持"活"的状态
+    let next = compute_repaint_strategy(
+        true,
+        false,
+        None,
+        false,
+        Duration::ZERO,
+        Duration::from_millis(500),
+        Duration::ZERO, // schema 设 0 → 剩余 5s
+        Some(Duration::from_millis(100)),
+        Duration::ZERO,
+    );
+    let got = next.expect("fixed interval keeps idle alive");
+    assert!(approx_eq(
+        got,
+        Duration::from_millis(100),
+        Duration::from_millis(10)
+    ));
 }
