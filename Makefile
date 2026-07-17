@@ -53,7 +53,7 @@
 # ---- 可调参数(命令行覆盖:make app BUNDLE_NAME=MyApp) ---------------------
 BUNDLE_NAME        ?= Configen
 BUNDLE_ID          ?= io.github.llq-emoji.configen
-BUNDLE_VERSION     ?= 0.2.1
+BUNDLE_VERSION     ?= 0.3.1
 COPYRIGHT          ?= Copyright (c) 2026 llq
 OSX_MIN_VERSION    ?= 10.15
 ICON_ICNS          ?= icon/icon.icns
