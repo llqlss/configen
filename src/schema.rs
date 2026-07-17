@@ -1107,25 +1107,45 @@ fn sanitize_id(raw: &str) -> String {
 }
 
 /// 解析错误:manifest 反序列化失败 / version 不匹配 / 致命 IO.
+/// 每个 variant 都带 `path`,以便错误信息能明确指出是哪个文件出问题
+/// (用户机器上可能同时存在多个 manifest 候选).
 #[derive(Debug, Clone, Error)]
 pub enum ManifestError {
-    #[error("manifest version {found} 与期望 {expected} 不一致")]
-    VersionMismatch { found: u32, expected: u32 },
-    #[error("manifest 反序列化失败:{0}")]
-    Parse(String),
-    #[error("IO 错误:{0}")]
-    Io(String),
+    #[error("manifest ({path}) 版本 {found} 与期望 {expected} 不一致")]
+    VersionMismatch {
+        found: u32,
+        expected: u32,
+        path: PathBuf,
+    },
+    #[error("manifest ({path}) 解析失败:{detail}")]
+    Parse { path: PathBuf, detail: String },
+    #[error("manifest ({path}) IO 失败:{detail}")]
+    Io { path: PathBuf, detail: String },
 }
 
 impl ManifestError {
+    /// 出错的 manifest 文件路径.
+    pub fn path(&self) -> &std::path::Path {
+        match self {
+            ManifestError::VersionMismatch { path, .. } => path,
+            ManifestError::Parse { path, .. } => path,
+            ManifestError::Io { path, .. } => path,
+        }
+    }
+
     /// 给 UI 用的简短描述(<= 1 行).
     pub fn short(&self) -> String {
+        let p = self.path().display().to_string();
         match self {
-            ManifestError::VersionMismatch { found, expected } => {
-                format!("manifest 版本不匹配:{found} (期望 {expected})")
+            ManifestError::VersionMismatch { found, expected, .. } => {
+                format!("manifest ({p}) 版本不匹配:{found} (期望 {expected})")
             }
-            ManifestError::Parse(s) => format!("manifest 解析失败:{s}"),
-            ManifestError::Io(s) => format!("manifest IO 失败:{s}"),
+            ManifestError::Parse { detail, .. } => {
+                format!("manifest ({p}) 解析失败:{detail}")
+            }
+            ManifestError::Io { detail, .. } => {
+                format!("manifest ({p}) IO 失败:{detail}")
+            }
         }
     }
 }

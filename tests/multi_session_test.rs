@@ -194,11 +194,18 @@ fn load_manifest_with_warning_returns_err_for_bad_json() {
 
     assert!(manifest_opt.is_none());
     assert!(loaded_path.is_none(), "解析失败时 loaded_path 应为 None");
-    assert!(warn.is_some(), "损坏的 manifest 应产生警告");
-    let short = warn.unwrap().short();
+    let warn = warn.expect("损坏的 manifest 应产生警告");
+    // 警告应明确指出是哪个文件出问题,避免用户机器上多个 manifest 候选时困惑
+    let bad_path = configen_dir.join("manifest.json");
+    assert_eq!(warn.path(), bad_path, "错误应携带出错的 manifest 路径");
+    let short = warn.short();
     assert!(
         short.contains("解析失败") || short.contains("反序列化"),
         "警告描述应该是解析相关: {short}"
+    );
+    assert!(
+        short.contains(bad_path.to_str().unwrap()),
+        "警告描述应包含出错 manifest 的路径,实际: {short}"
     );
 }
 
@@ -239,10 +246,16 @@ fn load_manifest_with_warning_detects_version_mismatch() {
     assert!(manifest_opt.is_none());
     assert!(loaded_path.is_none(), "版本不匹配时 loaded_path 应为 None");
     let w = warn.expect("version 不匹配应产生警告");
+    let bad_path = configen_dir.join("manifest.json");
+    assert_eq!(w.path(), bad_path, "错误应携带出错的 manifest 路径");
+    let short = w.short();
     assert!(
-        w.short().contains("版本"),
-        "警告描述应提及版本: {}",
-        w.short()
+        short.contains("版本"),
+        "警告描述应提及版本: {short}"
+    );
+    assert!(
+        short.contains(bad_path.to_str().unwrap()),
+        "警告描述应包含出错 manifest 的路径,实际: {short}"
     );
 }
 

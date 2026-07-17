@@ -103,11 +103,29 @@ pub fn load_manifest_with_warning() -> (Option<Manifest>, Option<ManifestError>,
         }
         let raw = match fs::read_to_string(&path) {
             Ok(s) => s,
-            Err(e) => return (None, Some(ManifestError::Io(e.to_string())), None),
+            Err(e) => {
+                return (
+                    None,
+                    Some(ManifestError::Io {
+                        path: path.clone(),
+                        detail: e.to_string(),
+                    }),
+                    None,
+                );
+            }
         };
         let m: Manifest = match serde_json::from_str(&raw) {
             Ok(m) => m,
-            Err(e) => return (None, Some(ManifestError::Parse(e.to_string())), None),
+            Err(e) => {
+                return (
+                    None,
+                    Some(ManifestError::Parse {
+                        path: path.clone(),
+                        detail: e.to_string(),
+                    }),
+                    None,
+                );
+            }
         };
         if m.version != MANIFEST_VERSION {
             return (
@@ -115,6 +133,7 @@ pub fn load_manifest_with_warning() -> (Option<Manifest>, Option<ManifestError>,
                 Some(ManifestError::VersionMismatch {
                     found: m.version,
                     expected: MANIFEST_VERSION,
+                    path: path.clone(),
                 }),
                 None,
             );
@@ -128,12 +147,25 @@ pub fn load_manifest_with_warning() -> (Option<Manifest>, Option<ManifestError>,
 pub fn save_manifest(m: &Manifest, raw_path: &Path) -> std::result::Result<(), ManifestError> {
     let path = expand_tilde(raw_path);
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| ManifestError::Io(e.to_string()))?;
+        fs::create_dir_all(parent).map_err(|e| ManifestError::Io {
+            path: path.clone(),
+            detail: e.to_string(),
+        })?;
     }
-    let raw = serde_json::to_string_pretty(m).map_err(|e| ManifestError::Parse(e.to_string()))?;
+    let raw = serde_json::to_string_pretty(m).map_err(|e| ManifestError::Parse {
+        path: path.clone(),
+        detail: e.to_string(),
+    })?;
     let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, raw.as_bytes()).map_err(|e| ManifestError::Io(e.to_string()))?;
-    fs::rename(&tmp, &path).map_err(|e| ManifestError::Io(e.to_string()))?;
+    // 写失败时报告目标 path(用户关心的是哪个 manifest 文件写失败了,tmp 只是中间产物)
+    fs::write(&tmp, raw.as_bytes()).map_err(|e| ManifestError::Io {
+        path: path.clone(),
+        detail: e.to_string(),
+    })?;
+    fs::rename(&tmp, &path).map_err(|e| ManifestError::Io {
+        path: path.clone(),
+        detail: e.to_string(),
+    })?;
     Ok(())
 }
 
