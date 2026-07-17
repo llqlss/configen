@@ -150,6 +150,17 @@ build-arm64: ## 只构建 arm64 release 二进制
 build-x86_64: ## 只构建 x86_64 release 二进制(Intel Mac 用,跨编译)
 	@$(MAKE) $(X86_BIN)
 
+# 共享 recipe 宏:run-* 共用,把"先关后开"逻辑收敛在一处.
+# macOS `open` 默认在 .app 已运行时只聚焦窗口不重启进程——改了源码跑
+# make run-arm64 会看到的是老进程. 所以先 SIGTERM 关旧实例,等 0.3s 让
+# cleanup 完成,再 open 新的. pkill -x 严格按可执行文件名匹配,无匹配返
+# 回非 0,用 || true 吃掉,让"未运行就启动"也是合法状态.
+define close_and_open_recipe
+	@pkill -x $(BUNDLE_NAME) 2>/dev/null || true
+	@sleep 0.3
+	@open "$1"
+endef
+
 # 共享 recipe 宏:所有架构 .app 都用一份代码(arm64 / x86_64 / universal).
 #   $1 = .app 路径
 #   $2 = 内嵌的二进制路径
@@ -238,14 +249,14 @@ app-universal: ## 双架构 .app + .dmg(单架构发布一站式,推荐分发)
 	@$(MAKE) $(UNIVERSAL_APP)
 	@$(MAKE) CONFIGEN_MANIFEST="$(CONFIGEN_MANIFEST)" $(UNIVERSAL_DMG)
 
-run-arm64: app-arm64 ## 构建 + 启动 arm64 .app
-	@open "$(ARM64_APP)"
+run-arm64: app-arm64 ## 构建 + 关闭旧实例 + 启动 arm64 .app
+	$(call close_and_open_recipe,$(ARM64_APP))
 
-run-x86_64: app-x86_64 ## 构建 + 启动 x86_64 .app
-	@open "$(X86_APP)"
+run-x86_64: app-x86_64 ## 构建 + 关闭旧实例 + 启动 x86_64 .app
+	$(call close_and_open_recipe,$(X86_APP))
 
-run-universal: app-universal ## 构建 + 启动 universal .app
-	@open "$(UNIVERSAL_APP)"
+run-universal: app-universal ## 构建 + 关闭旧实例 + 启动 universal .app
+	$(call close_and_open_recipe,$(UNIVERSAL_APP))"
 
 clean-arm64: ## 删 target/aarch64-apple-darwin/(该 arch 全部产物)
 	@rm -rf $(ARM64_DIR)
