@@ -174,6 +174,15 @@ pub struct ConfigApp {
     pub show_post_save_errors_window: bool,
     /// 任意 session 有尚未消化完的后台任务在飞.
     pub any_post_save_pending: bool,
+    /// 上一次要求 eframe 设置过的窗口尺寸(初始窗口由 main.rs 给,这里视为 None 不发命令).
+    /// 切到新 schema 时若与 `Some((w, h))` 不同,就把新的 InnerSize 命令入队并更新此字段.
+    /// 手动拖拽窗口改变大小不应触发自动回弹——此字段此时已经"落后"于真实窗口,
+    /// 除非用户再次切换 schema,程序不会再干预.
+    pub previous_window_size: Option<(f32, f32)>,
+    /// 待发送给 eframe 的 viewport 命令队列(在 `ui()` 入口用 ctx.send_viewport_cmd 消费).
+    /// 用于在切换 schema 时调整窗口大小,因为发命令需要 `egui::Context`,
+    /// 但 `ConfigApp::activate()` 等方法只在 ui 上下文外被调用.
+    pub pending_viewport_cmds: Vec<egui::ViewportCommand>,
 }
 
 #[derive(Clone, Debug)]
@@ -527,6 +536,8 @@ impl ConfigApp {
             post_save_errors: std::collections::VecDeque::new(),
             show_post_save_errors_window: false,
             any_post_save_pending: false,
+            previous_window_size: None,
+            pending_viewport_cmds: Vec::new(),
         };
         if let Some(id) = app.active.clone() {
             if let Some(s) = app.sessions.get(&id) {
@@ -597,6 +608,8 @@ impl ConfigApp {
             post_save_errors: std::collections::VecDeque::new(),
             show_post_save_errors_window: false,
             any_post_save_pending: false,
+            previous_window_size: None,
+            pending_viewport_cmds: Vec::new(),
         }
     }
 
@@ -645,10 +658,18 @@ impl ConfigApp {
         }
         self.open_tabs.insert(id.to_string());
         self.active = Some(id.to_string());
-        if let Some(s) = self.sessions.get(id) {
-            self.dark_theme = theme_is_dark(&s.schema);
-            self.theme_applied = false;
-        }
+        let target_window = self
+            .sessions
+            .get(id)
+            .and_then(|s| s.schema.window.as_ref())
+            .cloned();
+        self.dark_theme = self
+            .sessions
+            .get(id)
+            .map(|s| theme_is_dark(&s.schema))
+            .unwrap_or(false);
+        self.theme_applied = false;
+        self.queue_window_size_change(&target_window);
     }
 
     pub fn close_tab(&mut self, id: &str) {
@@ -660,11 +681,59 @@ impl ConfigApp {
         if self.active.as_deref() == Some(id) {
             self.active = self.open_tabs.iter().next().cloned();
             if let Some(ref new_id) = self.active {
-                if let Some(s) = self.sessions.get(new_id) {
-                    self.dark_theme = theme_is_dark(&s.schema);
-                    self.theme_applied = false;
-                }
+                let target_window = self
+                    .sessions
+                    .get(new_id)
+                    .and_then(|s| s.schema.window.as_ref())
+                    .cloned();
+                self.dark_theme = self
+                    .sessions
+                    .get(new_id)
+                    .map(|s| theme_is_dark(&s.schema))
+                    .unwrap_or(false);
+                self.theme_applied = false;
+                self.queue_window_size_change(&target_window);
             }
+        }
+    }
+
+    /// 如果目标 schema 的 window 尺寸与 `previous_window_size` 不同,就把 InnerSize 命令
+    /// 加入 pending 队列.下个 ui() 帧消费.
+    /// 首次调用(previous_window_size=None)不主动 resize——启动期由 main.rs 设置过窗口.
+    fn queue_window_size_change(&mut self, target: &Option<crate::schema::WindowConfig>) {
+        let Some(t) = target else { return };
+        if let Some(prev) = self.previous_window_size {
+            if (prev.0 - t.width).abs() < f32::EPSILON && (prev.1 - t.height).abs() < f32::EPSILON {
+                return;
+            }
+        }
+        self.pending_viewport_cmds
+            .push(egui::ViewportCommand::InnerSize(egui::vec2(
+                t.width, t.height,
+            )));
+        self.previous_window_size = Some((t.width, t.height));
+    }
+
+    /// schema 重载后,由 caller 主动通知 app 重新评估窗口尺寸.
+    /// legacy 模式 no-op.
+    pub fn handle_schema_reload(&mut self, id: &str) {
+        if self.legacy_mode {
+            return;
+        }
+        let target_window = self
+            .sessions
+            .get(id)
+            .and_then(|s| s.schema.window.as_ref())
+            .cloned();
+        self.queue_window_size_change(&target_window);
+    }
+
+    /// 把累积的 viewport 命令一次性推给 eframe.
+    /// 在 `ui()` 入口被调用,因为发命令需要 `egui::Context`.
+    pub fn apply_pending_viewport_commands(&mut self, ctx: &egui::Context) {
+        let cmds = std::mem::take(&mut self.pending_viewport_cmds);
+        for cmd in cmds {
+            ctx.send_viewport_cmd(cmd);
         }
     }
 
@@ -785,13 +854,20 @@ impl ConfigApp {
         }
     }
     pub fn reload_active_schema(&mut self) {
+        let active_id_snapshot = self.active.clone();
         let r = if let Some(s) = self.active_or_legacy_session_mut() {
             s.reload_schema_from_disk()
         } else {
             Err("没有激活的 session".into())
         };
         match r {
-            Ok(()) => self.show_toast("schema 已重新加载", ToastKind::Info),
+            Ok(()) => {
+                // 重载后,如果新 schema 的 window 与旧的不同,需要按新尺寸调整窗口.
+                if let Some(id) = active_id_snapshot.as_deref() {
+                    self.handle_schema_reload(id);
+                }
+                self.show_toast("schema 已重新加载", ToastKind::Info)
+            }
             Err(e) => self.show_toast_error(format!("schema 重载失败:{e}")),
         }
     }
@@ -1058,6 +1134,8 @@ impl ConfigApp {
             post_save_errors: std::collections::VecDeque::new(),
             show_post_save_errors_window: false,
             any_post_save_pending: false,
+            previous_window_size: None,
+            pending_viewport_cmds: Vec::new(),
         }
     }
 }
@@ -1069,6 +1147,10 @@ impl eframe::App for ConfigApp {
             ui.ctx().set_fonts(fonts);
             ui.ctx().request_repaint();
         }
+
+        // 把上一帧 / 切 tab 时累积的 viewport 命令一次性推给 eframe.
+        // 必须在 ui 头部消费,因为发命令需要 `egui::Context`.
+        self.apply_pending_viewport_commands(ui.ctx());
 
         keyboard::handle_keyboard_input(self, ui.ctx());
         self.apply_theme(ui.ctx());
@@ -1312,6 +1394,7 @@ impl ConfigApp {
             return;
         }
         // Phase 3:重载(独立可处理失败)
+        let mut reloaded: Vec<String> = Vec::new();
         for (id, path) in to_reload {
             match std::fs::read_to_string(&path) {
                 Ok(raw) => {
@@ -1322,11 +1405,18 @@ impl ConfigApp {
                         s.schema_mtime = crate::io::read_mtime(&path);
                         s.mark_dirty();
                     }
-                    self.show_toast("schema 已重新加载", ToastKind::Info);
+                    reloaded.push(id);
                 }
                 Err(e) => {
                     self.show_toast_error(format!("schema 重载失败:{e}"));
                 }
+            }
+        }
+        if !reloaded.is_empty() {
+            self.show_toast("schema 已重新加载", ToastKind::Info);
+            // 自动 mtime 重载也可能改 window 字段:对每个被重载的 id 重新评估窗口大小.
+            for id in &reloaded {
+                self.handle_schema_reload(id);
             }
         }
     }

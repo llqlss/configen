@@ -184,6 +184,10 @@ cargo run
 
 `width` 和 `height` 必须是有限数字,有效范围为 `320..=8000`.字段缺失或数值无效时使用 `560 x 460`.
 
+在 **多 session 模式** 下(manifest 注册了多个 schema),`window` 同时控制切换行为:
+在侧栏或顶部 tab 切到对应 schema 后,应用窗口会自动 resize 到该尺寸.
+手动拖拽窗口边界不会触发回弹.
+
 ### `output`
 
 ```json

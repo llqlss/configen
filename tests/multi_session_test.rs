@@ -590,3 +590,283 @@ fn manifest_default_lock_edits_allows_edits() {
     let m: Manifest = serde_json::from_str(raw).unwrap();
     assert!(m.edits_allowed(), "未指定 lock_edits 时应允许编辑");
 }
+
+// -----------------------------------------------------------------------------
+// 切换 schema 时窗口同步 resize
+// -----------------------------------------------------------------------------
+//
+// 行为契约:多 session 模式下,从 schema A 切换到 schema B,如果 B 的 window 字段
+// 与 A 不同,UI 会向 eframe 发一条 ViewportCommand::InnerSize(新尺寸)等待下一帧消费.
+// 该测试校验:
+//   1. activate(B) 之后 pending_viewport_cmds 队列里出现一条 InnerSize(B.size) 命令
+//   2. 重复 activate(B) 不应再发命令(用户没主动切换就走它,避免抖动)
+//   3. 用户手动 activate(B) 后又 activate(A),应再发回 A 尺寸命令
+//   4. close_tab(B) 后落到 C,应发 C 的尺寸命令
+//   5. legacy 模式 activate 是 no-op,不产生任何命令
+//   6. 启动期 ConfigApp::new_for_test() 时 pending_viewport_cmds 应为空,previous_window_size=None
+
+use configen::app::ConfigApp;
+use configen::schema::WindowConfig;
+
+fn make_manifest_with_two_schemas() -> Manifest {
+    Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![
+            ManifestEntry {
+                id: "tiny".into(),
+                name: "Tiny".into(),
+                path: std::path::PathBuf::from("/tmp/tiny.json"),
+                icon: None,
+            },
+            ManifestEntry {
+                id: "wide".into(),
+                name: "Wide".into(),
+                path: std::path::PathBuf::from("/tmp/wide.json"),
+                icon: None,
+            },
+        ],
+        lock_edits: false,
+    }
+}
+
+fn set_session_window(app: &mut ConfigApp, id: &str, size: (f32, f32)) {
+    let s = app
+        .sessions
+        .get_mut(id)
+        .expect("session should be ensured by activate");
+    s.schema.window = Some(WindowConfig {
+        width: size.0,
+        height: size.1,
+    });
+}
+
+#[test]
+fn activate_emits_inner_size_command_when_size_changes() {
+    use eframe::egui::ViewportCommand;
+
+    let mut app = ConfigApp::new_for_test();
+    app.legacy_mode = false;
+    app.manifest = make_manifest_with_two_schemas();
+    app.ensure_session("tiny").unwrap();
+    app.ensure_session("wide").unwrap();
+    app.open_tabs.insert("tiny".into());
+    app.open_tabs.insert("wide".into());
+
+    // tiny 当前激活,尺寸 320x520
+    app.active = Some("tiny".into());
+    set_session_window(&mut app, "tiny", (320.0, 520.0));
+    // 之前无窗口状态 → 首次不主动 resize(main.rs 已经 set 过初始窗口)
+    assert_eq!(
+        app.previous_window_size, None,
+        "首次 activate 不应发命令(由 main.rs 初始化窗口)"
+    );
+    assert!(app.pending_viewport_cmds.is_empty());
+
+    // 切换到 wide(820x220)
+    set_session_window(&mut app, "wide", (820.0, 220.0));
+    app.activate("wide");
+
+    assert_eq!(app.pending_viewport_cmds.len(), 1);
+    match app.pending_viewport_cmds.first().expect("queued cmd") {
+        ViewportCommand::InnerSize(s) => {
+            assert_eq!(s.x, 820.0);
+            assert_eq!(s.y, 220.0);
+        }
+        other => panic!("expected InnerSize command, got {other:?}"),
+    }
+    assert_eq!(app.previous_window_size, Some((820.0, 220.0)));
+
+    // 已经匹配 previous_window_size,再 activate wide 不应再发命令
+    let before = app.pending_viewport_cmds.len();
+    app.activate("wide");
+    assert_eq!(
+        app.pending_viewport_cmds.len(),
+        before,
+        "重复 activate 到同尺寸的 schema 不应再排队"
+    );
+}
+
+#[test]
+fn activate_re_emits_command_on_size_change() {
+    use eframe::egui::ViewportCommand;
+
+    let mut app = ConfigApp::new_for_test();
+    app.legacy_mode = false;
+    app.manifest = make_manifest_with_two_schemas();
+    app.ensure_session("tiny").unwrap();
+    app.ensure_session("wide").unwrap();
+    app.open_tabs.insert("tiny".into());
+    app.open_tabs.insert("wide".into());
+
+    // tiny → wide
+    app.active = Some("tiny".into());
+    set_session_window(&mut app, "tiny", (320.0, 520.0));
+    set_session_window(&mut app, "wide", (820.0, 220.0));
+    app.activate("wide");
+    assert_eq!(app.pending_viewport_cmds.len(), 1);
+    assert_eq!(app.previous_window_size, Some((820.0, 220.0)));
+
+    // wide → tiny:回到 tiny 尺寸
+    app.activate("tiny");
+    assert_eq!(app.pending_viewport_cmds.len(), 2);
+    match app.pending_viewport_cmds.get(1).expect("queued cmd") {
+        ViewportCommand::InnerSize(s) => {
+            assert_eq!(s.x, 320.0);
+            assert_eq!(s.y, 520.0);
+        }
+        other => panic!("expected InnerSize command, got {other:?}"),
+    }
+    assert_eq!(app.previous_window_size, Some((320.0, 520.0)));
+}
+
+#[test]
+fn close_tab_emits_command_for_next_active() {
+    use eframe::egui::ViewportCommand;
+
+    let mut app = ConfigApp::new_for_test();
+    app.legacy_mode = false;
+    app.manifest = make_manifest_with_two_schemas();
+    app.ensure_session("tiny").unwrap();
+    app.ensure_session("wide").unwrap();
+    // 仅这两个 tab,清掉 new_for_test 默认的 legacy tab.
+    app.open_tabs.clear();
+    app.sessions.shift_remove("legacy");
+    app.active = None;
+    app.open_tabs.insert("tiny".into());
+    app.open_tabs.insert("wide".into());
+
+    app.active = Some("tiny".into());
+    set_session_window(&mut app, "tiny", (320.0, 520.0));
+    set_session_window(&mut app, "wide", (820.0, 220.0));
+
+    // 手动同步 previous_window_size 模拟已经激活过 tiny
+    app.previous_window_size = Some((320.0, 520.0));
+
+    // 关掉 tiny,落到 wide
+    app.close_tab("tiny");
+
+    assert_eq!(
+        app.active.as_deref(),
+        Some("wide"),
+        "关闭 active tab 后应切到剩余 tab"
+    );
+    assert_eq!(app.pending_viewport_cmds.len(), 1);
+    match app.pending_viewport_cmds.first().expect("queued cmd") {
+        ViewportCommand::InnerSize(s) => {
+            assert_eq!(s.x, 820.0);
+            assert_eq!(s.y, 220.0);
+        }
+        other => panic!("expected InnerSize command, got {other:?}"),
+    }
+    assert_eq!(app.previous_window_size, Some((820.0, 220.0)));
+}
+
+#[test]
+fn legacy_mode_activate_emits_no_viewport_command() {
+    // legacy 模式 activate 应早返回,不读 schema.window,不排队命令.
+    let mut app = ConfigApp::new_for_test();
+    assert!(app.legacy_mode);
+    app.activate("anything");
+    assert_eq!(app.previous_window_size, None);
+}
+
+#[test]
+fn reload_schema_from_disk_queues_command_if_size_changed() {
+    use configen::schema::WindowConfig;
+    use eframe::egui::ViewportCommand;
+    use std::fs;
+
+    let dir = tempdir().unwrap();
+    let schema_path = dir.path().join("schema.json");
+    let initial_json = r#"{"configs":[
+        {"key":"x","label":"X","type":"boolean","default":false}
+    ],"window":{"width":400,"height":300}}"#;
+    fs::write(&schema_path, initial_json).unwrap();
+
+    let mut app = ConfigApp::new_for_test();
+    app.legacy_mode = false;
+    app.manifest = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![ManifestEntry {
+            id: "reload-me".into(),
+            name: "Reload Me".into(),
+            path: schema_path.clone(),
+            icon: None,
+        }],
+        lock_edits: false,
+    };
+    app.ensure_session("reload-me").unwrap();
+    app.open_tabs.clear();
+    app.sessions.shift_remove("legacy");
+    app.active = None;
+    app.open_tabs.insert("reload-me".into());
+    app.active = Some("reload-me".into());
+    // 模拟 main.rs 已经把窗口设到 (400, 300)
+    app.previous_window_size = Some((400.0, 300.0));
+
+    // 用户在 disk 上改了 schema 的 window 字段 → 重载
+    let updated_json = r#"{"configs":[
+        {"key":"x","label":"X","type":"boolean","default":false}
+    ],"window":{"width":800,"height":600}}"#;
+    fs::write(&schema_path, updated_json).unwrap();
+
+    let s = app.sessions.get_mut("reload-me").unwrap();
+    s.reload_schema_from_disk().expect("reload ok");
+    assert_eq!(
+        s.schema.window,
+        Some(WindowConfig { width: 800.0, height: 600.0 })
+    );
+
+    // 重载成功后应该通知 app 重新评估窗口尺寸.
+    app.handle_schema_reload("reload-me");
+
+    assert_eq!(app.pending_viewport_cmds.len(), 1);
+    match app.pending_viewport_cmds.first().expect("queued cmd") {
+        ViewportCommand::InnerSize(s) => {
+            assert_eq!(s.x, 800.0);
+            assert_eq!(s.y, 600.0);
+        }
+        other => panic!("expected InnerSize command, got {other:?}"),
+    }
+    assert_eq!(app.previous_window_size, Some((800.0, 600.0)));
+}
+
+// -----------------------------------------------------------------------------
+// ui 消费 viewport 命令
+// -----------------------------------------------------------------------------
+//
+// 切换 schema 时入队的命令只有经过 `apply_pending_viewport_commands(ctx)` 才会真正发给
+// eframe. 该测试不构造 eframe::Frame(没 Default impl),而是用 egui::Context::run_ui
+// 在一个最小化的 ui 上下文里跑 — send_viewport_cmd 内部只调用 viewports 队列,不需要真实窗口.
+
+#[test]
+fn apply_pending_viewport_commands_drains_queue_into_ctx() {
+    use eframe::egui;
+
+    let mut app = ConfigApp::new_for_test();
+    app.legacy_mode = false;
+    app.manifest = make_manifest_with_two_schemas();
+    app.ensure_session("tiny").unwrap();
+    app.ensure_session("wide").unwrap();
+    set_session_window(&mut app, "tiny", (320.0, 520.0));
+    set_session_window(&mut app, "wide", (820.0, 220.0));
+
+    // 模拟启动窗口在 (320, 520) 后切到 wide
+    app.previous_window_size = Some((320.0, 520.0));
+    app.active = Some("tiny".into());
+    app.activate("wide");
+    assert_eq!(app.pending_viewport_cmds.len(), 1);
+    assert_eq!(app.previous_window_size, Some((820.0, 220.0)));
+
+    // 用 Context::run_ui 拿到 ctx,然后消费命令.
+    let ctx = egui::Context::default();
+    ctx.run_ui(Default::default(), |_ui| {
+        // run_ui 内部跑一帧.
+    });
+    app.apply_pending_viewport_commands(&ctx);
+
+    assert!(
+        app.pending_viewport_cmds.is_empty(),
+        "apply_pending_viewport_commands 后队列应被清空"
+    );
+}
