@@ -624,9 +624,15 @@ make app-universal
 
 # universal .app + .dmg
 make release
+
+# 把某个 manifest 烘进 .app/Contents/Info.plist 的 LSEnvironment,让双击启动时优先用它
+# (而不是默认的 ~/configen/manifest.json). 空字符串或不传 = 与现状完全一致.
+make app-arm64 CONFIGEN_MANIFEST=/Users/example/configen/manifest.json
 ```
 
 `make app` 使用 cargo-bundle 生成 host 架构应用.`make app-universal` 分别构建 arm64 / x86_64 二进制,使用 `lipo` 合并,再生成统一的 app bundle.
+
+`CONFIGEN_MANIFEST` 借助 macOS 的 `LSEnvironment` 机制生效:Finder 双击或 `open` 启动 `.app` 时,`launchd` 读取 `Info.plist` 的 `LSEnvironment` 字典注入到子进程 env,Rust 端 `default_manifest_paths()` 把它作为最高优先级. 应用运行时若该路径不存在,会继续走 home/cwd 回退,与未设置 env 时完全一致.
 
 ## 工程文档
 

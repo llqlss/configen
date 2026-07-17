@@ -43,6 +43,8 @@ jobs:
         run: cargo install cargo-bundle --locked
       - name: Build .app
         run: make app
+      - name: Self-test Info.plist generator
+        run: python3 scripts/write_info_plist.py --self-test
       - name: Upload .app artifact
         uses: actions/upload-artifact@v4
         with:

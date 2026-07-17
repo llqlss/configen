@@ -57,6 +57,9 @@ BUNDLE_VERSION     ?= 0.3.1
 COPYRIGHT          ?= Copyright (c) 2026 llq
 OSX_MIN_VERSION    ?= 10.15
 ICON_ICNS          ?= icon/icon.icns
+# 烘进 .app/Contents/Info.plist 的 LSEnvironment:非空时让 launchd 把该路径注入到
+# 双击/启动进程,作为 manifest 查找的最高优先级. 空 = 现状(走 ~/configen/manifest.json).
+CONFIGEN_MANIFEST  ?=
 
 # ---- 性能旋钮(命令行覆盖:make app CARGO_PROFILE=release) --------------------
 #   CARGO_PROFILE   用哪个 profile(默认 release-dev=快档;分发时可改 release=体积优先)
@@ -241,6 +244,7 @@ define build_app_recipe
 	@cp $(ICON_ICNS) $1/Contents/Resources/icon.icns
 	@BUNDLE_NAME="$(BUNDLE_NAME)" BUNDLE_ID="$(BUNDLE_ID)" BUNDLE_VERSION="$(BUNDLE_VERSION)" \
 	  BUNDLE_BUILD="$(BUNDLE_BUILD)" OSX_MIN_VERSION="$(OSX_MIN_VERSION)" COPYRIGHT="$(COPYRIGHT)" \
+	  CONFIGEN_MANIFEST="$(CONFIGEN_MANIFEST)" \
 	  python3 scripts/write_info_plist.py $1/Contents/Info.plist
 	@chmod +x $1/Contents/MacOS/$(BUNDLE_NAME)
 	@echo ">> ad-hoc codesign(让 .app 在 Apple Silicon 上无障碍启动)..."

@@ -11,6 +11,7 @@
 #   BUNDLE_BUILD      CFBundleVersion(发布构建号)
 #   OSX_MIN_VERSION   LSMinimumSystemVersion
 #   COPYRIGHT         NSHumanReadableCopyright
+#   CONFIGEN_MANIFEST 非空时写入 LSEnvironment 让 launchd 注入到双击/启动进程
 #
 # plistlib 负责 XML 编码和转义,避免手工拼接 plist 产生无效包元数据.
 import os
@@ -23,14 +24,8 @@ def get(name: str, default: str = "") -> str:
     return v if v is not None else default
 
 
-def main() -> int:
-    if len(sys.argv) != 2:
-        print(f"用法: {sys.argv[0]} <output_path>", file=sys.stderr)
-        return 2
-
-    out_path = sys.argv[1]
-    os.makedirs(os.path.dirname(out_path), exist_ok=True)
-
+def build_plist() -> dict:
+    """构造 plist dict. 可注入 LSEnvironment(若 CONFIGEN_MANIFEST 非空)."""
     plist = {
         "CFBundleDevelopmentRegion":     "English",
         "CFBundleDisplayName":           get("BUNDLE_NAME"),
@@ -49,6 +44,90 @@ def main() -> int:
         "NSPrincipalClass":              "NSApplication",
     }
 
+    # 烘 manifest 路径进 .app:CONFIGEN_MANIFEST 非空(且不只是空白)时写 LSEnvironment,
+    # 让 launchd 在 Finder 双击 / open .app 时把 env 注入子进程. 空字符串 / 未设 = 不写,等价于现状.
+    configen_manifest = get("CONFIGEN_MANIFEST").strip()
+    if configen_manifest:
+        plist["LSEnvironment"] = {"CONFIGEN_MANIFEST": configen_manifest}
+
+    return plist
+
+
+def selftest() -> int:
+    """不落盘的回归校验:3 个 case 覆盖注入 / 未注入 / 全空白. 失败返回非零退出码."""
+
+    # 隔离外部 env:本地开发者可能在 shell 里预存了 CONFIGEN_MANIFEST,
+    # 这会让"未设"case 误失败,所以进入循环前先清干净.
+    os.environ.pop("CONFIGEN_MANIFEST", None)
+
+    cases = [
+        # (env 覆盖字典, 期望行为描述, 断言函数)
+        (
+            {"CONFIGEN_MANIFEST": "/tmp/x/manifest.json", "BUNDLE_NAME": "T"},
+            "CONFIGEN_MANIFEST 非空 -> LSEnvironment 注入且值一致",
+            lambda p: p.get("LSEnvironment", {}).get("CONFIGEN_MANIFEST") == "/tmp/x/manifest.json",
+        ),
+        (
+            {"BUNDLE_NAME": "T"},  # 不传 CONFIGEN_MANIFEST
+            "CONFIGEN_MANIFEST 未设 -> 不出现 LSEnvironment 键",
+            lambda p: "LSEnvironment" not in p,
+        ),
+        (
+            {"CONFIGEN_MANIFEST": "   ", "BUNDLE_NAME": "T"},  # 全空白,等同未设
+            "CONFIGEN_MANIFEST 全空白 -> 不出现 LSEnvironment 键",
+            lambda p: "LSEnvironment" not in p,
+        ),
+    ]
+
+    failed = 0
+    for env_overrides, desc, check in cases:
+        # 直调用 build_plist() 而不落盘,避免 CI 对临时目录的依赖
+        saved = {k: os.environ.get(k) for k in env_overrides}
+        try:
+            os.environ.update({k: v for k, v in env_overrides.items()})
+            plist = build_plist()
+        finally:
+            # 还原 env(包括删除原未设的键)
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+        if check(plist):
+            print(f"✓ {desc}")
+        else:
+            print(f"✗ {desc}", file=sys.stderr)
+            print(f"  实际 plist: {plist!r}", file=sys.stderr)
+            failed += 1
+
+    # 额外:序列化往返确认 XML 编码无误(用干净 env,跟 LSEnvironment 行为正交)
+    for k in ("CONFIGEN_MANIFEST",):
+        os.environ.pop(k, None)
+    raw = plistlib.dumps(build_plist())
+    plistlib.loads(raw)
+    print("✓ plistlib dumps/loads 序列化往返无误")
+
+    if failed:
+        print(f"\n✗ FAILED ({failed}/{len(cases)})", file=sys.stderr)
+        return 1
+    print(f"\n✓ LSEnvironment 注入:全部 {len(cases)} 个 case 通过")
+    return 0
+
+
+def main() -> int:
+    if len(sys.argv) == 2 and sys.argv[1] == "--self-test":
+        return selftest()
+
+    if len(sys.argv) != 2:
+        print(f"用法: {sys.argv[0]} <output_path>", file=sys.stderr)
+        print(f"  或 {sys.argv[0]} --self-test  跑内置回归校验", file=sys.stderr)
+        return 2
+
+    out_path = sys.argv[1]
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+
+    plist = build_plist()
     with open(out_path, "wb") as f:
         plistlib.dump(plist, f)
     print(f"✓ Info.plist: {out_path}")
