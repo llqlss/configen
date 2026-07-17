@@ -898,12 +898,12 @@ mod manifest_io_tests {
         let dir = fresh_dir();
         let env_path = dir.path().join("manifest.json");
         let original = std::env::var("CONFIGEN_MANIFEST").ok();
-        std::env::set_var("CONFIGEN_MANIFEST", &env_path);
+        unsafe { std::env::set_var("CONFIGEN_MANIFEST", &env_path); }
         let paths = default_manifest_paths();
         if let Some(v) = original {
-            std::env::set_var("CONFIGEN_MANIFEST", v);
+            unsafe { std::env::set_var("CONFIGEN_MANIFEST", v); }
         } else {
-            std::env::remove_var("CONFIGEN_MANIFEST");
+            unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
         }
         assert_eq!(
             paths[0], env_path,
@@ -926,8 +926,8 @@ mod manifest_io_tests {
         let original_home = std::env::var("HOME").ok();
         let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
         let original_cwd = std::env::current_dir().unwrap();
-        std::env::set_var("CONFIGEN_MANIFEST", &env_path);
-        std::env::set_var("HOME", dir.path().join("fake-home"));
+        unsafe { std::env::set_var("CONFIGEN_MANIFEST", &env_path); }
+        unsafe { std::env::set_var("HOME", dir.path().join("fake-home")); }
         std::env::set_current_dir(&work_dir).unwrap();
         // work_dir 下不放 configen-manifest.json,确保 cwd 这一支不会命中
 
@@ -935,14 +935,14 @@ mod manifest_io_tests {
 
         std::env::set_current_dir(&original_cwd).unwrap();
         if let Some(v) = original_home {
-            std::env::set_var("HOME", v);
+            unsafe { std::env::set_var("HOME", v); }
         } else {
-            std::env::remove_var("HOME");
+            unsafe { std::env::remove_var("HOME"); }
         }
         if let Some(v) = original_env {
-            std::env::set_var("CONFIGEN_MANIFEST", v);
+            unsafe { std::env::set_var("CONFIGEN_MANIFEST", v); }
         } else {
-            std::env::remove_var("CONFIGEN_MANIFEST");
+            unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
         }
 
         assert!(err.is_none(), "load 不应有错误,实际: {:?}", err);
@@ -955,12 +955,12 @@ mod manifest_io_tests {
         let dir = fresh_dir();
         let env_path = dir.path().join("manifest.json");
         let original = std::env::var("CONFIGEN_MANIFEST").ok();
-        std::env::set_var("CONFIGEN_MANIFEST", &env_path);
+        unsafe { std::env::set_var("CONFIGEN_MANIFEST", &env_path); }
         let p = primary_manifest_path();
         if let Some(v) = original {
-            std::env::set_var("CONFIGEN_MANIFEST", v);
+            unsafe { std::env::set_var("CONFIGEN_MANIFEST", v); }
         } else {
-            std::env::remove_var("CONFIGEN_MANIFEST");
+            unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
         }
         assert_eq!(p, env_path);
     }
@@ -968,10 +968,10 @@ mod manifest_io_tests {
     #[test]
     fn manifest_env_var_unset_falls_back_to_home() {
         let original = std::env::var("CONFIGEN_MANIFEST").ok();
-        std::env::remove_var("CONFIGEN_MANIFEST");
+        unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
         let paths = default_manifest_paths();
         if let Some(v) = original {
-            std::env::set_var("CONFIGEN_MANIFEST", v);
+            unsafe { std::env::set_var("CONFIGEN_MANIFEST", v); }
         }
         let home = UserDirs::new()
             .map(|u| u.home_dir().to_path_buf())

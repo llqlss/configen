@@ -130,12 +130,12 @@ fn load_manifest_with_warning_returns_none_when_no_file() {
     // 这个 test 不能直接控制 default_manifest_paths,只能通过环境影响.
     // 我们改 HOME 到临时目录,保证 ~/configen/manifest.json 不存在.
     let original_home = std::env::var("HOME").ok();
-        std::env::set_var("HOME", dir.path());
+        unsafe { std::env::set_var("HOME", dir.path()); }
     let (manifest_opt, warn) = load_manifest_with_warning();
     if let Some(v) = original_home {
-            std::env::set_var("HOME", v);
+            unsafe { std::env::set_var("HOME", v); }
     } else {
-        std::env::remove_var("HOME");
+        unsafe { std::env::remove_var("HOME"); }
     }
     assert!(manifest_opt.is_none(), "应返回 None 表示未找到");
     assert!(warn.is_none(), "未找到文件不应产生警告");
@@ -154,12 +154,12 @@ fn load_manifest_with_warning_returns_err_for_bad_json() {
     .unwrap();
 
     let original_home = std::env::var("HOME").ok();
-        std::env::set_var("HOME", dir.path());
+        unsafe { std::env::set_var("HOME", dir.path()); }
     let (manifest_opt, warn) = load_manifest_with_warning();
     if let Some(v) = original_home {
-            std::env::set_var("HOME", v);
+            unsafe { std::env::set_var("HOME", v); }
     } else {
-        std::env::remove_var("HOME");
+        unsafe { std::env::remove_var("HOME"); }
     }
     assert!(manifest_opt.is_none());
     assert!(warn.is_some(), "损坏的 manifest 应产生警告");
@@ -182,12 +182,12 @@ fn load_manifest_with_warning_detects_version_mismatch() {
     .unwrap();
 
     let original_home = std::env::var("HOME").ok();
-        std::env::set_var("HOME", dir.path());
+        unsafe { std::env::set_var("HOME", dir.path()); }
     let (manifest_opt, warn) = load_manifest_with_warning();
     if let Some(v) = original_home {
-            std::env::set_var("HOME", v);
+            unsafe { std::env::set_var("HOME", v); }
     } else {
-        std::env::remove_var("HOME");
+        unsafe { std::env::remove_var("HOME"); }
     }
     assert!(manifest_opt.is_none());
     let w = warn.expect("version 不匹配应产生警告");

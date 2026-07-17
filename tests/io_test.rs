@@ -116,22 +116,22 @@ fn load_schema_uses_default_when_no_file() {
     let work_dir = tempdir().unwrap();
     let original_home = std::env::var("HOME").ok();
     let original_schema = std::env::var("CONFIGEN_SCHEMA").ok();
-    std::env::set_var("HOME", home_dir.path());
-    std::env::set_var("CONFIGEN_SCHEMA", work_dir.path().join("nope.json"));
+    unsafe { std::env::set_var("HOME", home_dir.path()); }
+    unsafe { std::env::set_var("CONFIGEN_SCHEMA", work_dir.path().join("nope.json")); }
     let original_cwd = std::env::current_dir().unwrap();
     std::env::set_current_dir(work_dir.path()).unwrap();
     let (schema, source) = load_schema();
     std::env::set_current_dir(original_cwd).unwrap();
     // 恢复
     if let Some(v) = original_home {
-        std::env::set_var("HOME", v);
+        unsafe { std::env::set_var("HOME", v); }
     } else {
-        std::env::remove_var("HOME");
+        unsafe { std::env::remove_var("HOME"); }
     }
     if let Some(v) = original_schema {
-        std::env::set_var("CONFIGEN_SCHEMA", v);
+        unsafe { std::env::set_var("CONFIGEN_SCHEMA", v); }
     } else {
-        std::env::remove_var("CONFIGEN_SCHEMA");
+        unsafe { std::env::remove_var("CONFIGEN_SCHEMA"); }
     }
 
     assert!(matches!(source, SchemaSource::Builtin));
@@ -153,12 +153,12 @@ fn load_schema_picks_env_var_path() {
     )
     .unwrap();
     let original = std::env::var("CONFIGEN_SCHEMA").ok();
-    std::env::set_var("CONFIGEN_SCHEMA", &p);
+    unsafe { std::env::set_var("CONFIGEN_SCHEMA", &p); }
     let (schema, source) = load_schema();
     if let Some(v) = original {
-        std::env::set_var("CONFIGEN_SCHEMA", v);
+        unsafe { std::env::set_var("CONFIGEN_SCHEMA", v); }
     } else {
-        std::env::remove_var("CONFIGEN_SCHEMA");
+        unsafe { std::env::remove_var("CONFIGEN_SCHEMA"); }
     }
     assert!(matches!(source, SchemaSource::File(_)));
     assert_eq!(schema.configs[0].key, "k");
@@ -387,12 +387,12 @@ fn load_schema_with_warning_returns_parse_warning_for_bad_json() {
     )
     .unwrap();
     let original = std::env::var("CONFIGEN_SCHEMA").ok();
-    std::env::set_var("CONFIGEN_SCHEMA", &p);
+    unsafe { std::env::set_var("CONFIGEN_SCHEMA", &p); }
     let (schema, source, warning) = load_schema_with_warning();
     if let Some(v) = original {
-        std::env::set_var("CONFIGEN_SCHEMA", v);
+        unsafe { std::env::set_var("CONFIGEN_SCHEMA", v); }
     } else {
-        std::env::remove_var("CONFIGEN_SCHEMA");
+        unsafe { std::env::remove_var("CONFIGEN_SCHEMA"); }
     }
     // 应该 fallback 到 default_schema
     assert_eq!(schema.configs.len(), default_schema().configs.len());
@@ -415,12 +415,12 @@ fn load_schema_with_warning_returns_none_warning_for_valid_json() {
     )
     .unwrap();
     let original = std::env::var("CONFIGEN_SCHEMA").ok();
-    std::env::set_var("CONFIGEN_SCHEMA", &p);
+    unsafe { std::env::set_var("CONFIGEN_SCHEMA", &p); }
     let (_schema, source, warning) = load_schema_with_warning();
     if let Some(v) = original {
-        std::env::set_var("CONFIGEN_SCHEMA", v);
+        unsafe { std::env::set_var("CONFIGEN_SCHEMA", v); }
     } else {
-        std::env::remove_var("CONFIGEN_SCHEMA");
+        unsafe { std::env::remove_var("CONFIGEN_SCHEMA"); }
     }
     assert!(matches!(source, SchemaSource::File(_)));
     assert!(warning.is_none(), "合法 JSON 不应产生告警");
@@ -433,21 +433,21 @@ fn load_schema_with_warning_returns_none_warning_when_no_file() {
     let work_dir = tempdir().unwrap();
     let original_home = std::env::var("HOME").ok();
     let original_schema = std::env::var("CONFIGEN_SCHEMA").ok();
-    std::env::set_var("HOME", home_dir.path());
-    std::env::set_var("CONFIGEN_SCHEMA", work_dir.path().join("nope.json"));
+    unsafe { std::env::set_var("HOME", home_dir.path()); }
+    unsafe { std::env::set_var("CONFIGEN_SCHEMA", work_dir.path().join("nope.json")); }
     let original_cwd = std::env::current_dir().unwrap();
     std::env::set_current_dir(work_dir.path()).unwrap();
     let (_schema, source, warning) = load_schema_with_warning();
     std::env::set_current_dir(original_cwd).unwrap();
     if let Some(v) = original_home {
-        std::env::set_var("HOME", v);
+        unsafe { std::env::set_var("HOME", v); }
     } else {
-        std::env::remove_var("HOME");
+        unsafe { std::env::remove_var("HOME"); }
     }
     if let Some(v) = original_schema {
-        std::env::set_var("CONFIGEN_SCHEMA", v);
+        unsafe { std::env::set_var("CONFIGEN_SCHEMA", v); }
     } else {
-        std::env::remove_var("CONFIGEN_SCHEMA");
+        unsafe { std::env::remove_var("CONFIGEN_SCHEMA"); }
     }
     assert!(matches!(source, SchemaSource::Builtin));
     // 没找到文件时不弹窗(首次运行的正常路径,不打扰用户)
@@ -905,12 +905,12 @@ fn shell_mode_expands_tilde() {
     };
     // 设 HOME=tempdir 让 $HOME 落在 tempdir 下
     let original_home = std::env::var("HOME").ok();
-    std::env::set_var("HOME", dir.path());
+    unsafe { std::env::set_var("HOME", dir.path()); }
     let r = run_post_save(&cfg, Path::new("/tmp/x.json"));
     if let Some(v) = original_home {
-        std::env::set_var("HOME", v);
+        unsafe { std::env::set_var("HOME", v); }
     } else {
-        std::env::remove_var("HOME");
+        unsafe { std::env::remove_var("HOME"); }
     }
     assert!(r[0].is_ok(), "shell 命令应成功");
     assert!(log.is_file(), "文件应被 cp 到 {log:?}");
