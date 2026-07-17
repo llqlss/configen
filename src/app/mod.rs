@@ -1223,10 +1223,14 @@ impl eframe::App for ConfigApp {
             });
 
         // 多 session 模式:绘制左侧栏 + 顶部 tab.
-        // legacy 模式 / manifest 空:跳过侧栏,tab 不可见.
-        if !self.legacy_mode && !self.manifest.schemas.is_empty() {
+        // sidebar 在 legacy 模式之外总是渲染:即使 schemas 为空,
+        // 顶部 + 按钮也必须可见,否则用户陷入"中央提示说点左侧,
+        // 但左侧不存在"的死锁. tab_bar 仅在有 schemas 时渲染(空时省掉 32px 空白).
+        if !self.legacy_mode {
             sidebar::render_sidebar(self, ui);
-            tab_bar::render_tab_bar(self, ui);
+            if !self.manifest.schemas.is_empty() {
+                tab_bar::render_tab_bar(self, ui);
+            }
         }
 
         egui::CentralPanel::default().show(ui, |ui| {

@@ -863,3 +863,21 @@ fn manifest_example_demonstrates_workspace_overrides() {
         "manifest.example.json 必须演示 repaint_interval_ms 字段(全局固定重绘)"
     );
 }
+
+// =============================================================================
+// Sidebar 死锁 bug 回归:manifest 模式下空 schemas 也必须渲染 sidebar
+// =============================================================================
+
+const MOD_SOURCE: &str = include_str!("../src/app/mod.rs");
+
+#[test]
+fn sidebar_renders_when_schemas_empty_in_manifest_mode() {
+    // 反向断言:防止后续重构重新引入"schemas 空就不渲染 sidebar"的 bug.
+    // 关键模式:sidebar::render_sidebar 在 legacy_mode=false 分支内,不能被 schemas.is_empty() 守卫
+    assert!(
+        !MOD_SOURCE.contains(
+            "!self.legacy_mode && !self.manifest.schemas.is_empty()"
+        ),
+        "sidebar 必须在 manifest 模式下无条件渲染,schemas 为空不再跳过 (会导致死锁:中央提示说点左侧,但左侧不存在)"
+    );
+}

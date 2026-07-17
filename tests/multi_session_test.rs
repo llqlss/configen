@@ -1127,6 +1127,58 @@ fn manifest_legacy_without_three_fields_parses_with_none() {
     assert_eq!(m.repaint_interval_ms, None);
 }
 
+// =============================================================================
+// 空 manifest 不会误判为 legacy 模式 — sidebar 死锁 bug 修复回归
+// =============================================================================
+
+#[test]
+fn manifest_with_empty_schemas_does_not_enter_legacy_mode() {
+    // 场景:manifest 文件存在但 schemas=[]
+    // 旧 bug:ConfigApp 启动时会进入 legacy 模式 → sidebar 不渲染 → + 按钮消失
+    // 修复:load_manifest_with_warning 应该返回 (Some(empty), None, Some(path))
+    //      → ConfigApp 拿到 loaded_path = Some → 进 manifest 模式,sidebar 总是渲染
+    let dir = tempdir().unwrap();
+    let fake_home = dir.path().join("fake-home");
+    std::fs::create_dir_all(&fake_home).unwrap();
+    let configen_dir = fake_home.join("configen");
+    std::fs::create_dir_all(&configen_dir).unwrap();
+    // 写一个 schemas=[] 的合法 manifest
+    std::fs::write(
+        configen_dir.join("manifest.json"),
+        r#"{"version":1,"schemas":[]}"#,
+    )
+    .unwrap();
+
+    let original_home = std::env::var("HOME").ok();
+    let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
+    let original_cwd = std::env::current_dir().unwrap();
+    unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
+    unsafe { std::env::set_var("HOME", &fake_home); }
+    std::env::set_current_dir(dir.path()).unwrap();
+
+    let (loaded, warn, loaded_path) = load_manifest_with_warning();
+
+    std::env::set_current_dir(&original_cwd).unwrap();
+    if let Some(v) = original_home {
+        unsafe { std::env::set_var("HOME", v); }
+    } else {
+        unsafe { std::env::remove_var("HOME"); }
+    }
+    if let Some(v) = original_env {
+        unsafe { std::env::set_var("CONFIGEN_MANIFEST", v); }
+    } else {
+        unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
+    }
+
+    // manifest 加载成功,即使 schemas=[] 也应该返回 Some + 有效路径
+    assert!(warn.is_none(), "空 schemas 不应产生告警,实际: {:?}", warn);
+    let loaded = loaded.expect("空 schemas 的合法 manifest 应被加载");
+    assert!(loaded.schemas.is_empty(), "应保持空 schemas");
+    let loaded_path = loaded_path.expect("加载成功的 manifest 应返回路径,供 ConfigApp 进入 manifest 模式");
+    assert!(loaded_path.is_file(), "loaded_path 应指向真实文件");
+    // 拿到 loaded_path = Some,ConfigApp 启动时就会进 manifest 模式 → sidebar 总是渲染
+}
+
 #[test]
 fn config_app_manifest_carries_three_new_fields() {
     use configen::app::ConfigApp;
