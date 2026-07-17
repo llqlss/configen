@@ -24,6 +24,13 @@ fn print_help() {
     println!("  3. 可执行文件同目录的 schema.json");
     println!("  4. ~/configen/schema.json");
     println!();
+    println!("manifest.json 按相同的 4 级顺序查找(CONFIGEN_MANIFEST 优先):");
+    println!("  1. $CONFIGEN_MANIFEST");
+    println!("  2. 当前目录的 manifest.json");
+    println!("  3. 可执行文件同目录的 manifest.json");
+    println!("  4. ~/configen/manifest.json");
+    println!("  未找到 → 走 legacy 单 schema 模式,不创建空 manifest.");
+    println!();
     println!("快捷键: ? (在应用内打开帮助)");
 }
 

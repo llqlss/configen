@@ -968,8 +968,9 @@ pub type SchemaId = String;
 /// 当前 manifest 文件格式版本.读取到不识别的 version → io 层拒绝并告警.
 pub const MANIFEST_VERSION: u32 = 1;
 
-/// 默认 manifest 路径(优先):`~/configen/manifest.json`.
-/// 工作目录下的 `./configen-manifest.json` 作为开发期覆写.
+/// 默认 manifest 路径查找(跟 schema 的 4 级对称):
+/// 1. `$CONFIGEN_MANIFEST` 2. `<cwd>/manifest.json` 3. `<exe_dir>/manifest.json` 4. `~/configen/manifest.json`
+/// 写到"读到哪的路径",全未找到不创建,直接走 legacy 单 schema 模式.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ManifestEntry {
     /// 稳定 id,用于 sessions / open_tabs 的键.
