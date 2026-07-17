@@ -598,7 +598,7 @@ egui 默认只在收到输入事件时才重绘.但有些 UI(状态栏时钟、�
 | 格式化 | `cargo fmt` |
 | 单线程运行测试 | `cargo test -- --test-threads=1` |
 | 完整开发检查 | `make dev` |
-| 构建并打开单架构 app | `make run-app` |
+| 构建并打开单架构 app | `make run-$(uname -m)` |
 | 查看全部 Makefile 目标 | `make help` |
 
 `.cargo/config.toml` 使用 sccache 缓存编译结果,并在 macOS 上通过 clang 驱动 lld 链接.本机开发需要:
@@ -609,44 +609,34 @@ brew install sccache lld
 
 ### macOS 打包
 
-```bash
-# 单架构开发包
-make app
+`make app-{arch}` 一站式产 .app + .dmg(用 `scripts/write_info_plist.py`,Info.plist 可控,可烘 `CONFIGEN_MANIFEST`).`make build-{arch}` 只产二进制不产 .app;`make run-{arch}` 构建后启动.三系列 + 三架构共 9 个核心命令.
 
-# Apple Silicon
+```bash
+# Apple Silicon(本机最常见,推荐给 M 系列 Mac)
 make app-arm64
 
 # Intel Mac
 make app-x86_64
 
-# 同时支持 Apple Silicon 和 Intel
+# 同时支持 Apple Silicon 与 Intel(发布产物)
 make app-universal
 
-# universal .app + .dmg
-make release
+# 只编译二进制 / 构建后启动
+make build-arm64
+make run-universal   # = open target/universal/bundle/osx/Configen.app
 
-# 把某个 manifest 烘进 .app/Contents/Info.plist 的 LSEnvironment,让双击启动时优先用它
-# (而不是默认的 ~/configen/manifest.json). 空字符串或不传 = 与现状完全一致.
-make app-arm64 CONFIGEN_MANIFEST=/Users/example/configen/manifest.json
-
-# 同样可用 —— dmg-* / release-* 复用对应 app 的 Info.plist:
-make dmg-universal CONFIGEN_MANIFEST=/Users/example/configen/manifest.json
-make release CONFIGEN_MANIFEST=/Users/example/configen/manifest.json
+# 默认产物路径参考 `make help` 或文件规则定义
 ```
 
-`make app` 使用 cargo-bundle 生成 host 架构应用,这条路径**不**走 `scripts/write_info_plist.py`,所以 `make app CONFIGEN_MANIFEST=...` 会被当作无效变量吞掉,不会写进任何 Info.plist. 如需 host arch 单架构烘 manifest,改用 `make app-$(uname -m)`(`uname -m` 在 macOS 上就是 `arm64` 或 `x86_64`).
+#### `CONFIGEN_MANIFEST`(可选):烘 manifest 路径到 .app
 
-### `CONFIGEN_MANIFEST` 各目标支持情况
+```bash
+# 把某个 manifest 烘进 .app/Contents/Info.plist 的 LSEnvironment,
+# 让双击 / open 启动时优先用它(默认空 = 现状,走 ~/configen/manifest.json)
+make app-arm64 CONFIGEN_MANIFEST=/Users/example/configen/manifest.json
+```
 
-| 命令 | 走 `write_info_plist.py`? | `CONFIGEN_MANIFEST=...` 生效? |
-|---|:-:|:-:|
-| `make app` (host arch, cargo-bundle) | ❌ | ❌ **不生效** |
-| `make app-arm64` / `app-x86_64` / `app-universal` | ✅ | ✅ |
-| `make dmg-arm64` / `dmg-x86_64` / `dmg-universal` | ✅ (复用对应 app 的 Info.plist) | ✅ |
-| `make release-arm64` / `release-x86_64` / `release-universal` (`make release` 同) | ✅ | ✅ |
-| `make run-app` / `make run-arm64` / `make run-x86_64` / `make run-universal` | (调用对应 build 目标) | ✅ |
-
-`dmg-*` 通过显式 `CONFIGEN_MANIFEST="$(CONFIGEN_MANIFEST)"` prefix 传给 sub-make,不依赖 GNU make 默认的 `MAKEOVERRIDES` 隐式传递.
+机制:macOS 启动 `.app` 时 `launchd` 读 `Info.plist` 的 `LSEnvironment` 字典注入到子进程 env,Rust 端 `default_manifest_paths()` 把它作为 manifest 查找最高优先级.若该路径不存在,继续走 home/cwd 回退,等价未设置 env.
 
 `CONFIGEN_MANIFEST` 借助 macOS 的 `LSEnvironment` 机制生效:Finder 双击或 `open` 启动 `.app` 时,`launchd` 读取 `Info.plist` 的 `LSEnvironment` 字典注入到子进程 env,Rust 端 `default_manifest_paths()` 把它作为最高优先级. 应用运行时若该路径不存在,会继续走 home/cwd 回退,与未设置 env 时完全一致.
 

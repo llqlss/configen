@@ -39,10 +39,10 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
-      - name: Install cargo-bundle
-        run: cargo install cargo-bundle --locked
-      - name: Build .app
-        run: make app
+      - name: Build .app + .dmg
+        # GitHub runner 是 macos-latest 通常 arm64, uname -m 直接即 host arch;
+        # sed 把历史上的 aarch64 输出归一化到 Makefile target 名 (arm64).
+        run: make app-$(uname -m | sed 's/aarch64/arm64/')
       - name: Self-test Info.plist generator
         run: python3 scripts/write_info_plist.py --self-test
       - name: Upload .app artifact
