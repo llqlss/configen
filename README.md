@@ -628,9 +628,25 @@ make release
 # 把某个 manifest 烘进 .app/Contents/Info.plist 的 LSEnvironment,让双击启动时优先用它
 # (而不是默认的 ~/configen/manifest.json). 空字符串或不传 = 与现状完全一致.
 make app-arm64 CONFIGEN_MANIFEST=/Users/example/configen/manifest.json
+
+# 同样可用 —— dmg-* / release-* 复用对应 app 的 Info.plist:
+make dmg-universal CONFIGEN_MANIFEST=/Users/example/configen/manifest.json
+make release CONFIGEN_MANIFEST=/Users/example/configen/manifest.json
 ```
 
-`make app` 使用 cargo-bundle 生成 host 架构应用.`make app-universal` 分别构建 arm64 / x86_64 二进制,使用 `lipo` 合并,再生成统一的 app bundle.
+`make app` 使用 cargo-bundle 生成 host 架构应用,这条路径**不**走 `scripts/write_info_plist.py`,所以 `make app CONFIGEN_MANIFEST=...` 会被当作无效变量吞掉,不会写进任何 Info.plist. 如需 host arch 单架构烘 manifest,改用 `make app-$(uname -m)`(`uname -m` 在 macOS 上就是 `arm64` 或 `x86_64`).
+
+### `CONFIGEN_MANIFEST` 各目标支持情况
+
+| 命令 | 走 `write_info_plist.py`? | `CONFIGEN_MANIFEST=...` 生效? |
+|---|:-:|:-:|
+| `make app` (host arch, cargo-bundle) | ❌ | ❌ **不生效** |
+| `make app-arm64` / `app-x86_64` / `app-universal` | ✅ | ✅ |
+| `make dmg-arm64` / `dmg-x86_64` / `dmg-universal` | ✅ (复用对应 app 的 Info.plist) | ✅ |
+| `make release-arm64` / `release-x86_64` / `release-universal` (`make release` 同) | ✅ | ✅ |
+| `make run-app` / `make run-arm64` / `make run-x86_64` / `make run-universal` | (调用对应 build 目标) | ✅ |
+
+`dmg-*` 通过显式 `CONFIGEN_MANIFEST="$(CONFIGEN_MANIFEST)"` prefix 传给 sub-make,不依赖 GNU make 默认的 `MAKEOVERRIDES` 隐式传递.
 
 `CONFIGEN_MANIFEST` 借助 macOS 的 `LSEnvironment` 机制生效:Finder 双击或 `open` 启动 `.app` 时,`launchd` 读取 `Info.plist` 的 `LSEnvironment` 字典注入到子进程 env,Rust 端 `default_manifest_paths()` 把它作为最高优先级. 应用运行时若该路径不存在,会继续走 home/cwd 回退,与未设置 env 时完全一致.
 

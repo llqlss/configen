@@ -327,13 +327,18 @@ run-universal: app-universal ## 构建 + 启动 universal .app
 	@open "$(UNIVERSAL_APP)"
 
 dmg-arm64: ## arm64-only .dmg
-	@$(MAKE) $(ARM64_DMG)
+	@$(MAKE) CONFIGEN_MANIFEST="$(CONFIGEN_MANIFEST)" $(ARM64_DMG)
 
 dmg-x86_64: ## x86_64-only .dmg(Intel Mac 单架构安装器)
-	@$(MAKE) $(X86_DMG)
+	@$(MAKE) CONFIGEN_MANIFEST="$(CONFIGEN_MANIFEST)" $(X86_DMG)
 
 dmg-universal: ## 双架构 .dmg(通用安装器,推荐用于发布/分发)
-	@$(MAKE) $(UNIVERSAL_DMG)
+	@$(MAKE) CONFIGEN_MANIFEST="$(CONFIGEN_MANIFEST)" $(UNIVERSAL_DMG)
+
+# 显式 prefix 的原因:dmg-* 走 sub-make,虽然 GNU make 默认通过 MAKEOVERRIDES
+# 把父级命令行 override 传给子 make,但这是隐式行为. 显式写明不依赖默认,
+# 即便 make 版本/标志变了也能稳定工作. make app 不在内——它走 cargo-bundle,
+# 本路线不调 write_info_plist.py,详见 README.
 
 release-arm64: app-arm64 dmg-arm64 ## 一键发布:arm64-only .app + .dmg
 release-x86_64: app-x86_64 dmg-x86_64 ## 一键发布:x86_64-only .app + .dmg
