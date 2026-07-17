@@ -5,6 +5,10 @@ use eframe::egui;
 
 use super::{ConfigApp, ToastKind};
 
+const SIDEBAR_ROW_HEIGHT: f32 = 48.0;
+const SIDEBAR_ROW_HORIZONTAL_PADDING: f32 = 8.0;
+const SIDEBAR_ROW_VERTICAL_PADDING: f32 = 4.0;
+
 /// 渲染侧边栏.必须在 ui() 中调用,且 panel 顺序早于 CentralPanel.
 pub fn render_sidebar(app: &mut ConfigApp, ui: &mut egui::Ui) {
     egui::Panel::left("configen_sidebar")
@@ -43,7 +47,20 @@ pub fn render_sidebar(app: &mut ConfigApp, ui: &mut egui::Ui) {
         });
 }
 
-fn render_entry(app: &mut ConfigApp, ui: &mut egui::Ui, id: &str, name: &str, path: &std::path::Path) {
+fn sidebar_content_rect(row: egui::Rect) -> egui::Rect {
+    row.shrink2(egui::vec2(
+        SIDEBAR_ROW_HORIZONTAL_PADDING,
+        SIDEBAR_ROW_VERTICAL_PADDING,
+    ))
+}
+
+fn render_entry(
+    app: &mut ConfigApp,
+    ui: &mut egui::Ui,
+    id: &str,
+    name: &str,
+    path: &std::path::Path,
+) {
     let active = app.active.as_deref() == Some(id);
     let dirty = app
         .sessions
@@ -58,7 +75,7 @@ fn render_entry(app: &mut ConfigApp, ui: &mut egui::Ui, id: &str, name: &str, pa
     };
     let sub_text = format!("{}", path.display());
 
-    let row_height = 48.0;
+    let row_height = SIDEBAR_ROW_HEIGHT;
     let sense = egui::Sense::click();
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), row_height), sense);
@@ -77,19 +94,31 @@ fn render_entry(app: &mut ConfigApp, ui: &mut egui::Ui, id: &str, name: &str, pa
     } else {
         ui.visuals().text_color()
     };
-    ui.painter().text(
-        rect.left_top() + egui::vec2(8.0, 6.0),
-        egui::Align2::LEFT_TOP,
-        label_text,
-        egui::FontId::default(),
-        name_color,
+
+    // 文字只在高亮行的内容区域内布局.路径过长时由 Label 截断并显示省略号,
+    // 悬停时仍可通过 egui 自动 tooltip 查看完整路径.
+    let content_rect = sidebar_content_rect(rect);
+    let line_height = (content_rect.height() / 2.0).max(1.0);
+    let mut content_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(content_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
     );
-    ui.painter().text(
-        rect.left_top() + egui::vec2(8.0, 26.0),
-        egui::Align2::LEFT_TOP,
-        sub_text,
-        egui::FontId::default(),
-        ui.visuals().weak_text_color(),
+    content_ui.set_clip_rect(content_rect);
+    content_ui.place(
+        egui::Rect::from_min_size(
+            content_rect.min,
+            egui::vec2(content_rect.width(), line_height),
+        ),
+        egui::Label::new(egui::RichText::new(label_text).color(name_color)).truncate(),
+    );
+    content_ui.place(
+        egui::Rect::from_min_size(
+            content_rect.min + egui::vec2(0.0, line_height),
+            egui::vec2(content_rect.width(), content_rect.height() - line_height),
+        ),
+        egui::Label::new(egui::RichText::new(sub_text).color(ui.visuals().weak_text_color()))
+            .truncate(),
     );
 
     if response.clicked() {
@@ -122,4 +151,21 @@ fn render_entry(app: &mut ConfigApp, ui: &mut egui::Ui, id: &str, name: &str, pa
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sidebar_content_rect;
+    use egui::{pos2, vec2, Rect};
+
+    #[test]
+    fn sidebar_content_rect_stays_inside_row_with_horizontal_padding() {
+        let row = Rect::from_min_size(pos2(16.0, 10.0), vec2(368.0, 48.0));
+        let content = sidebar_content_rect(row);
+
+        assert!(content.min.x > row.min.x);
+        assert!(content.max.x < row.max.x);
+        assert_eq!(content.min.y, row.min.y + 4.0);
+        assert_eq!(content.max.y, row.max.y - 4.0);
+    }
 }
