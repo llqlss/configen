@@ -13,7 +13,7 @@ use crate::io::{
 };
 use crate::schema::{
     effective_auto_save_interval_ms, effective_pending_background, effective_pending_text,
-    effective_repaint_interval, effective_success_background, effective_success_text,
+    effective_success_background, effective_success_text,
     expand_tilde, parse_color, ConfigSchema, Manifest, ManifestEntry, ManifestError, OutputConfig,
     SaveMode, SchemaId, SchemaLoadWarning,
 };
@@ -24,6 +24,7 @@ use indexmap::{IndexMap, IndexSet};
 pub fn theme_is_dark(schema: &ConfigSchema) -> bool {
     schema.theme.as_deref() == Some("dark")
 }
+
 use crate::state::{AppState, UndoStack};
 use crate::ui::render_item;
 
@@ -179,6 +180,8 @@ pub struct ConfigApp {
     /// 手动拖拽窗口改变大小不应触发自动回弹——此字段此时已经"落后"于真实窗口,
     /// 除非用户再次切换 schema,程序不会再干预.
     pub previous_window_size: Option<(f32, f32)>,
+    /// 已应用过的窗口标题.
+    pub previous_title: Option<String>,
     /// 待发送给 eframe 的 viewport 命令队列(在 `ui()` 入口用 ctx.send_viewport_cmd 消费).
     /// 用于在切换 schema 时调整窗口大小,因为发命令需要 `egui::Context`,
     /// 但 `ConfigApp::activate()` 等方法只在 ui 上下文外被调用.
@@ -537,13 +540,16 @@ impl ConfigApp {
             show_post_save_errors_window: false,
             any_post_save_pending: false,
             previous_window_size: None,
+            previous_title: None,
             pending_viewport_cmds: Vec::new(),
         };
         if let Some(id) = app.active.clone() {
             if let Some(s) = app.sessions.get(&id) {
-                app.dark_theme = theme_is_dark(&s.schema);
+                app.dark_theme =
+                    crate::schema::theme_is_dark_with_manifest(Some(&app.manifest), &s.schema);
             }
         }
+        app.queue_window_title_change(&app.current_window_title());
         app
     }
 
@@ -553,6 +559,8 @@ impl ConfigApp {
         cjk_loader: CjkFontLoader,
     ) -> Self {
         let (schema, source, schema_load_warning) = load_schema_with_warning();
+        // legacy 模式:self.manifest 是 Manifest::empty() (theme/title/repaint 均为 None),
+        // 等价于 helper 不干预,这里直接走 schema 即可.
         let dark_theme = theme_is_dark(&schema);
         let me_dirty_at_start = schema
             .output
@@ -609,6 +617,7 @@ impl ConfigApp {
             show_post_save_errors_window: false,
             any_post_save_pending: false,
             previous_window_size: None,
+            previous_title: None,
             pending_viewport_cmds: Vec::new(),
         }
     }
@@ -666,10 +675,13 @@ impl ConfigApp {
         self.dark_theme = self
             .sessions
             .get(id)
-            .map(|s| theme_is_dark(&s.schema))
+            .map(|s| {
+                crate::schema::theme_is_dark_with_manifest(Some(&self.manifest), &s.schema)
+            })
             .unwrap_or(false);
         self.theme_applied = false;
         self.queue_window_size_change(&target_window);
+        self.queue_window_title_change(&self.current_window_title());
     }
 
     pub fn close_tab(&mut self, id: &str) {
@@ -689,10 +701,16 @@ impl ConfigApp {
                 self.dark_theme = self
                     .sessions
                     .get(new_id)
-                    .map(|s| theme_is_dark(&s.schema))
+                    .map(|s| {
+                        crate::schema::theme_is_dark_with_manifest(
+                            Some(&self.manifest),
+                            &s.schema,
+                        )
+                    })
                     .unwrap_or(false);
                 self.theme_applied = false;
                 self.queue_window_size_change(&target_window);
+                self.queue_window_title_change(&self.current_window_title());
             }
         }
     }
@@ -712,6 +730,21 @@ impl ConfigApp {
                 t.width, t.height,
             )));
         self.previous_window_size = Some((t.width, t.height));
+    }
+
+    /// 与 queue_window_size_change 类似:把"目标标题"对比 previous_title,
+    /// 不一致就发 `ViewportCommand::Title`. 优先级 manifest.title > schema.title.
+    /// legacy 模式行为不变(manifest 全 None, 等价直接走 schema).
+    /// 首帧会主动设一次以确保窗口标题与 ui 层匹配(不像 window size 那样首帧跳过).
+    fn queue_window_title_change(&mut self, target: &str) {
+        if let Some(prev) = self.previous_title.as_deref() {
+            if prev == target {
+                return;
+            }
+        }
+        self.pending_viewport_cmds
+            .push(egui::ViewportCommand::Title(target.to_string()));
+        self.previous_title = Some(target.to_string());
     }
 
     /// schema 重载后,由 caller 主动通知 app 重新评估窗口尺寸.
@@ -1075,6 +1108,15 @@ impl ConfigApp {
         }
         crate::schema::default_schema()
     }
+
+    /// 当前应当显示的窗口标题.
+    /// 优先级:`manifest.title` > 激活 session 的 `schema.title` > `DEFAULT_TITLE`.
+    /// 注意 legacy 模式下 manifest 字段全部为 None,自然回退到 schema.title,
+    /// 与原 `effective_title(&schema)` 行为字节级一致.
+    pub fn current_window_title(&self) -> String {
+        let schema = self.first_schema_or_default();
+        crate::schema::effective_title_with_manifest(Some(&self.manifest), &schema)
+    }
 }
 
 impl Default for ConfigApp {
@@ -1135,6 +1177,7 @@ impl ConfigApp {
             show_post_save_errors_window: false,
             any_post_save_pending: false,
             previous_window_size: None,
+            previous_title: None,
             pending_viewport_cmds: Vec::new(),
         }
     }
@@ -1578,7 +1621,12 @@ impl ConfigApp {
         // 顶层 fixed interval
         let active_schema = self.active_session().map(|s| s.schema.clone());
         if let Some(s) = active_schema.as_ref() {
-            if let Some(interval) = effective_repaint_interval(s) {
+            // manifest.repaint_interval_ms > session.schema.repaint_interval_ms:
+            // 用 helper 统一处理.legacy 模式 self.manifest.repaint_interval_ms = None,
+            // 行为等同直接走 schema,所以无副作用.
+            if let Some(interval) =
+                crate::schema::effective_repaint_with_manifest(Some(&self.manifest), s)
+            {
                 if self.last_repaint_at.elapsed() >= interval {
                     return Some(Duration::ZERO);
                 }

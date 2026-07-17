@@ -565,6 +565,64 @@ pub fn effective_repaint_interval(schema: &ConfigSchema) -> Option<std::time::Du
         .map(std::time::Duration::from_millis)
 }
 
+// -----------------------------------------------------------------------------
+// Manifest 覆盖层 helper:优先级 manifest > schema > default.
+// 三个 helper 签名一致:接收 `Option<&Manifest>`(legacy 模式等同 None),
+// 永远有确定的回退路径,不返回 `Result`.用于 UI 渲染 / 主循环.
+// -----------------------------------------------------------------------------
+
+/// 计算当前生效的窗口标题(manifest.title > schema.title > DEFAULT_TITLE).
+/// manifest 字段为 `Some("...")` 时用之;trim 后空串视为 None,回退 schema;
+/// None → 走 schema.title;再 None → DEFAULT_TITLE.
+/// `legacy_mode` 时调用方传 `None` 表示 manifest 无作用.
+pub fn effective_title_with_manifest(
+    manifest: Option<&Manifest>,
+    schema: &ConfigSchema,
+) -> String {
+    if let Some(m) = manifest {
+        if let Some(s) = m.title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            return s.to_string();
+        }
+    }
+    effective_title(schema).to_string()
+}
+
+/// 计算当前生效的主题(深 / 浅).`Some("dark"|"light")` → 按值判断;
+/// None → 走 schema.theme.无法识别字符串 → 浅色(用户默认).
+pub fn theme_is_dark_with_manifest(
+    manifest: Option<&Manifest>,
+    schema: &ConfigSchema,
+) -> bool {
+    if let Some(m) = manifest {
+        if let Some(t) = m.theme.as_deref() {
+            return t == "dark";
+        }
+    }
+    theme_is_dark_inline(schema)
+}
+
+/// 计算当前生效的固定重绘间隔.manifest.Some(ms) 且在合法范围 → 用之;
+/// 否则 → 走 schema.repaint_interval_ms.越界值静默回退 None(不重绘).
+pub fn effective_repaint_with_manifest(
+    manifest: Option<&Manifest>,
+    schema: &ConfigSchema,
+) -> Option<std::time::Duration> {
+    if let Some(m) = manifest {
+        if let Some(n) = m.repaint_interval_ms {
+            if (1..=MAX_REPAINT_INTERVAL_MS).contains(&n) {
+                return Some(std::time::Duration::from_millis(n));
+            }
+        }
+    }
+    effective_repaint_interval(schema)
+}
+
+/// 内部小工具:复制 `app::theme_is_dark` 的判断,
+/// 让 `theme_is_dark_with_manifest` 不依赖 `app` 模块.
+fn theme_is_dark_inline(schema: &ConfigSchema) -> bool {
+    schema.theme.as_deref() == Some("dark")
+}
+
 /// 读取 UI 显隐开关的小工具.统一封装 `Option<UiConfig>` 的拆包,
 /// 避免在 UI 渲染点重复写 `as_ref().map().unwrap_or(false)`.None → 全部 false.
 fn ui_hide(schema: &ConfigSchema, f: impl FnOnce(&UiConfig) -> bool) -> bool {
@@ -941,6 +999,19 @@ pub struct Manifest {
     /// 缺省 false → 老用户行为不变. 顶层开关,不是 per-entry.
     #[serde(default)]
     pub lock_edits: bool,
+    /// 工作区标题覆盖:`Some("xxx")` 时所有 session 的窗口标题、heading 用此值;
+    /// `None` → 走激活 session 的 schema.title,与 legacy 模式行为一致.
+    /// 与 `lock_edits` / `theme` / `repaint_interval_ms` 一样以 manifest 字段写出,
+    /// 缺省时 `#[serde(default)]` 自动补 None,旧 manifest 文件不需要重写.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// UI 主题覆盖:`Some("light"|"dark")` 时所有 session 用此主题;`None` → 走 schema.theme.
+    #[serde(default)]
+    pub theme: Option<String>,
+    /// 固定重绘心跳覆盖:`Some(ms)` → 所有 session 用此间隔(ms);`None` → 走 schema.repaint_interval_ms.
+    /// 范围 [1, MAX_REPAINT_INTERVAL_MS];越界值在 helper 里被静默忽略.
+    #[serde(default)]
+    pub repaint_interval_ms: Option<u64>,
 }
 
 fn default_manifest_version() -> u32 {
@@ -954,6 +1025,9 @@ impl Manifest {
             version: MANIFEST_VERSION,
             schemas: Vec::new(),
             lock_edits: false,
+            title: None,
+            theme: None,
+            repaint_interval_ms: None,
         }
     }
 
@@ -1148,6 +1222,9 @@ mod manifest_tests {
                 icon: None,
             }],
             lock_edits: false,
+            title: None,
+            theme: None,
+            repaint_interval_ms: None,
         };
         let raw = serde_json::to_string(&m).unwrap();
         let back: Manifest = serde_json::from_str(&raw).unwrap();
@@ -1213,6 +1290,9 @@ mod manifest_tests {
                 icon: None,
             }],
             lock_edits: false,
+            title: None,
+            theme: None,
+            repaint_interval_ms: None,
         };
         assert_eq!(m.unique_id("configen"), "configen-2");
         let m2 = Manifest {
@@ -1227,6 +1307,9 @@ mod manifest_tests {
                 },
             ],
             lock_edits: false,
+            title: None,
+            theme: None,
+            repaint_interval_ms: None,
         };
         assert_eq!(m2.unique_id("configen"), "configen-3");
     }
@@ -1256,6 +1339,9 @@ mod manifest_tests {
                 },
             ],
             lock_edits: false,
+            title: None,
+            theme: None,
+            repaint_interval_ms: None,
         };
         // 关闭 b → 优先切到右侧 c,再回退左侧 a.
         assert_eq!(m.next_after("b").unwrap(), "c");
@@ -1278,6 +1364,9 @@ mod manifest_tests {
             version: MANIFEST_VERSION,
             schemas: Vec::new(),
             lock_edits: true,
+            title: None,
+            theme: None,
+            repaint_interval_ms: None,
         };
         let raw = serde_json::to_string(&m).unwrap();
         assert!(raw.contains("\"lock_edits\":true"), "序列化必须含 lock_edits:true: {raw}");
@@ -1292,6 +1381,9 @@ mod manifest_tests {
             version: MANIFEST_VERSION,
             schemas: Vec::new(),
             lock_edits: false,
+            title: None,
+            theme: None,
+            repaint_interval_ms: None,
         };
         let raw = serde_json::to_string(&m).unwrap();
         // false 也应被序列化出来,确保 round-trip 一致

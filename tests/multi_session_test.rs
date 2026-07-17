@@ -106,6 +106,9 @@ fn manifest_roundtrip_preserves_entries() {
             },
         ],
         lock_edits: false,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
     };
     save_manifest(&m, &path).unwrap();
 
@@ -468,6 +471,9 @@ fn remove_schema_from_manifest_locked_does_not_modify_state() {
             },
         ],
         lock_edits: true,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
     };
 
     let before: Vec<String> = app.manifest.schemas.iter().map(|e| e.id.clone()).collect();
@@ -509,6 +515,9 @@ fn remove_schema_from_manifest_unlocked_removes_entry() {
             },
         ],
         lock_edits: false,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
     };
 
     // 旁路 save_manifest:write 到一个隔离的临时路径上以避免污染用户 home.
@@ -540,6 +549,9 @@ fn add_schema_via_dialog_locked_does_not_modify_manifest() {
             icon: None,
         }],
         lock_edits: true,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
     };
 
     // 调用应在 lock 守卫处立即返回,不打开文件对话框,不修改 schemas.
@@ -564,6 +576,9 @@ fn manifest_lock_edits_persists_through_disk_roundtrip() {
             icon: None,
         }],
         lock_edits: true,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
     };
     save_manifest(&m, &path).unwrap();
 
@@ -626,6 +641,9 @@ fn make_manifest_with_two_schemas() -> Manifest {
             },
         ],
         lock_edits: false,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
     }
 }
 
@@ -664,10 +682,18 @@ fn activate_emits_inner_size_command_when_size_changes() {
 
     // 切换到 wide(820x220)
     set_session_window(&mut app, "wide", (820.0, 220.0));
+    // 同步 previous_title 到即将生效的标题,避免重复激活同 schema 时 push 同样 title
+    // (此测试专注 size 行为,Title 由其他测试覆盖).
+    app.previous_title = Some("placeholder-pre".into());
     app.activate("wide");
 
-    assert_eq!(app.pending_viewport_cmds.len(), 1);
-    match app.pending_viewport_cmds.first().expect("queued cmd") {
+    // queue 中应当至少 1 个 InnerSize 命令,精确取该命令校验尺寸.
+    let size_cmd = app
+        .pending_viewport_cmds
+        .iter()
+        .find(|c| matches!(c, ViewportCommand::InnerSize(_)))
+        .expect("应当至少包含一条 InnerSize 命令");
+    match size_cmd {
         ViewportCommand::InnerSize(s) => {
             assert_eq!(s.x, 820.0);
             assert_eq!(s.y, 220.0);
@@ -676,7 +702,7 @@ fn activate_emits_inner_size_command_when_size_changes() {
     }
     assert_eq!(app.previous_window_size, Some((820.0, 220.0)));
 
-    // 已经匹配 previous_window_size,再 activate wide 不应再发命令
+    // 已经匹配 previous_window_size + previous_title,再 activate wide 不应再发命令.
     let before = app.pending_viewport_cmds.len();
     app.activate("wide");
     assert_eq!(
@@ -702,14 +728,28 @@ fn activate_re_emits_command_on_size_change() {
     app.active = Some("tiny".into());
     set_session_window(&mut app, "tiny", (320.0, 520.0));
     set_session_window(&mut app, "wide", (820.0, 220.0));
+    app.previous_title = Some("placeholder-pre".into());
     app.activate("wide");
-    assert_eq!(app.pending_viewport_cmds.len(), 1);
+
+    // 检查 InnerSize 命令是否被加入(可能伴随 Title 命令,不强求总数).
+    assert!(
+        app.pending_viewport_cmds
+            .iter()
+            .any(|c| matches!(c, ViewportCommand::InnerSize(_))),
+        "activate 第一次应发出 InnerSize 命令"
+    );
     assert_eq!(app.previous_window_size, Some((820.0, 220.0)));
 
-    // wide → tiny:回到 tiny 尺寸
+    // wide → tiny:回到 tiny 尺寸,继续断言 InnerSize 命令到位即可.
+    app.previous_title = Some("placeholder-pre2".into());
     app.activate("tiny");
-    assert_eq!(app.pending_viewport_cmds.len(), 2);
-    match app.pending_viewport_cmds.get(1).expect("queued cmd") {
+    let size_cmd = app
+        .pending_viewport_cmds
+        .iter()
+        .filter(|c| matches!(c, ViewportCommand::InnerSize(_)))
+        .last()
+        .expect("应当至少包含一条 InnerSize 命令");
+    match size_cmd {
         ViewportCommand::InnerSize(s) => {
             assert_eq!(s.x, 320.0);
             assert_eq!(s.y, 520.0);
@@ -741,6 +781,7 @@ fn close_tab_emits_command_for_next_active() {
 
     // 手动同步 previous_window_size 模拟已经激活过 tiny
     app.previous_window_size = Some((320.0, 520.0));
+    app.previous_title = Some("placeholder-pre".into());
 
     // 关掉 tiny,落到 wide
     app.close_tab("tiny");
@@ -750,8 +791,13 @@ fn close_tab_emits_command_for_next_active() {
         Some("wide"),
         "关闭 active tab 后应切到剩余 tab"
     );
-    assert_eq!(app.pending_viewport_cmds.len(), 1);
-    match app.pending_viewport_cmds.first().expect("queued cmd") {
+    // close_tab 至少推一条 InnerSize 命令(可能伴随 Title 命令,不强求总数).
+    let size_cmd = app
+        .pending_viewport_cmds
+        .iter()
+        .find(|c| matches!(c, ViewportCommand::InnerSize(_)))
+        .expect("关闭 active tab 后应当包含 InnerSize 命令");
+    match size_cmd {
         ViewportCommand::InnerSize(s) => {
             assert_eq!(s.x, 820.0);
             assert_eq!(s.y, 220.0);
@@ -794,6 +840,9 @@ fn reload_schema_from_disk_queues_command_if_size_changed() {
             icon: None,
         }],
         lock_edits: false,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
     };
     app.ensure_session("reload-me").unwrap();
     app.open_tabs.clear();
@@ -853,9 +902,13 @@ fn apply_pending_viewport_commands_drains_queue_into_ctx() {
 
     // 模拟启动窗口在 (320, 520) 后切到 wide
     app.previous_window_size = Some((320.0, 520.0));
+    app.previous_title = Some("placeholder-pre".into());
     app.active = Some("tiny".into());
     app.activate("wide");
-    assert_eq!(app.pending_viewport_cmds.len(), 1);
+    assert!(
+        !app.pending_viewport_cmds.is_empty(),
+        "activate wide 后应当有 viewport 命令(可能含 Title 或 InnerSize)"
+    );
     assert_eq!(app.previous_window_size, Some((820.0, 220.0)));
 
     // 用 Context::run_ui 拿到 ctx,然后消费命令.
@@ -869,4 +922,163 @@ fn apply_pending_viewport_commands_drains_queue_into_ctx() {
         app.pending_viewport_cmds.is_empty(),
         "apply_pending_viewport_commands 后队列应被清空"
     );
+}
+
+// -----------------------------------------------------------------------------
+// Manifest 覆盖 title / repaint_interval_ms / theme
+// 优先级:manifest > schema > default. legacy 模式 manifest 为空,
+// 行为等同老 effective_title / theme_is_dark / effective_repaint_interval.
+// -----------------------------------------------------------------------------
+
+#[test]
+fn manifest_overrides_title_when_present() {
+    use configen::schema::effective_title_with_manifest;
+
+    let schema = parse_schema(r#"{"title":"Schema标题","configs":[]}"#);
+    // 1. manifest 有 title → 优先
+    let m = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![],
+        lock_edits: false,
+        title: Some("工作区标题".into()),
+        theme: None,
+        repaint_interval_ms: None,
+    };
+    assert_eq!(effective_title_with_manifest(Some(&m), &schema), "工作区标题");
+
+    // 2. manifest 没 title → 走 schema
+    let m = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![],
+        lock_edits: false,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
+    };
+    assert_eq!(effective_title_with_manifest(Some(&m), &schema), "Schema标题");
+
+    // 3. manifest 完全没(legacy 模式等同 None) → 走 schema
+    assert_eq!(effective_title_with_manifest(None, &schema), "Schema标题");
+
+    // 4. 两边都缺省 → 回退 DEFAULT_TITLE
+    let empty = parse_schema(r#"{"configs":[]}"#);
+    assert_eq!(effective_title_with_manifest(None, &empty), "Configen");
+    let m = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![],
+        lock_edits: false,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
+    };
+    assert_eq!(effective_title_with_manifest(Some(&m), &empty), "Configen");
+}
+
+#[test]
+fn manifest_overrides_theme_when_present() {
+    use configen::schema::theme_is_dark_with_manifest;
+
+    let schema = parse_schema(r#"{"theme":"light","configs":[]}"#);
+    let m_dark = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![],
+        lock_edits: false,
+        title: None,
+        theme: Some("dark".into()),
+        repaint_interval_ms: None,
+    };
+    assert!(theme_is_dark_with_manifest(Some(&m_dark), &schema));
+
+    let m_light = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![],
+        lock_edits: false,
+        title: None,
+        theme: Some("light".into()),
+        repaint_interval_ms: None,
+    };
+    assert!(!theme_is_dark_with_manifest(Some(&m_light), &schema));
+    assert!(!theme_is_dark_with_manifest(None, &schema));
+
+    let dark_schema = parse_schema(r#"{"theme":"dark","configs":[]}"#);
+    assert!(!theme_is_dark_with_manifest(Some(&m_light), &dark_schema));
+    assert!(theme_is_dark_with_manifest(None, &dark_schema));
+}
+
+#[test]
+fn manifest_overrides_repaint_interval_when_present() {
+    use configen::schema::effective_repaint_with_manifest;
+
+    let schema = parse_schema(r#"{"repaint_interval_ms":1000,"configs":[]}"#);
+    let m = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![],
+        lock_edits: false,
+        title: None,
+        theme: None,
+        repaint_interval_ms: Some(200),
+    };
+    assert_eq!(
+        effective_repaint_with_manifest(Some(&m), &schema),
+        Some(std::time::Duration::from_millis(200))
+    );
+    let m_none = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![],
+        lock_edits: false,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
+    };
+    assert_eq!(
+        effective_repaint_with_manifest(Some(&m_none), &schema),
+        Some(std::time::Duration::from_millis(1000))
+    );
+    let no_schema = parse_schema(r#"{"configs":[]}"#);
+    assert_eq!(effective_repaint_with_manifest(None, &no_schema), None);
+}
+
+#[test]
+fn manifest_three_fields_round_trip() {
+    let m = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![],
+        lock_edits: false,
+        title: Some("工作区 A".into()),
+        theme: Some("dark".into()),
+        repaint_interval_ms: Some(750),
+    };
+    let s = serde_json::to_string(&m).expect("serialize");
+    let back: Manifest = serde_json::from_str(&s).expect("deserialize");
+    assert_eq!(m, back);
+}
+
+#[test]
+fn manifest_legacy_without_three_fields_parses_with_none() {
+    let raw = r#"{
+        "version": 1,
+        "schemas": [],
+        "lock_edits": false
+    }"#;
+    let m: Manifest = serde_json::from_str(raw).expect("deserialize 老 manifest");
+    assert_eq!(m.title, None);
+    assert_eq!(m.theme, None);
+    assert_eq!(m.repaint_interval_ms, None);
+}
+
+#[test]
+fn config_app_manifest_carries_three_new_fields() {
+    use configen::app::ConfigApp;
+
+    let mut app = ConfigApp::new_for_test();
+    assert_eq!(app.manifest.title, None);
+    assert_eq!(app.manifest.theme, None);
+    assert_eq!(app.manifest.repaint_interval_ms, None);
+
+    app.manifest.title = Some("工作区A".into());
+    app.manifest.theme = Some("dark".into());
+    app.manifest.repaint_interval_ms = Some(500);
+    assert_eq!(app.manifest.title.as_deref(), Some("工作区A"));
+    assert_eq!(app.manifest.theme.as_deref(), Some("dark"));
+    assert_eq!(app.manifest.repaint_interval_ms, Some(500));
 }

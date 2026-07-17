@@ -69,6 +69,9 @@ cargo run
 | `version` | `u32` | `1` | manifest 文件格式版本,与代码内 [`MANIFEST_VERSION`] 不一致时启动拒绝 |
 | `schemas` | `Vec<ManifestEntry>` | `[]` | 所有声明的 schema,顺序即 UI 列表顺序 |
 | `lock_edits` | `bool` | `false` | 是否锁定 manifest 编辑.见下 |
+| `title` | `string` | (无) | 工作区标题,所有 session 共用.优先级高于 schema.title,见下文 |
+| `theme` | `"light"` / `"dark"` | (无) | 全局 UI 主题,所有 session 共用.优先级高于 schema.theme |
+| `repaint_interval_ms` | `u64` | (无) | 全局固定重绘心跳(毫秒),所有 session 共用.优先级高于 schema.repaint_interval_ms |
 
 #### `lock_edits` — 锁定 manifest 编辑
 
@@ -89,6 +92,25 @@ cargo run
 - 修改并保存任何 schema 字段(每个 session 独立写自己的 output.json)
 
 适用场景:运维同学把 manifest 作为"金科玉律"通过 Git / Ansible 推送到多台机器,普通用户不应该能从 UI 改坏它.默认 `false` → 老用户行为完全不变.
+
+#### `title` / `theme` / `repaint_interval_ms` — 工作区全局覆盖
+
+这三个字段在 manifest 顶层写出后,**所有**注册到 manifest 的 schema session 都共享同一份值,不需要每个 schema.json 重复写.优先级:**manifest > schema > default**.
+
+```json
+{
+  "title": "我的工作区",
+  "theme": "dark",
+  "repaint_interval_ms": 1000,
+  "schemas": [/* ... */]
+}
+```
+
+- `title` — 所有 session 的窗口标题统一使用此值(`trim` 空串视为未设,自动回退)
+- `theme` — `"light"` 或 `"dark"`,认不到的关键字视作 `"light"`
+- `repaint_interval_ms` — 固定重绘心跳(毫秒),适合状态栏显示时钟 / 动画 / 轮询外部文件.范围 `[1, 3600000]`,越界值静默忽略
+
+没有 manifest 时(legacy 单 schema 模式),依然从单 schema 顶层 `title` / `theme` / `repaint_interval_ms` 字段读取 — 行为字节级一致,不破坏老用户.
 
 ### 启动查找顺序
 

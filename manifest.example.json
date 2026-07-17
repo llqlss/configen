@@ -1,5 +1,8 @@
 {
   "version": 1,
+  "title": "我的工作区",
+  "theme": "light",
+  "repaint_interval_ms": 1000,
   "schemas": [
     {
       "id": "configen-main",

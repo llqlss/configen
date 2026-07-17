@@ -821,6 +821,9 @@ mod manifest_io_tests {
                 },
             ],
             lock_edits: false,
+            title: None,
+            theme: None,
+            repaint_interval_ms: None,
         };
         save_manifest(&m, &path).unwrap();
         let raw = std::fs::read_to_string(&path).unwrap();

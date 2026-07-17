@@ -839,3 +839,27 @@ fn schema_no_longer_references_show_open_button() {
         "schema.example.json 不应再使用已删除的顶层字段 show_open_button"
     );
 }
+
+// ============================================================================
+// manifest 覆盖:manifest.example.json 必须演示新字段
+// ============================================================================
+
+const MANIFEST_EXAMPLE_SOURCE: &str = include_str!("../manifest.example.json");
+
+#[test]
+fn manifest_example_demonstrates_workspace_overrides() {
+    // 演示三个 manifest 顶层字段(title / theme / repaint_interval_ms),
+    // 让用户拿到示例即可看到全局覆盖字段的写法.
+    assert!(
+        MANIFEST_EXAMPLE_SOURCE.contains("\"title\""),
+        "manifest.example.json 必须演示 title 字段(全局工作区标题)"
+    );
+    assert!(
+        MANIFEST_EXAMPLE_SOURCE.contains("\"theme\""),
+        "manifest.example.json 必须演示 theme 字段(全局 UI 主题)"
+    );
+    assert!(
+        MANIFEST_EXAMPLE_SOURCE.contains("\"repaint_interval_ms\""),
+        "manifest.example.json 必须演示 repaint_interval_ms 字段(全局固定重绘)"
+    );
+}
