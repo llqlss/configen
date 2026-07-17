@@ -54,6 +54,44 @@ fn sidebar_content_rect(row: egui::Rect) -> egui::Rect {
     ))
 }
 
+fn render_sidebar_text(
+    ui: &mut egui::Ui,
+    content_rect: egui::Rect,
+    label_text: String,
+    sub_text: String,
+    name_color: egui::Color32,
+    path_color: egui::Color32,
+) {
+    let line_height = (content_rect.height() / 2.0).max(1.0);
+    let mut content_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(content_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    content_ui.set_clip_rect(content_rect);
+    content_ui.place(
+        egui::Rect::from_min_size(
+            content_rect.min,
+            egui::vec2(content_rect.width(), line_height),
+        ),
+        // 文字是整行的视觉内容,不能成为上层命中控件,否则会拦截整行点击.
+        egui::Label::new(egui::RichText::new(label_text).color(name_color))
+            .truncate()
+            .selectable(false)
+            .sense(egui::Sense::empty()),
+    );
+    content_ui.place(
+        egui::Rect::from_min_size(
+            content_rect.min + egui::vec2(0.0, line_height),
+            egui::vec2(content_rect.width(), content_rect.height() - line_height),
+        ),
+        egui::Label::new(egui::RichText::new(sub_text).color(path_color))
+            .truncate()
+            .selectable(false)
+            .sense(egui::Sense::empty()),
+    );
+}
+
 fn render_entry(
     app: &mut ConfigApp,
     ui: &mut egui::Ui,
@@ -95,31 +133,19 @@ fn render_entry(
         ui.visuals().text_color()
     };
 
-    // 文字只在高亮行的内容区域内布局.路径过长时由 Label 截断并显示省略号,
-    // 悬停时仍可通过 egui 自动 tooltip 查看完整路径.
+    // 文字只在高亮行的内容区域内布局.路径过长时由 Label 截断并显示省略号.
     let content_rect = sidebar_content_rect(rect);
-    let line_height = (content_rect.height() / 2.0).max(1.0);
-    let mut content_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(content_rect)
-            .layout(egui::Layout::top_down(egui::Align::Min)),
+    let path_color = ui.visuals().weak_text_color();
+    let full_path = sub_text.clone();
+    render_sidebar_text(
+        ui,
+        content_rect,
+        label_text,
+        sub_text,
+        name_color,
+        path_color,
     );
-    content_ui.set_clip_rect(content_rect);
-    content_ui.place(
-        egui::Rect::from_min_size(
-            content_rect.min,
-            egui::vec2(content_rect.width(), line_height),
-        ),
-        egui::Label::new(egui::RichText::new(label_text).color(name_color)).truncate(),
-    );
-    content_ui.place(
-        egui::Rect::from_min_size(
-            content_rect.min + egui::vec2(0.0, line_height),
-            egui::vec2(content_rect.width(), content_rect.height() - line_height),
-        ),
-        egui::Label::new(egui::RichText::new(sub_text).color(ui.visuals().weak_text_color()))
-            .truncate(),
-    );
+    let response = response.on_hover_text(full_path);
 
     if response.clicked() {
         app.activate(id);
@@ -155,7 +181,7 @@ fn render_entry(
 
 #[cfg(test)]
 mod tests {
-    use super::sidebar_content_rect;
+    use super::{render_sidebar_text, sidebar_content_rect, SIDEBAR_ROW_HEIGHT};
     use egui::{pos2, vec2, Rect};
 
     #[test]
@@ -167,5 +193,70 @@ mod tests {
         assert!(content.max.x < row.max.x);
         assert_eq!(content.min.y, row.min.y + 4.0);
         assert_eq!(content.max.y, row.max.y - 4.0);
+    }
+
+    #[test]
+    fn sidebar_row_remains_clickable_over_text_content() {
+        for pointer_pos in [pos2(100.0, 14.0), pos2(100.0, 34.0)] {
+            let ctx = egui::Context::default();
+            let mut clicked = false;
+
+            // 先建立一帧 widget 注册表,模拟真实窗口已运行后的点击.
+            let _ = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(240.0, 100.0))),
+                    focused: true,
+                    ..Default::default()
+                },
+                |ui| {
+                    let (row, _response) = ui
+                        .allocate_exact_size(vec2(200.0, SIDEBAR_ROW_HEIGHT), egui::Sense::click());
+                    render_sidebar_text(
+                        ui,
+                        sidebar_content_rect(row),
+                        "schema name".to_string(),
+                        "/a/very/long/path/to/schema.json".to_string(),
+                        egui::Color32::WHITE,
+                        egui::Color32::GRAY,
+                    );
+                },
+            );
+
+            for pressed in [true, false] {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(240.0, 100.0))),
+                    focused: true,
+                    events: vec![
+                        egui::Event::PointerMoved(pointer_pos),
+                        egui::Event::PointerButton {
+                            pos: pointer_pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::default(),
+                        },
+                    ],
+                    ..Default::default()
+                };
+
+                let _ = ctx.run_ui(input, |ui| {
+                    let (row, response) = ui
+                        .allocate_exact_size(vec2(200.0, SIDEBAR_ROW_HEIGHT), egui::Sense::click());
+                    render_sidebar_text(
+                        ui,
+                        sidebar_content_rect(row),
+                        "schema name".to_string(),
+                        "/a/very/long/path/to/schema.json".to_string(),
+                        egui::Color32::WHITE,
+                        egui::Color32::GRAY,
+                    );
+                    clicked |= response.clicked();
+                });
+            }
+
+            assert!(
+                clicked,
+                "click at {pointer_pos:?} should activate the whole row"
+            );
+        }
     }
 }
