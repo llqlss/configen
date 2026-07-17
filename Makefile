@@ -125,20 +125,18 @@ install-tools: ## 一次性安装 lld + sccache(macOS 加速工具)
 
 # File rules: per-arch binaries are real file targets so anything below
 # (e.g. ARM64_DMG → ARM64_APP → ARM64_BIN) auto-builds them.
-# 文件规则无 prerequisites 时,make 视 target 存在就 up to date —— 即便源文件改了.
-# 加 FORCE 让它永远 outdated,cargo build 自身会按 fingerprint 判定要不要真
-# rebuild(没改源码时其实是瞬间 cache hit). 不加这条改了 src/.rs 跑
-# make build-x86_64 会显示 'is up to date' 但实际是 bug.
-.PHONY: FORCE
-FORCE:
+# 跟踪 src/*.rs + Cargo.toml 当作 .BIN 的 prerequisites. 改源码 → cargo 真 rebuild
+# (修前 bug: .BIN 无 prereq → 'is up to date' 但 cargo 不跑; 用 FORCE 后又让 dmg
+# chain 触发 .APP 重做 → cargo stdout 出现两次, 用户以为跑了两次全量编译).
+RUST_SRCS := $(shell find src -type f -name '*.rs' 2>/dev/null)
 
-$(ARM64_BIN): FORCE
+$(ARM64_BIN): $(RUST_SRCS) Cargo.toml
 	@echo ">> 构建 arm64 $(CARGO_PROFILE) ..."
 	@cargo build --profile $(CARGO_PROFILE) --target $(ARM64_TARGET)
 	@echo "✓ $(ARM64_BIN)"
 	@file $(ARM64_BIN)
 
-$(X86_BIN): FORCE
+$(X86_BIN): $(RUST_SRCS) Cargo.toml
 	@echo ">> 构建 x86_64 $(CARGO_PROFILE) ..."
 	@cargo build --profile $(CARGO_PROFILE) --target $(X86_TARGET)
 	@echo "✓ $(X86_BIN)"
@@ -237,17 +235,20 @@ $(UNIVERSAL_DMG): $(UNIVERSAL_APP)
 build-universal: ## 合成 arm64 + x86_64 胖二进制(不进 .app)
 	@$(MAKE) $(UNIVERSAL_BIN)
 
-app-arm64: ## arm64-only .app + .dmg(单架构发布一站式)
-	@$(MAKE) $(ARM64_APP)
-	@$(MAKE) CONFIGEN_MANIFEST="$(CONFIGEN_MANIFEST)" $(ARM64_DMG)
+# app-* 用文件作 prereq(而非 sub-make),让 make 一次推导整个依赖图: dmg → app → bin.
+# 之前两个 sub-make 各自推导依赖图,dmg chain 触发 .APP 重做时又触发 .BIN rebuild,
+# stdout 显示两次 'cargo build' (第二次实际是 cache hit, 但 UX 上像跑了两遍).
+app-arm64: $(ARM64_APP) $(ARM64_DMG) ## arm64-only .app + .dmg(单架构发布一站式)
+	@echo "✓ $(ARM64_APP)"
+	@echo "✓ $(ARM64_DMG)"
 
-app-x86_64: ## x86_64-only .app + .dmg(单架构发布一站式)
-	@$(MAKE) $(X86_APP)
-	@$(MAKE) CONFIGEN_MANIFEST="$(CONFIGEN_MANIFEST)" $(X86_DMG)
+app-x86_64: $(X86_APP) $(X86_DMG) ## x86_64-only .app + .dmg(单架构发布一站式)
+	@echo "✓ $(X86_APP)"
+	@echo "✓ $(X86_DMG)"
 
-app-universal: ## 双架构 .app + .dmg(单架构发布一站式,推荐分发)
-	@$(MAKE) $(UNIVERSAL_APP)
-	@$(MAKE) CONFIGEN_MANIFEST="$(CONFIGEN_MANIFEST)" $(UNIVERSAL_DMG)
+app-universal: $(UNIVERSAL_APP) $(UNIVERSAL_DMG) ## 双架构 .app + .dmg(单架构发布一站式,推荐分发)
+	@echo "✓ $(UNIVERSAL_APP)"
+	@echo "✓ $(UNIVERSAL_DMG)
 
 run-arm64: app-arm64 ## 构建 + 关闭旧实例 + 启动 arm64 .app
 	$(call close_and_open_recipe,$(ARM64_APP))
