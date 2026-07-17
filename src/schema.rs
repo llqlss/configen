@@ -1078,9 +1078,9 @@ mod manifest_tests {
         let m = Manifest {
             version: MANIFEST_VERSION,
             schemas: vec![ManifestEntry {
-                id: "atlas2".into(),
-                name: "SampleApp 主配置".into(),
-                path: PathBuf::from("~/Library/SampleApp/schema.json"),
+                id: "configen2".into(),
+                name: "Configen2 主配置".into(),
+                path: PathBuf::from("~/Library/Application Support/Configen/schema.json"),
                 icon: None,
             }],
             lock_edits: false,
@@ -1123,8 +1123,8 @@ mod manifest_tests {
     #[test]
     fn manifest_derive_id_is_stable() {
         let p = PathBuf::from("/some/where/schema.json");
-        let a = Manifest::derive_id(&p, Some("Atlas 主配置"));
-        let b = Manifest::derive_id(&p, Some("Atlas 主配置"));
+        let a = Manifest::derive_id(&p, Some("Configen 主配置"));
+        let b = Manifest::derive_id(&p, Some("Configen 主配置"));
         assert_eq!(a, b, "同路径必须派生稳定 id");
         // 不允许未替换的路径分隔符或空格
         assert!(a.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
@@ -1143,28 +1143,28 @@ mod manifest_tests {
         let m = Manifest {
             version: MANIFEST_VERSION,
             schemas: vec![ManifestEntry {
-                id: "atlas".into(),
-                name: "Atlas".into(),
+                id: "configen".into(),
+                name: "Configen".into(),
                 path: PathBuf::from("/a.json"),
                 icon: None,
             }],
             lock_edits: false,
         };
-        assert_eq!(m.unique_id("atlas"), "atlas-2");
+        assert_eq!(m.unique_id("configen"), "configen-2");
         let m2 = Manifest {
             version: MANIFEST_VERSION,
             schemas: vec![
                 m.schemas[0].clone(),
                 ManifestEntry {
-                    id: "atlas-2".into(),
-                    name: "Atlas 2".into(),
+                    id: "configen-2".into(),
+                    name: "Configen 2".into(),
                     path: PathBuf::from("/b.json"),
                     icon: None,
                 },
             ],
             lock_edits: false,
         };
-        assert_eq!(m2.unique_id("atlas"), "atlas-3");
+        assert_eq!(m2.unique_id("configen"), "configen-3");
     }
 
     #[test]

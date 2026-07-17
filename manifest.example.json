@@ -2,14 +2,14 @@
   "version": 1,
   "schemas": [
     {
-      "id": "atlas2-main",
-      "name": "SampleApp 主配置",
-      "path": "~/Library/SampleApp/Customize/schema.json"
+      "id": "configen-main",
+      "name": "Configen 主配置",
+      "path": "~/Library/Application Support/Configen/schema.json"
     },
     {
-      "id": "atlas2-quick",
-      "name": "SampleApp 快速开关",
-      "path": "~/Library/SampleApp/Customize/quick_toggle.json"
+      "id": "configen-quick",
+      "name": "Configen 快速开关",
+      "path": "~/Library/Application Support/Configen/quick_toggle.json"
     },
     {
       "id": "configen-example",

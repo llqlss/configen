@@ -48,14 +48,14 @@ cargo run
   "version": 1,
   "schemas": [
     {
-      "id": "atlas2-main",
-      "name": "SampleApp 主配置",
-      "path": "~/Library/SampleApp/Customize/schema.json"
+      "id": "configen-main",
+      "name": "Configen 主配置",
+      "path": "~/Library/Application Support/Configen/schema.json"
     },
     {
-      "id": "atlas2-quick",
-      "name": "SampleApp 快速开关",
-      "path": "~/Library/SampleApp/Customize/quick_toggle.json"
+      "id": "configen-quick",
+      "name": "Configen 快速开关",
+      "path": "~/Library/Application Support/Configen/quick_toggle.json"
     }
   ],
   "lock_edits": false
@@ -302,7 +302,7 @@ cargo run
       "timeout_ms": 15000,
       "commands": [
         {
-          "command": "~/Library/SampleApp/Customize/upload_product_config.sh",
+          "command": "~/Library/Application Support/Configen/upload_product_config.sh",
           "shell": true
         }
       ]
@@ -315,7 +315,7 @@ cargo run
       "timeout_ms": 15000,
       "commands": [
         {
-          "command": "~/Library/SampleApp/Customize/rsync_config.sh",
+          "command": "~/Library/Application Support/Configen/rsync_config.sh",
           "shell": true
         }
       ]

@@ -1242,7 +1242,7 @@ fn item_action_parses_full_config() {
                 "timeout_ms":15000,
                 "stop_on_error":false,
                 "commands":[
-                    {"command":"~/Library/SampleApp/Customize/upload.sh","shell":true}
+                    {"command":"~/Library/Application Support/Configen/upload.sh","shell":true}
                 ]
             }
         ]
@@ -1261,7 +1261,7 @@ fn item_action_parses_full_config() {
     assert_eq!(a.commands.len(), 1);
     assert_eq!(
         a.commands[0].command,
-        "~/Library/SampleApp/Customize/upload.sh"
+        "~/Library/Application Support/Configen/upload.sh"
     );
     assert!(a.commands[0].shell);
 }

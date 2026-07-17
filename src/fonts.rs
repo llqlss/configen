@@ -134,7 +134,7 @@ pub struct CjkFontLoader {
     /// 线程 JoinHandle,用于测试等待并确保线程生命周期可控.
     #[allow(dead_code)]
     handle: Option<std::thread::JoinHandle<()>>,
-    /// 是否已 take 过(take 后应避免重复 set_fonts 触发 atlas 重建)
+    /// 是否已 take 过(take 后应避免重复 set_fonts 触发字体纹理重建)
     taken: bool,
 }
 
