@@ -640,6 +640,17 @@ make app-arm64 CONFIGEN_MANIFEST=/Users/example/configen/manifest.json
 
 `CONFIGEN_MANIFEST` 借助 macOS 的 `LSEnvironment` 机制生效:Finder 双击或 `open` 启动 `.app` 时,`launchd` 读取 `Info.plist` 的 `LSEnvironment` 字典注入到子进程 env,Rust 端 `default_manifest_paths()` 把它作为最高优先级. 应用运行时若该路径不存在,会继续走 home/cwd 回退,与未设置 env 时完全一致.
 
+#### 改了 `CONFIGEN_MANIFEST` 没生效?用 `make repack-{arch}`
+
+`make app-{arch}` 的增量判定只看 src 文件 mtime,改了命令行 `CONFIGEN_MANIFEST=` 不会触发 rebuild. 需要显式重打:
+
+```bash
+# 改 CONFIGEN_MANIFEST 想立即让 Info.plist 写入新值, 或任何显式抛弃旧产物场景
+make repack-x86_64 CONFIGEN_MANIFEST=/Users/example/configen/manifest.json
+```
+
+`repack-{arch}` 删 `$(.*_APP)` + `$(.*_DMG)` (保留 binary, Cargo cache 让 build_app_recipe 极快), 整个端到端 < 5s. 与 `clean-{arch}` (删整个 `target/{arch}/`) 区分: repack 只重打 bundle, clean 是 debug build issue 时重头来.
+
 ## 工程文档
 
 - [架构说明](docs/architecture.md)

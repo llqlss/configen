@@ -26,7 +26,7 @@ OSX_MIN_VERSION    ?= 10.15
 ICON_ICNS          ?= icon/icon.icns
 # 烘进 .app/Contents/Info.plist 的 LSEnvironment:非空时让 launchd 把该路径注入到
 # 双击/启动进程,作为 manifest 查找的最高优先级. 空 = 现状(走 ~/configen/manifest.json).
-CONFIGEN_MANIFEST  ?=
+CONFIGEN_MANIFEST  ?= /Users/example/Local_Git/configen/manifest.example.json
 
 # ---- 性能旋钮(命令行覆盖:make app CARGO_PROFILE=release) --------------------
 #   CARGO_PROFILE   用哪个 profile(默认 release-dev=快档;分发时可改 release=体积优先)
@@ -60,6 +60,7 @@ BUNDLE_BUILD       := $(shell date -u +%Y%m%d.%H%M%S)
         build-arm64 build-x86_64 build-universal \
         app-arm64 app-x86_64 app-universal \
         run-arm64 run-x86_64 run-universal \
+        repack-arm64 repack-x86_64 repack-universal \
         clean-arm64 clean-x86_64 clean-all \
         test test-release lint fmt fmt-check check ci dev quiet
 
@@ -74,6 +75,7 @@ help: ## 列出所有目标
 	@echo "  make app-{arch}  产 .app(write_info_plist.py)+ .dmg(拖拽安装器),一站式."
 	@echo "  make build-{arch} 只编译二进制,不产 .app."
 	@echo "  make run-{arch}   build + open 启动."
+	@echo "  make repack-{arch} 显式重打 .app + .dmg(改 CONFIGEN_MANIFEST 后用,不删 binary)"
 	@echo ""
 	@echo "工具 + 清理:"
 	@echo "  make install-tools  一次装 lld + sccache(brew 加速)"
@@ -257,7 +259,24 @@ run-x86_64: app-x86_64 ## 构建 + 关闭旧实例 + 启动 x86_64 .app
 	$(call close_and_open_recipe,$(X86_APP))
 
 run-universal: app-universal ## 构建 + 关闭旧实例 + 启动 universal .app
-	$(call close_and_open_recipe,$(UNIVERSAL_APP))"
+	$(call close_and_open_recipe,$(UNIVERSAL_APP))
+
+# 显式重打 .{arch} 的 .app + .dmg,无视上次 build 的产物.
+# 普通 make app-{arch} 只在 src/icon 变化时 rebuild, 不感知 CONFIGEN_MANIFEST
+# 这种 build-time-only 变量 —— 改它后用 repack-{arch} 强制重打, Info.plist 的
+# LSEnvironment 会用现在 env 重新写一遍. 也用于 .icns 改动后 / debug 包结构场景.
+# 注意不删 binary, Cargo 内部 cache 让 cp + write_info_plist + codesign 极快.
+repack-arm64: ## 显式重打 arm64 .app + .dmg(改 CONFIGEN_MANIFEST 后用)
+	@rm -rf $(ARM64_APP) $(ARM64_DMG)
+	@$(MAKE) app-arm64
+
+repack-x86_64: ## 显式重打 x86_64 .app + .dmg
+	@rm -rf $(X86_APP) $(X86_DMG)
+	@$(MAKE) app-x86_64
+
+repack-universal: ## 显式重打 universal .app + .dmg
+	@rm -rf $(UNIVERSAL_APP) $(UNIVERSAL_DMG)
+	@$(MAKE) app-universal
 
 clean-arm64: ## 删 target/aarch64-apple-darwin/(该 arch 全部产物)
 	@rm -rf $(ARM64_DIR)
