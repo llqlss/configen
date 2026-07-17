@@ -27,14 +27,7 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 app.reload_active_schema();
                 ui.close();
             }
-            // legacy 模式不显示 manifest 相关菜单
-            if !app.legacy_mode && app.manifest.edits_allowed() {
-                ui.separator();
-                if ui.button("添加 schema(+)").clicked() {
-                    app.add_schema_via_dialog();
-                    ui.close();
-                }
-            }
+            // manifest 相关入口只通过侧边栏的 + 按钮提供,不再在 File 菜单暴露.
         });
         ui.menu_button("Edit", |ui| {
             if app.is_manual_mode() {

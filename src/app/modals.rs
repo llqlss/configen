@@ -145,9 +145,8 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
                 row(ui, "Show in Finder", "在 Finder 中定位 output");
                 if !app.legacy_mode {
                     ui.add_space(4.0);
-                    row(ui, "侧边栏", "点 schema 切换;✕ 关闭 tab");
+                    row(ui, "侧边栏", "点 schema 切换;侧栏 + 按钮 / 右键添加新 schema");
                     row(ui, "顶部 tab", "点切换激活;✕ 关闭");
-                    row(ui, "File → 添加 schema", "向 manifest 注册新 schema.json");
                 }
                 ui.add_space(4.0);
                 ui.label(

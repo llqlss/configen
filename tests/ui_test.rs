@@ -786,3 +786,21 @@ fn render_item_with_actions_does_not_break_state() {
         "actions 渲染不应影响 state"
     );
 }
+
+// -----------------------------------------------------------------------------
+// File 菜单不再暴露 "添加 schema(+)"
+// -----------------------------------------------------------------------------
+//
+// 用户要求: 对 manifest 的修改只通过侧边栏的 + 按钮进行. File 菜单下的
+// "添加 schema(+)" 入口已经移除. 这里用静态断言锁住 menu.rs 源码不含这条
+// 按钮的字面量,防止后续被无意加回.
+
+const MENU_SOURCE: &str = include_str!("../src/app/menu.rs");
+
+#[test]
+fn file_menu_no_longer_renders_add_schema_button() {
+    assert!(
+        !MENU_SOURCE.contains("添加 schema"),
+        "File 菜单不应再出现'添加 schema'按钮,manifest 的修改只能通过侧边栏的 + 按钮进行."
+    );
+}

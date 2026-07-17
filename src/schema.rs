@@ -879,10 +879,10 @@ pub struct Manifest {
     /// 所有声明的 schema,顺序与文件一致.
     #[serde(default)]
     pub schemas: Vec<ManifestEntry>,
-    /// 锁定 manifest 编辑:true → UI 禁用 + 按钮 / 右键"从 manifest 移除"
-    /// / File 菜单"添加 schema(+)". 仍然允许 schema 重载 / tab 切换与关闭
-    /// (属于运行时状态,不属于 manifest 内容改动). 缺省 false → 老用户行为不变.
-    /// 顶层开关,不是 per-entry.
+    /// 锁定 manifest 编辑:true → UI 禁用侧边栏的 `+` 按钮 / 右键菜单
+    /// "从 manifest 移除"(连同 separator 一起隐藏). 仍然允许 schema 重载 /
+    /// tab 切换与关闭(属于运行时状态,不属于 manifest 内容改动).
+    /// 缺省 false → 老用户行为不变. 顶层开关,不是 per-entry.
     #[serde(default)]
     pub lock_edits: bool,
 }

@@ -76,7 +76,9 @@ cargo run
 
 - 侧边栏右上 `+` 按钮 → 直接隐藏(不留占位)
 - 侧边栏右键菜单"从 manifest 移除" → 直接隐藏(连同前面的分隔符一起)
-- File 菜单"添加 schema(+)" → 直接隐藏
+
+> manifest 的修改只能通过侧边栏的 `+` 按钮 / 右键"移除"在软件内进行;
+> File 菜单不再提供该入口.
 
 如果用户绕过 UI 直接编辑 `manifest.json`,Configen 会在下次启动时按 lock_edits 字段重新加载.
 
