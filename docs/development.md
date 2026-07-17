@@ -47,7 +47,7 @@ cargo run
 5. `tests/schema_test.rs` 的合法 / 非法输入覆盖.
 6. `src/app/mod.rs` / `src/ui.rs` 的运行时行为.
 
-内置默认 schema 和示例 schema 的 title/window/output/theme/show_open_button 以及核心 configs 由测试约束为一致.
+内置默认 schema 和示例 schema 的 title/window/output/theme/ui 以及核心 configs 由测试约束为一致.
 
 ## 修改保存逻辑
 

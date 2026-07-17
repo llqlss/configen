@@ -11,7 +11,13 @@
     "auto_save_interval_ms": 200
   },
   "theme": "light",
-  "show_open_button": true,
+  "ui": {
+    "hide_open_button": false,
+    "hide_schema_path": false,
+    "hide_output_path": false,
+    "hide_show_in_finder_button": false,
+    "hide_menu_bar": false
+  },
   "configs": [
     {
       "key": "enable_logging",

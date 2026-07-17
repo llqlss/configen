@@ -140,9 +140,13 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
                 row(
                     ui,
                     "File → Open",
-                    "切换 output 文件路径(需 schema.show_open_button)",
+                    "切换 output 文件路径(需 schema.ui.hide_open_button = false)",
                 );
-                row(ui, "Show in Finder", "在 Finder 中定位 output");
+                row(
+                    ui,
+                    "Show in Finder",
+                    "在 Finder 中定位 output(可由 schema.ui.hide_show_in_finder_button 隐藏)",
+                );
                 if !app.legacy_mode {
                     ui.add_space(4.0);
                     row(ui, "侧边栏", "点 schema 切换;侧栏 + 按钮 / 右键添加新 schema");

@@ -629,12 +629,12 @@ fn expand_tilde_handles_tildeuser_as_literal() {
 }
 
 // ============================================================================
-// 顶层可选字段:theme / show_open_button
+// 顶层可选字段:theme / ui
 // ============================================================================
 
 #[test]
-fn parse_schema_default_theme_is_light() {
-    // 不指定 theme → 解析为 None,app 端按缺省走 light
+fn parse_schema_default_theme_is_light_and_ui_unset() {
+    // 不指定 theme / ui → 解析为 None,app 端按缺省走 light + 全部 UI 元素显示.
     let raw = r#"{
         "configs": [
             {"key":"k","label":"L","type":"boolean","default":true}
@@ -643,8 +643,8 @@ fn parse_schema_default_theme_is_light() {
     let s = configen::schema::parse_schema(raw);
     assert_eq!(s.theme, None, "无 theme 字段时为 None");
     assert_eq!(
-        s.show_open_button, None,
-        "无 show_open_button 字段时为 None"
+        s.ui, None,
+        "无 ui 字段时为 None(全部 UI 元素按缺省显示)"
     );
 }
 
@@ -673,34 +673,231 @@ fn parse_schema_explicit_light_theme() {
 }
 
 #[test]
-fn parse_schema_show_open_button_true() {
+fn parse_schema_ui_hide_open_button_false_means_visible() {
     let raw = r#"{
-        "show_open_button": true,
+        "ui": { "hide_open_button": false },
         "configs": [
             {"key":"k","label":"L","type":"boolean","default":true}
         ]
     }"#;
     let s = configen::schema::parse_schema(raw);
-    assert_eq!(s.show_open_button, Some(true));
+    assert_eq!(
+        configen::schema::ui_hide_open_button(&s),
+        false,
+        "hide_open_button = false → Open 按钮显示"
+    );
 }
 
 #[test]
-fn parse_schema_show_open_button_false() {
+fn parse_schema_ui_hide_open_button_true_hides_open() {
     let raw = r#"{
-        "show_open_button": false,
+        "ui": { "hide_open_button": true },
         "configs": [
             {"key":"k","label":"L","type":"boolean","default":true}
         ]
     }"#;
     let s = configen::schema::parse_schema(raw);
-    assert_eq!(s.show_open_button, Some(false));
+    assert!(
+        configen::schema::ui_hide_open_button(&s),
+        "hide_open_button = true → Open 按钮隐藏"
+    );
 }
 
 #[test]
-fn default_schema_has_light_theme_and_open_button() {
+fn default_schema_has_light_theme_and_all_ui_shown() {
     let s = configen::schema::default_schema();
     assert_eq!(s.theme.as_deref(), Some("light"), "默认 light");
-    assert_eq!(s.show_open_button, Some(true), "默认显示 Open");
+    assert_eq!(s.ui, None, "默认 ui 字段为 None → 全部 UI 元素显示");
+    assert!(!configen::schema::ui_hide_open_button(&s), "默认显示 Open");
+    assert!(
+        !configen::schema::ui_hide_schema_path(&s),
+        "默认显示 schema 行"
+    );
+    assert!(
+        !configen::schema::ui_hide_output_path(&s),
+        "默认显示 output 行"
+    );
+    assert!(
+        !configen::schema::ui_hide_show_in_finder_button(&s),
+        "默认显示 Show in Finder"
+    );
+    assert!(!configen::schema::ui_hide_menu_bar(&s), "默认显示菜单栏");
+}
+
+// ============================================================================
+// ui 配置块 hide_* 字段解析 / round-trip / helper 行为
+// ============================================================================
+
+#[test]
+fn parse_schema_ui_hide_schema_path_true() {
+    let raw = r#"{
+        "ui": { "hide_schema_path": true },
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    assert!(configen::schema::ui_hide_schema_path(&s));
+}
+
+#[test]
+fn parse_schema_ui_hide_schema_path_false() {
+    let raw = r#"{
+        "ui": { "hide_schema_path": false },
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    assert!(!configen::schema::ui_hide_schema_path(&s));
+}
+
+#[test]
+fn parse_schema_ui_hide_output_path_true() {
+    let raw = r#"{
+        "ui": { "hide_output_path": true },
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    assert!(configen::schema::ui_hide_output_path(&s));
+    // 该字段不影响 Show in Finder 按钮独立判断
+    assert!(!configen::schema::ui_hide_show_in_finder_button(&s));
+}
+
+#[test]
+fn parse_schema_ui_hide_output_path_false() {
+    let raw = r#"{
+        "ui": { "hide_output_path": false },
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    assert!(!configen::schema::ui_hide_output_path(&s));
+}
+
+#[test]
+fn parse_schema_ui_hide_show_in_finder_button_true() {
+    let raw = r#"{
+        "ui": { "hide_show_in_finder_button": true },
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    assert!(configen::schema::ui_hide_show_in_finder_button(&s));
+}
+
+#[test]
+fn parse_schema_ui_hide_show_in_finder_button_false() {
+    let raw = r#"{
+        "ui": { "hide_show_in_finder_button": false },
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    assert!(!configen::schema::ui_hide_show_in_finder_button(&s));
+}
+
+#[test]
+fn parse_schema_ui_hide_menu_bar_true() {
+    let raw = r#"{
+        "ui": { "hide_menu_bar": true },
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    assert!(configen::schema::ui_hide_menu_bar(&s));
+}
+
+#[test]
+fn parse_schema_ui_hide_menu_bar_false() {
+    let raw = r#"{
+        "ui": { "hide_menu_bar": false },
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    assert!(!configen::schema::ui_hide_menu_bar(&s));
+}
+
+#[test]
+fn parse_schema_ui_default_is_all_visible() {
+    // 缺失 ui 块 / ui 字段缺失 → 全部 false(显示)
+    let raw = r#"{
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    assert_eq!(s.ui, None);
+    assert!(!configen::schema::ui_hide_open_button(&s));
+    assert!(!configen::schema::ui_hide_schema_path(&s));
+    assert!(!configen::schema::ui_hide_output_path(&s));
+    assert!(!configen::schema::ui_hide_show_in_finder_button(&s));
+    assert!(!configen::schema::ui_hide_menu_bar(&s));
+
+    // 空 ui 块 → 同样全部 false
+    let raw2 = r#"{
+        "ui": {},
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true}
+        ]
+    }"#;
+    let s2 = configen::schema::parse_schema(raw2);
+    assert_eq!(s2.ui.as_ref().map(|u| u.hide_open_button), Some(false));
+    assert_eq!(s2.ui.as_ref().map(|u| u.hide_menu_bar), Some(false));
+}
+
+#[test]
+fn ui_config_round_trips_all_fields_preserved() {
+    let raw = r#"{
+        "ui": {
+            "hide_open_button": true,
+            "hide_schema_path": false,
+            "hide_output_path": true,
+            "hide_show_in_finder_button": false,
+            "hide_menu_bar": true
+        },
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    let ui = s.ui.as_ref().expect("应解析出 ui");
+    assert!(ui.hide_open_button);
+    assert!(!ui.hide_schema_path);
+    assert!(ui.hide_output_path);
+    assert!(!ui.hide_show_in_finder_button);
+    assert!(ui.hide_menu_bar);
+
+    let json = serde_json::to_string(&s).expect("serialize");
+    let s2 = configen::schema::parse_schema(&json);
+    let ui2 = s2.ui.as_ref().expect("应再次解析出 ui");
+    assert_eq!(ui, ui2, "5 字段序列化往返应一致");
+}
+
+#[test]
+fn ui_config_partial_fields_use_defaults_for_missing() {
+    // 仅声明 hide_menu_bar = true,其它字段缺省 false
+    let raw = r#"{
+        "ui": { "hide_menu_bar": true },
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    let ui = s.ui.as_ref().unwrap();
+    assert!(!ui.hide_open_button, "未声明字段缺省 false");
+    assert!(!ui.hide_schema_path);
+    assert!(!ui.hide_output_path);
+    assert!(!ui.hide_show_in_finder_button);
+    assert!(ui.hide_menu_bar);
 }
 
 #[test]

@@ -1170,7 +1170,15 @@ impl eframe::App for ConfigApp {
         }
 
         egui::CentralPanel::default().show(ui, |ui| {
-            menu::render_menu_bar(self, ui);
+            // 整个菜单栏 (File / Edit / View) 可由 schema 隐藏;
+            // 隐藏后快捷键仍然可用 (keyboard.rs 独立工作).
+            let show_menu_bar = self
+                .active_or_legacy_session_mut_immut()
+                .map(|s| !crate::schema::ui_hide_menu_bar(&s.schema))
+                .unwrap_or(true);
+            if show_menu_bar {
+                menu::render_menu_bar(self, ui);
+            }
             self.render_active_form(ui);
         });
 
@@ -1253,19 +1261,41 @@ impl ConfigApp {
             )
         };
 
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(source_label).weak());
-        });
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(output_text).weak());
-            let reveal_btn = ui.add_enabled(output_set, egui::Button::new("Show in Finder"));
-            if reveal_btn.clicked() {
-                self.reveal_in_finder();
-            }
-            if !output_set {
-                reveal_btn.on_disabled_hover_text("请通过 File → Open 菜单项选择");
-            }
-        });
+        // 顶部"来源 + 输出"区域:每个元素独立由 schema.ui 的 hide_* 控制.
+        let hide_schema_path = self
+            .active_or_legacy_session_mut_immut()
+            .map(|s| crate::schema::ui_hide_schema_path(&s.schema))
+            .unwrap_or(false);
+        let hide_output_path = self
+            .active_or_legacy_session_mut_immut()
+            .map(|s| crate::schema::ui_hide_output_path(&s.schema))
+            .unwrap_or(false);
+        let hide_show_in_finder_button = self
+            .active_or_legacy_session_mut_immut()
+            .map(|s| crate::schema::ui_hide_show_in_finder_button(&s.schema))
+            .unwrap_or(false);
+
+        if !hide_schema_path {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(source_label).weak());
+            });
+        }
+        if !hide_output_path || !hide_show_in_finder_button {
+            ui.horizontal(|ui| {
+                if !hide_output_path {
+                    ui.label(egui::RichText::new(output_text).weak());
+                }
+                if !hide_show_in_finder_button {
+                    let reveal_btn = ui.add_enabled(output_set, egui::Button::new("Show in Finder"));
+                    if reveal_btn.clicked() {
+                        self.reveal_in_finder();
+                    }
+                    if !output_set {
+                        reveal_btn.on_disabled_hover_text("请通过 File → Open 菜单项选择");
+                    }
+                }
+            });
+        }
 
         // 配置项区:再次拿 mut borrow,在 callback 内调用 ui
         egui::ScrollArea::vertical().show(ui, |ui| {

@@ -243,6 +243,30 @@ pub struct OutputConfig {
     pub auto_save_interval_ms: Option<u64>,
 }
 
+/// schema 级 UI 显隐开关集合.所有字段缺省 `false`(即"显示"语义).
+/// 在 [`ConfigSchema::ui`] 处使用,缺省 `None` 等价于全部 `false`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UiConfig {
+    /// File 菜单中是否隐藏 "Open" 按钮(切换 output 路径).缺省 false.
+    #[serde(default)]
+    pub hide_open_button: bool,
+    /// 中央面板顶部是否隐藏 "schema: <path>" 源码来源行.缺省 false.
+    #[serde(default)]
+    pub hide_schema_path: bool,
+    /// 中央面板顶部是否隐藏 "output: <path>" 路径行(不影响 Show in Finder 按钮).缺省 false.
+    #[serde(default)]
+    pub hide_output_path: bool,
+    /// 中央面板顶部是否隐藏 "Show in Finder" 按钮.缺省 false.
+    /// 与 `hide_output_path` 独立,可单独控制.
+    #[serde(default)]
+    pub hide_show_in_finder_button: bool,
+    /// 是否隐藏整个顶部菜单栏(File / Edit / View).缺省 false.
+    /// 隐藏后快捷键仍然可用(撤销/重做/Apply/重置全部/帮助 仍然响应 Cmd+Z 等);
+    /// 用户使用此开关时仍可通过键盘或帮助弹窗触发这些动作.
+    #[serde(default)]
+    pub hide_menu_bar: bool,
+}
+
 fn default_true() -> bool {
     true
 }
@@ -260,9 +284,9 @@ pub struct ConfigSchema {
     /// 主题由 schema 唯一决定,确保界面与配置保持一致.
     #[serde(default)]
     pub theme: Option<String>,
-    /// File 菜单是否显示 "Open" 按钮(切换 output 路径).None = 显示.
+    /// UI 显隐开关集合.见 [`UiConfig`].None / 缺省字段 = 全部显示.
     #[serde(default)]
-    pub show_open_button: Option<bool>,
+    pub ui: Option<UiConfig>,
     /// 保存成功后执行的 shell 命令集合.None / 未启用 → 不执行任何命令.
     /// 见 [`PostSaveConfig`].
     #[serde(default)]
@@ -305,7 +329,7 @@ pub fn default_schema() -> ConfigSchema {
             auto_save_interval_ms: Some(200),
         }),
         theme: Some("light".to_string()),
-        show_open_button: Some(true),
+        ui: None,
         configs: vec![
             ConfigItem::new(
                 "enable_logging",
@@ -539,6 +563,38 @@ pub fn effective_repaint_interval(schema: &ConfigSchema) -> Option<std::time::Du
     schema
         .repaint_interval_ms
         .map(std::time::Duration::from_millis)
+}
+
+/// 读取 UI 显隐开关的小工具.统一封装 `Option<UiConfig>` 的拆包,
+/// 避免在 UI 渲染点重复写 `as_ref().map().unwrap_or(false)`.None → 全部 false.
+fn ui_hide(schema: &ConfigSchema, f: impl FnOnce(&UiConfig) -> bool) -> bool {
+    schema.ui.as_ref().map(f).unwrap_or(false)
+}
+
+/// 顶部菜单 "Open" 按钮是否被隐藏.
+pub fn ui_hide_open_button(schema: &ConfigSchema) -> bool {
+    ui_hide(schema, |u| u.hide_open_button)
+}
+
+/// 中央面板顶部 "schema: <path>" 行是否被隐藏.
+pub fn ui_hide_schema_path(schema: &ConfigSchema) -> bool {
+    ui_hide(schema, |u| u.hide_schema_path)
+}
+
+/// 中央面板顶部 "output: <path>" 行是否被隐藏(不影响 Show in Finder 按钮).
+pub fn ui_hide_output_path(schema: &ConfigSchema) -> bool {
+    ui_hide(schema, |u| u.hide_output_path)
+}
+
+/// 中央面板顶部 "Show in Finder" 按钮是否被隐藏(与 `hide_output_path` 独立).
+pub fn ui_hide_show_in_finder_button(schema: &ConfigSchema) -> bool {
+    ui_hide(schema, |u| u.hide_show_in_finder_button)
+}
+
+/// 整个顶部菜单栏 (File / Edit / View) 是否被隐藏.
+/// 隐藏后键盘快捷键仍生效(kbd 模块独立工作);help 弹窗也可触发对应动作.
+pub fn ui_hide_menu_bar(schema: &ConfigSchema) -> bool {
+    ui_hide(schema, |u| u.hide_menu_bar)
 }
 
 /// 校验 PostSaveConfig:
@@ -1059,10 +1115,18 @@ mod default_schema_sync_tests {
             "output.save_mode 不一致"
         );
         assert_eq!(default.theme, example.theme, "theme 不一致");
-        assert_eq!(
-            default.show_open_button, example.show_open_button,
-            "show_open_button 不一致"
-        );
+        // ui 字段在 default 中为 None,example 中显式给出 ui 块;
+        // 比对 helper 行为以验证二者都是"全部显示"语义.
+        assert_eq!(default.ui, None, "default_schema().ui 应为 None");
+        for f in [
+            |s: &ConfigSchema| crate::schema::ui_hide_open_button(s),
+            |s: &ConfigSchema| crate::schema::ui_hide_schema_path(s),
+            |s: &ConfigSchema| crate::schema::ui_hide_output_path(s),
+            |s: &ConfigSchema| crate::schema::ui_hide_show_in_finder_button(s),
+            |s: &ConfigSchema| crate::schema::ui_hide_menu_bar(s),
+        ] {
+            assert_eq!(f(&default), f(&example), "ui hide 行为不一致");
+        }
     }
 }
 

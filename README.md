@@ -130,7 +130,13 @@ cargo run
     "auto_save_interval_ms": 200
   },
   "theme": "light",
-  "show_open_button": true,
+  "ui": {
+    "hide_open_button": false,
+    "hide_schema_path": false,
+    "hide_output_path": false,
+    "hide_show_in_finder_button": false,
+    "hide_menu_bar": false
+  },
   "configs": [
     {
       "key": "enable_logging",
@@ -168,10 +174,38 @@ cargo run
 | `window` | object | `560 x 460` | 窗口初始尺寸 |
 | `output` | object | 无 | 输出路径和保存策略 |
 | `theme` | string | `light` | 支持 `light` / `dark` |
-| `show_open_button` | boolean | `true` | 是否允许在 UI 中切换 output 路径 |
+| `ui` | object | 全部显示 | UI 显隐开关;见下表 |
 | `configs` | array | `[]` | 配置项列表,按数组顺序渲染和输出 |
 | `post_save` | object | 禁用 | 保存成功后的命令列表 |
 | `repaint_interval_ms` | integer | 禁用 | 固定重绘间隔(ms);0 / 缺省 = 不做固定周期重绘 |
+
+### `ui`
+
+UI 显隐开关集合.所有字段缺省 `false`(即"显示").
+
+```json
+{
+  "ui": {
+    "hide_open_button": false,
+    "hide_schema_path": false,
+    "hide_output_path": false,
+    "hide_show_in_finder_button": false,
+    "hide_menu_bar": false
+  }
+}
+```
+
+| 字段 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `hide_open_button` | boolean | `false` | 隐藏 File 菜单中的 "Open" 按钮(切换 output 路径) |
+| `hide_schema_path` | boolean | `false` | 隐藏中央面板顶部的 `schema: <path>` 源码来源行 |
+| `hide_output_path` | boolean | `false` | 隐藏中央面板顶部的 `output: <path>` 路径行 |
+| `hide_show_in_finder_button` | boolean | `false` | 隐藏中央面板顶部的 "Show in Finder" 按钮 |
+| `hide_menu_bar` | boolean | `false` | 隐藏整个顶部菜单栏(File / Edit / View).**快捷键仍然可用**(`Cmd+Z` 撤销、`Cmd+Shift+R` 重置全部、`Esc` 关闭弹窗等) |
+
+5 个字段独立判断,可任意组合.典型用法:
+- 制作"普通用户"版 schema:把 `hide_open_button` / `hide_schema_path` / `hide_output_path` / `hide_show_in_finder_button` 设为 `true`,只留表单 + 状态栏;
+- 制作"只读终端"版 schema:再加 `hide_menu_bar = true`,用户只能通过键盘和弹窗交互.
 
 ### `window`
 

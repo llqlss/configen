@@ -724,7 +724,7 @@ fn make_minimal_state(item: configen::schema::ConfigItem) -> configen::state::Ap
         window: None,
         output: None,
         theme: None,
-        show_open_button: None,
+        ui: None,
         post_save: None,
         repaint_interval_ms: None,
         configs: vec![item],
@@ -802,5 +802,40 @@ fn file_menu_no_longer_renders_add_schema_button() {
     assert!(
         !MENU_SOURCE.contains("添加 schema"),
         "File 菜单不应再出现'添加 schema'按钮,manifest 的修改只能通过侧边栏的 + 按钮进行."
+    );
+}
+
+// ============================================================================
+// ui 配置块:schema.example.json 必须演示新字段 + 5 字段命名约定
+// ============================================================================
+
+const SCHEMA_EXAMPLE_SOURCE: &str = include_str!("../schema.example.json");
+
+#[test]
+fn schema_example_demonstrates_ui_block() {
+    assert!(
+        SCHEMA_EXAMPLE_SOURCE.contains("\"ui\""),
+        "schema.example.json 必须包含 ui 块演示"
+    );
+    for field in [
+        "hide_open_button",
+        "hide_schema_path",
+        "hide_output_path",
+        "hide_show_in_finder_button",
+        "hide_menu_bar",
+    ] {
+        assert!(
+            SCHEMA_EXAMPLE_SOURCE.contains(field),
+            "schema.example.json 必须演示 ui.{field} 字段(防止示例回潮)"
+        );
+    }
+}
+
+#[test]
+fn schema_no_longer_references_show_open_button() {
+    // show_open_button 顶层字段已删除,示例 json 不应再出现(防止示例回潮).
+    assert!(
+        !SCHEMA_EXAMPLE_SOURCE.contains("show_open_button"),
+        "schema.example.json 不应再使用已删除的顶层字段 show_open_button"
     );
 }

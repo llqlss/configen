@@ -12,7 +12,7 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
             // Open:仅当前 active session 决定是否显示
             let show_open = app
                 .active_or_legacy_session_mut_immut()
-                .map(|s| s.schema.show_open_button.unwrap_or(true))
+                .map(|s| !crate::schema::ui_hide_open_button(&s.schema))
                 .unwrap_or(true);
             if show_open && ui.button("Open").clicked() {
                 app.open_dialog();
