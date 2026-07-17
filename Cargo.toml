@@ -3,16 +3,16 @@
 
 [package]
 name = "configen"
-version = "0.2.0"
-edition = "2021"
+version = "0.0.8"
+edition = "2024"
 description = "JSON-driven configuration editor built with egui"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/llq-emoji/configen"
-homepage = "https://github.com/llq-emoji/configen"
+repository = "https://github.com/llq-abc/configen"
+homepage = "https://github.com/llq-abc/configen"
 readme = "README.md"
 keywords = ["config", "editor", "gui", "egui", "json"]
 categories = ["config", "gui", "command-line-utilities"]
-authors = ["llq <llq@example.com>"]
+authors = ["llq <llq@abc.com>"]
 
 [dependencies]
 eframe = "0.35"
