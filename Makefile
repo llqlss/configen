@@ -125,13 +125,20 @@ install-tools: ## 一次性安装 lld + sccache(macOS 加速工具)
 
 # File rules: per-arch binaries are real file targets so anything below
 # (e.g. ARM64_DMG → ARM64_APP → ARM64_BIN) auto-builds them.
-$(ARM64_BIN):
+# 文件规则无 prerequisites 时,make 视 target 存在就 up to date —— 即便源文件改了.
+# 加 FORCE 让它永远 outdated,cargo build 自身会按 fingerprint 判定要不要真
+# rebuild(没改源码时其实是瞬间 cache hit). 不加这条改了 src/.rs 跑
+# make build-x86_64 会显示 'is up to date' 但实际是 bug.
+.PHONY: FORCE
+FORCE:
+
+$(ARM64_BIN): FORCE
 	@echo ">> 构建 arm64 $(CARGO_PROFILE) ..."
 	@cargo build --profile $(CARGO_PROFILE) --target $(ARM64_TARGET)
 	@echo "✓ $(ARM64_BIN)"
 	@file $(ARM64_BIN)
 
-$(X86_BIN):
+$(X86_BIN): FORCE
 	@echo ">> 构建 x86_64 $(CARGO_PROFILE) ..."
 	@cargo build --profile $(CARGO_PROFILE) --target $(X86_TARGET)
 	@echo "✓ $(X86_BIN)"
