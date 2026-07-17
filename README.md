@@ -36,8 +36,79 @@ cargo run
 
 | 变量 | 作用 |
 |---|---|
-| `CONFIGEN_SCHEMA` | 指定 schema 文件路径 |
+| `CONFIGEN_SCHEMA` | 指定 schema 文件路径(legacy 单 schema 模式专用) |
 | `CONFIGEN_QUIET=1` | 隐藏启动诊断日志 |
+
+## 多 Schema 管理（manifest 模式）
+
+从 Configen 0.3 开始支持在同一个实例里管理多份配置文件，通过 `manifest.json` 注册：
+
+```json
+{
+  "version": 1,
+  "schemas": [
+    {
+      "id": "atlas2-main",
+      "name": "SampleApp 主配置",
+      "path": "~/Library/SampleApp/Customize/schema.json"
+    },
+    {
+      "id": "atlas2-quick",
+      "name": "SampleApp 快速开关",
+      "path": "~/Library/SampleApp/Customize/quick_toggle.json"
+    }
+  ],
+  "lock_edits": false
+}
+```
+
+#### 顶层字段
+
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `version` | `u32` | `1` | manifest 文件格式版本,与代码内 [`MANIFEST_VERSION`] 不一致时启动拒绝 |
+| `schemas` | `Vec<ManifestEntry>` | `[]` | 所有声明的 schema,顺序即 UI 列表顺序 |
+| `lock_edits` | `bool` | `false` | 是否锁定 manifest 编辑.见下 |
+
+#### `lock_edits` — 锁定 manifest 编辑
+
+把 `"lock_edits": true` 加到 manifest 顶层会让 Configen 在软件内隐藏所有会**修改 manifest 文件本身**的入口:
+
+- 侧边栏右上 `+` 按钮 → 直接隐藏(不留占位)
+- 侧边栏右键菜单"从 manifest 移除" → 直接隐藏(连同前面的分隔符一起)
+- File 菜单"添加 schema(+)" → 直接隐藏
+
+如果用户绕过 UI 直接编辑 `manifest.json`,Configen 会在下次启动时按 lock_edits 字段重新加载.
+
+仍然**允许**的操作:
+
+- 切换 / 激活 / 关闭 tab(运行时状态,不属于 manifest 内容)
+- 重载 schema(只是重读磁盘上的 schema.json 文件,manifest 不变)
+- 修改并保存任何 schema 字段(每个 session 独立写自己的 output.json)
+
+适用场景:运维同学把 manifest 作为"金科玉律"通过 Git / Ansible 推送到多台机器,普通用户不应该能从 UI 改坏它.默认 `false` → 老用户行为完全不变.
+
+### 启动查找顺序
+
+1. `~/configen/manifest.json`（推荐，常驻 manifest）
+2. 工作目录下的 `configen-manifest.json`（开发期覆盖）
+3. 未找到 → 自动回退到旧的单 schema 4 级查找（向后兼容）
+
+### UI 行为
+
+- 左侧栏列出 manifest 所有 schema，点击切换/激活
+- 顶部 tab 列出当前打开的 session，可关闭
+- 右上 `+` 按钮添加新 schema（弹文件选择对话框，写入 manifest 落盘；`lock_edits=true` 时整个按钮隐藏）
+- 右键 schema 条目：重载 / 关闭 tab / 从 manifest 移除（`lock_edits=true` 时"移除"项整个隐藏,连同分隔符一起）
+- 各 session 状态完全隔离：独立的 output / 自动保存计时器 / 撤销栈 / 后台任务
+
+### 完全向后兼容
+
+如果 manifest 不存在，Configen 自动沿用旧的 4 级回退查找 `schema.json`，UI 退化为单页布局，**所有现有用户无需任何改动**。已存在的 manifest 没写 `lock_edits` 字段时,按 `false`(允许编辑)处理.
+
+### 手动添加示例
+
+运行 Configen → 左侧点 `+` → 选择 `~/configen/manifest.example.json` → 立即获得多 schema 工作区。
 
 ## Schema 示例
 

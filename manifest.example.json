@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "schemas": [
+    {
+      "id": "atlas2-main",
+      "name": "SampleApp 主配置",
+      "path": "~/Library/SampleApp/Customize/schema.json"
+    },
+    {
+      "id": "atlas2-quick",
+      "name": "SampleApp 快速开关",
+      "path": "~/Library/SampleApp/Customize/quick_toggle.json"
+    },
+    {
+      "id": "configen-example",
+      "name": "Configen 示例",
+      "path": "./schema.example.json"
+    }
+  ],
+  "lock_edits": false
+}

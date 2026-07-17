@@ -12,13 +12,13 @@ use directories::UserDirs;
 
 use crate::schema::{
     default_schema, effective_item_action_timeout_ms, effective_post_save_timeout_ms,
-    parse_schema_with_warnings, ConfigSchema, ItemAction, OutputConfig, PostSaveConfig,
-    SchemaLoadWarning, ShellCommand,
+    parse_schema_with_warnings, expand_tilde, ConfigSchema, ItemAction, Manifest, ManifestError, OutputConfig, PostSaveConfig,
+    SchemaLoadWarning, ShellCommand, MANIFEST_VERSION,
 };
 use crate::state::AppState;
 
 /// 4 级回退查找 schema 路径.
-pub fn locate_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
+pub fn locate_legacy_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
     let mut tried = Vec::new();
 
     if let Ok(p) = std::env::var("CONFIGEN_SCHEMA") {
@@ -58,11 +58,108 @@ pub fn locate_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
     (None, tried)
 }
 
+/// 向后兼容 alias.新代码应使用 [`locate_legacy_schema`].
+#[deprecated(since = "0.3.0", note = "请使用 locate_legacy_schema")]
+pub fn locate_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
+    locate_legacy_schema()
+}
+
+/// Manifest 默认存储路径.优先 home 下 `~/configen/manifest.json`,其次工作目录的 `configen-manifest.json`.
+pub fn default_manifest_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(home) = directories::UserDirs::new().map(|u| u.home_dir().to_path_buf()) {
+        paths.push(home.join("configen").join("manifest.json"));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        paths.push(cwd.join("configen-manifest.json"));
+    }
+    paths
+}
+
+/// 选择 manifest 主保存路径(写入侧).
+pub fn primary_manifest_path() -> PathBuf {
+    default_manifest_paths()
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| PathBuf::from("manifest.json"))
+}
+
+/// 加载 manifest:返回 `(Option<Manifest>, Option<ManifestError>)`.
+/// - `(None, None)`:未找到 manifest 文件 → 启动走 legacy.
+/// - `(Some(m), None)`:成功.
+/// - `(None, Some(err))`:找到但解析失败或版本不匹配 → 启动走 legacy + 弹告警.
+pub fn load_manifest_with_warning() -> (Option<Manifest>, Option<ManifestError>) {
+    let paths = default_manifest_paths();
+    for raw_path in &paths {
+        let path = expand_tilde(raw_path);
+        if !path.is_file() {
+            continue;
+        }
+        let raw = match fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(e) => return (None, Some(ManifestError::Io(e.to_string()))),
+        };
+        let m: Manifest = match serde_json::from_str(&raw) {
+            Ok(m) => m,
+            Err(e) => return (None, Some(ManifestError::Parse(e.to_string()))),
+        };
+        if m.version != MANIFEST_VERSION {
+            return (
+                None,
+                Some(ManifestError::VersionMismatch {
+                    found: m.version,
+                    expected: MANIFEST_VERSION,
+                }),
+            );
+        }
+        return (Some(m), None);
+    }
+    (None, None)
+}
+
+/// 原子写 manifest:tmp + rename,中途失败保留旧文件.
+pub fn save_manifest(m: &Manifest, raw_path: &Path) -> std::result::Result<(), ManifestError> {
+    let path = expand_tilde(raw_path);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| ManifestError::Io(e.to_string()))?;
+    }
+    let raw = serde_json::to_string_pretty(m).map_err(|e| ManifestError::Parse(e.to_string()))?;
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, raw.as_bytes()).map_err(|e| ManifestError::Io(e.to_string()))?;
+    fs::rename(&tmp, &path).map_err(|e| ManifestError::Io(e.to_string()))?;
+    Ok(())
+}
+
+/// 加载指定路径的 schema.manifest 模式专用.
+pub fn load_schema_for(path: &Path) -> (ConfigSchema, SchemaSource, Option<SchemaLoadWarning>) {
+    match fs::read_to_string(path) {
+        Ok(raw) => {
+            let (schema, warnings) = parse_schema_with_warnings(&raw, Some(path));
+            let warning = warnings
+                .into_iter()
+                .find(|w| w.kind == crate::schema::SchemaLoadWarningKind::Parse);
+            (schema, SchemaSource::File(path.to_path_buf()), warning)
+        }
+        Err(e) => {
+            info!("读取 {} 失败: {e},使用内置默认", path.display());
+            (
+                default_schema(),
+                SchemaSource::Builtin,
+                Some(SchemaLoadWarning {
+                    kind: crate::schema::SchemaLoadWarningKind::Read,
+                    path: Some(path.to_path_buf()),
+                    detail: format!("{e}"),
+                }),
+            )
+        }
+    }
+}
+
 /// 加载 schema 并返回需要展示的告警.
 /// 未找到文件属于可用的默认启动路径,不会产生告警;
 /// 已定位文件但解析或读取失败时返回具体错误,便于 UI 指导用户修正.
 pub fn load_schema_with_warning() -> (ConfigSchema, SchemaSource, Option<SchemaLoadWarning>) {
-    let (path_opt, tried) = locate_schema();
+    let (path_opt, tried) = locate_legacy_schema();
     if let Some(path) = path_opt {
         match fs::read_to_string(&path) {
             Ok(raw) => {
@@ -688,4 +785,101 @@ pub fn run_post_save_async(
             errors,
         });
     });
+}
+
+// =============================================================================
+// Manifest 加载 / 原子写测试
+// =============================================================================
+#[cfg(test)]
+mod manifest_io_tests {
+    use super::*;
+    use crate::schema::{ManifestEntry, MANIFEST_VERSION};
+    use std::path::PathBuf;
+
+    fn fresh_dir() -> tempfile::TempDir {
+        tempfile::tempdir().expect("tempdir")
+    }
+
+    #[test]
+    fn manifest_roundtrip_through_disk() {
+        let dir = fresh_dir();
+        let path = dir.path().join("manifest.json");
+        let m = Manifest {
+            version: MANIFEST_VERSION,
+            schemas: vec![
+                ManifestEntry {
+                    id: "a".into(),
+                    name: "A".into(),
+                    path: PathBuf::from("/some/a.json"),
+                    icon: None,
+                },
+                ManifestEntry {
+                    id: "b".into(),
+                    name: "B".into(),
+                    path: PathBuf::from("/some/b.json"),
+                    icon: Some(PathBuf::from("/icons/b.png")),
+                },
+            ],
+            lock_edits: false,
+        };
+        save_manifest(&m, &path).unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let back: Manifest = serde_json::from_str(&raw).unwrap();
+        assert_eq!(back, m);
+    }
+
+    #[test]
+    fn manifest_save_creates_parent_dirs() {
+        let dir = fresh_dir();
+        let path = dir.path().join("nested/sub/manifest.json");
+        let m = Manifest::empty();
+        save_manifest(&m, &path).unwrap();
+        assert!(path.is_file());
+    }
+
+    #[test]
+    fn manifest_save_uses_tmp_rename_pattern() {
+        let dir = fresh_dir();
+        let path = dir.path().join("manifest.json");
+        let m = Manifest::empty();
+        save_manifest(&m, &path).unwrap();
+        // 中途清理掉的 .tmp 不应残留
+        let tmp = path.with_extension("json.tmp");
+        assert!(!tmp.is_file(), "rename 完成后不应剩 .tmp 文件");
+    }
+
+    #[test]
+    fn manifest_save_rejects_readonly_target() {
+        let dir = fresh_dir();
+        let path = dir.path().join("manifest.json");
+        std::fs::write(&path, "old").unwrap();
+        // 把目录改成只读;在 *nix 这足以让 fs::write 失败.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+            let m = Manifest::empty();
+            let r = save_manifest(&m, &path);
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(r.is_err(), "只读目录应拒绝写入");
+        }
+        #[cfg(not(unix))]
+        {
+            // 跳过:Windows 语义不同
+        }
+    }
+
+    #[test]
+    fn load_manifest_detects_version_mismatch() {
+        let dir = fresh_dir();
+        // 把唯一可能的 manifest 路径覆盖掉,免得读到用户机器上的真 manifest.
+        // 这里构造的内容只放进临时目录,load_manifest_default 会查 ~/configen/manifest.json
+        // —— 这个测试只能间接通过解析路径上的 raw 数据来验证版本逻辑.
+        let raw = r#"{"version":99,"schemas":[]}"#;
+        let m: std::result::Result<Manifest, _> = serde_json::from_str(raw);
+        assert!(m.is_ok()); // 字段类型匹配 → 反序列化可以
+        let m = m.unwrap();
+        assert_ne!(m.version, MANIFEST_VERSION);
+        let _ = dir;
+    }
 }

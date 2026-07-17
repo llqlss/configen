@@ -47,8 +47,10 @@ fn main() -> eframe::Result<()> {
     }
 
     let app = ConfigApp::new();
-    let size = validate_window(app.schema.window);
-    let title = effective_title(&app.schema).to_string();
+    // 兼容 legacy 模式:必有 active;多 session 模式可能为空(空 manifest).
+    let schema_for_size = app.first_schema_or_default();
+    let size = validate_window(schema_for_size.window.clone());
+    let title = effective_title(&schema_for_size).to_string();
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

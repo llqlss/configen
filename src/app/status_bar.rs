@@ -1,56 +1,61 @@
-//! 底部状态栏,集中显示保存模式/保存结果和 post_save 错误入口.
+//! 底部状态栏.
 
-use super::{format_save_time, ConfigApp};
+use super::{format_save_time, ConfigApp, SchemaSession};
 use eframe::egui;
 
-/// 渲染底部状态栏.**必须在 Panel::bottom 里调用**,确保贴底.
+/// 渲染底部状态栏.
 pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
-    // 浅灰背景 + 底部 panel 自带边框,让"状态栏"语义在视觉上明显.
     let is_dark = ui.visuals().dark_mode;
     let bg = if is_dark {
         egui::Color32::from_rgb(30, 30, 32)
     } else {
         egui::Color32::from_rgb(245, 245, 247)
     };
+
+    // 收集只读快照,避免 callback 内 mut borrow
+    let snapshot = app.active_or_legacy_session_mut_immut().map(|s| {
+        let pending = s.manual_pending;
+        let output_set = s.output_path.is_some();
+        let status = status_summary_for(s);
+        (s.is_manual_mode(), s.write_debounce(), pending, output_set, status)
+    });
+
     egui::Frame::new()
         .fill(bg)
         .inner_margin(egui::Margin::symmetric(8, 4))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                // auto 模式显示节流间隔;manual 模式隐藏无效的间隔信息.
-                let mode_text = if app.is_manual_mode() {
-                    "mode: manual".to_string()
+                if let Some((is_manual, debounce, pending, output_set, (status_text, status_color))) = snapshot
+                {
+                    let mode_text = if is_manual {
+                        "mode: manual".to_string()
+                    } else {
+                        format!("mode: auto ({}ms)", debounce.as_millis())
+                    };
+                    ui.label(egui::RichText::new(mode_text).weak());
+                    ui.separator();
+                    ui.colored_label(status_color, status_text);
+                    ui.separator();
+                    if is_manual {
+                        let can_apply = pending && output_set;
+                        let apply_btn = ui.add_enabled(can_apply, egui::Button::new("Apply"));
+                        if apply_btn.clicked() {
+                            app.apply_now();
+                        }
+                        if !can_apply {
+                            apply_btn.on_disabled_hover_text(if !output_set {
+                                "请先通过 File → Open 选择 output 路径"
+                            } else {
+                                "无未应用修改"
+                            });
+                        }
+                    }
                 } else {
-                    format!("mode: auto ({}ms)", app.write_debounce().as_millis())
-                };
-                ui.label(egui::RichText::new(mode_text).weak());
-                ui.separator();
-
-                // 保存状态 + 时间
-                let (status_text, status_color) = status_summary(app);
-                ui.colored_label(status_color, status_text);
-                ui.separator();
-
-                // 手动模式:显示 Apply 按钮
-                if app.is_manual_mode() {
-                    let can_apply = app.manual_pending && app.output_path.is_some();
-                    let apply_btn = ui.add_enabled(can_apply, egui::Button::new("Apply"));
-                    if apply_btn.clicked() {
-                        app.apply_now();
-                    }
-                    if !can_apply {
-                        apply_btn.on_disabled_hover_text(if app.output_path.is_none() {
-                            "请先通过 File → Open 选择 output 路径"
-                        } else {
-                            "无未应用修改"
-                        });
-                    }
+                    ui.label(egui::RichText::new("无激活的 session").weak());
                 }
 
-                // 错误入口固定在右侧,避免影响保存状态信息的位置.
                 let err_count = app.post_save_error_count();
                 if err_count > 0 {
-                    // right_to_left 让入口在窗口缩放时仍贴住右边缘.
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let label = if err_count == 1 {
                             "● 1 error".to_string()
@@ -68,34 +73,25 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
         });
 }
 
-/// 返回保存状态文本和颜色,成功或失败时附带可用的时间信息.
-pub fn status_summary(app: &ConfigApp) -> (String, egui::Color32) {
-    // 1. 手动模式 + 有未应用 → 黄色
-    if app.is_manual_mode() && app.manual_pending {
+fn status_summary_for(s: &SchemaSession) -> (String, egui::Color32) {
+    if s.is_manual_mode() && s.manual_pending {
         return (
             "● unsaved changes".to_string(),
             egui::Color32::from_rgb(220, 170, 50),
         );
     }
-    // 2. 最近一次写盘失败 → 红色(无论自动/手动)
-    if let Some(err) = &app.last_save_error {
-        let time = app
-            .last_save_at
-            .as_ref()
-            .map(|t| format_save_time(*t))
-            .unwrap_or_default();
+    if let Some(err) = &s.last_save_error {
+        let time = s.last_save_at.as_ref().map(|t| format_save_time(*t)).unwrap_or_default();
         return (
             format!("● save failed ({time}): {err}"),
             egui::Color32::from_rgb(200, 70, 70),
         );
     }
-    // 3. 成功写盘过 → 绿色 + 时间
-    if let Some(t) = &app.last_save_at {
+    if let Some(t) = &s.last_save_at {
         return (
             format!("● saved at {}", format_save_time(*t)),
             egui::Color32::from_rgb(80, 170, 80),
         );
     }
-    // 4. 启动后还没写 → 灰色
     ("○ not saved yet".to_string(), egui::Color32::from_gray(140))
 }

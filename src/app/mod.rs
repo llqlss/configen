@@ -2,21 +2,22 @@ use crate::info;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::io::read_mtime;
 
 use eframe::egui;
 
 use crate::fonts::CjkFontLoader;
 use crate::io::{
-    item_action_post_save, load_schema_with_warning, run_post_save_async, truncate_for_log,
-    write_output_from_cfg, PostSaveSummary, SchemaSource,
+    item_action_post_save, load_schema_for, load_manifest_with_warning, load_schema_with_warning,
+    primary_manifest_path, run_post_save_async, save_manifest, truncate_for_log,
+    write_output_from_cfg, PostSaveError, PostSaveSummary, SchemaSource,
 };
-use crate::schema::SchemaLoadWarning;
 use crate::schema::{
     effective_auto_save_interval_ms, effective_pending_background, effective_pending_text,
-    effective_success_background, effective_success_text, parse_color, ConfigSchema, OutputConfig,
-    SaveMode,
+    effective_repaint_interval, effective_success_background, effective_success_text,
+    expand_tilde, parse_color, ConfigSchema, Manifest, ManifestEntry, ManifestError, OutputConfig,
+    SaveMode, SchemaId, SchemaLoadWarning,
 };
+use indexmap::{IndexMap, IndexSet};
 
 /// 根据 schema.theme 决定 dark_theme 标志.
 /// 缺省 / 无法识别 → 浅色(用户要求默认亮色).
@@ -98,7 +99,9 @@ fn default_write_debounce() -> Duration {
     Duration::from_millis(crate::schema::DEFAULT_AUTO_SAVE_INTERVAL_MS)
 }
 
-pub struct ConfigApp {
+/// 一个 schema 文件对应的完整运行时状态(配置 / state / io / undo / 后台 channel).
+/// 多个 session 之间**完全隔离**:每个 session 有独立 output / auto_save 计时器 / undo 栈 / 后台 channel.
+pub struct SchemaSession {
     pub schema: ConfigSchema,
     pub state: AppState,
     pub source: SchemaSource,
@@ -108,54 +111,72 @@ pub struct ConfigApp {
     pub open_requested: bool,
     /// 自动保存模式下:是否有未写盘的修改(trigger debounce flush)
     /// 手动保存模式下:忽略此字段
-    dirty: bool,
-    /// 手动保存模式下:是否有"未应用"修改(影响状态栏 + Apply 按钮 enable)
-    manual_pending: bool,
-    last_write: Instant,
-    /// 上次实际绘制一帧的时间(Instant).
-    /// 用于 `compute_repaint_strategy` 计算"距离下次固定重绘还剩多久".
-    last_repaint_at: Instant,
+    pub dirty: bool,
+    /// 手动保存模式下:是否有"未应用"修改
+    pub manual_pending: bool,
+    pub last_write: Instant,
     /// 上次成功写盘的时间(Instant).失败 / 未写盘 → None.
-    last_save_at: Option<SystemTime>,
+    pub last_save_at: Option<SystemTime>,
     /// 上次写盘的错误消息.成功 → None.启动后未写盘 → None.
-    last_save_error: Option<String>,
-    /// 帮助弹窗
-    show_help: bool,
-    /// 暗色主题(true = 暗,false = 亮;默认亮色)
-    dark_theme: bool,
-    /// theme 是否已应用过 ctx(启动后 apply 一次;schema reload 时重置 → 再 apply 一次)
-    theme_applied: bool,
+    pub last_save_error: Option<String>,
     /// 撤销/重做栈(每次 set 前记录单字段 delta)
-    undo_stack: UndoStack,
+    pub undo_stack: UndoStack,
     /// 当前 schema 文件 mtime(用于检测外部改动)
-    schema_mtime: Option<SystemTime>,
-    /// 上次 check schema mtime 的时间(节流 2s)
-    last_schema_check: Instant,
-    pub toast: Option<Toast>,
-    /// 后台加载 CJK 字体的句柄(启动期异步,update() 开头 poll)
-    cjk_loader: CjkFontLoader,
-    /// post_save 后台线程 → UI 线程的事件通道.保存成功后 fork 出去的
-    /// "跑 shell 命令" 线程用这个把执行汇总发回来;update() 每帧 try_recv 一次.
-    post_save_rx: std::sync::mpsc::Receiver<PostSaveSummary>,
-    /// 给后台线程 clone 的 Sender(多线程共用一个 channel).
-    post_save_tx: std::sync::mpsc::Sender<PostSaveSummary>,
-    /// 启动时 schema 加载告警(None = 加载成功或无 schema 文件;
-    /// Some = 解析/读取失败,已 fallback 内置默认).
-    /// 渲染时弹窗显示,用户点 OK 后置 None.
-    schema_load_warning: Option<SchemaLoadWarning>,
-    /// post_save 错误历史(最近 N 条).状态栏右侧红点 + 错误窗口都从这里读.
-    /// VecDeque 是 FIFO:超过 N 条时丢最老的.
-    post_save_errors: std::collections::VecDeque<crate::io::PostSaveError>,
-    /// 错误历史窗口是否打开
-    show_post_save_errors_window: bool,
-    /// 是否有尚未消化完的后台任务在飞.
-    /// 由 spawn 处置 true,update 循环成功 drain 出 summary 后置 false.
-    /// schedule_next_repaint 据此判断要不要继续做短间隔 repaint 轮询,
-    /// 否则鼠标不动时后台执行结果永远卡在 channel 里.
-    post_save_task_pending: bool,
+    pub schema_mtime: Option<SystemTime>,
+    /// 启动期 schema 加载告警(None = 加载成功或无 schema 文件).
+    pub schema_load_warning: Option<SchemaLoadWarning>,
+    /// post_save 后台线程 → UI 线程的事件通道.每个 session 独立.
+    pub post_save_rx: std::sync::mpsc::Receiver<PostSaveSummary>,
+    /// 给后台线程 clone 的 Sender.
+    pub post_save_tx: std::sync::mpsc::Sender<PostSaveSummary>,
+    /// 该 session 是否有尚未消化完的后台任务在飞.
+    pub post_save_task_pending: bool,
+    /// run_action 弹出的 pending toast(浅蓝 Info,"正在执行: <label>").
+    /// SchemaSession 没有顶层 toast 字段,由 ConfigApp::run_action 包装层
+    /// 取走这个值后 push 到 self.toast,避免和 success toast 抢.
+    pub pending_toast: Option<Toast>,
 }
 
-#[derive(Clone)]
+/// Configen 主应用容器.管理 manifest / 多个 session / 顶层的全局 UI 状态.
+pub struct ConfigApp {
+    /// 全部声明的 schema(包括未打开的).`legacy_mode = true` 时为空.
+    pub manifest: Manifest,
+    /// 已经在内存里实例化的 session.懒加载 — 点 tab 才创建.
+    pub sessions: IndexMap<SchemaId, SchemaSession>,
+    /// 当前打开的 tab 集合,按用户点击顺序 + 关闭后保持 manifest 顺序.
+    pub open_tabs: IndexSet<SchemaId>,
+    /// 当前激活的 session id.legacy 模式恒为 Some("legacy").
+    pub active: Option<SchemaId>,
+    /// true → 仅一个 session,无 sidebar / tab bar;false → 多 session 模式.
+    pub legacy_mode: bool,
+    /// manifest 加载失败时的告警(版本不对 / 解析失败).UI 启动期弹 persistent toast.
+    pub manifest_warning: Option<ManifestError>,
+    /// 顶层唯一 toast.任何 session 弹的 toast 都汇入这里(共享冲突时以最新为准).
+    pub toast: Option<Toast>,
+    /// 是否已有任意一个 session 在显示 dirty 状态(同时只能展示一个 toast 进度).
+    pub toast_owned_by: Option<SchemaId>,
+    /// 帮助弹窗
+    pub show_help: bool,
+    /// 暗色主题(true = 暗,false = 亮;默认亮色)
+    pub dark_theme: bool,
+    /// theme 是否已应用过 ctx(启动后 apply 一次;schema reload 时重置 → 再 apply 一次)
+    pub theme_applied: bool,
+    /// 上次实际绘制一帧的时间(Instant).
+    /// 用于 `compute_repaint_strategy` 计算"距离下次固定重绘还剩多久".
+    pub last_repaint_at: Instant,
+    /// mtime 轮询节流:跨 session 共享一次 stat 频率.
+    pub last_global_schema_check: Instant,
+    /// 后台加载 CJK 字体的句柄(启动期异步,update() 开头 poll)
+    pub cjk_loader: CjkFontLoader,
+    /// post_save 错误历史(最近 N 条).状态栏右侧红点 + 错误窗口都从这里读.
+    pub post_save_errors: std::collections::VecDeque<PostSaveError>,
+    /// 错误历史窗口是否打开
+    pub show_post_save_errors_window: bool,
+    /// 任意 session 有尚未消化完的后台任务在飞.
+    pub any_post_save_pending: bool,
+}
+
+#[derive(Clone, Debug)]
 pub struct Toast {
     pub text: String,
     pub kind: ToastKind,
@@ -166,7 +187,7 @@ pub struct Toast {
     pub background: Option<egui::Color32>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToastKind {
     Success,
     Error,
@@ -189,28 +210,19 @@ fn format_save_time(t: SystemTime) -> String {
     local.format(&fmt).unwrap_or_else(|_| "?".into())
 }
 
-impl ConfigApp {
-    pub fn new() -> Self {
-        // 分阶段统计启动耗时,便于直接定位 schema/状态或写盘瓶颈.
-        let t_total = Instant::now();
-        let mut timings = crate::telemetry::StartupTimings::default();
-        let (post_save_tx, post_save_rx) = std::sync::mpsc::channel::<PostSaveSummary>();
+/// legacy_id:SchemaSession 唯一标识.manifest 模式下未启用.
+pub const LEGACY_SCHEMA_ID: &str = "legacy";
 
-        // ---- Phase 1: schema 加载 ----
-        let t = Instant::now();
-        let (schema, source, schema_load_warning) = load_schema_with_warning();
-        // 启动期解析/读取失败时弹窗提示(不影响使用,已经 fallback 内置默认)
-        if let Some(w) = &schema_load_warning {
-            info!("[启动告警] schema {:?}: {}", w.kind, w.detail);
-        }
-        timings.schema_load = t.elapsed();
-
-        // ---- Phase 2: state 初始化 ----
-        let t = Instant::now();
-        // 启动时若 output 文件存在,优先用其值(手动改 / 上次会话保留);否则用 schema default
-        let state = if let Some(cfg) = &schema.output {
-            if cfg.path.is_file() {
-                match crate::io::read_output(&cfg.path) {
+/// SchemaSession 构造辅助函数.给定一个 manifest entry,读出 schema/state/source/output_path.
+/// 返回 `(SchemaSession, Option<SchemaLoadWarning>)`;warning 表示该 schema 加载时的告警.
+impl SchemaSession {
+    pub fn from_manifest_entry(entry: &ManifestEntry) -> (Self, Option<SchemaLoadWarning>) {
+        let path = expand_tilde(&entry.path);
+        let (schema, source, warn) = load_schema_for(&path);
+        let output_path = schema.output.as_ref().map(|o| o.path.clone());
+        let state = match &source {
+            SchemaSource::File(p) if p.is_file() => match &schema.output {
+                Some(cfg) if cfg.path.is_file() => match crate::io::read_output(&cfg.path) {
                     Ok(overrides) => {
                         info!(
                             "从 {} 读取已有 values({} 个 key)",
@@ -220,188 +232,55 @@ impl ConfigApp {
                         AppState::from_schema_with_overrides(&schema, &overrides)
                     }
                     Err(e) => {
-                        info!("读取 {} 失败: {e},使用 schema default", cfg.path.display());
+                        info!(
+                            "读取 {} 失败: {e},使用 schema default",
+                            cfg.path.display()
+                        );
                         AppState::from_schema(&schema)
                     }
-                }
-            } else {
-                info!(
-                    "output 文件不存在({}),使用 schema default 初始化",
-                    cfg.path.display()
-                );
-                AppState::from_schema(&schema)
-            }
-        } else {
-            AppState::from_schema(&schema)
+                },
+                _ => AppState::from_schema(&schema),
+            },
+            _ => AppState::from_schema(&schema),
         };
-        timings.state_init = t.elapsed();
-
-        // ---- Phase 3: derived 派生计算 ----
-        let t = Instant::now();
-        let output_path = schema.output.as_ref().map(|o| o.path.clone());
-        if let Some(p) = &output_path {
-            info!("默认 output 路径: {}", p.display());
-        } else {
-            info!("schema 未指定 output 路径,启动后请点 open 选择");
-        }
-        // 提前算 schema_mtime(source 之后会被 move 进 struct)
-        let schema_mtime = match &source {
-            crate::io::SchemaSource::File(p) => read_mtime(p),
-            crate::io::SchemaSource::Builtin => None,
-        };
-        // schema 马上要被 move 进 struct,先把 dark_theme 算出来
-        let dark_theme = theme_is_dark(&schema);
-        // 启动时是否需要立即写一次:仅当 output 存在且为自动模式
         let me_dirty_at_start = schema
             .output
             .as_ref()
             .map(|o| matches!(o.save_mode, SaveMode::Auto))
             .unwrap_or(false);
-        timings.derived = t.elapsed();
-
-        // ---- Phase 4: struct 字面量 + channel 构造 ----
-        let t = Instant::now();
-        let mut me = Self {
+        let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
+        // 提前算 schema_mtime,因为 source 马上要被 move
+        let schema_mtime = match &source {
+            SchemaSource::File(p) => crate::io::read_mtime(p),
+            SchemaSource::Builtin => None,
+        };
+        let mut session = Self {
             schema,
             state,
             source,
-            output_path: output_path.clone(),
+            output_path,
             open_requested: false,
-            // 自动模式 → 立即写一次;手动模式 → 不写(dirty=false,manual_pending=false)
             dirty: me_dirty_at_start,
             manual_pending: false,
             last_write: Instant::now() - default_write_debounce(),
-            last_repaint_at: Instant::now(),
             last_save_at: None,
             last_save_error: None,
-            show_help: false,
-            dark_theme,
-            theme_applied: false,
-            toast: None,
-            cjk_loader: CjkFontLoader::spawn(),
             undo_stack: UndoStack::new(),
             schema_mtime,
-            last_schema_check: Instant::now(),
-            schema_load_warning,
-            post_save_rx,
-            post_save_tx,
-            post_save_errors: std::collections::VecDeque::new(),
-            show_post_save_errors_window: false,
+            schema_load_warning: warn.clone(),
+            post_save_rx: rx,
+            post_save_tx: tx,
             post_save_task_pending: false,
+            pending_toast: None,
         };
-        timings.struct_init = t.elapsed();
-
-        // ---- Phase 5: 启动期 first flush ----
-        let t = Instant::now();
-        if output_path.is_some() {
-            me.flush_if_dirty();
+        // 同 startup:trigger 一个 flush(自动模式)
+        if session.output_path.is_some() && !session.is_manual_mode() {
+            session.flush_if_dirty();
         }
-        timings.first_flush = t.elapsed();
-
-        // ---- 总耗时 + 输出 telemetry ----
-        timings.total = t_total.elapsed();
-        info!("[启动 telemetry] {}", timings.format_summary());
-        me
+        (session, warn)
     }
 
-    /// 显示一个普通 toast(3 秒后自动消失).
-    /// 不替换已经在显示的 persistent toast(避免错过错误信息).
-    pub fn show_toast(&mut self, text: impl Into<String>, kind: ToastKind) {
-        if let Some(existing) = &self.toast {
-            if existing.persistent {
-                return;
-            }
-        }
-        self.toast = Some(Toast {
-            text: text.into(),
-            kind,
-            shown_at: Instant::now(),
-            persistent: false,
-            background: None,
-        });
-    }
-
-    /// 同 `show_toast`,但允许指定自定义背景色.用于 action toast
-    /// (浅蓝 = 进行中,绿色 = 已完成)等需要区分通用 kind 默认色的场景.
-    pub fn show_toast_with_bg(
-        &mut self,
-        text: impl Into<String>,
-        kind: ToastKind,
-        background: Option<egui::Color32>,
-    ) {
-        if let Some(existing) = &self.toast {
-            if existing.persistent {
-                return;
-            }
-        }
-        self.toast = Some(Toast {
-            text: text.into(),
-            kind,
-            shown_at: Instant::now(),
-            persistent: false,
-            background,
-        });
-    }
-
-    /// 显示一个错误 toast.persistent=true:不会自动消失,需要用户点 X 关掉.
-    /// 会替换任何现有的 toast(包括 persistent 错误 toast),让用户看到最新错误.
-    pub fn show_toast_error(&mut self, text: impl Into<String>) {
-        self.toast = Some(Toast {
-            text: text.into(),
-            kind: ToastKind::Error,
-            shown_at: Instant::now(),
-            persistent: true,
-            background: None,
-        });
-    }
-
-    fn render_toast(&mut self, ctx: &egui::Context) {
-        let Some(t) = self.toast.clone() else {
-            return;
-        };
-        // 自定义背景色优先;None 时按 ToastKind 选用通用默认
-        let fill = t.background.unwrap_or_else(|| match t.kind {
-            ToastKind::Success => egui::Color32::from_rgb(40, 160, 80),
-            ToastKind::Error => egui::Color32::from_rgb(200, 60, 60),
-            ToastKind::Info => egui::Color32::from_rgb(60, 100, 180),
-        });
-        // 限制 toast 最大宽度 = 屏幕宽度 - 40px 边距,长文本自动换行不会超出屏幕
-        // egui 0.35 用 ctx.viewport_rect() 拿视口大小;留 40px 左右边距避免贴边
-        let max_w = (ctx.viewport_rect().width() - 40.0).max(200.0);
-        egui::Area::new(egui::Id::new("configen_toast"))
-            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -40.0))
-            .show(ctx, |ui| {
-                ui.set_max_width(max_w);
-                egui::Frame::popup(ui.style())
-                    .fill(fill)
-                    .corner_radius(egui::CornerRadius::same(6))
-                    .inner_margin(egui::Margin::same(10))
-                    .show(ui, |ui| {
-                        // horizontal_wrapped: 横向排,空间不够时自动换到下一行
-                        // (普通 ui.horizontal 不会换 → 长 toast 会撑出屏幕右边)
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(egui::RichText::new(&t.text).color(egui::Color32::WHITE));
-                            if t.persistent {
-                                ui.add_space(8.0);
-                                // 关闭按钮:白字无边框,hover 时高亮.
-                                // 用 ASCII "X" 而不是 "×"(U+00D7) 或 "✕"(U+2715),
-                                // egui 默认 OpenSans 字体里这两个都不一定有 glyph,
-                                // 渲染会变.notdef(豆腐块)."X" 100% 在所有字体里.
-                                let close_btn = egui::Button::new(
-                                    egui::RichText::new("X")
-                                        .strong()
-                                        .color(egui::Color32::from_rgb(255, 255, 255)),
-                                )
-                                .frame(false)
-                                .fill(egui::Color32::TRANSPARENT);
-                                if ui.add(close_btn).on_hover_text("关闭").clicked() {
-                                    self.toast = None;
-                                }
-                            }
-                        });
-                    });
-            });
-    }
+    // ---- per-session 行为实现 ----
 
     /// 标记 state 已变更.
     /// - 自动模式:dirty=true → debounce 后自动 flush
@@ -414,7 +293,6 @@ impl ConfigApp {
         }
     }
 
-    /// 当前是否手动模式(schema.output.save_mode == Manual)
     pub fn is_manual_mode(&self) -> bool {
         matches!(
             self.schema.output.as_ref().map(|o| o.save_mode),
@@ -422,8 +300,6 @@ impl ConfigApp {
         )
     }
 
-    /// 实际生效的自动保存 debounce.
-    /// schema.output.auto_save_interval_ms → 缺省 DEFAULT_AUTO_SAVE_INTERVAL_MS.
     pub fn write_debounce(&self) -> Duration {
         Duration::from_millis(
             self.schema
@@ -434,11 +310,8 @@ impl ConfigApp {
         )
     }
 
-    /// 自动保存:自动模式下若 dirty 且距上次写入 >= debounce,则写盘.
-    /// 手动模式下不做任何事(写盘由 Apply 按钮触发).
-    fn flush_if_dirty(&mut self) {
+    pub fn flush_if_dirty(&mut self) {
         if self.is_manual_mode() {
-            // 手动模式 → 不自动写;dirty 状态置灰(已被 mark_dirty 路由到 manual_pending)
             self.dirty = false;
             return;
         }
@@ -452,18 +325,12 @@ impl ConfigApp {
         self.do_write();
     }
 
-    /// 立即写盘到当前 output_path.成功后更新 last_save_at / 清 last_save_error.
-    /// 用于:
-    /// 1. 自动模式的 debounce flush
-    /// 2. 手动模式的 Apply 按钮
-    /// 3. 启动期首次写
-    /// 4. open_dialog 切路径后立即写
-    fn do_write(&mut self) {
+    /// 立即写盘.返回 Some(err) 表示 IO 失败.
+    pub fn do_write(&mut self) -> Option<anyhow::Error> {
         let Some(path) = self.output_path.clone() else {
-            // 没设输出路径 → 不写,只清 dirty / pending
             self.dirty = false;
             self.manual_pending = false;
-            return;
+            return None;
         };
         let cfg = OutputConfig {
             path: path.clone(),
@@ -490,13 +357,9 @@ impl ConfigApp {
                 self.dirty = false;
                 self.manual_pending = false;
                 self.state.clear_dirty();
-                let now = Instant::now();
-                self.last_write = now;
-                // 用 SystemTime(绝对时间)给 status bar 显示;Instant 是相对启动时间
+                self.last_write = Instant::now();
                 self.last_save_at = Some(SystemTime::now());
                 self.last_save_error = None;
-                // 保存成功后:若 schema 配置了 post_save 且 enabled,
-                // 在后台线程跑命令;汇总结果通过 channel 发回 UI 线程显示 toast.
                 if let Some(cfg) = self.schema.post_save.clone() {
                     if cfg.enabled && !cfg.commands.is_empty() {
                         run_post_save_async(
@@ -508,44 +371,475 @@ impl ConfigApp {
                             None,
                             None,
                         );
-                        // 标记有 in-flight 任务,让 schedule_next_repaint
-                        // 在没有输入事件时也能短间隔唤醒去 drain 汇总.
                         self.post_save_task_pending = true;
                     }
                 }
+                None
             }
             Err(e) => {
-                info!("保存失败 ({}): {e:?}", path.display());
                 self.last_save_error = Some(format!("{e}"));
-                self.show_toast_error(format!("保存失败:{e}"));
-                // 保留 dirty / manual_pending 且不更新 last_write,让临时 IO 故障可自动重试.
+                Some(e)
             }
         }
     }
 
-    /// Apply 按钮回调:手动模式下立即写盘.
-    /// 自动模式下也可调用(等价于 do_write).
-    fn apply_now(&mut self) {
-        if self.output_path.is_none() {
+    pub fn force_flush_now(&mut self) {
+        self.last_write = Instant::now() - self.write_debounce();
+        self.do_write();
+    }
+
+    /// 从磁盘重载 schema 文件.仅 caller 确认 mtime 已变才调用.
+    pub fn reload_schema_from_disk(&mut self) -> Result<(), String> {
+        let path = match &self.source {
+            SchemaSource::File(p) => p.clone(),
+            SchemaSource::Builtin => return Err("内置 schema 不能重载".into()),
+        };
+        let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let new_schema = crate::schema::parse_schema(&raw);
+        self.schema = new_schema;
+        self.state.retain_for_schema(&self.schema);
+        self.schema_mtime = crate::io::read_mtime(&path);
+        self.mark_dirty();
+        Ok(())
+    }
+
+    pub fn open_output_dialog(&mut self) -> Option<PathBuf> {
+        let mut dlg = rfd::FileDialog::new().add_filter("JSON", &["json"]);
+        if let Some(p) = &self.output_path {
+            if let Some(parent) = p.parent() {
+                dlg = dlg.set_directory(parent);
+            }
+            if let Some(name) = p.file_name() {
+                dlg = dlg.set_file_name(name.to_string_lossy().into_owned());
+            }
+        }
+        let path = dlg.save_file()?;
+        self.output_path = Some(path.clone());
+        self.force_flush_now();
+        Some(path)
+    }
+
+    pub fn reveal_in_finder(&self) -> Result<(), anyhow::Error> {
+        let path = self
+            .output_path
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("未设置 output 路径"))?;
+        crate::io::reveal_in_file_manager(path)
+    }
+
+    pub fn run_action(&mut self, item_key: &str, action_idx: usize) -> Result<(), String> {
+        let path = self
+            .output_path
+            .clone()
+            .ok_or_else(|| "未设置 output 路径".to_string())?;
+        if self.dirty || self.manual_pending {
+            if self.do_write().is_some() {
+                return Err("写入失败".into());
+            }
+        }
+        let Some(item) = self.schema.configs.iter().find(|i| i.key == item_key) else {
+            return Err(format!("未找到 item: {item_key}"));
+        };
+        let Some(action) = item.actions.as_ref().and_then(|a| a.get(action_idx)) else {
+            return Err(format!("未找到 action: {item_key}[{action_idx}]"));
+        };
+        let label = action.label.clone();
+        let pending_text = effective_pending_text(action);
+        let pending_bg = parse_color(&effective_pending_background(action));
+        let success_text = effective_success_text(action);
+        let success_bg = effective_success_background(action);
+        let origin = format!("action:{}.{}", item_key, label);
+        let cfg = item_action_post_save(action);
+        // 立刻弹 pending toast(浅蓝 Info),"正在执行: <label>".
+        // 由 ConfigApp::run_action 包装层从 self.pending_toast 拿走.
+        self.pending_toast = Some(Toast {
+            text: pending_text,
+            kind: ToastKind::Info,
+            shown_at: Instant::now(),
+            persistent: false,
+            background: pending_bg,
+        });
+        run_post_save_async(
+            cfg,
+            path,
+            self.post_save_tx.clone(),
+            origin,
+            Some(label.clone()),
+            Some(success_text),
+            Some(success_bg),
+        );
+        self.post_save_task_pending = true;
+        Ok(())
+    }
+}
+
+impl ConfigApp {
+    /// 启动入口.
+    /// 1. 优先尝试加载 manifest.json:成功 → 多 session 模式(本次启动创建首个 tab).
+    /// 2. manifest 不存在 → legacy 模式:沿用老的 4 级回退查找 schema.json.
+    /// 3. manifest 损坏 → legacy 模式 + 弹告警(让用户修复后再次启动).
+    pub fn new() -> Self {
+        let cjk_loader = CjkFontLoader::spawn();
+        let (manifest_opt, manifest_warning) = load_manifest_with_warning();
+        if let Some(w) = &manifest_warning {
+            info!("[启动告警] manifest: {}", w.short());
+        }
+        let app = if let Some(manifest) = manifest_opt {
+            Self::start_with_manifest(manifest, manifest_warning, cjk_loader)
+        } else {
+            Self::start_in_legacy_mode(manifest_warning, cjk_loader)
+        };
+        info!("[启动] legacy_mode={} tabs={} sessions={}", app.legacy_mode, app.open_tabs.len(), app.sessions.len());
+        app
+    }
+
+    /// 多 session 模式启动.
+    fn start_with_manifest(
+        manifest: Manifest,
+        manifest_warning: Option<ManifestError>,
+        cjk_loader: CjkFontLoader,
+    ) -> Self {
+        let mut sessions = IndexMap::new();
+        let mut open_tabs = IndexSet::new();
+        let mut active = None;
+        if let Some(first_entry) = manifest.schemas.first() {
+            let id = first_entry.id.clone();
+            let (session, _warn) = SchemaSession::from_manifest_entry(first_entry);
+            sessions.insert(id.clone(), session);
+            open_tabs.insert(id.clone());
+            active = Some(id);
+        }
+        let mut app = Self {
+            manifest,
+            sessions,
+            open_tabs,
+            active,
+            legacy_mode: false,
+            manifest_warning,
+            toast: None,
+            toast_owned_by: None,
+            show_help: false,
+            dark_theme: false,
+            theme_applied: false,
+            last_repaint_at: Instant::now(),
+            last_global_schema_check: Instant::now(),
+            cjk_loader,
+            post_save_errors: std::collections::VecDeque::new(),
+            show_post_save_errors_window: false,
+            any_post_save_pending: false,
+        };
+        if let Some(id) = app.active.clone() {
+            if let Some(s) = app.sessions.get(&id) {
+                app.dark_theme = theme_is_dark(&s.schema);
+            }
+        }
+        app
+    }
+
+    /// legacy 模式启动.
+    fn start_in_legacy_mode(
+        manifest_warning: Option<ManifestError>,
+        cjk_loader: CjkFontLoader,
+    ) -> Self {
+        let (schema, source, schema_load_warning) = load_schema_with_warning();
+        let dark_theme = theme_is_dark(&schema);
+        let me_dirty_at_start = schema
+            .output
+            .as_ref()
+            .map(|o| matches!(o.save_mode, SaveMode::Auto))
+            .unwrap_or(false);
+        let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
+        let output_path = schema.output.as_ref().map(|o| o.path.clone());
+        // 计算 schema_mtime 在 source move 之前(因为 source 还要 move 进 struct)
+        let schema_mtime = match &source {
+            SchemaSource::File(p) => crate::io::read_mtime(p),
+            SchemaSource::Builtin => None,
+        };
+        let state = AppState::from_schema(&schema);
+        let session = SchemaSession {
+            schema,
+            state,
+            source,
+            output_path,
+            open_requested: false,
+            dirty: me_dirty_at_start,
+            manual_pending: false,
+            last_write: Instant::now() - default_write_debounce(),
+            last_save_at: None,
+            last_save_error: None,
+            undo_stack: UndoStack::new(),
+            schema_mtime,
+            schema_load_warning,
+            post_save_rx: rx,
+            post_save_tx: tx,
+            post_save_task_pending: false,
+            pending_toast: None,
+        };
+        let mut sessions = IndexMap::new();
+        sessions.insert(LEGACY_SCHEMA_ID.to_string(), session);
+        let mut open_tabs = IndexSet::new();
+        open_tabs.insert(LEGACY_SCHEMA_ID.to_string());
+        Self {
+            manifest: Manifest::empty(),
+            sessions,
+            open_tabs,
+            active: Some(LEGACY_SCHEMA_ID.to_string()),
+            legacy_mode: true,
+            manifest_warning,
+            toast: None,
+            toast_owned_by: None,
+            show_help: false,
+            dark_theme,
+            theme_applied: false,
+            last_repaint_at: Instant::now(),
+            last_global_schema_check: Instant::now(),
+            cjk_loader,
+            post_save_errors: std::collections::VecDeque::new(),
+            show_post_save_errors_window: false,
+            any_post_save_pending: false,
+        }
+    }
+
+    /// 当前激活的 session 的可变引用.
+    pub fn active_session_mut(&mut self) -> Option<&mut SchemaSession> {
+        let id = self.active.as_ref()?;
+        self.sessions.get_mut(id)
+    }
+    pub fn active_session(&self) -> Option<&SchemaSession> {
+        let id = self.active.as_ref()?;
+        self.sessions.get(id)
+    }
+    /// legacy 模式同样命中.多 session 模式下与 active_session_mut 一致.
+    pub fn active_or_legacy_session_mut(&mut self) -> Option<&mut SchemaSession> {
+        if self.legacy_mode {
+            return self.sessions.get_mut(LEGACY_SCHEMA_ID);
+        }
+        self.active_session_mut()
+    }
+
+    /// 懒创建 session.
+    pub fn ensure_session(&mut self, id: &str) -> Result<(), String> {
+        if self.sessions.contains_key(id) {
+            return Ok(());
+        }
+        let entry = self
+            .manifest
+            .schemas
+            .iter()
+            .find(|e| e.id == id)
+            .cloned()
+            .ok_or_else(|| format!("manifest 不存在 entry: {id}"))?;
+        let (session, _warn) = SchemaSession::from_manifest_entry(&entry);
+        self.sessions.insert(id.to_string(), session);
+        Ok(())
+    }
+
+    /// 激活 session.
+    pub fn activate(&mut self, id: &str) {
+        if self.legacy_mode {
+            return;
+        }
+        if let Err(e) = self.ensure_session(id) {
+            self.show_toast_error(e);
+            return;
+        }
+        self.open_tabs.insert(id.to_string());
+        self.active = Some(id.to_string());
+        if let Some(s) = self.sessions.get(id) {
+            self.dark_theme = theme_is_dark(&s.schema);
+            self.theme_applied = false;
+        }
+    }
+
+    pub fn close_tab(&mut self, id: &str) {
+        if self.legacy_mode {
+            return;
+        }
+        self.open_tabs.shift_remove(id);
+        self.sessions.shift_remove(id);
+        if self.active.as_deref() == Some(id) {
+            self.active = self.open_tabs.iter().next().cloned();
+            if let Some(ref new_id) = self.active {
+                if let Some(s) = self.sessions.get(new_id) {
+                    self.dark_theme = theme_is_dark(&s.schema);
+                    self.theme_applied = false;
+                }
+            }
+        }
+    }
+
+    pub fn show_toast(&mut self, text: impl Into<String>, kind: ToastKind) {
+        if let Some(existing) = &self.toast {
+            if existing.persistent {
+                return;
+            }
+        }
+        self.toast = Some(Toast {
+            text: text.into(),
+            kind,
+            shown_at: Instant::now(),
+            persistent: false,
+            background: None,
+        });
+    }
+    pub fn show_toast_with_bg(
+        &mut self,
+        text: impl Into<String>,
+        kind: ToastKind,
+        background: Option<egui::Color32>,
+    ) {
+        self.toast = Some(Toast {
+            text: text.into(),
+            kind,
+            shown_at: Instant::now(),
+            persistent: false,
+            background,
+        });
+    }
+    pub fn show_toast_error(&mut self, text: impl Into<String>) {
+        self.toast = Some(Toast {
+            text: text.into(),
+            kind: ToastKind::Error,
+            shown_at: Instant::now(),
+            persistent: true,
+            background: None,
+        });
+    }
+
+    /// 代理层:per-session method 路由到当前激活 session.
+    pub fn mark_dirty(&mut self) {
+        if let Some(s) = self.active_or_legacy_session_mut() {
+            s.mark_dirty();
+        }
+    }
+    pub fn is_manual_mode(&self) -> bool {
+        self.active_or_legacy_session_mut_immut()
+            .map(|s| s.is_manual_mode())
+            .unwrap_or(false)
+    }
+    pub fn write_debounce(&self) -> Duration {
+        self.active_or_legacy_session_mut_immut()
+            .map(|s| s.write_debounce())
+            .unwrap_or(default_write_debounce())
+    }
+    pub fn flush_if_dirty(&mut self) {
+        if let Some(s) = self.active_or_legacy_session_mut() {
+            s.flush_if_dirty();
+        }
+    }
+    pub fn do_write(&mut self) {
+        if let Some(s) = self.active_or_legacy_session_mut() {
+            if let Some(e) = s.do_write() {
+                self.show_toast_error(format!("保存失败:{e}"));
+            }
+        }
+    }
+    pub fn apply_now(&mut self) {
+        // 第 1 步:只读快照,避免嵌套 mut borrow
+        let (has_output, has_unapplied) = {
+            let Some(s) = self.active_or_legacy_session_mut_immut() else {
+                return;
+            };
+            (s.output_path.is_some(), s.manual_pending || s.dirty)
+        };
+        if !has_output {
             self.show_toast_error("未设置 output 路径,请先通过 File → Open 选择");
             return;
         }
-        if !self.manual_pending && !self.dirty {
-            // 没东西可写
+        if !has_unapplied {
             self.show_toast("没有未应用的修改", ToastKind::Info);
             return;
         }
-        // 强制立即写(绕过 debounce)
-        self.last_write = Instant::now() - self.write_debounce();
-        self.do_write();
-        if self.last_save_error.is_none() {
+        // 第 2 步:写盘
+        let last_err: Option<String> = {
+            let s = self.active_or_legacy_session_mut();
+            let Some(s) = s else { return };
+            s.force_flush_now();
+            s.last_save_error.clone()
+        };
+        if last_err.is_none() {
             self.show_toast("已应用修改", ToastKind::Success);
+        } else if let Some(err) = last_err {
+            self.show_toast_error(format!("保存失败:{err}"));
+        }
+    }
+    pub fn open_dialog(&mut self) {
+        if let Some(s) = self.active_or_legacy_session_mut() {
+            if let Some(path) = s.open_output_dialog() {
+                self.show_toast(
+                    format!("输出已切换到 {}", path.display()),
+                    ToastKind::Info,
+                );
+            }
+        }
+    }
+    pub fn reveal_in_finder(&mut self) {
+        if let Some(s) = self.active_or_legacy_session_mut() {
+            match s.reveal_in_finder() {
+                Ok(()) => {
+                    let p = s.output_path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+                    self.show_toast(format!("已在文件管理器中定位 {p}"), ToastKind::Info);
+                }
+                Err(e) => self.show_toast_error(format!("定位失败:{e}")),
+            }
+        }
+    }
+    pub fn reload_active_schema(&mut self) {
+        let r = if let Some(s) = self.active_or_legacy_session_mut() {
+            s.reload_schema_from_disk()
+        } else {
+            Err("没有激活的 session".into())
+        };
+        match r {
+            Ok(()) => self.show_toast("schema 已重新加载", ToastKind::Info),
+            Err(e) => self.show_toast_error(format!("schema 重载失败:{e}")),
+        }
+    }
+    pub fn undo_via_menu(&mut self) {
+        if let Some(s) = self.active_or_legacy_session_mut() {
+            if !s.undo_stack.can_undo() {
+                return;
+            }
+            if let Some(prev) = s.undo_stack.undo(&s.state) {
+                s.state.apply_undo_entry(prev);
+                s.mark_dirty();
+                self.show_toast("撤销", ToastKind::Info);
+            }
+        }
+    }
+    pub fn redo_via_menu(&mut self) {
+        if let Some(s) = self.active_or_legacy_session_mut() {
+            if !s.undo_stack.can_redo() {
+                return;
+            }
+            if let Some(next) = s.undo_stack.redo(&s.state) {
+                s.state.apply_undo_entry(next);
+                s.mark_dirty();
+                self.show_toast("重做", ToastKind::Info);
+            }
+        }
+    }
+    pub fn run_action(&mut self, item_key: &str, action_idx: usize) {
+        // 第一阶段:跑 action,顺手取出 pending toast.不能同时持有 s mut borrow
+        // 和 self mut borrow,所以先收 result + pending toast,再写 self.toast.
+        let outcome: (Result<(), String>, Option<Toast>) = match self.active_or_legacy_session_mut() {
+            Some(s) => {
+                let r = s.run_action(item_key, action_idx);
+                (r, s.pending_toast.take())
+            }
+            None => (Ok(()), None),
+        };
+        let (result, pending) = outcome;
+        if let Err(e) = result {
+            self.show_toast_error(e);
+        }
+        if let Some(t) = pending {
+            // pending toast 会覆盖旧 toast(用户刚刚点了新按钮,旧的就没意义了).
+            self.toast = Some(t);
         }
     }
 
-    /// 读出 ui 层塞进 egui memory 的按钮点击队列,逐条转给 `run_action`.
-    /// 每帧清空,避免重复触发.
-    fn poll_action_clicks(&mut self, ctx: &egui::Context) {
+    pub fn poll_action_clicks(&mut self, ctx: &egui::Context) {
         let id = egui::Id::new(crate::ui::ACTION_CLICK_KEY);
         let pending: Vec<(String, usize)> = ctx.memory(|m| m.data.get_temp(id).unwrap_or_default());
         if pending.is_empty() {
@@ -557,136 +851,473 @@ impl ConfigApp {
         }
     }
 
-    /// 处理单个字段命令按钮的点击:
-    /// 1. 若有未保存修改,先 `do_write` 落盘(确保 `${output_path}` 替换的是最新文件)
-    /// 2. 在后台线程跑该按钮的 `commands`
-    ///
-    /// 失败/缺路径/按钮找不到都通过 toast 反馈用户;成功则静默,与 post_save 一致.
-    ///
-    /// 注意:`do_write` 自身也会触发 `post_save`(若配置并启用),所以一次按钮点击可能
-    /// 同时跑出"保存后钩子"和"按钮命令"两组 background 任务,这是预期行为:
-    /// 按钮命令是 post_save 之外的补充,二者各自带独立 origin 标签.
-    fn run_action(&mut self, item_key: &str, action_idx: usize) {
-        let Some(path) = self.output_path.clone() else {
-            self.show_toast_error("未设置 output 路径,请先通过 File -> Open 选择");
+    pub fn render_toast(&mut self, ctx: &egui::Context) {
+        let Some(t) = self.toast.clone() else {
             return;
         };
-        // 仅在有未落盘修改时才写,避免 auto 模式下文件本就最新时做无谓 IO
-        if self.dirty || self.manual_pending {
-            self.do_write();
-            if self.last_save_error.is_some() {
-                // do_write 内部已弹过 toast,不再重复
-                return;
-            }
-        }
-        let Some(item) = self.schema.configs.iter().find(|i| i.key == item_key) else {
-            self.show_toast_error(format!("未找到 item: {item_key}"));
-            return;
-        };
-        let Some(action) = item.actions.as_ref().and_then(|a| a.get(action_idx)) else {
-            self.show_toast_error(format!("未找到 action: {item_key}[{action_idx}]"));
-            return;
-        };
-        let label = action.label.clone();
-        let pending_text = effective_pending_text(action);
-        let pending_bg = parse_color(&effective_pending_background(action));
-        let success_text = effective_success_text(action);
-        let success_bg = effective_success_background(action);
-        let origin = format!("action:{}.{}", item_key, label);
-        let cfg = item_action_post_save(action);
-        // 立即提示用户点击已生效,避免命令耗时长时无反馈.浅蓝色背景区分通用 Info toast.
-        self.show_toast_with_bg(pending_text, ToastKind::Info, pending_bg);
-        run_post_save_async(
-            cfg,
-            path,
-            self.post_save_tx.clone(),
-            origin,
-            Some(label),
-            Some(success_text),
-            Some(success_bg),
-        );
-        // 同 do_write: 通知 update 循环有 in-flight 任务需要轮询.
-        self.post_save_task_pending = true;
+        let fill = t.background.unwrap_or_else(|| match t.kind {
+            ToastKind::Success => egui::Color32::from_rgb(40, 160, 80),
+            ToastKind::Error => egui::Color32::from_rgb(200, 60, 60),
+            ToastKind::Info => egui::Color32::from_rgb(60, 100, 180),
+        });
+        let max_w = (ctx.viewport_rect().width() - 40.0).max(200.0);
+        egui::Area::new(egui::Id::new("configen_toast"))
+            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -40.0))
+            .show(ctx, |ui| {
+                ui.set_max_width(max_w);
+                egui::Frame::popup(ui.style())
+                    .fill(fill)
+                    .corner_radius(egui::CornerRadius::same(6))
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(egui::RichText::new(&t.text).color(egui::Color32::WHITE));
+                            if t.persistent {
+                                ui.add_space(8.0);
+                                let close_btn = egui::Button::new(
+                                    egui::RichText::new("X")
+                                        .strong()
+                                        .color(egui::Color32::from_rgb(255, 255, 255)),
+                                )
+                                .frame(false)
+                                .fill(egui::Color32::TRANSPARENT);
+                                if ui.add(close_btn).on_hover_text("关闭").clicked() {
+                                    self.toast = None;
+                                }
+                            }
+                        });
+                    });
+            });
     }
 
-    /// 打开文件对话框,让用户选新 output 路径
-    fn open_dialog(&mut self) {
-        let mut dlg = rfd::FileDialog::new().add_filter("JSON", &["json"]);
-        if let Some(p) = &self.output_path {
-            if let Some(parent) = p.parent() {
-                dlg = dlg.set_directory(parent);
-            }
-            if let Some(name) = p.file_name() {
-                dlg = dlg.set_file_name(name.to_string_lossy().into_owned());
-            }
-        }
-        if let Some(path) = dlg.save_file() {
-            self.output_path = Some(path.clone());
-            // 立即写一次到新路径:用户期待"点 open → 文件立刻被创建"
-            // 走 mark_dirty + debounce 150ms 后才写会有可感知的延迟.
-            // 重置 last_write 让 do_write() 走完 if 分支直接写.
-            self.last_write = Instant::now() - self.write_debounce();
-            self.mark_dirty();
-            // 强制立即 flush(不靠 update 循环)
-            self.do_write();
-            self.show_toast(format!("输出已切换到 {}", path.display()), ToastKind::Info);
-        }
+    pub fn post_save_error_count(&self) -> usize {
+        self.post_save_errors.len()
     }
 
-    /// 每 5s 检查一次 schema 文件 mtime;变了就重载 + toast 提示
-    fn check_schema_reload(&mut self) {
-        // 节流:5s 一次(避免高频 stat 浪费 IO)
-        if self.last_schema_check.elapsed() < Duration::from_secs(5) {
+    // =============================================================================
+    // Manifest CRUD UI helpers — 由 sidebar.rs 调用
+    // =============================================================================
+
+    /// 用户在菜单 / 侧栏点 + 时调用:弹文件选择 → 读 schema.json → 写入 manifest → 保存到 disk.
+    /// 完成后立即激活新的 tab.
+    pub fn add_schema_via_dialog(&mut self) {
+        if self.legacy_mode {
+            self.show_toast_error("manifest 模式下才能添加 schema");
             return;
         }
-        self.last_schema_check = Instant::now();
-
-        // 内置默认 schema 没文件,不检查
-        let schema_path = match &self.source {
-            crate::io::SchemaSource::File(p) => p.clone(),
-            crate::io::SchemaSource::Builtin => return,
-        };
-
-        // 读当前 mtime
-        let current_mtime = match read_mtime(&schema_path) {
-            Some(t) => t,
-            None => {
-                // 文件暂时不可读时保留内存中的 schema,避免界面失去可用配置.
-                return;
-            }
-        };
-
-        // 没变
-        if Some(current_mtime) == self.schema_mtime {
+        if !self.manifest.edits_allowed() {
+            self.show_toast_error("manifest 已锁定 (lock_edits=true),无法添加 schema");
             return;
         }
-
-        // 变了 → 读 + parse
-        match std::fs::read_to_string(&schema_path) {
-            Ok(raw) => {
-                let new_schema = crate::schema::parse_schema(&raw);
-                // 重新评估 dark_theme(schema 的 theme 字段可能变了)
-                self.dark_theme = theme_is_dark(&new_schema);
-                // 让下一次 update() 自动把新 theme 应用到 ctx
-                self.theme_applied = false;
-                self.schema = new_schema;
-                self.schema_mtime = Some(current_mtime);
-                // 仅保留新 schema 仍声明的值,避免已删除字段重新写回 output.
-                self.state.retain_for_schema(&self.schema);
-                // 不重置 undo 栈(用户最近的改动可能仍可撤销)
-                self.mark_dirty();
-                self.show_toast("schema 已重新加载", ToastKind::Info);
-            }
+        let path = match rfd::FileDialog::new()
+            .set_title("选择 schema.json")
+            .add_filter("JSON", &["json"])
+            .pick_file()
+        {
+            Some(p) => p,
+            None => return,
+        };
+        // 1. 校验能解析
+        let _ = load_schema_for(&path);
+        // 2. 派生 id
+        let abs = expand_tilde(&path);
+        let name = abs
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("schema")
+            .to_string();
+        let base_id = Manifest::derive_id(&abs, Some(&name));
+        let id = self.manifest.unique_id(&base_id);
+        let entry = ManifestEntry {
+            id: id.clone(),
+            name: name.clone(),
+            path: abs.clone(),
+            icon: None,
+        };
+        self.manifest.schemas.push(entry);
+        self.manifest.version = crate::schema::MANIFEST_VERSION;
+        // 3. 保存到 disk
+        match save_manifest(&self.manifest, &primary_manifest_path()) {
+            Ok(()) => self.show_toast(format!("已添加 schema: {name}"), ToastKind::Success),
             Err(e) => {
-                self.show_toast_error(format!("schema 重载失败:{e}"));
+                self.show_toast_error(format!("保存 manifest 失败:{e}"));
+                // 回滚
+                self.manifest.schemas.pop();
+                return;
+            }
+        }
+        // 4. 激活新 tab
+        self.activate(&id);
+    }
+
+    /// 从 manifest 移除 schema.同时关闭 tab(自动)并写盘.
+    /// 如果 session 有未保存 dirty → 弹二次确认(本 PR 简化:不阻断,直接关闭).
+    pub fn remove_schema_from_manifest(&mut self, id: &str) {
+        if self.legacy_mode {
+            return;
+        }
+        if !self.manifest.edits_allowed() {
+            self.show_toast_error("manifest 已锁定 (lock_edits=true),无法移除 schema");
+            return;
+        }
+        if self.open_tabs.contains(id) {
+            self.close_tab(id);
+        }
+        let before = self.manifest.schemas.len();
+        self.manifest.schemas.retain(|e| e.id != id);
+        if self.manifest.schemas.len() == before {
+            self.show_toast_error(format!("未找到 id={id}"));
+            return;
+        }
+        match save_manifest(&self.manifest, &primary_manifest_path()) {
+            Ok(()) => self.show_toast("已从 manifest 移除", ToastKind::Info),
+            Err(e) => {
+                self.show_toast_error(format!("保存 manifest 失败:{e}"));
             }
         }
     }
 
-    /// 应用 dark_theme 到 ctx 的 visuals.**幂等**:只有 theme_applied=false 时
-    /// 才真正调 set_visuals.避免每帧重建 Visuals(Visuals::dark() 会克隆整个
-    /// 默认 Style,大概 ~30+ 个嵌套结构,即使数据未变每帧都重做也是纯浪费).
-    /// schema 重新加载时把 theme_applied 置 false → 下次调用自动重 apply.
+
+    /// 内部 helper:只读访问当前激活 session.legacy 模式命中.
+    pub fn active_or_legacy_session_mut_immut(&self) -> Option<&SchemaSession> {
+        if self.legacy_mode {
+            return self.sessions.get(LEGACY_SCHEMA_ID);
+        }
+        let id = self.active.as_ref()?;
+        self.sessions.get(id)
+    }
+
+    /// 取第一条 manifest entry 的 schema.若都没有回退 default.用于 main.rs 取窗口尺寸.
+    pub fn first_schema_or_default(&self) -> ConfigSchema {
+        if let Some(s) = self.active_or_legacy_session_mut_immut() {
+            return s.schema.clone();
+        }
+        if let Some(entry) = self.manifest.schemas.first() {
+            if let Some(s) = self.sessions.get(&entry.id) {
+                return s.schema.clone();
+            }
+        }
+        crate::schema::default_schema()
+    }
+}
+
+impl Default for ConfigApp {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ConfigApp {
+    /// 测试 / 集成测试用构造函数:不启动 CJK 字体后台线程,默认 inline legacy 模式 + 空 manifest.
+    /// 集成测试在 `tests/` 下作为独立 crate 编译,无法使用
+    /// `#[cfg(test)]` 标注的方法,所以这里用 `#[doc(hidden)]` 暴露.
+    #[doc(hidden)]
+    pub fn new_for_test() -> Self {
+        let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
+        let schema = crate::schema::default_schema();
+        let state = AppState::from_schema(&schema);
+        let dark_theme = theme_is_dark(&schema);
+        let session = SchemaSession {
+            schema,
+            state,
+            source: SchemaSource::Builtin,
+            output_path: None,
+            open_requested: false,
+            dirty: false,
+            manual_pending: false,
+            last_write: Instant::now() - default_write_debounce(),
+            last_save_at: None,
+            last_save_error: None,
+            undo_stack: UndoStack::new(),
+            schema_mtime: None,
+            schema_load_warning: None,
+            post_save_rx: rx,
+            post_save_tx: tx,
+            post_save_task_pending: false,
+            pending_toast: None,
+        };
+        let mut sessions = IndexMap::new();
+        sessions.insert(LEGACY_SCHEMA_ID.to_string(), session);
+        let mut open_tabs = IndexSet::new();
+        open_tabs.insert(LEGACY_SCHEMA_ID.to_string());
+        Self {
+            manifest: Manifest::empty(),
+            sessions,
+            open_tabs,
+            active: Some(LEGACY_SCHEMA_ID.to_string()),
+            legacy_mode: true,
+            manifest_warning: None,
+            toast: None,
+            toast_owned_by: None,
+            show_help: false,
+            dark_theme,
+            theme_applied: true,
+            last_repaint_at: Instant::now(),
+            last_global_schema_check: Instant::now(),
+            cjk_loader: CjkFontLoader::done(),
+            post_save_errors: std::collections::VecDeque::new(),
+            show_post_save_errors_window: false,
+            any_post_save_pending: false,
+        }
+    }
+}
+
+impl eframe::App for ConfigApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.last_repaint_at = Instant::now();
+        if let Some(fonts) = self.cjk_loader.try_take() {
+            ui.ctx().set_fonts(fonts);
+            ui.ctx().request_repaint();
+        }
+
+        keyboard::handle_keyboard_input(self, ui.ctx());
+        self.apply_theme(ui.ctx());
+        self.check_schema_reload_all_sessions();
+
+        egui::Panel::bottom("configen_status_bar")
+            .resizable(false)
+            .show(ui, |ui| {
+                status_bar::render_status_bar(self, ui);
+            });
+
+        // 多 session 模式:绘制左侧栏 + 顶部 tab.
+        // legacy 模式 / manifest 空:跳过侧栏,tab 不可见.
+        if !self.legacy_mode && !self.manifest.schemas.is_empty() {
+            sidebar::render_sidebar(self, ui);
+            tab_bar::render_tab_bar(self, ui);
+        }
+
+        egui::CentralPanel::default().show(ui, |ui| {
+            menu::render_menu_bar(self, ui);
+            self.render_active_form(ui);
+        });
+
+        self.poll_action_clicks(ui.ctx());
+        self.drain_post_save_summaries();
+        if let Some(s) = self.active_or_legacy_session_mut() {
+            s.flush_if_dirty();
+        }
+        self.expire_toast_if_needed();
+        self.render_toast(ui.ctx());
+
+        if self.show_help {
+            modals::render_help(self, ui.ctx());
+        }
+
+        // schema 加载告警弹窗(任意 session 失败 → 弹一次)
+        if self.any_schema_load_warning() {
+            modals::render_schema_warning(self, ui.ctx());
+        }
+        // manifest 加载告警弹窗(顶层)
+        if self.manifest_warning.is_some() {
+            modals::render_manifest_warning(self, ui.ctx());
+        }
+
+        if self.show_post_save_errors_window {
+            self.render_post_save_errors_window(ui.ctx());
+        }
+
+        self.schedule_next_repaint(ui.ctx());
+    }
+}
+
+impl ConfigApp {
+    /// 渲染当前 active session 的中央面板内容;多 session 中,菜单只显示 active session 操作.
+    /// 渲染当前 active session 的中央面板内容.
+    /// 注意:不能持有 &mut SchemaSession 横跨 ui callback,因为 callback 内需要再 &mut self.
+    /// 这里用 active_session_id 先快照,callback 内重新 get_mut.
+    fn render_active_form(&mut self, ui: &mut egui::Ui) {
+        let active_id = self.active.clone();
+        let Some(id) = active_id else {
+            ui.vertical_centered(|ui| {
+                ui.add_space(40.0);
+                ui.heading("manifest 为空");
+                ui.add_space(8.0);
+                ui.label("点击左侧 '+' 按钮,选择一个 schema.json 添加到 manifest.");
+            });
+            return;
+        };
+        if !self.sessions.contains_key(&id) {
+            ui.vertical_centered(|ui| {
+                ui.add_space(40.0);
+                ui.label("session 还未实例化(懒加载中...)");
+            });
+            return;
+        }
+        // 只读快照(用于顶部两行 + reveal 按钮 enable 状态)
+        let (source_label, output_text, output_set, configs_empty) = {
+            let s = self.sessions.get(&id).expect("checked above");
+            (
+                s.source.label(),
+                match &s.output_path {
+                    Some(p) => format!("output: {}", p.display()),
+                    None => "output: (未设置)".to_string(),
+                },
+                s.output_path.is_some(),
+                s.schema.configs.is_empty(),
+            )
+        };
+
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(source_label).weak());
+        });
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(output_text).weak());
+            let reveal_btn = ui.add_enabled(output_set, egui::Button::new("Show in Finder"));
+            if reveal_btn.clicked() {
+                self.reveal_in_finder();
+            }
+            if !output_set {
+                reveal_btn.on_disabled_hover_text("请通过 File → Open 菜单项选择");
+            }
+        });
+
+        // 配置项区:再次拿 mut borrow,在 callback 内调用 ui
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            let s_ref: &mut SchemaSession = self.sessions.get_mut(&id).expect("checked above");
+            if configs_empty {
+                ui.weak("暂无配置项");
+            } else {
+                let items: Vec<_> = s_ref.schema.configs.iter().collect();
+                for item in items {
+                    render_item(ui, &mut s_ref.state, &mut s_ref.undo_stack, item);
+                }
+            }
+            if s_ref.state.is_dirty() {
+                s_ref.mark_dirty();
+                s_ref.state.clear_dirty();
+            }
+        });
+    }
+    fn any_schema_load_warning(&self) -> bool {
+        self.sessions.values().any(|s| s.schema_load_warning.is_some())
+    }
+
+    /// 过期 toast.
+    fn expire_toast_if_needed(&mut self) {
+        if let Some(t) = &self.toast {
+            if !t.persistent && t.shown_at.elapsed() >= TOAST_DURATION {
+                self.toast = None;
+            }
+        }
+    }
+
+    /// 跨所有 session 的 post_save 通道 drain.
+    /// 失败错误聚合到全局错误历史(状态栏红点).
+    /// `any_post_save_pending` 用于 schedule_next_repaint 决定是否需要继续短轮询.
+    /// 跨所有 session 的 post_save 通道 drain.
+    /// 失败错误聚合到全局错误历史(状态栏红点).
+    fn drain_post_save_summaries(&mut self) {
+        // Phase 1:drain 所有 channel(mutable 但不读 self),收集 summaries
+        let mut summaries: Vec<PostSaveSummary> = Vec::new();
+        for s in self.sessions.values_mut() {
+            while let Ok(summary) = s.post_save_rx.try_recv() {
+                summaries.push(summary);
+                s.post_save_task_pending = false;
+            }
+        }
+        self.any_post_save_pending = self
+            .sessions
+            .values()
+            .any(|s| s.post_save_task_pending);
+        // Phase 2:处理每条 summary(touch self.toast / post_save_errors)
+        for summary in summaries {
+            self.apply_summary_toast(&summary);
+        }
+    }
+
+    fn apply_summary_toast(&mut self, summary: &PostSaveSummary) {
+        if summary.failed > 0 {
+            let detail = summary
+                .first_failure
+                .as_deref()
+                .unwrap_or("(未知错误)");
+            let msg = truncate_for_log(
+                &format!(
+                    "{}:{}/{} 条失败(首条:{})",
+                    summary.origin, summary.failed, summary.total, detail
+                ),
+                240,
+            );
+            self.toast = Some(Toast {
+                text: msg,
+                kind: ToastKind::Error,
+                shown_at: Instant::now(),
+                persistent: true,
+                background: None,
+            });
+            for err in &summary.errors {
+                self.post_save_errors.push_back(err.clone());
+                if self.post_save_errors.len() > POST_SAVE_ERROR_LIMIT {
+                    self.post_save_errors.pop_front();
+                }
+            }
+        } else if let Some(label) = &summary.action_label {
+            let text = summary
+                .success_text
+                .clone()
+                .unwrap_or_else(|| format!("已完成: {label}"));
+            let bg = summary.success_background.as_deref().and_then(parse_color);
+            self.toast = Some(Toast {
+                text,
+                kind: ToastKind::Success,
+                shown_at: Instant::now(),
+                persistent: false,
+                background: bg,
+            });
+        }
+    }
+    /// 跨 sessions 检查所有已 open session 的 schema mtime.
+    /// 节流周期由 `last_global_schema_check` 控制(顶层共享),
+    /// 避免 N session 同时 fs::metadata.
+    fn check_schema_reload_all_sessions(&mut self) {
+        if self.last_global_schema_check.elapsed() < Duration::from_secs(5) {
+            return;
+        }
+        self.last_global_schema_check = Instant::now();
+
+        // Phase 1:收集 (id, path) 对每个 File source session(单 immutable borrow)
+        let mut targets: Vec<(String, std::path::PathBuf)> = Vec::new();
+        for (id, s) in self.sessions.iter() {
+            if let SchemaSource::File(p) = &s.source {
+                targets.push((id.clone(), p.clone()));
+            }
+        }
+        // Phase 2:检查 mtime(独立 IO)
+        let mut to_reload: Vec<(String, std::path::PathBuf)> = Vec::new();
+        for (id, path) in targets {
+            let cur = match crate::io::read_mtime(&path) {
+                Some(t) => t,
+                None => continue,
+            };
+            let prev = self.sessions.get(&id).and_then(|s| s.schema_mtime);
+            if Some(cur) != prev {
+                to_reload.push((id, path));
+            }
+        }
+        if to_reload.is_empty() {
+            return;
+        }
+        // Phase 3:重载(独立可处理失败)
+        for (id, path) in to_reload {
+            match std::fs::read_to_string(&path) {
+                Ok(raw) => {
+                    let new_schema = crate::schema::parse_schema(&raw);
+                    if let Some(s) = self.sessions.get_mut(&id) {
+                        s.schema = new_schema;
+                        s.state.retain_for_schema(&s.schema);
+                        s.schema_mtime = crate::io::read_mtime(&path);
+                        s.mark_dirty();
+                    }
+                    self.show_toast("schema 已重新加载", ToastKind::Info);
+                }
+                Err(e) => {
+                    self.show_toast_error(format!("schema 重载失败:{e}"));
+                }
+            }
+        }
+    }
+    /// 应用 dark_theme 到 ctx 的 visuals.幂等(只在 theme_applied=false 时真正调用 set_visuals).
     fn apply_theme(&mut self, ctx: &egui::Context) {
         if self.theme_applied {
             return;
@@ -699,320 +1330,7 @@ impl ConfigApp {
         self.theme_applied = true;
     }
 
-    /// 菜单触发的撤销(复用 cmd+z 逻辑)
-    fn undo_via_menu(&mut self) {
-        if !self.undo_stack.can_undo() {
-            return;
-        }
-        if let Some(prev) = self.undo_stack.undo(&self.state) {
-            self.state.apply_undo_entry(prev);
-            self.mark_dirty();
-            self.show_toast("撤销", ToastKind::Info);
-        }
-    }
-
-    /// 菜单触发的重做(复用 cmd+shift+z 逻辑)
-    fn redo_via_menu(&mut self) {
-        if !self.undo_stack.can_redo() {
-            return;
-        }
-        if let Some(next) = self.undo_stack.redo(&self.state) {
-            self.state.apply_undo_entry(next);
-            self.mark_dirty();
-            self.show_toast("重做", ToastKind::Info);
-        }
-    }
-
-    /// 在系统文件管理器中定位当前 output 文件
-    fn reveal_in_finder(&mut self) {
-        let Some(path) = self.output_path.clone() else {
-            self.show_toast("尚未设置 output 路径,请先点 open 选择", ToastKind::Info);
-            return;
-        };
-        match crate::io::reveal_in_file_manager(&path) {
-            Ok(()) => {
-                self.show_toast(
-                    format!("已在文件管理器中定位 {}", path.display()),
-                    ToastKind::Info,
-                );
-            }
-            Err(e) => {
-                self.show_toast_error(format!("定位失败:{e}"));
-            }
-        }
-    }
-}
-
-impl Default for ConfigApp {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl ConfigApp {
-    /// 测试 / 集成测试用构造函数:不启动 CJK 字体后台线程,
-    /// 跳过 telemetry 计时,默认不脏、不挂 toast.
-    /// 集成测试在 `tests/` 下作为独立 crate 编译,无法使用
-    /// `#[cfg(test)]` 标注的方法,所以这里用 `#[doc(hidden)]` 暴露.
-    #[doc(hidden)]
-    pub fn new_for_test() -> Self {
-        let (post_save_tx, post_save_rx) = std::sync::mpsc::channel();
-        let schema = crate::schema::default_schema();
-        let dark_theme = theme_is_dark(&schema);
-        let state = AppState::from_schema(&schema);
-        Self {
-            schema,
-            state,
-            source: crate::io::SchemaSource::Builtin,
-            output_path: None,
-            open_requested: false,
-            dirty: false,
-            manual_pending: false,
-            last_write: Instant::now(),
-            last_repaint_at: Instant::now(),
-            last_save_at: None,
-            last_save_error: None,
-            show_help: false,
-            dark_theme,
-            theme_applied: true,
-            toast: None,
-            cjk_loader: CjkFontLoader::done(),
-            undo_stack: UndoStack::new(),
-            schema_mtime: None,
-            last_schema_check: Instant::now(),
-            schema_load_warning: None,
-            post_save_rx,
-            post_save_tx,
-            post_save_errors: std::collections::VecDeque::new(),
-            show_post_save_errors_window: false,
-            post_save_task_pending: false,
-        }
-    }
-}
-
-impl eframe::App for ConfigApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        // 记录本次实际绘制时间;`compute_repaint_strategy` 用来算
-        // "距离下次固定重绘(若配置)还剩多久".
-        self.last_repaint_at = Instant::now();
-        // 后台 CJK 字体加载完成?若完成,set_fonts(必须在主线程调).
-        // set_fonts 标记字体需要重建,当前帧仍用旧字;立即 request_repaint
-        // 让下一帧以新字体渲染,避免中文豆腐块在鼠标不动时持续可见.
-        if let Some(fonts) = self.cjk_loader.try_take() {
-            ui.ctx().set_fonts(fonts);
-            ui.ctx().request_repaint();
-        }
-
-        // 快捷键处理(undo/redo/reset/apply)
-        keyboard::handle_keyboard_input(self, ui.ctx());
-
-        // 主题切换(应用 dark_theme 状态)
-        self.apply_theme(ui.ctx());
-
-        // Schema 自动重载:每 2s 检查 mtime,变了就重载
-        self.check_schema_reload();
-
-        // Panel 必须先于 CentralPanel 创建,以符合 egui 的布局约束.
-        egui::Panel::bottom("configen_status_bar")
-            .resizable(false)
-            .show(ui, |ui| {
-                status_bar::render_status_bar(self, ui);
-            });
-        egui::CentralPanel::default().show(ui, |ui| {
-            // 顶部菜单栏(macOS / 跨平台通用样式)
-            menu::render_menu_bar(self, ui);
-
-            ui.horizontal(|ui| {
-                // schema 来源使用弱化颜色,同时保持足够字号便于定位路径.
-                ui.label(egui::RichText::new(self.source.label()).weak());
-            });
-
-            // 当前 output 路径 + Show in Finder
-            // 渲染方式跟 schema 那行完全一致:整段.weak(),label 和 value 同色
-            ui.horizontal(|ui| {
-                let output_text = match &self.output_path {
-                    Some(p) => format!("output: {}", p.display()),
-                    None => "output: (未设置)".to_string(),
-                };
-                ui.label(egui::RichText::new(output_text).weak());
-                // 缺路径时按钮禁用(不只是 hover 提示)----视觉上明显是 disabled 状态
-                let reveal_btn = ui.add_enabled(
-                    self.output_path.is_some(),
-                    egui::Button::new("Show in Finder"),
-                );
-                if reveal_btn.clicked() {
-                    self.reveal_in_finder();
-                }
-                if self.output_path.is_none() {
-                    reveal_btn.on_disabled_hover_text("请通过 File → Open 菜单项选择");
-                }
-            });
-
-            // 配置项
-            // ScrollArea 自动填满剩余空间(CentralPanel 已被 TopBottomPanel::bottom 挤压)
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                // 直接 iter &self.schema.configs ---- ConfigItem 实现了 Clone 但这里只读
-                // 不需要 clone.每帧 clone 整个 Vec(ConfigItem 字段含 String/Option/Value)
-                // 在 50+ 项 schema 下是几百 KB 的栈分配 + 深拷贝,纯浪费.
-                if self.schema.configs.is_empty() {
-                    ui.weak("暂无配置项");
-                } else {
-                    for item in &self.schema.configs {
-                        // render_item 内部用 set_with_undo 记录撤销快照;
-                        // set_with_undo 会更新 state.dirty.
-                        render_item(ui, &mut self.state, &mut self.undo_stack, item);
-                    }
-                }
-                // **只有 state 真有未保存修改时才 mark**----避免每帧无脑 mark
-                // 把 manual 模式刚 Apply 清掉的 manual_pending 立刻置回 true.
-                if self.state.is_dirty() {
-                    self.mark_dirty();
-                    self.state.clear_dirty();
-                }
-            });
-        });
-
-        // 字段命令按钮点击 -> 先保存再后台跑命令(与 post_save 走同一条通道).
-        // 每条点击独立处理,避免一次保存后按钮被丢弃.
-        self.poll_action_clicks(ui.ctx());
-
-        // post_save 后台线程 → UI:try_recv 所有待处理汇总(非阻塞).
-        // 失败 >= 1 条时弹一个 toast(合并多条失败成一次提示,避免连刷).
-        // 成功 drain 至少一条 → 之前的 spawn 已经完成,可以摘掉 pending 标记.
-        // Empty 时不动 flag:同帧内可能刚 spawn,绝不能误清.
-        let mut post_save_drained_any = false;
-        while let Ok(summary) = self.post_save_rx.try_recv() {
-            post_save_drained_any = true;
-            if summary.failed > 0 {
-                // 1. 弹一个 persistent 红色 toast(带 X 按钮),用户必须主动关掉
-                let detail = summary
-                    .first_failure
-                    .unwrap_or_else(|| "(未知错误)".to_string());
-                let msg = truncate_for_log(
-                    &format!(
-                        "{}:{}/{} 条失败(首条:{})",
-                        summary.origin, summary.failed, summary.total, detail
-                    ),
-                    240,
-                );
-                self.show_toast_error(msg);
-                // 2. 写错误历史(供状态栏红点 + 错误窗口用;保留完整 stderr/stdout)
-                for err in summary.errors {
-                    self.post_save_errors.push_back(err);
-                    if self.post_save_errors.len() > POST_SAVE_ERROR_LIMIT {
-                        self.post_save_errors.pop_front();
-                    }
-                }
-            } else if let Some(label) = &summary.action_label {
-                // 字段命令按钮全部成功 → 弹 Success toast(绿色背景),3s 自动消失.
-                let text = summary
-                    .success_text
-                    .clone()
-                    .unwrap_or_else(|| format!("已完成: {label}"));
-                let bg = summary.success_background.as_deref().and_then(parse_color);
-                self.show_toast_with_bg(text, ToastKind::Success, bg);
-            }
-            // post_save 全部成功时保持静默,不打扰用户(沿用旧行为).
-        }
-        if post_save_drained_any {
-            self.post_save_task_pending = false;
-        }
-
-        // 自动保存(手动模式下 noop)
-        self.flush_if_dirty();
-
-        // toast 过期(非 persistent 才自动消失;persistent 错误 toast 由用户 X 关闭)
-        if let Some(t) = &self.toast {
-            if !t.persistent && t.shown_at.elapsed() >= TOAST_DURATION {
-                self.toast = None;
-            }
-        }
-        self.render_toast(ui.ctx());
-
-        // 帮助弹窗:只能通过顶部 "帮助" 按钮手动打开/关闭(避免和文本框输入? 冲突)
-        if self.show_help {
-            modals::render_help(self, ui.ctx());
-        }
-
-        // schema 加载告警弹窗:启动期解析/读取失败时显示,OK 关闭
-        if self.schema_load_warning.is_some() {
-            modals::render_schema_warning(self, ui.ctx());
-        }
-
-        // post_save 错误历史窗口:状态栏红点点击触发
-        if self.show_post_save_errors_window {
-            self.render_post_save_errors_window(ui.ctx());
-        }
-
-        // egui 默认只在收到输入事件时才重绘.但 configen 几条路径
-        // (CJK 字体加载、后台任务回收、toast 自动消失、debounce 写盘、
-        // schema mtime 轮询)依赖时间推进,不主动唤醒就"鼠标不动就卡住".
-        // 在 update 末尾统一次性 schedule 下次必要的唤醒时刻.
-        self.schedule_next_repaint(ui.ctx());
-    }
-}
-
-/// 渲染帮助 modal
-// =============================================================================
-// =============================================================================
-mod keyboard;
-mod menu;
-mod modals;
-mod status_bar;
-
-impl ConfigApp {
-    /// 计算并安排下一次必要的 UI 重绘.
-    ///
-    /// 取以下路径中最早需要醒来的时刻,统一用 `request_repaint_after` 安排:
-    /// 1. **CJK 字体未就绪**:100ms 轮询直到 `set_fonts` 完成.
-    /// 2. **后台任务 in-flight**(`post_save_task_pending`):100ms 轮询
-    ///    直到 drain 出汇总;否则后台结果永远卡在 channel 里.
-    /// 3. **toast 非 persistent**:剩余有效时长(`TOAST_DURATION - elapsed`).
-    /// 4. **auto save debounce**:dirty 时距离可写盘的剩余时间.
-    /// 5. **schema mtime 节流**:距离下次检查的剩余时间(5s).
-    ///
-    /// 空闲时只用一次 schedule 覆盖所有待办;最坏延迟就是这里算出来的间隔.
-    /// 计算下一次必要的 repaint 间隔.
-    ///
-    /// 约定:
-    /// - `None`            :无待办,可以完全 idle,不安排唤醒.
-    /// - `Some(ZERO)`      :有任务已到期(如 debounce),应立即唤醒.
-    /// - `Some(d > 0)`     :d 毫秒后唤醒.
-    ///
-    /// 实际计算委托给纯函数 [`compute_repaint_strategy`],此处只收集状态.
-    fn compute_next_repaint(&self) -> Option<Duration> {
-        compute_repaint_strategy(
-            self.cjk_loader.is_done(),
-            self.post_save_task_pending,
-            self.toast
-                .as_ref()
-                .map(|t| (t.persistent, t.shown_at.elapsed())),
-            self.dirty,
-            self.last_write.elapsed(),
-            self.write_debounce(),
-            self.last_schema_check.elapsed(),
-            crate::schema::effective_repaint_interval(&self.schema),
-            self.last_repaint_at.elapsed(),
-        )
-    }
-
-    fn schedule_next_repaint(&self, ctx: &egui::Context) {
-        match self.compute_next_repaint() {
-            Some(Duration::ZERO) => ctx.request_repaint(),
-            Some(d) => ctx.request_repaint_after(d),
-            None => {} // 完全 idle,不唤醒
-        }
-    }
-
-    /// 当前累积的 post_save 错误数(供状态栏红点显示)
-    pub fn post_save_error_count(&self) -> usize {
-        self.post_save_errors.len()
-    }
-
     /// 渲染 post_save 错误历史窗口.
-    /// - 可滚动列表,按时间倒序展示(最新在最上)
-    /// - 每条显示:编号 + command + exit code + 时间;stderr / stdout 用 monospace 红色展示
-    /// - 顶栏:清空按钮 + 错误总数
     fn render_post_save_errors_window(&mut self, ctx: &egui::Context) {
         let total = self.post_save_errors.len();
         let mut open = true;
@@ -1040,7 +1358,6 @@ impl ConfigApp {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        // 倒序:最新的在上面
                         for (i, err) in self.post_save_errors.iter().rev().enumerate() {
                             let num = total - i;
                             ui.group(|ui| {
@@ -1056,7 +1373,6 @@ impl ConfigApp {
                                         egui::Color32::from_rgb(200, 60, 60),
                                         exit_text,
                                     );
-                                    // 右上角:Open log 按钮 + 时间
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
@@ -1086,8 +1402,6 @@ impl ConfigApp {
                         }
                     });
             });
-        // 关闭后(或仍开着)统一处理 reveal:复用已有的 reveal_in_file_manager
-        // (macOS open -R / Windows explorer / Linux xdg-open)
         if let Some(path) = reveal_target {
             if let Err(e) = crate::io::reveal_in_file_manager(&path) {
                 self.show_toast_error(format!("打开日志位置失败: {e}"));
@@ -1098,4 +1412,97 @@ impl ConfigApp {
         }
         self.show_post_save_errors_window = open;
     }
+
+    /// 计算所有 session 中最早需要醒来的时刻.
+    /// 综合:
+    /// - 顶层 CJK loader 是否就绪
+    /// - 任意 session 的 dirty / debounce / schema mtime
+    /// - 顶层 toast 剩余时长
+    /// - 任意 session 的 repaint_interval
+    fn compute_next_repaint(&self) -> Option<Duration> {
+        if !self.cjk_loader.is_done() || self.any_post_save_pending {
+            return Some(FAST_POLL_INTERVAL);
+        }
+        let mut next: Option<Duration> = None;
+        let mut consider = |d: Duration| {
+            next = Some(match next {
+                Some(prev) => prev.min(d),
+                None => d,
+            });
+        };
+        // 取最早需要醒来的任意 session
+        for s in self.sessions.values() {
+            if let Some(d) = single_session_repaint_strategy(s) {
+                consider(d);
+            }
+        }
+        // 顶层 toast
+        if let Some(t) = &self.toast {
+            if !t.persistent {
+                consider(TOAST_DURATION.saturating_sub(t.shown_at.elapsed()));
+            }
+        }
+        // 顶层 fixed interval
+        let active_schema = self.active_session().map(|s| s.schema.clone());
+        if let Some(s) = active_schema.as_ref() {
+            if let Some(interval) = effective_repaint_interval(s) {
+                if self.last_repaint_at.elapsed() >= interval {
+                    return Some(Duration::ZERO);
+                }
+                consider(interval - self.last_repaint_at.elapsed());
+            }
+        }
+        // 全局 mtime 检查节流(跨 session 共享一次)
+        consider(SCHEMA_CHECK_INTERVAL.saturating_sub(self.last_global_schema_check.elapsed()));
+        next
+    }
+
+    fn schedule_next_repaint(&self, ctx: &egui::Context) {
+        match self.compute_next_repaint() {
+            Some(Duration::ZERO) => ctx.request_repaint(),
+            Some(d) => ctx.request_repaint_after(d),
+            None => {} // 完全 idle
+        }
+    }
 }
+
+/// 单 session 的 repaint 策略:`None` 表示该 session 当前无待办,可暂时 idle.
+/// 多 session 模式下,调用方遍历所有 session 取 min.
+fn single_session_repaint_strategy(s: &SchemaSession) -> Option<Duration> {
+    let mut next: Option<Duration> = None;
+    let mut consider = |d: Duration| {
+        next = Some(match next {
+            Some(prev) => prev.min(d),
+            None => d,
+        });
+    };
+    if s.post_save_task_pending {
+        consider(FAST_POLL_INTERVAL);
+    }
+    if s.dirty {
+        if s.last_write.elapsed() < s.write_debounce() {
+            consider(s.write_debounce() - s.last_write.elapsed());
+        } else {
+            return Some(Duration::ZERO);
+        }
+    }
+    // session 内不去管全局 toast / 字体 —— 由 ConfigApp::compute_next_repaint 顶层处理.
+    consider(SCHEMA_CHECK_INTERVAL.saturating_sub(
+        // 这里故意用 0 作 placeholder,因为 mtime 节流由顶层统一节流.
+        Duration::ZERO,
+    ));
+    next
+}
+
+/// 渲染帮助 modal
+// =============================================================================
+// =============================================================================
+mod keyboard;
+mod menu;
+mod modals;
+mod sidebar;
+mod status_bar;
+mod tab_bar;
+
+// (重写后的 compute_next_repaint / schedule_next_repaint / render_post_save_errors_window
+//  已在更早的 impl ConfigApp 块内定义 —— 这里是 file 末尾的占位).

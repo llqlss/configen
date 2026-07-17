@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use indexmap::IndexMap;
+
+
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ConfigType {
@@ -841,6 +844,164 @@ pub fn parse_color(s: &str) -> Option<egui::Color32> {
     Some(egui::Color32::from_rgb(bytes.0, bytes.1, bytes.2))
 }
 
+// =============================================================================
+// Manifest: 一个 Configen 实例管理多个 schema 的注册表.
+// =============================================================================
+
+/// Schema 在 manifest 里的稳定标识符;不依赖文件路径,避免用户移动文件后失效.
+pub type SchemaId = String;
+
+/// 当前 manifest 文件格式版本.读取到不识别的 version → io 层拒绝并告警.
+pub const MANIFEST_VERSION: u32 = 1;
+
+/// 默认 manifest 路径(优先):`~/configen/manifest.json`.
+/// 工作目录下的 `./configen-manifest.json` 作为开发期覆写.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ManifestEntry {
+    /// 稳定 id,用于 sessions / open_tabs 的键.
+    pub id: SchemaId,
+    /// 侧边栏 / tab 显示名.
+    pub name: String,
+    /// 实际 schema.json 的绝对或相对路径(读取时按需展开 ~ ).
+    pub path: PathBuf,
+    /// 可选图标路径(相对或绝对),None → 用默认图标.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<PathBuf>,
+}
+
+/// 多 schema 注册表.
+/// 顺序即用户在 UI 看到的列表顺序;新增 append,删除不重排.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct Manifest {
+    /// manifest 格式版本号;与 [`MANIFEST_VERSION`] 不一致 → 拒绝.
+    #[serde(default = "default_manifest_version")]
+    pub version: u32,
+    /// 所有声明的 schema,顺序与文件一致.
+    #[serde(default)]
+    pub schemas: Vec<ManifestEntry>,
+    /// 锁定 manifest 编辑:true → UI 禁用 + 按钮 / 右键"从 manifest 移除"
+    /// / File 菜单"添加 schema(+)". 仍然允许 schema 重载 / tab 切换与关闭
+    /// (属于运行时状态,不属于 manifest 内容改动). 缺省 false → 老用户行为不变.
+    /// 顶层开关,不是 per-entry.
+    #[serde(default)]
+    pub lock_edits: bool,
+}
+
+fn default_manifest_version() -> u32 {
+    MANIFEST_VERSION
+}
+
+impl Manifest {
+    /// 空 manifest(legacy 启动用).
+    pub fn empty() -> Self {
+        Self {
+            version: MANIFEST_VERSION,
+            schemas: Vec::new(),
+            lock_edits: false,
+        }
+    }
+
+    /// 是否允许在软件内修改 manifest(schema 列表的添加 / 移除).
+    /// 当 [`Manifest::lock_edits`] 为 true 时返回 false,UI 应禁用相关入口.
+    pub fn edits_allowed(&self) -> bool {
+        !self.lock_edits
+    }
+
+    /// 按 id 查找 entry;O(n) 但 n 通常很小.
+    pub fn find(&self, id: &str) -> Option<&ManifestEntry> {
+        self.schemas.iter().find(|e| e.id == id)
+    }
+
+    /// 找下一个相邻 id(右侧优先,其次左侧);用于关闭 active tab 时回退目标.
+    pub fn next_after(&self, id: &str) -> Option<&SchemaId> {
+        let pos = self.schemas.iter().position(|e| e.id == id)?;
+        if pos + 1 < self.schemas.len() {
+            Some(&self.schemas[pos + 1].id)
+        } else if pos > 0 {
+            Some(&self.schemas[pos - 1].id)
+        } else {
+            None
+        }
+    }
+
+    /// 按 id 计算稳定派生 id:使用 schema 文件路径哈希 + 名称,重复时追加序号.
+    /// 嵌入 schema 里 `"id"` 字段优先(允许用户自定义稳定标识).
+    pub fn derive_id(path: &Path, name: Option<&str>) -> SchemaId {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        path.hash(&mut h);
+        let raw = format!("{:x}", h.finish());
+        // 用前 8 位十六进制足够避免冲突,加上 human-readable 名称便于调试.
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("schema");
+        let n = name.unwrap_or(stem);
+        sanitize_id(&format!("{}-{}", sanitize_id(n), &raw[..8]))
+    }
+
+    /// 去重 id:同 id 已存在时追加 "-2" / "-3" …
+    pub fn unique_id(&self, base: &str) -> SchemaId {
+        if !self.schemas.iter().any(|e| e.id == base) {
+            return base.to_string();
+        }
+        let mut i = 2usize;
+        loop {
+            let cand = format!("{base}-{i}");
+            if !self.schemas.iter().any(|e| e.id == cand) {
+                return cand;
+            }
+            i += 1;
+        }
+    }
+}
+
+/// id 仅允许 `[A-Za-z0-9_-]`,把空格和路径分隔符替换成 `-`,去掉首尾 `-_`.
+fn sanitize_id(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+            out.push(ch);
+        } else {
+            out.push('-');
+        }
+    }
+    let trimmed = out.trim_matches(|c| c == '-' || c == '_').to_string();
+    if trimmed.is_empty() {
+        "schema".to_string()
+    } else {
+        trimmed
+    }
+}
+
+/// 解析错误:manifest 反序列化失败 / version 不匹配 / 致命 IO.
+#[derive(Debug, Clone, Error)]
+pub enum ManifestError {
+    #[error("manifest version {found} 与期望 {expected} 不一致")]
+    VersionMismatch { found: u32, expected: u32 },
+    #[error("manifest 反序列化失败:{0}")]
+    Parse(String),
+    #[error("IO 错误:{0}")]
+    Io(String),
+}
+
+impl ManifestError {
+    /// 给 UI 用的简短描述(<= 1 行).
+    pub fn short(&self) -> String {
+        match self {
+            ManifestError::VersionMismatch { found, expected } => {
+                format!("manifest 版本不匹配:{found} (期望 {expected})")
+            }
+            ManifestError::Parse(s) => format!("manifest 解析失败:{s}"),
+            ManifestError::Io(s) => format!("manifest IO 失败:{s}"),
+        }
+    }
+}
+
+/// 启动期按 id 索引 active sessions 的便利 alias.
+pub type SessionMap<V> = IndexMap<SchemaId, V>;
+
 #[cfg(test)]
 mod default_schema_sync_tests {
     //! 保证内置回退与示例 schema 的可见核心字段一致.
@@ -902,5 +1063,181 @@ mod default_schema_sync_tests {
             default.show_open_button, example.show_open_button,
             "show_open_button 不一致"
         );
+    }
+}
+
+// =============================================================================
+// Manifest 单元测试: serde / 派生 id / 去重 / 版本错误
+// =============================================================================
+#[cfg(test)]
+mod manifest_tests {
+    use super::*;
+
+    #[test]
+    fn manifest_serde_roundtrip() {
+        let m = Manifest {
+            version: MANIFEST_VERSION,
+            schemas: vec![ManifestEntry {
+                id: "atlas2".into(),
+                name: "SampleApp 主配置".into(),
+                path: PathBuf::from("~/Library/SampleApp/schema.json"),
+                icon: None,
+            }],
+            lock_edits: false,
+        };
+        let raw = serde_json::to_string(&m).unwrap();
+        let back: Manifest = serde_json::from_str(&raw).unwrap();
+        assert_eq!(back, m);
+    }
+
+    #[test]
+    fn manifest_serde_omits_none_icon() {
+        let raw = serde_json::to_string(&ManifestEntry {
+            id: "x".into(),
+            name: "X".into(),
+            path: PathBuf::from("/x.json"),
+            icon: None,
+        })
+        .unwrap();
+        assert!(!raw.contains("icon"), "None icon 必须 omit: {raw}");
+    }
+
+    #[test]
+    fn manifest_legacy_missing_version_defaults_to_current() {
+        // 老用户写 manifest 但忘了写 version:应当默认当前版本.
+        let raw = r#"{"schemas":[]}"#;
+        let m: Manifest = serde_json::from_str(raw).unwrap();
+        assert_eq!(m.version, MANIFEST_VERSION);
+    }
+
+    #[test]
+    fn manifest_version_mismatch_detected() {
+        let raw = r#"{"version":99,"schemas":[]}"#;
+        let m: Result<Manifest, _> = serde_json::from_str(raw);
+        // 字段类型对得上 → 反序列化成功;version 语义校验交给 io 层(load_manifest 拒绝).
+        assert!(m.is_ok());
+        let m = m.unwrap();
+        assert_ne!(m.version, MANIFEST_VERSION);
+    }
+
+    #[test]
+    fn manifest_derive_id_is_stable() {
+        let p = PathBuf::from("/some/where/schema.json");
+        let a = Manifest::derive_id(&p, Some("Atlas 主配置"));
+        let b = Manifest::derive_id(&p, Some("Atlas 主配置"));
+        assert_eq!(a, b, "同路径必须派生稳定 id");
+        // 不允许未替换的路径分隔符或空格
+        assert!(a.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+    }
+
+    #[test]
+    fn manifest_derive_id_replaces_unsafe_chars() {
+        let p = PathBuf::from("/x.json");
+        let id = Manifest::derive_id(&p, Some("hello world/foo"));
+        assert!(!id.contains(' '), "空格已被替换: {id}");
+        assert!(!id.contains('/'), "斜杠已被替换: {id}");
+    }
+
+    #[test]
+    fn manifest_unique_id_dedupes() {
+        let m = Manifest {
+            version: MANIFEST_VERSION,
+            schemas: vec![ManifestEntry {
+                id: "atlas".into(),
+                name: "Atlas".into(),
+                path: PathBuf::from("/a.json"),
+                icon: None,
+            }],
+            lock_edits: false,
+        };
+        assert_eq!(m.unique_id("atlas"), "atlas-2");
+        let m2 = Manifest {
+            version: MANIFEST_VERSION,
+            schemas: vec![
+                m.schemas[0].clone(),
+                ManifestEntry {
+                    id: "atlas-2".into(),
+                    name: "Atlas 2".into(),
+                    path: PathBuf::from("/b.json"),
+                    icon: None,
+                },
+            ],
+            lock_edits: false,
+        };
+        assert_eq!(m2.unique_id("atlas"), "atlas-3");
+    }
+
+    #[test]
+    fn manifest_next_after_prefers_right() {
+        let m = Manifest {
+            version: MANIFEST_VERSION,
+            schemas: vec![
+                ManifestEntry {
+                    id: "a".into(),
+                    name: "A".into(),
+                    path: PathBuf::from("/a.json"),
+                    icon: None,
+                },
+                ManifestEntry {
+                    id: "b".into(),
+                    name: "B".into(),
+                    path: PathBuf::from("/b.json"),
+                    icon: None,
+                },
+                ManifestEntry {
+                    id: "c".into(),
+                    name: "C".into(),
+                    path: PathBuf::from("/c.json"),
+                    icon: None,
+                },
+            ],
+            lock_edits: false,
+        };
+        // 关闭 b → 优先切到右侧 c,再回退左侧 a.
+        assert_eq!(m.next_after("b").unwrap(), "c");
+        assert_eq!(m.next_after("a").unwrap(), "b");
+        assert_eq!(m.next_after("c").unwrap(), "b");
+        assert!(Manifest::empty().next_after("x").is_none());
+    }
+
+    #[test]
+    fn manifest_lock_edits_defaults_to_false() {
+        let raw = r#"{"version":1,"schemas":[]}"#;
+        let m: Manifest = serde_json::from_str(raw).unwrap();
+        assert!(!m.lock_edits, "未指定 lock_edits 时应默认为 false (允许编辑)");
+        assert!(m.edits_allowed());
+    }
+
+    #[test]
+    fn manifest_lock_edits_roundtrips() {
+        let m = Manifest {
+            version: MANIFEST_VERSION,
+            schemas: Vec::new(),
+            lock_edits: true,
+        };
+        let raw = serde_json::to_string(&m).unwrap();
+        assert!(raw.contains("\"lock_edits\":true"), "序列化必须含 lock_edits:true: {raw}");
+        let back: Manifest = serde_json::from_str(&raw).unwrap();
+        assert_eq!(back, m);
+        assert!(!back.edits_allowed(), "lock_edits=true → edits_allowed 应返回 false");
+    }
+
+    #[test]
+    fn manifest_lock_edits_false_roundtrips() {
+        let m = Manifest {
+            version: MANIFEST_VERSION,
+            schemas: Vec::new(),
+            lock_edits: false,
+        };
+        let raw = serde_json::to_string(&m).unwrap();
+        // false 也应被序列化出来,确保 round-trip 一致
+        let back: Manifest = serde_json::from_str(&raw).unwrap();
+        assert_eq!(back, m);
+        assert!(back.edits_allowed());
+    }
+
+    #[test]
+    fn manifest_empty_has_edits_allowed() {
+        assert!(Manifest::empty().edits_allowed(), "空 manifest 默认允许编辑");
     }
 }

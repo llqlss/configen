@@ -1,32 +1,48 @@
 //! 顶部菜单栏渲染(File / Edit / View).
-//!
-//! 把 MenuBar 闭包里的逻辑抽出来,便于代码审计 & 未来加新菜单项.
 
 use eframe::egui;
 
-use super::ConfigApp;
+use super::{ConfigApp, ToastKind};
+use crate::io::SchemaSource;
 
 /// 渲染顶部菜单栏并处理点击事件.
 pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
     egui::MenuBar::new().ui(ui, |ui| {
         ui.menu_button("File", |ui| {
-            // 是否显示 Open 由 schema.show_open_button 决定(默认 true)
-            if app.schema.show_open_button.unwrap_or(true) && ui.button("Open").clicked() {
+            // Open:仅当前 active session 决定是否显示
+            let show_open = app
+                .active_or_legacy_session_mut_immut()
+                .map(|s| s.schema.show_open_button.unwrap_or(true))
+                .unwrap_or(true);
+            if show_open && ui.button("Open").clicked() {
                 app.open_dialog();
                 ui.close();
             }
-            if let crate::io::SchemaSource::File(_) = &app.source {
-                if ui.button("重载 schema").clicked() {
-                    // 强制重载(把 schema_mtime 设为 None 让下一次 check 立即生效)
-                    app.schema_mtime = None;
+            // 重载 schema(从磁盘重读)
+            let has_file_source = app
+                .active_or_legacy_session_mut_immut()
+                .map(|s| matches!(s.source, SchemaSource::File(_)))
+                .unwrap_or(false);
+            if has_file_source && ui.button("重载 schema").clicked() {
+                app.reload_active_schema();
+                ui.close();
+            }
+            // legacy 模式不显示 manifest 相关菜单
+            if !app.legacy_mode && app.manifest.edits_allowed() {
+                ui.separator();
+                if ui.button("添加 schema(+)").clicked() {
+                    app.add_schema_via_dialog();
                     ui.close();
                 }
             }
         });
         ui.menu_button("Edit", |ui| {
-            // Apply 仅在 manual 模式显示;disabled 时无意义
             if app.is_manual_mode() {
-                let apply_label = if app.manual_pending {
+                let pending = app
+                    .active_or_legacy_session_mut_immut()
+                    .map(|s| s.manual_pending)
+                    .unwrap_or(false);
+                let apply_label = if pending {
                     "Apply"
                 } else {
                     "Apply (无可用)"
@@ -37,34 +53,35 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 }
                 ui.separator();
             }
-            let undo_label = if app.undo_stack.can_undo() {
-                "撤销"
-            } else {
-                "撤销 (无可用)"
-            };
+            let can_undo = app
+                .active_or_legacy_session_mut_immut()
+                .map(|s| s.undo_stack.can_undo())
+                .unwrap_or(false);
+            let undo_label = if can_undo { "撤销" } else { "撤销 (无可用)" };
             if ui.button(undo_label).clicked() {
                 app.undo_via_menu();
                 ui.close();
             }
-            let redo_label = if app.undo_stack.can_redo() {
-                "重做"
-            } else {
-                "重做 (无可用)"
-            };
+            let can_redo = app
+                .active_or_legacy_session_mut_immut()
+                .map(|s| s.undo_stack.can_redo())
+                .unwrap_or(false);
+            let redo_label = if can_redo { "重做" } else { "重做 (无可用)" };
             if ui.button(redo_label).clicked() {
                 app.redo_via_menu();
                 ui.close();
             }
             ui.separator();
             if ui.button("重置全部为默认").clicked() {
-                app.state.reset(&app.schema);
-                app.undo_stack = crate::state::UndoStack::new();
-                app.mark_dirty();
-                app.show_toast("已重置全部为默认", super::ToastKind::Info);
+                if let Some(s) = app.active_or_legacy_session_mut() {
+                    s.state.reset(&s.schema);
+                    s.undo_stack = crate::state::UndoStack::new();
+                    s.mark_dirty();
+                }
+                app.show_toast("已重置全部为默认", ToastKind::Info);
                 ui.close();
             }
         });
-        // 主题由 schema 统一管理,View 菜单只提供不会改变配置的帮助入口.
         ui.menu_button("View", |ui| {
             if ui.button("帮助").clicked() {
                 app.show_help = !app.show_help;
