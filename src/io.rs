@@ -64,9 +64,16 @@ pub fn locate_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
     locate_legacy_schema()
 }
 
-/// Manifest 默认存储路径.优先 home 下 `~/configen/manifest.json`,其次工作目录的 `configen-manifest.json`.
+/// Manifest 默认存储路径.顺序:
+/// 1. `$CONFIGEN_MANIFEST`(若设)
+/// 2. `~/configen/manifest.json`
+/// 3. 工作目录的 `configen-manifest.json`.
+/// 读写两侧都用同一份顺序.
 pub fn default_manifest_paths() -> Vec<PathBuf> {
     let mut paths = Vec::new();
+    if let Ok(p) = std::env::var("CONFIGEN_MANIFEST") {
+        paths.push(PathBuf::from(p));
+    }
     if let Some(home) = directories::UserDirs::new().map(|u| u.home_dir().to_path_buf()) {
         paths.push(home.join("configen").join("manifest.json"));
     }
@@ -884,5 +891,91 @@ mod manifest_io_tests {
         let m = m.unwrap();
         assert_ne!(m.version, MANIFEST_VERSION);
         let _ = dir;
+    }
+
+    #[test]
+    fn manifest_env_var_is_first_when_set() {
+        let dir = fresh_dir();
+        let env_path = dir.path().join("manifest.json");
+        let original = std::env::var("CONFIGEN_MANIFEST").ok();
+        std::env::set_var("CONFIGEN_MANIFEST", &env_path);
+        let paths = default_manifest_paths();
+        if let Some(v) = original {
+            std::env::set_var("CONFIGEN_MANIFEST", v);
+        } else {
+            std::env::remove_var("CONFIGEN_MANIFEST");
+        }
+        assert_eq!(
+            paths[0], env_path,
+            "env 路径应是 default_manifest_paths 的第一项"
+        );
+    }
+
+    #[test]
+    fn load_manifest_prefers_env_over_home() {
+        // 临时 HOME 避免 UserDirs 落到真实 ~/configen/manifest.json
+        let dir = fresh_dir();
+        let work_dir = dir.path().join("work");
+        std::fs::create_dir_all(&work_dir).unwrap();
+        std::fs::create_dir_all(dir.path().join("fake-home")).unwrap();
+
+        // env 路径下放 manifest,内容是空 manifest
+        let env_path = work_dir.join("manifest.json");
+        save_manifest(&Manifest::empty(), &env_path).unwrap();
+
+        let original_home = std::env::var("HOME").ok();
+        let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
+        let original_cwd = std::env::current_dir().unwrap();
+        std::env::set_var("CONFIGEN_MANIFEST", &env_path);
+        std::env::set_var("HOME", dir.path().join("fake-home"));
+        std::env::set_current_dir(&work_dir).unwrap();
+        // work_dir 下不放 configen-manifest.json,确保 cwd 这一支不会命中
+
+        let (loaded, err) = load_manifest_with_warning();
+
+        std::env::set_current_dir(&original_cwd).unwrap();
+        if let Some(v) = original_home {
+            std::env::set_var("HOME", v);
+        } else {
+            std::env::remove_var("HOME");
+        }
+        if let Some(v) = original_env {
+            std::env::set_var("CONFIGEN_MANIFEST", v);
+        } else {
+            std::env::remove_var("CONFIGEN_MANIFEST");
+        }
+
+        assert!(err.is_none(), "load 不应有错误,实际: {:?}", err);
+        let loaded = loaded.expect("应加载到 env 指向的 manifest");
+        assert_eq!(loaded, Manifest::empty());
+    }
+
+    #[test]
+    fn primary_manifest_path_returns_env_when_set() {
+        let dir = fresh_dir();
+        let env_path = dir.path().join("manifest.json");
+        let original = std::env::var("CONFIGEN_MANIFEST").ok();
+        std::env::set_var("CONFIGEN_MANIFEST", &env_path);
+        let p = primary_manifest_path();
+        if let Some(v) = original {
+            std::env::set_var("CONFIGEN_MANIFEST", v);
+        } else {
+            std::env::remove_var("CONFIGEN_MANIFEST");
+        }
+        assert_eq!(p, env_path);
+    }
+
+    #[test]
+    fn manifest_env_var_unset_falls_back_to_home() {
+        let original = std::env::var("CONFIGEN_MANIFEST").ok();
+        std::env::remove_var("CONFIGEN_MANIFEST");
+        let paths = default_manifest_paths();
+        if let Some(v) = original {
+            std::env::set_var("CONFIGEN_MANIFEST", v);
+        }
+        let home = UserDirs::new()
+            .map(|u| u.home_dir().to_path_buf())
+            .expect("UserDirs 不可用");
+        assert_eq!(paths[0], home.join("configen").join("manifest.json"));
     }
 }

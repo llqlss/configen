@@ -14,7 +14,8 @@ fn print_help() {
     println!("  -h, --help       显示本帮助");
     println!();
     println!("环境变量:");
-    println!("  CONFIGEN_SCHEMA  指定 schema.json 路径");
+    println!("  CONFIGEN_SCHEMA    指定 schema.json 路径");
+    println!("  CONFIGEN_MANIFEST  指定 manifest.json 路径(最高优先级,override home/cwd)");
     println!("  CONFIGEN_QUIET=1 抑制启动期日志");
     println!();
     println!("启动时按 4 级顺序查找 schema.json:");
