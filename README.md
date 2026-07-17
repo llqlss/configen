@@ -114,9 +114,16 @@ cargo run
 
 ### 启动查找顺序
 
-1. `~/configen/manifest.json`（推荐，常驻 manifest）
-2. 工作目录下的 `configen-manifest.json`（开发期覆盖）
-3. 未找到 → 自动回退到旧的单 schema 4 级查找（向后兼容）
+跟 `schema.json` 完全对称的 4 级查找:
+
+1. `$CONFIGEN_MANIFEST` 指定的文件(最高优先级,环境变量)
+2. 工作目录下的 `manifest.json`
+3. 可执行文件同目录下的 `manifest.json`
+4. `~/configen/manifest.json`（兜底，常驻 manifest）
+
+未找到 → 不创建空 manifest,直接回退到旧的单 schema 4 级查找(向后兼容)。
+
+**写入语义**:写到"实际加载成功"的路径(`在哪读就在哪改`)。从未加载到 manifest 时不落盘。
 
 ### UI 行为
 

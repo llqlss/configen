@@ -122,31 +122,48 @@ fn manifest_roundtrip_preserves_entries() {
 
 #[test]
 fn load_manifest_with_warning_returns_none_when_no_file() {
-    // 临时目录肯定没 manifest 文件 → 返回 (None, None) 走 legacy
+    // 临时目录肯定没 manifest 文件 → 返回 (None, None, None) 走 legacy,不创建空 manifest
     let dir = tempdir().unwrap();
-    // 设置一个不存在的 manifest 路径
-    let fake_path = dir.path().join("does/not/exist/manifest.json");
-    let _ = fake_path;
-    // 这个 test 不能直接控制 default_manifest_paths,只能通过环境影响.
-    // 我们改 HOME 到临时目录,保证 ~/configen/manifest.json 不存在.
+    let fake_home = dir.path().join("fake-home");
+    std::fs::create_dir_all(&fake_home).unwrap();
+
     let original_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", dir.path()); }
-    let (manifest_opt, warn) = load_manifest_with_warning();
+    let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
+    let original_cwd = std::env::current_dir().unwrap();
+    unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
+    unsafe { std::env::set_var("HOME", &fake_home); }
+    std::env::set_current_dir(dir.path()).unwrap();
+
+    let (manifest_opt, warn, loaded_path) = load_manifest_with_warning();
+
+    std::env::set_current_dir(&original_cwd).unwrap();
     if let Some(v) = original_home {
-            unsafe { std::env::set_var("HOME", v); }
+        unsafe { std::env::set_var("HOME", v); }
     } else {
         unsafe { std::env::remove_var("HOME"); }
     }
+    if let Some(v) = original_env {
+        unsafe { std::env::set_var("CONFIGEN_MANIFEST", v); }
+    } else {
+        unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
+    }
+
     assert!(manifest_opt.is_none(), "应返回 None 表示未找到");
     assert!(warn.is_none(), "未找到文件不应产生警告");
+    assert!(loaded_path.is_none(), "未找到文件时 loaded_path 应为 None");
+    // 不应创建空 manifest
+    assert!(!dir.path().join("manifest.json").exists());
+    assert!(!fake_home.join("configen").join("manifest.json").exists());
 }
 
 #[test]
 fn load_manifest_with_warning_returns_err_for_bad_json() {
     let dir = tempdir().unwrap();
-    // 写一份损坏的 manifest.json 到临时 home 下
-    let configen_dir = dir.path().join("configen");
+    let fake_home = dir.path().join("fake-home");
+    std::fs::create_dir_all(&fake_home).unwrap();
+    let configen_dir = fake_home.join("configen");
     fs::create_dir_all(&configen_dir).unwrap();
+    // 写一份损坏的 manifest.json 到临时 home 下
     fs::write(
         configen_dir.join("manifest.json"),
         r#"{"version":1,"schemas":[{"id":"x","name":"X","path":}]}"#, // 缺 path 字段
@@ -154,14 +171,29 @@ fn load_manifest_with_warning_returns_err_for_bad_json() {
     .unwrap();
 
     let original_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", dir.path()); }
-    let (manifest_opt, warn) = load_manifest_with_warning();
+    let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
+    let original_cwd = std::env::current_dir().unwrap();
+    unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
+    unsafe { std::env::set_var("HOME", &fake_home); }
+    std::env::set_current_dir(dir.path()).unwrap();
+    // dir.path() 下不放 manifest.json,确保 cwd 这一支不会命中
+
+    let (manifest_opt, warn, loaded_path) = load_manifest_with_warning();
+
+    std::env::set_current_dir(&original_cwd).unwrap();
     if let Some(v) = original_home {
-            unsafe { std::env::set_var("HOME", v); }
+        unsafe { std::env::set_var("HOME", v); }
     } else {
         unsafe { std::env::remove_var("HOME"); }
     }
+    if let Some(v) = original_env {
+        unsafe { std::env::set_var("CONFIGEN_MANIFEST", v); }
+    } else {
+        unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
+    }
+
     assert!(manifest_opt.is_none());
+    assert!(loaded_path.is_none(), "解析失败时 loaded_path 应为 None");
     assert!(warn.is_some(), "损坏的 manifest 应产生警告");
     let short = warn.unwrap().short();
     assert!(
@@ -173,7 +205,9 @@ fn load_manifest_with_warning_returns_err_for_bad_json() {
 #[test]
 fn load_manifest_with_warning_detects_version_mismatch() {
     let dir = tempdir().unwrap();
-    let configen_dir = dir.path().join("configen");
+    let fake_home = dir.path().join("fake-home");
+    std::fs::create_dir_all(&fake_home).unwrap();
+    let configen_dir = fake_home.join("configen");
     fs::create_dir_all(&configen_dir).unwrap();
     fs::write(
         configen_dir.join("manifest.json"),
@@ -182,14 +216,28 @@ fn load_manifest_with_warning_detects_version_mismatch() {
     .unwrap();
 
     let original_home = std::env::var("HOME").ok();
-        unsafe { std::env::set_var("HOME", dir.path()); }
-    let (manifest_opt, warn) = load_manifest_with_warning();
+    let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
+    let original_cwd = std::env::current_dir().unwrap();
+    unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
+    unsafe { std::env::set_var("HOME", &fake_home); }
+    std::env::set_current_dir(dir.path()).unwrap();
+
+    let (manifest_opt, warn, loaded_path) = load_manifest_with_warning();
+
+    std::env::set_current_dir(&original_cwd).unwrap();
     if let Some(v) = original_home {
-            unsafe { std::env::set_var("HOME", v); }
+        unsafe { std::env::set_var("HOME", v); }
     } else {
         unsafe { std::env::remove_var("HOME"); }
     }
+    if let Some(v) = original_env {
+        unsafe { std::env::set_var("CONFIGEN_MANIFEST", v); }
+    } else {
+        unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
+    }
+
     assert!(manifest_opt.is_none());
+    assert!(loaded_path.is_none(), "版本不匹配时 loaded_path 应为 None");
     let w = warn.expect("version 不匹配应产生警告");
     assert!(
         w.short().contains("版本"),

@@ -64,38 +64,37 @@ pub fn locate_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
     locate_legacy_schema()
 }
 
-/// Manifest 默认存储路径.顺序:
+/// Manifest 默认存储路径查找顺序(跟 `locate_legacy_schema` 完全对称的 4 级):
 /// 1. `$CONFIGEN_MANIFEST`(若设)
-/// 2. `~/configen/manifest.json`
-/// 3. 工作目录的 `configen-manifest.json`.
-/// 读写两侧都用同一份顺序.
+/// 2. `<cwd>/manifest.json`
+/// 3. `<exe_dir>/manifest.json`
+/// 4. `~/configen/manifest.json`
+///
+/// 读侧遍历此列表取首个命中;写侧只写到"实际加载成功"的路径(不创建空 manifest).
 pub fn default_manifest_paths() -> Vec<PathBuf> {
     let mut paths = Vec::new();
     if let Ok(p) = std::env::var("CONFIGEN_MANIFEST") {
         paths.push(PathBuf::from(p));
     }
+    if let Ok(cwd) = std::env::current_dir() {
+        paths.push(cwd.join("manifest.json"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            paths.push(dir.join("manifest.json"));
+        }
+    }
     if let Some(home) = directories::UserDirs::new().map(|u| u.home_dir().to_path_buf()) {
         paths.push(home.join("configen").join("manifest.json"));
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        paths.push(cwd.join("configen-manifest.json"));
     }
     paths
 }
 
-/// 选择 manifest 主保存路径(写入侧).
-pub fn primary_manifest_path() -> PathBuf {
-    default_manifest_paths()
-        .into_iter()
-        .next()
-        .unwrap_or_else(|| PathBuf::from("manifest.json"))
-}
-
-/// 加载 manifest:返回 `(Option<Manifest>, Option<ManifestError>)`.
-/// - `(None, None)`:未找到 manifest 文件 → 启动走 legacy.
-/// - `(Some(m), None)`:成功.
-/// - `(None, Some(err))`:找到但解析失败或版本不匹配 → 启动走 legacy + 弹告警.
-pub fn load_manifest_with_warning() -> (Option<Manifest>, Option<ManifestError>) {
+/// 加载 manifest:返回 `(Option<Manifest>, Option<ManifestError>, Option<PathBuf>)`.
+/// - `(None, None, None)`:未找到 manifest 文件 → 启动走 legacy(不创建空 manifest).
+/// - `(Some(m), None, Some(path))`:成功,path 为实际加载的文件路径(供写入侧使用).
+/// - `(None, Some(err), _)`:找到但解析失败或版本不匹配 → 启动走 legacy + 弹告警.
+pub fn load_manifest_with_warning() -> (Option<Manifest>, Option<ManifestError>, Option<PathBuf>) {
     let paths = default_manifest_paths();
     for raw_path in &paths {
         let path = expand_tilde(raw_path);
@@ -104,11 +103,11 @@ pub fn load_manifest_with_warning() -> (Option<Manifest>, Option<ManifestError>)
         }
         let raw = match fs::read_to_string(&path) {
             Ok(s) => s,
-            Err(e) => return (None, Some(ManifestError::Io(e.to_string()))),
+            Err(e) => return (None, Some(ManifestError::Io(e.to_string())), None),
         };
         let m: Manifest = match serde_json::from_str(&raw) {
             Ok(m) => m,
-            Err(e) => return (None, Some(ManifestError::Parse(e.to_string()))),
+            Err(e) => return (None, Some(ManifestError::Parse(e.to_string())), None),
         };
         if m.version != MANIFEST_VERSION {
             return (
@@ -117,11 +116,12 @@ pub fn load_manifest_with_warning() -> (Option<Manifest>, Option<ManifestError>)
                     found: m.version,
                     expected: MANIFEST_VERSION,
                 }),
+                None,
             );
         }
-        return (Some(m), None);
+        return (Some(m), None, Some(path));
     }
-    (None, None)
+    (None, None, None)
 }
 
 /// 原子写 manifest:tmp + rename,中途失败保留旧文件.
@@ -894,7 +894,7 @@ mod manifest_io_tests {
     }
 
     #[test]
-    fn manifest_env_var_is_first_when_set() {
+    fn default_manifest_paths_env_first_when_set() {
         let dir = fresh_dir();
         let env_path = dir.path().join("manifest.json");
         let original = std::env::var("CONFIGEN_MANIFEST").ok();
@@ -905,33 +905,63 @@ mod manifest_io_tests {
         } else {
             unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
         }
-        assert_eq!(
-            paths[0], env_path,
-            "env 路径应是 default_manifest_paths 的第一项"
-        );
+        assert_eq!(paths[0], env_path, "env 路径应是 default_manifest_paths 的第一项");
+        assert!(paths.contains(&env_path));
     }
 
     #[test]
-    fn load_manifest_prefers_env_over_home() {
-        // 临时 HOME 避免 UserDirs 落到真实 ~/configen/manifest.json
+    fn default_manifest_paths_unset_returns_cwd_then_exe_then_home() {
+        // 清除 env,然后验证 4 级路径顺序:cwd -> exe -> home
+        let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
+        unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
+        let paths = default_manifest_paths();
+        if let Some(v) = original_env {
+            unsafe { std::env::set_var("CONFIGEN_MANIFEST", v); }
+        }
+
+        let cwd = std::env::current_dir().unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let exe_dir = exe.parent().unwrap().to_path_buf();
+        let home = UserDirs::new().map(|u| u.home_dir().to_path_buf()).expect("UserDirs");
+
+        let expected_cwd = cwd.join("manifest.json");
+        let expected_exe = exe_dir.join("manifest.json");
+        let expected_home = home.join("configen").join("manifest.json");
+
+        assert_eq!(paths[0], expected_cwd, "unset 时第 1 应该是 cwd/manifest.json");
+        assert_eq!(paths[1], expected_exe, "unset 时第 2 应该是 exe_dir/manifest.json");
+        assert_eq!(paths[2], expected_home, "unset 时第 3 应该是 ~/configen/manifest.json");
+        assert!(!paths.contains(&PathBuf::from("configen-manifest.json")));
+    }
+
+    #[test]
+    fn load_manifest_prefers_env_over_cwd_over_home() {
+        // 在 3 个位置各放 manifest,验证优先级:env > cwd > home (exe_dir 在测试中拿不到稳定路径,跳过)
         let dir = fresh_dir();
         let work_dir = dir.path().join("work");
         std::fs::create_dir_all(&work_dir).unwrap();
-        std::fs::create_dir_all(dir.path().join("fake-home")).unwrap();
+        let fake_home = dir.path().join("fake-home");
+        std::fs::create_dir_all(&fake_home).unwrap();
 
-        // env 路径下放 manifest,内容是空 manifest
-        let env_path = work_dir.join("manifest.json");
+        // env 路径
+        let env_path = work_dir.join("from-env.json");
         save_manifest(&Manifest::empty(), &env_path).unwrap();
+        // cwd 路径
+        let cwd_path = work_dir.join("manifest.json");
+        save_manifest(&Manifest::empty(), &cwd_path).unwrap();
+        // home 路径
+        let home_manifest_path = fake_home.join("configen").join("manifest.json");
+        std::fs::create_dir_all(home_manifest_path.parent().unwrap()).unwrap();
+        save_manifest(&Manifest::empty(), &home_manifest_path).unwrap();
 
         let original_home = std::env::var("HOME").ok();
         let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
         let original_cwd = std::env::current_dir().unwrap();
         unsafe { std::env::set_var("CONFIGEN_MANIFEST", &env_path); }
-        unsafe { std::env::set_var("HOME", dir.path().join("fake-home")); }
+        unsafe { std::env::set_var("HOME", &fake_home); }
         std::env::set_current_dir(&work_dir).unwrap();
-        // work_dir 下不放 configen-manifest.json,确保 cwd 这一支不会命中
 
-        let (loaded, err) = load_manifest_with_warning();
+        let (loaded, err, loaded_path) = load_manifest_with_warning();
 
         std::env::set_current_dir(&original_cwd).unwrap();
         if let Some(v) = original_home {
@@ -946,36 +976,89 @@ mod manifest_io_tests {
         }
 
         assert!(err.is_none(), "load 不应有错误,实际: {:?}", err);
-        let loaded = loaded.expect("应加载到 env 指向的 manifest");
-        assert_eq!(loaded, Manifest::empty());
+        let loaded_path = loaded_path.expect("应返回加载成功的路径");
+        assert_eq!(loaded_path, env_path, "env 优先,应加载 env_path");
+        assert!(loaded.is_some());
     }
 
     #[test]
-    fn primary_manifest_path_returns_env_when_set() {
+    fn load_manifest_prefers_cwd_over_home_when_env_unset() {
         let dir = fresh_dir();
-        let env_path = dir.path().join("manifest.json");
-        let original = std::env::var("CONFIGEN_MANIFEST").ok();
-        unsafe { std::env::set_var("CONFIGEN_MANIFEST", &env_path); }
-        let p = primary_manifest_path();
-        if let Some(v) = original {
+        let work_dir = dir.path().join("work");
+        std::fs::create_dir_all(&work_dir).unwrap();
+        let fake_home = dir.path().join("fake-home");
+        std::fs::create_dir_all(&fake_home).unwrap();
+
+        // 先 set cwd 拿到 set_current_dir 后的规范化路径(macOS /var 是 symlink)
+        let original_home = std::env::var("HOME").ok();
+        let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
+        let original_cwd = std::env::current_dir().unwrap();
+        unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
+        unsafe { std::env::set_var("HOME", &fake_home); }
+        std::env::set_current_dir(&work_dir).unwrap();
+        let cwd_after = std::env::current_dir().unwrap();
+
+        // cwd 路径(用 set_current_dir 后的真实 cwd)
+        let cwd_path = cwd_after.join("manifest.json");
+        save_manifest(&Manifest::empty(), &cwd_path).unwrap();
+        // home 路径
+        let home_manifest_path = fake_home.join("configen").join("manifest.json");
+        std::fs::create_dir_all(home_manifest_path.parent().unwrap()).unwrap();
+        save_manifest(&Manifest::empty(), &home_manifest_path).unwrap();
+
+        let (loaded, err, loaded_path) = load_manifest_with_warning();
+
+        std::env::set_current_dir(&original_cwd).unwrap();
+        if let Some(v) = original_home {
+            unsafe { std::env::set_var("HOME", v); }
+        } else {
+            unsafe { std::env::remove_var("HOME"); }
+        }
+        if let Some(v) = original_env {
             unsafe { std::env::set_var("CONFIGEN_MANIFEST", v); }
         } else {
             unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
         }
-        assert_eq!(p, env_path);
+
+        assert!(err.is_none(), "load 不应有错误,实际: {:?}", err);
+        let loaded_path = loaded_path.expect("应返回加载成功的路径");
+        assert_eq!(loaded_path, cwd_path, "env unset 时 cwd 优先于 home");
+        assert!(loaded.is_some());
     }
 
     #[test]
-    fn manifest_env_var_unset_falls_back_to_home() {
-        let original = std::env::var("CONFIGEN_MANIFEST").ok();
+    fn load_manifest_returns_no_path_when_none_found() {
+        // 全部位置都不放 manifest,断言返回 (None, None, None) 且不创建任何文件
+        let dir = fresh_dir();
+        let fake_home = dir.path().join("fake-home");
+        std::fs::create_dir_all(&fake_home).unwrap();
+
+        let original_home = std::env::var("HOME").ok();
+        let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
+        let original_cwd = std::env::current_dir().unwrap();
         unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
-        let paths = default_manifest_paths();
-        if let Some(v) = original {
-            unsafe { std::env::set_var("CONFIGEN_MANIFEST", v); }
+        unsafe { std::env::set_var("HOME", &fake_home); }
+        std::env::set_current_dir(dir.path()).unwrap();
+
+        let (loaded, err, loaded_path) = load_manifest_with_warning();
+
+        std::env::set_current_dir(&original_cwd).unwrap();
+        if let Some(v) = original_home {
+            unsafe { std::env::set_var("HOME", v); }
+        } else {
+            unsafe { std::env::remove_var("HOME"); }
         }
-        let home = UserDirs::new()
-            .map(|u| u.home_dir().to_path_buf())
-            .expect("UserDirs 不可用");
-        assert_eq!(paths[0], home.join("configen").join("manifest.json"));
+        if let Some(v) = original_env {
+            unsafe { std::env::set_var("CONFIGEN_MANIFEST", v); }
+        } else {
+            unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
+        }
+
+        assert!(loaded.is_none());
+        assert!(err.is_none());
+        assert!(loaded_path.is_none());
+        // 不应创建空 manifest
+        assert!(!dir.path().join("manifest.json").exists());
+        assert!(!fake_home.join("configen").join("manifest.json").exists());
     }
 }

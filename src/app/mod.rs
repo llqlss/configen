@@ -8,7 +8,7 @@ use eframe::egui;
 use crate::fonts::CjkFontLoader;
 use crate::io::{
     item_action_post_save, load_schema_for, load_manifest_with_warning, load_schema_with_warning,
-    primary_manifest_path, run_post_save_async, save_manifest, truncate_for_log,
+    run_post_save_async, save_manifest, truncate_for_log,
     write_output_from_cfg, PostSaveError, PostSaveSummary, SchemaSource,
 };
 use crate::schema::{
@@ -152,6 +152,9 @@ pub struct ConfigApp {
     pub legacy_mode: bool,
     /// manifest 加载失败时的告警(版本不对 / 解析失败).UI 启动期弹 persistent toast.
     pub manifest_warning: Option<ManifestError>,
+    /// 实际加载成功的 manifest 文件路径.legacy 模式为 None;manifest 模式为 Some(读到哪写到哪).
+    /// 全未找到时为 None → 不创建空 manifest,走 legacy 单 schema 模式.
+    pub manifest_loaded_path: Option<PathBuf>,
     /// 顶层唯一 toast.任何 session 弹的 toast 都汇入这里(共享冲突时以最新为准).
     pub toast: Option<Toast>,
     /// 是否已有任意一个 session 在显示 dirty 状态(同时只能展示一个 toast 进度).
@@ -492,12 +495,14 @@ impl ConfigApp {
     /// 3. manifest 损坏 → legacy 模式 + 弹告警(让用户修复后再次启动).
     pub fn new() -> Self {
         let cjk_loader = CjkFontLoader::spawn();
-        let (manifest_opt, manifest_warning) = load_manifest_with_warning();
+        let (manifest_opt, manifest_warning, loaded_path) = load_manifest_with_warning();
         if let Some(w) = &manifest_warning {
             info!("[启动告警] manifest: {}", w.short());
         }
         let app = if let Some(manifest) = manifest_opt {
-            Self::start_with_manifest(manifest, manifest_warning, cjk_loader)
+            // loaded_path 在 manifest_opt 为 Some 时一定也是 Some(见 io.rs 实现约定)
+            let loaded = loaded_path.expect("manifest 加载成功时必有路径");
+            Self::start_with_manifest(manifest, manifest_warning, loaded, cjk_loader)
         } else {
             Self::start_in_legacy_mode(manifest_warning, cjk_loader)
         };
@@ -509,6 +514,7 @@ impl ConfigApp {
     fn start_with_manifest(
         manifest: Manifest,
         manifest_warning: Option<ManifestError>,
+        loaded_path: PathBuf,
         cjk_loader: CjkFontLoader,
     ) -> Self {
         let mut sessions = IndexMap::new();
@@ -528,6 +534,7 @@ impl ConfigApp {
             active,
             legacy_mode: false,
             manifest_warning,
+            manifest_loaded_path: Some(loaded_path),
             toast: None,
             toast_owned_by: None,
             show_help: false,
@@ -605,6 +612,7 @@ impl ConfigApp {
             active: Some(LEGACY_SCHEMA_ID.to_string()),
             legacy_mode: true,
             manifest_warning,
+            manifest_loaded_path: None,
             toast: None,
             toast_owned_by: None,
             show_help: false,
@@ -1045,8 +1053,12 @@ impl ConfigApp {
         };
         self.manifest.schemas.push(entry);
         self.manifest.version = crate::schema::MANIFEST_VERSION;
-        // 3. 保存到 disk
-        match save_manifest(&self.manifest, &primary_manifest_path()) {
+        // 3. 保存到 disk. 写到"实际加载成功"的路径(读到哪写到哪).
+        let Some(write_path) = self.manifest_loaded_path.clone() else {
+            self.show_toast_error("manifest 未加载,无法保存".to_string());
+            return;
+        };
+        match save_manifest(&self.manifest, &write_path) {
             Ok(()) => self.show_toast(format!("已添加 schema: {name}"), ToastKind::Success),
             Err(e) => {
                 self.show_toast_error(format!("保存 manifest 失败:{e}"));
@@ -1078,7 +1090,11 @@ impl ConfigApp {
             self.show_toast_error(format!("未找到 id={id}"));
             return;
         }
-        match save_manifest(&self.manifest, &primary_manifest_path()) {
+        let Some(write_path) = self.manifest_loaded_path.clone() else {
+            self.show_toast_error("manifest 未加载,无法保存".to_string());
+            return;
+        };
+        match save_manifest(&self.manifest, &write_path) {
             Ok(()) => self.show_toast("已从 manifest 移除", ToastKind::Info),
             Err(e) => {
                 self.show_toast_error(format!("保存 manifest 失败:{e}"));
@@ -1165,6 +1181,7 @@ impl ConfigApp {
             active: Some(LEGACY_SCHEMA_ID.to_string()),
             legacy_mode: true,
             manifest_warning: None,
+            manifest_loaded_path: None,
             toast: None,
             toast_owned_by: None,
             show_help: false,
