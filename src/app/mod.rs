@@ -1131,16 +1131,29 @@ impl ConfigApp {
         let Some(id) = active_id else {
             ui.vertical_centered(|ui| {
                 ui.add_space(40.0);
-                ui.heading("manifest 为空");
-                ui.add_space(8.0);
-                ui.label("点击左侧 '+' 按钮,选择一个 schema.json 添加到 manifest.");
+                if self.manifest.schemas.is_empty() {
+                    // 真正没有 schema entry:提示用户怎么添加.
+                    ui.heading("manifest 为空");
+                    ui.add_space(8.0);
+                    if self.manifest.edits_allowed() {
+                        ui.label("点击左侧 \"+\" 按钮，选择一个 schema.json 添加到 manifest。");
+                    } else {
+                        ui.label("manifest 已锁定（lock_edits=true），无法在软件内添加 schema。");
+                        ui.label("请直接编辑 ~/configen/manifest.json 添加 schema。");
+                    }
+                } else {
+                    // manifest 还有 entry，只是用户把所有 tab 都关了,引导去侧边栏.
+                    ui.heading("当前没有打开的 tab");
+                    ui.add_space(8.0);
+                    ui.label("点击左侧已配置的 schema 即可激活。关闭 tab 不会从 manifest 中移除。");
+                }
             });
             return;
         };
         if !self.sessions.contains_key(&id) {
             ui.vertical_centered(|ui| {
                 ui.add_space(40.0);
-                ui.label("session 还未实例化(懒加载中...)");
+                ui.label("session 还未实例化（懒加载中...）");
             });
             return;
         }
