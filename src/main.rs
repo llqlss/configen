@@ -48,7 +48,6 @@ fn main() -> eframe::Result<()> {
             }
             other => {
                 eprintln!("未知选项: {other}");
-                eprintln!("试试 --help");
                 std::process::exit(2);
             }
         }
