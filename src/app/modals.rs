@@ -164,6 +164,18 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
                     ))
                     .weak(),
                 );
+                ui.add_space(4.0);
+                ui.separator();
+                #[cfg(target_os = "macos")]
+                ui.label(
+                    egui::RichText::new(
+                        "提示:macOS 12.x 带 Touch Bar 的机型(MacBookPro14,x 等)上,\
+                         点红点关闭会触发 AppKit 已知 Bug 而崩溃(不生成 .ips).\
+                         推荐改用 ⌘Q 退出."
+                    )
+                    .weak()
+                    .small(),
+                );
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if ui.button("关闭").clicked() {
