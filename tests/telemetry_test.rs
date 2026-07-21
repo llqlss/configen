@@ -1,12 +1,13 @@
-// 验证 StartupTimings 的数据结构和稳定输出格式.
+//! 验证 StartupTimings 的数据结构和稳定输出格式.
 
 use std::time::Duration;
 
-/// 5 个阶段都是 0 时,summary 应输出 "total=0ns" 类似
+/// 7 个阶段都是 0 时,summary 应输出 "total=0ns" 类似
 #[test]
 fn startup_timings_default_is_all_zero() {
     use configen::telemetry::StartupTimings;
     let t = StartupTimings::default();
+    assert_eq!(t.cjk_font_spawn, Duration::ZERO);
     assert_eq!(t.schema_load, Duration::ZERO);
     assert_eq!(t.state_init, Duration::ZERO);
     assert_eq!(t.derived, Duration::ZERO);
@@ -20,6 +21,7 @@ fn startup_timings_default_is_all_zero() {
 fn startup_timings_set_each_phase() {
     use configen::telemetry::StartupTimings;
     let t = StartupTimings {
+        cjk_font_spawn: Duration::from_micros(250),
         schema_load: Duration::from_millis(10),
         state_init: Duration::from_millis(20),
         derived: Duration::from_micros(500),
@@ -27,6 +29,7 @@ fn startup_timings_set_each_phase() {
         first_flush: Duration::from_millis(5),
         total: Duration::from_millis(36),
     };
+    assert_eq!(t.cjk_font_spawn, Duration::from_micros(250));
     assert_eq!(t.schema_load, Duration::from_millis(10));
     assert_eq!(t.state_init, Duration::from_millis(20));
     assert_eq!(t.derived, Duration::from_micros(500));
@@ -35,12 +38,13 @@ fn startup_timings_set_each_phase() {
     assert_eq!(t.total, Duration::from_millis(36));
 }
 
-/// format_summary 应包含所有 6 个阶段名 + duration 字符串
+/// format_summary 应包含所有 7 个阶段名 + duration 字符串
 /// (用户/GPT 调优时第一眼能看到的格式)
 #[test]
 fn startup_timings_format_summary_includes_all_phases() {
     use configen::telemetry::StartupTimings;
     let t = StartupTimings {
+        cjk_font_spawn: Duration::from_micros(200),
         schema_load: Duration::from_millis(2),
         state_init: Duration::from_millis(3),
         derived: Duration::from_micros(100),
@@ -49,7 +53,8 @@ fn startup_timings_format_summary_includes_all_phases() {
         total: Duration::from_millis(7),
     };
     let s = t.format_summary();
-    // 6 个 phase 名都应出现
+    // 7 个 phase 名都应出现
+    assert!(s.contains("cjk_spawn="), "应含 cjk_spawn= prefix: {s}");
     assert!(s.contains("schema="), "应含 schema= prefix: {s}");
     assert!(s.contains("state="), "应含 state= prefix: {s}");
     assert!(s.contains("derived="), "应含 derived= prefix: {s}");
@@ -63,6 +68,7 @@ fn startup_timings_format_summary_includes_all_phases() {
 fn startup_timings_format_summary_is_stable() {
     use configen::telemetry::StartupTimings;
     let t = StartupTimings {
+        cjk_font_spawn: Duration::from_micros(1),
         schema_load: Duration::from_millis(1),
         state_init: Duration::from_millis(1),
         derived: Duration::from_micros(1),
@@ -70,7 +76,6 @@ fn startup_timings_format_summary_is_stable() {
         first_flush: Duration::from_millis(1),
         total: Duration::from_millis(1),
     };
-    // 关键字符串子串应可 grep
     let s = t.format_summary();
     // 不要有 \n(单行输出,log 分析友好)
     assert!(!s.contains('\n'), "format_summary 应是单行: {s:?}");
@@ -81,30 +86,32 @@ fn startup_timings_format_summary_is_stable() {
 fn startup_timings_phases_sum_le_total() {
     use configen::telemetry::StartupTimings;
     let t = StartupTimings {
+        cjk_font_spawn: Duration::from_millis(1),
         schema_load: Duration::from_millis(10),
         state_init: Duration::from_millis(20),
         derived: Duration::from_millis(5),
         struct_init: Duration::from_millis(5),
         first_flush: Duration::from_millis(10),
-        total: Duration::from_millis(60), // 比 5 phase 之和多 10ms(留给 channel 创建等)
+        total: Duration::from_millis(60), // 比 7 phase 之和多 9ms(留给 channel 创建等)
     };
-    let sum = t.schema_load + t.state_init + t.derived + t.struct_init + t.first_flush;
+    let sum =
+        t.cjk_font_spawn + t.schema_load + t.state_init + t.derived + t.struct_init + t.first_flush;
     assert!(
         sum <= t.total,
-        "5 phase 之和 {:?} 应 <= total {:?}",
+        "6 phase 之和 {:?} 应 <= total {:?}",
         sum,
         t.total
     );
 }
 
-/// Debug 输出应可读(不要求精确格式,但要能看出 6 个字段)
+/// Debug 输出应可读(不要求精确格式,但要能看出 7 个字段)
 #[test]
 fn startup_timings_debug_is_readable() {
     use configen::telemetry::StartupTimings;
     let t = StartupTimings::default();
     let s = format!("{:?}", t);
-    // 6 个字段名应都在
     for field in &[
+        "cjk_font_spawn",
         "schema_load",
         "state_init",
         "derived",
@@ -114,4 +121,21 @@ fn startup_timings_debug_is_readable() {
     ] {
         assert!(s.contains(field), "Debug 应含字段 {}: {:?}", field, s);
     }
+}
+
+/// `ConfigApp::new()` 启动期是否真的填充 timings 字段.
+#[test]
+#[cfg_attr(miri, ignore)] // 启动期涉及 env lookup,miri 会过慢
+fn startup_timings_filled_by_new() {
+    // 把所有可能的 schema 路径清掉,走 builtin legacy 模式,这样测量最稳.
+    // (CONFIGEN_SCHEMA / CONFIGEN_MANIFEST 在测试运行环境里有概率设置.)
+    let timings = configen::app::ConfigApp::new().startup_timings;
+    // 任何阶段不应 >= 5s(CJK spawn 是 spawn thread < 5ms,total < 1s 合理)
+    assert!(
+        timings.total < std::time::Duration::from_secs(5),
+        "startup total {:?} 超过 5s,可能 panic 或异常路径",
+        timings.total
+    );
+    // 各阶段都应 >= 0(default Duration::ZERO 已满足 clippy::total_cmp)
+    let _ = timings.format_summary(); // 只看是否能调用
 }

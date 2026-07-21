@@ -1,5 +1,6 @@
 //! 快捷键处理:每帧读取一次输入状态.
 
+use super::notifications;
 use eframe::egui;
 
 use crate::state;
@@ -57,7 +58,7 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
             s.undo_stack = state::UndoStack::new();
             s.mark_dirty();
         }
-        app.show_toast("已重置全部为默认", ToastKind::Info);
+        notifications::show_toast(app, "已重置全部为默认", ToastKind::Info);
     }
     if undo_pressed
         && let Some(s) = app.active_or_legacy_session_mut()
@@ -66,7 +67,7 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
     {
         s.state.apply_undo_entry(prev);
         s.mark_dirty();
-        app.show_toast("撤销", ToastKind::Info);
+        notifications::show_toast(app, "撤销", ToastKind::Info);
     }
     if redo_pressed
         && let Some(s) = app.active_or_legacy_session_mut()
@@ -75,6 +76,6 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
     {
         s.state.apply_undo_entry(next);
         s.mark_dirty();
-        app.show_toast("重做", ToastKind::Info);
+        notifications::show_toast(app, "重做", ToastKind::Info);
     }
 }

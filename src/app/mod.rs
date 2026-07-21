@@ -8,7 +8,7 @@ use crate::fonts::CjkFontLoader;
 use crate::io::{
     PostSaveError, PostSaveSummary, SchemaSource, item_action_post_save,
     load_manifest_with_warning, load_schema_for, load_schema_with_warning, run_post_save_async,
-    save_manifest, truncate_for_log, write_output_from_cfg,
+    save_manifest, write_output_from_cfg,
 };
 use crate::schema::{
     ConfigSchema, Manifest, ManifestEntry, ManifestError, OutputConfig, SaveMode, SchemaId,
@@ -16,6 +16,7 @@ use crate::schema::{
     effective_pending_text, effective_success_background, effective_success_text, expand_tilde,
     parse_color,
 };
+use crate::telemetry::StartupTimings;
 use indexmap::{IndexMap, IndexSet};
 
 /// 根据 schema.theme 决定 dark_theme 标志.
@@ -30,7 +31,6 @@ use crate::ui::render_item;
 const TOAST_DURATION: Duration = Duration::from_secs(3);
 
 /// 状态栏右侧"错误历史"小红点保留的最大错误条数
-const POST_SAVE_ERROR_LIMIT: usize = 20;
 /// 实时保存默认最小间隔:避免 DragValue 拖动时每帧 IO.
 /// 实际间隔由 schema.output.auto_save_interval_ms 决定;缺省走 DEFAULT_AUTO_SAVE_INTERVAL_MS.
 fn default_write_debounce() -> Duration {
@@ -122,6 +122,8 @@ pub struct ConfigApp {
     /// 用于在切换 schema 时调整窗口大小,因为发命令需要 `egui::Context`,
     /// 但 `ConfigApp::activate()` 等方法只在 ui 上下文外被调用.
     pub pending_viewport_cmds: Vec<egui::ViewportCommand>,
+    /// 启动阶段各阶段耗时统计.普通用户不需要关心,主要用于性能回归对比.
+    pub startup_timings: StartupTimings,
 }
 
 #[derive(Clone, Debug)]
@@ -422,23 +424,40 @@ impl ConfigApp {
     /// 2. manifest 不存在 → legacy 模式:沿用老的 4 级回退查找 schema.json.
     /// 3. manifest 损坏 → legacy 模式 + 弹告警(让用户修复后再次启动).
     pub fn new() -> Self {
+        let t_total_start = Instant::now();
+        let mut timings = StartupTimings::default();
+
+        // Stage 1:后台 CJK 字体 spawn(异步,与其他阶段并行)
+        let t_cjk_start = Instant::now();
         let cjk_loader = CjkFontLoader::spawn();
+        timings.cjk_font_spawn = t_cjk_start.elapsed();
+
+        // Stage 2:加载 manifest(或在 legacy 模式下加载 schema).
+        // 耗时主要来自磁盘 IO + JSON 解析,5kB schema 通常 < 5ms 但首次冷启动可达 50ms+.
+        let t_schema_start = Instant::now();
         let (manifest_opt, manifest_warning, loaded_path) = load_manifest_with_warning();
         if let Some(w) = &manifest_warning {
             info!("[启动告警] manifest: {}", w.short());
         }
-        let app = if let Some(manifest) = manifest_opt {
+        timings.schema_load = t_schema_start.elapsed();
+
+        // Stage 3~6:分流到 start_with_manifest / start_in_legacy_mode,
+        // 它们内部继续填 timings(state_init / derived / struct_init / first_flush).
+        let mut app = if let Some(manifest) = manifest_opt {
             // loaded_path 在 manifest_opt 为 Some 时一定也是 Some(见 io.rs 实现约定)
             let loaded = loaded_path.expect("manifest 加载成功时必有路径");
-            Self::start_with_manifest(manifest, manifest_warning, loaded, cjk_loader)
+            Self::start_with_manifest(manifest, manifest_warning, loaded, cjk_loader, &mut timings)
         } else {
-            Self::start_in_legacy_mode(manifest_warning, cjk_loader)
+            Self::start_in_legacy_mode(manifest_warning, cjk_loader, &mut timings)
         };
+        timings.total = t_total_start.elapsed();
+        app.startup_timings = timings;
         info!(
-            "[启动] legacy_mode={} tabs={} sessions={}",
+            "[启动] legacy_mode={} tabs={} sessions={} timings=[{}]",
             app.legacy_mode,
             app.open_tabs.len(),
-            app.sessions.len()
+            app.sessions.len(),
+            app.startup_timings.format_summary(),
         );
         app
     }
@@ -449,7 +468,11 @@ impl ConfigApp {
         manifest_warning: Option<ManifestError>,
         loaded_path: PathBuf,
         cjk_loader: CjkFontLoader,
+        timings: &mut StartupTimings,
     ) -> Self {
+        // state_init 在 manifest 模式下基本为 0(只有 IndexMap / IndexSet 的空分配),
+        // 与 legacy 模式合并到 struct_init 里更直观.
+        let t_state_start = Instant::now();
         let mut sessions = IndexMap::new();
         let mut open_tabs = IndexSet::new();
         let mut active = None;
@@ -460,6 +483,8 @@ impl ConfigApp {
             open_tabs.insert(id.clone());
             active = Some(id);
         }
+        timings.state_init = t_state_start.elapsed();
+        let t_struct_start = Instant::now();
         let mut app = Self {
             manifest,
             sessions,
@@ -481,7 +506,12 @@ impl ConfigApp {
             previous_window_size: None,
             previous_title: None,
             pending_viewport_cmds: Vec::new(),
+            // manifest 模式构造时其他阶段已先并行填好;只有 struct_init 真正串行写入.
+            startup_timings: *timings,
         };
+        timings.struct_init = t_struct_start.elapsed();
+        // derived:dark_theme / window title 是从已构造好的 app 派生,放最后.
+        let t_derived_start = Instant::now();
         if let Some(id) = app.active.clone()
             && let Some(s) = app.sessions.get(&id)
         {
@@ -489,6 +519,10 @@ impl ConfigApp {
                 crate::schema::theme_is_dark_with_manifest(Some(&app.manifest), &s.schema);
         }
         app.queue_window_title_change(&app.current_window_title());
+        timings.derived = t_derived_start.elapsed();
+        // manifest 模式不在启动期写盘:first_flush 保持 0.
+        timings.first_flush = Duration::ZERO;
+        app.startup_timings = *timings;
         app
     }
 
@@ -496,7 +530,10 @@ impl ConfigApp {
     fn start_in_legacy_mode(
         manifest_warning: Option<ManifestError>,
         cjk_loader: CjkFontLoader,
+        timings: &mut StartupTimings,
     ) -> Self {
+        // state_init 涵盖 schema 应用 → AppState → theme 判断 / mtime 检查 / channel 创建.
+        let t_state_start = Instant::now();
         let (schema, source, schema_load_warning) = load_schema_with_warning();
         // legacy 模式:self.manifest 是 Manifest::empty() (theme/title/repaint 均为 None),
         // 等价于 helper 不干预,这里直接走 schema 即可.
@@ -514,6 +551,8 @@ impl ConfigApp {
             SchemaSource::Builtin => None,
         };
         let state = AppState::from_schema(&schema);
+        timings.state_init = t_state_start.elapsed();
+        let t_struct_start = Instant::now();
         let session = SchemaSession {
             schema,
             state,
@@ -536,7 +575,7 @@ impl ConfigApp {
         sessions.insert(LEGACY_SCHEMA_ID.to_string(), session);
         let mut open_tabs = IndexSet::new();
         open_tabs.insert(LEGACY_SCHEMA_ID.to_string());
-        Self {
+        let app = Self {
             manifest: Manifest::empty(),
             sessions,
             open_tabs,
@@ -557,7 +596,25 @@ impl ConfigApp {
             previous_window_size: None,
             previous_title: None,
             pending_viewport_cmds: Vec::new(),
+            startup_timings: *timings,
+        };
+        timings.struct_init = t_struct_start.elapsed();
+        // legacy 模式下派生计算只有 dark_theme,已在 state_init 内一并完成,
+        // 这里仍测一次以保证 format_summary 字段稳定.
+        let t_derived_start = Instant::now();
+        let mut app = app;
+        timings.derived = t_derived_start.elapsed();
+        // first_flush:legacy + auto 模式 + output 已配置 → 启动期立即写盘.
+        let t_flush_start = Instant::now();
+        if let Some(s) = app.sessions.get_mut(LEGACY_SCHEMA_ID)
+            && s.dirty
+            && s.output_path.is_some()
+        {
+            s.force_flush_now();
         }
+        timings.first_flush = t_flush_start.elapsed();
+        app.startup_timings = *timings;
+        app
     }
 
     /// 当前激活的 session 的可变引用.
@@ -600,7 +657,7 @@ impl ConfigApp {
             return;
         }
         if let Err(e) = self.ensure_session(id) {
-            self.show_toast_error(e);
+            notifications::show_toast_error(self, e);
             return;
         }
         self.open_tabs.insert(id.to_string());
@@ -703,45 +760,6 @@ impl ConfigApp {
             ctx.send_viewport_cmd(cmd);
         }
     }
-
-    pub fn show_toast(&mut self, text: impl Into<String>, kind: ToastKind) {
-        if let Some(existing) = &self.toast
-            && existing.persistent
-        {
-            return;
-        }
-        self.toast = Some(Toast {
-            text: text.into(),
-            kind,
-            shown_at: Instant::now(),
-            persistent: false,
-            background: None,
-        });
-    }
-    pub fn show_toast_with_bg(
-        &mut self,
-        text: impl Into<String>,
-        kind: ToastKind,
-        background: Option<egui::Color32>,
-    ) {
-        self.toast = Some(Toast {
-            text: text.into(),
-            kind,
-            shown_at: Instant::now(),
-            persistent: false,
-            background,
-        });
-    }
-    pub fn show_toast_error(&mut self, text: impl Into<String>) {
-        self.toast = Some(Toast {
-            text: text.into(),
-            kind: ToastKind::Error,
-            shown_at: Instant::now(),
-            persistent: true,
-            background: None,
-        });
-    }
-
     /// 代理层:per-session method 路由到当前激活 session.
     pub fn mark_dirty(&mut self) {
         if let Some(s) = self.active_or_legacy_session_mut() {
@@ -767,7 +785,7 @@ impl ConfigApp {
         if let Some(s) = self.active_or_legacy_session_mut()
             && let Some(e) = s.do_write()
         {
-            self.show_toast_error(format!("保存失败:{e}"));
+            notifications::show_toast_error(self, format!("保存失败:{e}"));
         }
     }
     pub fn apply_now(&mut self) {
@@ -779,11 +797,11 @@ impl ConfigApp {
             (s.output_path.is_some(), s.manual_pending || s.dirty)
         };
         if !has_output {
-            self.show_toast_error("未设置 output 路径,请先通过 File → Open 选择");
+            notifications::show_toast_error(self, "未设置 output 路径,请先通过 File → Open 选择");
             return;
         }
         if !has_unapplied {
-            self.show_toast("没有未应用的修改", ToastKind::Info);
+            notifications::show_toast(self, "没有未应用的修改", ToastKind::Info);
             return;
         }
         // 第 2 步:写盘
@@ -794,16 +812,20 @@ impl ConfigApp {
             s.last_save_error.clone()
         };
         if last_err.is_none() {
-            self.show_toast("已应用修改", ToastKind::Success);
+            notifications::show_toast(self, "已应用修改", ToastKind::Success);
         } else if let Some(err) = last_err {
-            self.show_toast_error(format!("保存失败:{err}"));
+            notifications::show_toast_error(self, format!("保存失败:{err}"));
         }
     }
     pub fn open_dialog(&mut self) {
         if let Some(s) = self.active_or_legacy_session_mut()
             && let Some(path) = s.open_output_dialog()
         {
-            self.show_toast(format!("输出已切换到 {}", path.display()), ToastKind::Info);
+            notifications::show_toast(
+                self,
+                format!("输出已切换到 {}", path.display()),
+                ToastKind::Info,
+            );
         }
     }
     pub fn reveal_in_finder(&mut self) {
@@ -815,9 +837,13 @@ impl ConfigApp {
                         .as_ref()
                         .map(|p| p.display().to_string())
                         .unwrap_or_default();
-                    self.show_toast(format!("已在文件管理器中定位 {p}"), ToastKind::Info);
+                    notifications::show_toast(
+                        self,
+                        format!("已在文件管理器中定位 {p}"),
+                        ToastKind::Info,
+                    );
                 }
-                Err(e) => self.show_toast_error(format!("定位失败:{e}")),
+                Err(e) => notifications::show_toast_error(self, format!("定位失败:{e}")),
             }
         }
     }
@@ -834,9 +860,9 @@ impl ConfigApp {
                 if let Some(id) = active_id_snapshot.as_deref() {
                     self.handle_schema_reload(id);
                 }
-                self.show_toast("schema 已重新加载", ToastKind::Info)
+                notifications::show_toast(self, "schema 已重新加载", ToastKind::Info)
             }
-            Err(e) => self.show_toast_error(format!("schema 重载失败:{e}")),
+            Err(e) => notifications::show_toast_error(self, format!("schema 重载失败:{e}")),
         }
     }
     pub fn undo_via_menu(&mut self) {
@@ -847,7 +873,7 @@ impl ConfigApp {
             if let Some(prev) = s.undo_stack.undo(&s.state) {
                 s.state.apply_undo_entry(prev);
                 s.mark_dirty();
-                self.show_toast("撤销", ToastKind::Info);
+                notifications::show_toast(self, "撤销", ToastKind::Info);
             }
         }
     }
@@ -859,7 +885,7 @@ impl ConfigApp {
             if let Some(next) = s.undo_stack.redo(&s.state) {
                 s.state.apply_undo_entry(next);
                 s.mark_dirty();
-                self.show_toast("重做", ToastKind::Info);
+                notifications::show_toast(self, "重做", ToastKind::Info);
             }
         }
     }
@@ -876,7 +902,7 @@ impl ConfigApp {
         };
         let (result, pending) = outcome;
         if let Err(e) = result {
-            self.show_toast_error(e);
+            notifications::show_toast_error(self, e);
         }
         if let Some(t) = pending {
             // pending toast 会覆盖旧 toast(用户刚刚点了新按钮,旧的就没意义了).
@@ -896,49 +922,6 @@ impl ConfigApp {
         }
     }
 
-    pub fn render_toast(&mut self, ctx: &egui::Context) {
-        let Some(t) = self.toast.clone() else {
-            return;
-        };
-        let fill = t.background.unwrap_or_else(|| match t.kind {
-            ToastKind::Success => egui::Color32::from_rgb(40, 160, 80),
-            ToastKind::Error => egui::Color32::from_rgb(200, 60, 60),
-            ToastKind::Info => egui::Color32::from_rgb(60, 100, 180),
-        });
-        let max_w = (ctx.viewport_rect().width() - 40.0).max(200.0);
-        egui::Area::new(egui::Id::new("configen_toast"))
-            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -40.0))
-            .show(ctx, |ui| {
-                ui.set_max_width(max_w);
-                egui::Frame::popup(ui.style())
-                    .fill(fill)
-                    .corner_radius(egui::CornerRadius::same(6))
-                    .inner_margin(egui::Margin::same(10))
-                    .show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(egui::RichText::new(&t.text).color(egui::Color32::WHITE));
-                            if t.persistent {
-                                ui.add_space(8.0);
-                                let close_btn = egui::Button::new(
-                                    egui::RichText::new("X")
-                                        .strong()
-                                        .color(egui::Color32::from_rgb(255, 255, 255)),
-                                )
-                                .frame(false)
-                                .fill(egui::Color32::TRANSPARENT);
-                                if ui.add(close_btn).on_hover_text("关闭").clicked() {
-                                    self.toast = None;
-                                }
-                            }
-                        });
-                    });
-            });
-    }
-
-    pub fn post_save_error_count(&self) -> usize {
-        self.post_save_errors.len()
-    }
-
     // =============================================================================
     // Manifest CRUD UI helpers — 由 sidebar.rs 调用
     // =============================================================================
@@ -947,11 +930,14 @@ impl ConfigApp {
     /// 完成后立即激活新的 tab.
     pub fn add_schema_via_dialog(&mut self) {
         if self.legacy_mode {
-            self.show_toast_error("manifest 模式下才能添加 schema");
+            notifications::show_toast_error(self, "manifest 模式下才能添加 schema");
             return;
         }
         if !self.manifest.edits_allowed() {
-            self.show_toast_error("manifest 已锁定 (lock_edits=true),无法添加 schema");
+            notifications::show_toast_error(
+                self,
+                "manifest 已锁定 (lock_edits=true),无法添加 schema",
+            );
             return;
         }
         let path = match rfd::FileDialog::new()
@@ -983,13 +969,17 @@ impl ConfigApp {
         self.manifest.version = crate::schema::MANIFEST_VERSION;
         // 3. 保存到 disk. 写到"实际加载成功"的路径(读到哪写到哪).
         let Some(write_path) = self.manifest_loaded_path.clone() else {
-            self.show_toast_error("manifest 未加载,无法保存".to_string());
+            notifications::show_toast_error(self, "manifest 未加载,无法保存".to_string());
             return;
         };
         match save_manifest(&self.manifest, &write_path) {
-            Ok(()) => self.show_toast(format!("已添加 schema: {name}"), ToastKind::Success),
+            Ok(()) => notifications::show_toast(
+                self,
+                format!("已添加 schema: {name}"),
+                ToastKind::Success,
+            ),
             Err(e) => {
-                self.show_toast_error(format!("保存 manifest 失败:{e}"));
+                notifications::show_toast_error(self, format!("保存 manifest 失败:{e}"));
                 // 回滚
                 self.manifest.schemas.pop();
                 return;
@@ -1006,7 +996,10 @@ impl ConfigApp {
             return;
         }
         if !self.manifest.edits_allowed() {
-            self.show_toast_error("manifest 已锁定 (lock_edits=true),无法移除 schema");
+            notifications::show_toast_error(
+                self,
+                "manifest 已锁定 (lock_edits=true),无法移除 schema",
+            );
             return;
         }
         if self.open_tabs.contains(id) {
@@ -1015,17 +1008,17 @@ impl ConfigApp {
         let before = self.manifest.schemas.len();
         self.manifest.schemas.retain(|e| e.id != id);
         if self.manifest.schemas.len() == before {
-            self.show_toast_error(format!("未找到 id={id}"));
+            notifications::show_toast_error(self, format!("未找到 id={id}"));
             return;
         }
         let Some(write_path) = self.manifest_loaded_path.clone() else {
-            self.show_toast_error("manifest 未加载,无法保存".to_string());
+            notifications::show_toast_error(self, "manifest 未加载,无法保存".to_string());
             return;
         };
         match save_manifest(&self.manifest, &write_path) {
-            Ok(()) => self.show_toast("已从 manifest 移除", ToastKind::Info),
+            Ok(()) => notifications::show_toast(self, "已从 manifest 移除", ToastKind::Info),
             Err(e) => {
-                self.show_toast_error(format!("保存 manifest 失败:{e}"));
+                notifications::show_toast_error(self, format!("保存 manifest 失败:{e}"));
             }
         }
     }
@@ -1067,16 +1060,7 @@ impl Default for ConfigApp {
         Self::new()
     }
 }
-
 impl ConfigApp {
-    /// 测试 helper:直接触发一次 apply_summary_toast(跳过 mpsc drain).
-    /// 集成测试在 `tests/` 下作为独立 crate 编译,无法访问私有方法,
-    /// 所以这里用 `#[doc(hidden)]` 暴露.
-    #[doc(hidden)]
-    pub fn apply_summary_toast_for_test(&mut self, summary: &PostSaveSummary) {
-        self.apply_summary_toast(summary);
-    }
-
     /// 测试 / 集成测试用构造函数:不启动 CJK 字体后台线程,默认 inline legacy 模式 + 空 manifest.
     /// 集成测试在 `tests/` 下作为独立 crate 编译,无法使用
     /// `#[cfg(test)]` 标注的方法,所以这里用 `#[doc(hidden)]` 暴露.
@@ -1129,10 +1113,10 @@ impl ConfigApp {
             previous_window_size: None,
             previous_title: None,
             pending_viewport_cmds: Vec::new(),
+            startup_timings: StartupTimings::default(),
         }
     }
 }
-
 impl eframe::App for ConfigApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.last_repaint_at = Instant::now();
@@ -1180,12 +1164,12 @@ impl eframe::App for ConfigApp {
         });
 
         self.poll_action_clicks(ui.ctx());
-        self.drain_post_save_summaries();
+        notifications::drain_post_save_summaries(self);
         if let Some(s) = self.active_or_legacy_session_mut() {
             s.flush_if_dirty();
         }
-        self.expire_toast_if_needed();
-        self.render_toast(ui.ctx());
+        notifications::expire_toast_if_needed(self);
+        notifications::render_toast(self, ui.ctx());
 
         if self.show_help {
             modals::render_help(self, ui.ctx());
@@ -1201,7 +1185,7 @@ impl eframe::App for ConfigApp {
         }
 
         if self.show_post_save_errors_window {
-            self.render_post_save_errors_window(ui.ctx());
+            notifications::render_post_save_errors_window(self, ui.ctx());
         }
 
         repaint::schedule_next_repaint(self, ui.ctx());
@@ -1317,83 +1301,6 @@ impl ConfigApp {
             .values()
             .any(|s| s.schema_load_warning.is_some())
     }
-
-    /// 过期 toast.
-    fn expire_toast_if_needed(&mut self) {
-        if let Some(t) = &self.toast
-            && !t.persistent
-            && t.shown_at.elapsed() >= TOAST_DURATION
-        {
-            self.toast = None;
-        }
-    }
-
-    /// 跨所有 session 的 post_save 通道 drain.
-    /// 失败错误聚合到全局错误历史(状态栏红点).
-    /// `any_post_save_pending` 用于 schedule_next_repaint 决定是否需要继续短轮询.
-    /// 跨所有 session 的 post_save 通道 drain.
-    /// 失败错误聚合到全局错误历史(状态栏红点).
-    fn drain_post_save_summaries(&mut self) {
-        // Phase 1:drain 所有 channel(mutable 但不读 self),收集 summaries
-        let mut summaries: Vec<PostSaveSummary> = Vec::new();
-        for s in self.sessions.values_mut() {
-            while let Ok(summary) = s.post_save_rx.try_recv() {
-                summaries.push(summary);
-                s.post_save_task_pending = false;
-            }
-        }
-        self.any_post_save_pending = self.sessions.values().any(|s| s.post_save_task_pending);
-        // Phase 2:处理每条 summary(touch self.toast / post_save_errors)
-        for summary in summaries {
-            self.apply_summary_toast(&summary);
-        }
-    }
-
-    /// 后台汇总转 toast:
-    /// - 失败:始终覆盖当前 toast(persistent=true 的红色错误优先级最高),并入错误历史
-    /// - 成功:仅当当前 toast 不是 persistent(错误 toast)时才覆盖,避免打断用户未确认的错误
-    fn apply_summary_toast(&mut self, summary: &PostSaveSummary) {
-        if summary.failed > 0 {
-            let detail = summary.first_failure.as_deref().unwrap_or("(未知错误)");
-            let msg = truncate_for_log(
-                &format!(
-                    "{}:{}/{} 条失败(首条:{})",
-                    summary.origin, summary.failed, summary.total, detail
-                ),
-                240,
-            );
-            self.toast = Some(Toast {
-                text: msg,
-                kind: ToastKind::Error,
-                shown_at: Instant::now(),
-                persistent: true,
-                background: None,
-            });
-            for err in &summary.errors {
-                self.post_save_errors.push_back(err.clone());
-                if self.post_save_errors.len() > POST_SAVE_ERROR_LIMIT {
-                    self.post_save_errors.pop_front();
-                }
-            }
-        } else if let Some(label) = &summary.action_label {
-            // 成功 toast 不应打断未确认的错误:用户需要先看到失败原因再处理.
-            if self.toast.as_ref().is_some_and(|t| t.persistent) {
-                return;
-            }
-            let text = summary
-                .success_text
-                .clone()
-                .unwrap_or_else(|| format!("已完成: {label}"));
-            let bg = summary.success_background.as_deref().and_then(parse_color);
-            self.toast = Some(Toast {
-                text,
-                kind: ToastKind::Success,
-                shown_at: Instant::now(),
-                persistent: false,
-                background: bg,
-            });
-        }
-    }
     /// 跨 sessions 检查所有已 open session 的 schema mtime.
     /// 节流周期由 `last_global_schema_check` 控制(顶层共享),
     /// 避免 N session 同时 fs::metadata.
@@ -1440,12 +1347,12 @@ impl ConfigApp {
                     reloaded.push(id);
                 }
                 Err(e) => {
-                    self.show_toast_error(format!("schema 重载失败:{e}"));
+                    notifications::show_toast_error(self, format!("schema 重载失败:{e}"));
                 }
             }
         }
         if !reloaded.is_empty() {
-            self.show_toast("schema 已重新加载", ToastKind::Info);
+            notifications::show_toast(self, "schema 已重新加载", ToastKind::Info);
             // 自动 mtime 重载也可能改 window 字段:对每个被重载的 id 重新评估窗口大小.
             for id in &reloaded {
                 self.handle_schema_reload(id);
@@ -1464,101 +1371,13 @@ impl ConfigApp {
         }
         self.theme_applied = true;
     }
-
-    /// 渲染 post_save 错误历史窗口.
-    fn render_post_save_errors_window(&mut self, ctx: &egui::Context) {
-        let total = self.post_save_errors.len();
-        let mut open = true;
-        let mut clear = false;
-        let mut reveal_target: Option<std::path::PathBuf> = None;
-        egui::Window::new(format!("错误历史(共 {total} 条)"))
-            .collapsible(false)
-            .resizable(true)
-            .default_width(720.0)
-            .default_height(420.0)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .open(&mut open)
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if ui.button("清空").clicked() {
-                        clear = true;
-                    }
-                    ui.weak("点 X 或 ESC 关闭");
-                });
-                ui.separator();
-                if total == 0 {
-                    ui.weak("(暂无错误)");
-                    return;
-                }
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        for (i, err) in self.post_save_errors.iter().rev().enumerate() {
-                            let num = total - i;
-                            ui.group(|ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new(format!("#{num}")).strong());
-                                    ui.weak(format!("[{}]", err.origin));
-                                    ui.label(&err.command);
-                                    let exit_text = match err.exit_code {
-                                        Some(c) => format!("exit {c}"),
-                                        None => "spawn err".to_string(),
-                                    };
-                                    ui.colored_label(
-                                        egui::Color32::from_rgb(200, 60, 60),
-                                        exit_text,
-                                    );
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if let Some(log_path) = &err.log_path {
-                                                let btn = ui.button("Open log");
-                                                if btn.clicked() {
-                                                    reveal_target = Some(log_path.clone());
-                                                }
-                                                btn.on_hover_text(log_path.display().to_string());
-                                            }
-                                            ui.weak(format_save_time(err.at));
-                                        },
-                                    );
-                                });
-                                if !err.stderr.is_empty() {
-                                    ui.label(
-                                        egui::RichText::new(&err.stderr)
-                                            .monospace()
-                                            .color(egui::Color32::from_rgb(180, 80, 80)),
-                                    );
-                                }
-                                if !err.stdout.is_empty() {
-                                    ui.label(egui::RichText::new(&err.stdout).monospace().weak());
-                                }
-                            });
-                            ui.add_space(4.0);
-                        }
-                    });
-            });
-        if let Some(path) = reveal_target
-            && let Err(e) = crate::io::reveal_in_file_manager(&path)
-        {
-            self.show_toast_error(format!("打开日志位置失败: {e}"));
-        }
-        if clear {
-            self.post_save_errors.clear();
-        }
-        self.show_post_save_errors_window = open;
-    }
 }
 
-/// 渲染帮助 modal
-// =============================================================================
-// =============================================================================
 mod keyboard;
 mod menu;
 mod modals;
+pub mod notifications;
 pub mod repaint;
 mod sidebar;
 mod status_bar;
 mod tab_bar;
-
-// (重写后的 compute_next_repaint / schedule_next_repaint / render_post_save_errors_window
-//  已在更早的 impl ConfigApp 块内定义 —— 这里是 file 末尾的占位).

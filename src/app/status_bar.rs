@@ -1,5 +1,6 @@
 //! 底部状态栏.
 
+use super::notifications;
 use super::{ConfigApp, SchemaSession, format_save_time};
 use eframe::egui;
 
@@ -66,7 +67,7 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                     ui.label(egui::RichText::new("无激活的 session").weak());
                 }
 
-                let err_count = app.post_save_error_count();
+                let err_count = notifications::post_save_error_count(app);
                 if err_count > 0 {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let label = if err_count == 1 {

@@ -484,7 +484,7 @@ use configen::io::PostSaveSummary;
 #[test]
 fn success_summary_does_not_override_persistent_error_toast() {
     let mut app = ConfigApp::new_for_test();
-    app.show_toast_error("磁盘满了,无法保存");
+    configen::app::notifications::show_toast_error(&mut app, "磁盘满了,无法保存");
 
     let success = PostSaveSummary {
         origin: "action:product_config.upload".into(),
@@ -496,7 +496,7 @@ fn success_summary_does_not_override_persistent_error_toast() {
         first_failure: None,
         errors: vec![],
     };
-    app.apply_summary_toast_for_test(&success);
+    configen::app::notifications::apply_summary_toast(&mut app, &success);
 
     let t = app.toast.as_ref().expect("persistent error toast 必须保留");
     assert!(t.persistent, "成功 toast 不应覆盖 persistent 错误 toast");
@@ -507,7 +507,11 @@ fn success_summary_does_not_override_persistent_error_toast() {
 #[test]
 fn failure_summary_overrides_success_toast() {
     let mut app = ConfigApp::new_for_test();
-    app.show_toast("操作成功", configen::app::ToastKind::Success);
+    configen::app::notifications::show_toast(
+        &mut app,
+        "操作成功",
+        configen::app::ToastKind::Success,
+    );
 
     let failure = PostSaveSummary {
         origin: "action:product_config.upload".into(),
@@ -519,7 +523,7 @@ fn failure_summary_overrides_success_toast() {
         first_failure: Some("命令退出码 1".into()),
         errors: vec![],
     };
-    app.apply_summary_toast_for_test(&failure);
+    configen::app::notifications::apply_summary_toast(&mut app, &failure);
 
     let t = app.toast.as_ref().expect("error toast 应当出现");
     assert!(t.persistent, "失败 toast 必须为 persistent");
@@ -530,7 +534,7 @@ fn failure_summary_overrides_success_toast() {
 #[test]
 fn failure_summary_appends_to_post_save_errors() {
     let mut app = ConfigApp::new_for_test();
-    assert_eq!(app.post_save_error_count(), 0);
+    assert_eq!(configen::app::notifications::post_save_error_count(&app), 0);
 
     let failure = PostSaveSummary {
         origin: "post_save".into(),
@@ -550,9 +554,9 @@ fn failure_summary_appends_to_post_save_errors() {
             log_path: None,
         }],
     };
-    app.apply_summary_toast_for_test(&failure);
+    configen::app::notifications::apply_summary_toast(&mut app, &failure);
     assert_eq!(
-        app.post_save_error_count(),
+        configen::app::notifications::post_save_error_count(&app),
         1,
         "失败 toast 必须把 PostSaveError 入错误历史"
     );

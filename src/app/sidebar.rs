@@ -1,6 +1,7 @@
 //! 左侧 schema 列表.
 //! 多 session 模式下显示.每行点击 → 激活;右键 → 关闭/重载/移除.
 
+use super::notifications;
 use eframe::egui;
 
 use super::{ConfigApp, ToastKind};
@@ -161,8 +162,10 @@ fn render_entry(
         if ui.button("重载 schema").clicked() {
             if let Some(s) = app.sessions.get_mut(id) {
                 match s.reload_schema_from_disk() {
-                    Ok(()) => app.show_toast(format!("已重载 {name}"), ToastKind::Info),
-                    Err(e) => app.show_toast_error(format!("重载失败:{e}")),
+                    Ok(()) => {
+                        notifications::show_toast(app, format!("已重载 {name}"), ToastKind::Info)
+                    }
+                    Err(e) => notifications::show_toast_error(app, format!("重载失败:{e}")),
                 }
             }
             ui.close();

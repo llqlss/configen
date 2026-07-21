@@ -2,6 +2,7 @@
 
 use eframe::egui;
 
+use super::notifications;
 use super::{ConfigApp, ToastKind};
 use crate::io::SchemaSource;
 
@@ -79,7 +80,7 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                     s.undo_stack = crate::state::UndoStack::new();
                     s.mark_dirty();
                 }
-                app.show_toast("已重置全部为默认", ToastKind::Info);
+                notifications::show_toast(app, "已重置全部为默认", ToastKind::Info);
                 ui.close();
             }
         });
