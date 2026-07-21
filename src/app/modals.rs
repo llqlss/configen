@@ -61,10 +61,8 @@ pub fn render_schema_warning(app: &mut ConfigApp, ctx: &egui::Context) {
                 });
             });
         });
-    if dismiss {
-        if let Some(s) = app.sessions.get_mut(&target_id) {
-            s.schema_load_warning = None;
-        }
+    if dismiss && let Some(s) = app.sessions.get_mut(&target_id) {
+        s.schema_load_warning = None;
     }
 }
 
@@ -149,7 +147,11 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
                 );
                 if !app.legacy_mode {
                     ui.add_space(4.0);
-                    row(ui, "侧边栏", "点 schema 切换;侧栏 + 按钮 / 右键添加新 schema");
+                    row(
+                        ui,
+                        "侧边栏",
+                        "点 schema 切换;侧栏 + 按钮 / 右键添加新 schema",
+                    );
                     row(ui, "顶部 tab", "点切换激活;✕ 关闭");
                 }
                 ui.add_space(4.0);
@@ -171,7 +173,7 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
                     egui::RichText::new(
                         "提示:macOS 12.x 带 Touch Bar 的机型(MacBookPro14,x 等)上,\
                          点红点关闭会触发 AppKit 已知 Bug 而崩溃(不生成 .ips).\
-                         推荐改用 ⌘Q 退出."
+                         推荐改用 ⌘Q 退出.",
                     )
                     .weak()
                     .small(),

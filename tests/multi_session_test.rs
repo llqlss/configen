@@ -1,16 +1,9 @@
-
-
-
-
-
 use std::fs;
 use std::time::SystemTime;
 
-use configen::io::{
-    load_manifest_with_warning, save_manifest, write_output_from_cfg,
-};
+use configen::io::{load_manifest_with_warning, save_manifest, write_output_from_cfg};
 use configen::schema::{
-    default_schema, parse_schema, ConfigSchema, Manifest, ManifestEntry, MANIFEST_VERSION,
+    ConfigSchema, MANIFEST_VERSION, Manifest, ManifestEntry, default_schema, parse_schema,
 };
 use configen::state::AppState;
 use tempfile::tempdir;
@@ -74,10 +67,16 @@ fn multiple_schemas_produce_independent_outputs() {
     let v_b: serde_json::Value = serde_json::from_str(&raw_b).unwrap();
 
     // A 不应出现 B 的 key
-    assert!(v_a.get("theme").is_none(), "session A 不应有 session B 的字段");
+    assert!(
+        v_a.get("theme").is_none(),
+        "session A 不应有 session B 的字段"
+    );
     assert!(v_a["enabled"].as_bool().unwrap_or(false));
     // B 不应出现 A 的 key
-    assert!(v_b.get("enabled").is_none(), "session B 不应有 session A 的字段");
+    assert!(
+        v_b.get("enabled").is_none(),
+        "session B 不应有 session A 的字段"
+    );
     assert_eq!(v_b["theme"], serde_json::json!("light"));
 }
 
@@ -117,7 +116,10 @@ fn manifest_roundtrip_preserves_entries() {
     let back: Manifest = serde_json::from_str(&raw).unwrap();
     assert_eq!(back.schemas.len(), 2);
     assert_eq!(back.schemas[0].id, "alpha");
-    assert_eq!(back.schemas[1].icon.as_deref(), Some(std::path::Path::new("/icons/beta.png")));
+    assert_eq!(
+        back.schemas[1].icon.as_deref(),
+        Some(std::path::Path::new("/icons/beta.png"))
+    );
 }
 
 #[test]
@@ -130,22 +132,34 @@ fn load_manifest_with_warning_returns_none_when_no_file() {
     let original_home = std::env::var("HOME").ok();
     let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
     let original_cwd = std::env::current_dir().unwrap();
-    unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
-    unsafe { std::env::set_var("HOME", &fake_home); }
+    unsafe {
+        std::env::remove_var("CONFIGEN_MANIFEST");
+    }
+    unsafe {
+        std::env::set_var("HOME", &fake_home);
+    }
     std::env::set_current_dir(dir.path()).unwrap();
 
     let (manifest_opt, warn, loaded_path) = load_manifest_with_warning();
 
     std::env::set_current_dir(&original_cwd).unwrap();
     if let Some(v) = original_home {
-        unsafe { std::env::set_var("HOME", v); }
+        unsafe {
+            std::env::set_var("HOME", v);
+        }
     } else {
-        unsafe { std::env::remove_var("HOME"); }
+        unsafe {
+            std::env::remove_var("HOME");
+        }
     }
     if let Some(v) = original_env {
-        unsafe { std::env::set_var("CONFIGEN_MANIFEST", v); }
+        unsafe {
+            std::env::set_var("CONFIGEN_MANIFEST", v);
+        }
     } else {
-        unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
+        unsafe {
+            std::env::remove_var("CONFIGEN_MANIFEST");
+        }
     }
 
     assert!(manifest_opt.is_none(), "应返回 None 表示未找到");
@@ -173,8 +187,12 @@ fn load_manifest_with_warning_returns_err_for_bad_json() {
     let original_home = std::env::var("HOME").ok();
     let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
     let original_cwd = std::env::current_dir().unwrap();
-    unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
-    unsafe { std::env::set_var("HOME", &fake_home); }
+    unsafe {
+        std::env::remove_var("CONFIGEN_MANIFEST");
+    }
+    unsafe {
+        std::env::set_var("HOME", &fake_home);
+    }
     std::env::set_current_dir(dir.path()).unwrap();
     // dir.path() 下不放 manifest.json,确保 cwd 这一支不会命中
 
@@ -182,14 +200,22 @@ fn load_manifest_with_warning_returns_err_for_bad_json() {
 
     std::env::set_current_dir(&original_cwd).unwrap();
     if let Some(v) = original_home {
-        unsafe { std::env::set_var("HOME", v); }
+        unsafe {
+            std::env::set_var("HOME", v);
+        }
     } else {
-        unsafe { std::env::remove_var("HOME"); }
+        unsafe {
+            std::env::remove_var("HOME");
+        }
     }
     if let Some(v) = original_env {
-        unsafe { std::env::set_var("CONFIGEN_MANIFEST", v); }
+        unsafe {
+            std::env::set_var("CONFIGEN_MANIFEST", v);
+        }
     } else {
-        unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
+        unsafe {
+            std::env::remove_var("CONFIGEN_MANIFEST");
+        }
     }
 
     assert!(manifest_opt.is_none());
@@ -225,22 +251,34 @@ fn load_manifest_with_warning_detects_version_mismatch() {
     let original_home = std::env::var("HOME").ok();
     let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
     let original_cwd = std::env::current_dir().unwrap();
-    unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
-    unsafe { std::env::set_var("HOME", &fake_home); }
+    unsafe {
+        std::env::remove_var("CONFIGEN_MANIFEST");
+    }
+    unsafe {
+        std::env::set_var("HOME", &fake_home);
+    }
     std::env::set_current_dir(dir.path()).unwrap();
 
     let (manifest_opt, warn, loaded_path) = load_manifest_with_warning();
 
     std::env::set_current_dir(&original_cwd).unwrap();
     if let Some(v) = original_home {
-        unsafe { std::env::set_var("HOME", v); }
+        unsafe {
+            std::env::set_var("HOME", v);
+        }
     } else {
-        unsafe { std::env::remove_var("HOME"); }
+        unsafe {
+            std::env::remove_var("HOME");
+        }
     }
     if let Some(v) = original_env {
-        unsafe { std::env::set_var("CONFIGEN_MANIFEST", v); }
+        unsafe {
+            std::env::set_var("CONFIGEN_MANIFEST", v);
+        }
     } else {
-        unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
+        unsafe {
+            std::env::remove_var("CONFIGEN_MANIFEST");
+        }
     }
 
     assert!(manifest_opt.is_none());
@@ -249,10 +287,7 @@ fn load_manifest_with_warning_detects_version_mismatch() {
     let bad_path = configen_dir.join("manifest.json");
     assert_eq!(w.path(), bad_path, "错误应携带出错的 manifest 路径");
     let short = w.short();
-    assert!(
-        short.contains("版本"),
-        "警告描述应提及版本: {short}"
-    );
+    assert!(short.contains("版本"), "警告描述应提及版本: {short}");
     assert!(
         short.contains(bad_path.to_str().unwrap()),
         "警告描述应包含出错 manifest 的路径,实际: {short}"
@@ -440,7 +475,6 @@ fn run_action_failing_command_does_not_set_success_toast() {
     assert_eq!(summary.success_text.as_deref(), Some("上传完成!"));
 }
 
-
 // -----------------------------------------------------------------------------
 // ConfigApp::run_action 包装层:把 SchemaSession.pending_toast 取走塞到 self.toast
 // -----------------------------------------------------------------------------
@@ -500,9 +534,7 @@ fn configapp_run_action_drains_pending_toast_into_self_toast() {
         .expect("recv_timeout summary");
     assert_eq!(summary.success_text.as_deref(), Some("上传完成!"));
     assert_eq!(summary.success_background.as_deref(), Some("#4FA85F"));
-
 }
-
 
 // -----------------------------------------------------------------------------
 // manifest lock_edits 行为
@@ -545,11 +577,7 @@ fn remove_schema_from_manifest_locked_does_not_modify_state() {
     assert_eq!(after, before, "lock_edits=true 时不应修改 schemas");
     // 弹错误 toast 解释为什么.
     let t = app.toast.as_ref().expect("lock 时应弹错误 toast");
-    assert!(
-        t.text.contains("锁定"),
-        "toast 应说明锁定状态: {}",
-        t.text
-    );
+    assert!(t.text.contains("锁定"), "toast 应说明锁定状态: {}", t.text);
     assert_eq!(t.kind, ToastKind::Error);
 }
 
@@ -807,8 +835,7 @@ fn activate_re_emits_command_on_size_change() {
     let size_cmd = app
         .pending_viewport_cmds
         .iter()
-        .filter(|c| matches!(c, ViewportCommand::InnerSize(_)))
-        .last()
+        .rfind(|c| matches!(c, ViewportCommand::InnerSize(_)))
         .expect("应当至少包含一条 InnerSize 命令");
     match size_cmd {
         ViewportCommand::InnerSize(s) => {
@@ -924,7 +951,10 @@ fn reload_schema_from_disk_queues_command_if_size_changed() {
     s.reload_schema_from_disk().expect("reload ok");
     assert_eq!(
         s.schema.window,
-        Some(WindowConfig { width: 800.0, height: 600.0 })
+        Some(WindowConfig {
+            width: 800.0,
+            height: 600.0
+        })
     );
 
     // 重载成功后应该通知 app 重新评估窗口尺寸.
@@ -974,7 +1004,7 @@ fn apply_pending_viewport_commands_drains_queue_into_ctx() {
 
     // 用 Context::run_ui 拿到 ctx,然后消费命令.
     let ctx = egui::Context::default();
-    ctx.run_ui(Default::default(), |_ui| {
+    let _ = ctx.run_ui(Default::default(), |_ui| {
         // run_ui 内部跑一帧.
     });
     app.apply_pending_viewport_commands(&ctx);
@@ -1005,7 +1035,10 @@ fn manifest_overrides_title_when_present() {
         theme: None,
         repaint_interval_ms: None,
     };
-    assert_eq!(effective_title_with_manifest(Some(&m), &schema), "工作区标题");
+    assert_eq!(
+        effective_title_with_manifest(Some(&m), &schema),
+        "工作区标题"
+    );
 
     // 2. manifest 没 title → 走 schema
     let m = Manifest {
@@ -1016,7 +1049,10 @@ fn manifest_overrides_title_when_present() {
         theme: None,
         repaint_interval_ms: None,
     };
-    assert_eq!(effective_title_with_manifest(Some(&m), &schema), "Schema标题");
+    assert_eq!(
+        effective_title_with_manifest(Some(&m), &schema),
+        "Schema标题"
+    );
 
     // 3. manifest 完全没(legacy 模式等同 None) → 走 schema
     assert_eq!(effective_title_with_manifest(None, &schema), "Schema标题");
@@ -1152,29 +1188,42 @@ fn manifest_with_empty_schemas_does_not_enter_legacy_mode() {
     let original_home = std::env::var("HOME").ok();
     let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
     let original_cwd = std::env::current_dir().unwrap();
-    unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
-    unsafe { std::env::set_var("HOME", &fake_home); }
+    unsafe {
+        std::env::remove_var("CONFIGEN_MANIFEST");
+    }
+    unsafe {
+        std::env::set_var("HOME", &fake_home);
+    }
     std::env::set_current_dir(dir.path()).unwrap();
 
     let (loaded, warn, loaded_path) = load_manifest_with_warning();
 
     std::env::set_current_dir(&original_cwd).unwrap();
     if let Some(v) = original_home {
-        unsafe { std::env::set_var("HOME", v); }
+        unsafe {
+            std::env::set_var("HOME", v);
+        }
     } else {
-        unsafe { std::env::remove_var("HOME"); }
+        unsafe {
+            std::env::remove_var("HOME");
+        }
     }
     if let Some(v) = original_env {
-        unsafe { std::env::set_var("CONFIGEN_MANIFEST", v); }
+        unsafe {
+            std::env::set_var("CONFIGEN_MANIFEST", v);
+        }
     } else {
-        unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
+        unsafe {
+            std::env::remove_var("CONFIGEN_MANIFEST");
+        }
     }
 
     // manifest 加载成功,即使 schemas=[] 也应该返回 Some + 有效路径
     assert!(warn.is_none(), "空 schemas 不应产生告警,实际: {:?}", warn);
     let loaded = loaded.expect("空 schemas 的合法 manifest 应被加载");
     assert!(loaded.schemas.is_empty(), "应保持空 schemas");
-    let loaded_path = loaded_path.expect("加载成功的 manifest 应返回路径,供 ConfigApp 进入 manifest 模式");
+    let loaded_path =
+        loaded_path.expect("加载成功的 manifest 应返回路径,供 ConfigApp 进入 manifest 模式");
     assert!(loaded_path.is_file(), "loaded_path 应指向真实文件");
     // 拿到 loaded_path = Some,ConfigApp 启动时就会进 manifest 模式 → sidebar 总是渲染
 }

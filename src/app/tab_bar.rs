@@ -47,7 +47,11 @@ fn render_tab(app: &mut ConfigApp, ui: &mut egui::Ui, id: &str) {
         app.activate(id);
     }
     // 关闭 × 按钮 — 紧贴 tab 右侧
-    let close_resp = ui.add(egui::Button::new("X").frame(false).fill(egui::Color32::TRANSPARENT));
+    let close_resp = ui.add(
+        egui::Button::new("X")
+            .frame(false)
+            .fill(egui::Color32::TRANSPARENT),
+    );
     if close_resp.clicked() {
         app.close_tab(id);
         return;

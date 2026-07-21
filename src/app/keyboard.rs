@@ -59,26 +59,22 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
         }
         app.show_toast("已重置全部为默认", ToastKind::Info);
     }
-    if undo_pressed {
-        if let Some(s) = app.active_or_legacy_session_mut() {
-            if s.undo_stack.can_undo() {
-                if let Some(prev) = s.undo_stack.undo(&s.state) {
-                    s.state.apply_undo_entry(prev);
-                    s.mark_dirty();
-                    app.show_toast("撤销", ToastKind::Info);
-                }
-            }
-        }
+    if undo_pressed
+        && let Some(s) = app.active_or_legacy_session_mut()
+        && s.undo_stack.can_undo()
+        && let Some(prev) = s.undo_stack.undo(&s.state)
+    {
+        s.state.apply_undo_entry(prev);
+        s.mark_dirty();
+        app.show_toast("撤销", ToastKind::Info);
     }
-    if redo_pressed {
-        if let Some(s) = app.active_or_legacy_session_mut() {
-            if s.undo_stack.can_redo() {
-                if let Some(next) = s.undo_stack.redo(&s.state) {
-                    s.state.apply_undo_entry(next);
-                    s.mark_dirty();
-                    app.show_toast("重做", ToastKind::Info);
-                }
-            }
-        }
+    if redo_pressed
+        && let Some(s) = app.active_or_legacy_session_mut()
+        && s.undo_stack.can_redo()
+        && let Some(next) = s.undo_stack.redo(&s.state)
+    {
+        s.state.apply_undo_entry(next);
+        s.mark_dirty();
+        app.show_toast("重做", ToastKind::Info);
     }
 }

@@ -1,12 +1,11 @@
-
 use std::fs;
 
 use configen::io::{
-    load_schema, load_schema_with_warning, read_output, write_output, write_output_from_cfg,
-    SchemaSource,
+    SchemaSource, load_schema, load_schema_with_warning, read_output, write_output,
+    write_output_from_cfg,
 };
 use configen::schema::{
-    default_schema, parse_schema, OutputConfig, SaveMode, SchemaLoadWarningKind,
+    OutputConfig, SaveMode, SchemaLoadWarningKind, default_schema, parse_schema,
 };
 use configen::state::AppState;
 use serde_json::Value;
@@ -116,22 +115,34 @@ fn load_schema_uses_default_when_no_file() {
     let work_dir = tempdir().unwrap();
     let original_home = std::env::var("HOME").ok();
     let original_schema = std::env::var("CONFIGEN_SCHEMA").ok();
-    unsafe { std::env::set_var("HOME", home_dir.path()); }
-    unsafe { std::env::set_var("CONFIGEN_SCHEMA", work_dir.path().join("nope.json")); }
+    unsafe {
+        std::env::set_var("HOME", home_dir.path());
+    }
+    unsafe {
+        std::env::set_var("CONFIGEN_SCHEMA", work_dir.path().join("nope.json"));
+    }
     let original_cwd = std::env::current_dir().unwrap();
     std::env::set_current_dir(work_dir.path()).unwrap();
     let (schema, source) = load_schema();
     std::env::set_current_dir(original_cwd).unwrap();
     // 恢复
     if let Some(v) = original_home {
-        unsafe { std::env::set_var("HOME", v); }
+        unsafe {
+            std::env::set_var("HOME", v);
+        }
     } else {
-        unsafe { std::env::remove_var("HOME"); }
+        unsafe {
+            std::env::remove_var("HOME");
+        }
     }
     if let Some(v) = original_schema {
-        unsafe { std::env::set_var("CONFIGEN_SCHEMA", v); }
+        unsafe {
+            std::env::set_var("CONFIGEN_SCHEMA", v);
+        }
     } else {
-        unsafe { std::env::remove_var("CONFIGEN_SCHEMA"); }
+        unsafe {
+            std::env::remove_var("CONFIGEN_SCHEMA");
+        }
     }
 
     assert!(matches!(source, SchemaSource::Builtin));
@@ -153,12 +164,18 @@ fn load_schema_picks_env_var_path() {
     )
     .unwrap();
     let original = std::env::var("CONFIGEN_SCHEMA").ok();
-    unsafe { std::env::set_var("CONFIGEN_SCHEMA", &p); }
+    unsafe {
+        std::env::set_var("CONFIGEN_SCHEMA", &p);
+    }
     let (schema, source) = load_schema();
     if let Some(v) = original {
-        unsafe { std::env::set_var("CONFIGEN_SCHEMA", v); }
+        unsafe {
+            std::env::set_var("CONFIGEN_SCHEMA", v);
+        }
     } else {
-        unsafe { std::env::remove_var("CONFIGEN_SCHEMA"); }
+        unsafe {
+            std::env::remove_var("CONFIGEN_SCHEMA");
+        }
     }
     assert!(matches!(source, SchemaSource::File(_)));
     assert_eq!(schema.configs[0].key, "k");
@@ -176,7 +193,7 @@ fn load_schema_picks_env_var_path() {
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
-use configen::io::{reveal_in_file_manager_with, reveal_target, RevealExecutor};
+use configen::io::{RevealExecutor, reveal_in_file_manager_with, reveal_target};
 
 #[derive(Default)]
 struct RecordingReveal {
@@ -387,12 +404,18 @@ fn load_schema_with_warning_returns_parse_warning_for_bad_json() {
     )
     .unwrap();
     let original = std::env::var("CONFIGEN_SCHEMA").ok();
-    unsafe { std::env::set_var("CONFIGEN_SCHEMA", &p); }
+    unsafe {
+        std::env::set_var("CONFIGEN_SCHEMA", &p);
+    }
     let (schema, source, warning) = load_schema_with_warning();
     if let Some(v) = original {
-        unsafe { std::env::set_var("CONFIGEN_SCHEMA", v); }
+        unsafe {
+            std::env::set_var("CONFIGEN_SCHEMA", v);
+        }
     } else {
-        unsafe { std::env::remove_var("CONFIGEN_SCHEMA"); }
+        unsafe {
+            std::env::remove_var("CONFIGEN_SCHEMA");
+        }
     }
     // 应该 fallback 到 default_schema
     assert_eq!(schema.configs.len(), default_schema().configs.len());
@@ -415,12 +438,18 @@ fn load_schema_with_warning_returns_none_warning_for_valid_json() {
     )
     .unwrap();
     let original = std::env::var("CONFIGEN_SCHEMA").ok();
-    unsafe { std::env::set_var("CONFIGEN_SCHEMA", &p); }
+    unsafe {
+        std::env::set_var("CONFIGEN_SCHEMA", &p);
+    }
     let (_schema, source, warning) = load_schema_with_warning();
     if let Some(v) = original {
-        unsafe { std::env::set_var("CONFIGEN_SCHEMA", v); }
+        unsafe {
+            std::env::set_var("CONFIGEN_SCHEMA", v);
+        }
     } else {
-        unsafe { std::env::remove_var("CONFIGEN_SCHEMA"); }
+        unsafe {
+            std::env::remove_var("CONFIGEN_SCHEMA");
+        }
     }
     assert!(matches!(source, SchemaSource::File(_)));
     assert!(warning.is_none(), "合法 JSON 不应产生告警");
@@ -433,21 +462,33 @@ fn load_schema_with_warning_returns_none_warning_when_no_file() {
     let work_dir = tempdir().unwrap();
     let original_home = std::env::var("HOME").ok();
     let original_schema = std::env::var("CONFIGEN_SCHEMA").ok();
-    unsafe { std::env::set_var("HOME", home_dir.path()); }
-    unsafe { std::env::set_var("CONFIGEN_SCHEMA", work_dir.path().join("nope.json")); }
+    unsafe {
+        std::env::set_var("HOME", home_dir.path());
+    }
+    unsafe {
+        std::env::set_var("CONFIGEN_SCHEMA", work_dir.path().join("nope.json"));
+    }
     let original_cwd = std::env::current_dir().unwrap();
     std::env::set_current_dir(work_dir.path()).unwrap();
     let (_schema, source, warning) = load_schema_with_warning();
     std::env::set_current_dir(original_cwd).unwrap();
     if let Some(v) = original_home {
-        unsafe { std::env::set_var("HOME", v); }
+        unsafe {
+            std::env::set_var("HOME", v);
+        }
     } else {
-        unsafe { std::env::remove_var("HOME"); }
+        unsafe {
+            std::env::remove_var("HOME");
+        }
     }
     if let Some(v) = original_schema {
-        unsafe { std::env::set_var("CONFIGEN_SCHEMA", v); }
+        unsafe {
+            std::env::set_var("CONFIGEN_SCHEMA", v);
+        }
     } else {
-        unsafe { std::env::remove_var("CONFIGEN_SCHEMA"); }
+        unsafe {
+            std::env::remove_var("CONFIGEN_SCHEMA");
+        }
     }
     assert!(matches!(source, SchemaSource::Builtin));
     // 没找到文件时不弹窗(首次运行的正常路径,不打扰用户)
@@ -459,8 +500,8 @@ fn load_schema_with_warning_returns_none_warning_when_no_file() {
 // ============================================================================
 
 use configen::io::{
-    run_post_save, run_post_save_async, run_post_save_with, truncate_for_log, CommandExecutor,
-    CommandOutput, PostSaveSummary,
+    CommandExecutor, CommandOutput, PostSaveSummary, run_post_save, run_post_save_async,
+    run_post_save_with, truncate_for_log,
 };
 use configen::schema::{PostSaveConfig, ShellCommand};
 use std::time::Duration;
@@ -905,12 +946,18 @@ fn shell_mode_expands_tilde() {
     };
     // 设 HOME=tempdir 让 $HOME 落在 tempdir 下
     let original_home = std::env::var("HOME").ok();
-    unsafe { std::env::set_var("HOME", dir.path()); }
+    unsafe {
+        std::env::set_var("HOME", dir.path());
+    }
     let r = run_post_save(&cfg, Path::new("/tmp/x.json"));
     if let Some(v) = original_home {
-        unsafe { std::env::set_var("HOME", v); }
+        unsafe {
+            std::env::set_var("HOME", v);
+        }
     } else {
-        unsafe { std::env::remove_var("HOME"); }
+        unsafe {
+            std::env::remove_var("HOME");
+        }
     }
     assert!(r[0].is_ok(), "shell 命令应成功");
     assert!(log.is_file(), "文件应被 cp 到 {log:?}");
@@ -1049,7 +1096,7 @@ fn run_post_save_async_success_has_empty_errors() {
 #[cfg(unix)]
 #[test]
 fn with_log_file_writes_log_and_returns_path() {
-    use configen::io::{log_dir, with_log_file, PostSaveError};
+    use configen::io::{PostSaveError, log_dir, with_log_file};
     let err = PostSaveError {
         origin: "post_save".to_string(),
         command: "echo something-bad > /nonexistent 1>&2; exit 7".into(),
@@ -1087,7 +1134,7 @@ fn with_log_file_writes_log_and_returns_path() {
 #[cfg(unix)]
 #[test]
 fn with_log_file_handles_spawn_error() {
-    use configen::io::{with_log_file, PostSaveError};
+    use configen::io::{PostSaveError, with_log_file};
     let err = PostSaveError {
         origin: "post_save".to_string(),
         command: "/nonexistent/path/script.sh".into(),
@@ -1111,7 +1158,7 @@ fn with_log_file_handles_spawn_error() {
 #[test]
 fn run_post_save_async_attaches_log_path_to_errors() {
     // 端到端:真起一个失败的命令,验证发回的 PostSaveError 含 log_path
-    use configen::io::{run_post_save_async, PostSaveSummary};
+    use configen::io::{PostSaveSummary, run_post_save_async};
     use std::time::Duration;
     let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
     let cfg = PostSaveConfig {
@@ -1376,4 +1423,127 @@ fn run_post_save_async_post_save_success_has_none_label() {
         .expect("应在 10s 内收到 summary");
     assert_eq!(summary.action_label, None);
     assert_eq!(summary.failed, 0);
+}
+
+// =============================================================================
+// write_output 原子写入测试
+// =============================================================================
+
+/// 模拟 "先有旧文件,写入中途失败" 场景:
+/// 旧文件必须保持完整可读,不能被截断.
+///
+/// 实现方式:让目标 path 实际指向一个目录,这会让 fs::rename 失败
+/// (rename 不能把文件替换为一个非空目录).
+/// 由于 tmp 已经先 fsync 写入,所以 tmp 也会被主动清理.
+#[test]
+fn write_output_keeps_old_file_on_rename_failure() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("output.json");
+    let old_content = r#"{"existing":"old"}"#;
+    fs::write(&path, old_content).expect("write old");
+
+    // 把目标 path 替换为目录,让 rename 失败.
+    fs::remove_file(&path).expect("remove file");
+    fs::create_dir(&path).expect("create dir at target path");
+    // 在 target 目录里放一个文件,确保它不是空目录 → rename 必然失败.
+    fs::write(path.join("placeholder"), "x").expect("write placeholder");
+
+    let cfg = default_schema();
+    let state = AppState::from_schema(&cfg);
+    let result = write_output(&path, &cfg, &state, false);
+
+    // 不论成功失败,把目录还原成文件再读旧内容.
+    fs::remove_dir_all(&path).expect("remove dir");
+    fs::write(&path, old_content).expect("restore old");
+
+    assert!(
+        result.is_err(),
+        "当目标 path 是目录时,rename 必须失败,write_output 应返回 Err"
+    );
+    let still_there = fs::read_to_string(&path).expect("旧文件应仍可读");
+    assert_eq!(
+        still_there, old_content,
+        "写入失败后旧文件必须保持完整,不能被截断为损坏状态"
+    );
+}
+
+/// 写入成功后,不应残留 `.json.tmp` 临时文件.
+#[test]
+fn write_output_cleans_up_tmp_after_success() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("output.json");
+    let cfg = default_schema();
+    let state = AppState::from_schema(&cfg);
+
+    write_output(&path, &cfg, &state, false).expect("write should succeed");
+    let tmp = path.with_extension("json.tmp");
+    assert!(
+        !tmp.is_file(),
+        "成功 rename 后不应残留 .json.tmp 文件,实际: {}",
+        tmp.display()
+    );
+    assert!(path.is_file(), "目标文件应当存在");
+}
+
+/// 写入成功产生的新内容应能 round-trip 回读,且 JSON 文件中 key 顺序与 schema 一致.
+#[test]
+fn write_output_atomic_writes_valid_json() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("output.json");
+    let cfg = default_schema();
+    let state = AppState::from_schema(&cfg);
+
+    write_output(&path, &cfg, &state, true).expect("write should succeed");
+    // 读原始 JSON 字符串以验证 key 顺序(read_output 返回 HashMap 不保留顺序).
+    let raw = fs::read_to_string(&path).expect("read should succeed");
+    let v: Value = serde_json::from_str(&raw).expect("parse should succeed");
+    let actual_keys: Vec<String> = v
+        .as_object()
+        .expect("top-level object")
+        .keys()
+        .cloned()
+        .collect();
+    let expected_keys: Vec<String> = cfg.configs.iter().map(|c| c.key.clone()).collect();
+    assert_eq!(
+        actual_keys, expected_keys,
+        "key 顺序应与 schema 一致(便于稳定 diff)"
+    );
+    // 验证读出值与 schema 默认值一致.
+    let read = read_output(&path).expect("read should succeed");
+    for item in &cfg.configs {
+        let written = read.get(&item.key).expect("key present");
+        assert_eq!(
+            written, &item.default,
+            "key {} 写入值应等于 schema default",
+            item.key
+        );
+    }
+}
+
+// =============================================================================
+// 子进程轮询延迟测试 (4.1)
+// =============================================================================
+
+/// 快速命令应该在 < 30ms 内被检测到退出,而不是被 50ms 的旧 poll 间隔阻塞.
+/// 此测试确保 fast poll 改进有效:旧 50ms poll 时,正常退出时间会在 0~50ms 之间;
+/// 10ms poll 应让绝大多数 fast 命令在 10~20ms 内拿到 exit status.
+#[test]
+fn fast_command_exit_returns_quickly_with_10ms_poll() {
+    use std::time::Instant;
+    let start = Instant::now();
+    let mut exec = configen::io::SystemCommandExecutor;
+    let cmd = configen::schema::ShellCommand {
+        command: "/bin/sh".into(),
+        args: vec!["-c".into(), "true".into()],
+        shell: true,
+    };
+    let out = exec
+        .run(&cmd, Duration::from_secs(2))
+        .expect("run should succeed");
+    let elapsed = start.elapsed();
+    assert!(out.status.success(), "true 应成功退出");
+    assert!(
+        elapsed < Duration::from_millis(80),
+        "fast command 应在 80ms 内完成(10ms poll × ~2-3 次迭代),实际:{elapsed:?}"
+    );
 }

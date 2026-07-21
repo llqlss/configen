@@ -56,7 +56,7 @@ fn main() -> eframe::Result<()> {
     let app = ConfigApp::new();
     // 兼容 legacy 模式:必有 active;多 session 模式可能为空(空 manifest).
     let schema_for_size = app.first_schema_or_default();
-    let size = validate_window(schema_for_size.window.clone());
+    let size = validate_window(schema_for_size.window);
     let title = effective_title(&schema_for_size).to_string();
 
     let options = eframe::NativeOptions {

@@ -2,7 +2,7 @@ use egui::{ComboBox, DragValue, Response, RichText, TextEdit, Ui};
 use serde_json::Value;
 use std::sync::Arc;
 
-use crate::schema::{parse_color, ConfigItem, ConfigType};
+use crate::schema::{ConfigItem, ConfigType, parse_color};
 use crate::state::{AppState, UndoStack};
 
 /// 取 item 的当前 value(None 时返回 Value::Null)

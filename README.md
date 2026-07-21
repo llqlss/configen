@@ -30,7 +30,15 @@ cargo run
 3. 可执行文件同目录下的 `schema.json`.
 4. `~/configen/schema.json`.
 
-如果没有找到 schema,程序使用内置默认配置.如果已定位的 schema 无法读取或解析,程序显示错误详情并使用内置默认配置继续运行.
+### Schema 找不到 / 解析失败时的行为
+
+Configen 把"找不到 schema"和"找到但读不出来"区别对待,UI 上能直观看到:
+
+- **4 个位置全部没有 `schema.json`** — 启动走静默回退,使用内置默认 schema(里面带 5 个示例配置项),不弹任何告警.
+- **找到 `schema.json` 但读盘失败(权限/IO)** — 状态栏右上的告警弹窗列出错误详情,程序用内置默认配置继续运行,用户修复后下次启动即可恢复.
+- **读出来了但 JSON 解析失败 / 关键字段缺失** — 同上弹告警,程序用内置默认配置继续运行.非法项会被静默丢弃,合法项继续加载.
+
+无论哪种情况,程序都不会因为 schema 问题拒绝启动.
 
 ### 环境变量
 
@@ -540,10 +548,14 @@ post_save 在以下写盘成功后触发:
 日志目录:
 
 ```text
-~/.configen/logs/post_save/
+~/.configen/logs/post_save/   (macOS / Linux)
+%USERPROFILE%\.configen\logs\post_save\   (Windows)
 ```
 
 每个日志包含时间/command/退出码/stderr 和 stdout.如果进程无法启动或超时,退出码显示为空并在 stderr 中记录原因.
+
+> 日志文件无自动清理/轮转;长期使用可手动 `rm -rf ~/.configen/logs/post_save/*.log` 清理历史.
+> Windows 上路径分隔符与上述示例一致,日志大小按 stderr / stdout 实际长度累加.
 
 ### 安全建议
 

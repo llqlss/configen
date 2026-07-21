@@ -6,7 +6,6 @@ use thiserror::Error;
 
 use indexmap::IndexMap;
 
-
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ConfigType {
@@ -425,10 +424,10 @@ pub fn validate_item(item: &ConfigItem) -> Result<(), ValidationError> {
     }?;
     // text_width 校验:负数没意义(0.0 表示尽可能小,正数表示固定像素,
     // f32::INFINITY 表示占满可用空间,都合法)
-    if let Some(w) = item.text_width {
-        if w < 0.0 {
-            return Err(ValidationError::InvalidTextWidth { value: w });
-        }
+    if let Some(w) = item.text_width
+        && w < 0.0
+    {
+        return Err(ValidationError::InvalidTextWidth { value: w });
     }
     Ok(())
 }
@@ -467,10 +466,10 @@ pub fn value_matches_item_type(value: &serde_json::Value, item: &ConfigItem) -> 
     }
     if item.r#type == ConfigType::StringEnum {
         // matches_type 已检查类型,但还需检查 value ∈ options
-        if let Some(s) = value.as_str() {
-            if let Some(opts) = &item.options {
-                return opts.iter().any(|o| o == s);
-            }
+        if let Some(s) = value.as_str()
+            && let Some(opts) = &item.options
+        {
+            return opts.iter().any(|o| o == s);
         }
         return false;
     }
@@ -522,10 +521,10 @@ pub fn expand_tilde(path: &std::path::Path) -> std::path::PathBuf {
     if s == "~" {
         return home.unwrap_or_else(|| path.to_path_buf());
     }
-    if let Some(rest) = s.strip_prefix("~/") {
-        if let Some(h) = home {
-            return h.join(rest);
-        }
+    if let Some(rest) = s.strip_prefix("~/")
+        && let Some(h) = home
+    {
+        return h.join(rest);
     }
     path.to_path_buf()
 }
@@ -575,28 +574,22 @@ pub fn effective_repaint_interval(schema: &ConfigSchema) -> Option<std::time::Du
 /// manifest 字段为 `Some("...")` 时用之;trim 后空串视为 None,回退 schema;
 /// None → 走 schema.title;再 None → DEFAULT_TITLE.
 /// `legacy_mode` 时调用方传 `None` 表示 manifest 无作用.
-pub fn effective_title_with_manifest(
-    manifest: Option<&Manifest>,
-    schema: &ConfigSchema,
-) -> String {
-    if let Some(m) = manifest {
-        if let Some(s) = m.title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            return s.to_string();
-        }
+pub fn effective_title_with_manifest(manifest: Option<&Manifest>, schema: &ConfigSchema) -> String {
+    if let Some(m) = manifest
+        && let Some(s) = m.title.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    {
+        return s.to_string();
     }
     effective_title(schema).to_string()
 }
 
 /// 计算当前生效的主题(深 / 浅).`Some("dark"|"light")` → 按值判断;
 /// None → 走 schema.theme.无法识别字符串 → 浅色(用户默认).
-pub fn theme_is_dark_with_manifest(
-    manifest: Option<&Manifest>,
-    schema: &ConfigSchema,
-) -> bool {
-    if let Some(m) = manifest {
-        if let Some(t) = m.theme.as_deref() {
-            return t == "dark";
-        }
+pub fn theme_is_dark_with_manifest(manifest: Option<&Manifest>, schema: &ConfigSchema) -> bool {
+    if let Some(m) = manifest
+        && let Some(t) = m.theme.as_deref()
+    {
+        return t == "dark";
     }
     theme_is_dark_inline(schema)
 }
@@ -607,12 +600,11 @@ pub fn effective_repaint_with_manifest(
     manifest: Option<&Manifest>,
     schema: &ConfigSchema,
 ) -> Option<std::time::Duration> {
-    if let Some(m) = manifest {
-        if let Some(n) = m.repaint_interval_ms {
-            if (1..=MAX_REPAINT_INTERVAL_MS).contains(&n) {
-                return Some(std::time::Duration::from_millis(n));
-            }
-        }
+    if let Some(m) = manifest
+        && let Some(n) = m.repaint_interval_ms
+        && (1..=MAX_REPAINT_INTERVAL_MS).contains(&n)
+    {
+        return Some(std::time::Duration::from_millis(n));
     }
     effective_repaint_interval(schema)
 }
@@ -725,11 +717,7 @@ pub fn validate_actions(actions: Option<Vec<ItemAction>>) -> Option<Vec<ItemActi
         };
         out.push(a);
     }
-    if out.is_empty() {
-        None
-    } else {
-        Some(out)
-    }
+    if out.is_empty() { None } else { Some(out) }
 }
 
 /// 解析后的 item action 单条命令超时.保证 >= 1,<= MAX_POST_SAVE_TIMEOUT_MS.
@@ -970,7 +958,7 @@ pub const MANIFEST_VERSION: u32 = 1;
 
 /// 默认 manifest 路径查找(跟 schema 的 4 级对称):
 /// 1. `$CONFIGEN_MANIFEST` 2. `<cwd>/manifest.json` 3. `<exe_dir>/manifest.json` 4. `~/configen/manifest.json`
-/// 写到"读到哪的路径",全未找到不创建,直接走 legacy 单 schema 模式.
+///    写到"读到哪的路径",全未找到不创建,直接走 legacy 单 schema 模式.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ManifestEntry {
     /// 稳定 id,用于 sessions / open_tabs 的键.
@@ -1137,7 +1125,9 @@ impl ManifestError {
     pub fn short(&self) -> String {
         let p = self.path().display().to_string();
         match self {
-            ManifestError::VersionMismatch { found, expected, .. } => {
+            ManifestError::VersionMismatch {
+                found, expected, ..
+            } => {
                 format!("manifest ({p}) 版本不匹配:{found} (期望 {expected})")
             }
             ManifestError::Parse { detail, .. } => {
@@ -1289,7 +1279,10 @@ mod manifest_tests {
         let b = Manifest::derive_id(&p, Some("Configen 主配置"));
         assert_eq!(a, b, "同路径必须派生稳定 id");
         // 不允许未替换的路径分隔符或空格
-        assert!(a.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        assert!(
+            a.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        );
     }
 
     #[test]
@@ -1375,7 +1368,10 @@ mod manifest_tests {
     fn manifest_lock_edits_defaults_to_false() {
         let raw = r#"{"version":1,"schemas":[]}"#;
         let m: Manifest = serde_json::from_str(raw).unwrap();
-        assert!(!m.lock_edits, "未指定 lock_edits 时应默认为 false (允许编辑)");
+        assert!(
+            !m.lock_edits,
+            "未指定 lock_edits 时应默认为 false (允许编辑)"
+        );
         assert!(m.edits_allowed());
     }
 
@@ -1390,10 +1386,16 @@ mod manifest_tests {
             repaint_interval_ms: None,
         };
         let raw = serde_json::to_string(&m).unwrap();
-        assert!(raw.contains("\"lock_edits\":true"), "序列化必须含 lock_edits:true: {raw}");
+        assert!(
+            raw.contains("\"lock_edits\":true"),
+            "序列化必须含 lock_edits:true: {raw}"
+        );
         let back: Manifest = serde_json::from_str(&raw).unwrap();
         assert_eq!(back, m);
-        assert!(!back.edits_allowed(), "lock_edits=true → edits_allowed 应返回 false");
+        assert!(
+            !back.edits_allowed(),
+            "lock_edits=true → edits_allowed 应返回 false"
+        );
     }
 
     #[test]
@@ -1415,6 +1417,9 @@ mod manifest_tests {
 
     #[test]
     fn manifest_empty_has_edits_allowed() {
-        assert!(Manifest::empty().edits_allowed(), "空 manifest 默认允许编辑");
+        assert!(
+            Manifest::empty().edits_allowed(),
+            "空 manifest 默认允许编辑"
+        );
     }
 }

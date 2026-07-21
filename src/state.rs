@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::schema::{validate_item, ConfigSchema};
+use crate::schema::{ConfigSchema, validate_item};
 
 #[derive(Debug, Clone, Default)]
 pub struct AppState {

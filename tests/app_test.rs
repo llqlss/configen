@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use configen::app::compute_repaint_strategy;
+use configen::app::repaint::compute_repaint_strategy;
 
 fn approx_eq(a: Duration, b: Duration, tol: Duration) -> bool {
     a.abs_diff(b) <= tol
@@ -471,4 +471,89 @@ fn fixed_interval_keeps_idle_alive_when_no_other_signals() {
         Duration::from_millis(100),
         Duration::from_millis(10)
     ));
+}
+
+// =============================================================================
+// apply_summary_toast 优先级测试
+// =============================================================================
+
+use configen::app::ConfigApp;
+use configen::io::PostSaveSummary;
+
+/// 成功 toast 不应覆盖未确认的 persistent 错误 toast.
+#[test]
+fn success_summary_does_not_override_persistent_error_toast() {
+    let mut app = ConfigApp::new_for_test();
+    app.show_toast_error("磁盘满了,无法保存");
+
+    let success = PostSaveSummary {
+        origin: "action:product_config.upload".into(),
+        action_label: Some("上传".into()),
+        success_text: Some("已上传".into()),
+        success_background: None,
+        total: 1,
+        failed: 0,
+        first_failure: None,
+        errors: vec![],
+    };
+    app.apply_summary_toast_for_test(&success);
+
+    let t = app.toast.as_ref().expect("persistent error toast 必须保留");
+    assert!(t.persistent, "成功 toast 不应覆盖 persistent 错误 toast");
+    assert!(t.text.contains("磁盘满"), "错误 toast 文本必须保留");
+}
+
+/// 失败 toast 应覆盖 success toast(错误优先级更高).
+#[test]
+fn failure_summary_overrides_success_toast() {
+    let mut app = ConfigApp::new_for_test();
+    app.show_toast("操作成功", configen::app::ToastKind::Success);
+
+    let failure = PostSaveSummary {
+        origin: "action:product_config.upload".into(),
+        action_label: Some("上传".into()),
+        success_text: None,
+        success_background: None,
+        total: 1,
+        failed: 1,
+        first_failure: Some("命令退出码 1".into()),
+        errors: vec![],
+    };
+    app.apply_summary_toast_for_test(&failure);
+
+    let t = app.toast.as_ref().expect("error toast 应当出现");
+    assert!(t.persistent, "失败 toast 必须为 persistent");
+    assert!(t.text.contains("action:product_config.upload"));
+}
+
+/// 失败 toast 写入错误历史窗口.
+#[test]
+fn failure_summary_appends_to_post_save_errors() {
+    let mut app = ConfigApp::new_for_test();
+    assert_eq!(app.post_save_error_count(), 0);
+
+    let failure = PostSaveSummary {
+        origin: "post_save".into(),
+        action_label: None,
+        success_text: None,
+        success_background: None,
+        total: 2,
+        failed: 1,
+        first_failure: Some("exit 1".into()),
+        errors: vec![configen::io::PostSaveError {
+            origin: "post_save".into(),
+            command: "false".into(),
+            exit_code: Some(1),
+            stderr: "boom".into(),
+            stdout: String::new(),
+            at: std::time::SystemTime::now(),
+            log_path: None,
+        }],
+    };
+    app.apply_summary_toast_for_test(&failure);
+    assert_eq!(
+        app.post_save_error_count(),
+        1,
+        "失败 toast 必须把 PostSaveError 入错误历史"
+    );
 }

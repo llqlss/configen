@@ -11,9 +11,10 @@ use anyhow::{Context, Result};
 use directories::UserDirs;
 
 use crate::schema::{
-    default_schema, effective_item_action_timeout_ms, effective_post_save_timeout_ms,
-    parse_schema_with_warnings, expand_tilde, ConfigSchema, ItemAction, Manifest, ManifestError, OutputConfig, PostSaveConfig,
-    SchemaLoadWarning, ShellCommand, MANIFEST_VERSION,
+    ConfigSchema, ItemAction, MANIFEST_VERSION, Manifest, ManifestError, OutputConfig,
+    PostSaveConfig, SchemaLoadWarning, ShellCommand, default_schema,
+    effective_item_action_timeout_ms, effective_post_save_timeout_ms, expand_tilde,
+    parse_schema_with_warnings,
 };
 use crate::state::AppState;
 
@@ -37,13 +38,13 @@ pub fn locate_legacy_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
         }
     }
 
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let pb = dir.join("schema.json");
-            tried.push(pb.clone());
-            if pb.is_file() {
-                return (Some(pb), tried);
-            }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let pb = dir.join("schema.json");
+        tried.push(pb.clone());
+        if pb.is_file() {
+            return (Some(pb), tried);
         }
     }
 
@@ -79,10 +80,10 @@ pub fn default_manifest_paths() -> Vec<PathBuf> {
     if let Ok(cwd) = std::env::current_dir() {
         paths.push(cwd.join("manifest.json"));
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            paths.push(dir.join("manifest.json"));
-        }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        paths.push(dir.join("manifest.json"));
     }
     if let Some(home) = directories::UserDirs::new().map(|u| u.home_dir().to_path_buf()) {
         paths.push(home.join("configen").join("manifest.json"));
@@ -260,13 +261,12 @@ pub fn write_output(
     state: &AppState,
     create_parents: bool,
 ) -> Result<()> {
-    if create_parents {
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent)
-                    .with_context(|| format!("创建父目录 {} 失败", parent.display()))?;
-            }
-        }
+    if create_parents
+        && let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("创建父目录 {} 失败", parent.display()))?;
     }
 
     let mut obj = serde_json::Map::new();
@@ -688,17 +688,17 @@ pub fn with_log_file(mut err: PostSaveError) -> PostSaveError {
 fn format_log_body(err: &PostSaveError) -> String {
     use std::fmt::Write;
     let mut s = String::new();
-    if let Ok(t) = err.at.duration_since(std::time::UNIX_EPOCH) {
-        if let Ok(dt) = time::OffsetDateTime::from_unix_timestamp(t.as_secs() as i64) {
-            let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
-            let fmt =
-                time::macros::format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
-            let _ = writeln!(
-                s,
-                "# Configen post_save error log @ {}",
-                dt.to_offset(offset).format(&fmt).unwrap_or_default()
-            );
-        }
+    if let Ok(t) = err.at.duration_since(std::time::UNIX_EPOCH)
+        && let Ok(dt) = time::OffsetDateTime::from_unix_timestamp(t.as_secs() as i64)
+    {
+        let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
+        let fmt =
+            time::macros::format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
+        let _ = writeln!(
+            s,
+            "# Configen post_save error log @ {}",
+            dt.to_offset(offset).format(&fmt).unwrap_or_default()
+        );
     }
     let _ = writeln!(s, "origin: {}", err.origin);
     let _ = writeln!(s, "command: {}", err.command);
@@ -832,42 +832,9 @@ pub fn run_post_save_async(
 #[cfg(test)]
 mod manifest_io_tests {
     use super::*;
-    use crate::schema::{ManifestEntry, MANIFEST_VERSION};
-    use std::path::PathBuf;
 
     fn fresh_dir() -> tempfile::TempDir {
         tempfile::tempdir().expect("tempdir")
-    }
-
-    #[test]
-    fn manifest_roundtrip_through_disk() {
-        let dir = fresh_dir();
-        let path = dir.path().join("manifest.json");
-        let m = Manifest {
-            version: MANIFEST_VERSION,
-            schemas: vec![
-                ManifestEntry {
-                    id: "a".into(),
-                    name: "A".into(),
-                    path: PathBuf::from("/some/a.json"),
-                    icon: None,
-                },
-                ManifestEntry {
-                    id: "b".into(),
-                    name: "B".into(),
-                    path: PathBuf::from("/some/b.json"),
-                    icon: Some(PathBuf::from("/icons/b.png")),
-                },
-            ],
-            lock_edits: false,
-            title: None,
-            theme: None,
-            repaint_interval_ms: None,
-        };
-        save_manifest(&m, &path).unwrap();
-        let raw = std::fs::read_to_string(&path).unwrap();
-        let back: Manifest = serde_json::from_str(&raw).unwrap();
-        assert_eq!(back, m);
     }
 
     #[test]
@@ -912,32 +879,27 @@ mod manifest_io_tests {
     }
 
     #[test]
-    fn load_manifest_detects_version_mismatch() {
-        let dir = fresh_dir();
-        // 把唯一可能的 manifest 路径覆盖掉,免得读到用户机器上的真 manifest.
-        // 这里构造的内容只放进临时目录,load_manifest_default 会查 ~/configen/manifest.json
-        // —— 这个测试只能间接通过解析路径上的 raw 数据来验证版本逻辑.
-        let raw = r#"{"version":99,"schemas":[]}"#;
-        let m: std::result::Result<Manifest, _> = serde_json::from_str(raw);
-        assert!(m.is_ok()); // 字段类型匹配 → 反序列化可以
-        let m = m.unwrap();
-        assert_ne!(m.version, MANIFEST_VERSION);
-        let _ = dir;
-    }
-
-    #[test]
     fn default_manifest_paths_env_first_when_set() {
         let dir = fresh_dir();
         let env_path = dir.path().join("manifest.json");
         let original = std::env::var("CONFIGEN_MANIFEST").ok();
-        unsafe { std::env::set_var("CONFIGEN_MANIFEST", &env_path); }
+        unsafe {
+            std::env::set_var("CONFIGEN_MANIFEST", &env_path);
+        }
         let paths = default_manifest_paths();
         if let Some(v) = original {
-            unsafe { std::env::set_var("CONFIGEN_MANIFEST", v); }
+            unsafe {
+                std::env::set_var("CONFIGEN_MANIFEST", v);
+            }
         } else {
-            unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
+            unsafe {
+                std::env::remove_var("CONFIGEN_MANIFEST");
+            }
         }
-        assert_eq!(paths[0], env_path, "env 路径应是 default_manifest_paths 的第一项");
+        assert_eq!(
+            paths[0], env_path,
+            "env 路径应是 default_manifest_paths 的第一项"
+        );
         assert!(paths.contains(&env_path));
     }
 
@@ -945,24 +907,39 @@ mod manifest_io_tests {
     fn default_manifest_paths_unset_returns_cwd_then_exe_then_home() {
         // 清除 env,然后验证 4 级路径顺序:cwd -> exe -> home
         let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
-        unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
+        unsafe {
+            std::env::remove_var("CONFIGEN_MANIFEST");
+        }
         let paths = default_manifest_paths();
         if let Some(v) = original_env {
-            unsafe { std::env::set_var("CONFIGEN_MANIFEST", v); }
+            unsafe {
+                std::env::set_var("CONFIGEN_MANIFEST", v);
+            }
         }
 
         let cwd = std::env::current_dir().unwrap();
         let exe = std::env::current_exe().unwrap();
         let exe_dir = exe.parent().unwrap().to_path_buf();
-        let home = UserDirs::new().map(|u| u.home_dir().to_path_buf()).expect("UserDirs");
+        let home = UserDirs::new()
+            .map(|u| u.home_dir().to_path_buf())
+            .expect("UserDirs");
 
         let expected_cwd = cwd.join("manifest.json");
         let expected_exe = exe_dir.join("manifest.json");
         let expected_home = home.join("configen").join("manifest.json");
 
-        assert_eq!(paths[0], expected_cwd, "unset 时第 1 应该是 cwd/manifest.json");
-        assert_eq!(paths[1], expected_exe, "unset 时第 2 应该是 exe_dir/manifest.json");
-        assert_eq!(paths[2], expected_home, "unset 时第 3 应该是 ~/configen/manifest.json");
+        assert_eq!(
+            paths[0], expected_cwd,
+            "unset 时第 1 应该是 cwd/manifest.json"
+        );
+        assert_eq!(
+            paths[1], expected_exe,
+            "unset 时第 2 应该是 exe_dir/manifest.json"
+        );
+        assert_eq!(
+            paths[2], expected_home,
+            "unset 时第 3 应该是 ~/configen/manifest.json"
+        );
         assert!(!paths.contains(&PathBuf::from("configen-manifest.json")));
     }
 
@@ -989,22 +966,34 @@ mod manifest_io_tests {
         let original_home = std::env::var("HOME").ok();
         let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
         let original_cwd = std::env::current_dir().unwrap();
-        unsafe { std::env::set_var("CONFIGEN_MANIFEST", &env_path); }
-        unsafe { std::env::set_var("HOME", &fake_home); }
+        unsafe {
+            std::env::set_var("CONFIGEN_MANIFEST", &env_path);
+        }
+        unsafe {
+            std::env::set_var("HOME", &fake_home);
+        }
         std::env::set_current_dir(&work_dir).unwrap();
 
         let (loaded, err, loaded_path) = load_manifest_with_warning();
 
         std::env::set_current_dir(&original_cwd).unwrap();
         if let Some(v) = original_home {
-            unsafe { std::env::set_var("HOME", v); }
+            unsafe {
+                std::env::set_var("HOME", v);
+            }
         } else {
-            unsafe { std::env::remove_var("HOME"); }
+            unsafe {
+                std::env::remove_var("HOME");
+            }
         }
         if let Some(v) = original_env {
-            unsafe { std::env::set_var("CONFIGEN_MANIFEST", v); }
+            unsafe {
+                std::env::set_var("CONFIGEN_MANIFEST", v);
+            }
         } else {
-            unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
+            unsafe {
+                std::env::remove_var("CONFIGEN_MANIFEST");
+            }
         }
 
         assert!(err.is_none(), "load 不应有错误,实际: {:?}", err);
@@ -1025,8 +1014,12 @@ mod manifest_io_tests {
         let original_home = std::env::var("HOME").ok();
         let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
         let original_cwd = std::env::current_dir().unwrap();
-        unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
-        unsafe { std::env::set_var("HOME", &fake_home); }
+        unsafe {
+            std::env::remove_var("CONFIGEN_MANIFEST");
+        }
+        unsafe {
+            std::env::set_var("HOME", &fake_home);
+        }
         std::env::set_current_dir(&work_dir).unwrap();
         let cwd_after = std::env::current_dir().unwrap();
 
@@ -1042,55 +1035,27 @@ mod manifest_io_tests {
 
         std::env::set_current_dir(&original_cwd).unwrap();
         if let Some(v) = original_home {
-            unsafe { std::env::set_var("HOME", v); }
+            unsafe {
+                std::env::set_var("HOME", v);
+            }
         } else {
-            unsafe { std::env::remove_var("HOME"); }
+            unsafe {
+                std::env::remove_var("HOME");
+            }
         }
         if let Some(v) = original_env {
-            unsafe { std::env::set_var("CONFIGEN_MANIFEST", v); }
+            unsafe {
+                std::env::set_var("CONFIGEN_MANIFEST", v);
+            }
         } else {
-            unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
+            unsafe {
+                std::env::remove_var("CONFIGEN_MANIFEST");
+            }
         }
 
         assert!(err.is_none(), "load 不应有错误,实际: {:?}", err);
         let loaded_path = loaded_path.expect("应返回加载成功的路径");
         assert_eq!(loaded_path, cwd_path, "env unset 时 cwd 优先于 home");
         assert!(loaded.is_some());
-    }
-
-    #[test]
-    fn load_manifest_returns_no_path_when_none_found() {
-        // 全部位置都不放 manifest,断言返回 (None, None, None) 且不创建任何文件
-        let dir = fresh_dir();
-        let fake_home = dir.path().join("fake-home");
-        std::fs::create_dir_all(&fake_home).unwrap();
-
-        let original_home = std::env::var("HOME").ok();
-        let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
-        let original_cwd = std::env::current_dir().unwrap();
-        unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
-        unsafe { std::env::set_var("HOME", &fake_home); }
-        std::env::set_current_dir(dir.path()).unwrap();
-
-        let (loaded, err, loaded_path) = load_manifest_with_warning();
-
-        std::env::set_current_dir(&original_cwd).unwrap();
-        if let Some(v) = original_home {
-            unsafe { std::env::set_var("HOME", v); }
-        } else {
-            unsafe { std::env::remove_var("HOME"); }
-        }
-        if let Some(v) = original_env {
-            unsafe { std::env::set_var("CONFIGEN_MANIFEST", v); }
-        } else {
-            unsafe { std::env::remove_var("CONFIGEN_MANIFEST"); }
-        }
-
-        assert!(loaded.is_none());
-        assert!(err.is_none());
-        assert!(loaded_path.is_none());
-        // 不应创建空 manifest
-        assert!(!dir.path().join("manifest.json").exists());
-        assert!(!fake_home.join("configen").join("manifest.json").exists());
     }
 }

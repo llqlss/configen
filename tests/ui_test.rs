@@ -3,7 +3,7 @@
 //! 这些测试需要在 egui Context 下运行,用 `egui::Context` + `egui::Memory`
 //! 验证 popup id/样式作用域和字段展示行为.
 
-use configen::schema::{parse_schema, ConfigItem, ConfigType};
+use configen::schema::{ConfigItem, ConfigType, parse_schema};
 use configen::state::AppState;
 use egui::{ComboBox, Context, Id};
 use serde_json::json;
@@ -393,7 +393,7 @@ fn text_width_infinity_is_legal() {
 
 #[test]
 fn text_width_negative_is_rejected() {
-    use configen::schema::{validate_item, ConfigItem, ConfigType, ValidationError};
+    use configen::schema::{ConfigItem, ConfigType, ValidationError, validate_item};
     // 直接构造 item(不走 parse_schema,因为 parse_schema 会把非法项丢弃掉,
     // 不利于断言"被拒")
     let item = ConfigItem {
@@ -875,9 +875,7 @@ fn sidebar_renders_when_schemas_empty_in_manifest_mode() {
     // 反向断言:防止后续重构重新引入"schemas 空就不渲染 sidebar"的 bug.
     // 关键模式:sidebar::render_sidebar 在 legacy_mode=false 分支内,不能被 schemas.is_empty() 守卫
     assert!(
-        !MOD_SOURCE.contains(
-            "!self.legacy_mode && !self.manifest.schemas.is_empty()"
-        ),
+        !MOD_SOURCE.contains("!self.legacy_mode && !self.manifest.schemas.is_empty()"),
         "sidebar 必须在 manifest 模式下无条件渲染,schemas 为空不再跳过 (会导致死锁:中央提示说点左侧,但左侧不存在)"
     );
 }

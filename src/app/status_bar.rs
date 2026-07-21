@@ -1,6 +1,6 @@
 //! 底部状态栏.
 
-use super::{format_save_time, ConfigApp, SchemaSession};
+use super::{ConfigApp, SchemaSession, format_save_time};
 use eframe::egui;
 
 /// 渲染底部状态栏.
@@ -17,7 +17,13 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
         let pending = s.manual_pending;
         let output_set = s.output_path.is_some();
         let status = status_summary_for(s);
-        (s.is_manual_mode(), s.write_debounce(), pending, output_set, status)
+        (
+            s.is_manual_mode(),
+            s.write_debounce(),
+            pending,
+            output_set,
+            status,
+        )
     });
 
     egui::Frame::new()
@@ -25,7 +31,13 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
         .inner_margin(egui::Margin::symmetric(8, 4))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                if let Some((is_manual, debounce, pending, output_set, (status_text, status_color))) = snapshot
+                if let Some((
+                    is_manual,
+                    debounce,
+                    pending,
+                    output_set,
+                    (status_text, status_color),
+                )) = snapshot
                 {
                     let mode_text = if is_manual {
                         "mode: manual".to_string()
@@ -81,7 +93,11 @@ fn status_summary_for(s: &SchemaSession) -> (String, egui::Color32) {
         );
     }
     if let Some(err) = &s.last_save_error {
-        let time = s.last_save_at.as_ref().map(|t| format_save_time(*t)).unwrap_or_default();
+        let time = s
+            .last_save_at
+            .as_ref()
+            .map(|t| format_save_time(*t))
+            .unwrap_or_default();
         return (
             format!("● save failed ({time}): {err}"),
             egui::Color32::from_rgb(200, 70, 70),

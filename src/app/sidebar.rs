@@ -18,14 +18,13 @@ pub fn render_sidebar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 ui.heading("schema");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // lock_edits=true 时直接隐藏 + 按钮(不显示锁图标占位,保持 UI 干净).
-                    if app.manifest.edits_allowed() {
-                        if ui
+                    if app.manifest.edits_allowed()
+                        && ui
                             .button("+")
                             .on_hover_text("添加 schema.json 到 manifest")
                             .clicked()
-                        {
-                            app.add_schema_via_dialog();
-                        }
+                    {
+                        app.add_schema_via_dialog();
                     }
                 });
             });
@@ -181,8 +180,8 @@ fn render_entry(
 
 #[cfg(test)]
 mod tests {
-    use super::{render_sidebar_text, sidebar_content_rect, SIDEBAR_ROW_HEIGHT};
-    use egui::{pos2, vec2, Rect};
+    use super::{SIDEBAR_ROW_HEIGHT, render_sidebar_text, sidebar_content_rect};
+    use egui::{Rect, pos2, vec2};
 
     #[test]
     fn sidebar_content_rect_stays_inside_row_with_horizontal_padding() {

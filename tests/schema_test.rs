@@ -642,10 +642,7 @@ fn parse_schema_default_theme_is_light_and_ui_unset() {
     }"#;
     let s = configen::schema::parse_schema(raw);
     assert_eq!(s.theme, None, "无 theme 字段时为 None");
-    assert_eq!(
-        s.ui, None,
-        "无 ui 字段时为 None(全部 UI 元素按缺省显示)"
-    );
+    assert_eq!(s.ui, None, "无 ui 字段时为 None(全部 UI 元素按缺省显示)");
 }
 
 #[test]
@@ -681,9 +678,8 @@ fn parse_schema_ui_hide_open_button_false_means_visible() {
         ]
     }"#;
     let s = configen::schema::parse_schema(raw);
-    assert_eq!(
-        configen::schema::ui_hide_open_button(&s),
-        false,
+    assert!(
+        !configen::schema::ui_hide_open_button(&s),
         "hide_open_button = false → Open 按钮显示"
     );
 }
@@ -1105,7 +1101,7 @@ fn save_mode_unknown_value_falls_back_to_auto() {
 
 #[test]
 fn auto_save_interval_ms_parses_optional() {
-    use configen::schema::{effective_auto_save_interval_ms, OutputConfig, SaveMode};
+    use configen::schema::{OutputConfig, SaveMode, effective_auto_save_interval_ms};
     use std::path::PathBuf;
     let cfg = OutputConfig {
         path: PathBuf::from("/tmp/x.json"),
@@ -1118,7 +1114,7 @@ fn auto_save_interval_ms_parses_optional() {
 
 #[test]
 fn auto_save_interval_ms_none_uses_default() {
-    use configen::schema::{effective_auto_save_interval_ms, OutputConfig, SaveMode};
+    use configen::schema::{OutputConfig, SaveMode, effective_auto_save_interval_ms};
     use std::path::PathBuf;
     let cfg = OutputConfig {
         path: PathBuf::from("/tmp/x.json"),
@@ -1271,7 +1267,7 @@ fn post_save_parses_minimal_with_defaults() {
     let ps = s.post_save.expect("post_save 应被解析");
     assert!(ps.enabled);
     assert!(ps.timeout_ms.is_none() || ps.timeout_ms.is_some()); // validate 一定会 clamp 到默认
-                                                                 // validate_post_save 把 timeout None / 0 / 越界统一成 DEFAULT,所以这里 None 会被填默认
+    // validate_post_save 把 timeout None / 0 / 越界统一成 DEFAULT,所以这里 None 会被填默认
     assert!(!ps.stop_on_error);
     assert_eq!(ps.commands.len(), 1);
     assert!(ps.commands[0].args.is_empty());
@@ -1397,7 +1393,7 @@ fn post_save_timeout_none_uses_default() {
 
 #[test]
 fn effective_post_save_timeout_clamps_to_min_one() {
-    use configen::schema::{effective_post_save_timeout_ms, PostSaveConfig, ShellCommand};
+    use configen::schema::{PostSaveConfig, ShellCommand, effective_post_save_timeout_ms};
     let cfg = PostSaveConfig {
         enabled: true,
         commands: vec![ShellCommand {
@@ -1687,7 +1683,7 @@ fn validate_actions_trims_label_whitespace() {
 
 #[test]
 fn effective_item_action_timeout_clamps_to_min_one() {
-    use configen::schema::{effective_item_action_timeout_ms, ItemAction, ShellCommand};
+    use configen::schema::{ItemAction, ShellCommand, effective_item_action_timeout_ms};
     let mk = |ms: Option<u64>| ItemAction {
         label: "x".into(),
         size: None,
@@ -1720,7 +1716,7 @@ fn with_actions_empty_vec_treated_as_none() {
 
 #[test]
 fn item_action_effective_pending_text_defaults() {
-    use configen::schema::{effective_pending_text, ItemAction};
+    use configen::schema::{ItemAction, effective_pending_text};
     let mk = |pt: Option<&str>| ItemAction {
         label: "upload".into(),
         size: None,
@@ -1742,7 +1738,7 @@ fn item_action_effective_pending_text_defaults() {
 
 #[test]
 fn item_action_effective_success_text_defaults() {
-    use configen::schema::{effective_success_text, ItemAction};
+    use configen::schema::{ItemAction, effective_success_text};
     let mk = |st: Option<&str>| ItemAction {
         label: "upload".into(),
         size: None,
@@ -1763,7 +1759,7 @@ fn item_action_effective_success_text_defaults() {
 
 #[test]
 fn item_action_effective_pending_background_defaults() {
-    use configen::schema::{effective_pending_background, ItemAction, DEFAULT_PENDING_BACKGROUND};
+    use configen::schema::{DEFAULT_PENDING_BACKGROUND, ItemAction, effective_pending_background};
     let mk = |bg: Option<&str>| ItemAction {
         label: "x".into(),
         size: None,
@@ -1797,7 +1793,7 @@ fn item_action_effective_pending_background_defaults() {
 
 #[test]
 fn item_action_effective_success_background_defaults() {
-    use configen::schema::{effective_success_background, ItemAction, DEFAULT_SUCCESS_BACKGROUND};
+    use configen::schema::{DEFAULT_SUCCESS_BACKGROUND, ItemAction, effective_success_background};
     let mk = |bg: Option<&str>| ItemAction {
         label: "x".into(),
         size: None,
