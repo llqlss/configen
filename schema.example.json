@@ -56,7 +56,9 @@
               "command": "printf '%s\\n' 'log_level changed; output at ${output_path}' >> ~/.configen/example.log",
               "shell": true
             }
-          ]
+          ],
+          "timeout_ms": 5000,
+          "stop_on_error": false
         }
       ]
     },

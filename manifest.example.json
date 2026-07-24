@@ -12,7 +12,8 @@
     {
       "id": "configen-quick",
       "name": "Configen 快速开关",
-      "path": "~/Library/Application Support/Configen/quick_toggle.json"
+      "path": "~/Library/Application Support/Configen/quick_toggle.json",
+      "icon": "./icons/toggle.svg"
     },
     {
       "id": "configen-example",
