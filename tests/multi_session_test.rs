@@ -41,6 +41,7 @@ fn multiple_schemas_produce_independent_outputs() {
         &configen::schema::OutputConfig {
             path: out_a.clone(),
             create_parents: true,
+            reload_policy: configen::schema::ReloadPolicy::None,
             save_mode: configen::schema::SaveMode::Auto,
             auto_save_interval_ms: None,
         },
@@ -53,6 +54,7 @@ fn multiple_schemas_produce_independent_outputs() {
         &configen::schema::OutputConfig {
             path: out_b.clone(),
             create_parents: true,
+            reload_policy: configen::schema::ReloadPolicy::None,
             save_mode: configen::schema::SaveMode::Auto,
             auto_save_interval_ms: None,
         },

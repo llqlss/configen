@@ -224,6 +224,44 @@ pub enum SaveMode {
     Manual,
 }
 
+/// 反向 watch 策略:外部程序修改 output 文件时,Configen 是否要重新载入
+/// 到内存 state.
+///
+/// - `None` (默认, opt-in):完全不监听外部修改,保持 Configen 的写者独占语义.
+/// - `OnChange`:外部修改 → 走 mtime 兜底 + notify 推送双重检测;
+///   `state.is_dirty()` 时挂起到 `pending_external_changes`,
+///   `state` 干净时静默用 disk 内容重新覆盖.
+///
+/// 反序列化:缺失字段 / 未知字符串 / 类型不匹配 → 一律回退 `None`,
+/// 保证对老配置和老 schema 零侵入。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ReloadPolicy {
+    #[default]
+    None,
+    OnChange,
+}
+
+impl serde::Serialize for ReloadPolicy {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(match self {
+            Self::None => "none",
+            Self::OnChange => "on_change",
+        })
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for ReloadPolicy {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        // 任何无法识别 / 缺失 / 类型不匹配都视作 None,
+        // 与文档"opt-in"语义对齐:出错的配置不应阻塞启动。
+        let raw = String::deserialize(d).unwrap_or_default();
+        Ok(match raw.as_str() {
+            "on_change" => Self::OnChange,
+            _ => Self::None,
+        })
+    }
+}
+
 /// 输出路径 + 保存行为
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OutputConfig {
@@ -240,6 +278,10 @@ pub struct OutputConfig {
     /// 范围 [1, 60000];超出范围 → 静默回退 150ms(不报错).
     #[serde(default)]
     pub auto_save_interval_ms: Option<u64>,
+    /// 反向 watch 策略(opt-in).缺省 `None`,完全不监听外部对 output 文件的修改.
+    /// 见 [`ReloadPolicy`] 的语义说明.
+    #[serde(default)]
+    pub reload_policy: ReloadPolicy,
 }
 
 /// schema 级 UI 显隐开关集合.所有字段缺省 `false`(即"显示"语义).
@@ -326,6 +368,7 @@ pub fn default_schema() -> ConfigSchema {
             create_parents: true,
             save_mode: SaveMode::Auto,
             auto_save_interval_ms: Some(200),
+            reload_policy: ReloadPolicy::None,
         }),
         theme: Some("light".to_string()),
         ui: None,
@@ -799,6 +842,7 @@ pub fn validate_output(o: Option<OutputConfig>) -> Option<OutputConfig> {
             create_parents: cfg.create_parents,
             save_mode: cfg.save_mode,
             auto_save_interval_ms: Some(interval),
+            reload_policy: cfg.reload_policy,
         })
     })
 }

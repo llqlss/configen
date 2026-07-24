@@ -6,3 +6,4 @@ pub mod schema;
 pub mod state;
 pub mod telemetry;
 pub mod ui;
+pub mod watcher;

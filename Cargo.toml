@@ -29,6 +29,8 @@ font-kit = "0.14.3"
 time = { version = "0.3", default-features = false, features = ["formatting", "macros", "local-offset"] }
 # 用于稳定 manifest / open_tabs 的有序容器,保持 manifest 声明顺序与用户预期一致.
 indexmap = { version = "2", features = ["serde"] }
+# 文件系统 watcher. 跨平台 FS 事件 (macOS FSEvents / Linux inotify / Windows ReadDirectoryChangesW).
+notify = "8"
 
 [dev-dependencies]
 tempfile = "3.27"

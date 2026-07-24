@@ -94,6 +94,7 @@ fn write_output_from_cfg_works() {
     let cfg = OutputConfig {
         path: path.clone(),
         create_parents: true,
+        reload_policy: configen::schema::ReloadPolicy::None,
         save_mode: SaveMode::Auto,
         auto_save_interval_ms: Some(150),
     };

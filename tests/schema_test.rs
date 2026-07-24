@@ -520,6 +520,49 @@ fn output_create_parents_explicit_false() {
     assert!(!s.output.unwrap().create_parents);
 }
 
+// reload_policy:反向 watch 策略(opt-in;缺省 = None = 完全不反向读取 output 文件).
+
+#[test]
+fn output_reload_policy_default_is_none() {
+    // 不写 reload_policy 字段 → 默认为 None(等价"不监听外部修改")
+    let raw = r#"{"output":{"path":"./x.json"},"configs":[]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.output.unwrap().reload_policy, ReloadPolicy::None);
+}
+
+#[test]
+fn output_reload_policy_on_change() {
+    // 显式 "on_change" → 启用反向 watch
+    let raw = r#"{"output":{"path":"./x.json","reload_policy":"on_change"},"configs":[]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.output.unwrap().reload_policy, ReloadPolicy::OnChange);
+}
+
+#[test]
+fn output_reload_policy_none_explicit() {
+    // "none" 与缺省等价(向后兼容 + 显式标注)
+    let raw = r#"{"output":{"path":"./x.json","reload_policy":"none"},"configs":[]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.output.unwrap().reload_policy, ReloadPolicy::None);
+}
+
+#[test]
+fn output_reload_policy_garbage_falls_back_to_none() {
+    // 未知字符串 → 静默回退 None(向后兼容未知值)
+    let raw = r#"{"output":{"path":"./x.json","reload_policy":"wibble"},"configs":[]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.output.unwrap().reload_policy, ReloadPolicy::None);
+}
+
+#[test]
+fn validate_output_preserves_reload_policy() {
+    // validate_output 不丢 reload_policy 字段
+    let raw = r#"{"output":{"path":"~/x.json","reload_policy":"on_change"},"configs":[]}"#;
+    let mut s = parse_schema(raw);
+    s.output = validate_output(s.output);
+    assert_eq!(s.output.unwrap().reload_policy, ReloadPolicy::OnChange);
+}
+
 // multiline_rows 字段.
 
 #[test]
@@ -1058,6 +1101,7 @@ fn save_mode_default_is_auto() {
     let cfg = OutputConfig {
         path: PathBuf::from("/tmp/x.json"),
         create_parents: true,
+        reload_policy: configen::schema::ReloadPolicy::None,
         save_mode: SaveMode::default(),
         auto_save_interval_ms: None,
     };
@@ -1110,6 +1154,7 @@ fn auto_save_interval_ms_parses_optional() {
     let cfg = OutputConfig {
         path: PathBuf::from("/tmp/x.json"),
         create_parents: true,
+        reload_policy: configen::schema::ReloadPolicy::None,
         save_mode: SaveMode::Auto,
         auto_save_interval_ms: Some(500),
     };
@@ -1123,6 +1168,7 @@ fn auto_save_interval_ms_none_uses_default() {
     let cfg = OutputConfig {
         path: PathBuf::from("/tmp/x.json"),
         create_parents: true,
+        reload_policy: configen::schema::ReloadPolicy::None,
         save_mode: SaveMode::Auto,
         auto_save_interval_ms: None,
     };
