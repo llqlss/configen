@@ -279,8 +279,8 @@ pub struct ConfigSchema {
     pub window: Option<WindowConfig>,
     #[serde(default)]
     pub output: Option<OutputConfig>,
-    /// UI 主题:"light" 或 "dark".缺省 "light".
-    /// 主题由 schema 唯一决定,确保界面与配置保持一致.
+    /// UI 主题.深色白名单:`"dark"`、`"night"`;浅色:`"light"` 或其他未识别字符串(向后兼容).
+    /// 主题由 schema 唯一决定,确保界面与配置保持一致;manifest 顶层 `theme` 会优先于本字段.
     #[serde(default)]
     pub theme: Option<String>,
     /// UI 显隐开关集合.见 [`UiConfig`].None / 缺省字段 = 全部显示.
@@ -583,13 +583,20 @@ pub fn effective_title_with_manifest(manifest: Option<&Manifest>, schema: &Confi
     effective_title(schema).to_string()
 }
 
-/// 计算当前生效的主题(深 / 浅).`Some("dark"|"light")` → 按值判断;
-/// None → 走 schema.theme.无法识别字符串 → 浅色(用户默认).
+/// 判断主题字符串是否代表深色主题.
+/// 白名单:`"dark"`、`"night"`.其余字符串一律浅色(向后兼容未知值).
+/// 与 manifest 优先级无关 —— 仅负责单值解析,优先级由 `theme_is_dark_with_manifest` 处理.
+pub(crate) fn is_dark_theme(theme: &str) -> bool {
+    matches!(theme, "dark" | "night")
+}
+
+/// 计算当前生效的主题(深 / 浅).manifest 字段 `Some(t)` → 按 [`is_dark_theme`] 解析;
+/// None → 走 schema.theme(同样白名单).无法识别字符串 → 浅色(用户默认).
 pub fn theme_is_dark_with_manifest(manifest: Option<&Manifest>, schema: &ConfigSchema) -> bool {
     if let Some(m) = manifest
         && let Some(t) = m.theme.as_deref()
     {
-        return t == "dark";
+        return is_dark_theme(t);
     }
     theme_is_dark_inline(schema)
 }
@@ -609,10 +616,11 @@ pub fn effective_repaint_with_manifest(
     effective_repaint_interval(schema)
 }
 
-/// 内部小工具:复制 `app::theme_is_dark` 的判断,
-/// 让 `theme_is_dark_with_manifest` 不依赖 `app` 模块.
+/// 内部小工具:对 schema.theme 做深色判断(白名单 `"dark"` / `"night"`).
+/// 与 `app::theme_is_dark` 共用 [`is_dark_theme`] 解析逻辑,
+/// 仅留在这里以便 `theme_is_dark_with_manifest` 在不依赖 app 模块的前提下完成 fallback.
 fn theme_is_dark_inline(schema: &ConfigSchema) -> bool {
-    schema.theme.as_deref() == Some("dark")
+    schema.theme.as_deref().is_some_and(is_dark_theme)
 }
 
 /// 读取 UI 显隐开关的小工具.统一封装 `Option<UiConfig>` 的拆包,
@@ -994,7 +1002,8 @@ pub struct Manifest {
     /// 缺省时 `#[serde(default)]` 自动补 None,旧 manifest 文件不需要重写.
     #[serde(default)]
     pub title: Option<String>,
-    /// UI 主题覆盖:`Some("light"|"dark")` 时所有 session 用此主题;`None` → 走 schema.theme.
+    /// UI 主题覆盖:深色白名单 `"dark"` / `"night"`,浅色 `"light"` 或未识别字符串一律浅色.
+    /// `Some(_)` 时所有 session 用此主题;`None` → 走 schema.theme.
     #[serde(default)]
     pub theme: Option<String>,
     /// 固定重绘心跳覆盖:`Some(ms)` → 所有 session 用此间隔(ms);`None` → 走 schema.repaint_interval_ms.

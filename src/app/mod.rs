@@ -20,9 +20,9 @@ use crate::telemetry::StartupTimings;
 use indexmap::{IndexMap, IndexSet};
 
 /// 根据 schema.theme 决定 dark_theme 标志.
-/// 缺省 / 无法识别 → 浅色(用户要求默认亮色).
+/// 深色白名单 `"dark"` / `"night"`,其余字符串(含缺省)→ 浅色(用户默认亮色).
 pub fn theme_is_dark(schema: &ConfigSchema) -> bool {
-    schema.theme.as_deref() == Some("dark")
+    schema.theme.as_deref().is_some_and(crate::schema::is_dark_theme)
 }
 
 use crate::state::{AppState, UndoStack};

@@ -909,6 +909,10 @@ fn theme_is_dark_helper() {
     assert!(!theme_is_dark(&s), "未知值 → light");
     s.theme = None;
     assert!(!theme_is_dark(&s), "缺省 → light");
+    s.theme = Some("night".into());
+    assert!(theme_is_dark(&s), "night → true(深色白名单别名)");
+    s.theme = Some("NIGHT".into());
+    assert!(!theme_is_dark(&s), "大小写敏感:NIGHT 仍视作 light");
 }
 
 // ============================================================================

@@ -78,7 +78,7 @@ Configen 把"找不到 schema"和"找到但读不出来"区别对待,UI 上能�
 | `schemas` | `Vec<ManifestEntry>` | `[]` | 所有声明的 schema,顺序即 UI 列表顺序 |
 | `lock_edits` | `bool` | `false` | 是否锁定 manifest 编辑.见下 |
 | `title` | `string` | (无) | 工作区标题,所有 session 共用.优先级高于 schema.title,见下文 |
-| `theme` | `"light"` / `"dark"` | (无) | 全局 UI 主题,所有 session 共用.优先级高于 schema.theme |
+| `theme` | `"light"` / `"dark"` / `"night"` | (无) | 全局 UI 主题,所有 session 共用.深色白名单为 `"dark"` / `"night"`,其他字符串一律浅色.优先级高于 schema.theme |
 | `repaint_interval_ms` | `u64` | (无) | 全局固定重绘心跳(毫秒),所有 session 共用.优先级高于 schema.repaint_interval_ms |
 
 #### `lock_edits` — 锁定 manifest 编辑
@@ -115,7 +115,7 @@ Configen 把"找不到 schema"和"找到但读不出来"区别对待,UI 上能�
 ```
 
 - `title` — 所有 session 的窗口标题统一使用此值(`trim` 空串视为未设,自动回退)
-- `theme` — `"light"` 或 `"dark"`,认不到的关键字视作 `"light"`
+- `theme` — `"light"` 或 `"dark"` 或 `"night"`(深色白名单),认不到的关键字视作 `"light"`
 - `repaint_interval_ms` — 固定重绘心跳(毫秒),适合状态栏显示时钟 / 动画 / 轮询外部文件.范围 `[1, 3600000]`,越界值静默忽略
 
 没有 manifest 时(legacy 单 schema 模式),依然从单 schema 顶层 `title` / `theme` / `repaint_interval_ms` 字段读取 — 行为字节级一致,不破坏老用户.

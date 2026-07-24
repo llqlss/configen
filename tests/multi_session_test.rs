@@ -1100,6 +1100,29 @@ fn manifest_overrides_theme_when_present() {
     let dark_schema = parse_schema(r#"{"theme":"dark","configs":[]}"#);
     assert!(!theme_is_dark_with_manifest(Some(&m_light), &dark_schema));
     assert!(theme_is_dark_with_manifest(None, &dark_schema));
+
+    // "night" 与 "dark" 等价,作为深色白名单别名.
+    let m_night = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![],
+        lock_edits: false,
+        title: None,
+        theme: Some("night".into()),
+        repaint_interval_ms: None,
+    };
+    assert!(
+        theme_is_dark_with_manifest(Some(&m_night), &schema),
+        "manifest.theme=night + schema.theme=light → true(深色)"
+    );
+    let night_schema = parse_schema(r#"{"theme":"night","configs":[]}"#);
+    assert!(
+        theme_is_dark_with_manifest(Some(&m_night), &night_schema),
+        "manifest=night + schema=night → true"
+    );
+    assert!(
+        theme_is_dark_with_manifest(None, &night_schema),
+        "无 manifest 时 schema=night → true"
+    );
 }
 
 #[test]
