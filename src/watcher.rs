@@ -87,6 +87,13 @@ impl WatcherHub {
         res
     }
 
+    /// 是否正在 watch 某路径.返回 true 当且仅当 `watched` 注册表里有它.
+    /// 用于测试与 lifecycle 反向检查(session close 后该路径不应再被 watch).
+    pub fn is_watching(&self, path: &Path) -> bool {
+        let canonical = canonicalize_path(path);
+        self.watched.contains_key(&canonical)
+    }
+
     /// 取消关注.事件 drain 时不会再有该路径的事件派发.
     pub fn unwatch(&mut self, path: &Path) {
         let canonical = canonicalize_path(path);

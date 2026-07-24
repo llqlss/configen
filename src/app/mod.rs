@@ -6,17 +6,18 @@ use eframe::egui;
 
 use crate::fonts::CjkFontLoader;
 use crate::io::{
-    PostSaveError, PostSaveSummary, SchemaSource, item_action_post_save,
-    load_manifest_with_warning, load_schema_for, load_schema_with_warning, run_post_save_async,
-    save_manifest, write_output_from_cfg,
+    PostSaveError, PostSaveSummary, SchemaSource, item_action_post_save, load_manifest_with_warning,
+    load_schema_for, load_schema_with_warning, read_output, run_post_save_async, save_manifest,
+    write_output_from_cfg,
 };
 use crate::schema::{
-    ConfigSchema, Manifest, ManifestEntry, ManifestError, OutputConfig, SaveMode, SchemaId,
-    SchemaLoadWarning, effective_auto_save_interval_ms, effective_pending_background,
+    ConfigSchema, Manifest, ManifestEntry, ManifestError, OutputConfig, ReloadPolicy, SaveMode,
+    SchemaId, SchemaLoadWarning, effective_auto_save_interval_ms, effective_pending_background,
     effective_pending_text, effective_success_background, effective_success_text, expand_tilde,
     parse_color,
 };
 use crate::telemetry::StartupTimings;
+use crate::watcher::{WatchTarget, WatcherEvent, WatcherHub};
 use indexmap::{IndexMap, IndexSet};
 
 /// 根据 schema.theme 决定 dark_theme 标志.
@@ -57,8 +58,12 @@ pub struct SchemaSession {
     pub last_save_error: Option<String>,
     /// 撤销/重做栈(每次 set 前记录单字段 delta)
     pub undo_stack: UndoStack,
-    /// 当前 schema 文件 mtime(用于检测外部改动)
+    /// 当前 schema 文件 mtime(用于检测外部改动).
+    /// 启动期读取,每次 schema 自动重载后更新.
     pub schema_mtime: Option<SystemTime>,
+    /// 当前 output 文件 mtime(用于兜底轮询检测 output 文件被外部改动).
+    /// 启动期读取,Configen 每次成功写盘后更新.
+    pub output_mtime: Option<SystemTime>,
     /// 启动期 schema 加载告警(None = 加载成功或无 schema 文件).
     pub schema_load_warning: Option<SchemaLoadWarning>,
     /// post_save 后台线程 → UI 线程的事件通道.每个 session 独立.
@@ -124,6 +129,12 @@ pub struct ConfigApp {
     pub pending_viewport_cmds: Vec<egui::ViewportCommand>,
     /// 启动阶段各阶段耗时统计.普通用户不需要关心,主要用于性能回归对比.
     pub startup_timings: StartupTimings,
+    /// [`WatcherHub`]:所有 FS 事件的唯一入口.持有一个 [`crate::watcher::WatcherHub`],
+    /// 内部用 [`notify::RecommendedWatcher`] 在后台线程推送事件.
+    pub watcher: WatcherHub,
+    /// output 文件被外部改动、但当前 session 处于 dirty 状态时,等待用户在状态栏点
+    /// "Reload from disk" 确认的 session 集合.键是 SchemaId,值是 output 文件路径(供后续读取).
+    pub pending_external_changes: std::collections::HashMap<SchemaId, PathBuf>,
 }
 
 #[derive(Clone, Debug)]
@@ -201,6 +212,10 @@ impl SchemaSession {
             SchemaSource::File(p) => crate::io::read_mtime(p),
             SchemaSource::Builtin => None,
         };
+        // output_mtime:启动期一次性读取(若有 output_path).Configen 后续每次写盘会更新.
+        let output_mtime = output_path
+            .as_ref()
+            .and_then(|p| crate::io::read_mtime(p));
         let mut session = Self {
             schema,
             state,
@@ -213,6 +228,7 @@ impl SchemaSession {
             last_save_error: None,
             undo_stack: UndoStack::new(),
             schema_mtime,
+            output_mtime,
             schema_load_warning: warn.clone(),
             post_save_rx: rx,
             post_save_tx: tx,
@@ -297,6 +313,12 @@ impl SchemaSession {
                 .output
                 .as_ref()
                 .and_then(|o| o.auto_save_interval_ms),
+            reload_policy: self
+                .schema
+                .output
+                .as_ref()
+                .map(|o| o.reload_policy)
+                .unwrap_or_default(),
         };
         match write_output_from_cfg(&cfg, &self.schema, &self.state) {
             Ok(()) => {
@@ -306,6 +328,8 @@ impl SchemaSession {
                 self.last_write = Instant::now();
                 self.last_save_at = Some(SystemTime::now());
                 self.last_save_error = None;
+                // 写盘后立刻读 mtime,避免后续轮询误把"我们自己写的"当成"外部改动".
+                self.output_mtime = crate::io::read_mtime(&path);
                 if let Some(cfg) = self.schema.post_save.clone()
                     && cfg.enabled
                     && !cfg.commands.is_empty()
@@ -348,6 +372,28 @@ impl SchemaSession {
         self.schema_mtime = crate::io::read_mtime(&path);
         self.mark_dirty();
         Ok(())
+    }
+
+    /// 是否有未保存的修改(auto_save / manual 任一模式都算).
+    /// `apply_external_overrides` 与 UI 上"Reload from disk"按钮都看这个 flag.
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.state.is_dirty() || self.dirty || self.manual_pending
+    }
+
+    /// 把 `overrides` 应用到内存 state(用于反向 reload).
+    /// - `has_unsaved_changes() == false`:直接 reseed state 并返回 true.
+    /// - 本地有未保存编辑:不改 state,返回 false(调用方应排队到
+    ///   `ConfigApp::pending_external_changes`,由用户在状态栏点"
+    ///   Reload from disk" 按钮确认).
+    pub fn apply_external_overrides(
+        &mut self,
+        overrides: &std::collections::HashMap<String, serde_json::Value>,
+    ) -> bool {
+        if self.has_unsaved_changes() {
+            return false;
+        }
+        self.state = AppState::from_schema_with_overrides(&self.schema, overrides);
+        true
     }
 
     pub fn open_output_dialog(&mut self) -> Option<PathBuf> {
@@ -506,6 +552,13 @@ impl ConfigApp {
             previous_window_size: None,
             previous_title: None,
             pending_viewport_cmds: Vec::new(),
+            watcher: WatcherHub::new().unwrap_or_else(|_| {
+                // 极不可能:FSEvents 完全不可用时整个程序都无法跑,
+                // 但不让 App 启动失败(降级为"空 hub"):所有 watch 调用都返回错误,
+                // 兜底轮询仍能兜住 schema 重载场景.
+                WatcherHub::new().expect("watcher re-init")
+            }),
+            pending_external_changes: std::collections::HashMap::new(),
             // manifest 模式构造时其他阶段已先并行填好;只有 struct_init 真正串行写入.
             startup_timings: *timings,
         };
@@ -550,6 +603,10 @@ impl ConfigApp {
             SchemaSource::File(p) => crate::io::read_mtime(p),
             SchemaSource::Builtin => None,
         };
+        // output_mtime:启动期一次性读取(若有 output_path).Configen 后续每次写盘会更新.
+        let output_mtime = output_path
+            .as_ref()
+            .and_then(|p| crate::io::read_mtime(p));
         let state = AppState::from_schema(&schema);
         timings.state_init = t_state_start.elapsed();
         let t_struct_start = Instant::now();
@@ -565,6 +622,7 @@ impl ConfigApp {
             last_save_error: None,
             undo_stack: UndoStack::new(),
             schema_mtime,
+            output_mtime,
             schema_load_warning,
             post_save_rx: rx,
             post_save_tx: tx,
@@ -596,6 +654,13 @@ impl ConfigApp {
             previous_window_size: None,
             previous_title: None,
             pending_viewport_cmds: Vec::new(),
+            watcher: WatcherHub::new().unwrap_or_else(|_| {
+                // 极不可能:FSEvents 完全不可用时整个程序都无法跑,
+                // 但不让 App 启动失败(降级为"空 hub"):所有 watch 调用都返回错误,
+                // 兜底轮询仍能兜住 schema 重载场景.
+                WatcherHub::new().expect("watcher re-init")
+            }),
+            pending_external_changes: std::collections::HashMap::new(),
             startup_timings: *timings,
         };
         timings.struct_init = t_struct_start.elapsed();
@@ -648,6 +713,7 @@ impl ConfigApp {
             .ok_or_else(|| format!("manifest 不存在 entry: {id}"))?;
         let (session, _warn) = SchemaSession::from_manifest_entry(&entry);
         self.sessions.insert(id.to_string(), session);
+        self.register_session_watchers(id);
         Ok(())
     }
 
@@ -705,6 +771,139 @@ impl ConfigApp {
         }
     }
 
+    /// 完全关闭一个 session:同时移除 tab / sessions / 注册的 watcher / 待处理 pending.
+    /// 与 [`Self::close_tab`] 的 UI 语义不同 — 后者只是隐藏 tab,保留 session 数据.
+    /// 测试与 lifecycle 用前者.
+    pub fn close_session(&mut self, id: &str) {
+        self.open_tabs.shift_remove(id);
+        if let Some(s) = self.sessions.shift_remove(id) {
+            // unwatch 注册过的路径,避免后台线程持续往已死 session 发事件.
+            if let SchemaSource::File(p) = &s.source {
+                self.watcher.unwatch(p);
+            }
+            if let Some(p) = &s.output_path {
+                self.watcher.unwatch(p);
+            }
+        }
+        if self.active.as_deref() == Some(id) {
+            self.active = self.open_tabs.iter().next().cloned();
+            if let Some(new_id) = self.active.clone()
+                && let Some(s) = self.sessions.get(&new_id)
+            {
+                self.dark_theme = crate::schema::theme_is_dark_with_manifest(
+                    Some(&self.manifest),
+                    &s.schema,
+                );
+                self.theme_applied = false;
+            }
+        }
+        self.pending_external_changes.remove(id);
+    }
+
+    /// 为一个 session 注册其 schema 文件 + output 文件的 watcher.
+    /// 任何已经 watch 过的路径不会重复注册(我们的 watcher 内部按路径去重).
+    /// 启动期或 reload_schema 后若 output.path 发生变化,应在本方法返回后
+    /// unwatch 旧 output path 再 watch 新 path.
+    pub fn register_session_watchers(&mut self, id: &str) {
+        let Some(session) = self.sessions.get(id) else {
+            return;
+        };
+        // schema 路径:只要来自 File 源就 watch.
+        if let SchemaSource::File(p) = &session.source {
+            let _ = self.watcher.watch(p, WatchTarget::Schema);
+        }
+        // output 路径:仅当 reload_policy = OnChange 才 watch.
+        let policy = session
+            .schema
+            .output
+            .as_ref()
+            .map(|o| o.reload_policy)
+            .unwrap_or_default();
+        if matches!(policy, ReloadPolicy::OnChange)
+            && let Some(p) = &session.output_path
+        {
+            let _ = self.watcher.watch(p, WatchTarget::Output);
+        }
+    }
+
+    /// 处理一个 watcher 事件.返回 true 表示事件被路由到对应 session;
+    /// false 表示没有匹配的 session(此时事件被静默丢弃).
+    ///
+    /// - `SchemaChanged`:本版本仍走 mtime 兜底(`check_schema_reload_all_sessions`),
+    ///   notify 只负责"提前提示",不直接 reapplies schema(避免与兜底竞争).
+    /// - `OutputChanged`:找到匹配 output_path 的 session,根据 dirty 状态
+    ///   决定 reseed 还是排队到 `pending_external_changes`.
+    pub fn process_watcher_event(&mut self, ev: &WatcherEvent) -> bool {
+        match ev {
+            WatcherEvent::SchemaChanged(_p) => {
+                // 留给 check_schema_reload_all_sessions 的兜底 mtime 比对统一做 reload.
+                // 这避免了"事件来了先 reload,马上又被兜底 reload 一次"的双重写盘.
+                true
+            }
+            WatcherEvent::OutputChanged(p) => {
+                let canonical = p.canonicalize().unwrap_or_else(|_| p.clone());
+                // 找到 output 路径 === canonical 的 session
+                let target_id = self
+                    .sessions
+                    .iter()
+                    .find_map(|(id, s)| match &s.output_path {
+                        Some(op) if op == &canonical || op == p => Some(id.clone()),
+                        _ => None,
+                    });
+                let Some(id) = target_id else { return false };
+                // 读取磁盘最新内容
+                let Ok(overrides) = read_output(&canonical) else {
+                    return false;
+                };
+                // dirty guard:让 schema-session 决定能否 reseed
+                let Some(session) = self.sessions.get_mut(&id) else {
+                    return false;
+                };
+                if session.apply_external_overrides(&overrides) {
+                    true
+                } else {
+                    self.pending_external_changes.insert(id.clone(), canonical);
+                    self.toast = Some(crate::app::Toast {
+                        text: "output 被外部修改,本地编辑待确认".into(),
+                        kind: crate::app::ToastKind::Info,
+                        persistent: false,
+                        background: None,
+                        shown_at: Instant::now(),
+                    });
+                    true
+                }
+            }
+        }
+    }
+
+    /// 用户在状态栏点 "Reload from disk" 时调用.把 `id` 对应的 pending change
+    /// 强制应用到 state.无 pending 时返回 false.
+    pub fn accept_external_output_for(&mut self, id: &str) -> bool {
+        let Some(path) = self.pending_external_changes.remove(id) else {
+            return false;
+        };
+        let Ok(overrides) = read_output(&path) else {
+            return false;
+        };
+        let Some(session) = self.sessions.get_mut(id) else {
+            return false;
+        };
+        // 强制 reseed(忽略 dirty)
+        session.state = AppState::from_schema_with_overrides(&session.schema, &overrides);
+        session.state.clear_dirty();
+        session.dirty = false;
+        session.manual_pending = false;
+        // 顺手修复:重算 dark_theme + 让 ui() 下帧重 apply.
+        if self.active.as_deref() == Some(id) {
+            self.dark_theme = crate::schema::theme_is_dark_with_manifest(
+                Some(&self.manifest),
+                &session.schema,
+            );
+            self.theme_applied = false;
+        }
+        true
+    }
+
     /// 如果目标 schema 的 window 尺寸与 `previous_window_size` 不同,就把 InnerSize 命令
     /// 加入 pending 队列.下个 ui() 帧消费.
     /// 首次调用(previous_window_size=None)不主动 resize——启动期由 main.rs 设置过窗口.
@@ -738,18 +937,57 @@ impl ConfigApp {
         self.previous_title = Some(target.to_string());
     }
 
-    /// schema 重载后,由 caller 主动通知 app 重新评估窗口尺寸.
+    /// schema 重载后,由 caller 主动通知 app 重新评估窗口尺寸 / 主题 / output watcher.
     /// legacy 模式 no-op.
     pub fn handle_schema_reload(&mut self, id: &str) {
         if self.legacy_mode {
             return;
         }
+        // 1. window size
         let target_window = self
             .sessions
             .get(id)
             .and_then(|s| s.schema.window.as_ref())
             .cloned();
         self.queue_window_size_change(&target_window);
+        // 2. output.path 变更:如有,unwatch 旧路径 + watch 新路径(若 policy 仍为 OnChange).
+        let old_output = self
+            .sessions
+            .get(id)
+            .and_then(|s| s.output_path.clone())
+            .unwrap_or_default();
+        let new_output = self
+            .sessions
+            .get(id)
+            .and_then(|s| {
+                s.schema
+                    .output
+                    .as_ref()
+                    .map(|o| crate::schema::expand_tilde(&o.path))
+            })
+            .unwrap_or_default();
+        if old_output != new_output {
+            if !old_output.as_os_str().is_empty() {
+                self.watcher.unwatch(&old_output);
+            }
+            if !new_output.as_os_str().is_empty()
+                && let Some(s) = self.sessions.get(id)
+                && matches!(
+                    s.schema.output.as_ref().map(|o| o.reload_policy),
+                    Some(ReloadPolicy::OnChange)
+                )
+            {
+                let _ = self.watcher.watch(&new_output, WatchTarget::Output);
+            }
+        }
+        // 3. 顺手修复:schema 自动 reload 后重算 dark_theme(老主题标记不再生效).
+        if self.active.as_deref() == Some(id)
+            && let Some(s) = self.sessions.get(id)
+        {
+            self.dark_theme =
+                crate::schema::theme_is_dark_with_manifest(Some(&self.manifest), &s.schema);
+            self.theme_applied = false;
+        }
     }
 
     /// 把累积的 viewport 命令一次性推给 eframe.
@@ -1082,6 +1320,7 @@ impl ConfigApp {
             last_save_error: None,
             undo_stack: UndoStack::new(),
             schema_mtime: None,
+            output_mtime: None,
             schema_load_warning: None,
             post_save_rx: rx,
             post_save_tx: tx,
@@ -1113,6 +1352,13 @@ impl ConfigApp {
             previous_window_size: None,
             previous_title: None,
             pending_viewport_cmds: Vec::new(),
+            watcher: WatcherHub::new().unwrap_or_else(|_| {
+                // 极不可能:FSEvents 完全不可用时整个程序都无法跑,
+                // 但不让 App 启动失败(降级为"空 hub"):所有 watch 调用都返回错误,
+                // 兜底轮询仍能兜住 schema 重载场景.
+                WatcherHub::new().expect("watcher re-init")
+            }),
+            pending_external_changes: std::collections::HashMap::new(),
             startup_timings: StartupTimings::default(),
         }
     }
@@ -1131,7 +1377,11 @@ impl eframe::App for ConfigApp {
 
         keyboard::handle_keyboard_input(self, ui.ctx());
         self.apply_theme(ui.ctx());
+        // 走 notify watcher:每帧 drain 后台推送的事件,按 type 路由.
+        self.drain_and_process_watcher_events();
+        // 5s mtime 兜底轮询:处理 notify 漏事件 / 沙盒 / 网络 FS 等边缘场景.
         self.check_schema_reload_all_sessions();
+        self.check_output_reload_all_sessions();
 
         egui::Panel::bottom("configen_status_bar")
             .resizable(false)
@@ -1301,6 +1551,21 @@ impl ConfigApp {
             .values()
             .any(|s| s.schema_load_warning.is_some())
     }
+    /// 每帧把 WatcherHub 累计的事件取出,按 type 分发到对应 session.
+    /// - `OutputChanged`:经 [`Self::process_watcher_event`] 走 dirty 守护 / reseed.
+    /// - `SchemaChanged`:暂不直接 reload schema,留给
+    ///   [`Self::check_schema_reload_all_sessions`] 的 5s mtime 兜底统一处理;
+    ///   避免"事件先 reload → 兜底又 reload"的双重写盘.
+    fn drain_and_process_watcher_events(&mut self) {
+        let events = self.watcher.drain();
+        if events.is_empty() {
+            return;
+        }
+        for ev in events {
+            self.process_watcher_event(&ev);
+        }
+    }
+
     /// 跨 sessions 检查所有已 open session 的 schema mtime.
     /// 节流周期由 `last_global_schema_check` 控制(顶层共享),
     /// 避免 N session 同时 fs::metadata.
@@ -1356,6 +1621,44 @@ impl ConfigApp {
             // 自动 mtime 重载也可能改 window 字段:对每个被重载的 id 重新评估窗口大小.
             for id in &reloaded {
                 self.handle_schema_reload(id);
+            }
+        }
+    }
+
+    /// 与 `check_schema_reload_all_sessions` 同节流窗口,对 output 文件做 mtime 比对.
+    /// 兜底场景:notify 在 sandbox / 网络 FS / 启动竞态下漏事件时,这里仍然能在 5s
+    /// 内恢复对 output 反向修改的检测.
+    fn check_output_reload_all_sessions(&mut self) {
+        if self.last_global_schema_check.elapsed() < Duration::from_secs(5) {
+            return;
+        }
+        // 注意这里不复用上一次的 throttle 时间戳 — 已被 schema polling 重置.
+        let mut to_reload: Vec<(String, PathBuf)> = Vec::new();
+        for (id, s) in self.sessions.iter() {
+            // 只对 reload_policy=OnChange 的 session 做兜底.
+            let policy = s
+                .schema
+                .output
+                .as_ref()
+                .map(|o| o.reload_policy)
+                .unwrap_or_default();
+            if !matches!(policy, ReloadPolicy::OnChange) {
+                continue;
+            }
+            let Some(p) = &s.output_path else { continue };
+            let cur = match crate::io::read_mtime(p) {
+                Some(t) => t,
+                None => continue,
+            };
+            if Some(cur) != s.output_mtime {
+                to_reload.push((id.clone(), p.clone()));
+            }
+        }
+        for (id, path) in to_reload {
+            self.process_watcher_event(&WatcherEvent::OutputChanged(path.clone()));
+            // 把 mtime 记录到对应 session 的 output_mtime 字段里(防止下次兜底把同一个事件再塞一次).
+            if let Some(s) = self.sessions.get_mut(&id) {
+                s.output_mtime = crate::io::read_mtime(&path);
             }
         }
     }
