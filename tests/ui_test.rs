@@ -831,6 +831,22 @@ fn schema_example_demonstrates_ui_block() {
     }
 }
 
+/// output 块新字段:`reload_policy` (opt-in 反向 watch) 必须出现在 example,
+/// 防止后续有人把字段删了 / 改成旧风格的 example.
+#[test]
+fn schema_example_demonstrates_reload_policy_field() {
+    assert!(
+        SCHEMA_EXAMPLE_SOURCE.contains("reload_policy"),
+        "schema.example.json 必须演示 output.reload_policy 字段(防止示例回潮)"
+    );
+    // 同时确认给出的值是合法的 `on_change`(不是误写成 `none`,否则 feature 名存实亡).
+    assert!(
+        SCHEMA_EXAMPLE_SOURCE.contains("reload_policy\": \"on_change\"")
+            || SCHEMA_EXAMPLE_SOURCE.contains("reload_policy\":\"on_change\""),
+        "schema.example.json 必须演示 reload_policy = \"on_change\",不能是 \"none\" / 缺省值"
+    );
+}
+
 #[test]
 fn schema_no_longer_references_show_open_button() {
     // show_open_button 顶层字段已删除,示例 json 不应再出现(防止示例回潮).
