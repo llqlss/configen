@@ -202,10 +202,56 @@ impl SchemaSession {
 }
 
 impl SchemaSession {
+    /// 构造辅助函数:已知 schema + source + output_path + state,创建完整的 session。
+    /// 集中 mtime / channel / dirty 初值等"启动期一次性"的设定,
+    /// 让 `from_manifest_entry` 与 legacy 启动块共享同一构造逻辑。
+    pub fn new_with_state(
+        schema: ConfigSchema,
+        source: SchemaSource,
+        output_path: Option<PathBuf>,
+        state: AppState,
+    ) -> Self {
+        let dirty_at_start = schema
+            .output
+            .as_ref()
+            .map(|o| matches!(o.save_mode, SaveMode::Auto))
+            .unwrap_or(false);
+        let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
+        // 提前算 schema_mtime,因为 source 马上要被 move
+        let schema_mtime = match &source {
+            SchemaSource::File(p) => crate::io::read_mtime(p),
+            SchemaSource::Builtin => None,
+        };
+        // output_mtime:启动期一次性读取(若有 output_path)。
+        let output_mtime = output_path
+            .as_ref()
+            .and_then(|p| crate::io::read_mtime(p));
+        Self {
+            schema,
+            state,
+            source,
+            output_path,
+            dirty: dirty_at_start,
+            manual_pending: false,
+            last_write: Instant::now() - default_write_debounce(),
+            last_save_at: None,
+            last_save_error: None,
+            undo_stack: UndoStack::new(),
+            schema_mtime,
+            output_mtime,
+            schema_load_warning: None,
+            post_save_rx: rx,
+            post_save_tx: tx,
+            post_save_task_pending: false,
+            pending_toast: None,
+        }
+    }
+
     pub fn from_manifest_entry(entry: &ManifestEntry) -> (Self, Option<SchemaLoadWarning>) {
         let path = expand_tilde(&entry.path);
         let (schema, source, warn) = load_schema_for(&path);
         let output_path = schema.output.as_ref().map(|o| o.path.clone());
+        // state 计算:在磁盘存在 output 时优先用其 values,否则走 schema default.
         let state = match &source {
             SchemaSource::File(p) if p.is_file() => match &schema.output {
                 Some(cfg) if cfg.path.is_file() => match crate::io::read_output(&cfg.path) {
@@ -226,40 +272,8 @@ impl SchemaSession {
             },
             _ => AppState::from_schema(&schema),
         };
-        let me_dirty_at_start = schema
-            .output
-            .as_ref()
-            .map(|o| matches!(o.save_mode, SaveMode::Auto))
-            .unwrap_or(false);
-        let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
-        // 提前算 schema_mtime,因为 source 马上要被 move
-        let schema_mtime = match &source {
-            SchemaSource::File(p) => crate::io::read_mtime(p),
-            SchemaSource::Builtin => None,
-        };
-        // output_mtime:启动期一次性读取(若有 output_path).Configen 后续每次写盘会更新.
-        let output_mtime = output_path
-            .as_ref()
-            .and_then(|p| crate::io::read_mtime(p));
-        let mut session = Self {
-            schema,
-            state,
-            source,
-            output_path,
-            dirty: me_dirty_at_start,
-            manual_pending: false,
-            last_write: Instant::now() - default_write_debounce(),
-            last_save_at: None,
-            last_save_error: None,
-            undo_stack: UndoStack::new(),
-            schema_mtime,
-            output_mtime,
-            schema_load_warning: warn.clone(),
-            post_save_rx: rx,
-            post_save_tx: tx,
-            post_save_task_pending: false,
-            pending_toast: None,
-        };
+        let mut session = Self::new_with_state(schema, source, output_path, state);
+        session.schema_load_warning = warn.clone();
         // 同 startup:trigger 一个 flush(自动模式)
         if session.output_path.is_some() && !session.is_manual_mode() {
             session.flush_if_dirty();
@@ -616,44 +630,12 @@ impl ConfigApp {
         // legacy 模式:self.manifest 是 Manifest::empty() (theme/title/repaint 均为 None),
         // 等价于 helper 不干预,这里直接走 schema 即可.
         let dark_theme = theme_is_dark(&schema);
-        let me_dirty_at_start = schema
-            .output
-            .as_ref()
-            .map(|o| matches!(o.save_mode, SaveMode::Auto))
-            .unwrap_or(false);
-        let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
         let output_path = schema.output.as_ref().map(|o| o.path.clone());
-        // 计算 schema_mtime 在 source move 之前(因为 source 还要 move 进 struct)
-        let schema_mtime = match &source {
-            SchemaSource::File(p) => crate::io::read_mtime(p),
-            SchemaSource::Builtin => None,
-        };
-        // output_mtime:启动期一次性读取(若有 output_path).Configen 后续每次写盘会更新.
-        let output_mtime = output_path
-            .as_ref()
-            .and_then(|p| crate::io::read_mtime(p));
         let state = AppState::from_schema(&schema);
+        let mut session = SchemaSession::new_with_state(schema, source, output_path, state);
+        session.schema_load_warning = schema_load_warning;
         timings.state_init = t_state_start.elapsed();
         let t_struct_start = Instant::now();
-        let session = SchemaSession {
-            schema,
-            state,
-            source,
-            output_path,
-            dirty: me_dirty_at_start,
-            manual_pending: false,
-            last_write: Instant::now() - default_write_debounce(),
-            last_save_at: None,
-            last_save_error: None,
-            undo_stack: UndoStack::new(),
-            schema_mtime,
-            output_mtime,
-            schema_load_warning,
-            post_save_rx: rx,
-            post_save_tx: tx,
-            post_save_task_pending: false,
-            pending_toast: None,
-        };
         let mut sessions = IndexMap::new();
         sessions.insert(LEGACY_SCHEMA_ID.to_string(), session);
         let mut open_tabs = IndexSet::new();
@@ -1042,12 +1024,12 @@ impl ConfigApp {
         }
     }
     pub fn is_manual_mode(&self) -> bool {
-        self.active_or_legacy_session_mut_immut()
+        self.active_or_legacy_session()
             .map(|s| s.is_manual_mode())
             .unwrap_or(false)
     }
     pub fn write_debounce(&self) -> Duration {
-        self.active_or_legacy_session_mut_immut()
+        self.active_or_legacy_session()
             .map(|s| s.write_debounce())
             .unwrap_or(default_write_debounce())
     }
@@ -1066,7 +1048,7 @@ impl ConfigApp {
     pub fn apply_now(&mut self) {
         // 第 1 步:只读快照,避免嵌套 mut borrow
         let (has_output, has_unapplied) = {
-            let Some(s) = self.active_or_legacy_session_mut_immut() else {
+            let Some(s) = self.active_or_legacy_session() else {
                 return;
             };
             (s.output_path.is_some(), s.manual_pending || s.dirty)
@@ -1299,7 +1281,7 @@ impl ConfigApp {
     }
 
     /// 内部 helper:只读访问当前激活 session.legacy 模式命中.
-    pub fn active_or_legacy_session_mut_immut(&self) -> Option<&SchemaSession> {
+    pub fn active_or_legacy_session(&self) -> Option<&SchemaSession> {
         if self.legacy_mode {
             return self.sessions.get(LEGACY_SCHEMA_ID);
         }
@@ -1309,7 +1291,7 @@ impl ConfigApp {
 
     /// 取第一条 manifest entry 的 schema.若都没有回退 default.用于 main.rs 取窗口尺寸.
     pub fn first_schema_or_default(&self) -> ConfigSchema {
-        if let Some(s) = self.active_or_legacy_session_mut_immut() {
+        if let Some(s) = self.active_or_legacy_session() {
             return s.schema.clone();
         }
         if let Some(entry) = self.manifest.schemas.first()
@@ -1440,7 +1422,7 @@ impl eframe::App for ConfigApp {
             // 整个菜单栏 (File / Edit / View) 可由 schema 隐藏;
             // 隐藏后快捷键仍然可用 (keyboard.rs 独立工作).
             let show_menu_bar = self
-                .active_or_legacy_session_mut_immut()
+                .active_or_legacy_session()
                 .map(|s| !crate::schema::ui_hide_menu_bar(&s.schema))
                 .unwrap_or(true);
             if show_menu_bar {
@@ -1530,15 +1512,15 @@ impl ConfigApp {
 
         // 顶部"来源 + 输出"区域:每个元素独立由 schema.ui 的 hide_* 控制.
         let hide_schema_path = self
-            .active_or_legacy_session_mut_immut()
+            .active_or_legacy_session()
             .map(|s| crate::schema::ui_hide_schema_path(&s.schema))
             .unwrap_or(false);
         let hide_output_path = self
-            .active_or_legacy_session_mut_immut()
+            .active_or_legacy_session()
             .map(|s| crate::schema::ui_hide_output_path(&s.schema))
             .unwrap_or(false);
         let hide_show_in_finder_button = self
-            .active_or_legacy_session_mut_immut()
+            .active_or_legacy_session()
             .map(|s| crate::schema::ui_hide_show_in_finder_button(&s.schema))
             .unwrap_or(false);
 

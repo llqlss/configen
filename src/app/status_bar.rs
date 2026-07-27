@@ -14,7 +14,7 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
     };
 
     // 收集只读快照,避免 callback 内 mut borrow
-    let snapshot = app.active_or_legacy_session_mut_immut().map(|s| {
+    let snapshot = app.active_or_legacy_session().map(|s| {
         let pending = s.manual_pending;
         let output_set = s.output_path.is_some();
         let status = status_summary_for(s);

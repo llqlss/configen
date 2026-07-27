@@ -12,7 +12,7 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
         ui.menu_button("File", |ui| {
             // Open:仅当前 active session 决定是否显示
             let show_open = app
-                .active_or_legacy_session_mut_immut()
+                .active_or_legacy_session()
                 .map(|s| !crate::schema::ui_hide_open_button(&s.schema))
                 .unwrap_or(true);
             if show_open && ui.button("Open").clicked() {
@@ -21,7 +21,7 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
             }
             // 重载 schema(从磁盘重读)
             let has_file_source = app
-                .active_or_legacy_session_mut_immut()
+                .active_or_legacy_session()
                 .map(|s| matches!(s.source, SchemaSource::File(_)))
                 .unwrap_or(false);
             if has_file_source && ui.button("重载 schema").clicked() {
@@ -33,7 +33,7 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
         ui.menu_button("Edit", |ui| {
             if app.is_manual_mode() {
                 let pending = app
-                    .active_or_legacy_session_mut_immut()
+                    .active_or_legacy_session()
                     .map(|s| s.manual_pending)
                     .unwrap_or(false);
                 let apply_label = if pending {
@@ -48,7 +48,7 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 ui.separator();
             }
             let can_undo = app
-                .active_or_legacy_session_mut_immut()
+                .active_or_legacy_session()
                 .map(|s| s.undo_stack.can_undo())
                 .unwrap_or(false);
             let undo_label = if can_undo {
@@ -61,7 +61,7 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 ui.close();
             }
             let can_redo = app
-                .active_or_legacy_session_mut_immut()
+                .active_or_legacy_session()
                 .map(|s| s.undo_stack.can_redo())
                 .unwrap_or(false);
             let redo_label = if can_redo {
