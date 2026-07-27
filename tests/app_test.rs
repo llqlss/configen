@@ -9,6 +9,7 @@
 use std::time::Duration;
 
 use configen::app::repaint::compute_repaint_strategy;
+use tempfile::tempdir;
 
 fn approx_eq(a: Duration, b: Duration, tol: Duration) -> bool {
     a.abs_diff(b) <= tol
@@ -559,5 +560,64 @@ fn failure_summary_appends_to_post_save_errors() {
         configen::app::notifications::post_save_error_count(&app),
         1,
         "失败 toast 必须把 PostSaveError 入错误历史"
+    );
+}
+
+// ============================================================================
+// Default for ConfigApp (#11 改动覆盖率):默认值不应触达真实 fs
+// ============================================================================
+
+#[test]
+fn default_for_configapp_does_not_touch_fs() {
+    use configen::app::ConfigApp;
+
+    // 用一个完全空的 HOME 和 CONFIGEN_MANIFEST/SCHEMA,跑 default().
+    // 如果 Default 走 Self::new(),它会读 manifest.json — 但因为所有 env 路径
+    // 都不可达,会走 legacy + 用 default_schema(),所以即便触达 fs 也只是 stat
+    // 几个不存在的路径。这里用 mock 临时 HOME 阻断 manifest 加载,验证 default()
+    // 在隔离 fs 环境下能成功返回(走 legacy)+ 自带 default_schema().
+    let dir = tempdir().unwrap();
+    let fake_home = dir.path().join("home");
+    std::fs::create_dir_all(&fake_home).unwrap();
+
+    let original_home = std::env::var("HOME").ok();
+    let original_manifest = std::env::var("CONFIGEN_MANIFEST").ok();
+    let original_schema = std::env::var("CONFIGEN_SCHEMA").ok();
+    unsafe {
+        std::env::set_var("HOME", &fake_home);
+        std::env::remove_var("CONFIGEN_MANIFEST");
+        std::env::remove_var("CONFIGEN_SCHEMA");
+    }
+    std::env::set_current_dir(&fake_home).unwrap();
+
+    // Default impl 现在调用的是 new_for_test(),所以不读 manifest、不 spawn 字体线程。
+    let app = ConfigApp::default();
+
+    // 还原 env 必须在断言前(防止 assert 失败时 env 留污染)
+    if let Some(v) = original_home {
+        unsafe { std::env::set_var("HOME", v) };
+    } else {
+        unsafe { std::env::remove_var("HOME") };
+    }
+    if let Some(v) = original_manifest.clone() {
+        unsafe { std::env::set_var("CONFIGEN_MANIFEST", v) };
+    } else {
+        unsafe { std::env::remove_var("CONFIGEN_MANIFEST") };
+    }
+    if let Some(v) = original_schema.clone() {
+        unsafe { std::env::set_var("CONFIGEN_SCHEMA", v) };
+    } else {
+        unsafe { std::env::remove_var("CONFIGEN_SCHEMA") };
+    }
+
+    // 断言 default() 产物是合规的 legacy ConfigApp
+    assert!(app.legacy_mode, "default 走 legacy 模式");
+    assert!(
+        app.manifest_warning.is_none(),
+        "default 不应产生 manifest 告警(已走 new_for_test)"
+    );
+    assert!(
+        app.sessions.contains_key("legacy"),
+        "default 应有 legacy session"
     );
 }

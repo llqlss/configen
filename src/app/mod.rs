@@ -176,6 +176,31 @@ pub const LEGACY_SCHEMA_ID: &str = "legacy";
 
 /// SchemaSession 构造辅助函数.给定一个 manifest entry,读出 schema/state/source/output_path.
 /// 返回 `(SchemaSession, Option<SchemaLoadWarning>)`;warning 表示该 schema 加载时的告警.
+/// `do_write` 的执行结果 — 显式区分"没有 output_path"和"写盘失败"。
+///
+/// 之前用 `Option<anyhow::Error>` 表示,`None` 同时表达了"成功"和"无需写",
+/// 调用方只能靠 `last_save_at` 推断,语义不清。
+#[derive(Debug)]
+pub enum DoWriteOutcome {
+    /// 没有 output_path,本次什么都没做。
+    NoPath,
+    /// 成功写盘,落盘时间作为 payload。
+    Wrote(SystemTime),
+    /// 写盘失败,anyhow 错误作为 payload。
+    Failed(anyhow::Error),
+}
+
+impl SchemaSession {
+    /// 同时清空 `state.dirty` / `Session.dirty` / `manual_pending` 三个标志。
+    /// 在 do_write 成功、external reseed、accept_external_output_for
+    /// 等"清空所有未保存标记"的入口处统一调用,避免三态不一致。
+    pub fn clear_all_dirty(&mut self) {
+        self.state.clear_dirty();
+        self.dirty = false;
+        self.manual_pending = false;
+    }
+}
+
 impl SchemaSession {
     pub fn from_manifest_entry(entry: &ManifestEntry) -> (Self, Option<SchemaLoadWarning>) {
         let path = expand_tilde(&entry.path);
@@ -287,12 +312,13 @@ impl SchemaSession {
         self.do_write();
     }
 
-    /// 立即写盘.返回 Some(err) 表示 IO 失败.
-    pub fn do_write(&mut self) -> Option<anyhow::Error> {
+    /// 立即写盘。返回 `DoWriteOutcome` 显式区分 NoPath / Wrote / Failed 三种结果。
+    pub fn do_write(&mut self) -> DoWriteOutcome {
         let Some(path) = self.output_path.clone() else {
-            self.dirty = false;
-            self.manual_pending = false;
-            return None;
+            // 没有 output_path 时清 dirty:之前 mark_dirty 把它置位,现在无目标可写,
+            // 与"写成功"语义不同,但 UI 不再显示"未保存"标记。
+            self.clear_all_dirty();
+            return DoWriteOutcome::NoPath;
         };
         let cfg = OutputConfig {
             path: path.clone(),
@@ -322,9 +348,7 @@ impl SchemaSession {
         };
         match write_output_from_cfg(&cfg, &self.schema, &self.state) {
             Ok(()) => {
-                self.dirty = false;
-                self.manual_pending = false;
-                self.state.clear_dirty();
+                self.clear_all_dirty();
                 self.last_write = Instant::now();
                 self.last_save_at = Some(SystemTime::now());
                 self.last_save_error = None;
@@ -345,11 +369,11 @@ impl SchemaSession {
                     );
                     self.post_save_task_pending = true;
                 }
-                None
+                DoWriteOutcome::Wrote(SystemTime::now())
             }
             Err(e) => {
                 self.last_save_error = Some(format!("{e}"));
-                Some(e)
+                DoWriteOutcome::Failed(e)
             }
         }
     }
@@ -393,6 +417,8 @@ impl SchemaSession {
             return false;
         }
         self.state = AppState::from_schema_with_overrides(&self.schema, overrides);
+        // Reseed 视为"已同步到磁盘",统一清三态避免下次外部变更误判 dirty.
+        self.clear_all_dirty();
         true
     }
 
@@ -425,7 +451,9 @@ impl SchemaSession {
             .output_path
             .clone()
             .ok_or_else(|| "未设置 output 路径".to_string())?;
-        if (self.dirty || self.manual_pending) && self.do_write().is_some() {
+        if (self.dirty || self.manual_pending)
+            && let DoWriteOutcome::Failed(_) = self.do_write()
+        {
             return Err("写入失败".into());
         }
         let Some(item) = self.schema.configs.iter().find(|i| i.key == item_key) else {
@@ -888,11 +916,9 @@ impl ConfigApp {
         let Some(session) = self.sessions.get_mut(id) else {
             return false;
         };
-        // 强制 reseed(忽略 dirty)
+        // 强制 reseed(忽略 dirty)。统一清三态,避免下一次外部变更误判 dirty.
         session.state = AppState::from_schema_with_overrides(&session.schema, &overrides);
-        session.state.clear_dirty();
-        session.dirty = false;
-        session.manual_pending = false;
+        session.clear_all_dirty();
         // 顺手修复:重算 dark_theme + 让 ui() 下帧重 apply.
         if self.active.as_deref() == Some(id) {
             self.dark_theme = crate::schema::theme_is_dark_with_manifest(
@@ -1021,7 +1047,7 @@ impl ConfigApp {
     }
     pub fn do_write(&mut self) {
         if let Some(s) = self.active_or_legacy_session_mut()
-            && let Some(e) = s.do_write()
+            && let DoWriteOutcome::Failed(e) = s.do_write()
         {
             notifications::show_toast_error(self, format!("保存失败:{e}"));
         }
@@ -1294,8 +1320,10 @@ impl ConfigApp {
 }
 
 impl Default for ConfigApp {
+    /// 测试专用 Default:走 `new_for_test()`,不走 `new()`。
+    /// `new()` 会 spawn 字体后台线程 + 读 manifest,默认构造值不应触达真实 fs。
     fn default() -> Self {
-        Self::new()
+        Self::new_for_test()
     }
 }
 impl ConfigApp {

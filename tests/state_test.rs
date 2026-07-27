@@ -686,3 +686,160 @@ fn undo_stack_50_steps_deltas_only() {
         "60 步 record 后只保留最后 50 步(undo 栈容量限制),undo 1 次应回到倒数第 2 个值 a58"
     );
 }
+
+// ============================================================================
+// DoWriteOutcome / SchemaSession::clear_all_dirty (#11/#15/#16 改动覆盖率)
+// ============================================================================
+//
+// do_write 之前的签名是 `Option<anyhow::Error>`,无法区分"无需写"与"成功"。
+// 改为枚举返回值后,加上 clear_all_dirty 的三态清空测试。
+
+use std::sync::mpsc;
+use std::time::SystemTime;
+
+fn build_test_session(output_path: std::path::PathBuf) -> configen::app::SchemaSession {
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"flag","label":"F","type":"boolean","default":false}
+    ]}"#,
+    );
+    let (tx, rx) = mpsc::channel::<configen::io::PostSaveSummary>();
+    configen::app::SchemaSession {
+        schema,
+        state: AppState::from_schema(&parse_schema(
+            r#"{"configs":[
+            {"key":"flag","label":"F","type":"boolean","default":false}
+        ]}"#,
+        )),
+        source: configen::io::SchemaSource::File(output_path.clone()),
+        output_path: Some(output_path),
+        dirty: false,
+        manual_pending: false,
+        last_write: std::time::Instant::now(),
+        last_save_at: None,
+        last_save_error: None,
+        undo_stack: configen::state::UndoStack::new(),
+        schema_mtime: None,
+        output_mtime: None,
+        schema_load_warning: None,
+        post_save_rx: rx,
+        post_save_tx: tx,
+        post_save_task_pending: false,
+        pending_toast: None,
+    }
+}
+
+#[test]
+fn clear_all_dirty_clears_all_three_flags() {
+    let mut session = build_test_session(std::path::PathBuf::from("/tmp/dummy.json"));
+    // 把三个标志都污染
+    session.state.set_with_undo(
+        &mut configen::state::UndoStack::new(),
+        "flag",
+        serde_json::json!(true),
+    );
+    session.dirty = true;
+    session.manual_pending = true;
+
+    assert!(session.state.is_dirty(), "污染后 state.dirty=true");
+    assert!(session.dirty, "污染后 session.dirty=true");
+    assert!(
+        session.manual_pending,
+        "污染后 session.manual_pending=true"
+    );
+
+    // clear_all_dirty 必须一次清掉三态
+    session.clear_all_dirty();
+    assert!(!session.state.is_dirty());
+    assert!(!session.dirty);
+    assert!(!session.manual_pending);
+}
+
+#[test]
+fn do_write_with_no_output_path_returns_no_path_outcome() {
+    let mut session = build_test_session(std::path::PathBuf::from("/tmp/dummy.json"));
+    session.output_path = None; // 显式无 output
+    session.state.set_with_undo(
+        &mut configen::state::UndoStack::new(),
+        "flag",
+        serde_json::json!(true),
+    );
+    session.dirty = true;
+    session.manual_pending = true;
+
+    let outcome = session.do_write();
+    match outcome {
+        configen::app::DoWriteOutcome::NoPath => {}
+        other => panic!("没 output_path 应返回 NoPath,实际 {other:?}"),
+    }
+    // 即便不写盘,dirty 也应清掉(避免 UI 一直显示"未保存")
+    assert!(!session.dirty);
+    assert!(!session.manual_pending);
+    assert!(!session.state.is_dirty());
+    assert!(session.last_save_at.is_none(), "未写盘不应设置 last_save_at");
+    assert!(
+        session.last_save_error.is_none(),
+        "未写盘不应设置 last_save_error"
+    );
+}
+
+#[test]
+fn do_write_succeeds_returns_wrote_outcome_and_clears_dirty() {
+    let dir = tempdir().unwrap();
+    let out_path = dir.path().join("out.json");
+    std::fs::write(&out_path, r#"{"flag":false}"#).unwrap();
+    let mut session = build_test_session(out_path.clone());
+
+    // 改字段 → state.dirty + session.dirty
+    session.state.set_with_undo(
+        &mut configen::state::UndoStack::new(),
+        "flag",
+        serde_json::json!(true),
+    );
+    session.dirty = true;
+    session.manual_pending = true;
+
+    let outcome = session.do_write();
+    match outcome {
+        configen::app::DoWriteOutcome::Wrote(at) => {
+            // at 应当落在合理范围内(本次调用前没有写盘过)
+            assert!(
+                at <= SystemTime::now(),
+                "Wrote 携带的时间不应晚于 now,实际 {at:?}"
+            );
+        }
+        other => panic!("写盘应返回 Wrote(SystemTime),实际 {other:?}"),
+    }
+    // 三态全清 + last_save_at 已设置
+    assert!(!session.dirty);
+    assert!(!session.manual_pending);
+    assert!(!session.state.is_dirty());
+    assert!(session.last_save_at.is_some());
+    assert!(session.last_save_error.is_none());
+    // 落盘内容确实写到磁盘
+    let on_disk = std::fs::read_to_string(&out_path).unwrap();
+    assert!(
+        on_disk.contains("\"flag\": true"),
+        "do_write 成功后磁盘应含新值,实际 {on_disk:?}"
+    );
+}
+
+#[test]
+fn do_write_preserves_values_when_clearing_dirty() {
+    let dir = tempdir().unwrap();
+    let out_path = dir.path().join("out.json");
+    std::fs::write(&out_path, r#"{"flag":false}"#).unwrap();
+    let mut session = build_test_session(out_path);
+
+    // 两个字段都改成用户值
+    session.state.set_with_undo(
+        &mut configen::state::UndoStack::new(),
+        "flag",
+        serde_json::json!(true),
+    );
+    session.dirty = true;
+    let _ = session.do_write();
+
+    // do_write 不应清 values,只清 dirty 三态
+    assert_eq!(session.state.get("flag"), Some(&serde_json::json!(true)));
+}
