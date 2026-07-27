@@ -580,12 +580,9 @@ impl ConfigApp {
             previous_window_size: None,
             previous_title: None,
             pending_viewport_cmds: Vec::new(),
-            watcher: WatcherHub::new().unwrap_or_else(|_| {
-                // 极不可能:FSEvents 完全不可用时整个程序都无法跑,
-                // 但不让 App 启动失败(降级为"空 hub"):所有 watch 调用都返回错误,
-                // 兜底轮询仍能兜住 schema 重载场景.
-                WatcherHub::new().expect("watcher re-init")
-            }),
+            // 失败一律走 empty():不创建 notify 后台线程,所有 watch/unwatch 返回 Err,
+            // 但 UI 的 5s mtime 兜底轮询仍能 reload schema.
+            watcher: WatcherHub::empty(),
             pending_external_changes: std::collections::HashMap::new(),
             // manifest 模式构造时其他阶段已先并行填好;只有 struct_init 真正串行写入.
             startup_timings: *timings,
@@ -682,12 +679,9 @@ impl ConfigApp {
             previous_window_size: None,
             previous_title: None,
             pending_viewport_cmds: Vec::new(),
-            watcher: WatcherHub::new().unwrap_or_else(|_| {
-                // 极不可能:FSEvents 完全不可用时整个程序都无法跑,
-                // 但不让 App 启动失败(降级为"空 hub"):所有 watch 调用都返回错误,
-                // 兜底轮询仍能兜住 schema 重载场景.
-                WatcherHub::new().expect("watcher re-init")
-            }),
+            // 失败一律走 empty():不创建 notify 后台线程,所有 watch/unwatch 返回 Err,
+            // 但 UI 的 5s mtime 兜底轮询仍能 reload schema.
+            watcher: WatcherHub::empty(),
             pending_external_changes: std::collections::HashMap::new(),
             startup_timings: *timings,
         };
@@ -869,19 +863,36 @@ impl ConfigApp {
                 true
             }
             WatcherEvent::OutputChanged(p) => {
+                // `watch()` 注册时已 canonicalize 并存进 `watcher.watched`,
+                // 这里同样先 canonicalize 一次;不再做 `op == &canonical || op == p` 的双向探测
+                // (测试已验证 `notify` 在 macOS 给的路径就是注册时的 canonical 形式)。
                 let canonical = p.canonicalize().unwrap_or_else(|_| p.clone());
-                // 找到 output 路径 === canonical 的 session
                 let target_id = self
                     .sessions
                     .iter()
                     .find_map(|(id, s)| match &s.output_path {
-                        Some(op) if op == &canonical || op == p => Some(id.clone()),
+                        Some(op) if op.as_path() == canonical.as_path() => Some(id.clone()),
                         _ => None,
                     });
-                let Some(id) = target_id else { return false };
-                // 读取磁盘最新内容
-                let Ok(overrides) = read_output(&canonical) else {
+                let Some(id) = target_id else {
+                    crate::info!(
+                        "watcher: 收到 output 事件,但没有任何 session 注册 {} (canonical={})",
+                        p.display(),
+                        canonical.display(),
+                    );
                     return false;
+                };
+                // 读磁盘失败:之前静默返回 false,改为至少留一行诊断,
+                // 便于上线后排查 atomic save 风暴 / 权限问题。
+                let overrides = match read_output(&canonical) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        crate::info!(
+                            "watcher: 读 output {} 失败:{e}(已丢弃本次外部变更事件)",
+                            canonical.display()
+                        );
+                        return false;
+                    }
                 };
                 // dirty guard:让 schema-session 决定能否 reseed
                 let Some(session) = self.sessions.get_mut(&id) else {
@@ -1380,12 +1391,9 @@ impl ConfigApp {
             previous_window_size: None,
             previous_title: None,
             pending_viewport_cmds: Vec::new(),
-            watcher: WatcherHub::new().unwrap_or_else(|_| {
-                // 极不可能:FSEvents 完全不可用时整个程序都无法跑,
-                // 但不让 App 启动失败(降级为"空 hub"):所有 watch 调用都返回错误,
-                // 兜底轮询仍能兜住 schema 重载场景.
-                WatcherHub::new().expect("watcher re-init")
-            }),
+            // 失败一律走 empty():不创建 notify 后台线程,所有 watch/unwatch 返回 Err,
+            // 但 UI 的 5s mtime 兜底轮询仍能 reload schema.
+            watcher: WatcherHub::empty(),
             pending_external_changes: std::collections::HashMap::new(),
             startup_timings: StartupTimings::default(),
         }

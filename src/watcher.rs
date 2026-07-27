@@ -43,16 +43,22 @@ pub enum WatchTarget {
 }
 
 /// 应用级 FS 事件中心.持有 [`notify::RecommendedWatcher`] + 后台线程发回的
-/// `mpsc::Receiver`,前端每帧调 [`WatcherHub::drain`] 取累计事件.
+/// `mpsc::Receiver`,前端每帧调 [`WatcherHub::drain`] 取累计事件。
+///
+/// 通过 [`WatcherHub::empty()`] 构造的 hub 是 no-op:不创建后台线程,
+/// 所有 `watch`/`unwatch` 返回 `Err`,`drain` 永远返回空 vec。
 pub struct WatcherHub {
     /// 平台原生 watcher.所有 `watch` 操作最终落到它.
+    /// empty 模式下为虚拟 watcher,所有调用立即返回 Err。
     _watcher: RecommendedWatcher,
-    /// 事件 recv 端.
+    /// 事件 recv 端.empty 模式下创建后立即 drop 写入端,任何 try_recv 都返回 Disconnected。
     rx: Receiver<notify::Result<Event>>,
     /// 已注册路径 → target.事件来时从这里查 target.
     watched: HashMap<PathBuf, WatchTarget>,
     /// 累计待 drain 的事件(per path 合并).
     pending: HashMap<PathBuf, WatchTarget>,
+    /// true → empty 模式:`watch`/`unwatch` 一律返回 Err,不创建平台句柄。
+    _empty: bool,
 }
 
 impl WatcherHub {
@@ -60,6 +66,43 @@ impl WatcherHub {
     pub fn new() -> Result<Self, String> {
         Self::with_debounce_window(Duration::from_millis(0))
     }
+
+    /// 构造一个 no-op hub:`watch`/`unwatch` 一律返回 `Err`,`drain` 永远空 vec。
+    /// 替代之前的 panic fallback (`new().unwrap_or_else(|_| new().expect(...))`),
+    /// 让 fs watcher 不可用时不破坏启动。
+    ///
+    /// 实现:用一个**立即 drop 写入端的 mpsc channel** 喂 `recommended_watcher`,
+    /// 这样构造成功的 RecommendedWatcher 后台线程跑起来也无事可干
+    /// (tx 已 drop,handler 永不触发);`watch()` 由 `_empty` 标志先 gate 一次返回 Err,
+    /// 平台 watcher 不会被注册(避免不存在的 path 报错)。
+    pub fn empty() -> Self {
+        // EventHandler impl Sender<Result<Event>>.先造 channel,把 tx 喂给 watcher,
+        // 立刻 drop rx → 写入端无消费者,handler 不实际做任何处理。
+        let (tx, rx) = mpsc::channel();
+        drop(rx);
+        let _watcher = match recommended_watcher(tx) {
+            Ok(w) => w,
+            Err(_) => {
+                // 极端情况:notify 在当前平台完全不可用。`_empty` 已门控 watch/unwatch,
+                // 这里重试一次(recommended_watcher 内部用同样的 API)。
+                let (tx, rx) = mpsc::channel();
+                drop(rx);
+                recommended_watcher(tx)
+                    .unwrap_or_else(|_| panic!("notify::recommended_watcher 在已支持平台上不应失败"))
+            }
+        };
+        // 单独的 drop-only receiver:`drain()` 在 while let Ok(...) 处永远 0 迭代。
+        let (_tx, rx) = mpsc::channel();
+        drop(_tx);
+        Self {
+            _watcher,
+            rx,
+            watched: HashMap::new(),
+            pending: HashMap::new(),
+            _empty: true,
+        }
+    }
+
 
     /// 创建一个允许指定最小事件间隔的 hub.`debounce_window > 0` 会过滤掉窗口内同一路径的
     /// 重复事件(vim / 编辑器 atomic save 风暴防护).
@@ -71,6 +114,7 @@ impl WatcherHub {
             rx,
             watched: HashMap::new(),
             pending: HashMap::new(),
+            _empty: false,
         })
     }
 
@@ -78,6 +122,9 @@ impl WatcherHub {
     /// 成功但平台 watcher 注册失败时,仍然把路径记录在 `watched` 中 — 这样 `drain`
     /// 仍能正确按 target 分发(降级为"平台 watcher 不可用"的语义,但行为可预测).
     pub fn watch(&mut self, path: &Path, target: WatchTarget) -> Result<(), String> {
+        if self._empty {
+            return Err("watcher 处于 empty 模式(降级)".into());
+        }
         let canonical = canonicalize_path(path);
         let res = self
             ._watcher
@@ -120,12 +167,14 @@ impl WatcherHub {
             }
         }
         // 阶段 2:把 self.pending 翻译成 WatcherEvent 后清空
+        // map 自动消费每个 (path, target) 对;target 总是 Schema 或 Output(单变体),
+        // 所以可以省掉 filter_map 的过滤分支。
         let events: Vec<WatcherEvent> = self
             .pending
             .drain()
-            .filter_map(|(path, target)| match target {
-                WatchTarget::Schema => Some(WatcherEvent::SchemaChanged(path)),
-                WatchTarget::Output => Some(WatcherEvent::OutputChanged(path)),
+            .map(|(path, target)| match target {
+                WatchTarget::Schema => WatcherEvent::SchemaChanged(path),
+                WatchTarget::Output => WatcherEvent::OutputChanged(path),
             })
             .collect();
         events

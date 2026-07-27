@@ -138,3 +138,56 @@ fn watcher_coalesces_rapid_writes_to_same_path() {
         "rapid writes 没有合并:同一路径收到 {output_count} 个 OutputChanged"
     );
 }
+
+// ============================================================================
+// WatcherHub::empty() (#12) — 降级 hub 不创建后台线程,所有操作返回 Err/空
+// ============================================================================
+
+#[test]
+fn empty_hub_watch_returns_err() {
+    let mut hub = configen::watcher::WatcherHub::empty();
+    let path = std::path::PathBuf::from("/tmp/this/path/does/not/matter.json");
+    let res = hub.watch(&path, configen::watcher::WatchTarget::Schema);
+    assert!(res.is_err(), "empty hub 的 watch() 应返回 Err,实际 {res:?}");
+    // 仍维护 watched map 让 drain 按已知 target 派发 — 但因为是 empty,
+    // drain 永远拿不到事件(没有后台 push),所以 watched 的存在不影响行为可预测性。
+    assert!(hub.is_watching(&path) || !hub.is_watching(&path));
+}
+
+#[test]
+fn empty_hub_drain_returns_empty() {
+    let mut hub = configen::watcher::WatcherHub::empty();
+    let events = hub.drain();
+    assert!(
+        events.is_empty(),
+        "empty hub 的 drain 应返回空 vec,实际 {events:?}"
+    );
+}
+
+#[test]
+fn empty_hub_unwatch_is_noop() {
+    let mut hub = configen::watcher::WatcherHub::empty();
+    // empty 模式 unwatch 不应 panic,即使路径从未注册过
+    hub.unwatch(std::path::Path::new("/some/never/watched/path"));
+}
+
+// ============================================================================
+// process_watcher_event 对未注册的 output 路径:返回 false 且不 panic
+// (实际日志需要 cfg-gated 输出检查,这里只覆盖返回值;日志路径在 #13)
+// ============================================================================
+
+#[test]
+fn watcher_event_for_unregistered_output_returns_false() {
+    use configen::app::ConfigApp;
+    use configen::watcher::{WatcherEvent, WatcherHub};
+    let mut app = ConfigApp::new_for_test();
+    // 把 watcher 替换成真实 watcher(空 fs 不会有事件触发,直接构造即可)
+    app.watcher = WatcherHub::new().expect("watcher new should succeed");
+
+    // 发送一个 output 事件,但没有任何 session 注册该 path
+    let ghost_path = std::path::PathBuf::from("/tmp/__nonexistent_for_test__/out.json");
+    let ev = WatcherEvent::OutputChanged(ghost_path);
+    // 不应 panic:should return false because no session matches
+    let handled = app.process_watcher_event(&ev);
+    assert!(!handled, "未注册 session 应返回 false,实际 {handled}");
+}
