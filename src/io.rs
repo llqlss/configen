@@ -157,7 +157,14 @@ pub fn save_manifest(m: &Manifest, raw_path: &Path) -> std::result::Result<(), M
         path: path.clone(),
         detail: e.to_string(),
     })?;
-    let tmp = path.with_extension("json.tmp");
+    // tmp 后缀:用 OsString::push 直接追加 ".tmp"。
+    // 之前的 path.with_extension("json.tmp") 语义上"替换 extension",
+    // 对 manifest.json 恰好产出 manifest.json.tmp,行为正确但读起来易误解;
+    // 对未来"多 extension"文件名(如 manifest.local.json)同样 OK,
+    // 但对无 extension 的文件名(如 /tmp/manifest)也 OK,行为一致。
+    let mut tmp = path.clone().into_os_string();
+    tmp.push(".tmp");
+    let tmp = std::path::PathBuf::from(tmp);
     // 写失败时报告目标 path(用户关心的是哪个 manifest 文件写失败了,tmp 只是中间产物)
     fs::write(&tmp, raw.as_bytes()).map_err(|e| ManifestError::Io {
         path: path.clone(),
