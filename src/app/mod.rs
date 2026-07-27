@@ -8,11 +8,11 @@ use crate::fonts::CjkFontLoader;
 use crate::io::{
     PostSaveError, PostSaveSummary, SchemaSource, item_action_post_save, load_manifest_with_warning,
     load_schema_for, load_schema_with_warning, read_output, run_post_save_async, save_manifest,
-    write_output_from_cfg,
+    write_output,
 };
 use crate::schema::{
-    ConfigSchema, Manifest, ManifestEntry, ManifestError, OutputConfig, ReloadPolicy, SaveMode,
-    SchemaId, SchemaLoadWarning, effective_auto_save_interval_ms, effective_pending_background,
+    ConfigSchema, Manifest, ManifestEntry, ManifestError, ReloadPolicy, SaveMode, SchemaId,
+    SchemaLoadWarning, effective_auto_save_interval_ms, effective_pending_background,
     effective_pending_text, effective_success_background, effective_success_text, expand_tilde,
     parse_color,
 };
@@ -334,33 +334,17 @@ impl SchemaSession {
             self.clear_all_dirty();
             return DoWriteOutcome::NoPath;
         };
-        let cfg = OutputConfig {
-            path: path.clone(),
-            create_parents: self
-                .schema
-                .output
-                .as_ref()
-                .map(|o| o.create_parents)
-                .unwrap_or(true),
-            save_mode: self
-                .schema
-                .output
-                .as_ref()
-                .map(|o| o.save_mode)
-                .unwrap_or_default(),
-            auto_save_interval_ms: self
-                .schema
-                .output
-                .as_ref()
-                .and_then(|o| o.auto_save_interval_ms),
-            reload_policy: self
-                .schema
-                .output
-                .as_ref()
-                .map(|o| o.reload_policy)
-                .unwrap_or_default(),
-        };
-        match write_output_from_cfg(&cfg, &self.schema, &self.state) {
+        // 直接调 write_output,不再构建一次性 OutputConfig(原代码为了传
+        // create_parents 而拼一个完整 OutputConfig 再丢掉,4 次 schema.output
+        // map/unwrap_or 在每帧调用时浪费)。save_mode / auto_save_interval_ms
+        // / reload_policy 在构造期已固化到 schema.output,无需再次读取。
+        let create_parents = self
+            .schema
+            .output
+            .as_ref()
+            .map(|o| o.create_parents)
+            .unwrap_or(true);
+        match write_output(&path, &self.schema, &self.state, create_parents) {
             Ok(()) => {
                 self.clear_all_dirty();
                 self.last_write = Instant::now();
@@ -1496,8 +1480,10 @@ impl ConfigApp {
             });
             return;
         }
-        // 只读快照(用于顶部两行 + reveal 按钮 enable 状态)
-        let (source_label, output_text, output_set, configs_empty) = {
+        // 一次性快照:把同一帧内所需的所有只读 session 字段(包括 ui hide 三态)
+        // 收集到一个 tuple,避免 4 次 self.active_or_legacy_session() 重复查询。
+        let (source_label, output_text, output_set, configs_empty,
+             hide_schema_path, hide_output_path, hide_show_in_finder_button) = {
             let s = self.sessions.get(&id).expect("checked above");
             (
                 s.source.label(),
@@ -1507,22 +1493,11 @@ impl ConfigApp {
                 },
                 s.output_path.is_some(),
                 s.schema.configs.is_empty(),
+                crate::schema::ui_hide_schema_path(&s.schema),
+                crate::schema::ui_hide_output_path(&s.schema),
+                crate::schema::ui_hide_show_in_finder_button(&s.schema),
             )
         };
-
-        // 顶部"来源 + 输出"区域:每个元素独立由 schema.ui 的 hide_* 控制.
-        let hide_schema_path = self
-            .active_or_legacy_session()
-            .map(|s| crate::schema::ui_hide_schema_path(&s.schema))
-            .unwrap_or(false);
-        let hide_output_path = self
-            .active_or_legacy_session()
-            .map(|s| crate::schema::ui_hide_output_path(&s.schema))
-            .unwrap_or(false);
-        let hide_show_in_finder_button = self
-            .active_or_legacy_session()
-            .map(|s| crate::schema::ui_hide_show_in_finder_button(&s.schema))
-            .unwrap_or(false);
 
         if !hide_schema_path {
             ui.horizontal(|ui| {

@@ -22,7 +22,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher, recommended_watcher};
 
@@ -55,10 +55,15 @@ pub struct WatcherHub {
     rx: Receiver<notify::Result<Event>>,
     /// 已注册路径 → target.事件来时从这里查 target.
     watched: HashMap<PathBuf, WatchTarget>,
-    /// 累计待 drain 的事件(per path 合并).
+    /// 累计待 drain 的事件(per path 合并)。
     pending: HashMap<PathBuf, WatchTarget>,
     /// true → empty 模式:`watch`/`unwatch` 一律返回 Err,不创建平台句柄。
     _empty: bool,
+    /// 每条路径最近一次被推到 pending 的时间，用于 `with_debounce_window` 实际去重。
+    /// Duration::ZERO = 不去重（默认行为）。
+    _debounce: Duration,
+    /// 各 path 上一次 enter pending 的 Instant，配合 _debounce 做事件合并。
+    _last_event: HashMap<PathBuf, Instant>,
 }
 
 impl WatcherHub {
@@ -100,13 +105,19 @@ impl WatcherHub {
             watched: HashMap::new(),
             pending: HashMap::new(),
             _empty: true,
+            _debounce: Duration::ZERO,
+            _last_event: HashMap::new(),
         }
     }
 
 
-    /// 创建一个允许指定最小事件间隔的 hub.`debounce_window > 0` 会过滤掉窗口内同一路径的
-    /// 重复事件(vim / 编辑器 atomic save 风暴防护).
-    pub fn with_debounce_window(_debounce_window: Duration) -> Result<Self, String> {
+    /// 创建一个允许指定最小事件间隔的 hub。
+    /// `debounce_window > 0` 会过滤掉同一路径在窗口内(自上次进 pending 起)的重复事件,
+    /// 用于 vim / 编辑器 atomic save 风暴防护。
+    ///
+    /// 真正的去重发生在 `drain()`:event path 在 `_last_event[path]` 之后 < debounce 时跳过,
+    /// 而不是直接 push 进 `pending`。Duration::ZERO = 不去重(默认)。
+    pub fn with_debounce_window(debounce_window: Duration) -> Result<Self, String> {
         let (tx, rx) = mpsc::channel();
         let _watcher = recommended_watcher(tx).map_err(|e| format!("创建文件系统 watcher 失败:{e}"))?;
         Ok(Self {
@@ -115,6 +126,8 @@ impl WatcherHub {
             watched: HashMap::new(),
             pending: HashMap::new(),
             _empty: false,
+            _debounce: debounce_window,
+            _last_event: HashMap::new(),
         })
     }
 
@@ -154,16 +167,32 @@ impl WatcherHub {
     /// 同一路径即使被多源触发,只产生一个事件.
     pub fn drain(&mut self) -> Vec<WatcherEvent> {
         // 阶段 1:把所有 pending 在 receiver 上拔出来,按路径去重合并到 self.pending
-        while let Ok(res) = self.rx.try_recv() {
-            if let Ok(ev) = res {
-                for path in &ev.paths {
-                    let pb = path.to_path_buf();
-                    // 路径可能是被 watch 的祖父/孙级:向上 / 向下走一步就能命中
-                    let resolved = self.resolve_watched(&pb);
-                    if let Some(target) = resolved {
-                        self.pending.insert(pb, target);
-                    }
+        // — `DRAIN_BUDGET` 限制单帧最多消化 256 个事件,避免一次性 atomic save
+        // 风暴(macOS FSEvents / notify 后台推送快于 UI 帧率时)抢占整帧。
+        const DRAIN_BUDGET: usize = 256;
+        let mut count = 0;
+        while count < DRAIN_BUDGET {
+            count += 1;
+            let res = match self.rx.try_recv() {
+                Ok(r) => r,
+                Err(_) => break,
+            };
+            let Ok(ev) = res else { continue };
+            for path in &ev.paths {
+                let pb = path.to_path_buf();
+                // 路径可能是被 watch 的祖父/孙级:向上 / 向下走一步就能命中
+                let Some(target) = self.resolve_watched(&pb) else {
+                    continue;
+                };
+                // per-path debounce:窗口内重复事件不进入 pending。
+                if !self._debounce.is_zero()
+                    && let Some(last) = self._last_event.get(&pb)
+                    && last.elapsed() < self._debounce
+                {
+                    continue;
                 }
+                self._last_event.insert(pb.clone(), Instant::now());
+                self.pending.insert(pb, target);
             }
         }
         // 阶段 2:把 self.pending 翻译成 WatcherEvent 后清空
