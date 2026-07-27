@@ -558,8 +558,7 @@ pub fn validate_window(w: Option<WindowConfig>) -> WindowConfig {
 /// 展开 `~` 和 `~/...` 为 home 目录.
 /// 找不到 home 时回退原 path.`~user/...`(指定其他用户)不支持.
 pub fn expand_tilde(path: &std::path::Path) -> std::path::PathBuf {
-    use directories::UserDirs;
-    let home = UserDirs::new().map(|u| u.home_dir().to_path_buf());
+    let home = dirs::home_dir();
     let s = path.to_string_lossy();
     if s == "~" {
         return home.unwrap_or_else(|| path.to_path_buf());

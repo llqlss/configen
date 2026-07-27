@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result};
-use directories::UserDirs;
+
 
 use crate::schema::{
     ConfigSchema, ItemAction, MANIFEST_VERSION, Manifest, ManifestError, OutputConfig,
@@ -48,7 +48,7 @@ pub fn locate_legacy_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
         }
     }
 
-    if let Some(home) = UserDirs::new().map(|u| u.home_dir().to_path_buf()) {
+    if let Some(home) = dirs::home_dir() {
         let pb = home.join("configen").join("schema.json");
         tried.push(pb.clone());
         if pb.is_file() {
@@ -85,7 +85,7 @@ pub fn default_manifest_paths() -> Vec<PathBuf> {
     {
         paths.push(dir.join("manifest.json"));
     }
-    if let Some(home) = directories::UserDirs::new().map(|u| u.home_dir().to_path_buf()) {
+    if let Some(home) = dirs::home_dir() {
         paths.push(home.join("configen").join("manifest.json"));
     }
     paths
@@ -641,7 +641,7 @@ pub struct PostSaveSummary {
 /// post_save 日志根目录: `$HOME/.configen/logs/post_save/`.
 /// 统一位置便于跨平台定位和文档说明.
 pub fn log_dir() -> Option<PathBuf> {
-    let home = UserDirs::new()?.home_dir().to_path_buf();
+    let home = dirs::home_dir()?;
     Some(home.join(".configen").join("logs").join("post_save"))
 }
 
@@ -927,9 +927,7 @@ mod manifest_io_tests {
         let cwd = std::env::current_dir().unwrap();
         let exe = std::env::current_exe().unwrap();
         let exe_dir = exe.parent().unwrap().to_path_buf();
-        let home = UserDirs::new()
-            .map(|u| u.home_dir().to_path_buf())
-            .expect("UserDirs");
+        let home = dirs::home_dir().expect("dirs::home_dir");
 
         let expected_cwd = cwd.join("manifest.json");
         let expected_exe = exe_dir.join("manifest.json");

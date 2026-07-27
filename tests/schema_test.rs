@@ -159,9 +159,7 @@ fn empty_configs_is_legal() {
 #[test]
 fn expand_tilde_resolves_home() {
     use std::path::Path;
-    let home = directories::UserDirs::new()
-        .map(|u| u.home_dir().to_path_buf())
-        .expect("home dir should exist on this machine");
+    let home = dirs::home_dir().expect("home dir should exist on this machine");
     let expanded = configen::schema::expand_tilde(Path::new("~/Desktop/foo.json"));
     assert_eq!(expanded, home.join("Desktop/foo.json"));
 }
@@ -169,7 +167,7 @@ fn expand_tilde_resolves_home() {
 #[test]
 fn expand_tilde_alone_resolves_home() {
     use std::path::Path;
-    if let Some(home) = directories::UserDirs::new().map(|u| u.home_dir().to_path_buf()) {
+    if let Some(home) = dirs::home_dir() {
         let expanded = configen::schema::expand_tilde(Path::new("~"));
         assert_eq!(expanded, home);
     }
@@ -196,9 +194,7 @@ fn output_path_with_tilde_is_expanded() {
     let raw = r#"{"output":{"path":"~/foo.json"},"configs":[]}"#;
     let s = parse_schema(raw);
     let out = s.output.expect("output should be set");
-    let home = directories::UserDirs::new()
-        .map(|u| u.home_dir().to_path_buf())
-        .unwrap();
+    let home = dirs::home_dir().unwrap();
     assert_eq!(out.path, home.join("foo.json"));
 }
 

@@ -20,13 +20,15 @@ egui = "0.35"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.150", features = ["preserve_order"] }
 rfd = "0.17"
-directories = "6"
 anyhow = "1.0.103"
 thiserror = "2"
 # font-kit 在直接字体路径不可用时提供跨平台系统字体发现.
 font-kit = "0.14.3"
 # 只启用本地时间格式化所需功能,减少无关依赖.
 time = { version = "0.3", default-features = false, features = ["formatting", "macros", "local-offset"] }
+# dir paths (e.g. $HOME) — dirs 是 directories 的活跃维护后继,提供 dir-only API。
+# 之前用 directories::UserDirs::new() 在 macOS 上需要更高的初始化成本,dirs::home_dir() 一行即可。
+dirs = "6"
 # 用于稳定 manifest / open_tabs 的有序容器,保持 manifest 声明顺序与用户预期一致.
 indexmap = { version = "2", features = ["serde"] }
 # 文件系统 watcher. 跨平台 FS 事件 (macOS FSEvents / Linux inotify / Windows ReadDirectoryChangesW).
