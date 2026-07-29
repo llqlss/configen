@@ -108,6 +108,10 @@ pub struct ConfigApp {
     pub last_repaint_at: Instant,
     /// mtime 轮询节流:跨 session 共享一次 stat 频率.
     pub last_global_schema_check: Instant,
+    /// 与 `last_global_schema_check` 同节流窗口(5s),但独立计时:
+    /// 防止 `check_schema_reload_all_sessions` 每 5s 重置时间戳,
+    /// 抢走 `check_output_reload_all_sessions` 的 mtime 比对窗口.
+    pub last_global_output_check: Instant,
     /// 后台加载 CJK 字体的句柄(启动期异步,update() 开头 poll)
     pub cjk_loader: CjkFontLoader,
     /// post_save 错误历史(最近 N 条).状态栏右侧红点 + 错误窗口都从这里读.
@@ -571,6 +575,7 @@ impl ConfigApp {
             theme_applied: false,
             last_repaint_at: Instant::now(),
             last_global_schema_check: Instant::now(),
+            last_global_output_check: Instant::now(),
             cjk_loader,
             post_save_errors: std::collections::VecDeque::new(),
             show_post_save_errors_window: false,
@@ -580,7 +585,8 @@ impl ConfigApp {
             pending_viewport_cmds: Vec::new(),
             // 失败一律走 empty():不创建 notify 后台线程,所有 watch/unwatch 返回 Err,
             // 但 UI 的 5s mtime 兜底轮询仍能 reload schema.
-            watcher: WatcherHub::empty(),
+            // 尝试走真正的 WatcherHub::new() (启动 notify 后台线程); 仅当 notify 完全不可用时才退化到 empty() 降级模式.
+            watcher: WatcherHub::new().unwrap_or_else(|_| WatcherHub::empty()),
             pending_external_changes: std::collections::HashMap::new(),
             // manifest 模式构造时其他阶段已先并行填好;只有 struct_init 真正串行写入.
             startup_timings: *timings,
@@ -638,6 +644,7 @@ impl ConfigApp {
             theme_applied: false,
             last_repaint_at: Instant::now(),
             last_global_schema_check: Instant::now(),
+            last_global_output_check: Instant::now(),
             cjk_loader,
             post_save_errors: std::collections::VecDeque::new(),
             show_post_save_errors_window: false,
@@ -647,7 +654,8 @@ impl ConfigApp {
             pending_viewport_cmds: Vec::new(),
             // 失败一律走 empty():不创建 notify 后台线程,所有 watch/unwatch 返回 Err,
             // 但 UI 的 5s mtime 兜底轮询仍能 reload schema.
-            watcher: WatcherHub::empty(),
+            // 尝试走真正的 WatcherHub::new() (启动 notify 后台线程); 仅当 notify 完全不可用时才退化到 empty() 降级模式.
+            watcher: WatcherHub::new().unwrap_or_else(|_| WatcherHub::empty()),
             pending_external_changes: std::collections::HashMap::new(),
             startup_timings: *timings,
         };
@@ -1350,6 +1358,7 @@ impl ConfigApp {
             theme_applied: true,
             last_repaint_at: Instant::now(),
             last_global_schema_check: Instant::now(),
+            last_global_output_check: Instant::now(),
             cjk_loader: CjkFontLoader::done(),
             post_save_errors: std::collections::VecDeque::new(),
             show_post_save_errors_window: false,
@@ -1359,7 +1368,8 @@ impl ConfigApp {
             pending_viewport_cmds: Vec::new(),
             // 失败一律走 empty():不创建 notify 后台线程,所有 watch/unwatch 返回 Err,
             // 但 UI 的 5s mtime 兜底轮询仍能 reload schema.
-            watcher: WatcherHub::empty(),
+            // 尝试走真正的 WatcherHub::new() (启动 notify 后台线程); 仅当 notify 完全不可用时才退化到 empty() 降级模式.
+            watcher: WatcherHub::new().unwrap_or_else(|_| WatcherHub::empty()),
             pending_external_changes: std::collections::HashMap::new(),
             startup_timings: StartupTimings::default(),
         }
@@ -1562,7 +1572,8 @@ impl ConfigApp {
     /// 跨 sessions 检查所有已 open session 的 schema mtime.
     /// 节流周期由 `last_global_schema_check` 控制(顶层共享),
     /// 避免 N session 同时 fs::metadata.
-    fn check_schema_reload_all_sessions(&mut self) {
+    #[doc(hidden)]
+    pub fn check_schema_reload_all_sessions(&mut self) {
         if self.last_global_schema_check.elapsed() < Duration::from_secs(5) {
             return;
         }
@@ -1618,14 +1629,20 @@ impl ConfigApp {
         }
     }
 
-    /// 与 `check_schema_reload_all_sessions` 同节流窗口,对 output 文件做 mtime 比对.
+    /// 对 output 文件做 mtime 比对,5s 兜底轮询.
     /// 兜底场景:notify 在 sandbox / 网络 FS / 启动竞态下漏事件时,这里仍然能在 5s
     /// 内恢复对 output 反向修改的检测.
-    fn check_output_reload_all_sessions(&mut self) {
-        if self.last_global_schema_check.elapsed() < Duration::from_secs(5) {
+    ///
+    /// 使用独立的 `last_global_output_check` 时间戳,**不与 schema check 共享** —
+    /// 之前共用 `last_global_schema_check` 时, `check_schema_reload_all_sessions` 每 5s
+    /// 都会重置时间戳, 抢走 output check 的 5s 窗口, 让兜底轮询永远进不去 mtime 比对.
+    #[doc(hidden)]
+    pub fn check_output_reload_all_sessions(&mut self) {
+        if self.last_global_output_check.elapsed() < Duration::from_secs(5) {
             return;
         }
-        // 注意这里不复用上一次的 throttle 时间戳 — 已被 schema polling 重置.
+        // 进入 mtime 比对前重新打点 — 独立 throttle, 不被 schema check 重置.
+        self.last_global_output_check = Instant::now();
         let mut to_reload: Vec<(String, PathBuf)> = Vec::new();
         for (id, s) in self.sessions.iter() {
             // 只对 reload_policy=OnChange 的 session 做兜底.
