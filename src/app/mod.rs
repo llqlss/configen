@@ -29,7 +29,8 @@ pub fn theme_is_dark(schema: &ConfigSchema) -> bool {
 use crate::state::{AppState, UndoStack};
 use crate::ui::render_item;
 
-const TOAST_DURATION: Duration = Duration::from_secs(3);
+/// 顶层 toast 屏幕停留时长(常驻错误 toast 由 `persistent=true` 单独标记,不受此限制).
+pub const TOAST_DURATION: Duration = Duration::from_secs(3);
 
 /// 状态栏右侧"错误历史"小红点保留的最大错误条数
 /// 实时保存默认最小间隔:避免 DragValue 拖动时每帧 IO.
@@ -876,6 +877,8 @@ impl ConfigApp {
                     true
                 } else {
                     self.pending_external_changes.insert(id.clone(), canonical);
+                    // 直接覆盖而非 show_toast():output 变更通知需要抢在 persistent 错误 toast 之上展示,
+                    // 避免用户漏掉 schema 反向 reload.
                     self.toast = Some(crate::app::Toast {
                         text: "output 被外部修改,本地编辑待确认".into(),
                         kind: crate::app::ToastKind::Info,
@@ -1060,10 +1063,9 @@ impl ConfigApp {
             s.force_flush_now();
             s.last_save_error.clone()
         };
-        if last_err.is_none() {
-            notifications::show_toast(self, "已应用修改", ToastKind::Success);
-        } else if let Some(err) = last_err {
-            notifications::show_toast_error(self, format!("保存失败:{err}"));
+        match last_err {
+            None => notifications::show_toast(self, "已应用修改", ToastKind::Success),
+            Some(err) => notifications::show_toast_error(self, format!("保存失败:{err}")),
         }
     }
     pub fn open_dialog(&mut self) {
@@ -1161,11 +1163,19 @@ impl ConfigApp {
 
     pub fn poll_action_clicks(&mut self, ctx: &egui::Context) {
         let id = egui::Id::new(crate::ui::ACTION_CLICK_KEY);
-        let pending: Vec<(String, usize)> = ctx.memory(|m| m.data.get_temp(id).unwrap_or_default());
-        if pending.is_empty() {
+        // 先看一眼是否有 pending:这里 get_temp 会克隆 Vec,但只在非空路径才付出代价.
+        let has_pending = ctx.memory(|m| {
+            m.data
+                .get_temp::<Vec<(String, usize)>>(id)
+                .is_some_and(|v| !v.is_empty())
+        });
+        if !has_pending {
             return;
         }
-        ctx.memory_mut(|m| m.data.remove::<Vec<(String, usize)>>(id));
+        // remove_temp 取代之前的 remove + unwrap_or_default,省掉一次 Option 包装.
+        let pending: Vec<(String, usize)> = ctx
+            .memory_mut(|m| m.data.remove_temp(id))
+            .unwrap_or_default();
         for (item_key, action_idx) in pending {
             self.run_action(&item_key, action_idx);
         }
@@ -1532,14 +1542,16 @@ impl ConfigApp {
             });
         }
 
-        // 配置项区:再次拿 mut borrow,在 callback 内调用 ui
+        // 配置项区:再次拿 mut borrow,在 callback 内调用 ui.
+        // 直接 iter configs.items(),无需先 collect 到 Vec(原版 collect 是为绕过
+        // render_item callback 持有 mut borrow 时再次 self.sessions.get_mut 的假冲突,
+        // 但 iter 本就是不可变借用,直接拿来迭代即可).
         egui::ScrollArea::vertical().show(ui, |ui| {
             let s_ref: &mut SchemaSession = self.sessions.get_mut(&id).expect("checked above");
             if configs_empty {
                 ui.weak("暂无配置项");
             } else {
-                let items: Vec<_> = s_ref.schema.configs.iter().collect();
-                for item in items {
+                for item in &s_ref.schema.configs {
                     render_item(ui, &mut s_ref.state, &mut s_ref.undo_stack, item);
                 }
             }
@@ -1574,20 +1586,21 @@ impl ConfigApp {
     /// 避免 N session 同时 fs::metadata.
     #[doc(hidden)]
     pub fn check_schema_reload_all_sessions(&mut self) {
-        if self.last_global_schema_check.elapsed() < Duration::from_secs(5) {
+        if self.last_global_schema_check.elapsed() < repaint::SCHEMA_CHECK_INTERVAL {
             return;
         }
         self.last_global_schema_check = Instant::now();
 
         // Phase 1:收集 (id, path) 对每个 File source session(单 immutable borrow)
-        let mut targets: Vec<(String, std::path::PathBuf)> = Vec::new();
+        // 预分配 sessions 容量,大多数都不会进入 targets.
+        let mut targets: Vec<(String, std::path::PathBuf)> = Vec::with_capacity(self.sessions.len());
         for (id, s) in self.sessions.iter() {
             if let SchemaSource::File(p) = &s.source {
                 targets.push((id.clone(), p.clone()));
             }
         }
         // Phase 2:检查 mtime(独立 IO)
-        let mut to_reload: Vec<(String, std::path::PathBuf)> = Vec::new();
+        let mut to_reload: Vec<(String, std::path::PathBuf)> = Vec::with_capacity(targets.len());
         for (id, path) in targets {
             let cur = match crate::io::read_mtime(&path) {
                 Some(t) => t,
@@ -1602,7 +1615,7 @@ impl ConfigApp {
             return;
         }
         // Phase 3:重载(独立可处理失败)
-        let mut reloaded: Vec<String> = Vec::new();
+        let mut reloaded: Vec<String> = Vec::with_capacity(to_reload.len());
         for (id, path) in to_reload {
             match std::fs::read_to_string(&path) {
                 Ok(raw) => {
@@ -1638,12 +1651,12 @@ impl ConfigApp {
     /// 都会重置时间戳, 抢走 output check 的 5s 窗口, 让兜底轮询永远进不去 mtime 比对.
     #[doc(hidden)]
     pub fn check_output_reload_all_sessions(&mut self) {
-        if self.last_global_output_check.elapsed() < Duration::from_secs(5) {
+        if self.last_global_output_check.elapsed() < repaint::SCHEMA_CHECK_INTERVAL {
             return;
         }
         // 进入 mtime 比对前重新打点 — 独立 throttle, 不被 schema check 重置.
         self.last_global_output_check = Instant::now();
-        let mut to_reload: Vec<(String, PathBuf)> = Vec::new();
+        let mut to_reload: Vec<(String, PathBuf)> = Vec::with_capacity(self.sessions.len());
         for (id, s) in self.sessions.iter() {
             // 只对 reload_policy=OnChange 的 session 做兜底.
             let policy = s

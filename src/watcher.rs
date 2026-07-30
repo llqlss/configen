@@ -81,24 +81,20 @@ impl WatcherHub {
     /// (tx 已 drop,handler 永不触发);`watch()` 由 `_empty` 标志先 gate 一次返回 Err,
     /// 平台 watcher 不会被注册(避免不存在的 path 报错)。
     pub fn empty() -> Self {
-        // EventHandler impl Sender<Result<Event>>.先造 channel,把 tx 喂给 watcher,
-        // 立刻 drop rx → 写入端无消费者,handler 不实际做任何处理。
+        // 复用一对 channel:tx 喂给 watcher,rx 留作 self.rx.
+        // empty 模式下 `watch()` 被 `_empty` 拦截,watcher 不会真的注册任何路径,
+        // 即便后台线程触发也只会拿到 Disconnected 或 Empty,drain 循环 0 迭代.
         let (tx, rx) = mpsc::channel();
-        drop(rx);
         let _watcher = match recommended_watcher(tx) {
             Ok(w) => w,
             Err(_) => {
                 // 极端情况:notify 在当前平台完全不可用。`_empty` 已门控 watch/unwatch,
-                // 这里重试一次(recommended_watcher 内部用同样的 API)。
-                let (tx, rx) = mpsc::channel();
-                drop(rx);
+                // 这里重试一次并丢弃本分支的 rx(recommended_watcher 不消费 rx).
+                let (tx, _) = mpsc::channel();
                 recommended_watcher(tx)
                     .unwrap_or_else(|_| panic!("notify::recommended_watcher 在已支持平台上不应失败"))
             }
         };
-        // 单独的 drop-only receiver:`drain()` 在 while let Ok(...) 处永远 0 迭代。
-        let (_tx, rx) = mpsc::channel();
-        drop(_tx);
         Self {
             _watcher,
             rx,
@@ -179,11 +175,12 @@ impl WatcherHub {
             };
             let Ok(ev) = res else { continue };
             for path in &ev.paths {
-                let pb = path.to_path_buf();
-                // 路径可能是被 watch 的祖父/孙级:向上 / 向下走一步就能命中
-                let Some(target) = self.resolve_watched(&pb) else {
+                // 先 resolve_watched (借用 path) 再分配 PathBuf.
+                // resolve_watched 返回 None 表示此路径不在 watched 表里,跳过.
+                let Some(target) = self.resolve_watched(path) else {
                     continue;
                 };
+                let pb = path.to_path_buf();
                 // per-path debounce:窗口内重复事件不进入 pending。
                 if !self._debounce.is_zero()
                     && let Some(last) = self._last_event.get(&pb)

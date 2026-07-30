@@ -36,13 +36,13 @@ fn render_tab(app: &mut ConfigApp, ui: &mut egui::Ui, id: &str) {
         .get(id)
         .map(|s| s.dirty || s.manual_pending)
         .unwrap_or(false);
-    let title = entry.name.clone();
+    // 直接借用 entry.name,不再 .clone() 一份 `title` 中间变量.
     let label = if dirty {
-        format!("● {title}")
+        format!("● {}", entry.name)
     } else {
-        title.clone()
+        entry.name.clone()
     };
-    let close_hint = format!("关闭 {title}");
+    let close_hint = format!("关闭 {}", entry.name);
 
     let resp = ui.selectable_label(active, label);
     if resp.clicked() {

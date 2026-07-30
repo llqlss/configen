@@ -27,6 +27,14 @@ pub const SCHEMA_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 /// in-flight / 字体未就绪时的短轮询间隔.
 pub const FAST_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
+/// 把 `d` 与 `next` 取 min 后写回.纯函数式的"考虑"操作,3 处聚合策略共用.
+fn consider_min(next: &mut Option<Duration>, d: Duration) {
+    match next {
+        Some(prev) => *prev = (*prev).min(d),
+        None => *next = Some(d),
+    }
+}
+
 /// 纯函数:综合各路"时间依赖"信号,给出下一次唤醒时机.
 /// 所有参数都来自调用方的当前状态,函数本身无副作用,便于单测覆盖分支.
 ///
@@ -55,31 +63,25 @@ pub fn compute_repaint_strategy(
         return Some(FAST_POLL_INTERVAL);
     }
     let mut next: Option<Duration> = None;
-    let mut consider = |d: Duration| {
-        next = Some(match next {
-            Some(prev) => prev.min(d),
-            None => d,
-        });
-    };
     // 固定间隔已过期 → 必须立即唤醒(优先级高于 toast/dirty/schema).
     // 已到期后下一帧 ui() 会更新 last_repaint_at,interval 重新开始计时.
     if let Some(interval) = fixed_interval {
         if last_repaint_elapsed >= interval {
             return Some(Duration::ZERO);
         }
-        consider(interval - last_repaint_elapsed);
+        consider_min(&mut next, interval - last_repaint_elapsed);
     }
     if let Some((persistent, shown_elapsed)) = toast
         && !persistent
     {
-        consider(TOAST_DURATION.saturating_sub(shown_elapsed));
+        consider_min(&mut next, TOAST_DURATION.saturating_sub(shown_elapsed));
     }
     if dirty && last_write_elapsed < debounce {
-        consider(debounce - last_write_elapsed);
+        consider_min(&mut next, debounce - last_write_elapsed);
     } else if dirty {
         return Some(Duration::ZERO);
     }
-    consider(SCHEMA_CHECK_INTERVAL.saturating_sub(last_schema_check_elapsed));
+    consider_min(&mut next, SCHEMA_CHECK_INTERVAL.saturating_sub(last_schema_check_elapsed));
     next
 }
 
@@ -87,25 +89,15 @@ pub fn compute_repaint_strategy(
 /// 多 session 模式下,调用方遍历所有 session 取 min.
 fn single_session_repaint_strategy(s: &SchemaSession) -> Option<Duration> {
     let mut next: Option<Duration> = None;
-    let mut consider = |d: Duration| {
-        next = Some(match next {
-            Some(prev) => prev.min(d),
-            None => d,
-        });
-    };
     if s.post_save_task_pending {
-        consider(FAST_POLL_INTERVAL);
+        consider_min(&mut next, FAST_POLL_INTERVAL);
     }
     if s.dirty && s.last_write.elapsed() < s.write_debounce() {
-        consider(s.write_debounce() - s.last_write.elapsed());
+        consider_min(&mut next, s.write_debounce() - s.last_write.elapsed());
     } else if s.dirty {
         return Some(Duration::ZERO);
     }
-    // session 内不去管全局 toast / 字体 —— 由 compute_next_repaint 顶层处理.
-    consider(SCHEMA_CHECK_INTERVAL.saturating_sub(
-        // 这里故意用 0 作 placeholder,因为 mtime 节流由顶层统一节流.
-        Duration::ZERO,
-    ));
+    // session 内不去管全局 toast / 字体 / schema mtime 节流 —— 均由 compute_next_repaint 顶层处理.
     next
 }
 
@@ -120,23 +112,17 @@ pub fn compute_next_repaint(app: &ConfigApp) -> Option<Duration> {
         return Some(FAST_POLL_INTERVAL);
     }
     let mut next: Option<Duration> = None;
-    let mut consider = |d: Duration| {
-        next = Some(match next {
-            Some(prev) => prev.min(d),
-            None => d,
-        });
-    };
     // 取最早需要醒来的任意 session
     for s in app.sessions.values() {
         if let Some(d) = single_session_repaint_strategy(s) {
-            consider(d);
+            consider_min(&mut next, d);
         }
     }
     // 顶层 toast
     if let Some(t) = &app.toast
         && !t.persistent
     {
-        consider(TOAST_DURATION.saturating_sub(t.shown_at.elapsed()));
+        consider_min(&mut next, TOAST_DURATION.saturating_sub(t.shown_at.elapsed()));
     }
     // 顶层 fixed interval
     let active_schema = app.active_session().map(|s| s.schema.clone());
@@ -148,11 +134,11 @@ pub fn compute_next_repaint(app: &ConfigApp) -> Option<Duration> {
             if app.last_repaint_at.elapsed() >= interval {
                 return Some(Duration::ZERO);
             }
-            consider(interval - app.last_repaint_at.elapsed());
+            consider_min(&mut next, interval - app.last_repaint_at.elapsed());
         }
     }
     // 全局 mtime 检查节流(跨 session 共享一次)
-    consider(SCHEMA_CHECK_INTERVAL.saturating_sub(app.last_global_schema_check.elapsed()));
+    consider_min(&mut next, SCHEMA_CHECK_INTERVAL.saturating_sub(app.last_global_schema_check.elapsed()));
     next
 }
 

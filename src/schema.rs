@@ -485,7 +485,8 @@ fn validate_string_enum(item: &ConfigItem) -> Result<(), ValidationError> {
     if !item.default.is_string() {
         return Err(ValidationError::TypeMismatch { ty: item.r#type });
     }
-    let unique: std::collections::HashSet<&String> = opts.iter().collect();
+    // HashSet<&str> 而非 &String:借用字符串内容,无需把 String 包装成 &String.
+    let unique: std::collections::HashSet<&str> = opts.iter().map(String::as_str).collect();
     if unique.len() != opts.len() {
         return Err(ValidationError::DuplicateOptions);
     }
@@ -588,15 +589,18 @@ pub const MAX_AUTO_SAVE_INTERVAL_MS: u64 = 60_000;
 /// 固定重绘间隔最大允许值(1 小时).超过视为非法 → 静默回退 None(不重绘).
 pub const MAX_REPAINT_INTERVAL_MS: u64 = 3_600_000;
 
+/// `Option<u64>` 在 `[1, max]` 范围内返回 Some(n),否则返回 None.
+/// 用于 repaint_interval 这类"越界静默禁用"语义(区别于 `clamp_ms` 的 clamp).
+fn in_range_or_none(ms: Option<u64>, max: u64) -> Option<u64> {
+    ms.filter(|n| (1..=max).contains(n))
+}
+
 /// 校验 `repaint_interval_ms`:
 /// - `None` 或 `Some(0)` → 返回 `None`,禁用固定重绘.
 /// - `Some(n)` 范围 [1, MAX_REPAINT_INTERVAL_MS] → 原样返回.
 /// - 越界 → 返回 `None`(静默禁用,不报错).
 pub fn validate_repaint_interval(ms: Option<u64>) -> Option<u64> {
-    match ms {
-        Some(n) if (1..=MAX_REPAINT_INTERVAL_MS).contains(&n) => Some(n),
-        _ => None,
-    }
+    in_range_or_none(ms, MAX_REPAINT_INTERVAL_MS)
 }
 
 /// 取 schema 配置的固定重绘间隔(已校验/归一化),None = 不做固定重绘.
@@ -650,8 +654,7 @@ pub fn effective_repaint_with_manifest(
     schema: &ConfigSchema,
 ) -> Option<std::time::Duration> {
     if let Some(m) = manifest
-        && let Some(n) = m.repaint_interval_ms
-        && (1..=MAX_REPAINT_INTERVAL_MS).contains(&n)
+        && let Some(n) = in_range_or_none(m.repaint_interval_ms, MAX_REPAINT_INTERVAL_MS)
     {
         return Some(std::time::Duration::from_millis(n));
     }
@@ -715,11 +718,11 @@ pub fn validate_post_save(p: Option<PostSaveConfig>) -> Option<PostSaveConfig> {
     if commands.is_empty() {
         return None;
     }
-    let timeout_ms = match cfg.timeout_ms {
-        None | Some(0) => DEFAULT_POST_SAVE_TIMEOUT_MS,
-        Some(n) if n > MAX_POST_SAVE_TIMEOUT_MS => DEFAULT_POST_SAVE_TIMEOUT_MS,
-        Some(n) => n,
-    };
+    let timeout_ms = normalize_timeout_ms(
+        cfg.timeout_ms,
+        DEFAULT_POST_SAVE_TIMEOUT_MS,
+        MAX_POST_SAVE_TIMEOUT_MS,
+    );
     Some(PostSaveConfig {
         enabled: true,
         commands,
@@ -728,11 +731,28 @@ pub fn validate_post_save(p: Option<PostSaveConfig>) -> Option<PostSaveConfig> {
     })
 }
 
-/// 解析后的 post_save 单条命令超时.保证 >= 1,<= MAX_POST_SAVE_TIMEOUT_MS.
+/// 把 `Option<u64>` clamp 到 [1, max],缺省 = default.
+/// (此函数对"在范围外回退 default"的语义不适用 — 见 `normalize_timeout_ms`.)
+fn clamp_ms(ms: Option<u64>, default: u64, max: u64) -> u64 {
+    ms.unwrap_or(default).clamp(1, max)
+}
+
+/// 把 `Option<u64>` 归一化:None / 0 / > max 都视作"非法",返回 `default`;
+/// 1..=max 范围原样返回.用于 validate 路径(out-of-range → 静默回退 default).
+fn normalize_timeout_ms(ms: Option<u64>, default: u64, max: u64) -> u64 {
+    match ms {
+        Some(n) if (1..=max).contains(&n) => n,
+        _ => default,
+    }
+}
+
+/// 解析后的 post_save 单条命令超时(>= 1,<= MAX).
 pub fn effective_post_save_timeout_ms(p: &PostSaveConfig) -> u64 {
-    p.timeout_ms
-        .unwrap_or(DEFAULT_POST_SAVE_TIMEOUT_MS)
-        .clamp(1, MAX_POST_SAVE_TIMEOUT_MS)
+    clamp_ms(
+        p.timeout_ms,
+        DEFAULT_POST_SAVE_TIMEOUT_MS,
+        MAX_POST_SAVE_TIMEOUT_MS,
+    )
 }
 
 /// 校验并归一化 [`ConfigItem`] 的命令按钮列表.
@@ -747,10 +767,11 @@ pub fn validate_actions(actions: Option<Vec<ItemAction>>) -> Option<Vec<ItemActi
     let actions = actions?;
     let mut out: Vec<ItemAction> = Vec::with_capacity(actions.len());
     for mut a in actions {
-        if a.label.trim().is_empty() {
+        let trimmed_label = a.label.trim();
+        if trimmed_label.is_empty() {
             continue;
         }
-        a.label = a.label.trim().to_string();
+        a.label = trimmed_label.to_string();
         let commands: Vec<ShellCommand> = a
             .commands
             .into_iter()
@@ -760,21 +781,23 @@ pub fn validate_actions(actions: Option<Vec<ItemAction>>) -> Option<Vec<ItemActi
             continue;
         }
         a.commands = commands;
-        a.timeout_ms = match a.timeout_ms {
-            None | Some(0) => Some(DEFAULT_POST_SAVE_TIMEOUT_MS),
-            Some(n) if n > MAX_POST_SAVE_TIMEOUT_MS => Some(DEFAULT_POST_SAVE_TIMEOUT_MS),
-            Some(n) => Some(n),
-        };
+        a.timeout_ms = Some(normalize_timeout_ms(
+            a.timeout_ms,
+            DEFAULT_POST_SAVE_TIMEOUT_MS,
+            MAX_POST_SAVE_TIMEOUT_MS,
+        ));
         out.push(a);
     }
     if out.is_empty() { None } else { Some(out) }
 }
 
-/// 解析后的 item action 单条命令超时.保证 >= 1,<= MAX_POST_SAVE_TIMEOUT_MS.
+/// 解析后的 item action 单条命令超时.
 pub fn effective_item_action_timeout_ms(a: &ItemAction) -> u64 {
-    a.timeout_ms
-        .unwrap_or(DEFAULT_POST_SAVE_TIMEOUT_MS)
-        .clamp(1, MAX_POST_SAVE_TIMEOUT_MS)
+    clamp_ms(
+        a.timeout_ms,
+        DEFAULT_POST_SAVE_TIMEOUT_MS,
+        MAX_POST_SAVE_TIMEOUT_MS,
+    )
 }
 
 /// 点击瞬间 toast 默认背景色:浅蓝色,白字可读.
@@ -783,44 +806,41 @@ pub const DEFAULT_PENDING_BACKGROUND: &str = "#82B4E6";
 /// 区分动作触发的"已完成"和通用 Save 成功提示.
 pub const DEFAULT_SUCCESS_BACKGROUND: &str = "#4FA85F";
 
+/// 文本回退共用:`Option<&str>` 整体 trim 后非空返回该字符串的 owned 副本,
+/// 否则调 `fallback` 闭包构造默认值.
+fn trimmed_or_default<F: FnOnce() -> String>(s: Option<&str>, fallback: F) -> String {
+    s.map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(fallback)
+}
+
 /// 解析后的点击瞬间 toast 文案.空字符串回退默认.
 pub fn effective_pending_text(a: &ItemAction) -> String {
-    a.pending_text
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("正在执行: {}", a.label))
+    trimmed_or_default(a.pending_text.as_deref(), || {
+        format!("正在执行: {}", a.label)
+    })
 }
 
 /// 解析后的全部成功 toast 文案.空字符串回退默认.
 pub fn effective_success_text(a: &ItemAction) -> String {
-    a.success_text
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("已完成: {}", a.label))
+    trimmed_or_default(a.success_text.as_deref(), || {
+        format!("已完成: {}", a.label)
+    })
 }
 
 /// 解析后的点击瞬间 toast 背景色字符串.空字符串回退默认.
 pub fn effective_pending_background(a: &ItemAction) -> String {
-    a.pending_background
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(DEFAULT_PENDING_BACKGROUND)
-        .to_string()
+    trimmed_or_default(a.pending_background.as_deref(), || {
+        DEFAULT_PENDING_BACKGROUND.to_string()
+    })
 }
 
 /// 解析后的全部成功 toast 背景色字符串.空字符串回退默认.
 pub fn effective_success_background(a: &ItemAction) -> String {
-    a.success_background
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(DEFAULT_SUCCESS_BACKGROUND)
-        .to_string()
+    trimmed_or_default(a.success_background.as_deref(), || {
+        DEFAULT_SUCCESS_BACKGROUND.to_string()
+    })
 }
 
 /// 校验 OutputConfig;path 必须非空;同时展开 `~`.
@@ -831,11 +851,11 @@ pub fn validate_output(o: Option<OutputConfig>) -> Option<OutputConfig> {
         if cfg.path.as_os_str().is_empty() {
             return None;
         }
-        let interval = match cfg.auto_save_interval_ms {
-            None | Some(0) => DEFAULT_AUTO_SAVE_INTERVAL_MS,
-            Some(n) if n > MAX_AUTO_SAVE_INTERVAL_MS => DEFAULT_AUTO_SAVE_INTERVAL_MS,
-            Some(n) => n,
-        };
+        let interval = normalize_timeout_ms(
+            cfg.auto_save_interval_ms,
+            DEFAULT_AUTO_SAVE_INTERVAL_MS,
+            MAX_AUTO_SAVE_INTERVAL_MS,
+        );
         Some(OutputConfig {
             path: expand_tilde(&cfg.path),
             create_parents: cfg.create_parents,
@@ -848,9 +868,11 @@ pub fn validate_output(o: Option<OutputConfig>) -> Option<OutputConfig> {
 
 /// 解析后的自动保存间隔(毫秒).保证 >= 1,<= MAX_AUTO_SAVE_INTERVAL_MS.
 pub fn effective_auto_save_interval_ms(o: &OutputConfig) -> u64 {
-    o.auto_save_interval_ms
-        .unwrap_or(DEFAULT_AUTO_SAVE_INTERVAL_MS)
-        .clamp(1, MAX_AUTO_SAVE_INTERVAL_MS)
+    clamp_ms(
+        o.auto_save_interval_ms,
+        DEFAULT_AUTO_SAVE_INTERVAL_MS,
+        MAX_AUTO_SAVE_INTERVAL_MS,
+    )
 }
 
 /// Schema 加载/解析过程中的告警(用于 UI 弹窗).
@@ -961,18 +983,33 @@ pub fn parse_color(s: &str) -> Option<egui::Color32> {
     if s.is_empty() {
         return None;
     }
-    // 命名色
-    match s.to_ascii_lowercase().as_str() {
-        "red" => return Some(egui::Color32::from_rgb(220, 80, 80)),
-        "green" => return Some(egui::Color32::from_rgb(80, 180, 80)),
-        "blue" => return Some(egui::Color32::from_rgb(80, 140, 220)),
-        "yellow" => return Some(egui::Color32::from_rgb(220, 200, 60)),
-        "orange" => return Some(egui::Color32::from_rgb(230, 150, 50)),
-        "purple" => return Some(egui::Color32::from_rgb(160, 90, 200)),
-        "gray" | "grey" => return Some(egui::Color32::from_rgb(140, 140, 140)),
-        "black" => return Some(egui::Color32::BLACK),
-        "white" => return Some(egui::Color32::WHITE),
-        _ => {}
+    // 命名色:用 eq_ignore_ascii_case 避免 to_ascii_lowercase 每次分配新 String.
+    if s.eq_ignore_ascii_case("red") {
+        return Some(egui::Color32::from_rgb(220, 80, 80));
+    }
+    if s.eq_ignore_ascii_case("green") {
+        return Some(egui::Color32::from_rgb(80, 180, 80));
+    }
+    if s.eq_ignore_ascii_case("blue") {
+        return Some(egui::Color32::from_rgb(80, 140, 220));
+    }
+    if s.eq_ignore_ascii_case("yellow") {
+        return Some(egui::Color32::from_rgb(220, 200, 60));
+    }
+    if s.eq_ignore_ascii_case("orange") {
+        return Some(egui::Color32::from_rgb(230, 150, 50));
+    }
+    if s.eq_ignore_ascii_case("purple") {
+        return Some(egui::Color32::from_rgb(160, 90, 200));
+    }
+    if s.eq_ignore_ascii_case("gray") || s.eq_ignore_ascii_case("grey") {
+        return Some(egui::Color32::from_rgb(140, 140, 140));
+    }
+    if s.eq_ignore_ascii_case("black") {
+        return Some(egui::Color32::BLACK);
+    }
+    if s.eq_ignore_ascii_case("white") {
+        return Some(egui::Color32::WHITE);
     }
     // hex
     let hex = s.strip_prefix('#').unwrap_or(s);
@@ -1104,12 +1141,16 @@ impl Manifest {
         path.hash(&mut h);
         let raw = format!("{:x}", h.finish());
         // 用前 8 位十六进制足够避免冲突,加上 human-readable 名称便于调试.
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("schema");
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("schema");
         let n = name.unwrap_or(stem);
-        sanitize_id(&format!("{}-{}", sanitize_id(n), &raw[..8]))
+        let sanitized_n = sanitize_id(n);
+        // combine 后整串只含 [A-Za-z0-9_-](hex 段和分隔符都是 ASCII),所以可以省去
+        // 第二次 sanitize_id.直接 push 避免中间 format! 的额外分配.
+        let mut out = String::with_capacity(sanitized_n.len() + 1 + 8);
+        out.push_str(&sanitized_n);
+        out.push('-');
+        out.push_str(&raw[..8]);
+        out
     }
 
     /// 去重 id:同 id 已存在时追加 "-2" / "-3" …
@@ -1138,11 +1179,20 @@ fn sanitize_id(raw: &str) -> String {
             out.push('-');
         }
     }
-    let trimmed = out.trim_matches(|c| c == '-' || c == '_').to_string();
-    if trimmed.is_empty() {
+    // 找首个非 -/_ 字符位置,作为修剪起点.
+    // out 内只有 ASCII,所以 byte 索引 = char 索引.
+    let start = out.find(|c: char| c != '-' && c != '_').unwrap_or(out.len());
+    let end = out
+        .rfind(|c: char| c != '-' && c != '_')
+        .map(|i| i + 1)
+        .unwrap_or(0);
+    // 原地 drain + truncate,避免 trim_matches().to_string() 多一次分配.
+    let _ = out.drain(..start);
+    out.truncate(end);
+    if out.is_empty() {
         "schema".to_string()
     } else {
-        trimmed
+        out
     }
 }
 
