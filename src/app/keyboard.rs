@@ -20,12 +20,13 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
         } else if app.manifest_warning.is_some() {
             app.manifest_warning = None;
         } else if app.any_schema_load_warning() {
-            // dismiss 任一 session 的 schema_load_warning
-            for s in app.sessions.values_mut() {
-                if s.schema_load_warning.is_some() {
-                    s.schema_load_warning = None;
-                    break;
-                }
+            // dismiss 任一 session 的 schema_load_warning (find 一次定位+清空)
+            if let Some(s) = app
+                .sessions
+                .values_mut()
+                .find(|s| s.schema_load_warning.is_some())
+            {
+                s.schema_load_warning = None;
             }
         } else if app.show_help {
             app.show_help = false;
@@ -37,17 +38,16 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
     } else {
         egui::Modifiers::CTRL
     };
-    let undo_pressed = ctx.input(|i| {
-        i.key_pressed(egui::Key::Z) && i.modifiers.contains(cmd_or_ctrl) && !i.modifiers.shift
-    });
-    let redo_pressed = ctx.input(|i| {
-        i.key_pressed(egui::Key::Z) && i.modifiers.contains(cmd_or_ctrl) && i.modifiers.shift
-    });
-    let reset_all_pressed = ctx.input(|i| {
-        i.key_pressed(egui::Key::R) && i.modifiers.contains(cmd_or_ctrl) && i.modifiers.shift
-    });
-    let apply_pressed = ctx.input(|i| {
-        i.key_pressed(egui::Key::Enter) && i.modifiers.contains(cmd_or_ctrl) && !i.modifiers.shift
+    // 一次性读出所有快捷键状态,4 次 ctx.input() 合并为 1 次,
+    // 避免每帧多次穿过 input 状态机的 rwlock.
+    let (undo_pressed, redo_pressed, reset_all_pressed, apply_pressed) = ctx.input(|i| {
+        let ctrl = i.modifiers.contains(cmd_or_ctrl);
+        (
+            ctrl && i.key_pressed(egui::Key::Z) && !i.modifiers.shift,
+            ctrl && i.key_pressed(egui::Key::Z) && i.modifiers.shift,
+            ctrl && i.key_pressed(egui::Key::R) && i.modifiers.shift,
+            ctrl && i.key_pressed(egui::Key::Enter) && !i.modifiers.shift,
+        )
     });
     if apply_pressed && app.is_manual_mode() {
         app.apply_now();

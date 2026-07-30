@@ -4,6 +4,15 @@ use eframe::egui;
 
 use super::ConfigApp;
 
+/// 告警 / 错误弹窗的标题颜色:深色模式浅红,浅色模式深红.
+fn err_color(ui: &egui::Ui) -> egui::Color32 {
+    if ui.visuals().dark_mode {
+        egui::Color32::from_rgb(255, 150, 150)
+    } else {
+        egui::Color32::from_rgb(180, 30, 30)
+    }
+}
+
 /// 渲染 active session 的 schema 加载告警弹窗.
 pub fn render_schema_warning(app: &mut ConfigApp, ctx: &egui::Context) {
     // 找第一个有 warning 的 session
@@ -36,12 +45,7 @@ pub fn render_schema_warning(app: &mut ConfigApp, ctx: &egui::Context) {
         .show(ctx, |ui| {
             ui.vertical(|ui| {
                 ui.add_space(8.0);
-                let err_color = if ui.visuals().dark_mode {
-                    egui::Color32::from_rgb(255, 150, 150)
-                } else {
-                    egui::Color32::from_rgb(180, 30, 30)
-                };
-                ui.label(egui::RichText::new(&detail).color(err_color));
+                ui.label(egui::RichText::new(&detail).color(err_color(ui)));
                 if let Some(p) = &path_display {
                     ui.add_space(4.0);
                     ui.label(egui::RichText::new(p).weak());
@@ -81,12 +85,7 @@ pub fn render_manifest_warning(app: &mut ConfigApp, ctx: &egui::Context) {
         .show(ctx, |ui| {
             ui.vertical(|ui| {
                 ui.add_space(8.0);
-                let err_color = if ui.visuals().dark_mode {
-                    egui::Color32::from_rgb(255, 150, 150)
-                } else {
-                    egui::Color32::from_rgb(180, 30, 30)
-                };
-                ui.label(egui::RichText::new(&detail).color(err_color));
+                ui.label(egui::RichText::new(&detail).color(err_color(ui)));
                 ui.add_space(6.0);
                 ui.label(
                     egui::RichText::new(

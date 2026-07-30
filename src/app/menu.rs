@@ -9,34 +9,34 @@ use crate::io::SchemaSource;
 /// 渲染顶部菜单栏并处理点击事件.
 pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
     egui::MenuBar::new().ui(ui, |ui| {
+        // 先快照 active session 的少量只读字段,避免每个按钮都查一遍 HashMap.
+        // mut 操作仍走 active_or_legacy_session_mut.
+        let snapshot = app.active_or_legacy_session().map(|s| {
+            (
+                !crate::schema::ui_hide_open_button(&s.schema),
+                matches!(s.source, SchemaSource::File(_)),
+                app.is_manual_mode(),
+                s.manual_pending,
+                s.undo_stack.can_undo(),
+                s.undo_stack.can_redo(),
+            )
+        });
+        let (show_open, has_file_source, manual_mode, manual_pending, can_undo, can_redo) =
+            snapshot.unwrap_or((true, false, false, false, false, false));
+
         ui.menu_button("File", |ui| {
-            // Open:仅当前 active session 决定是否显示
-            let show_open = app
-                .active_or_legacy_session_mut_immut()
-                .map(|s| !crate::schema::ui_hide_open_button(&s.schema))
-                .unwrap_or(true);
             if show_open && ui.button("Open").clicked() {
                 app.open_dialog();
                 ui.close();
             }
-            // 重载 schema(从磁盘重读)
-            let has_file_source = app
-                .active_or_legacy_session_mut_immut()
-                .map(|s| matches!(s.source, SchemaSource::File(_)))
-                .unwrap_or(false);
             if has_file_source && ui.button("重载 schema").clicked() {
                 app.reload_active_schema();
                 ui.close();
             }
-            // manifest 相关入口只通过侧边栏的 + 按钮提供,不再在 File 菜单暴露.
         });
         ui.menu_button("Edit", |ui| {
-            if app.is_manual_mode() {
-                let pending = app
-                    .active_or_legacy_session_mut_immut()
-                    .map(|s| s.manual_pending)
-                    .unwrap_or(false);
-                let apply_label = if pending {
+            if manual_mode {
+                let apply_label = if manual_pending {
                     "Apply"
                 } else {
                     "Apply (无可用)"
@@ -47,28 +47,12 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 }
                 ui.separator();
             }
-            let can_undo = app
-                .active_or_legacy_session_mut_immut()
-                .map(|s| s.undo_stack.can_undo())
-                .unwrap_or(false);
-            let undo_label = if can_undo {
-                "撤销"
-            } else {
-                "撤销 (无可用)"
-            };
+            let undo_label = if can_undo { "撤销" } else { "撤销 (无可用)" };
             if ui.button(undo_label).clicked() {
                 app.undo_via_menu();
                 ui.close();
             }
-            let can_redo = app
-                .active_or_legacy_session_mut_immut()
-                .map(|s| s.undo_stack.can_redo())
-                .unwrap_or(false);
-            let redo_label = if can_redo {
-                "重做"
-            } else {
-                "重做 (无可用)"
-            };
+            let redo_label = if can_redo { "重做" } else { "重做 (无可用)" };
             if ui.button(redo_label).clicked() {
                 app.redo_via_menu();
                 ui.close();

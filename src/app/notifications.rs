@@ -15,11 +15,7 @@ use eframe::egui;
 use crate::io::{PostSaveSummary, truncate_for_log};
 use crate::schema::parse_color;
 
-use super::{ConfigApp, Toast, ToastKind, format_save_time};
-
-/// 顶层 toast 在屏幕上停留的最长时间.常驻错误 toast 由 `persistent=true`
-/// 单独标记,不受此限制.
-pub const TOAST_DURATION: std::time::Duration = std::time::Duration::from_secs(3);
+use super::{ConfigApp, Toast, ToastKind, TOAST_DURATION, format_save_time};
 
 /// 错误历史最大保留条数.超出时按 FIFO 丢弃最早条目.
 pub const POST_SAVE_ERROR_LIMIT: usize = 50;
@@ -27,6 +23,22 @@ pub const POST_SAVE_ERROR_LIMIT: usize = 50;
 // =============================================================================
 // Toast — 顶层唯一 toast 槽(persistent 错误优先级最高)
 // =============================================================================
+
+/// 构造一个 Toast(统一设置 shown_at 等公共字段).
+fn build_toast(
+    text: impl Into<String>,
+    kind: ToastKind,
+    persistent: bool,
+    background: Option<egui::Color32>,
+) -> Toast {
+    Toast {
+        text: text.into(),
+        kind,
+        shown_at: Instant::now(),
+        persistent,
+        background,
+    }
+}
 
 /// 推一条普通 toast.若当前已有 persistent 错误 toast,则本次调用直接丢弃,
 /// 避免成功消息打断用户尚未确认的失败提示.
@@ -36,13 +48,7 @@ pub fn show_toast(app: &mut ConfigApp, text: impl Into<String>, kind: ToastKind)
     {
         return;
     }
-    app.toast = Some(Toast {
-        text: text.into(),
-        kind,
-        shown_at: Instant::now(),
-        persistent: false,
-        background: None,
-    });
+    app.toast = Some(build_toast(text, kind, false, None));
 }
 
 /// 推一条带自定义背景色的 toast(覆盖默认 kind 配色).同样遵守 persistent 规则.
@@ -52,26 +58,14 @@ pub fn show_toast_with_bg(
     kind: ToastKind,
     background: Option<egui::Color32>,
 ) {
-    app.toast = Some(Toast {
-        text: text.into(),
-        kind,
-        shown_at: Instant::now(),
-        persistent: false,
-        background,
-    });
+    app.toast = Some(build_toast(text, kind, false, background));
 }
 
 /// 推一条红色错误 toast(persistent=true,需用户主动关闭).
 /// 与普通 toast 不同:**总是替换**当前 toast,即便之前是另一个错误
 /// (LRU 替换,确保最新错误能及时被看到).
 pub fn show_toast_error(app: &mut ConfigApp, text: impl Into<String>) {
-    app.toast = Some(Toast {
-        text: text.into(),
-        kind: ToastKind::Error,
-        shown_at: Instant::now(),
-        persistent: true,
-        background: None,
-    });
+    app.toast = Some(build_toast(text, ToastKind::Error, true, None));
 }
 
 /// 按 duration 过期非 persistent toast.persistent 错误 toast 不会自动消失.
@@ -136,15 +130,18 @@ pub fn post_save_error_count(app: &ConfigApp) -> usize {
 /// 跨所有 session 的 post_save 通道 drain.
 /// `any_post_save_pending` 用于 schedule_next_repaint 决定是否需要继续短轮询.
 pub fn drain_post_save_summaries(app: &mut ConfigApp) {
-    // Phase 1:drain 所有 channel(mutable 但不读 self),收集 summaries
+    // Phase 1:drain 所有 channel + 顺便汇总 any_post_save_pending,
+    // 省掉一次单独的 sessions.values().any() 全表扫描.
     let mut summaries: Vec<PostSaveSummary> = Vec::new();
+    let mut any_pending = false;
     for s in app.sessions.values_mut() {
         while let Ok(summary) = s.post_save_rx.try_recv() {
             summaries.push(summary);
             s.post_save_task_pending = false;
         }
+        any_pending |= s.post_save_task_pending;
     }
-    app.any_post_save_pending = app.sessions.values().any(|s| s.post_save_task_pending);
+    app.any_post_save_pending = any_pending;
     // Phase 2:处理每条 summary(touch self.toast / post_save_errors)
     for summary in summaries {
         apply_summary_toast(app, &summary);
@@ -164,13 +161,7 @@ pub fn apply_summary_toast(app: &mut ConfigApp, summary: &PostSaveSummary) {
             ),
             240,
         );
-        app.toast = Some(Toast {
-            text: msg,
-            kind: ToastKind::Error,
-            shown_at: Instant::now(),
-            persistent: true,
-            background: None,
-        });
+        app.toast = Some(build_toast(msg, ToastKind::Error, true, None));
         for err in &summary.errors {
             app.post_save_errors.push_back(err.clone());
             if app.post_save_errors.len() > POST_SAVE_ERROR_LIMIT {
@@ -187,13 +178,7 @@ pub fn apply_summary_toast(app: &mut ConfigApp, summary: &PostSaveSummary) {
             .clone()
             .unwrap_or_else(|| format!("已完成: {label}"));
         let bg = summary.success_background.as_deref().and_then(parse_color);
-        app.toast = Some(Toast {
-            text,
-            kind: ToastKind::Success,
-            shown_at: Instant::now(),
-            persistent: false,
-            background: bg,
-        });
+        app.toast = Some(build_toast(text, ToastKind::Success, false, bg));
     }
 }
 

@@ -26,7 +26,8 @@ impl AppState {
 
     /// 从 schema 重建:以合法项的 default 填充 values
     pub fn from_schema(schema: &ConfigSchema) -> Self {
-        let mut values = HashMap::new();
+        // 预分配 N 容量避免 HashMap 在 insert 时多次 rehash.
+        let mut values = HashMap::with_capacity(schema.configs.len());
         for item in &schema.configs {
             if validate_item(item).is_ok() {
                 values.insert(item.key.clone(), item.default.clone());
@@ -45,7 +46,8 @@ impl AppState {
         overrides: &HashMap<String, serde_json::Value>,
     ) -> Self {
         use crate::schema::value_matches_item_type;
-        let mut values = HashMap::new();
+        // 预分配 N 容量避免 HashMap 在 insert 时多次 rehash.
+        let mut values = HashMap::with_capacity(schema.configs.len());
         for item in &schema.configs {
             if validate_item(item).is_ok() {
                 let v = overrides
@@ -111,11 +113,14 @@ impl AppState {
 
     /// 按 schema 顺序导出的有序键值列表(用于写 JSON 时稳定输出)
     pub fn ordered_pairs<'a>(&'a self, schema: &'a ConfigSchema) -> Vec<(&'a str, &'a Value)> {
-        schema
-            .configs
-            .iter()
-            .filter_map(|item| self.values.get(&item.key).map(|v| (item.key.as_str(), v)))
-            .collect()
+        // 按 schema 顺序输出 key 是约定,预分配 N 容量避免 Vec 扩容.
+        let mut out = Vec::with_capacity(schema.configs.len());
+        for item in &schema.configs {
+            if let Some(v) = self.values.get(&item.key) {
+                out.push((item.key.as_str(), v));
+            }
+        }
+        out
     }
 }
 

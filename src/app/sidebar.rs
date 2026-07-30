@@ -57,8 +57,8 @@ fn sidebar_content_rect(row: egui::Rect) -> egui::Rect {
 fn render_sidebar_text(
     ui: &mut egui::Ui,
     content_rect: egui::Rect,
-    label_text: String,
-    sub_text: String,
+    label_text: &str,
+    sub_text: &str,
     name_color: egui::Color32,
     path_color: egui::Color32,
 ) {
@@ -136,16 +136,16 @@ fn render_entry(
     // 文字只在高亮行的内容区域内布局.路径过长时由 Label 截断并显示省略号.
     let content_rect = sidebar_content_rect(rect);
     let path_color = ui.visuals().weak_text_color();
-    let full_path = sub_text.clone();
+    // render_sidebar_text 已改为 &str 入参,sub_text / label_text 不再需要 clone.
     render_sidebar_text(
         ui,
         content_rect,
-        label_text,
-        sub_text,
+        &label_text,
+        &sub_text,
         name_color,
         path_color,
     );
-    let response = response.on_hover_text(full_path);
+    let response = response.on_hover_text(&sub_text);
 
     if response.clicked() {
         app.activate(id);
@@ -216,8 +216,8 @@ mod tests {
                     render_sidebar_text(
                         ui,
                         sidebar_content_rect(row),
-                        "schema name".to_string(),
-                        "/a/very/long/path/to/schema.json".to_string(),
+                        "schema name",
+                        "/a/very/long/path/to/schema.json",
                         egui::Color32::WHITE,
                         egui::Color32::GRAY,
                     );
@@ -246,8 +246,8 @@ mod tests {
                     render_sidebar_text(
                         ui,
                         sidebar_content_rect(row),
-                        "schema name".to_string(),
-                        "/a/very/long/path/to/schema.json".to_string(),
+                        "schema name",
+                        "/a/very/long/path/to/schema.json",
                         egui::Color32::WHITE,
                         egui::Color32::GRAY,
                     );

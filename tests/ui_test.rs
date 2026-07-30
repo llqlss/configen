@@ -831,6 +831,44 @@ fn schema_example_demonstrates_ui_block() {
     }
 }
 
+/// output 块新字段:`reload_policy` (opt-in 反向 watch) 必须出现在 example,
+/// 防止后续有人把字段删了 / 改成旧风格的 example.
+#[test]
+fn schema_example_demonstrates_reload_policy_field() {
+    assert!(
+        SCHEMA_EXAMPLE_SOURCE.contains("reload_policy"),
+        "schema.example.json 必须演示 output.reload_policy 字段(防止示例回潮)"
+    );
+    // 同时确认给出的值是合法的 `on_change`(不是误写成 `none`,否则 feature 名存实亡).
+    assert!(
+        SCHEMA_EXAMPLE_SOURCE.contains("reload_policy\": \"on_change\"")
+            || SCHEMA_EXAMPLE_SOURCE.contains("reload_policy\":\"on_change\""),
+        "schema.example.json 必须演示 reload_policy = \"on_change\",不能是 \"none\" / 缺省值"
+    );
+}
+
+/// ItemAction 上 `timeout_ms` + `stop_on_error` 必须出现在 example 的 actions 里.
+#[test]
+fn schema_example_demonstrates_action_timeout_and_stop_on_error() {
+    // 两个字段都得在 example 里(且位于 actions 数组内部).
+    let has_timeout_in_action = SCHEMA_EXAMPLE_SOURCE.contains("\"actions\"")
+        && SCHEMA_EXAMPLE_SOURCE
+            .split("\"actions\"")
+            .nth(1)
+            .map(|tail| tail.contains("timeout_ms"))
+            .unwrap_or(false);
+    let has_stop_in_action = SCHEMA_EXAMPLE_SOURCE.contains("\"actions\"")
+        && SCHEMA_EXAMPLE_SOURCE
+            .split("\"actions\"")
+            .nth(1)
+            .map(|tail| tail.contains("stop_on_error"))
+            .unwrap_or(false);
+    assert!(has_timeout_in_action,
+        "schema.example.json 的 actions[] 必须演示 timeout_ms 字段");
+    assert!(has_stop_in_action,
+        "schema.example.json 的 actions[] 必须演示 stop_on_error 字段");
+}
+
 #[test]
 fn schema_no_longer_references_show_open_button() {
     // show_open_button 顶层字段已删除,示例 json 不应再出现(防止示例回潮).
@@ -861,6 +899,16 @@ fn manifest_example_demonstrates_workspace_overrides() {
     assert!(
         MANIFEST_EXAMPLE_SOURCE.contains("\"repaint_interval_ms\""),
         "manifest.example.json 必须演示 repaint_interval_ms 字段(全局固定重绘)"
+    );
+}
+
+/// ManifestEntry 上的可选 `icon` 字段必须出现在 example(给至少一个 entry),
+/// 防止后续维护者把字段从 example 拿掉后新人不知道可写.
+#[test]
+fn manifest_example_demonstrates_icon_field() {
+    assert!(
+        MANIFEST_EXAMPLE_SOURCE.contains("\"icon\""),
+        "manifest.example.json 至少一个 schemas[] 必须演示 icon 字段(防止示例回潮)"
     );
 }
 

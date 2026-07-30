@@ -10,6 +10,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 - 支持亮色 / 暗色主题/自定义窗口尺寸/字段字号和字段颜色.
 - 支持单行 / 多行文本/自适应宽度和固定宽度.
 - 自动检测 schema 文件修改并重新加载.
+- opt-in 监听 output 文件被外部修改(`output.reload_policy: "on_change"`):无本地编辑时自动同步,有本地编辑时排队待用户确认.
 - 保存成功后可在后台顺序执行多条命令.
 - post_save 失败时保留常驻 toast/错误列表和完整日志文件.
 - macOS 后台加载 CJK 字体,避免字体发现阻塞窗口创建.
@@ -269,7 +270,8 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
     "path": "~/.config/my-app/config.json",
     "create_parents": true,
     "save_mode": "auto",
-    "auto_save_interval_ms": 150
+    "auto_save_interval_ms": 150,
+    "reload_policy": "on_change"
   }
 }
 ```
@@ -280,8 +282,20 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
 | `create_parents` | boolean | `true` | 写入前创建缺失的父目录 |
 | `save_mode` | string | `auto` | `auto` 实时保存,`manual` 由 Apply 触发 |
 | `auto_save_interval_ms` | integer | `150` | auto 模式的最小写盘间隔,范围 `1..=60000` |
+| `reload_policy` | string | `none` | 反向 watch 外部对 output 文件的修改:`none` 完全不监听(opt-in);`on_change` 启用 FS 事件监听;未知字符串一律视作 `none` |
 
 `path` 为空时整段 output 配置无效.`auto_save_interval_ms` 为 `0`/缺失或超过上限时使用 `150`.
+
+#### `reload_policy` — 监听外部对 output 文件的修改
+
+应用写入 output 文件后,其他软件(脚本 / 同步工具 / 运维)可能也会改同一份文件.把 `reload_policy` 设成 `"on_change"` 后,Configen 会用 [notify](https://docs.rs/notify)(平台原生 FS 事件)自动把外部改动反映到 UI,延迟在百毫秒级:
+
+- 输出文件无未保存编辑 → 直接 reseed 内存 state,UI 控件值即时更新;
+- 输出文件改动发生时本地有未保存编辑 → 排队到 `pending_external_changes`,状态栏出现 "↻ Reload from disk" 按钮,由用户点确认后覆盖本地编辑(避免静默丢失输入).
+
+`reload_policy` 是 **opt-in**:缺省 `"none"` 时,所有原有行为完全保留,零侵入.存量 schema 文件无需任何改动即可继续工作.
+
+兜底:即便 [`notify`] 在 sandbox / 网络 FS / 启动竞态下漏事件,Configen 仍保留 5s mtime 轮询 + markdown 文件(隐含的 last-resort)同步覆盖 schema 与 output 两端,所以极端环境下也不会永久错失事件.
 
 程序按 schema 顺序输出 key,使用 2 空格缩进,并只写入 schema 声明的字段.这样可保持稳定 diff,也不会把已移除字段重新写入文件.
 

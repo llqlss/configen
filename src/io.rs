@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result};
-use directories::UserDirs;
+
 
 use crate::schema::{
     ConfigSchema, ItemAction, MANIFEST_VERSION, Manifest, ManifestError, OutputConfig,
@@ -20,7 +20,8 @@ use crate::state::AppState;
 
 /// 4 级回退查找 schema 路径.
 pub fn locate_legacy_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
-    let mut tried = Vec::new();
+    // 4 级回退查找,容量上限固定为 4.
+    let mut tried = Vec::with_capacity(4);
 
     if let Ok(p) = std::env::var("CONFIGEN_SCHEMA") {
         let pb = PathBuf::from(p);
@@ -48,7 +49,7 @@ pub fn locate_legacy_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
         }
     }
 
-    if let Some(home) = UserDirs::new().map(|u| u.home_dir().to_path_buf()) {
+    if let Some(home) = dirs::home_dir() {
         let pb = home.join("configen").join("schema.json");
         tried.push(pb.clone());
         if pb.is_file() {
@@ -73,7 +74,8 @@ pub fn locate_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
 ///
 /// 读侧遍历此列表取首个命中;写侧只写到"实际加载成功"的路径(不创建空 manifest).
 pub fn default_manifest_paths() -> Vec<PathBuf> {
-    let mut paths = Vec::new();
+    // 与 schema 对称的 4 级查找,容量上限固定为 4.
+    let mut paths = Vec::with_capacity(4);
     if let Ok(p) = std::env::var("CONFIGEN_MANIFEST") {
         paths.push(PathBuf::from(p));
     }
@@ -85,7 +87,7 @@ pub fn default_manifest_paths() -> Vec<PathBuf> {
     {
         paths.push(dir.join("manifest.json"));
     }
-    if let Some(home) = directories::UserDirs::new().map(|u| u.home_dir().to_path_buf()) {
+    if let Some(home) = dirs::home_dir() {
         paths.push(home.join("configen").join("manifest.json"));
     }
     paths
@@ -102,13 +104,14 @@ pub fn load_manifest_with_warning() -> (Option<Manifest>, Option<ManifestError>,
         if !path.is_file() {
             continue;
         }
+        // 每次返回都是 path 的最后一次使用,直接 move 进去省一次 clone.
         let raw = match fs::read_to_string(&path) {
             Ok(s) => s,
             Err(e) => {
                 return (
                     None,
                     Some(ManifestError::Io {
-                        path: path.clone(),
+                        path,
                         detail: e.to_string(),
                     }),
                     None,
@@ -121,7 +124,7 @@ pub fn load_manifest_with_warning() -> (Option<Manifest>, Option<ManifestError>,
                 return (
                     None,
                     Some(ManifestError::Parse {
-                        path: path.clone(),
+                        path,
                         detail: e.to_string(),
                     }),
                     None,
@@ -134,7 +137,7 @@ pub fn load_manifest_with_warning() -> (Option<Manifest>, Option<ManifestError>,
                 Some(ManifestError::VersionMismatch {
                     found: m.version,
                     expected: MANIFEST_VERSION,
-                    path: path.clone(),
+                    path,
                 }),
                 None,
             );
@@ -147,26 +150,30 @@ pub fn load_manifest_with_warning() -> (Option<Manifest>, Option<ManifestError>,
 /// 原子写 manifest:tmp + rename,中途失败保留旧文件.
 pub fn save_manifest(m: &Manifest, raw_path: &Path) -> std::result::Result<(), ManifestError> {
     let path = expand_tilde(raw_path);
+    // 把 IO 错误统一转 ManifestError::Io.每次 map_err 都要 clone 一份 path
+    // (因为后续可能还会再用),这里集中复用以减少重复样板.
+    let io_err = |e: std::io::Error, p: &std::path::Path| ManifestError::Io {
+        path: p.to_path_buf(),
+        detail: e.to_string(),
+    };
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| ManifestError::Io {
-            path: path.clone(),
-            detail: e.to_string(),
-        })?;
+        fs::create_dir_all(parent).map_err(|e| io_err(e, &path))?;
     }
     let raw = serde_json::to_string_pretty(m).map_err(|e| ManifestError::Parse {
         path: path.clone(),
         detail: e.to_string(),
     })?;
-    let tmp = path.with_extension("json.tmp");
+    // tmp 后缀:用 OsString::push 直接追加 ".tmp".
+    // 之前的 path.with_extension("json.tmp") 语义上"替换 extension",
+    // 对 manifest.json 恰好产出 manifest.json.tmp,行为正确但读起来易误解;
+    // 对未来"多 extension"文件名(如 manifest.local.json)同样 OK,
+    // 但对无 extension 的文件名(如 /tmp/manifest)也 OK,行为一致.
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = std::path::PathBuf::from(tmp);
     // 写失败时报告目标 path(用户关心的是哪个 manifest 文件写失败了,tmp 只是中间产物)
-    fs::write(&tmp, raw.as_bytes()).map_err(|e| ManifestError::Io {
-        path: path.clone(),
-        detail: e.to_string(),
-    })?;
-    fs::rename(&tmp, &path).map_err(|e| ManifestError::Io {
-        path: path.clone(),
-        detail: e.to_string(),
-    })?;
+    fs::write(&tmp, raw.as_bytes()).map_err(|e| io_err(e, &path))?;
+    fs::rename(&tmp, &path).map_err(|e| io_err(e, &path))?;
     Ok(())
 }
 
@@ -269,8 +276,10 @@ pub fn write_output(
             .with_context(|| format!("创建父目录 {} 失败", parent.display()))?;
     }
 
-    let mut obj = serde_json::Map::new();
-    for (k, v) in state.ordered_pairs(schema) {
+    // 预分配与 schema 等大的容量,避免 Map 在 insert 时多次 rehash.
+    let pairs = state.ordered_pairs(schema);
+    let mut obj = serde_json::Map::with_capacity(pairs.len());
+    for (k, v) in pairs {
         obj.insert(k.to_string(), v.clone());
     }
     let body = serde_json::to_vec_pretty(&serde_json::Value::Object(obj))
@@ -300,7 +309,12 @@ pub fn read_output(path: &Path) -> Result<std::collections::HashMap<String, serd
     let obj = v
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("output 顶层必须是 object"))?;
-    Ok(obj.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+    // 预分配 N 容量避免 HashMap 扩容.
+    let mut out = std::collections::HashMap::with_capacity(obj.len());
+    for (k, v) in obj {
+        out.insert(k.clone(), v.clone());
+    }
+    Ok(out)
 }
 
 /// 文件定位执行器,通过依赖注入避免测试启动真实文件管理器.
@@ -574,17 +588,18 @@ pub fn run_post_save_with(
 }
 
 /// 把 stderr / 错误字符串截短并去掉换行,便于在 toast / log 里展示.
+/// 单次遍历完成 "替换换行 + 截断 + 加 ..." 三件事.
 pub fn truncate_for_log(s: &str, max: usize) -> String {
-    let cleaned: String = s
-        .chars()
-        .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
-        .collect();
-    if cleaned.chars().count() <= max {
-        cleaned
-    } else {
-        let truncated: String = cleaned.chars().take(max).collect();
-        format!("{truncated}...")
+    let mut out = String::with_capacity(s.len().min(max + 3));
+    for (count, c) in s.chars().enumerate() {
+        if count >= max {
+            out.push_str("...");
+            return out;
+        }
+        let c = if c == '\n' || c == '\r' { ' ' } else { c };
+        out.push(c);
     }
+    out
 }
 
 /// 单条 post_save 命令失败时的完整信息.
@@ -634,7 +649,7 @@ pub struct PostSaveSummary {
 /// post_save 日志根目录: `$HOME/.configen/logs/post_save/`.
 /// 统一位置便于跨平台定位和文档说明.
 pub fn log_dir() -> Option<PathBuf> {
-    let home = UserDirs::new()?.home_dir().to_path_buf();
+    let home = dirs::home_dir()?;
     Some(home.join(".configen").join("logs").join("post_save"))
 }
 
@@ -920,9 +935,7 @@ mod manifest_io_tests {
         let cwd = std::env::current_dir().unwrap();
         let exe = std::env::current_exe().unwrap();
         let exe_dir = exe.parent().unwrap().to_path_buf();
-        let home = UserDirs::new()
-            .map(|u| u.home_dir().to_path_buf())
-            .expect("UserDirs");
+        let home = dirs::home_dir().expect("dirs::home_dir");
 
         let expected_cwd = cwd.join("manifest.json");
         let expected_exe = exe_dir.join("manifest.json");

@@ -14,7 +14,7 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
     };
 
     // 收集只读快照,避免 callback 内 mut borrow
-    let snapshot = app.active_or_legacy_session_mut_immut().map(|s| {
+    let snapshot = app.active_or_legacy_session().map(|s| {
         let pending = s.manual_pending;
         let output_set = s.output_path.is_some();
         let status = status_summary_for(s);
@@ -27,11 +27,29 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
         )
     });
 
+    // 收集"是否有 pending external reload"快照,决定要不要在状态栏多画一个按钮.
+    // 这一行的开销 = 一次 HashMap 查询,可忽略.
+    let active_id = app.active.clone();
+    let has_pending_external = active_id
+        .as_ref()
+        .map(|id| app.pending_external_changes.contains_key(id))
+        .unwrap_or(false);
+
     egui::Frame::new()
         .fill(bg)
         .inner_margin(egui::Margin::symmetric(8, 4))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
+                if has_pending_external {
+                    // Reload from disk 按钮:hover 告知用户为什么会出现这按钮.
+                    let btn = egui::Button::new("↻ Reload from disk");
+                    if ui.add(btn).on_hover_text("output 文件被外部修改,但 Configen 里有未保存修改。点此接受外部改动覆盖当前编辑").clicked()
+                        && let Some(id) = active_id.clone()
+                    {
+                        app.accept_external_output_for(&id);
+                    }
+                    ui.separator();
+                }
                 if let Some((
                     is_manual,
                     debounce,

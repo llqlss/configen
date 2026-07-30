@@ -24,9 +24,11 @@ pub fn render_tab_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
 }
 
 fn render_tab(app: &mut ConfigApp, ui: &mut egui::Ui, id: &str) {
-    let entry = match app.manifest.schemas.iter().find(|e| e.id == id) {
-        Some(e) => e,
-        None => return, // 关闭过程中 / 找不到
+    // 用 Manifest::find 而非内联 iter().find(),减少每个 tab 每帧一次全表扫描。
+    // Manifest.schemas 是 Vec (规模小),O(M) 实际成本很低;但调用统一 helper
+    // 让后续切到 HashMap-backed 实现时只需改一处。
+    let Some(entry) = app.manifest.find(id) else {
+        return; // 关闭过程中 / 找不到
     };
     let active = app.active.as_deref() == Some(id);
     let dirty = app
@@ -34,13 +36,13 @@ fn render_tab(app: &mut ConfigApp, ui: &mut egui::Ui, id: &str) {
         .get(id)
         .map(|s| s.dirty || s.manual_pending)
         .unwrap_or(false);
-    let title = entry.name.clone();
+    // 直接借用 entry.name,不再 .clone() 一份 `title` 中间变量.
     let label = if dirty {
-        format!("● {title}")
+        format!("● {}", entry.name)
     } else {
-        title.clone()
+        entry.name.clone()
     };
-    let close_hint = format!("关闭 {title}");
+    let close_hint = format!("关闭 {}", entry.name);
 
     let resp = ui.selectable_label(active, label);
     if resp.clicked() {
