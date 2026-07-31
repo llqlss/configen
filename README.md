@@ -491,15 +491,36 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
 { "family": "Helvetica Neue, Helvetica" }
 ```
 
-`manifest.json` 中:
+### 经典系统字体 family 示例
+
+下表汇总各平台常用、好用的系统字体,你可以直接拷贝对应的 `family` 字符串填到 `font.family` 里.font-kit 会按声明顺序尝试,链中任一命中即用,全部找不到时自动 fallback 到 CJK.
+
+| 场景 | family 链 |
+|---|---|
+| macOS 中文优先(优雅) | `"PingFang SC, Hiragino Sans, Helvetica Neue, Helvetica, sans-serif"` |
+| macOS 英文优先(SF 风格) | `"SF Pro Text, Helvetica Neue, Helvetica, sans-serif"` |
+| Windows 中文优先 | `"Microsoft YaHei, 微软雅黑, Segoe UI, Arial, sans-serif"` |
+| Windows 英文优先 | `"Segoe UI, Arial, sans-serif"` |
+| Linux 跨发行版 | `"Noto Sans CJK SC, Noto Sans, DejaVu Sans, Liberation Sans, sans-serif"` |
+| 等宽(代码 / 终端风) | `"SF Mono, Menlo, Consolas, Liberation Mono, DejaVu Sans Mono, monospace"` |
+| 全平台英文兜底 | `"Helvetica, Arial, sans-serif"` |
+| 中文优先跨平台 | `"PingFang SC, Microsoft YaHei, Noto Sans CJK SC, WenQuanYi Micro Hei, sans-serif"` |
+
+**关键约定:**
+
+- `sans-serif` / `serif` / `monospace` 是 CSS 通用家族,font-kit 内部映射到平台默认字体,**始终放链尾**作为最后兜底
+- 含空格的字体名不需要额外引号(JSON 字符串已在外层引用),直接写 `"Helvetica Neue"`
+- Linux 上若系统未安装 `Noto Sans CJK SC`,建议显式加 `"WenQuanYi Micro Hei"` 或 `"文泉驿微米黑"` 等常用替代
+- 想要"中文用苹方,英文用 Helvetica"的效果,直接写 `"PingFang SC, Helvetica Neue, sans-serif"` — 中文走 PingFang,ASCII 字符由 Helvetica 渲染(egui 会按字符逐个查询 fallback)
+
+### `manifest.json` 中
 
 ```json
 {
   "version": 1,
   "schemas": [...],
   "font": {
-    "family": "Helvetica",
-    "default_color": "#222222"
+    "family": "PingFang SC, Helvetica Neue, Helvetica, Arial, sans-serif"
   }
 }
 ```
