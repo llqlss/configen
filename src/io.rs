@@ -9,7 +9,6 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result};
 
-
 use crate::schema::{
     ConfigSchema, ItemAction, MANIFEST_VERSION, Manifest, ManifestError, OutputConfig,
     PostSaveConfig, SchemaLoadWarning, ShellCommand, default_schema,
@@ -182,9 +181,10 @@ pub fn load_schema_for(path: &Path) -> (ConfigSchema, SchemaSource, Option<Schem
     match fs::read_to_string(path) {
         Ok(raw) => {
             let (schema, warnings) = parse_schema_with_warnings(&raw, Some(path));
-            let warning = warnings
-                .into_iter()
-                .find(|w| w.kind == crate::schema::SchemaLoadWarningKind::Parse);
+            let warning = warnings.into_iter().find(|w| {
+                w.kind == crate::schema::SchemaLoadWarningKind::Parse
+                    || w.kind == crate::schema::SchemaLoadWarningKind::PathConflict
+            });
             (schema, SchemaSource::File(path.to_path_buf()), warning)
         }
         Err(e) => {
@@ -212,9 +212,10 @@ pub fn load_schema_with_warning() -> (ConfigSchema, SchemaSource, Option<SchemaL
             Ok(raw) => {
                 let (schema, warnings) = parse_schema_with_warnings(&raw, Some(&path));
                 // 单项非法不会阻止其余配置工作,因此只弹出整体解析失败告警.
-                let warning = warnings
-                    .into_iter()
-                    .find(|w| w.kind == crate::schema::SchemaLoadWarningKind::Parse);
+                let warning = warnings.into_iter().find(|w| {
+                    w.kind == crate::schema::SchemaLoadWarningKind::Parse
+                        || w.kind == crate::schema::SchemaLoadWarningKind::PathConflict
+                });
                 return (schema, SchemaSource::File(path), warning);
             }
             Err(e) => {
@@ -277,10 +278,16 @@ pub fn write_output(
     }
 
     // 预分配与 schema 等大的容量,避免 Map 在 insert 时多次 rehash.
+    // key 中的 '.' 表示 JSON 层级分隔符:server.host → {server:{host:...}}.
     let pairs = state.ordered_pairs(schema);
     let mut obj = serde_json::Map::with_capacity(pairs.len());
     for (k, v) in pairs {
-        obj.insert(k.to_string(), v.clone());
+        let segments: Vec<&str> = crate::schema::key_segments(k);
+        if segments.is_empty() {
+            // schema 已经拦截空 key,理论上不会到这里;跳过以免破坏整次写盘.
+            continue;
+        }
+        crate::schema::insert_at_path(&mut obj, &segments, v.clone());
     }
     let body = serde_json::to_vec_pretty(&serde_json::Value::Object(obj))
         .context("序列化 output JSON 失败")?;
@@ -301,18 +308,35 @@ pub fn write_output_from_cfg(
 }
 
 /// 从 output 文件读出已存在的 values(HashMap).
+///
 /// 顶层必须是 object;非 object 返回错误.
-/// **不**校验 key 是否在 schema 中----由调用方(from_schema_with_overrides)过滤.
-pub fn read_output(path: &Path) -> Result<std::collections::HashMap<String, serde_json::Value>> {
+/// `key` 含 `.` 时按 JSON 层级分隔符解释:schema 中声明的 `server.host` 会从
+/// `{server:{host:...}}` 里取回叶子值.返回值仍以完整 schema key 为键(`server.host`),
+/// 与内部 `AppState.values` 保持一致.
+///
+/// 缺失 / 中间节点不是 object / 叶子类型不匹配 → 该 key 不出现在结果中,
+/// 由调用方(from_schema_with_overrides) 回退 default.
+pub fn read_output(
+    path: &Path,
+    schema: &crate::schema::ConfigSchema,
+) -> Result<std::collections::HashMap<String, serde_json::Value>> {
     let raw = fs::read_to_string(path).with_context(|| format!("读取 {} 失败", path.display()))?;
     let v: serde_json::Value = serde_json::from_str(&raw).context("解析 output JSON 失败")?;
     let obj = v
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("output 顶层必须是 object"))?;
-    // 预分配 N 容量避免 HashMap 扩容.
-    let mut out = std::collections::HashMap::with_capacity(obj.len());
-    for (k, v) in obj {
-        out.insert(k.clone(), v.clone());
+    // 预分配与 schema 等大的容量,避免 HashMap 扩容.
+    let mut out = std::collections::HashMap::with_capacity(schema.configs.len());
+    for item in &schema.configs {
+        let segments = crate::schema::key_segments(&item.key);
+        if segments.is_empty() {
+            continue;
+        }
+        if let Some(leaf) = crate::schema::lookup_at_path(obj, &segments)
+            && crate::schema::value_matches_item_type(leaf, item)
+        {
+            out.insert(item.key.clone(), leaf.clone());
+        }
     }
     Ok(out)
 }

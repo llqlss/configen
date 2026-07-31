@@ -11,7 +11,6 @@ use configen::state::AppState;
 use configen::watcher::WatcherEvent;
 // postfix below: ensure unused stays clean
 
-
 use tempfile::tempdir;
 
 // ----- 测试 fixture helpers -------------------------------------------------
@@ -38,7 +37,11 @@ fn make_schema_with_reload_policy(
         ]
     });
     let schema_path = dir.path().join("schema.json");
-    fs::write(&schema_path, serde_json::to_string_pretty(&schema_raw).unwrap()).unwrap();
+    fs::write(
+        &schema_path,
+        serde_json::to_string_pretty(&schema_raw).unwrap(),
+    )
+    .unwrap();
     let output_path = dir.path().join("output.json");
     fs::write(&output_path, r#"{"name":"alpha"}"#).unwrap();
     (
@@ -54,8 +57,8 @@ fn session_with_schema_and_output(
     output_path: &Path,
 ) -> (SchemaSession, ConfigSchema) {
     let schema: ConfigSchema = serde_json::from_str(schema_raw).unwrap();
-    let output_overrides: HashMap<String, Value> = configen::io::read_output(output_path)
-        .unwrap_or_default();
+    let output_overrides: HashMap<String, Value> =
+        configen::io::read_output(output_path, &schema).unwrap_or_default();
     let state = AppState::from_schema_with_overrides(&schema, &output_overrides);
     let session = SchemaSession {
         schema: schema.clone(),
@@ -117,7 +120,10 @@ fn session_apply_external_overrides_dirty_session_keeps_state_returns_false() {
     );
     let (mut session, _schema) = session_with_schema_and_output(&schema_raw, &output_path);
     // 改 state 里的值,同时把 SchemaSession.dirty 置 true(让 has_unsaved_changes 看到).
-    session.state.values.insert("name".into(), json!("local-edit"));
+    session
+        .state
+        .values
+        .insert("name".into(), json!("local-edit"));
     session.dirty = true;
     // 也让 AppState.dirty 触发 is_dirty=true
     // (见 set_with_undo,与 set 不同:这里直接 mutate values)
@@ -136,11 +142,7 @@ fn session_apply_external_overrides_dirty_session_keeps_state_returns_false() {
 
 // ----- 集成层:ConfigApp::process_watcher_event 路由 -------------------------
 
-fn build_app_with_single_session(
-    schema_json: &str,
-    output_path: &Path,
-    id: &str,
-) -> ConfigApp {
+fn build_app_with_single_session(schema_json: &str, output_path: &Path, id: &str) -> ConfigApp {
     let mut app = ConfigApp::new_for_test();
     let (mut session, _schema) = session_with_schema_and_output(schema_json, output_path);
     session.source = configen::io::SchemaSource::File(output_path.to_path_buf());
@@ -203,7 +205,10 @@ fn app_process_watcher_event_output_dirty_queues_pending_external() {
     let changed = app.process_watcher_event(&WatcherEvent::OutputChanged(output_path.clone()));
     assert!(changed, "事件被消费了(虽然没应用到 state)");
     let session = app.sessions.get("s1").unwrap();
-    assert_eq!(session.state.values.get("name").unwrap(), &json!("local-edit"));
+    assert_eq!(
+        session.state.values.get("name").unwrap(),
+        &json!("local-edit")
+    );
     assert!(session.has_unsaved_changes());
     assert!(app.pending_external_changes.contains_key("s1"));
 
@@ -246,7 +251,7 @@ fn app_session_close_unwatches_output_path() {
 
 #[test]
 fn watcher_drive_clean_session_app() {
-    use configen::watcher::{WatcherHub, WatchTarget};
+    use configen::watcher::{WatchTarget, WatcherHub};
 
     let dir = tempdir().unwrap();
     let output_path = dir.path().join("output.json");

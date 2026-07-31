@@ -863,10 +863,14 @@ fn schema_example_demonstrates_action_timeout_and_stop_on_error() {
             .nth(1)
             .map(|tail| tail.contains("stop_on_error"))
             .unwrap_or(false);
-    assert!(has_timeout_in_action,
-        "schema.example.json 的 actions[] 必须演示 timeout_ms 字段");
-    assert!(has_stop_in_action,
-        "schema.example.json 的 actions[] 必须演示 stop_on_error 字段");
+    assert!(
+        has_timeout_in_action,
+        "schema.example.json 的 actions[] 必须演示 timeout_ms 字段"
+    );
+    assert!(
+        has_stop_in_action,
+        "schema.example.json 的 actions[] 必须演示 stop_on_error 字段"
+    );
 }
 
 #[test]

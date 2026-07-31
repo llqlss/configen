@@ -1,8 +1,8 @@
 use std::fs;
 
 use configen::io::{
-    SchemaSource, load_schema, load_schema_with_warning, read_output, write_output,
-    write_output_from_cfg,
+    SchemaSource, load_schema, load_schema_for, load_schema_with_warning, read_output,
+    write_output, write_output_from_cfg,
 };
 use configen::schema::{
     OutputConfig, SaveMode, SchemaLoadWarningKind, default_schema, parse_schema,
@@ -50,8 +50,9 @@ fn write_output_overwrites_existing() {
 
     let raw = fs::read_to_string(&path).unwrap();
     let v: Value = serde_json::from_str(&raw).unwrap();
-    assert!(v.get("old").is_none());
-    assert!(v.get("a").is_some());
+    let obj = v.as_object().unwrap();
+    assert!(!obj.contains_key("old"));
+    assert!(obj.contains_key("a"));
 }
 
 #[test]
@@ -292,7 +293,7 @@ fn read_output_empty_object_returns_empty_map() {
     let dir = tempdir().unwrap();
     let p = dir.path().join("empty.json");
     fs::write(&p, "{}").unwrap();
-    let v = read_output(&p).unwrap();
+    let v = read_output(&p, &default_schema()).unwrap();
     assert!(v.is_empty());
 }
 
@@ -300,11 +301,22 @@ fn read_output_empty_object_returns_empty_map() {
 fn read_output_with_null_values_parses_correctly() {
     let dir = tempdir().unwrap();
     let p = dir.path().join("nulls.json");
+    // 顶层 JSON 值类型必须与 schema 声明的 type 匹配;null 无法通过 string 校验,
+    // 因此新版 read_output 不会把 null 装进 overrides HashMap(由调用方回退 default).
+    // 这里保留 JSON 写入侧的合法性验证:能被解析为顶层 object 即可.
     fs::write(&p, r#"{"a": null, "b": null, "c": "not null"}"#).unwrap();
-    let v = read_output(&p).unwrap();
-    assert_eq!(v.len(), 3);
-    assert!(v.get("a").unwrap().is_null());
-    assert!(v.get("b").unwrap().is_null());
+    let schema = parse_schema(
+        r#"{"configs":[
+            {"key":"a","label":"A","type":"string","default":""},
+            {"key":"b","label":"B","type":"string","default":""},
+            {"key":"c","label":"C","type":"string","default":""}
+        ]}"#,
+    );
+    let v = read_output(&p, &schema).unwrap();
+    // 只有 string 值"not null"通过类型校验;两个 null 被过滤掉,后续 caller 会用 default.
+    assert_eq!(v.len(), 1);
+    assert!(!v.contains_key("a"));
+    assert!(!v.contains_key("b"));
     assert!(v.get("c").unwrap().is_string());
 }
 
@@ -313,10 +325,19 @@ fn read_output_with_nested_objects_keeps_them() {
     let dir = tempdir().unwrap();
     let p = dir.path().join("nested.json");
     fs::write(&p, r#"{"nested": {"a": 1, "b": [1,2,3]}, "top": "x"}"#).unwrap();
-    let v = read_output(&p).unwrap();
-    assert_eq!(v.len(), 2);
-    assert!(v.get("nested").unwrap().is_object());
-    assert!(v.get("nested").unwrap().get("b").unwrap().is_array());
+    let schema = parse_schema(
+        r#"{"configs":[
+            {"key":"nested","label":"N","type":"string","default":""},
+            {"key":"top","label":"T","type":"string","default":""}
+        ]}"#,
+    );
+    let v = read_output(&p, &schema).unwrap();
+    // 新 read_output 永远不把嵌套 object 存进 AppState.values.
+    // "nested" 在盘上是 object,不匹配 schema 声明的 string → 跳过.
+    // "top" 是 string,匹配 → 加载.
+    assert_eq!(v.len(), 1);
+    assert!(v.contains_key("top"));
+    assert!(!v.contains_key("nested"));
 }
 
 #[test]
@@ -326,7 +347,14 @@ fn read_output_preserves_key_order() {
     let p = dir.path().join("order.json");
     // serde_json with preserve_order feature preserves insertion order
     fs::write(&p, r#"{"z":1,"a":2,"m":3}"#).unwrap();
-    let v = read_output(&p).unwrap();
+    let schema = parse_schema(
+        r#"{"configs":[
+            {"key":"z","label":"Z","type":"integer","default":0},
+            {"key":"a","label":"A","type":"integer","default":0},
+            {"key":"m","label":"M","type":"integer","default":0}
+        ]}"#,
+    );
+    let v = read_output(&p, &schema).unwrap();
     let keys: Vec<&String> = v.keys().collect();
     // HashMap doesn't preserve order; but v is a HashMap so this is implementation-defined
     // We just check all keys are present
@@ -345,7 +373,13 @@ fn read_output_with_unicode_keys_works() {
     let dir = tempdir().unwrap();
     let p = dir.path().join("unicode.json");
     fs::write(&p, r#"{"你好": "world", "café": "latte"}"#).unwrap();
-    let v = read_output(&p).unwrap();
+    let schema = parse_schema(
+        r#"{"configs":[
+            {"key":"你好","label":"N","type":"string","default":""},
+            {"key":"café","label":"C","type":"string","default":""}
+        ]}"#,
+    );
+    let v = read_output(&p, &schema).unwrap();
     assert_eq!(v.get("你好").unwrap().as_str(), Some("world"));
     assert_eq!(v.get("café").unwrap().as_str(), Some("latte"));
 }
@@ -355,7 +389,7 @@ fn read_output_rejects_array_root() {
     let dir = tempdir().unwrap();
     let p = dir.path().join("array.json");
     fs::write(&p, "[1,2,3]").unwrap();
-    let r = read_output(&p);
+    let r = read_output(&p, &default_schema());
     assert!(r.is_err());
     let err = format!("{:#}", r.unwrap_err());
     assert!(err.contains("顶层必须是 object") || err.contains("object"));
@@ -366,7 +400,7 @@ fn read_output_rejects_string_root() {
     let dir = tempdir().unwrap();
     let p = dir.path().join("str.json");
     fs::write(&p, r#""hello""#).unwrap();
-    let r = read_output(&p);
+    let r = read_output(&p, &default_schema());
     assert!(r.is_err());
 }
 
@@ -375,7 +409,7 @@ fn read_output_rejects_invalid_json() {
     let dir = tempdir().unwrap();
     let p = dir.path().join("bad.json");
     fs::write(&p, "{ unclosed").unwrap();
-    let r = read_output(&p);
+    let r = read_output(&p, &default_schema());
     assert!(r.is_err());
     let err = format!("{:#}", r.unwrap_err());
     assert!(err.contains("解析") || err.contains("parse"));
@@ -386,7 +420,7 @@ fn read_output_rejects_empty_file() {
     let dir = tempdir().unwrap();
     let p = dir.path().join("empty.json");
     fs::write(&p, "").unwrap();
-    let r = read_output(&p);
+    let r = read_output(&p, &default_schema());
     assert!(r.is_err());
 }
 
@@ -1510,7 +1544,7 @@ fn write_output_atomic_writes_valid_json() {
         "key 顺序应与 schema 一致(便于稳定 diff)"
     );
     // 验证读出值与 schema 默认值一致.
-    let read = read_output(&path).expect("read should succeed");
+    let read = read_output(&path, &cfg).expect("read should succeed");
     for item in &cfg.configs {
         let written = read.get(&item.key).expect("key present");
         assert_eq!(
@@ -1547,4 +1581,160 @@ fn fast_command_exit_returns_quickly_with_10ms_poll() {
         elapsed < Duration::from_millis(80),
         "fast command 应在 80ms 内完成(10ms poll × ~2-3 次迭代),实际:{elapsed:?}"
     );
+}
+
+// ============================================================================
+// 点号路径生成嵌套 JSON 的端到端测试.
+// ============================================================================
+
+#[test]
+fn write_output_emits_nested_object_for_dotted_keys() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("out.json");
+    let schema = parse_schema(
+        r#"{"configs":[
+            {"key":"host","label":"Host","type":"string","default":"localhost"},
+            {"key":"server.host","label":"SrvHost","type":"string","default":"127.0.0.1"},
+            {"key":"server.port","label":"SrvPort","type":"integer","default":8080}
+        ]}"#,
+    );
+    let state = AppState::from_schema(&schema);
+    write_output(&path, &schema, &state, true).unwrap();
+
+    let raw = fs::read_to_string(&path).unwrap();
+    let v: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(v["host"], "localhost");
+    // 共享父对象 server 出现一次,内含两个兄弟字段,顺序按 schema 声明顺序.
+    assert_eq!(v["server"]["host"], "127.0.0.1");
+    assert_eq!(v["server"]["port"], 8080);
+    assert!(v["server"].as_object().unwrap().contains_key("host"));
+    assert!(v["server"].as_object().unwrap().contains_key("port"));
+}
+
+#[test]
+fn write_output_emits_deeply_nested_paths() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("out.json");
+    let schema = parse_schema(
+        r#"{"configs":[
+            {"key":"a.b.c","label":"A","type":"integer","default":7}
+        ]}"#,
+    );
+    let state = AppState::from_schema(&schema);
+    write_output(&path, &schema, &state, false).unwrap();
+
+    let raw = fs::read_to_string(&path).unwrap();
+    let v: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(v["a"]["b"]["c"], 7);
+}
+
+#[test]
+fn write_output_keeps_sibling_field_order_in_nested_object() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("out.json");
+    // schema 顺序:server.port 在 server.host 之前 → 输出 key 也按这个顺序.
+    let schema = parse_schema(
+        r#"{"configs":[
+            {"key":"server.port","label":"P","type":"integer","default":80},
+            {"key":"server.host","label":"H","type":"string","default":"x"}
+        ]}"#,
+    );
+    let state = AppState::from_schema(&schema);
+    write_output(&path, &schema, &state, false).unwrap();
+
+    let raw = fs::read_to_string(&path).unwrap();
+    let v: Value = serde_json::from_str(&raw).unwrap();
+    let server_keys: Vec<&String> = v["server"].as_object().unwrap().keys().collect();
+    assert_eq!(server_keys, &[&"port".to_string(), &"host".to_string()]);
+}
+
+#[test]
+fn read_output_walks_nested_json_for_dotted_keys() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("nested_in.json");
+    fs::write(
+        &path,
+        r#"{"server":{"host":"example.com","port":443},"name":"alpha"}"#,
+    )
+    .unwrap();
+    let schema = parse_schema(
+        r#"{"configs":[
+            {"key":"name","label":"N","type":"string","default":""},
+            {"key":"server.host","label":"H","type":"string","default":""},
+            {"key":"server.port","label":"P","type":"integer","default":0}
+        ]}"#,
+    );
+    let m = read_output(&path, &schema).unwrap();
+    assert_eq!(m.get("name").unwrap().as_str(), Some("alpha"));
+    assert_eq!(m.get("server.host").unwrap().as_str(), Some("example.com"));
+    assert_eq!(m.get("server.port").unwrap().as_i64(), Some(443));
+}
+
+#[test]
+fn read_output_skips_missing_or_mismatched_nested_values() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("partial.json");
+    // 缺失 server.host,server.port 类型不对(是 string 而非 integer),top 缺省.
+    fs::write(&path, r#"{"server":{"port":"oops"}}"#).unwrap();
+    let schema = parse_schema(
+        r#"{"configs":[
+            {"key":"server.host","label":"H","type":"string","default":""},
+            {"key":"server.port","label":"P","type":"integer","default":0},
+            {"key":"top","label":"T","type":"string","default":""}
+        ]}"#,
+    );
+    let m = read_output(&path, &schema).unwrap();
+    assert!(!m.contains_key("server.host"));
+    assert!(!m.contains_key("server.port")); // 类型不匹配
+    assert!(!m.contains_key("top")); // 缺失
+    assert!(m.is_empty());
+}
+
+#[test]
+fn write_read_roundtrip_preserves_dotted_values() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("roundtrip.json");
+    let schema = parse_schema(
+        r#"{"configs":[
+            {"key":"host","label":"Host","type":"string","default":"h0"},
+            {"key":"server.host","label":"SH","type":"string","default":"sh0"},
+            {"key":"server.port","label":"SP","type":"integer","default":80}
+        ]}"#,
+    );
+    let state = AppState::from_schema(&schema);
+    // 改一些值,模拟用户输入.
+    let mut state = state;
+    state.set("host", Value::String("changed".into()));
+    state.set("server.host", Value::String("srv.changed".into()));
+    state.set("server.port", Value::from(9000));
+    write_output(&path, &schema, &state, true).unwrap();
+
+    let loaded = read_output(&path, &schema).unwrap();
+    assert_eq!(
+        loaded.get("host").unwrap(),
+        &Value::String("changed".into())
+    );
+    assert_eq!(
+        loaded.get("server.host").unwrap(),
+        &Value::String("srv.changed".into())
+    );
+    assert_eq!(loaded.get("server.port").unwrap(), &Value::from(9000));
+}
+
+#[test]
+fn schema_with_path_conflict_triggers_warning_and_default_schema() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("bad.json");
+    fs::write(
+        &path,
+        r#"{"configs":[
+        {"key":"server","label":"Srv","type":"string","default":""},
+        {"key":"server.host","label":"H","type":"string","default":""}
+    ]}"#,
+    )
+    .unwrap();
+    let (schema, _source, warning) = load_schema_for(&path);
+    let w = warning.expect("PathConflict 应产生告警");
+    assert_eq!(w.kind, SchemaLoadWarningKind::PathConflict);
+    assert_eq!(schema.configs.len(), default_schema().configs.len());
 }

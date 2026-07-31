@@ -1,7 +1,7 @@
 use std::fs;
 use std::time::{Duration, Instant};
 
-use configen::watcher::{WatcherEvent, WatcherHub, WatchTarget};
+use configen::watcher::{WatchTarget, WatcherEvent, WatcherHub};
 
 /// 准备一个 canonicalize 过的临时文件路径;macOS 上 FSEvents 给出 symlink-resolve
 /// 后的路径,所以所有 watch / 比较都得用 canonicalize 后的版本对齐.
@@ -93,7 +93,10 @@ fn watcher_unwatch_stops_events() {
         .into_iter()
         .filter(|e| matches!(e, WatcherEvent::SchemaChanged(p) if p == &path))
         .collect();
-    assert!(leftover.is_empty(), "unwatch 后仍有 SchemaChanged 事件:{leftover:?}");
+    assert!(
+        leftover.is_empty(),
+        "unwatch 后仍有 SchemaChanged 事件:{leftover:?}"
+    );
 }
 
 #[test]
@@ -104,9 +107,11 @@ fn watcher_drain_is_idempotent() {
     hub.watch(&path, WatchTarget::Output).unwrap();
     std::thread::sleep(Duration::from_millis(150));
     fs::write(&path, r#"{"v":3}"#).unwrap();
-    let first = wait_for(&mut hub, Duration::from_secs(5), |e| {
-        matches!(e, WatcherEvent::OutputChanged(p) if p == &path)
-    });
+    let first = wait_for(
+        &mut hub,
+        Duration::from_secs(5),
+        |e| matches!(e, WatcherEvent::OutputChanged(p) if p == &path),
+    );
     assert!(first.is_some(), "第一次 drain 没收到事件");
     let second: Vec<WatcherEvent> = hub.drain();
     let count = second
@@ -200,9 +205,8 @@ fn watcher_event_for_unregistered_output_returns_false() {
 fn with_debounce_window_actually_debounces_recent_events() {
     use configen::watcher::WatchTarget;
     use std::time::Duration;
-    let mut hub =
-        configen::watcher::WatcherHub::with_debounce_window(Duration::from_millis(50))
-            .expect("watcher hub should construct");
+    let mut hub = configen::watcher::WatcherHub::with_debounce_window(Duration::from_millis(50))
+        .expect("watcher hub should construct");
 
     // 直接 register 一条路径绕过平台 watcher(只在内存 map 里塞 entry)
     let path = std::path::PathBuf::from("/tmp/__debounce_test_path__.json");

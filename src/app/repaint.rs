@@ -81,7 +81,10 @@ pub fn compute_repaint_strategy(
     } else if dirty {
         return Some(Duration::ZERO);
     }
-    consider_min(&mut next, SCHEMA_CHECK_INTERVAL.saturating_sub(last_schema_check_elapsed));
+    consider_min(
+        &mut next,
+        SCHEMA_CHECK_INTERVAL.saturating_sub(last_schema_check_elapsed),
+    );
     next
 }
 
@@ -122,7 +125,10 @@ pub fn compute_next_repaint(app: &ConfigApp) -> Option<Duration> {
     if let Some(t) = &app.toast
         && !t.persistent
     {
-        consider_min(&mut next, TOAST_DURATION.saturating_sub(t.shown_at.elapsed()));
+        consider_min(
+            &mut next,
+            TOAST_DURATION.saturating_sub(t.shown_at.elapsed()),
+        );
     }
     // 顶层 fixed interval
     let active_schema = app.active_session().map(|s| s.schema.clone());
@@ -138,7 +144,10 @@ pub fn compute_next_repaint(app: &ConfigApp) -> Option<Duration> {
         }
     }
     // 全局 mtime 检查节流(跨 session 共享一次)
-    consider_min(&mut next, SCHEMA_CHECK_INTERVAL.saturating_sub(app.last_global_schema_check.elapsed()));
+    consider_min(
+        &mut next,
+        SCHEMA_CHECK_INTERVAL.saturating_sub(app.last_global_schema_check.elapsed()),
+    );
     next
 }
 

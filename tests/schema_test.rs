@@ -340,16 +340,78 @@ fn empty_schema_is_legal() {
 }
 
 #[test]
-fn duplicate_keys_loses_dupes() {
-    // 同一 key 出现两次时,deduplicate_keys 保留第一次出现
+fn duplicate_full_path_fails_whole_schema_load() {
+    // 同一完整路径重复时,parse_schema_with_warnings 视为整个 schema 结构非法,
+    // 返回默认 schema + PathConflict 告警(不静默保留第一项).
     let raw = r#"{"configs":[
         {"key":"x","label":"X1","type":"boolean","default":true},
         {"key":"x","label":"X2","type":"boolean","default":false}
     ]}"#;
-    let mut s = parse_schema(raw);
-    deduplicate_keys(&mut s);
-    assert_eq!(s.configs.len(), 1);
-    assert_eq!(s.configs[0].label, "X1"); // 第一次的 label
+    let (s, warnings) = parse_schema_with_warnings(raw, None);
+    assert_eq!(
+        s.configs.len(),
+        default_schema().configs.len(),
+        "整体 schema 失败,应回退默认"
+    );
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].kind, SchemaLoadWarningKind::PathConflict);
+    assert!(
+        warnings[0].detail.contains("x"),
+        "告警 detail 应包含冲突路径 'x': {}",
+        warnings[0].detail
+    );
+}
+
+#[test]
+fn leaf_and_parent_conflict_fails_whole_schema_load() {
+    // 'server' 与 'server.host' 互为严格前缀 → 整个 schema 加载失败.
+    let raw = r#"{"configs":[
+        {"key":"server","label":"Srv","type":"string","default":"x"},
+        {"key":"server.host","label":"Host","type":"string","default":"y"}
+    ]}"#;
+    let (s, warnings) = parse_schema_with_warnings(raw, None);
+    assert_eq!(s.configs.len(), default_schema().configs.len());
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].kind, SchemaLoadWarningKind::PathConflict);
+    let d = &warnings[0].detail;
+    assert!(
+        d.contains("server") && d.contains("server.host"),
+        "告警应同时包含两条路径: {d}"
+    );
+}
+
+#[test]
+fn empty_path_segment_fails_whole_schema_load() {
+    // ".host" / "server." / "server..host" 都被视为非法.
+    for raw in [
+        r#"{"configs":[{"key":".host","label":"H","type":"string","default":""}]}"#,
+        r#"{"configs":[{"key":"server.","label":"S","type":"string","default":""}]}"#,
+        r#"{"configs":[{"key":"server..host","label":"H","type":"string","default":""}]}"#,
+    ] {
+        let (s, warnings) = parse_schema_with_warnings(raw, None);
+        assert_eq!(s.configs.len(), default_schema().configs.len(), "raw={raw}");
+        assert_eq!(warnings.len(), 1, "raw={raw}");
+        assert_eq!(
+            warnings[0].kind,
+            SchemaLoadWarningKind::PathConflict,
+            "raw={raw}"
+        );
+    }
+}
+
+#[test]
+fn sibling_paths_under_shared_parent_are_valid() {
+    // "server.host" 与 "server.port" 共享父对象但不互为严格前缀 → 合法.
+    let raw = r#"{"configs":[
+        {"key":"server.host","label":"Host","type":"string","default":"a"},
+        {"key":"server.port","label":"Port","type":"integer","default":80}
+    ]}"#;
+    let (s, warnings) = parse_schema_with_warnings(raw, None);
+    assert!(
+        warnings.is_empty(),
+        "兄弟路径应通过校验,实际 warnings={warnings:?}"
+    );
+    assert_eq!(s.configs.len(), 2);
 }
 
 #[test]

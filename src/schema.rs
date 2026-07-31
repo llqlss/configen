@@ -451,6 +451,123 @@ pub enum ValidationError {
     InvalidTextWidth { value: f32 },
 }
 
+/// 配置路径结构冲突(整个 schema 加载失败,不是单项丢弃).
+///
+/// - `key` 含 `.` 时按层级分隔符解释:`server.host` → `{server:{host:...}}`.
+/// - 完整路径重复、叶子/对象冲突、空路径段都视为非法 schema.
+#[derive(Debug, Error, PartialEq)]
+pub enum SchemaPathError {
+    #[error("配置路径 '{path}' 重复声明")]
+    DuplicatePath { path: String },
+    #[error("配置路径冲突:'{path}' 不能同时作为配置值和对象(与 '{other}' 冲突)")]
+    LeafAndParentConflict { path: String, other: String },
+    #[error("配置路径非法:'{raw}' 含有空路径段")]
+    EmptySegment { raw: String },
+}
+
+/// 把配置 key 按 `.` 拆分成层级段.`host` → [`host`];`server.host` → [`server`, `host`].
+///
+/// 空 key 直接返空 Vec,由调用方按 EmptyKey 处理.
+pub fn key_segments(key: &str) -> Vec<&str> {
+    if key.is_empty() {
+        Vec::new()
+    } else {
+        key.split('.').collect()
+    }
+}
+
+/// 把 value 沿路径段插入嵌套 JSON Map.非空段假设;空路径调用方应拦截.
+///
+/// 当中间节点不是 object(本应在 schema 校验阶段被拦截)时,会被覆盖为空 object,
+/// 保证最终 JSON 结构与 schema 一致.
+pub fn insert_at_path(
+    root: &mut serde_json::Map<String, serde_json::Value>,
+    segments: &[&str],
+    value: serde_json::Value,
+) {
+    let (last, parents) = match segments.split_last() {
+        Some(parts) => parts,
+        None => return,
+    };
+    let mut cur = root;
+    for p in parents {
+        let entry = cur
+            .entry((*p).to_string())
+            .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+        if !entry.is_object() {
+            *entry = serde_json::Value::Object(serde_json::Map::new());
+        }
+        // unwrap 安全:上面刚确保是 object
+        cur = entry.as_object_mut().expect("just inserted as object");
+    }
+    cur.insert((*last).to_string(), value);
+}
+
+/// 在嵌套 JSON Map 中沿路径查找.路径中途不是 object → 返回 None.
+pub fn lookup_at_path<'a>(
+    root: &'a serde_json::Map<String, serde_json::Value>,
+    segments: &[&str],
+) -> Option<&'a serde_json::Value> {
+    let last_idx = segments.len().checked_sub(1)?;
+    let mut cur: &'a serde_json::Map<String, serde_json::Value> = root;
+    for (i, seg) in segments.iter().enumerate() {
+        let v = cur.get(*seg)?;
+        if i == last_idx {
+            return Some(v);
+        }
+        cur = v.as_object()?;
+    }
+    None
+}
+
+/// 校验一组 ConfigItem 的路径结构.
+///
+/// 检测:
+/// - 空路径段(`.host` / `server.` / `server..host`)
+/// - 完整路径重复
+/// - 叶子与对象冲突(互为严格前缀的两条 key)
+///
+/// 检测顺序:先按 schema 声明顺序逐项检查空段和完整重复,再做 O(n^2) 严格前缀扫描.
+pub fn validate_config_paths(configs: &[ConfigItem]) -> Result<(), SchemaPathError> {
+    use std::collections::HashSet;
+    let mut seen_full: HashSet<Vec<String>> = HashSet::with_capacity(configs.len());
+    let mut all: Vec<Vec<String>> = Vec::with_capacity(configs.len());
+    for item in configs {
+        let raw = item.key.as_str();
+        let segments = key_segments(raw);
+        if segments.iter().any(|s| s.is_empty()) {
+            return Err(SchemaPathError::EmptySegment {
+                raw: item.key.clone(),
+            });
+        }
+        let owned: Vec<String> = segments.into_iter().map(String::from).collect();
+        if !seen_full.insert(owned.clone()) {
+            return Err(SchemaPathError::DuplicatePath {
+                path: item.key.clone(),
+            });
+        }
+        all.push(owned);
+    }
+    for i in 0..all.len() {
+        for j in (i + 1)..all.len() {
+            let (a, b) = (&all[i], &all[j]);
+            let (short, long) = if a.len() < b.len() { (a, b) } else { (b, a) };
+            if a.len() == b.len() {
+                continue;
+            }
+            if long.starts_with(short) {
+                let (path, other) = if a.len() < b.len() {
+                    (a.join("."), b.join("."))
+                } else {
+                    (b.join("."), a.join("."))
+                };
+                return Err(SchemaPathError::LeafAndParentConflict { path, other });
+            }
+        }
+    }
+    Ok(())
+}
+
 /// 校验单个 ConfigItem;返回 Err 表明应丢弃(err 携带具体原因).
 pub fn validate_item(item: &ConfigItem) -> Result<(), ValidationError> {
     if item.key.is_empty() {
@@ -824,9 +941,7 @@ pub fn effective_pending_text(a: &ItemAction) -> String {
 
 /// 解析后的全部成功 toast 文案.空字符串回退默认.
 pub fn effective_success_text(a: &ItemAction) -> String {
-    trimmed_or_default(a.success_text.as_deref(), || {
-        format!("已完成: {}", a.label)
-    })
+    trimmed_or_default(a.success_text.as_deref(), || format!("已完成: {}", a.label))
 }
 
 /// 解析后的点击瞬间 toast 背景色字符串.空字符串回退默认.
@@ -892,6 +1007,9 @@ pub enum SchemaLoadWarningKind {
     Parse,
     /// 文件存在但读不出来(权限,IO 错).
     Read,
+    /// 配置路径结构冲突(完整路径重复 / 叶子与对象冲突 / 空路径段).
+    /// 整个 schema 加载失败,不是单项丢弃.
+    PathConflict,
     // NotFound 也属于告警的一种,但 io 层选择不弹窗(首次运行正常路径)
 }
 
@@ -937,6 +1055,18 @@ pub fn parse_schema_with_warnings(
     // 归一化每个保留 item 的 actions(空 label / 空 commands 静默丢弃,timeout clamp 到默认)
     for item in &mut schema.configs {
         item.actions = validate_actions(item.actions.take());
+    }
+    // 路径结构校验:任何冲突都让整个 schema 加载失败,回到内置默认并弹告警.
+    // 单项非法已经在上面 retain 阶段丢弃,这里只看整体结构.
+    if let Err(err) = validate_config_paths(&schema.configs) {
+        let detail = format!("{err}");
+        info!("schema 配置路径结构非法: {detail},使用内置默认");
+        let warning = SchemaLoadWarning {
+            kind: SchemaLoadWarningKind::PathConflict,
+            path: source_path.map(|p| p.to_path_buf()),
+            detail,
+        };
+        return (default_schema(), vec![warning]);
     }
     (schema, Vec::new())
 }
@@ -1141,7 +1271,10 @@ impl Manifest {
         path.hash(&mut h);
         let raw = format!("{:x}", h.finish());
         // 用前 8 位十六进制足够避免冲突,加上 human-readable 名称便于调试.
-        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("schema");
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("schema");
         let n = name.unwrap_or(stem);
         let sanitized_n = sanitize_id(n);
         // combine 后整串只含 [A-Za-z0-9_-](hex 段和分隔符都是 ASCII),所以可以省去
@@ -1181,7 +1314,9 @@ fn sanitize_id(raw: &str) -> String {
     }
     // 找首个非 -/_ 字符位置,作为修剪起点.
     // out 内只有 ASCII,所以 byte 索引 = char 索引.
-    let start = out.find(|c: char| c != '-' && c != '_').unwrap_or(out.len());
+    let start = out
+        .find(|c: char| c != '-' && c != '_')
+        .unwrap_or(out.len());
     let end = out
         .rfind(|c: char| c != '-' && c != '_')
         .map(|i| i + 1)
