@@ -728,7 +728,7 @@ fn make_minimal_state(item: configen::schema::ConfigItem) -> configen::state::Ap
         post_save: None,
         repaint_interval_ms: None,
         configs: vec![item],
-    })
+        font: None,})
 }
 
 #[test]
@@ -740,7 +740,7 @@ fn render_item_without_actions_does_not_panic() {
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let _ = ctx.run_ui(Default::default(), |ui| {
-        configen::ui::render_item(ui, &mut state, &mut stack, &item);
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None);
     });
     // 渲染后 memory 队列应为 None/空
     let pending: Option<Vec<(String, usize)>> = ctx.memory(|m| {
@@ -762,7 +762,7 @@ fn render_item_with_actions_renders_buttons_without_panic() {
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let _ = ctx.run_ui(Default::default(), |ui| {
-        configen::ui::render_item(ui, &mut state, &mut stack, &item);
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None);
     });
     // 单纯验证渲染成功;按钮的点击逻辑在 app 集成层验证
 }
@@ -777,7 +777,7 @@ fn render_item_with_actions_does_not_break_state() {
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let _ = ctx.run_ui(Default::default(), |ui| {
-        configen::ui::render_item(ui, &mut state, &mut stack, &item);
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None);
     });
     // state 默认值 "a" 应保持
     assert_eq!(

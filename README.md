@@ -429,6 +429,83 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
 
 无法解析的颜色会使用主题默认颜色.
 
+## 全局字体配置
+
+`schema` 或 `manifest` 顶层可以声明 `font` 对象,作为所有字段的全局默认字体.字段级 `size` / `color` 仍可单独覆盖,语义与现有「字号和颜色」一致.
+
+### 字段
+
+| 字段 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `family` | string | 无 | 系统字体家族名,如 `"PingFang SC"` / `"Helvetica"`.找不到时按 warn + 自动 fallback 处理,不阻断启动. |
+| `style` | string | `normal` | `normal` / `italic` / `oblique`. |
+| `weight` | integer | 缺省 | CSS font-weight 数字,`100..=900`.缺省由 family 自身 face 决定. |
+| `path` | string | 无 | 本地 .ttf/.otf 绝对路径;提供时优先级高于 `family`. |
+| `default_size` | number | 缺省 | 全局 label 默认字号(pt).会同时按比例缩放 `spacing`,避免按钮过高或过低. |
+| `default_color` | string | 缺省 | 全局 label 默认颜色(hex / named color).字段级 `color` 仍可覆盖. |
+
+### 优先级
+
+`manifest.font` > 首个 active session 的 `schema.font` > 现有默认 CJK fallback.
+
+- manifest 模式下:`manifest.font` 存在则直接生效,无视所有 schema 的 `font`.
+- legacy 模式或 manifest 未声明 `font`:取首个加载的 schema 的 `schema.font`.
+- 都没有:维持 Configen 既有 CJK 字体自动加载行为(无需任何改动).
+
+### 示例
+
+`schema.json` 中:
+
+```json
+{
+  "title": "我的配置",
+  "font": {
+    "family": "PingFang SC",
+    "style": "normal",
+    "weight": 400,
+    "default_size": 14.0,
+    "default_color": "#333333"
+  },
+  "configs": []
+}
+```
+
+`manifest.json` 中:
+
+```json
+{
+  "version": 1,
+  "schemas": [...],
+  "font": {
+    "family": "Helvetica",
+    "default_color": "#222222"
+  }
+}
+```
+
+### 找不到字体时的行为
+
+按 Configen 既有契约:
+
+- 启动期日志打 warn(不阻断启动).
+- 自动 fallback:CJK 字体仍会加载到 Proportional / Monospace 的尾部作为兜底.
+- 中文 label 仍然能正常显示(由 CJK fallback 提供 glyph).
+
+### 字段级覆盖仍然生效
+
+```json
+{
+  "font": { "default_size": 14.0, "default_color": "#333" },
+  "configs": [
+    { "key": "host", "label": "Host", "type": "string", "default": "localhost" },
+    { "key": "port", "label": "Port", "type": "integer", "default": 8080, "size": 18, "color": "red" }
+  ]
+}
+```
+
+- `host` 字号 14,颜色 `#333` —— 来自全局 `font`.
+- `port` 字号 18,颜色 red —— 字段级覆盖.
+
 ### 文本宽度和多行
 
 ```json

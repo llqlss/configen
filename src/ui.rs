@@ -26,15 +26,16 @@ pub fn render_item(
     state: &mut AppState,
     undo_stack: &mut UndoStack,
     item: &ConfigItem,
+    label_color_fallback: Option<egui::Color32>,
 ) {
     with_size(ui, item.label_font_size(), |ui| {
         ui.horizontal(|ui| {
             match item.r#type {
-                ConfigType::Boolean => render_bool(ui, state, undo_stack, item),
-                ConfigType::StringEnum => render_enum(ui, state, undo_stack, item),
-                ConfigType::Number => render_number(ui, state, undo_stack, item),
-                ConfigType::Integer => render_integer(ui, state, undo_stack, item),
-                ConfigType::String => render_string(ui, state, undo_stack, item),
+                ConfigType::Boolean => render_bool(ui, state, undo_stack, item, label_color_fallback),
+                ConfigType::StringEnum => render_enum(ui, state, undo_stack, item, label_color_fallback),
+                ConfigType::Number => render_number(ui, state, undo_stack, item, label_color_fallback),
+                ConfigType::Integer => render_integer(ui, state, undo_stack, item, label_color_fallback),
+                ConfigType::String => render_string(ui, state, undo_stack, item, label_color_fallback),
             }
             render_actions(ui, item);
         });
@@ -132,11 +133,12 @@ pub fn apply_size_to_style(style: &mut egui::Style, sz: f32) {
 
 /// 在 label 上挂 hover 提示(显示字段 key,方便用户复制给代码引用).
 /// 应用 schema 配置的 size(label 字号)和 color(label 文字色).
-fn labelled_with_key(ui: &mut Ui, item: &ConfigItem) {
+/// `label_color_fallback` 通常来自 `FontConfig::default_color`,字段级 `color` 始终优先.
+fn labelled_with_key(ui: &mut Ui, item: &ConfigItem, label_color_fallback: Option<egui::Color32>) {
     // 字号:靠 with_size 改 text_styles["Body"] 自动生效(保持 widget 视觉一致)
     // 颜色:只 label 文字染色(不影响控件)
     let mut text = egui::RichText::new(&item.label);
-    if let Some(c) = item.label_color() {
+    if let Some(c) = item.label_color(label_color_fallback) {
         text = text.color(c);
     }
     ui.label(text).on_hover_text(format!("key: {}", item.key));
@@ -165,14 +167,14 @@ fn attach_reset_menu(
     });
 }
 
-fn render_bool(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
+fn render_bool(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem, label_color_fallback: Option<egui::Color32>) {
     let mut b = state
         .get(&item.key)
         .and_then(Value::as_bool)
         .unwrap_or(false);
     // label 在左,checkbox 在右,与其他类型保持一致
     // (Checkbox widget 自带的 label 画在勾选框右侧,破坏布局对齐)
-    labelled_with_key(ui, item);
+    labelled_with_key(ui, item, label_color_fallback);
     let resp = ui.checkbox(&mut b, "");
     if resp.changed() {
         state.set_with_undo(undo_stack, &item.key, Value::Bool(b));
@@ -180,7 +182,7 @@ fn render_bool(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, it
     attach_reset_menu(&resp, state, undo_stack, item);
 }
 
-fn render_enum(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
+fn render_enum(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem, label_color_fallback: Option<egui::Color32>) {
     let options = item.options.clone().unwrap_or_default();
     let prev = state
         .get(&item.key)
@@ -188,7 +190,7 @@ fn render_enum(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, it
         .unwrap_or("")
         .to_string();
     let mut cur = prev.clone();
-    labelled_with_key(ui, item);
+    labelled_with_key(ui, item, label_color_fallback);
 
     // ComboBox popup 延迟渲染,因此单独应用同样的字号缩放,且不污染外层 style.
     let popup_style = item.label_font_size().map(|sz| {
@@ -211,10 +213,10 @@ fn render_enum(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, it
     attach_reset_menu(&resp.response, state, undo_stack, item);
 }
 
-fn render_number(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
+fn render_number(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem, label_color_fallback: Option<egui::Color32>) {
     let prev = state.get(&item.key).and_then(Value::as_f64).unwrap_or(0.0);
     let mut f = prev;
-    labelled_with_key(ui, item);
+    labelled_with_key(ui, item, label_color_fallback);
     let resp = ui.add(DragValue::new(&mut f));
     if resp.changed() {
         state.set_with_undo(undo_stack, &item.key, serde_json::json!(f));
@@ -227,10 +229,11 @@ fn render_integer(
     state: &mut AppState,
     undo_stack: &mut UndoStack,
     item: &ConfigItem,
+    label_color_fallback: Option<egui::Color32>,
 ) {
     let prev = state.get(&item.key).and_then(Value::as_i64).unwrap_or(0);
     let mut i = prev;
-    labelled_with_key(ui, item);
+    labelled_with_key(ui, item, label_color_fallback);
     let resp = ui.add(DragValue::new(&mut i));
     if resp.changed() {
         state.set_with_undo(undo_stack, &item.key, serde_json::json!(i));
@@ -238,14 +241,14 @@ fn render_integer(
     attach_reset_menu(&resp, state, undo_stack, item);
 }
 
-fn render_string(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
+fn render_string(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem, label_color_fallback: Option<egui::Color32>) {
     let mut s = state
         .get(&item.key)
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
     let prev = s.clone();
-    labelled_with_key(ui, item);
+    labelled_with_key(ui, item, label_color_fallback);
     // 左侧 label 已说明字段含义,因此 TextEdit 不重复显示 placeholder.
     // text_width:
     //   - None(缺省)→ f32::INFINITY(占满行内剩余空间,响应式跟随窗口宽度).
