@@ -1206,7 +1206,8 @@ impl FontStyle {
 /// 用户可配置的字体描述.任意字段缺失都允许(整体保持向后兼容).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct FontConfig {
-    /// 系统字体家族名(如 `"PingFang SC"` / `"Helvetica"`);与 `path` 同时给定时 `path` 优先.
+    /// 系统字体家族名,逗号分隔可声明 fallback 链(如 `"Helvetica Neue, Helvetica, sans-serif"`).
+    /// 与 `path` 同时给定时 `path` 优先.
     #[serde(default)]
     pub family: Option<String>,
     /// 字体样式:normal / italic / oblique.
@@ -1230,13 +1231,41 @@ pub struct FontConfig {
 impl FontConfig {
     /// 是否所有字段都是 `None`/`0`/空,即视为「未配置字体」.
     /// 用于运行时判定是否需要走 CJK fallback.
+    /// `family` 字段按 `family_list()` 判断 — 即 trim 后非空段才算配置.
     pub fn is_empty(&self) -> bool {
-        self.family.as_deref().map(str::is_empty).unwrap_or(true)
+        self.family_list().is_empty()
             && self.style.is_none()
             && self.weight.is_none()
             && self.path.is_none()
             && self.default_size.is_none()
             && self.default_color.as_deref().map(str::is_empty).unwrap_or(true)
+    }
+
+    /// 把 `family` 字段拆成多个字体名的 fallback 链.
+    /// 约定(对齐 CSS font-family 习惯):
+    /// - 按 `,` 拆分
+    /// - 每段 trim 空白
+    /// - 跳过空段(`""` / `"   "` / 连续逗号)
+    /// - 返回时按用户声明顺序,前面的字体优先尝试
+    ///
+    /// 例:`"Helvetica Neue, Helvetica, sans-serif"` →
+    /// `["Helvetica Neue", "Helvetica", "sans-serif"]`
+    pub fn family_list(&self) -> Vec<String> {
+        match &self.family {
+            None => Vec::new(),
+            Some(s) => s
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect(),
+        }
+    }
+
+    /// 第一个非空 family 名字(若有),用于日志输出.
+    /// 返回 `Option<String>` 而非 `Option<&str>`,避免引用临时 Vec.
+    pub fn first_family(&self) -> Option<String> {
+        self.family_list().into_iter().next()
     }
 }
 
@@ -1645,6 +1674,73 @@ mod font_config_tests {
         assert!(s.font.is_none());
         let m: Manifest = serde_json::from_str(r#"{ "version": 1, "schemas": [] }"#).unwrap();
         assert!(m.font.is_none());
+    }
+
+    #[test]
+    fn family_list_splits_comma_separated() {
+        // 基本拆分
+        let cfg = parse(r#"{ "family": "Helvetica, Arial, sans-serif" }"#).unwrap();
+        assert_eq!(
+            cfg.family_list(),
+            vec!["Helvetica".to_string(), "Arial".to_string(), "sans-serif".to_string()]
+        );
+
+        // trim 空白
+        let cfg = parse(r#"{ "family": "  Helvetica ,  Arial  ,sans-serif " }"#).unwrap();
+        assert_eq!(
+            cfg.family_list(),
+            vec!["Helvetica".to_string(), "Arial".to_string(), "sans-serif".to_string()]
+        );
+
+        // 跳过空段(连续逗号 / 头尾逗号)
+        let cfg = parse(r#"{ "family": ",, Helvetica ,, Arial ,," }"#).unwrap();
+        assert_eq!(cfg.family_list(), vec!["Helvetica".to_string(), "Arial".to_string()]);
+
+        // 单个 family 不拆分
+        let cfg = parse(r#"{ "family": "PingFang SC" }"#).unwrap();
+        assert_eq!(cfg.family_list(), vec!["PingFang SC".to_string()]);
+
+        // family 缺失 / 空 → 空 Vec
+        let cfg = parse(r#"{}"#).unwrap();
+        assert!(cfg.family_list().is_empty());
+        let cfg = parse(r#"{ "family": "" }"#).unwrap();
+        assert!(cfg.family_list().is_empty());
+        let cfg = parse(r#"{ "family": "   " }"#).unwrap();
+        assert!(cfg.family_list().is_empty());
+        let cfg = parse(r#"{ "family": ", , ," }"#).unwrap();
+        assert!(cfg.family_list().is_empty());
+
+        // 含空格的 family 名正确保留
+        let cfg = parse(r#"{ "family": "Helvetica Neue, Helvetica" }"#).unwrap();
+        assert_eq!(
+            cfg.family_list(),
+            vec!["Helvetica Neue".to_string(), "Helvetica".to_string()]
+        );
+    }
+
+    #[test]
+    fn family_list_first_family_and_is_empty() {
+        // 多 family → first_family 返回第一个
+        let cfg = parse(r#"{ "family": "Helvetica Neue, Arial" }"#).unwrap();
+        assert_eq!(cfg.first_family().as_deref(), Some("Helvetica Neue"));
+
+        // 单 family
+        let cfg = parse(r#"{ "family": "PingFang SC" }"#).unwrap();
+        assert_eq!(cfg.first_family().as_deref(), Some("PingFang SC"));
+
+        // 空 → is_empty() 与 first_family() 一致
+        let cfg = parse(r#"{}"#).unwrap();
+        assert!(cfg.is_empty());
+        assert!(cfg.first_family().is_none());
+
+        // 全是空白 → 视为未配置
+        let cfg = parse(r#"{ "family": "  , , " }"#).unwrap();
+        assert!(cfg.is_empty());
+        assert!(cfg.first_family().is_none());
+
+        // 其他字段都为 None,仅 family 有内容 → 非空
+        let cfg = parse(r#"{ "family": "X" }"#).unwrap();
+        assert!(!cfg.is_empty());
     }
 }
 

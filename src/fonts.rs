@@ -132,11 +132,12 @@ pub fn load_user_font(cfg: &FontConfig) -> Option<(String, FontData)> {
             }
         }
     }
-    // family 路径:用 font-kit 按 family/style/weight 选最佳 face
-    let family_str = match cfg.family.as_deref() {
-        Some(s) if !s.is_empty() => s,
-        _ => return None,
-    };
+    // family 路径:用 font-kit 按 family/style/weight 选最佳 face.
+    // `family_list()` 把逗号分隔的多字体拆成 fallback 链,按顺序逐个尝试.
+    let families_str = cfg.family_list();
+    if families_str.is_empty() {
+        return None;
+    }
     let mut props = Properties::new();
     if let Some(style) = cfg.style {
         props = *props.style(style.to_kit_style());
@@ -147,24 +148,34 @@ pub fn load_user_font(cfg: &FontConfig) -> Option<(String, FontData)> {
         props = *props.weight(weight);
     }
     let source = SystemSource::new();
-    let family = FamilyName::Title(family_str.to_string());
-    let handle = source
-        .select_best_match(std::slice::from_ref(&family), &props)
-        .ok()?;
+    let family_names: Vec<FamilyName> = families_str
+        .iter()
+        .map(|n| FamilyName::Title(n.clone()))
+        .collect();
+    let handle = source.select_best_match(&family_names, &props).ok()?;
     let bytes = match handle.load() {
         Ok(font) => font.copy_font_data(),
         Err(_) => load_handle_bytes(&handle),
     }?;
     if bytes.is_empty() {
-        info!("用户字体 family 命中但字节为空: {family_str}");
+        info!(
+            "用户字体 family 命中但字节为空: {}",
+            families_str.join(", ")
+        );
         return None;
     }
-    let real = handle_real_name(&handle, family_str);
+    let first_family = families_str.first().map(String::as_str).unwrap_or("?");
+    let real = handle_real_name(&handle, first_family);
     info!(
-        "用户字体 family 命中: {family_str} → {real} ({} bytes)",
+        "用户字体 family 命中: [{}] → {real} ({} bytes)",
+        families_str.join(", "),
         bytes.len()
     );
-    let key = format!("user_family_{}", sanitize_key_component(family_str));
+    // key 用所有 family 拼成,避免不同 fallback 链冲突(虽然不同链选出来的 font 可能一样)
+    let key = format!(
+        "user_family_{}",
+        sanitize_key_component(&families_str.join(","))
+    );
     Some((key, FontData::from_owned((*bytes).clone())))
 }
 
@@ -576,6 +587,55 @@ mod tests {
             "[build_none] font_data keys: {:?}",
             fonts.font_data.keys().collect::<Vec<_>>()
         );
+    }
+
+    /// 多 family fallback 链:第一个不存在时 font-kit 应顺延到下一个,
+    /// 整个 chain 应命中并产生 user_family_* 字体键.
+    #[test]
+    fn user_font_multi_family_chain() {
+        // 用一个 chain,前两个通常在 macOS / 多数 Linux 上都存在(任一命中即可)
+        #[cfg(target_os = "macos")]
+        let chain = "Helvetica, Arial";
+        #[cfg(not(target_os = "macos"))]
+        let chain = "DejaVu Sans, Liberation Sans";
+
+        let cfg = FontConfig {
+            family: Some(chain.into()),
+            ..Default::default()
+        };
+        let fonts = build_font_definitions(Some(&cfg));
+        let keys: Vec<&String> = fonts.font_data.keys().collect();
+        eprintln!("[multi_family] keys={keys:?}");
+        // 应至少有一个 user_family_* 字体键(chain 中至少一个能找到)
+        let user_keys: Vec<&&String> = keys.iter().filter(|k| k.starts_with("user_family_")).collect();
+        assert!(
+            !user_keys.is_empty(),
+            "chain 中至少一个 family 应命中,实际 keys={keys:?}"
+        );
+        // key 是用 `,` 连接的 families 经 sanitize 后得到(注意代码用 join(",") 而不是直接 sanitize 原 chain)
+        let joined = chain.split(',').map(str::trim).collect::<Vec<_>>().join(",");
+        let expected_key = format!("user_family_{}", sanitize_key_component(&joined));
+        assert!(
+            fonts.font_data.contains_key(&expected_key),
+            "key 应为 {expected_key},实际 keys={keys:?}"
+        );
+        // Proportional 首位应是 user_family_* 字体
+        let prop = fonts.families.get(&FontFamily::Proportional).unwrap();
+        assert!(prop.first().unwrap().starts_with("user_family_"), "prop={prop:?}");
+    }
+
+    /// chain 中所有 family 都找不到时,font-kit 返回 None,函数走 CJK fallback.
+    #[test]
+    fn user_font_multi_family_all_missing() {
+        let cfg = FontConfig {
+            family: Some(
+                "Definitely-Not-A-Font-XYZ, Also-Not-A-Font-ABC, Totally-Made-Up".into(),
+            ),
+            ..Default::default()
+        };
+        let fonts = build_font_definitions(Some(&cfg));
+        // 不会 panic;fonts 可以为空或仅含 CJK fallback
+        eprintln!("[multi_missing] keys={:?}", fonts.font_data.keys().collect::<Vec<_>>());
     }
 
     /// 用户字体 family 命中时,应被放到 families[Proportional] 的首位.

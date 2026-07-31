@@ -437,7 +437,7 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
 
 | 字段 | 类型 | 默认 | 说明 |
 |---|---|---|---|
-| `family` | string | 无 | 系统字体家族名,如 `"PingFang SC"` / `"Helvetica"`.找不到时按 warn + 自动 fallback 处理,不阻断启动. |
+| `family` | string | 无 | 系统字体家族名;**支持逗号分隔的 fallback 链**,如 `"Helvetica Neue, Helvetica, sans-serif"`.font-kit 按顺序尝试,全部找不到时按 warn + 自动 fallback 处理,不阻断启动. |
 | `style` | string | `normal` | `normal` / `italic` / `oblique`. |
 | `weight` | integer | 缺省 | CSS font-weight 数字,`100..=900`.缺省由 family 自身 face 决定. |
 | `path` | string | 无 | 本地 .ttf/.otf 绝对路径;提供时优先级高于 `family`. |
@@ -460,7 +460,7 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
 {
   "title": "我的配置",
   "font": {
-    "family": "PingFang SC",
+    "family": "PingFang SC, Helvetica Neue, sans-serif",
     "style": "normal",
     "weight": 400,
     "default_size": 14.0,
@@ -468,6 +468,27 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
   },
   "configs": []
 }
+```
+
+### Fallback 链
+
+`family` 支持**逗号分隔**的多个字体名,font-kit 按顺序尝试,直到命中:
+
+```json
+{
+  "font": {
+    "family": "Helvetica Neue, Helvetica, Arial, sans-serif"
+  }
+}
+```
+
+- 解析时按 `,` 拆分、trim 空白、跳过空段
+- 用户声明顺序即尝试顺序;前面的字体优先
+- 链中所有 family 都找不到时,等同于单 family 找不到 → 自动 fallback 到 CJK,不阻断启动
+- 含空格的字体名无需额外引号(JSON 字符串已在外层引用):
+
+```json
+{ "family": "Helvetica Neue, Helvetica" }
 ```
 
 `manifest.json` 中:

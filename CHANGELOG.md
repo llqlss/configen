@@ -5,6 +5,8 @@
 ### 新增
 - **用户自定义字体**:schema 和 manifest 顶层新增 `font` 字段,支持配置
   全局默认字体(`family` / `style` / `weight` / `path`)和 label 默认字号(`default_size`)/颜色(`default_color`)。
+  `family` 支持**逗号分隔的多字体 fallback 链**(如 `"Helvetica Neue, Helvetica, sans-serif"`),
+  font-kit 按顺序尝试。
   优先级:`manifest.font` > 首个 schema 的 `schema.font` > 现有默认 CJK fallback。
   找不到字体时按 warn + 自动 fallback,不阻断启动。
 - **重构 `fonts` 模块**:`CjkFontLoader` 重命名为 `FontLoader`,
