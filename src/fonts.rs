@@ -234,10 +234,13 @@ pub fn build_font_definitions(user_cfg: Option<&FontConfig>) -> FontDefinitions 
     let mut fonts = FontDefinitions::default();
     let mut inserted: Vec<String> = Vec::new();
 
-    // 1) 用户字体
+    // 1) 用户字体(若命中则放到首位;不命中时 CJK 仍按原 extend 追加到末尾)
+    let mut user_inserted: Option<String> = None;
     if let Some(cfg) = user_cfg {
         if let Some((key, font_data)) = load_user_font(cfg) {
+            // key 只在 inserted.push 时用;后面不再读,所以不必 clone
             fonts.font_data.insert(key.clone(), Arc::new(font_data));
+            user_inserted = Some(key.clone());
             inserted.push(key);
         }
     }
@@ -279,23 +282,28 @@ pub fn build_font_definitions(user_cfg: Option<&FontConfig>) -> FontDefinitions 
     }
 
     // 把所有命中的字体放进 Proportional / Monospace.
-    // inserted[0] 是用户字体(如有),后面是 CJK fallback.
-    // egui 自身默认字体已存在于 families 里,我们用 prepend 让用户字体优先,
-    // CJK fallback 仍然保留在末尾作为最后兜底.
-    if let Some(prop) = fonts.families.get_mut(&FontFamily::Proportional) {
-        prepend_unique(prop, &inserted);
-    }
-    if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
-        prepend_unique(mono, &inserted);
+    // - 用户字体命中 → prepend_unique 到最前,覆盖 egui 内置字体(英文也走用户字体)
+    // - 用户未命中 / 未设置 → extend 追加到末尾(原行为),英文仍走 egui 内置
+    //   (Ubuntu-Light),CJK 字符缺字时 fallback 到 STHeiti / font-kit 系统字体
+    if user_inserted.is_some() {
+        if let Some(prop) = fonts.families.get_mut(&FontFamily::Proportional) {
+            prepend_unique(prop, &inserted);
+        }
+        if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
+            prepend_unique(mono, &inserted);
+        }
+    } else {
+        if let Some(prop) = fonts.families.get_mut(&FontFamily::Proportional) {
+            prop.extend(inserted.iter().cloned());
+        }
+        if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
+            mono.extend(inserted.iter().cloned());
+        }
     }
     info!(
         "字体已构建(用户={}, CJK fallback={})",
-        if user_cfg.map(|c| !c.is_empty()).unwrap_or(false) {
-            1
-        } else {
-            0
-        },
-        inserted.len().saturating_sub(if user_cfg.map(|c| !c.is_empty()).unwrap_or(false) { 1 } else { 0 })
+        if user_inserted.is_some() { 1 } else { 0 },
+        inserted.len().saturating_sub(if user_inserted.is_some() { 1 } else { 0 })
     );
     fonts
 }
@@ -586,6 +594,59 @@ mod tests {
         eprintln!(
             "[build_none] font_data keys: {:?}",
             fonts.font_data.keys().collect::<Vec<_>>()
+        );
+    }
+
+    /// 回归测试:没设字体时(`user_cfg=None`),CJK fallback 应追加到 Proportional 末尾,
+    /// 不覆盖 egui 内置字体(避免破坏原始视觉).
+    /// 这是重构时容易踩坑的点 — 用户没设字体时,英文应仍走 egui 内置的 Ubuntu-Light,
+    /// 中文字符 fallback 到 STHeiti 兜底.
+    #[test]
+    fn no_user_font_preserves_builtin_proportional_order() {
+        let fonts = build_font_definitions(None);
+        let prop = fonts
+            .families
+            .get(&FontFamily::Proportional)
+            .expect("Proportional 必须存在");
+        eprintln!("[no_user] prop={prop:?}");
+        // egui 内置字体应排在 STHeiti 之前;若 STHeiti 在首位,说明 prepend 错误地作用于 CJK fallback
+        if let Some(stheiti_pos) = prop.iter().position(|k| k == "stheiti-sc-medium") {
+            // STHeiti 应该不是 Proportional 的首位
+            assert!(
+                stheiti_pos > 0,
+                "STHeiti 不应排在 Proportional 首位(用户未设字体时);prop={prop:?}"
+            );
+        }
+        // 至少有一个 egui 内置字体在 Proportional 里(前提:font_data 中应有)
+        let builtin_keys: Vec<&String> = prop
+            .iter()
+            .filter(|k| !k.starts_with("user_") && *k != "stheiti-sc-medium")
+            .collect();
+        assert!(
+            !builtin_keys.is_empty(),
+            "没设字体时,egui 内置字体应在 Proportional 中;prop={prop:?}"
+        );
+    }
+
+    /// 反向验证:设了字体时,用户字体应排到 Proportional 首位.
+    #[test]
+    fn with_user_font_prepends_to_proportional() {
+        // 用一个真实存在的 family,确保命中
+        #[cfg(target_os = "macos")]
+        let family = "Helvetica";
+        #[cfg(not(target_os = "macos"))]
+        let family = "DejaVu Sans";
+
+        let cfg = FontConfig {
+            family: Some(family.into()),
+            ..Default::default()
+        };
+        let fonts = build_font_definitions(Some(&cfg));
+        let prop = fonts.families.get(&FontFamily::Proportional).unwrap();
+        let first = prop.first().expect("Proportional 不应为空");
+        assert!(
+            first.starts_with("user_"),
+            "用户字体应排首位;first={first:?} prop={prop:?}"
         );
     }
 
