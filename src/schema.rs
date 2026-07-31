@@ -416,6 +416,36 @@ pub fn default_schema() -> ConfigSchema {
                 serde_json::json!(""),
             )
             .with_multiline_rows(4),
+            ConfigItem::new(
+                "server.host",
+                "服务器地址",
+                ConfigType::String,
+                serde_json::json!("127.0.0.1"),
+            ),
+            ConfigItem::new(
+                "server.port",
+                "服务器端口",
+                ConfigType::Integer,
+                serde_json::json!(8080),
+            ),
+            ConfigItem::new(
+                "network.tls.enabled",
+                "启用 TLS",
+                ConfigType::Boolean,
+                serde_json::json!(true),
+            ),
+            ConfigItem::new(
+                "network.tls.cert_path",
+                "证书路径",
+                ConfigType::String,
+                serde_json::json!("~/.config/configen/cert.pem"),
+            ),
+            ConfigItem::new(
+                "network.tls.verify",
+                "校验证书",
+                ConfigType::Boolean,
+                serde_json::json!(true),
+            ),
         ],
         // 外部命令必须由用户显式启用,避免默认配置产生系统副作用.
         post_save: None,

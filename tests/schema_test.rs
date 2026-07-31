@@ -3,8 +3,9 @@ use configen::schema::*;
 #[test]
 fn default_schema_is_valid() {
     // 与 schema.example.json + 设计文档 §5.2 同步:5 种类型全覆盖 + window + output + title
+    // 增补了 5 个点号路径条目演示嵌套 JSON(server.* / network.tls.*).
     let s = default_schema();
-    assert_eq!(s.configs.len(), 6);
+    assert_eq!(s.configs.len(), 11);
     for item in &s.configs {
         assert!(validate_item(item).is_ok(), "项 {:?} 校验失败", item.key);
     }
