@@ -10,6 +10,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 - 支持亮色 / 暗色主题/自定义窗口尺寸/字段字号和字段颜色.
 - 支持单行 / 多行文本/自适应宽度和固定宽度.
 - 自动检测 schema 文件修改并重新加载.
+- 配置项 key 支持点号路径(如 `server.host` / `network.tls.enabled`),自动产出嵌套 JSON output;启动时校验整组路径结构,冲突时回退默认 schema 并弹告警.
 - opt-in 监听 output 文件被外部修改(`output.reload_policy: "on_change"`):无本地编辑时自动同步,有本地编辑时排队待用户确认.
 - 保存成功后可在后台顺序执行多条命令.
 - post_save 失败时保留常驻 toast/错误列表和完整日志文件.
@@ -188,6 +189,24 @@ Configen 把"找不到 schema"和"找到但读不出来"区别对待,UI 上能�
       "type": "string_enum",
       "default": "info",
       "options": ["debug", "info", "warn", "error"]
+    },
+    {
+      "key": "server.host",
+      "label": "服务器地址",
+      "type": "string",
+      "default": "127.0.0.1"
+    },
+    {
+      "key": "server.port",
+      "label": "服务器端口",
+      "type": "integer",
+      "default": 8080
+    },
+    {
+      "key": "network.tls.enabled",
+      "label": "启用 TLS",
+      "type": "boolean",
+      "default": true
     }
   ],
   "post_save": {
@@ -299,6 +318,65 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
 
 程序按 schema 顺序输出 key,使用 2 空格缩进,并只写入 schema 声明的字段.这样可保持稳定 diff,也不会把已移除字段重新写入文件.
 
+
+## 配置项 key 的点号路径(嵌套 JSON)
+
+`configs[].key` 默认是 output 顶层的字段名.从 Configen 0.4 开始,**key 中出现 `.` 时会被解释为 JSON 层级分隔符** —— 这让一份扁平 schema 直接产出有结构的嵌套 output,不必为每个层级写一份 schema.
+
+```json
+{
+  "configs": [
+    { "key": "host",            "label": "Host",   "type": "string",  "default": "localhost" },
+    { "key": "server.host",     "label": "地址",   "type": "string",  "default": "127.0.0.1" },
+    { "key": "server.port",     "label": "端口",   "type": "integer", "default": 8080 },
+    { "key": "network.tls.enabled", "label": "TLS", "type": "boolean", "default": true },
+    { "key": "network.tls.cert_path", "label": "证书", "type": "string", "default": "" }
+  ]
+}
+```
+
+写盘后 output 形如:
+
+```json
+{
+  "host": "localhost",
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8080
+  },
+  "network": {
+    "tls": {
+      "enabled": true,
+      "cert_path": ""
+    }
+  }
+}
+```
+
+### 行为细节
+
+- **UI 仍按扁平 key 处理**:label 旁悬停提示显示完整 key(如 `server.host`),撤销栈 / 自动保存计时器 / 字段搜索 / 单字段重置等内部数据结构都不感知层级.也就是说"嵌套"只在 output 序列化时发生,UX 上零额外成本.
+- **顺序按 schema 声明**:同一父对象内的兄弟字段按 `configs` 数组顺序写入,所以即便 schema 中 `server.port` 排在 `server.host` 之前,output 也保留这个顺序.
+- **读取对称**:启动时从 output.json 读回已有值时,`read_output` 沿路径取叶子;中间节点不是 object、叶子类型不匹配、或路径缺失 → 该 key 不出现在结果中,UI 回退到 `default`.
+- **支持任意深度**:`a.b.c.d` 这样的多层 key 同样合法,产出 `{a:{b:{c:{d:...}}}}`.
+- **不影响顶层字段**:顶层 schema 字段(`title` / `output` / `post_save` 等)不使用点号路径语义,行为不变.
+
+### 路径冲突校验
+
+为了让点号路径语义清晰可推断,Configen 启动时**对整组 key 做路径结构校验**.任何冲突都视为整个 schema 结构非法,程序回退到内置默认 schema 并在启动告警弹窗中提示"schema 配置路径冲突",不会静默保留一部分.
+
+| 情形 | 示例 | 判定 |
+|---|---|---|
+| 完整路径重复 | `host` 出现两次 | 非法 — 提示 `"host" 重复声明` |
+| 叶子与对象冲突(顺序无关) | 同时声明 `server` 和 `server.host` | 非法 — 提示 `'server' 不能同时作为配置值和对象(与 'server.host' 冲突)` |
+| 空路径段 | `.host` / `server.` / `server..host` | 非法 — 提示对应的原始 key 含空段 |
+| 兄弟字段共享父对象 | `server.host` + `server.port` | 合法 |
+| 任意深度的兄弟嵌套 | `a.b.c` + `a.b.d` | 合法 |
+
+校验失败的 schema 不会进入 UI 渲染;但程序仍会正常启动,使用内置默认配置继续运行,修复文件后通过 `File → 重载 schema` 重试即可.
+
+> 这是**整体 schema 级别**的拒绝,与单个 `configs` 元素的字段类型/范围校验不同(后者是单项静默丢弃,前者直接回退默认 + 告警).
+
 ## 配置项
 
 每个 `configs` 元素包含以下字段:
@@ -328,7 +406,8 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
 | `number` | finite number | DragValue | 不接受 NaN / Infinity |
 | `string` | string | TextEdit | 可配置宽度和多行行数 |
 
-非法配置项会被丢弃,其他合法项继续加载.重复 key 只保留第一次出现的配置项.
+单个配置项的字段类型/范围/enum 等非法 → 丢弃该项,其他合法项继续加载.
+但点号路径层面的冲突(完整路径重复、叶子与对象冲突、空路径段)会直接判整个 schema 非法,回退内置默认并弹告警;详见上文「路径冲突校验」.
 
 ### 字号和颜色
 

@@ -92,6 +92,36 @@
       "default": "",
       "text_width": 640.0,
       "multiline_rows": 8
+    },
+    {
+      "key": "server.host",
+      "label": "服务器地址",
+      "type": "string",
+      "default": "127.0.0.1"
+    },
+    {
+      "key": "server.port",
+      "label": "服务器端口",
+      "type": "integer",
+      "default": 8080
+    },
+    {
+      "key": "network.tls.enabled",
+      "label": "启用 TLS",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "key": "network.tls.cert_path",
+      "label": "证书路径",
+      "type": "string",
+      "default": "~/.config/configen/cert.pem"
+    },
+    {
+      "key": "network.tls.verify",
+      "label": "校验证书",
+      "type": "boolean",
+      "default": true
     }
   ],
   "post_save": {
