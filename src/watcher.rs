@@ -196,14 +196,12 @@ impl WatcherHub {
         // 阶段 2:把 self.pending 翻译成 WatcherEvent 后清空
         // map 自动消费每个 (path, target) 对;target 总是 Schema 或 Output(单变体),
         // 所以可以省掉 filter_map 的过滤分支。
-        let events: Vec<WatcherEvent> = self
-            .pending
-            .drain()
-            .map(|(path, target)| match target {
-                WatchTarget::Schema => WatcherEvent::SchemaChanged(path),
-                WatchTarget::Output => WatcherEvent::OutputChanged(path),
-            })
-            .collect();
+        // 预分配 N 容量避免 Vec 在 map().collect() 时扩容.
+        let mut events: Vec<WatcherEvent> = Vec::with_capacity(self.pending.len());
+        events.extend(self.pending.drain().map(|(path, target)| match target {
+            WatchTarget::Schema => WatcherEvent::SchemaChanged(path),
+            WatchTarget::Output => WatcherEvent::OutputChanged(path),
+        }));
         events
     }
 

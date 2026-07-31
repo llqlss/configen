@@ -165,6 +165,10 @@ pub enum ToastKind {
 
 /// 把 SystemTime 格式化为 "YYYY-MM-DD HH:MM:SS"(本地时区).
 /// 失败回退 "?" 字符串.状态栏专用,体积小.
+///
+/// 本地时区偏移通过 [`std::sync::OnceLock`] 缓存,避免每帧调
+/// `current_local_offset()`(macOS/Linux 上是 fopen /etc/localtime 的 syscall).
+/// TZ 在 app 启动后不会改变,缓存安全.
 fn format_save_time(t: SystemTime) -> String {
     use time::OffsetDateTime;
     use time::macros::format_description;
@@ -172,12 +176,14 @@ fn format_save_time(t: SystemTime) -> String {
     let Ok(dt) = OffsetDateTime::from_unix_timestamp(dur.as_secs() as i64) else {
         return "?".into();
     };
-    // 尝试拿本地时区偏移;失败时用 UTC
-    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
+    let offset = *LOCAL_OFFSET
+        .get_or_init(|| time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC));
     let local = dt.to_offset(offset);
     let fmt = format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
     local.format(&fmt).unwrap_or_else(|_| "?".into())
 }
+
+static LOCAL_OFFSET: std::sync::OnceLock<time::UtcOffset> = std::sync::OnceLock::new();
 
 /// legacy_id:SchemaSession 唯一标识.manifest 模式下未启用.
 pub const LEGACY_SCHEMA_ID: &str = "legacy";

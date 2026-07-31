@@ -26,7 +26,6 @@ impl AppState {
 
     /// 从 schema 重建:以合法项的 default 填充 values
     pub fn from_schema(schema: &ConfigSchema) -> Self {
-        // 预分配 N 容量避免 HashMap 在 insert 时多次 rehash.
         let mut values = HashMap::with_capacity(schema.configs.len());
         for item in &schema.configs {
             if validate_item(item).is_ok() {
@@ -46,7 +45,6 @@ impl AppState {
         overrides: &HashMap<String, serde_json::Value>,
     ) -> Self {
         use crate::schema::value_matches_item_type;
-        // 预分配 N 容量避免 HashMap 在 insert 时多次 rehash.
         let mut values = HashMap::with_capacity(schema.configs.len());
         for item in &schema.configs {
             if validate_item(item).is_ok() {
