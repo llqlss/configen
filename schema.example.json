@@ -42,6 +42,7 @@
       "options": ["debug", "info", "warn", "error"],
       "accent": "#82B4E6",
       "preset": "card",
+      "choices_style": "radio",
       "actions": [
         {
           "label": "show",
@@ -109,12 +110,13 @@
     },
     {
       "key": "maintenance_mode",
-      "label": "维护模式(只读)",
+      "label": "维护模式(只读):开启后所有用户操作都将暂停,直至重启进程",
       "type": "boolean",
       "default": false,
       "disabled": true,
       "accent": "#999999",
-      "tooltip": "需要重启进程才能切换"
+      "tooltip": "需要重启进程才能切换",
+      "multiline_label": true
     },
     {
       "key": "experimental.cache_size_mb",

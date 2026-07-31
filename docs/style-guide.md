@@ -690,3 +690,131 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 
 修改 `schema.json` 后,Configen 会自动重新加载(5s 内),无需重启.若修改导致 schema 非法,
 UI 会回到内置默认并弹告警.
+
+---
+
+## 14. 控件样式选择(`choices_style`)
+
+### 14.1 string_enum 三种控件样式
+
+`choices_style` 字段决定 string_enum 的渲染方式:
+
+| 值 | 控件 | 适用场景 |
+|---|---|---|
+| `"dropdown"` (默认) | ComboBox 下拉框 | 选项 >= 5 个,或节省纵向空间 |
+| `"radio"` | RadioButton 单选按钮组 | 选项 <= 4 个,需要全展示 |
+| `"segmented"` | SelectableLabel 分段按钮 | 选项 2-5 个,视觉强调 |
+
+```json
+{
+  "key": "log_level",
+  "label": "日志级别",
+  "type": "string_enum",
+  "default": "info",
+  "options": ["debug", "info", "warn", "error"],
+  "choices_style": "radio"
+}
+```
+
+- 字符串大小写不敏感:`"RADIO"` / `"Radio"` 都识别.
+- 非法字符串(未在表中)静默回退 `"dropdown"`.
+- 三种样式都支持右键"重置为默认"菜单.
+
+### 14.2 选择建议
+
+- 选项数 = 1: 没必要 enum,改用 boolean
+- 选项数 2-4: `radio` 或 `segmented` 全展示更直观
+- 选项数 5-10: `dropdown` 节省空间
+- 选项数 > 10: `dropdown` 是唯一合理选择
+
+---
+
+## 15. 多行 label(`multiline_label`)
+
+`multiline_label=true` 让 label 按可用宽度自动换行(默认 false,超长 label 被截断为 `...`).
+
+```json
+{
+  "key": "maintenance_mode",
+  "label": "维护模式(只读):开启后所有用户操作都将暂停,直至重启进程",
+  "type": "boolean",
+  "default": false,
+  "multiline_label": true
+}
+```
+
+**适用:**
+- 中文长 label(中文常 5-15 字符就截断)
+- 含空格的长描述
+- 需要给 label 加详细说明的"重要字段"
+
+**注意:**
+- 仅影响 label 渲染,不影响控件(控件不受 label 高度影响).
+- 行间距由 `margin` 控制,不会因 label 变高自动加大间距 — 如果想让 label 占两行的行间距更大,可同时设置 `margin: [4, 4]`.
+
+---
+
+## 16. 从老版本迁移到 v0.0.9(本文档版本)
+
+所有新字段都是 `#[serde(default)]`,所以**老 schema 完全不动,继续按原行为渲染**.
+
+### 如果你想启用新能力,逐步推荐:
+
+**Step 1**: 让关键字段更醒目
+
+```jsonc
+{
+  "key": "important_setting",
+  "label": "重要设置",
+  "type": "boolean",
+  "default": true,
+  "emphasis": "strong",
+  "accent": "#C83232"
+}
+```
+
+**Step 2**: 把相关字段分组
+
+```jsonc
+{
+  "groups": [
+    {
+      "key": "network",
+      "label": "网络配置",
+      "default_open": true,
+      "items": [
+        {"key": "net.host", ...},
+        {"key": "net.port", ...}
+      ]
+    }
+  ]
+}
+```
+
+**Step 3**: 用 preset 统一视觉风格
+
+```jsonc
+{
+  "preset": "card",
+  "background": "#FAFAFA"
+}
+```
+
+**Step 4**: 加数字范围校验
+
+```jsonc
+{
+  "key": "max_connections",
+  "type": "integer",
+  "default": 100,
+  "min": 1,
+  "max": 10000,
+  "step": 10
+}
+```
+
+### 兼容性承诺
+
+- 任何 v0.0.8 及之前版本的 schema,在 v0.0.9 上加载行为**完全不变**.
+- 不引入新依赖,二进制大小不变.
+- 不破坏现有 CLI / manifest / output 行为.

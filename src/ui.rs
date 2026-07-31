@@ -397,7 +397,13 @@ fn labelled_with_key(ui: &mut Ui, item: &ConfigItem) {
     {
         text = text.weak();
     }
-    let label = ui.label(text);
+    // multiline_label=true → label 按可用宽度自动换行(用 Label::wrap() 而不是 RichText,
+    // 因为 RichText 没有直接的 wrap_mode API).
+    let label = if item.multiline_label {
+        ui.add(egui::Label::new(text).wrap())
+    } else {
+        ui.label(text)
+    };
     if let Some(tip) = item.tooltip_text() {
         label.on_hover_text(tip);
     }
@@ -478,25 +484,58 @@ fn render_enum(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, it
         .to_string();
     let mut cur = prev.clone();
 
-    // ComboBox popup 延迟渲染,因此单独应用同样的字号缩放,且不污染外层 style.
-    let popup_style = item.label_font_size().map(|sz| {
-        egui::style::StyleModifier::new(move |style: &mut egui::Style| {
-            apply_size_to_style(style, sz);
-        })
-    });
-
-    let resp = ComboBox::from_id_salt(&item.key)
-        .selected_text(cur.clone())
-        .popup_style(popup_style.unwrap_or_default())
-        .show_ui(ui, |ui| {
-            for opt in &options {
-                ui.selectable_value(&mut cur, opt.clone(), opt);
+    let style = item.choices_style_kind();
+    match style {
+        crate::schema::ChoicesStyle::Dropdown => {
+            // ComboBox popup 延迟渲染,因此单独应用同样的字号缩放,且不污染外层 style.
+            let popup_style = item.label_font_size().map(|sz| {
+                egui::style::StyleModifier::new(move |style: &mut egui::Style| {
+                    apply_size_to_style(style, sz);
+                })
+            });
+            let resp = ComboBox::from_id_salt(&item.key)
+                .selected_text(cur.clone())
+                .popup_style(popup_style.unwrap_or_default())
+                .show_ui(ui, |ui| {
+                    for opt in &options {
+                        ui.selectable_value(&mut cur, opt.clone(), opt);
+                    }
+                });
+            if cur != prev {
+                state.set_with_undo(undo_stack, &item.key, Value::String(cur));
             }
-        });
-    if cur != prev {
-        state.set_with_undo(undo_stack, &item.key, Value::String(cur));
+            attach_reset_menu(&resp.response, state, undo_stack, item);
+        }
+        crate::schema::ChoicesStyle::Radio => {
+            // Radio 按钮组:水平排列,适合 <= 4 选项
+            let resp = ui.horizontal(|ui| {
+                for opt in &options {
+                    let is_selected = cur == *opt;
+                    if ui.radio(is_selected, opt.as_str()).clicked() && !is_selected {
+                        cur = opt.clone();
+                    }
+                }
+            });
+            if cur != prev {
+                state.set_with_undo(undo_stack, &item.key, Value::String(cur));
+            }
+            attach_reset_menu(&resp.response, state, undo_stack, item);
+        }
+        crate::schema::ChoicesStyle::Segmented => {
+            // 分段按钮:SelectableLabel 水平排列
+            let resp = ui.horizontal(|ui| {
+                for opt in &options {
+                    if ui.selectable_label(&cur == opt, opt).clicked() && &cur != opt {
+                        cur = opt.clone();
+                    }
+                }
+            });
+            if cur != prev {
+                state.set_with_undo(undo_stack, &item.key, Value::String(cur));
+            }
+            attach_reset_menu(&resp.response, state, undo_stack, item);
+        }
     }
-    attach_reset_menu(&resp.response, state, undo_stack, item);
 }
 
 fn render_number(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {

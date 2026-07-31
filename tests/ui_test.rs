@@ -432,6 +432,8 @@ fn text_width_negative_is_rejected() {
         step: None,
         placeholder: None,
         pattern: None,
+        choices_style: None,
+        multiline_label: false,
     };
     let err = validate_item(&item).unwrap_err();
     assert!(
@@ -528,6 +530,8 @@ fn multiline_rows_implicitly_enables_multiline() {
         step: None,
         placeholder: None,
         pattern: None,
+        choices_style: None,
+        multiline_label: false,
     };
     assert!(
         item.effective_multiline(),
@@ -576,6 +580,8 @@ fn multiline_rows_none_means_singleline() {
         step: None,
         placeholder: None,
         pattern: None,
+        choices_style: None,
+        multiline_label: false,
     };
     assert!(
         !item.effective_multiline(),
@@ -1431,4 +1437,98 @@ fn out_of_range_default_clamps_to_range_at_load_time() {
     let raw = r##"{"configs":[{"key":"k","label":"K","type":"integer","default":200,"max":100}]}"##;
     let (schema, _) = parse_schema_with_warnings(raw, None);
     assert_eq!(schema.configs[0].default, serde_json::json!(100));
+}
+
+#[test]
+fn render_enum_with_radio_style_does_not_panic() {
+    let item = ConfigItem::new("k", "K", ConfigType::StringEnum, serde_json::json!("info"))
+        .with_options(vec![
+            "debug".into(),
+            "info".into(),
+            "warn".into(),
+            "error".into(),
+        ])
+        .with_choices_style("radio");
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
+}
+
+#[test]
+fn render_enum_with_segmented_style_does_not_panic() {
+    let item = ConfigItem::new("k", "K", ConfigType::StringEnum, serde_json::json!("info"))
+        .with_options(vec!["a".into(), "b".into(), "c".into()])
+        .with_choices_style("segmented");
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
+}
+
+#[test]
+fn render_enum_with_unknown_choices_style_falls_back_to_dropdown() {
+    let item = ConfigItem::new("k", "K", ConfigType::StringEnum, serde_json::json!("info"))
+        .with_options(vec!["x".into(), "y".into()])
+        .with_choices_style("unknown");
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
+}
+
+#[test]
+fn render_long_label_with_multiline_label_does_not_panic() {
+    let long_label = "这是一个非常长的字段说明文字,可能需要换行才能完整显示在窗口中";
+    let item = ConfigItem::new(
+        "k",
+        long_label,
+        ConfigType::Boolean,
+        serde_json::json!(true),
+    )
+    .with_multiline_label(true);
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
 }

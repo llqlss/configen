@@ -101,6 +101,8 @@ fn reject_number_with_string_default() {
         step: None,
         placeholder: None,
         pattern: None,
+        choices_style: None,
+        multiline_label: false,
     };
     assert!(validate_item(&item).is_err());
 }
@@ -143,6 +145,8 @@ fn accept_number_finite() {
         step: None,
         placeholder: None,
         pattern: None,
+        choices_style: None,
+        multiline_label: false,
     };
     assert!(validate_item(&item).is_ok());
 }
@@ -306,6 +310,8 @@ fn empty_key_returns_empty_key_error() {
         step: None,
         placeholder: None,
         pattern: None,
+        choices_style: None,
+        multiline_label: false,
     };
     assert_eq!(validate_item(&item), Err(ValidationError::EmptyKey));
 }
@@ -349,6 +355,8 @@ fn type_mismatch_returns_error() {
         step: None,
         placeholder: None,
         pattern: None,
+        choices_style: None,
+        multiline_label: false,
     };
     assert!(matches!(
         validate_item(&item),
@@ -395,6 +403,8 @@ fn string_enum_missing_options_errors() {
         step: None,
         placeholder: None,
         pattern: None,
+        choices_style: None,
+        multiline_label: false,
     };
     assert_eq!(
         validate_item(&item),
@@ -441,6 +451,8 @@ fn string_enum_duplicate_options_errors() {
         step: None,
         placeholder: None,
         pattern: None,
+        choices_style: None,
+        multiline_label: false,
     };
     assert_eq!(validate_item(&item), Err(ValidationError::DuplicateOptions));
 }
@@ -484,6 +496,8 @@ fn string_enum_default_not_in_options_errors() {
         step: None,
         placeholder: None,
         pattern: None,
+        choices_style: None,
+        multiline_label: false,
     };
     assert!(matches!(
         validate_item(&item),
@@ -713,6 +727,8 @@ fn boolean_default_false_is_distinct_from_missing() {
         step: None,
         placeholder: None,
         pattern: None,
+        choices_style: None,
+        multiline_label: false,
     };
     assert!(validate_item(&item).is_ok());
 }

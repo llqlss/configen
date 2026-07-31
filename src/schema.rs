@@ -164,6 +164,10 @@ pub struct ConfigItem {
     pub placeholder: Option<String>,
     #[serde(default)]
     pub pattern: Option<String>,
+    #[serde(default)]
+    pub choices_style: Option<String>,
+    #[serde(default)]
+    pub multiline_label: bool,
 }
 
 impl ConfigItem {
@@ -213,6 +217,8 @@ impl ConfigItem {
             step: None,
             placeholder: None,
             pattern: None,
+            choices_style: None,
+            multiline_label: false,
         }
     }
 
@@ -383,6 +389,16 @@ impl ConfigItem {
     /// 设置 string 字段格式正则提示.链式.
     pub fn with_pattern(mut self, pattern: impl Into<String>) -> Self {
         self.pattern = Some(pattern.into());
+        self
+    }
+    /// 设置 string_enum 控件样式.链式.
+    pub fn with_choices_style(mut self, style: impl Into<String>) -> Self {
+        self.choices_style = Some(style.into());
+        self
+    }
+    /// 设置 label 多行模式.链式.
+    pub fn with_multiline_label(mut self, multiline: bool) -> Self {
+        self.multiline_label = multiline;
         self
     }
 }
@@ -1054,7 +1070,8 @@ pub fn default_schema() -> ConfigSchema {
             .with_size(16.0)
             .with_color("#4A90E2")
             .with_accent("#82B4E6")
-            .with_preset("card"),
+            .with_preset("card")
+            .with_choices_style("radio"),
             ConfigItem::new(
                 "max_connections",
                 "最大连接数",
@@ -1104,13 +1121,14 @@ pub fn default_schema() -> ConfigSchema {
             .with_tooltip("仅在迁移期使用,新部署可忽略"),
             ConfigItem::new(
                 "maintenance_mode",
-                "维护模式(只读)",
+                "维护模式(只读):开启后所有用户操作都将暂停,直至重启进程",
                 ConfigType::Boolean,
                 serde_json::json!(false),
             )
             .with_disabled(true)
             .with_accent("#999999")
-            .with_tooltip("需要重启进程才能切换"),
+            .with_tooltip("需要重启进程才能切换")
+            .with_multiline_label(true),
             // 演示新能力:prefix/suffix/description/divider/pill preset
             ConfigItem::new(
                 "experimental.cache_size_mb",
@@ -2110,6 +2128,19 @@ impl ConfigItem {
         self.divider
     }
 
+    /// choices_style 字段 → ChoicesStyle.缺省 / 非法 → Dropdown.
+    pub fn choices_style_kind(&self) -> ChoicesStyle {
+        let Some(s) = self.choices_style.as_deref() else {
+            return ChoicesStyle::Dropdown;
+        };
+        match s.trim().to_ascii_lowercase().as_str() {
+            "radio" => ChoicesStyle::Radio,
+            "segmented" => ChoicesStyle::Segmented,
+            "dropdown" | "combobox" | "select" => ChoicesStyle::Dropdown,
+            _ => ChoicesStyle::Dropdown,
+        }
+    }
+
     /// 把 prefix + label + suffix 拼接成完整 label 文本,带间隔空格.
     /// `prefix=None` / 空字符串 / 只含空白 → 不加前缀.
     pub fn composed_label(&self) -> String {
@@ -2226,6 +2257,17 @@ pub enum WidthStrategy {
     Fill,
     /// 仅占实际内容宽度.
     Auto,
+}
+
+/// `string_enum` 控件样式.见 [`ConfigItem::choices_style`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChoicesStyle {
+    /// 下拉框 ComboBox(默认;适合 >= 5 选项).
+    Dropdown,
+    /// 单选按钮组 RadioButton(适合 <= 4 选项,且需要全展示).
+    Radio,
+    /// 分段按钮 SelectableLabel group(适合 <= 5 选项,视觉强调).
+    Segmented,
 }
 
 /// preset 解析结果.见 [`ConfigItem::preset_kind`].
@@ -3445,5 +3487,61 @@ mod validation_extension_tests {
         let raw = r##"{"configs":[{"key":"k","label":"K","type":"integer","default":50,"min":0,"max":100}]}"##;
         let (schema, _) = parse_schema_with_warnings(raw, None);
         assert_eq!(schema.configs[0].default, serde_json::json!(50));
+    }
+}
+
+#[cfg(test)]
+mod choices_style_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn choices_style_kind_defaults_to_dropdown() {
+        let item = ConfigItem::new("k", "K", ConfigType::StringEnum, json!("x"));
+        assert_eq!(item.choices_style_kind(), ChoicesStyle::Dropdown);
+    }
+
+    #[test]
+    fn choices_style_kind_recognizes_radio() {
+        let item = ConfigItem::new("k", "K", ConfigType::StringEnum, json!("x"))
+            .with_choices_style("radio");
+        assert_eq!(item.choices_style_kind(), ChoicesStyle::Radio);
+    }
+
+    #[test]
+    fn choices_style_kind_recognizes_segmented() {
+        let item = ConfigItem::new("k", "K", ConfigType::StringEnum, json!("x"))
+            .with_choices_style("segmented");
+        assert_eq!(item.choices_style_kind(), ChoicesStyle::Segmented);
+    }
+
+    #[test]
+    fn choices_style_kind_case_insensitive() {
+        let item = ConfigItem::new("k", "K", ConfigType::StringEnum, json!("x"))
+            .with_choices_style("RADIO");
+        assert_eq!(item.choices_style_kind(), ChoicesStyle::Radio);
+    }
+
+    #[test]
+    fn choices_style_kind_unknown_falls_back_to_dropdown() {
+        let item = ConfigItem::new("k", "K", ConfigType::StringEnum, json!("x"))
+            .with_choices_style("garbage");
+        assert_eq!(item.choices_style_kind(), ChoicesStyle::Dropdown);
+    }
+
+    #[test]
+    fn multiline_label_default_false() {
+        let item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(true));
+        assert!(!item.multiline_label);
+    }
+
+    #[test]
+    fn multiline_label_serdes_correctly() {
+        let item =
+            ConfigItem::new("k", "K", ConfigType::Boolean, json!(true)).with_multiline_label(true);
+        let serialized = serde_json::to_string(&item).unwrap();
+        assert!(serialized.contains("\"multiline_label\":true"));
+        let back: ConfigItem = serde_json::from_str(&serialized).unwrap();
+        assert!(back.multiline_label);
     }
 }
