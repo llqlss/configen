@@ -15,7 +15,7 @@ use eframe::egui;
 use crate::io::{PostSaveSummary, truncate_for_log};
 use crate::schema::parse_color;
 
-use super::{ConfigApp, Toast, ToastKind, TOAST_DURATION, format_save_time};
+use super::{ConfigApp, TOAST_DURATION, Toast, ToastKind, format_save_time};
 
 /// 错误历史最大保留条数.超出时按 FIFO 丢弃最早条目.
 pub const POST_SAVE_ERROR_LIMIT: usize = 50;

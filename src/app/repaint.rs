@@ -81,7 +81,10 @@ pub fn compute_repaint_strategy(
     } else if dirty {
         return Some(Duration::ZERO);
     }
-    consider_min(&mut next, SCHEMA_CHECK_INTERVAL.saturating_sub(last_schema_check_elapsed));
+    consider_min(
+        &mut next,
+        SCHEMA_CHECK_INTERVAL.saturating_sub(last_schema_check_elapsed),
+    );
     next
 }
 
@@ -122,15 +125,18 @@ pub fn compute_next_repaint(app: &ConfigApp) -> Option<Duration> {
     if let Some(t) = &app.toast
         && !t.persistent
     {
-        consider_min(&mut next, TOAST_DURATION.saturating_sub(t.shown_at.elapsed()));
+        consider_min(
+            &mut next,
+            TOAST_DURATION.saturating_sub(t.shown_at.elapsed()),
+        );
     }
-    // 顶层 fixed interval
-    let active_schema = app.active_session().map(|s| s.schema.clone());
-    if let Some(s) = active_schema.as_ref() {
+    // 顶层 fixed interval. 直接借用 active session 的 schema,避免 clone 整个 ConfigSchema
+    // (包含 configs / output / ui 等大字段).
+    if let Some(s) = app.active_session() {
         // manifest.repaint_interval_ms > session.schema.repaint_interval_ms:
         // 用 helper 统一处理.legacy 模式 app.manifest.repaint_interval_ms = None,
         // 行为等同直接走 schema,所以无副作用.
-        if let Some(interval) = effective_repaint_with_manifest(Some(&app.manifest), s) {
+        if let Some(interval) = effective_repaint_with_manifest(Some(&app.manifest), &s.schema) {
             if app.last_repaint_at.elapsed() >= interval {
                 return Some(Duration::ZERO);
             }
@@ -138,7 +144,10 @@ pub fn compute_next_repaint(app: &ConfigApp) -> Option<Duration> {
         }
     }
     // 全局 mtime 检查节流(跨 session 共享一次)
-    consider_min(&mut next, SCHEMA_CHECK_INTERVAL.saturating_sub(app.last_global_schema_check.elapsed()));
+    consider_min(
+        &mut next,
+        SCHEMA_CHECK_INTERVAL.saturating_sub(app.last_global_schema_check.elapsed()),
+    );
     next
 }
 

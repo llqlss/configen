@@ -47,12 +47,20 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 }
                 ui.separator();
             }
-            let undo_label = if can_undo { "撤销" } else { "撤销 (无可用)" };
+            let undo_label = if can_undo {
+                "撤销"
+            } else {
+                "撤销 (无可用)"
+            };
             if ui.button(undo_label).clicked() {
                 app.undo_via_menu();
                 ui.close();
             }
-            let redo_label = if can_redo { "重做" } else { "重做 (无可用)" };
+            let redo_label = if can_redo {
+                "重做"
+            } else {
+                "重做 (无可用)"
+            };
             if ui.button(redo_label).clicked() {
                 app.redo_via_menu();
                 ui.close();

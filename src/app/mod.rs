@@ -6,9 +6,9 @@ use eframe::egui;
 
 use crate::fonts::CjkFontLoader;
 use crate::io::{
-    PostSaveError, PostSaveSummary, SchemaSource, item_action_post_save, load_manifest_with_warning,
-    load_schema_for, load_schema_with_warning, read_output, run_post_save_async, save_manifest,
-    write_output,
+    PostSaveError, PostSaveSummary, SchemaSource, item_action_post_save,
+    load_manifest_with_warning, load_schema_for, load_schema_with_warning, read_output,
+    run_post_save_async, save_manifest, write_output,
 };
 use crate::schema::{
     ConfigSchema, Manifest, ManifestEntry, ManifestError, ReloadPolicy, SaveMode, SchemaId,
@@ -23,7 +23,10 @@ use indexmap::{IndexMap, IndexSet};
 /// 根据 schema.theme 决定 dark_theme 标志.
 /// 深色白名单 `"dark"` / `"night"`,其余字符串(含缺省)→ 浅色(用户默认亮色).
 pub fn theme_is_dark(schema: &ConfigSchema) -> bool {
-    schema.theme.as_deref().is_some_and(crate::schema::is_dark_theme)
+    schema
+        .theme
+        .as_deref()
+        .is_some_and(crate::schema::is_dark_theme)
 }
 
 use crate::state::{AppState, UndoStack};
@@ -162,6 +165,10 @@ pub enum ToastKind {
 
 /// 把 SystemTime 格式化为 "YYYY-MM-DD HH:MM:SS"(本地时区).
 /// 失败回退 "?" 字符串.状态栏专用,体积小.
+///
+/// 本地时区偏移通过 [`std::sync::OnceLock`] 缓存,避免每帧调
+/// `current_local_offset()`(macOS/Linux 上是 fopen /etc/localtime 的 syscall).
+/// TZ 在 app 启动后不会改变,缓存安全.
 fn format_save_time(t: SystemTime) -> String {
     use time::OffsetDateTime;
     use time::macros::format_description;
@@ -169,12 +176,14 @@ fn format_save_time(t: SystemTime) -> String {
     let Ok(dt) = OffsetDateTime::from_unix_timestamp(dur.as_secs() as i64) else {
         return "?".into();
     };
-    // 尝试拿本地时区偏移;失败时用 UTC
-    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
+    let offset = *LOCAL_OFFSET
+        .get_or_init(|| time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC));
     let local = dt.to_offset(offset);
     let fmt = format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
     local.format(&fmt).unwrap_or_else(|_| "?".into())
 }
+
+static LOCAL_OFFSET: std::sync::OnceLock<time::UtcOffset> = std::sync::OnceLock::new();
 
 /// legacy_id:SchemaSession 唯一标识.manifest 模式下未启用.
 pub const LEGACY_SCHEMA_ID: &str = "legacy";
@@ -228,9 +237,7 @@ impl SchemaSession {
             SchemaSource::Builtin => None,
         };
         // output_mtime:启动期一次性读取(若有 output_path)。
-        let output_mtime = output_path
-            .as_ref()
-            .and_then(|p| crate::io::read_mtime(p));
+        let output_mtime = output_path.as_ref().and_then(|p| crate::io::read_mtime(p));
         Self {
             schema,
             state,
@@ -259,7 +266,8 @@ impl SchemaSession {
         // state 计算:在磁盘存在 output 时优先用其 values,否则走 schema default.
         let state = match &source {
             SchemaSource::File(p) if p.is_file() => match &schema.output {
-                Some(cfg) if cfg.path.is_file() => match crate::io::read_output(&cfg.path) {
+                Some(cfg) if cfg.path.is_file() => match crate::io::read_output(&cfg.path, &schema)
+                {
                     Ok(overrides) => {
                         info!(
                             "从 {} 读取已有 values({} 个 key)",
@@ -787,10 +795,8 @@ impl ConfigApp {
             if let Some(new_id) = self.active.clone()
                 && let Some(s) = self.sessions.get(&new_id)
             {
-                self.dark_theme = crate::schema::theme_is_dark_with_manifest(
-                    Some(&self.manifest),
-                    &s.schema,
-                );
+                self.dark_theme =
+                    crate::schema::theme_is_dark_with_manifest(Some(&self.manifest), &s.schema);
                 self.theme_applied = false;
             }
         }
@@ -857,9 +863,14 @@ impl ConfigApp {
                     );
                     return false;
                 };
+                // session 可能中途被关闭;取 schema 需要 borrow,与读盘分两次,避免借用冲突.
+                let schema_clone = self.sessions.get(&id).map(|s| s.schema.clone());
+                let Some(schema_ref) = schema_clone.as_ref() else {
+                    return false;
+                };
                 // 读磁盘失败:之前静默返回 false,改为至少留一行诊断,
                 // 便于上线后排查 atomic save 风暴 / 权限问题。
-                let overrides = match read_output(&canonical) {
+                let overrides = match read_output(&canonical, schema_ref) {
                     Ok(v) => v,
                     Err(e) => {
                         crate::info!(
@@ -898,21 +909,20 @@ impl ConfigApp {
         let Some(path) = self.pending_external_changes.remove(id) else {
             return false;
         };
-        let Ok(overrides) = read_output(&path) else {
-            return false;
-        };
         let Some(session) = self.sessions.get_mut(id) else {
             return false;
+        };
+        let overrides = match read_output(&path, &session.schema) {
+            Ok(m) => m,
+            Err(_) => return false,
         };
         // 强制 reseed(忽略 dirty)。统一清三态,避免下一次外部变更误判 dirty.
         session.state = AppState::from_schema_with_overrides(&session.schema, &overrides);
         session.clear_all_dirty();
         // 顺手修复:重算 dark_theme + 让 ui() 下帧重 apply.
         if self.active.as_deref() == Some(id) {
-            self.dark_theme = crate::schema::theme_is_dark_with_manifest(
-                Some(&self.manifest),
-                &session.schema,
-            );
+            self.dark_theme =
+                crate::schema::theme_is_dark_with_manifest(Some(&self.manifest), &session.schema);
             self.theme_applied = false;
         }
         true
@@ -1502,8 +1512,15 @@ impl ConfigApp {
         }
         // 一次性快照:把同一帧内所需的所有只读 session 字段(包括 ui hide 三态)
         // 收集到一个 tuple,避免 4 次 self.active_or_legacy_session() 重复查询。
-        let (source_label, output_text, output_set, configs_empty,
-             hide_schema_path, hide_output_path, hide_show_in_finder_button) = {
+        let (
+            source_label,
+            output_text,
+            output_set,
+            configs_empty,
+            hide_schema_path,
+            hide_output_path,
+            hide_show_in_finder_button,
+        ) = {
             let s = self.sessions.get(&id).expect("checked above");
             (
                 s.source.label(),
@@ -1593,7 +1610,8 @@ impl ConfigApp {
 
         // Phase 1:收集 (id, path) 对每个 File source session(单 immutable borrow)
         // 预分配 sessions 容量,大多数都不会进入 targets.
-        let mut targets: Vec<(String, std::path::PathBuf)> = Vec::with_capacity(self.sessions.len());
+        let mut targets: Vec<(String, std::path::PathBuf)> =
+            Vec::with_capacity(self.sessions.len());
         for (id, s) in self.sessions.iter() {
             if let SchemaSource::File(p) = &s.source {
                 targets.push((id.clone(), p.clone()));

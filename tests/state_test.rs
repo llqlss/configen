@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use configen::io::read_output;
-use configen::schema::parse_schema;
+use configen::schema::{default_schema, parse_schema};
 use configen::state::AppState;
 use serde_json::json;
 use tempfile::tempdir;
@@ -157,7 +157,13 @@ fn read_output_parses_object() {
     let dir = tempdir().unwrap();
     let p = dir.path().join("out.json");
     std::fs::write(&p, r#"{"a":1,"b":"x"}"#).unwrap();
-    let m = read_output(&p).unwrap();
+    let schema = parse_schema(
+        r#"{"configs":[
+            {"key":"a","label":"A","type":"integer","default":0},
+            {"key":"b","label":"B","type":"string","default":""}
+        ]}"#,
+    );
+    let m = read_output(&p, &schema).unwrap();
     assert_eq!(m.get("a"), Some(&json!(1)));
     assert_eq!(m.get("b"), Some(&json!("x")));
 }
@@ -167,14 +173,14 @@ fn read_output_rejects_non_object() {
     let dir = tempdir().unwrap();
     let p = dir.path().join("out.json");
     std::fs::write(&p, r#"[1,2,3]"#).unwrap();
-    assert!(read_output(&p).is_err());
+    assert!(read_output(&p, &default_schema()).is_err());
 }
 
 #[test]
 fn read_output_missing_file_errors() {
     let dir = tempdir().unwrap();
     let p = dir.path().join("nope.json");
-    assert!(read_output(&p).is_err());
+    assert!(read_output(&p, &default_schema()).is_err());
 }
 
 // UndoStack 使用单字段 delta,以下测试覆盖 LIFO/redo 清理和容量限制.
@@ -743,10 +749,7 @@ fn clear_all_dirty_clears_all_three_flags() {
 
     assert!(session.state.is_dirty(), "污染后 state.dirty=true");
     assert!(session.dirty, "污染后 session.dirty=true");
-    assert!(
-        session.manual_pending,
-        "污染后 session.manual_pending=true"
-    );
+    assert!(session.manual_pending, "污染后 session.manual_pending=true");
 
     // clear_all_dirty 必须一次清掉三态
     session.clear_all_dirty();
@@ -776,7 +779,10 @@ fn do_write_with_no_output_path_returns_no_path_outcome() {
     assert!(!session.dirty);
     assert!(!session.manual_pending);
     assert!(!session.state.is_dirty());
-    assert!(session.last_save_at.is_none(), "未写盘不应设置 last_save_at");
+    assert!(
+        session.last_save_at.is_none(),
+        "未写盘不应设置 last_save_at"
+    );
     assert!(
         session.last_save_error.is_none(),
         "未写盘不应设置 last_save_error"

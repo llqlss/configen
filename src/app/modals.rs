@@ -34,6 +34,7 @@ pub fn render_schema_warning(app: &mut ConfigApp, ctx: &egui::Context) {
     let title = match warning.kind {
         crate::schema::SchemaLoadWarningKind::Parse => "schema 解析失败",
         crate::schema::SchemaLoadWarningKind::Read => "schema 读取失败",
+        crate::schema::SchemaLoadWarningKind::PathConflict => "schema 配置路径冲突",
     };
     let detail = warning.detail.clone();
     let path_display = warning.path.as_ref().map(|p| p.display().to_string());

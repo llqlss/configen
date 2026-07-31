@@ -91,8 +91,9 @@ impl WatcherHub {
                 // 极端情况:notify 在当前平台完全不可用。`_empty` 已门控 watch/unwatch,
                 // 这里重试一次并丢弃本分支的 rx(recommended_watcher 不消费 rx).
                 let (tx, _) = mpsc::channel();
-                recommended_watcher(tx)
-                    .unwrap_or_else(|_| panic!("notify::recommended_watcher 在已支持平台上不应失败"))
+                recommended_watcher(tx).unwrap_or_else(|_| {
+                    panic!("notify::recommended_watcher 在已支持平台上不应失败")
+                })
             }
         };
         Self {
@@ -106,7 +107,6 @@ impl WatcherHub {
         }
     }
 
-
     /// 创建一个允许指定最小事件间隔的 hub。
     /// `debounce_window > 0` 会过滤掉同一路径在窗口内(自上次进 pending 起)的重复事件,
     /// 用于 vim / 编辑器 atomic save 风暴防护。
@@ -115,7 +115,8 @@ impl WatcherHub {
     /// 而不是直接 push 进 `pending`。Duration::ZERO = 不去重(默认)。
     pub fn with_debounce_window(debounce_window: Duration) -> Result<Self, String> {
         let (tx, rx) = mpsc::channel();
-        let _watcher = recommended_watcher(tx).map_err(|e| format!("创建文件系统 watcher 失败:{e}"))?;
+        let _watcher =
+            recommended_watcher(tx).map_err(|e| format!("创建文件系统 watcher 失败:{e}"))?;
         Ok(Self {
             _watcher,
             rx,
@@ -195,14 +196,12 @@ impl WatcherHub {
         // 阶段 2:把 self.pending 翻译成 WatcherEvent 后清空
         // map 自动消费每个 (path, target) 对;target 总是 Schema 或 Output(单变体),
         // 所以可以省掉 filter_map 的过滤分支。
-        let events: Vec<WatcherEvent> = self
-            .pending
-            .drain()
-            .map(|(path, target)| match target {
-                WatchTarget::Schema => WatcherEvent::SchemaChanged(path),
-                WatchTarget::Output => WatcherEvent::OutputChanged(path),
-            })
-            .collect();
+        // 预分配 N 容量避免 Vec 在 map().collect() 时扩容.
+        let mut events: Vec<WatcherEvent> = Vec::with_capacity(self.pending.len());
+        events.extend(self.pending.drain().map(|(path, target)| match target {
+            WatchTarget::Schema => WatcherEvent::SchemaChanged(path),
+            WatchTarget::Output => WatcherEvent::OutputChanged(path),
+        }));
         events
     }
 

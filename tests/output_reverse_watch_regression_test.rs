@@ -48,7 +48,7 @@ fn build_app_with_output_session(
 ) -> ConfigApp {
     let mut app = ConfigApp::new_for_test();
     let schema: configen::schema::ConfigSchema = serde_json::from_str(schema_json).unwrap();
-    let overrides = configen::io::read_output(output_path).unwrap_or_default();
+    let overrides = configen::io::read_output(output_path, &schema).unwrap_or_default();
     let state = AppState::from_schema_with_overrides(&schema, &overrides);
     let session = SchemaSession {
         schema,
@@ -222,11 +222,7 @@ fn check_output_reload_queues_pending_when_session_is_dirty() {
 #[test]
 fn end_to_end_fs_change_drives_app_state_reseed() {
     let (_dir, output_path) = make_output_dir();
-    let mut app = build_app_with_output_session(
-        &schema_json_for(&output_path),
-        &output_path,
-        "s1",
-    );
+    let mut app = build_app_with_output_session(&schema_json_for(&output_path), &output_path, "s1");
     app.register_session_watchers("s1");
 
     // 真实修改磁盘文件, 让 notify 后台线程推送事件.
@@ -272,5 +268,69 @@ fn end_to_end_fs_change_drives_app_state_reseed() {
         name_after,
         serde_json::json!("delta"),
         "end-to-end: FS event 应该驱动 session.state 由 alpha → delta"
+    );
+}
+
+// ============================================================================
+// 点号路径生成嵌套 JSON:外部修改嵌套 output 时,反向 watch 必须能正确 reseed.
+// 这是 read_output 升级为 schema-aware 后的关键回归.
+// ============================================================================
+
+#[test]
+fn external_modify_to_nested_output_reseeds_state() {
+    let dir = tempdir().unwrap();
+    let output_path = dir.path().join("nested_out.json");
+    // 初始空文件,然后再 canonicalize(macOS 上 canonicalize 要求路径存在).
+    fs::write(&output_path, "{}").unwrap();
+    let canonical = output_path.canonicalize().unwrap();
+    let schema_raw = format!(
+        r#"{{"title":"T","output":{{"path":"{}","create_parents":true,"save_mode":"manual","reload_policy":"on_change"}},"configs":[
+            {{"key":"name","label":"N","type":"string","default":"alpha"}},
+            {{"key":"server.host","label":"SH","type":"string","default":"h0"}},
+            {{"key":"server.port","label":"SP","type":"integer","default":80}}
+        ]}}"#,
+        canonical.display()
+    );
+    let mut app = build_app_with_output_session(&schema_raw, &canonical, "n1");
+
+    // 模拟外部工具把嵌套值改了.
+    fs::write(
+        &canonical,
+        r#"{"name":"beta","server":{"host":"external.example.com","port":443}}"#,
+    )
+    .unwrap();
+    // mtime 必须比 session.output_mtime 更新一点.
+    std::thread::sleep(Duration::from_millis(50));
+    app.sessions.get_mut("n1").unwrap().output_mtime =
+        Some(std::time::SystemTime::now() - Duration::from_secs(60));
+
+    // 触发 5s mtime 兜底扫描.该函数返回 (),由 process_watcher_event 内部更新 session.state.
+    let before = Instant::now();
+    let mut handled = false;
+    while before.elapsed() < Duration::from_secs(8) {
+        // 第一次进入前跳过 throttle.
+        app.check_output_reload_all_sessions();
+        let sess = app.sessions.get("n1").expect("session 仍在");
+        if sess.state.values.get("server.host") == Some(&serde_json::json!("external.example.com"))
+        {
+            handled = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(handled, "外部修改嵌套 output 必须在兜底扫描内被发现");
+
+    let sess = app.sessions.get("n1").expect("session 仍在");
+    assert_eq!(
+        sess.state.values.get("name").unwrap(),
+        &serde_json::json!("beta")
+    );
+    assert_eq!(
+        sess.state.values.get("server.host").unwrap(),
+        &serde_json::json!("external.example.com")
+    );
+    assert_eq!(
+        sess.state.values.get("server.port").unwrap(),
+        &serde_json::json!(443)
     );
 }
