@@ -520,6 +520,24 @@ pub fn lookup_at_path<'a>(
     None
 }
 
+/// 在嵌套 JSON Map 中沿路径**移出**叶子节点.owned 版本,避免 clone.
+/// 中途节点不是 object → 返回 None 且不修改 Map.
+pub fn take_at_path(
+    root: &mut serde_json::Map<String, serde_json::Value>,
+    segments: &[&str],
+) -> Option<serde_json::Value> {
+    let last_idx = segments.len().checked_sub(1)?;
+    let mut cur: &mut serde_json::Map<String, serde_json::Value> = root;
+    for (i, seg) in segments.iter().enumerate() {
+        if i == last_idx {
+            return cur.remove(*seg);
+        }
+        let next = cur.get_mut(*seg)?;
+        cur = next.as_object_mut()?;
+    }
+    None
+}
+
 /// 校验一组 ConfigItem 的路径结构.
 ///
 /// 检测:
@@ -530,39 +548,43 @@ pub fn lookup_at_path<'a>(
 /// 检测顺序:先按 schema 声明顺序逐项检查空段和完整重复,再做 O(n^2) 严格前缀扫描.
 pub fn validate_config_paths(configs: &[ConfigItem]) -> Result<(), SchemaPathError> {
     use std::collections::HashSet;
-    let mut seen_full: HashSet<Vec<String>> = HashSet::with_capacity(configs.len());
-    let mut all: Vec<Vec<String>> = Vec::with_capacity(configs.len());
+    // 第一遍:空段 + 完整路径重复.owned 列表同时给第二遍严格前缀扫描复用.
+    let mut seen_full: HashSet<String> = HashSet::with_capacity(configs.len());
+    let mut owned: Vec<Vec<String>> = Vec::with_capacity(configs.len());
     for item in configs {
-        let raw = item.key.as_str();
-        let segments = key_segments(raw);
+        let segments = key_segments(&item.key);
         if segments.iter().any(|s| s.is_empty()) {
             return Err(SchemaPathError::EmptySegment {
                 raw: item.key.clone(),
             });
         }
-        let owned: Vec<String> = segments.into_iter().map(String::from).collect();
-        if !seen_full.insert(owned.clone()) {
+        let segs: Vec<String> = segments.into_iter().map(String::from).collect();
+        if !seen_full.insert(item.key.clone()) {
             return Err(SchemaPathError::DuplicatePath {
                 path: item.key.clone(),
             });
         }
-        all.push(owned);
+        owned.push(segs);
     }
-    for i in 0..all.len() {
-        for j in (i + 1)..all.len() {
-            let (a, b) = (&all[i], &all[j]);
-            let (short, long) = if a.len() < b.len() { (a, b) } else { (b, a) };
-            if a.len() == b.len() {
-                continue;
-            }
-            if long.starts_with(short) {
-                let (path, other) = if a.len() < b.len() {
-                    (a.join("."), b.join("."))
-                } else {
-                    (b.join("."), a.join("."))
-                };
-                return Err(SchemaPathError::LeafAndParentConflict { path, other });
-            }
+    // 第二遍:严格前缀扫描.
+    // 排序后,任意两条 strict prefix 必然相邻(更短的字典序在更长之前),
+    // 一次线性 windows(2) 扫描即可.整体 O(n log n).
+    let mut order: Vec<usize> = (0..owned.len()).collect();
+    order.sort_by(|&i, &j| owned[i].cmp(&owned[j]));
+    for w in order.windows(2) {
+        let (i, j) = (w[0], w[1]);
+        let (si, sj) = (owned[i].len(), owned[j].len());
+        if si == sj {
+            continue;
+        }
+        let (short_i, long_i) = if si < sj { (i, j) } else { (j, i) };
+        if owned[long_i].starts_with(&owned[short_i]) {
+            let (path, other) = if si < sj {
+                (owned[i].join("."), owned[j].join("."))
+            } else {
+                (owned[j].join("."), owned[i].join("."))
+            };
+            return Err(SchemaPathError::LeafAndParentConflict { path, other });
         }
     }
     Ok(())

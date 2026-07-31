@@ -294,7 +294,8 @@ pub fn write_output(
     let mut f = fs::File::create(path).with_context(|| format!("创建 {} 失败", path.display()))?;
     f.write_all(&body)
         .with_context(|| format!("写入 {} 失败", path.display()))?;
-    f.write_all(b"\n").ok();
+    // 末尾换行失败只是装饰性,不影响数据完整性,与项目其它写盘保持一致:吞掉错误.
+    let _ = f.write_all(b"\n");
     Ok(())
 }
 
@@ -322,9 +323,11 @@ pub fn read_output(
 ) -> Result<std::collections::HashMap<String, serde_json::Value>> {
     let raw = fs::read_to_string(path).with_context(|| format!("读取 {} 失败", path.display()))?;
     let v: serde_json::Value = serde_json::from_str(&raw).context("解析 output JSON 失败")?;
-    let obj = v
-        .as_object()
-        .ok_or_else(|| anyhow::anyhow!("output 顶层必须是 object"))?;
+    // 顶层必须是 object.直接拿 owned Map,后续 remove 叶子无需深拷贝 clone.
+    let mut obj = match v {
+        serde_json::Value::Object(m) => m,
+        _ => return Err(anyhow::anyhow!("output 顶层必须是 object")),
+    };
     // 预分配与 schema 等大的容量,避免 HashMap 扩容.
     let mut out = std::collections::HashMap::with_capacity(schema.configs.len());
     for item in &schema.configs {
@@ -332,10 +335,10 @@ pub fn read_output(
         if segments.is_empty() {
             continue;
         }
-        if let Some(leaf) = crate::schema::lookup_at_path(obj, &segments)
-            && crate::schema::value_matches_item_type(leaf, item)
+        if let Some(leaf) = crate::schema::take_at_path(&mut obj, &segments)
+            && crate::schema::value_matches_item_type(&leaf, item)
         {
-            out.insert(item.key.clone(), leaf.clone());
+            out.insert(item.key.clone(), leaf);
         }
     }
     Ok(out)
