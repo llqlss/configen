@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### 新增
+- **`font.face` 字段**:family 内精确 face 选择,关键字模糊匹配(`"Bold"` / `"Bold Italic"` / `"Light"` 等).算法基于 weight + style 推导的关键词集合(不读 PostScript name,跨厂商命名差异不影响匹配).失败回退 weight/style best_match.
 - **用户自定义字体**:schema 和 manifest 顶层新增 `font` 字段,支持配置
   全局默认字体(`family` / `style` / `weight` / `path`)和 label 默认字号(`default_size`)/颜色(`default_color`)。
   `family` 支持**逗号分隔的多字体 fallback 链**(如 `"Helvetica Neue, Helvetica, sans-serif"`),

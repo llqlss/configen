@@ -1226,12 +1226,22 @@ pub struct FontConfig {
     /// 字段级 `color` 仍可覆盖.
     #[serde(default)]
     pub default_color: Option<String>,
+    /// 可选:精确选 family 下的某个 face,用关键字模糊匹配.
+    /// 例 "Bold" / "Bold Italic" / "Light" / "Medium" / "Black".
+    /// 匹配算法基于 weight + style 推导的关键词集合(不读 PostScript name),
+    /// 不同厂商对同一 weight/style 的命名差异不影响匹配.
+    /// 多关键字按 AND 语义:"Bold Italic" 要求 weight=700 + Italic 同时命中.
+    /// 失败时回退到现有 weight/style best_match,不阻断启动.
+    /// 仅对 family 路径生效,path 路径忽略本字段.
+    #[serde(default)]
+    pub face: Option<String>,
 }
 
 impl FontConfig {
     /// 是否所有字段都是 `None`/`0`/空,即视为「未配置字体」.
     /// 用于运行时判定是否需要走 CJK fallback.
     /// `family` 字段按 `family_list()` 判断 — 即 trim 后非空段才算配置.
+    /// `face` 字段按 trim 后非空字符串判断.
     pub fn is_empty(&self) -> bool {
         self.family_list().is_empty()
             && self.style.is_none()
@@ -1239,6 +1249,7 @@ impl FontConfig {
             && self.path.is_none()
             && self.default_size.is_none()
             && self.default_color.as_deref().map(str::is_empty).unwrap_or(true)
+            && self.face.as_deref().map(str::trim).map(str::is_empty).unwrap_or(true)
     }
 
     /// 把 `family` 字段拆成多个字体名的 fallback 链.
@@ -1741,6 +1752,33 @@ mod font_config_tests {
         // 其他字段都为 None,仅 family 有内容 → 非空
         let cfg = parse(r#"{ "family": "X" }"#).unwrap();
         assert!(!cfg.is_empty());
+    }
+
+    #[test]
+    fn face_field_parses_and_roundtrips() {
+        let cfg = parse(r#"{ "face": "Bold Italic" }"#).unwrap();
+        assert_eq!(cfg.face.as_deref(), Some("Bold Italic"));
+        let json = serde_json::to_string(&cfg).unwrap();
+        let cfg2: FontConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(cfg, cfg2);
+    }
+
+    #[test]
+    fn face_field_is_optional() {
+        let cfg = parse(r#"{}"#).unwrap();
+        assert!(cfg.face.is_none());
+        let s: ConfigSchema = serde_json::from_str(r#"{ "configs": [] }"#).unwrap();
+        assert!(s.font.is_none());
+    }
+
+    #[test]
+    fn is_empty_considers_face() {
+        let cfg = parse(r#"{ "face": "Bold" }"#).unwrap();
+        assert!(!cfg.is_empty());
+        let cfg = parse(r#"{ "face": "" }"#).unwrap();
+        assert!(cfg.is_empty());
+        let cfg = parse(r#"{ "face": "   " }"#).unwrap();
+        assert!(cfg.is_empty());
     }
 }
 

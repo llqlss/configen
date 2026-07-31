@@ -443,6 +443,7 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
 | `path` | string | 无 | 本地 .ttf/.otf 绝对路径;提供时优先级高于 `family`. |
 | `default_size` | number | 缺省 | 全局 label 默认字号(pt).会同时按比例缩放 `spacing`,避免按钮过高或过低. |
 | `default_color` | string | 缺省 | 全局 label 默认颜色(hex / named color).字段级 `color` 仍可覆盖. |
+| `face` | string | 无 | family 内的精确 face,关键字模糊匹配("Bold" / "Bold Italic" / "Light").失败回退到 weight/style best_match. |
 
 ### 优先级
 
@@ -512,6 +513,48 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
 - 含空格的字体名不需要额外引号(JSON 字符串已在外层引用),直接写 `"Helvetica Neue"`
 - Linux 上若系统未安装 `Noto Sans CJK SC`,建议显式加 `"WenQuanYi Micro Hei"` 或 `"文泉驿微米黑"` 等常用替代
 - 想要"中文用苹方,英文用 Helvetica"的效果,直接写 `"PingFang SC, Helvetica Neue, sans-serif"` — 中文走 PingFang,ASCII 字符由 Helvetica 渲染(egui 会按字符逐个查询 fallback)
+
+### 精确 face 选择(`face` 字段)
+
+如果 family 下有多个 face(Bold / Light / Italic 等),而 `weight` + `style` 的 best_match 选不到你想要的(比如想强制用 `Bold Italic`),可以用 `face` 字段:
+
+```json
+{
+  "font": {
+    "family": "Maple Mono NF CN",
+    "face": "Bold"
+  }
+}
+```
+
+支持的关键字(不区分大小写,空格分隔即 AND):
+
+| 关键字 | 匹配 |
+|---|---|
+| `thin` / `extralight` / `light` / `regular` / `medium` / `semibold` / `bold` / `extrabold` / `black` | weight 100..=900(按 CSS 字体权重规范分桶) |
+| `italic` / `oblique` | font-kit `Style` 字段 |
+
+**多关键字按 AND 语义**:`"Bold Italic"` 要求 weight=700 + style=Italic 同时命中.
+
+**算法**:对每个候选 face 推导 keyword 集合(基于其 `weight` + `style` Properties),与用户输入做子串匹配;全部命中时按 (命中数, keyword 集大小) 取最优.
+
+**失败行为**:`face` 模糊匹配找不到时,**自动回退到 `weight` + `style` best_match**,不阻断启动.例如用户写 `"Bold Italic"` 而字体没这个 face,仍会返回一个最接近的 face.
+
+**路径优先级**:`path` 字段存在时,`face` 字段被忽略(path 直接读文件,无法区分内部 face).
+
+**示例:Maple Mono NF CN 的 7 种 weight 全部可选**:
+
+```json
+{ "family": "Maple Mono NF CN", "face": "Light" }       // 命中 weight=300
+{ "family": "Maple Mono NF CN", "face": "Regular" }     // 命中 weight=400
+{ "family": "Maple Mono NF CN", "face": "Medium" }      // 命中 weight=500
+{ "family": "Maple Mono NF CN", "face": "Bold" }        // 命中 weight=700
+{ "family": "Maple Mono NF CN", "face": "ExtraBold" }   // 命中 weight=800
+{ "family": "Maple Mono NF CN", "face": "Black" }       // 命中 weight=900
+{ "family": "Maple Mono NF CN", "face": "Bold Italic" } // 命中 weight=700 + Italic
+```
+
+**局限性**:egui 0.35 走 ab_glyph 静态光栅化,运行时不能再调 weight/width;`face` 是一次性加载选择.若要 OpenType Variable Fonts 运行时切 axes(更高级),egui 当前栈不支持.
 
 ### `manifest.json` 中
 
