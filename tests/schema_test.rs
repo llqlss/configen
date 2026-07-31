@@ -5,7 +5,7 @@ fn default_schema_is_valid() {
     // 与 schema.example.json + 设计文档 §5.2 同步:5 种类型全覆盖 + window + output + title
     // 增补了 5 个点号路径条目演示嵌套 JSON(server.* / network.tls.*).
     let s = default_schema();
-    assert_eq!(s.configs.len(), 8);
+    assert_eq!(s.configs.len(), 9);
     for item in &s.configs {
         assert!(validate_item(item).is_ok(), "项 {:?} 校验失败", item.key);
     }
@@ -92,6 +92,10 @@ fn reject_number_with_string_default() {
         disabled: false,
         hidden: false,
         group: None,
+        description: None,
+        prefix: None,
+        suffix: None,
+        divider: None,
     };
     assert!(validate_item(&item).is_err());
 }
@@ -125,6 +129,10 @@ fn accept_number_finite() {
         disabled: false,
         hidden: false,
         group: None,
+        description: None,
+        prefix: None,
+        suffix: None,
+        divider: None,
     };
     assert!(validate_item(&item).is_ok());
 }
@@ -279,6 +287,10 @@ fn empty_key_returns_empty_key_error() {
         disabled: false,
         hidden: false,
         group: None,
+        description: None,
+        prefix: None,
+        suffix: None,
+        divider: None,
     };
     assert_eq!(validate_item(&item), Err(ValidationError::EmptyKey));
 }
@@ -313,6 +325,10 @@ fn type_mismatch_returns_error() {
         disabled: false,
         hidden: false,
         group: None,
+        description: None,
+        prefix: None,
+        suffix: None,
+        divider: None,
     };
     assert!(matches!(
         validate_item(&item),
@@ -350,6 +366,10 @@ fn string_enum_missing_options_errors() {
         disabled: false,
         hidden: false,
         group: None,
+        description: None,
+        prefix: None,
+        suffix: None,
+        divider: None,
     };
     assert_eq!(
         validate_item(&item),
@@ -387,6 +407,10 @@ fn string_enum_duplicate_options_errors() {
         disabled: false,
         hidden: false,
         group: None,
+        description: None,
+        prefix: None,
+        suffix: None,
+        divider: None,
     };
     assert_eq!(validate_item(&item), Err(ValidationError::DuplicateOptions));
 }
@@ -421,6 +445,10 @@ fn string_enum_default_not_in_options_errors() {
         disabled: false,
         hidden: false,
         group: None,
+        description: None,
+        prefix: None,
+        suffix: None,
+        divider: None,
     };
     assert!(matches!(
         validate_item(&item),
@@ -641,6 +669,10 @@ fn boolean_default_false_is_distinct_from_missing() {
         disabled: false,
         hidden: false,
         group: None,
+        description: None,
+        prefix: None,
+        suffix: None,
+        divider: None,
     };
     assert!(validate_item(&item).is_ok());
 }

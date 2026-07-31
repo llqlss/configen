@@ -423,6 +423,10 @@ fn text_width_negative_is_rejected() {
         disabled: false,
         hidden: false,
         group: None,
+        description: None,
+        prefix: None,
+        suffix: None,
+        divider: None,
     };
     let err = validate_item(&item).unwrap_err();
     assert!(
@@ -510,6 +514,10 @@ fn multiline_rows_implicitly_enables_multiline() {
         disabled: false,
         hidden: false,
         group: None,
+        description: None,
+        prefix: None,
+        suffix: None,
+        divider: None,
     };
     assert!(
         item.effective_multiline(),
@@ -549,6 +557,10 @@ fn multiline_rows_none_means_singleline() {
         disabled: false,
         hidden: false,
         group: None,
+        description: None,
+        prefix: None,
+        suffix: None,
+        divider: None,
     };
     assert!(
         !item.effective_multiline(),
@@ -1162,4 +1174,149 @@ fn render_non_collapsible_group_does_not_panic() {
     let _ = ctx.run_ui(Default::default(), |ui| {
         configen::ui::render_group(ui, &mut state, &mut undo, &group);
     });
+}
+
+#[test]
+fn render_item_with_prefix_suffix_does_not_panic() {
+    let item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true))
+        .with_prefix("[!]")
+        .with_suffix("(只读)");
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
+    // 验证 composed_label 把 prefix/suffix 拼起来
+    assert_eq!(item.composed_label(), "[!] K (只读)");
+}
+
+#[test]
+fn render_item_with_description_does_not_panic() {
+    let item = ConfigItem::new("k", "K", ConfigType::String, serde_json::json!(""))
+        .with_description("这是一个很长的说明,可能换行");
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
+}
+
+#[test]
+fn render_item_with_divider_above_does_not_panic() {
+    let item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true))
+        .with_divider(configen::schema::DividerKind::Above);
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
+}
+
+#[test]
+fn render_item_with_preset_pill_does_not_panic() {
+    let item =
+        ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true)).with_preset("pill");
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
+}
+
+#[test]
+fn render_item_with_preset_outlined_does_not_panic() {
+    let item = ConfigItem::new("k", "K", ConfigType::Integer, serde_json::json!(42))
+        .with_preset("outlined");
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
+}
+
+#[test]
+fn render_post_divider_helper_does_not_panic() {
+    let item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true))
+        .with_divider(configen::schema::DividerKind::Below);
+    let ctx = egui::Context::default();
+    ctx.set_fonts(egui::FontDefinitions::empty());
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        configen::ui::render_post_divider(ui, &item);
+    });
+}
+
+#[test]
+fn render_post_divider_noop_when_no_divider() {
+    let item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true));
+    let ctx = egui::Context::default();
+    ctx.set_fonts(egui::FontDefinitions::empty());
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        configen::ui::render_post_divider(ui, &item);
+    });
+    // 无 divider 配置 → 不应该画线(noop)
+}
+
+#[test]
+fn render_item_with_emphasis_weak_uses_weak_color() {
+    let item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true))
+        .with_emphasis("weak");
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
 }

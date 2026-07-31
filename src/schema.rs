@@ -132,6 +132,28 @@ pub struct ConfigItem {
     /// 与 `group` 字段不冲突,可以并存.
     #[serde(default)]
     pub group: Option<String>,
+    /// 字段下方的辅助说明.与 label 不同:
+    /// - label 在左,粗体或彩色,通常较短
+    /// - description 在控件下方,小字号灰色,可长可多行
+    ///   None → 不渲染.空字符串也按 None 处理.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// label 前缀文本.常用于 `[!]` / `[实验]` / `🔒` 等视觉标记.
+    /// 与 label 之间留 1 个空格(若 prefix 不为空).None → 无前缀.
+    #[serde(default)]
+    pub prefix: Option<String>,
+    /// label 后缀文本.常用于 `(只读)` / `(重启生效)` 等状态提示.
+    /// 与 label 之间留 1 个空格(若 suffix 不为空).None → 无后缀.
+    #[serde(default)]
+    pub suffix: Option<String>,
+    /// 行间分隔线:在该字段渲染之前画一条水平分隔线.
+    /// - `None` 或 `false` → 不画分隔线(默认)
+    /// - `true` → 画分隔线(主题默认样式)
+    /// - `"above"` → 在该字段上方画分隔线(等价 true,语义明确)
+    /// - `"below"` → 在该字段下方画分隔线(下一个字段渲染后画一条线)
+    ///   分隔线颜色 / 宽度可在 [`ItemResolvedStyle::divider_color`] / `divider_width` 上覆盖,但目前走主题默认,只在用户希望"清晰分组"时用.
+    #[serde(default)]
+    pub divider: Option<DividerKind>,
 }
 
 impl ConfigItem {
@@ -172,6 +194,10 @@ impl ConfigItem {
             disabled: false,
             hidden: false,
             group: None,
+            description: None,
+            prefix: None,
+            suffix: None,
+            divider: None,
         }
     }
 
@@ -297,6 +323,26 @@ impl ConfigItem {
     /// 设置所属分组 key.链式.
     pub fn with_group(mut self, group: impl Into<String>) -> Self {
         self.group = Some(group.into());
+        self
+    }
+    /// 设置 description.链式.
+    pub fn with_description(mut self, desc: impl Into<String>) -> Self {
+        self.description = Some(desc.into());
+        self
+    }
+    /// 设置 label 前缀文本.链式.
+    pub fn with_prefix(mut self, prefix: impl Into<String>) -> Self {
+        self.prefix = Some(prefix.into());
+        self
+    }
+    /// 设置 label 后缀文本.链式.
+    pub fn with_suffix(mut self, suffix: impl Into<String>) -> Self {
+        self.suffix = Some(suffix.into());
+        self
+    }
+    /// 设置 divider 位置.链式.
+    pub fn with_divider(mut self, divider: DividerKind) -> Self {
+        self.divider = Some(divider);
         self
     }
 }
@@ -628,6 +674,33 @@ impl ItemResolvedStyle {
                 border_width: 0.0,
                 radius: 0.0,
                 padding: [0, 0, 0, 0],
+                margin: [2, 2],
+            },
+            // 幽灵:无背景无边框,只在垂直方向给点间距.适合"提示行 / 占位项".
+            PresetKind::Ghost => Self {
+                background: None,
+                border_color: None,
+                border_width: 0.0,
+                radius: 0.0,
+                padding: [0, 0, 0, 0],
+                margin: [1, 1],
+            },
+            // 胶囊:大圆角 + 较宽 padding.适合"开关 / 单选"类视觉.
+            PresetKind::Pill => Self {
+                background: None,
+                border_color: None,
+                border_width: 0.0,
+                radius: 12.0,
+                padding: [12, 8, 12, 8],
+                margin: [4, 4],
+            },
+            // 粗边框:2px 边框 + 圆角 4.比 bordered 更厚重.
+            PresetKind::Outlined => Self {
+                background: None,
+                border_color: None,
+                border_width: 2.0,
+                radius: 4.0,
+                padding: [10, 6, 10, 6],
                 margin: [2, 2],
             },
         }
@@ -993,6 +1066,18 @@ pub fn default_schema() -> ConfigSchema {
             .with_disabled(true)
             .with_accent("#999999")
             .with_tooltip("需要重启进程才能切换"),
+            // 演示新能力:prefix/suffix/description/divider/pill preset
+            ConfigItem::new(
+                "experimental.cache_size_mb",
+                "缓存大小(MB)",
+                ConfigType::Integer,
+                serde_json::json!(64),
+            )
+            .with_prefix("[实验]")
+            .with_suffix("(重启生效)")
+            .with_description("较大的缓存能减少 I/O,但会占用更多内存;建议 32-256 MB.")
+            .with_divider(crate::schema::DividerKind::Above)
+            .with_preset("pill"),
         ],
         groups: Some(vec![
             ConfigGroup::new(
@@ -1924,8 +2009,36 @@ impl ConfigItem {
             "underlined" => PresetKind::Underlined,
             "bordered" => PresetKind::Bordered,
             "minimal" => PresetKind::Minimal,
+            "ghost" => PresetKind::Ghost,
+            "pill" => PresetKind::Pill,
+            "outlined" => PresetKind::Outlined,
             _ => PresetKind::None,
         }
+    }
+
+    /// divider 字段 → DividerKind.缺省 / 非法 → None.
+    pub fn divider_kind(&self) -> Option<DividerKind> {
+        self.divider
+    }
+
+    /// 把 prefix + label + suffix 拼接成完整 label 文本,带间隔空格.
+    /// `prefix=None` / 空字符串 / 只含空白 → 不加前缀.
+    pub fn composed_label(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(p) = self.prefix.as_deref() {
+            let trimmed = p.trim();
+            if !trimmed.is_empty() {
+                parts.push(trimmed.to_string());
+            }
+        }
+        parts.push(self.label.clone());
+        if let Some(s) = self.suffix.as_deref() {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                parts.push(trimmed.to_string());
+            }
+        }
+        parts.join(" ")
     }
 
     /// hover tooltip 文本:None → 默认"key: <key>";Some("") → 关闭;
@@ -1979,6 +2092,81 @@ pub enum PresetKind {
     Bordered,
     /// 不加任何容器,只调 margin.
     Minimal,
+    /// 完全透明,无任何装饰,仅在 margin 上加一点点间距.用于"幽灵"占位项.
+    Ghost,
+    /// 大圆角胶囊样式:12px 圆角 + padding(12, 8, 12, 8) + margin(4, 4).
+    /// 适合"开关 / 单选按钮"类视觉.
+    Pill,
+    /// 粗边框样式:2px 灰边框 + 圆角 4 + padding(10, 6, 10, 6).
+    /// 比 `bordered` 更"厚重".
+    Outlined,
+}
+
+impl PresetKind {
+    /// 与 [`ConfigItem::preset_kind`] 对照:已知预设字符串(小写).
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Card => "card",
+            Self::Flat => "flat",
+            Self::Underlined => "underlined",
+            Self::Bordered => "bordered",
+            Self::Minimal => "minimal",
+            Self::Ghost => "ghost",
+            Self::Pill => "pill",
+            Self::Outlined => "outlined",
+        }
+    }
+}
+
+/// 行间分隔线位置.见 [`ConfigItem::divider`].
+/// 行间分隔线位置.
+/// 序列化仅输出小写字符串 `"above"` / `"below"`,反序列化宽容接受 `true` / `"above"` / `"below"`.
+/// `false` / 空字符串 / 数字等不合规输入会触发 serde 错误,由上层 schema 解析静默丢弃.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DividerKind {
+    /// 在字段上方画分隔线(`true` / `"above"`).
+    Above,
+    /// 在字段下方画分隔线(`"below"`).
+    Below,
+}
+
+impl serde::Serialize for DividerKind {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(match self {
+            Self::Above => "above",
+            Self::Below => "below",
+        })
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for DividerKind {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::{self, Visitor};
+        use std::fmt;
+        struct DividerVisitor;
+        impl<'de> Visitor<'de> for DividerVisitor {
+            type Value = DividerKind;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("`true` / `above` / `below`")
+            }
+            fn visit_bool<E: de::Error>(self, v: bool) -> Result<Self::Value, E> {
+                if v {
+                    Ok(DividerKind::Above)
+                } else {
+                    Err(E::custom("divider: false 等同于不画,直接省略字段"))
+                }
+            }
+            fn visit_str<E: de::Error>(self, s: &str) -> Result<Self::Value, E> {
+                match s.trim().to_ascii_lowercase().as_str() {
+                    "above" | "true" | "yes" | "1" => Ok(DividerKind::Above),
+                    "below" => Ok(DividerKind::Below),
+                    other => Err(E::custom(format!("divider 未知值:{other}"))),
+                }
+            }
+        }
+        d.deserialize_any(DividerVisitor)
+    }
 }
 
 /// 解析颜色字符串为 egui::Color32.
@@ -2828,5 +3016,134 @@ mod style_tests {
         assert!(json.contains("\"group\":\"sec\""));
         let back: ConfigItem = serde_json::from_str(&json).unwrap();
         assert_eq!(back.group.as_deref(), Some("sec"));
+    }
+}
+
+#[cfg(test)]
+mod style_extension_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn composed_label_concatenates_prefix_label_suffix_with_spaces() {
+        let mut item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(true));
+        item.prefix = Some("[!]".into());
+        item.suffix = Some("(只读)".into());
+        assert_eq!(item.composed_label(), "[!] K (只读)");
+    }
+
+    #[test]
+    fn composed_label_skips_empty_or_whitespace_only_parts() {
+        let mut item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(true));
+        item.prefix = Some("   ".into());
+        item.suffix = Some(String::new());
+        assert_eq!(item.composed_label(), "K");
+    }
+
+    #[test]
+    fn composed_label_uses_label_only_when_no_prefix_or_suffix() {
+        let item = ConfigItem::new("k", "My Key", ConfigType::Boolean, json!(true));
+        assert_eq!(item.composed_label(), "My Key");
+    }
+
+    #[test]
+    fn divider_kind_accepts_bool_true() {
+        let json = r##"{"key":"k","label":"K","type":"boolean","default":false,"divider":true}"##;
+        let item: ConfigItem = serde_json::from_str(json).unwrap();
+        assert_eq!(item.divider_kind(), Some(DividerKind::Above));
+    }
+
+    #[test]
+    fn divider_kind_accepts_string_above() {
+        let json =
+            r##"{"key":"k","label":"K","type":"boolean","default":false,"divider":"above"}"##;
+        let item: ConfigItem = serde_json::from_str(json).unwrap();
+        assert_eq!(item.divider_kind(), Some(DividerKind::Above));
+    }
+
+    #[test]
+    fn divider_kind_accepts_string_below() {
+        let json =
+            r##"{"key":"k","label":"K","type":"boolean","default":false,"divider":"below"}"##;
+        let item: ConfigItem = serde_json::from_str(json).unwrap();
+        assert_eq!(item.divider_kind(), Some(DividerKind::Below));
+    }
+
+    #[test]
+    fn divider_kind_none_when_omitted() {
+        let json = r##"{"key":"k","label":"K","type":"boolean","default":false}"##;
+        let item: ConfigItem = serde_json::from_str(json).unwrap();
+        assert_eq!(item.divider_kind(), None);
+    }
+
+    #[test]
+    fn divider_kind_serializes_to_string() {
+        let json_above = serde_json::to_string(&DividerKind::Above).unwrap();
+        let json_below = serde_json::to_string(&DividerKind::Below).unwrap();
+        assert_eq!(json_above, "\"above\"");
+        assert_eq!(json_below, "\"below\"");
+    }
+
+    #[test]
+    fn preset_ghost_pill_outlined_resolve_correctly() {
+        let ghost =
+            ConfigItem::new("g", "G", ConfigType::Boolean, json!(true)).with_preset("ghost");
+        assert_eq!(ghost.preset_kind(), PresetKind::Ghost);
+        let pill = ConfigItem::new("p", "P", ConfigType::Boolean, json!(true)).with_preset("pill");
+        assert_eq!(pill.preset_kind(), PresetKind::Pill);
+        let outlined =
+            ConfigItem::new("o", "O", ConfigType::Boolean, json!(true)).with_preset("outlined");
+        assert_eq!(outlined.preset_kind(), PresetKind::Outlined);
+    }
+
+    #[test]
+    fn preset_pill_has_large_radius() {
+        let item = ConfigItem::new("p", "P", ConfigType::Boolean, json!(true)).with_preset("pill");
+        let s = resolve_item_style(&item);
+        assert!(
+            s.radius >= 10.0,
+            "pill radius should be large, got {}",
+            s.radius
+        );
+    }
+
+    #[test]
+    fn preset_outlined_has_thicker_border() {
+        let item =
+            ConfigItem::new("o", "O", ConfigType::Boolean, json!(true)).with_preset("outlined");
+        let s = resolve_item_style(&item);
+        assert!(
+            s.border_width >= 2.0,
+            "outlined border should be thick, got {}",
+            s.border_width
+        );
+    }
+
+    #[test]
+    fn description_field_serializes_correctly() {
+        let mut item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(true));
+        item.description = Some("这是一个说明".into());
+        let json = serde_json::to_string(&item).unwrap();
+        assert!(json.contains("\"description\":\"这是一个说明\""));
+        let back: ConfigItem = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.description.as_deref(), Some("这是一个说明"));
+    }
+
+    #[test]
+    fn preset_string_roundtrip_through_known_values() {
+        for (s, expected) in [
+            ("card", PresetKind::Card),
+            ("flat", PresetKind::Flat),
+            ("underlined", PresetKind::Underlined),
+            ("bordered", PresetKind::Bordered),
+            ("minimal", PresetKind::Minimal),
+            ("ghost", PresetKind::Ghost),
+            ("pill", PresetKind::Pill),
+            ("outlined", PresetKind::Outlined),
+        ] {
+            let item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(true)).with_preset(s);
+            assert_eq!(item.preset_kind(), expected, "preset={}", s);
+            assert_eq!(expected.as_str(), s, "preset as_str mismatch");
+        }
     }
 }

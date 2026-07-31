@@ -105,14 +105,18 @@ pub fn render_item(
                     render_actions(ui, item);
                 });
             });
+            // 控件下方 description(若设置).放 frame 内让背景色覆盖到 description 行.
+            render_description(ui, item);
         });
     });
 
-    // 整体 disabled 包裹(必须在 frame.show 之后,这样 frame 自身的背景/边框不被 disable 灰化)
-    // 注:egi 0.35 的 Response.disabled() 只能读取不可设值,所以 disable 必须放在
-    // frame.show **闭包内部**才生效(用户不能交互).这里我们采用另一种策略:
-    // 用 ui.scope 在闭包内做 ui.disable().这要求 render_item 在调用层提供已 disable 的 ui.
-    // —— 实现见 `render_item_disabled`(在 render_group 内调用).
+    // divider=Above:在 frame 上方画一条分隔线.
+    // 在 frame.show 之后画,这样分隔线不会和 frame 的背景/边框重叠.
+    if matches!(item.divider_kind(), Some(crate::schema::DividerKind::Above)) {
+        render_horizontal_separator(ui);
+    }
+    // divider=Below 在此处无法画(下一项还没渲染);交给 app/mod.rs 渲染循环
+    // 在两次 render_item 调用之间插入 line_separator().
     let _ = response;
 }
 
@@ -254,6 +258,8 @@ fn render_group_items(
         } else {
             render_item(ui, state, undo_stack, item);
         }
+        // Below divider 在 item 后画,保持与顶层循环一致.
+        render_post_divider(ui, item);
     }
 }
 
@@ -377,22 +383,57 @@ pub fn apply_size_to_style(style: &mut egui::Style, sz: f32) {
 }
 
 /// 在 label 上挂 hover 提示(显示字段 key,方便用户复制给代码引用).
-/// 应用 schema 配置的 size(label 字号)、color(label 文字色)和 emphasis(字号微调).
+/// 应用 schema 配置的 size(label 字号)、color(label 文字色)、emphasis(字号微调).
+/// `prefix` / `suffix` 在 label 前后追加装饰文本(用空格分隔).
 /// tooltip 字段可覆盖默认的 "key: <key>" 文本;空字符串关闭 hover.
 fn labelled_with_key(ui: &mut Ui, item: &ConfigItem) {
-    // 字号:靠 with_size 改 text_styles["Body"] 自动生效(保持 widget 视觉一致)
-    // 颜色:只 label 文字染色(不影响控件);emphasis="weak" 时把颜色降级为弱化色
-    // (文本对比度降低,视觉上"轻于"周围字段).
-    let mut text = egui::RichText::new(&item.label);
+    let composed = item.composed_label();
+    let mut text = egui::RichText::new(&composed);
     if let Some(c) = item.label_color() {
         text = text.color(c);
+    }
+    // emphasis=weak 时把颜色降级为主题弱化色,视觉上轻于周围字段.
+    if matches!(item.emphasis_kind(), crate::schema::Emphasis::Weak) && item.label_color().is_none()
+    {
+        text = text.weak();
     }
     let label = ui.label(text);
     if let Some(tip) = item.tooltip_text() {
         label.on_hover_text(tip);
     }
-    // 调试用:关注 Emphasis 与 color 联动的扩展点(预留)
-    let _ = item.emphasis_kind();
+}
+
+/// 在控件下方渲染字段的 description(若设置).
+/// 默认用 ui.weak() 显示;多行用换行符自动换行.
+fn render_description(ui: &mut Ui, item: &ConfigItem) {
+    let Some(desc) = item.description.as_deref() else {
+        return;
+    };
+    let trimmed = desc.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    ui.add_space(2.0);
+    ui.label(egui::RichText::new(trimmed).weak().small());
+}
+
+/// 在调用者 ui 上画一条水平分隔线(divider=Above 入口).
+/// 颜色走主题 separator 颜色,宽度 1 px.
+fn render_horizontal_separator(ui: &mut Ui) {
+    let rect = ui.available_rect_before_wrap();
+    let y = rect.top() + 4.0;
+    let color = ui.visuals().widgets.noninteractive.bg_stroke.color;
+    ui.painter()
+        .hline(rect.x_range(), y, egui::Stroke::new(1.0, color));
+    ui.add_space(8.0);
+}
+
+/// 在 render_item 之后调用:若 item 配置了 `divider=Below`,画一条分隔线.
+/// 由 app/mod.rs 的渲染循环在两次 render_item 之间调用.
+pub fn render_post_divider(ui: &mut Ui, item: &ConfigItem) {
+    if matches!(item.divider_kind(), Some(crate::schema::DividerKind::Below)) {
+        render_horizontal_separator(ui);
+    }
 }
 
 /// 在 response 上挂"重置为默认"右键菜单.

@@ -390,13 +390,22 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
 | `type` | string | 是 | 控件类型 |
 | `default` | JSON value | 是 | 默认值,类型必须匹配 `type` |
 | `options` | string array | `string_enum` 必填 | 枚举候选项,必须非空且无重复 |
-| `size` | number | 否 | label 和对应控件的字号,单位 pt |
-| `color` | string | 否 | label 颜色 |
-| `text_width` | number | 否 | string 编辑器宽度,单位像素 |
-| `multiline_rows` | integer | 否 | string 多行编辑器的默认行数 |
+| `size` / `color` | number / string | 否 | label 和控件字号 / 颜色 |
+| `text_width` / `multiline_rows` | number / integer | 否 | string 编辑器宽度 / 多行行数 |
 | `actions` | array | 否 | 字段旁的命令按钮列表,适用所有字段类型 |
+| 样式定制(详细见 [`docs/style-guide.md`](docs/style-guide.md)) ||||
+| `emphasis` / `accent` / `accent_width` | string / string / number | 否 | label 强调(`strong`/`normal`/`weak`)/ 左侧色条 + 宽度 |
+| `background` / `border_color` / `border_width` / `radius` | string / string / number / number | 否 | 容器背景 / 边框色 / 边框宽 / 圆角 |
+| `padding` / `margin` | int[4] / int[2] | 否 | 行内 [L,R,T,B] / 行外 [T,B] 间距 |
+| `align` / `width` | string / string | 否 | `left`/`center`/`right` / `fill`/`auto` |
+| `preset` | string | 否 | 快速预设:`card`/`flat`/`underlined`/`bordered`/`minimal`/`ghost`/`pill`/`outlined` |
+| `description` / `prefix` / `suffix` | string / string / string | 否 | 控件下方辅助说明 / label 前后装饰文本 |
+| `divider` | bool / string | 否 | `true` 画线 / `"above"` 标题上方 / `"below"` 字段下方 |
+| `tooltip` | string | 否 | 自定义 hover 文本(空串关闭) |
+| `disabled` / `hidden` | bool / bool | 否 | 控件灰显 / 不渲染 |
+| `group` | string | 否 | 引用顶层 `groups[]` 的归属 |
 
-鼠标悬停 label 会显示字段 key.字段值不同于 default 时,右键控件可选择"重置为默认".
+鼠标悬停 label 会显示字段 key(或自定义 `tooltip`).字段值不同于 default 时,右键控件可选择"重置为默认".
 
 ### 字段类型
 

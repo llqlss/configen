@@ -30,7 +30,7 @@ pub fn theme_is_dark(schema: &ConfigSchema) -> bool {
 }
 
 use crate::state::{AppState, UndoStack};
-use crate::ui::{render_group, render_item};
+use crate::ui::{render_group, render_item, render_post_divider};
 
 /// 顶层 toast 屏幕停留时长(常驻错误 toast 由 `persistent=true` 单独标记,不受此限制).
 pub const TOAST_DURATION: Duration = Duration::from_secs(3);
@@ -1589,6 +1589,7 @@ impl ConfigApp {
                 // 1) 顶层 configs 中无 group 归属的项
                 for item in s_ref.schema.configs.iter().filter(|i| i.group.is_none()) {
                     render_item(ui, &mut s_ref.state, &mut s_ref.undo_stack, item);
+                    render_post_divider(ui, item);
                 }
 
                 // 2) groups(按数组顺序)
@@ -1613,6 +1614,7 @@ impl ConfigApp {
                     // 用一个"无容器"的标记渲染(调用方不会复用 orphan 的样式,但
                     // item 自身的 preset/style 仍生效).
                     render_item(ui, &mut s_ref.state, &mut s_ref.undo_stack, item);
+                    render_post_divider(ui, item);
                 }
             }
             if s_ref.state.is_dirty() {

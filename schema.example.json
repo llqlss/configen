@@ -113,6 +113,17 @@
       "disabled": true,
       "accent": "#999999",
       "tooltip": "需要重启进程才能切换"
+    },
+    {
+      "key": "experimental.cache_size_mb",
+      "label": "缓存大小(MB)",
+      "type": "integer",
+      "default": 64,
+      "prefix": "[实验]",
+      "suffix": "(重启生效)",
+      "description": "较大的缓存能减少 I/O,但会占用更多内存;建议 32-256 MB.",
+      "divider": "above",
+      "preset": "pill"
     }
   ],
   "groups": [
@@ -184,15 +195,7 @@
       "collapsible": false,
       "preset": "minimal",
       "margin": [8, 8],
-      "items": [
-        {
-          "key": "experimental.cache_size_mb",
-          "label": "缓存大小(MB)",
-          "type": "integer",
-          "default": 64,
-          "align": "left"
-        }
-      ]
+      "items": []
     }
   ],
   "post_save": {

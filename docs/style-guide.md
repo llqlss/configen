@@ -390,3 +390,119 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 - emphasis / align / width 等字符串字段同理(非法值 → 默认).
 - groups 是可选顶层字段;未配置时所有 items 走老的纯 configs 渲染路径.
 - 老的 `size` / `color` / `text_width` / `multiline_rows` / `actions` 行为**完全不变**.
+
+---
+
+## 8. 字段装饰(`description` / `prefix` / `suffix` / `divider`)
+
+### 8.1 `description` — 控件下方的辅助说明
+
+```json
+{
+  "key": "experimental.cache_size_mb",
+  "label": "缓存大小(MB)",
+  "type": "integer",
+  "default": 64,
+  "description": "较大的缓存能减少 I/O,但会占用更多内存;建议 32-256 MB."
+}
+```
+
+- 显示在控件下方,小字号灰色,可长可多行.
+- 空字符串等同 `None`(不渲染).
+- 控件被 `disabled` 时 description 一同灰显.
+
+### 8.2 `prefix` / `suffix` — label 前后装饰
+
+```json
+{
+  "key": "maintenance_mode",
+  "label": "维护模式",
+  "type": "boolean",
+  "default": false,
+  "prefix": "[!]",
+  "suffix": "(重启生效)"
+}
+```
+
+- `prefix`:label 前装饰(如 `[!]` / `[实验]` / `🔒`),与 label 之间留 1 空格.
+- `suffix`:label 后装饰(如 `(只读)` / `(重启生效)`).
+- 只 trim 后非空的 prefix/suffix 会被拼接;纯空白视为未设置.
+- 渲染时 `composed_label()` 输出 `"prefix label suffix"` 的拼接结果.
+
+### 8.3 `divider` — 行间分隔线
+
+```json
+{
+  "key": "experimental.cache_size_mb",
+  "label": "缓存大小(MB)",
+  "type": "integer",
+  "default": 64,
+  "divider": "above"
+}
+```
+
+支持四种写法(宽容反序列化):
+
+| 写法 | 含义 |
+|---|---|
+| `"divider": true` | 在字段**上方**画分隔线 |
+| `"divider": "above"` | 同上 |
+| `"divider": "below"` | 在字段**下方**画分隔线 |
+| `"divider": false` / 省略 | 不画 |
+
+- 颜色 / 宽度走主题默认;若需统一调整,可扩展为 `divider_color` / `divider_width` 字段.
+- "Above" 在 frame.show 之后画,"Below" 由 app/mod.rs 在两次 render_item 之间画.
+- group.items 内 item 的 divider 也生效.
+
+---
+
+## 9. 增强 preset(`ghost` / `pill` / `outlined`)
+
+在原有 `card` / `flat` / `underlined` / `bordered` / `minimal` 基础上新增三种:
+
+| preset | background | border | radius | padding | margin | 适用场景 |
+|---|---|---|---|---|---|---|
+| `"ghost"` | 透明 | 无 | 0 | [0, 0, 0, 0] | [1, 1] | 提示行 / 占位项 |
+| `"pill"` | 透明 | 无 | 12 | [12, 8, 12, 8] | [4, 4] | 开关 / 单选按钮 |
+| `"outlined"` | 透明 | 2px 灰 | 4 | [10, 6, 10, 6] | [2, 2] | 厚重边框强调 |
+
+完整字段级覆盖仍然有效.
+
+---
+
+## 10. 完整字段参考表
+
+| 字段 | 必填 | 缺省 | 类型 / 取值 |
+|---|---|---|---|
+| `key` | 是 | — | string(非空) |
+| `label` | 是 | — | string |
+| `type` | 是 | — | `boolean` / `string_enum` / `number` / `integer` / `string` |
+| `default` | 是 | — | JSON 值(匹配 type) |
+| `options` | `string_enum` 必填 | `null` | string array(非空且无重复) |
+| `size` | 否 | `null` | number(pt) |
+| `color` | 否 | `null` | hex / named color |
+| `text_width` | 否 | `null` | number(像素) |
+| `multiline_rows` | 否 | `null` | integer |
+| `actions` | 否 | `null` | array |
+| `emphasis` | 否 | `null` | `"normal"` / `"strong"` / `"weak"` |
+| `accent` | 否 | `null` | hex / named color |
+| `accent_width` | 否 | `null` | number(像素,默认 4.0) |
+| `background` | 否 | `null` | hex / named color |
+| `border_color` | 否 | `null` | hex / named color |
+| `border_width` | 否 | `null` | number(像素) |
+| `radius` | 否 | `null` | number(像素) |
+| `padding` | 否 | `null` | `[L, R, T, B]` int array |
+| `margin` | 否 | `null` | `[T, B]` int array |
+| `align` | 否 | `"left"` | `"left"` / `"center"` / `"right"` |
+| `width` | 否 | `"fill"` | `"fill"` / `"auto"` |
+| `preset` | 否 | `null` | `card` / `flat` / `underlined` / `bordered` / `minimal` / `ghost` / `pill` / `outlined` |
+| `description` | 否 | `null` | string |
+| `prefix` | 否 | `null` | string |
+| `suffix` | 否 | `null` | string |
+| `divider` | 否 | `null` | bool / `"above"` / `"below"` |
+| `tooltip` | 否 | `"key: <key>"` | string(空串关闭) |
+| `disabled` | 否 | `false` | bool |
+| `hidden` | 否 | `false` | bool |
+| `group` | 否 | `null` | string(引用顶层 `groups[].key`) |
+
+> 所有 `null` / 缺失 / 非法值的字段都静默回退到主题默认或被忽略,**不会阻断启动**.
