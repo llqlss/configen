@@ -404,6 +404,10 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
 | `tooltip` | string | 否 | 自定义 hover 文本(空串关闭) |
 | `disabled` / `hidden` | bool / bool | 否 | 控件灰显 / 不渲染 |
 | `group` | string | 否 | 引用顶层 `groups[]` 的归属 |
+| 范围与格式(number / integer / string) ||||
+| `min` / `max` / `step` | number / number / number | 否 | 数字字段 clamp 范围 + 步长 |
+| `placeholder` | string | 否 | string 字段灰色 hint_text(聚焦时消失) |
+| `pattern` | string | 否 | string 字段格式提示(显示在 description 旁) |
 
 鼠标悬停 label 会显示字段 key(或自定义 `tooltip`).字段值不同于 default 时,右键控件可选择"重置为默认".
 

@@ -86,7 +86,9 @@
       "default": "",
       "text_width": 480.0,
       "color": "gray",
-      "tooltip": "复制后请妥善保管"
+      "tooltip": "复制后请妥善保管",
+      "placeholder": "sk-xxxxxxxxxxxxxxxx",
+      "pattern": "^sk-[A-Za-z0-9_-]+$"
     },
     {
       "key": "custom_template",

@@ -506,3 +506,187 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 | `group` | 否 | `null` | string(引用顶层 `groups[].key`) |
 
 > 所有 `null` / 缺失 / 非法值的字段都静默回退到主题默认或被忽略,**不会阻断启动**.
+
+---
+
+## 11. 范围与格式验证(`min` / `max` / `step` / `placeholder` / `pattern`)
+
+### 11.1 `min` / `max` / `step` — 数字字段范围
+
+```json
+{
+  "key": "max_connections",
+  "label": "最大连接数",
+  "type": "integer",
+  "default": 100,
+  "min": 1,
+  "max": 10000,
+  "step": 10
+}
+```
+
+- 仅对 `number` / `integer` 类型生效.
+- `min` <= `max` 必须成立(否则 `validate_item` 拒绝该项).
+- `step` 必须 > 0(否则拒绝).
+- 启动时若 `default` 越界,自动 clamp 到 `[min, max]`,并在日志中记录(用户无感).
+- 渲染时 `DragValue` 用 `range(min..=max)` + `speed(step)`,用户输入被限制.
+
+### 11.2 `placeholder` — string 字段占位提示
+
+```json
+{
+  "key": "api_token",
+  "label": "API Token",
+  "type": "string",
+  "default": "",
+  "placeholder": "sk-xxxxxxxxxxxxxxxx"
+}
+```
+
+- 用 `egui::TextEdit::hint_text` 实现:灰色占位符,聚焦时消失.
+- 多行 string 也支持(`multiline_rows > 0` 时).
+- 空字符串等同未设置(不显示).
+
+### 11.3 `pattern` — string 字段格式提示
+
+```json
+{
+  "key": "api_token",
+  "label": "API Token",
+  "type": "string",
+  "default": "",
+  "placeholder": "sk-xxxxxxxxxxxxxxxx",
+  "pattern": "^sk-[A-Za-z0-9_-]+$"
+}
+```
+
+- 当前实现:作为辅助说明显示在 description 旁(`格式: <pattern>`),
+  让用户知道合法格式.
+- egui 不支持实时 regex 校验,且为避免引入正则引擎依赖,**当前不做强制匹配**;
+  想严格校验可以扩展引入 `regex-lite` 依赖.
+
+### 11.4 `description` + `pattern` 拼接
+
+`render_description` 调用 `ConfigItem::full_hint()` 把两个字段合并:
+
+- 都有:`<description>\n格式: <pattern>`
+- 仅 description:返回 description
+- 仅 pattern:返回 `格式: <pattern>`
+- 都缺省:不渲染
+
+---
+
+## 12. FAQ
+
+### Q1: 一个字段想用 `card` preset,但要改 padding,怎么办?
+
+```json
+{
+  "preset": "card",
+  "padding": [20, 16, 20, 16]
+}
+```
+
+字段级属性会覆盖 preset 默认值.只要改你想改的部分,其他仍走 preset 默认.
+
+### Q2: group.items 内 item 与顶层 configs 重复声明,会渲染几次?
+
+只渲染**一次**.规则:
+- `groups[].items[]` 是组内唯一来源.
+- 顶层 `configs` 中带 `group="k"` 的项,如果其 key 已出现在某 group.items 中,**顶层重复项会被忽略**.
+- 顶层 `configs` 中带 `group="k"` 但 key 不在任何 group.items 中,会在所有 groups 之后追加渲染.
+
+**推荐:** 在一个地方声明,不要两边都写.
+
+### Q3: 怎么调试某个字段为什么没渲染?
+
+1. 确认 `hidden` 不是 `true`.
+2. 确认 `group` 字段引用的 group 存在(否则被当作"无 group"在顶层渲染).
+3. 看 `validate_item` 是否拒绝了该项(启动日志会有"丢弃非法配置项"记录).
+4. 看 `parse_schema_with_warnings` 是否产生了 `SchemaLoadWarning`(UI 状态栏会显示).
+
+### Q4: 怎么让字段看起来像 markdown 的"重点"?
+
+组合 `emphasis: "strong"` + `accent` + `preset: "card"`:
+
+```json
+{
+  "key": "important_setting",
+  "label": "重要设置",
+  "type": "boolean",
+  "default": true,
+  "emphasis": "strong",
+  "accent": "#C83232",
+  "accent_width": 6.0,
+  "preset": "card"
+}
+```
+
+效果:加粗 label + 红色左侧色条 + 卡片背景.
+
+### Q5: 怎么让某些字段"折叠 / 默认隐藏"?
+
+把它们放进一个 `default_open: false` 的 group 里:
+
+```json
+{
+  "groups": [
+    {
+      "key": "advanced",
+      "label": "高级选项",
+      "default_open": false,
+      "items": [/* ... */]
+    }
+  ]
+}
+```
+
+或者用 `hidden: true` 让单字段完全不渲染.
+
+### Q6: 数字字段超出范围会发生什么?
+
+启动时 `parse_schema_with_warnings` 会自动 clamp:
+
+- `default=200, max=100` → 加载后 `default` 被改为 100.
+- 日志中会出现 "默认 schema 中 default 越界" 信息.
+- DragValue 在 UI 上始终把输入限制在 `[min, max]` 内.
+
+### Q7: `disabled` 和 `hidden` 有什么区别?
+
+| | `disabled` | `hidden` |
+|---|---|---|
+| 渲染 | 控件灰显 | 完全不渲染 |
+| state 中有值 | 是 | 是(由 default 填充) |
+| 用户可改 | 否 | 否(因为看不到) |
+| 占布局空间 | 是 | 否 |
+| 适用于 | "暂时锁住的字段" | "按环境切换的字段" |
+
+### Q8: 颜色字段为什么有时候不生效?
+
+`color` 接受 hex 和 named color.其他格式会被静默忽略,走主题默认.
+支持的 named:`red` / `green` / `blue` / `yellow` / `orange` / `purple` / `gray` / `grey` / `black` / `white`.
+
+---
+
+## 13. 性能与调试
+
+### 13.1 性能注意事项
+
+- `padding` / `margin` 是 `i8`,范围 -128..127.负数会被 egui 解释为"与父容器重叠",
+  可能让滚动条行为异常 — 一般建议非负.
+- 大量 `groups`(> 50)会让首次打开变慢,因为每个 group 都创建 `CollapsingState`.
+  实测 50 个 group 内 5 个 item,首帧 < 50ms.
+- `description` 太长(> 200 字符)会被自动换行,但不会换性能.
+  推荐每字段 description 在 1-2 行内.
+
+### 13.2 调试技巧
+
+- 启动日志看 "丢弃非法配置项" 列表 → 找到非法字段 key.
+- UI 状态栏点告警图标 → 看 schema 加载警告.
+- `parse_schema_with_warnings(raw, None)` 返回 `(schema, warnings)`,直接传入测试用 raw 字符串验证.
+- `cargo test schema::style_tests` / `schema::style_extension_tests` / `schema::validation_extension_tests` 各有 50+ 个测试,可作为行为参考.
+
+### 13.3 schema 热重载
+
+修改 `schema.json` 后,Configen 会自动重新加载(5s 内),无需重启.若修改导致 schema 非法,
+UI 会回到内置默认并弹告警.

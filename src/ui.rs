@@ -404,17 +404,13 @@ fn labelled_with_key(ui: &mut Ui, item: &ConfigItem) {
 }
 
 /// 在控件下方渲染字段的 description(若设置).
-/// 默认用 ui.weak() 显示;多行用换行符自动换行.
+/// 自动合并 description + pattern(`full_hint()`),多行用换行符自动换行.
 fn render_description(ui: &mut Ui, item: &ConfigItem) {
-    let Some(desc) = item.description.as_deref() else {
+    let Some(hint) = item.full_hint() else {
         return;
     };
-    let trimmed = desc.trim();
-    if trimmed.is_empty() {
-        return;
-    }
     ui.add_space(2.0);
-    ui.label(egui::RichText::new(trimmed).weak().small());
+    ui.label(egui::RichText::new(hint).weak().small());
 }
 
 /// 在调用者 ui 上画一条水平分隔线(divider=Above 入口).
@@ -506,7 +502,16 @@ fn render_enum(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, it
 fn render_number(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
     let prev = state.get(&item.key).and_then(Value::as_f64).unwrap_or(0.0);
     let mut f = prev;
-    let resp = ui.add(DragValue::new(&mut f));
+    let mut dv = DragValue::new(&mut f);
+    if let Some(min) = item.range_min() {
+        dv = dv.range(min..=item.range_max().unwrap_or(f64::INFINITY));
+    } else if let Some(max) = item.range_max() {
+        dv = dv.range(f64::NEG_INFINITY..=max);
+    }
+    if let Some(step) = item.range_step() {
+        dv = dv.speed(step);
+    }
+    let resp = ui.add(dv);
     if resp.changed() {
         state.set_with_undo(undo_stack, &item.key, serde_json::json!(f));
     }
@@ -521,7 +526,16 @@ fn render_integer(
 ) {
     let prev = state.get(&item.key).and_then(Value::as_i64).unwrap_or(0);
     let mut i = prev;
-    let resp = ui.add(DragValue::new(&mut i));
+    let mut dv = DragValue::new(&mut i);
+    if let Some(min) = item.range_min() {
+        dv = dv.range(min..=item.range_max().unwrap_or(f64::INFINITY));
+    } else if let Some(max) = item.range_max() {
+        dv = dv.range(f64::NEG_INFINITY..=max);
+    }
+    if let Some(step) = item.range_step() {
+        dv = dv.speed(step);
+    }
+    let resp = ui.add(dv);
     if resp.changed() {
         state.set_with_undo(undo_stack, &item.key, serde_json::json!(i));
     }
@@ -535,22 +549,29 @@ fn render_string(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, 
         .unwrap_or("")
         .to_string();
     let prev = s.clone();
-    // 左侧 label 已说明字段含义,因此 TextEdit 不重复显示 placeholder.
     // text_width:
     //   - None(缺省)→ f32::INFINITY(占满行内剩余空间,响应式跟随窗口宽度).
-    //     比 egui 默认 280.0 更适合 1000px+ 的现代窗口.
     //   - Some(0.0) → 紧贴文字(最小宽度)
     //   - Some(正数) → 固定宽度(被 available_width 截断)
     let desired_width = item.text_width.unwrap_or(f32::INFINITY);
+    // hint_text:聚焦时消失的灰色占位符(对应 ConfigItem.placeholder).
+    // 注意:左侧 label 已说明字段含义,所以 hint_text 主要给"示例值"语义.
+    let hint_text = item.placeholder.as_deref().map(str::to_string);
     let resp = if item.effective_multiline() {
         let rows = item.effective_multiline_rows();
-        ui.add(
-            TextEdit::multiline(&mut s)
-                .desired_rows(rows as usize)
-                .desired_width(desired_width),
-        )
+        let mut te = TextEdit::multiline(&mut s)
+            .desired_rows(rows as usize)
+            .desired_width(desired_width);
+        if let Some(h) = hint_text {
+            te = te.hint_text(h);
+        }
+        ui.add(te)
     } else {
-        ui.add(TextEdit::singleline(&mut s).desired_width(desired_width))
+        let mut te = TextEdit::singleline(&mut s).desired_width(desired_width);
+        if let Some(h) = hint_text {
+            te = te.hint_text(h);
+        }
+        ui.add(te)
     };
     if s != prev {
         state.set_with_undo(undo_stack, &item.key, Value::String(s));

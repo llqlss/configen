@@ -154,6 +154,16 @@ pub struct ConfigItem {
     ///   分隔线颜色 / 宽度可在 [`ItemResolvedStyle::divider_color`] / `divider_width` 上覆盖,但目前走主题默认,只在用户希望"清晰分组"时用.
     #[serde(default)]
     pub divider: Option<DividerKind>,
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+    #[serde(default)]
+    pub step: Option<f64>,
+    #[serde(default)]
+    pub placeholder: Option<String>,
+    #[serde(default)]
+    pub pattern: Option<String>,
 }
 
 impl ConfigItem {
@@ -198,6 +208,11 @@ impl ConfigItem {
             prefix: None,
             suffix: None,
             divider: None,
+            min: None,
+            max: None,
+            step: None,
+            placeholder: None,
+            pattern: None,
         }
     }
 
@@ -343,6 +358,31 @@ impl ConfigItem {
     /// 设置 divider 位置.链式.
     pub fn with_divider(mut self, divider: DividerKind) -> Self {
         self.divider = Some(divider);
+        self
+    }
+    /// 设置数字字段最小值.链式.
+    pub fn with_min(mut self, min: f64) -> Self {
+        self.min = Some(min);
+        self
+    }
+    /// 设置数字字段最大值.链式.
+    pub fn with_max(mut self, max: f64) -> Self {
+        self.max = Some(max);
+        self
+    }
+    /// 设置数字字段步长.链式.
+    pub fn with_step(mut self, step: f64) -> Self {
+        self.step = Some(step);
+        self
+    }
+    /// 设置 string 字段 hint_text.链式.
+    pub fn with_placeholder(mut self, placeholder: impl Into<String>) -> Self {
+        self.placeholder = Some(placeholder.into());
+        self
+    }
+    /// 设置 string 字段格式正则提示.链式.
+    pub fn with_pattern(mut self, pattern: impl Into<String>) -> Self {
+        self.pattern = Some(pattern.into());
         self
     }
 }
@@ -1023,7 +1063,10 @@ pub fn default_schema() -> ConfigSchema {
             )
             .with_color("green")
             .with_emphasis("weak")
-            .with_preset("minimal"),
+            .with_preset("minimal")
+            .with_min(1.0)
+            .with_max(10_000.0)
+            .with_step(10.0),
             ConfigItem::new(
                 "timeout_secs",
                 "超时(秒)",
@@ -1039,7 +1082,9 @@ pub fn default_schema() -> ConfigSchema {
             )
             .with_text_width(480.0)
             .with_color("gray")
-            .with_tooltip("复制后请妥善保管"),
+            .with_tooltip("复制后请妥善保管")
+            .with_placeholder("sk-xxxxxxxxxxxxxxxx")
+            .with_pattern(r"^sk-[A-Za-z0-9_-]+$"),
             ConfigItem::new(
                 "custom_template",
                 "自定义模板",
@@ -1191,6 +1236,12 @@ pub enum ValidationError {
     },
     #[error("text_width 非法:{value}(必须 >= 0;负数没意义)")]
     InvalidTextWidth { value: f32 },
+    #[error("min 必须 <= max(当前 min={min}, max={max})")]
+    InvalidRange { min: f64, max: f64 },
+    #[error("step 必须 > 0(当前 step={step})")]
+    InvalidStep { step: f64 },
+    #[error("pattern 不是合法正则表达式:{detail}")]
+    InvalidPattern { detail: String },
 }
 
 /// 配置路径结构冲突(整个 schema 加载失败,不是单项丢弃).
@@ -1352,6 +1403,31 @@ pub fn validate_item(item: &ConfigItem) -> Result<(), ValidationError> {
         && w < 0.0
     {
         return Err(ValidationError::InvalidTextWidth { value: w });
+    }
+    // min / max / step 校验:min <= max;step > 0
+    // (这些字段对其他类型无意义,但不阻断启动 —— 只在 number/integer 校验)
+    if matches!(item.r#type, ConfigType::Number | ConfigType::Integer) {
+        if let (Some(lo), Some(hi)) = (item.min, item.max)
+            && lo > hi
+        {
+            return Err(ValidationError::InvalidRange { min: lo, max: hi });
+        }
+        if let Some(step) = item.step
+            && step <= 0.0
+        {
+            return Err(ValidationError::InvalidStep { step });
+        }
+    }
+    // pattern 校验:为避免引入正则引擎依赖,我们仅检查"trim 后非空"的格式合法性.
+    // 真正的 regex 编译错误会推迟到运行时(用户在 TextEdit 中输入时不会强制匹配,
+    // 但 description 旁会显示"格式: <pattern>"作为提示).
+    // 想严格校验可以扩展引入 regex-lite 依赖;目前保持依赖最小.
+    if let Some(p) = item.pattern.as_deref()
+        && p.trim().is_empty()
+    {
+        return Err(ValidationError::InvalidPattern {
+            detail: "pattern 不能为空字符串".to_string(),
+        });
     }
     Ok(())
 }
@@ -1819,6 +1895,19 @@ pub fn parse_schema_with_warnings(
     // 归一化每个保留 item 的 actions(空 label / 空 commands 静默丢弃,timeout clamp 到默认)
     for item in &mut schema.configs {
         item.actions = validate_actions(item.actions.take());
+        // 数字字段 default 越界时静默 clamp 到 [min, max] 范围内,
+        // 避免渲染期 DragValue 一直显示越界值.
+        if let Some(corrected) = item.clamped_default() {
+            info!(
+                "默认 schema 中 default 越界: key={} {} → {}",
+                item.key, item.default, corrected
+            );
+            if matches!(item.r#type, ConfigType::Integer) {
+                item.default = serde_json::json!(corrected as i64);
+            } else {
+                item.default = serde_json::json!(corrected);
+            }
+        }
     }
     // 路径结构校验:任何冲突都让整个 schema 加载失败,回到内置默认并弹告警.
     // 单项非法已经在上面 retain 阶段丢弃,这里只看整体结构.
@@ -2049,6 +2138,68 @@ impl ConfigItem {
             Some(s) if s.is_empty() => None,
             Some(s) => Some(s.clone()),
         }
+    }
+
+    /// 数字字段最小值.<= None 表示无下限.
+    pub fn range_min(&self) -> Option<f64> {
+        self.min
+    }
+    /// 数字字段最大值.<= None 表示无上限.
+    pub fn range_max(&self) -> Option<f64> {
+        self.max
+    }
+    /// 数字字段步长.None → 走 egui 内置默认.
+    pub fn range_step(&self) -> Option<f64> {
+        self.step.filter(|&s| s > 0.0)
+    }
+
+    /// 返回 `description` 与 `pattern` 提示拼接后的完整辅助说明.
+    /// 若两个都设置,会拼成 `<description>\n格式: <pattern>`.
+    /// 仅 description:返回 description;仅 pattern:返回 `格式: <pattern>`;都缺省:None.
+    pub fn full_hint(&self) -> Option<String> {
+        let desc = self
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let pattern = self
+            .pattern
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        match (desc, pattern) {
+            (Some(d), Some(p)) => Some(format!("{d}\n格式: {p}")),
+            (Some(d), None) => Some(d.to_string()),
+            (None, Some(p)) => Some(format!("格式: {p}")),
+            (None, None) => None,
+        }
+    }
+
+    /// 校验 `default` 是否在 `[min, max]` 范围内;若越界返回校正后的值.
+    /// 当前仅对 `number` / `integer` 类型生效.返回 `Some(corrected)` 表示越界,
+    /// `None` 表示无需修正.
+    pub fn clamped_default(&self) -> Option<f64> {
+        if !matches!(self.r#type, ConfigType::Number | ConfigType::Integer) {
+            return None;
+        }
+        let v = self.default.as_f64()?;
+        let lo = self.range_min();
+        let hi = self.range_max();
+        let mut corrected = v;
+        let mut changed = false;
+        if let Some(lo) = lo
+            && corrected < lo
+        {
+            corrected = lo;
+            changed = true;
+        }
+        if let Some(hi) = hi
+            && corrected > hi
+        {
+            corrected = hi;
+            changed = true;
+        }
+        if changed { Some(corrected) } else { None }
     }
 }
 
@@ -3145,5 +3296,154 @@ mod style_extension_tests {
             assert_eq!(item.preset_kind(), expected, "preset={}", s);
             assert_eq!(expected.as_str(), s, "preset as_str mismatch");
         }
+    }
+}
+
+#[cfg(test)]
+mod validation_extension_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn make_int_item(default: serde_json::Value) -> ConfigItem {
+        ConfigItem::new("k", "K", ConfigType::Integer, default)
+    }
+
+    #[test]
+    fn validate_item_accepts_min_max_step() {
+        let item = make_int_item(json!(10))
+            .with_min(0.0)
+            .with_max(100.0)
+            .with_step(5.0);
+        assert!(validate_item(&item).is_ok());
+    }
+
+    #[test]
+    fn validate_item_rejects_min_greater_than_max() {
+        let item = make_int_item(json!(10)).with_min(100.0).with_max(0.0);
+        assert!(matches!(
+            validate_item(&item),
+            Err(ValidationError::InvalidRange { .. })
+        ));
+    }
+
+    #[test]
+    fn validate_item_rejects_zero_or_negative_step() {
+        let item = make_int_item(json!(10)).with_step(0.0);
+        assert!(matches!(
+            validate_item(&item),
+            Err(ValidationError::InvalidStep { .. })
+        ));
+        let item = make_int_item(json!(10)).with_step(-1.0);
+        assert!(matches!(
+            validate_item(&item),
+            Err(ValidationError::InvalidStep { .. })
+        ));
+    }
+
+    #[test]
+    fn validate_item_min_max_ignored_for_non_numeric_types() {
+        // min/max 在 string / boolean 类型上不报错(无效字段值,不阻断启动)
+        let mut item = ConfigItem::new("k", "K", ConfigType::String, json!(""));
+        item.min = Some(0.0);
+        item.max = Some(100.0);
+        // min > max 但不是 numeric,合法(被忽略)
+        item.min = Some(100.0);
+        item.max = Some(0.0);
+        assert!(validate_item(&item).is_ok());
+    }
+
+    #[test]
+    fn validate_item_rejects_empty_pattern() {
+        let mut item = ConfigItem::new("k", "K", ConfigType::String, json!(""));
+        item.pattern = Some("   ".into());
+        assert!(matches!(
+            validate_item(&item),
+            Err(ValidationError::InvalidPattern { .. })
+        ));
+    }
+
+    #[test]
+    fn validate_item_accepts_non_empty_pattern() {
+        let mut item = ConfigItem::new("k", "K", ConfigType::String, json!(""));
+        item.pattern = Some(r"^[a-z]+$".into());
+        assert!(validate_item(&item).is_ok());
+    }
+
+    #[test]
+    fn clamped_default_returns_corrected_when_below_min() {
+        let item = make_int_item(json!(5)).with_min(10.0);
+        assert_eq!(item.clamped_default(), Some(10.0));
+    }
+
+    #[test]
+    fn clamped_default_returns_corrected_when_above_max() {
+        let item = make_int_item(json!(200)).with_max(100.0);
+        assert_eq!(item.clamped_default(), Some(100.0));
+    }
+
+    #[test]
+    fn clamped_default_returns_none_when_within_range() {
+        let item = make_int_item(json!(50)).with_min(0.0).with_max(100.0);
+        assert_eq!(item.clamped_default(), None);
+    }
+
+    #[test]
+    fn clamped_default_returns_none_for_non_numeric_type() {
+        let mut item = ConfigItem::new("k", "K", ConfigType::String, json!("x"));
+        item.min = Some(0.0);
+        item.max = Some(100.0);
+        assert_eq!(item.clamped_default(), None);
+    }
+
+    #[test]
+    fn range_step_filters_zero_or_negative() {
+        let mut item = make_int_item(json!(0));
+        item.step = Some(0.0);
+        assert_eq!(item.range_step(), None);
+        item.step = Some(-1.0);
+        assert_eq!(item.range_step(), None);
+        item.step = Some(2.0);
+        assert_eq!(item.range_step(), Some(2.0));
+    }
+
+    #[test]
+    fn full_hint_concatenates_description_and_pattern() {
+        let mut item = ConfigItem::new("k", "K", ConfigType::String, json!(""));
+        item.description = Some("邮箱地址".into());
+        item.pattern = Some(r"^.+@.+$".into());
+        assert_eq!(item.full_hint().as_deref(), Some("邮箱地址\n格式: ^.+@.+$"));
+    }
+
+    #[test]
+    fn full_hint_returns_only_pattern_when_no_description() {
+        let mut item = ConfigItem::new("k", "K", ConfigType::String, json!(""));
+        item.pattern = Some(r"^\d+$".into());
+        assert_eq!(item.full_hint().as_deref(), Some("格式: ^\\d+$"));
+    }
+
+    #[test]
+    fn full_hint_returns_none_when_both_empty_or_missing() {
+        let item = ConfigItem::new("k", "K", ConfigType::String, json!(""));
+        assert_eq!(item.full_hint(), None);
+        let mut item2 = item.clone();
+        item2.description = Some("   ".into());
+        assert_eq!(item2.full_hint(), None);
+    }
+
+    #[test]
+    fn parse_schema_with_warnings_clamps_default_to_range() {
+        // 顶层 configs 中 default=200,但 max=100 → 加载后 default 应被 clamp 到 100
+        let raw =
+            r##"{"configs":[{"key":"k","label":"K","type":"integer","default":200,"max":100}]}"##;
+        let (schema, _warn) = parse_schema_with_warnings(raw, None);
+        assert_eq!(schema.configs.len(), 1);
+        assert_eq!(schema.configs[0].default, serde_json::json!(100));
+    }
+
+    #[test]
+    fn parse_schema_with_warnings_keeps_default_when_within_range() {
+        let raw = r##"{"configs":[{"key":"k","label":"K","type":"integer","default":50,"min":0,"max":100}]}"##;
+        let (schema, _) = parse_schema_with_warnings(raw, None);
+        assert_eq!(schema.configs[0].default, serde_json::json!(50));
     }
 }

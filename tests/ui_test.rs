@@ -427,6 +427,11 @@ fn text_width_negative_is_rejected() {
         prefix: None,
         suffix: None,
         divider: None,
+        min: None,
+        max: None,
+        step: None,
+        placeholder: None,
+        pattern: None,
     };
     let err = validate_item(&item).unwrap_err();
     assert!(
@@ -518,6 +523,11 @@ fn multiline_rows_implicitly_enables_multiline() {
         prefix: None,
         suffix: None,
         divider: None,
+        min: None,
+        max: None,
+        step: None,
+        placeholder: None,
+        pattern: None,
     };
     assert!(
         item.effective_multiline(),
@@ -561,6 +571,11 @@ fn multiline_rows_none_means_singleline() {
         prefix: None,
         suffix: None,
         divider: None,
+        min: None,
+        max: None,
+        step: None,
+        placeholder: None,
+        pattern: None,
     };
     assert!(
         !item.effective_multiline(),
@@ -1319,4 +1334,101 @@ fn render_item_with_emphasis_weak_uses_weak_color() {
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
     render_one_frame(&item, &mut state, &mut undo);
+}
+
+#[test]
+fn render_integer_with_range_does_not_panic() {
+    let item = ConfigItem::new("k", "K", ConfigType::Integer, serde_json::json!(50))
+        .with_min(0.0)
+        .with_max(100.0)
+        .with_step(5.0);
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
+}
+
+#[test]
+fn render_number_with_range_does_not_panic() {
+    let item = ConfigItem::new("k", "K", ConfigType::Number, serde_json::json!(0.5))
+        .with_min(0.0)
+        .with_max(1.0)
+        .with_step(0.01);
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
+}
+
+#[test]
+fn render_string_with_placeholder_does_not_panic() {
+    let item = ConfigItem::new("k", "K", ConfigType::String, serde_json::json!(""))
+        .with_placeholder("user@example.com")
+        .with_pattern(r"^.+@.+$");
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
+    // full_hint 同时展示 description 和 pattern
+    assert!(item.full_hint().unwrap().contains("格式:"));
+}
+
+#[test]
+fn render_multiline_string_with_placeholder_does_not_panic() {
+    let item = ConfigItem::new("k", "K", ConfigType::String, serde_json::json!(""))
+        .with_placeholder("多行模板\n示例")
+        .with_multiline_rows(4);
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
+}
+
+#[test]
+fn out_of_range_default_clamps_to_range_at_load_time() {
+    use configen::schema::parse_schema_with_warnings;
+    // default=200, max=100 → 加载时 clamp 到 100
+    let raw = r##"{"configs":[{"key":"k","label":"K","type":"integer","default":200,"max":100}]}"##;
+    let (schema, _) = parse_schema_with_warnings(raw, None);
+    assert_eq!(schema.configs[0].default, serde_json::json!(100));
 }
