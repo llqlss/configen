@@ -1,8 +1,8 @@
 {
   "title": "Configen 示例配置",
   "window": {
-    "width": 720,
-    "height": 560
+    "width": 760,
+    "height": 600
   },
   "output": {
     "path": "~/.config/configen/example-output.json",
@@ -26,7 +26,11 @@
       "type": "boolean",
       "default": true,
       "size": 18.0,
-      "color": "blue"
+      "color": "blue",
+      "emphasis": "strong",
+      "accent": "#4A90E2",
+      "accent_width": 4.0,
+      "tooltip": "全局日志开关(强调示例:strong + 左侧蓝色色条)"
     },
     {
       "key": "log_level",
@@ -35,12 +39,9 @@
       "default": "info",
       "size": 16.0,
       "color": "#4A90E2",
-      "options": [
-        "debug",
-        "info",
-        "warn",
-        "error"
-      ],
+      "options": ["debug", "info", "warn", "error"],
+      "accent": "#82B4E6",
+      "preset": "card",
       "actions": [
         {
           "label": "show",
@@ -67,8 +68,9 @@
       "label": "最大连接数",
       "type": "integer",
       "default": 100,
-      "size": 15.0,
-      "color": "green"
+      "color": "green",
+      "emphasis": "weak",
+      "preset": "minimal"
     },
     {
       "key": "timeout_secs",
@@ -83,7 +85,8 @@
       "type": "string",
       "default": "",
       "text_width": 480.0,
-      "color": "gray"
+      "color": "gray",
+      "tooltip": "复制后请妥善保管"
     },
     {
       "key": "custom_template",
@@ -91,37 +94,105 @@
       "type": "string",
       "default": "",
       "text_width": 640.0,
-      "multiline_rows": 8
+      "multiline_rows": 8,
+      "preset": "underlined"
     },
     {
-      "key": "server.host",
-      "label": "服务器地址",
-      "type": "string",
-      "default": "127.0.0.1"
-    },
-    {
-      "key": "server.port",
-      "label": "服务器端口",
-      "type": "integer",
-      "default": 8080
-    },
-    {
-      "key": "network.tls.enabled",
-      "label": "启用 TLS",
+      "key": "deprecated_legacy_flag",
+      "label": "[已弃用] 旧版兼容开关",
       "type": "boolean",
-      "default": true
+      "default": false,
+      "hidden": true,
+      "tooltip": "仅在迁移期使用,新部署可忽略"
     },
     {
-      "key": "network.tls.cert_path",
-      "label": "证书路径",
-      "type": "string",
-      "default": "~/.config/configen/cert.pem"
-    },
-    {
-      "key": "network.tls.verify",
-      "label": "校验证书",
+      "key": "maintenance_mode",
+      "label": "维护模式(只读)",
       "type": "boolean",
-      "default": true
+      "default": false,
+      "disabled": true,
+      "accent": "#999999",
+      "tooltip": "需要重启进程才能切换"
+    }
+  ],
+  "groups": [
+    {
+      "key": "server",
+      "label": "服务器连接",
+      "description": "客户端与服务器之间的网络设置",
+      "default_open": true,
+      "collapsible": true,
+      "preset": "card",
+      "background": "#F8FBFF",
+      "border_color": "#C8DCEC",
+      "border_width": 1.0,
+      "radius": 6.0,
+      "padding": [12, 8, 12, 8],
+      "margin": [6, 6],
+      "items": [
+        {
+          "key": "server.host",
+          "label": "服务器地址",
+          "type": "string",
+          "default": "127.0.0.1"
+        },
+        {
+          "key": "server.port",
+          "label": "服务器端口",
+          "type": "integer",
+          "default": 8080,
+          "accent": "#E69500"
+        }
+      ]
+    },
+    {
+      "key": "tls",
+      "label": "TLS 安全选项",
+      "description": "留空证书路径 = 不启用 TLS",
+      "default_open": false,
+      "collapsible": true,
+      "accent": "#C83232",
+      "accent_width": 4.0,
+      "items": [
+        {
+          "key": "network.tls.enabled",
+          "label": "启用 TLS",
+          "type": "boolean",
+          "default": true,
+          "emphasis": "strong"
+        },
+        {
+          "key": "network.tls.cert_path",
+          "label": "证书路径",
+          "type": "string",
+          "default": "~/.config/configen/cert.pem",
+          "text_width": 480.0
+        },
+        {
+          "key": "network.tls.verify",
+          "label": "校验证书",
+          "type": "boolean",
+          "default": true
+        }
+      ]
+    },
+    {
+      "key": "experimental",
+      "label": "实验性功能",
+      "description": "下列选项可能在未来版本调整或移除",
+      "default_open": true,
+      "collapsible": false,
+      "preset": "minimal",
+      "margin": [8, 8],
+      "items": [
+        {
+          "key": "experimental.cache_size_mb",
+          "label": "缓存大小(MB)",
+          "type": "integer",
+          "default": 64,
+          "align": "left"
+        }
+      ]
     }
   ],
   "post_save": {
@@ -131,9 +202,7 @@
     "commands": [
       {
         "command": "echo",
-        "args": [
-          "config saved to ${output_path}"
-        ]
+        "args": ["config saved to ${output_path}"]
       },
       {
         "command": "/usr/bin/osascript",

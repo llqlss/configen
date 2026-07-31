@@ -9,6 +9,8 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 - 支持撤销 / 重做/单字段重置和全部重置.
 - 支持亮色 / 暗色主题/自定义窗口尺寸/字段字号和字段颜色.
 - 支持单行 / 多行文本/自适应宽度和固定宽度.
+- UI 样式完全可定制:`emphasis`(strong/weak)+ `accent`(左侧色条)+ `background` / `border_color` / `border_width` / `radius` / `padding` / `margin` + `preset`(card / flat / underlined / bordered / minimal)+ `align` + `width` + `tooltip` + `disabled` + `hidden`.详见 [`docs/style-guide.md`](docs/style-guide.md).
+- 分组容器:`groups[]` 字段把若干 ConfigItem 包成可折叠 / 可样式化的卡片,支持独立的标题 / 描述 / 容器样式 / 色条.
 - 自动检测 schema 文件修改并重新加载.
 - 配置项 key 支持点号路径(如 `server.host` / `network.tls.enabled`),自动产出嵌套 JSON output;启动时校验整组路径结构,冲突时回退默认 schema 并弹告警.
 - opt-in 监听 output 文件被外部修改(`output.reload_policy: "on_change"`):无本地编辑时自动同步,有本地编辑时排队待用户确认.
@@ -447,6 +449,20 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
 - `text_width > 0` 请求固定宽度,但仍受窗口可用宽度限制.
 - `multiline_rows` 缺失或为 `0` 时使用单行编辑器.
 - `multiline_rows > 0` 时使用多行编辑器并设置默认显示行数.
+
+## UI 样式定制
+
+每个 ConfigItem 支持丰富的视觉定制字段,从单字段的强调 / 色条到整组的可折叠卡片容器.所有字段缺省时维持老的外观,完全向后兼容.
+
+快速一览:
+
+- **强调**:`"emphasis": "strong"`(字号 × 1.10)或 `"weak"`(× 0.92).
+- **左侧色条**:`"accent": "#4A90E2"` + `"accent_width": 4.0`.
+- **卡片样式**:`"preset": "card"`(浅背景 + 1px 边框 + 圆角 4 + padding/margin 合理预设).
+- **分组**:`groups[]` 顶层数组,每个 group 内嵌 items + 自己的容器样式.
+- **状态**:`"hidden": true` 不渲染、`"disabled": true` 灰显.
+
+完整字段语义、preset 表格、渲染顺序、链式方法、常见模式:**[`docs/style-guide.md`](docs/style-guide.md)**.
 
 ## 字段命令按钮 (`actions`)
 

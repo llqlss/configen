@@ -30,7 +30,7 @@ pub fn theme_is_dark(schema: &ConfigSchema) -> bool {
 }
 
 use crate::state::{AppState, UndoStack};
-use crate::ui::render_item;
+use crate::ui::{render_group, render_item};
 
 /// 顶层 toast 屏幕停留时长(常驻错误 toast 由 `persistent=true` 单独标记,不受此限制).
 pub const TOAST_DURATION: Duration = Duration::from_secs(3);
@@ -1516,7 +1516,6 @@ impl ConfigApp {
             source_label,
             output_text,
             output_set,
-            configs_empty,
             hide_schema_path,
             hide_output_path,
             hide_show_in_finder_button,
@@ -1529,7 +1528,6 @@ impl ConfigApp {
                     None => "output: (未设置)".to_string(),
                 },
                 s.output_path.is_some(),
-                s.schema.configs.is_empty(),
                 crate::schema::ui_hide_schema_path(&s.schema),
                 crate::schema::ui_hide_output_path(&s.schema),
                 crate::schema::ui_hide_show_in_finder_button(&s.schema),
@@ -1563,12 +1561,57 @@ impl ConfigApp {
         // 直接 iter configs.items(),无需先 collect 到 Vec(原版 collect 是为绕过
         // render_item callback 持有 mut borrow 时再次 self.sessions.get_mut 的假冲突,
         // 但 iter 本就是不可变借用,直接拿来迭代即可).
+        //
+        // 渲染顺序:
+        //   1) 顶层 `configs` 中 `group == None` 的项,按文件顺序渲染
+        //   2) 顶层 `groups`(按数组顺序)用 render_group 渲染,组内 items 由它自己迭代
+        //   3) 顶层 `configs` 中 `group == Some(_)` 的项会被去重:已在任何 group.items
+        //      出现过的 key 不再单独渲染,避免重复.
         egui::ScrollArea::vertical().show(ui, |ui| {
             let s_ref: &mut SchemaSession = self.sessions.get_mut(&id).expect("checked above");
-            if configs_empty {
+            let total = s_ref.schema.configs.len()
+                + s_ref.schema.groups.as_ref().map(|g| g.len()).unwrap_or(0);
+            if total == 0 {
                 ui.weak("暂无配置项");
             } else {
-                for item in &s_ref.schema.configs {
+                // 收集所有 group.items 已包含的 key,用于顶层 configs 去重.
+                let grouped_keys: std::collections::HashSet<&str> = s_ref
+                    .schema
+                    .groups
+                    .as_ref()
+                    .map(|gs| {
+                        gs.iter()
+                            .flat_map(|g| g.items.iter().map(|i| i.key.as_str()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+
+                // 1) 顶层 configs 中无 group 归属的项
+                for item in s_ref.schema.configs.iter().filter(|i| i.group.is_none()) {
+                    render_item(ui, &mut s_ref.state, &mut s_ref.undo_stack, item);
+                }
+
+                // 2) groups(按数组顺序)
+                if let Some(groups) = s_ref.schema.groups.as_ref() {
+                    for g in groups {
+                        render_group(ui, &mut s_ref.state, &mut s_ref.undo_stack, g);
+                    }
+                }
+
+                // 3) 顶层 configs 中带 group 字段但未在任何 group.items 出现的项:
+                //    作为该 group 的"末尾补充项"渲染,保持 schema 文件声明顺序.
+                //    当前实现仅按文件顺序追加到所有 group 之后;若用户用 group 字段
+                //    想精确控制位置,推荐把项直接放进 group.items.
+                let orphan_grouped: Vec<&crate::schema::ConfigItem> = s_ref
+                    .schema
+                    .configs
+                    .iter()
+                    .filter(|i| i.group.is_some())
+                    .filter(|i| !grouped_keys.contains(i.key.as_str()))
+                    .collect();
+                for item in orphan_grouped {
+                    // 用一个"无容器"的标记渲染(调用方不会复用 orphan 的样式,但
+                    // item 自身的 preset/style 仍生效).
                     render_item(ui, &mut s_ref.state, &mut s_ref.undo_stack, item);
                 }
             }
