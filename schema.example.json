@@ -143,7 +143,19 @@
       "suffix": "(重启生效)",
       "description": "较大的缓存能减少 I/O,但会占用更多内存;建议 32-256 MB.",
       "divider": "above",
-      "preset": "pill"
+      "preset": "pill",
+      "format": "bytes"
+    },
+    {
+      "key": "experimental.timeout_ms",
+      "label": "请求超时(毫秒)",
+      "type": "integer",
+      "default": 5000,
+      "format": "duration_ms",
+      "min": 100,
+      "max": 60000,
+      "step": 100,
+      "description": "拖动时旁边会显示 `5.000s` 这样的人类可读 hint."
     },
     {
       "key": "experimental.bypass_cache",

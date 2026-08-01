@@ -171,6 +171,19 @@ pub struct ConfigItem {
     pub max: Option<f64>,
     #[serde(default)]
     pub step: Option<f64>,
+    /// 数字字段 (`number` / `integer`) 在 UI 上的"人类可读"显示格式.
+    /// - `None` 或 `"raw"` → 直接显示数字
+    /// - `"hex"` → 整数显示为十六进制(`0xFF`);非整数截断为 i64 后转换
+    /// - `"bytes"` → 二进制 KB/MB/GB(`1024^n`),如 `5242880` → `5.0 MB`
+    /// - `"si_bytes"` → 十进制 KB/MB/GB(`1000^n`),如 `1500000` → `1.5 MB`
+    /// - `"duration_seconds"` → 秒数显示为 `1h30m15s` 这种格式
+    /// - `"duration_ms"` → 毫秒数显示为 `1m30s`
+    /// - `"percentage"` → 数字视为百分比 0-100;显示为 `50.0%`,同时拖动步长 * 0.1
+    /// - `"seconds"` → 整数视为秒数,显示为 `1:30:45`(时:分:秒)
+    ///   输出文件("raw values")不变,只有 UI 显示改变.
+    ///   非法值静默回退到 `raw`.
+    #[serde(default)]
+    pub format: Option<String>,
     #[serde(default)]
     pub placeholder: Option<String>,
     #[serde(default)]
@@ -278,6 +291,7 @@ impl ConfigItem {
             min: None,
             max: None,
             step: None,
+            format: None,
             placeholder: None,
             pattern: None,
             choices_style: None,
@@ -518,6 +532,12 @@ impl ConfigItem {
     /// 设置数字字段步长.链式.
     pub fn with_step(mut self, step: f64) -> Self {
         self.step = Some(step);
+        self
+    }
+    /// 设置数字字段的 UI 显示格式(hex / bytes / si_bytes /
+    /// duration_seconds / duration_ms / percentage / seconds / raw).链式.
+    pub fn with_format(mut self, format: impl Into<String>) -> Self {
+        self.format = Some(format.into());
         self
     }
     /// 设置 string 字段 hint_text.链式.
@@ -1369,7 +1389,20 @@ pub fn default_schema() -> ConfigSchema {
             .with_suffix("(重启生效)")
             .with_description("较大的缓存能减少 I/O,但会占用更多内存;建议 32-256 MB.")
             .with_divider(crate::schema::DividerKind::Above)
-            .with_preset("pill"),
+            .with_preset("pill")
+            .with_format("bytes"),
+            // 演示新能力(v0.0.12):format=duration_ms,UI 旁显示 `5.000s` 等人类可读 hint.
+            ConfigItem::new(
+                "experimental.timeout_ms",
+                "请求超时(毫秒)",
+                ConfigType::Integer,
+                serde_json::json!(5000),
+            )
+            .with_format("duration_ms")
+            .with_min(100.0)
+            .with_max(60000.0)
+            .with_step(100.0)
+            .with_description("拖动时旁边会显示 `5.000s` 这样的人类可读 hint."),
             // 演示新能力(v0.0.10):accent_position=top + hover_background/hover_border_color
             ConfigItem::new(
                 "experimental.bypass_cache",
@@ -2610,6 +2643,24 @@ impl ConfigItem {
         self.step.filter(|&s| s > 0.0)
     }
 
+    /// `format` 字段解析后的强类型.未知 / 缺省 → [NumberFormat::Raw].
+    pub fn format_kind(&self) -> NumberFormat {
+        let Some(s) = self.format.as_deref() else {
+            return NumberFormat::Raw;
+        };
+        match s.trim().to_ascii_lowercase().as_str() {
+            "hex" => NumberFormat::Hex,
+            "bytes" => NumberFormat::Bytes,
+            "si_bytes" => NumberFormat::SiBytes,
+            "duration_seconds" | "duration" => NumberFormat::DurationSeconds,
+            "duration_ms" => NumberFormat::DurationMs,
+            "percentage" | "percent" => NumberFormat::Percentage,
+            "seconds" | "time" => NumberFormat::Seconds,
+            "raw" | "" => NumberFormat::Raw,
+            _ => NumberFormat::Raw,
+        }
+    }
+
     /// 返回 `description` 与 `pattern` 提示拼接后的完整辅助说明.
     /// 若两个都设置,会拼成 `<description>\n格式: <pattern>`.
     /// 仅 description:返回 description;仅 pattern:返回 `格式: <pattern>`;都缺省:None.
@@ -2824,6 +2875,179 @@ pub enum ChoicesStyle {
     Radio,
     /// 分段按钮 SelectableLabel group(适合 <= 5 选项,视觉强调).
     Segmented,
+}
+
+/// `number` / `integer` 字段的 UI 显示格式.
+/// 控制 "拖动控件 + label" 旁边或内部的人类可读展示,**不改变 output 文件的值**.
+/// 见 [`ConfigItem::format_kind`] 与 [`number_format_display`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NumberFormat {
+    /// 原样显示数字(默认).`f64` 直接 `{}` 或 `integer` 直接显示.
+    #[default]
+    Raw,
+    /// 整数十六进制(`0xFF`).非整数先截断为 i64.
+    Hex,
+    /// 二进制字节(KB/MB/GB, 1024^n).`5242880` → `"5.0 MB"`.
+    Bytes,
+    /// 十进制字节(KB/MB/GB, 1000^n).`1500000` → `"1.5 MB"`.
+    SiBytes,
+    /// 秒数视为时长,显示为 `1h30m15s` / `45s`.
+    DurationSeconds,
+    /// 毫秒数视为时长,显示为 `1m30.5s`.
+    DurationMs,
+    /// 数字视为百分比 0-100,显示为 `50.0%`.
+    Percentage,
+    /// 整数秒数显示为 `1:30:45`(时分秒).
+    Seconds,
+}
+
+impl NumberFormat {
+    /// 字符串表示,用于序列化(`"hex"` / `"bytes"` 等).
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Raw => "raw",
+            Self::Hex => "hex",
+            Self::Bytes => "bytes",
+            Self::SiBytes => "si_bytes",
+            Self::DurationSeconds => "duration_seconds",
+            Self::DurationMs => "duration_ms",
+            Self::Percentage => "percentage",
+            Self::Seconds => "seconds",
+        }
+    }
+}
+
+/// 把 `value` 按 `format` 格式化,返回 "人类可读" 展示字符串.
+/// 用于在 DragValue 旁加 hint label.不会改变 output 文件的值.
+/// - `format = Raw` → 直接原值显示(整数无小数点;浮点保留最少必要精度).
+/// - `Bytes` / `SiBytes` → `5.0 MB` / `1.5 MB` 等(KB/MB/GB/TB 自动升级).
+/// - `DurationSeconds` / `DurationMs` → `1h30m15s` / `45ms`.
+/// - `Percentage` → `50%`.
+/// - `Seconds` → `1:30:45`(整数秒,时:分:秒).
+/// - `Hex` → `0xFF` / `-0x1`.
+pub fn number_format_display(value: f64, format: NumberFormat) -> String {
+    use NumberFormat::*;
+    match format {
+        Raw => {
+            if value == (value as i64) as f64 && value.abs() < 1e18 {
+                format!("{}", value as i64)
+            } else {
+                let s = format!("{:.6}", value);
+                let trimmed = s.trim_end_matches('0').trim_end_matches('.');
+                if trimmed.is_empty() || trimmed == "-" {
+                    "0".to_string()
+                } else {
+                    trimmed.to_string()
+                }
+            }
+        }
+        Hex => {
+            let v = value as i64;
+            if v < 0 {
+                format!("-0x{:X}", (-v) as u64)
+            } else {
+                format!("0x{:X}", v as u64)
+            }
+        }
+        Bytes => format_bytes(value, 1024.0),
+        SiBytes => format_bytes(value, 1000.0),
+        DurationSeconds => format_duration_secs(value),
+        DurationMs => format_duration_secs(value / 1000.0),
+        Percentage => {
+            // 整数时去掉 .0;非整数保留 1 位.
+            if value == (value as i64) as f64 {
+                format!("{}%", value as i64)
+            } else {
+                format!("{:.1}%", value)
+            }
+        }
+        Seconds => format_seconds_hms(value),
+    }
+}
+
+/// Bytes / SiBytes 共用:按 `base`(1024 或 1000)切分到合适的单位.
+fn format_bytes(value: f64, base: f64) -> String {
+    if !value.is_finite() {
+        return "n/a".into();
+    }
+    let abs = value.abs();
+    let sign = if value < 0.0 { "-" } else { "" };
+    let (n, unit) = if abs < base {
+        (value, "B")
+    } else {
+        let kb = base;
+        let mb = base * base;
+        let gb = base * base * base;
+        let tb = base * base * base * base;
+        if abs < mb {
+            (value / kb, "KB")
+        } else if abs < gb {
+            (value / mb, "MB")
+        } else if abs < tb {
+            (value / gb, "GB")
+        } else {
+            (value / tb, "TB")
+        }
+    };
+    // 智能精度:接近整数 → 0 位小数;>= 100 → 1 位;>= 10 → 2 位;否则 2 位.
+    let abs_n = n.abs();
+    let formatted = if (n - n.round()).abs() < 0.005 {
+        format!("{}", n.round() as i64)
+    } else if abs_n >= 100.0 {
+        format!("{:.1}", n)
+    } else {
+        format!("{:.2}", n)
+    };
+    format!("{}{} {}", sign, formatted, unit)
+}
+
+/// DurationSeconds / DurationMs 共用:把秒数分段为 XhYmZs / XmY.Ys / Ys / Xms.
+fn format_duration_secs(value: f64) -> String {
+    if !value.is_finite() {
+        return "n/a".into();
+    }
+    let secs = value.max(0.0);
+    let total_ms = (secs.fract() * 1000.0).round() as u64;
+    let total_s = secs as u64;
+    let h = total_s / 3600;
+    let m = (total_s % 3600) / 60;
+    let s = total_s % 60;
+    if h > 0 {
+        if total_ms == 0 {
+            return format!("{}h{}m{}s", h, m, s);
+        }
+        return format!("{}h{}m{}.{:03}s", h, m, s, total_ms);
+    }
+    if m > 0 {
+        if total_ms == 0 {
+            return format!("{}m{}s", m, s);
+        }
+        return format!("{}m{}.{:03}s", m, s, total_ms);
+    }
+    if total_ms > 0 {
+        if secs < 0.001 {
+            // 不足 1ms:向上取整到 1ms 显示.
+            return format!("{}ms", total_ms.max(1));
+        }
+        return format!("{}.{:03}s", s, total_ms);
+    }
+    format!("{}s", s)
+}
+
+/// Seconds: 整数秒数格式化为 X:YY:ZZ;小时为 0 时简化为 M:SS.
+fn format_seconds_hms(value: f64) -> String {
+    if !value.is_finite() || value < 0.0 {
+        return "0:00".into();
+    }
+    let total = value as u64;
+    let h = total / 3600;
+    let m = (total % 3600) / 60;
+    let s = total % 60;
+    if h > 0 {
+        format!("{}:{:02}:{:02}", h, m, s)
+    } else {
+        format!("{}:{:02}", m, s)
+    }
 }
 
 /// preset 解析结果.见 [`ConfigItem::preset_kind`].

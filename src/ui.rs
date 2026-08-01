@@ -664,6 +664,21 @@ fn labelled_with_key(ui: &mut Ui, item: &ConfigItem, label_color_fallback: Optio
     }
 }
 
+/// 在数值控件旁显示 `format` 字段决定的人类可读 hint(如 `(= 5.0 MB)`).
+/// 仅在 `format != Raw` 时渲染;Raw 直接 return.
+/// 不响应交互,不参与右键菜单(只是个提示文本).
+fn render_format_hint(ui: &mut Ui, value: f64, item: &ConfigItem) {
+    let format = item.format_kind();
+    if matches!(format, crate::schema::NumberFormat::Raw) {
+        return;
+    }
+    let display = crate::schema::number_format_display(value, format);
+    // 加括号与弱化色,让用户知道这是"额外提示"而非控件的一部分.
+    let text = format!("= {}", display);
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new(text).weak().small());
+}
+
 /// 在控件下方渲染字段的 description(若设置).
 /// 自动合并 description + pattern(`full_hint()`),多行用换行符自动换行.
 /// 颜色 / 字号可由 [ConfigItem::description_color] / [ConfigItem::description_size_value] 控制,
@@ -891,6 +906,8 @@ fn render_number(
         state.set_with_undo(undo_stack, &item.key, serde_json::json!(f));
     }
     attach_reset_menu(&resp, state, undo_stack, item);
+    // format hint:在控件旁显示格式化后的值(如 "5.0 MB").无值时跳过.
+    render_format_hint(ui, f, item);
 }
 
 fn render_integer(
@@ -917,6 +934,7 @@ fn render_integer(
         state.set_with_undo(undo_stack, &item.key, serde_json::json!(i));
     }
     attach_reset_menu(&resp, state, undo_stack, item);
+    render_format_hint(ui, i as f64, item);
 }
 
 fn render_string(

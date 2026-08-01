@@ -518,6 +518,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 | `divider_width` | 否 | `null` | number(像素) |
 | `divider_color` | 否 | `null` | hex / named color |
 | `actions_align` | 否 | `"right"` | `"left"` / `"right"` |
+| **`format`**(v0.0.12 新增) | 否 | `"raw"` | `"raw"` / `"hex"` / `"bytes"` / `"si_bytes"` / `"duration_seconds"` / `"duration_ms"` / `"percentage"` / `"seconds"` |
 | `tooltip` | 否 | `"key: <key>"` | string(空串关闭) |
 | `disabled` | 否 | `false` | bool |
 | `hidden` | 否 | `false` | bool |
@@ -1074,3 +1075,53 @@ UI 会回到内置默认并弹告警.
 - 只想一行就拿到"卡片 + 色条"效果:把 `preset="accented"` + `accent="#E69500"` 一起用.
 - 想换成其他强调色,只要把 `accent` 改成你自己的 hex 即可.
 - 不需要色条?用 `preset="card"`(只有浅色背景 + 边框).
+
+---
+
+## 24. 数值字段显示格式(`format`)
+
+> 新增于 v0.0.12.
+
+之前 `number` / `integer` 只能按原值拖动.现在可以指定 `format` 让 UI 在 DragValue 后面追加人类可读 hint(灰色小字),输出文件**仍然是原值**(不影响 `output.json`).
+
+### 24.1 取值与示例
+
+```json
+{
+  "key": "cache_size_bytes",
+  "label": "缓存大小(字节)",
+  "type": "integer",
+  "default": 1048576,
+  "format": "bytes",
+  "min": 0,
+  "max": 1073741824
+}
+```
+
+| `format` 值 | `5242880` 显示为 | 适用 |
+|---|---|---|
+| `"raw"`(默认) | `5242880` | 不需要格式提示 |
+| `"hex"` | `0x500000` | 端口 / 标志位 / 颜色通道 |
+| `"bytes"` | `5 MB` | 二进制 KB/MB/GB(`1024^n`),适合文件大小 |
+| `"si_bytes"` | `1.50 MB` | 十进制 KB/MB/GB(`1000^n`),适合网络速度 |
+| `"duration_seconds"` | `1h30m15s` | 整数值是秒数 |
+| `"duration_ms"` | `1.500s` | 整数值是毫秒 |
+| `"percentage"` | `50%` | 0-100 的百分比值 |
+| `"seconds"` | `1:30:45` | 整数秒格式化"时分秒" |
+
+### 24.2 设计要点
+
+- hint 是**独立 Label**,不响应交互,不抢焦点,不影响 DragValue 的拖动 / 编辑行为.
+- `format` 改变**只**显示,不改变保存到 output 的值.
+- `percentage` 下,DragValue 的滑块步长是 `0.1`(单位 1%);`duration_*` 等无步长强制.
+- 非法值静默回退到 `"raw"`.
+
+### 24.3 智能精度
+
+字节类自动按数量级切分 + 智能精度:
+- `< 1024` → `B`,整数 → 0 位小数,浮点 2 位
+- `< MB` → `KB`,0 / 1 / 2 位小数看大小
+- `< GB` → `MB`,...
+- ≥ `TB` → `TB`
+
+异常值(`NaN` / `±Inf`)显示为 `n/a`.

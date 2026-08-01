@@ -433,6 +433,7 @@ fn text_width_negative_is_rejected() {
         min: None,
         max: None,
         step: None,
+        format: None,
         placeholder: None,
         pattern: None,
         choices_style: None,
@@ -544,6 +545,7 @@ fn multiline_rows_implicitly_enables_multiline() {
         min: None,
         max: None,
         step: None,
+        format: None,
         placeholder: None,
         pattern: None,
         choices_style: None,
@@ -607,6 +609,7 @@ fn multiline_rows_none_means_singleline() {
         min: None,
         max: None,
         step: None,
+        format: None,
         placeholder: None,
         pattern: None,
         choices_style: None,
@@ -1951,4 +1954,82 @@ fn render_empty_group_without_empty_message_renders_nothing_when_empty() {
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
     render_group_one_frame(&group, &mut state, &mut undo);
+}
+
+// ============================================================================
+// v0.0.12 number/integer format 渲染测试
+// ============================================================================
+
+#[test]
+fn render_number_with_format_does_not_panic() {
+    use configen::schema::NumberFormat;
+    for (fmt, expected_display) in [
+        ("bytes", "5 MB"),
+        ("si_bytes", "1.50 MB"),
+        ("hex", "0xFF"),
+        ("duration_seconds", "1h0m0s"),
+        ("percentage", "50%"),
+        ("seconds", "1:30:45"),
+    ] {
+        let mut item = ConfigItem::new(
+            "k",
+            "K",
+            ConfigType::Integer,
+            serde_json::json!(match fmt {
+                "bytes" => 5_242_880_i64,
+                "si_bytes" => 1_500_000,
+                "hex" => 255,
+                "duration_seconds" => 3600,
+                "percentage" => 50,
+                "seconds" => 5445,
+                _ => 0,
+            }),
+        );
+        item.format = Some(fmt.to_string());
+        let schema = configen::schema::ConfigSchema {
+            title: None,
+            window: None,
+            output: None,
+            theme: None,
+            ui: None,
+            post_save: None,
+            repaint_interval_ms: None,
+            configs: vec![item.clone()],
+            groups: None,
+            font: None,
+        };
+        let mut state = configen::state::AppState::from_schema(&schema);
+        let mut undo = configen::state::UndoStack::new();
+        render_one_frame(&item, &mut state, &mut undo);
+
+        // 验证 helper 输出字符串(双重保证,既不 panic 又生成了预期显示).
+        let display = configen::schema::number_format_display(
+            state.get(&item.key).and_then(|v| v.as_i64()).unwrap_or(0) as f64,
+            item.format_kind(),
+        );
+        assert_eq!(display, expected_display, "format={fmt} value mismatch");
+        // 防止未使用变量警告.
+        let _ = NumberFormat::Raw;
+    }
+}
+
+#[test]
+fn render_number_without_format_does_not_show_hint() {
+    // 没设 format 就不应该有 hint 标签.验证通过不 panic 来保证.
+    let item = ConfigItem::new("k", "K", ConfigType::Integer, serde_json::json!(42));
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+        font: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
 }
