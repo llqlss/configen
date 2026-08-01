@@ -123,11 +123,30 @@
       "label": "缓存大小(MB)",
       "type": "integer",
       "default": 64,
+      "min": 32,
+      "max": 1024,
+      "step": 32,
       "prefix": "[实验]",
       "suffix": "(重启生效)",
       "description": "较大的缓存能减少 I/O,但会占用更多内存;建议 32-256 MB.",
       "divider": "above",
       "preset": "pill"
+    },
+    {
+      "key": "experimental.bypass_cache",
+      "label": "跳过缓存(实验)",
+      "type": "boolean",
+      "default": false,
+      "accent": "#E69500",
+      "accent_position": "top",
+      "accent_width": 2.0,
+      "preset": "card",
+      "background": "#FFFFFF",
+      "hover_background": "#FFF4E0",
+      "hover_border_color": "#E69500",
+      "border_width": 1.0,
+      "border_color": "#E0E0E0",
+      "description": "鼠标悬停时整个字段从白色变为暖黄色,边框同步切换为强调色;色条在顶部,色条宽度 2px."
     }
   ],
   "groups": [

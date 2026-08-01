@@ -80,35 +80,80 @@ pub fn render_item(
         // 这里无需额外 API,只要不在 frame.show 里 ui.set_width 即可.
     }
 
-    let response = frame.show(ui, |ui| {
+    let inner = frame.show(ui, |ui| {
         with_size(ui, effective_size, |ui| {
-            ui.horizontal(|ui| {
-                // 1) accent 色条(左侧固定宽度色带)
-                if let Some(color) = accent_color {
-                    let needed = Vec2::new(accent_width, ui.available_height());
-                    let (rect, _) = ui.allocate_exact_size(needed, egui::Sense::hover());
-                    ui.painter().rect_filled(rect, 0.0, color);
-                    // 与主内容之间留 6 像素间隔(色条不挤到 label).
-                    ui.add_space(6.0);
+            // accent_position: Left / Right 用 horizontal layout;
+            // Top / Bottom 用 vertical layout(让色条占满宽度).
+            use crate::schema::AccentPosition;
+            let accent_pos = item.accent_position_kind();
+            match accent_pos {
+                AccentPosition::Left | AccentPosition::Right => {
+                    ui.horizontal(|ui| {
+                        if accent_pos == AccentPosition::Left {
+                            render_accent_bar(ui, accent_color, accent_width, false);
+                        }
+                        // 主体:label + 控件 + actions(按 align 决定整行的位置)
+                        render_with_align(ui, align, |ui| {
+                            labelled_with_key(ui, item);
+                            match item.r#type {
+                                ConfigType::Boolean => render_bool(ui, state, undo_stack, item),
+                                ConfigType::StringEnum => render_enum(ui, state, undo_stack, item),
+                                ConfigType::Number => render_number(ui, state, undo_stack, item),
+                                ConfigType::Integer => render_integer(ui, state, undo_stack, item),
+                                ConfigType::String => render_string(ui, state, undo_stack, item),
+                            }
+                            render_actions(ui, item);
+                        });
+                        if accent_pos == AccentPosition::Right {
+                            render_accent_bar(ui, accent_color, accent_width, false);
+                        }
+                    });
                 }
-
-                // 2) 主体:label + 控件 + actions(按 align 决定整行的位置)
-                render_with_align(ui, align, |ui| {
-                    labelled_with_key(ui, item);
-                    match item.r#type {
-                        ConfigType::Boolean => render_bool(ui, state, undo_stack, item),
-                        ConfigType::StringEnum => render_enum(ui, state, undo_stack, item),
-                        ConfigType::Number => render_number(ui, state, undo_stack, item),
-                        ConfigType::Integer => render_integer(ui, state, undo_stack, item),
-                        ConfigType::String => render_string(ui, state, undo_stack, item),
-                    }
-                    render_actions(ui, item);
-                });
-            });
+                AccentPosition::Top | AccentPosition::Bottom => {
+                    ui.vertical(|ui| {
+                        if accent_pos == AccentPosition::Top {
+                            render_accent_bar(ui, accent_color, accent_width, true);
+                        }
+                        render_with_align(ui, align, |ui| {
+                            labelled_with_key(ui, item);
+                            match item.r#type {
+                                ConfigType::Boolean => render_bool(ui, state, undo_stack, item),
+                                ConfigType::StringEnum => render_enum(ui, state, undo_stack, item),
+                                ConfigType::Number => render_number(ui, state, undo_stack, item),
+                                ConfigType::Integer => render_integer(ui, state, undo_stack, item),
+                                ConfigType::String => render_string(ui, state, undo_stack, item),
+                            }
+                            render_actions(ui, item);
+                        });
+                        if accent_pos == AccentPosition::Bottom {
+                            render_accent_bar(ui, accent_color, accent_width, true);
+                        }
+                    });
+                }
+            }
             // 控件下方 description(若设置).放 frame 内让背景色覆盖到 description 行.
             render_description(ui, item);
         });
     });
+
+    // ---- hover 状态:若有 hover_background / hover_border_color 且鼠标悬停,
+    // 在 frame 之上重画一层(覆盖原背景/边框).用 painter_at(inner.response.rect)
+    // 限定在 frame 自己的 rect 内,避免影响相邻字段.
+    if inner.response.hovered() {
+        if let Some(bg) = item.hover_background_color() {
+            let painter = ui.painter_at(inner.response.rect);
+            painter.rect_filled(inner.response.rect, 0.0, bg);
+        }
+        if let Some(border) = item.hover_border_color_value() {
+            let painter = ui.painter_at(inner.response.rect);
+            painter.rect_stroke(
+                inner.response.rect,
+                0.0,
+                Stroke::new(1.0, border),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
 
     // divider=Above:在 frame 上方画一条分隔线.
     // 在 frame.show 之后画,这样分隔线不会和 frame 的背景/边框重叠.
@@ -117,7 +162,7 @@ pub fn render_item(
     }
     // divider=Below 在此处无法画(下一项还没渲染);交给 app/mod.rs 渲染循环
     // 在两次 render_item 调用之间插入 line_separator().
-    let _ = response;
+    let _ = inner.response;
 }
 
 /// 把 base_size 与 emphasis scale 合并为最终字号.
@@ -130,6 +175,24 @@ fn combine_size(base_size: Option<f32>, scale: f32) -> Option<f32> {
         None
     } else {
         Some(base * scale)
+    }
+}
+
+/// 在 ui 中画一个 accent 色条.
+fn render_accent_bar(ui: &mut Ui, color: Option<egui::Color32>, width: f32, horizontal: bool) {
+    let Some(color) = color else { return };
+    if horizontal {
+        // 横条:宽度撑满父容器,高度固定为 width(色条宽度语义复用).
+        let needed = Vec2::new(ui.available_width(), width);
+        let (rect, _) = ui.allocate_exact_size(needed, egui::Sense::hover());
+        ui.painter().rect_filled(rect, 0.0, color);
+        ui.add_space(2.0);
+    } else {
+        // 竖条:宽度固定为 width,高度撑满父容器.
+        let needed = Vec2::new(width, ui.available_height());
+        let (rect, _) = ui.allocate_exact_size(needed, egui::Sense::hover());
+        ui.painter().rect_filled(rect, 0.0, color);
+        ui.add_space(6.0);
     }
 }
 
