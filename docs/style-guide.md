@@ -519,6 +519,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 | `divider_color` | 否 | `null` | hex / named color |
 | `actions_align` | 否 | `"right"` | `"left"` / `"right"` |
 | **`format`**(v0.0.12 新增) | 否 | `"raw"` | `"raw"` / `"hex"` / `"bytes"` / `"si_bytes"` / `"duration_seconds"` / `"duration_ms"` / `"percentage"` / `"seconds"` |
+| **`number_widget`**(v0.0.14 新增) | 否 | `"drag"` | `"drag"` / `"slider"` / `"stepper"` |
 | `tooltip` | 否 | `"key: <key>"` | string(空串关闭) |
 | `disabled` | 否 | `false` | bool |
 | `hidden` | 否 | `false` | bool |
@@ -1176,3 +1177,56 @@ UI 会回到内置默认并弹告警.
 - `equals` 支持任意 JSON 值(`bool` / `number` / `string` / `null` / `array` / `object`).
 - 比较用 `serde_json::Value::eq`:**严格匹配**,不做隐式转换.
 - `state` 中不存在的 key 视为 JSON `Null`;只有当 `equals` 也是 `null` 时匹配.
+
+---
+
+## 26. 数值字段控件类型(`number_widget`)
+
+> 新增于 v0.0.14.
+
+之前 `number` / `integer` 只能渲染成 DragValue 数字框 + 拖动.现在可以切换三种控件类型,针对不同场景选最合适的.
+
+### 26.1 三种取值
+
+| 值 | 行为 | 适用 |
+|---|---|---|
+| `drag`(默认) | DragValue 数字框 + 拖动(历史行为) | 通用 / 大量字段 |
+| `slider` | 横向 slider 滑块 | 范围明确,值在 min/max 之间(音量、亮度等) |
+| `stepper` | `[-] 数字 [+]` 三段 stepper 按钮 | 触屏 / 键盘场景 / 步长固定的离散值 |
+
+### 26.2 示例
+
+```json
+{
+  "key": "volume",
+  "label": "音量",
+  "type": "integer",
+  "default": 50,
+  "min": 0,
+  "max": 100,
+  "number_widget": "slider"
+}
+```
+
+```json
+{
+  "key": "log_level_index",
+  "label": "日志级别",
+  "type": "integer",
+  "default": 2,
+  "min": 0,
+  "max": 4,
+  "step": 1,
+  "number_widget": "stepper"
+}
+```
+
+### 26.3 行为细节
+
+- `slider` **要求** `min` + `max` 都设置;否则静默回退到 `drag` 并保留 range 信息.
+- `slider` 整数类型默认 `step_by(1.0)`;float 类型走用户指定的 `step` 或默认连续.
+- `stepper` 的 `+` / `-` 按钮按 `step` 调整;缺省 `step` → 1.0.
+- `stepper` 按钮在 min/max 范围内自动 clamp,不会越界.
+- 任意 widget 切换都不影响 output 文件的值;只影响 UI.
+
+非法值(未知字符串)静默回退到 `drag`.

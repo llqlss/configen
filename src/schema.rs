@@ -196,6 +196,8 @@ pub struct ConfigItem {
     #[serde(default)]
     pub format: Option<String>,
     #[serde(default)]
+    pub number_widget: Option<String>,
+    #[serde(default)]
     pub placeholder: Option<String>,
     #[serde(default)]
     pub pattern: Option<String>,
@@ -303,6 +305,7 @@ impl ConfigItem {
             max: None,
             step: None,
             format: None,
+            number_widget: None,
             show_when: None,
             placeholder: None,
             pattern: None,
@@ -555,6 +558,11 @@ impl ConfigItem {
     /// duration_seconds / duration_ms / percentage / seconds / raw).链式.
     pub fn with_format(mut self, format: impl Into<String>) -> Self {
         self.format = Some(format.into());
+        self
+    }
+    /// 设置数字字段的 UI 控件类型(drag / slider / stepper).链式.
+    pub fn with_number_widget(mut self, kind: impl Into<String>) -> Self {
+        self.number_widget = Some(kind.into());
         self
     }
     /// 设置 string 字段 hint_text.链式.
@@ -1346,6 +1354,19 @@ pub fn default_schema() -> ConfigSchema {
             .with_accent("#82B4E6")
             .with_preset("card")
             .with_choices_style("radio"),
+            // 演示 v0.0.14 number_widget=slider:横向 slider + percentage format 提示.
+            ConfigItem::new(
+                "ui.volume",
+                "主音量",
+                ConfigType::Integer,
+                serde_json::json!(70),
+            )
+            .with_min(0.0)
+            .with_max(100.0)
+            .with_step(5.0)
+            .with_number_widget("slider")
+            .with_format("percentage")
+            .with_description("slider 控件 + percentage 格式提示,UI 上拖动条 + \"= 70%\" 提示."),
             ConfigItem::new(
                 "max_connections",
                 "最大连接数",
@@ -1424,10 +1445,11 @@ pub fn default_schema() -> ConfigSchema {
                 serde_json::json!(5000),
             )
             .with_format("duration_ms")
+            .with_number_widget("stepper")
             .with_min(100.0)
             .with_max(60000.0)
             .with_step(100.0)
-            .with_description("拖动时旁边会显示 `5.000s` 这样的人类可读 hint.")
+            .with_description("拖动时旁边会显示 `5.000s` 这样的人类可读 hint. number_widget=stepper 演示 [-][+] 按钮.")
             // v0.0.13:show_when 演示 — 仅当上面"启用实验性超时控制"为 true 时显示.
             .with_show_when(crate::schema::ShowWhenSpec::Single(
                 crate::schema::ShowWhenClause {
@@ -2693,6 +2715,19 @@ impl ConfigItem {
         }
     }
 
+    /// `number_widget` 字段解析后的强类型.未知 / 缺省 → [NumberWidget::Drag].
+    pub fn number_widget_kind(&self) -> NumberWidget {
+        let Some(s) = self.number_widget.as_deref() else {
+            return NumberWidget::Drag;
+        };
+        match s.trim().to_ascii_lowercase().as_str() {
+            "slider" => NumberWidget::Slider,
+            "stepper" => NumberWidget::Stepper,
+            "drag" | "" | "default" => NumberWidget::Drag,
+            _ => NumberWidget::Drag,
+        }
+    }
+
     /// 返回 `description` 与 `pattern` 提示拼接后的完整辅助说明.
     /// 若两个都设置,会拼成 `<description>\n格式: <pattern>`.
     /// 仅 description:返回 description;仅 pattern:返回 `格式: <pattern>`;都缺省:None.
@@ -2945,6 +2980,31 @@ impl NumberFormat {
             Self::DurationMs => "duration_ms",
             Self::Percentage => "percentage",
             Self::Seconds => "seconds",
+        }
+    }
+}
+
+/// 数字字段在 UI 上的控件类型.见 [`ConfigItem::number_widget_kind`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NumberWidget {
+    /// DragValue 数字框 + 拖动(默认).历史行为.
+    #[default]
+    Drag,
+    /// 横向 slider;需要 `min` / `max` 配对,否则回退到 drag.
+    /// 输出 `min`/`max` 区间内的连续值;支持 `step` 步进.
+    Slider,
+    /// 三段 stepper:`[-] 数字 [+]`,点击 ± step 调整.
+    /// 与 drag 同样可点编辑;但提供显式 ± 按钮,触屏/键盘场景更友好.
+    Stepper,
+}
+
+impl NumberWidget {
+    /// 字符串表示(小写),与 `number_widget` 字段反序列化输入对齐.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Drag => "drag",
+            Self::Slider => "slider",
+            Self::Stepper => "stepper",
         }
     }
 }
