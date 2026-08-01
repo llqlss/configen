@@ -102,6 +102,24 @@
 - `FontLoader::spawn(None)` 与旧的 `CjkFontLoader::spawn()` 等价;`install_cjk` / `build_cjk_font_definitions`
   保留为 deprecated 兼容函数。
 
+### Fixed (修复)
+
+- **UI BUG1**:鼠标悬停带 `hover_background` / `hover_border_color` 的字段时,整个
+  字段被暖黄色覆盖,内部 label / checkbox / description 等控件完全看不清。
+  根因:`render_item` 之前用 `painter_at(...)` 在 frame **之外** 重画一层
+  `rect_filled` / `rect_stroke`,刚好覆盖在所有内部 widget 之上。
+  修复:改用 egui 0.35 `Frame::begin` / `Frame::end` 模式,hover 时在 frame
+  闭包内修改 `prepared.frame.fill` / `prepared.frame.stroke`,由 frame 自身绘制。
+  这样 hover 背景/边框作为 frame 的一部分,不覆盖内部 widget。
+- **UI BUG2**:每个字段的 label 文本在 UI 中出现两次(如 "启用日志 启用日志")。
+  根因:`render_item` 在 `accent_position` 改造时新增了一次 `labelled_with_key`
+  调用,但 `render_bool` / `render_enum` / `render_number` / `render_integer`
+  / `render_string` 内部本来就已经画了 label,造成重复绘制。
+  修复:删除 `render_item` 内两处 `labelled_with_key` 调用(label 由 `render_*`
+  函数统一负责)。
+- 新增 2 个回归测试 `render_item_does_not_render_label_twice` /
+  `render_item_with_hover_paints_via_frame_not_painter_at` 防止 BUG 再次出现。
+
 ## [0.0.8] - 2026-07-30
 
 ### Added

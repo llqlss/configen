@@ -81,8 +81,14 @@ pub fn render_item(
         // 这里无需额外 API,只要不在 frame.show 里 ui.set_width 即可.
     }
 
-    let inner = frame.show(ui, |ui| {
-        with_size(ui, effective_size, |ui| {
+    // 用 Frame::begin / Frame::end 而不是 Frame::show,以便在 content_ui
+    // 闭包内根据 hover 状态动态修改 frame.fill / frame.stroke,这样 hover 时的
+    // 背景色/边框色不会"覆盖"在控件之上,而是作为 frame 自身的一部分被绘制.
+    // (Frame::show 是 begin+end 的快捷方式,无法在闭包外修改 fill/stroke.)
+    let mut prepared = frame.begin(ui);
+    {
+        let content_ui = &mut prepared.content_ui;
+        with_size(content_ui, effective_size, |ui| {
             // accent_position: Left / Right 用 horizontal layout;
             // Top / Bottom 用 vertical layout(让色条占满宽度).
             use crate::schema::AccentPosition;
@@ -94,8 +100,8 @@ pub fn render_item(
                             render_accent_bar(ui, accent_color, accent_width, false);
                         }
                         // 主体:label + 控件 + actions(按 align 决定整行的位置)
+                        // 注:label 由 render_*(...) 内部画,这里不再重复调用 labelled_with_key.
                         render_with_align(ui, align, |ui| {
-                            labelled_with_key(ui, item, label_color_fallback);
                             match item.r#type {
                                 ConfigType::Boolean => render_bool(ui, state, undo_stack, item, label_color_fallback),
                                 ConfigType::StringEnum => render_enum(ui, state, undo_stack, item, label_color_fallback),
@@ -116,7 +122,6 @@ pub fn render_item(
                             render_accent_bar(ui, accent_color, accent_width, true);
                         }
                         render_with_align(ui, align, |ui| {
-                            labelled_with_key(ui, item, label_color_fallback);
                             match item.r#type {
                                 ConfigType::Boolean => render_bool(ui, state, undo_stack, item, label_color_fallback),
                                 ConfigType::StringEnum => render_enum(ui, state, undo_stack, item, label_color_fallback),
@@ -135,35 +140,37 @@ pub fn render_item(
             // 控件下方 description(若设置).放 frame 内让背景色覆盖到 description 行.
             render_description(ui, item);
         });
-    });
-
-    // ---- hover 状态:若有 hover_background / hover_border_color 且鼠标悬停,
-    // 在 frame 之上重画一层(覆盖原背景/边框).用 painter_at(inner.response.rect)
-    // 限定在 frame 自己的 rect 内,避免影响相邻字段.
-    if inner.response.hovered() {
-        if let Some(bg) = item.hover_background_color() {
-            let painter = ui.painter_at(inner.response.rect);
-            painter.rect_filled(inner.response.rect, 0.0, bg);
-        }
-        if let Some(border) = item.hover_border_color_value() {
-            let painter = ui.painter_at(inner.response.rect);
-            painter.rect_stroke(
-                inner.response.rect,
-                0.0,
-                Stroke::new(1.0, border),
-                egui::StrokeKind::Inside,
-            );
-        }
     }
 
+    // ---- hover 状态:若有 hover_background / hover_border_color 且鼠标悬停,
+    // 切换 frame 自身的 fill / stroke(在 frame.end() 绘制前),这样背景色和
+    // 边框色会作为 frame 的一部分被绘制,而不会覆盖在控件(label/checkbox 等)之上.
+    // 这也修复了 BUG1:之前用 painter_at 在 frame 之外画 rect 覆盖了所有内部控件.
+    let frame_response = prepared.allocate_space(ui);
+    if frame_response.hovered() {
+        if let Some(bg) = item.hover_background_color() {
+            prepared.frame.fill = bg;
+        }
+        if let Some(border) = item.hover_border_color_value() {
+            let hover_w = if prepared.frame.stroke.width > 0.0 {
+                prepared.frame.stroke.width
+            } else {
+                1.0
+            };
+            prepared.frame.stroke = Stroke::new(hover_w, border);
+        }
+    }
+    // paint 必须在 allocate_space 之后才能正确绘制 frame 背景.
+    prepared.paint(ui);
+
     // divider=Above:在 frame 上方画一条分隔线.
-    // 在 frame.show 之后画,这样分隔线不会和 frame 的背景/边框重叠.
+    // 在 frame paint 之后画,这样分隔线不会和 frame 的背景/边框重叠.
     if matches!(item.divider_kind(), Some(crate::schema::DividerKind::Above)) {
         render_horizontal_separator(ui);
     }
     // divider=Below 在此处无法画(下一项还没渲染);交给 app/mod.rs 渲染循环
     // 在两次 render_item 调用之间插入 line_separator().
-    let _ = inner.response;
+    let _ = frame_response;
 }
 
 /// 把 base_size 与 emphasis scale 合并为最终字号.
