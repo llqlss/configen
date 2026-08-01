@@ -4,7 +4,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui;
 
-use crate::fonts::CjkFontLoader;
+use crate::fonts::FontLoader;
 use crate::io::{
     PostSaveError, PostSaveSummary, SchemaSource, item_action_post_save,
     load_manifest_with_warning, load_schema_for, load_schema_with_warning, read_output,
@@ -116,8 +116,15 @@ pub struct ConfigApp {
     /// 防止 `check_schema_reload_all_sessions` 每 5s 重置时间戳,
     /// 抢走 `check_output_reload_all_sessions` 的 mtime 比对窗口.
     pub last_global_output_check: Instant,
-    /// 后台加载 CJK 字体的句柄(启动期异步,update() 开头 poll)
-    pub cjk_loader: CjkFontLoader,
+    /// 后台加载字体的句柄(启动期异步,update() 开头 poll).
+    /// 字段名沿用 `cjk_loader` 以最小化 git diff,内部实际承载用户字体 + CJK fallback.
+    pub cjk_loader: FontLoader,
+    /// 启动期从 `manifest.font` / 首个 schema 的 `schema.font` 解析出的用户字体配置.
+    /// 同步用于传给 `FontLoader` 和在主循环里应用 `default_size` / `default_color`.
+    pub user_font: Option<crate::schema::FontConfig>,
+    /// `user_font.default_color` 经 `parse_color` 解析后的 `egui::Color32`,
+    /// 在 `App::ui` 里被算一次后传给所有 `render_item` 调用.
+    pub label_color_fallback: Option<egui::Color32>,
     /// post_save 错误历史(最近 N 条).状态栏右侧红点 + 错误窗口都从这里读.
     pub post_save_errors: std::collections::VecDeque<PostSaveError>,
     /// 错误历史窗口是否打开
@@ -512,19 +519,31 @@ impl ConfigApp {
         let t_total_start = Instant::now();
         let mut timings = StartupTimings::default();
 
-        // Stage 1:后台 CJK 字体 spawn(异步,与其他阶段并行)
-        let t_cjk_start = Instant::now();
-        let cjk_loader = CjkFontLoader::spawn();
-        timings.cjk_font_spawn = t_cjk_start.elapsed();
-
         // Stage 2:加载 manifest(或在 legacy 模式下加载 schema).
         // 耗时主要来自磁盘 IO + JSON 解析,5kB schema 通常 < 5ms 但首次冷启动可达 50ms+.
+        // 必须先拿到 manifest 才能确定用户字体配置(`manifest.font` 或首个 schema.font).
         let t_schema_start = Instant::now();
         let (manifest_opt, manifest_warning, loaded_path) = load_manifest_with_warning();
         if let Some(w) = &manifest_warning {
             info!("[启动告警] manifest: {}", w.short());
         }
         timings.schema_load = t_schema_start.elapsed();
+
+        // Stage 1(逻辑上后置):根据 manifest / 首个 schema 解析 user_font.
+        // 优先级:`manifest.font` > 首个 active session 的 `schema.font` > None.
+        // 注意:这里只在 manifest 模式下能拿到 schema 列表;legacy 模式要等
+        // start_in_legacy_mode 拿到 schema 后再设置.为统一处理,我们在两路
+        // 启动后再用 `resolve_user_font` 在 ConfigApp 上覆盖一次.
+        let user_font = resolve_user_font_from_manifest(&manifest_opt);
+        let label_color_fallback = user_font
+            .as_ref()
+            .and_then(|f| f.default_color.as_deref())
+            .and_then(crate::schema::parse_color);
+
+        // Stage 1 真正发生:后台字体 spawn(异步,与其他阶段并行).
+        let t_font_start = Instant::now();
+        let cjk_loader = FontLoader::spawn(user_font);
+        timings.cjk_font_spawn = t_font_start.elapsed();
 
         // Stage 3~6:分流到 start_with_manifest / start_in_legacy_mode,
         // 它们内部继续填 timings(state_init / derived / struct_init / first_flush).
@@ -535,8 +554,44 @@ impl ConfigApp {
         } else {
             Self::start_in_legacy_mode(manifest_warning, cjk_loader, &mut timings)
         };
+        // legacy 模式下首 schema 在 start_in_legacy_mode 内部加载,
+        // 如果还没解析到 user_font(manifest 不存在 + legacy),这里补一次.
+        if app.user_font.is_none() {
+            if let Some(s) = app.sessions.values().next() {
+                if let Some(f) = s.schema.font.clone() {
+                    app.user_font = Some(f.clone());
+                    app.label_color_fallback = f
+                        .default_color
+                        .as_deref()
+                        .and_then(crate::schema::parse_color);
+                }
+            }
+        }
+        let _ = label_color_fallback; // 已通过上面 if 分支补全
         timings.total = t_total_start.elapsed();
         app.startup_timings = timings;
+
+/// 解析启动期 user_font.优先级:
+/// 1. `manifest.font` (Some 直接覆盖)
+/// 2. manifest 中第一个 schema 路径对应的 `schema.font`(异步加载才能拿到,
+///    这里只能看 manifest 列表里是否已 inline 有 font 字段).
+///
+/// 注意:此函数只能拿到 manifest 顶层信息和 manifest 内嵌的 `ManifestEntry`,
+/// 真实 schema 文件的 `font` 字段在 start_with_manifest / start_in_legacy_mode
+/// 异步加载完 schema 文件后才会被解析,因此这里只能取「manifest 自身」的 font.
+fn resolve_user_font_from_manifest(
+    manifest_opt: &Option<crate::schema::Manifest>,
+) -> Option<crate::schema::FontConfig> {
+    let m = manifest_opt.as_ref()?;
+    if let Some(f) = m.font.clone() {
+        return Some(f);
+    }
+    // 注:这里只能解析 manifest 自身的 font;真实 schema 文件的 font
+    // 字段在 start_with_manifest / start_in_legacy_mode 异步加载完后,
+    // 由调用方再补一次(见 ConfigApp::new 末尾的 legacy 补全逻辑).
+    None
+}
+
         info!(
             "[启动] legacy_mode={} tabs={} sessions={} timings=[{}]",
             app.legacy_mode,
@@ -552,7 +607,7 @@ impl ConfigApp {
         manifest: Manifest,
         manifest_warning: Option<ManifestError>,
         loaded_path: PathBuf,
-        cjk_loader: CjkFontLoader,
+        cjk_loader: FontLoader,
         timings: &mut StartupTimings,
     ) -> Self {
         // state_init 在 manifest 模式下基本为 0(只有 IndexMap / IndexSet 的空分配),
@@ -586,6 +641,8 @@ impl ConfigApp {
             last_global_schema_check: Instant::now(),
             last_global_output_check: Instant::now(),
             cjk_loader,
+            user_font: None,
+            label_color_fallback: None,
             post_save_errors: std::collections::VecDeque::new(),
             show_post_save_errors_window: false,
             any_post_save_pending: false,
@@ -620,7 +677,7 @@ impl ConfigApp {
     /// legacy 模式启动.
     fn start_in_legacy_mode(
         manifest_warning: Option<ManifestError>,
-        cjk_loader: CjkFontLoader,
+        cjk_loader: FontLoader,
         timings: &mut StartupTimings,
     ) -> Self {
         // state_init 涵盖 schema 应用 → AppState → theme 判断 / mtime 检查 / channel 创建.
@@ -655,6 +712,8 @@ impl ConfigApp {
             last_global_schema_check: Instant::now(),
             last_global_output_check: Instant::now(),
             cjk_loader,
+            user_font: None,
+            label_color_fallback: None,
             post_save_errors: std::collections::VecDeque::new(),
             show_post_save_errors_window: false,
             any_post_save_pending: false,
@@ -1397,7 +1456,9 @@ impl ConfigApp {
             last_repaint_at: Instant::now(),
             last_global_schema_check: Instant::now(),
             last_global_output_check: Instant::now(),
-            cjk_loader: CjkFontLoader::done(),
+            cjk_loader: FontLoader::done(),
+            user_font: None,
+            label_color_fallback: None,
             post_save_errors: std::collections::VecDeque::new(),
             show_post_save_errors_window: false,
             any_post_save_pending: false,
@@ -1418,6 +1479,15 @@ impl eframe::App for ConfigApp {
         self.last_repaint_at = Instant::now();
         if let Some(fonts) = self.cjk_loader.try_take() {
             ui.ctx().set_fonts(fonts);
+            // 用户字体的 default_size 一次性写入所有 TextStyle.size;
+            // 不存在时按 None 视作「不动 style」,保持原行为.
+            crate::fonts::apply_default_size(ui.ctx(), self.user_font.as_ref().and_then(|f| f.default_size));
+            // default_color 解析为 Color32 缓存起来,渲染每行 label 时透传给 ConfigItem.label_color.
+            self.label_color_fallback = self
+                .user_font
+                .as_ref()
+                .and_then(|f| f.default_color.as_deref())
+                .and_then(crate::schema::parse_color);
             ui.ctx().request_repaint();
         }
 
@@ -1606,14 +1676,14 @@ impl ConfigApp {
 
                 // 1) 顶层 configs 中无 group 归属的项
                 for item in s_ref.schema.configs.iter().filter(|i| i.group.is_none()) {
-                    render_item(ui, &mut s_ref.state, &mut s_ref.undo_stack, item);
+                    render_item(ui, &mut s_ref.state, &mut s_ref.undo_stack, item, self.label_color_fallback);
                     render_post_divider(ui, item);
                 }
 
                 // 2) groups(按数组顺序)
                 if let Some(groups) = s_ref.schema.groups.as_ref() {
                     for g in groups {
-                        render_group(ui, &mut s_ref.state, &mut s_ref.undo_stack, g);
+                        render_group(ui, &mut s_ref.state, &mut s_ref.undo_stack, g, self.label_color_fallback);
                     }
                 }
 
@@ -1631,7 +1701,7 @@ impl ConfigApp {
                 for item in orphan_grouped {
                     // 用一个"无容器"的标记渲染(调用方不会复用 orphan 的样式,但
                     // item 自身的 preset/style 仍生效).
-                    render_item(ui, &mut s_ref.state, &mut s_ref.undo_stack, item);
+                    render_item(ui, &mut s_ref.state, &mut s_ref.undo_stack, item, self.label_color_fallback);
                     render_post_divider(ui, item);
                 }
             }

@@ -17,7 +17,7 @@ pub enum ConfigType {
     String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct ConfigItem {
     pub key: String,
     pub label: String,
@@ -443,7 +443,7 @@ impl ConfigItem {
 /// - `commands`:顺序执行的命令列表,语法与 [`ShellCommand`] 相同,`${output_path}` 占位符同样会被替换
 ///
 /// 没有 `enabled` 字段:按钮本身就是触发器,被点击即视为启用.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ItemAction {
     pub label: String,
     #[serde(default)]
@@ -866,7 +866,7 @@ pub fn resolve_group_style(g: &ConfigGroup) -> ItemResolvedStyle {
 ///   shell 模式适用于 `>` / `|` / `&&` / `~` 和 glob 等 shell 语法.
 ///
 /// 两种模式下,args / command 里的 `${output_path}` 都会被替换为当前 output 文件的绝对路径.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ShellCommand {
     pub command: String,
     #[serde(default)]
@@ -887,7 +887,7 @@ pub struct ShellCommand {
 ///
 /// post_save 与文件保存分离:命令失败不会回滚已写入的 output 文件,
 /// 从而保证配置数据不会因外部工具故障而丢失.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PostSaveConfig {
     #[serde(default)]
     pub enabled: bool,
@@ -955,7 +955,7 @@ impl<'de> serde::Deserialize<'de> for ReloadPolicy {
 }
 
 /// 输出路径 + 保存行为
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct OutputConfig {
     /// 默认输出文件路径(绝对路径或相对 CWD 的相对路径)
     pub path: PathBuf,
@@ -1004,7 +1004,7 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct ConfigSchema {
     /// 应用标题(heading + 窗口标题);缺省时使用 DEFAULT_TITLE
     #[serde(default)]
@@ -1017,6 +1017,17 @@ pub struct ConfigSchema {
     /// 主题由 schema 唯一决定,确保界面与配置保持一致;manifest 顶层 `theme` 会优先于本字段.
     #[serde(default)]
     pub theme: Option<String>,
+    /// 全局字体配置.同时支持 manifest 顶层覆盖(优先级更高,见 `Manifest::font`).
+    /// 字段含义:
+    /// - `family`:系统字体家族名(如 `"PingFang SC"` / `"Helvetica"`).
+    ///   找不到时按 Configen 既有契约 warn + 自动 fallback,不阻断启动.
+    /// - `style`:normal / italic / oblique.
+    /// - `weight`:100..=900(CSS font-weight 数字),缺省由 family 自身 face 决定.
+    /// - `path`:本地 .ttf/.otf 绝对路径;提供时优先级高于 family.
+    /// - `default_size`:label 默认字号(pt),会应用到所有 TextStyle.
+    /// - `default_color`:label 默认颜色(hex / named color);字段级 `color` 仍可覆盖.
+    #[serde(default)]
+    pub font: Option<FontConfig>,
     /// UI 显隐开关集合.见 [`UiConfig`].None / 缺省字段 = 全部显示.
     #[serde(default)]
     pub ui: Option<UiConfig>,
@@ -1124,6 +1135,7 @@ pub fn default_schema() -> ConfigSchema {
             reload_policy: ReloadPolicy::None,
         }),
         theme: Some("light".to_string()),
+        font: None,
         ui: None,
         configs: vec![
             ConfigItem::new(
@@ -2111,12 +2123,125 @@ impl ConfigItem {
 
     /// color 字符串 → egui::Color32.
     /// 接受 hex "#RRGGBB" / "#RGB"(缩写),或 named color.
-    /// 解析失败 / 缺省 → None(让 UI 用主题默认)
-    pub fn label_color(&self) -> Option<egui::Color32> {
-        let raw = self.color.as_deref()?;
-        parse_color(raw)
+    /// 字段级 `color` 始终优先;`None` 时回退到 `fallback`(通常来自
+    /// `FontConfig::default_color`),仍为 `None` 则让 UI 用主题默认.
+    pub fn label_color(&self, fallback: Option<egui::Color32>) -> Option<egui::Color32> {
+        if let Some(raw) = self.color.as_deref() {
+            return parse_color(raw);
+        }
+        fallback
+    }
+}
+
+// =============================================================================
+// FontConfig: 全局字体配置(用户可在 schema / manifest 顶层声明).
+// -----------------------------------------------------------------------------
+// 字段都可选,所有字段缺失时等价于未配置字体,系统走 CJK 自动 fallback.
+// 与 [`ConfigItem`] 上的 `size` / `color` 不同:本配置是「全局默认」,字段级
+// 覆盖仍然生效;与 [`Manifest::theme`] / [`Manifest::title`] 一样属于
+// 工作区级覆盖,manifest 优先于 schema.
+// =============================================================================
+
+/// 字体样式(对齐 CSS font-style).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FontStyle {
+    #[default]
+    Normal,
+    Italic,
+    Oblique,
+}
+
+impl FontStyle {
+    /// 转 font-kit `Style`;`Normal`/`Italic` 一对一,`Oblique` 也对应 Italic.
+    /// font-kit 内部对 oblique 的支持依赖具体 face,转换时统一按 Italic 处理.
+    pub fn to_kit_style(self) -> font_kit::properties::Style {
+        use font_kit::properties::Style as S;
+        match self {
+            FontStyle::Normal => S::Normal,
+            FontStyle::Italic | FontStyle::Oblique => S::Italic,
+        }
+    }
+}
+
+/// 用户可配置的字体描述.任意字段缺失都允许(整体保持向后兼容).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct FontConfig {
+    /// 系统字体家族名,逗号分隔可声明 fallback 链(如 `"Helvetica Neue, Helvetica, sans-serif"`).
+    /// 与 `path` 同时给定时 `path` 优先.
+    #[serde(default)]
+    pub family: Option<String>,
+    /// 字体样式:normal / italic / oblique.
+    #[serde(default)]
+    pub style: Option<FontStyle>,
+    /// CSS font-weight 数字 100..=900.缺省 → 由 family 自身 face 决定.
+    #[serde(default)]
+    pub weight: Option<u16>,
+    /// 本地 .ttf/.otf 绝对路径.提供时跳过 family 推断,优先级最高.
+    #[serde(default)]
+    pub path: Option<PathBuf>,
+    /// 全局默认 label 字号(pt).会写入 ctx.style_mut().text_styles 所有 TextStyle.size.
+    #[serde(default)]
+    pub default_size: Option<f32>,
+    /// 全局默认 label 颜色(hex "#RRGGBB" / named color).
+    /// 字段级 `color` 仍可覆盖.
+    #[serde(default)]
+    pub default_color: Option<String>,
+    /// 可选:精确选 family 下的某个 face,用关键字模糊匹配.
+    /// 例 "Bold" / "Bold Italic" / "Light" / "Medium" / "Black".
+    /// 匹配算法基于 weight + style 推导的关键词集合(不读 PostScript name),
+    /// 不同厂商对同一 weight/style 的命名差异不影响匹配.
+    /// 多关键字按 AND 语义:"Bold Italic" 要求 weight=700 + Italic 同时命中.
+    /// 失败时回退到现有 weight/style best_match,不阻断启动.
+    /// 仅对 family 路径生效,path 路径忽略本字段.
+    #[serde(default)]
+    pub face: Option<String>,
+}
+
+impl FontConfig {
+    /// 是否所有字段都是 `None`/`0`/空,即视为「未配置字体」.
+    /// 用于运行时判定是否需要走 CJK fallback.
+    /// `family` 字段按 `family_list()` 判断 — 即 trim 后非空段才算配置.
+    /// `face` 字段按 trim 后非空字符串判断.
+    pub fn is_empty(&self) -> bool {
+        self.family_list().is_empty()
+            && self.style.is_none()
+            && self.weight.is_none()
+            && self.path.is_none()
+            && self.default_size.is_none()
+            && self.default_color.as_deref().map(str::is_empty).unwrap_or(true)
+            && self.face.as_deref().map(str::trim).map(str::is_empty).unwrap_or(true)
     }
 
+    /// 把 `family` 字段拆成多个字体名的 fallback 链.
+    /// 约定(对齐 CSS font-family 习惯):
+    /// - 按 `,` 拆分
+    /// - 每段 trim 空白
+    /// - 跳过空段(`""` / `"   "` / 连续逗号)
+    /// - 返回时按用户声明顺序,前面的字体优先尝试
+    ///
+    /// 例:`"Helvetica Neue, Helvetica, sans-serif"` →
+    /// `["Helvetica Neue", "Helvetica", "sans-serif"]`
+    pub fn family_list(&self) -> Vec<String> {
+        match &self.family {
+            None => Vec::new(),
+            Some(s) => s
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect(),
+        }
+    }
+
+    /// 第一个非空 family 名字(若有),用于日志输出.
+    /// 返回 `Option<String>` 而非 `Option<&str>`,避免引用临时 Vec.
+    pub fn first_family(&self) -> Option<String> {
+        self.family_list().into_iter().next()
+    }
+}
+
+impl ConfigItem {
     /// 强调强度枚举:返回 None 表示 None/"normal"(默认).
     /// 字符串不区分大小写;非法值返回 None(静默容错).
     pub fn emphasis_kind(&self) -> Emphasis {
@@ -2644,6 +2769,11 @@ pub struct Manifest {
     /// 范围 [1, MAX_REPAINT_INTERVAL_MS];越界值在 helper 里被静默忽略.
     #[serde(default)]
     pub repaint_interval_ms: Option<u64>,
+    /// 工作区级字体配置覆盖:`Some(_)` → 所有 session 用此 font 配置,无视 schema.font.
+    /// `None` → 走首个 active session 的 schema.font,都没有则维持 CJK fallback.
+    /// 与 `title` / `theme` / `repaint_interval_ms` 同样的工作区级覆盖语义.
+    #[serde(default)]
+    pub font: Option<FontConfig>,
 }
 
 fn default_manifest_version() -> u32 {
@@ -2660,6 +2790,7 @@ impl Manifest {
             title: None,
             theme: None,
             repaint_interval_ms: None,
+            font: None,
         }
     }
 
@@ -2805,6 +2936,227 @@ impl ManifestError {
 pub type SessionMap<V> = IndexMap<SchemaId, V>;
 
 #[cfg(test)]
+mod font_config_tests {
+    //! `FontConfig` 的 JSON 解析、字段校验、Schema/Manifest 集成.
+    use super::*;
+
+    fn parse(raw: &str) -> serde_json::Result<FontConfig> {
+        serde_json::from_str(raw)
+    }
+
+    #[test]
+    fn parses_full_json() {
+        let raw = r##"{
+            "family": "PingFang SC",
+            "style": "italic",
+            "weight": 600,
+            "path": "/tmp/font.ttf",
+            "default_size": 16.0,
+            "default_color": "#336699"
+        }"##;
+        let cfg = parse(raw).expect("full json 应被解析");
+        assert_eq!(cfg.family.as_deref(), Some("PingFang SC"));
+        assert_eq!(cfg.style, Some(FontStyle::Italic));
+        assert_eq!(cfg.weight, Some(600));
+        assert_eq!(cfg.path.as_ref().map(|p| p.as_path()), Some(Path::new("/tmp/font.ttf")));
+        assert_eq!(cfg.default_size, Some(16.0));
+        assert_eq!(cfg.default_color.as_deref(), Some("#336699"));
+        assert!(!cfg.is_empty());
+    }
+
+    #[test]
+    fn parses_partial_json() {
+        let cfg = parse(r#"{ "family": "Helvetica" }"#).expect("partial json 应被解析");
+        assert_eq!(cfg.family.as_deref(), Some("Helvetica"));
+        assert_eq!(cfg.style, None);
+        assert_eq!(cfg.weight, None);
+        assert_eq!(cfg.path, None);
+        assert_eq!(cfg.default_size, None);
+        assert_eq!(cfg.default_color, None);
+        assert!(!cfg.is_empty());
+    }
+
+    #[test]
+    fn parses_empty_object() {
+        let cfg = parse("{}").expect("空对象应被解析");
+        assert!(cfg.is_empty(), "空对象应视为未配置字体");
+    }
+
+    #[test]
+    fn style_oblique_maps_to_italic() {
+        let cfg = parse(r#"{ "style": "oblique" }"#).expect("oblique 应被解析");
+        assert_eq!(cfg.style, Some(FontStyle::Oblique));
+        use font_kit::properties::Style as S;
+        assert_eq!(cfg.style.unwrap().to_kit_style(), S::Italic);
+    }
+
+    #[test]
+    fn rejects_invalid_weight() {
+        // u16 上限 65535;65536 / 负数 / 浮点 都应被 serde 拒绝.
+        assert!(parse(r#"{ "weight": 65536 }"#).is_err(), "65536 超出 u16 应失败");
+        assert!(parse(r#"{ "weight": -1 }"#).is_err(), "负数应失败");
+        assert!(parse(r#"{ "weight": 1.5 }"#).is_err(), "浮点应失败(serde u16 不接受小数)");
+        // 合法值 100..=900 应被接受
+        assert!(parse(r#"{ "weight": 100 }"#).is_ok());
+        assert!(parse(r#"{ "weight": 900 }"#).is_ok());
+        assert!(parse(r#"{ "weight": 1000 }"#).is_ok(), "1000 也是合法 u16");
+    }
+
+    #[test]
+    fn rejects_unknown_style() {
+        assert!(parse(r#"{ "style": "wavy" }"#).is_err(), "未知 style 应失败");
+    }
+
+    #[test]
+    fn label_color_uses_field_then_fallback() {
+        let item = ConfigItem::new("k", "l", ConfigType::String, serde_json::json!(""));
+        assert_eq!(item.label_color(Some(egui::Color32::RED)), Some(egui::Color32::RED));
+        assert_eq!(item.label_color(None), None);
+        let item2 = ConfigItem {
+            color: Some("red".into()),
+            ..item.clone()
+        };
+        assert_eq!(item2.label_color(Some(egui::Color32::BLUE)), Some(egui::Color32::from_rgb(220, 80, 80)));
+    }
+
+    #[test]
+    fn schema_with_font_block_roundtrips() {
+        let raw = r##"{
+            "title": "T",
+            "font": { "family": "PingFang SC", "default_size": 14.0 },
+            "configs": []
+        }"##;
+        let s: ConfigSchema = serde_json::from_str(raw).expect("schema 解析");
+        let f = s.font.as_ref().expect("font 应被解析");
+        assert_eq!(f.family.as_deref(), Some("PingFang SC"));
+        assert_eq!(f.default_size, Some(14.0));
+
+        let json = serde_json::to_string(&s).expect("serialize");
+        let s2: ConfigSchema = serde_json::from_str(&json).expect("roundtrip deserialize");
+        assert_eq!(s, s2);
+    }
+
+    #[test]
+    fn manifest_with_font_block_roundtrips() {
+        let raw = r#"{
+            "version": 1,
+            "schemas": [],
+            "font": { "family": "Helvetica", "default_color": "blue" }
+        }"#;
+        let m: Manifest = serde_json::from_str(raw).expect("manifest 解析");
+        let f = m.font.as_ref().expect("font 应被解析");
+        assert_eq!(f.family.as_deref(), Some("Helvetica"));
+        assert_eq!(f.default_color.as_deref(), Some("blue"));
+
+        let json = serde_json::to_string(&m).expect("serialize");
+        let m2: Manifest = serde_json::from_str(&json).expect("roundtrip deserialize");
+        assert_eq!(m, m2);
+    }
+
+    #[test]
+    fn font_field_is_optional_in_schema_and_manifest() {
+        let s: ConfigSchema = serde_json::from_str(r#"{ "configs": [] }"#).unwrap();
+        assert!(s.font.is_none());
+        let m: Manifest = serde_json::from_str(r#"{ "version": 1, "schemas": [] }"#).unwrap();
+        assert!(m.font.is_none());
+    }
+
+    #[test]
+    fn family_list_splits_comma_separated() {
+        // 基本拆分
+        let cfg = parse(r#"{ "family": "Helvetica, Arial, sans-serif" }"#).unwrap();
+        assert_eq!(
+            cfg.family_list(),
+            vec!["Helvetica".to_string(), "Arial".to_string(), "sans-serif".to_string()]
+        );
+
+        // trim 空白
+        let cfg = parse(r#"{ "family": "  Helvetica ,  Arial  ,sans-serif " }"#).unwrap();
+        assert_eq!(
+            cfg.family_list(),
+            vec!["Helvetica".to_string(), "Arial".to_string(), "sans-serif".to_string()]
+        );
+
+        // 跳过空段(连续逗号 / 头尾逗号)
+        let cfg = parse(r#"{ "family": ",, Helvetica ,, Arial ,," }"#).unwrap();
+        assert_eq!(cfg.family_list(), vec!["Helvetica".to_string(), "Arial".to_string()]);
+
+        // 单个 family 不拆分
+        let cfg = parse(r#"{ "family": "PingFang SC" }"#).unwrap();
+        assert_eq!(cfg.family_list(), vec!["PingFang SC".to_string()]);
+
+        // family 缺失 / 空 → 空 Vec
+        let cfg = parse(r#"{}"#).unwrap();
+        assert!(cfg.family_list().is_empty());
+        let cfg = parse(r#"{ "family": "" }"#).unwrap();
+        assert!(cfg.family_list().is_empty());
+        let cfg = parse(r#"{ "family": "   " }"#).unwrap();
+        assert!(cfg.family_list().is_empty());
+        let cfg = parse(r#"{ "family": ", , ," }"#).unwrap();
+        assert!(cfg.family_list().is_empty());
+
+        // 含空格的 family 名正确保留
+        let cfg = parse(r#"{ "family": "Helvetica Neue, Helvetica" }"#).unwrap();
+        assert_eq!(
+            cfg.family_list(),
+            vec!["Helvetica Neue".to_string(), "Helvetica".to_string()]
+        );
+    }
+
+    #[test]
+    fn family_list_first_family_and_is_empty() {
+        // 多 family → first_family 返回第一个
+        let cfg = parse(r#"{ "family": "Helvetica Neue, Arial" }"#).unwrap();
+        assert_eq!(cfg.first_family().as_deref(), Some("Helvetica Neue"));
+
+        // 单 family
+        let cfg = parse(r#"{ "family": "PingFang SC" }"#).unwrap();
+        assert_eq!(cfg.first_family().as_deref(), Some("PingFang SC"));
+
+        // 空 → is_empty() 与 first_family() 一致
+        let cfg = parse(r#"{}"#).unwrap();
+        assert!(cfg.is_empty());
+        assert!(cfg.first_family().is_none());
+
+        // 全是空白 → 视为未配置
+        let cfg = parse(r#"{ "family": "  , , " }"#).unwrap();
+        assert!(cfg.is_empty());
+        assert!(cfg.first_family().is_none());
+
+        // 其他字段都为 None,仅 family 有内容 → 非空
+        let cfg = parse(r#"{ "family": "X" }"#).unwrap();
+        assert!(!cfg.is_empty());
+    }
+
+    #[test]
+    fn face_field_parses_and_roundtrips() {
+        let cfg = parse(r#"{ "face": "Bold Italic" }"#).unwrap();
+        assert_eq!(cfg.face.as_deref(), Some("Bold Italic"));
+        let json = serde_json::to_string(&cfg).unwrap();
+        let cfg2: FontConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(cfg, cfg2);
+    }
+
+    #[test]
+    fn face_field_is_optional() {
+        let cfg = parse(r#"{}"#).unwrap();
+        assert!(cfg.face.is_none());
+        let s: ConfigSchema = serde_json::from_str(r#"{ "configs": [] }"#).unwrap();
+        assert!(s.font.is_none());
+    }
+
+    #[test]
+    fn is_empty_considers_face() {
+        let cfg = parse(r#"{ "face": "Bold" }"#).unwrap();
+        assert!(!cfg.is_empty());
+        let cfg = parse(r#"{ "face": "" }"#).unwrap();
+        assert!(cfg.is_empty());
+        let cfg = parse(r#"{ "face": "   " }"#).unwrap();
+        assert!(cfg.is_empty());
+    }
+}
+
+#[cfg(test)]
 mod default_schema_sync_tests {
     //! 保证内置回退与示例 schema 的可见核心字段一致.
     //!
@@ -2897,7 +3249,7 @@ mod manifest_tests {
             title: None,
             theme: None,
             repaint_interval_ms: None,
-        };
+            font: None,};
         let raw = serde_json::to_string(&m).unwrap();
         let back: Manifest = serde_json::from_str(&raw).unwrap();
         assert_eq!(back, m);
@@ -2968,7 +3320,7 @@ mod manifest_tests {
             title: None,
             theme: None,
             repaint_interval_ms: None,
-        };
+            font: None,};
         assert_eq!(m.unique_id("configen"), "configen-2");
         let m2 = Manifest {
             version: MANIFEST_VERSION,
@@ -2985,7 +3337,7 @@ mod manifest_tests {
             title: None,
             theme: None,
             repaint_interval_ms: None,
-        };
+            font: None,};
         assert_eq!(m2.unique_id("configen"), "configen-3");
     }
 
@@ -3017,7 +3369,7 @@ mod manifest_tests {
             title: None,
             theme: None,
             repaint_interval_ms: None,
-        };
+            font: None,};
         // 关闭 b → 优先切到右侧 c,再回退左侧 a.
         assert_eq!(m.next_after("b").unwrap(), "c");
         assert_eq!(m.next_after("a").unwrap(), "b");
@@ -3045,6 +3397,7 @@ mod manifest_tests {
             title: None,
             theme: None,
             repaint_interval_ms: None,
+            font: None,
         };
         let raw = serde_json::to_string(&m).unwrap();
         assert!(
@@ -3068,6 +3421,7 @@ mod manifest_tests {
             title: None,
             theme: None,
             repaint_interval_ms: None,
+            font: None,
         };
         let raw = serde_json::to_string(&m).unwrap();
         // false 也应被序列化出来,确保 round-trip 一致

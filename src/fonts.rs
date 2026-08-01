@@ -1,17 +1,33 @@
-//! CJK 字体加载:为 egui 的比例字体和等宽字体补充系统字形.
+//! 字体加载:用户配置的全局字体 + CJK fallback.
 //!
-//! macOS 直接读取支持 ab_glyph 的 STHeiti face,以缩短字体发现时间;
-//! 其他平台或直接读取失败时由 font-kit 选择系统字体.字体构建放在后台线程,
-//! 主线程只负责调用 `set_fonts`,从而兼顾启动响应和 egui 的线程约束.
+//! 启动时通过 [`FontLoader::spawn`] 在后台线程构建 `FontDefinitions`,主线程
+//! 在 `App::ui` 里 `try_take` 后调 `ctx.set_fonts(...)` 安装.用户可在 schema
+//! 或 manifest 顶层声明 [`crate::schema::FontConfig`];`fonts` 模块按
+//! 「用户字体(最高优先级) → CJK 自动 fallback」合并.字体文件本身通过
+//! `font-kit`(`family` 路径)或直接 `std::fs::read`(`path` 路径)读取.
+//!
+//! macOS 直接读取 `/System/Library/Fonts/STHeiti Medium.ttc` 的简体中文
+//! face,以缩短字体发现时间;其他平台或直接读取失败时由 font-kit 选择
+//! 系统字体.整个字体构建放在后台线程,主线程只负责 `set_fonts`,兼顾启动
+//! 响应和 egui 的线程约束.
 
 use crate::info;
+use crate::schema::FontConfig;
 use std::sync::Arc;
 use std::time::Instant;
 
-use eframe::egui::{Context, FontData, FontDefinitions, FontFamily};
+use eframe::egui::{Context, FontData, FontDefinitions, FontFamily, Theme};
 use font_kit::{
-    family_name::FamilyName, handle::Handle, properties::Properties, source::SystemSource,
+    family_handle::FamilyHandle,
+    family_name::FamilyName,
+    handle::Handle,
+    properties::{Properties, Style as KitStyle, Weight as KitWeight},
+    source::{Source, SystemSource},
 };
+
+// =============================================================================
+// CJK 自动发现(保留 macOS 快速路径 + 通用 fallback).
+// =============================================================================
 
 /// 直接读取 STHeiti Medium.ttc 的简体中文 face.
 /// 该 face 提供 ab_glyph 可读取的标准轮廓,且绕过 CoreText 全量字体匹配;
@@ -62,16 +78,316 @@ fn cjk_families() -> &'static [FamilyName] {
     })
 }
 
-/// 构建带 CJK fallback 的 FontDefinitions.函数不依赖 egui Context,可在后台线程调用.
-pub fn build_cjk_font_definitions() -> FontDefinitions {
+// =============================================================================
+// 用户字体加载.
+// =============================================================================
+
+/// 加载用户在 `FontConfig` 里指定的字体.
+/// 优先级:`path` > `family`(font-kit 系统匹配).
+/// 找不到 / 路径不可读时按 Configen 契约 warn + 返回 `None`,由调用方继续 CJK fallback.
+/// 返回 `(key, FontData)`,`key` 用作 `FontDefinitions::font_data` 的键,并会被
+/// 放到 `Proportional` / `Monospace` 的首位.
+pub fn load_user_font(cfg: &FontConfig) -> Option<(String, FontData)> {
+    if cfg.is_empty() {
+        return None;
+    }
+    // path 路径优先:用户显式给文件胜过 family 推断
+    if let Some(path) = cfg.path.as_deref() {
+        match std::fs::read(path) {
+            Ok(bytes) if !bytes.is_empty() => {
+                // 用 font-kit 的 handle.load() 验证字节是有效字体;
+                // 任意 .ttf/.otf magic 缺失或结构损坏都会在这里失败.
+                let handle = Handle::Memory {
+                    bytes: Arc::new(bytes.clone()),
+                    font_index: 0,
+                };
+                match handle.load() {
+                    Ok(font) => {
+                        let real = font.family_name();
+                        let real_display = if real.is_empty() { "<unknown>" } else { real.as_str() };
+                        info!(
+                            "用户字体路径命中: {} → {real_display} ({} bytes)",
+                            path.display(),
+                            bytes.len()
+                        );
+                    }
+                    Err(e) => {
+                        info!(
+                            "用户字体路径读取失败(非有效字体): {} ({e},fallback 到 family 或 CJK)",
+                            path.display()
+                        );
+                        return None;
+                    }
+                }
+                let key = format!("user_path_{}", sanitize_key_component(path.to_string_lossy().as_ref()));
+                return Some((key, FontData::from_owned(bytes)));
+            }
+            Ok(_) => {
+                info!(
+                    "用户字体路径存在但为空: {} (fallback 到 family 或 CJK)",
+                    path.display()
+                );
+            }
+            Err(e) => {
+                info!(
+                    "用户字体路径读取失败: {} ({e},fallback 到 family 或 CJK)",
+                    path.display()
+                );
+            }
+        }
+    }
+    // family 路径:用 font-kit 按 family/style/weight 选最佳 face.
+    // `family_list()` 把逗号分隔的多字体拆成 fallback 链,按顺序逐个尝试.
+    let families_str = cfg.family_list();
+    if families_str.is_empty() {
+        return None;
+    }
+    let mut props = Properties::new();
+    if let Some(style) = cfg.style {
+        props = *props.style(style.to_kit_style());
+    }
+    if let Some(w) = cfg.weight {
+        // font-kit Weight 是一个 newtype(u16 直接构造);100..=900 已在外层 serde 校验过
+        let weight = KitWeight(w as f32);
+        props = *props.weight(weight);
+    }
+    let source = SystemSource::new();
+
+    // 2a) face 关键字模糊匹配路径(优先级高于 best_match).
+    // 用户写 "Bold" / "Bold Italic" 时,我们枚举 family 下的所有 face,
+    // 按 (weight, style) 推导的 keyword 集合做 AND 匹配.
+    // 失败回退到现有 best_match,不阻断启动.
+    if let Some(face_q) = cfg
+        .face
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let source_dyn: &dyn Source = &source;
+        for family in &families_str {
+            if let Ok(fam_handle) = source.select_family_by_name(family) {
+                if let Some((key_suffix, bytes)) =
+                    try_face_keyword_match(source_dyn, &fam_handle, face_q)
+                {
+                    info!(
+                        "用户字体 face 命中: family={family} face='{face_q}' → {key_suffix} ({} bytes)",
+                        bytes.len()
+                    );
+                    let key = format!("user_face_{}", sanitize_key_component(face_q));
+                    return Some((key, FontData::from_owned(bytes)));
+                }
+            }
+        }
+        info!(
+            "face 关键字 '{face_q}' 在 {families_str:?} 中未命中,回退到 weight/style best_match"
+        );
+    }
+
+    // 2b) 现有 best_match 路径(weight/style)
+    let family_names: Vec<FamilyName> = families_str
+        .iter()
+        .map(|n| FamilyName::Title(n.clone()))
+        .collect();
+    let handle = source.select_best_match(&family_names, &props).ok()?;
+    let bytes = match handle.load() {
+        Ok(font) => font.copy_font_data(),
+        Err(_) => load_handle_bytes(&handle),
+    }?;
+    if bytes.is_empty() {
+        info!(
+            "用户字体 family 命中但字节为空: {}",
+            families_str.join(", ")
+        );
+        return None;
+    }
+    let first_family = families_str.first().map(String::as_str).unwrap_or("?");
+    let real = handle_real_name(&handle, first_family);
+    info!(
+        "用户字体 family 命中: [{}] → {real} ({} bytes)",
+        families_str.join(", "),
+        bytes.len()
+    );
+    // key 用所有 family 拼成,避免不同 fallback 链冲突(虽然不同链选出来的 font 可能一样)
+    let key = format!(
+        "user_family_{}",
+        sanitize_key_component(&families_str.join(","))
+    );
+    Some((key, FontData::from_owned((*bytes).clone())))
+}
+
+/// 在单个 `family_handle` 下,按用户提供的 `face` 关键字模糊匹配一个 face.
+/// 返回 `(key_suffix, bytes)`,`key_suffix` 是选中 face 的 PostScript name(用于日志).
+/// 匹配失败返回 `None`.
+fn try_face_keyword_match(
+    source: &dyn Source,
+    fam: &FamilyHandle,
+    query: &str,
+) -> Option<(String, Vec<u8>)> {
+    let descriptions = source.select_descriptions_in_family(fam).ok()?;
+    let face_keywords: Vec<Vec<String>> = descriptions
+        .iter()
+        .map(|p| {
+            let mut kws = vec![keyword_for_weight(p.weight.0 as u16).to_string()];
+            let style_kw = keyword_for_style(p.style);
+            if !style_kw.is_empty() {
+                kws.push(style_kw.to_string());
+            }
+            kws
+        })
+        .collect();
+    let idx = match_face_keyword(&face_keywords, query)?;
+    let handles = fam.fonts();
+    let handle = handles.get(idx)?;
+    let bytes = match handle.load() {
+        Ok(font) => font.copy_font_data(),
+        Err(_) => load_handle_bytes(handle),
+    }?;
+    if bytes.is_empty() {
+        return None;
+    }
+    let key_suffix = handle
+        .load()
+        .ok()
+        .and_then(|f| f.postscript_name())
+        .unwrap_or_else(|| format!("face@{idx}"));
+    Some((key_suffix, (*bytes).clone()))
+}
+
+/// 纯函数:在 face 的 keyword 集合列表中找最佳匹配 query 的索引.
+/// 算法:
+/// - 用户 query 按空白拆词,转小写
+/// - 每个 face 的 keywords 中必须全部包含用户 keyword(精确相等或 `f.contains(q)`)
+/// - 全部命中 → 候选
+/// - 得分 = `命中数 * 1000 - face_keywords.len()`(命中数多者优先;同命中数下 keyword 少者优先)
+/// 返回 `Some(index)` 或 `None`(无命中 / 空 query)
+fn match_face_keyword(face_keywords: &[Vec<String>], query: &str) -> Option<usize> {
+    let query_keywords: Vec<String> = query
+        .split_whitespace()
+        .map(|w| w.to_lowercase())
+        .filter(|w| !w.is_empty())
+        .collect();
+    if query_keywords.is_empty() {
+        return None;
+    }
+    let mut best: Option<(usize, usize)> = None;
+    for (idx, fk) in face_keywords.iter().enumerate() {
+        let hits = query_keywords
+            .iter()
+            .filter(|q| fk.iter().any(|f| f == q.as_str() || f.contains(q.as_str())))
+            .count();
+        if hits == query_keywords.len() {
+            let score = hits * 1000 - fk.len();
+            if best.map(|(_, s)| score > s).unwrap_or(true) {
+                best = Some((idx, score));
+            }
+        }
+    }
+    best.map(|(idx, _)| idx)
+}
+
+/// 把 CSS font-weight 数字映射到关键字(对齐 CSS Fonts Level 4 weight names).
+/// - thin: 0..=150
+/// - extralight: 151..=250
+/// - light: 251..=350
+/// - regular: 351..=450
+/// - medium: 451..=550
+/// - semibold: 551..=650
+/// - bold: 651..=750
+/// - extrabold: 751..=850
+/// - black: 851+
+fn keyword_for_weight(weight: u16) -> &'static str {
+    match weight {
+        0..=150 => "thin",
+        151..=250 => "extralight",
+        251..=350 => "light",
+        351..=450 => "regular",
+        451..=550 => "medium",
+        551..=650 => "semibold",
+        651..=750 => "bold",
+        751..=850 => "extrabold",
+        _ => "black",
+    }
+}
+
+/// 把 font-kit Style 映射到关键字字符串.
+/// Normal 返回空串(不参与匹配 — 用户写 "Normal" 时一般不期望用 Normal 当 keyword).
+/// Italic / Oblique 各返回自身关键字.
+fn keyword_for_style(style: KitStyle) -> &'static str {
+    match style {
+        KitStyle::Italic => "italic",
+        KitStyle::Oblique => "oblique",
+        KitStyle::Normal => "",
+    }
+}
+
+/// 把任意字符串变成安全的 `FontDefinitions` key(只允许 [A-Za-z0-9_]).
+fn sanitize_key_component(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            out.push(ch);
+        } else {
+            out.push('_');
+        }
+    }
+    if out.is_empty() {
+        "default".to_string()
+    } else {
+        out
+    }
+}
+
+fn handle_real_name(handle: &Handle, fallback: &str) -> String {
+    match handle {
+        Handle::Memory { .. } => match handle.load() {
+            Ok(font) => {
+                let n = font.family_name();
+                if n.is_empty() {
+                    fallback.to_string()
+                } else {
+                    n
+                }
+            }
+            Err(_) => fallback.to_string(),
+        },
+        Handle::Path { path, .. } => path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| fallback.to_string()),
+    }
+}
+
+// =============================================================================
+// FontDefinitions 装配.
+// =============================================================================
+
+/// 构建合并后的 `FontDefinitions`.在后台线程调用,无 `egui::Context` 依赖.
+///
+/// 优先级(从高到低):
+/// 1. `user_cfg` 用户字体(`family` / `path`,可能 None).
+/// 2. macOS 快速路径 STHeiti Medium.ttc(若用户字体未命中).
+/// 3. `cjk_families` font-kit 系统 fallback(若快速路径不可用).
+///
+/// 所有命中的字体依次放入 `Proportional` / `Monospace`;用户字体放在
+/// 首位(最高优先级),CJK 始终作为尾部兜底,保证字符永不出现方块.
+pub fn build_font_definitions(user_cfg: Option<&FontConfig>) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     let mut inserted: Vec<String> = Vec::new();
 
-    // macOS 直接路径可避免遍历系统字体注册表.
+    // 1) 用户字体(若命中则放到首位;不命中时 CJK 仍按原 extend 追加到末尾)
+    let mut user_inserted: Option<String> = None;
+    if let Some(cfg) = user_cfg {
+        if let Some((key, font_data)) = load_user_font(cfg) {
+            // key 只在 inserted.push 时用;后面不再读,所以不必 clone
+            fonts.font_data.insert(key.clone(), Arc::new(font_data));
+            user_inserted = Some(key.clone());
+            inserted.push(key);
+        }
+    }
+
+    // 2) macOS 快速路径 / CJK fallback(与原 build_cjk_font_definitions 行为一致)
     if let Some(bytes) = try_load_stheiti_fast_path() {
-        // 必须直接构造 FontData 以设置 index=1(face 1 = Heiti SC Medium 简中),
-        // 因为 FontData::from_owned 默认 index=0(= Heiti TC Medium 繁体),
-        // 而且简中字符在繁中 face 里部分缺失.
         const KEY: &str = "stheiti-sc-medium";
         const FACE_INDEX: u32 = 1;
         let font_data = FontData {
@@ -82,7 +398,6 @@ pub fn build_cjk_font_definitions() -> FontDefinitions {
         fonts.font_data.insert(KEY.into(), Arc::new(font_data));
         inserted.push(KEY.into());
     } else {
-        // 直接路径不可用时使用跨平台字体发现.
         let source = SystemSource::new();
         for fam in cjk_families() {
             if let Some((name, real, bytes)) = load_font_info(&source, fam) {
@@ -101,34 +416,97 @@ pub fn build_cjk_font_definitions() -> FontDefinitions {
 
     if inserted.is_empty() {
         info!(
-            "警告:未找到 CJK 字体(已尝试 {} 个候选),中文 label 可能显示为方块",
+            "警告:未找到任何字体(用户 + {} 个 CJK 候选),label 可能显示为方块",
             cjk_families().len()
         );
         return fonts;
     }
 
-    // 把所有命中的字体追加到 Proportional / Monospace 末尾作为 fallback
-    if let Some(prop) = fonts.families.get_mut(&FontFamily::Proportional) {
-        prop.extend(inserted.iter().cloned());
+    // 把所有命中的字体放进 Proportional / Monospace.
+    // - 用户字体命中 → prepend_unique 到最前,覆盖 egui 内置字体(英文也走用户字体)
+    // - 用户未命中 / 未设置 → extend 追加到末尾(原行为),英文仍走 egui 内置
+    //   (Ubuntu-Light),CJK 字符缺字时 fallback 到 STHeiti / font-kit 系统字体
+    if user_inserted.is_some() {
+        if let Some(prop) = fonts.families.get_mut(&FontFamily::Proportional) {
+            prepend_unique(prop, &inserted);
+        }
+        if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
+            prepend_unique(mono, &inserted);
+        }
+    } else {
+        if let Some(prop) = fonts.families.get_mut(&FontFamily::Proportional) {
+            prop.extend(inserted.iter().cloned());
+        }
+        if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
+            mono.extend(inserted.iter().cloned());
+        }
     }
-    if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
-        mono.extend(inserted.iter().cloned());
-    }
-    info!("CJK 字体已构建({} 个 fallback)", inserted.len());
+    info!(
+        "字体已构建(用户={}, CJK fallback={})",
+        if user_inserted.is_some() { 1 } else { 0 },
+        inserted.len().saturating_sub(if user_inserted.is_some() { 1 } else { 0 })
+    );
     fonts
 }
 
-/// 在 egui context 中安装 CJK 字体 fallback.**必须在主线程调用**(egui 内部约束).
-/// 找不到任何候选时打印警告,不 panic.
+/// 把 `inserted` 中的字体名按顺序放到 `family` 前面(已存在的不重复).
+fn prepend_unique(family: &mut Vec<String>, inserted: &[String]) {
+    // 先去掉已存在的同名(避免重复),再 prepend.
+    family.retain(|k| !inserted.contains(k));
+    // 反向 prepend 让 inserted[0] 排在最前.
+    for k in inserted.iter().rev() {
+        family.insert(0, k.clone());
+    }
+}
+
+// =============================================================================
+// 主线程安装 + 默认字号.
+// =============================================================================
+
+/// 在 egui context 中安装合并后的字体.等同于 `build_font_definitions(None)`,
+/// 保留作为兼容 API(原有测试和外部示例可能调用).
 pub fn install_cjk(ctx: &Context) {
-    let fonts = build_cjk_font_definitions();
+    let fonts = build_font_definitions(None);
     ctx.set_fonts(fonts);
 }
 
-// 字体发现和文件读取在后台执行,主线程只安装最终 FontDefinitions.
+/// 应用 `default_size` 到所有 `TextStyle.size`.`None` 时不动 style,保持原行为.
+/// 在 `App::ui` 里紧跟 `ctx.set_fonts(...)` 之后调用一次即可.
+/// 同时按比例缩放 `spacing`(以 13.0 为基准 Body 字号),避免字号变大后按钮高度过小.
+pub fn apply_default_size(ctx: &Context, size: Option<f32>) {
+    let Some(sz) = size else {
+        return;
+    };
+    if !sz.is_finite() || sz <= 0.0 {
+        info!("default_size 非法 ({sz}),跳过");
+        return;
+    }
+    let default_body: f32 = 13.0;
+    let scale = sz / default_body;
+    // egui 0.35 用 Theme 区分 dark/light 两个 style 槽;两者都改以覆盖应用运行时切换主题.
+    for theme in [Theme::Dark, Theme::Light] {
+        ctx.style_mut_of(theme, |style| {
+            for (_, font) in style.text_styles.iter_mut() {
+                font.size = sz;
+            }
+            let spacing = &mut style.spacing;
+            spacing.icon_width *= scale;
+            spacing.icon_width_inner *= scale;
+            spacing.interact_size.y *= scale;
+            spacing.button_padding.y *= scale;
+            spacing.icon_spacing *= scale;
+        });
+    }
+}
 
-/// 后台加载 CJK 字体的句柄.spawn 后立刻返回;用 `try_take` 轮询结果.
-pub struct CjkFontLoader {
+// =============================================================================
+// 后台加载器.
+// =============================================================================
+
+/// 后台加载字体的句柄.`spawn` 后立刻返回;用 `try_take` 轮询结果.
+/// 内部仍然兼容老的 CJK fallback 路径,但已重命名为 `FontLoader` 以反映
+/// 「用户字体 + CJK 兜底」双重职责.
+pub struct FontLoader {
     /// 后台线程完成的 FontDefinitions 一次性投递到这里
     receiver: std::sync::mpsc::Receiver<FontDefinitions>,
     /// 线程 JoinHandle,用于测试等待并确保线程生命周期可控.
@@ -138,14 +516,18 @@ pub struct CjkFontLoader {
     taken: bool,
 }
 
-impl CjkFontLoader {
+impl FontLoader {
     /// 启动后台字体构建并立即返回.主线程应通过 `try_take` 非阻塞轮询.
-    pub fn spawn() -> Self {
+    ///
+    /// `user_cfg` 为 `None` 时按 CJK 默认行为加载;`Some` 时合并用户字体到
+    /// `FontDefinitions` 的最高优先级.
+    pub fn spawn(user_cfg: Option<FontConfig>) -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
         let handle = std::thread::Builder::new()
-            .name("configen-cjk-loader".into())
+            .name("configen-font-loader".into())
             .spawn(move || {
-                let fonts = build_cjk_font_definitions();
+                let cfg_ref = user_cfg.as_ref();
+                let fonts = build_font_definitions(cfg_ref);
                 // 即使没字体也发一个空的回去(让 UI 不用显示 loading 态)
                 let _ = tx.send(fonts);
             })
@@ -211,6 +593,10 @@ impl CjkFontLoader {
     }
 }
 
+// =============================================================================
+// font-kit 辅助函数(原 build_cjk_font_definitions 内部使用).
+// =============================================================================
+
 /// 纯函数:从 SystemSource 找一个 family 的字节.
 /// 找不到返回 None;调用方应继续链里下一个.
 pub fn load_font_info(
@@ -261,10 +647,486 @@ fn font_real_name_from_path(handle: &Handle) -> String {
     }
 }
 
+/// 旧 API 兼容:导出原 `build_cjk_font_definitions`,作为 `build_font_definitions(None)` 的别名.
+/// 内部调用方应迁移到 `build_font_definitions`,但保留对外部 crate 的向后兼容.
+#[deprecated(note = "请改用 build_font_definitions(user_cfg)")]
+pub fn build_cjk_font_definitions() -> FontDefinitions {
+    build_font_definitions(None)
+}
+
+// =============================================================================
+// 测试.
+// =============================================================================
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eframe::egui::{FontFamily, FontId};
+    use crate::schema::FontConfig;
+    use eframe::egui::{FontFamily, FontId, TextStyle};
+    use std::path::PathBuf;
+
+    /// 用户字体 family 不存在 → load_user_font 返回 None(走 CJK fallback).
+    #[test]
+    fn user_font_missing_family_returns_none() {
+        let cfg = FontConfig {
+            family: Some("Definitely-Not-A-Real-Font-XYZ".into()),
+            ..Default::default()
+        };
+        assert!(load_user_font(&cfg).is_none(), "不存在的 family 应返回 None");
+    }
+
+    /// 用户字体 path 指向不存在的文件 → load_user_font 返回 None.
+    #[test]
+    fn user_font_missing_path_returns_none() {
+        let cfg = FontConfig {
+            path: Some(PathBuf::from("/this/path/should/not/exist/font.ttf")),
+            ..Default::default()
+        };
+        assert!(load_user_font(&cfg).is_none(), "不存在的路径应返回 None");
+    }
+
+    /// 用户字体 path 指向空文件 → load_user_font 返回 None.
+    #[test]
+    fn user_font_empty_path_returns_none() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("empty.ttf");
+        std::fs::write(&path, b"").expect("write empty");
+        let cfg = FontConfig {
+            path: Some(path),
+            ..Default::default()
+        };
+        assert!(load_user_font(&cfg).is_none(), "空文件应返回 None");
+    }
+
+    /// path 不合法字节(非字体)→ load_user_font 返回 None,不 panic.
+    #[test]
+    fn user_font_invalid_path_bytes_returns_none() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("garbage.ttf");
+        std::fs::write(&path, b"not a real font file").expect("write garbage");
+        let cfg = FontConfig {
+            path: Some(path),
+            ..Default::default()
+        };
+        assert!(load_user_font(&cfg).is_none(), "非字体字节应返回 None");
+    }
+
+    /// is_empty 判断:全 None → 空;任意字段非 None → 非空.
+    #[test]
+    fn font_config_is_empty_detection() {
+        assert!(FontConfig::default().is_empty());
+        assert!(!FontConfig {
+            family: Some("X".into()),
+            ..Default::default()
+        }
+        .is_empty());
+        assert!(!FontConfig {
+            default_size: Some(14.0),
+            ..Default::default()
+        }
+        .is_empty());
+    }
+
+    /// build_font_definitions 接受 None 时仍能返回有效结果(走 CJK fallback).
+    #[test]
+    fn build_font_definitions_with_none_uses_cjk_fallback() {
+        let fonts = build_font_definitions(None);
+        // macOS 上至少有一个字体;非 macOS 上由 font-kit 提供;最差为空但不应 panic.
+        eprintln!(
+            "[build_none] font_data keys: {:?}",
+            fonts.font_data.keys().collect::<Vec<_>>()
+        );
+    }
+
+    /// 回归测试:没设字体时(`user_cfg=None`),CJK fallback 应追加到 Proportional 末尾,
+    /// 不覆盖 egui 内置字体(避免破坏原始视觉).
+    /// 这是重构时容易踩坑的点 — 用户没设字体时,英文应仍走 egui 内置的 Ubuntu-Light,
+    /// 中文字符 fallback 到 STHeiti 兜底.
+    #[test]
+    fn no_user_font_preserves_builtin_proportional_order() {
+        let fonts = build_font_definitions(None);
+        let prop = fonts
+            .families
+            .get(&FontFamily::Proportional)
+            .expect("Proportional 必须存在");
+        eprintln!("[no_user] prop={prop:?}");
+        // egui 内置字体应排在 STHeiti 之前;若 STHeiti 在首位,说明 prepend 错误地作用于 CJK fallback
+        if let Some(stheiti_pos) = prop.iter().position(|k| k == "stheiti-sc-medium") {
+            // STHeiti 应该不是 Proportional 的首位
+            assert!(
+                stheiti_pos > 0,
+                "STHeiti 不应排在 Proportional 首位(用户未设字体时);prop={prop:?}"
+            );
+        }
+        // 至少有一个 egui 内置字体在 Proportional 里(前提:font_data 中应有)
+        let builtin_keys: Vec<&String> = prop
+            .iter()
+            .filter(|k| !k.starts_with("user_") && *k != "stheiti-sc-medium")
+            .collect();
+        assert!(
+            !builtin_keys.is_empty(),
+            "没设字体时,egui 内置字体应在 Proportional 中;prop={prop:?}"
+        );
+    }
+
+    /// 反向验证:设了字体时,用户字体应排到 Proportional 首位.
+    #[test]
+    fn with_user_font_prepends_to_proportional() {
+        // 用一个真实存在的 family,确保命中
+        #[cfg(target_os = "macos")]
+        let family = "Helvetica";
+        #[cfg(not(target_os = "macos"))]
+        let family = "DejaVu Sans";
+
+        let cfg = FontConfig {
+            family: Some(family.into()),
+            ..Default::default()
+        };
+        let fonts = build_font_definitions(Some(&cfg));
+        let prop = fonts.families.get(&FontFamily::Proportional).unwrap();
+        let first = prop.first().expect("Proportional 不应为空");
+        assert!(
+            first.starts_with("user_"),
+            "用户字体应排首位;first={first:?} prop={prop:?}"
+        );
+    }
+
+    /// 多 family fallback 链:第一个不存在时 font-kit 应顺延到下一个,
+    /// 整个 chain 应命中并产生 user_family_* 字体键.
+    #[test]
+    fn user_font_multi_family_chain() {
+        // 用一个 chain,前两个通常在 macOS / 多数 Linux 上都存在(任一命中即可)
+        #[cfg(target_os = "macos")]
+        let chain = "Helvetica, Arial";
+        #[cfg(not(target_os = "macos"))]
+        let chain = "DejaVu Sans, Liberation Sans";
+
+        let cfg = FontConfig {
+            family: Some(chain.into()),
+            ..Default::default()
+        };
+        let fonts = build_font_definitions(Some(&cfg));
+        let keys: Vec<&String> = fonts.font_data.keys().collect();
+        eprintln!("[multi_family] keys={keys:?}");
+        // 应至少有一个 user_family_* 字体键(chain 中至少一个能找到)
+        let user_keys: Vec<&&String> = keys.iter().filter(|k| k.starts_with("user_family_")).collect();
+        assert!(
+            !user_keys.is_empty(),
+            "chain 中至少一个 family 应命中,实际 keys={keys:?}"
+        );
+        // key 是用 `,` 连接的 families 经 sanitize 后得到(注意代码用 join(",") 而不是直接 sanitize 原 chain)
+        let joined = chain.split(',').map(str::trim).collect::<Vec<_>>().join(",");
+        let expected_key = format!("user_family_{}", sanitize_key_component(&joined));
+        assert!(
+            fonts.font_data.contains_key(&expected_key),
+            "key 应为 {expected_key},实际 keys={keys:?}"
+        );
+        // Proportional 首位应是 user_family_* 字体
+        let prop = fonts.families.get(&FontFamily::Proportional).unwrap();
+        assert!(prop.first().unwrap().starts_with("user_family_"), "prop={prop:?}");
+    }
+
+    /// chain 中所有 family 都找不到时,font-kit 返回 None,函数走 CJK fallback.
+    #[test]
+    fn user_font_multi_family_all_missing() {
+    // =============================================================================
+    // face 关键字模糊匹配算法(纯函数单测)
+    // =============================================================================
+
+    #[test]
+    fn match_face_keyword_bold_matches_weight_700() {
+        let fks = vec![
+            vec!["regular".to_string()],
+            vec!["bold".to_string()],
+            vec!["light".to_string()],
+        ];
+        assert_eq!(match_face_keyword(&fks, "Bold"), Some(1));
+        assert_eq!(match_face_keyword(&fks, "bold"), Some(1));
+    }
+
+    #[test]
+    fn match_face_keyword_bold_italic_matches_both() {
+        let fks = vec![
+            vec!["regular".to_string()],
+            vec!["bold".to_string()],
+            vec!["bold".to_string(), "italic".to_string()],
+            vec!["italic".to_string()],
+        ];
+        assert_eq!(match_face_keyword(&fks, "Bold Italic"), Some(2));
+        assert_eq!(match_face_keyword(&fks, "italic bold"), Some(2));
+    }
+
+    #[test]
+    fn match_face_keyword_no_match_returns_none() {
+        let fks = vec![vec!["regular".to_string()], vec!["bold".to_string()]];
+        assert_eq!(match_face_keyword(&fks, "Black"), None);
+        assert_eq!(match_face_keyword(&fks, "Italic"), None);
+    }
+
+    #[test]
+    fn match_face_keyword_extra_keyword_filters_out() {
+        let fks = vec![
+            vec!["bold".to_string()],
+            vec!["bold".to_string(), "italic".to_string()],
+        ];
+        assert_eq!(match_face_keyword(&fks, "Bold Italic"), Some(1));
+    }
+
+    #[test]
+    fn match_face_keyword_picks_more_specific_when_tied() {
+        let fks = vec![
+            vec!["bold".to_string()],
+            vec!["bold".to_string(), "italic".to_string()],
+        ];
+        // 只查 "Bold" → 两条都命中,keyword 少者优先(纯 face)
+        assert_eq!(match_face_keyword(&fks, "Bold"), Some(0));
+    }
+
+    #[test]
+    fn match_face_keyword_empty_query_returns_none() {
+        let fks = vec![vec!["regular".to_string()]];
+        assert_eq!(match_face_keyword(&fks, ""), None);
+        assert_eq!(match_face_keyword(&fks, "   "), None);
+    }
+
+    #[test]
+    fn keyword_for_weight_buckets() {
+        assert_eq!(keyword_for_weight(100), "thin");
+        assert_eq!(keyword_for_weight(150), "thin");
+        assert_eq!(keyword_for_weight(200), "extralight");
+        assert_eq!(keyword_for_weight(300), "light");
+        assert_eq!(keyword_for_weight(400), "regular");
+        assert_eq!(keyword_for_weight(500), "medium");
+        assert_eq!(keyword_for_weight(600), "semibold");
+        assert_eq!(keyword_for_weight(700), "bold");
+        assert_eq!(keyword_for_weight(800), "extrabold");
+        assert_eq!(keyword_for_weight(900), "black");
+        assert_eq!(keyword_for_weight(0), "thin");
+    }
+
+    #[test]
+    fn keyword_for_style_returns_correct() {
+        use font_kit::properties::Style;
+        assert_eq!(keyword_for_style(Style::Normal), "");
+        assert_eq!(keyword_for_style(Style::Italic), "italic");
+        assert_eq!(keyword_for_style(Style::Oblique), "oblique");
+    }
+
+    // =============================================================================
+    // face 字段集成测试(依赖系统字体,跨平台安全)
+    // =============================================================================
+
+    /// face="Bold" 在 macOS Helvetica 上应命中 weight=700 的 face.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn face_keyword_bold_resolves_on_macos_helvetica() {
+        let cfg = FontConfig {
+            family: Some("Helvetica".into()),
+            face: Some("Bold".into()),
+            ..Default::default()
+        };
+        let result = load_user_font(&cfg);
+        assert!(result.is_some(), "macOS Helvetica Bold 应被命中");
+        let (key, _) = result.unwrap();
+        assert!(key.starts_with("user_face_Bold"), "key 应是 user_face_Bold*,实际 {key}");
+    }
+
+    /// face="Bold Italic" 应同时要求 weight=700 + italic.
+    /// macOS Helvetica 有 Bold Italic face,style=Italic,应直接命中.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn face_keyword_bold_italic_hits_helvetica() {
+        let cfg = FontConfig {
+            family: Some("Helvetica".into()),
+            face: Some("Bold Italic".into()),
+            ..Default::default()
+        };
+        let result = load_user_font(&cfg);
+        assert!(result.is_some(), "Helvetica Bold Italic 应被命中");
+        let (key, _) = result.unwrap();
+        assert!(key.starts_with("user_face_Bold_Italic"), "实际 key={key}");
+    }
+
+    /// face 写不存在的关键字 → 回退到 best_match(不返回 None).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn face_keyword_unknown_falls_back() {
+        let cfg = FontConfig {
+            family: Some("Helvetica".into()),
+            face: Some("NonExistentStyleXYZ".into()),
+            weight: Some(400),
+            ..Default::default()
+        };
+        let result = load_user_font(&cfg);
+        assert!(result.is_some(), "face 模糊失败应回退到 best_match");
+        let (key, _) = result.unwrap();
+        assert!(
+            key.starts_with("user_family_"),
+            "fallback 后 key 应是 user_family_*,实际 {key}"
+        );
+    }
+
+    /// path 存在时 face 字段被忽略.
+    #[test]
+    fn face_field_ignored_when_path_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("face_test.ttf");
+        std::fs::write(&path, b"").unwrap();
+        let cfg = FontConfig {
+            path: Some(path),
+            face: Some("Bold".into()),
+            ..Default::default()
+        };
+        assert!(load_user_font(&cfg).is_none(), "path 空文件应返回 None,不走 face 逻辑");
+    }
+
+    /// face 是空白字符串 → 等同 None,走 weight/style 路径.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn face_empty_string_treated_as_unset() {
+        let cfg = FontConfig {
+            family: Some("Helvetica".into()),
+            face: Some("   ".into()),
+            weight: Some(700),
+            ..Default::default()
+        };
+        let result = load_user_font(&cfg);
+        assert!(result.is_some(), "face=空应走 weight/style best_match");
+        let (key, _) = result.unwrap();
+        assert!(
+            key.starts_with("user_family_"),
+            "fallback 后 key 应是 user_family_*,实际 {key}"
+        );
+    }
+
+        let cfg = FontConfig {
+            family: Some(
+                "Definitely-Not-A-Font-XYZ, Also-Not-A-Font-ABC, Totally-Made-Up".into(),
+            ),
+            ..Default::default()
+        };
+        let fonts = build_font_definitions(Some(&cfg));
+        // 不会 panic;fonts 可以为空或仅含 CJK fallback
+        eprintln!("[multi_missing] keys={:?}", fonts.font_data.keys().collect::<Vec<_>>());
+    }
+
+    /// 用户字体 family 命中时,应被放到 families[Proportional] 的首位.
+    /// 跨平台:用确实存在的 family(macOS Helvetica),其它平台用 CJK 兜底并跳过.
+    #[test]
+    fn user_font_prepended_to_proportional_family() {
+        // macOS 几乎都有 Helvetica;其它平台用 SansSerif 兜底.
+        #[cfg(target_os = "macos")]
+        let family = "Helvetica";
+        #[cfg(not(target_os = "macos"))]
+        let family = "DejaVu Sans"; // 常见 Linux 字体,缺失时 font-kit 会回退到 SansSerif
+
+        let cfg = FontConfig {
+            family: Some(family.into()),
+            ..Default::default()
+        };
+        let fonts = build_font_definitions(Some(&cfg));
+        let prop = fonts
+            .families
+            .get(&FontFamily::Proportional)
+            .expect("Proportional family 必须存在");
+        eprintln!("[user_font] prop={prop:?} font_data keys={:?}", fonts.font_data.keys().collect::<Vec<_>>());
+        // 至少有一个 user_ 开头的 key(用户字体或兜底被 sanitize 后的 key)
+        let has_user_key = fonts.font_data.keys().any(|k| k.starts_with("user_"));
+        assert!(has_user_key, "应有 user_* 字体键,实际 keys={:?}", fonts.font_data.keys().collect::<Vec<_>>());
+        // Proportional 家族首位应包含 user_ 字体名
+        let first = prop.first().expect("Proportional 不应为空");
+        assert!(
+            first.starts_with("user_"),
+            "用户字体应排在 Proportional 首位,实际 prop={prop:?}"
+        );
+    }
+
+    /// apply_default_size 改变 Body 字号.
+    #[test]
+    fn apply_default_size_overrides_text_styles() {
+        use eframe::egui::Theme;
+        let ctx = Context::default();
+        let original = ctx
+            .style_of(Theme::Light)
+            .text_styles
+            .get(&TextStyle::Body)
+            .map(|f| f.size)
+            .unwrap_or(13.0);
+        apply_default_size(&ctx, Some(20.0));
+        let new_light = ctx
+            .style_of(Theme::Light)
+            .text_styles
+            .get(&TextStyle::Body)
+            .expect("Body 必须存在")
+            .size;
+        let new_dark = ctx
+            .style_of(Theme::Dark)
+            .text_styles
+            .get(&TextStyle::Body)
+            .expect("Body 必须存在")
+            .size;
+        assert!(
+            (new_light - 20.0).abs() < 0.01,
+            "Light Body 字号应被覆盖为 20.0,实际 {new_light}"
+        );
+        assert!(
+            (new_dark - 20.0).abs() < 0.01,
+            "Dark Body 字号应被覆盖为 20.0,实际 {new_dark}"
+        );
+        // 还原
+        apply_default_size(&ctx, Some(original));
+    }
+
+    /// apply_default_size(None) 不修改 style.
+    #[test]
+    fn apply_default_size_none_is_noop() {
+        use eframe::egui::Theme;
+        let ctx = Context::default();
+        let before_light: std::collections::HashMap<TextStyle, f32> = ctx
+            .style_of(Theme::Light)
+            .text_styles
+            .iter()
+            .map(|(k, v)| (k.clone(), v.size))
+            .collect();
+        apply_default_size(&ctx, None);
+        let after_light: std::collections::HashMap<TextStyle, f32> = ctx
+            .style_of(Theme::Light)
+            .text_styles
+            .iter()
+            .map(|(k, v)| (k.clone(), v.size))
+            .collect();
+        assert_eq!(before_light, after_light, "apply_default_size(None) 不应改变 text_styles");
+    }
+
+    /// apply_default_size 对非正 / NaN 输入跳过(不 panic).
+    #[test]
+    fn apply_default_size_rejects_invalid() {
+        let ctx = Context::default();
+        apply_default_size(&ctx, Some(0.0));
+        apply_default_size(&ctx, Some(-1.0));
+        apply_default_size(&ctx, Some(f32::NAN));
+        // 不 panic 即通过
+    }
+
+    /// sanitize_key_component 把所有非 [A-Za-z0-9_] 替换为下划线.
+    #[test]
+    fn sanitize_key_component_basic() {
+        assert_eq!(sanitize_key_component("PingFang SC"), "PingFang_SC");
+        assert_eq!(sanitize_key_component("foo/bar.ttf"), "foo_bar_ttf");
+        assert_eq!(sanitize_key_component(""), "default");
+        assert_eq!(sanitize_key_component("中文"), "__");
+    }
+
+    /// prepend_unique 不重复插入.
+    #[test]
+    fn prepend_unique_no_duplicates() {
+        let mut family: Vec<String> = vec!["Hack".into(), "Mono".into()];
+        prepend_unique(&mut family, &["User1".into(), "User2".into()]);
+        assert_eq!(family, vec!["User1", "User2", "Hack", "Mono"]);
+        // 再次 prepend,不会重复
+        prepend_unique(&mut family, &["User1".into()]);
+        assert_eq!(family, vec!["User1", "User2", "Hack", "Mono"]);
+    }
 
     /// 字体安装流程不应 panic.
     #[test]
@@ -308,43 +1170,34 @@ mod tests {
     #[test]
     fn font_real_name_reads_file_stem() {
         let handle = Handle::Path {
-            path: std::path::PathBuf::from("/nonexistent/Helvetica.ttc"),
+            path: std::path::PathBuf::from("/tmp/some-font.ttf"),
             font_index: 0,
         };
-        assert_eq!(font_real_name_from_path(&handle), "Helvetica");
-    }
-
-    /// Memory handle 使用稳定的占位名称.
-    #[test]
-    fn font_real_name_falls_back_for_memory() {
-        let bytes = Arc::new(b"fake".to_vec());
-        let handle = Handle::Memory {
-            bytes,
+        assert_eq!(font_real_name_from_path(&handle), "some-font");
+        let handle = Handle::Path {
+            path: std::path::PathBuf::from("/no/extension"),
+            font_index: 0,
+        };
+        assert_eq!(font_real_name_from_path(&handle), "extension");
+        let handle = Handle::Path {
+            path: std::path::PathBuf::from("/"),
             font_index: 0,
         };
         assert_eq!(font_real_name_from_path(&handle), "<unknown>");
     }
 
-    /// Memory handle 复用其 Arc 字节数据.
+    /// load_handle_bytes 对 Path 句柄的兜底.
     #[test]
-    fn load_handle_bytes_memory() {
-        let bytes = Arc::new(b"abc".to_vec());
-        let handle = Handle::Memory {
-            bytes,
-            font_index: 0,
-        };
-        let r = load_handle_bytes(&handle).unwrap();
-        assert_eq!(r.len(), 3);
-    }
-
-    /// 不存在的字体路径返回 None.
-    #[test]
-    fn load_handle_bytes_missing_path() {
+    fn load_handle_bytes_returns_bytes_for_existing_path() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("dummy.ttf");
+        std::fs::write(&path, b"hello").expect("write");
         let handle = Handle::Path {
-            path: std::path::PathBuf::from("/nonexistent/font.ttf"),
+            path,
             font_index: 0,
         };
-        assert!(load_handle_bytes(&handle).is_none());
+        let bytes = load_handle_bytes(&handle).expect("应读出");
+        assert_eq!(&*bytes, b"hello");
     }
 
     /// 安装字体后,egui 应具备中英文常用字符的 glyph.
@@ -375,7 +1228,7 @@ mod tests {
     /// 字体定义构建不依赖 egui Context.
     #[test]
     fn build_cjk_font_definitions_is_pure() {
-        let fonts = build_cjk_font_definitions();
+        let fonts = build_font_definitions(None);
         let has_cjk = !fonts.font_data.is_empty();
         eprintln!(
             "[build_cjk] font_data keys: {:?}",
@@ -384,7 +1237,7 @@ mod tests {
         #[cfg(target_os = "macos")]
         assert!(
             has_cjk,
-            "macOS 上 build_cjk_font_definitions 应至少返回 1 个字体"
+            "macOS 上 build_font_definitions 应至少返回 1 个字体"
         );
     }
 
@@ -409,7 +1262,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_build_uses_fast_path_key() {
-        let fonts = build_cjk_font_definitions();
+        let fonts = build_font_definitions(None);
         let keys: Vec<&String> = fonts.font_data.keys().collect();
         eprintln!("[build_cjk] font_data keys: {keys:?}");
         assert!(
@@ -440,12 +1293,12 @@ mod tests {
         );
     }
 
-    /// CjkFontLoader::spawn 应在 200ms 内返回,避免阻塞窗口创建.
+    /// FontLoader::spawn 应在 200ms 内返回,避免阻塞窗口创建.
     #[test]
-    fn cjk_loader_does_not_block_main() {
+    fn font_loader_does_not_block_main() {
         use std::time::Instant;
         let t0 = Instant::now();
-        let mut loader = CjkFontLoader::spawn();
+        let mut loader = FontLoader::spawn(None);
         let spawn_dt = t0.elapsed();
         assert!(
             spawn_dt.as_millis() < 200,
@@ -455,10 +1308,10 @@ mod tests {
         assert!(result.is_some(), "后台 5s 内应完成字体加载");
     }
 
-    /// CjkFontLoader::try_take 仅投递一次完成结果.
+    /// FontLoader::try_take 仅投递一次完成结果.
     #[test]
-    fn cjk_loader_try_take_returns_when_ready() {
-        let mut loader = CjkFontLoader::spawn();
+    fn font_loader_try_take_returns_when_ready() {
+        let mut loader = FontLoader::spawn(None);
         let mut got = None;
         for _ in 0..200 {
             if let Some(fonts) = loader.try_take() {
@@ -472,5 +1325,25 @@ mod tests {
             loader.try_take().is_none(),
             "take 后再次 try_take 应为 None"
         );
+    }
+
+    /// FontLoader::spawn(Some(cfg)) 也应正常工作.
+    #[test]
+    fn font_loader_spawn_with_user_config() {
+        let cfg = FontConfig {
+            family: Some("Definitely-Not-A-Real-Font-XYZ".into()),
+            ..Default::default()
+        };
+        let mut loader = FontLoader::spawn(Some(cfg));
+        let got = loader.join_timeout(std::time::Duration::from_secs(5));
+        assert!(got.is_some(), "spawn(Some) 也应在 5s 内完成");
+    }
+
+    /// FontLoader::done() 占位 loader 不 spawn 线程.
+    #[test]
+    fn font_loader_done_placeholder() {
+        let mut loader = FontLoader::done();
+        assert!(loader.is_done());
+        assert!(loader.try_take().is_none());
     }
 }

@@ -21,5 +21,12 @@
       "path": "./schema.example.json"
     }
   ],
-  "lock_edits": false
+  "lock_edits": false,
+  "font": {
+    "family": "PingFang SC, Helvetica Neue, Helvetica, Arial, sans-serif",
+    "style": "normal",
+    "weight": 400,
+    "default_size": 14.0,
+    "default_color": "#222222"
+  }
 }

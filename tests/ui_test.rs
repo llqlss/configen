@@ -819,6 +819,7 @@ fn make_minimal_state(item: configen::schema::ConfigItem) -> configen::state::Ap
         repaint_interval_ms: None,
         configs: vec![item],
         groups: None,
+        font: None,
     })
 }
 
@@ -831,7 +832,7 @@ fn render_item_without_actions_does_not_panic() {
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let _ = ctx.run_ui(Default::default(), |ui| {
-        configen::ui::render_item(ui, &mut state, &mut stack, &item);
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None);
     });
     // 渲染后 memory 队列应为 None/空
     let pending: Option<Vec<(String, usize)>> = ctx.memory(|m| {
@@ -853,7 +854,7 @@ fn render_item_with_actions_renders_buttons_without_panic() {
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let _ = ctx.run_ui(Default::default(), |ui| {
-        configen::ui::render_item(ui, &mut state, &mut stack, &item);
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None);
     });
     // 单纯验证渲染成功;按钮的点击逻辑在 app 集成层验证
 }
@@ -868,7 +869,7 @@ fn render_item_with_actions_does_not_break_state() {
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let _ = ctx.run_ui(Default::default(), |ui| {
-        configen::ui::render_item(ui, &mut state, &mut stack, &item);
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None);
     });
     // state 默认值 "a" 应保持
     assert_eq!(
@@ -1036,7 +1037,7 @@ fn render_one_frame(
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let _ = ctx.run_ui(Default::default(), |ui| {
-        configen::ui::render_item(ui, state, undo, item);
+        configen::ui::render_item(ui, state, undo, item, None);
     });
 }
 
@@ -1056,6 +1057,7 @@ fn render_hidden_item_does_not_panic() {
         repaint_interval_ms: None,
         configs: vec![item.clone()],
         groups: None,
+        font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
@@ -1078,6 +1080,7 @@ fn render_disabled_item_still_paints_but_blocks_interaction() {
         repaint_interval_ms: None,
         configs: vec![item.clone()],
         groups: None,
+        font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
@@ -1106,6 +1109,7 @@ fn render_with_preset_card_does_not_panic() {
         repaint_interval_ms: None,
         configs: vec![item.clone()],
         groups: None,
+        font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
@@ -1130,6 +1134,7 @@ fn render_with_accent_and_emphasis_does_not_panic() {
         repaint_interval_ms: None,
         configs: vec![item.clone()],
         groups: None,
+        font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
@@ -1160,13 +1165,14 @@ fn render_group_with_collapsible_items_does_not_panic() {
         repaint_interval_ms: None,
         configs: vec![],
         groups: Some(vec![group.clone()]),
+        font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let _ = ctx.run_ui(Default::default(), |ui| {
-        configen::ui::render_group(ui, &mut state, &mut undo, &group);
+        configen::ui::render_group(ui, &mut state, &mut undo, &group, None);
     });
 }
 
@@ -1196,13 +1202,14 @@ fn render_non_collapsible_group_does_not_panic() {
         repaint_interval_ms: None,
         configs: vec![],
         groups: Some(vec![group.clone()]),
+        font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let _ = ctx.run_ui(Default::default(), |ui| {
-        configen::ui::render_group(ui, &mut state, &mut undo, &group);
+        configen::ui::render_group(ui, &mut state, &mut undo, &group, None);
     });
 }
 
@@ -1221,6 +1228,7 @@ fn render_item_with_prefix_suffix_does_not_panic() {
         repaint_interval_ms: None,
         configs: vec![item.clone()],
         groups: None,
+        font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
@@ -1243,6 +1251,7 @@ fn render_item_with_description_does_not_panic() {
         repaint_interval_ms: None,
         configs: vec![item.clone()],
         groups: None,
+        font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
@@ -1263,6 +1272,7 @@ fn render_item_with_divider_above_does_not_panic() {
         repaint_interval_ms: None,
         configs: vec![item.clone()],
         groups: None,
+        font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
@@ -1283,6 +1293,7 @@ fn render_item_with_preset_pill_does_not_panic() {
         repaint_interval_ms: None,
         configs: vec![item.clone()],
         groups: None,
+        font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
@@ -1303,6 +1314,7 @@ fn render_item_with_preset_outlined_does_not_panic() {
         repaint_interval_ms: None,
         configs: vec![item.clone()],
         groups: None,
+        font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
@@ -1345,6 +1357,7 @@ fn render_item_with_emphasis_weak_uses_weak_color() {
         repaint_interval_ms: None,
         configs: vec![item.clone()],
         groups: None,
+        font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
@@ -1367,6 +1380,7 @@ fn render_integer_with_range_does_not_panic() {
         repaint_interval_ms: None,
         configs: vec![item.clone()],
         groups: None,
+        font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
@@ -1389,6 +1403,7 @@ fn render_number_with_range_does_not_panic() {
         repaint_interval_ms: None,
         configs: vec![item.clone()],
         groups: None,
+        font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
@@ -1410,6 +1425,7 @@ fn render_string_with_placeholder_does_not_panic() {
         repaint_interval_ms: None,
         configs: vec![item.clone()],
         groups: None,
+        font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
@@ -1433,6 +1449,7 @@ fn render_multiline_string_with_placeholder_does_not_panic() {
         repaint_interval_ms: None,
         configs: vec![item.clone()],
         groups: None,
+        font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
@@ -1468,6 +1485,7 @@ fn render_enum_with_radio_style_does_not_panic() {
         repaint_interval_ms: None,
         configs: vec![item.clone()],
         groups: None,
+        font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
@@ -1489,6 +1507,7 @@ fn render_enum_with_segmented_style_does_not_panic() {
         repaint_interval_ms: None,
         configs: vec![item.clone()],
         groups: None,
+        font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
@@ -1510,6 +1529,7 @@ fn render_enum_with_unknown_choices_style_falls_back_to_dropdown() {
         repaint_interval_ms: None,
         configs: vec![item.clone()],
         groups: None,
+        font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
@@ -1536,6 +1556,7 @@ fn render_long_label_with_multiline_label_does_not_panic() {
         repaint_interval_ms: None,
         configs: vec![item.clone()],
         groups: None,
+        font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
@@ -1565,6 +1586,7 @@ fn render_accent_position_left_right_top_bottom_does_not_panic() {
             repaint_interval_ms: None,
             configs: vec![item.clone()],
             groups: None,
+        font: None,
         };
         let mut state = configen::state::AppState::from_schema(&schema);
         let mut undo = configen::state::UndoStack::new();
@@ -1588,6 +1610,7 @@ fn render_hover_background_does_not_panic() {
         repaint_interval_ms: None,
         configs: vec![item.clone()],
         groups: None,
+        font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();

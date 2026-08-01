@@ -45,6 +45,7 @@ pub fn render_item(
     state: &mut AppState,
     undo_stack: &mut UndoStack,
     item: &ConfigItem,
+    label_color_fallback: Option<egui::Color32>,
 ) {
     if item.hidden {
         return;
@@ -94,13 +95,13 @@ pub fn render_item(
                         }
                         // 主体:label + 控件 + actions(按 align 决定整行的位置)
                         render_with_align(ui, align, |ui| {
-                            labelled_with_key(ui, item);
+                            labelled_with_key(ui, item, label_color_fallback);
                             match item.r#type {
-                                ConfigType::Boolean => render_bool(ui, state, undo_stack, item),
-                                ConfigType::StringEnum => render_enum(ui, state, undo_stack, item),
-                                ConfigType::Number => render_number(ui, state, undo_stack, item),
-                                ConfigType::Integer => render_integer(ui, state, undo_stack, item),
-                                ConfigType::String => render_string(ui, state, undo_stack, item),
+                                ConfigType::Boolean => render_bool(ui, state, undo_stack, item, label_color_fallback),
+                                ConfigType::StringEnum => render_enum(ui, state, undo_stack, item, label_color_fallback),
+                                ConfigType::Number => render_number(ui, state, undo_stack, item, label_color_fallback),
+                                ConfigType::Integer => render_integer(ui, state, undo_stack, item, label_color_fallback),
+                                ConfigType::String => render_string(ui, state, undo_stack, item, label_color_fallback),
                             }
                             render_actions(ui, item);
                         });
@@ -115,13 +116,13 @@ pub fn render_item(
                             render_accent_bar(ui, accent_color, accent_width, true);
                         }
                         render_with_align(ui, align, |ui| {
-                            labelled_with_key(ui, item);
+                            labelled_with_key(ui, item, label_color_fallback);
                             match item.r#type {
-                                ConfigType::Boolean => render_bool(ui, state, undo_stack, item),
-                                ConfigType::StringEnum => render_enum(ui, state, undo_stack, item),
-                                ConfigType::Number => render_number(ui, state, undo_stack, item),
-                                ConfigType::Integer => render_integer(ui, state, undo_stack, item),
-                                ConfigType::String => render_string(ui, state, undo_stack, item),
+                                ConfigType::Boolean => render_bool(ui, state, undo_stack, item, label_color_fallback),
+                                ConfigType::StringEnum => render_enum(ui, state, undo_stack, item, label_color_fallback),
+                                ConfigType::Number => render_number(ui, state, undo_stack, item, label_color_fallback),
+                                ConfigType::Integer => render_integer(ui, state, undo_stack, item, label_color_fallback),
+                                ConfigType::String => render_string(ui, state, undo_stack, item, label_color_fallback),
                             }
                             render_actions(ui, item);
                         });
@@ -248,6 +249,7 @@ pub fn render_group(
     state: &mut AppState,
     undo_stack: &mut UndoStack,
     group: &ConfigGroup,
+    label_color_fallback: Option<egui::Color32>,
 ) {
     let resolved = resolve_group_style(group);
     let frame = build_group_frame(resolved);
@@ -279,7 +281,7 @@ pub fn render_group(
                     if let Some(desc) = group.description.as_deref() {
                         ui.weak(desc);
                     }
-                    render_group_items(ui, state, undo_stack, group, accent_color, accent_width);
+                    render_group_items(ui, state, undo_stack, group, accent_color, accent_width, label_color_fallback);
                 });
         } else {
             // 不可折叠:仅显示标题 + 直接列出 items
@@ -295,7 +297,7 @@ pub fn render_group(
             if let Some(desc) = group.description.as_deref() {
                 ui.weak(desc);
             }
-            render_group_items(ui, state, undo_stack, group, accent_color, accent_width);
+            render_group_items(ui, state, undo_stack, group, accent_color, accent_width, label_color_fallback);
         }
     });
     let _ = group_response;
@@ -308,6 +310,7 @@ fn render_group_items(
     group: &ConfigGroup,
     _accent_color: Option<egui::Color32>,
     _accent_width: f32,
+    label_color_fallback: Option<egui::Color32>,
 ) {
     for item in &group.items {
         if item.hidden {
@@ -316,10 +319,10 @@ fn render_group_items(
         if item.disabled {
             ui.scope(|ui| {
                 ui.disable();
-                render_item(ui, state, undo_stack, item);
+                render_item(ui, state, undo_stack, item, label_color_fallback);
             });
         } else {
-            render_item(ui, state, undo_stack, item);
+            render_item(ui, state, undo_stack, item, label_color_fallback);
         }
         // Below divider 在 item 后画,保持与顶层循环一致.
         render_post_divider(ui, item);
@@ -449,14 +452,19 @@ pub fn apply_size_to_style(style: &mut egui::Style, sz: f32) {
 /// 应用 schema 配置的 size(label 字号)、color(label 文字色)、emphasis(字号微调).
 /// `prefix` / `suffix` 在 label 前后追加装饰文本(用空格分隔).
 /// tooltip 字段可覆盖默认的 "key: <key>" 文本;空字符串关闭 hover.
-fn labelled_with_key(ui: &mut Ui, item: &ConfigItem) {
+fn labelled_with_key(
+    ui: &mut Ui,
+    item: &ConfigItem,
+    label_color_fallback: Option<egui::Color32>,
+) {
     let composed = item.composed_label();
     let mut text = egui::RichText::new(&composed);
-    if let Some(c) = item.label_color() {
+    if let Some(c) = item.label_color(label_color_fallback) {
         text = text.color(c);
     }
     // emphasis=weak 时把颜色降级为主题弱化色,视觉上轻于周围字段.
-    if matches!(item.emphasis_kind(), crate::schema::Emphasis::Weak) && item.label_color().is_none()
+    if matches!(item.emphasis_kind(), crate::schema::Emphasis::Weak)
+        && item.label_color(label_color_fallback).is_none()
     {
         text = text.weak();
     }
@@ -524,13 +532,14 @@ fn attach_reset_menu(
     });
 }
 
-fn render_bool(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
+fn render_bool(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem, label_color_fallback: Option<egui::Color32>) {
     let mut b = state
         .get(&item.key)
         .and_then(Value::as_bool)
         .unwrap_or(false);
     // label 在左,checkbox 在右,与其他类型保持一致
     // (Checkbox widget 自带的 label 画在勾选框右侧,破坏布局对齐)
+    labelled_with_key(ui, item, label_color_fallback);
     let resp = ui.checkbox(&mut b, "");
     if resp.changed() {
         state.set_with_undo(undo_stack, &item.key, Value::Bool(b));
@@ -538,7 +547,7 @@ fn render_bool(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, it
     attach_reset_menu(&resp, state, undo_stack, item);
 }
 
-fn render_enum(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
+fn render_enum(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem, label_color_fallback: Option<egui::Color32>) {
     let options = item.options.clone().unwrap_or_default();
     let prev = state
         .get(&item.key)
@@ -546,6 +555,8 @@ fn render_enum(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, it
         .unwrap_or("")
         .to_string();
     let mut cur = prev.clone();
+
+    labelled_with_key(ui, item, label_color_fallback);
 
     let style = item.choices_style_kind();
     match style {
@@ -601,9 +612,10 @@ fn render_enum(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, it
     }
 }
 
-fn render_number(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
+fn render_number(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem, label_color_fallback: Option<egui::Color32>) {
     let prev = state.get(&item.key).and_then(Value::as_f64).unwrap_or(0.0);
     let mut f = prev;
+    labelled_with_key(ui, item, label_color_fallback);
     let mut dv = DragValue::new(&mut f);
     if let Some(min) = item.range_min() {
         dv = dv.range(min..=item.range_max().unwrap_or(f64::INFINITY));
@@ -625,9 +637,11 @@ fn render_integer(
     state: &mut AppState,
     undo_stack: &mut UndoStack,
     item: &ConfigItem,
+    label_color_fallback: Option<egui::Color32>,
 ) {
     let prev = state.get(&item.key).and_then(Value::as_i64).unwrap_or(0);
     let mut i = prev;
+    labelled_with_key(ui, item, label_color_fallback);
     let mut dv = DragValue::new(&mut i);
     if let Some(min) = item.range_min() {
         dv = dv.range(min..=item.range_max().unwrap_or(f64::INFINITY));
@@ -644,13 +658,15 @@ fn render_integer(
     attach_reset_menu(&resp, state, undo_stack, item);
 }
 
-fn render_string(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
+fn render_string(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem, label_color_fallback: Option<egui::Color32>) {
     let mut s = state
         .get(&item.key)
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
     let prev = s.clone();
+    labelled_with_key(ui, item, label_color_fallback);
+    // 左侧 label 已说明字段含义,因此 TextEdit 不重复显示 placeholder.
     // text_width:
     //   - None(缺省)→ f32::INFINITY(占满行内剩余空间,响应式跟随窗口宽度).
     //   - Some(0.0) → 紧贴文字(最小宽度)

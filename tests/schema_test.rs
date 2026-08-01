@@ -1272,7 +1272,7 @@ fn parse_size_and_color_optional() {
     assert_eq!(s.configs[0].size, None);
     assert_eq!(s.configs[0].color, None);
     assert_eq!(s.configs[0].label_font_size(), None);
-    assert_eq!(s.configs[0].label_color(), None);
+    assert_eq!(s.configs[0].label_color(None), None);
 }
 
 #[test]
@@ -1297,16 +1297,16 @@ fn parse_color_named() {
         ]
     }"#;
     let s = configen::schema::parse_schema(raw);
-    assert!(s.configs[0].label_color().is_some());
-    assert!(s.configs[1].label_color().is_some());
-    assert!(s.configs[2].label_color().is_some());
+    assert!(s.configs[0].label_color(None).is_some());
+    assert!(s.configs[1].label_color(None).is_some());
+    assert!(s.configs[2].label_color(None).is_some());
     let raw2 = r#"{
         "configs": [
             {"key":"k","label":"L","type":"boolean","default":true,"color":"RED"}
         ]
     }"#;
     let s2 = configen::schema::parse_schema(raw2);
-    assert!(s2.configs[0].label_color().is_some(), "大写也解析");
+    assert!(s2.configs[0].label_color(None).is_some(), "大写也解析");
 }
 
 #[test]
@@ -1317,7 +1317,7 @@ fn parse_color_hex_full() {
         "#FF8040"
     );
     let s = configen::schema::parse_schema(&raw);
-    let c = s.configs[0].label_color().unwrap();
+    let c = s.configs[0].label_color(None).unwrap();
     assert_eq!(c.to_tuple(), (255, 128, 64, 255));
 }
 
@@ -1328,7 +1328,7 @@ fn parse_color_hex_short() {
         "#f80"
     );
     let s = configen::schema::parse_schema(&raw);
-    let c = s.configs[0].label_color().unwrap();
+    let c = s.configs[0].label_color(None).unwrap();
     assert_eq!(c.to_tuple(), (255, 136, 0, 255));
 }
 
@@ -1339,7 +1339,7 @@ fn parse_color_no_hash_prefix() {
         "FF8040"
     );
     let s = configen::schema::parse_schema(&raw);
-    assert!(s.configs[0].label_color().is_some());
+    assert!(s.configs[0].label_color(None).is_some());
 }
 
 #[test]
@@ -1350,7 +1350,7 @@ fn parse_color_invalid_returns_none() {
         ]
     }"#;
     let s = configen::schema::parse_schema(raw);
-    assert_eq!(s.configs[0].label_color(), None);
+    assert_eq!(s.configs[0].label_color(None), None);
 }
 
 #[test]
@@ -1362,7 +1362,7 @@ fn config_item_builder_with_size_color() {
     assert_eq!(item.size, Some(18.0));
     assert_eq!(item.color.as_deref(), Some("red"));
     assert_eq!(item.label_font_size(), Some(18.0));
-    assert!(item.label_color().is_some());
+    assert!(item.label_color(None).is_some());
 }
 
 // ============================================================================

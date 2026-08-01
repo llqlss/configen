@@ -110,7 +110,7 @@ fn manifest_roundtrip_preserves_entries() {
         title: None,
         theme: None,
         repaint_interval_ms: None,
-    };
+        font: None,};
     save_manifest(&m, &path).unwrap();
 
     // 2. 加载回来,字段一一对应
@@ -569,7 +569,7 @@ fn remove_schema_from_manifest_locked_does_not_modify_state() {
         title: None,
         theme: None,
         repaint_interval_ms: None,
-    };
+        font: None,};
 
     let before: Vec<String> = app.manifest.schemas.iter().map(|e| e.id.clone()).collect();
     app.remove_schema_from_manifest("alpha");
@@ -609,7 +609,7 @@ fn remove_schema_from_manifest_unlocked_removes_entry() {
         title: None,
         theme: None,
         repaint_interval_ms: None,
-    };
+        font: None,};
 
     // 旁路 save_manifest:write 到一个隔离的临时路径上以避免污染用户 home.
     // 这里直接构造 entry 测 *逻辑*,不让函数落盘 — 它走到 save_manifest 之前已经 retain.
@@ -643,7 +643,7 @@ fn add_schema_via_dialog_locked_does_not_modify_manifest() {
         title: None,
         theme: None,
         repaint_interval_ms: None,
-    };
+        font: None,};
 
     // 调用应在 lock 守卫处立即返回,不打开文件对话框,不修改 schemas.
     app.add_schema_via_dialog();
@@ -670,7 +670,7 @@ fn manifest_lock_edits_persists_through_disk_roundtrip() {
         title: None,
         theme: None,
         repaint_interval_ms: None,
-    };
+        font: None,};
     save_manifest(&m, &path).unwrap();
 
     let raw = fs::read_to_string(&path).unwrap();
@@ -735,6 +735,7 @@ fn make_manifest_with_two_schemas() -> Manifest {
         title: None,
         theme: None,
         repaint_interval_ms: None,
+        font: None,
     }
 }
 
@@ -933,7 +934,7 @@ fn reload_schema_from_disk_queues_command_if_size_changed() {
         title: None,
         theme: None,
         repaint_interval_ms: None,
-    };
+        font: None,};
     app.ensure_session("reload-me").unwrap();
     app.open_tabs.clear();
     app.sessions.shift_remove("legacy");
@@ -1036,7 +1037,7 @@ fn manifest_overrides_title_when_present() {
         title: Some("工作区标题".into()),
         theme: None,
         repaint_interval_ms: None,
-    };
+        font: None,};
     assert_eq!(
         effective_title_with_manifest(Some(&m), &schema),
         "工作区标题"
@@ -1050,7 +1051,7 @@ fn manifest_overrides_title_when_present() {
         title: None,
         theme: None,
         repaint_interval_ms: None,
-    };
+        font: None,};
     assert_eq!(
         effective_title_with_manifest(Some(&m), &schema),
         "Schema标题"
@@ -1069,7 +1070,7 @@ fn manifest_overrides_title_when_present() {
         title: None,
         theme: None,
         repaint_interval_ms: None,
-    };
+        font: None,};
     assert_eq!(effective_title_with_manifest(Some(&m), &empty), "Configen");
 }
 
@@ -1085,7 +1086,7 @@ fn manifest_overrides_theme_when_present() {
         title: None,
         theme: Some("dark".into()),
         repaint_interval_ms: None,
-    };
+        font: None,};
     assert!(theme_is_dark_with_manifest(Some(&m_dark), &schema));
 
     let m_light = Manifest {
@@ -1095,7 +1096,7 @@ fn manifest_overrides_theme_when_present() {
         title: None,
         theme: Some("light".into()),
         repaint_interval_ms: None,
-    };
+        font: None,};
     assert!(!theme_is_dark_with_manifest(Some(&m_light), &schema));
     assert!(!theme_is_dark_with_manifest(None, &schema));
 
@@ -1111,7 +1112,7 @@ fn manifest_overrides_theme_when_present() {
         title: None,
         theme: Some("night".into()),
         repaint_interval_ms: None,
-    };
+        font: None,};
     assert!(
         theme_is_dark_with_manifest(Some(&m_night), &schema),
         "manifest.theme=night + schema.theme=light → true(深色)"
@@ -1139,7 +1140,7 @@ fn manifest_overrides_repaint_interval_when_present() {
         title: None,
         theme: None,
         repaint_interval_ms: Some(200),
-    };
+        font: None,};
     assert_eq!(
         effective_repaint_with_manifest(Some(&m), &schema),
         Some(std::time::Duration::from_millis(200))
@@ -1151,7 +1152,7 @@ fn manifest_overrides_repaint_interval_when_present() {
         title: None,
         theme: None,
         repaint_interval_ms: None,
-    };
+        font: None,};
     assert_eq!(
         effective_repaint_with_manifest(Some(&m_none), &schema),
         Some(std::time::Duration::from_millis(1000))
@@ -1169,7 +1170,7 @@ fn manifest_three_fields_round_trip() {
         title: Some("工作区 A".into()),
         theme: Some("dark".into()),
         repaint_interval_ms: Some(750),
-    };
+        font: None,};
     let s = serde_json::to_string(&m).expect("serialize");
     let back: Manifest = serde_json::from_str(&s).expect("deserialize");
     assert_eq!(m, back);

@@ -12,6 +12,14 @@
     "reload_policy": "on_change"
   },
   "theme": "light",
+  "font": {
+    "family": "PingFang SC, Helvetica Neue, Helvetica, Arial, sans-serif",
+    "style": "normal",
+    "weight": 400,
+    "default_size": 14.0,
+    "default_color": "#333333",
+    "face": "Regular"
+  },
   "ui": {
     "hide_open_button": false,
     "hide_schema_path": false,
