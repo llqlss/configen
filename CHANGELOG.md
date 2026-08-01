@@ -27,6 +27,7 @@
 - **新增** v0.0.11:`actions_align` (`left` / `right`) 命令按钮可排在控件左侧或右侧
 - **新增** v0.0.11:`ConfigGroup.empty_message` 空 group 占位提示
 - **新增** v0.0.11:`accented` preset (浅色卡片 + 圆角 + 宽 padding,搭配 `accent` 一行拿到视觉强调)
+- **新增** v0.0.12:数值字段 `format` (`raw` / `hex` / `bytes` / `si_bytes` / `duration_seconds` / `duration_ms` / `percentage` / `seconds`),UI 上 DragValue 旁边显示人类可读 hint(如 `5 MB`、`1h30m15s`),**不影响输出文件的值**
 
 - **9 种 preset** 快速样式:
   - `card` / `flat` / `underlined` / `bordered` / `minimal`

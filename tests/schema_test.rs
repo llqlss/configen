@@ -7,7 +7,7 @@ fn default_schema_is_valid() {
     // 新样式字段(prefix/suffix color/size、description color/size、
     // divider_style/color/width、actions_align、accented preset).
     let s = default_schema();
-    assert_eq!(s.configs.len(), 12);
+    assert_eq!(s.configs.len(), 13);
     for item in &s.configs {
         assert!(validate_item(item).is_ok(), "项 {:?} 校验失败", item.key);
     }
@@ -104,6 +104,7 @@ fn reject_number_with_string_default() {
         min: None,
         max: None,
         step: None,
+        format: None,
         placeholder: None,
         pattern: None,
         choices_style: None,
@@ -161,6 +162,7 @@ fn accept_number_finite() {
         min: None,
         max: None,
         step: None,
+        format: None,
         placeholder: None,
         pattern: None,
         choices_style: None,
@@ -339,6 +341,7 @@ fn empty_key_returns_empty_key_error() {
         min: None,
         max: None,
         step: None,
+        format: None,
         placeholder: None,
         pattern: None,
         choices_style: None,
@@ -397,6 +400,7 @@ fn type_mismatch_returns_error() {
         min: None,
         max: None,
         step: None,
+        format: None,
         placeholder: None,
         pattern: None,
         choices_style: None,
@@ -458,6 +462,7 @@ fn string_enum_missing_options_errors() {
         min: None,
         max: None,
         step: None,
+        format: None,
         placeholder: None,
         pattern: None,
         choices_style: None,
@@ -519,6 +524,7 @@ fn string_enum_duplicate_options_errors() {
         min: None,
         max: None,
         step: None,
+        format: None,
         placeholder: None,
         pattern: None,
         choices_style: None,
@@ -577,6 +583,7 @@ fn string_enum_default_not_in_options_errors() {
         min: None,
         max: None,
         step: None,
+        format: None,
         placeholder: None,
         pattern: None,
         choices_style: None,
@@ -821,6 +828,7 @@ fn boolean_default_false_is_distinct_from_missing() {
         min: None,
         max: None,
         step: None,
+        format: None,
         placeholder: None,
         pattern: None,
         choices_style: None,
@@ -2504,4 +2512,162 @@ fn old_schema_round_trip_unaffected_by_new_fields() {
     let s = parse_schema(raw);
     let item = &s.configs[0];
     let _resolved = configen::schema::resolve_item_style(item);
+}
+
+// ============================================================================
+// v0.0.12 number/integer format 字段
+// ============================================================================
+
+#[test]
+fn deserializes_format_field_with_default_none() {
+    let raw = "{\"configs\":[{\"key\":\"k\",\"label\":\"K\",\"type\":\"integer\",\"default\":42}]}";
+    let s = parse_schema(raw);
+    assert_eq!(s.configs[0].format, None);
+}
+
+#[test]
+fn deserializes_format_field_explicit() {
+    let raw = "{\"configs\":[{\"key\":\"k\",\"label\":\"K\",\"type\":\"integer\",\"default\":42,\"format\":\"hex\"}]}";
+    let s = parse_schema(raw);
+    assert_eq!(s.configs[0].format.as_deref(), Some("hex"));
+}
+
+#[test]
+fn format_kind_resolves_all_known_and_falls_back_on_unknown() {
+    use configen::schema::NumberFormat;
+    let mut item = ConfigItem::new("k", "K", ConfigType::Integer, serde_json::json!(0));
+    assert_eq!(item.format_kind(), NumberFormat::Raw, "None -> Raw");
+    for (s, expected) in [
+        ("raw", NumberFormat::Raw),
+        ("hex", NumberFormat::Hex),
+        ("bytes", NumberFormat::Bytes),
+        ("si_bytes", NumberFormat::SiBytes),
+        ("duration_seconds", NumberFormat::DurationSeconds),
+        ("duration", NumberFormat::DurationSeconds),
+        ("duration_ms", NumberFormat::DurationMs),
+        ("percentage", NumberFormat::Percentage),
+        ("percent", NumberFormat::Percentage),
+        ("seconds", NumberFormat::Seconds),
+        ("time", NumberFormat::Seconds),
+    ] {
+        item.format = Some(s.into());
+        assert_eq!(item.format_kind(), expected, "format = {s}");
+    }
+    item.format = Some("bogus".into());
+    assert_eq!(item.format_kind(), NumberFormat::Raw, "未知值 -> Raw");
+}
+
+#[test]
+fn number_format_display_bytes_binary_units() {
+    use configen::schema::{NumberFormat, number_format_display};
+    // bytes: 1024^n
+    assert_eq!(number_format_display(0.0, NumberFormat::Bytes), "0 B");
+    assert_eq!(number_format_display(512.0, NumberFormat::Bytes), "512 B");
+    assert_eq!(number_format_display(1024.0, NumberFormat::Bytes), "1 KB");
+    assert_eq!(
+        number_format_display(1536.0, NumberFormat::Bytes),
+        "1.50 KB"
+    );
+    assert_eq!(
+        number_format_display(1_048_576.0, NumberFormat::Bytes),
+        "1 MB"
+    );
+    assert_eq!(
+        number_format_display(5_242_880.0, NumberFormat::Bytes),
+        "5 MB"
+    );
+    assert_eq!(
+        number_format_display(1_073_741_824.0, NumberFormat::Bytes),
+        "1 GB"
+    );
+}
+
+#[test]
+fn number_format_display_bytes_si_units() {
+    use configen::schema::{NumberFormat, number_format_display};
+    // si_bytes: 1000^n
+    assert_eq!(number_format_display(1000.0, NumberFormat::SiBytes), "1 KB");
+    assert_eq!(
+        number_format_display(1_500_000.0, NumberFormat::SiBytes),
+        "1.50 MB"
+    );
+    assert_eq!(
+        number_format_display(1_000_000_000.0, NumberFormat::SiBytes),
+        "1 GB"
+    );
+}
+
+#[test]
+fn number_format_display_hex_handles_negative() {
+    use configen::schema::{NumberFormat, number_format_display};
+    assert_eq!(number_format_display(255.0, NumberFormat::Hex), "0xFF");
+    assert_eq!(number_format_display(4096.0, NumberFormat::Hex), "0x1000");
+    assert_eq!(number_format_display(-1.0, NumberFormat::Hex), "-0x1");
+}
+
+#[test]
+fn number_format_display_duration_humanizes() {
+    use configen::schema::{NumberFormat, number_format_display};
+    assert_eq!(
+        number_format_display(0.0, NumberFormat::DurationSeconds),
+        "0s"
+    );
+    assert_eq!(
+        number_format_display(45.0, NumberFormat::DurationSeconds),
+        "45s"
+    );
+    assert_eq!(
+        number_format_display(125.0, NumberFormat::DurationSeconds),
+        "2m5s"
+    );
+    assert_eq!(
+        number_format_display(3661.0, NumberFormat::DurationSeconds),
+        "1h1m1s"
+    );
+    // duration_ms: 1500 ms = 1.5 s
+    assert_eq!(
+        number_format_display(1500.0, NumberFormat::DurationMs),
+        "1.500s"
+    );
+    // duration_ms: <1ms 显示为 1ms (向上取整)
+    assert_eq!(number_format_display(0.5, NumberFormat::DurationMs), "1ms");
+}
+
+#[test]
+fn number_format_display_seconds_hms_format() {
+    use configen::schema::{NumberFormat, number_format_display};
+    assert_eq!(number_format_display(45.0, NumberFormat::Seconds), "0:45");
+    assert_eq!(number_format_display(125.0, NumberFormat::Seconds), "2:05");
+    assert_eq!(
+        number_format_display(3661.0, NumberFormat::Seconds),
+        "1:01:01"
+    );
+    assert_eq!(number_format_display(0.0, NumberFormat::Seconds), "0:00");
+}
+
+#[test]
+fn number_format_display_percentage_trims() {
+    use configen::schema::{NumberFormat, number_format_display};
+    assert_eq!(number_format_display(50.0, NumberFormat::Percentage), "50%");
+    assert_eq!(
+        number_format_display(33.3, NumberFormat::Percentage),
+        "33.3%"
+    );
+    assert_eq!(number_format_display(0.0, NumberFormat::Percentage), "0%");
+    assert_eq!(
+        number_format_display(100.0, NumberFormat::Percentage),
+        "100%"
+    );
+}
+
+#[test]
+fn number_format_display_raw_strips_trailing_zeros() {
+    use configen::schema::{NumberFormat, number_format_display};
+    assert_eq!(number_format_display(42.0, NumberFormat::Raw), "42");
+    assert_eq!(number_format_display(42.5, NumberFormat::Raw), "42.5");
+    assert_eq!(
+        number_format_display(42.123456789, NumberFormat::Raw),
+        "42.123457"
+    );
+    assert_eq!(number_format_display(-3.14, NumberFormat::Raw), "-3.14");
 }
