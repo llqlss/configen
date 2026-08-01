@@ -3,9 +3,11 @@ use configen::schema::*;
 #[test]
 fn default_schema_is_valid() {
     // 与 schema.example.json + 设计文档 §5.2 同步:5 种类型全覆盖 + window + output + title
-    // 增补了 5 个点号路径条目演示嵌套 JSON(server.* / network.tls.*).
+    // 增补了点号路径条目演示嵌套 JSON(server.* / network.tls.*)及 v0.0.11
+    // 新样式字段(prefix/suffix color/size、description color/size、
+    // divider_style/color/width、actions_align、accented preset).
     let s = default_schema();
-    assert_eq!(s.configs.len(), 10);
+    assert_eq!(s.configs.len(), 12);
     for item in &s.configs {
         assert!(validate_item(item).is_ok(), "项 {:?} 校验失败", item.key);
     }
@@ -106,6 +108,16 @@ fn reject_number_with_string_default() {
         pattern: None,
         choices_style: None,
         multiline_label: false,
+        description_color: None,
+        description_size: None,
+        prefix_color: None,
+        prefix_size: None,
+        suffix_color: None,
+        suffix_size: None,
+        divider_style: None,
+        divider_width: None,
+        divider_color: None,
+        actions_align: None,
     };
     assert!(validate_item(&item).is_err());
 }
@@ -153,6 +165,16 @@ fn accept_number_finite() {
         pattern: None,
         choices_style: None,
         multiline_label: false,
+        description_color: None,
+        description_size: None,
+        prefix_color: None,
+        prefix_size: None,
+        suffix_color: None,
+        suffix_size: None,
+        divider_style: None,
+        divider_width: None,
+        divider_color: None,
+        actions_align: None,
     };
     assert!(validate_item(&item).is_ok());
 }
@@ -321,6 +343,16 @@ fn empty_key_returns_empty_key_error() {
         pattern: None,
         choices_style: None,
         multiline_label: false,
+        description_color: None,
+        description_size: None,
+        prefix_color: None,
+        prefix_size: None,
+        suffix_color: None,
+        suffix_size: None,
+        divider_style: None,
+        divider_width: None,
+        divider_color: None,
+        actions_align: None,
     };
     assert_eq!(validate_item(&item), Err(ValidationError::EmptyKey));
 }
@@ -369,6 +401,16 @@ fn type_mismatch_returns_error() {
         pattern: None,
         choices_style: None,
         multiline_label: false,
+        description_color: None,
+        description_size: None,
+        prefix_color: None,
+        prefix_size: None,
+        suffix_color: None,
+        suffix_size: None,
+        divider_style: None,
+        divider_width: None,
+        divider_color: None,
+        actions_align: None,
     };
     assert!(matches!(
         validate_item(&item),
@@ -420,6 +462,16 @@ fn string_enum_missing_options_errors() {
         pattern: None,
         choices_style: None,
         multiline_label: false,
+        description_color: None,
+        description_size: None,
+        prefix_color: None,
+        prefix_size: None,
+        suffix_color: None,
+        suffix_size: None,
+        divider_style: None,
+        divider_width: None,
+        divider_color: None,
+        actions_align: None,
     };
     assert_eq!(
         validate_item(&item),
@@ -471,6 +523,16 @@ fn string_enum_duplicate_options_errors() {
         pattern: None,
         choices_style: None,
         multiline_label: false,
+        description_color: None,
+        description_size: None,
+        prefix_color: None,
+        prefix_size: None,
+        suffix_color: None,
+        suffix_size: None,
+        divider_style: None,
+        divider_width: None,
+        divider_color: None,
+        actions_align: None,
     };
     assert_eq!(validate_item(&item), Err(ValidationError::DuplicateOptions));
 }
@@ -519,6 +581,16 @@ fn string_enum_default_not_in_options_errors() {
         pattern: None,
         choices_style: None,
         multiline_label: false,
+        description_color: None,
+        description_size: None,
+        prefix_color: None,
+        prefix_size: None,
+        suffix_color: None,
+        suffix_size: None,
+        divider_style: None,
+        divider_width: None,
+        divider_color: None,
+        actions_align: None,
     };
     assert!(matches!(
         validate_item(&item),
@@ -753,6 +825,16 @@ fn boolean_default_false_is_distinct_from_missing() {
         pattern: None,
         choices_style: None,
         multiline_label: false,
+        description_color: None,
+        description_size: None,
+        prefix_color: None,
+        prefix_size: None,
+        suffix_color: None,
+        suffix_size: None,
+        divider_style: None,
+        divider_width: None,
+        divider_color: None,
+        actions_align: None,
     };
     assert!(validate_item(&item).is_ok());
 }
@@ -2252,4 +2334,174 @@ fn effective_repaint_interval_returns_duration() {
     );
     schema.repaint_interval_ms = None;
     assert_eq!(effective_repaint_interval(&schema), None);
+}
+
+// ============================================================================
+// 二级样式扩展(v0.0.11)字段解析 / helper 测试
+// ============================================================================
+
+#[test]
+fn deserializes_secondary_style_fields_with_defaults() {
+    // 老 schema 不带新字段 -> 所有 Option 字段默认 None.
+    let raw =
+        "{\"configs\":[{\"key\":\"k\",\"label\":\"K\",\"type\":\"boolean\",\"default\":true}]}";
+    let s = parse_schema(raw);
+    let item = &s.configs[0];
+    assert_eq!(item.description_color, None);
+    assert_eq!(item.description_size, None);
+    assert_eq!(item.prefix_color, None);
+    assert_eq!(item.prefix_size, None);
+    assert_eq!(item.suffix_color, None);
+    assert_eq!(item.suffix_size, None);
+    assert_eq!(item.divider_style, None);
+    assert_eq!(item.divider_width, None);
+    assert_eq!(item.divider_color, None);
+    assert_eq!(item.actions_align, None);
+}
+
+#[test]
+fn deserializes_explicit_secondary_style_fields() {
+    let raw = "{\"configs\":[{\"key\":\"k\",\"label\":\"K\",\"type\":\"boolean\",\"default\":true,\"description_color\":\"#0066CC\",\"description_size\":14.0,\"prefix_color\":\"red\",\"prefix_size\":16.0,\"suffix_color\":\"green\",\"suffix_size\":12.0,\"divider_style\":\"dashed\",\"divider_width\":2.0,\"divider_color\":\"#888888\",\"actions_align\":\"left\"}]}";
+    let s = parse_schema(raw);
+    let item = &s.configs[0];
+    assert_eq!(item.description_color.as_deref(), Some("#0066CC"));
+    assert_eq!(item.description_size, Some(14.0));
+    assert_eq!(item.prefix_color.as_deref(), Some("red"));
+    assert_eq!(item.prefix_size, Some(16.0));
+    assert_eq!(item.suffix_color.as_deref(), Some("green"));
+    assert_eq!(item.suffix_size, Some(12.0));
+    assert_eq!(item.divider_style.as_deref(), Some("dashed"));
+    assert_eq!(item.divider_width, Some(2.0));
+    assert_eq!(item.divider_color.as_deref(), Some("#888888"));
+    assert_eq!(item.actions_align.as_deref(), Some("left"));
+}
+
+#[test]
+fn config_group_deserializes_empty_message_with_default_none() {
+    let raw = "{\"configs\":[],\"groups\":[{\"key\":\"empty\",\"label\":\"空组\",\"items\":[]}]}";
+    let s = parse_schema(raw);
+    let g = &s.groups.as_ref().unwrap()[0];
+    assert_eq!(g.empty_message, None);
+}
+
+#[test]
+fn config_group_deserializes_empty_message_explicit() {
+    let raw = "{\"configs\":[],\"groups\":[{\"key\":\"empty\",\"label\":\"空组\",\"items\":[],\"empty_message\":\"该模块暂无配置项\"}]}";
+    let s = parse_schema(raw);
+    let g = &s.groups.as_ref().unwrap()[0];
+    assert_eq!(g.empty_message.as_deref(), Some("该模块暂无配置项"));
+}
+
+#[test]
+fn description_color_value_parses_hex_and_named() {
+    let mut item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true))
+        .with_description("hint");
+    item.description_color = Some("#0066CC".to_string());
+    let c = item.description_color_value().unwrap();
+    assert_eq!(c, egui::Color32::from_rgb(0x00, 0x66, 0xCC));
+    item.description_color = Some("red".to_string());
+    assert_eq!(
+        item.description_color_value().unwrap(),
+        egui::Color32::from_rgb(220, 80, 80)
+    );
+    item.description_color = Some("#nope".to_string());
+    assert_eq!(item.description_color_value(), None);
+}
+
+#[test]
+fn description_size_value_filters_non_positive() {
+    let mut item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true));
+    item.description_size = Some(0.0);
+    assert_eq!(item.description_size_value(), None);
+    item.description_size = Some(-3.0);
+    assert_eq!(item.description_size_value(), None);
+    item.description_size = Some(14.0);
+    assert_eq!(item.description_size_value(), Some(14.0));
+}
+
+#[test]
+fn divider_style_kind_resolves_known_and_falls_back_on_unknown() {
+    use configen::schema::DividerStyleKind;
+    let mut item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true));
+    item.divider_style = Some("solid".into());
+    assert_eq!(item.divider_style_kind(), DividerStyleKind::Solid);
+    item.divider_style = Some("dashed".into());
+    assert_eq!(item.divider_style_kind(), DividerStyleKind::Dashed);
+    item.divider_style = Some("thick".into());
+    assert_eq!(item.divider_style_kind(), DividerStyleKind::Thick);
+    item.divider_style = Some("double".into());
+    assert_eq!(item.divider_style_kind(), DividerStyleKind::Double);
+    item.divider_style = Some("dotted".into());
+    assert_eq!(item.divider_style_kind(), DividerStyleKind::Dotted);
+    item.divider_style = Some("wiggly".into());
+    assert_eq!(item.divider_style_kind(), DividerStyleKind::Solid);
+    item.divider_style = None;
+    assert_eq!(item.divider_style_kind(), DividerStyleKind::Solid);
+}
+
+#[test]
+fn resolve_divider_width_uses_explicit_when_positive() {
+    use configen::schema::{DividerStyleKind, resolve_divider_width};
+    assert_eq!(
+        resolve_divider_width(Some(5.0), DividerStyleKind::Solid),
+        5.0
+    );
+    assert_eq!(resolve_divider_width(None, DividerStyleKind::Solid), 1.0);
+    assert_eq!(resolve_divider_width(None, DividerStyleKind::Thick), 3.0);
+    assert_eq!(resolve_divider_width(None, DividerStyleKind::Dashed), 1.0);
+    // 显式给 0 / 负数 -> 视为"未配置",走 style 默认(Solid=1.0, Thick=3.0).
+    assert_eq!(
+        resolve_divider_width(Some(0.0), DividerStyleKind::Solid),
+        1.0
+    );
+    assert_eq!(
+        resolve_divider_width(Some(-1.0), DividerStyleKind::Thick),
+        3.0
+    );
+}
+
+#[test]
+fn actions_align_kind_resolves_left_right_and_default() {
+    use configen::schema::ActionAlignKind;
+    let mut item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true));
+    assert_eq!(item.actions_align_kind(), ActionAlignKind::Right);
+    item.actions_align = Some("left".into());
+    assert_eq!(item.actions_align_kind(), ActionAlignKind::Left);
+    item.actions_align = Some("right".into());
+    assert_eq!(item.actions_align_kind(), ActionAlignKind::Right);
+    item.actions_align = Some("weird".into());
+    assert_eq!(item.actions_align_kind(), ActionAlignKind::Right);
+}
+
+#[test]
+fn accent_preset_kind_round_trip() {
+    use configen::schema::{ConfigItem, ConfigType, PresetKind};
+    let mut item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true));
+    item.preset = Some("accented".to_string());
+    let p = item.preset_kind();
+    assert_eq!(p, PresetKind::Accented);
+    assert_eq!(p.as_str(), "accented");
+}
+
+#[test]
+fn accent_preset_resolves_background_padding_margin() {
+    let item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true))
+        .with_preset("accented");
+    let resolved = configen::schema::resolve_item_style(&item);
+    assert!(
+        resolved.background.is_some(),
+        "Accented preset 应提供背景色"
+    );
+    assert_eq!(resolved.radius, 4.0);
+    assert_eq!(resolved.padding, [12, 8, 12, 8]);
+    assert_eq!(resolved.margin, [6, 6]);
+    assert_eq!(resolved.border_width, 0.0);
+}
+
+#[test]
+fn old_schema_round_trip_unaffected_by_new_fields() {
+    let raw = "{\"configs\":[{\"key\":\"log\",\"label\":\"日志\",\"type\":\"boolean\",\"default\":true}]}";
+    let s = parse_schema(raw);
+    let item = &s.configs[0];
+    let _resolved = configen::schema::resolve_item_style(item);
 }

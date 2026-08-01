@@ -12,12 +12,17 @@
 
 | 类别 | 字段 | 作用范围 | 缺省 |
 |---|---|---|---|
-| 文字 | `size` / `color` / `emphasis` / `tooltip` | label | 跟随主题 |
+| 文字(label) | `size` / `color` / `emphasis` / `tooltip` | label | 跟随主题 |
+| 文字(辅助) | `description_color` / `description_size` / `prefix_color` / `prefix_size` / `suffix_color` / `suffix_size` | description / prefix / suffix | 跟随 label |
 | 容器 | `background` / `border_color` / `border_width` / `radius` / `padding` / `margin` / `preset` | 整行 | 透明无框 |
-| 强调 | `accent` / `accent_width` | 行左侧色条 | 不画 |
+| 强调 | `accent` / `accent_width` / `accent_position` | 行色条 | 不画 |
+| hover | `hover_background` / `hover_border_color` | hover 时切换 | 不切换 |
+| 分隔线 | `divider` + `divider_style` + `divider_width` + `divider_color` | 行间视觉分组 | 不画 |
 | 布局 | `align` / `width` | 整行在容器内的位置 | 左对齐 / 占满 |
 | 状态 | `hidden` / `disabled` | 控件是否可交互可见 | 都 false |
+| 按钮 | `actions` + `actions_align` | 控件旁命令按钮 | 无按钮 / 右侧 |
 | 组合 | `preset` | 一组样式预设 | 无 |
+| group | `items` / `default_open` / `collapsible` / `empty_message` | 分组容器 | 看具体字段 |
 
 > 颜色都支持 hex `#RRGGBB` / `#RGB` / named 颜色(red / green / blue / yellow / orange / purple / gray / black / white).
 > 大小 / 像素字段均按 egui 的 logical pixel 计.
@@ -495,17 +500,43 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 | `margin` | 否 | `null` | `[T, B]` int array |
 | `align` | 否 | `"left"` | `"left"` / `"center"` / `"right"` |
 | `width` | 否 | `"fill"` | `"fill"` / `"auto"` |
-| `preset` | 否 | `null` | `card` / `flat` / `underlined` / `bordered` / `minimal` / `ghost` / `pill` / `outlined` |
+| `preset` | 否 | `null` | `card` / `flat` / `underlined` / `bordered` / `minimal` / `ghost` / `pill` / `outlined` / `accented` |
+| `accent_position` | 否 | `"left"` | `"left"` / `"right"` / `"top"` / `"bottom"` |
+| `hover_background` | 否 | `null` | hex / named color |
+| `hover_border_color` | 否 | `null` | hex / named color |
 | `description` | 否 | `null` | string |
+| `description_color` | 否 | `null` | hex / named color |
+| `description_size` | 否 | `null` | number(pt) |
 | `prefix` | 否 | `null` | string |
+| `prefix_color` | 否 | `null` | hex / named color |
+| `prefix_size` | 否 | `null` | number(pt) |
 | `suffix` | 否 | `null` | string |
+| `suffix_color` | 否 | `null` | hex / named color |
+| `suffix_size` | 否 | `null` | number(pt) |
 | `divider` | 否 | `null` | bool / `"above"` / `"below"` |
+| `divider_style` | 否 | `"solid"` | `"solid"` / `"dashed"` / `"thick"` / `"double"` / `"dotted"` |
+| `divider_width` | 否 | `null` | number(像素) |
+| `divider_color` | 否 | `null` | hex / named color |
+| `actions_align` | 否 | `"right"` | `"left"` / `"right"` |
 | `tooltip` | 否 | `"key: <key>"` | string(空串关闭) |
 | `disabled` | 否 | `false` | bool |
 | `hidden` | 否 | `false` | bool |
 | `group` | 否 | `null` | string(引用顶层 `groups[].key`) |
 
 > 所有 `null` / 缺失 / 非法值的字段都静默回退到主题默认或被忽略,**不会阻断启动**.
+
+#### ConfigGroup(v0.0.11 新增 `empty_message`)
+
+| 字段 | 必填 | 缺省 | 类型 / 取值 |
+|---|---|---|---|
+| `key` | 是 | — | string |
+| `label` | 是 | — | string |
+| `description` | 否 | `null` | string |
+| `default_open` | 否 | `true` | bool |
+| `collapsible` | 否 | `true` | bool |
+| `items` | 否 | `[]` | ConfigItem array |
+| **`empty_message`**(v0.0.11 新增) | 否 | `null` | string(空组时显示的占位提示) |
+| `background` / `border_*` / `radius` / `padding` / `margin` / `width` / `preset` / `accent` / `accent_width` | 否 | `null` | 同 ConfigItem 同名字段 |
 
 ---
 
@@ -884,3 +915,162 @@ UI 会回到内置默认并弹告警.
 - hover 检测区域 = 字段整个 frame rect(包含 description 行).
 
 组合建议:把 `accent` 与 `hover_background` 一起用,让用户在悬停时同时得到"色条颜色"的强提示.
+
+---
+
+## 19. 二级样式:`prefix` / `suffix` / `description` 独立颜色 + 字号
+
+> 新增于 v0.0.11.
+
+之前 `prefix` / `suffix` / `description` 只是固定文本,颜色与字号全跟 label.现在可以把它们的视觉权重完全独立出来.
+
+### 19.1 `description_color` / `description_size`
+
+```json
+{
+  "key": "experimental.advanced_format",
+  "label": "高级输出格式",
+  "type": "string_enum",
+  "default": "json",
+  "options": ["json", "yaml", "toml", "msgpack"],
+  "description": "切换后下次保存生效.可在 description 上独立设置颜色和字号.",
+  "description_color": "#336699",
+  "description_size": 11.0
+}
+```
+
+- `description_color`:`hex` / `named color`.设色后会**丢掉**默认的 `.weak()` 自动弱化;若想保留弱化色但只想调字号,只设 `description_size` 也行.
+- `description_size`:`pt` 数字.缺省 → 沿用主题 `Small` 字号.
+
+### 19.2 `prefix_color` / `prefix_size` / `suffix_color` / `suffix_size`
+
+```json
+{
+  "key": "experimental.advanced_format",
+  "label": "高级输出格式",
+  "type": "string_enum",
+  "default": "json",
+  "prefix": "[!]",
+  "prefix_color": "#E69500",
+  "prefix_size": 11.0,
+  "suffix": "(实验)",
+  "suffix_color": "#888888",
+  "suffix_size": 11.0
+}
+```
+
+- `prefix_color` / `suffix_color`:若不设置,继承 label 的 `color`.
+- `prefix_size` / `suffix_size`:`pt` 数字.若不设置,继承 label 的 `size`.
+- prefix / label / suffix 通过 `ui.horizontal` 并排渲染(顺序固定),三者中间各留 4 px 空白;只有 label 部分参与 `multiline_label` 自动换行.
+
+---
+
+## 20. 行间分隔线增强(`divider_style` / `divider_width` / `divider_color`)
+
+> 新增于 v0.0.11.
+
+之前 `divider` 只能控制"画在哪 + 主题默认样式".现在可以单独选样式 + 颜色 + 宽度.
+
+### 20.1 `divider_style`
+
+`string` 取值:
+
+| 值 | 效果 |
+|---|---|
+| `solid`(默认) | 实线,1 px |
+| `dashed` | 虚线(4 px 实 + 4 px 空交替) |
+| `thick` | 加粗实线,3 px |
+| `double` | 双线(两条 1 px 实线,中间 2 px 间隔) |
+| `dotted` | 点线(2 px 实 + 5 px 空) |
+
+非法值静默回退到 `solid`.
+
+### 20.2 `divider_width` / `divider_color`
+
+```json
+{
+  "key": "log_level",
+  "label": "日志级别",
+  "type": "string_enum",
+  "default": "info",
+  "options": ["debug", "info", "warn", "error"],
+  "divider_style": "thick",
+  "divider_width": 2.0,
+  "divider_color": "#E69500"
+}
+```
+
+- `divider_width`:`pt` 数字.未指定时,由 `divider_style` 推导(见上表).设 0 / 负数等效于"未指定".
+- `divider_color`:`hex` / `named color`.缺省 → 主题 separator 颜色.
+
+---
+
+## 21. `actions` 按钮位置(`actions_align`)
+
+> 新增于 v0.0.11.
+
+之前 `actions` 命令按钮默认排在控件右侧.现在可以改到控件左侧(在 label 与控件之间),让 label / 控件 / actions 的顺序符合阅读习惯.
+
+```json
+{
+  "key": "build.target",
+  "label": "目标平台",
+  "type": "string_enum",
+  "default": "release",
+  "options": ["debug", "release", "dist"],
+  "actions": [
+    {"label": "build", "commands": [{"command": "echo build"}]}
+  ],
+  "actions_align": "left"
+}
+```
+
+- `actions_align`:`"right"`(默认,与历史行为一致)/ `"left"`.非法值静默回退到 `right`.
+
+---
+
+## 22. 空 group 占位提示(`empty_message`)
+
+> 新增于 v0.0.11.
+
+`ConfigGroup.items` 为空时,如果你想让用户看到"该模块暂无配置项"之类的提示,可以配置 `empty_message`.
+
+```json
+{
+  "groups": [
+    {
+      "key": "experimental",
+      "label": "实验性功能",
+      "items": [],
+      "empty_message": "该模块暂无配置项"
+    }
+  ]
+}
+```
+
+- `empty_message`:`string`.缺省 / 空字符串 → 不显示占位(沿用空白).
+- 仅当 `items.len() == 0` 时渲染;`items` 有内容时不管.
+- 居中 + 灰色斜体,可与 theme 弱化色配合.
+
+---
+
+## 23. 新 preset:`accented`
+
+> 新增于 v0.0.11.
+
+`accented` = 浅橙卡片 + 圆角 4 + 宽 padding(12/8/12/8) + 大 margin(6/6).语义对齐 "重点提示"——视觉上一次就被人注意到.
+
+```json
+{
+  "key": "experimental.accent_demo",
+  "label": "重点字段示例",
+  "type": "boolean",
+  "default": true,
+  "preset": "accented",
+  "accent": "#E69500"
+}
+```
+
+- 只想一行就拿到"卡片 + 色条"效果:把 `preset="accented"` + `accent="#E69500"` 一起用.
+- 想换成其他强调色,只要把 `accent` 改成你自己的 hex 即可.
+- 不需要色条?用 `preset="card"`(只有浅色背景 + 边框).

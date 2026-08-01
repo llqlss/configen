@@ -102,14 +102,40 @@ pub fn render_item(
                         // 主体:label + 控件 + actions(按 align 决定整行的位置)
                         // 注:label 由 render_*(...) 内部画,这里不再重复调用 labelled_with_key.
                         render_with_align(ui, align, |ui| {
-                            match item.r#type {
-                                ConfigType::Boolean => render_bool(ui, state, undo_stack, item, label_color_fallback),
-                                ConfigType::StringEnum => render_enum(ui, state, undo_stack, item, label_color_fallback),
-                                ConfigType::Number => render_number(ui, state, undo_stack, item, label_color_fallback),
-                                ConfigType::Integer => render_integer(ui, state, undo_stack, item, label_color_fallback),
-                                ConfigType::String => render_string(ui, state, undo_stack, item, label_color_fallback),
+                            let actions_align_left = matches!(
+                                item.actions_align_kind(),
+                                crate::schema::ActionAlignKind::Left
+                            );
+
+                            if actions_align_left {
+                                render_actions(ui, item, true);
                             }
-                            render_actions(ui, item);
+
+                            match item.r#type {
+                                ConfigType::Boolean => {
+                                    render_bool(ui, state, undo_stack, item, label_color_fallback)
+                                }
+                                ConfigType::StringEnum => {
+                                    render_enum(ui, state, undo_stack, item, label_color_fallback)
+                                }
+                                ConfigType::Number => {
+                                    render_number(ui, state, undo_stack, item, label_color_fallback)
+                                }
+                                ConfigType::Integer => render_integer(
+                                    ui,
+                                    state,
+                                    undo_stack,
+                                    item,
+                                    label_color_fallback,
+                                ),
+                                ConfigType::String => {
+                                    render_string(ui, state, undo_stack, item, label_color_fallback)
+                                }
+                            }
+
+                            if !actions_align_left {
+                                render_actions(ui, item, true);
+                            }
                         });
                         if accent_pos == AccentPosition::Right {
                             render_accent_bar(ui, accent_color, accent_width, false);
@@ -122,14 +148,40 @@ pub fn render_item(
                             render_accent_bar(ui, accent_color, accent_width, true);
                         }
                         render_with_align(ui, align, |ui| {
-                            match item.r#type {
-                                ConfigType::Boolean => render_bool(ui, state, undo_stack, item, label_color_fallback),
-                                ConfigType::StringEnum => render_enum(ui, state, undo_stack, item, label_color_fallback),
-                                ConfigType::Number => render_number(ui, state, undo_stack, item, label_color_fallback),
-                                ConfigType::Integer => render_integer(ui, state, undo_stack, item, label_color_fallback),
-                                ConfigType::String => render_string(ui, state, undo_stack, item, label_color_fallback),
+                            let actions_align_left = matches!(
+                                item.actions_align_kind(),
+                                crate::schema::ActionAlignKind::Left
+                            );
+
+                            if actions_align_left {
+                                render_actions(ui, item, true);
                             }
-                            render_actions(ui, item);
+
+                            match item.r#type {
+                                ConfigType::Boolean => {
+                                    render_bool(ui, state, undo_stack, item, label_color_fallback)
+                                }
+                                ConfigType::StringEnum => {
+                                    render_enum(ui, state, undo_stack, item, label_color_fallback)
+                                }
+                                ConfigType::Number => {
+                                    render_number(ui, state, undo_stack, item, label_color_fallback)
+                                }
+                                ConfigType::Integer => render_integer(
+                                    ui,
+                                    state,
+                                    undo_stack,
+                                    item,
+                                    label_color_fallback,
+                                ),
+                                ConfigType::String => {
+                                    render_string(ui, state, undo_stack, item, label_color_fallback)
+                                }
+                            }
+
+                            if !actions_align_left {
+                                render_actions(ui, item, true);
+                            }
                         });
                         if accent_pos == AccentPosition::Bottom {
                             render_accent_bar(ui, accent_color, accent_width, true);
@@ -166,7 +218,7 @@ pub fn render_item(
     // divider=Above:在 frame 上方画一条分隔线.
     // 在 frame paint 之后画,这样分隔线不会和 frame 的背景/边框重叠.
     if matches!(item.divider_kind(), Some(crate::schema::DividerKind::Above)) {
-        render_horizontal_separator(ui);
+        render_horizontal_separator(ui, item);
     }
     // divider=Below 在此处无法画(下一项还没渲染);交给 app/mod.rs 渲染循环
     // 在两次 render_item 调用之间插入 line_separator().
@@ -275,6 +327,14 @@ pub fn render_group(
     };
 
     let group_response = frame.show(ui, |ui| {
+        // empty_message:items 为空时,在 header 之后渲染提示行.
+        let group_empty = group.items.is_empty();
+        let empty_text = group
+            .empty_message
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
         // group header 走 CollapsingHeader(只在 collapsible=true 时启用折叠箭头)
         let header_text: egui::WidgetText = {
             let mut t = egui::RichText::new(&group.label).strong();
@@ -288,7 +348,21 @@ pub fn render_group(
                     if let Some(desc) = group.description.as_deref() {
                         ui.weak(desc);
                     }
-                    render_group_items(ui, state, undo_stack, group, accent_color, accent_width, label_color_fallback);
+                    if group_empty {
+                        if let Some(msg) = empty_text {
+                            render_empty_message(ui, msg);
+                        }
+                    } else {
+                        render_group_items(
+                            ui,
+                            state,
+                            undo_stack,
+                            group,
+                            accent_color,
+                            accent_width,
+                            label_color_fallback,
+                        );
+                    }
                 });
         } else {
             // 不可折叠:仅显示标题 + 直接列出 items
@@ -304,10 +378,34 @@ pub fn render_group(
             if let Some(desc) = group.description.as_deref() {
                 ui.weak(desc);
             }
-            render_group_items(ui, state, undo_stack, group, accent_color, accent_width, label_color_fallback);
+            if group_empty {
+                if let Some(msg) = empty_text {
+                    render_empty_message(ui, msg);
+                }
+            } else {
+                render_group_items(
+                    ui,
+                    state,
+                    undo_stack,
+                    group,
+                    accent_color,
+                    accent_width,
+                    label_color_fallback,
+                );
+            }
         }
     });
     let _ = group_response;
+}
+
+/// 在空 group 的内容区画一行提示文本(用于 `ConfigGroup::empty_message`).
+/// 居中显示,带 4 px 上方间距.文本为空字符串时直接 return,不占布局空间.
+fn render_empty_message(ui: &mut Ui, msg: &str) {
+    ui.add_space(4.0);
+    ui.vertical_centered(|ui| {
+        ui.label(egui::RichText::new(msg).weak().italics());
+    });
+    ui.add_space(4.0);
 }
 
 fn render_group_items(
@@ -368,10 +466,25 @@ fn build_group_frame(resolved: ItemResolvedStyle) -> Frame {
 
 /// 在字段右侧渲染该 item 的命令按钮.无 actions 时直接返回.
 /// 点击事件通过 egui memory 槽传给 app 层,避免改 render_item 签名.
-fn render_actions(ui: &mut Ui, item: &ConfigItem) {
+/// 在 ui 上渲染 item 的命令按钮(items.actions).`after_control=true`(默认)
+/// 时追加在调用者右侧(控件之后),`=false` 时改在调用者左侧(控件之前)插入.
+fn render_actions(ui: &mut Ui, item: &ConfigItem, after_control: bool) {
     let Some(actions) = &item.actions else {
         return;
     };
+    if !after_control {
+        // actions_align=left:在控件渲染之前,把按钮排进当前 ui 之前留白.
+        ui.horizontal(|ui| {
+            render_action_buttons(ui, item, actions);
+        });
+    } else {
+        render_action_buttons(ui, item, actions);
+    }
+}
+
+/// 共享:渲染 actions 按钮(点击后入队),不负责 ui 布局方向.
+/// `actions` 必须非空.
+fn render_action_buttons(ui: &mut Ui, item: &ConfigItem, actions: &[crate::schema::ItemAction]) {
     let click_id = egui::Id::new(ACTION_CLICK_KEY);
     for (idx, action) in actions.iter().enumerate() {
         let mut text = RichText::new(&action.label);
@@ -459,52 +572,175 @@ pub fn apply_size_to_style(style: &mut egui::Style, sz: f32) {
 /// 应用 schema 配置的 size(label 字号)、color(label 文字色)、emphasis(字号微调).
 /// `prefix` / `suffix` 在 label 前后追加装饰文本(用空格分隔).
 /// tooltip 字段可覆盖默认的 "key: <key>" 文本;空字符串关闭 hover.
-fn labelled_with_key(
-    ui: &mut Ui,
-    item: &ConfigItem,
-    label_color_fallback: Option<egui::Color32>,
-) {
-    let composed = item.composed_label();
-    let mut text = egui::RichText::new(&composed);
-    if let Some(c) = item.label_color(label_color_fallback) {
-        text = text.color(c);
-    }
-    // emphasis=weak 时把颜色降级为主题弱化色,视觉上轻于周围字段.
-    if matches!(item.emphasis_kind(), crate::schema::Emphasis::Weak)
-        && item.label_color(label_color_fallback).is_none()
-    {
-        text = text.weak();
-    }
-    // multiline_label=true → label 按可用宽度自动换行(用 Label::wrap() 而不是 RichText,
-    // 因为 RichText 没有直接的 wrap_mode API).
-    let label = if item.multiline_label {
-        ui.add(egui::Label::new(text).wrap())
-    } else {
-        ui.label(text)
+///
+/// v0.0.11 起 prefix / suffix 可以分别设置颜色和字号,与 label 独立.
+/// label / prefix / suffix 通过 ui.horizontal 并排渲染,顺序固定:`prefix | label | suffix`.
+/// 只有 label 部分应用 multiline_label 换行;prefix / suffix 是短装饰物,不参与换行.
+/// tooltip 挂在 label 上(prefix/suffix 短且通常不需要 hover 解释).
+fn labelled_with_key(ui: &mut Ui, item: &ConfigItem, label_color_fallback: Option<egui::Color32>) {
+    let label_color = item.label_color(label_color_fallback);
+    let explicit_size_for_text = |s: Option<f32>| -> Option<f32> { s.filter(|&v| v > 0.0) };
+
+    // ---- prefix(若有) ----
+    let prefix_color = item.prefix_color_value().or(label_color);
+    let prefix_size = explicit_size_for_text(item.prefix_size_value());
+    let has_prefix = item
+        .prefix
+        .as_deref()
+        .map(str::trim)
+        .map(|s| !s.is_empty())
+        .unwrap_or(false);
+
+    // ---- suffix(若有) ----
+    let suffix_color = item.suffix_color_value().or(label_color);
+    let suffix_size = explicit_size_for_text(item.suffix_size_value());
+    let has_suffix = item
+        .suffix
+        .as_deref()
+        .map(str::trim)
+        .map(|s| !s.is_empty())
+        .unwrap_or(false);
+
+    // 把 label 文字准备好(颜色 + emphasis 处理),调用方自己决定 ui.label vs Label::wrap.
+    let build_label_text = || -> egui::RichText {
+        let mut text = egui::RichText::new(&item.label);
+        if let Some(c) = label_color {
+            text = text.color(c);
+        } else if matches!(item.emphasis_kind(), crate::schema::Emphasis::Weak) {
+            text = text.weak();
+        }
+        text
     };
+
+    let label_response: egui::Response = if has_prefix || has_suffix {
+        // 三段拼接:prefix / label / suffix,各段独立颜色/字号.
+        // 用 ui.allocate_ui + 子 ui 直接操作避免嵌套闭包与外层 ui 的借用冲突.
+        ui.horizontal(|ui| {
+            if has_prefix {
+                let trimmed = item.prefix.as_deref().unwrap_or("").trim();
+                let mut t = egui::RichText::new(trimmed);
+                if let Some(c) = prefix_color {
+                    t = t.color(c);
+                }
+                if let Some(sz) = prefix_size {
+                    t = t.size(sz);
+                }
+                ui.label(t);
+                ui.add_space(4.0);
+            }
+            let text = build_label_text();
+            let label_resp = if item.multiline_label {
+                ui.add(egui::Label::new(text).wrap())
+            } else {
+                ui.label(text)
+            };
+            if has_suffix {
+                ui.add_space(4.0);
+                let trimmed = item.suffix.as_deref().unwrap_or("").trim();
+                let mut t = egui::RichText::new(trimmed);
+                if let Some(c) = suffix_color {
+                    t = t.color(c);
+                }
+                if let Some(sz) = suffix_size {
+                    t = t.size(sz);
+                }
+                ui.label(t);
+            }
+            label_resp
+        })
+        .inner
+    } else {
+        // 无 prefix/suffix → 走老路径(单 label),保持历史上的交互范围和对齐行为.
+        let text = build_label_text();
+        if item.multiline_label {
+            ui.add(egui::Label::new(text).wrap())
+        } else {
+            ui.label(text)
+        }
+    };
+
     if let Some(tip) = item.tooltip_text() {
-        label.on_hover_text(tip);
+        label_response.on_hover_text(tip);
     }
 }
 
 /// 在控件下方渲染字段的 description(若设置).
 /// 自动合并 description + pattern(`full_hint()`),多行用换行符自动换行.
+/// 颜色 / 字号可由 [ConfigItem::description_color] / [ConfigItem::description_size_value] 控制,
+/// 缺省沿用之前的行为(`.weak().small()`,即主题弱化色 + small 字号).
 fn render_description(ui: &mut Ui, item: &ConfigItem) {
     let Some(hint) = item.full_hint() else {
         return;
     };
     ui.add_space(2.0);
-    ui.label(egui::RichText::new(hint).weak().small());
+    let explicit_color = item.description_color_value();
+    let explicit_size = item.description_size_value();
+    // 有任何显式配置 → 走用户指定样式;否则沿用旧的 .weak().small().
+    if explicit_color.is_some() || explicit_size.is_some() {
+        let base_size = ui
+            .style()
+            .text_styles
+            .get(&egui::TextStyle::Small)
+            .map(|f| f.size)
+            .unwrap_or(11.0);
+        let size = explicit_size.unwrap_or(base_size);
+        let mut text = egui::RichText::new(hint).size(size);
+        if let Some(c) = explicit_color {
+            text = text.color(c);
+        } else {
+            // 没有显式颜色但显式设了字号 → 仍然用主题弱化色以保持视觉降级.
+            text = text.weak();
+        }
+        ui.label(text);
+    } else {
+        ui.label(egui::RichText::new(hint).weak().small());
+    }
 }
 
-/// 在调用者 ui 上画一条水平分隔线(divider=Above 入口).
-/// 颜色走主题 separator 颜色,宽度 1 px.
-fn render_horizontal_separator(ui: &mut Ui) {
+/// 在调用者 ui 上画一条水平分隔线(divider 入口).
+/// 颜色 / 宽度 / 样式全部可由 item 上的 [ConfigItem::divider_color] / [ConfigItem::divider_width_value] /
+/// [ConfigItem::divider_style_kind] 控制.缺省走主题 separator(1 px solid).
+fn render_horizontal_separator(ui: &mut Ui, item: &ConfigItem) {
     let rect = ui.available_rect_before_wrap();
-    let y = rect.top() + 4.0;
-    let color = ui.visuals().widgets.noninteractive.bg_stroke.color;
-    ui.painter()
-        .hline(rect.x_range(), y, egui::Stroke::new(1.0, color));
+    let style = item.divider_style_kind();
+    let width = crate::schema::resolve_divider_width(item.divider_width_value(), style);
+    let color = item
+        .divider_color_value()
+        .unwrap_or_else(|| ui.visuals().widgets.noninteractive.bg_stroke.color);
+    let stroke = egui::Stroke::new(width, color);
+    let x_range = rect.x_range();
+    let y_base = rect.top() + 4.0;
+    let painter = ui.painter();
+    use crate::schema::DividerStyleKind;
+    match style {
+        DividerStyleKind::Solid | DividerStyleKind::Thick => {
+            painter.hline(x_range, y_base, stroke);
+        }
+        DividerStyleKind::Dashed => {
+            // 4 px 实 + 4 px 空交替.
+            let mut x = x_range.min;
+            let end = x_range.max;
+            while x < end {
+                let seg_end = (x + 4.0).min(end);
+                painter.hline(x..=seg_end, y_base, stroke);
+                x += 8.0;
+            }
+        }
+        DividerStyleKind::Dotted => {
+            // 每个点画一个圆点;点半径 = max(1.0, width * 0.5).
+            let mut x = x_range.min;
+            let end = x_range.max;
+            let dot_r = 1.0_f32.max(width * 0.5);
+            while x < end {
+                painter.circle_filled(egui::pos2(x + dot_r, y_base), dot_r, color);
+                x += 5.0;
+            }
+        }
+        DividerStyleKind::Double => {
+            painter.hline(x_range, y_base, stroke);
+            painter.hline(x_range, y_base + 3.0, stroke);
+        }
+    }
     ui.add_space(8.0);
 }
 
@@ -512,7 +748,7 @@ fn render_horizontal_separator(ui: &mut Ui) {
 /// 由 app/mod.rs 的渲染循环在两次 render_item 之间调用.
 pub fn render_post_divider(ui: &mut Ui, item: &ConfigItem) {
     if matches!(item.divider_kind(), Some(crate::schema::DividerKind::Below)) {
-        render_horizontal_separator(ui);
+        render_horizontal_separator(ui, item);
     }
 }
 
@@ -539,7 +775,13 @@ fn attach_reset_menu(
     });
 }
 
-fn render_bool(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem, label_color_fallback: Option<egui::Color32>) {
+fn render_bool(
+    ui: &mut Ui,
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    item: &ConfigItem,
+    label_color_fallback: Option<egui::Color32>,
+) {
     let mut b = state
         .get(&item.key)
         .and_then(Value::as_bool)
@@ -554,7 +796,13 @@ fn render_bool(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, it
     attach_reset_menu(&resp, state, undo_stack, item);
 }
 
-fn render_enum(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem, label_color_fallback: Option<egui::Color32>) {
+fn render_enum(
+    ui: &mut Ui,
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    item: &ConfigItem,
+    label_color_fallback: Option<egui::Color32>,
+) {
     let options = item.options.clone().unwrap_or_default();
     let prev = state
         .get(&item.key)
@@ -619,7 +867,13 @@ fn render_enum(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, it
     }
 }
 
-fn render_number(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem, label_color_fallback: Option<egui::Color32>) {
+fn render_number(
+    ui: &mut Ui,
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    item: &ConfigItem,
+    label_color_fallback: Option<egui::Color32>,
+) {
     let prev = state.get(&item.key).and_then(Value::as_f64).unwrap_or(0.0);
     let mut f = prev;
     labelled_with_key(ui, item, label_color_fallback);
@@ -665,7 +919,13 @@ fn render_integer(
     attach_reset_menu(&resp, state, undo_stack, item);
 }
 
-fn render_string(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem, label_color_fallback: Option<egui::Color32>) {
+fn render_string(
+    ui: &mut Ui,
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    item: &ConfigItem,
+    label_color_fallback: Option<egui::Color32>,
+) {
     let mut s = state
         .get(&item.key)
         .and_then(Value::as_str)

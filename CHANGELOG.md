@@ -21,8 +21,14 @@
   - 排版类:`multiline_label` (超长 label 自动换行)
   - **新增** v0.0.10:`accent_position` (色条位置: left/right/top/bottom)
   - **新增** v0.0.10:`hover_background` / `hover_border_color` (hover 状态视觉反馈)
+- **新增** v0.0.11:`description_color` / `description_size` (description 文本可独立配色与字号)
+- **新增** v0.0.11:`prefix_color` / `prefix_size` / `suffix_color` / `suffix_size` (label 装饰文本独立样式)
+- **新增** v0.0.11:`divider_style` (`solid` / `dashed` / `thick` / `double` / `dotted`) + `divider_width` + `divider_color` (行间分隔线完全可定制)
+- **新增** v0.0.11:`actions_align` (`left` / `right`) 命令按钮可排在控件左侧或右侧
+- **新增** v0.0.11:`ConfigGroup.empty_message` 空 group 占位提示
+- **新增** v0.0.11:`accented` preset (浅色卡片 + 圆角 + 宽 padding,搭配 `accent` 一行拿到视觉强调)
 
-- **8 种 preset** 快速样式:
+- **9 种 preset** 快速样式:
   - `card` / `flat` / `underlined` / `bordered` / `minimal`
   - `ghost` (透明无边框) / `pill` (大圆角胶囊) / `outlined` (2px 粗边框)
 
