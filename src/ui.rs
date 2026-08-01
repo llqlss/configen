@@ -47,7 +47,8 @@ pub fn render_item(
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
 ) {
-    if item.hidden {
+    if !item.is_visible(state) {
+        // 与 hidden 类似,只是 show_when 不满足.不画、不占空间,但 state 中值保留.
         return;
     }
     let resolved = resolve_item_style(item);

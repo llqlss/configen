@@ -522,6 +522,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 | `tooltip` | 否 | `"key: <key>"` | string(空串关闭) |
 | `disabled` | 否 | `false` | bool |
 | `hidden` | 否 | `false` | bool |
+| **`show_when`**(v0.0.13 新增) | 否 | `null` | 单条件 `{key,equals}` 或 复合 `{all:[...]}` / `{any:[...]}` |
 | `group` | 否 | `null` | string(引用顶层 `groups[].key`) |
 
 > 所有 `null` / 缺失 / 非法值的字段都静默回退到主题默认或被忽略,**不会阻断启动**.
@@ -1125,3 +1126,53 @@ UI 会回到内置默认并弹告警.
 - ≥ `TB` → `TB`
 
 异常值(`NaN` / `±Inf`)显示为 `n/a`.
+
+---
+
+## 25. 条件字段显示(`show_when`)
+
+> 新增于 v0.0.13.
+
+有些字段只在其它字段被设置为特定值时才相关(例如 `cache_size_mb` 只在 `enable_cache` 为 true 时才显示).`show_when` 让 schema 作者声明这种依赖,字段会在条件不满足时整段消失(不占布局空间),条件再次满足时再出现.
+
+### 25.1 取值与语法
+
+字段值是单条件 `ShowWhenClause` 或复合 `ShowWhenCompound`:
+
+```jsonc
+// 单条件简写
+"show_when": { "key": "enable_advanced", "equals": true }
+
+// AND(全部满足才显示)
+"show_when": {
+  "all": [
+    { "key": "mode",            "equals": "advanced" },
+    { "key": "use_experimental","equals": true }
+  ]
+}
+
+// OR(任一满足即显示)
+"show_when": {
+  "any": [
+    { "key": "env",  "equals": "dev" },
+    { "key": "env",  "equals": "staging" }
+  ]
+}
+```
+
+### 25.2 与 `hidden` 的关系
+
+- `hidden = true` 永远不渲染(无论 `show_when` 是什么)
+- `hidden = false` + `show_when` None → 永远显示
+- `hidden = false` + `show_when = {满足}` → 显示
+- `hidden = false` + `show_when = {不满足}` → 不显示
+
+### 25.3 状态保留
+
+即使字段因为 `show_when` 不满足而被隐藏,**state 中该 key 的值仍保留**;切换可见性时不会被重置.这是有意的 — 用户在父开关变化期间保留子选择.
+
+### 25.4 比较规则
+
+- `equals` 支持任意 JSON 值(`bool` / `number` / `string` / `null` / `array` / `object`).
+- 比较用 `serde_json::Value::eq`:**严格匹配**,不做隐式转换.
+- `state` 中不存在的 key 视为 JSON `Null`;只有当 `equals` 也是 `null` 时匹配.

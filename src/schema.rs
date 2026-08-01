@@ -137,6 +137,17 @@ pub struct ConfigItem {
     /// 隐藏后控件不会画、不响应交互,也不占布局空间.
     #[serde(default)]
     pub hidden: bool,
+    /// 条件显示:仅当 other 字段的 state 值满足条件时才渲染本字段.
+    /// 与 `hidden` 可以并存(同时为 true 时不渲染);`hidden = true` 永远不渲染.
+    /// syntax:
+    ///   * 单条件:`{"key": "enable_x", "equals": true}`
+    ///   * AND(全部满足):`{"all": [{"key": "x", "equals": 1}, {"key": "y", "equals": "foo"}]}`
+    ///   * OR(任一满足):`{"any": [{"key": "x", "equals": 1}, {"key": "y", "equals": "foo"}]}`
+    ///
+    /// 不存在的 key / 类型不匹配 → 等价为 false (不渲染).
+    /// 注意:即使隐藏了,state 中仍有默认值;切换可见性时值不会被重置.
+    #[serde(default)]
+    pub show_when: Option<ShowWhenSpec>,
     /// 所属分组 key.仅在顶层 `groups` 数组存在时生效.
     /// 设置后该字段会被移入同名 group 的 `items` 列表渲染,顶层 configs 中
     /// 重复出现会被忽略(避免重复渲染).
@@ -292,6 +303,7 @@ impl ConfigItem {
             max: None,
             step: None,
             format: None,
+            show_when: None,
             placeholder: None,
             pattern: None,
             choices_style: None,
@@ -477,6 +489,11 @@ impl ConfigItem {
     /// 设置 hidden 标志.链式.
     pub fn with_hidden(mut self, hidden: bool) -> Self {
         self.hidden = hidden;
+        self
+    }
+    /// 设置 show_when 条件.链式.见 [`ConfigItem::show_when`].
+    pub fn with_show_when(mut self, spec: crate::schema::ShowWhenSpec) -> Self {
+        self.show_when = Some(spec);
         self
     }
     /// 设置所属分组 key.链式.
@@ -1304,6 +1321,14 @@ pub fn default_schema() -> ConfigSchema {
             .with_accent("#4A90E2")
             .with_accent_width(4.0)
             .with_tooltip("全局日志开关(强调示例:strong + 左侧蓝色色条)"),
+            // 演示 v0.0.13 show_when:本字段决定下面 timeout_ms 是否显示.
+            ConfigItem::new(
+                "enable_experimental_timeouts",
+                "启用实验性超时控制",
+                ConfigType::Boolean,
+                serde_json::json!(false),
+            )
+            .with_description("开启后,下方 \"请求超时(毫秒)\" 字段才会出现."),
             ConfigItem::new(
                 "log_level",
                 "日志级别",
@@ -1402,7 +1427,14 @@ pub fn default_schema() -> ConfigSchema {
             .with_min(100.0)
             .with_max(60000.0)
             .with_step(100.0)
-            .with_description("拖动时旁边会显示 `5.000s` 这样的人类可读 hint."),
+            .with_description("拖动时旁边会显示 `5.000s` 这样的人类可读 hint.")
+            // v0.0.13:show_when 演示 — 仅当上面"启用实验性超时控制"为 true 时显示.
+            .with_show_when(crate::schema::ShowWhenSpec::Single(
+                crate::schema::ShowWhenClause {
+                    key: "enable_experimental_timeouts".into(),
+                    equals: serde_json::json!(true),
+                },
+            )),
             // 演示新能力(v0.0.10):accent_position=top + hover_background/hover_border_color
             ConfigItem::new(
                 "experimental.bypass_cache",
@@ -2914,6 +2946,76 @@ impl NumberFormat {
             Self::Percentage => "percentage",
             Self::Seconds => "seconds",
         }
+    }
+}
+
+/// `show_when` 条件的顶层包装.untagged enum 让 JSON 多种形态都被接受.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum ShowWhenSpec {
+    /// 单条:`{ "key": "x", "equals": true }` — 等价于 AND([..]).
+    Single(ShowWhenClause),
+    /// 复合:`{ "all": [...] }` 或 `{ "any": [...] }`.
+    Compound(ShowWhenCompound),
+}
+
+/// `show_when` 多条件容器.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum ShowWhenCompound {
+    /// AND:全部子条件满足时显示.
+    All { all: Vec<ShowWhenClause> },
+    /// OR:任一子条件满足时显示.
+    Any { any: Vec<ShowWhenClause> },
+}
+
+/// 单条 `show_when` 子条件:`state[key]` 强类型等于 `equals` 时成立.
+/// `equals` 支持任何 JSON 值(bool / number / string / null / array / object).
+/// 比较时严格 JSON 值匹配(`serde_json::Value::eq`),不支持模糊匹配.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ShowWhenClause {
+    pub key: String,
+    pub equals: serde_json::Value,
+}
+
+/// 把 [`ShowWhenSpec`] 在 `state` 上 evaluate;返回 true → 字段应该渲染.
+///
+/// 规则:
+/// - `None` → true(没有 show_when 时永远显示).
+/// - `Single(c)` → state[c.key] == c.equals.
+/// - `Compound::All { all }` → 所有 clause 满足.
+/// - `Compound::Any { any }` → 任一 clause 满足.
+/// - state 中不存在的 key → 视为 JSON `Null`,与 `equals` 是 `null` 时匹配.
+pub fn evaluate_show_when(spec: Option<&ShowWhenSpec>, state: &crate::state::AppState) -> bool {
+    let Some(spec) = spec else {
+        return true;
+    };
+    let clause_match = |c: &ShowWhenClause| -> bool {
+        state
+            .get(&c.key)
+            .map(|v| v == &c.equals)
+            .unwrap_or_else(|| {
+                // 不存在的 key 视为 Null;只有 equals 严格是 null 时才匹配.
+                c.equals.is_null()
+            })
+    };
+    match spec {
+        ShowWhenSpec::Single(c) => clause_match(c),
+        ShowWhenSpec::Compound(ShowWhenCompound::All { all }) => all.iter().all(clause_match),
+        ShowWhenSpec::Compound(ShowWhenCompound::Any { any }) => any.iter().any(clause_match),
+    }
+}
+
+/// `ConfigItem::is_visible(state)` 便捷 helper:除 `hidden = true` 外,
+/// 还把 `show_when` 检查算进去.
+impl ConfigItem {
+    /// 字段是否应该在 UI 中渲染.hidden = true 永远不渲染;
+    /// 否则看 show_when 是否满足(show_when = None 时永远显示).
+    pub fn is_visible(&self, state: &crate::state::AppState) -> bool {
+        if self.hidden {
+            return false;
+        }
+        evaluate_show_when(self.show_when.as_ref(), state)
     }
 }
 

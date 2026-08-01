@@ -7,7 +7,7 @@ fn default_schema_is_valid() {
     // 新样式字段(prefix/suffix color/size、description color/size、
     // divider_style/color/width、actions_align、accented preset).
     let s = default_schema();
-    assert_eq!(s.configs.len(), 13);
+    assert_eq!(s.configs.len(), 14);
     for item in &s.configs {
         assert!(validate_item(item).is_ok(), "项 {:?} 校验失败", item.key);
     }
@@ -105,6 +105,7 @@ fn reject_number_with_string_default() {
         max: None,
         step: None,
         format: None,
+        show_when: None,
         placeholder: None,
         pattern: None,
         choices_style: None,
@@ -163,6 +164,7 @@ fn accept_number_finite() {
         max: None,
         step: None,
         format: None,
+        show_when: None,
         placeholder: None,
         pattern: None,
         choices_style: None,
@@ -342,6 +344,7 @@ fn empty_key_returns_empty_key_error() {
         max: None,
         step: None,
         format: None,
+        show_when: None,
         placeholder: None,
         pattern: None,
         choices_style: None,
@@ -401,6 +404,7 @@ fn type_mismatch_returns_error() {
         max: None,
         step: None,
         format: None,
+        show_when: None,
         placeholder: None,
         pattern: None,
         choices_style: None,
@@ -463,6 +467,7 @@ fn string_enum_missing_options_errors() {
         max: None,
         step: None,
         format: None,
+        show_when: None,
         placeholder: None,
         pattern: None,
         choices_style: None,
@@ -525,6 +530,7 @@ fn string_enum_duplicate_options_errors() {
         max: None,
         step: None,
         format: None,
+        show_when: None,
         placeholder: None,
         pattern: None,
         choices_style: None,
@@ -584,6 +590,7 @@ fn string_enum_default_not_in_options_errors() {
         max: None,
         step: None,
         format: None,
+        show_when: None,
         placeholder: None,
         pattern: None,
         choices_style: None,
@@ -829,6 +836,7 @@ fn boolean_default_false_is_distinct_from_missing() {
         max: None,
         step: None,
         format: None,
+        show_when: None,
         placeholder: None,
         pattern: None,
         choices_style: None,
@@ -2670,4 +2678,161 @@ fn number_format_display_raw_strips_trailing_zeros() {
         "42.123457"
     );
     assert_eq!(number_format_display(-3.14, NumberFormat::Raw), "-3.14");
+}
+
+// ============================================================================
+// v0.0.13 show_when 字段
+// ============================================================================
+
+fn make_test_state(pairs: &[(&str, serde_json::Value)]) -> configen::state::AppState {
+    let schema = default_schema();
+    let mut state = configen::state::AppState::from_schema(&schema);
+    for (k, v) in pairs {
+        state.values.insert((*k).into(), v.clone());
+    }
+    state
+}
+
+#[test]
+fn deserializes_show_when_field_with_default_none() {
+    let raw =
+        "{\"configs\":[{\"key\":\"k\",\"label\":\"K\",\"type\":\"boolean\",\"default\":true}]}";
+    let s = parse_schema(raw);
+    assert_eq!(s.configs[0].show_when, None);
+}
+
+#[test]
+fn deserializes_show_when_single_form() {
+    let raw = "{\"configs\":[{\"key\":\"k\",\"label\":\"K\",\"type\":\"boolean\",\"default\":true,\"show_when\":{\"key\":\"enable_advanced\",\"equals\":true}}]}";
+    let s = parse_schema(raw);
+    match s.configs[0].show_when.as_ref().unwrap() {
+        configen::schema::ShowWhenSpec::Single(c) => {
+            assert_eq!(c.key, "enable_advanced");
+            assert_eq!(c.equals, serde_json::json!(true));
+        }
+        _ => panic!("期望 Single 形态"),
+    }
+}
+
+#[test]
+fn deserializes_show_when_all_form() {
+    let raw = "{\"configs\":[{\"key\":\"k\",\"label\":\"K\",\"type\":\"boolean\",\"default\":true,\"show_when\":{\"all\":[{\"key\":\"mode\",\"equals\":\"advanced\"},{\"key\":\"flag\",\"equals\":true}]}}]}";
+    let s = parse_schema(raw);
+    let cfg = &s.configs[0];
+    match cfg.show_when.as_ref().unwrap() {
+        configen::schema::ShowWhenSpec::Compound(configen::schema::ShowWhenCompound::All {
+            all,
+        }) => {
+            assert_eq!(all.len(), 2);
+            assert_eq!(all[0].key, "mode");
+        }
+        _ => panic!("期望 All 形态"),
+    }
+}
+
+#[test]
+fn deserializes_show_when_any_form() {
+    let raw = "{\"configs\":[{\"key\":\"k\",\"label\":\"K\",\"type\":\"boolean\",\"default\":true,\"show_when\":{\"any\":[{\"key\":\"a\",\"equals\":1},{\"key\":\"b\",\"equals\":2}]}}]}";
+    let s = parse_schema(raw);
+    match s.configs[0].show_when.as_ref().unwrap() {
+        configen::schema::ShowWhenSpec::Compound(configen::schema::ShowWhenCompound::Any {
+            any,
+        }) => {
+            assert_eq!(any.len(), 2);
+        }
+        _ => panic!("期望 Any 形态"),
+    }
+}
+
+#[test]
+fn evaluate_show_when_single_truthy_and_falsy() {
+    use configen::schema::{ShowWhenClause, ShowWhenSpec, evaluate_show_when};
+    let spec = ShowWhenSpec::Single(ShowWhenClause {
+        key: "enabled".into(),
+        equals: serde_json::json!(true),
+    });
+    let state_true = make_test_state(&[("enabled", serde_json::json!(true))]);
+    let state_false = make_test_state(&[("enabled", serde_json::json!(false))]);
+    let state_missing = make_test_state(&[]);
+    assert!(evaluate_show_when(Some(&spec), &state_true));
+    assert!(!evaluate_show_when(Some(&spec), &state_false));
+    // key 缺失 → false(default).
+    assert!(!evaluate_show_when(Some(&spec), &state_missing));
+}
+
+#[test]
+fn evaluate_show_when_all_and_any_compounds() {
+    use configen::schema::{ShowWhenClause, ShowWhenCompound, ShowWhenSpec, evaluate_show_when};
+    let all = ShowWhenSpec::Compound(ShowWhenCompound::All {
+        all: vec![
+            ShowWhenClause {
+                key: "a".into(),
+                equals: serde_json::json!(1),
+            },
+            ShowWhenClause {
+                key: "b".into(),
+                equals: serde_json::json!("x"),
+            },
+        ],
+    });
+    // a=1, b=x → all true
+    let state_both = make_test_state(&[("a", serde_json::json!(1)), ("b", serde_json::json!("x"))]);
+    assert!(evaluate_show_when(Some(&all), &state_both));
+    // a=1, b=y → all false
+    let state_one = make_test_state(&[("a", serde_json::json!(1)), ("b", serde_json::json!("y"))]);
+    assert!(!evaluate_show_when(Some(&all), &state_one));
+
+    let any = ShowWhenSpec::Compound(ShowWhenCompound::Any {
+        any: vec![
+            ShowWhenClause {
+                key: "a".into(),
+                equals: serde_json::json!(1),
+            },
+            ShowWhenClause {
+                key: "b".into(),
+                equals: serde_json::json!("x"),
+            },
+        ],
+    });
+    // a=1 即使 b 不是 x → 任一满足
+    let state_a = make_test_state(&[("a", serde_json::json!(1)), ("b", serde_json::json!("y"))]);
+    assert!(evaluate_show_when(Some(&any), &state_a));
+    // 都缺 → false
+    let state_none = make_test_state(&[]);
+    assert!(!evaluate_show_when(Some(&any), &state_none));
+}
+
+#[test]
+fn is_visible_respects_hidden_true_overriding_show_when() {
+    use configen::schema::{ShowWhenClause, ShowWhenSpec};
+    let mut item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true));
+    item.hidden = true;
+    item.show_when = Some(ShowWhenSpec::Single(ShowWhenClause {
+        key: "anything".into(),
+        equals: serde_json::json!(true),
+    }));
+    let state = make_test_state(&[("anything", serde_json::json!(true))]);
+    // hidden = true → 永远不渲染,即使 show_when 满足.
+    assert!(!item.is_visible(&state));
+}
+
+#[test]
+fn is_visible_uses_show_when_when_not_hidden() {
+    use configen::schema::{ShowWhenClause, ShowWhenSpec};
+    let mut item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true));
+    item.show_when = Some(ShowWhenSpec::Single(ShowWhenClause {
+        key: "enabled".into(),
+        equals: serde_json::json!(true),
+    }));
+    let true_state = make_test_state(&[("enabled", serde_json::json!(true))]);
+    let false_state = make_test_state(&[("enabled", serde_json::json!(false))]);
+    assert!(item.is_visible(&true_state));
+    assert!(!item.is_visible(&false_state));
+}
+
+#[test]
+fn is_visible_returns_true_when_show_when_is_none_and_not_hidden() {
+    let item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true));
+    let state = make_test_state(&[]);
+    assert!(item.is_visible(&state));
 }
