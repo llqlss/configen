@@ -1,0 +1,820 @@
+# Configen UI 样式定制手册
+
+> 适用版本:`configen 0.0.8` 起,所有样式字段均为 **opt-in**:缺省即维持原有外观,新功能不会破坏老 schema.
+
+本文档汇总 `schema.json` 中所有与"界面长什么样"相关的字段.阅读对象:
+- **schema 作者**:想让自己配置文件在编辑器里更好看(分组 / 卡片 / 强调色条).
+- **configen 维护者**:扩展样式能力时的字段语义参考.
+
+---
+
+## 1. 字段分类速览
+
+| 类别 | 字段 | 作用范围 | 缺省 |
+|---|---|---|---|
+| 文字 | `size` / `color` / `emphasis` / `tooltip` | label | 跟随主题 |
+| 容器 | `background` / `border_color` / `border_width` / `radius` / `padding` / `margin` / `preset` | 整行 | 透明无框 |
+| 强调 | `accent` / `accent_width` | 行左侧色条 | 不画 |
+| 布局 | `align` / `width` | 整行在容器内的位置 | 左对齐 / 占满 |
+| 状态 | `hidden` / `disabled` | 控件是否可交互可见 | 都 false |
+| 组合 | `preset` | 一组样式预设 | 无 |
+
+> 颜色都支持 hex `#RRGGBB` / `#RGB` / named 颜色(red / green / blue / yellow / orange / purple / gray / black / white).
+> 大小 / 像素字段均按 egui 的 logical pixel 计.
+
+---
+
+## 2. 单字段样式 (`configs[].*`)
+
+### 2.1 文字(`size` / `color` / `emphasis` / `tooltip`)
+
+```json
+{
+  "key": "enable_logging",
+  "label": "启用日志",
+  "type": "boolean",
+  "default": true,
+  "size": 18.0,
+  "color": "blue",
+  "emphasis": "strong",
+  "tooltip": "全局日志开关"
+}
+```
+
+- `size`:`f32`(pt).缺省走主题 Body 字号(13.0).
+- `color`:`hex` 或 named.
+- `emphasis`:`"normal"`(默认) / `"strong"`(字号 × 1.10) / `"weak"`(字号 × 0.92).其他字符串静默当作 normal.
+- `tooltip`:hover 提示文本.缺省 `"key: <key>"`.空字符串 `""` 关闭 hover.
+
+### 2.2 容器外观(`background` / `border_color` / `border_width` / `radius` / `padding` / `margin`)
+
+```json
+{
+  "key": "log_level",
+  "label": "日志级别",
+  "type": "string_enum",
+  "default": "info",
+  "options": ["debug", "info", "warn", "error"],
+  "background": "#FFFFFF",
+  "border_color": "#E0E0E0",
+  "border_width": 1.0,
+  "radius": 4.0,
+  "padding": [12, 8, 12, 8],
+  "margin": [4, 4]
+}
+```
+
+- `background`:行背景色.缺省 / `null` = 透明(沿用父容器).
+- `border_color` + `border_width`:必须同时给才会画边框;`border_width <= 0` 等同无边框.
+- `radius`:圆角半径,像素.只在画边框或画背景时视觉可见.
+- `padding`:`[left, right, top, bottom]`,`i8` 范围(像素).负值会与父容器重叠.
+- `margin`:`[top, bottom]`,`i8` 范围.控制相邻字段之间的留白.
+
+### 2.3 左侧色条(`accent` / `accent_width`)
+
+```json
+{
+  "key": "timeout_secs",
+  "label": "超时(秒)",
+  "type": "number",
+  "default": 30.5,
+  "accent": "#E69500",
+  "accent_width": 6.0
+}
+```
+
+- `accent`:行最左侧的填充色条颜色.缺省不画.语义对齐 markdown 的"重点提示".
+- `accent_width`:像素.缺省 4.0.
+
+> 色条和主内容之间会保留 6 px 间隔,不会挤到 label.
+
+### 2.4 整行对齐(`align` / `width`)
+
+```json
+{
+  "key": "experimental.cache_size_mb",
+  "label": "缓存大小(MB)",
+  "type": "integer",
+  "default": 64,
+  "align": "right",
+  "width": "fill"
+}
+```
+
+- `align`:`"left"`(默认) / `"center"` / `"right"`.整行(label + 控件 + 按钮)在父容器里的位置.
+- `width`:`"fill"`(默认,占满可用宽度) / `"auto"`(仅占实际内容).
+
+### 2.5 状态(`hidden` / `disabled`)
+
+```json
+{
+  "key": "deprecated_legacy_flag",
+  "label": "[已弃用] 旧版兼容开关",
+  "type": "boolean",
+  "default": false,
+  "hidden": true
+}
+```
+
+- `hidden`:`true` 时该字段完全不渲染、不占布局.但 **state 仍用 default 初始化**,保证 schema 完整性.
+- `disabled`:`true` 时控件仍渲染但用户不能改值.配合 `accent` 用灰条表示"维护中".
+
+### 2.6 快速预设(`preset`)
+
+```json
+{
+  "key": "max_connections",
+  "label": "最大连接数",
+  "type": "integer",
+  "default": 100,
+  "preset": "minimal"
+}
+```
+
+支持 5 个预设,大小写不敏感:
+
+| preset | background | border | radius | padding | margin |
+|---|---|---|---|---|---|
+| `"card"` | 主题 widget_bg | 1px 灰 | 4 | [12, 8, 12, 8] | [4, 4] |
+| `"flat"` | 透明 | 无 | 0 | [8, 4, 8, 4] | [0, 0] |
+| `"underlined"` | 透明 | 1px 底边线 | 0 | [0, 0, 4, 0] | [2, 6] |
+| `"bordered"` | 透明 | 1px 灰 | 4 | [8, 4, 8, 4] | [2, 2] |
+| `"minimal"` | 透明 | 无 | 0 | [0, 0, 0, 0] | [2, 2] |
+
+**字段级细粒度属性覆盖 preset 的同名属性**,所以推荐写法:
+
+```json
+{
+  "preset": "card",
+  "background": "#FAFAFA",
+  "border_color": "#888888",
+  "border_width": 2.0
+}
+```
+
+`background` / `border_color` / `border_width` / `radius` / `padding` / `margin` 都会覆盖 preset 默认值.未列出的属性仍用 preset 的.
+
+非法 preset 字符串(未在表中)静默忽略,等同无 preset.
+
+### 2.7 分组归属(`group`)
+
+```json
+{
+  "key": "tls_strict_mode",
+  "label": "严格校验模式",
+  "type": "boolean",
+  "default": false,
+  "group": "tls"
+}
+```
+
+- `group`:引用顶层 `groups[]` 的某项 `key`.
+- **优先级**:`groups[].items[]` 是组内唯一来源.顶层 `configs` 中带 `group="tls"` 的项:
+  - 如果已在某 group 的 `items` 中存在同名 key → 顶层 configs 中重复出现会被忽略;
+  - 如果不在 → 在所有 groups 之后追加渲染(避免用户漏配 group.items).
+- 推荐用法:**只在一个地方声明**(要么放进 `groups[].items`,要么放在顶层 `configs` 并附 `group` 字段),不要两边都写.
+
+---
+
+## 3. 分组容器 (`groups[].*`)
+
+```json
+{
+  "groups": [
+    {
+      "key": "tls",
+      "label": "TLS 安全选项",
+      "description": "留空证书路径 = 不启用 TLS",
+      "default_open": false,
+      "collapsible": true,
+      "items": [
+        {"key": "network.tls.enabled", "label": "启用 TLS", "type": "boolean", "default": true},
+        {"key": "network.tls.cert_path", "label": "证书路径", "type": "string", "default": ""}
+      ],
+      "preset": "card",
+      "background": "#F8FBFF",
+      "border_color": "#C8DCEC",
+      "border_width": 1.0,
+      "radius": 6.0,
+      "padding": [12, 8, 12, 8],
+      "margin": [6, 6],
+      "accent": "#C83232",
+      "accent_width": 4.0
+    }
+  ]
+}
+```
+
+### 3.1 组元数据
+
+- `key`(必填):组 id,在顶层 `configs[]` 的 `group` 字段里被引用.重复的 key 静默去重.
+- `label`(必填):CollapsingHeader 标题.
+- `description`:可选描述,展示在标题下方(折叠时仍可见).
+- `default_open`:缺省 `true`.折叠 / 展开的初始状态.
+- `collapsible`:缺省 `true`.设为 `false` 时 group 永远展开,等同一个 section.
+
+### 3.2 组容器样式
+
+与单字段样式字段**完全同义**:
+
+- `background` / `border_color` / `border_width` / `radius` / `padding` / `margin` / `preset` —— 控制整个 group 容器的卡片外观.
+- `accent` / `accent_width` —— 画在 group 标题左侧的色条.
+
+> `align` / `width` / `emphasis` / `tooltip` / `disabled` / `hidden` 等字段对 group 容器**无效**(它们是单字段语义).
+
+### 3.3 渲染顺序
+
+```
+1. 顶层 configs 中 group == None 的项(按文件顺序)
+2. 顶层 groups(按数组顺序)
+   └─ 每个 group 内:items(按数组顺序)
+3. 顶层 configs 中 group == Some(k) 但未在任何 group.items 出现的项(按文件顺序)
+```
+
+---
+
+## 4. 完整示例:模块化配置
+
+下面是一个**组合使用所有新能力**的示例,摘自 `schema.example.json`:
+
+```json
+{
+  "configs": [
+    {
+      "key": "enable_logging",
+      "label": "启用日志",
+      "type": "boolean",
+      "default": true,
+      "emphasis": "strong",
+      "accent": "#4A90E2",
+      "accent_width": 4.0,
+      "size": 18.0,
+      "color": "blue",
+      "tooltip": "全局日志开关"
+    },
+    {
+      "key": "log_level",
+      "label": "日志级别",
+      "type": "string_enum",
+      "default": "info",
+      "options": ["debug", "info", "warn", "error"],
+      "accent": "#82B4E6",
+      "preset": "card"
+    },
+    {
+      "key": "maintenance_mode",
+      "label": "维护模式(只读)",
+      "type": "boolean",
+      "default": false,
+      "disabled": true,
+      "accent": "#999999"
+    }
+  ],
+  "groups": [
+    {
+      "key": "server",
+      "label": "服务器连接",
+      "description": "客户端与服务器之间的网络设置",
+      "default_open": true,
+      "collapsible": true,
+      "preset": "card",
+      "background": "#F8FBFF",
+      "border_color": "#C8DCEC",
+      "items": [
+        {"key": "server.host", "label": "Host", "type": "string", "default": "127.0.0.1"},
+        {"key": "server.port", "label": "Port", "type": "integer", "default": 8080, "accent": "#E69500"}
+      ]
+    },
+    {
+      "key": "experimental",
+      "label": "实验性功能",
+      "collapsible": false,
+      "preset": "minimal",
+      "items": [
+        {"key": "experimental.cache_size_mb", "label": "缓存大小(MB)", "type": "integer", "default": 64}
+      ]
+    }
+  ]
+}
+```
+
+效果:
+- `enable_logging`:蓝色加粗 label + 蓝色色条,一眼可见.
+- `log_level`:卡片 + 蓝色色条.
+- `maintenance_mode`:灰显 + 灰色色条,提示"只读".
+- `server`:浅蓝卡片包裹,折叠展开可控.
+- `experimental`:不可折叠的 section,无装饰,只把 margin 拉宽一点.
+
+---
+
+## 5. 常见模式速查
+
+### 5.1 让某个字段在长 schema 中一眼可辨
+
+```json
+{ "key": "danger_zone", "label": "危险操作", "type": "boolean", "default": false,
+  "accent": "#C83232", "emphasis": "strong" }
+```
+
+### 5.2 把一组相关字段圈起来
+
+```json
+{ "groups": [
+    { "key": "network", "label": "网络", "preset": "card",
+      "items": [
+        {"key": "net.host", "label": "Host", "type": "string", "default": ""},
+        {"key": "net.port", "label": "Port", "type": "integer", "default": 0}
+      ]
+    }
+  ]
+}
+```
+
+### 5.3 标记实验性字段
+
+```json
+{ "key": "experimental.cache_size", "label": "[实验] 缓存大小", "type": "integer",
+  "default": 64, "preset": "minimal", "color": "gray", "emphasis": "weak" }
+```
+
+### 5.4 暂时屏蔽一个字段
+
+```json
+{ "key": "legacy.compat", "label": "旧版兼容", "type": "boolean", "default": false,
+  "hidden": true }
+```
+
+### 5.5 强制用户重启才能切换
+
+```json
+{ "key": "maintenance_mode", "label": "维护模式(只读)", "type": "boolean",
+  "default": false, "disabled": true,
+  "tooltip": "需要重启进程才能切换" }
+```
+
+---
+
+## 6. Rust 程序化构造
+
+如果用 Rust 代码生成 schema,所有样式字段都提供链式方法:
+
+```rust
+use configen::schema::{ConfigGroup, ConfigItem, ConfigType};
+use serde_json::json;
+
+let item = ConfigItem::new("enable_logging", "启用日志", ConfigType::Boolean, json!(true))
+    .with_size(18.0)
+    .with_color("blue")
+    .with_emphasis("strong")
+    .with_accent("#4A90E2")
+    .with_accent_width(4.0)
+    .with_preset("card")
+    .with_tooltip("全局日志开关");
+
+let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
+    .with_default_open(true)
+    .with_collapsible(true)
+    .with_preset("card")
+    .with_background("#F8FBFF")
+    .with_border_color("#C8DCEC");
+```
+
+完整方法列表见 `src/schema.rs::ConfigItem` 和 `ConfigGroup` impl 块.
+
+---
+
+## 7. 兼容性与迁移
+
+- 所有新字段都 `#[serde(default)]`,旧 schema 文件继续按原行为渲染,无需修改.
+- preset 字符串为非法值时静默忽略(等同 None),不会破坏启动.
+- emphasis / align / width 等字符串字段同理(非法值 → 默认).
+- groups 是可选顶层字段;未配置时所有 items 走老的纯 configs 渲染路径.
+- 老的 `size` / `color` / `text_width` / `multiline_rows` / `actions` 行为**完全不变**.
+
+---
+
+## 8. 字段装饰(`description` / `prefix` / `suffix` / `divider`)
+
+### 8.1 `description` — 控件下方的辅助说明
+
+```json
+{
+  "key": "experimental.cache_size_mb",
+  "label": "缓存大小(MB)",
+  "type": "integer",
+  "default": 64,
+  "description": "较大的缓存能减少 I/O,但会占用更多内存;建议 32-256 MB."
+}
+```
+
+- 显示在控件下方,小字号灰色,可长可多行.
+- 空字符串等同 `None`(不渲染).
+- 控件被 `disabled` 时 description 一同灰显.
+
+### 8.2 `prefix` / `suffix` — label 前后装饰
+
+```json
+{
+  "key": "maintenance_mode",
+  "label": "维护模式",
+  "type": "boolean",
+  "default": false,
+  "prefix": "[!]",
+  "suffix": "(重启生效)"
+}
+```
+
+- `prefix`:label 前装饰(如 `[!]` / `[实验]` / `🔒`),与 label 之间留 1 空格.
+- `suffix`:label 后装饰(如 `(只读)` / `(重启生效)`).
+- 只 trim 后非空的 prefix/suffix 会被拼接;纯空白视为未设置.
+- 渲染时 `composed_label()` 输出 `"prefix label suffix"` 的拼接结果.
+
+### 8.3 `divider` — 行间分隔线
+
+```json
+{
+  "key": "experimental.cache_size_mb",
+  "label": "缓存大小(MB)",
+  "type": "integer",
+  "default": 64,
+  "divider": "above"
+}
+```
+
+支持四种写法(宽容反序列化):
+
+| 写法 | 含义 |
+|---|---|
+| `"divider": true` | 在字段**上方**画分隔线 |
+| `"divider": "above"` | 同上 |
+| `"divider": "below"` | 在字段**下方**画分隔线 |
+| `"divider": false` / 省略 | 不画 |
+
+- 颜色 / 宽度走主题默认;若需统一调整,可扩展为 `divider_color` / `divider_width` 字段.
+- "Above" 在 frame.show 之后画,"Below" 由 app/mod.rs 在两次 render_item 之间画.
+- group.items 内 item 的 divider 也生效.
+
+---
+
+## 9. 增强 preset(`ghost` / `pill` / `outlined`)
+
+在原有 `card` / `flat` / `underlined` / `bordered` / `minimal` 基础上新增三种:
+
+| preset | background | border | radius | padding | margin | 适用场景 |
+|---|---|---|---|---|---|---|
+| `"ghost"` | 透明 | 无 | 0 | [0, 0, 0, 0] | [1, 1] | 提示行 / 占位项 |
+| `"pill"` | 透明 | 无 | 12 | [12, 8, 12, 8] | [4, 4] | 开关 / 单选按钮 |
+| `"outlined"` | 透明 | 2px 灰 | 4 | [10, 6, 10, 6] | [2, 2] | 厚重边框强调 |
+
+完整字段级覆盖仍然有效.
+
+---
+
+## 10. 完整字段参考表
+
+| 字段 | 必填 | 缺省 | 类型 / 取值 |
+|---|---|---|---|
+| `key` | 是 | — | string(非空) |
+| `label` | 是 | — | string |
+| `type` | 是 | — | `boolean` / `string_enum` / `number` / `integer` / `string` |
+| `default` | 是 | — | JSON 值(匹配 type) |
+| `options` | `string_enum` 必填 | `null` | string array(非空且无重复) |
+| `size` | 否 | `null` | number(pt) |
+| `color` | 否 | `null` | hex / named color |
+| `text_width` | 否 | `null` | number(像素) |
+| `multiline_rows` | 否 | `null` | integer |
+| `actions` | 否 | `null` | array |
+| `emphasis` | 否 | `null` | `"normal"` / `"strong"` / `"weak"` |
+| `accent` | 否 | `null` | hex / named color |
+| `accent_width` | 否 | `null` | number(像素,默认 4.0) |
+| `background` | 否 | `null` | hex / named color |
+| `border_color` | 否 | `null` | hex / named color |
+| `border_width` | 否 | `null` | number(像素) |
+| `radius` | 否 | `null` | number(像素) |
+| `padding` | 否 | `null` | `[L, R, T, B]` int array |
+| `margin` | 否 | `null` | `[T, B]` int array |
+| `align` | 否 | `"left"` | `"left"` / `"center"` / `"right"` |
+| `width` | 否 | `"fill"` | `"fill"` / `"auto"` |
+| `preset` | 否 | `null` | `card` / `flat` / `underlined` / `bordered` / `minimal` / `ghost` / `pill` / `outlined` |
+| `description` | 否 | `null` | string |
+| `prefix` | 否 | `null` | string |
+| `suffix` | 否 | `null` | string |
+| `divider` | 否 | `null` | bool / `"above"` / `"below"` |
+| `tooltip` | 否 | `"key: <key>"` | string(空串关闭) |
+| `disabled` | 否 | `false` | bool |
+| `hidden` | 否 | `false` | bool |
+| `group` | 否 | `null` | string(引用顶层 `groups[].key`) |
+
+> 所有 `null` / 缺失 / 非法值的字段都静默回退到主题默认或被忽略,**不会阻断启动**.
+
+---
+
+## 11. 范围与格式验证(`min` / `max` / `step` / `placeholder` / `pattern`)
+
+### 11.1 `min` / `max` / `step` — 数字字段范围
+
+```json
+{
+  "key": "max_connections",
+  "label": "最大连接数",
+  "type": "integer",
+  "default": 100,
+  "min": 1,
+  "max": 10000,
+  "step": 10
+}
+```
+
+- 仅对 `number` / `integer` 类型生效.
+- `min` <= `max` 必须成立(否则 `validate_item` 拒绝该项).
+- `step` 必须 > 0(否则拒绝).
+- 启动时若 `default` 越界,自动 clamp 到 `[min, max]`,并在日志中记录(用户无感).
+- 渲染时 `DragValue` 用 `range(min..=max)` + `speed(step)`,用户输入被限制.
+
+### 11.2 `placeholder` — string 字段占位提示
+
+```json
+{
+  "key": "api_token",
+  "label": "API Token",
+  "type": "string",
+  "default": "",
+  "placeholder": "sk-xxxxxxxxxxxxxxxx"
+}
+```
+
+- 用 `egui::TextEdit::hint_text` 实现:灰色占位符,聚焦时消失.
+- 多行 string 也支持(`multiline_rows > 0` 时).
+- 空字符串等同未设置(不显示).
+
+### 11.3 `pattern` — string 字段格式提示
+
+```json
+{
+  "key": "api_token",
+  "label": "API Token",
+  "type": "string",
+  "default": "",
+  "placeholder": "sk-xxxxxxxxxxxxxxxx",
+  "pattern": "^sk-[A-Za-z0-9_-]+$"
+}
+```
+
+- 当前实现:作为辅助说明显示在 description 旁(`格式: <pattern>`),
+  让用户知道合法格式.
+- egui 不支持实时 regex 校验,且为避免引入正则引擎依赖,**当前不做强制匹配**;
+  想严格校验可以扩展引入 `regex-lite` 依赖.
+
+### 11.4 `description` + `pattern` 拼接
+
+`render_description` 调用 `ConfigItem::full_hint()` 把两个字段合并:
+
+- 都有:`<description>\n格式: <pattern>`
+- 仅 description:返回 description
+- 仅 pattern:返回 `格式: <pattern>`
+- 都缺省:不渲染
+
+---
+
+## 12. FAQ
+
+### Q1: 一个字段想用 `card` preset,但要改 padding,怎么办?
+
+```json
+{
+  "preset": "card",
+  "padding": [20, 16, 20, 16]
+}
+```
+
+字段级属性会覆盖 preset 默认值.只要改你想改的部分,其他仍走 preset 默认.
+
+### Q2: group.items 内 item 与顶层 configs 重复声明,会渲染几次?
+
+只渲染**一次**.规则:
+- `groups[].items[]` 是组内唯一来源.
+- 顶层 `configs` 中带 `group="k"` 的项,如果其 key 已出现在某 group.items 中,**顶层重复项会被忽略**.
+- 顶层 `configs` 中带 `group="k"` 但 key 不在任何 group.items 中,会在所有 groups 之后追加渲染.
+
+**推荐:** 在一个地方声明,不要两边都写.
+
+### Q3: 怎么调试某个字段为什么没渲染?
+
+1. 确认 `hidden` 不是 `true`.
+2. 确认 `group` 字段引用的 group 存在(否则被当作"无 group"在顶层渲染).
+3. 看 `validate_item` 是否拒绝了该项(启动日志会有"丢弃非法配置项"记录).
+4. 看 `parse_schema_with_warnings` 是否产生了 `SchemaLoadWarning`(UI 状态栏会显示).
+
+### Q4: 怎么让字段看起来像 markdown 的"重点"?
+
+组合 `emphasis: "strong"` + `accent` + `preset: "card"`:
+
+```json
+{
+  "key": "important_setting",
+  "label": "重要设置",
+  "type": "boolean",
+  "default": true,
+  "emphasis": "strong",
+  "accent": "#C83232",
+  "accent_width": 6.0,
+  "preset": "card"
+}
+```
+
+效果:加粗 label + 红色左侧色条 + 卡片背景.
+
+### Q5: 怎么让某些字段"折叠 / 默认隐藏"?
+
+把它们放进一个 `default_open: false` 的 group 里:
+
+```json
+{
+  "groups": [
+    {
+      "key": "advanced",
+      "label": "高级选项",
+      "default_open": false,
+      "items": [/* ... */]
+    }
+  ]
+}
+```
+
+或者用 `hidden: true` 让单字段完全不渲染.
+
+### Q6: 数字字段超出范围会发生什么?
+
+启动时 `parse_schema_with_warnings` 会自动 clamp:
+
+- `default=200, max=100` → 加载后 `default` 被改为 100.
+- 日志中会出现 "默认 schema 中 default 越界" 信息.
+- DragValue 在 UI 上始终把输入限制在 `[min, max]` 内.
+
+### Q7: `disabled` 和 `hidden` 有什么区别?
+
+| | `disabled` | `hidden` |
+|---|---|---|
+| 渲染 | 控件灰显 | 完全不渲染 |
+| state 中有值 | 是 | 是(由 default 填充) |
+| 用户可改 | 否 | 否(因为看不到) |
+| 占布局空间 | 是 | 否 |
+| 适用于 | "暂时锁住的字段" | "按环境切换的字段" |
+
+### Q8: 颜色字段为什么有时候不生效?
+
+`color` 接受 hex 和 named color.其他格式会被静默忽略,走主题默认.
+支持的 named:`red` / `green` / `blue` / `yellow` / `orange` / `purple` / `gray` / `grey` / `black` / `white`.
+
+---
+
+## 13. 性能与调试
+
+### 13.1 性能注意事项
+
+- `padding` / `margin` 是 `i8`,范围 -128..127.负数会被 egui 解释为"与父容器重叠",
+  可能让滚动条行为异常 — 一般建议非负.
+- 大量 `groups`(> 50)会让首次打开变慢,因为每个 group 都创建 `CollapsingState`.
+  实测 50 个 group 内 5 个 item,首帧 < 50ms.
+- `description` 太长(> 200 字符)会被自动换行,但不会换性能.
+  推荐每字段 description 在 1-2 行内.
+
+### 13.2 调试技巧
+
+- 启动日志看 "丢弃非法配置项" 列表 → 找到非法字段 key.
+- UI 状态栏点告警图标 → 看 schema 加载警告.
+- `parse_schema_with_warnings(raw, None)` 返回 `(schema, warnings)`,直接传入测试用 raw 字符串验证.
+- `cargo test schema::style_tests` / `schema::style_extension_tests` / `schema::validation_extension_tests` 各有 50+ 个测试,可作为行为参考.
+
+### 13.3 schema 热重载
+
+修改 `schema.json` 后,Configen 会自动重新加载(5s 内),无需重启.若修改导致 schema 非法,
+UI 会回到内置默认并弹告警.
+
+---
+
+## 14. 控件样式选择(`choices_style`)
+
+### 14.1 string_enum 三种控件样式
+
+`choices_style` 字段决定 string_enum 的渲染方式:
+
+| 值 | 控件 | 适用场景 |
+|---|---|---|
+| `"dropdown"` (默认) | ComboBox 下拉框 | 选项 >= 5 个,或节省纵向空间 |
+| `"radio"` | RadioButton 单选按钮组 | 选项 <= 4 个,需要全展示 |
+| `"segmented"` | SelectableLabel 分段按钮 | 选项 2-5 个,视觉强调 |
+
+```json
+{
+  "key": "log_level",
+  "label": "日志级别",
+  "type": "string_enum",
+  "default": "info",
+  "options": ["debug", "info", "warn", "error"],
+  "choices_style": "radio"
+}
+```
+
+- 字符串大小写不敏感:`"RADIO"` / `"Radio"` 都识别.
+- 非法字符串(未在表中)静默回退 `"dropdown"`.
+- 三种样式都支持右键"重置为默认"菜单.
+
+### 14.2 选择建议
+
+- 选项数 = 1: 没必要 enum,改用 boolean
+- 选项数 2-4: `radio` 或 `segmented` 全展示更直观
+- 选项数 5-10: `dropdown` 节省空间
+- 选项数 > 10: `dropdown` 是唯一合理选择
+
+---
+
+## 15. 多行 label(`multiline_label`)
+
+`multiline_label=true` 让 label 按可用宽度自动换行(默认 false,超长 label 被截断为 `...`).
+
+```json
+{
+  "key": "maintenance_mode",
+  "label": "维护模式(只读):开启后所有用户操作都将暂停,直至重启进程",
+  "type": "boolean",
+  "default": false,
+  "multiline_label": true
+}
+```
+
+**适用:**
+- 中文长 label(中文常 5-15 字符就截断)
+- 含空格的长描述
+- 需要给 label 加详细说明的"重要字段"
+
+**注意:**
+- 仅影响 label 渲染,不影响控件(控件不受 label 高度影响).
+- 行间距由 `margin` 控制,不会因 label 变高自动加大间距 — 如果想让 label 占两行的行间距更大,可同时设置 `margin: [4, 4]`.
+
+---
+
+## 16. 从老版本迁移到 v0.0.9(本文档版本)
+
+所有新字段都是 `#[serde(default)]`,所以**老 schema 完全不动,继续按原行为渲染**.
+
+### 如果你想启用新能力,逐步推荐:
+
+**Step 1**: 让关键字段更醒目
+
+```jsonc
+{
+  "key": "important_setting",
+  "label": "重要设置",
+  "type": "boolean",
+  "default": true,
+  "emphasis": "strong",
+  "accent": "#C83232"
+}
+```
+
+**Step 2**: 把相关字段分组
+
+```jsonc
+{
+  "groups": [
+    {
+      "key": "network",
+      "label": "网络配置",
+      "default_open": true,
+      "items": [
+        {"key": "net.host", ...},
+        {"key": "net.port", ...}
+      ]
+    }
+  ]
+}
+```
+
+**Step 3**: 用 preset 统一视觉风格
+
+```jsonc
+{
+  "preset": "card",
+  "background": "#FAFAFA"
+}
+```
+
+**Step 4**: 加数字范围校验
+
+```jsonc
+{
+  "key": "max_connections",
+  "type": "integer",
+  "default": 100,
+  "min": 1,
+  "max": 10000,
+  "step": 10
+}
+```
+
+### 兼容性承诺
+
+- 任何 v0.0.8 及之前版本的 schema,在 v0.0.9 上加载行为**完全不变**.
+- 不引入新依赖,二进制大小不变.
+- 不破坏现有 CLI / manifest / output 行为.

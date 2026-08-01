@@ -9,6 +9,8 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 - 支持撤销 / 重做/单字段重置和全部重置.
 - 支持亮色 / 暗色主题/自定义窗口尺寸/字段字号和字段颜色.
 - 支持单行 / 多行文本/自适应宽度和固定宽度.
+- UI 样式完全可定制:`emphasis`(strong/weak)+ `accent`(左侧色条)+ `background` / `border_color` / `border_width` / `radius` / `padding` / `margin` + `preset`(card / flat / underlined / bordered / minimal)+ `align` + `width` + `tooltip` + `disabled` + `hidden`.详见 [`docs/style-guide.md`](docs/style-guide.md).
+- 分组容器:`groups[]` 字段把若干 ConfigItem 包成可折叠 / 可样式化的卡片,支持独立的标题 / 描述 / 容器样式 / 色条.
 - 自动检测 schema 文件修改并重新加载.
 - 配置项 key 支持点号路径(如 `server.host` / `network.tls.enabled`),自动产出嵌套 JSON output;启动时校验整组路径结构,冲突时回退默认 schema 并弹告警.
 - opt-in 监听 output 文件被外部修改(`output.reload_policy: "on_change"`):无本地编辑时自动同步,有本地编辑时排队待用户确认.
@@ -388,13 +390,26 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
 | `type` | string | 是 | 控件类型 |
 | `default` | JSON value | 是 | 默认值,类型必须匹配 `type` |
 | `options` | string array | `string_enum` 必填 | 枚举候选项,必须非空且无重复 |
-| `size` | number | 否 | label 和对应控件的字号,单位 pt |
-| `color` | string | 否 | label 颜色 |
-| `text_width` | number | 否 | string 编辑器宽度,单位像素 |
-| `multiline_rows` | integer | 否 | string 多行编辑器的默认行数 |
+| `size` / `color` | number / string | 否 | label 和控件字号 / 颜色 |
+| `text_width` / `multiline_rows` | number / integer | 否 | string 编辑器宽度 / 多行行数 |
 | `actions` | array | 否 | 字段旁的命令按钮列表,适用所有字段类型 |
+| 样式定制(详细见 [`docs/style-guide.md`](docs/style-guide.md)) ||||
+| `emphasis` / `accent` / `accent_width` | string / string / number | 否 | label 强调(`strong`/`normal`/`weak`)/ 左侧色条 + 宽度 |
+| `background` / `border_color` / `border_width` / `radius` | string / string / number / number | 否 | 容器背景 / 边框色 / 边框宽 / 圆角 |
+| `padding` / `margin` | int[4] / int[2] | 否 | 行内 [L,R,T,B] / 行外 [T,B] 间距 |
+| `align` / `width` | string / string | 否 | `left`/`center`/`right` / `fill`/`auto` |
+| `preset` | string | 否 | 快速预设:`card`/`flat`/`underlined`/`bordered`/`minimal`/`ghost`/`pill`/`outlined` |
+| `description` / `prefix` / `suffix` | string / string / string | 否 | 控件下方辅助说明 / label 前后装饰文本 |
+| `divider` | bool / string | 否 | `true` 画线 / `"above"` 标题上方 / `"below"` 字段下方 |
+| `tooltip` | string | 否 | 自定义 hover 文本(空串关闭) |
+| `disabled` / `hidden` | bool / bool | 否 | 控件灰显 / 不渲染 |
+| `group` | string | 否 | 引用顶层 `groups[]` 的归属 |
+| 范围与格式(number / integer / string) ||||
+| `min` / `max` / `step` | number / number / number | 否 | 数字字段 clamp 范围 + 步长 |
+| `placeholder` | string | 否 | string 字段灰色 hint_text(聚焦时消失) |
+| `pattern` | string | 否 | string 字段格式提示(显示在 description 旁) |
 
-鼠标悬停 label 会显示字段 key.字段值不同于 default 时,右键控件可选择"重置为默认".
+鼠标悬停 label 会显示字段 key(或自定义 `tooltip`).字段值不同于 default 时,右键控件可选择"重置为默认".
 
 ### 字段类型
 
@@ -447,6 +462,20 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
 - `text_width > 0` 请求固定宽度,但仍受窗口可用宽度限制.
 - `multiline_rows` 缺失或为 `0` 时使用单行编辑器.
 - `multiline_rows > 0` 时使用多行编辑器并设置默认显示行数.
+
+## UI 样式定制
+
+每个 ConfigItem 支持丰富的视觉定制字段,从单字段的强调 / 色条到整组的可折叠卡片容器.所有字段缺省时维持老的外观,完全向后兼容.
+
+快速一览:
+
+- **强调**:`"emphasis": "strong"`(字号 × 1.10)或 `"weak"`(× 0.92).
+- **左侧色条**:`"accent": "#4A90E2"` + `"accent_width": 4.0`.
+- **卡片样式**:`"preset": "card"`(浅背景 + 1px 边框 + 圆角 4 + padding/margin 合理预设).
+- **分组**:`groups[]` 顶层数组,每个 group 内嵌 items + 自己的容器样式.
+- **状态**:`"hidden": true` 不渲染、`"disabled": true` 灰显.
+
+完整字段语义、preset 表格、渲染顺序、链式方法、常见模式:**[`docs/style-guide.md`](docs/style-guide.md)**.
 
 ## 字段命令按钮 (`actions`)
 

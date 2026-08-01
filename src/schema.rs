@@ -17,7 +17,7 @@ pub enum ConfigType {
     String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ConfigItem {
     pub key: String,
     pub label: String,
@@ -49,6 +49,125 @@ pub struct ConfigItem {
     /// None / 空 Vec → 不渲染按钮,行为等同未配置.
     #[serde(default)]
     pub actions: Option<Vec<ItemAction>>,
+
+    /// label 强调强度,只影响 label 的视觉权重/字号微调,不改变类型字段:
+    /// - `None` 或 `"normal"` → 默认(沿用 size / color)
+    /// - `"strong"` → 字号放大到 1.10×,颜色不变(用于强调关键字段)
+    /// - `"weak"` → 字号缩小到 0.92×,颜色 → 主题弱化色(用于次要/已弃用字段)
+    ///   非法值(其他字符串)静默当作 normal,不阻断启动.
+    #[serde(default)]
+    pub emphasis: Option<String>,
+    /// 行左侧色条颜色(hex "#RRGGBB" / named color).None → 不画色条.
+    /// 用于让某个字段在长 schema 中一眼可辨(等价于 markdown 的"重点提示").
+    #[serde(default)]
+    pub accent: Option<String>,
+    /// 左侧色条宽度(像素).None → 用 [DEFAULT_ACCENT_WIDTH] = 4.0.
+    #[serde(default)]
+    pub accent_width: Option<f32>,
+    /// 行背景色(hex / named color).None → 透明(沿用父容器).
+    /// 与 border 组合可形成"卡片"效果(配合 preset="card").
+    #[serde(default)]
+    pub background: Option<String>,
+    /// 行边框颜色(hex / named color).None → 不画边框.
+    /// 与 border_width / radius 组合绘制圆角矩形外框.
+    #[serde(default)]
+    pub border_color: Option<String>,
+    /// 行边框宽度(像素).>0 时画边框;<0 视作 0.
+    /// None / 0 → 不画边框(无论 border_color 是否设置).
+    #[serde(default)]
+    pub border_width: Option<f32>,
+    /// 行圆角半径(像素).None → 0(直角).
+    /// 仅在 border_width > 0 或 background 非空时视觉可见.
+    #[serde(default)]
+    pub radius: Option<f32>,
+    /// 行内边距 [left, right, top, bottom](像素, i8 范围 -128..127).
+    /// None → 全 0(等同 egui 默认).
+    /// 负值会与父容器重叠(留给高级用户调位置用,语义保留).
+    #[serde(default)]
+    pub padding: Option<[i8; 4]>,
+    /// 行外边距 [top, bottom](像素, i8 范围).
+    /// 控制相邻字段之间的留白.只设一个维度时另一个保持 0.
+    /// None → 全 0(等同 egui 默认 spacing).
+    #[serde(default)]
+    pub margin: Option<[i8; 2]>,
+    /// 整行在容器内的对齐方式:
+    /// - `None` 或 `"left"` → 默认左对齐
+    /// - `"center"` → 居中
+    /// - `"right"` → 右对齐
+    ///   仅影响一行内部的 label/控件位置;不改变控件本身的交互范围.
+    #[serde(default)]
+    pub align: Option<String>,
+    /// 行宽度策略:
+    /// - `None` 或 `"fill"` → 占满父容器可用宽度(默认)
+    /// - `"auto"` → 仅占实际内容宽度,留出空白
+    #[serde(default)]
+    pub width: Option<String>,
+    /// 快速样式预设.为 None 时不应用任何预设,完全由细粒度属性控制.
+    /// 预设等价于一组属性默认值,**细粒度属性仍可覆盖预设值**(先 preset 后覆盖).
+    /// 支持:
+    /// - `"card"` → 浅背景 + 1px 边框 + 圆角 4 + padding(12,8,12,8) + margin(4,4)
+    /// - `"flat"` → 仅 padding(8,4,8,4),不画边框/背景
+    /// - `"underlined"` → 1px 底边线 + padding(0,0,4,0)
+    /// - `"bordered"` → 1px 灰边框 + radius 4 + padding(8,4,8,4)
+    /// - `"minimal"` → 不加任何容器,只把 margin 调到 (2,2)
+    ///   非法字符串静默忽略,等价于 None.
+    #[serde(default)]
+    pub preset: Option<String>,
+    /// 自定义 hover tooltip 文案.为 None 时沿用默认"key: <key>".
+    /// 设置空字符串 → 关闭 hover 提示.
+    #[serde(default)]
+    pub tooltip: Option<String>,
+    /// 控件是否灰显.为 true 时控件仍渲染但用户不能改值(语义对齐 egui::Ui::disable).
+    /// 默认 false.
+    #[serde(default)]
+    pub disabled: bool,
+    /// 是否完全隐藏该字段(包括 label 和控件).默认 false.
+    /// 适合按环境条件切换可见性(如某些 debug-only 字段).
+    /// 隐藏后控件不会画、不响应交互,也不占布局空间.
+    #[serde(default)]
+    pub hidden: bool,
+    /// 所属分组 key.仅在顶层 `groups` 数组存在时生效.
+    /// 设置后该字段会被移入同名 group 的 `items` 列表渲染,顶层 configs 中
+    /// 重复出现会被忽略(避免重复渲染).
+    /// 与 `group` 字段不冲突,可以并存.
+    #[serde(default)]
+    pub group: Option<String>,
+    /// 字段下方的辅助说明.与 label 不同:
+    /// - label 在左,粗体或彩色,通常较短
+    /// - description 在控件下方,小字号灰色,可长可多行
+    ///   None → 不渲染.空字符串也按 None 处理.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// label 前缀文本.常用于 `[!]` / `[实验]` / `🔒` 等视觉标记.
+    /// 与 label 之间留 1 个空格(若 prefix 不为空).None → 无前缀.
+    #[serde(default)]
+    pub prefix: Option<String>,
+    /// label 后缀文本.常用于 `(只读)` / `(重启生效)` 等状态提示.
+    /// 与 label 之间留 1 个空格(若 suffix 不为空).None → 无后缀.
+    #[serde(default)]
+    pub suffix: Option<String>,
+    /// 行间分隔线:在该字段渲染之前画一条水平分隔线.
+    /// - `None` 或 `false` → 不画分隔线(默认)
+    /// - `true` → 画分隔线(主题默认样式)
+    /// - `"above"` → 在该字段上方画分隔线(等价 true,语义明确)
+    /// - `"below"` → 在该字段下方画分隔线(下一个字段渲染后画一条线)
+    ///   分隔线颜色 / 宽度可在 [`ItemResolvedStyle::divider_color`] / `divider_width` 上覆盖,但目前走主题默认,只在用户希望"清晰分组"时用.
+    #[serde(default)]
+    pub divider: Option<DividerKind>,
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+    #[serde(default)]
+    pub step: Option<f64>,
+    #[serde(default)]
+    pub placeholder: Option<String>,
+    #[serde(default)]
+    pub pattern: Option<String>,
+    #[serde(default)]
+    pub choices_style: Option<String>,
+    #[serde(default)]
+    pub multiline_label: bool,
 }
 
 impl ConfigItem {
@@ -73,6 +192,33 @@ impl ConfigItem {
             text_width: None,
             multiline_rows: None,
             actions: None,
+            emphasis: None,
+            accent: None,
+            accent_width: None,
+            background: None,
+            border_color: None,
+            border_width: None,
+            radius: None,
+            padding: None,
+            margin: None,
+            align: None,
+            width: None,
+            preset: None,
+            tooltip: None,
+            disabled: false,
+            hidden: false,
+            group: None,
+            description: None,
+            prefix: None,
+            suffix: None,
+            divider: None,
+            min: None,
+            max: None,
+            step: None,
+            placeholder: None,
+            pattern: None,
+            choices_style: None,
+            multiline_label: false,
         }
     }
 
@@ -117,6 +263,144 @@ impl ConfigItem {
         };
         self
     }
+
+    // ============ 样式定制链式方法(链式 API 一致,便于 Rust 程序化构造 schema) ============
+
+    /// 设置 label 强调强度("normal" / "strong" / "weak").链式.
+    pub fn with_emphasis(mut self, emphasis: impl Into<String>) -> Self {
+        self.emphasis = Some(emphasis.into());
+        self
+    }
+    /// 设置行左侧色条颜色.链式.
+    pub fn with_accent(mut self, color: impl Into<String>) -> Self {
+        self.accent = Some(color.into());
+        self
+    }
+    /// 设置行左侧色条宽度(像素).链式.
+    pub fn with_accent_width(mut self, width: f32) -> Self {
+        self.accent_width = Some(width);
+        self
+    }
+    /// 设置行背景色.链式.
+    pub fn with_background(mut self, color: impl Into<String>) -> Self {
+        self.background = Some(color.into());
+        self
+    }
+    /// 设置行边框颜色.链式.
+    pub fn with_border_color(mut self, color: impl Into<String>) -> Self {
+        self.border_color = Some(color.into());
+        self
+    }
+    /// 设置行边框宽度(像素).链式.
+    pub fn with_border_width(mut self, width: f32) -> Self {
+        self.border_width = Some(width);
+        self
+    }
+    /// 设置行圆角半径(像素).链式.
+    pub fn with_radius(mut self, radius: f32) -> Self {
+        self.radius = Some(radius);
+        self
+    }
+    /// 设置行内边距 [left, right, top, bottom].链式.
+    pub fn with_padding(mut self, padding: [i8; 4]) -> Self {
+        self.padding = Some(padding);
+        self
+    }
+    /// 设置行外边距 [top, bottom].链式.
+    pub fn with_margin(mut self, margin: [i8; 2]) -> Self {
+        self.margin = Some(margin);
+        self
+    }
+    /// 设置对齐方式("left" / "center" / "right").链式.
+    pub fn with_align(mut self, align: impl Into<String>) -> Self {
+        self.align = Some(align.into());
+        self
+    }
+    /// 设置宽度策略("fill" / "auto").链式.
+    pub fn with_width(mut self, width: impl Into<String>) -> Self {
+        self.width = Some(width.into());
+        self
+    }
+    /// 设置快速样式预设.链式.
+    pub fn with_preset(mut self, preset: impl Into<String>) -> Self {
+        self.preset = Some(preset.into());
+        self
+    }
+    /// 设置自定义 hover tooltip.链式.空字符串关闭 hover.
+    pub fn with_tooltip(mut self, tooltip: impl Into<String>) -> Self {
+        self.tooltip = Some(tooltip.into());
+        self
+    }
+    /// 设置 disabled 标志.链式.
+    pub fn with_disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    /// 设置 hidden 标志.链式.
+    pub fn with_hidden(mut self, hidden: bool) -> Self {
+        self.hidden = hidden;
+        self
+    }
+    /// 设置所属分组 key.链式.
+    pub fn with_group(mut self, group: impl Into<String>) -> Self {
+        self.group = Some(group.into());
+        self
+    }
+    /// 设置 description.链式.
+    pub fn with_description(mut self, desc: impl Into<String>) -> Self {
+        self.description = Some(desc.into());
+        self
+    }
+    /// 设置 label 前缀文本.链式.
+    pub fn with_prefix(mut self, prefix: impl Into<String>) -> Self {
+        self.prefix = Some(prefix.into());
+        self
+    }
+    /// 设置 label 后缀文本.链式.
+    pub fn with_suffix(mut self, suffix: impl Into<String>) -> Self {
+        self.suffix = Some(suffix.into());
+        self
+    }
+    /// 设置 divider 位置.链式.
+    pub fn with_divider(mut self, divider: DividerKind) -> Self {
+        self.divider = Some(divider);
+        self
+    }
+    /// 设置数字字段最小值.链式.
+    pub fn with_min(mut self, min: f64) -> Self {
+        self.min = Some(min);
+        self
+    }
+    /// 设置数字字段最大值.链式.
+    pub fn with_max(mut self, max: f64) -> Self {
+        self.max = Some(max);
+        self
+    }
+    /// 设置数字字段步长.链式.
+    pub fn with_step(mut self, step: f64) -> Self {
+        self.step = Some(step);
+        self
+    }
+    /// 设置 string 字段 hint_text.链式.
+    pub fn with_placeholder(mut self, placeholder: impl Into<String>) -> Self {
+        self.placeholder = Some(placeholder.into());
+        self
+    }
+    /// 设置 string 字段格式正则提示.链式.
+    pub fn with_pattern(mut self, pattern: impl Into<String>) -> Self {
+        self.pattern = Some(pattern.into());
+        self
+    }
+    /// 设置 string_enum 控件样式.链式.
+    pub fn with_choices_style(mut self, style: impl Into<String>) -> Self {
+        self.choices_style = Some(style.into());
+        self
+    }
+    /// 设置 label 多行模式.链式.
+    pub fn with_multiline_label(mut self, multiline: bool) -> Self {
+        self.multiline_label = multiline;
+        self
+    }
 }
 
 /// 字段旁的命令按钮.
@@ -130,7 +414,7 @@ impl ConfigItem {
 /// - `commands`:顺序执行的命令列表,语法与 [`ShellCommand`] 相同,`${output_path}` 占位符同样会被替换
 ///
 /// 没有 `enabled` 字段:按钮本身就是触发器,被点击即视为启用.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ItemAction {
     pub label: String,
     #[serde(default)]
@@ -158,10 +442,389 @@ pub struct ItemAction {
     pub commands: Vec<ShellCommand>,
 }
 
+// =============================================================================
+// ConfigGroup: 把若干 ConfigItem 包成一个可折叠/可样式化的分组.
+// -----------------------------------------------------------------------------
+// schema 顶层 `groups: Option<Vec<ConfigGroup>>` 可选;None 时行为等同老版本,
+// 仅按 `configs` 顺序渲染.
+//
+// 渲染顺序(见 ui.rs / app/mod.rs):
+//   1. 顶层 `configs` 中 `group == None` 的项,按文件顺序渲染
+//   2. 顶层 `groups` 按数组顺序渲染;每个 group 内部按 `items` 顺序渲染
+//   3. 顶层 `configs` 中 `group == Some(k)` 的项:如果 k 对应 group 的 items
+//      不包含该 key,则作为 group 末尾的"补充项"渲染;否则忽略以避免重复.
+//
+// 目的:让用户既能完全内联定义 group(类似 section 写法),
+// 也能把跨 schema 复用的项抽到顶层 configs 再通过 `group` 字段归类.
+// =============================================================================
+
+/// 快速样式预设常量(字符串字面量).解析时大小写不敏感,未知字符串静默忽略.
+pub const PRESET_CARD: &str = "card";
+pub const PRESET_FLAT: &str = "flat";
+pub const PRESET_UNDERLINED: &str = "underlined";
+pub const PRESET_BORDERED: &str = "bordered";
+pub const PRESET_MINIMAL: &str = "minimal";
+
+/// 默认左侧色条宽度(像素).`accent` 设了颜色但没设宽度时使用.
+pub const DEFAULT_ACCENT_WIDTH: f32 = 4.0;
+
+/// 默认圆角半径(像素).`preset="card"` / `"bordered"` 未设 radius 时使用.
+pub const DEFAULT_PRESET_RADIUS: f32 = 4.0;
+
+/// 默认边框宽度(像素).预设使用.
+pub const DEFAULT_PRESET_BORDER_WIDTH: f32 = 1.0;
+
+/// 一组可折叠/可样式化的配置项集合.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct ConfigGroup {
+    /// 组内唯一 id,被顶层 configs 项的 `group` 字段引用.
+    pub key: String,
+    /// 显示在 CollapsingHeader 上的标题.
+    pub label: String,
+    /// 可选描述,展示在标题下方(CollapsingHeader 折叠时仍可见).
+    #[serde(default)]
+    pub description: Option<String>,
+    /// 默认是否展开.缺省 true(用户体验上,折叠是"少用"操作).
+    #[serde(default = "default_true")]
+    pub default_open: bool,
+    /// 是否可折叠.缺省 true;设 false 时该 group 永远展开(类似一个 section).
+    #[serde(default = "default_true")]
+    pub collapsible: bool,
+    /// 组内嵌套的 ConfigItem,按数组顺序渲染.
+    pub items: Vec<ConfigItem>,
+    // ---- 容器样式字段(语义与 ConfigItem 同名字段完全一致) ----
+    /// 容器背景色(hex / named color).None → 透明.
+    #[serde(default)]
+    pub background: Option<String>,
+    /// 容器边框颜色.None → 不画边框.
+    #[serde(default)]
+    pub border_color: Option<String>,
+    /// 容器边框宽度(像素).
+    #[serde(default)]
+    pub border_width: Option<f32>,
+    /// 容器圆角半径(像素).
+    #[serde(default)]
+    pub radius: Option<f32>,
+    /// 容器内边距 [left, right, top, bottom].
+    #[serde(default)]
+    pub padding: Option<[i8; 4]>,
+    /// 容器外边距 [top, bottom].
+    #[serde(default)]
+    pub margin: Option<[i8; 2]>,
+    /// 容器宽度策略("fill" / "auto").
+    #[serde(default)]
+    pub width: Option<String>,
+    /// 容器快速样式预设(语义与 ConfigItem.preset 一致).
+    #[serde(default)]
+    pub preset: Option<String>,
+    /// 组标题左侧的色条颜色.与 ConfigItem.accent 同义,作用于 header 区域.
+    #[serde(default)]
+    pub accent: Option<String>,
+    /// 组标题左侧色条宽度.
+    #[serde(default)]
+    pub accent_width: Option<f32>,
+}
+
+impl ConfigGroup {
+    /// 创建一个最小可用的 group(key + label + items,其他全部 None).
+    pub fn new(key: impl Into<String>, label: impl Into<String>, items: Vec<ConfigItem>) -> Self {
+        Self {
+            key: key.into(),
+            label: label.into(),
+            description: None,
+            default_open: true,
+            collapsible: true,
+            items,
+            background: None,
+            border_color: None,
+            border_width: None,
+            radius: None,
+            padding: None,
+            margin: None,
+            width: None,
+            preset: None,
+            accent: None,
+            accent_width: None,
+        }
+    }
+
+    /// 设置 default_open.链式.
+    pub fn with_default_open(mut self, default_open: bool) -> Self {
+        self.default_open = default_open;
+        self
+    }
+    /// 设置 collapsible.链式.
+    pub fn with_collapsible(mut self, collapsible: bool) -> Self {
+        self.collapsible = collapsible;
+        self
+    }
+    /// 设置 description.链式.
+    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+    /// 设置容器背景色.链式.
+    pub fn with_background(mut self, color: impl Into<String>) -> Self {
+        self.background = Some(color.into());
+        self
+    }
+    /// 设置容器边框颜色.链式.
+    pub fn with_border_color(mut self, color: impl Into<String>) -> Self {
+        self.border_color = Some(color.into());
+        self
+    }
+    /// 设置容器边框宽度.链式.
+    pub fn with_border_width(mut self, width: f32) -> Self {
+        self.border_width = Some(width);
+        self
+    }
+    /// 设置容器圆角.链式.
+    pub fn with_radius(mut self, radius: f32) -> Self {
+        self.radius = Some(radius);
+        self
+    }
+    /// 设置容器 padding.链式.
+    pub fn with_padding(mut self, padding: [i8; 4]) -> Self {
+        self.padding = Some(padding);
+        self
+    }
+    /// 设置容器 margin.链式.
+    pub fn with_margin(mut self, margin: [i8; 2]) -> Self {
+        self.margin = Some(margin);
+        self
+    }
+    /// 设置容器 preset.链式.
+    pub fn with_preset(mut self, preset: impl Into<String>) -> Self {
+        self.preset = Some(preset.into());
+        self
+    }
+    /// 设置容器 accent 色条颜色.链式.
+    pub fn with_accent(mut self, color: impl Into<String>) -> Self {
+        self.accent = Some(color.into());
+        self
+    }
+    /// 设置容器 accent 色条宽度.链式.
+    pub fn with_accent_width(mut self, width: f32) -> Self {
+        self.accent_width = Some(width);
+        self
+    }
+
+    // ============ 样式访问器(与 ConfigItem 同名字段同语义) ============
+    pub fn background_color(&self) -> Option<egui::Color32> {
+        self.background.as_deref().and_then(parse_color)
+    }
+    pub fn border_color_value(&self) -> Option<egui::Color32> {
+        self.border_color.as_deref().and_then(parse_color)
+    }
+    pub fn accent_color(&self) -> Option<egui::Color32> {
+        self.accent.as_deref().and_then(parse_color)
+    }
+    pub fn accent_width(&self) -> f32 {
+        self.accent_width
+            .filter(|&w| w > 0.0)
+            .unwrap_or(DEFAULT_ACCENT_WIDTH)
+    }
+    pub fn border_width_value(&self) -> f32 {
+        self.border_width.filter(|&w| w > 0.0).unwrap_or(0.0)
+    }
+    pub fn radius_value(&self) -> f32 {
+        self.radius.filter(|&r| r >= 0.0).unwrap_or(0.0)
+    }
+    pub fn padding_lr_tb(&self) -> [i8; 4] {
+        self.padding.unwrap_or([0, 0, 0, 0])
+    }
+    pub fn margin_tb(&self) -> [i8; 2] {
+        self.margin.unwrap_or([0, 0])
+    }
+    pub fn width_strategy(&self) -> WidthStrategy {
+        let Some(s) = self.width.as_deref() else {
+            return WidthStrategy::Fill;
+        };
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" => WidthStrategy::Auto,
+            _ => WidthStrategy::Fill,
+        }
+    }
+    pub fn preset_kind(&self) -> PresetKind {
+        let Some(s) = self.preset.as_deref() else {
+            return PresetKind::None;
+        };
+        match s.trim().to_ascii_lowercase().as_str() {
+            "card" => PresetKind::Card,
+            "flat" => PresetKind::Flat,
+            "underlined" => PresetKind::Underlined,
+            "bordered" => PresetKind::Bordered,
+            "minimal" => PresetKind::Minimal,
+            _ => PresetKind::None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct WindowConfig {
     pub width: f32,
     pub height: f32,
+}
+
+// =============================================================================
+// preset 展开:把 `preset` 字符串解析为完整的「样式默认」结构.
+// -----------------------------------------------------------------------------
+// UI 渲染层把 `ItemResolvedStyle::from_preset(p)` 与字段级细粒度属性合并:
+//   - 字段级属性 → 一律覆盖 preset 提供的同名属性(细粒度优先)
+//   - preset 未提供的属性 → 沿用 None(等同"未配置",继承父容器)
+// 这样既支持"preset + 微调",也支持"完全不用 preset、只写细粒度属性".
+// =============================================================================
+
+/// 解析后的样式中间表示:preset 展开 + 字段级覆盖前的"默认值".
+/// UI 层把 `ItemResolvedStyle::from_preset(p)` 与 `ConfigItem` 字段做合并.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ItemResolvedStyle {
+    pub background: Option<egui::Color32>,
+    pub border_color: Option<egui::Color32>,
+    pub border_width: f32,
+    pub radius: f32,
+    pub padding: [i8; 4],
+    pub margin: [i8; 2],
+}
+
+impl ItemResolvedStyle {
+    /// preset → 样式默认值.缺省 / 非法 preset → 全 None / 0(等同未配置).
+    pub fn from_preset(p: PresetKind) -> Self {
+        match p {
+            PresetKind::None => Self::default(),
+            PresetKind::Card => Self {
+                background: None,
+                border_color: None,
+                border_width: DEFAULT_PRESET_BORDER_WIDTH,
+                radius: DEFAULT_PRESET_RADIUS,
+                padding: [12, 8, 12, 8],
+                margin: [4, 4],
+            },
+            PresetKind::Flat => Self {
+                background: None,
+                border_color: None,
+                border_width: 0.0,
+                radius: 0.0,
+                padding: [8, 4, 8, 4],
+                margin: [0, 0],
+            },
+            PresetKind::Underlined => Self {
+                background: None,
+                border_color: None,
+                border_width: DEFAULT_PRESET_BORDER_WIDTH,
+                radius: 0.0,
+                padding: [0, 0, 4, 0],
+                margin: [2, 6],
+            },
+            PresetKind::Bordered => Self {
+                background: None,
+                border_color: None,
+                border_width: DEFAULT_PRESET_BORDER_WIDTH,
+                radius: DEFAULT_PRESET_RADIUS,
+                padding: [8, 4, 8, 4],
+                margin: [2, 2],
+            },
+            PresetKind::Minimal => Self {
+                background: None,
+                border_color: None,
+                border_width: 0.0,
+                radius: 0.0,
+                padding: [0, 0, 0, 0],
+                margin: [2, 2],
+            },
+            // 幽灵:无背景无边框,只在垂直方向给点间距.适合"提示行 / 占位项".
+            PresetKind::Ghost => Self {
+                background: None,
+                border_color: None,
+                border_width: 0.0,
+                radius: 0.0,
+                padding: [0, 0, 0, 0],
+                margin: [1, 1],
+            },
+            // 胶囊:大圆角 + 较宽 padding.适合"开关 / 单选"类视觉.
+            PresetKind::Pill => Self {
+                background: None,
+                border_color: None,
+                border_width: 0.0,
+                radius: 12.0,
+                padding: [12, 8, 12, 8],
+                margin: [4, 4],
+            },
+            // 粗边框:2px 边框 + 圆角 4.比 bordered 更厚重.
+            PresetKind::Outlined => Self {
+                background: None,
+                border_color: None,
+                border_width: 2.0,
+                radius: 4.0,
+                padding: [10, 6, 10, 6],
+                margin: [2, 2],
+            },
+        }
+    }
+
+    /// 与 [`ConfigItem`] 字段级属性合并(字段级优先).
+    /// 字段级 padding/margin 完全覆盖 preset 的同名属性(整组替换,不做按维度合并).
+    pub fn merge_item(&self, item: &ConfigItem) -> Self {
+        let mut out = *self;
+        if let Some(c) = item.background_color() {
+            out.background = Some(c);
+        }
+        if let Some(c) = item.border_color_value() {
+            out.border_color = Some(c);
+        }
+        let bw = item.border_width_value();
+        if bw > 0.0 {
+            out.border_width = bw;
+        }
+        let r = item.radius_value();
+        if r > 0.0 {
+            out.radius = r;
+        }
+        if item.padding.is_some() {
+            out.padding = item.padding_lr_tb();
+        }
+        if item.margin.is_some() {
+            out.margin = item.margin_tb();
+        }
+        out
+    }
+
+    /// 与 [`ConfigGroup`] 字段级属性合并(语义同上).
+    pub fn merge_group(&self, g: &ConfigGroup) -> Self {
+        let mut out = *self;
+        if let Some(c) = g.background_color() {
+            out.background = Some(c);
+        }
+        if let Some(c) = g.border_color_value() {
+            out.border_color = Some(c);
+        }
+        let bw = g.border_width_value();
+        if bw > 0.0 {
+            out.border_width = bw;
+        }
+        let r = g.radius_value();
+        if r > 0.0 {
+            out.radius = r;
+        }
+        if g.padding.is_some() {
+            out.padding = g.padding_lr_tb();
+        }
+        if g.margin.is_some() {
+            out.margin = g.margin_tb();
+        }
+        out
+    }
+}
+
+/// 把 [`ConfigItem`] 的样式"展开"成可直接喂给 UI 的 [`ItemResolvedStyle`].
+/// 一步合并:preset 默认 + 字段级覆盖.
+pub fn resolve_item_style(item: &ConfigItem) -> ItemResolvedStyle {
+    ItemResolvedStyle::from_preset(item.preset_kind()).merge_item(item)
+}
+
+/// 把 [`ConfigGroup`] 的容器样式展开.
+pub fn resolve_group_style(g: &ConfigGroup) -> ItemResolvedStyle {
+    ItemResolvedStyle::from_preset(g.preset_kind()).merge_group(g)
 }
 
 /// 单条保存后命令.
@@ -174,7 +837,7 @@ pub struct WindowConfig {
 ///   shell 模式适用于 `>` / `|` / `&&` / `~` 和 glob 等 shell 语法.
 ///
 /// 两种模式下,args / command 里的 `${output_path}` 都会被替换为当前 output 文件的绝对路径.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ShellCommand {
     pub command: String,
     #[serde(default)]
@@ -343,6 +1006,64 @@ pub struct ConfigSchema {
     pub repaint_interval_ms: Option<u64>,
     #[serde(default)]
     pub configs: Vec<ConfigItem>,
+    /// 可选:把若干 ConfigItem 包成可折叠/可样式化的分组.
+    /// 渲染顺序见 [`ConfigGroup`] 文档.缺省 None → 仅按 `configs` 顺序渲染.
+    #[serde(default)]
+    pub groups: Option<Vec<ConfigGroup>>,
+}
+
+impl ConfigSchema {
+    /// 返回 schema 中所有"应该被 state 跟踪"的 ConfigItem,按声明顺序.
+    ///
+    /// 包含:
+    /// 1. 顶层 `configs` 中 `group == None` 的项(按文件顺序)
+    /// 2. 所有 `groups[*].items`(按 groups 数组顺序 + 各组内 items 顺序)
+    /// 3. 顶层 `configs` 中 `group == Some(_)` 但 key 未在任何 `groups[*].items`
+    ///    出现的项(orphan,按文件顺序追加)
+    ///
+    /// 这一份清单同时供:
+    /// - `AppState::from_schema[_with_overrides]` 初始化 values
+    /// - `AppState::ordered_pairs` 写盘顺序
+    /// - `AppState::retain_for_schema` schema 切换后的清理
+    ///
+    /// 重复 key(同一 key 出现在顶层 configs 与某 group.items)在初始化阶段由
+    /// `parse_schema` 校验阶段归一化:顶层那一份 group=Some(_)+ 出现在 group.items
+    /// 中的 key 会被忽略,只有 group.items 内的那一份进入 values.
+    pub fn all_items(&self) -> Vec<&ConfigItem> {
+        let mut out: Vec<&ConfigItem> = Vec::new();
+        // 1) 顶层 configs 中无 group 归属的项
+        for item in self.configs.iter().filter(|i| i.group.is_none()) {
+            out.push(item);
+        }
+        // 收集 group.items 已声明的 key(用于第 3 步去重)
+        let grouped_keys: std::collections::HashSet<&str> = self
+            .groups
+            .as_ref()
+            .map(|gs| {
+                gs.iter()
+                    .flat_map(|g| g.items.iter().map(|i| i.key.as_str()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        // 2) 所有 group.items
+        if let Some(groups) = self.groups.as_ref() {
+            for g in groups {
+                for item in &g.items {
+                    out.push(item);
+                }
+            }
+        }
+        // 3) 顶层 configs 中带 group 字段但 key 未在 group.items 出现的项(orphan)
+        for item in self
+            .configs
+            .iter()
+            .filter(|i| i.group.is_some())
+            .filter(|i| !grouped_keys.contains(i.key.as_str()))
+        {
+            out.push(item);
+        }
+        out
+    }
 }
 
 /// 默认应用标题
@@ -356,12 +1077,15 @@ pub const DEFAULT_WINDOW: WindowConfig = WindowConfig {
 
 /// 内置默认 schema,核心字段与仓库根目录的 `schema.example.json` 保持一致.
 /// 统一的默认内容既能提供可用的回退界面,也让示例文件可以直接作为起点.
+///
+/// 字段数量与顺序必须与 `schema.example.json` 的顶层 `configs` 一致
+/// (见 `default_schema_configs_match_example` 测试).
 pub fn default_schema() -> ConfigSchema {
     let mut schema = ConfigSchema {
         title: Some("Configen 示例配置".to_string()),
         window: Some(WindowConfig {
-            width: 720.0,
-            height: 560.0,
+            width: 760.0,
+            height: 600.0,
         }),
         output: Some(OutputConfig {
             path: PathBuf::from("~/.config/configen/example-output.json"),
@@ -378,7 +1102,13 @@ pub fn default_schema() -> ConfigSchema {
                 "启用日志",
                 ConfigType::Boolean,
                 serde_json::json!(true),
-            ),
+            )
+            .with_size(18.0)
+            .with_color("blue")
+            .with_emphasis("strong")
+            .with_accent("#4A90E2")
+            .with_accent_width(4.0)
+            .with_tooltip("全局日志开关(强调示例:strong + 左侧蓝色色条)"),
             ConfigItem::new(
                 "log_level",
                 "日志级别",
@@ -390,63 +1120,162 @@ pub fn default_schema() -> ConfigSchema {
                 "info".into(),
                 "warn".into(),
                 "error".into(),
-            ]),
+            ])
+            .with_size(16.0)
+            .with_color("#4A90E2")
+            .with_accent("#82B4E6")
+            .with_preset("card")
+            .with_choices_style("radio"),
             ConfigItem::new(
                 "max_connections",
                 "最大连接数",
                 ConfigType::Integer,
                 serde_json::json!(100),
-            ),
+            )
+            .with_color("green")
+            .with_emphasis("weak")
+            .with_preset("minimal")
+            .with_min(1.0)
+            .with_max(10_000.0)
+            .with_step(10.0),
             ConfigItem::new(
                 "timeout_secs",
                 "超时(秒)",
                 ConfigType::Number,
                 serde_json::json!(30.5),
-            ),
+            )
+            .with_color("orange"),
             ConfigItem::new(
                 "api_token",
                 "API Token",
                 ConfigType::String,
                 serde_json::json!(""),
-            ),
+            )
+            .with_text_width(480.0)
+            .with_color("gray")
+            .with_tooltip("复制后请妥善保管")
+            .with_placeholder("sk-xxxxxxxxxxxxxxxx")
+            .with_pattern(r"^sk-[A-Za-z0-9_-]+$"),
             ConfigItem::new(
                 "custom_template",
                 "自定义模板",
                 ConfigType::String,
                 serde_json::json!(""),
             )
-            .with_multiline_rows(4),
+            .with_text_width(640.0)
+            .with_multiline_rows(8)
+            .with_preset("underlined"),
             ConfigItem::new(
-                "server.host",
-                "服务器地址",
-                ConfigType::String,
-                serde_json::json!("127.0.0.1"),
-            ),
+                "deprecated_legacy_flag",
+                "[已弃用] 旧版兼容开关",
+                ConfigType::Boolean,
+                serde_json::json!(false),
+            )
+            .with_hidden(true)
+            .with_tooltip("仅在迁移期使用,新部署可忽略"),
             ConfigItem::new(
-                "server.port",
-                "服务器端口",
+                "maintenance_mode",
+                "维护模式(只读):开启后所有用户操作都将暂停,直至重启进程",
+                ConfigType::Boolean,
+                serde_json::json!(false),
+            )
+            .with_disabled(true)
+            .with_accent("#999999")
+            .with_tooltip("需要重启进程才能切换")
+            .with_multiline_label(true),
+            // 演示新能力:prefix/suffix/description/divider/pill preset
+            ConfigItem::new(
+                "experimental.cache_size_mb",
+                "缓存大小(MB)",
                 ConfigType::Integer,
-                serde_json::json!(8080),
-            ),
-            ConfigItem::new(
-                "network.tls.enabled",
-                "启用 TLS",
-                ConfigType::Boolean,
-                serde_json::json!(true),
-            ),
-            ConfigItem::new(
-                "network.tls.cert_path",
-                "证书路径",
-                ConfigType::String,
-                serde_json::json!("~/.config/configen/cert.pem"),
-            ),
-            ConfigItem::new(
-                "network.tls.verify",
-                "校验证书",
-                ConfigType::Boolean,
-                serde_json::json!(true),
-            ),
+                serde_json::json!(64),
+            )
+            .with_prefix("[实验]")
+            .with_suffix("(重启生效)")
+            .with_description("较大的缓存能减少 I/O,但会占用更多内存;建议 32-256 MB.")
+            .with_divider(crate::schema::DividerKind::Above)
+            .with_preset("pill"),
         ],
+        groups: Some(vec![
+            ConfigGroup::new(
+                "server",
+                "服务器连接",
+                vec![
+                    ConfigItem::new(
+                        "server.host",
+                        "服务器地址",
+                        ConfigType::String,
+                        serde_json::json!("127.0.0.1"),
+                    ),
+                    ConfigItem::new(
+                        "server.port",
+                        "服务器端口",
+                        ConfigType::Integer,
+                        serde_json::json!(8080),
+                    )
+                    .with_accent("#E69500"),
+                ],
+            )
+            .with_description("客户端与服务器之间的网络设置")
+            .with_default_open(true)
+            .with_collapsible(true)
+            .with_preset("card")
+            .with_background("#F8FBFF")
+            .with_border_color("#C8DCEC")
+            .with_border_width(1.0)
+            .with_radius(6.0)
+            .with_padding([12, 8, 12, 8])
+            .with_margin([6, 6]),
+            ConfigGroup::new(
+                "tls",
+                "TLS 安全选项",
+                vec![
+                    ConfigItem::new(
+                        "network.tls.enabled",
+                        "启用 TLS",
+                        ConfigType::Boolean,
+                        serde_json::json!(true),
+                    )
+                    .with_emphasis("strong"),
+                    ConfigItem::new(
+                        "network.tls.cert_path",
+                        "证书路径",
+                        ConfigType::String,
+                        serde_json::json!("~/.config/configen/cert.pem"),
+                    )
+                    .with_text_width(480.0),
+                    ConfigItem::new(
+                        "network.tls.verify",
+                        "校验证书",
+                        ConfigType::Boolean,
+                        serde_json::json!(true),
+                    ),
+                ],
+            )
+            .with_description("留空证书路径 = 不启用 TLS")
+            .with_default_open(false)
+            .with_collapsible(true)
+            .with_accent("#C83232")
+            .with_accent_width(4.0),
+            ConfigGroup::new(
+                "experimental",
+                "实验性功能",
+                vec![
+                    ConfigItem::new(
+                        "experimental.cache_size_mb",
+                        "缓存大小(MB)",
+                        ConfigType::Integer,
+                        serde_json::json!(64),
+                    )
+                    .with_align("left"),
+                ],
+            )
+            .with_description("下列选项可能在未来版本调整或移除")
+            .with_default_open(true)
+            .with_collapsible(false)
+            .with_preset("minimal")
+            .with_margin([8, 8]),
+        ]),
         // 外部命令必须由用户显式启用,避免默认配置产生系统副作用.
         post_save: None,
         // 默认不做固定重绘;用户按需在 schema.json 里开启.
@@ -479,6 +1308,12 @@ pub enum ValidationError {
     },
     #[error("text_width 非法:{value}(必须 >= 0;负数没意义)")]
     InvalidTextWidth { value: f32 },
+    #[error("min 必须 <= max(当前 min={min}, max={max})")]
+    InvalidRange { min: f64, max: f64 },
+    #[error("step 必须 > 0(当前 step={step})")]
+    InvalidStep { step: f64 },
+    #[error("pattern 不是合法正则表达式:{detail}")]
+    InvalidPattern { detail: String },
 }
 
 /// 配置路径结构冲突(整个 schema 加载失败,不是单项丢弃).
@@ -640,6 +1475,31 @@ pub fn validate_item(item: &ConfigItem) -> Result<(), ValidationError> {
         && w < 0.0
     {
         return Err(ValidationError::InvalidTextWidth { value: w });
+    }
+    // min / max / step 校验:min <= max;step > 0
+    // (这些字段对其他类型无意义,但不阻断启动 —— 只在 number/integer 校验)
+    if matches!(item.r#type, ConfigType::Number | ConfigType::Integer) {
+        if let (Some(lo), Some(hi)) = (item.min, item.max)
+            && lo > hi
+        {
+            return Err(ValidationError::InvalidRange { min: lo, max: hi });
+        }
+        if let Some(step) = item.step
+            && step <= 0.0
+        {
+            return Err(ValidationError::InvalidStep { step });
+        }
+    }
+    // pattern 校验:为避免引入正则引擎依赖,我们仅检查"trim 后非空"的格式合法性.
+    // 真正的 regex 编译错误会推迟到运行时(用户在 TextEdit 中输入时不会强制匹配,
+    // 但 description 旁会显示"格式: <pattern>"作为提示).
+    // 想严格校验可以扩展引入 regex-lite 依赖;目前保持依赖最小.
+    if let Some(p) = item.pattern.as_deref()
+        && p.trim().is_empty()
+    {
+        return Err(ValidationError::InvalidPattern {
+            detail: "pattern 不能为空字符串".to_string(),
+        });
     }
     Ok(())
 }
@@ -1107,6 +1967,19 @@ pub fn parse_schema_with_warnings(
     // 归一化每个保留 item 的 actions(空 label / 空 commands 静默丢弃,timeout clamp 到默认)
     for item in &mut schema.configs {
         item.actions = validate_actions(item.actions.take());
+        // 数字字段 default 越界时静默 clamp 到 [min, max] 范围内,
+        // 避免渲染期 DragValue 一直显示越界值.
+        if let Some(corrected) = item.clamped_default() {
+            info!(
+                "默认 schema 中 default 越界: key={} {} → {}",
+                item.key, item.default, corrected
+            );
+            if matches!(item.r#type, ConfigType::Integer) {
+                item.default = serde_json::json!(corrected as i64);
+            } else {
+                item.default = serde_json::json!(corrected);
+            }
+        }
     }
     // 路径结构校验:任何冲突都让整个 schema 加载失败,回到内置默认并弹告警.
     // 单项非法已经在上面 retain 阶段丢弃,这里只看整体结构.
@@ -1119,6 +1992,46 @@ pub fn parse_schema_with_warnings(
             detail,
         };
         return (default_schema(), vec![warning]);
+    }
+    // 归一化 + 校验 groups:
+    //   1) group.key 唯一
+    //   2) items 各自走 validate_item + actions 归一化
+    //   3) group 内 items 与顶层 configs 整体走 validate_config_paths(防止 group.items
+    //      和顶层 configs 在路径上冲突)
+    if let Some(groups) = schema.groups.as_mut() {
+        let mut seen_group_keys: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+        groups.retain(|g| seen_group_keys.insert(g.key.clone()));
+        for g in groups.iter_mut() {
+            g.items.retain(|item| match validate_item(item) {
+                Ok(()) => true,
+                Err(err) => {
+                    info!(
+                        "丢弃 group={} 内非法配置项: key={:?} 原因:{err}",
+                        g.key, item.key
+                    );
+                    false
+                }
+            });
+            for item in g.items.iter_mut() {
+                item.actions = validate_actions(item.actions.take());
+            }
+        }
+        // 收集 group 内所有 key,与顶层 configs 一起做路径冲突校验.
+        let mut all_paths: Vec<ConfigItem> = schema.configs.clone();
+        for g in groups.iter() {
+            all_paths.extend(g.items.iter().cloned());
+        }
+        if let Err(err) = validate_config_paths(&all_paths) {
+            let detail = format!("{err}");
+            info!("schema group/items 配置路径结构非法: {detail},使用内置默认");
+            let warning = SchemaLoadWarning {
+                kind: SchemaLoadWarningKind::PathConflict,
+                path: source_path.map(|p| p.to_path_buf()),
+                detail,
+            };
+            return (default_schema(), vec![warning]);
+        }
     }
     (schema, Vec::new())
 }
@@ -1154,6 +2067,352 @@ impl ConfigItem {
     pub fn label_color(&self) -> Option<egui::Color32> {
         let raw = self.color.as_deref()?;
         parse_color(raw)
+    }
+
+    /// 强调强度枚举:返回 None 表示 None/"normal"(默认).
+    /// 字符串不区分大小写;非法值返回 None(静默容错).
+    pub fn emphasis_kind(&self) -> Emphasis {
+        let Some(s) = self.emphasis.as_deref() else {
+            return Emphasis::Normal;
+        };
+        match s.trim().to_ascii_lowercase().as_str() {
+            "strong" => Emphasis::Strong,
+            "weak" => Emphasis::Weak,
+            _ => Emphasis::Normal,
+        }
+    }
+
+    /// emphasis 应用于 label 字号的乘数(对 `size` 字段再缩放一次).
+    /// strong=1.10,weak=0.92,normal=1.0.
+    pub fn emphasis_size_scale(&self) -> f32 {
+        match self.emphasis_kind() {
+            Emphasis::Strong => 1.10,
+            Emphasis::Weak => 0.92,
+            Emphasis::Normal => 1.0,
+        }
+    }
+
+    /// 解析背景色为 Color32.None / 非法字符串 → None.
+    pub fn background_color(&self) -> Option<egui::Color32> {
+        self.background.as_deref().and_then(parse_color)
+    }
+
+    /// 解析边框色为 Color32.
+    pub fn border_color_value(&self) -> Option<egui::Color32> {
+        self.border_color.as_deref().and_then(parse_color)
+    }
+
+    /// 解析左侧色条颜色.
+    pub fn accent_color(&self) -> Option<egui::Color32> {
+        self.accent.as_deref().and_then(parse_color)
+    }
+
+    /// 左侧色条宽度.缺省走 [DEFAULT_ACCENT_WIDTH].
+    pub fn accent_width(&self) -> f32 {
+        self.accent_width
+            .filter(|&w| w > 0.0)
+            .unwrap_or(DEFAULT_ACCENT_WIDTH)
+    }
+
+    /// 边框宽度.<= 0 视为无边框.
+    pub fn border_width_value(&self) -> f32 {
+        self.border_width.filter(|&w| w > 0.0).unwrap_or(0.0)
+    }
+
+    /// 圆角半径(像素).None / 负值 → 0.
+    pub fn radius_value(&self) -> f32 {
+        self.radius.filter(|&r| r >= 0.0).unwrap_or(0.0)
+    }
+
+    /// 解析 padding 字段 → [left, right, top, bottom].
+    /// 缺省 → 全 0.
+    pub fn padding_lr_tb(&self) -> [i8; 4] {
+        self.padding.unwrap_or([0, 0, 0, 0])
+    }
+
+    /// 解析 margin 字段 → [top, bottom].
+    /// 缺省 → 全 0.
+    pub fn margin_tb(&self) -> [i8; 2] {
+        self.margin.unwrap_or([0, 0])
+    }
+
+    /// 对齐方式.缺省 / 非法字符串 → Left.
+    pub fn align_kind(&self) -> AlignKind {
+        let Some(s) = self.align.as_deref() else {
+            return AlignKind::Left;
+        };
+        match s.trim().to_ascii_lowercase().as_str() {
+            "center" => AlignKind::Center,
+            "right" => AlignKind::Right,
+            _ => AlignKind::Left,
+        }
+    }
+
+    /// 宽度策略.缺省 / 非法 → Fill.
+    pub fn width_strategy(&self) -> WidthStrategy {
+        let Some(s) = self.width.as_deref() else {
+            return WidthStrategy::Fill;
+        };
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" => WidthStrategy::Auto,
+            _ => WidthStrategy::Fill,
+        }
+    }
+
+    /// preset 字符串 → PresetKind.非法 / 缺省 → None(不应用预设).
+    pub fn preset_kind(&self) -> PresetKind {
+        let Some(s) = self.preset.as_deref() else {
+            return PresetKind::None;
+        };
+        match s.trim().to_ascii_lowercase().as_str() {
+            "card" => PresetKind::Card,
+            "flat" => PresetKind::Flat,
+            "underlined" => PresetKind::Underlined,
+            "bordered" => PresetKind::Bordered,
+            "minimal" => PresetKind::Minimal,
+            "ghost" => PresetKind::Ghost,
+            "pill" => PresetKind::Pill,
+            "outlined" => PresetKind::Outlined,
+            _ => PresetKind::None,
+        }
+    }
+
+    /// divider 字段 → DividerKind.缺省 / 非法 → None.
+    pub fn divider_kind(&self) -> Option<DividerKind> {
+        self.divider
+    }
+
+    /// choices_style 字段 → ChoicesStyle.缺省 / 非法 → Dropdown.
+    pub fn choices_style_kind(&self) -> ChoicesStyle {
+        let Some(s) = self.choices_style.as_deref() else {
+            return ChoicesStyle::Dropdown;
+        };
+        match s.trim().to_ascii_lowercase().as_str() {
+            "radio" => ChoicesStyle::Radio,
+            "segmented" => ChoicesStyle::Segmented,
+            "dropdown" | "combobox" | "select" => ChoicesStyle::Dropdown,
+            _ => ChoicesStyle::Dropdown,
+        }
+    }
+
+    /// 把 prefix + label + suffix 拼接成完整 label 文本,带间隔空格.
+    /// `prefix=None` / 空字符串 / 只含空白 → 不加前缀.
+    pub fn composed_label(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(p) = self.prefix.as_deref() {
+            let trimmed = p.trim();
+            if !trimmed.is_empty() {
+                parts.push(trimmed.to_string());
+            }
+        }
+        parts.push(self.label.clone());
+        if let Some(s) = self.suffix.as_deref() {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                parts.push(trimmed.to_string());
+            }
+        }
+        parts.join(" ")
+    }
+
+    /// hover tooltip 文本:None → 默认"key: <key>";Some("") → 关闭;
+    /// Some(s) → 用 s.
+    pub fn tooltip_text(&self) -> Option<String> {
+        match &self.tooltip {
+            None => Some(format!("key: {}", self.key)),
+            Some(s) if s.is_empty() => None,
+            Some(s) => Some(s.clone()),
+        }
+    }
+
+    /// 数字字段最小值.<= None 表示无下限.
+    pub fn range_min(&self) -> Option<f64> {
+        self.min
+    }
+    /// 数字字段最大值.<= None 表示无上限.
+    pub fn range_max(&self) -> Option<f64> {
+        self.max
+    }
+    /// 数字字段步长.None → 走 egui 内置默认.
+    pub fn range_step(&self) -> Option<f64> {
+        self.step.filter(|&s| s > 0.0)
+    }
+
+    /// 返回 `description` 与 `pattern` 提示拼接后的完整辅助说明.
+    /// 若两个都设置,会拼成 `<description>\n格式: <pattern>`.
+    /// 仅 description:返回 description;仅 pattern:返回 `格式: <pattern>`;都缺省:None.
+    pub fn full_hint(&self) -> Option<String> {
+        let desc = self
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let pattern = self
+            .pattern
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        match (desc, pattern) {
+            (Some(d), Some(p)) => Some(format!("{d}\n格式: {p}")),
+            (Some(d), None) => Some(d.to_string()),
+            (None, Some(p)) => Some(format!("格式: {p}")),
+            (None, None) => None,
+        }
+    }
+
+    /// 校验 `default` 是否在 `[min, max]` 范围内;若越界返回校正后的值.
+    /// 当前仅对 `number` / `integer` 类型生效.返回 `Some(corrected)` 表示越界,
+    /// `None` 表示无需修正.
+    pub fn clamped_default(&self) -> Option<f64> {
+        if !matches!(self.r#type, ConfigType::Number | ConfigType::Integer) {
+            return None;
+        }
+        let v = self.default.as_f64()?;
+        let lo = self.range_min();
+        let hi = self.range_max();
+        let mut corrected = v;
+        let mut changed = false;
+        if let Some(lo) = lo
+            && corrected < lo
+        {
+            corrected = lo;
+            changed = true;
+        }
+        if let Some(hi) = hi
+            && corrected > hi
+        {
+            corrected = hi;
+            changed = true;
+        }
+        if changed { Some(corrected) } else { None }
+    }
+}
+
+/// emphasis 解析后的强类型.见 [`ConfigItem::emphasis_kind`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Emphasis {
+    Normal,
+    Strong,
+    Weak,
+}
+
+/// 水平对齐.见 [`ConfigItem::align_kind`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlignKind {
+    Left,
+    Center,
+    Right,
+}
+
+/// 行宽度策略.见 [`ConfigItem::width_strategy`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WidthStrategy {
+    /// 占满父容器可用宽度(默认).
+    Fill,
+    /// 仅占实际内容宽度.
+    Auto,
+}
+
+/// `string_enum` 控件样式.见 [`ConfigItem::choices_style`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChoicesStyle {
+    /// 下拉框 ComboBox(默认;适合 >= 5 选项).
+    Dropdown,
+    /// 单选按钮组 RadioButton(适合 <= 4 选项,且需要全展示).
+    Radio,
+    /// 分段按钮 SelectableLabel group(适合 <= 5 选项,视觉强调).
+    Segmented,
+}
+
+/// preset 解析结果.见 [`ConfigItem::preset_kind`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresetKind {
+    /// 不应用预设(细粒度属性优先).
+    None,
+    /// 浅背景 + 1px 边框 + 圆角 4 + padding + margin.
+    Card,
+    /// 仅 padding,不画边框/背景.
+    Flat,
+    /// 1px 底边线 + 紧凑 padding.
+    Underlined,
+    /// 1px 灰边框 + 圆角 4 + padding.
+    Bordered,
+    /// 不加任何容器,只调 margin.
+    Minimal,
+    /// 完全透明,无任何装饰,仅在 margin 上加一点点间距.用于"幽灵"占位项.
+    Ghost,
+    /// 大圆角胶囊样式:12px 圆角 + padding(12, 8, 12, 8) + margin(4, 4).
+    /// 适合"开关 / 单选按钮"类视觉.
+    Pill,
+    /// 粗边框样式:2px 灰边框 + 圆角 4 + padding(10, 6, 10, 6).
+    /// 比 `bordered` 更"厚重".
+    Outlined,
+}
+
+impl PresetKind {
+    /// 与 [`ConfigItem::preset_kind`] 对照:已知预设字符串(小写).
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Card => "card",
+            Self::Flat => "flat",
+            Self::Underlined => "underlined",
+            Self::Bordered => "bordered",
+            Self::Minimal => "minimal",
+            Self::Ghost => "ghost",
+            Self::Pill => "pill",
+            Self::Outlined => "outlined",
+        }
+    }
+}
+
+/// 行间分隔线位置.见 [`ConfigItem::divider`].
+/// 行间分隔线位置.
+/// 序列化仅输出小写字符串 `"above"` / `"below"`,反序列化宽容接受 `true` / `"above"` / `"below"`.
+/// `false` / 空字符串 / 数字等不合规输入会触发 serde 错误,由上层 schema 解析静默丢弃.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DividerKind {
+    /// 在字段上方画分隔线(`true` / `"above"`).
+    Above,
+    /// 在字段下方画分隔线(`"below"`).
+    Below,
+}
+
+impl serde::Serialize for DividerKind {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(match self {
+            Self::Above => "above",
+            Self::Below => "below",
+        })
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for DividerKind {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::{self, Visitor};
+        use std::fmt;
+        struct DividerVisitor;
+        impl<'de> Visitor<'de> for DividerVisitor {
+            type Value = DividerKind;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("`true` / `above` / `below`")
+            }
+            fn visit_bool<E: de::Error>(self, v: bool) -> Result<Self::Value, E> {
+                if v {
+                    Ok(DividerKind::Above)
+                } else {
+                    Err(E::custom("divider: false 等同于不画,直接省略字段"))
+                }
+            }
+            fn visit_str<E: de::Error>(self, s: &str) -> Result<Self::Value, E> {
+                match s.trim().to_ascii_lowercase().as_str() {
+                    "above" | "true" | "yes" | "1" => Ok(DividerKind::Above),
+                    "below" => Ok(DividerKind::Below),
+                    other => Err(E::custom(format!("divider 未知值:{other}"))),
+                }
+            }
+        }
+        d.deserialize_any(DividerVisitor)
     }
 }
 
@@ -1710,5 +2969,633 @@ mod manifest_tests {
             Manifest::empty().edits_allowed(),
             "空 manifest 默认允许编辑"
         );
+    }
+}
+
+#[cfg(test)]
+mod style_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn make_bool_item() -> ConfigItem {
+        ConfigItem::new("k", "K", ConfigType::Boolean, json!(false))
+    }
+
+    #[test]
+    fn preset_none_resolves_to_empty_style() {
+        let item = make_bool_item();
+        let s = resolve_item_style(&item);
+        assert_eq!(s.background, None);
+        assert_eq!(s.border_color, None);
+        assert_eq!(s.border_width, 0.0);
+        assert_eq!(s.radius, 0.0);
+        assert_eq!(s.padding, [0, 0, 0, 0]);
+        assert_eq!(s.margin, [0, 0]);
+    }
+
+    #[test]
+    fn preset_card_provides_sane_defaults() {
+        let item = make_bool_item().with_preset("card");
+        let s = resolve_item_style(&item);
+        assert_eq!(s.border_width, DEFAULT_PRESET_BORDER_WIDTH);
+        assert_eq!(s.radius, DEFAULT_PRESET_RADIUS);
+        assert_eq!(s.padding, [12, 8, 12, 8]);
+        assert_eq!(s.margin, [4, 4]);
+    }
+
+    #[test]
+    fn preset_string_case_insensitive() {
+        let item = make_bool_item().with_preset("CARD");
+        assert_eq!(item.preset_kind(), PresetKind::Card);
+    }
+
+    #[test]
+    fn preset_unknown_falls_back_to_none() {
+        let item = make_bool_item().with_preset("nonexistent");
+        assert_eq!(item.preset_kind(), PresetKind::None);
+    }
+
+    #[test]
+    fn field_level_overrides_preset() {
+        let mut item = make_bool_item();
+        item.preset = Some("card".into());
+        item.border_width = Some(3.0);
+        item.padding = Some([1, 2, 3, 4]);
+        let s = resolve_item_style(&item);
+        // 字段级覆盖
+        assert_eq!(s.border_width, 3.0);
+        assert_eq!(s.padding, [1, 2, 3, 4]);
+        // preset 仍然提供的部分未被覆盖
+        assert_eq!(s.radius, DEFAULT_PRESET_RADIUS);
+    }
+
+    #[test]
+    fn emphasis_string_normalizes_case() {
+        let mut item = make_bool_item();
+        item.emphasis = Some("STRONG".into());
+        assert_eq!(item.emphasis_kind(), Emphasis::Strong);
+        item.emphasis = Some("WeAk".into());
+        assert_eq!(item.emphasis_kind(), Emphasis::Weak);
+        item.emphasis = Some("garbage".into());
+        assert_eq!(item.emphasis_kind(), Emphasis::Normal);
+    }
+
+    #[test]
+    fn emphasis_size_scale_matches_spec() {
+        let mut item = make_bool_item();
+        assert!((item.emphasis_size_scale() - 1.0).abs() < 1e-6);
+        item.emphasis = Some("strong".into());
+        assert!((item.emphasis_size_scale() - 1.10).abs() < 1e-6);
+        item.emphasis = Some("weak".into());
+        assert!((item.emphasis_size_scale() - 0.92).abs() < 1e-6);
+    }
+
+    #[test]
+    fn align_kind_normalizes_garbage_to_left() {
+        let mut item = make_bool_item();
+        item.align = Some("GARBAGE".into());
+        assert_eq!(item.align_kind(), AlignKind::Left);
+        item.align = Some("right".into());
+        assert_eq!(item.align_kind(), AlignKind::Right);
+    }
+
+    #[test]
+    fn width_strategy_defaults_to_fill() {
+        let mut item = make_bool_item();
+        assert_eq!(item.width_strategy(), WidthStrategy::Fill);
+        item.width = Some("auto".into());
+        assert_eq!(item.width_strategy(), WidthStrategy::Auto);
+    }
+
+    #[test]
+    fn tooltip_text_default_uses_key() {
+        let item = make_bool_item();
+        assert_eq!(item.tooltip_text().as_deref(), Some("key: k"));
+    }
+
+    #[test]
+    fn tooltip_empty_string_disables_hover() {
+        let mut item = make_bool_item();
+        item.tooltip = Some(String::new());
+        assert_eq!(item.tooltip_text(), None);
+        item.tooltip = Some("custom hint".into());
+        assert_eq!(item.tooltip_text().as_deref(), Some("custom hint"));
+    }
+
+    #[test]
+    fn border_width_zero_or_negative_means_no_border() {
+        let mut item = make_bool_item();
+        item.border_width = Some(0.0);
+        assert_eq!(item.border_width_value(), 0.0);
+        item.border_width = Some(-3.0);
+        assert_eq!(item.border_width_value(), 0.0);
+        item.border_width = Some(2.5);
+        assert_eq!(item.border_width_value(), 2.5);
+    }
+
+    #[test]
+    fn accent_color_uses_default_width_when_omitted() {
+        let mut item = make_bool_item();
+        item.accent = Some("#FF0000".into());
+        assert_eq!(item.accent_width(), DEFAULT_ACCENT_WIDTH);
+        item.accent_width = Some(8.0);
+        assert_eq!(item.accent_width(), 8.0);
+    }
+
+    #[test]
+    fn background_color_parses_hex_and_named() {
+        let mut item = make_bool_item();
+        item.background = Some("#00FF00".into());
+        assert_eq!(
+            item.background_color(),
+            Some(egui::Color32::from_rgb(0, 255, 0))
+        );
+        item.background = Some("red".into());
+        // red named color = from_rgb(220, 80, 80) per parse_color
+        let c = item.background_color().expect("named red should parse");
+        assert_eq!(c, egui::Color32::from_rgb(220, 80, 80));
+    }
+
+    #[test]
+    fn hidden_flag_serdes_correctly() {
+        let item = make_bool_item();
+        let serialized = serde_json::to_string(&item).unwrap();
+        // 显式 hidden=false 应在 serde 中保留(因为 #[serde(default)] 但字段总有值)
+        let round: ConfigItem = serde_json::from_str(&serialized).unwrap();
+        assert!(!round.hidden);
+        assert!(!round.disabled);
+    }
+
+    #[test]
+    fn chain_methods_produce_expected_struct() {
+        let item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(false))
+            .with_emphasis("strong")
+            .with_accent("red")
+            .with_background("#F0F0F0")
+            .with_border_color("#333333")
+            .with_border_width(2.0)
+            .with_radius(6.0)
+            .with_padding([4, 4, 4, 4])
+            .with_margin([2, 2])
+            .with_align("right")
+            .with_width("auto")
+            .with_preset("card")
+            .with_tooltip("hi")
+            .with_disabled(true)
+            .with_hidden(true)
+            .with_group("g");
+        assert_eq!(item.emphasis.as_deref(), Some("strong"));
+        assert_eq!(item.accent.as_deref(), Some("red"));
+        assert_eq!(item.background.as_deref(), Some("#F0F0F0"));
+        assert_eq!(item.border_color.as_deref(), Some("#333333"));
+        assert_eq!(item.border_width, Some(2.0));
+        assert_eq!(item.radius, Some(6.0));
+        assert_eq!(item.padding, Some([4, 4, 4, 4]));
+        assert_eq!(item.margin, Some([2, 2]));
+        assert_eq!(item.align.as_deref(), Some("right"));
+        assert_eq!(item.width.as_deref(), Some("auto"));
+        assert_eq!(item.preset.as_deref(), Some("card"));
+        assert_eq!(item.tooltip.as_deref(), Some("hi"));
+        assert!(item.disabled);
+        assert!(item.hidden);
+        assert_eq!(item.group.as_deref(), Some("g"));
+    }
+
+    #[test]
+    fn config_group_with_items_serdes_correctly() {
+        let group = ConfigGroup::new(
+            "network",
+            "网络设置",
+            vec![ConfigItem::new(
+                "host",
+                "Host",
+                ConfigType::String,
+                json!("localhost"),
+            )],
+        );
+        let json = serde_json::to_string(&group).unwrap();
+        let back: ConfigGroup = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.key, "network");
+        assert_eq!(back.label, "网络设置");
+        assert_eq!(back.items.len(), 1);
+        assert_eq!(back.items[0].key, "host");
+        assert!(back.default_open);
+        assert!(back.collapsible);
+    }
+
+    #[test]
+    fn config_schema_with_groups_roundtrips() {
+        let json = r##"{
+            "title": "demo",
+            "configs": [
+                {"key":"a","label":"A","type":"boolean","default":false}
+            ],
+            "groups": [
+                {
+                    "key":"sec",
+                    "label":"Section",
+                    "default_open":false,
+                    "collapsible":true,
+                    "items":[
+                        {"key":"b","label":"B","type":"boolean","default":true,"accent":"red"}
+                    ],
+                    "background":"#FAFAFA",
+                    "border_color":"#888888",
+                    "border_width":1.0,
+                    "radius":4.0,
+                    "padding":[8,8,8,8],
+                    "margin":[4,4],
+                    "preset":"card"
+                }
+            ]
+        }"##;
+        let s: ConfigSchema = serde_json::from_str(json).unwrap();
+        assert_eq!(s.configs.len(), 1);
+        let groups = s.groups.as_ref().unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].key, "sec");
+        assert_eq!(groups[0].items.len(), 1);
+        assert_eq!(groups[0].items[0].accent.as_deref(), Some("red"));
+        assert!(!groups[0].default_open);
+        assert!(groups[0].collapsible);
+        // group 容器样式正确反序列化
+        assert_eq!(groups[0].background.as_deref(), Some("#FAFAFA"));
+        assert_eq!(groups[0].border_width, Some(1.0));
+        assert_eq!(groups[0].radius, Some(4.0));
+        assert_eq!(groups[0].padding, Some([8, 8, 8, 8]));
+        assert_eq!(groups[0].margin, Some([4, 4]));
+        assert_eq!(groups[0].preset.as_deref(), Some("card"));
+    }
+
+    #[test]
+    fn parse_schema_with_warnings_drops_invalid_group_items_but_keeps_group() {
+        let raw = r#"{
+            "groups": [
+                {
+                    "key": "g",
+                    "label": "G",
+                    "items": [
+                        {"key":"","label":"x","type":"boolean","default":false},
+                        {"key":"y","label":"Y","type":"boolean","default":true}
+                    ]
+                }
+            ]
+        }"#;
+        let (schema, _warn) = parse_schema_with_warnings(raw, None);
+        let groups = schema.groups.expect("groups should parse");
+        assert_eq!(groups.len(), 1);
+        // empty key 项被丢弃,合法项保留
+        assert_eq!(groups[0].items.len(), 1);
+        assert_eq!(groups[0].items[0].key, "y");
+    }
+
+    #[test]
+    fn config_schema_without_groups_key_defaults_to_none() {
+        let raw = r#"{"configs":[{"key":"a","label":"A","type":"boolean","default":false}]}"#;
+        let s: ConfigSchema = serde_json::from_str(raw).unwrap();
+        assert!(s.groups.is_none());
+    }
+
+    #[test]
+    fn item_with_group_field_only_serdes_correctly() {
+        let item = ConfigItem::new("a", "A", ConfigType::Boolean, json!(true)).with_group("sec");
+        let json = serde_json::to_string(&item).unwrap();
+        assert!(json.contains("\"group\":\"sec\""));
+        let back: ConfigItem = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.group.as_deref(), Some("sec"));
+    }
+}
+
+#[cfg(test)]
+mod style_extension_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn composed_label_concatenates_prefix_label_suffix_with_spaces() {
+        let mut item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(true));
+        item.prefix = Some("[!]".into());
+        item.suffix = Some("(只读)".into());
+        assert_eq!(item.composed_label(), "[!] K (只读)");
+    }
+
+    #[test]
+    fn composed_label_skips_empty_or_whitespace_only_parts() {
+        let mut item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(true));
+        item.prefix = Some("   ".into());
+        item.suffix = Some(String::new());
+        assert_eq!(item.composed_label(), "K");
+    }
+
+    #[test]
+    fn composed_label_uses_label_only_when_no_prefix_or_suffix() {
+        let item = ConfigItem::new("k", "My Key", ConfigType::Boolean, json!(true));
+        assert_eq!(item.composed_label(), "My Key");
+    }
+
+    #[test]
+    fn divider_kind_accepts_bool_true() {
+        let json = r##"{"key":"k","label":"K","type":"boolean","default":false,"divider":true}"##;
+        let item: ConfigItem = serde_json::from_str(json).unwrap();
+        assert_eq!(item.divider_kind(), Some(DividerKind::Above));
+    }
+
+    #[test]
+    fn divider_kind_accepts_string_above() {
+        let json =
+            r##"{"key":"k","label":"K","type":"boolean","default":false,"divider":"above"}"##;
+        let item: ConfigItem = serde_json::from_str(json).unwrap();
+        assert_eq!(item.divider_kind(), Some(DividerKind::Above));
+    }
+
+    #[test]
+    fn divider_kind_accepts_string_below() {
+        let json =
+            r##"{"key":"k","label":"K","type":"boolean","default":false,"divider":"below"}"##;
+        let item: ConfigItem = serde_json::from_str(json).unwrap();
+        assert_eq!(item.divider_kind(), Some(DividerKind::Below));
+    }
+
+    #[test]
+    fn divider_kind_none_when_omitted() {
+        let json = r##"{"key":"k","label":"K","type":"boolean","default":false}"##;
+        let item: ConfigItem = serde_json::from_str(json).unwrap();
+        assert_eq!(item.divider_kind(), None);
+    }
+
+    #[test]
+    fn divider_kind_serializes_to_string() {
+        let json_above = serde_json::to_string(&DividerKind::Above).unwrap();
+        let json_below = serde_json::to_string(&DividerKind::Below).unwrap();
+        assert_eq!(json_above, "\"above\"");
+        assert_eq!(json_below, "\"below\"");
+    }
+
+    #[test]
+    fn preset_ghost_pill_outlined_resolve_correctly() {
+        let ghost =
+            ConfigItem::new("g", "G", ConfigType::Boolean, json!(true)).with_preset("ghost");
+        assert_eq!(ghost.preset_kind(), PresetKind::Ghost);
+        let pill = ConfigItem::new("p", "P", ConfigType::Boolean, json!(true)).with_preset("pill");
+        assert_eq!(pill.preset_kind(), PresetKind::Pill);
+        let outlined =
+            ConfigItem::new("o", "O", ConfigType::Boolean, json!(true)).with_preset("outlined");
+        assert_eq!(outlined.preset_kind(), PresetKind::Outlined);
+    }
+
+    #[test]
+    fn preset_pill_has_large_radius() {
+        let item = ConfigItem::new("p", "P", ConfigType::Boolean, json!(true)).with_preset("pill");
+        let s = resolve_item_style(&item);
+        assert!(
+            s.radius >= 10.0,
+            "pill radius should be large, got {}",
+            s.radius
+        );
+    }
+
+    #[test]
+    fn preset_outlined_has_thicker_border() {
+        let item =
+            ConfigItem::new("o", "O", ConfigType::Boolean, json!(true)).with_preset("outlined");
+        let s = resolve_item_style(&item);
+        assert!(
+            s.border_width >= 2.0,
+            "outlined border should be thick, got {}",
+            s.border_width
+        );
+    }
+
+    #[test]
+    fn description_field_serializes_correctly() {
+        let mut item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(true));
+        item.description = Some("这是一个说明".into());
+        let json = serde_json::to_string(&item).unwrap();
+        assert!(json.contains("\"description\":\"这是一个说明\""));
+        let back: ConfigItem = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.description.as_deref(), Some("这是一个说明"));
+    }
+
+    #[test]
+    fn preset_string_roundtrip_through_known_values() {
+        for (s, expected) in [
+            ("card", PresetKind::Card),
+            ("flat", PresetKind::Flat),
+            ("underlined", PresetKind::Underlined),
+            ("bordered", PresetKind::Bordered),
+            ("minimal", PresetKind::Minimal),
+            ("ghost", PresetKind::Ghost),
+            ("pill", PresetKind::Pill),
+            ("outlined", PresetKind::Outlined),
+        ] {
+            let item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(true)).with_preset(s);
+            assert_eq!(item.preset_kind(), expected, "preset={}", s);
+            assert_eq!(expected.as_str(), s, "preset as_str mismatch");
+        }
+    }
+}
+
+#[cfg(test)]
+mod validation_extension_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn make_int_item(default: serde_json::Value) -> ConfigItem {
+        ConfigItem::new("k", "K", ConfigType::Integer, default)
+    }
+
+    #[test]
+    fn validate_item_accepts_min_max_step() {
+        let item = make_int_item(json!(10))
+            .with_min(0.0)
+            .with_max(100.0)
+            .with_step(5.0);
+        assert!(validate_item(&item).is_ok());
+    }
+
+    #[test]
+    fn validate_item_rejects_min_greater_than_max() {
+        let item = make_int_item(json!(10)).with_min(100.0).with_max(0.0);
+        assert!(matches!(
+            validate_item(&item),
+            Err(ValidationError::InvalidRange { .. })
+        ));
+    }
+
+    #[test]
+    fn validate_item_rejects_zero_or_negative_step() {
+        let item = make_int_item(json!(10)).with_step(0.0);
+        assert!(matches!(
+            validate_item(&item),
+            Err(ValidationError::InvalidStep { .. })
+        ));
+        let item = make_int_item(json!(10)).with_step(-1.0);
+        assert!(matches!(
+            validate_item(&item),
+            Err(ValidationError::InvalidStep { .. })
+        ));
+    }
+
+    #[test]
+    fn validate_item_min_max_ignored_for_non_numeric_types() {
+        // min/max 在 string / boolean 类型上不报错(无效字段值,不阻断启动)
+        let mut item = ConfigItem::new("k", "K", ConfigType::String, json!(""));
+        item.min = Some(0.0);
+        item.max = Some(100.0);
+        // min > max 但不是 numeric,合法(被忽略)
+        item.min = Some(100.0);
+        item.max = Some(0.0);
+        assert!(validate_item(&item).is_ok());
+    }
+
+    #[test]
+    fn validate_item_rejects_empty_pattern() {
+        let mut item = ConfigItem::new("k", "K", ConfigType::String, json!(""));
+        item.pattern = Some("   ".into());
+        assert!(matches!(
+            validate_item(&item),
+            Err(ValidationError::InvalidPattern { .. })
+        ));
+    }
+
+    #[test]
+    fn validate_item_accepts_non_empty_pattern() {
+        let mut item = ConfigItem::new("k", "K", ConfigType::String, json!(""));
+        item.pattern = Some(r"^[a-z]+$".into());
+        assert!(validate_item(&item).is_ok());
+    }
+
+    #[test]
+    fn clamped_default_returns_corrected_when_below_min() {
+        let item = make_int_item(json!(5)).with_min(10.0);
+        assert_eq!(item.clamped_default(), Some(10.0));
+    }
+
+    #[test]
+    fn clamped_default_returns_corrected_when_above_max() {
+        let item = make_int_item(json!(200)).with_max(100.0);
+        assert_eq!(item.clamped_default(), Some(100.0));
+    }
+
+    #[test]
+    fn clamped_default_returns_none_when_within_range() {
+        let item = make_int_item(json!(50)).with_min(0.0).with_max(100.0);
+        assert_eq!(item.clamped_default(), None);
+    }
+
+    #[test]
+    fn clamped_default_returns_none_for_non_numeric_type() {
+        let mut item = ConfigItem::new("k", "K", ConfigType::String, json!("x"));
+        item.min = Some(0.0);
+        item.max = Some(100.0);
+        assert_eq!(item.clamped_default(), None);
+    }
+
+    #[test]
+    fn range_step_filters_zero_or_negative() {
+        let mut item = make_int_item(json!(0));
+        item.step = Some(0.0);
+        assert_eq!(item.range_step(), None);
+        item.step = Some(-1.0);
+        assert_eq!(item.range_step(), None);
+        item.step = Some(2.0);
+        assert_eq!(item.range_step(), Some(2.0));
+    }
+
+    #[test]
+    fn full_hint_concatenates_description_and_pattern() {
+        let mut item = ConfigItem::new("k", "K", ConfigType::String, json!(""));
+        item.description = Some("邮箱地址".into());
+        item.pattern = Some(r"^.+@.+$".into());
+        assert_eq!(item.full_hint().as_deref(), Some("邮箱地址\n格式: ^.+@.+$"));
+    }
+
+    #[test]
+    fn full_hint_returns_only_pattern_when_no_description() {
+        let mut item = ConfigItem::new("k", "K", ConfigType::String, json!(""));
+        item.pattern = Some(r"^\d+$".into());
+        assert_eq!(item.full_hint().as_deref(), Some("格式: ^\\d+$"));
+    }
+
+    #[test]
+    fn full_hint_returns_none_when_both_empty_or_missing() {
+        let item = ConfigItem::new("k", "K", ConfigType::String, json!(""));
+        assert_eq!(item.full_hint(), None);
+        let mut item2 = item.clone();
+        item2.description = Some("   ".into());
+        assert_eq!(item2.full_hint(), None);
+    }
+
+    #[test]
+    fn parse_schema_with_warnings_clamps_default_to_range() {
+        // 顶层 configs 中 default=200,但 max=100 → 加载后 default 应被 clamp 到 100
+        let raw =
+            r##"{"configs":[{"key":"k","label":"K","type":"integer","default":200,"max":100}]}"##;
+        let (schema, _warn) = parse_schema_with_warnings(raw, None);
+        assert_eq!(schema.configs.len(), 1);
+        assert_eq!(schema.configs[0].default, serde_json::json!(100));
+    }
+
+    #[test]
+    fn parse_schema_with_warnings_keeps_default_when_within_range() {
+        let raw = r##"{"configs":[{"key":"k","label":"K","type":"integer","default":50,"min":0,"max":100}]}"##;
+        let (schema, _) = parse_schema_with_warnings(raw, None);
+        assert_eq!(schema.configs[0].default, serde_json::json!(50));
+    }
+}
+
+#[cfg(test)]
+mod choices_style_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn choices_style_kind_defaults_to_dropdown() {
+        let item = ConfigItem::new("k", "K", ConfigType::StringEnum, json!("x"));
+        assert_eq!(item.choices_style_kind(), ChoicesStyle::Dropdown);
+    }
+
+    #[test]
+    fn choices_style_kind_recognizes_radio() {
+        let item = ConfigItem::new("k", "K", ConfigType::StringEnum, json!("x"))
+            .with_choices_style("radio");
+        assert_eq!(item.choices_style_kind(), ChoicesStyle::Radio);
+    }
+
+    #[test]
+    fn choices_style_kind_recognizes_segmented() {
+        let item = ConfigItem::new("k", "K", ConfigType::StringEnum, json!("x"))
+            .with_choices_style("segmented");
+        assert_eq!(item.choices_style_kind(), ChoicesStyle::Segmented);
+    }
+
+    #[test]
+    fn choices_style_kind_case_insensitive() {
+        let item = ConfigItem::new("k", "K", ConfigType::StringEnum, json!("x"))
+            .with_choices_style("RADIO");
+        assert_eq!(item.choices_style_kind(), ChoicesStyle::Radio);
+    }
+
+    #[test]
+    fn choices_style_kind_unknown_falls_back_to_dropdown() {
+        let item = ConfigItem::new("k", "K", ConfigType::StringEnum, json!("x"))
+            .with_choices_style("garbage");
+        assert_eq!(item.choices_style_kind(), ChoicesStyle::Dropdown);
+    }
+
+    #[test]
+    fn multiline_label_default_false() {
+        let item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(true));
+        assert!(!item.multiline_label);
+    }
+
+    #[test]
+    fn multiline_label_serdes_correctly() {
+        let item =
+            ConfigItem::new("k", "K", ConfigType::Boolean, json!(true)).with_multiline_label(true);
+        let serialized = serde_json::to_string(&item).unwrap();
+        assert!(serialized.contains("\"multiline_label\":true"));
+        let back: ConfigItem = serde_json::from_str(&serialized).unwrap();
+        assert!(back.multiline_label);
     }
 }

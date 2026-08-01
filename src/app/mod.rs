@@ -30,7 +30,7 @@ pub fn theme_is_dark(schema: &ConfigSchema) -> bool {
 }
 
 use crate::state::{AppState, UndoStack};
-use crate::ui::render_item;
+use crate::ui::{render_group, render_item, render_post_divider};
 
 /// 顶层 toast 屏幕停留时长(常驻错误 toast 由 `persistent=true` 单独标记,不受此限制).
 pub const TOAST_DURATION: Duration = Duration::from_secs(3);
@@ -868,6 +868,22 @@ impl ConfigApp {
                 let Some(schema_ref) = schema_clone.as_ref() else {
                     return false;
                 };
+                // ---- BUG1 修复:自我写盘识别 ----
+                // 我们自己写盘后会立刻触发 notify,这个事件不能当作"外部修改"处理.
+                // 否则:用户拖动 DragValue → state.dirty=true(在 mark_dirty 清 dirty 之前
+                // 帧处理 watcher 事件)→ has_unsaved_changes() 返回 true → 误报 toast.
+                // 解决:do_write 成功后会把 session.output_mtime 更新为新 mtime;
+                // watcher 事件到达时如果磁盘 mtime 与 session.output_mtime 一致,说明是
+                // 自己刚写盘触发的,直接跳过 apply_external_overrides 即可.
+                let cur_mtime = crate::io::read_mtime(&canonical);
+                let prev_mtime = self.sessions.get(&id).and_then(|s| s.output_mtime);
+                if cur_mtime.is_some() && prev_mtime == cur_mtime {
+                    // 是自己刚写盘触发的事件;更新 mtime 防止兜底轮询重复处理.
+                    if let Some(s) = self.sessions.get_mut(&id) {
+                        s.output_mtime = cur_mtime;
+                    }
+                    return true;
+                }
                 // 读磁盘失败:之前静默返回 false,改为至少留一行诊断,
                 // 便于上线后排查 atomic save 风暴 / 权限问题。
                 let overrides = match read_output(&canonical, schema_ref) {
@@ -885,6 +901,8 @@ impl ConfigApp {
                     return false;
                 };
                 if session.apply_external_overrides(&overrides) {
+                    // reseed 成功 → 把 mtime 同步更新到当前值,避免下次 notify 重复触发.
+                    session.output_mtime = cur_mtime;
                     true
                 } else {
                     self.pending_external_changes.insert(id.clone(), canonical);
@@ -1516,7 +1534,6 @@ impl ConfigApp {
             source_label,
             output_text,
             output_set,
-            configs_empty,
             hide_schema_path,
             hide_output_path,
             hide_show_in_finder_button,
@@ -1529,7 +1546,6 @@ impl ConfigApp {
                     None => "output: (未设置)".to_string(),
                 },
                 s.output_path.is_some(),
-                s.schema.configs.is_empty(),
                 crate::schema::ui_hide_schema_path(&s.schema),
                 crate::schema::ui_hide_output_path(&s.schema),
                 crate::schema::ui_hide_show_in_finder_button(&s.schema),
@@ -1563,13 +1579,60 @@ impl ConfigApp {
         // 直接 iter configs.items(),无需先 collect 到 Vec(原版 collect 是为绕过
         // render_item callback 持有 mut borrow 时再次 self.sessions.get_mut 的假冲突,
         // 但 iter 本就是不可变借用,直接拿来迭代即可).
+        //
+        // 渲染顺序:
+        //   1) 顶层 `configs` 中 `group == None` 的项,按文件顺序渲染
+        //   2) 顶层 `groups`(按数组顺序)用 render_group 渲染,组内 items 由它自己迭代
+        //   3) 顶层 `configs` 中 `group == Some(_)` 的项会被去重:已在任何 group.items
+        //      出现过的 key 不再单独渲染,避免重复.
         egui::ScrollArea::vertical().show(ui, |ui| {
             let s_ref: &mut SchemaSession = self.sessions.get_mut(&id).expect("checked above");
-            if configs_empty {
+            let total = s_ref.schema.configs.len()
+                + s_ref.schema.groups.as_ref().map(|g| g.len()).unwrap_or(0);
+            if total == 0 {
                 ui.weak("暂无配置项");
             } else {
-                for item in &s_ref.schema.configs {
+                // 收集所有 group.items 已包含的 key,用于顶层 configs 去重.
+                let grouped_keys: std::collections::HashSet<&str> = s_ref
+                    .schema
+                    .groups
+                    .as_ref()
+                    .map(|gs| {
+                        gs.iter()
+                            .flat_map(|g| g.items.iter().map(|i| i.key.as_str()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+
+                // 1) 顶层 configs 中无 group 归属的项
+                for item in s_ref.schema.configs.iter().filter(|i| i.group.is_none()) {
                     render_item(ui, &mut s_ref.state, &mut s_ref.undo_stack, item);
+                    render_post_divider(ui, item);
+                }
+
+                // 2) groups(按数组顺序)
+                if let Some(groups) = s_ref.schema.groups.as_ref() {
+                    for g in groups {
+                        render_group(ui, &mut s_ref.state, &mut s_ref.undo_stack, g);
+                    }
+                }
+
+                // 3) 顶层 configs 中带 group 字段但未在任何 group.items 出现的项:
+                //    作为该 group 的"末尾补充项"渲染,保持 schema 文件声明顺序.
+                //    当前实现仅按文件顺序追加到所有 group 之后;若用户用 group 字段
+                //    想精确控制位置,推荐把项直接放进 group.items.
+                let orphan_grouped: Vec<&crate::schema::ConfigItem> = s_ref
+                    .schema
+                    .configs
+                    .iter()
+                    .filter(|i| i.group.is_some())
+                    .filter(|i| !grouped_keys.contains(i.key.as_str()))
+                    .collect();
+                for item in orphan_grouped {
+                    // 用一个"无容器"的标记渲染(调用方不会复用 orphan 的样式,但
+                    // item 自身的 preset/style 仍生效).
+                    render_item(ui, &mut s_ref.state, &mut s_ref.undo_stack, item);
+                    render_post_divider(ui, item);
                 }
             }
             if s_ref.state.is_dirty() {

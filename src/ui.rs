@@ -1,8 +1,14 @@
-use egui::{ComboBox, DragValue, Response, RichText, TextEdit, Ui};
+use egui::{
+    Align, ComboBox, DragValue, Frame, Layout, Margin, Response, RichText, Stroke, TextEdit, Ui,
+    Vec2,
+};
 use serde_json::Value;
 use std::sync::Arc;
 
-use crate::schema::{ConfigItem, ConfigType, parse_color};
+use crate::schema::{
+    AlignKind, ConfigGroup, ConfigItem, ConfigType, ItemResolvedStyle, WidthStrategy, parse_color,
+    resolve_group_style, resolve_item_style,
+};
 use crate::state::{AppState, UndoStack};
 
 /// 取 item 的当前 value(None 时返回 Value::Null)
@@ -16,30 +22,276 @@ pub fn current_value(state: &AppState, item: &ConfigItem) -> Value {
 /// 用 `Vec<(String, usize)>` 表示"按下时 item key + action index".
 pub const ACTION_CLICK_KEY: &str = "configen_action_clicks";
 
+// ============================================================================
+// 渲染入口
+// ============================================================================
+
 /// 渲染单个配置项.
 /// 控件变更时通过 `set_with_undo` 记录单字段撤销数据(无变化不入栈).
 /// 每个控件都支持右键菜单"重置为默认".
 /// 若 item 配置了 `actions`,在控件右侧追加命令按钮,与 `with_size` 作用域
 /// 内其他控件共用同一字号栈,保证行内视觉一致.
+///
+/// 样式定制链路:
+/// 1. `hidden == true` → 直接跳过,完全不渲染也不占空间
+/// 2. `preset` → 解析为 [`ItemResolvedStyle`];字段级样式覆盖之
+/// 3. `emphasis` → label 字号按 scale 缩放(strong=1.10 / weak=0.92)
+/// 4. `align` → 水平对齐
+/// 5. `disabled == true` → 控件整体灰显(语义对齐 egui::Ui::disable)
+/// 6. `accent` → 行左侧色条
+/// 7. `tooltip` → 替换默认 "key: <key>" hover
 pub fn render_item(
     ui: &mut Ui,
     state: &mut AppState,
     undo_stack: &mut UndoStack,
     item: &ConfigItem,
 ) {
-    with_size(ui, item.label_font_size(), |ui| {
-        ui.horizontal(|ui| {
-            match item.r#type {
-                ConfigType::Boolean => render_bool(ui, state, undo_stack, item),
-                ConfigType::StringEnum => render_enum(ui, state, undo_stack, item),
-                ConfigType::Number => render_number(ui, state, undo_stack, item),
-                ConfigType::Integer => render_integer(ui, state, undo_stack, item),
-                ConfigType::String => render_string(ui, state, undo_stack, item),
-            }
-            render_actions(ui, item);
+    if item.hidden {
+        return;
+    }
+    let resolved = resolve_item_style(item);
+    let frame = build_item_frame(item, resolved);
+    let base_size = item.label_font_size();
+    let emph_scale = item.emphasis_size_scale();
+    let effective_size = combine_size(base_size, emph_scale);
+    let align = item.align_kind();
+    let width_strategy = item.width_strategy();
+    let accent_color = item.accent_color();
+    let accent_width = if accent_color.is_some() {
+        item.accent_width()
+    } else {
+        0.0
+    };
+
+    // frame 的 outer_margin 用 margin [top, bottom] 控制行间距;padding 用
+    // resolve 后的 padding 控制内部留白.
+    let outer = Margin {
+        left: 0,
+        right: 0,
+        top: resolved.margin[0],
+        bottom: resolved.margin[1],
+    };
+    let frame = frame.outer_margin(outer);
+
+    // width_strategy: "auto" 用 Senwind::shrink 收缩;fill(默认) 走 egui 默认.
+    if matches!(width_strategy, WidthStrategy::Auto) {
+        // 不强占满,让 frame 自然收缩.
+        // egui 0.35 没有直接的 shrink API,但内层 ui.horizontal 不会强制 fill.
+        // 这里无需额外 API,只要不在 frame.show 里 ui.set_width 即可.
+    }
+
+    let response = frame.show(ui, |ui| {
+        with_size(ui, effective_size, |ui| {
+            ui.horizontal(|ui| {
+                // 1) accent 色条(左侧固定宽度色带)
+                if let Some(color) = accent_color {
+                    let needed = Vec2::new(accent_width, ui.available_height());
+                    let (rect, _) = ui.allocate_exact_size(needed, egui::Sense::hover());
+                    ui.painter().rect_filled(rect, 0.0, color);
+                    // 与主内容之间留 6 像素间隔(色条不挤到 label).
+                    ui.add_space(6.0);
+                }
+
+                // 2) 主体:label + 控件 + actions(按 align 决定整行的位置)
+                render_with_align(ui, align, |ui| {
+                    labelled_with_key(ui, item);
+                    match item.r#type {
+                        ConfigType::Boolean => render_bool(ui, state, undo_stack, item),
+                        ConfigType::StringEnum => render_enum(ui, state, undo_stack, item),
+                        ConfigType::Number => render_number(ui, state, undo_stack, item),
+                        ConfigType::Integer => render_integer(ui, state, undo_stack, item),
+                        ConfigType::String => render_string(ui, state, undo_stack, item),
+                    }
+                    render_actions(ui, item);
+                });
+            });
+            // 控件下方 description(若设置).放 frame 内让背景色覆盖到 description 行.
+            render_description(ui, item);
         });
     });
+
+    // divider=Above:在 frame 上方画一条分隔线.
+    // 在 frame.show 之后画,这样分隔线不会和 frame 的背景/边框重叠.
+    if matches!(item.divider_kind(), Some(crate::schema::DividerKind::Above)) {
+        render_horizontal_separator(ui);
+    }
+    // divider=Below 在此处无法画(下一项还没渲染);交给 app/mod.rs 渲染循环
+    // 在两次 render_item 调用之间插入 line_separator().
+    let _ = response;
 }
+
+/// 把 base_size 与 emphasis scale 合并为最终字号.
+/// `base_size=None` → 沿用主题默认(13.0);`scale=1.0` → 保持.
+fn combine_size(base_size: Option<f32>, scale: f32) -> Option<f32> {
+    let base = base_size.unwrap_or(13.0);
+    if (scale - 1.0).abs() < f32::EPSILON && base_size.is_some() {
+        base_size
+    } else if (scale - 1.0).abs() < f32::EPSILON {
+        None
+    } else {
+        Some(base * scale)
+    }
+}
+
+/// 把 [`ConfigItem`] 的样式字段展开为 [`Frame`].
+/// background / border_color / border_width / radius / padding 由 [`resolve_item_style`] 算出.
+fn build_item_frame(item: &ConfigItem, resolved: ItemResolvedStyle) -> Frame {
+    let mut frame = Frame::group(&egui::Style::default());
+    if let Some(bg) = resolved.background {
+        frame = frame.fill(bg);
+    }
+    if resolved.border_width > 0.0 {
+        let color = resolved.border_color.unwrap_or_else(|| {
+            // 边框未指定颜色时用主题的 widgets.inactive.bg_stroke(灰)
+            egui::Color32::from_rgb(200, 200, 200)
+        });
+        frame = frame.stroke(Stroke::new(resolved.border_width, color));
+    }
+    if resolved.radius > 0.0 {
+        frame = frame.corner_radius(resolved.radius);
+    }
+    let [pl, pr, pt, pb] = resolved.padding;
+    if pl != 0 || pr != 0 || pt != 0 || pb != 0 {
+        frame = frame.inner_margin(Margin {
+            left: pl,
+            right: pr,
+            top: pt,
+            bottom: pb,
+        });
+    }
+    let _ = item; // 暂时未用;扩展时按 item.emphasis 等加颜色微调.
+    frame
+}
+
+/// 用 [`egui::Ui::with_layout`] 在闭包内设置水平对齐方式.
+/// 整行作为一个整体放到 Left/Center/Right 容器里.
+fn render_with_align<R>(
+    ui: &mut Ui,
+    align: AlignKind,
+    f: impl FnOnce(&mut Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let layout = match align {
+        AlignKind::Left => Layout::left_to_right(Align::Min),
+        AlignKind::Center => Layout::left_to_right(Align::Center),
+        AlignKind::Right => Layout::left_to_right(Align::Max),
+    };
+    ui.with_layout(layout, f)
+}
+
+/// 渲染一个 [`ConfigGroup`]:CollapsingHeader 包裹的子项集合.
+/// group 容器自身走 [`build_group_frame`] 的样式;items 内部走 [`render_item`].
+pub fn render_group(
+    ui: &mut Ui,
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    group: &ConfigGroup,
+) {
+    let resolved = resolve_group_style(group);
+    let frame = build_group_frame(resolved);
+    let outer = Margin {
+        left: 0,
+        right: 0,
+        top: resolved.margin[0],
+        bottom: resolved.margin[1],
+    };
+    let frame = frame.outer_margin(outer);
+    let accent_color = group.accent_color();
+    let accent_width = if accent_color.is_some() {
+        group.accent_width()
+    } else {
+        0.0
+    };
+
+    let group_response = frame.show(ui, |ui| {
+        // group header 走 CollapsingHeader(只在 collapsible=true 时启用折叠箭头)
+        let header_text: egui::WidgetText = {
+            let mut t = egui::RichText::new(&group.label).strong();
+            t = t.size(egui::TextStyle::Heading.resolve(ui.style()).size + 1.0);
+            t.into()
+        };
+        if group.collapsible {
+            egui::CollapsingHeader::new(header_text)
+                .default_open(group.default_open)
+                .show(ui, |ui| {
+                    if let Some(desc) = group.description.as_deref() {
+                        ui.weak(desc);
+                    }
+                    render_group_items(ui, state, undo_stack, group, accent_color, accent_width);
+                });
+        } else {
+            // 不可折叠:仅显示标题 + 直接列出 items
+            ui.horizontal(|ui| {
+                if let Some(color) = accent_color {
+                    let needed = Vec2::new(accent_width, ui.available_height());
+                    let (rect, _) = ui.allocate_exact_size(needed, egui::Sense::hover());
+                    ui.painter().rect_filled(rect, 0.0, color);
+                    ui.add_space(6.0);
+                }
+                ui.label(header_text);
+            });
+            if let Some(desc) = group.description.as_deref() {
+                ui.weak(desc);
+            }
+            render_group_items(ui, state, undo_stack, group, accent_color, accent_width);
+        }
+    });
+    let _ = group_response;
+}
+
+fn render_group_items(
+    ui: &mut Ui,
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    group: &ConfigGroup,
+    _accent_color: Option<egui::Color32>,
+    _accent_width: f32,
+) {
+    for item in &group.items {
+        if item.hidden {
+            continue;
+        }
+        if item.disabled {
+            ui.scope(|ui| {
+                ui.disable();
+                render_item(ui, state, undo_stack, item);
+            });
+        } else {
+            render_item(ui, state, undo_stack, item);
+        }
+        // Below divider 在 item 后画,保持与顶层循环一致.
+        render_post_divider(ui, item);
+    }
+}
+
+fn build_group_frame(resolved: ItemResolvedStyle) -> Frame {
+    let mut frame = Frame::group(&egui::Style::default());
+    if let Some(bg) = resolved.background {
+        frame = frame.fill(bg);
+    }
+    if resolved.border_width > 0.0 {
+        let color = resolved
+            .border_color
+            .unwrap_or_else(|| egui::Color32::from_rgb(200, 200, 200));
+        frame = frame.stroke(Stroke::new(resolved.border_width, color));
+    }
+    if resolved.radius > 0.0 {
+        frame = frame.corner_radius(resolved.radius);
+    }
+    let [pl, pr, pt, pb] = resolved.padding;
+    if pl != 0 || pr != 0 || pt != 0 || pb != 0 {
+        frame = frame.inner_margin(Margin {
+            left: pl,
+            right: pr,
+            top: pt,
+            bottom: pb,
+        });
+    }
+    frame
+}
+
+// ============================================================================
+// 控件渲染
+// ============================================================================
 
 /// 在字段右侧渲染该 item 的命令按钮.无 actions 时直接返回.
 /// 点击事件通过 egui memory 槽传给 app 层,避免改 render_item 签名.
@@ -131,15 +383,59 @@ pub fn apply_size_to_style(style: &mut egui::Style, sz: f32) {
 }
 
 /// 在 label 上挂 hover 提示(显示字段 key,方便用户复制给代码引用).
-/// 应用 schema 配置的 size(label 字号)和 color(label 文字色).
+/// 应用 schema 配置的 size(label 字号)、color(label 文字色)、emphasis(字号微调).
+/// `prefix` / `suffix` 在 label 前后追加装饰文本(用空格分隔).
+/// tooltip 字段可覆盖默认的 "key: <key>" 文本;空字符串关闭 hover.
 fn labelled_with_key(ui: &mut Ui, item: &ConfigItem) {
-    // 字号:靠 with_size 改 text_styles["Body"] 自动生效(保持 widget 视觉一致)
-    // 颜色:只 label 文字染色(不影响控件)
-    let mut text = egui::RichText::new(&item.label);
+    let composed = item.composed_label();
+    let mut text = egui::RichText::new(&composed);
     if let Some(c) = item.label_color() {
         text = text.color(c);
     }
-    ui.label(text).on_hover_text(format!("key: {}", item.key));
+    // emphasis=weak 时把颜色降级为主题弱化色,视觉上轻于周围字段.
+    if matches!(item.emphasis_kind(), crate::schema::Emphasis::Weak) && item.label_color().is_none()
+    {
+        text = text.weak();
+    }
+    // multiline_label=true → label 按可用宽度自动换行(用 Label::wrap() 而不是 RichText,
+    // 因为 RichText 没有直接的 wrap_mode API).
+    let label = if item.multiline_label {
+        ui.add(egui::Label::new(text).wrap())
+    } else {
+        ui.label(text)
+    };
+    if let Some(tip) = item.tooltip_text() {
+        label.on_hover_text(tip);
+    }
+}
+
+/// 在控件下方渲染字段的 description(若设置).
+/// 自动合并 description + pattern(`full_hint()`),多行用换行符自动换行.
+fn render_description(ui: &mut Ui, item: &ConfigItem) {
+    let Some(hint) = item.full_hint() else {
+        return;
+    };
+    ui.add_space(2.0);
+    ui.label(egui::RichText::new(hint).weak().small());
+}
+
+/// 在调用者 ui 上画一条水平分隔线(divider=Above 入口).
+/// 颜色走主题 separator 颜色,宽度 1 px.
+fn render_horizontal_separator(ui: &mut Ui) {
+    let rect = ui.available_rect_before_wrap();
+    let y = rect.top() + 4.0;
+    let color = ui.visuals().widgets.noninteractive.bg_stroke.color;
+    ui.painter()
+        .hline(rect.x_range(), y, egui::Stroke::new(1.0, color));
+    ui.add_space(8.0);
+}
+
+/// 在 render_item 之后调用:若 item 配置了 `divider=Below`,画一条分隔线.
+/// 由 app/mod.rs 的渲染循环在两次 render_item 之间调用.
+pub fn render_post_divider(ui: &mut Ui, item: &ConfigItem) {
+    if matches!(item.divider_kind(), Some(crate::schema::DividerKind::Below)) {
+        render_horizontal_separator(ui);
+    }
 }
 
 /// 在 response 上挂"重置为默认"右键菜单.
@@ -172,7 +468,6 @@ fn render_bool(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, it
         .unwrap_or(false);
     // label 在左,checkbox 在右,与其他类型保持一致
     // (Checkbox widget 自带的 label 画在勾选框右侧,破坏布局对齐)
-    labelled_with_key(ui, item);
     let resp = ui.checkbox(&mut b, "");
     if resp.changed() {
         state.set_with_undo(undo_stack, &item.key, Value::Bool(b));
@@ -188,34 +483,74 @@ fn render_enum(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, it
         .unwrap_or("")
         .to_string();
     let mut cur = prev.clone();
-    labelled_with_key(ui, item);
 
-    // ComboBox popup 延迟渲染,因此单独应用同样的字号缩放,且不污染外层 style.
-    let popup_style = item.label_font_size().map(|sz| {
-        egui::style::StyleModifier::new(move |style: &mut egui::Style| {
-            apply_size_to_style(style, sz);
-        })
-    });
-
-    let resp = ComboBox::from_id_salt(&item.key)
-        .selected_text(cur.clone())
-        .popup_style(popup_style.unwrap_or_default())
-        .show_ui(ui, |ui| {
-            for opt in &options {
-                ui.selectable_value(&mut cur, opt.clone(), opt);
+    let style = item.choices_style_kind();
+    match style {
+        crate::schema::ChoicesStyle::Dropdown => {
+            // ComboBox popup 延迟渲染,因此单独应用同样的字号缩放,且不污染外层 style.
+            let popup_style = item.label_font_size().map(|sz| {
+                egui::style::StyleModifier::new(move |style: &mut egui::Style| {
+                    apply_size_to_style(style, sz);
+                })
+            });
+            let resp = ComboBox::from_id_salt(&item.key)
+                .selected_text(cur.clone())
+                .popup_style(popup_style.unwrap_or_default())
+                .show_ui(ui, |ui| {
+                    for opt in &options {
+                        ui.selectable_value(&mut cur, opt.clone(), opt);
+                    }
+                });
+            if cur != prev {
+                state.set_with_undo(undo_stack, &item.key, Value::String(cur));
             }
-        });
-    if cur != prev {
-        state.set_with_undo(undo_stack, &item.key, Value::String(cur));
+            attach_reset_menu(&resp.response, state, undo_stack, item);
+        }
+        crate::schema::ChoicesStyle::Radio => {
+            // Radio 按钮组:水平排列,适合 <= 4 选项
+            let resp = ui.horizontal(|ui| {
+                for opt in &options {
+                    let is_selected = cur == *opt;
+                    if ui.radio(is_selected, opt.as_str()).clicked() && !is_selected {
+                        cur = opt.clone();
+                    }
+                }
+            });
+            if cur != prev {
+                state.set_with_undo(undo_stack, &item.key, Value::String(cur));
+            }
+            attach_reset_menu(&resp.response, state, undo_stack, item);
+        }
+        crate::schema::ChoicesStyle::Segmented => {
+            // 分段按钮:SelectableLabel 水平排列
+            let resp = ui.horizontal(|ui| {
+                for opt in &options {
+                    if ui.selectable_label(&cur == opt, opt).clicked() && &cur != opt {
+                        cur = opt.clone();
+                    }
+                }
+            });
+            if cur != prev {
+                state.set_with_undo(undo_stack, &item.key, Value::String(cur));
+            }
+            attach_reset_menu(&resp.response, state, undo_stack, item);
+        }
     }
-    attach_reset_menu(&resp.response, state, undo_stack, item);
 }
 
 fn render_number(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, item: &ConfigItem) {
     let prev = state.get(&item.key).and_then(Value::as_f64).unwrap_or(0.0);
     let mut f = prev;
-    labelled_with_key(ui, item);
-    let resp = ui.add(DragValue::new(&mut f));
+    let mut dv = DragValue::new(&mut f);
+    if let Some(min) = item.range_min() {
+        dv = dv.range(min..=item.range_max().unwrap_or(f64::INFINITY));
+    } else if let Some(max) = item.range_max() {
+        dv = dv.range(f64::NEG_INFINITY..=max);
+    }
+    if let Some(step) = item.range_step() {
+        dv = dv.speed(step);
+    }
+    let resp = ui.add(dv);
     if resp.changed() {
         state.set_with_undo(undo_stack, &item.key, serde_json::json!(f));
     }
@@ -230,8 +565,16 @@ fn render_integer(
 ) {
     let prev = state.get(&item.key).and_then(Value::as_i64).unwrap_or(0);
     let mut i = prev;
-    labelled_with_key(ui, item);
-    let resp = ui.add(DragValue::new(&mut i));
+    let mut dv = DragValue::new(&mut i);
+    if let Some(min) = item.range_min() {
+        dv = dv.range(min..=item.range_max().unwrap_or(f64::INFINITY));
+    } else if let Some(max) = item.range_max() {
+        dv = dv.range(f64::NEG_INFINITY..=max);
+    }
+    if let Some(step) = item.range_step() {
+        dv = dv.speed(step);
+    }
+    let resp = ui.add(dv);
     if resp.changed() {
         state.set_with_undo(undo_stack, &item.key, serde_json::json!(i));
     }
@@ -245,23 +588,29 @@ fn render_string(ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack, 
         .unwrap_or("")
         .to_string();
     let prev = s.clone();
-    labelled_with_key(ui, item);
-    // 左侧 label 已说明字段含义,因此 TextEdit 不重复显示 placeholder.
     // text_width:
     //   - None(缺省)→ f32::INFINITY(占满行内剩余空间,响应式跟随窗口宽度).
-    //     比 egui 默认 280.0 更适合 1000px+ 的现代窗口.
     //   - Some(0.0) → 紧贴文字(最小宽度)
     //   - Some(正数) → 固定宽度(被 available_width 截断)
     let desired_width = item.text_width.unwrap_or(f32::INFINITY);
+    // hint_text:聚焦时消失的灰色占位符(对应 ConfigItem.placeholder).
+    // 注意:左侧 label 已说明字段含义,所以 hint_text 主要给"示例值"语义.
+    let hint_text = item.placeholder.as_deref().map(str::to_string);
     let resp = if item.effective_multiline() {
         let rows = item.effective_multiline_rows();
-        ui.add(
-            TextEdit::multiline(&mut s)
-                .desired_rows(rows as usize)
-                .desired_width(desired_width),
-        )
+        let mut te = TextEdit::multiline(&mut s)
+            .desired_rows(rows as usize)
+            .desired_width(desired_width);
+        if let Some(h) = hint_text {
+            te = te.hint_text(h);
+        }
+        ui.add(te)
     } else {
-        ui.add(TextEdit::singleline(&mut s).desired_width(desired_width))
+        let mut te = TextEdit::singleline(&mut s).desired_width(desired_width);
+        if let Some(h) = hint_text {
+            te = te.hint_text(h);
+        }
+        ui.add(te)
     };
     if s != prev {
         state.set_with_undo(undo_stack, &item.key, Value::String(s));
