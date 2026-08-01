@@ -571,26 +571,26 @@ impl ConfigApp {
         timings.total = t_total_start.elapsed();
         app.startup_timings = timings;
 
-/// 解析启动期 user_font.优先级:
-/// 1. `manifest.font` (Some 直接覆盖)
-/// 2. manifest 中第一个 schema 路径对应的 `schema.font`(异步加载才能拿到,
-///    这里只能看 manifest 列表里是否已 inline 有 font 字段).
-///
-/// 注意:此函数只能拿到 manifest 顶层信息和 manifest 内嵌的 `ManifestEntry`,
-/// 真实 schema 文件的 `font` 字段在 start_with_manifest / start_in_legacy_mode
-/// 异步加载完 schema 文件后才会被解析,因此这里只能取「manifest 自身」的 font.
-fn resolve_user_font_from_manifest(
-    manifest_opt: &Option<crate::schema::Manifest>,
-) -> Option<crate::schema::FontConfig> {
-    let m = manifest_opt.as_ref()?;
-    if let Some(f) = m.font.clone() {
-        return Some(f);
-    }
-    // 注:这里只能解析 manifest 自身的 font;真实 schema 文件的 font
-    // 字段在 start_with_manifest / start_in_legacy_mode 异步加载完后,
-    // 由调用方再补一次(见 ConfigApp::new 末尾的 legacy 补全逻辑).
-    None
-}
+        /// 解析启动期 user_font.优先级:
+        /// 1. `manifest.font` (Some 直接覆盖)
+        /// 2. manifest 中第一个 schema 路径对应的 `schema.font`(异步加载才能拿到,
+        ///    这里只能看 manifest 列表里是否已 inline 有 font 字段).
+        ///
+        /// 注意:此函数只能拿到 manifest 顶层信息和 manifest 内嵌的 `ManifestEntry`,
+        /// 真实 schema 文件的 `font` 字段在 start_with_manifest / start_in_legacy_mode
+        /// 异步加载完 schema 文件后才会被解析,因此这里只能取「manifest 自身」的 font.
+        fn resolve_user_font_from_manifest(
+            manifest_opt: &Option<crate::schema::Manifest>,
+        ) -> Option<crate::schema::FontConfig> {
+            let m = manifest_opt.as_ref()?;
+            if let Some(f) = m.font.clone() {
+                return Some(f);
+            }
+            // 注:这里只能解析 manifest 自身的 font;真实 schema 文件的 font
+            // 字段在 start_with_manifest / start_in_legacy_mode 异步加载完后,
+            // 由调用方再补一次(见 ConfigApp::new 末尾的 legacy 补全逻辑).
+            None
+        }
 
         info!(
             "[启动] legacy_mode={} tabs={} sessions={} timings=[{}]",
@@ -1481,7 +1481,10 @@ impl eframe::App for ConfigApp {
             ui.ctx().set_fonts(fonts);
             // 用户字体的 default_size 一次性写入所有 TextStyle.size;
             // 不存在时按 None 视作「不动 style」,保持原行为.
-            crate::fonts::apply_default_size(ui.ctx(), self.user_font.as_ref().and_then(|f| f.default_size));
+            crate::fonts::apply_default_size(
+                ui.ctx(),
+                self.user_font.as_ref().and_then(|f| f.default_size),
+            );
             // default_color 解析为 Color32 缓存起来,渲染每行 label 时透传给 ConfigItem.label_color.
             self.label_color_fallback = self
                 .user_font
@@ -1676,14 +1679,26 @@ impl ConfigApp {
 
                 // 1) 顶层 configs 中无 group 归属的项
                 for item in s_ref.schema.configs.iter().filter(|i| i.group.is_none()) {
-                    render_item(ui, &mut s_ref.state, &mut s_ref.undo_stack, item, self.label_color_fallback);
+                    render_item(
+                        ui,
+                        &mut s_ref.state,
+                        &mut s_ref.undo_stack,
+                        item,
+                        self.label_color_fallback,
+                    );
                     render_post_divider(ui, item);
                 }
 
                 // 2) groups(按数组顺序)
                 if let Some(groups) = s_ref.schema.groups.as_ref() {
                     for g in groups {
-                        render_group(ui, &mut s_ref.state, &mut s_ref.undo_stack, g, self.label_color_fallback);
+                        render_group(
+                            ui,
+                            &mut s_ref.state,
+                            &mut s_ref.undo_stack,
+                            g,
+                            self.label_color_fallback,
+                        );
                     }
                 }
 
@@ -1701,7 +1716,13 @@ impl ConfigApp {
                 for item in orphan_grouped {
                     // 用一个"无容器"的标记渲染(调用方不会复用 orphan 的样式,但
                     // item 自身的 preset/style 仍生效).
-                    render_item(ui, &mut s_ref.state, &mut s_ref.undo_stack, item, self.label_color_fallback);
+                    render_item(
+                        ui,
+                        &mut s_ref.state,
+                        &mut s_ref.undo_stack,
+                        item,
+                        self.label_color_fallback,
+                    );
                     render_post_divider(ui, item);
                 }
             }

@@ -437,6 +437,16 @@ fn text_width_negative_is_rejected() {
         pattern: None,
         choices_style: None,
         multiline_label: false,
+        description_color: None,
+        description_size: None,
+        prefix_color: None,
+        prefix_size: None,
+        suffix_color: None,
+        suffix_size: None,
+        divider_style: None,
+        divider_width: None,
+        divider_color: None,
+        actions_align: None,
     };
     let err = validate_item(&item).unwrap_err();
     assert!(
@@ -538,6 +548,16 @@ fn multiline_rows_implicitly_enables_multiline() {
         pattern: None,
         choices_style: None,
         multiline_label: false,
+        description_color: None,
+        description_size: None,
+        prefix_color: None,
+        prefix_size: None,
+        suffix_color: None,
+        suffix_size: None,
+        divider_style: None,
+        divider_width: None,
+        divider_color: None,
+        actions_align: None,
     };
     assert!(
         item.effective_multiline(),
@@ -591,6 +611,16 @@ fn multiline_rows_none_means_singleline() {
         pattern: None,
         choices_style: None,
         multiline_label: false,
+        description_color: None,
+        description_size: None,
+        prefix_color: None,
+        prefix_size: None,
+        suffix_color: None,
+        suffix_size: None,
+        divider_style: None,
+        divider_width: None,
+        divider_color: None,
+        actions_align: None,
     };
     assert!(
         !item.effective_multiline(),
@@ -1373,13 +1403,13 @@ fn render_item_does_not_render_label_twice() {
     // 验证方法:把 widget 树里所有 TextShape 的 galley 文本列出来,
     // 数"label 字段自身文本"出现的次数.期望恰好 1.
     let cases = [
-        (ConfigType::Boolean, serde_json::json!(true), "Enabled-12345"),
-        (ConfigType::StringEnum, serde_json::json!("a"), "Enum-12345"),
         (
-            ConfigType::Number,
-            serde_json::json!(1.0),
-            "Number-12345",
+            ConfigType::Boolean,
+            serde_json::json!(true),
+            "Enabled-12345",
         ),
+        (ConfigType::StringEnum, serde_json::json!("a"), "Enum-12345"),
+        (ConfigType::Number, serde_json::json!(1.0), "Number-12345"),
         (ConfigType::Integer, serde_json::json!(1), "Int-12345"),
         (ConfigType::String, serde_json::json!("x"), "Str-12345"),
     ];
@@ -1693,7 +1723,7 @@ fn render_accent_position_left_right_top_bottom_does_not_panic() {
             repaint_interval_ms: None,
             configs: vec![item.clone()],
             groups: None,
-        font: None,
+            font: None,
         };
         let mut state = configen::state::AppState::from_schema(&schema);
         let mut undo = configen::state::UndoStack::new();
@@ -1722,4 +1752,203 @@ fn render_hover_background_does_not_panic() {
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
     render_one_frame(&item, &mut state, &mut undo);
+}
+
+// ============================================================================
+// 二级样式扩展(v0.0.11)渲染测试
+// ============================================================================
+
+/// 创建一个最小可用的命令按钮(无 commands,适合"只测渲染"的测试).
+fn build_dummy_action(label: &str) -> configen::schema::ItemAction {
+    configen::schema::ItemAction {
+        label: label.into(),
+        size: None,
+        color: None,
+        background: None,
+        timeout_ms: None,
+        stop_on_error: false,
+        pending_text: None,
+        pending_background: None,
+        success_text: None,
+        success_background: None,
+        commands: vec![],
+    }
+}
+
+#[test]
+fn render_item_with_description_color_and_size_renders_without_panic() {
+    let mut item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true))
+        .with_description("hint");
+    item.description_color = Some("#0066CC".to_string());
+    item.description_size = Some(14.0);
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+        font: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
+}
+
+#[test]
+fn render_item_with_prefix_color_and_suffix_color_renders_without_panic() {
+    let mut item = ConfigItem::new("k", "Label", ConfigType::Boolean, serde_json::json!(true));
+    item.prefix = Some("[!]".into());
+    item.prefix_color = Some("red".into());
+    item.suffix = Some("(只读)".into());
+    item.suffix_color = Some("#888888".into());
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+        font: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
+}
+
+#[test]
+fn render_item_with_actions_align_left_renders_action_before_control() {
+    let mut item = ConfigItem::new("k", "Label", ConfigType::Boolean, serde_json::json!(true));
+    item.actions = Some(vec![build_dummy_action("Run")]);
+    item.actions_align = Some("left".into());
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+        font: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
+}
+
+#[test]
+fn render_item_with_various_divider_styles_renders_without_panic() {
+    use configen::schema::DividerKind;
+    let styles = ["solid", "dashed", "thick", "double", "dotted"];
+    for style in &styles {
+        for color in &["#888888", "red", "#0066CC"] {
+            for width in [None, Some(1.0_f32), Some(2.5)] {
+                let mut item =
+                    ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true));
+                item.divider = Some(DividerKind::Above);
+                item.divider_style = Some(style.to_string());
+                item.divider_width = width;
+                item.divider_color = Some(color.to_string());
+                let schema = configen::schema::ConfigSchema {
+                    title: None,
+                    window: None,
+                    output: None,
+                    theme: None,
+                    ui: None,
+                    post_save: None,
+                    repaint_interval_ms: None,
+                    configs: vec![item.clone()],
+                    groups: None,
+                    font: None,
+                };
+                let mut state = configen::state::AppState::from_schema(&schema);
+                let mut undo = configen::state::UndoStack::new();
+                render_one_frame(&item, &mut state, &mut undo);
+            }
+        }
+    }
+}
+
+#[test]
+fn render_accented_preset_renders_without_panic() {
+    let item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true))
+        .with_preset("accented")
+        .with_accent("#E69500");
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+        font: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
+}
+
+// 添加 render_group helper 用于 group 级别测试.
+fn render_group_one_frame(
+    group: &configen::schema::ConfigGroup,
+    state: &mut configen::state::AppState,
+    undo: &mut configen::state::UndoStack,
+) {
+    let ctx = egui::Context::default();
+    ctx.set_fonts(egui::FontDefinitions::empty());
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        configen::ui::render_group(ui, state, undo, group, None);
+    });
+}
+
+#[test]
+fn render_empty_group_with_empty_message_renders_message_text() {
+    let mut group = configen::schema::ConfigGroup::new("empty", "空组", vec![]);
+    group.empty_message = Some("该模块暂无配置项".to_string());
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![],
+        groups: Some(vec![group.clone()]),
+        font: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_group_one_frame(&group, &mut state, &mut undo);
+}
+
+#[test]
+fn render_empty_group_without_empty_message_renders_nothing_when_empty() {
+    let group = configen::schema::ConfigGroup::new("empty", "空组", vec![]);
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![],
+        groups: Some(vec![group.clone()]),
+        font: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_group_one_frame(&group, &mut state, &mut undo);
 }

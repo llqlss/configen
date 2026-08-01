@@ -179,6 +179,55 @@ pub struct ConfigItem {
     pub choices_style: Option<String>,
     #[serde(default)]
     pub multiline_label: bool,
+
+    // ========================================================================
+    // 二级样式扩展(全部 opt-in;#[serde(default)] 保证老 schema 完全不动).
+    // 命名约定:面向"控件细节"的小幅样式(颜色/字号/对齐/格式),
+    // 与上方"主样式"字段保持一致风格(都是 Option,None → 沿用主题默认).
+    // ========================================================================
+    /// description 文字色(hex / named color),独立于 label 的 `color`.
+    /// None → 沿用主题弱化色(等同 `.weak()`).设色后会丢失 `.weak()` 自动效果,
+    /// 用 hex 字符串时仅颜色生效,不再做"自动弱化"以满足显式要求.
+    #[serde(default)]
+    pub description_color: Option<String>,
+    /// description 字号(pt).None → 沿用主题 small 字号.
+    /// 与 description_color 配合可让 description 与 label 完全独立.
+    #[serde(default)]
+    pub description_size: Option<f32>,
+    /// `prefix` 文本的颜色.缺省继承 label 的 `color`.
+    /// 与 prefix 的字符串值无关,仅控制视觉色.
+    #[serde(default)]
+    pub prefix_color: Option<String>,
+    /// `prefix` 文本的字号(pt).None → 与 label `size` 相同.
+    #[serde(default)]
+    pub prefix_size: Option<f32>,
+    /// `suffix` 文本的颜色.与 prefix_color 对称.
+    #[serde(default)]
+    pub suffix_color: Option<String>,
+    /// `suffix` 文本的字号(pt).None → 与 label `size` 相同.
+    #[serde(default)]
+    pub suffix_size: Option<f32>,
+    /// 行间分隔线视觉样式:
+    /// - `None` 或 `"solid"` → 默认实线(主题 separator 颜色,1 px)
+    /// - `"dashed"` → 虚线(像素点 4 px,空 4 px)
+    /// - `"thick"` → 加粗实线(3 px)
+    /// - `"double"` → 双线(两条 1 px 实线,中间 2 px 间隔)
+    ///   非法值静默回退到 solid.
+    #[serde(default)]
+    pub divider_style: Option<String>,
+    /// 行间分隔线宽度(像素).None → 走 `divider_style` 的默认(大多 1.0).
+    #[serde(default)]
+    pub divider_width: Option<f32>,
+    /// 行间分隔线颜色(hex / named color).None → 走主题 separator 颜色.
+    #[serde(default)]
+    pub divider_color: Option<String>,
+
+    /// actions 命令按钮的对齐方式:
+    /// - `None` 或 `"right"` → 默认排在控件右侧(行为与历史一致)
+    /// - `"left"` → 排在控件左侧,与 label 之间留出间距
+    ///   非法值静默回退到 right.
+    #[serde(default)]
+    pub actions_align: Option<String>,
 }
 
 impl ConfigItem {
@@ -233,6 +282,17 @@ impl ConfigItem {
             pattern: None,
             choices_style: None,
             multiline_label: false,
+            // ---- 二级样式扩展(均为 None,保持未配置就完全不应用) ----
+            description_color: None,
+            description_size: None,
+            prefix_color: None,
+            prefix_size: None,
+            suffix_color: None,
+            suffix_size: None,
+            divider_style: None,
+            divider_width: None,
+            divider_color: None,
+            actions_align: None,
         }
     }
 
@@ -275,6 +335,41 @@ impl ConfigItem {
         } else {
             Some(actions)
         };
+        self
+    }
+    /// 设置 actions 命令按钮的对齐方式(left/right).链式.默认 right.
+    pub fn with_actions_align(mut self, align: impl Into<String>) -> Self {
+        self.actions_align = Some(align.into());
+        self
+    }
+    /// 设置 description 文字颜色.链式.
+    pub fn with_description_color(mut self, color: impl Into<String>) -> Self {
+        self.description_color = Some(color.into());
+        self
+    }
+    /// 设置 description 字号(pt).链式.
+    pub fn with_description_size(mut self, size: f32) -> Self {
+        self.description_size = Some(size);
+        self
+    }
+    /// 设置 prefix 文本颜色.链式.
+    pub fn with_prefix_color(mut self, color: impl Into<String>) -> Self {
+        self.prefix_color = Some(color.into());
+        self
+    }
+    /// 设置 prefix 文本字号(pt).链式.
+    pub fn with_prefix_size(mut self, size: f32) -> Self {
+        self.prefix_size = Some(size);
+        self
+    }
+    /// 设置 suffix 文本颜色.链式.
+    pub fn with_suffix_color(mut self, color: impl Into<String>) -> Self {
+        self.suffix_color = Some(color.into());
+        self
+    }
+    /// 设置 suffix 文本字号(pt).链式.
+    pub fn with_suffix_size(mut self, size: f32) -> Self {
+        self.suffix_size = Some(size);
         self
     }
 
@@ -393,6 +488,21 @@ impl ConfigItem {
     /// 设置 divider 位置.链式.
     pub fn with_divider(mut self, divider: DividerKind) -> Self {
         self.divider = Some(divider);
+        self
+    }
+    /// 设置 divider 视觉样式(solid/dashed/thick/double/dotted).链式.
+    pub fn with_divider_style(mut self, style: impl Into<String>) -> Self {
+        self.divider_style = Some(style.into());
+        self
+    }
+    /// 设置 divider 像素宽度.链式.
+    pub fn with_divider_width(mut self, width: f32) -> Self {
+        self.divider_width = Some(width);
+        self
+    }
+    /// 设置 divider 颜色.链式.
+    pub fn with_divider_color(mut self, color: impl Into<String>) -> Self {
+        self.divider_color = Some(color.into());
         self
     }
     /// 设置数字字段最小值.链式.
@@ -521,6 +631,11 @@ pub struct ConfigGroup {
     pub collapsible: bool,
     /// 组内嵌套的 ConfigItem,按数组顺序渲染.
     pub items: Vec<ConfigItem>,
+    /// `items` 为空时显示的占位提示文本.常用于"该模块无可配置项"等场景.
+    /// None / 空字符串 → 不显示占位,沿用空 group 的默认(留白).
+    /// 仅当 `items.len() == 0` 时渲染;一项都没有的 group 视为"空".
+    #[serde(default)]
+    pub empty_message: Option<String>,
     // ---- 容器样式字段(语义与 ConfigItem 同名字段完全一致) ----
     /// 容器背景色(hex / named color).None → 透明.
     #[serde(default)]
@@ -574,6 +689,7 @@ impl ConfigGroup {
             preset: None,
             accent: None,
             accent_width: None,
+            empty_message: None,
         }
     }
 
@@ -585,6 +701,12 @@ impl ConfigGroup {
     /// 设置 collapsible.链式.
     pub fn with_collapsible(mut self, collapsible: bool) -> Self {
         self.collapsible = collapsible;
+        self
+    }
+    /// 设置空 group 的占位提示文本.链式.
+    /// 仅当 `items.len() == 0` 时渲染;空字符串 / None 不显示.
+    pub fn with_empty_message(mut self, msg: impl Into<String>) -> Self {
+        self.empty_message = Some(msg.into());
         self
     }
     /// 设置 description.链式.
@@ -787,6 +909,17 @@ impl ItemResolvedStyle {
                 radius: 4.0,
                 padding: [10, 6, 10, 6],
                 margin: [2, 2],
+            },
+            // "重点卡片":浅橙底色 + 圆角 4 + 较宽 padding,搭配 `accent` 字段形成视觉强调.
+            // 仅容器样式(背景+圆角+padding+margin);色条仍由用户显式 `accent` 提供,
+            // 避免隐式给颜色带来"不知道颜色从哪来"的困惑.
+            PresetKind::Accented => Self {
+                background: Some(egui::Color32::from_rgb(255, 250, 236)),
+                border_color: None,
+                border_width: 0.0,
+                radius: 4.0,
+                padding: [12, 8, 12, 8],
+                margin: [6, 6],
             },
         }
     }
@@ -1121,23 +1254,24 @@ pub const DEFAULT_WINDOW: WindowConfig = WindowConfig {
 /// 字段数量与顺序必须与 `schema.example.json` 的顶层 `configs` 一致
 /// (见 `default_schema_configs_match_example` 测试).
 pub fn default_schema() -> ConfigSchema {
-    let mut schema = ConfigSchema {
-        title: Some("Configen 示例配置".to_string()),
-        window: Some(WindowConfig {
-            width: 760.0,
-            height: 600.0,
-        }),
-        output: Some(OutputConfig {
-            path: PathBuf::from("~/.config/configen/example-output.json"),
-            create_parents: true,
-            save_mode: SaveMode::Auto,
-            auto_save_interval_ms: Some(200),
-            reload_policy: ReloadPolicy::None,
-        }),
-        theme: Some("light".to_string()),
-        font: None,
-        ui: None,
-        configs: vec![
+    let mut schema =
+        ConfigSchema {
+            title: Some("Configen 示例配置".to_string()),
+            window: Some(WindowConfig {
+                width: 760.0,
+                height: 600.0,
+            }),
+            output: Some(OutputConfig {
+                path: PathBuf::from("~/.config/configen/example-output.json"),
+                create_parents: true,
+                save_mode: SaveMode::Auto,
+                auto_save_interval_ms: Some(200),
+                reload_policy: ReloadPolicy::None,
+            }),
+            theme: Some("light".to_string()),
+            font: None,
+            ui: None,
+            configs: vec![
             ConfigItem::new(
                 "enable_logging",
                 "启用日志",
@@ -1255,92 +1389,135 @@ pub fn default_schema() -> ConfigSchema {
             .with_description(
                 "鼠标悬停时整个字段从白色变为暖黄色,边框同步切换为强调色;色条在顶部,色条宽度 2px.",
             ),
+            // 演示新能力(v0.0.11):prefix/suffix/description 独立颜色 + 字号
+            // + actions_align=left + divider_style=dashed.
+            ConfigItem::new(
+                "experimental.advanced_format",
+                "高级输出格式",
+                ConfigType::StringEnum,
+                serde_json::json!("json"),
+            )
+            .with_options(vec!["json".into(), "yaml".into(), "toml".into(), "msgpack".into()])
+            .with_prefix("[!]")
+            .with_prefix_color("#E69500")
+            .with_prefix_size(11.0)
+            .with_suffix("(实验)")
+            .with_suffix_color("#888888")
+            .with_suffix_size(11.0)
+            .with_description(
+                "切换后下次保存生效.可在 description / prefix / suffix 上独立设置颜色和字号.",
+            )
+            .with_description_color("#336699")
+            .with_description_size(11.0)
+            // 注:故意不给这个 item 加 actions,保留默认 schema "无外部命令" 的安全语义.
+            // actions_align 仍设置以演示属性解析;运行时没有 actions → 不渲染按钮.
+            .with_actions_align("left")
+            .with_divider_style("dashed")
+            .with_divider_width(1.0)
+            .with_divider_color("#E69500"),
+            // 演示新能力(v0.0.11):accented preset = 浅色卡片 + 左侧重点色条;divider_style=thick.
+            ConfigItem::new(
+                "experimental.accent_demo",
+                "重点字段示例(accented preset)",
+                ConfigType::Boolean,
+                serde_json::json!(true),
+            )
+            .with_preset("accented")
+            .with_accent("#E69500")
+            .with_description(
+                "本字段用 preset=\"accented\" 一行快速获得「浅色卡片 + 左侧重点色条」效果.",
+            )
+            .with_divider_style("thick")
+            .with_divider_color("#E69500"),
         ],
-        groups: Some(vec![
-            ConfigGroup::new(
-                "server",
-                "服务器连接",
-                vec![
-                    ConfigItem::new(
-                        "server.host",
-                        "服务器地址",
-                        ConfigType::String,
-                        serde_json::json!("127.0.0.1"),
-                    ),
-                    ConfigItem::new(
-                        "server.port",
-                        "服务器端口",
-                        ConfigType::Integer,
-                        serde_json::json!(8080),
-                    )
-                    .with_accent("#E69500"),
-                ],
-            )
-            .with_description("客户端与服务器之间的网络设置")
-            .with_default_open(true)
-            .with_collapsible(true)
-            .with_preset("card")
-            .with_background("#F8FBFF")
-            .with_border_color("#C8DCEC")
-            .with_border_width(1.0)
-            .with_radius(6.0)
-            .with_padding([12, 8, 12, 8])
-            .with_margin([6, 6]),
-            ConfigGroup::new(
-                "tls",
-                "TLS 安全选项",
-                vec![
-                    ConfigItem::new(
-                        "network.tls.enabled",
-                        "启用 TLS",
-                        ConfigType::Boolean,
-                        serde_json::json!(true),
-                    )
-                    .with_emphasis("strong"),
-                    ConfigItem::new(
-                        "network.tls.cert_path",
-                        "证书路径",
-                        ConfigType::String,
-                        serde_json::json!("~/.config/configen/cert.pem"),
-                    )
-                    .with_text_width(480.0),
-                    ConfigItem::new(
-                        "network.tls.verify",
-                        "校验证书",
-                        ConfigType::Boolean,
-                        serde_json::json!(true),
-                    ),
-                ],
-            )
-            .with_description("留空证书路径 = 不启用 TLS")
-            .with_default_open(false)
-            .with_collapsible(true)
-            .with_accent("#C83232")
-            .with_accent_width(4.0),
-            ConfigGroup::new(
-                "experimental",
-                "实验性功能",
-                vec![
-                    ConfigItem::new(
-                        "experimental.cache_size_mb",
-                        "缓存大小(MB)",
-                        ConfigType::Integer,
-                        serde_json::json!(64),
-                    )
-                    .with_align("left"),
-                ],
-            )
-            .with_description("下列选项可能在未来版本调整或移除")
-            .with_default_open(true)
-            .with_collapsible(false)
-            .with_preset("minimal")
-            .with_margin([8, 8]),
-        ]),
-        // 外部命令必须由用户显式启用,避免默认配置产生系统副作用.
-        post_save: None,
-        // 默认不做固定重绘;用户按需在 schema.json 里开启.
-        repaint_interval_ms: None,
-    };
+            groups: Some(vec![
+                ConfigGroup::new(
+                    "server",
+                    "服务器连接",
+                    vec![
+                        ConfigItem::new(
+                            "server.host",
+                            "服务器地址",
+                            ConfigType::String,
+                            serde_json::json!("127.0.0.1"),
+                        ),
+                        ConfigItem::new(
+                            "server.port",
+                            "服务器端口",
+                            ConfigType::Integer,
+                            serde_json::json!(8080),
+                        )
+                        .with_accent("#E69500"),
+                    ],
+                )
+                .with_description("客户端与服务器之间的网络设置")
+                .with_default_open(true)
+                .with_collapsible(true)
+                .with_preset("card")
+                .with_background("#F8FBFF")
+                .with_border_color("#C8DCEC")
+                .with_border_width(1.0)
+                .with_radius(6.0)
+                .with_padding([12, 8, 12, 8])
+                .with_margin([6, 6]),
+                ConfigGroup::new(
+                    "tls",
+                    "TLS 安全选项",
+                    vec![
+                        ConfigItem::new(
+                            "network.tls.enabled",
+                            "启用 TLS",
+                            ConfigType::Boolean,
+                            serde_json::json!(true),
+                        )
+                        .with_emphasis("strong"),
+                        ConfigItem::new(
+                            "network.tls.cert_path",
+                            "证书路径",
+                            ConfigType::String,
+                            serde_json::json!("~/.config/configen/cert.pem"),
+                        )
+                        .with_text_width(480.0),
+                        ConfigItem::new(
+                            "network.tls.verify",
+                            "校验证书",
+                            ConfigType::Boolean,
+                            serde_json::json!(true),
+                        ),
+                    ],
+                )
+                .with_description("留空证书路径 = 不启用 TLS")
+                .with_default_open(false)
+                .with_collapsible(true)
+                .with_accent("#C83232")
+                .with_accent_width(4.0),
+                ConfigGroup::new(
+                    "experimental",
+                    "实验性功能",
+                    vec![
+                        ConfigItem::new(
+                            "experimental.cache_size_mb",
+                            "缓存大小(MB)",
+                            ConfigType::Integer,
+                            serde_json::json!(64),
+                        )
+                        .with_align("left"),
+                    ],
+                )
+                .with_description("下列选项可能在未来版本调整或移除")
+                .with_default_open(true)
+                .with_collapsible(false)
+                .with_preset("minimal")
+                .with_margin([8, 8])
+                // 注:这里 items 不空;with_empty_message 只是 demo builder 用法.
+                // 若把 items 改回 vec![] 即可看到 "该模块暂无配置项" 占位提示.
+                .with_empty_message("该模块暂无配置项"),
+            ]),
+            // 外部命令必须由用户显式启用,避免默认配置产生系统副作用.
+            post_save: None,
+            // 默认不做固定重绘;用户按需在 schema.json 里开启.
+            repaint_interval_ms: None,
+        };
 
     // 内置配置与文件配置复用同一组归一化规则,保证路径展开和边界处理一致.
     schema.window = Some(validate_window(schema.window));
@@ -2209,8 +2386,17 @@ impl FontConfig {
             && self.weight.is_none()
             && self.path.is_none()
             && self.default_size.is_none()
-            && self.default_color.as_deref().map(str::is_empty).unwrap_or(true)
-            && self.face.as_deref().map(str::trim).map(str::is_empty).unwrap_or(true)
+            && self
+                .default_color
+                .as_deref()
+                .map(str::is_empty)
+                .unwrap_or(true)
+            && self
+                .face
+                .as_deref()
+                .map(str::trim)
+                .map(str::is_empty)
+                .unwrap_or(true)
     }
 
     /// 把 `family` 字段拆成多个字体名的 fallback 链.
@@ -2358,6 +2544,7 @@ impl ConfigItem {
             "ghost" => PresetKind::Ghost,
             "pill" => PresetKind::Pill,
             "outlined" => PresetKind::Outlined,
+            "accented" => PresetKind::Accented,
             _ => PresetKind::None,
         }
     }
@@ -2471,6 +2658,73 @@ impl ConfigItem {
         }
         if changed { Some(corrected) } else { None }
     }
+
+    // ========================================================================
+    // 二级样式 helper(对应 [`ConfigItem`] 上新加的字段).
+    // 设计原则:
+    //   - 字段是 `Option<String>` / `Option<f32>` 时,直接返回 `Color32` / `f32`,
+    //     parse_color 已处理"非法值静默返回 None".
+    //   - 不引入新的 [Default] 行为,以保持现有"未配置就走主题"的语义.
+    // ========================================================================
+
+    /// description 文字色(hex / named color).
+    pub fn description_color_value(&self) -> Option<egui::Color32> {
+        self.description_color.as_deref().and_then(parse_color)
+    }
+    /// description 字号(pt).None → 走主题 small 字号(由调用方 .small() 处理).
+    pub fn description_size_value(&self) -> Option<f32> {
+        self.description_size.filter(|&s| s > 0.0)
+    }
+    /// prefix 文本颜色.
+    pub fn prefix_color_value(&self) -> Option<egui::Color32> {
+        self.prefix_color.as_deref().and_then(parse_color)
+    }
+    /// prefix 文本字号(pt).
+    pub fn prefix_size_value(&self) -> Option<f32> {
+        self.prefix_size.filter(|&s| s > 0.0)
+    }
+    /// suffix 文本颜色.
+    pub fn suffix_color_value(&self) -> Option<egui::Color32> {
+        self.suffix_color.as_deref().and_then(parse_color)
+    }
+    /// suffix 文本字号(pt).
+    pub fn suffix_size_value(&self) -> Option<f32> {
+        self.suffix_size.filter(|&s| s > 0.0)
+    }
+    /// divider 视觉样式.未知/缺省 → [DividerStyleKind::Solid](默认实线).
+    pub fn divider_style_kind(&self) -> DividerStyleKind {
+        let Some(s) = self.divider_style.as_deref() else {
+            return DividerStyleKind::Solid;
+        };
+        match s.trim().to_ascii_lowercase().as_str() {
+            "dashed" => DividerStyleKind::Dashed,
+            "thick" => DividerStyleKind::Thick,
+            "double" => DividerStyleKind::Double,
+            "dotted" => DividerStyleKind::Dotted,
+            "solid" | "" => DividerStyleKind::Solid,
+            _ => DividerStyleKind::Solid,
+        }
+    }
+    /// divider 宽度(像素).None → 走 [resolve_divider_width] 推导.
+    pub fn divider_width_value(&self) -> Option<f32> {
+        self.divider_width.filter(|&w| w > 0.0)
+    }
+    /// divider 颜色(若设置).
+    pub fn divider_color_value(&self) -> Option<egui::Color32> {
+        self.divider_color.as_deref().and_then(parse_color)
+    }
+
+    /// actions 按钮的对齐方式.未知/缺省 → Right(保持历史行为).
+    pub fn actions_align_kind(&self) -> ActionAlignKind {
+        let Some(s) = self.actions_align.as_deref() else {
+            return ActionAlignKind::Right;
+        };
+        match s.trim().to_ascii_lowercase().as_str() {
+            "left" => ActionAlignKind::Left,
+            "right" => ActionAlignKind::Right,
+            _ => ActionAlignKind::Right,
+        }
+    }
 }
 
 /// emphasis 解析后的强类型.见 [`ConfigItem::emphasis_kind`].
@@ -2487,6 +2741,16 @@ pub enum AlignKind {
     Left,
     Center,
     Right,
+}
+
+/// actions 命令按钮的对齐方式.见 [`ConfigItem::actions_align_kind`].
+/// 序列化输出小写字符串 `"left"` / `"right"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActionAlignKind {
+    /// 控件右侧(默认,与历史行为兼容).
+    Right,
+    /// 控件左侧(label 与 actions 按钮位置互换).
+    Left,
 }
 
 /// 色条相对字段内容的位置.见 [`ConfigItem::accent_position`].
@@ -2585,6 +2849,11 @@ pub enum PresetKind {
     /// 粗边框样式:2px 灰边框 + 圆角 4 + padding(10, 6, 10, 6).
     /// 比 `bordered` 更"厚重".
     Outlined,
+    /// "重点卡片":浅色背景 + 左侧 4px 色条(默认 `#E69500`) + padding(12, 8, 12, 8) +
+    /// margin(6, 6).适合"需要一眼被注意"的关键字段.
+    /// 注意:此预设会同时给一个默认的 accent 色,如需其他颜色,
+    /// 细粒度 `accent` 字段会自动覆盖预设值.
+    Accented,
 }
 
 impl PresetKind {
@@ -2600,11 +2869,11 @@ impl PresetKind {
             Self::Ghost => "ghost",
             Self::Pill => "pill",
             Self::Outlined => "outlined",
+            Self::Accented => "accented",
         }
     }
 }
 
-/// 行间分隔线位置.见 [`ConfigItem::divider`].
 /// 行间分隔线位置.
 /// 序列化仅输出小写字符串 `"above"` / `"below"`,反序列化宽容接受 `true` / `"above"` / `"below"`.
 /// `false` / 空字符串 / 数字等不合规输入会触发 serde 错误,由上层 schema 解析静默丢弃.
@@ -2652,6 +2921,63 @@ impl<'de> serde::Deserialize<'de> for DividerKind {
         }
         d.deserialize_any(DividerVisitor)
     }
+}
+
+/// 行间分隔线的视觉样式.见 [`ConfigItem::divider_style`].
+///
+/// 与 [`DividerKind`] 不同:本枚举只控制"长什么样",不影响"画在哪".
+/// 字符串宽容接受 `"solid"` / `"dashed"` / `"thick"` / `"double"` / `"dotted"`,
+/// 非法值静默回退到 [`DividerStyleKind::Solid`](等价 None).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DividerStyleKind {
+    /// 实线 1 px(默认).
+    #[default]
+    Solid,
+    /// 虚线(4 px 实 + 4 px 空交替).
+    Dashed,
+    /// 加粗实线 3 px.
+    Thick,
+    /// 双线(两条 1 px 实线,中间 2 px 间隔).
+    Double,
+    /// 点线(2 px 实 + 3 px 空交替).
+    Dotted,
+}
+
+impl DividerStyleKind {
+    /// 字符串表示(小写),与 [ConfigItem::divider_style] 反序列化输入对齐.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Solid => "solid",
+            Self::Dashed => "dashed",
+            Self::Thick => "thick",
+            Self::Double => "double",
+            Self::Dotted => "dotted",
+        }
+    }
+
+    /// 该样式对应的"默认"像素宽度.
+    /// - `Solid` → 1 px(主题 separator 默认)
+    /// - `Thick` → 3 px(加粗实线)
+    /// - `Double` → 1 px(双线中单条实线的宽度;两条之间的间隔固定 2 px)
+    /// - `Dashed` / `Dotted` → 1 px(虚线本身的"笔触"宽度)
+    pub fn default_width(&self) -> f32 {
+        match self {
+            Self::Solid => 1.0,
+            Self::Dashed => 1.0,
+            Self::Dotted => 1.0,
+            Self::Thick => 3.0,
+            Self::Double => 1.0,
+        }
+    }
+}
+
+/// 计算 divider 最终宽度:先看字段级 [ConfigItem::divider_width_value],
+/// 否则用 [DividerStyleKind::default_width] 推导.整个结果限定为 `> 0.0`.
+pub fn resolve_divider_width(explicit: Option<f32>, style: DividerStyleKind) -> f32 {
+    explicit
+        .filter(|&w| w > 0.0)
+        .unwrap_or_else(|| style.default_width())
+        .max(0.5)
 }
 
 /// 解析颜色字符串为 egui::Color32.
@@ -2958,7 +3284,10 @@ mod font_config_tests {
         assert_eq!(cfg.family.as_deref(), Some("PingFang SC"));
         assert_eq!(cfg.style, Some(FontStyle::Italic));
         assert_eq!(cfg.weight, Some(600));
-        assert_eq!(cfg.path.as_ref().map(|p| p.as_path()), Some(Path::new("/tmp/font.ttf")));
+        assert_eq!(
+            cfg.path.as_ref().map(|p| p.as_path()),
+            Some(Path::new("/tmp/font.ttf"))
+        );
         assert_eq!(cfg.default_size, Some(16.0));
         assert_eq!(cfg.default_color.as_deref(), Some("#336699"));
         assert!(!cfg.is_empty());
@@ -2993,9 +3322,15 @@ mod font_config_tests {
     #[test]
     fn rejects_invalid_weight() {
         // u16 上限 65535;65536 / 负数 / 浮点 都应被 serde 拒绝.
-        assert!(parse(r#"{ "weight": 65536 }"#).is_err(), "65536 超出 u16 应失败");
+        assert!(
+            parse(r#"{ "weight": 65536 }"#).is_err(),
+            "65536 超出 u16 应失败"
+        );
         assert!(parse(r#"{ "weight": -1 }"#).is_err(), "负数应失败");
-        assert!(parse(r#"{ "weight": 1.5 }"#).is_err(), "浮点应失败(serde u16 不接受小数)");
+        assert!(
+            parse(r#"{ "weight": 1.5 }"#).is_err(),
+            "浮点应失败(serde u16 不接受小数)"
+        );
         // 合法值 100..=900 应被接受
         assert!(parse(r#"{ "weight": 100 }"#).is_ok());
         assert!(parse(r#"{ "weight": 900 }"#).is_ok());
@@ -3004,19 +3339,28 @@ mod font_config_tests {
 
     #[test]
     fn rejects_unknown_style() {
-        assert!(parse(r#"{ "style": "wavy" }"#).is_err(), "未知 style 应失败");
+        assert!(
+            parse(r#"{ "style": "wavy" }"#).is_err(),
+            "未知 style 应失败"
+        );
     }
 
     #[test]
     fn label_color_uses_field_then_fallback() {
         let item = ConfigItem::new("k", "l", ConfigType::String, serde_json::json!(""));
-        assert_eq!(item.label_color(Some(egui::Color32::RED)), Some(egui::Color32::RED));
+        assert_eq!(
+            item.label_color(Some(egui::Color32::RED)),
+            Some(egui::Color32::RED)
+        );
         assert_eq!(item.label_color(None), None);
         let item2 = ConfigItem {
             color: Some("red".into()),
             ..item.clone()
         };
-        assert_eq!(item2.label_color(Some(egui::Color32::BLUE)), Some(egui::Color32::from_rgb(220, 80, 80)));
+        assert_eq!(
+            item2.label_color(Some(egui::Color32::BLUE)),
+            Some(egui::Color32::from_rgb(220, 80, 80))
+        );
     }
 
     #[test]
@@ -3067,19 +3411,30 @@ mod font_config_tests {
         let cfg = parse(r#"{ "family": "Helvetica, Arial, sans-serif" }"#).unwrap();
         assert_eq!(
             cfg.family_list(),
-            vec!["Helvetica".to_string(), "Arial".to_string(), "sans-serif".to_string()]
+            vec![
+                "Helvetica".to_string(),
+                "Arial".to_string(),
+                "sans-serif".to_string()
+            ]
         );
 
         // trim 空白
         let cfg = parse(r#"{ "family": "  Helvetica ,  Arial  ,sans-serif " }"#).unwrap();
         assert_eq!(
             cfg.family_list(),
-            vec!["Helvetica".to_string(), "Arial".to_string(), "sans-serif".to_string()]
+            vec![
+                "Helvetica".to_string(),
+                "Arial".to_string(),
+                "sans-serif".to_string()
+            ]
         );
 
         // 跳过空段(连续逗号 / 头尾逗号)
         let cfg = parse(r#"{ "family": ",, Helvetica ,, Arial ,," }"#).unwrap();
-        assert_eq!(cfg.family_list(), vec!["Helvetica".to_string(), "Arial".to_string()]);
+        assert_eq!(
+            cfg.family_list(),
+            vec!["Helvetica".to_string(), "Arial".to_string()]
+        );
 
         // 单个 family 不拆分
         let cfg = parse(r#"{ "family": "PingFang SC" }"#).unwrap();
@@ -3249,7 +3604,8 @@ mod manifest_tests {
             title: None,
             theme: None,
             repaint_interval_ms: None,
-            font: None,};
+            font: None,
+        };
         let raw = serde_json::to_string(&m).unwrap();
         let back: Manifest = serde_json::from_str(&raw).unwrap();
         assert_eq!(back, m);
@@ -3320,7 +3676,8 @@ mod manifest_tests {
             title: None,
             theme: None,
             repaint_interval_ms: None,
-            font: None,};
+            font: None,
+        };
         assert_eq!(m.unique_id("configen"), "configen-2");
         let m2 = Manifest {
             version: MANIFEST_VERSION,
@@ -3337,7 +3694,8 @@ mod manifest_tests {
             title: None,
             theme: None,
             repaint_interval_ms: None,
-            font: None,};
+            font: None,
+        };
         assert_eq!(m2.unique_id("configen"), "configen-3");
     }
 
@@ -3369,7 +3727,8 @@ mod manifest_tests {
             title: None,
             theme: None,
             repaint_interval_ms: None,
-            font: None,};
+            font: None,
+        };
         // 关闭 b → 优先切到右侧 c,再回退左侧 a.
         assert_eq!(m.next_after("b").unwrap(), "c");
         assert_eq!(m.next_after("a").unwrap(), "b");

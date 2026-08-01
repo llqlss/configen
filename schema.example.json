@@ -47,7 +47,12 @@
       "default": "info",
       "size": 16.0,
       "color": "#4A90E2",
-      "options": ["debug", "info", "warn", "error"],
+      "options": [
+        "debug",
+        "info",
+        "warn",
+        "error"
+      ],
       "accent": "#82B4E6",
       "preset": "card",
       "choices_style": "radio",
@@ -155,6 +160,58 @@
       "border_width": 1.0,
       "border_color": "#E0E0E0",
       "description": "鼠标悬停时整个字段从白色变为暖黄色,边框同步切换为强调色;色条在顶部,色条宽度 2px."
+    },
+    {
+      "key": "experimental.advanced_format",
+      "label": "高级输出格式",
+      "type": "string_enum",
+      "default": "json",
+      "options": [
+        "json",
+        "yaml",
+        "toml",
+        "msgpack"
+      ],
+      "prefix": "[!]",
+      "prefix_color": "#E69500",
+      "prefix_size": 11.0,
+      "suffix": "(实验)",
+      "suffix_color": "#888888",
+      "suffix_size": 11.0,
+      "description": "切换后下次保存生效.可在 description 等辅助文本上独立设置颜色和字号.",
+      "description_color": "#336699",
+      "description_size": 11.0,
+      "actions": [
+        {
+          "label": "reset",
+          "size": 12.0,
+          "color": "#888888",
+          "background": "#F8F8F8",
+          "commands": [
+            {
+              "command": "echo",
+              "args": [
+                "reset to ${output_path}"
+              ]
+            }
+          ]
+        }
+      ],
+      "actions_align": "left",
+      "divider_style": "dashed",
+      "divider_width": 1.0,
+      "divider_color": "#E69500"
+    },
+    {
+      "key": "experimental.accent_demo",
+      "label": "重点字段示例(accented preset)",
+      "type": "boolean",
+      "default": true,
+      "preset": "accented",
+      "accent": "#E69500",
+      "description": "本字段用 preset=\"accented\" 一行快速获得「浅色卡片 + 左侧重点色条」效果.",
+      "divider_style": "thick",
+      "divider_color": "#E69500"
     }
   ],
   "groups": [
@@ -169,8 +226,16 @@
       "border_color": "#C8DCEC",
       "border_width": 1.0,
       "radius": 6.0,
-      "padding": [12, 8, 12, 8],
-      "margin": [6, 6],
+      "padding": [
+        12,
+        8,
+        12,
+        8
+      ],
+      "margin": [
+        6,
+        6
+      ],
       "items": [
         {
           "key": "server.host",
@@ -225,8 +290,12 @@
       "default_open": true,
       "collapsible": false,
       "preset": "minimal",
-      "margin": [8, 8],
-      "items": []
+      "margin": [
+        8,
+        8
+      ],
+      "items": [],
+      "empty_message": "该模块暂无配置项"
     }
   ],
   "post_save": {
@@ -236,7 +305,9 @@
     "commands": [
       {
         "command": "echo",
-        "args": ["config saved to ${output_path}"]
+        "args": [
+          "config saved to ${output_path}"
+        ]
       },
       {
         "command": "/usr/bin/osascript",
