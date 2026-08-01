@@ -41,6 +41,13 @@
       "tooltip": "全局日志开关(强调示例:strong + 左侧蓝色色条)"
     },
     {
+      "key": "enable_experimental_timeouts",
+      "label": "启用实验性超时控制",
+      "type": "boolean",
+      "default": false,
+      "description": "开启后,下方 \"请求超时(毫秒)\" 字段才会出现."
+    },
+    {
       "key": "log_level",
       "label": "日志级别",
       "type": "string_enum",
@@ -155,7 +162,11 @@
       "min": 100,
       "max": 60000,
       "step": 100,
-      "description": "拖动时旁边会显示 `5.000s` 这样的人类可读 hint."
+      "description": "拖动时旁边会显示 `5.000s` 这样的人类可读 hint.",
+      "show_when": {
+        "key": "enable_experimental_timeouts",
+        "equals": true
+      }
     },
     {
       "key": "experimental.bypass_cache",

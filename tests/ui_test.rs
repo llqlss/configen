@@ -434,6 +434,7 @@ fn text_width_negative_is_rejected() {
         max: None,
         step: None,
         format: None,
+        show_when: None,
         placeholder: None,
         pattern: None,
         choices_style: None,
@@ -546,6 +547,7 @@ fn multiline_rows_implicitly_enables_multiline() {
         max: None,
         step: None,
         format: None,
+        show_when: None,
         placeholder: None,
         pattern: None,
         choices_style: None,
@@ -610,6 +612,7 @@ fn multiline_rows_none_means_singleline() {
         max: None,
         step: None,
         format: None,
+        show_when: None,
         placeholder: None,
         pattern: None,
         choices_style: None,
@@ -2030,6 +2033,96 @@ fn render_number_without_format_does_not_show_hint() {
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
+}
+
+// ============================================================================
+// v0.0.13 show_when 渲染测试
+// ============================================================================
+
+#[test]
+fn render_item_hidden_by_show_when_does_not_panic() {
+    use configen::schema::{ShowWhenClause, ShowWhenSpec};
+    let mut item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true));
+    item.show_when = Some(ShowWhenSpec::Single(ShowWhenClause {
+        key: "enabled".into(),
+        equals: serde_json::json!(true),
+    }));
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+        font: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    // state 中 enabled = false 时,item 不该渲染.
+    state
+        .values
+        .insert("enabled".into(), serde_json::json!(false));
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
+}
+
+#[test]
+fn render_item_visible_when_show_when_satisfied() {
+    use configen::schema::{ShowWhenClause, ShowWhenSpec};
+    let mut item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true));
+    item.show_when = Some(ShowWhenSpec::Single(ShowWhenClause {
+        key: "enabled".into(),
+        equals: serde_json::json!(true),
+    }));
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+        font: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    state
+        .values
+        .insert("enabled".into(), serde_json::json!(true));
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
+}
+
+#[test]
+fn render_item_hidden_flag_overrides_show_when() {
+    use configen::schema::{ShowWhenClause, ShowWhenSpec};
+    let mut item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true));
+    item.hidden = true;
+    item.show_when = Some(ShowWhenSpec::Single(ShowWhenClause {
+        key: "enabled".into(),
+        equals: serde_json::json!(true),
+    }));
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+        font: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    state
+        .values
+        .insert("enabled".into(), serde_json::json!(true));
     let mut undo = configen::state::UndoStack::new();
     render_one_frame(&item, &mut state, &mut undo);
 }
