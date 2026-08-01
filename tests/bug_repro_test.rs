@@ -253,11 +253,20 @@ fn bug2_schema_example_groups_load_into_state() {
     let state = AppState::from_schema(&schema);
 
     // 顶层 configs 项仍然在 state
-    assert!(state.get("enable_logging").is_some(), "顶层 enable_logging 应在 state");
+    assert!(
+        state.get("enable_logging").is_some(),
+        "顶层 enable_logging 应在 state"
+    );
 
     // group.items 必须也在 state(这正是 BUG2 修复的核心)
-    assert!(state.get("server.host").is_some(), "BUG2: server.host 必须从 group.items 进入 state");
-    assert!(state.get("server.port").is_some(), "BUG2: server.port 必须从 group.items 进入 state");
+    assert!(
+        state.get("server.host").is_some(),
+        "BUG2: server.host 必须从 group.items 进入 state"
+    );
+    assert!(
+        state.get("server.port").is_some(),
+        "BUG2: server.port 必须从 group.items 进入 state"
+    );
     assert_eq!(
         state.get("server.host"),
         Some(&serde_json::json!("127.0.0.1")),
@@ -270,12 +279,24 @@ fn bug2_schema_example_groups_load_into_state() {
     );
 
     // 第二组(tls)的 items 同样要进入 state
-    assert!(state.get("network.tls.enabled").is_some(), "BUG2: network.tls.enabled 必须从 group.items 进入 state");
-    assert!(state.get("network.tls.cert_path").is_some(), "BUG2: network.tls.cert_path 必须从 group.items 进入 state");
-    assert!(state.get("network.tls.verify").is_some(), "BUG2: network.tls.verify 必须从 group.items 进入 state");
+    assert!(
+        state.get("network.tls.enabled").is_some(),
+        "BUG2: network.tls.enabled 必须从 group.items 进入 state"
+    );
+    assert!(
+        state.get("network.tls.cert_path").is_some(),
+        "BUG2: network.tls.cert_path 必须从 group.items 进入 state"
+    );
+    assert!(
+        state.get("network.tls.verify").is_some(),
+        "BUG2: network.tls.verify 必须从 group.items 进入 state"
+    );
 
     // 第三组(experimental)也包含一个 item
-    assert!(state.get("experimental.cache_size_mb").is_some(), "BUG2: experimental.cache_size_mb 必须从 group.items 进入 state");
+    assert!(
+        state.get("experimental.cache_size_mb").is_some(),
+        "BUG2: experimental.cache_size_mb 必须从 group.items 进入 state"
+    );
 
     // 写盘后应包含 group.items 的 key
     use configen::io::write_output;
@@ -285,11 +306,29 @@ fn bug2_schema_example_groups_load_into_state() {
     let v: serde_json::Value = serde_json::from_str(&raw).expect("parse should succeed");
     let obj = v.as_object().expect("object");
     // 顶层必须有 server、network、experimental 三个 group 的根 key
-    assert!(obj.contains_key("server"), "写盘后顶层必须有 server 节点,实际 keys: {:?}", obj.keys().collect::<Vec<_>>());
-    assert!(obj.contains_key("network"), "写盘后顶层必须有 network 节点,实际 keys: {:?}", obj.keys().collect::<Vec<_>>());
-    assert!(obj.contains_key("experimental"), "写盘后顶层必须有 experimental 节点,实际 keys: {:?}", obj.keys().collect::<Vec<_>>());
-    let server = obj.get("server").and_then(|s| s.as_object()).expect("server 应为 object");
-    assert_eq!(server.get("host").and_then(|v| v.as_str()), Some("127.0.0.1"));
+    assert!(
+        obj.contains_key("server"),
+        "写盘后顶层必须有 server 节点,实际 keys: {:?}",
+        obj.keys().collect::<Vec<_>>()
+    );
+    assert!(
+        obj.contains_key("network"),
+        "写盘后顶层必须有 network 节点,实际 keys: {:?}",
+        obj.keys().collect::<Vec<_>>()
+    );
+    assert!(
+        obj.contains_key("experimental"),
+        "写盘后顶层必须有 experimental 节点,实际 keys: {:?}",
+        obj.keys().collect::<Vec<_>>()
+    );
+    let server = obj
+        .get("server")
+        .and_then(|s| s.as_object())
+        .expect("server 应为 object");
+    assert_eq!(
+        server.get("host").and_then(|v| v.as_str()),
+        Some("127.0.0.1")
+    );
     assert_eq!(server.get("port").and_then(|v| v.as_i64()), Some(8080));
     let _ = std::fs::remove_file(&tmp);
 }

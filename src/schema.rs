@@ -64,10 +64,21 @@ pub struct ConfigItem {
     /// 左侧色条宽度(像素).None → 用 [DEFAULT_ACCENT_WIDTH] = 4.0.
     #[serde(default)]
     pub accent_width: Option<f32>,
+    /// 色条位置:`left`(默认)/ `right` / `top` / `bottom`.
+    /// 缺省 / 非法值 → `Left`(与历史行为兼容).
+    #[serde(default)]
+    pub accent_position: Option<AccentPosition>,
     /// 行背景色(hex / named color).None → 透明(沿用父容器).
     /// 与 border 组合可形成"卡片"效果(配合 preset="card").
     #[serde(default)]
     pub background: Option<String>,
+    /// hover 时的行背景色(hex / named color).None → 不切换(沿用 `background`).
+    /// 鼠标悬停到字段区域(不含控件)时切换到该颜色,松开后还原.
+    #[serde(default)]
+    pub hover_background: Option<String>,
+    /// hover 时的边框颜色.语义同 hover_background.
+    #[serde(default)]
+    pub hover_border_color: Option<String>,
     /// 行边框颜色(hex / named color).None → 不画边框.
     /// 与 border_width / radius 组合绘制圆角矩形外框.
     #[serde(default)]
@@ -195,7 +206,10 @@ impl ConfigItem {
             emphasis: None,
             accent: None,
             accent_width: None,
+            accent_position: None,
             background: None,
+            hover_background: None,
+            hover_border_color: None,
             border_color: None,
             border_width: None,
             radius: None,
@@ -279,6 +293,21 @@ impl ConfigItem {
     /// 设置行左侧色条宽度(像素).链式.
     pub fn with_accent_width(mut self, width: f32) -> Self {
         self.accent_width = Some(width);
+        self
+    }
+    /// 设置行色条位置(`left` / `right` / `top` / `bottom`).链式.
+    pub fn with_accent_position(mut self, position: AccentPosition) -> Self {
+        self.accent_position = Some(position);
+        self
+    }
+    /// 设置 hover 时的行背景色.链式.
+    pub fn with_hover_background(mut self, color: impl Into<String>) -> Self {
+        self.hover_background = Some(color.into());
+        self
+    }
+    /// 设置 hover 时的边框颜色.链式.
+    pub fn with_hover_border_color(mut self, color: impl Into<String>) -> Self {
+        self.hover_border_color = Some(color.into());
         self
     }
     /// 设置行背景色.链式.
@@ -1195,6 +1224,25 @@ pub fn default_schema() -> ConfigSchema {
             .with_description("较大的缓存能减少 I/O,但会占用更多内存;建议 32-256 MB.")
             .with_divider(crate::schema::DividerKind::Above)
             .with_preset("pill"),
+            // 演示新能力(v0.0.10):accent_position=top + hover_background/hover_border_color
+            ConfigItem::new(
+                "experimental.bypass_cache",
+                "跳过缓存(实验)",
+                ConfigType::Boolean,
+                serde_json::json!(false),
+            )
+            .with_accent("#E69500")
+            .with_accent_position(crate::schema::AccentPosition::Top)
+            .with_accent_width(2.0)
+            .with_preset("card")
+            .with_background("#FFFFFF")
+            .with_hover_background("#FFF4E0")
+            .with_hover_border_color("#E69500")
+            .with_border_width(1.0)
+            .with_border_color("#E0E0E0")
+            .with_description(
+                "鼠标悬停时整个字段从白色变为暖黄色,边框同步切换为强调色;色条在顶部,色条宽度 2px.",
+            ),
         ],
         groups: Some(vec![
             ConfigGroup::new(
@@ -2113,6 +2161,18 @@ impl ConfigItem {
             .filter(|&w| w > 0.0)
             .unwrap_or(DEFAULT_ACCENT_WIDTH)
     }
+    /// accent 色条相对字段内容的位置.缺省 [`AccentPosition::Left`].
+    pub fn accent_position_kind(&self) -> AccentPosition {
+        self.accent_position.unwrap_or_default()
+    }
+    /// hover 时的行背景色(若有).
+    pub fn hover_background_color(&self) -> Option<egui::Color32> {
+        self.hover_background.as_deref().and_then(parse_color)
+    }
+    /// hover 时的边框颜色(若有).
+    pub fn hover_border_color_value(&self) -> Option<egui::Color32> {
+        self.hover_border_color.as_deref().and_then(parse_color)
+    }
 
     /// 边框宽度.<= 0 视为无边框.
     pub fn border_width_value(&self) -> f32 {
@@ -2302,6 +2362,59 @@ pub enum AlignKind {
     Left,
     Center,
     Right,
+}
+
+/// 色条相对字段内容的位置.见 [`ConfigItem::accent_position`].
+/// 序列化输出小写字符串 `"left"` / `"right"` / `"top"` / `"bottom"`.
+/// 反序列化宽容接受以上 4 个值,大小写不敏感;非法值返回 `Left`(与历史行为兼容).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AccentPosition {
+    #[default]
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+impl AccentPosition {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+        }
+    }
+}
+
+impl serde::Serialize for AccentPosition {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for AccentPosition {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::{self, Visitor};
+        use std::fmt;
+        struct AccentPositionVisitor;
+        impl<'de> Visitor<'de> for AccentPositionVisitor {
+            type Value = AccentPosition;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("`left` / `right` / `top` / `bottom`")
+            }
+            fn visit_str<E: de::Error>(self, s: &str) -> Result<Self::Value, E> {
+                match s.trim().to_ascii_lowercase().as_str() {
+                    "left" => Ok(AccentPosition::Left),
+                    "right" => Ok(AccentPosition::Right),
+                    "top" => Ok(AccentPosition::Top),
+                    "bottom" => Ok(AccentPosition::Bottom),
+                    other => Err(E::custom(format!("accent_position 未知值:{other}"))),
+                }
+            }
+        }
+        d.deserialize_any(AccentPositionVisitor)
+    }
 }
 
 /// 行宽度策略.见 [`ConfigItem::width_strategy`].
@@ -3392,6 +3505,73 @@ mod style_extension_tests {
             assert_eq!(item.preset_kind(), expected, "preset={}", s);
             assert_eq!(expected.as_str(), s, "preset as_str mismatch");
         }
+    }
+
+    #[test]
+    fn accent_position_default_is_left() {
+        let item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true));
+        assert_eq!(item.accent_position_kind(), AccentPosition::Left);
+    }
+
+    #[test]
+    fn accent_position_roundtrips_via_serde() {
+        let json = r#"{"key":"k","label":"K","type":"boolean","default":false,"accent":"red","accent_position":"right"}"#;
+        let item: ConfigItem = serde_json::from_str(json).unwrap();
+        assert_eq!(item.accent_position_kind(), AccentPosition::Right);
+        let serialized = serde_json::to_string(&item).unwrap();
+        assert!(
+            serialized.contains("\"accent_position\":\"right\""),
+            "serialized: {serialized}"
+        );
+    }
+
+    #[test]
+    fn accent_position_lowercase_normalization() {
+        let json =
+            r#"{"key":"k","label":"K","type":"boolean","default":false,"accent_position":"TOP"}"#;
+        let item: ConfigItem = serde_json::from_str(json).unwrap();
+        assert_eq!(item.accent_position_kind(), AccentPosition::Top);
+    }
+
+    #[test]
+    fn accent_position_unknown_string_fails_serde() {
+        let json = r#"{"key":"k","label":"K","type":"boolean","default":false,"accent_position":"diagonal"}"#;
+        let res: Result<ConfigItem, _> = serde_json::from_str(json);
+        assert!(res.is_err(), "非法 accent_position 必须触发 serde 错误");
+    }
+
+    #[test]
+    fn accent_position_with_accent_method() {
+        let item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true))
+            .with_accent("#FF0000")
+            .with_accent_position(AccentPosition::Bottom)
+            .with_accent_width(6.0);
+        assert_eq!(item.accent_position_kind(), AccentPosition::Bottom);
+        assert_eq!(item.accent_width(), 6.0);
+    }
+
+    #[test]
+    fn hover_background_default_is_none() {
+        let item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true));
+        assert!(item.hover_background_color().is_none());
+        assert!(item.hover_border_color_value().is_none());
+    }
+
+    #[test]
+    fn hover_background_roundtrips_via_serde() {
+        let json = r##"{"key":"k","label":"K","type":"boolean","default":false,"hover_background":"#FFE0E0","hover_border_color":"red"}"##;
+        let item: ConfigItem = serde_json::from_str(json).unwrap();
+        assert!(item.hover_background_color().is_some());
+        assert!(item.hover_border_color_value().is_some());
+    }
+
+    #[test]
+    fn hover_background_with_methods() {
+        let item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true))
+            .with_hover_background("#FFE0E0")
+            .with_hover_border_color("blue");
+        assert!(item.hover_background_color().is_some());
+        assert!(item.hover_border_color_value().is_some());
     }
 }
 

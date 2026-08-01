@@ -19,6 +19,8 @@
   - 归属类:`group` (引用顶层 groups[] 项)
   - 控件类:`choices_style` (string_enum 控件样式:dropdown/radio/segmented)
   - 排版类:`multiline_label` (超长 label 自动换行)
+  - **新增** v0.0.10:`accent_position` (色条位置: left/right/top/bottom)
+  - **新增** v0.0.10:`hover_background` / `hover_border_color` (hover 状态视觉反馈)
 
 - **8 种 preset** 快速样式:
   - `card` / `flat` / `underlined` / `bordered` / `minimal`

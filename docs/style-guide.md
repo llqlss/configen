@@ -818,3 +818,69 @@ UI 会回到内置默认并弹告警.
 - 任何 v0.0.8 及之前版本的 schema,在 v0.0.9 上加载行为**完全不变**.
 - 不引入新依赖,二进制大小不变.
 - 不破坏现有 CLI / manifest / output 行为.
+
+## 17. 色条位置(`accent_position`)
+
+> 新增于 v0.0.10,延续左侧色条的能力.
+
+色条 (`accent` + `accent_width`) 默认在字段左侧,适合"水平扫描长 schema 时一眼可辨"的场景.
+`accent_position` 让色条出现在其他方向,适合:
+
+- 顶部色条:字段像 banner(顶部高亮条)
+- 底部色条:字段像 footer 收尾
+- 右侧色条:从右往左读(RTL 风格),或与左侧其他色条成对
+
+```jsonc
+{
+  "key": "experimental.flutter_bypass",
+  "label": "跳过 Flutter 缓存",
+  "type": "boolean",
+  "default": false,
+  "accent": "#E69500",
+  "accent_width": 3.0,
+  "accent_position": "top"   // left / right / top / bottom
+}
+```
+
+合法值:
+
+| 值 | 描述 |
+|---|---|
+| `"left"` | 默认. 左侧竖条. |
+| `"right"` | 右侧竖条. |
+| `"top"` | 顶部横条(撑满字段宽度). |
+| `"bottom"` | 底部横条(撑满字段宽度). |
+
+大小写不敏感;非法值会触发 serde 错误(因为非 `Option<...>` 默认值的字段必须严格合法).
+`accent` 未设置时,`accent_position` 不生效(无色条).
+
+## 18. hover 状态(`hover_background` / `hover_border_color`)
+
+> 新增于 v0.0.10.
+
+鼠标悬停到字段时切换背景 / 边框颜色,松开后还原.给"卡片"类样式一种"被注意到"的视觉反馈.
+
+```jsonc
+{
+  "key": "danger_zone.delete_local_cache",
+  "label": "删除本地缓存",
+  "type": "boolean",
+  "default": false,
+  "accent": "#C83232",
+  "accent_position": "left",
+  "background": "#FFFFFF",
+  "hover_background": "#FFF0F0",
+  "hover_border_color": "#C83232",
+  "border_width": 1.0,
+  "border_color": "#E0E0E0",
+  "padding": [8, 12, 8, 12],
+  "radius": 6.0
+}
+```
+
+- `hover_background`:hover 时的背景色(替换 `background`).
+- `hover_border_color`:hover 时的边框颜色(替换 `border_color`).
+- 都可缺省;不设置 = 不切换.
+- hover 检测区域 = 字段整个 frame rect(包含 description 行).
+
+组合建议:把 `accent` 与 `hover_background` 一起用,让用户在悬停时同时得到"色条颜色"的强提示.

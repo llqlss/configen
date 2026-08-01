@@ -410,7 +410,10 @@ fn text_width_negative_is_rejected() {
         emphasis: None,
         accent: None,
         accent_width: None,
+        accent_position: None,
         background: None,
+        hover_background: None,
+        hover_border_color: None,
         border_color: None,
         border_width: None,
         radius: None,
@@ -508,7 +511,10 @@ fn multiline_rows_implicitly_enables_multiline() {
         emphasis: None,
         accent: None,
         accent_width: None,
+        accent_position: None,
         background: None,
+        hover_background: None,
+        hover_border_color: None,
         border_color: None,
         border_width: None,
         radius: None,
@@ -558,7 +564,10 @@ fn multiline_rows_none_means_singleline() {
         emphasis: None,
         accent: None,
         accent_width: None,
+        accent_position: None,
         background: None,
+        hover_background: None,
+        hover_border_color: None,
         border_color: None,
         border_width: None,
         radius: None,
@@ -1517,6 +1526,58 @@ fn render_long_label_with_multiline_label_does_not_panic() {
         serde_json::json!(true),
     )
     .with_multiline_label(true);
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
+}
+
+#[test]
+fn render_accent_position_left_right_top_bottom_does_not_panic() {
+    use configen::schema::AccentPosition;
+    for pos in [
+        AccentPosition::Left,
+        AccentPosition::Right,
+        AccentPosition::Top,
+        AccentPosition::Bottom,
+    ] {
+        let item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true))
+            .with_accent("red")
+            .with_accent_width(6.0)
+            .with_accent_position(pos);
+        let schema = configen::schema::ConfigSchema {
+            title: None,
+            window: None,
+            output: None,
+            theme: None,
+            ui: None,
+            post_save: None,
+            repaint_interval_ms: None,
+            configs: vec![item.clone()],
+            groups: None,
+        };
+        let mut state = configen::state::AppState::from_schema(&schema);
+        let mut undo = configen::state::UndoStack::new();
+        render_one_frame(&item, &mut state, &mut undo);
+    }
+}
+
+#[test]
+fn render_hover_background_does_not_panic() {
+    let item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true))
+        .with_background("#F0F0F0")
+        .with_hover_background("#FFE0E0")
+        .with_hover_border_color("red");
     let schema = configen::schema::ConfigSchema {
         title: None,
         window: None,
