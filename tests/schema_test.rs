@@ -7,7 +7,7 @@ fn default_schema_is_valid() {
     // 新样式字段(prefix/suffix color/size、description color/size、
     // divider_style/color/width、actions_align、accented preset).
     let s = default_schema();
-    assert_eq!(s.configs.len(), 14);
+    assert_eq!(s.configs.len(), 15);
     for item in &s.configs {
         assert!(validate_item(item).is_ok(), "项 {:?} 校验失败", item.key);
     }
@@ -105,6 +105,7 @@ fn reject_number_with_string_default() {
         max: None,
         step: None,
         format: None,
+        number_widget: None,
         show_when: None,
         placeholder: None,
         pattern: None,
@@ -164,6 +165,7 @@ fn accept_number_finite() {
         max: None,
         step: None,
         format: None,
+        number_widget: None,
         show_when: None,
         placeholder: None,
         pattern: None,
@@ -344,6 +346,7 @@ fn empty_key_returns_empty_key_error() {
         max: None,
         step: None,
         format: None,
+        number_widget: None,
         show_when: None,
         placeholder: None,
         pattern: None,
@@ -404,6 +407,7 @@ fn type_mismatch_returns_error() {
         max: None,
         step: None,
         format: None,
+        number_widget: None,
         show_when: None,
         placeholder: None,
         pattern: None,
@@ -467,6 +471,7 @@ fn string_enum_missing_options_errors() {
         max: None,
         step: None,
         format: None,
+        number_widget: None,
         show_when: None,
         placeholder: None,
         pattern: None,
@@ -530,6 +535,7 @@ fn string_enum_duplicate_options_errors() {
         max: None,
         step: None,
         format: None,
+        number_widget: None,
         show_when: None,
         placeholder: None,
         pattern: None,
@@ -590,6 +596,7 @@ fn string_enum_default_not_in_options_errors() {
         max: None,
         step: None,
         format: None,
+        number_widget: None,
         show_when: None,
         placeholder: None,
         pattern: None,
@@ -836,6 +843,7 @@ fn boolean_default_false_is_distinct_from_missing() {
         max: None,
         step: None,
         format: None,
+        number_widget: None,
         show_when: None,
         placeholder: None,
         pattern: None,
@@ -2835,4 +2843,64 @@ fn is_visible_returns_true_when_show_when_is_none_and_not_hidden() {
     let item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true));
     let state = make_test_state(&[]);
     assert!(item.is_visible(&state));
+}
+
+// ============================================================================
+// v0.0.14 number_widget 字段
+// ============================================================================
+
+#[test]
+fn deserializes_number_widget_field_with_default_none() {
+    let raw = "{\"configs\":[{\"key\":\"k\",\"label\":\"K\",\"type\":\"integer\",\"default\":42}]}";
+    let s = parse_schema(raw);
+    assert_eq!(s.configs[0].number_widget, None);
+}
+
+#[test]
+fn deserializes_number_widget_field_explicit() {
+    let raw = "{\"configs\":[{\"key\":\"k\",\"label\":\"K\",\"type\":\"integer\",\"default\":42,\"number_widget\":\"slider\"}]}";
+    let s = parse_schema(raw);
+    assert_eq!(s.configs[0].number_widget.as_deref(), Some("slider"));
+}
+
+#[test]
+fn number_widget_kind_resolves_all_known_and_falls_back_on_unknown() {
+    use configen::schema::NumberWidget;
+    let mut item = ConfigItem::new("k", "K", ConfigType::Integer, serde_json::json!(0));
+    assert_eq!(
+        item.number_widget_kind(),
+        NumberWidget::Drag,
+        "None -> Drag"
+    );
+    for (s, expected) in [
+        ("drag", NumberWidget::Drag),
+        ("slider", NumberWidget::Slider),
+        ("stepper", NumberWidget::Stepper),
+        ("default", NumberWidget::Drag),
+        ("", NumberWidget::Drag),
+    ] {
+        item.number_widget = Some(s.into());
+        assert_eq!(item.number_widget_kind(), expected, "number_widget = {s}");
+    }
+    item.number_widget = Some("circular".into());
+    assert_eq!(
+        item.number_widget_kind(),
+        NumberWidget::Drag,
+        "未知 -> Drag"
+    );
+}
+
+#[test]
+fn number_widget_kind_uses_default_when_field_missing() {
+    use configen::schema::NumberWidget;
+    let item = ConfigItem::new("k", "K", ConfigType::Integer, serde_json::json!(0));
+    assert_eq!(item.number_widget_kind(), NumberWidget::Drag);
+}
+
+#[test]
+fn number_widget_as_str_round_trip() {
+    use configen::schema::NumberWidget;
+    assert_eq!(NumberWidget::Drag.as_str(), "drag");
+    assert_eq!(NumberWidget::Slider.as_str(), "slider");
+    assert_eq!(NumberWidget::Stepper.as_str(), "stepper");
 }

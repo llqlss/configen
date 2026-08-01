@@ -85,6 +85,18 @@
       ]
     },
     {
+      "key": "ui.volume",
+      "label": "主音量",
+      "type": "integer",
+      "default": 70,
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "number_widget": "slider",
+      "format": "percentage",
+      "description": "slider 控件 + percentage 格式提示,UI 上拖动条 + \"= 70%\" 提示."
+    },
+    {
       "key": "max_connections",
       "label": "最大连接数",
       "type": "integer",
@@ -166,7 +178,8 @@
       "show_when": {
         "key": "enable_experimental_timeouts",
         "equals": true
-      }
+      },
+      "number_widget": "stepper"
     },
     {
       "key": "experimental.bypass_cache",

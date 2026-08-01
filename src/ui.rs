@@ -665,6 +665,85 @@ fn labelled_with_key(ui: &mut Ui, item: &ConfigItem, label_color_fallback: Optio
     }
 }
 
+/// 渲染 `number_widget = slider` 的 egui 横向 slider.
+/// 需要 `min` + `max` 都设置;否则回退到 DragValue 不报错.
+fn render_slider_widget(ui: &mut Ui, value: &mut f64, item: &ConfigItem) -> egui::Response {
+    use crate::schema::NumberWidget;
+    if let (Some(min), Some(max)) = (item.range_min(), item.range_max()) {
+        let mut slider = egui::Slider::new(value, min..=max);
+        if let Some(step) = item.range_step() {
+            slider = slider.step_by(step);
+        } else if matches!(item.r#type, ConfigType::Integer) {
+            // 整数类型且没指定 step → 默认 1.0 步进.
+            slider = slider.step_by(1.0);
+        }
+        ui.add(slider)
+    } else {
+        // 没配 min/max:回退到 drag(无法渲染 slider).
+        let mut dv = DragValue::new(value);
+        if let Some(min) = item.range_min() {
+            dv = dv.range(min..=item.range_max().unwrap_or(f64::INFINITY));
+        } else if let Some(max) = item.range_max() {
+            dv = dv.range(f64::NEG_INFINITY..=max);
+        }
+        if let Some(step) = item.range_step() {
+            dv = dv.speed(step);
+        }
+        let _ = NumberWidget::Slider; // 保持 import 防止未使用
+        ui.add(dv)
+    }
+}
+
+/// 渲染 `number_widget = stepper` 的三段 `[-] 数字 [+]` 控件.
+/// `step` 缺省时退化为 1.0;`min` / `max` 都缺省时不限制.
+fn render_stepper_widget(ui: &mut Ui, value: &mut f64, item: &ConfigItem) -> egui::Response {
+    let step = item.range_step().unwrap_or(1.0);
+    let min = item.range_min();
+    let max = item.range_max();
+    let clamp = |v: f64| {
+        let mut v = v;
+        if let Some(lo) = min {
+            v = v.max(lo);
+        }
+        if let Some(hi) = max {
+            v = v.min(hi);
+        }
+        v
+    };
+    let mut response: Option<egui::Response> = None;
+    ui.horizontal(|ui| {
+        let minus_text = if step >= 1.0 {
+            "-".to_string()
+        } else {
+            format!("-{:.2}", step)
+        };
+        if ui
+            .button(egui::RichText::new(minus_text).strong())
+            .clicked()
+        {
+            *value = clamp(*value - step);
+        }
+        let mut dv = DragValue::new(value);
+        dv = dv.speed(step);
+        if let Some(lo) = min {
+            dv = dv.range(lo..=max.unwrap_or(f64::INFINITY));
+        } else if let Some(hi) = max {
+            dv = dv.range(f64::NEG_INFINITY..=hi);
+        }
+        let resp = ui.add(dv);
+        response = Some(resp);
+        let plus_text = if step >= 1.0 {
+            "+".to_string()
+        } else {
+            format!("+{:.2}", step)
+        };
+        if ui.button(egui::RichText::new(plus_text).strong()).clicked() {
+            *value = clamp(*value + step);
+        }
+    });
+    response.unwrap_or_else(|| ui.allocate_response(egui::Vec2::ZERO, egui::Sense::hover()))
+}
+
 /// 在数值控件旁显示 `format` 字段决定的人类可读 hint(如 `(= 5.0 MB)`).
 /// 仅在 `format != Raw` 时渲染;Raw 直接 return.
 /// 不响应交互,不参与右键菜单(只是个提示文本).
@@ -893,20 +972,39 @@ fn render_number(
     let prev = state.get(&item.key).and_then(Value::as_f64).unwrap_or(0.0);
     let mut f = prev;
     labelled_with_key(ui, item, label_color_fallback);
-    let mut dv = DragValue::new(&mut f);
-    if let Some(min) = item.range_min() {
-        dv = dv.range(min..=item.range_max().unwrap_or(f64::INFINITY));
-    } else if let Some(max) = item.range_max() {
-        dv = dv.range(f64::NEG_INFINITY..=max);
+    use crate::schema::NumberWidget;
+    match item.number_widget_kind() {
+        NumberWidget::Drag => {
+            let mut dv = DragValue::new(&mut f);
+            if let Some(min) = item.range_min() {
+                dv = dv.range(min..=item.range_max().unwrap_or(f64::INFINITY));
+            } else if let Some(max) = item.range_max() {
+                dv = dv.range(f64::NEG_INFINITY..=max);
+            }
+            if let Some(step) = item.range_step() {
+                dv = dv.speed(step);
+            }
+            let resp = ui.add(dv);
+            if resp.changed() {
+                state.set_with_undo(undo_stack, &item.key, serde_json::json!(f));
+            }
+            attach_reset_menu(&resp, state, undo_stack, item);
+        }
+        NumberWidget::Slider => {
+            let resp = render_slider_widget(ui, &mut f, item);
+            if resp.changed() {
+                state.set_with_undo(undo_stack, &item.key, serde_json::json!(f));
+            }
+            attach_reset_menu(&resp, state, undo_stack, item);
+        }
+        NumberWidget::Stepper => {
+            let resp = render_stepper_widget(ui, &mut f, item);
+            if resp.changed() {
+                state.set_with_undo(undo_stack, &item.key, serde_json::json!(f));
+            }
+            attach_reset_menu(&resp, state, undo_stack, item);
+        }
     }
-    if let Some(step) = item.range_step() {
-        dv = dv.speed(step);
-    }
-    let resp = ui.add(dv);
-    if resp.changed() {
-        state.set_with_undo(undo_stack, &item.key, serde_json::json!(f));
-    }
-    attach_reset_menu(&resp, state, undo_stack, item);
     // format hint:在控件旁显示格式化后的值(如 "5.0 MB").无值时跳过.
     render_format_hint(ui, f, item);
 }
@@ -921,20 +1019,46 @@ fn render_integer(
     let prev = state.get(&item.key).and_then(Value::as_i64).unwrap_or(0);
     let mut i = prev;
     labelled_with_key(ui, item, label_color_fallback);
-    let mut dv = DragValue::new(&mut i);
-    if let Some(min) = item.range_min() {
-        dv = dv.range(min..=item.range_max().unwrap_or(f64::INFINITY));
-    } else if let Some(max) = item.range_max() {
-        dv = dv.range(f64::NEG_INFINITY..=max);
+    use crate::schema::NumberWidget;
+    match item.number_widget_kind() {
+        NumberWidget::Drag => {
+            let mut dv = DragValue::new(&mut i);
+            if let Some(min) = item.range_min() {
+                dv = dv.range(min..=item.range_max().unwrap_or(f64::INFINITY));
+            } else if let Some(max) = item.range_max() {
+                dv = dv.range(f64::NEG_INFINITY..=max);
+            }
+            if let Some(step) = item.range_step() {
+                dv = dv.speed(step);
+            }
+            let resp = ui.add(dv);
+            if resp.changed() {
+                state.set_with_undo(undo_stack, &item.key, serde_json::json!(i));
+            }
+            attach_reset_menu(&resp, state, undo_stack, item);
+        }
+        NumberWidget::Slider => {
+            // Slider 用 f64 工作;最终落回 i64.
+            let mut f = i as f64;
+            let resp = render_slider_widget(ui, &mut f, item);
+            let new_i = f as i64;
+            if resp.changed() {
+                state.set_with_undo(undo_stack, &item.key, serde_json::json!(new_i));
+            }
+            attach_reset_menu(&resp, state, undo_stack, item);
+            i = new_i;
+        }
+        NumberWidget::Stepper => {
+            let mut f = i as f64;
+            let resp = render_stepper_widget(ui, &mut f, item);
+            let new_i = f as i64;
+            if resp.changed() {
+                state.set_with_undo(undo_stack, &item.key, serde_json::json!(new_i));
+            }
+            attach_reset_menu(&resp, state, undo_stack, item);
+            i = new_i;
+        }
     }
-    if let Some(step) = item.range_step() {
-        dv = dv.speed(step);
-    }
-    let resp = ui.add(dv);
-    if resp.changed() {
-        state.set_with_undo(undo_stack, &item.key, serde_json::json!(i));
-    }
-    attach_reset_menu(&resp, state, undo_stack, item);
     render_format_hint(ui, i as f64, item);
 }
 
