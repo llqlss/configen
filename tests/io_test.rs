@@ -1541,7 +1541,9 @@ fn write_output_atomic_writes_valid_json() {
     // 点号路径下,顶层 key 是每个 path 的首段(共享父对象按 schema 声明顺序首次出现).
     // 兄弟字段在父对象内部仍按 schema 顺序排列,这里只验证顶层顺序.
     let mut expected_top: Vec<String> = Vec::new();
-    for c in &cfg.configs {
+    // 顶层 configs + 所有 group.items 中的 ConfigItem 都参与写盘;
+    // 点号路径下,顶层 key 是每个 path 的首段(共享父对象按 schema 声明顺序首次出现).
+    for c in cfg.all_items() {
         let head = c.key.split('.').next().unwrap_or(&c.key).to_string();
         if !expected_top.contains(&head) {
             expected_top.push(head);

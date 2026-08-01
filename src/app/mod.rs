@@ -868,6 +868,22 @@ impl ConfigApp {
                 let Some(schema_ref) = schema_clone.as_ref() else {
                     return false;
                 };
+                // ---- BUG1 修复:自我写盘识别 ----
+                // 我们自己写盘后会立刻触发 notify,这个事件不能当作"外部修改"处理.
+                // 否则:用户拖动 DragValue → state.dirty=true(在 mark_dirty 清 dirty 之前
+                // 帧处理 watcher 事件)→ has_unsaved_changes() 返回 true → 误报 toast.
+                // 解决:do_write 成功后会把 session.output_mtime 更新为新 mtime;
+                // watcher 事件到达时如果磁盘 mtime 与 session.output_mtime 一致,说明是
+                // 自己刚写盘触发的,直接跳过 apply_external_overrides 即可.
+                let cur_mtime = crate::io::read_mtime(&canonical);
+                let prev_mtime = self.sessions.get(&id).and_then(|s| s.output_mtime);
+                if cur_mtime.is_some() && prev_mtime == cur_mtime {
+                    // 是自己刚写盘触发的事件;更新 mtime 防止兜底轮询重复处理.
+                    if let Some(s) = self.sessions.get_mut(&id) {
+                        s.output_mtime = cur_mtime;
+                    }
+                    return true;
+                }
                 // 读磁盘失败:之前静默返回 false,改为至少留一行诊断,
                 // 便于上线后排查 atomic save 风暴 / 权限问题。
                 let overrides = match read_output(&canonical, schema_ref) {
@@ -885,6 +901,8 @@ impl ConfigApp {
                     return false;
                 };
                 if session.apply_external_overrides(&overrides) {
+                    // reseed 成功 → 把 mtime 同步更新到当前值,避免下次 notify 重复触发.
+                    session.output_mtime = cur_mtime;
                     true
                 } else {
                     self.pending_external_changes.insert(id.clone(), canonical);

@@ -1012,6 +1012,60 @@ pub struct ConfigSchema {
     pub groups: Option<Vec<ConfigGroup>>,
 }
 
+impl ConfigSchema {
+    /// 返回 schema 中所有"应该被 state 跟踪"的 ConfigItem,按声明顺序.
+    ///
+    /// 包含:
+    /// 1. 顶层 `configs` 中 `group == None` 的项(按文件顺序)
+    /// 2. 所有 `groups[*].items`(按 groups 数组顺序 + 各组内 items 顺序)
+    /// 3. 顶层 `configs` 中 `group == Some(_)` 但 key 未在任何 `groups[*].items`
+    ///    出现的项(orphan,按文件顺序追加)
+    ///
+    /// 这一份清单同时供:
+    /// - `AppState::from_schema[_with_overrides]` 初始化 values
+    /// - `AppState::ordered_pairs` 写盘顺序
+    /// - `AppState::retain_for_schema` schema 切换后的清理
+    ///
+    /// 重复 key(同一 key 出现在顶层 configs 与某 group.items)在初始化阶段由
+    /// `parse_schema` 校验阶段归一化:顶层那一份 group=Some(_)+ 出现在 group.items
+    /// 中的 key 会被忽略,只有 group.items 内的那一份进入 values.
+    pub fn all_items(&self) -> Vec<&ConfigItem> {
+        let mut out: Vec<&ConfigItem> = Vec::new();
+        // 1) 顶层 configs 中无 group 归属的项
+        for item in self.configs.iter().filter(|i| i.group.is_none()) {
+            out.push(item);
+        }
+        // 收集 group.items 已声明的 key(用于第 3 步去重)
+        let grouped_keys: std::collections::HashSet<&str> = self
+            .groups
+            .as_ref()
+            .map(|gs| {
+                gs.iter()
+                    .flat_map(|g| g.items.iter().map(|i| i.key.as_str()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        // 2) 所有 group.items
+        if let Some(groups) = self.groups.as_ref() {
+            for g in groups {
+                for item in &g.items {
+                    out.push(item);
+                }
+            }
+        }
+        // 3) 顶层 configs 中带 group 字段但 key 未在 group.items 出现的项(orphan)
+        for item in self
+            .configs
+            .iter()
+            .filter(|i| i.group.is_some())
+            .filter(|i| !grouped_keys.contains(i.key.as_str()))
+        {
+            out.push(item);
+        }
+        out
+    }
+}
+
 /// 默认应用标题
 pub const DEFAULT_TITLE: &str = "Configen";
 

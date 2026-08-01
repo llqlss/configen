@@ -25,9 +25,14 @@ impl AppState {
     }
 
     /// 从 schema 重建:以合法项的 default 填充 values
+    ///
+    /// 使用 [`ConfigSchema::all_items`] 同时覆盖顶层 `configs` 与所有
+    /// `groups[*].items`(以及顶层 group=Some 但未被 group.items 引用的 orphan 项),
+    /// 保证 group 内字段也能进入 state.values,渲染时显示其 default.
     pub fn from_schema(schema: &ConfigSchema) -> Self {
-        let mut values = HashMap::with_capacity(schema.configs.len());
-        for item in &schema.configs {
+        let items = schema.all_items();
+        let mut values = HashMap::with_capacity(items.len());
+        for item in items {
             if validate_item(item).is_ok() {
                 values.insert(item.key.clone(), item.default.clone());
             }
@@ -40,13 +45,17 @@ impl AppState {
 
     /// 从 schema + overrides 重建.类型匹配的 override 优先,其余使用 default;
     /// schema 未声明的 key 会被忽略,以保证输出结构受 schema 控制.
+    ///
+    /// 使用 [`ConfigSchema::all_items`] 同时覆盖顶层 `configs` 与所有
+    /// `groups[*].items`,否则 group 内字段的 override 会被默默丢弃.
     pub fn from_schema_with_overrides(
         schema: &ConfigSchema,
         overrides: &HashMap<String, serde_json::Value>,
     ) -> Self {
         use crate::schema::value_matches_item_type;
-        let mut values = HashMap::with_capacity(schema.configs.len());
-        for item in &schema.configs {
+        let items = schema.all_items();
+        let mut values = HashMap::with_capacity(items.len());
+        for item in items {
             if validate_item(item).is_ok() {
                 let v = overrides
                     .get(&item.key)
@@ -110,10 +119,14 @@ impl AppState {
     }
 
     /// 按 schema 顺序导出的有序键值列表(用于写 JSON 时稳定输出)
+    ///
+    /// 使用 [`ConfigSchema::all_items`] 同时覆盖顶层 `configs` 与所有
+    /// `groups[*].items`,保证 group 内字段在写盘时也能被输出.
     pub fn ordered_pairs<'a>(&'a self, schema: &'a ConfigSchema) -> Vec<(&'a str, &'a Value)> {
+        let items = schema.all_items();
         // 按 schema 顺序输出 key 是约定,预分配 N 容量避免 Vec 扩容.
-        let mut out = Vec::with_capacity(schema.configs.len());
-        for item in &schema.configs {
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
             if let Some(v) = self.values.get(&item.key) {
                 out.push((item.key.as_str(), v));
             }
@@ -214,9 +227,16 @@ impl Default for UndoStack {
 
 impl AppState {
     /// 重载 schema 后仅保留仍被声明的 key,避免已删除字段重新进入输出.
+    ///
+    /// 使用 [`ConfigSchema::all_items`] 同时覆盖顶层 `configs` 与所有
+    /// `groups[*].items`;否则 schema reload 后 group 内字段会被错误地清掉.
     pub fn retain_for_schema(&mut self, schema: &ConfigSchema) {
         use std::collections::HashSet;
-        let valid: HashSet<&str> = schema.configs.iter().map(|i| i.key.as_str()).collect();
+        let valid: HashSet<&str> = schema
+            .all_items()
+            .into_iter()
+            .map(|i| i.key.as_str())
+            .collect();
         self.values.retain(|k, _| valid.contains(k.as_str()));
     }
 }
