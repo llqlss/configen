@@ -3303,3 +3303,28 @@ fn validate_output_preserves_format_field() {
         configen::schema::OutputFormat::Toml
     );
 }
+
+/// format_label: schema 缺 output / format 时正确返回.
+#[test]
+fn format_label_returns_correct_text_for_each_case() {
+    // 没有 output 时返回 None
+    let raw = r#"{"configs":[]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(format_label(&s), None);
+
+    // 缺省 format (Json)
+    let raw = r#"{"output":{"path":"x.json"},"configs":[]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(
+        format_label(&s).as_deref(),
+        Some("(format: json)")
+    );
+
+    // 显式 format = toml
+    let raw = r#"{"output":{"path":"x.toml","format":"toml"},"configs":[]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(
+        format_label(&s).as_deref(),
+        Some("(format: toml)")
+    );
+}
