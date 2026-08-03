@@ -1312,8 +1312,8 @@ pub fn default_schema() -> ConfigSchema {
         ConfigSchema {
             title: Some("Configen 示例配置".to_string()),
             window: Some(WindowConfig {
-                width: 760.0,
-                height: 600.0,
+                width: 1000.0,
+                height: 800.0,
             }),
             output: Some(OutputConfig {
                 path: PathBuf::from("~/.config/configen/example-output.json"),
@@ -2268,21 +2268,44 @@ pub fn parse_schema(raw: &str) -> ConfigSchema {
 
 /// 带告警的 schema 解析.
 ///
-/// - 整体 JSON 失败 → 返回 `(default_schema(), vec![Parse warning])`
+/// Phase 1 起支持 JSON + TOML:`source_path` 的扩展名为 `.toml` 时走 TOML 解析,
+/// 其余情况(含 `path == None`)按 JSON 走 — 保留旧调用方(常见于内嵌默认 schema
+/// 与单元测试)零行为变化.
+///
+/// - 整体解析失败 → 返回 `(default_schema(), vec![Parse warning])`
 /// - 成功 → 返回 `(schema, vec![])`;单项非法仍然丢弃(走 log)
 pub fn parse_schema_with_warnings(
     raw: &str,
     source_path: Option<&Path>,
 ) -> (ConfigSchema, Vec<SchemaLoadWarning>) {
-    let mut schema: ConfigSchema = match serde_json::from_str(raw) {
+    // path 为空或扩展名不是 .toml 时按 JSON 处理.
+    let format = match source_path {
+        Some(p) if p
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.eq_ignore_ascii_case("toml"))
+            .unwrap_or(false) =>
+        {
+            crate::io::ConfigenFormat::Toml
+        }
+        _ => crate::io::ConfigenFormat::Json,
+    };
+
+    // 先 dispatch 解析器;失败时统一构造告警并走默认 schema,与原行为一致.
+    let parse_result: std::result::Result<ConfigSchema, String> = match format {
+        crate::io::ConfigenFormat::Json => serde_json::from_str(raw).map_err(|e| format!("{e}")),
+        crate::io::ConfigenFormat::Toml => toml::from_str::<ConfigSchema>(raw)
+            .map_err(|e| format!("{e}")),
+    };
+    let mut schema: ConfigSchema = match parse_result {
         Ok(s) => s,
-        Err(e) => {
+        Err(detail) => {
+            info!("schema 解析失败: {detail},使用内置默认");
             let warning = SchemaLoadWarning {
                 kind: SchemaLoadWarningKind::Parse,
                 path: source_path.map(|p| p.to_path_buf()),
-                detail: format!("{e}"),
+                detail,
             };
-            info!("schema 解析失败: {e},使用内置默认");
             return (default_schema(), vec![warning]);
         }
     };
@@ -3913,7 +3936,7 @@ mod default_schema_sync_tests {
 
     fn load_example_schema() -> ConfigSchema {
         // CARGO_MANIFEST_DIR 在 cargo test 时指向当前 crate 的根
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("schema.example.json");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/schema.example.json");
         let raw = std::fs::read_to_string(&path)
             .unwrap_or_else(|e| panic!("读取 {} 失败: {e}", path.display()));
         parse_schema(&raw)

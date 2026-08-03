@@ -32,6 +32,9 @@ dirs = "6"
 # 用于稳定 manifest / open_tabs 的有序容器,保持 manifest 声明顺序与用户预期一致.
 indexmap = { version = "2", features = ["serde"] }
 # 文件系统 watcher. 跨平台 FS 事件 (macOS FSEvents / Linux inotify / Windows ReadDirectoryChangesW).
+# manifest / schema TOML 读写 (Phase 1).
+# 1.x 在我们用到的 toml::from_str / toml::to_string_pretty 上与 0.8 API 兼容.
+toml = "1.1"
 notify = "8"
 
 [dev-dependencies]

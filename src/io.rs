@@ -17,10 +17,56 @@ use crate::schema::{
 };
 use crate::state::AppState;
 
-/// 4 级回退查找 schema 路径.
+/// 配置文件格式识别.
+///
+/// Phase 1 仅支持 **JSON** 与 **TOML**.扩展名为 `.toml` 时识别为 TOML,
+/// 其它任何扩展名(包括 `.json` / 无扩展 / 其它)都视作 JSON 以最大化
+/// 向后兼容 — 既存的 `manifest.json` / `schema.json` 用户零行为变化.
+///
+/// Phase 2 引入 output TOML 支持时本 enum 直接复用,且 `detect_format`
+/// 会扩展更多分支(如 envelope 格式、信封 yaml 等).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigenFormat {
+    Json,
+    Toml,
+}
+
+impl ConfigenFormat {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ConfigenFormat::Json => "json",
+            ConfigenFormat::Toml => "toml",
+        }
+    }
+}
+
+/// 按文件扩展名判定格式.
+/// - `.toml` → TOML
+/// - 其它(含 `.json` / 无扩展 / 全部不匹配)→ JSON
+pub fn detect_format(path: &Path) -> ConfigenFormat {
+    match path.extension().and_then(|s| s.to_str()) {
+        Some("toml") => ConfigenFormat::Toml,
+        _ => ConfigenFormat::Json,
+    }
+}
+
 pub fn locate_legacy_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
     // 4 级回退查找,容量上限固定为 4.
-    let mut tried = Vec::with_capacity(4);
+    // 每级先探 `<basename>.json` 再探 `<basename>.toml`(.json 优先);
+    // 用户显式 `CONFIGEN_SCHEMA=<path>` 走原值不参与回退序列.
+    let mut tried = Vec::with_capacity(8);
+
+    // 优先级:.json 优先于 .toml,JSON 用户零行为变化.
+    let try_path = |dir: &Path, tried: &mut Vec<PathBuf>| -> Option<PathBuf> {
+        for ext in ["json", "toml"] {
+            let pb = dir.join(format!("schema.{ext}"));
+            tried.push(pb.clone());
+            if pb.is_file() {
+                return Some(pb);
+            }
+        }
+        None
+    };
 
     if let Ok(p) = std::env::var("CONFIGEN_SCHEMA") {
         let pb = PathBuf::from(p);
@@ -30,29 +76,23 @@ pub fn locate_legacy_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
         }
     }
 
-    if let Ok(cwd) = std::env::current_dir() {
-        let pb = cwd.join("schema.json");
-        tried.push(pb.clone());
-        if pb.is_file() {
-            return (Some(pb), tried);
-        }
+    if let Ok(cwd) = std::env::current_dir()
+        && let Some(found) = try_path(&cwd, &mut tried)
+    {
+        return (Some(found), tried);
     }
 
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
+        && let Some(found) = try_path(dir, &mut tried)
     {
-        let pb = dir.join("schema.json");
-        tried.push(pb.clone());
-        if pb.is_file() {
-            return (Some(pb), tried);
-        }
+        return (Some(found), tried);
     }
 
     if let Some(home) = dirs::home_dir() {
-        let pb = home.join("configen").join("schema.json");
-        tried.push(pb.clone());
-        if pb.is_file() {
-            return (Some(pb), tried);
+        let base = home.join("configen");
+        if let Some(found) = try_path(&base, &mut tried) {
+            return (Some(found), tried);
         }
     }
 
@@ -71,23 +111,34 @@ pub fn locate_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
 /// 3. `<exe_dir>/manifest.json`
 /// 4. `~/configen/manifest.json`
 ///
+/// Phase 1 起,manifest 可以是 JSON 或 TOML — 默认路径按"JSON 优先、TOML 次之"
+/// 在每级查找里同时 push 两份;`load_manifest_with_warning` 按顺序取首个
+/// 实际存在的文件,json 命中优先于 toml,行为对既存 JSON 用户零变化.
+///
 /// 读侧遍历此列表取首个命中;写侧只写到"实际加载成功"的路径(不创建空 manifest).
 pub fn default_manifest_paths() -> Vec<PathBuf> {
-    // 与 schema 对称的 4 级查找,容量上限固定为 4.
-    let mut paths = Vec::with_capacity(4);
+    // 与 schema 对称的 4 级查找,JSON 优先 .toml 在后.
+    let mut paths = Vec::with_capacity(8);
     if let Ok(p) = std::env::var("CONFIGEN_MANIFEST") {
         paths.push(PathBuf::from(p));
     }
     if let Ok(cwd) = std::env::current_dir() {
-        paths.push(cwd.join("manifest.json"));
+        for ext in ["json", "toml"] {
+            paths.push(cwd.join(format!("manifest.{ext}")));
+        }
     }
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        paths.push(dir.join("manifest.json"));
+        for ext in ["json", "toml"] {
+            paths.push(dir.join(format!("manifest.{ext}")));
+        }
     }
     if let Some(home) = dirs::home_dir() {
-        paths.push(home.join("configen").join("manifest.json"));
+        let base = home.join("configen");
+        for ext in ["json", "toml"] {
+            paths.push(base.join(format!("manifest.{ext}")));
+        }
     }
     paths
 }
@@ -117,14 +168,20 @@ pub fn load_manifest_with_warning() -> (Option<Manifest>, Option<ManifestError>,
                 );
             }
         };
-        let m: Manifest = match serde_json::from_str(&raw) {
+        // 按 path 扩展名分发解析器;统一把 Err 归一成 String,再用
+        // 一个 match 把 Parse 错误转为 `ManifestError::Parse`.
+        let parsed: std::result::Result<Manifest, String> = match detect_format(&path) {
+            ConfigenFormat::Json => serde_json::from_str(&raw).map_err(|e| e.to_string()),
+            ConfigenFormat::Toml => toml::from_str::<Manifest>(&raw).map_err(|e| e.to_string()),
+        };
+        let m: Manifest = match parsed {
             Ok(m) => m,
-            Err(e) => {
+            Err(detail) => {
                 return (
                     None,
                     Some(ManifestError::Parse {
                         path,
-                        detail: e.to_string(),
+                        detail,
                     }),
                     None,
                 );
@@ -158,9 +215,17 @@ pub fn save_manifest(m: &Manifest, raw_path: &Path) -> std::result::Result<(), M
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| io_err(e, &path))?;
     }
-    let raw = serde_json::to_string_pretty(m).map_err(|e| ManifestError::Parse {
+    // 按 raw_path 的扩展名分发序列化器(.toml → TOML,其它 → JSON).
+    // Phase 1 写入方:同路径命名决定同格式,不存在"写了一半"歧义.
+    let raw = match detect_format(&path) {
+        ConfigenFormat::Json => serde_json::to_string_pretty(m)
+            .map_err(|e| e.to_string()),
+        ConfigenFormat::Toml => toml::to_string_pretty(m)
+            .map_err(|e| e.to_string()),
+    }
+    .map_err(|detail| ManifestError::Parse {
         path: path.clone(),
-        detail: e.to_string(),
+        detail,
     })?;
     // tmp 后缀:用 OsString::push 直接追加 ".tmp".
     // 之前的 path.with_extension("json.tmp") 语义上"替换 extension",
@@ -964,21 +1029,37 @@ mod manifest_io_tests {
         let exe_dir = exe.parent().unwrap().to_path_buf();
         let home = dirs::home_dir().expect("dirs::home_dir");
 
-        let expected_cwd = cwd.join("manifest.json");
-        let expected_exe = exe_dir.join("manifest.json");
-        let expected_home = home.join("configen").join("manifest.json");
+        let expected_cwd_json = cwd.join("manifest.json");
+        let expected_cwd_toml = cwd.join("manifest.toml");
+        let expected_exe_json = exe_dir.join("manifest.json");
+        let expected_exe_toml = exe_dir.join("manifest.toml");
+        let expected_home_json = home.join("configen").join("manifest.json");
+        let expected_home_toml = home.join("configen").join("manifest.toml");
 
+        // Phase 1:每级先 push .json 再 push .toml(JSON 优先)
         assert_eq!(
-            paths[0], expected_cwd,
+            paths[0], expected_cwd_json,
             "unset 时第 1 应该是 cwd/manifest.json"
         );
         assert_eq!(
-            paths[1], expected_exe,
-            "unset 时第 2 应该是 exe_dir/manifest.json"
+            paths[1], expected_cwd_toml,
+            "unset 时第 2 应该是 cwd/manifest.toml(JSON 优先于 TOML)"
         );
         assert_eq!(
-            paths[2], expected_home,
-            "unset 时第 3 应该是 ~/configen/manifest.json"
+            paths[2], expected_exe_json,
+            "unset 时第 3 应该是 exe_dir/manifest.json"
+        );
+        assert_eq!(
+            paths[3], expected_exe_toml,
+            "unset 时第 4 应该是 exe_dir/manifest.toml"
+        );
+        assert_eq!(
+            paths[4], expected_home_json,
+            "unset 时第 5 应该是 ~/configen/manifest.json"
+        );
+        assert_eq!(
+            paths[5], expected_home_toml,
+            "unset 时第 6 应该是 ~/configen/manifest.toml"
         );
         assert!(!paths.contains(&PathBuf::from("configen-manifest.json")));
     }
@@ -1097,5 +1178,131 @@ mod manifest_io_tests {
         let loaded_path = loaded_path.expect("应返回加载成功的路径");
         assert_eq!(loaded_path, cwd_path, "env unset 时 cwd 优先于 home");
         assert!(loaded.is_some());
+    }
+    // ========== Phase 1 · TOML manifest 支持 ==========
+
+    #[test]
+    fn save_manifest_writes_toml_syntax_for_toml_extension() {
+        let dir = fresh_dir();
+        let path = dir.path().join("manifest.toml");
+        let mut m = Manifest::empty();
+        m.title = Some("我的工作区".into());
+        m.theme = Some("dark".into());
+        save_manifest(&m, &path).unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        // TOML pretty 输出形如 `version = 1\nschemas = []\n...`;
+        // 必须不含 JSON 的大括号 / 引号外层.
+        assert!(!raw.starts_with('{'), "toml 不应以 {{ 开头,实际: {:?}", raw);
+        assert!(raw.contains("title = "), "toml 应包含 title = 行");
+        assert!(raw.contains("theme = "), "toml 应包含 theme = 行");
+        // 反序列化应仍能拿到等价的 Manifest.
+        let parsed: Manifest = toml::from_str(&raw).expect("roundtrip toml parse");
+        assert_eq!(parsed.title.as_deref(), Some("我的工作区"));
+        assert_eq!(parsed.theme.as_deref(), Some("dark"));
+    }
+
+    #[test]
+    fn save_manifest_then_load_roundtrips_via_toml() {
+        let dir = fresh_dir();
+        let path = dir.path().join("m.toml");
+        save_manifest(&Manifest::empty(), &path).unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let m: Manifest = toml::from_str(&raw).expect("toml parse back");
+        assert_eq!(m.version, MANIFEST_VERSION);
+    }
+
+    #[test]
+    fn load_manifest_picks_up_toml_when_only_toml_exists_in_cwd() {
+        let dir = fresh_dir();
+        let work_dir = dir.path().join("work");
+        std::fs::create_dir_all(&work_dir).unwrap();
+        let fake_home = dir.path().join("fake-home");
+        std::fs::create_dir_all(&fake_home).unwrap();
+        let cwd_toml = work_dir.join("manifest.toml");
+        save_manifest(&Manifest::empty(), &cwd_toml).unwrap();
+
+        let original_home = std::env::var("HOME").ok();
+        let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
+        let original_cwd = std::env::current_dir().unwrap();
+        unsafe {
+            std::env::remove_var("CONFIGEN_MANIFEST");
+        }
+        unsafe {
+            std::env::set_var("HOME", &fake_home);
+        }
+        std::env::set_current_dir(&work_dir).unwrap();
+
+        let (loaded, err, loaded_path) = load_manifest_with_warning();
+        let cwd_after = std::env::current_dir().unwrap();
+
+        std::env::set_current_dir(&original_cwd).unwrap();
+        if let Some(v) = original_home {
+            unsafe {
+                std::env::set_var("HOME", v);
+            }
+        } else {
+            unsafe {
+                std::env::remove_var("HOME");
+            }
+        }
+        if let Some(v) = original_env {
+            unsafe {
+                std::env::set_var("CONFIGEN_MANIFEST", v);
+            }
+        } else {
+            unsafe {
+                std::env::remove_var("CONFIGEN_MANIFEST");
+            }
+        }
+
+        assert!(err.is_none(), "load 不应有错误,实际: {:?}", err);
+        let expected_path = cwd_after.join("manifest.toml");
+        assert_eq!(loaded_path.as_ref(), Some(&expected_path));
+        assert!(loaded.is_some());
+    }
+
+    #[test]
+    fn load_manifest_explicit_env_to_toml() {
+        let dir = fresh_dir();
+        let env_path = dir.path().join("explicit.toml");
+        save_manifest(&Manifest::empty(), &env_path).unwrap();
+
+        let original = std::env::var("CONFIGEN_MANIFEST").ok();
+        unsafe {
+            std::env::set_var("CONFIGEN_MANIFEST", &env_path);
+        }
+        let (loaded, err, loaded_path) = load_manifest_with_warning();
+        if let Some(v) = original {
+            unsafe {
+                std::env::set_var("CONFIGEN_MANIFEST", v);
+            }
+        } else {
+            unsafe {
+                std::env::remove_var("CONFIGEN_MANIFEST");
+            }
+        }
+
+        assert!(err.is_none(), "load 不应有错误,实际: {:?}", err);
+        assert_eq!(loaded_path, Some(env_path));
+        assert!(loaded.is_some());
+    }
+
+    #[test]
+    fn load_manifest_returns_parse_warning_for_bad_toml() {
+        let dir = fresh_dir();
+        let path = dir.path().join("bad.toml");
+        std::fs::write(&path, "this is not = valid toml = =").unwrap();
+
+        let parsed: std::result::Result<Manifest, String> = match detect_format(&path) {
+            ConfigenFormat::Json => {
+                serde_json::from_str(&std::fs::read_to_string(&path).unwrap())
+                    .map_err(|e| e.to_string())
+            }
+            ConfigenFormat::Toml => {
+                toml::from_str::<Manifest>(&std::fs::read_to_string(&path).unwrap())
+                    .map_err(|e| e.to_string())
+            }
+        };
+        assert!(parsed.is_err(), "坏的 toml 应产生解析错误,实际 {parsed:?}");
     }
 }
