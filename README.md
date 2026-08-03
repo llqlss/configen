@@ -160,19 +160,37 @@ Configen 把"找不到 schema"和"找到但读不出来"区别对待,UI 上能�
 |------|--------------|--------------|------|
 | `manifest` (含 `manifest.json` / `manifest.toml`) | JSON, TOML | JSON, TOML | 按扩展名 |
 | `schema` (含 `schema.json` / `schema.toml`) | JSON, TOML | 不写盘 | 按扩展名 |
-| `output` (用户编辑的配置文件) | JSON (Phase 2 将加入 TOML) | JSON | JSON |
+| `output` (用户编辑的配置文件) | JSON, TOML | JSON, TOML ([**preserve-on-rewrite**](#toml-输出保留语义)) | `format` 字段决定,缺省 JSON |
 
 ### 关键规则
 
 - **JSON 优先**：同目录下同时存在 `manifest.json` 与 `manifest.toml`(或 `schema.json` 与 `schema.toml`)时,JSON 胜出 — 既存用户零行为变化。迁移到 TOML 的步骤是先删/重命名旧 `.json`,再启用 `.toml` 版本。
 - 显式 `CONFIGEN_MANIFEST` / `CONFIGEN_SCHEMA` 环境变量按其自身的扩展名解析,**不**参与"JSON 优先"回退。
 - 任何不可识别 / 缺扩展名的路径一律按 JSON 处理,最大化向后兼容。
-- Output 文件目前**只**写 JSON,Phase 2 才会引入 TOML 选项。
+- Output 文件格式由 schema 中 `output.format` 字段决定:`"json"`(默认,与历史行为完全一致)/ `"toml"`。
+- UI 顶部 `schema: <path>` 行后追加 `(format: json)` / `(format: toml)` 标签,始终展示当前生效格式。
 
-### 范例(与 JSON 完全等价)
+### TOML 输出保留语义
 
+将 `schema.output.format` 设为 `"toml"` 后,Configen 写盘走 `toml_edit::DocumentMut` 的 read-modify-write 路径,具有下列保留语义:
+
+- **保留**:用户手写的注释、`# TODO` 一类空行、键的原始顺序(`[server]` / `[server.tls]` 等)、用户自写的非 schema footprint 表(如 `[user_added_table]`)。
+- **schema-driven leaf**:schema 声明的所有 key 在保存时**永远**是当前 state 值(等同 JSON 全量 overwrite 在 leaf 层)。
+- **清理**:schema 管理的 table(`[server]` / `[server.tls]` 等)内,**不在** schema leaf 集合内的非 schema leaf key 会消失(等同 JSON overwrite 的"完整路径"清理语义)。
+- **范围外不动**:schema 完全不知道的表(如 `[extra_module]`)或顶层 key 全部保留,无论 schema 如何调整都不破坏。
+- **拒绝非法数据**:遇到 `null` 字段或 heterogeneous `Array`(混合不同类型元素),写盘**在动盘前**报 `OutputWriteError::UnsupportedType { key, reason }`,原文件不被改动。
+
+与 JSON 的差别:JSON 因语法天然无注释,本路径不提供保留能力;JSON 永远是"清理 + 全量重建"。TOML 是"读取 + 仅改 schema leaf + 保留其他"。
+
+### 范例
+
+- 通用 schema 示例:
+  - [`examples/schema.example.json`](examples/schema.example.json)
+  - [`examples/schema.example.toml`](examples/schema.example.toml) — 与 JSON 完全等价
+- 演示 TOML 输出:
+  - [`examples/schema.example.output-toml.toml`](examples/schema.example.output-toml.toml) — `output.format = "toml"` 的最小 schema
+  - [`examples/output-with-comments.example.toml`](examples/output-with-comments.example.toml) — 手写带注释 + 自定义表的 output 文件,用来验证保留语义
 - [`examples/manifest.example.toml`](examples/manifest.example.toml)
-- [`examples/schema.example.toml`](examples/schema.example.toml)
 
 ## Schema 示例
 

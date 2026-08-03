@@ -1,0 +1,61 @@
+# Configen 输出 TOML schema 演示
+#
+# 这个 schema 与 examples/schema.example.toml 字段等价,
+# 关键差异:
+# - `output.path` 指向 .toml 文件
+# - 新增字段 `output.format = "toml"` 触发 read-modify-write 写盘
+#
+# 启动后 Configen 会:
+# 1. 用本文件作为 schema 输入
+# 2. 写盘到 demo-output.toml,保留用户手写的注释 / 自定义表
+
+title = "Configen TOML 输出示例"
+
+[window]
+width = 800
+height = 480
+
+[output]
+# TOML 输出:toml_edit 按 read-modify-write 保留用户的注释 / 自定义表
+format = "toml"
+path = "~/.config/configen/demo-output.toml"
+create_parents = true
+save_mode = "auto"
+auto_save_interval_ms = 200
+reload_policy = "none"
+
+theme = "light"
+
+[font]
+family = "PingFang SC, Helvetica Neue, Helvetica, Arial, sans-serif"
+style = "normal"
+weight = 400
+default_size = 14.0
+default_color = "#333333"
+face = "Regular"
+
+[ui]
+hide_open_button = false
+hide_schema_path = false
+hide_output_path = false
+hide_show_in_finder_button = false
+hide_menu_bar = false
+
+# configs 用 array-of-tables 形式,TOML 写盘保留同样不出错
+[[configs]]
+key = "server.host"
+label = "服务器地址"
+type = "string"
+default = "127.0.0.1"
+
+[[configs]]
+key = "server.port"
+label = "端口"
+type = "integer"
+default = 8080
+
+[[configs]]
+key = "feature.verbose"
+label = "详细日志"
+type = "boolean"
+default = false

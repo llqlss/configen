@@ -1,0 +1,20 @@
+# 用户手写头部注释 — 保存后必须保留
+# (Configen 不会覆盖这一段)
+#
+# 这是给本项目后续维护者看的备忘.
+
+[server]
+host = "0.0.0.0"  # 用户原有的注释
+port = 8080
+
+# schema footprint 内的 stale key:保存后会被 prune 掉
+debug = true
+
+[user_added_table]
+# schema 完全不知道的 table,会完全保留
+my_custom = true
+another_key = "stays"
+
+[post_save_meta]
+# 用户手工维护的额外信息,schema 不参与
+last_backup = "2026-08-03T10:21:00Z"

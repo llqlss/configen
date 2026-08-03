@@ -7,6 +7,33 @@
 
 ### Added (新功能)
 
+#### output 文件 TOML 支持(Phase 2 · preserve-on-rewrite)
+
+- `OutputConfig` 新增 `format` 字段(`"json"` / `"toml"`),缺省 `"json"` 完全向后兼容,既有 schema 反序列化零感知。
+- `format = "toml"` 时写盘走 `toml_edit::DocumentMut` 的 read-modify-write 路径,语义与 manifest / schema 的 TOML 输入一致:
+  - **保留**:用户手写的注释、`# TODO` 一类空行、key 的原始顺序。
+  - **保留** schema footprint 外的自定义表(例如 `[user_added_table]`、`[post_save_meta]`)。
+  - **覆盖**:schema 声明的 leaf 永远是当前 state 值(等同 JSON 全量 overwrite 在 leaf 层)。
+  - **清理**:schema-managed table 内、不在 schema leaf 集合内的 stale key 会被清除(JSON-equivalent overwrite 语义)。
+- 写盘前预检:**拒绝 `null` 字段与 heterogeneous `Array`**,失败时返回 `OutputWriteError::UnsupportedType { key, reason }`,原文件不动。第一个非法 key 立即报错。
+- `read_output` 签名加 `format: OutputFormat`,内部 dispatch 到 `read_output_json` / `read_output_toml`,读端与写端格式必须一致。
+- 新增公开错误枚举 `OutputWriteError`(`Io` / `Parse` / `UnsupportedType`),与 `ManifestError` 风格一致。
+- UI:顶部 `schema: <path>` 行末尾追加 `(format: json)` / `(format: toml)` 标签,始终显示当前生效的格式便于确认。
+- `schema_footprint` + `prune_schema_scope` 内部 helpers,负责清理 schema-managed 范围内的 stale leaves,同时保留范围外的内容。
+- `schema.rs` 新增 `take_at_path_toml` 用于 TOML 读端的 dotted-path 解析。
+- `OutputFormat::default() = Json`,旧 schema 100% 零行为变化。
+
+#### 示例
+
+- 新增 `examples/schema.example.output-toml.toml`:最小 `format = "toml"` demo schema,作为"如何切换"的复制模板。
+- 新增 `examples/output-with-comments.example.toml`:手写带注释 + 自定义表 + stale leaf 的 output 文件,用来演示保留语义。
+- `examples/parse_only.rs` 同步按 path 扩展名调 `parse_schema_with_warnings`,错误信息中文化。
+
+#### Dependencies
+
+- **新增** `toml_edit = "0.25"`(当前 0.25.x,与 `toml` 1.1 spec 对齐;由 ordian / epage 维护)
+- 其它依赖 Phase 2 **不**做升级,留待独立 "deps refresh" PR
+
 #### manifest / schema 支持 TOML(Phase 1)
 
 - manifest 与 schema 文件现在既能是 JSON 也能是 TOML:`.toml` 扩展名触发 TOML 解析,`.json` / 其它走 JSON。**JSON 优先** 与既存用户行为不变。
