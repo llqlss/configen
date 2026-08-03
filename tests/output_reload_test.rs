@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::{Value, json};
 
 use configen::app::{ConfigApp, SchemaSession};
-use configen::schema::{ConfigSchema, ReloadPolicy};
+use configen::schema::{ConfigSchema, ReloadPolicy, OutputFormat};
 use configen::state::AppState;
 use configen::watcher::WatcherEvent;
 // postfix below: ensure unused stays clean
@@ -58,7 +58,7 @@ fn session_with_schema_and_output(
 ) -> (SchemaSession, ConfigSchema) {
     let schema: ConfigSchema = serde_json::from_str(schema_raw).unwrap();
     let output_overrides: HashMap<String, Value> =
-        configen::io::read_output(output_path, &schema).unwrap_or_default();
+        configen::io::read_output(output_path, &schema, OutputFormat::Json).unwrap_or_default();
     let state = AppState::from_schema_with_overrides(&schema, &output_overrides);
     let session = SchemaSession {
         schema: schema.clone(),

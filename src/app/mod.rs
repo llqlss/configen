@@ -11,7 +11,7 @@ use crate::io::{
     run_post_save_async, save_manifest, write_output,
 };
 use crate::schema::{
-    ConfigSchema, Manifest, ManifestEntry, ManifestError, ReloadPolicy, SaveMode, SchemaId,
+    ConfigSchema, Manifest, ManifestEntry, ManifestError, OutputFormat, ReloadPolicy, SaveMode, SchemaId,
     SchemaLoadWarning, effective_auto_save_interval_ms, effective_pending_background,
     effective_pending_text, effective_success_background, effective_success_text, expand_tilde,
     parse_color,
@@ -290,7 +290,7 @@ impl SchemaSession {
         // state 计算:在磁盘存在 output 时优先用其 values,否则走 schema default.
         let state = match &source {
             SchemaSource::File(p) if p.is_file() => match &schema.output {
-                Some(cfg) if cfg.path.is_file() => match crate::io::read_output(&cfg.path, &schema)
+                Some(cfg) if cfg.path.is_file() => match crate::io::read_output(&cfg.path, &schema, cfg.format)
                 {
                     Ok(overrides) => {
                         info!(
@@ -381,7 +381,13 @@ impl SchemaSession {
             .as_ref()
             .map(|o| o.create_parents)
             .unwrap_or(true);
-        match write_output(&path, &self.schema, &self.state, create_parents) {
+        let format = self
+            .schema
+            .output
+            .as_ref()
+            .map(|o| o.format)
+            .unwrap_or_default();
+        match write_output(&path, &self.schema, &self.state, create_parents, format) {
             Ok(()) => {
                 self.clear_all_dirty();
                 self.last_write = Instant::now();
@@ -408,7 +414,7 @@ impl SchemaSession {
             }
             Err(e) => {
                 self.last_save_error = Some(format!("{e}"));
-                DoWriteOutcome::Failed(e)
+                DoWriteOutcome::Failed(anyhow::anyhow!(e.short()))
             }
         }
     }
@@ -963,7 +969,7 @@ impl ConfigApp {
                 }
                 // 读磁盘失败:之前静默返回 false,改为至少留一行诊断,
                 // 便于上线后排查 atomic save 风暴 / 权限问题。
-                let overrides = match read_output(&canonical, schema_ref) {
+                let overrides = match read_output(&canonical, schema_ref, OutputFormat::default()) {
                     Ok(v) => v,
                     Err(e) => {
                         crate::info!(
@@ -1007,7 +1013,16 @@ impl ConfigApp {
         let Some(session) = self.sessions.get_mut(id) else {
             return false;
         };
-        let overrides = match read_output(&path, &session.schema) {
+        let overrides = match read_output(
+            &path,
+            &session.schema,
+            session
+                .schema
+                .output
+                .as_ref()
+                .map(|o| o.format)
+                .unwrap_or_default(),
+        ) {
             Ok(m) => m,
             Err(_) => return false,
         };

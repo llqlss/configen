@@ -3260,3 +3260,46 @@ fn example_manifest_toml_and_json_equivalent() {
         assert_eq!(t_e.icon, j_e.icon);
     }
 }
+
+// =============================================================================
+// OutputFormat enum 字段反序列化(Phase 2)
+// =============================================================================
+
+/// JSON schema 写明 format="toml" → 反序列化后 cfg.format == Toml.
+#[test]
+fn output_format_field_parses_from_json_schema() {
+    let raw = r#"{"output":{"path":"x.toml","format":"toml"},"configs":[]}"#;
+    let s = parse_schema(raw);
+    let cfg = s.output.expect("output");
+    assert_eq!(cfg.format, configen::schema::OutputFormat::Toml);
+}
+
+/// TOML schema 写 `[output]\nformat = "toml"` → 反序列化同上.
+#[test]
+fn output_format_field_parses_from_toml_schema() {
+    let raw = "output = { path = \"x.toml\", format = \"toml\" }\nconfigs = []\n";
+    let (s, _) = parse_schema_with_warnings(raw, Some(std::path::Path::new("s.toml")));
+    let cfg = s.output.expect("output");
+    assert_eq!(cfg.format, configen::schema::OutputFormat::Toml);
+}
+
+/// 旧 schema 没 format 字段 → cfg.format 默认 Json,与历史行为一致.
+#[test]
+fn output_format_field_defaults_to_json_when_missing() {
+    let raw = r#"{"output":{"path":"x.json"},"configs":[]}"#;
+    let s = parse_schema(raw);
+    let cfg = s.output.expect("output");
+    assert_eq!(cfg.format, configen::schema::OutputFormat::Json);
+}
+
+/// ValidateOutput 透传 format 不做归一化(enum Copy,无需展开).
+#[test]
+fn validate_output_preserves_format_field() {
+    let raw = r#"{"output":{"path":"x.toml","format":"toml"},"configs":[]}"#;
+    let s = parse_schema(raw);
+    let v = validate_output(s.output);
+    assert_eq!(
+        v.unwrap().format,
+        configen::schema::OutputFormat::Toml
+    );
+}

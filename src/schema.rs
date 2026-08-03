@@ -1758,6 +1758,25 @@ pub fn take_at_path(
     None
 }
 
+/// 与 [`take_at_path`] 同形,但输入是 `toml::Value::Table`(owned).
+/// read_output_toml 用它把 schema 声明的 leaf 从 TOML 顶层 table 中取出;
+/// 中途节点不是 table 时返回 None,且不会修改原 table.
+pub fn take_at_path_toml(
+    root: &mut toml::value::Table,
+    segments: &[String],
+) -> Option<toml::Value> {
+    let last_idx = segments.len().checked_sub(1)?;
+    let mut cur: &mut toml::value::Table = root;
+    for (i, seg) in segments.iter().enumerate() {
+        if i == last_idx {
+            return cur.remove(seg.as_str());
+        }
+        let next = cur.get_mut(seg.as_str())?;
+        cur = next.as_table_mut()?;
+    }
+    None
+}
+
 /// 校验一组 ConfigItem 的路径结构.
 ///
 /// 检测:

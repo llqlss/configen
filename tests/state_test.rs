@@ -163,7 +163,7 @@ fn read_output_parses_object() {
             {"key":"b","label":"B","type":"string","default":""}
         ]}"#,
     );
-    let m = read_output(&p, &schema).unwrap();
+    let m = read_output(&p, &schema, OutputFormat::Json).unwrap();
     assert_eq!(m.get("a"), Some(&json!(1)));
     assert_eq!(m.get("b"), Some(&json!("x")));
 }
@@ -173,14 +173,14 @@ fn read_output_rejects_non_object() {
     let dir = tempdir().unwrap();
     let p = dir.path().join("out.json");
     std::fs::write(&p, r#"[1,2,3]"#).unwrap();
-    assert!(read_output(&p, &default_schema()).is_err());
+    assert!(read_output(&p, &default_schema(), OutputFormat::Json).is_err());
 }
 
 #[test]
 fn read_output_missing_file_errors() {
     let dir = tempdir().unwrap();
     let p = dir.path().join("nope.json");
-    assert!(read_output(&p, &default_schema()).is_err());
+    assert!(read_output(&p, &default_schema(), OutputFormat::Json).is_err());
 }
 
 // UndoStack 使用单字段 delta,以下测试覆盖 LIFO/redo 清理和容量限制.
@@ -702,6 +702,7 @@ fn undo_stack_50_steps_deltas_only() {
 
 use std::sync::mpsc;
 use std::time::SystemTime;
+use configen::schema::OutputFormat;
 
 fn build_test_session(output_path: std::path::PathBuf) -> configen::app::SchemaSession {
     let schema = parse_schema(

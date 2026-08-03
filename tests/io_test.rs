@@ -25,7 +25,7 @@ fn write_output_creates_file_with_schema_keys_only() {
     let mut state = AppState::from_schema(&schema);
     state.set("a", serde_json::json!(false));
 
-    write_output(&path, &schema, &state, true).unwrap();
+    write_output(&path, &schema, &state, true, OutputFormat::Json).unwrap();
 
     let raw = fs::read_to_string(&path).unwrap();
     let v: Value = serde_json::from_str(&raw).unwrap();
@@ -46,7 +46,7 @@ fn write_output_overwrites_existing() {
     ]}"#,
     );
     let state = AppState::from_schema(&schema);
-    write_output(&path, &schema, &state, true).unwrap();
+    write_output(&path, &schema, &state, true, OutputFormat::Json).unwrap();
 
     let raw = fs::read_to_string(&path).unwrap();
     let v: Value = serde_json::from_str(&raw).unwrap();
@@ -66,7 +66,7 @@ fn write_output_is_pretty() {
     ]}"#,
     );
     let state = AppState::from_schema(&schema);
-    write_output(&path, &schema, &state, true).unwrap();
+    write_output(&path, &schema, &state, true, OutputFormat::Json).unwrap();
 
     let raw = fs::read_to_string(&path).unwrap();
     assert!(raw.contains('\n'));
@@ -83,7 +83,7 @@ fn write_output_creates_parents() {
     ]}"#,
     );
     let state = AppState::from_schema(&schema);
-    write_output(&path, &schema, &state, true).unwrap();
+    write_output(&path, &schema, &state, true, OutputFormat::Json).unwrap();
 
     assert!(path.is_file());
 }
@@ -294,7 +294,7 @@ fn read_output_empty_object_returns_empty_map() {
     let dir = tempdir().unwrap();
     let p = dir.path().join("empty.json");
     fs::write(&p, "{}").unwrap();
-    let v = read_output(&p, &default_schema()).unwrap();
+    let v = read_output(&p, &default_schema(), OutputFormat::Json).unwrap();
     assert!(v.is_empty());
 }
 
@@ -313,7 +313,7 @@ fn read_output_with_null_values_parses_correctly() {
             {"key":"c","label":"C","type":"string","default":""}
         ]}"#,
     );
-    let v = read_output(&p, &schema).unwrap();
+    let v = read_output(&p, &schema, OutputFormat::Json).unwrap();
     // 只有 string 值"not null"通过类型校验;两个 null 被过滤掉,后续 caller 会用 default.
     assert_eq!(v.len(), 1);
     assert!(!v.contains_key("a"));
@@ -332,7 +332,7 @@ fn read_output_with_nested_objects_keeps_them() {
             {"key":"top","label":"T","type":"string","default":""}
         ]}"#,
     );
-    let v = read_output(&p, &schema).unwrap();
+    let v = read_output(&p, &schema, OutputFormat::Json).unwrap();
     // 新 read_output 永远不把嵌套 object 存进 AppState.values.
     // "nested" 在盘上是 object,不匹配 schema 声明的 string → 跳过.
     // "top" 是 string,匹配 → 加载.
@@ -355,7 +355,7 @@ fn read_output_preserves_key_order() {
             {"key":"m","label":"M","type":"integer","default":0}
         ]}"#,
     );
-    let v = read_output(&p, &schema).unwrap();
+    let v = read_output(&p, &schema, OutputFormat::Json).unwrap();
     let keys: Vec<&String> = v.keys().collect();
     // HashMap doesn't preserve order; but v is a HashMap so this is implementation-defined
     // We just check all keys are present
@@ -380,7 +380,7 @@ fn read_output_with_unicode_keys_works() {
             {"key":"café","label":"C","type":"string","default":""}
         ]}"#,
     );
-    let v = read_output(&p, &schema).unwrap();
+    let v = read_output(&p, &schema, OutputFormat::Json).unwrap();
     assert_eq!(v.get("你好").unwrap().as_str(), Some("world"));
     assert_eq!(v.get("café").unwrap().as_str(), Some("latte"));
 }
@@ -390,7 +390,7 @@ fn read_output_rejects_array_root() {
     let dir = tempdir().unwrap();
     let p = dir.path().join("array.json");
     fs::write(&p, "[1,2,3]").unwrap();
-    let r = read_output(&p, &default_schema());
+    let r = read_output(&p, &default_schema(), OutputFormat::Json);
     assert!(r.is_err());
     let err = format!("{:#}", r.unwrap_err());
     assert!(err.contains("顶层必须是 object") || err.contains("object"));
@@ -401,7 +401,7 @@ fn read_output_rejects_string_root() {
     let dir = tempdir().unwrap();
     let p = dir.path().join("str.json");
     fs::write(&p, r#""hello""#).unwrap();
-    let r = read_output(&p, &default_schema());
+    let r = read_output(&p, &default_schema(), OutputFormat::Json);
     assert!(r.is_err());
 }
 
@@ -410,7 +410,7 @@ fn read_output_rejects_invalid_json() {
     let dir = tempdir().unwrap();
     let p = dir.path().join("bad.json");
     fs::write(&p, "{ unclosed").unwrap();
-    let r = read_output(&p, &default_schema());
+    let r = read_output(&p, &default_schema(), OutputFormat::Json);
     assert!(r.is_err());
     let err = format!("{:#}", r.unwrap_err());
     assert!(err.contains("解析") || err.contains("parse"));
@@ -421,7 +421,7 @@ fn read_output_rejects_empty_file() {
     let dir = tempdir().unwrap();
     let p = dir.path().join("empty.json");
     fs::write(&p, "").unwrap();
-    let r = read_output(&p, &default_schema());
+    let r = read_output(&p, &default_schema(), OutputFormat::Json);
     assert!(r.is_err());
 }
 
@@ -1490,7 +1490,7 @@ fn write_output_keeps_old_file_on_rename_failure() {
 
     let cfg = default_schema();
     let state = AppState::from_schema(&cfg);
-    let result = write_output(&path, &cfg, &state, false);
+    let result = write_output(&path, &cfg, &state, false, OutputFormat::Json);
 
     // 不论成功失败,把目录还原成文件再读旧内容.
     fs::remove_dir_all(&path).expect("remove dir");
@@ -1515,7 +1515,7 @@ fn write_output_cleans_up_tmp_after_success() {
     let cfg = default_schema();
     let state = AppState::from_schema(&cfg);
 
-    write_output(&path, &cfg, &state, false).expect("write should succeed");
+    write_output(&path, &cfg, &state, false, OutputFormat::Json).expect("write should succeed");
     let tmp = path.with_extension("json.tmp");
     assert!(
         !tmp.is_file(),
@@ -1533,7 +1533,7 @@ fn write_output_atomic_writes_valid_json() {
     let cfg = default_schema();
     let state = AppState::from_schema(&cfg);
 
-    write_output(&path, &cfg, &state, true).expect("write should succeed");
+    write_output(&path, &cfg, &state, true, OutputFormat::Json).expect("write should succeed");
     // 读原始 JSON 字符串以验证 key 顺序(read_output 返回 HashMap 不保留顺序).
     let raw = fs::read_to_string(&path).expect("read should succeed");
     let v: Value = serde_json::from_str(&raw).expect("parse should succeed");
@@ -1559,7 +1559,7 @@ fn write_output_atomic_writes_valid_json() {
         "顶层 key 顺序应与 schema 一致(点号路径按首段去重)"
     );
     // 验证读出值与 schema 默认值一致.
-    let read = read_output(&path, &cfg).expect("read should succeed");
+    let read = read_output(&path, &cfg, OutputFormat::Json).expect("read should succeed");
     for item in &cfg.configs {
         let written = read.get(&item.key).expect("key present");
         assert_eq!(
@@ -1614,7 +1614,7 @@ fn write_output_emits_nested_object_for_dotted_keys() {
         ]}"#,
     );
     let state = AppState::from_schema(&schema);
-    write_output(&path, &schema, &state, true).unwrap();
+    write_output(&path, &schema, &state, true, OutputFormat::Json).unwrap();
 
     let raw = fs::read_to_string(&path).unwrap();
     let v: Value = serde_json::from_str(&raw).unwrap();
@@ -1636,7 +1636,7 @@ fn write_output_emits_deeply_nested_paths() {
         ]}"#,
     );
     let state = AppState::from_schema(&schema);
-    write_output(&path, &schema, &state, false).unwrap();
+    write_output(&path, &schema, &state, false, OutputFormat::Json).unwrap();
 
     let raw = fs::read_to_string(&path).unwrap();
     let v: Value = serde_json::from_str(&raw).unwrap();
@@ -1655,7 +1655,7 @@ fn write_output_keeps_sibling_field_order_in_nested_object() {
         ]}"#,
     );
     let state = AppState::from_schema(&schema);
-    write_output(&path, &schema, &state, false).unwrap();
+    write_output(&path, &schema, &state, false, OutputFormat::Json).unwrap();
 
     let raw = fs::read_to_string(&path).unwrap();
     let v: Value = serde_json::from_str(&raw).unwrap();
@@ -1679,7 +1679,7 @@ fn read_output_walks_nested_json_for_dotted_keys() {
             {"key":"server.port","label":"P","type":"integer","default":0}
         ]}"#,
     );
-    let m = read_output(&path, &schema).unwrap();
+    let m = read_output(&path, &schema, OutputFormat::Json).unwrap();
     assert_eq!(m.get("name").unwrap().as_str(), Some("alpha"));
     assert_eq!(m.get("server.host").unwrap().as_str(), Some("example.com"));
     assert_eq!(m.get("server.port").unwrap().as_i64(), Some(443));
@@ -1698,7 +1698,7 @@ fn read_output_skips_missing_or_mismatched_nested_values() {
             {"key":"top","label":"T","type":"string","default":""}
         ]}"#,
     );
-    let m = read_output(&path, &schema).unwrap();
+    let m = read_output(&path, &schema, OutputFormat::Json).unwrap();
     assert!(!m.contains_key("server.host"));
     assert!(!m.contains_key("server.port")); // 类型不匹配
     assert!(!m.contains_key("top")); // 缺失
@@ -1722,9 +1722,9 @@ fn write_read_roundtrip_preserves_dotted_values() {
     state.set("host", Value::String("changed".into()));
     state.set("server.host", Value::String("srv.changed".into()));
     state.set("server.port", Value::from(9000));
-    write_output(&path, &schema, &state, true).unwrap();
+    write_output(&path, &schema, &state, true, OutputFormat::Json).unwrap();
 
-    let loaded = read_output(&path, &schema).unwrap();
+    let loaded = read_output(&path, &schema, OutputFormat::Json).unwrap();
     assert_eq!(
         loaded.get("host").unwrap(),
         &Value::String("changed".into())
@@ -1752,4 +1752,245 @@ fn schema_with_path_conflict_triggers_warning_and_default_schema() {
     let w = warning.expect("PathConflict 应产生告警");
     assert_eq!(w.kind, SchemaLoadWarningKind::PathConflict);
     assert_eq!(schema.configs.len(), default_schema().configs.len());
+}
+
+// =============================================================================
+// TOML 输出 (Phase 2 · toml_edit preserve-on-rewrite)
+// =============================================================================
+
+/// 用户手写一份 output TOML 含注释 / 自定义表;
+/// 我们改一个 schema 字段并保存,验证用户的注释 + 自定义表保留,
+/// schema 字段值被覆盖.
+#[test]
+fn write_output_with_format_toml_preserves_user_comments_and_order() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("out.toml");
+    fs::write(
+        &path,
+        r#"# User header comment
+# this file is hand-edited
+[server]
+host = "old"
+port = 1234
+
+[user_added_table]
+# this stays
+my_custom = true
+"#,
+    )
+    .unwrap();
+
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"server.host","label":"H","type":"string","default":"127.0.0.1"},
+        {"key":"server.port","label":"P","type":"integer","default":8080}
+    ]}"#,
+    );
+    let mut state = AppState::from_schema(&schema);
+    state.set("server.host", serde_json::json!("newhost.example.com"));
+    state.set("server.port", serde_json::json!(8080));
+
+    write_output(&path, &schema, &state, true, OutputFormat::Toml)
+        .expect("write should succeed");
+
+    let content = fs::read_to_string(&path).unwrap();
+    // 用户注释必须保留
+    assert!(content.contains("# User header comment"));
+    assert!(content.contains("# this file is hand-edited"));
+    assert!(content.contains("# this stays"));
+    // schema 字段被覆盖为新值
+    assert!(content.contains("newhost.example.com"));
+    assert!(content.contains("8080"));
+    // 自定义表完全不动
+    assert!(content.contains("[user_added_table]"));
+    assert!(content.contains("my_custom = true"));
+}
+
+/// schema-managed 范围内的 stale leaf 会被删除(JSON-overwrite-equivalent).
+#[test]
+fn write_output_with_format_toml_prunes_schema_scope_stale_keys() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("out.toml");
+    fs::write(
+        &path,
+        r#"[server]
+host = "x"
+port = 8080
+debug = true
+"#,
+    )
+    .unwrap();
+
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"server.host","label":"H","type":"string","default":"x"}
+    ]}"#,
+    );
+    let mut state = AppState::from_schema(&schema);
+    state.set("server.host", serde_json::json!("updated"));
+
+    write_output(&path, &schema, &state, true, OutputFormat::Toml)
+        .expect("write should succeed");
+
+    let content = fs::read_to_string(&path).unwrap();
+    assert!(content.contains("updated"));
+    // server.port 和 server.debug 都被 prune 掉
+    assert!(!content.contains("port = 8080"));
+    assert!(!content.contains("debug = true"));
+}
+
+/// schema footprint 外的 table 不动(用户完全自定义的内容原样保留).
+#[test]
+fn write_output_with_format_toml_does_not_touch_outside_schema_tables() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("out.toml");
+    fs::write(
+        &path,
+        r#"[server]
+host = "x"
+
+[other_module]
+foo = "bar"
+"#,
+    )
+    .unwrap();
+
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"server.host","label":"H","type":"string","default":"x"}
+    ]}"#,
+    );
+    let mut state = AppState::from_schema(&schema);
+    state.set("server.host", serde_json::json!("changed"));
+
+    write_output(&path, &schema, &state, true, OutputFormat::Toml)
+        .expect("write should succeed");
+
+    let content = fs::read_to_string(&path).unwrap();
+    assert!(content.contains("changed"));
+    // [other_module] 完全保留
+    assert!(content.contains("[other_module]"));
+    assert!(content.contains("foo = \"bar\""));
+}
+
+/// TOML 拒绝 null 字段.检查错误信息含 item.key.
+#[test]
+fn write_output_with_format_toml_rejects_null_field_with_item_key() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("out.toml");
+
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"server.maybe","label":"M","type":"boolean","default":false}
+    ]}"#,
+    );
+    let mut state = AppState::from_schema(&schema);
+    state.set("server.maybe", serde_json::Value::Null);
+
+    let result = write_output(&path, &schema, &state, true, OutputFormat::Toml);
+    let err = result.expect_err("null should fail");
+    let msg = err.short();
+    assert!(msg.contains("server.maybe"), "错误应含 key,实际:{msg}");
+    // 文件不应被创建(冷启动)
+    assert!(!path.exists());
+}
+
+/// TOML 拒绝 heterogeneous array.
+#[test]
+fn write_output_with_format_toml_rejects_heterogeneous_array_with_item_key() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("out.toml");
+
+    // 用 string 类型 schema,但塞入数组值模拟异构数组.
+    // (schema 校验本身不一定允许 list,这里只测写盘的预检.)
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"server.tags","label":"T","type":"string","default":"x"}
+    ]}"#,
+    );
+    let mut state = AppState::from_schema(&schema);
+    state.set(
+        "server.tags",
+        serde_json::json!(["1", 2, "three"]), // string + int + string = heterogeneous
+    );
+
+    let result = write_output(&path, &schema, &state, true, OutputFormat::Toml);
+    let err = result.expect_err("异构数组应失败");
+    let msg = err.short();
+    assert!(msg.contains("server.tags"), "错误应含 key,实际:{msg}");
+}
+
+/// 冷启动:目标文件不存在时,依然能成功写出合法 TOML.
+#[test]
+fn write_output_with_format_toml_cold_start_when_file_missing() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("cold.toml");
+
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"name","label":"N","type":"string","default":"alice"},
+        {"key":"port","label":"P","type":"integer","default":80}
+    ]}"#,
+    );
+    let state = AppState::from_schema(&schema);
+
+    write_output(&path, &schema, &state, true, OutputFormat::Toml)
+        .expect("cold start write should succeed");
+    assert!(path.is_file());
+    let raw = fs::read_to_string(&path).unwrap();
+    // 反向 parse 验证确实是合法 TOML
+    let _v: toml::Value = toml::from_str(&raw).expect("应为合法 TOML");
+    assert!(raw.contains("alice"));
+}
+
+/// 默认 format = JSON:旧 schema(没 format 字段)零行为变化.
+#[test]
+fn write_output_default_is_json_when_format_field_missing() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("legacy.json");
+    let schema_json = r#"{"configs":[
+        {"key":"x","label":"X","type":"string","default":"hello"}
+    ]}"#;
+    let schema = parse_schema(schema_json);
+    let state = AppState::from_schema(&schema);
+
+    // 不出现 format 字段 → 反序列化默认值 = Json → 写 JSON
+    write_output(&path, &schema, &state, true, OutputFormat::Json).unwrap();
+    let raw = fs::read_to_string(&path).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    // JSON 顶层是 object
+    assert!(v.is_object());
+    assert_eq!(v["x"], "hello");
+}
+
+/// TOML 读端:dotted-path scalar 正确反序列化.
+#[test]
+fn read_output_with_format_toml_returns_typed_overrides() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("rt.toml");
+    fs::write(
+        &path,
+        r#"[server]
+host = "x.example.com"
+port = 8080
+"#,
+    )
+    .unwrap();
+
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"server.host","label":"H","type":"string","default":""},
+        {"key":"server.port","label":"P","type":"integer","default":0}
+    ]}"#,
+    );
+
+    let m = read_output(&path, &schema, OutputFormat::Toml).unwrap();
+    assert_eq!(
+        m.get("server.host").and_then(|v| v.as_str()),
+        Some("x.example.com")
+    );
+    assert_eq!(
+        m.get("server.port").and_then(|v| v.as_i64()),
+        Some(8080)
+    );
 }

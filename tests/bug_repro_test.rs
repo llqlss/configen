@@ -67,6 +67,7 @@ use configen::watcher::WatcherEvent;
 use std::fs;
 use std::path::Path;
 use std::time::Instant;
+use configen::schema::OutputFormat;
 
 const BUG1_SCHEMA: &str = r##"{
   "title": "bug1 test",
@@ -112,7 +113,7 @@ fn session_with_schema_and_output(
 ) -> (configen::app::SchemaSession, configen::schema::ConfigSchema) {
     let schema: configen::schema::ConfigSchema = serde_json::from_str(schema_raw).unwrap();
     let output_overrides: std::collections::HashMap<String, serde_json::Value> =
-        configen::io::read_output(output_path, &schema).unwrap_or_default();
+        configen::io::read_output(output_path, &schema, OutputFormat::Json).unwrap_or_default();
     let state = configen::state::AppState::from_schema_with_overrides(&schema, &output_overrides);
     let session = configen::app::SchemaSession {
         schema: schema.clone(),
@@ -301,7 +302,7 @@ fn bug2_schema_example_groups_load_into_state() {
     // 写盘后应包含 group.items 的 key
     use configen::io::write_output;
     let tmp = std::env::temp_dir().join("configen-bug2-e2e.json");
-    write_output(&tmp, &schema, &state, true).expect("write should succeed");
+    write_output(&tmp, &schema, &state, true, OutputFormat::Json).expect("write should succeed");
     let raw = fs::read_to_string(&tmp).expect("read should succeed");
     let v: serde_json::Value = serde_json::from_str(&raw).expect("parse should succeed");
     let obj = v.as_object().expect("object");

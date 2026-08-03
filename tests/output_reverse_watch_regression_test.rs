@@ -22,6 +22,7 @@ use configen::app::{ConfigApp, SchemaSession};
 use configen::io::SchemaSource;
 use configen::state::AppState;
 use tempfile::tempdir;
+use configen::schema::OutputFormat;
 
 // ----- helpers --------------------------------------------------------------
 
@@ -48,7 +49,7 @@ fn build_app_with_output_session(
 ) -> ConfigApp {
     let mut app = ConfigApp::new_for_test();
     let schema: configen::schema::ConfigSchema = serde_json::from_str(schema_json).unwrap();
-    let overrides = configen::io::read_output(output_path, &schema).unwrap_or_default();
+    let overrides = configen::io::read_output(output_path, &schema, OutputFormat::Json).unwrap_or_default();
     let state = AppState::from_schema_with_overrides(&schema, &overrides);
     let session = SchemaSession {
         schema,
