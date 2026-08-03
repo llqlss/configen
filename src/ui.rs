@@ -704,7 +704,11 @@ fn render_slider_widget(ui: &mut Ui, value: &mut f64, item: &ConfigItem) -> egui
 
 /// 渲染 `number_widget = stepper` 的三段 `[-] 数字 [+]` 控件.
 /// `step` 缺省时退化为 1.0;`min` / `max` 都缺省时不限制.
-fn render_stepper_widget(ui: &mut Ui, value: &mut f64, item: &ConfigItem) -> egui::Response {
+fn render_stepper_widget(
+    ui: &mut Ui,
+    value: &mut f64,
+    item: &ConfigItem,
+) -> (egui::Response, bool) {
     let step = item.range_step().unwrap_or(1.0);
     let min = item.range_min();
     let max = item.range_max();
@@ -719,6 +723,7 @@ fn render_stepper_widget(ui: &mut Ui, value: &mut f64, item: &ConfigItem) -> egu
         v
     };
     let mut response: Option<egui::Response> = None;
+    let mut button_changed = false;
     ui.horizontal(|ui| {
         let minus_text = if step >= 1.0 {
             "-".to_string()
@@ -729,7 +734,9 @@ fn render_stepper_widget(ui: &mut Ui, value: &mut f64, item: &ConfigItem) -> egu
             .button(egui::RichText::new(minus_text).strong())
             .clicked()
         {
-            *value = clamp(*value - step);
+            let next = clamp(*value - step);
+            button_changed |= next != *value;
+            *value = next;
         }
         let mut dv = DragValue::new(value);
         dv = dv.speed(step);
@@ -746,10 +753,36 @@ fn render_stepper_widget(ui: &mut Ui, value: &mut f64, item: &ConfigItem) -> egu
             format!("+{:.2}", step)
         };
         if ui.button(egui::RichText::new(plus_text).strong()).clicked() {
-            *value = clamp(*value + step);
+            let next = clamp(*value + step);
+            button_changed |= next != *value;
+            *value = next;
         }
     });
-    response.unwrap_or_else(|| ui.allocate_response(egui::Vec2::ZERO, egui::Sense::hover()))
+    let response =
+        response.unwrap_or_else(|| ui.allocate_response(egui::Vec2::ZERO, egui::Sense::hover()));
+    let changed = button_changed || response.changed();
+    (response, changed)
+}
+
+/// 将 stepper 的局部值写回应用状态。
+/// `changed` 必须同时包含数字框变化和 +/- 按钮变化，不能只依赖 DragValue Response。
+fn commit_stepper_value(
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    item: &ConfigItem,
+    value: f64,
+    integer: bool,
+    changed: bool,
+) {
+    if !changed {
+        return;
+    }
+    let value = if integer {
+        serde_json::json!(value as i64)
+    } else {
+        serde_json::json!(value)
+    };
+    state.set_with_undo(undo_stack, &item.key, value);
 }
 
 /// 在数值控件旁显示 `format` 字段决定的人类可读 hint(如 `(= 5.0 MB)`).
@@ -1006,10 +1039,8 @@ fn render_number(
             attach_reset_menu(&resp, state, undo_stack, item);
         }
         NumberWidget::Stepper => {
-            let resp = render_stepper_widget(ui, &mut f, item);
-            if resp.changed() {
-                state.set_with_undo(undo_stack, &item.key, serde_json::json!(f));
-            }
+            let (resp, changed) = render_stepper_widget(ui, &mut f, item);
+            commit_stepper_value(state, undo_stack, item, f, false, changed);
             attach_reset_menu(&resp, state, undo_stack, item);
         }
     }
@@ -1058,11 +1089,9 @@ fn render_integer(
         }
         NumberWidget::Stepper => {
             let mut f = i as f64;
-            let resp = render_stepper_widget(ui, &mut f, item);
+            let (resp, changed) = render_stepper_widget(ui, &mut f, item);
             let new_i = f as i64;
-            if resp.changed() {
-                state.set_with_undo(undo_stack, &item.key, serde_json::json!(new_i));
-            }
+            commit_stepper_value(state, undo_stack, item, f, true, changed);
             attach_reset_menu(&resp, state, undo_stack, item);
             i = new_i;
         }
@@ -1113,4 +1142,66 @@ fn render_string(
         state.set_with_undo(undo_stack, &item.key, Value::String(s));
     }
     attach_reset_menu(&resp, state, undo_stack, item);
+}
+
+#[cfg(test)]
+mod stepper_tests {
+    use super::*;
+
+    #[test]
+    fn stepper_button_change_is_committed_even_when_drag_response_is_unchanged() {
+        let item = ConfigItem::new(
+            "timeout",
+            "Timeout",
+            ConfigType::Integer,
+            serde_json::json!(5000),
+        );
+        let schema = crate::schema::ConfigSchema {
+            title: None,
+            window: None,
+            output: None,
+            theme: None,
+            ui: None,
+            post_save: None,
+            repaint_interval_ms: None,
+            configs: vec![item.clone()],
+            groups: None,
+            font: None,
+        };
+        let mut state = AppState::from_schema(&schema);
+        let mut undo = UndoStack::new();
+
+        commit_stepper_value(&mut state, &mut undo, &item, 5100.0, true, true);
+
+        assert_eq!(state.get("timeout"), Some(&serde_json::json!(5100)));
+    }
+
+    #[test]
+    fn unchanged_stepper_does_not_create_undo_entry() {
+        let item = ConfigItem::new(
+            "timeout",
+            "Timeout",
+            ConfigType::Integer,
+            serde_json::json!(5000),
+        );
+        let schema = crate::schema::ConfigSchema {
+            title: None,
+            window: None,
+            output: None,
+            theme: None,
+            ui: None,
+            post_save: None,
+            repaint_interval_ms: None,
+            configs: vec![item.clone()],
+            groups: None,
+            font: None,
+        };
+        let mut state = AppState::from_schema(&schema);
+        let mut undo = UndoStack::new();
+
+        commit_stepper_value(&mut state, &mut undo, &item, 5000.0, true, false);
+
+        assert_eq!(state.get("timeout"), Some(&serde_json::json!(5000)));
+        assert!(!undo.can_undo());
+    }
 }
