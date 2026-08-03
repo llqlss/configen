@@ -82,6 +82,19 @@ pub struct SchemaSession {
     pub pending_toast: Option<Toast>,
 }
 
+/// 用户点过 `ItemAction.confirm = true` 按钮后,等待在弹窗里"确认"的请求.
+/// 由 ui 层写入,app 在 `poll_action_confirms` 里搬到 `pending_action_confirms`
+/// 然后由 modal 层渲染.
+#[derive(Debug, Clone)]
+pub struct PendingActionConfirm {
+    pub item_key: String,
+    pub action_idx: usize,
+    /// 在弹窗里展示的提示文本(用户写入的 confirm_message 或默认).
+    pub message: String,
+    /// 按钮 label — 弹窗标题里用,让用户知道点的是哪个按钮.
+    pub action_label: String,
+}
+
 /// Configen 主应用容器.管理 manifest / 多个 session / 顶层的全局 UI 状态.
 pub struct ConfigApp {
     /// 全部声明的 schema(包括未打开的).`legacy_mode = true` 时为空.
@@ -101,6 +114,10 @@ pub struct ConfigApp {
     pub manifest_loaded_path: Option<PathBuf>,
     /// 顶层唯一 toast.任何 session 弹的 toast 都汇入这里(共享冲突时以最新为准).
     pub toast: Option<Toast>,
+    /// 待用户确认的危险 action 队列.每条 (item_key, action_idx, message)
+    /// 都会被 `modals::render_action_confirm` 渲染为独立确认弹窗.
+    /// 用户点"确认" → 调 `run_action`;点"取消" → 直接移除.
+    pub pending_action_confirms: Vec<PendingActionConfirm>,
     /// 帮助弹窗
     pub show_help: bool,
     /// 暗色主题(true = 暗,false = 亮;默认亮色)
@@ -556,16 +573,15 @@ impl ConfigApp {
         };
         // legacy 模式下首 schema 在 start_in_legacy_mode 内部加载,
         // 如果还没解析到 user_font(manifest 不存在 + legacy),这里补一次.
-        if app.user_font.is_none() {
-            if let Some(s) = app.sessions.values().next() {
-                if let Some(f) = s.schema.font.clone() {
-                    app.user_font = Some(f.clone());
-                    app.label_color_fallback = f
-                        .default_color
-                        .as_deref()
-                        .and_then(crate::schema::parse_color);
-                }
-            }
+        if app.user_font.is_none()
+            && let Some(s) = app.sessions.values().next()
+            && let Some(f) = s.schema.font.clone()
+        {
+            app.user_font = Some(f.clone());
+            app.label_color_fallback = f
+                .default_color
+                .as_deref()
+                .and_then(crate::schema::parse_color);
         }
         let _ = label_color_fallback; // 已通过上面 if 分支补全
         timings.total = t_total_start.elapsed();
@@ -634,6 +650,7 @@ impl ConfigApp {
             manifest_warning,
             manifest_loaded_path: Some(loaded_path),
             toast: None,
+            pending_action_confirms: Vec::new(),
             show_help: false,
             dark_theme: false,
             theme_applied: false,
@@ -705,6 +722,7 @@ impl ConfigApp {
             manifest_warning,
             manifest_loaded_path: None,
             toast: None,
+            pending_action_confirms: Vec::new(),
             show_help: false,
             dark_theme,
             theme_applied: false,
@@ -1268,6 +1286,57 @@ impl ConfigApp {
         }
     }
 
+    /// 从 egui memory 读 `ACTION_CONFIRM_KEY` 队列,把 (item_key, action_idx)
+    /// 转成 `PendingActionConfirm` 放到 `self.pending_action_confirms`,
+    /// 之后由 `modals::render_action_confirm` 渲染成弹窗.
+    /// 注意:只在内存里有 pending 时才触碰 state,避免每帧 Vec::new 分配.
+    pub fn poll_action_confirms(&mut self, ctx: &egui::Context) {
+        let id = egui::Id::new(crate::ui::ACTION_CONFIRM_KEY);
+        let has_pending = ctx.memory(|m| {
+            m.data
+                .get_temp::<Vec<(String, usize)>>(id)
+                .is_some_and(|v| !v.is_empty())
+        });
+        if !has_pending {
+            return;
+        }
+        let pending: Vec<(String, usize)> = ctx
+            .memory_mut(|m| m.data.remove_temp(id))
+            .unwrap_or_default();
+        for (item_key, action_idx) in pending {
+            // 找 item + action 拿到 label / message.
+            let mut message: Option<String> = None;
+            let mut action_label: Option<String> = None;
+            'outer: for session in self.sessions.values() {
+                if let Some(item) = session
+                    .schema
+                    .all_items()
+                    .into_iter()
+                    .find(|it| it.key == item_key)
+                    && let Some(actions) = &item.actions
+                    && let Some(action) = actions.get(action_idx)
+                {
+                    action_label = Some(action.label.clone());
+                    message = action
+                        .confirm_message
+                        .clone()
+                        .or_else(|| Some(format!("确认要执行: {} 吗?", action.label)));
+                    break 'outer;
+                }
+            }
+            // 拿不到 (item_key, action_idx) 关联信息时(item 已被删除/重命名),
+            // 静默丢弃;不弹空弹窗.
+            if let (Some(label), Some(msg)) = (action_label, message) {
+                self.pending_action_confirms.push(PendingActionConfirm {
+                    item_key,
+                    action_idx,
+                    message: msg,
+                    action_label: label,
+                });
+            }
+        }
+    }
+
     // =============================================================================
     // Manifest CRUD UI helpers — 由 sidebar.rs 调用
     // =============================================================================
@@ -1450,6 +1519,7 @@ impl ConfigApp {
             manifest_warning: None,
             manifest_loaded_path: None,
             toast: None,
+            pending_action_confirms: Vec::new(),
             show_help: false,
             dark_theme,
             theme_applied: true,
@@ -1537,6 +1607,7 @@ impl eframe::App for ConfigApp {
         });
 
         self.poll_action_clicks(ui.ctx());
+        self.poll_action_confirms(ui.ctx());
         notifications::drain_post_save_summaries(self);
         if let Some(s) = self.active_or_legacy_session_mut() {
             s.flush_if_dirty();
@@ -1546,6 +1617,10 @@ impl eframe::App for ConfigApp {
 
         if self.show_help {
             modals::render_help(self, ui.ctx());
+        }
+        // action confirm 弹窗(危险 action 二次确认)
+        if !self.pending_action_confirms.is_empty() {
+            modals::render_action_confirm(self, ui.ctx());
         }
 
         // schema 加载告警弹窗(任意 session 失败 → 弹一次)

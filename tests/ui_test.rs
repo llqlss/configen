@@ -835,6 +835,8 @@ fn make_action(label: &str) -> configen::schema::ItemAction {
         background: None,
         timeout_ms: None,
         stop_on_error: false,
+        confirm: false,
+        confirm_message: None,
         commands: vec![ShellCommand {
             command: "echo".into(),
             args: vec![],
@@ -1446,10 +1448,10 @@ fn render_item_does_not_render_label_twice() {
         // 数 full.shapes 里所有 TextShape 的 galley 中包含 label 文本的个数.
         let mut count = 0;
         for cs in &full.shapes {
-            if let egui::Shape::Text(ts) = &cs.shape {
-                if ts.galley.text().contains(label) {
-                    count += 1;
-                }
+            if let egui::Shape::Text(ts) = &cs.shape
+                && ts.galley.text().contains(label)
+            {
+                count += 1;
             }
         }
         assert_eq!(
@@ -1780,6 +1782,8 @@ fn build_dummy_action(label: &str) -> configen::schema::ItemAction {
         pending_background: None,
         success_text: None,
         success_background: None,
+        confirm: false,
+        confirm_message: None,
         commands: vec![],
     }
 }
@@ -2183,4 +2187,74 @@ fn render_number_widget_for_number_type_works() {
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
     render_one_frame(&item, &mut state, &mut undo);
+}
+
+// ============================================================================
+// v0.0.15 ItemAction confirm 渲染测试
+// ============================================================================
+
+#[test]
+fn render_action_with_confirm_does_not_panic() {
+    let mut action = build_dummy_action("delete");
+    action.confirm = true;
+    action.confirm_message = Some("确认要删除吗?".into());
+    let mut item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true));
+    item.actions = Some(vec![action]);
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+        font: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
+}
+
+#[test]
+fn render_action_without_confirm_uses_immediate_queue() {
+    // confirm=false 的 action 走 ACTION_CLICK_KEY(立即 enqueue,下一帧执行).
+    let action = build_dummy_action("noop");
+    assert!(!action.confirm, "default confirm = false");
+    let mut item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true));
+    item.actions = Some(vec![action]);
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        configs: vec![item.clone()],
+        groups: None,
+        font: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut undo = configen::state::UndoStack::new();
+    render_one_frame(&item, &mut state, &mut undo);
+}
+
+#[test]
+fn schema_example_demonstrates_action_confirmation() {
+    let schema: configen::schema::ConfigSchema =
+        serde_json::from_str(SCHEMA_EXAMPLE_SOURCE).unwrap();
+    let action = schema
+        .all_items()
+        .into_iter()
+        .flat_map(|item| item.actions.as_deref().unwrap_or_default())
+        .find(|action| action.confirm)
+        .expect("schema.example.json 应至少演示一个 confirm action");
+    assert!(
+        action
+            .confirm_message
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+    );
 }

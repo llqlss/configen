@@ -1230,3 +1230,28 @@ UI 会回到内置默认并弹告警.
 - 任意 widget 切换都不影响 output 文件的值;只影响 UI.
 
 非法值(未知字符串)静默回退到 `drag`.
+
+
+---
+
+## 27. Action 二次确认（`confirm`）
+
+> 新增于 v0.0.15。
+
+删除、重置、部署等命令不应因误点立即执行。为对应的 `actions[]` 项设置 `confirm: true` 后，首次点击只会打开确认弹窗；用户点击“确认执行”才会运行 `commands`，点击“取消”、关闭弹窗则不会执行。
+
+```json
+{
+  "label": "重置",
+  "confirm": true,
+  "confirm_message": "确认重置全部设置吗？未保存的修改将丢失。",
+  "commands": [
+    { "command": "./reset.sh" }
+  ]
+}
+```
+
+- `confirm` 默认 `false`，旧 schema 仍保持点击后立即执行。
+- `confirm_message` 可省略；省略时显示 `确认要执行: <label> 吗?`。
+- 建议提示文本明确说明操作后果，而不只是重复询问“是否确认”。
+- 同一帧产生的多条确认请求使用独立窗口 ID，不会因 action 同名而冲突。

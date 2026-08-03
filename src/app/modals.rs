@@ -187,3 +187,83 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
             });
         });
 }
+
+/// 渲染所有 `pending_action_confirms` 弹窗.
+/// 每条都弹一个独立的 `egui::Window`(多弹窗可同时存在).
+/// 用户点"确认" → 调 `run_action` 并从 pending 移除;
+/// 点"取消" → 直接从 pending 移除.
+pub fn render_action_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
+    if app.pending_action_confirms.is_empty() {
+        return;
+    }
+    // 用一个不变的引用循环里只做"读 + 收集决策",之后一次性 apply 决策.
+    // 避免和 run_action 的 &mut self 冲突.
+    let pending_snapshot: Vec<(usize, String, String, String)> = app
+        .pending_action_confirms
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            (
+                i,
+                p.action_label.clone(),
+                p.message.clone(),
+                p.item_key.clone(),
+            )
+        })
+        .collect();
+    let mut confirmed: Vec<(String, usize)> = Vec::new();
+    let mut cancelled: Vec<usize> = Vec::new();
+    for (i, label, message, item_key) in pending_snapshot {
+        let window_title = format!("确认: {}", label);
+        let mut open = true;
+        egui::Window::new(window_title)
+            .id(egui::Id::new(("action_confirm", &item_key, i)))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.vertical(|ui| {
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new(&message).color(err_color(ui)));
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new("确认后将立即执行 commands.")
+                            .weak()
+                            .small(),
+                    );
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("确认执行").clicked() {
+                            // 找到原 entry 的 (item_key, action_idx)
+                            if let Some(p) = app.pending_action_confirms.get(i) {
+                                confirmed.push((p.item_key.clone(), p.action_idx));
+                            }
+                        }
+                        if ui.button("取消").clicked() {
+                            cancelled.push(i);
+                        }
+                    });
+                });
+            });
+        if !open {
+            // 关闭窗口的 × 按钮也视作取消.
+            cancelled.push(i);
+        }
+    }
+    // 优先处理确认:跑 action,再移除 entry.
+    for (item_key, action_idx) in confirmed {
+        // 先移除 entry,避免 run_action 内 toast 期间模态又触发新的确认.
+        app.pending_action_confirms
+            .retain(|p| !(p.item_key == item_key && p.action_idx == action_idx));
+        app.run_action(&item_key, action_idx);
+    }
+    // 处理取消:按 index 升序移除,避免 shift.
+    cancelled.sort_unstable();
+    cancelled.dedup();
+    for i in cancelled.into_iter().rev() {
+        if i < app.pending_action_confirms.len() {
+            app.pending_action_confirms.remove(i);
+        }
+    }
+}

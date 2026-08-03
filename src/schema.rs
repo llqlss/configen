@@ -623,6 +623,15 @@ pub struct ItemAction {
     /// 全部成功 toast 背景色(hex / named color);None → [DEFAULT_SUCCESS_BACKGROUND]
     #[serde(default)]
     pub success_background: Option<String>,
+    /// 点击后是否弹模态确认框.`true` 时点击不会立即执行,而是弹出 "确认/取消"
+    /// 弹窗;用户点 "确认" 后才真正执行 commands.适合危险操作(删除/重置/部署).
+    /// 默认 false(点击立即执行,与历史行为一致).
+    #[serde(default)]
+    pub confirm: bool,
+    /// 确认弹窗的提示文本.None → "确认要执行: <label> 吗?"
+    /// 推荐用一句话说明这个操作的**后果**,而不是"是否要执行?".
+    #[serde(default)]
+    pub confirm_message: Option<String>,
     pub commands: Vec<ShellCommand>,
 }
 
@@ -3670,10 +3679,7 @@ mod font_config_tests {
         assert_eq!(cfg.family.as_deref(), Some("PingFang SC"));
         assert_eq!(cfg.style, Some(FontStyle::Italic));
         assert_eq!(cfg.weight, Some(600));
-        assert_eq!(
-            cfg.path.as_ref().map(|p| p.as_path()),
-            Some(Path::new("/tmp/font.ttf"))
-        );
+        assert_eq!(cfg.path.as_deref(), Some(Path::new("/tmp/font.ttf")));
         assert_eq!(cfg.default_size, Some(16.0));
         assert_eq!(cfg.default_color.as_deref(), Some("#336699"));
         assert!(!cfg.is_empty());

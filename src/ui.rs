@@ -22,6 +22,10 @@ pub fn current_value(state: &AppState, item: &ConfigItem) -> Value {
 /// 用 `Vec<(String, usize)>` 表示"按下时 item key + action index".
 pub const ACTION_CLICK_KEY: &str = "configen_action_clicks";
 
+/// `render_actions` 在 `ItemAction.confirm = true` 时写入.
+/// 同样的 (item_key, action_idx) 格式,但走"先弹确认框,确认后才执行"路径.
+pub const ACTION_CONFIRM_KEY: &str = "configen_action_confirms";
+
 // ============================================================================
 // 渲染入口
 // ============================================================================
@@ -485,8 +489,11 @@ fn render_actions(ui: &mut Ui, item: &ConfigItem, after_control: bool) {
 
 /// 共享:渲染 actions 按钮(点击后入队),不负责 ui 布局方向.
 /// `actions` 必须非空.
+/// `ItemAction.confirm = true` 时,点击走 `ACTION_CONFIRM_KEY` 队列,等待用户在
+/// 弹窗里点"确认"后才真正执行;`confirm = false` 走 `ACTION_CLICK_KEY` 立即执行.
 fn render_action_buttons(ui: &mut Ui, item: &ConfigItem, actions: &[crate::schema::ItemAction]) {
     let click_id = egui::Id::new(ACTION_CLICK_KEY);
+    let confirm_id = egui::Id::new(ACTION_CONFIRM_KEY);
     for (idx, action) in actions.iter().enumerate() {
         let mut text = RichText::new(&action.label);
         if let Some(sz) = action.size {
@@ -500,14 +507,15 @@ fn render_action_buttons(ui: &mut Ui, item: &ConfigItem, actions: &[crate::schem
             btn = btn.fill(bg);
         }
         if ui.add(btn).clicked() {
-            // 推一条 (item_key, action_idx) 到 egui memory 队列,app 层下一帧消费.
-            // 用 insert_temp(id, ...) 整 Vec 覆盖;多按钮同帧点击会按顺序入队.
+            // 按 confirm 标志分桶:confirm 走慢路径(用户必须再点一次"确认"才执行),
+            // 非 confirm 走快路径(立即 enqueue 下一帧执行).
+            let target_id = if action.confirm { confirm_id } else { click_id };
             let mut pending: Vec<(String, usize)> = ui
                 .ctx()
-                .memory(|m| m.data.get_temp(click_id).unwrap_or_default());
+                .memory(|m| m.data.get_temp(target_id).unwrap_or_default());
             pending.push((item.key.clone(), idx));
             ui.ctx().memory_mut(|m| {
-                m.data.insert_temp(click_id, pending);
+                m.data.insert_temp(target_id, pending);
             });
         }
     }

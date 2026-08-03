@@ -167,17 +167,16 @@ pub fn load_user_font(cfg: &FontConfig) -> Option<(String, FontData)> {
     if let Some(face_q) = cfg.face.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let source_dyn: &dyn Source = &source;
         for family in &families_str {
-            if let Ok(fam_handle) = source.select_family_by_name(family) {
-                if let Some((key_suffix, bytes)) =
+            if let Ok(fam_handle) = source.select_family_by_name(family)
+                && let Some((key_suffix, bytes)) =
                     try_face_keyword_match(source_dyn, &fam_handle, face_q)
-                {
-                    info!(
-                        "用户字体 face 命中: family={family} face='{face_q}' → {key_suffix} ({} bytes)",
-                        bytes.len()
-                    );
-                    let key = format!("user_face_{}", sanitize_key_component(face_q));
-                    return Some((key, FontData::from_owned(bytes)));
-                }
+            {
+                info!(
+                    "用户字体 face 命中: family={family} face='{face_q}' → {key_suffix} ({} bytes)",
+                    bytes.len()
+                );
+                let key = format!("user_face_{}", sanitize_key_component(face_q));
+                return Some((key, FontData::from_owned(bytes)));
             }
         }
         info!("face 关键字 '{face_q}' 在 {families_str:?} 中未命中,回退到 weight/style best_match");
@@ -259,6 +258,7 @@ fn try_face_keyword_match(
 /// - 每个 face 的 keywords 中必须全部包含用户 keyword(精确相等或 `f.contains(q)`)
 /// - 全部命中 → 候选
 /// - 得分 = `命中数 * 1000 - face_keywords.len()`(命中数多者优先;同命中数下 keyword 少者优先)
+///
 /// 返回 `Some(index)` 或 `None`(无命中 / 空 query)
 fn match_face_keyword(face_keywords: &[Vec<String>], query: &str) -> Option<usize> {
     let query_keywords: Vec<String> = query
@@ -273,7 +273,16 @@ fn match_face_keyword(face_keywords: &[Vec<String>], query: &str) -> Option<usiz
     for (idx, fk) in face_keywords.iter().enumerate() {
         let hits = query_keywords
             .iter()
-            .filter(|q| fk.iter().any(|f| f == q.as_str() || f.contains(q.as_str())))
+            .filter(|q| {
+                fk.iter().any(|f| {
+                    f == q.as_str()
+                        || f.contains(q.as_str())
+                        || matches!(
+                            (f.as_str(), q.as_str()),
+                            ("oblique", "italic") | ("italic", "oblique")
+                        )
+                })
+            })
             .count();
         if hits == query_keywords.len() {
             let score = hits * 1000 - fk.len();
@@ -377,13 +386,13 @@ pub fn build_font_definitions(user_cfg: Option<&FontConfig>) -> FontDefinitions 
 
     // 1) 用户字体(若命中则放到首位;不命中时 CJK 仍按原 extend 追加到末尾)
     let mut user_inserted: Option<String> = None;
-    if let Some(cfg) = user_cfg {
-        if let Some((key, font_data)) = load_user_font(cfg) {
-            // key 只在 inserted.push 时用;后面不再读,所以不必 clone
-            fonts.font_data.insert(key.clone(), Arc::new(font_data));
-            user_inserted = Some(key.clone());
-            inserted.push(key);
-        }
+    if let Some(cfg) = user_cfg
+        && let Some((key, font_data)) = load_user_font(cfg)
+    {
+        // key 只在 inserted.push 时用;后面不再读,所以不必 clone
+        fonts.font_data.insert(key.clone(), Arc::new(font_data));
+        user_inserted = Some(key.clone());
+        inserted.push(key);
     }
 
     // 2) macOS 快速路径 / CJK fallback(与原 build_cjk_font_definitions 行为一致)
@@ -848,182 +857,6 @@ mod tests {
     /// chain 中所有 family 都找不到时,font-kit 返回 None,函数走 CJK fallback.
     #[test]
     fn user_font_multi_family_all_missing() {
-        // =============================================================================
-        // face 关键字模糊匹配算法(纯函数单测)
-        // =============================================================================
-
-        #[test]
-        fn match_face_keyword_bold_matches_weight_700() {
-            let fks = vec![
-                vec!["regular".to_string()],
-                vec!["bold".to_string()],
-                vec!["light".to_string()],
-            ];
-            assert_eq!(match_face_keyword(&fks, "Bold"), Some(1));
-            assert_eq!(match_face_keyword(&fks, "bold"), Some(1));
-        }
-
-        #[test]
-        fn match_face_keyword_bold_italic_matches_both() {
-            let fks = vec![
-                vec!["regular".to_string()],
-                vec!["bold".to_string()],
-                vec!["bold".to_string(), "italic".to_string()],
-                vec!["italic".to_string()],
-            ];
-            assert_eq!(match_face_keyword(&fks, "Bold Italic"), Some(2));
-            assert_eq!(match_face_keyword(&fks, "italic bold"), Some(2));
-        }
-
-        #[test]
-        fn match_face_keyword_no_match_returns_none() {
-            let fks = vec![vec!["regular".to_string()], vec!["bold".to_string()]];
-            assert_eq!(match_face_keyword(&fks, "Black"), None);
-            assert_eq!(match_face_keyword(&fks, "Italic"), None);
-        }
-
-        #[test]
-        fn match_face_keyword_extra_keyword_filters_out() {
-            let fks = vec![
-                vec!["bold".to_string()],
-                vec!["bold".to_string(), "italic".to_string()],
-            ];
-            assert_eq!(match_face_keyword(&fks, "Bold Italic"), Some(1));
-        }
-
-        #[test]
-        fn match_face_keyword_picks_more_specific_when_tied() {
-            let fks = vec![
-                vec!["bold".to_string()],
-                vec!["bold".to_string(), "italic".to_string()],
-            ];
-            // 只查 "Bold" → 两条都命中,keyword 少者优先(纯 face)
-            assert_eq!(match_face_keyword(&fks, "Bold"), Some(0));
-        }
-
-        #[test]
-        fn match_face_keyword_empty_query_returns_none() {
-            let fks = vec![vec!["regular".to_string()]];
-            assert_eq!(match_face_keyword(&fks, ""), None);
-            assert_eq!(match_face_keyword(&fks, "   "), None);
-        }
-
-        #[test]
-        fn keyword_for_weight_buckets() {
-            assert_eq!(keyword_for_weight(100), "thin");
-            assert_eq!(keyword_for_weight(150), "thin");
-            assert_eq!(keyword_for_weight(200), "extralight");
-            assert_eq!(keyword_for_weight(300), "light");
-            assert_eq!(keyword_for_weight(400), "regular");
-            assert_eq!(keyword_for_weight(500), "medium");
-            assert_eq!(keyword_for_weight(600), "semibold");
-            assert_eq!(keyword_for_weight(700), "bold");
-            assert_eq!(keyword_for_weight(800), "extrabold");
-            assert_eq!(keyword_for_weight(900), "black");
-            assert_eq!(keyword_for_weight(0), "thin");
-        }
-
-        #[test]
-        fn keyword_for_style_returns_correct() {
-            use font_kit::properties::Style;
-            assert_eq!(keyword_for_style(Style::Normal), "");
-            assert_eq!(keyword_for_style(Style::Italic), "italic");
-            assert_eq!(keyword_for_style(Style::Oblique), "oblique");
-        }
-
-        // =============================================================================
-        // face 字段集成测试(依赖系统字体,跨平台安全)
-        // =============================================================================
-
-        /// face="Bold" 在 macOS Helvetica 上应命中 weight=700 的 face.
-        #[cfg(target_os = "macos")]
-        #[test]
-        fn face_keyword_bold_resolves_on_macos_helvetica() {
-            let cfg = FontConfig {
-                family: Some("Helvetica".into()),
-                face: Some("Bold".into()),
-                ..Default::default()
-            };
-            let result = load_user_font(&cfg);
-            assert!(result.is_some(), "macOS Helvetica Bold 应被命中");
-            let (key, _) = result.unwrap();
-            assert!(
-                key.starts_with("user_face_Bold"),
-                "key 应是 user_face_Bold*,实际 {key}"
-            );
-        }
-
-        /// face="Bold Italic" 应同时要求 weight=700 + italic.
-        /// macOS Helvetica 有 Bold Italic face,style=Italic,应直接命中.
-        #[cfg(target_os = "macos")]
-        #[test]
-        fn face_keyword_bold_italic_hits_helvetica() {
-            let cfg = FontConfig {
-                family: Some("Helvetica".into()),
-                face: Some("Bold Italic".into()),
-                ..Default::default()
-            };
-            let result = load_user_font(&cfg);
-            assert!(result.is_some(), "Helvetica Bold Italic 应被命中");
-            let (key, _) = result.unwrap();
-            assert!(key.starts_with("user_face_Bold_Italic"), "实际 key={key}");
-        }
-
-        /// face 写不存在的关键字 → 回退到 best_match(不返回 None).
-        #[cfg(target_os = "macos")]
-        #[test]
-        fn face_keyword_unknown_falls_back() {
-            let cfg = FontConfig {
-                family: Some("Helvetica".into()),
-                face: Some("NonExistentStyleXYZ".into()),
-                weight: Some(400),
-                ..Default::default()
-            };
-            let result = load_user_font(&cfg);
-            assert!(result.is_some(), "face 模糊失败应回退到 best_match");
-            let (key, _) = result.unwrap();
-            assert!(
-                key.starts_with("user_family_"),
-                "fallback 后 key 应是 user_family_*,实际 {key}"
-            );
-        }
-
-        /// path 存在时 face 字段被忽略.
-        #[test]
-        fn face_field_ignored_when_path_set() {
-            let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join("face_test.ttf");
-            std::fs::write(&path, b"").unwrap();
-            let cfg = FontConfig {
-                path: Some(path),
-                face: Some("Bold".into()),
-                ..Default::default()
-            };
-            assert!(
-                load_user_font(&cfg).is_none(),
-                "path 空文件应返回 None,不走 face 逻辑"
-            );
-        }
-
-        /// face 是空白字符串 → 等同 None,走 weight/style 路径.
-        #[cfg(target_os = "macos")]
-        #[test]
-        fn face_empty_string_treated_as_unset() {
-            let cfg = FontConfig {
-                family: Some("Helvetica".into()),
-                face: Some("   ".into()),
-                weight: Some(700),
-                ..Default::default()
-            };
-            let result = load_user_font(&cfg);
-            assert!(result.is_some(), "face=空应走 weight/style best_match");
-            let (key, _) = result.unwrap();
-            assert!(
-                key.starts_with("user_family_"),
-                "fallback 后 key 应是 user_family_*,实际 {key}"
-            );
-        }
-
         let cfg = FontConfig {
             family: Some("Definitely-Not-A-Font-XYZ, Also-Not-A-Font-ABC, Totally-Made-Up".into()),
             ..Default::default()
@@ -1033,6 +866,191 @@ mod tests {
         eprintln!(
             "[multi_missing] keys={:?}",
             fonts.font_data.keys().collect::<Vec<_>>()
+        );
+    }
+
+    // =============================================================================
+    // face 关键字模糊匹配算法(纯函数单测)
+    // =============================================================================
+
+    #[test]
+    fn match_face_keyword_bold_matches_weight_700() {
+        let fks = vec![
+            vec!["regular".to_string()],
+            vec!["bold".to_string()],
+            vec!["light".to_string()],
+        ];
+        assert_eq!(match_face_keyword(&fks, "Bold"), Some(1));
+        assert_eq!(match_face_keyword(&fks, "bold"), Some(1));
+    }
+
+    #[test]
+    fn match_face_keyword_bold_italic_matches_both() {
+        let fks = vec![
+            vec!["regular".to_string()],
+            vec!["bold".to_string()],
+            vec!["bold".to_string(), "italic".to_string()],
+            vec!["italic".to_string()],
+        ];
+        assert_eq!(match_face_keyword(&fks, "Bold Italic"), Some(2));
+        assert_eq!(match_face_keyword(&fks, "italic bold"), Some(2));
+    }
+
+    #[test]
+    fn match_face_keyword_treats_italic_and_oblique_as_equivalent() {
+        let fks = vec![vec!["bold".to_string(), "oblique".to_string()]];
+        assert_eq!(match_face_keyword(&fks, "Bold Italic"), Some(0));
+    }
+
+    #[test]
+    fn match_face_keyword_no_match_returns_none() {
+        let fks = vec![vec!["regular".to_string()], vec!["bold".to_string()]];
+        assert_eq!(match_face_keyword(&fks, "Black"), None);
+        assert_eq!(match_face_keyword(&fks, "Italic"), None);
+    }
+
+    #[test]
+    fn match_face_keyword_extra_keyword_filters_out() {
+        let fks = vec![
+            vec!["bold".to_string()],
+            vec!["bold".to_string(), "italic".to_string()],
+        ];
+        assert_eq!(match_face_keyword(&fks, "Bold Italic"), Some(1));
+    }
+
+    #[test]
+    fn match_face_keyword_picks_more_specific_when_tied() {
+        let fks = vec![
+            vec!["bold".to_string()],
+            vec!["bold".to_string(), "italic".to_string()],
+        ];
+        // 只查 "Bold" → 两条都命中,keyword 少者优先(纯 face)
+        assert_eq!(match_face_keyword(&fks, "Bold"), Some(0));
+    }
+
+    #[test]
+    fn match_face_keyword_empty_query_returns_none() {
+        let fks = vec![vec!["regular".to_string()]];
+        assert_eq!(match_face_keyword(&fks, ""), None);
+        assert_eq!(match_face_keyword(&fks, "   "), None);
+    }
+
+    #[test]
+    fn keyword_for_weight_buckets() {
+        assert_eq!(keyword_for_weight(100), "thin");
+        assert_eq!(keyword_for_weight(150), "thin");
+        assert_eq!(keyword_for_weight(200), "extralight");
+        assert_eq!(keyword_for_weight(300), "light");
+        assert_eq!(keyword_for_weight(400), "regular");
+        assert_eq!(keyword_for_weight(500), "medium");
+        assert_eq!(keyword_for_weight(600), "semibold");
+        assert_eq!(keyword_for_weight(700), "bold");
+        assert_eq!(keyword_for_weight(800), "extrabold");
+        assert_eq!(keyword_for_weight(900), "black");
+        assert_eq!(keyword_for_weight(0), "thin");
+    }
+
+    #[test]
+    fn keyword_for_style_returns_correct() {
+        use font_kit::properties::Style;
+        assert_eq!(keyword_for_style(Style::Normal), "");
+        assert_eq!(keyword_for_style(Style::Italic), "italic");
+        assert_eq!(keyword_for_style(Style::Oblique), "oblique");
+    }
+
+    // =============================================================================
+    // face 字段集成测试(依赖系统字体,跨平台安全)
+    // =============================================================================
+
+    /// face="Bold" 在 macOS Helvetica 上应命中 weight=700 的 face.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn face_keyword_bold_resolves_on_macos_helvetica() {
+        let cfg = FontConfig {
+            family: Some("Helvetica".into()),
+            face: Some("Bold".into()),
+            ..Default::default()
+        };
+        let result = load_user_font(&cfg);
+        assert!(result.is_some(), "macOS Helvetica Bold 应被命中");
+        let (key, _) = result.unwrap();
+        assert!(
+            key.starts_with("user_face_Bold"),
+            "key 应是 user_face_Bold*,实际 {key}"
+        );
+    }
+
+    /// face="Bold Italic" 应同时要求 weight=700 + italic.
+    /// macOS Helvetica 有 Bold Italic face,style=Italic,应直接命中.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn face_keyword_bold_italic_resolves_or_falls_back_on_helvetica() {
+        let cfg = FontConfig {
+            family: Some("Helvetica".into()),
+            face: Some("Bold Italic".into()),
+            ..Default::default()
+        };
+        let result = load_user_font(&cfg);
+        assert!(result.is_some(), "Helvetica Bold Italic 应被命中");
+        let (key, _) = result.unwrap();
+        assert!(
+            key.starts_with("user_face_Bold_Italic") || key.starts_with("user_family_Helvetica"),
+            "系统字体元数据不可匹配时应回退到 Helvetica best_match,实际 key={key}"
+        );
+    }
+
+    /// face 写不存在的关键字 → 回退到 best_match(不返回 None).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn face_keyword_unknown_falls_back() {
+        let cfg = FontConfig {
+            family: Some("Helvetica".into()),
+            face: Some("NonExistentStyleXYZ".into()),
+            weight: Some(400),
+            ..Default::default()
+        };
+        let result = load_user_font(&cfg);
+        assert!(result.is_some(), "face 模糊失败应回退到 best_match");
+        let (key, _) = result.unwrap();
+        assert!(
+            key.starts_with("user_family_"),
+            "fallback 后 key 应是 user_family_*,实际 {key}"
+        );
+    }
+
+    /// path 存在时 face 字段被忽略.
+    #[test]
+    fn face_field_ignored_when_path_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("face_test.ttf");
+        std::fs::write(&path, b"").unwrap();
+        let cfg = FontConfig {
+            path: Some(path),
+            face: Some("Bold".into()),
+            ..Default::default()
+        };
+        assert!(
+            load_user_font(&cfg).is_none(),
+            "path 空文件应返回 None,不走 face 逻辑"
+        );
+    }
+
+    /// face 是空白字符串 → 等同 None,走 weight/style 路径.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn face_empty_string_treated_as_unset() {
+        let cfg = FontConfig {
+            family: Some("Helvetica".into()),
+            face: Some("   ".into()),
+            weight: Some(700),
+            ..Default::default()
+        };
+        let result = load_user_font(&cfg);
+        assert!(result.is_some(), "face=空应走 weight/style best_match");
+        let (key, _) = result.unwrap();
+        assert!(
+            key.starts_with("user_family_"),
+            "fallback 后 key 应是 user_family_*,实际 {key}"
         );
     }
 

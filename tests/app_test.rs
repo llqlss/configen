@@ -621,3 +621,99 @@ fn default_for_configapp_does_not_touch_fs() {
         "default 应有 legacy session"
     );
 }
+
+// -----------------------------------------------------------------------------
+// v0.0.15 action 二次确认调度
+// -----------------------------------------------------------------------------
+
+#[test]
+fn poll_action_confirms_builds_modal_request_without_running_action() {
+    use configen::app::ConfigApp;
+    use configen::schema::{ItemAction, ShellCommand};
+
+    let mut app = ConfigApp::new_for_test();
+    let session = app.sessions.get_mut("legacy").expect("legacy session");
+    let item = session.schema.configs.first_mut().expect("default item");
+    let item_key = item.key.clone();
+    item.actions = Some(vec![ItemAction {
+        label: "危险重置".into(),
+        size: None,
+        color: None,
+        background: None,
+        timeout_ms: None,
+        stop_on_error: false,
+        pending_text: None,
+        pending_background: None,
+        success_text: None,
+        success_background: None,
+        confirm: true,
+        confirm_message: Some("确认重置吗？".into()),
+        commands: vec![ShellCommand {
+            command: "echo".into(),
+            args: vec![],
+            shell: false,
+        }],
+    }]);
+
+    let ctx = egui::Context::default();
+    let id = egui::Id::new(configen::ui::ACTION_CONFIRM_KEY);
+    ctx.memory_mut(|m| m.data.insert_temp(id, vec![(item_key.clone(), 0usize)]));
+
+    assert!(app.toast.is_none());
+    app.poll_action_confirms(&ctx);
+
+    assert!(app.toast.is_none(), "弹窗确认前不能执行 action");
+    assert_eq!(app.pending_action_confirms.len(), 1);
+    let pending = &app.pending_action_confirms[0];
+    assert_eq!(pending.item_key, item_key);
+    assert_eq!(pending.action_idx, 0);
+    assert_eq!(pending.action_label, "危险重置");
+    assert_eq!(pending.message, "确认重置吗？");
+    assert!(ctx.memory(|m| m.data.get_temp::<Vec<(String, usize)>>(id).is_none()));
+}
+
+#[test]
+fn poll_action_confirms_uses_default_message_and_drops_stale_request() {
+    use configen::app::ConfigApp;
+    use configen::schema::{ItemAction, ShellCommand};
+
+    let mut app = ConfigApp::new_for_test();
+    let session = app.sessions.get_mut("legacy").expect("legacy session");
+    let item = session.schema.configs.first_mut().expect("default item");
+    let item_key = item.key.clone();
+    item.actions = Some(vec![ItemAction {
+        label: "部署".into(),
+        size: None,
+        color: None,
+        background: None,
+        timeout_ms: None,
+        stop_on_error: false,
+        pending_text: None,
+        pending_background: None,
+        success_text: None,
+        success_background: None,
+        confirm: true,
+        confirm_message: None,
+        commands: vec![ShellCommand {
+            command: "echo".into(),
+            args: vec![],
+            shell: false,
+        }],
+    }]);
+
+    let ctx = egui::Context::default();
+    let id = egui::Id::new(configen::ui::ACTION_CONFIRM_KEY);
+    ctx.memory_mut(|m| {
+        m.data.insert_temp(
+            id,
+            vec![(item_key.clone(), 0usize), ("已删除字段".into(), 0usize)],
+        )
+    });
+    app.poll_action_confirms(&ctx);
+
+    assert_eq!(app.pending_action_confirms.len(), 1, "过期请求应静默丢弃");
+    assert_eq!(
+        app.pending_action_confirms[0].message,
+        "确认要执行: 部署 吗?"
+    );
+}
