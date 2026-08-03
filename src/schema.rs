@@ -1141,6 +1141,23 @@ impl<'de> serde::Deserialize<'de> for ReloadPolicy {
     }
 }
 
+/// 输出文件格式(写盘格式).缺省 = Json,完全向后兼容既有 schema.
+///
+/// - `Json`:保持历史行为 — 全量 overwrite 写盘,无注释保留语义.
+/// - `Toml`:走 toml_edit 的 DocumentMut 做 read-modify-write,
+///   保留文件里用户手写的注释 / 空白 / 项顺序 / schema footprint 外的自定义表;
+///   null 字段与 heterogeneous array 拒绝并定位到首个非法 item.key.
+///
+/// 字段值用小写 `"json"` / `"toml"` 字符串;大小写不敏感由 serde 默认行为决定
+/// (大写 / 拼错 → 解析失败 → 走顶层 Parse warning,旧 fallback 路径不变).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum OutputFormat {
+    #[default]
+    Json,
+    Toml,
+}
+
 /// 输出路径 + 保存行为
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct OutputConfig {
@@ -1161,6 +1178,10 @@ pub struct OutputConfig {
     /// 见 [`ReloadPolicy`] 的语义说明.
     #[serde(default)]
     pub reload_policy: ReloadPolicy,
+    /// 输出格式.json / toml.缺省 = Json,与既有行为完全一致.
+    /// 详见 [`OutputFormat`].字段缺省 = Json,旧 schema 反序列化零侵入.
+    #[serde(default)]
+    pub format: OutputFormat,
 }
 
 /// schema 级 UI 显隐开关集合.所有字段缺省 `false`(即"显示"语义).
@@ -1321,6 +1342,7 @@ pub fn default_schema() -> ConfigSchema {
                 save_mode: SaveMode::Auto,
                 auto_save_interval_ms: Some(200),
                 reload_policy: ReloadPolicy::None,
+                format: OutputFormat::Json,
             }),
             theme: Some("light".to_string()),
             font: None,
@@ -2222,6 +2244,7 @@ pub fn validate_output(o: Option<OutputConfig>) -> Option<OutputConfig> {
             save_mode: cfg.save_mode,
             auto_save_interval_ms: Some(interval),
             reload_policy: cfg.reload_policy,
+            format: cfg.format,
         })
     })
 }

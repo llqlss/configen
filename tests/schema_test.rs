@@ -1509,6 +1509,7 @@ fn save_mode_default_is_auto() {
         reload_policy: configen::schema::ReloadPolicy::None,
         save_mode: SaveMode::default(),
         auto_save_interval_ms: None,
+        format: OutputFormat::Json,
     };
     assert_eq!(cfg.save_mode, SaveMode::Auto);
 }
@@ -1562,6 +1563,7 @@ fn auto_save_interval_ms_parses_optional() {
         reload_policy: configen::schema::ReloadPolicy::None,
         save_mode: SaveMode::Auto,
         auto_save_interval_ms: Some(500),
+        format: OutputFormat::Json,
     };
     assert_eq!(effective_auto_save_interval_ms(&cfg), 500);
 }
@@ -1576,6 +1578,7 @@ fn auto_save_interval_ms_none_uses_default() {
         reload_policy: configen::schema::ReloadPolicy::None,
         save_mode: SaveMode::Auto,
         auto_save_interval_ms: None,
+        format: OutputFormat::Json,
     };
     assert_eq!(
         effective_auto_save_interval_ms(&cfg),

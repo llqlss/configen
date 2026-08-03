@@ -35,6 +35,8 @@ indexmap = { version = "2", features = ["serde"] }
 # manifest / schema TOML 读写 (Phase 1).
 # 1.x 在我们用到的 toml::from_str / toml::to_string_pretty 上与 0.8 API 兼容.
 toml = "1.1"
+# TOML 写盘走 toml_edit 的 DocumentMut,保留用户注释/空白/顺序(schema-managed 范围外不动).
+toml_edit = "0.25"
 notify = "8"
 
 [dev-dependencies]

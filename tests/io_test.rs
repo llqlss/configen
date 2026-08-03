@@ -5,7 +5,7 @@ use configen::io::{
     write_output, write_output_from_cfg,
 };
 use configen::schema::{
-    OutputConfig, SaveMode, SchemaLoadWarningKind, default_schema, parse_schema,
+    OutputConfig, OutputFormat, SaveMode, SchemaLoadWarningKind, default_schema, parse_schema,
 };
 use configen::state::AppState;
 use serde_json::Value;
@@ -98,6 +98,7 @@ fn write_output_from_cfg_works() {
         reload_policy: configen::schema::ReloadPolicy::None,
         save_mode: SaveMode::Auto,
         auto_save_interval_ms: Some(150),
+        format: OutputFormat::Json,
     };
     let schema = parse_schema(
         r#"{"configs":[
