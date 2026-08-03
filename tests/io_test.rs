@@ -1245,6 +1245,8 @@ fn item_action_post_save_returns_enabled_post_save_config() {
         background: None,
         timeout_ms: Some(15000),
         stop_on_error: true,
+        confirm: false,
+        confirm_message: None,
         commands: vec![ShellCommand {
             command: "echo".into(),
             args: vec!["hi".into()],
@@ -1276,6 +1278,8 @@ fn item_action_post_save_clamps_timeout_to_default_when_missing() {
         background: None,
         timeout_ms: None,
         stop_on_error: false,
+        confirm: false,
+        confirm_message: None,
         commands: vec![ShellCommand {
             command: "echo".into(),
             args: vec![],

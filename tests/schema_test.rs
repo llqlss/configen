@@ -2016,6 +2016,8 @@ fn item_action_with_actions_builder_round_trip() {
             background: None,
             timeout_ms: None,
             stop_on_error: false,
+            confirm: false,
+            confirm_message: None,
             commands: vec![ShellCommand {
                 command: "echo".into(),
                 args: vec![],
@@ -2083,6 +2085,8 @@ fn validate_actions_drops_all_invalid_then_returns_none() {
             background: None,
             timeout_ms: None,
             stop_on_error: false,
+            confirm: false,
+            confirm_message: None,
             commands: vec![],
             pending_text: None,
             pending_background: None,
@@ -2096,6 +2100,8 @@ fn validate_actions_drops_all_invalid_then_returns_none() {
             background: None,
             timeout_ms: None,
             stop_on_error: false,
+            confirm: false,
+            confirm_message: None,
             commands: vec![ShellCommand {
                 command: "".into(),
                 args: vec![],
@@ -2121,6 +2127,8 @@ fn validate_actions_trims_label_whitespace() {
         background: None,
         timeout_ms: None,
         stop_on_error: false,
+        confirm: false,
+        confirm_message: None,
         commands: vec![ShellCommand {
             command: "echo".into(),
             args: vec![],
@@ -2146,6 +2154,8 @@ fn effective_item_action_timeout_clamps_to_min_one() {
         background: None,
         timeout_ms: ms,
         stop_on_error: false,
+        confirm: false,
+        confirm_message: None,
         commands: vec![ShellCommand {
             command: "x".into(),
             args: vec![],
@@ -2183,6 +2193,8 @@ fn item_action_effective_pending_text_defaults() {
         pending_background: None,
         success_text: None,
         success_background: None,
+        confirm: false,
+        confirm_message: None,
         commands: vec![],
     };
     assert_eq!(effective_pending_text(&mk(None)), "正在执行: upload");
@@ -2205,6 +2217,8 @@ fn item_action_effective_success_text_defaults() {
         pending_background: None,
         success_text: st.map(String::from),
         success_background: None,
+        confirm: false,
+        confirm_message: None,
         commands: vec![],
     };
     assert_eq!(effective_success_text(&mk(None)), "已完成: upload");
@@ -2226,6 +2240,8 @@ fn item_action_effective_pending_background_defaults() {
         pending_background: bg.map(String::from),
         success_text: None,
         success_background: None,
+        confirm: false,
+        confirm_message: None,
         commands: vec![],
     };
     assert_eq!(
@@ -2260,6 +2276,8 @@ fn item_action_effective_success_background_defaults() {
         pending_background: None,
         success_text: None,
         success_background: bg.map(String::from),
+        confirm: false,
+        confirm_message: None,
         commands: vec![],
     };
     assert_eq!(
@@ -2685,7 +2703,7 @@ fn number_format_display_raw_strips_trailing_zeros() {
         number_format_display(42.123456789, NumberFormat::Raw),
         "42.123457"
     );
-    assert_eq!(number_format_display(-3.14, NumberFormat::Raw), "-3.14");
+    assert_eq!(number_format_display(-3.125, NumberFormat::Raw), "-3.125");
 }
 
 // ============================================================================
@@ -2903,4 +2921,38 @@ fn number_widget_as_str_round_trip() {
     assert_eq!(NumberWidget::Drag.as_str(), "drag");
     assert_eq!(NumberWidget::Slider.as_str(), "slider");
     assert_eq!(NumberWidget::Stepper.as_str(), "stepper");
+}
+
+// ============================================================================
+// v0.0.15 ItemAction confirm 字段
+// ============================================================================
+
+#[test]
+fn deserializes_action_confirm_field_with_default_false() {
+    let raw = "{\"configs\":[{\"key\":\"k\",\"label\":\"K\",\"type\":\"boolean\",\"default\":true,\"actions\":[{\"label\":\"x\",\"commands\":[{\"command\":\"echo\"}]}]}]}";
+    let s = parse_schema(raw);
+    let actions = s.configs[0].actions.as_ref().expect("actions 缺失");
+    assert!(!actions[0].confirm);
+    assert_eq!(actions[0].confirm_message, None);
+}
+
+#[test]
+fn deserializes_action_confirm_field_explicit() {
+    let raw = "{\"configs\":[{\"key\":\"k\",\"label\":\"K\",\"type\":\"boolean\",\"default\":true,\"actions\":[{\"label\":\"delete\",\"commands\":[{\"command\":\"rm\"}],\"confirm\":true,\"confirm_message\":\"确认删除?\"}]}]}";
+    let s = parse_schema(raw);
+    let actions = s.configs[0].actions.as_ref().expect("actions 缺失");
+    let action = &actions[0];
+    assert!(action.confirm);
+    assert_eq!(action.confirm_message.as_deref(), Some("确认删除?"));
+}
+
+#[test]
+fn old_schema_without_confirm_still_works() {
+    // 老 schema 完全没声明 confirm / confirm_message 字段 → 默认 false / None
+    let raw = "{\"configs\":[{\"key\":\"k\",\"label\":\"K\",\"type\":\"boolean\",\"default\":true,\"actions\":[{\"label\":\"old\",\"commands\":[{\"command\":\"echo\"}]}]}]}";
+    let s = parse_schema(raw);
+    let actions = s.configs[0].actions.as_ref().expect("actions 缺失");
+    let action = &actions[0];
+    assert!(!action.confirm);
+    assert_eq!(action.confirm_message, None);
 }

@@ -30,6 +30,7 @@
 - **新增** v0.0.12:数值字段 `format` (`raw` / `hex` / `bytes` / `si_bytes` / `duration_seconds` / `duration_ms` / `percentage` / `seconds`),UI 上 DragValue 旁边显示人类可读 hint(如 `5 MB`、`1h30m15s`),**不影响输出文件的值**
 - **新增** v0.0.13:`ConfigItem.show_when` 条件显示字段.语法支持单条件 `{key,equals}` / AND `{all:[..]}` / OR `{any:[..]}`.条件不满足时整段消失(state 中值仍保留).
 - **新增** v0.0.14:数值字段 `number_widget` (`drag` / `slider` / `stepper`).`slider` 走 egui::Slider 需配 min/max;`stepper` 是 `[-] 数字 [+]` 自定义三段;`drag` 是历史默认 DragValue.
+- **新增** v0.0.15:`ItemAction.confirm` / `confirm_message` 危险命令二次确认。点击后先显示居中确认弹窗，只有用户明确确认后才执行；默认关闭，保持旧 schema 行为。
 
 - **9 种 preset** 快速样式:
   - `card` / `flat` / `underlined` / `bordered` / `minimal`
