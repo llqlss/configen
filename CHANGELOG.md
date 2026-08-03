@@ -114,6 +114,8 @@
 
 ### Fixed (修复)
 
+- **Stepper 按钮 BUG**:`number_widget: "stepper"` 的 `+` / `-` 按钮只修改了局部值，却因错误依赖中间 `DragValue` 的 `Response.changed()` 而未写回 `AppState`。现已显式合并按钮与数字框的变化状态，点击后按 `step` 正确更新并进入 undo 历史。
+
 - **UI BUG1**:鼠标悬停带 `hover_background` / `hover_border_color` 的字段时,整个
   字段被暖黄色覆盖,内部 label / checkbox / description 等控件完全看不清。
   根因:`render_item` 之前用 `painter_at(...)` 在 frame **之外** 重画一层
