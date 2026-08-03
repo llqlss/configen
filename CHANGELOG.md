@@ -7,6 +7,23 @@
 
 ### Added (新功能)
 
+#### manifest / schema 支持 TOML(Phase 1)
+
+- manifest 与 schema 文件现在既能是 JSON 也能是 TOML:`.toml` 扩展名触发 TOML 解析,`.json` / 其它走 JSON。**JSON 优先** 与既存用户行为不变。
+- 自动发现层(`default_manifest_paths` / `locate_legacy_schema`)在每级查找同时 push `.json` 与 `.toml`,JSON 排在前。
+- 显式 `CONFIGEN_MANIFEST=...toml` / `CONFIGEN_SCHEMA=...toml` 环境变量按其自身扩展名解析。
+- 新增 `src/io.rs::ConfigenFormat` 枚举 + `detect_format(path)` 辅助函数,Phase 2 扩展可直接复用。
+- 新增示例:`examples/manifest.example.toml` 与 `examples/schema.example.toml`(与 JSON 版完全等价,展示注释 / `[table]` 风格优势)。
+
+#### Dependencies
+
+- **新增** `toml = "1.1"`(1.x 当前稳定 1.1.4;1.x 在本计划用到的 `toml::from_str` / `toml::to_string_pretty` 与 0.8 API 兼容)
+- 其它依赖 Phase 1 **不**做升级,留待独立 "deps refresh" PR
+
+
+
+### Added (新功能)
+
 #### UI 样式定制(详细见 [`docs/style-guide.md`](docs/style-guide.md))
 
 - **ConfigItem 新增 20 个可选样式字段**(全部向后兼容):

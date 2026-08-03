@@ -153,6 +153,27 @@ Configen 把"找不到 schema"和"找到但读不出来"区别对待,UI 上能�
 
 运行 Configen → 左侧点 `+` → 选择 `~/configen/manifest.example.json` → 立即获得多 schema 工作区。
 
+
+## 支持的格式
+
+| 文件 | 支持的输入格式 | 支持的输出格式 | 默认 |
+|------|--------------|--------------|------|
+| `manifest` (含 `manifest.json` / `manifest.toml`) | JSON, TOML | JSON, TOML | 按扩展名 |
+| `schema` (含 `schema.json` / `schema.toml`) | JSON, TOML | 不写盘 | 按扩展名 |
+| `output` (用户编辑的配置文件) | JSON (Phase 2 将加入 TOML) | JSON | JSON |
+
+### 关键规则
+
+- **JSON 优先**：同目录下同时存在 `manifest.json` 与 `manifest.toml`(或 `schema.json` 与 `schema.toml`)时,JSON 胜出 — 既存用户零行为变化。迁移到 TOML 的步骤是先删/重命名旧 `.json`,再启用 `.toml` 版本。
+- 显式 `CONFIGEN_MANIFEST` / `CONFIGEN_SCHEMA` 环境变量按其自身的扩展名解析,**不**参与"JSON 优先"回退。
+- 任何不可识别 / 缺扩展名的路径一律按 JSON 处理,最大化向后兼容。
+- Output 文件目前**只**写 JSON,Phase 2 才会引入 TOML 选项。
+
+### 范例(与 JSON 完全等价)
+
+- [`examples/manifest.example.toml`](examples/manifest.example.toml)
+- [`examples/schema.example.toml`](examples/schema.example.toml)
+
 ## Schema 示例
 
 仓库中的 [`schema.example.json`](schema.example.json) 覆盖全部字段类型/UI 属性/保存策略和 post_save 执行模式.下面是精简结构:
