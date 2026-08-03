@@ -239,16 +239,16 @@ fn bug1_real_external_modification_still_triggers_toast() {
     let _ = mtime_before_external; // 仅用于表明 mtime 是变化的起点
 }
 
-// 端到端测试:schema.example.json 中 groups 内的 server.host / server.port 应能正确加载.
-// 直接用仓库根目录的 schema.example.json 来验证 BUG2 修复.
+// 端到端测试:examples/schema.example.json 中 groups 内的 server.host / server.port 应能正确加载.
+// 直接用仓库根目录的 examples/schema.example.json 来验证 BUG2 修复.
 
 #[test]
 fn bug2_schema_example_groups_load_into_state() {
     use std::fs;
     let schema_raw = fs::read_to_string(
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("schema.example.json"),
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/schema.example.json"),
     )
-    .expect("schema.example.json 应存在");
+    .expect("examples/schema.example.json 应存在");
     let schema = parse_schema(&schema_raw);
     let state = AppState::from_schema(&schema);
 

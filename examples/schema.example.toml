@@ -1,0 +1,366 @@
+# configen schema 的 TOML 写法.与 schema.example.json **逐字段等价** —
+# 测试会校验两个文件解析结果完全一致(详见 tests/schema_test.rs)。
+#
+# TOML 写法相对 JSON 的优势:
+#   - 注释解释每个字段的语义,review 时不用查文档
+#   - [[table]] / [table] 分块视觉对齐,大 schema 仍可一目了然
+#   - [parent.child] 形式的 nested table,padding/margin 等元组在 TOML 用
+#     inline 数组写最直观
+#   - 同时支持 inline table `{ key = "...", equals = true }`,对应 JSON 内嵌对象
+#
+# Phase 1 规则提醒:
+#   - 文件扩展名必须是 .toml,configen 才会走 TOML 解析
+#   - 与 schema.json 共存时,JSON 优先
+#   - 顶层字段缺失等价于 JSON 的字段缺失,行为与同名字段缺省的 JSON 完全等价
+#
+# 重要 TOML 写法注意:
+#   - [[a.b]] array-of-tables 之后,任何不重新打头表名的顶层字段都会被吞进
+#     最后一个 [[a.b]] 项.因此 `repaint_interval_ms = 1000` 必须放在
+#     [post_save] / [[post_save.commands]] 之前,而不是像 JSON 那样文件末尾。
+
+title = "Configen 示例配置"
+theme = "light"
+
+# === 顶层 repaint_interval_ms(必须放在任何 [table] / [[a.b]] 之前) ===
+# 固定心跳(ms);用于状态栏时钟 / 后台 polling / 简单动画场景.
+#
+# TOML 摆放陷阱:在 [ui] 这种表头之后的字段,会被收纳进 [ui],而不是回到 root。
+# array-of-tables [[a.b]] 之后任何字段都会被吞进最后一个 [[a.b]] 项(TOML 1.0
+# 没有空 `[]` 复位机制,只有 1.1+ 支持)。
+# 因此这个 root 字段放在文件顶部、和 title/theme 同一层最稳。
+
+repaint_interval_ms = 1000
+
+# === 顶层 [window] / [output] / [font] / [ui] table ===
+
+[window]
+width = 1000
+height = 800
+
+[output]
+path = "~/.config/configen/example-output.json"
+create_parents = true
+save_mode = "auto"
+auto_save_interval_ms = 200
+reload_policy = "on_change"
+
+[font]
+family = "PingFang SC, Helvetica Neue, Helvetica, Arial, sans-serif"
+style = "normal"
+weight = 400
+default_size = 14.0
+default_color = "#333333"
+face = "Regular"
+
+[ui]
+hide_open_button = false
+hide_schema_path = false
+hide_output_path = false
+hide_show_in_finder_button = false
+hide_menu_bar = false
+
+# === 顶层 configs[[]] ===
+# 每一项是一个 ConfigItem(数组顺序就是渲染顺序).
+# show_when 等嵌套对象使用 TOML inline table (`{ key = "...", equals = true }`),
+# 对应 JSON 的内嵌 `{ ... }`.
+
+[[configs]]
+key = "enable_logging"
+label = "启用日志"
+type = "boolean"
+default = true
+size = 18.0
+color = "blue"
+emphasis = "strong"
+accent = "#4A90E2"
+accent_width = 4.0
+tooltip = "全局日志开关(强调示例:strong + 左侧蓝色色条)"
+
+[[configs]]
+key = "enable_experimental_timeouts"
+label = "启用实验性超时控制"
+type = "boolean"
+default = false
+description = "开启后,下方 \"请求超时(毫秒)\" 字段才会出现."
+
+# string_enum 用 inline 数组表示 options.
+[[configs]]
+key = "log_level"
+label = "日志级别"
+type = "string_enum"
+default = "info"
+size = 16.0
+color = "#4A90E2"
+options = ["debug", "info", "warn", "error"]
+accent = "#82B4E6"
+preset = "card"
+choices_style = "radio"
+
+# actions 是 array-of-tables;内部 commands 再开一维.
+[[configs.actions]]
+label = "show"
+size = 13.0
+color = "#0066CC"
+background = "#E6F2FF"
+pending_text = "正在记录..."
+pending_background = "#82B4E6"
+success_text = "已记录"
+success_background = "#4FA85F"
+timeout_ms = 5000
+stop_on_error = false
+
+[[configs.actions.commands]]
+command = "printf '%s\\n' 'log_level changed; output at ${output_path}' >> ~/.configen/example.log"
+shell = true
+
+[[configs]]
+key = "ui.volume"
+label = "主音量"
+type = "integer"
+default = 70
+min = 0
+max = 100
+step = 5
+number_widget = "slider"
+format = "percentage"
+description = "slider 控件 + percentage 格式提示,UI 上拖动条 + \"= 70%\" 提示."
+
+[[configs]]
+key = "max_connections"
+label = "最大连接数"
+type = "integer"
+default = 100
+color = "green"
+emphasis = "weak"
+preset = "minimal"
+
+[[configs]]
+key = "timeout_secs"
+label = "超时(秒)"
+type = "number"
+default = 30.5
+color = "orange"
+
+[[configs]]
+key = "api_token"
+label = "API Token"
+type = "string"
+default = ""
+text_width = 640.0
+color = "gray"
+tooltip = "复制后请妥善保管"
+placeholder = "sk-xxxxxxxxxxxxxxxx"
+pattern = "^sk-[A-Za-z0-9_-]+$"
+
+[[configs]]
+key = "custom_template"
+label = "自定义模板"
+type = "string"
+default = ""
+text_width = 640.0
+multiline_rows = 8
+preset = "underlined"
+
+[[configs]]
+key = "deprecated_legacy_flag"
+label = "[已弃用] 旧版兼容开关"
+type = "boolean"
+default = false
+hidden = true
+tooltip = "仅在迁移期使用,新部署可忽略"
+
+[[configs]]
+key = "maintenance_mode"
+label = "维护模式(只读):开启后所有用户操作都将暂停,直至重启进程"
+type = "boolean"
+default = false
+disabled = true
+accent = "#999999"
+tooltip = "需要重启进程才能切换"
+multiline_label = true
+
+[[configs]]
+key = "experimental.cache_size_mb"
+label = "缓存大小(MB)"
+type = "integer"
+default = 64
+min = 32
+max = 1024
+step = 32
+prefix = "[实验]"
+suffix = "(重启生效)"
+description = "较大的缓存能减少 I/O,但会占用更多内存;建议 32-256 MB."
+divider = "above"
+preset = "pill"
+format = "bytes"
+
+# show_when 是 nested object — TOML 用 inline table 表达:
+[[configs]]
+key = "experimental.timeout_ms"
+label = "请求超时(毫秒)"
+type = "integer"
+default = 5000
+format = "duration_ms"
+min = 100
+max = 60000
+step = 100
+description = "拖动时旁边会显示 `5.000s` 这样的人类可读 hint."
+number_widget = "stepper"
+show_when = { key = "enable_experimental_timeouts", equals = true }
+
+[[configs]]
+key = "experimental.bypass_cache"
+label = "跳过缓存(实验)"
+type = "boolean"
+default = false
+accent = "#E69500"
+accent_position = "top"
+accent_width = 2.0
+preset = "card"
+background = "#FFFFFF"
+hover_background = "#FFF4E0"
+hover_border_color = "#E69500"
+border_width = 1.0
+border_color = "#E0E0E0"
+description = "鼠标悬停时整个字段从白色变为暖黄色,边框同步切换为强调色;色条在顶部,色条宽度 2px."
+
+[[configs]]
+key = "experimental.advanced_format"
+label = "高级输出格式"
+type = "string_enum"
+default = "json"
+options = ["json", "yaml", "toml", "msgpack"]
+prefix = "[!]"
+prefix_color = "#E69500"
+prefix_size = 11.0
+suffix = "(实验)"
+suffix_color = "#888888"
+suffix_size = 11.0
+description = "切换后下次保存生效.可在 description 等辅助文本上独立设置颜色和字号."
+description_color = "#336699"
+description_size = 11.0
+actions_align = "left"
+divider_style = "dashed"
+divider_width = 1.0
+divider_color = "#E69500"
+
+[[configs.actions]]
+label = "reset"
+size = 12.0
+color = "#888888"
+background = "#F8F8F8"
+confirm = true
+confirm_message = "确认重置高级输出格式吗?此操作会立即执行重置命令."
+
+[[configs.actions.commands]]
+command = "echo"
+args = ["reset to ${output_path}"]
+
+[[configs]]
+key = "experimental.accent_demo"
+label = "重点字段示例(accented preset)"
+type = "boolean"
+default = true
+preset = "accented"
+accent = "#E69500"
+description = "本字段用 preset=\"accented\" 一行快速获得「浅色卡片 + 左侧重点色条」效果."
+divider_style = "thick"
+divider_color = "#E69500"
+
+# === 顶层 groups[[]] ===
+# group 把若干 ConfigItem 折叠成可样式化的容器.
+# padding/margin 是固定元组,用 inline 数组写最直观.
+# group.items[[]] 是 nested array-of-tables,等价于 JSON 的 items[] 数组.
+
+[[groups]]
+key = "server"
+label = "服务器连接"
+description = "客户端与服务器之间的网络设置"
+default_open = true
+collapsible = true
+preset = "card"
+background = "#F8FBFF"
+border_color = "#C8DCEC"
+border_width = 1.0
+radius = 6.0
+padding = [12, 8, 12, 8]
+margin = [6, 6]
+
+[[groups.items]]
+key = "server.host"
+label = "服务器地址"
+type = "string"
+default = "127.0.0.1"
+
+[[groups.items]]
+key = "server.port"
+label = "服务器端口"
+type = "integer"
+default = 8080
+accent = "#E69500"
+
+[[groups]]
+key = "tls"
+label = "TLS 安全选项"
+description = "留空证书路径 = 不启用 TLS"
+default_open = false
+collapsible = true
+accent = "#C83232"
+accent_width = 4.0
+
+[[groups.items]]
+key = "network.tls.enabled"
+label = "启用 TLS"
+type = "boolean"
+default = true
+emphasis = "strong"
+
+[[groups.items]]
+key = "network.tls.cert_path"
+label = "证书路径"
+type = "string"
+default = "~/.config/configen/cert.pem"
+text_width = 480.0
+
+[[groups.items]]
+key = "network.tls.verify"
+label = "校验证书"
+type = "boolean"
+default = true
+
+[[groups]]
+key = "experimental"
+label = "实验性功能"
+description = "下列选项可能在未来版本调整或移除"
+default_open = true
+collapsible = false
+preset = "minimal"
+margin = [8, 8]
+empty_message = "该模块暂无配置项"
+# empty group 必须显式写 `items = []`(ConfigGroup.items 不是 Optional)
+items = []
+
+# === 顶层 [post_save] table ===
+# 顺序执行 commands;任一失败后由 stop_on_error 决定是否继续.
+# commands 同时支持直接传 shell 字符串 (shell = true) 或 args 数组.
+
+[post_save]
+enabled = false
+timeout_ms = 30000
+stop_on_error = false
+
+[[post_save.commands]]
+command = "echo"
+args = ["config saved to ${output_path}"]
+
+[[post_save.commands]]
+command = "/usr/bin/osascript"
+args = ["-e", "display notification \"Config saved\" with title \"Configen\""]
+
+[[post_save.commands]]
+command = "printf '%s\\n' 'config saved to ${output_path}' >> ~/.configen/save-history.log"
+shell = true
+
+[[post_save.commands]]
+command = "./scripts/reload.sh --config \"${output_path}\" --no-backup"
+shell = true

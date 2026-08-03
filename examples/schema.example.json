@@ -1,8 +1,8 @@
 {
   "title": "Configen 示例配置",
   "window": {
-    "width": 760,
-    "height": 600
+    "width": 1000,
+    "height": 800
   },
   "output": {
     "path": "~/.config/configen/example-output.json",
@@ -117,7 +117,7 @@
       "label": "API Token",
       "type": "string",
       "default": "",
-      "text_width": 480.0,
+      "text_width": 640.0,
       "color": "gray",
       "tooltip": "复制后请妥善保管",
       "placeholder": "sk-xxxxxxxxxxxxxxxx",

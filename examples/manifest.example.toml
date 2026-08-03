@@ -1,0 +1,44 @@
+# manifest 写成 TOML 的范例.与 manifest.example.json 完全等价.
+#
+# 与 JSON 版相比,TOML 可以:
+#   - 加注释解释每个 schema entry 的用途
+#   - 用 [table] 风格替代大括号嵌套,关键字段一目了然
+#   - 对带中文路径的 key 原样书写即可(JSON 需要 \u 转义时更痛苦)
+#
+# Phase 1 规则提醒:
+#   - 文件扩展名必须是 .toml,configen 才会走 TOML 解析
+#   - 与 manifest.json 共存时,JSON 优先 — 要让 TOML 生效请先把同名 .json 删掉
+#   - 显式 CONFIGEN_MANIFEST=/path/to/manifest.toml 可以绕过自动发现
+
+version = 1
+title = "我的工作区"
+theme = "light"
+repaint_interval_ms = 1000
+lock_edits = false
+
+# 与 manifest.example.json 的 schemas 数组一一对应.
+# TOML 的 [[ ]] 表示 array-of-tables,对应 JSON 的 [...] 数组.
+[[schemas]]
+id = "configen-main"
+name = "Configen 主配置"
+path = "~/Library/Application Support/Configen/schema.json"
+
+[[schemas]]
+id = "configen-quick"
+name = "Configen 快速开关"
+path = "~/Library/Application Support/Configen/quick_toggle.json"
+icon = "./icons/toggle.svg"
+
+[[schemas]]
+id = "configen-example"
+name = "Configen 示例"
+path = "./schema.example.json"
+
+# 与 JSON 顶层的 "font" object 等价.
+# 字段顺序不敏感,缺失字段走 default.
+[font]
+family = "PingFang SC, Helvetica Neue, Helvetica, Arial, sans-serif"
+style = "normal"
+weight = 400
+default_size = 14.0
+default_color = "#222222"

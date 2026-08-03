@@ -942,7 +942,7 @@ fn file_menu_no_longer_renders_add_schema_button() {
 // ui 配置块:schema.example.json 必须演示新字段 + 5 字段命名约定
 // ============================================================================
 
-const SCHEMA_EXAMPLE_SOURCE: &str = include_str!("../schema.example.json");
+const SCHEMA_EXAMPLE_SOURCE: &str = include_str!("../examples/schema.example.json");
 
 #[test]
 fn schema_example_demonstrates_ui_block() {
@@ -1019,7 +1019,7 @@ fn schema_no_longer_references_show_open_button() {
 // manifest 覆盖:manifest.example.json 必须演示新字段
 // ============================================================================
 
-const MANIFEST_EXAMPLE_SOURCE: &str = include_str!("../manifest.example.json");
+const MANIFEST_EXAMPLE_SOURCE: &str = include_str!("../examples/manifest.example.json");
 
 #[test]
 fn manifest_example_demonstrates_workspace_overrides() {
