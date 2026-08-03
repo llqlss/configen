@@ -2956,3 +2956,304 @@ fn old_schema_without_confirm_still_works() {
     assert!(!action.confirm);
     assert_eq!(action.confirm_message, None);
 }
+
+// =============================================================================
+// Phase 1 · TOML schema 解析
+// =============================================================================
+
+#[test]
+fn parse_schema_with_warnings_accepts_toml_dotted_keys() {
+    // TOML 的 inline-table + 普通 key 应该正常解析到 ConfigSchema;
+    // 解析路径要带 .toml 扩展名才会触发 TOML dispatcher.
+    let raw = r#"
+title = "TOML 示例"
+[output]
+path = "/tmp/toml-out.json"
+create_parents = true
+
+[[configs]]
+key = "feature.flag"
+label = "功能开关"
+type = "boolean"
+default = true
+
+[[configs]]
+key = "log.level"
+label = "日志级别"
+type = "string_enum"
+default = "info"
+options = ["debug", "info", "warn", "error"]
+"#;
+    let path = std::path::Path::new("/tmp/whatever.toml");
+    let (schema, warnings) = configen::schema::parse_schema_with_warnings(raw, Some(path));
+    assert!(
+        warnings.is_empty(),
+        "合法 TOML 不应产生告警: {warnings:?}"
+    );
+    assert_eq!(schema.title.as_deref(), Some("TOML 示例"));
+    let out = schema.output.expect("output 配置缺失");
+    assert_eq!(out.path.to_str().unwrap(), "/tmp/toml-out.json");
+    assert!(out.create_parents);
+    assert_eq!(schema.configs.len(), 2);
+    assert_eq!(schema.configs[0].key, "feature.flag");
+    assert_eq!(schema.configs[1].key, "log.level");
+    // string_enum options 解析为 String 列表.
+    let opts = schema.configs[1]
+        .options
+        .as_ref()
+        .expect("options 缺失");
+    assert_eq!(opts.len(), 4);
+    assert_eq!(opts[2], "warn");
+}
+
+#[test]
+fn parse_schema_with_warnings_falls_back_to_json_when_path_has_no_extension() {
+    // 不带扩展名的 path 应走 JSON 解析,显式保留旧行为.
+    let raw = r#"{"title":"json","configs":[{"key":"k","label":"K","type":"boolean","default":true}]}"#;
+    let path = std::path::Path::new("/tmp/no_extension");
+    let (schema, warnings) = configen::schema::parse_schema_with_warnings(raw, Some(path));
+    assert!(warnings.is_empty(), "合法 JSON 应无告警");
+    assert_eq!(schema.title.as_deref(), Some("json"));
+    assert_eq!(schema.configs[0].key, "k");
+}
+
+/// Phase 1 集成测试:`examples/schema.example.toml` 必须能用 `parse_schema_with_warnings`
+/// 解析成功(零告警),且解析结果与 `examples/schema.example.json` 等价 —
+/// 任何结构差异都会让两份示例走向不同的 schema,对用户误导.
+///
+/// 关键点:`validate_post_save` 在 `enabled == false` 时返回 `None`,
+/// 因此无论 JSON 还是 TOML,enabled=false 的 post_save 都会被归一为 None.
+#[test]
+fn example_schema_toml_and_json_parse_equivalent() {
+    let toml_path = std::path::Path::new("examples/schema.example.toml");
+    let json_path = std::path::Path::new("examples/schema.example.json");
+
+    let toml_raw =
+        std::fs::read_to_string(toml_path).expect("examples/schema.example.toml 缺失");
+    let json_raw =
+        std::fs::read_to_string(json_path).expect("examples/schema.example.json 缺失");
+
+    let (toml_schema, toml_warnings) =
+        configen::schema::parse_schema_with_warnings(&toml_raw, Some(toml_path));
+    let (json_schema, json_warnings) =
+        configen::schema::parse_schema_with_warnings(&json_raw, Some(json_path));
+
+    assert!(
+        toml_warnings.is_empty(),
+        "examples/schema.example.toml 解析应零告警,实际: {toml_warnings:?}"
+    );
+    assert!(
+        json_warnings.is_empty(),
+        "examples/schema.example.json 解析应零告警,实际: {json_warnings:?}"
+    );
+
+    // === 顶层字段对齐 ===
+    assert_eq!(toml_schema.title, json_schema.title);
+    assert_eq!(toml_schema.theme, json_schema.theme);
+    assert_eq!(toml_schema.window, json_schema.window);
+    assert_eq!(toml_schema.output, json_schema.output);
+    assert_eq!(toml_schema.font, json_schema.font);
+    assert_eq!(toml_schema.ui, json_schema.ui);
+    assert_eq!(toml_schema.repaint_interval_ms, json_schema.repaint_interval_ms);
+    // post_save:enabled=false 时两边都归一为 None,与 `validate_post_save` 行为一致.
+    assert_eq!(toml_schema.post_save.is_some(), json_schema.post_save.is_some());
+
+    // === configs 字段集对齐 ===
+    assert_eq!(
+        toml_schema.configs.len(),
+        json_schema.configs.len(),
+        "configs 数量不一致"
+    );
+    let toml_keys: std::collections::BTreeSet<&str> =
+        toml_schema.configs.iter().map(|c| c.key.as_str()).collect();
+    let json_keys: std::collections::BTreeSet<&str> =
+        json_schema.configs.iter().map(|c| c.key.as_str()).collect();
+    assert_eq!(toml_keys, json_keys, "configs key 集合不一致");
+
+    // === groups 字段集对齐 ===
+    let t_groups = toml_schema.groups.as_ref().expect("groups 必须存在");
+    let j_groups = json_schema.groups.as_ref().expect("groups 必须存在");
+    assert_eq!(t_groups.len(), j_groups.len(), "groups 数量不一致");
+    let t_gkeys: std::collections::BTreeSet<&str> =
+        t_groups.iter().map(|g| g.key.as_str()).collect();
+    let j_gkeys: std::collections::BTreeSet<&str> =
+        j_groups.iter().map(|g| g.key.as_str()).collect();
+    assert_eq!(t_gkeys, j_gkeys, "groups key 集合不一致");
+}
+
+/// 单元测试:TOML 的 [post_save] + [[post_save.commands]] 嵌套结构能正确解析.
+#[test]
+fn toml_post_save_with_commands_parses() {
+    let raw = r#"
+[post_save]
+enabled = true
+timeout_ms = 30000
+stop_on_error = false
+
+[[post_save.commands]]
+command = "echo"
+args = ["hi", "${output_path}"]
+
+[[post_save.commands]]
+command = "/bin/sh"
+shell = false
+"#;
+    let path = std::path::Path::new("/tmp/x.toml");
+    let (schema, warnings) = configen::schema::parse_schema_with_warnings(raw, Some(path));
+    assert!(
+        warnings.is_empty(),
+        "post_save toml 应零告警,实际 {warnings:?}"
+    );
+    let ps = schema.post_save.expect("[post_save] 应产生 Some(PostSaveConfig)");
+    assert!(ps.enabled);
+    assert_eq!(ps.timeout_ms, Some(30000));
+    assert!(!ps.stop_on_error);
+    assert_eq!(ps.commands.len(), 2);
+    assert_eq!(ps.commands[0].command, "echo");
+    assert_eq!(ps.commands[0].args, vec!["hi", "${output_path}"]);
+    assert_eq!(ps.commands[1].command, "/bin/sh");
+    assert!(!ps.commands[1].shell);
+}
+
+/// Debug: dump top-level tables of examples/schema.example.toml via toml::Value.
+#[test]
+#[ignore = "debug-only"]
+fn dump_example_toml_top_level_keys() {
+    let raw = std::fs::read_to_string("examples/schema.example.toml").unwrap();
+    let v: toml::Value = toml::from_str(&raw).expect("raw toml parse");
+    if let Some(t) = v.as_table() {
+        for k in t.keys() {
+            let inner = &t[k];
+            if let Some(sub) = inner.as_table() {
+                println!("[{}] ({} keys): {:?}", k, sub.len(), sub.keys().collect::<Vec<_>>());
+            } else if let Some(arr) = inner.as_array() {
+                println!("[[{k}]] ({} items)", arr.len());
+            } else {
+                println!("{k} = {:?}", inner);
+            }
+        }
+        // 重点:看 post_save 是否被识别成 table
+        let post_save = t.get("post_save");
+        println!("post_save: {post_save:#?}");
+    }
+}
+
+#[test]
+#[ignore = "debug-only"]
+fn deserialize_post_save_from_example_raw() {
+    // Try direct deserialize of the post_save sub-table alone.
+    let raw = std::fs::read_to_string("examples/schema.example.toml").unwrap();
+    let v: toml::Value = toml::from_str(&raw).unwrap();
+    let post_save = v.get("post_save").expect("no post_save in raw Value");
+    println!("post_save value: {post_save:#?}");
+    let parsed: configen::schema::PostSaveConfig =
+        toml::from_str(&toml::to_string(post_save).unwrap()).unwrap();
+    println!("PostSaveConfig = {parsed:#?}");
+}
+
+#[test]
+#[ignore = "debug-only"]
+fn dump_full_parsed_schema() {
+    let raw = std::fs::read_to_string("examples/schema.example.toml").unwrap();
+    let path = std::path::Path::new("examples/schema.example.toml");
+    let (schema, warnings) = configen::schema::parse_schema_with_warnings(&raw, Some(path));
+    println!("warnings: {warnings:?}");
+    println!("title: {:?}", schema.title);
+    println!("theme: {:?}", schema.theme);
+    println!("window: {:?}", schema.window);
+    println!("output: {:?}", schema.output);
+    println!("post_save: {:?}", schema.post_save.is_some());
+    println!("repaint_interval_ms: {:?}", schema.repaint_interval_ms);
+    println!("configs: {}", schema.configs.len());
+    println!("groups: {:?}", schema.groups.as_ref().map(|g| g.len()));
+}
+
+#[test]
+#[ignore = "debug-only"]
+fn deserialize_full_schema_direct() {
+    let raw = std::fs::read_to_string("examples/schema.example.toml").unwrap();
+    let result: std::result::Result<configen::schema::ConfigSchema, toml::de::Error> =
+        toml::from_str(&raw);
+    println!("Ok? {:?}", result.is_ok());
+    match &result {
+        Err(e) => println!("Error: {e}"),
+        Ok(s) => {
+            println!("post_save.is_some = {}", s.post_save.is_some());
+            println!("repaint_interval_ms = {:?}", s.repaint_interval_ms);
+            println!("title = {:?}", s.title);
+        }
+    }
+}
+
+#[test]
+#[ignore = "debug-only"]
+fn dump_toml_root_keys_only() {
+    let raw = std::fs::read_to_string("examples/schema.example.toml").unwrap();
+    let v: toml::Value = toml::from_str(&raw).unwrap();
+    let t = v.as_table().unwrap();
+    let mut keys: Vec<&str> = t.keys().map(|s| s.as_str()).collect();
+    keys.sort();
+    println!("top-level keys: {:?}", keys);
+    if let Some(v) = t.get("repaint_interval_ms") {
+        println!("repaint_interval_ms: {v:?}");
+    } else {
+        println!("repaint_interval_ms: NOT FOUND at top level");
+        for (k, val) in t.iter() {
+            if let Some(sub) = val.as_table() {
+                println!("  under [{k}] has repaint_interval_ms? {}", sub.contains_key("repaint_interval_ms"));
+            } else if let Some(arr) = val.as_array() {
+                println!("  in [[{k}]] of len {}", arr.len());
+                for (i, el) in arr.iter().enumerate() {
+                    if let Some(sub) = el.as_table() {
+                        if sub.contains_key("repaint_interval_ms") {
+                            println!("    arr[{i}].repaint_interval_ms = {:?}", sub.get("repaint_interval_ms"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Phase 1 集成测试:`examples/manifest.example.toml` 与 `examples/manifest.example.json`
+/// 必须产出等价的 Manifest — 任何字段差异都会让示例走向不同的 manifest 行为。
+#[test]
+fn example_manifest_toml_and_json_equivalent() {
+    let toml_path = std::path::Path::new("examples/manifest.example.toml");
+    let json_path = std::path::Path::new("examples/manifest.example.json");
+
+    let toml_raw =
+        std::fs::read_to_string(toml_path).expect("examples/manifest.example.toml 缺失");
+    let json_raw =
+        std::fs::read_to_string(json_path).expect("examples/manifest.example.json 缺失");
+
+    // 用底层 toml/json 反序列化对比产出同一 Manifest.
+    let t: configen::schema::Manifest = toml::from_str(&toml_raw)
+        .expect("examples/manifest.example.toml 反序列化失败");
+    let j: configen::schema::Manifest = serde_json::from_str(&json_raw)
+        .expect("examples/manifest.example.json 反序列化失败");
+
+    // 顶层字段对齐(version / title / theme / lock_edits / repaint_interval_ms)
+    assert_eq!(t.version, j.version, "version 不一致");
+    assert_eq!(t.title, j.title, "title 不一致");
+    assert_eq!(t.theme, j.theme, "theme 不一致");
+    assert_eq!(t.lock_edits, j.lock_edits, "lock_edits 不一致");
+    assert_eq!(
+        t.repaint_interval_ms, j.repaint_interval_ms,
+        "repaint_interval_ms 不一致"
+    );
+    assert_eq!(t.font, j.font, "font 不一致");
+
+    // schemas[] 内容(数量 + 每条 id / name / path / icon)对齐
+    assert_eq!(t.schemas.len(), j.schemas.len(), "schemas 数量不一致");
+    let t_keys: std::collections::BTreeSet<&str> =
+        t.schemas.iter().map(|e| e.id.as_str()).collect();
+    let j_keys: std::collections::BTreeSet<&str> =
+        j.schemas.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(t_keys, j_keys, "schemas id 集合不一致");
+    for (t_e, j_e) in t.schemas.iter().zip(j.schemas.iter()) {
+        assert_eq!(t_e.name, j_e.name);
+        assert_eq!(t_e.path, j_e.path);
+        assert_eq!(t_e.icon, j_e.icon);
+    }
+}
