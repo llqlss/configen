@@ -35,6 +35,7 @@ pub fn render_schema_warning(app: &mut ConfigApp, ctx: &egui::Context) {
         crate::schema::SchemaLoadWarningKind::Parse => "schema 解析失败",
         crate::schema::SchemaLoadWarningKind::Read => "schema 读取失败",
         crate::schema::SchemaLoadWarningKind::PathConflict => "schema 配置路径冲突",
+        crate::schema::SchemaLoadWarningKind::FormatPathMismatch => "output 格式与扩展名不一致",
     };
     let detail = warning.detail.clone();
     let path_display = warning.path.as_ref().map(|p| p.display().to_string());

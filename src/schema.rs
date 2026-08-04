@@ -2293,6 +2293,26 @@ pub fn effective_success_background(a: &ItemAction) -> String {
 /// 校验 OutputConfig;path 必须非空;同时展开 `~`.
 /// - `save_mode` 缺省 → Auto
 /// - `auto_save_interval_ms` None / 0 / 越界 → DEFAULT_AUTO_SAVE_INTERVAL_MS
+/// 检查显式输出格式与路径扩展名是否矛盾。返回提示文本但不改变配置。
+pub fn output_format_path_warning(o: &OutputConfig) -> Option<String> {
+    let extension = o.path.extension().and_then(|s| s.to_str())?;
+    let extension = extension.to_ascii_lowercase();
+    let expected = match o.format {
+        OutputFormat::Json => "json",
+        OutputFormat::Toml => "toml",
+    };
+    if (expected == "json" && extension == "toml") || (expected == "toml" && extension == "json") {
+        Some(format!(
+            "输出格式配置为 {}，但输出路径扩展名为 .{}；实际仍按 {} 处理。",
+            o.format.as_str().to_ascii_uppercase(),
+            extension,
+            o.format.as_str().to_ascii_uppercase()
+        ))
+    } else {
+        None
+    }
+}
+
 pub fn validate_output(o: Option<OutputConfig>) -> Option<OutputConfig> {
     o.and_then(|cfg| {
         if cfg.path.as_os_str().is_empty() {
@@ -2343,6 +2363,8 @@ pub enum SchemaLoadWarningKind {
     /// 配置路径结构冲突(完整路径重复 / 叶子与对象冲突 / 空路径段).
     /// 整个 schema 加载失败,不是单项丢弃.
     PathConflict,
+    /// output.format 与 output.path 扩展名不一致,仅提示不阻止运行.
+    FormatPathMismatch,
     // NotFound 也属于告警的一种,但 io 层选择不弹窗(首次运行正常路径)
 }
 
@@ -2368,11 +2390,11 @@ pub fn parse_schema_with_warnings(
 ) -> (ConfigSchema, Vec<SchemaLoadWarning>) {
     // path 为空或扩展名不是 .toml 时按 JSON 处理.
     let format = match source_path {
-        Some(p) if p
-            .extension()
-            .and_then(|s| s.to_str())
-            .map(|s| s.eq_ignore_ascii_case("toml"))
-            .unwrap_or(false) =>
+        Some(p)
+            if p.extension()
+                .and_then(|s| s.to_str())
+                .map(|s| s.eq_ignore_ascii_case("toml"))
+                .unwrap_or(false) =>
         {
             crate::io::ConfigenFormat::Toml
         }
@@ -2382,8 +2404,9 @@ pub fn parse_schema_with_warnings(
     // 先 dispatch 解析器;失败时统一构造告警并走默认 schema,与原行为一致.
     let parse_result: std::result::Result<ConfigSchema, String> = match format {
         crate::io::ConfigenFormat::Json => serde_json::from_str(raw).map_err(|e| format!("{e}")),
-        crate::io::ConfigenFormat::Toml => toml::from_str::<ConfigSchema>(raw)
-            .map_err(|e| format!("{e}")),
+        crate::io::ConfigenFormat::Toml => {
+            toml::from_str::<ConfigSchema>(raw).map_err(|e| format!("{e}"))
+        }
     };
     let mut schema: ConfigSchema = match parse_result {
         Ok(s) => s,
@@ -2399,6 +2422,7 @@ pub fn parse_schema_with_warnings(
     };
     schema.window = Some(validate_window(schema.window));
     schema.output = validate_output(schema.output);
+    let mut output_format_warning = schema.output.as_ref().and_then(output_format_path_warning);
     schema.post_save = validate_post_save(schema.post_save);
     schema.repaint_interval_ms = validate_repaint_interval(schema.repaint_interval_ms);
     schema.configs.retain(|item| match validate_item(item) {
@@ -2477,7 +2501,16 @@ pub fn parse_schema_with_warnings(
             return (default_schema(), vec![warning]);
         }
     }
-    (schema, Vec::new())
+    let warnings = output_format_warning
+        .take()
+        .map(|detail| SchemaLoadWarning {
+            kind: SchemaLoadWarningKind::FormatPathMismatch,
+            path: source_path.map(|p| p.to_path_buf()),
+            detail,
+        })
+        .into_iter()
+        .collect();
+    (schema, warnings)
 }
 
 /// 校验 key 唯一性
@@ -4024,7 +4057,8 @@ mod default_schema_sync_tests {
 
     fn load_example_schema() -> ConfigSchema {
         // CARGO_MANIFEST_DIR 在 cargo test 时指向当前 crate 的根
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/schema.example.json");
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/schema.example.json");
         let raw = std::fs::read_to_string(&path)
             .unwrap_or_else(|e| panic!("读取 {} 失败: {e}", path.display()));
         parse_schema(&raw)

@@ -3340,3 +3340,61 @@ fn format_label_returns_correct_text_for_each_case() {
         Some("(format: toml)")
     );
 }
+#[test]
+fn output_format_path_mismatch_warns_without_changing_format() {
+    use configen::schema::{OutputFormat, SchemaLoadWarningKind};
+    let (toml_schema, toml_warnings) = parse_schema_with_warnings(
+        r#"{"output":{"path":"out.json","format":"toml"},"configs":[]}"#,
+        Some(std::path::Path::new("schema.json")),
+    );
+    assert_eq!(toml_schema.output.unwrap().format, OutputFormat::Toml);
+    assert_eq!(toml_warnings.len(), 1);
+    assert_eq!(
+        toml_warnings[0].kind,
+        SchemaLoadWarningKind::FormatPathMismatch
+    );
+
+    let (json_schema, json_warnings) = parse_schema_with_warnings(
+        "output = { path = \"out.toml\", format = \"json\" }\nconfigs = []\n",
+        Some(std::path::Path::new("schema.toml")),
+    );
+    assert_eq!(json_schema.output.unwrap().format, OutputFormat::Json);
+    assert_eq!(
+        json_warnings[0].kind,
+        SchemaLoadWarningKind::FormatPathMismatch
+    );
+}
+
+#[test]
+fn output_format_matching_or_unknown_extension_has_no_warning() {
+    for raw in [
+        r#"{"output":{"path":"out.json","format":"json"},"configs":[]}"#,
+        r#"{"output":{"path":"out.toml","format":"toml"},"configs":[]}"#,
+        r#"{"output":{"path":"out.conf","format":"toml"},"configs":[]}"#,
+        r#"{"output":{"path":"out","format":"json"},"configs":[]}"#,
+    ] {
+        let (_, warnings) =
+            parse_schema_with_warnings(raw, Some(std::path::Path::new("schema.json")));
+        assert!(warnings.is_empty(), "不应告警: {raw}: {warnings:?}");
+    }
+}
+
+#[test]
+fn output_format_display_and_as_str_are_stable_lowercase() {
+    use configen::schema::OutputFormat;
+    for (format, expected) in [(OutputFormat::Json, "json"), (OutputFormat::Toml, "toml")] {
+        assert_eq!(format.as_str(), expected);
+        assert_eq!(format.to_string(), expected);
+    }
+}
+
+#[test]
+fn output_format_unknown_value_is_parse_warning() {
+    use configen::schema::SchemaLoadWarningKind;
+    let (_, warnings) = parse_schema_with_warnings(
+        r#"{"output":{"path":"out.conf","format":"yaml"},"configs":[]}"#,
+        Some(std::path::Path::new("schema.json")),
+    );
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].kind, SchemaLoadWarningKind::Parse);
+}
