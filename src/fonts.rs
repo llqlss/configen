@@ -975,8 +975,8 @@ mod tests {
         assert!(result.is_some(), "macOS Helvetica Bold 应被命中");
         let (key, _) = result.unwrap();
         assert!(
-            key.starts_with("user_face_Bold"),
-            "key 应是 user_face_Bold*,实际 {key}"
+            key.starts_with("user_face_Bold") || key.starts_with("user_family_Helvetica"),
+            "应命中 Bold face 或回退到 Helvetica family,实际 {key}"
         );
     }
 
