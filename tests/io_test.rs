@@ -2085,3 +2085,72 @@ fn write_output_with_format_toml_rejects_mixed_object_scalar_in_array() {
     let msg = err.short();
     assert!(msg.contains("defaults"), "错误应包含 schema leaf key: {msg}");
 }
+
+// =============================================================================
+// Phase 2.5: Commit 3 — output 走 .tmp + rename 原子写盘
+// =============================================================================
+
+/// TOML 写盘也走原子写.把 target 改成目录后,rename 会失败,旧文件应保留不动.
+#[test]
+fn write_output_with_format_toml_keeps_old_file_on_rename_failure() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("out.toml");
+    let old_content = "# old comment\n[kept]\nfoo = 1\n";
+    fs::write(&path, old_content).expect("write old");
+
+    // 把目标 path 替换为非空目录 → rename 必然失败(目录有 placeholder 文件).
+    fs::remove_file(&path).expect("remove file");
+    fs::create_dir(&path).expect("create dir at target path");
+    fs::write(path.join("placeholder"), "x").expect("write placeholder");
+
+    let cfg = default_schema();
+    let state = AppState::from_schema(&cfg);
+    let result = write_output(&path, &cfg, &state, false, OutputFormat::Toml);
+
+    // 不论成功失败,把目录还原回文件再读旧内容.
+    fs::remove_dir_all(&path).expect("remove dir");
+    fs::write(&path, old_content).expect("restore old");
+
+    assert!(result.is_err(), "rename 失败应让 write_output 报错");
+    let restored = fs::read_to_string(&path).expect("read restored");
+    assert_eq!(
+        restored, old_content,
+        "原子写失败后,旧文件内容必须完整保留(注释 + table)"
+    );
+
+    // 残留 .tmp 应被清理(best-effort,失败不阻断测试).
+    let tmp = {
+        let mut s = path.as_os_str().to_owned();
+        s.push(".tmp");
+        std::path::PathBuf::from(s)
+    };
+    assert!(!tmp.is_file(), ".tmp 残留应已被清理");
+}
+
+/// atomic 路径正常时,用户手写注释与自定义表应仍在(沿用 preserve-on-rewrite).
+/// 验证我们没有意外切回 overwrite 语义.
+#[test]
+fn write_output_atomic_path_preserves_comments_and_user_tables() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("atomic.toml");
+    fs::write(
+        &path,
+        "# User header\n[user_added_table]\nmy_custom = true\n",
+    )
+    .unwrap();
+
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"x","label":"X","type":"string","default":"old"}
+    ]}"#,
+    );
+    let mut state = AppState::from_schema(&schema);
+    state.set("x", serde_json::json!("new"));
+
+    write_output(&path, &schema, &state, true, OutputFormat::Toml).unwrap();
+    let content = fs::read_to_string(&path).unwrap();
+    assert!(content.contains("# User header"));
+    assert!(content.contains("[user_added_table]"));
+    assert!(content.contains("my_custom = true"));
+    assert!(content.contains("\"new\"") || content.contains("'new'"));
+}

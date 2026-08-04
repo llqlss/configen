@@ -1,6 +1,6 @@
 use crate::info;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc;
@@ -380,22 +380,16 @@ fn write_output_json(
         }
         crate::schema::insert_at_path(&mut obj, &segments, v.clone());
     }
-    let body = serde_json::to_vec_pretty(&serde_json::Value::Object(obj))
-        .map_err(|e| OutputWriteError::Parse {
-            path: path.to_path_buf(),
-            detail: format!("序列化 output JSON 失败: {e}"),
+    // JSON 末尾追加换行,与历史行为一致(原 write_output_json 含一个 `\n` 附加).
+    let mut body =
+        serde_json::to_vec_pretty(&serde_json::Value::Object(obj)).map_err(|e| {
+            OutputWriteError::Parse {
+                path: path.to_path_buf(),
+                detail: format!("序列化 output JSON 失败: {e}"),
+            }
         })?;
-    let mut f = fs::File::create(path).map_err(|e| OutputWriteError::Io {
-        path: path.to_path_buf(),
-        source: e,
-    })?;
-    f.write_all(&body).map_err(|e| OutputWriteError::Io {
-        path: path.to_path_buf(),
-        source: e,
-    })?;
-    // 末尾换行失败只是装饰性,不影响数据完整性,与项目其它写盘保持一致:吞掉错误.
-    let _ = f.write_all(b"\n");
-    Ok(())
+    body.push(b'\n');
+    write_atomic(path, &body)
 }
 
 /// TOML 输出 — read-modify-write via `toml_edit::DocumentMut`.
@@ -452,11 +446,7 @@ fn write_output_toml(
 
     // 5. 写盘.与历史 JSON 路径一样不强制末换行(toml_edit::to_string 自带).
     let body = doc.to_string();
-    fs::write(path, body).map_err(|e| OutputWriteError::Io {
-        path: path.to_path_buf(),
-        source: e,
-    })?;
-    Ok(())
+    write_atomic(path, body.as_bytes())
 }
 
 /// 给定 schema,collect 出"schema 管理的 dotted path 集合":
@@ -755,6 +745,31 @@ fn type_tag(v: &serde_json::Value) -> &'static str {
         JV::Array(_) => "array",
         JV::Object(_) => "table",
     }
+}
+
+/// 原子写盘:`<path>.tmp` + `fs::rename` 为目标.
+/// 任何一步失败:tmp 文件 best-effort 清理 + 返 Err(失败信息以 *目标* path 报,
+/// 因为用户关心的是 output 文件,不是中间产物).
+///
+/// 与 save_manifest 的实现对齐,跨同 fs 时 POSIX 保证原子性;
+/// JSON 末尾的 `\\n` 由调用方负责拼接进 body.
+fn write_atomic(path: &Path, body: &[u8]) -> Result<(), OutputWriteError> {
+    let mut tmp_os = path.as_os_str().to_owned();
+    tmp_os.push(".tmp");
+    let tmp = std::path::PathBuf::from(tmp_os);
+    let io_err = |source: std::io::Error| OutputWriteError::Io {
+        path: path.to_path_buf(),
+        source,
+    };
+    let result: Result<(), OutputWriteError> = (|| {
+        fs::write(&tmp, body).map_err(io_err)?;
+        fs::rename(&tmp, path).map_err(io_err)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
 }
 
 /// output 文件写盘错误.Phase 2 引入 TOML 写盘后统一返回.
