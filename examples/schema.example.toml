@@ -38,7 +38,8 @@ width = 1000
 height = 800
 
 [output]
-path = "~/.config/configen/example-output.json"
+format = "toml"
+path = "~/.config/configen/example-output.toml"
 create_parents = true
 save_mode = "auto"
 auto_save_interval_ms = 200
