@@ -1777,6 +1777,26 @@ pub fn take_at_path(
 /// 与 [`take_at_path`] 同形,但输入是 `toml::Value::Table`(owned).
 /// read_output_toml 用它把 schema 声明的 leaf 从 TOML 顶层 table 中取出;
 /// 中途节点不是 table 时返回 None,且不会修改原 table.
+///
+/// # Example
+///
+/// ```
+/// use configen::schema::take_at_path_toml;
+/// use toml::value::Table;
+///
+/// // 构造 [server] table 嵌套场景:`server.host` leaf.
+/// let mut root: Table = [
+///     ("server".to_string(), toml::Value::Table([
+///         ("host".to_string(), toml::Value::String("127.0.0.1".to_string())),
+///     ].into_iter().collect())),
+/// ].into_iter().collect();
+///
+/// let segments = ["server".to_string(), "host".to_string()];
+/// let leaf = take_at_path_toml(&mut root, &segments);
+/// assert_eq!(leaf, Some(toml::Value::String("127.0.0.1".to_string())));
+/// // leaf 已被移出:[server] 现在是空的.
+/// assert!(root.get("server").and_then(|v| v.as_table()).map_or(true, |t| t.is_empty()));
+/// ```
 pub fn take_at_path_toml(
     root: &mut toml::value::Table,
     segments: &[String],

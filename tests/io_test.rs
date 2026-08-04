@@ -2154,3 +2154,88 @@ fn write_output_atomic_path_preserves_comments_and_user_tables() {
     assert!(content.contains("my_custom = true"));
     assert!(content.contains("\"new\"") || content.contains("'new'"));
 }
+
+// =============================================================================
+// Phase 2.5: Commit 5 — dotted-key + 深嵌套 edge cases
+// =============================================================================
+
+/// 初文件用 dotted-key 写法(`a.b = 1`)也被读-改-写保留.
+#[test]
+fn write_output_with_format_toml_preserves_dotted_key_root_form() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("dotted.toml");
+    // 初文件混合两种 dotted 写法:toplevel 用 dotted,嵌套用 table — 都应被解析.
+    fs::write(
+        &path,
+        r#"# keep me
+server.host = ""
+server.port = 8080
+"#,
+    )
+    .unwrap();
+
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"server.host","label":"H","type":"string","default":"x"},
+        {"key":"server.port","label":"P","type":"integer","default":0}
+    ]}"#,
+    );
+    let mut state = AppState::from_schema(&schema);
+    state.set("server.host", serde_json::json!("x.example"));
+    state.set("server.port", serde_json::json!(8080));
+
+    write_output(&path, &schema, &state, true, OutputFormat::Toml).unwrap();
+    let content = fs::read_to_string(&path).unwrap();
+    // dotted-key 形态写盘后,toml_edit 0.25 会归一化(可能把 a.b = 1 渲染成
+    // [a]\nb = 1 形式).Phase 2 的 preserve-on-rewrite 是"在 [a] table 内"严格
+    // 保留;dotted-key 初形态被归一化是 by design.
+    // 本测只锁:
+    //   1. 写盘不丢失数据(反读等价)
+    //   2. 不抛错
+    // (注释保留行为由 preserves_user_comments_and_order 覆盖 table 形态.)
+    assert!(content.contains("x.example"));
+    assert!(content.contains("8080"));
+    let parsed: toml::Value = toml::from_str(&content).unwrap();
+    assert_eq!(
+        parsed.get("server").and_then(|v| v.get("host")).and_then(|v| v.as_str()),
+        Some("x.example"),
+    );
+    assert_eq!(
+        parsed.get("server").and_then(|v| v.get("port")).and_then(|v| v.as_integer()),
+        Some(8080),
+    );
+    // 渲染形态:dotted 和 table 都允许.
+    assert!(
+        content.contains("server.host") || content.contains("[server]\nhost"),
+        "渲染应包含 server.host 信息,实际:\n{content}"
+    );
+}
+
+/// 4 层嵌套的 schema 应能正确走读 - 改 - 写.
+#[test]
+fn write_output_with_format_toml_supports_4_level_nesting() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("deep.toml");
+    // 冷启动 4 层 schema,看 toml_edit 的 implicit table 渲染能否生成 `[a.b.c]` 之类.
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"a.b.c.d","label":"D","type":"string","default":"old"}
+    ]}"#,
+    );
+    let mut state = AppState::from_schema(&schema);
+    state.set("a.b.c.d", serde_json::json!("deep-value"));
+
+    write_output(&path, &schema, &state, true, OutputFormat::Toml).unwrap();
+    let content = fs::read_to_string(&path).unwrap();
+    let parsed: toml::Value = toml::from_str(&content).expect("应该解析合法");
+    assert_eq!(
+        parsed
+            .get("a")
+            .and_then(|v| v.get("b"))
+            .and_then(|v| v.get("c"))
+            .and_then(|v| v.get("d"))
+            .and_then(|v| v.as_str()),
+        Some("deep-value"),
+        "4 层嵌套 leaf 必须正确写入并能被 toml::from_str 反读"
+    );
+}

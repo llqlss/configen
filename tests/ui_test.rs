@@ -2258,3 +2258,58 @@ fn schema_example_demonstrates_action_confirmation() {
             .is_some_and(|s| !s.trim().is_empty())
     );
 }
+
+// =============================================================================
+// Phase 2.5: Commit 5 — UI 集成:schema: 行末尾的 (format: ...) 拼接行为
+// =============================================================================
+
+/// UI 拼接规则:`schema_path + ' ' + format_label(schema)`.
+/// 锁住 app/mod.rs 那段 Source 行的拼装格式,防止以后被改坏.
+#[test]
+fn schema_session_label_format_label_concatenation() {
+    use configen::io::SchemaSource;
+    use configen::schema::{format_label, OutputFormat};
+
+    // Path 来自 SchemaSource::File;输出 TOML 的 schema 应展示 (format: toml).
+    let schema = parse_schema(
+        r#"{"output":{"path":"x.toml","format":"toml"},"configs":[]}"#,
+    );
+    let source = SchemaSource::File(std::path::PathBuf::from("/tmp/example.toml"));
+    let mut label = source.label();
+    if let Some(tag) = format_label(&schema) {
+        label.push(' ');
+        label.push_str(&tag);
+    }
+    assert_eq!(
+        label,
+        "schema: /tmp/example.toml (format: toml)",
+        "format=toml schema 的拼接格式"
+    );
+
+    // JSON(默认 format)schema 应展示 (format: json).
+    let schema_json = parse_schema(r#"{"output":{"path":"x.json"},"configs":[]}"#);
+    let source2 = SchemaSource::File(std::path::PathBuf::from("/tmp/x.json"));
+    let mut label2 = source2.label();
+    if let Some(tag) = format_label(&schema_json) {
+        label2.push(' ');
+        label2.push_str(&tag);
+    }
+    assert_eq!(
+        label2,
+        "schema: /tmp/x.json (format: json)",
+        "缺省 format=json 的拼接格式"
+    );
+
+    // 无 output 配置时,format_label 返回 None → 不附加.
+    let schema_no_out = parse_schema(r#"{"configs":[]}"#);
+    let source3 = SchemaSource::File(std::path::PathBuf::from("/tmp/none.toml"));
+    let mut label3 = source3.label();
+    if let Some(tag) = format_label(&schema_no_out) {
+        label3.push(' ');
+        label3.push_str(&tag);
+    }
+    assert_eq!(
+        label3, "schema: /tmp/none.toml",
+        "无 output 配置时只保留 schema 路径"
+    );
+}
