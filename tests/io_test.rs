@@ -1994,3 +1994,36 @@ port = 8080
         Some(8080)
     );
 }
+
+// =============================================================================
+// Phase 2.5: Commit 1 — 嵌套 UnsupportedType 错误保留完整 item.key 路径
+// =============================================================================
+
+/// 嵌套对象里含 null 时,错误 key 应该是 schema leaf + 子路径,
+/// 而非空字符串.
+#[test]
+fn write_output_with_format_toml_nested_null_error_carries_full_key() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("nested.toml");
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"a.b.c","label":"C","type":"string","default":"x"}
+    ]}"#,
+    );
+    let mut state = AppState::from_schema(&schema);
+    // schema leaf 是 a.b.c,但 inner null 应能精确定位到 .b.c
+    state.set(
+        "a.b.c",
+        serde_json::json!({"b": {"c": null}}),
+    );
+    let r = write_output(&path, &schema, &state, true, OutputFormat::Toml);
+    let err = r.expect_err("null should fail");
+    let msg = err.short();
+    // 子路径必须可见,而非空 key
+    assert!(
+        msg.contains("a.b.c") && msg.contains("b") && msg.contains("c"),
+        "错误应含完整路径 a.b.c 子节点,实际:{msg}"
+    );
+}
+
+

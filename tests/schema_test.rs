@@ -3054,7 +3054,19 @@ fn example_schema_toml_and_json_parse_equivalent() {
     assert_eq!(toml_schema.title, json_schema.title);
     assert_eq!(toml_schema.theme, json_schema.theme);
     assert_eq!(toml_schema.window, json_schema.window);
-    assert_eq!(toml_schema.output, json_schema.output);
+    // examples/schema.example.toml 现在承担 Phase 2 的"output-toml 演示"职责,
+    // 与 JSON 版的 output (Json + .json path) 故意不同.此处只比较其余字段.
+    let toml_out = toml_schema.output.as_ref().expect("toml output");
+    let json_out = json_schema.output.as_ref().expect("json output");
+    assert_eq!(toml_out.create_parents, json_out.create_parents);
+    assert_eq!(toml_out.save_mode, json_out.save_mode);
+    assert_eq!(toml_out.auto_save_interval_ms, json_out.auto_save_interval_ms);
+    assert_eq!(toml_out.reload_policy, json_out.reload_policy);
+    // 演示 TOML 输出:format 与 path 故意不一致.
+    assert_eq!(toml_out.format, configen::schema::OutputFormat::Toml);
+    assert_eq!(json_out.format, configen::schema::OutputFormat::Json);
+    assert!(toml_out.path.to_string_lossy().ends_with(".toml"));
+    assert!(json_out.path.to_string_lossy().ends_with(".json"));
     assert_eq!(toml_schema.font, json_schema.font);
     assert_eq!(toml_schema.ui, json_schema.ui);
     assert_eq!(toml_schema.repaint_interval_ms, json_schema.repaint_interval_ms);

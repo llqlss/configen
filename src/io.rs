@@ -440,12 +440,13 @@ fn write_output_toml(
     prune_schema_scope(&mut doc, &footprint);
 
     // 4. set 每个 schema leaf 的当前 state 值,使用 dotted-path 写入.
+    //    `k` 即 schema leaf key,直接作为嵌套错误的根路径传下去.
     for (k, v) in pairs {
         let segs = crate::schema::key_segments(k);
         if segs.is_empty() {
             continue;
         }
-        let item = json_to_toml_item(v)?;
+        let item = json_to_toml_item(v, k)?;
         set_dotted_path(&mut doc, &segs, item);
     }
 
@@ -583,12 +584,19 @@ fn set_dotted_path(doc: &mut DocumentMut, segments: &[&str], value: Item) {
 /// 给一个 serde_json::Value,生成对应的 toml_edit::Item.
 /// 不支持形态(null / heterogeneous array)返回 Err,把原因交给调用方包装
 /// 成 [`OutputWriteError::UnsupportedType`].
-fn json_to_toml_item(value: &serde_json::Value) -> Result<Item, OutputWriteError> {
+///
+/// `path_so_far` 是当前所在 schema leaf 的完整 key(e.g. `"server.host"`),
+/// 用于嵌套错误信息里精确定位到首个非法子节点.递归进入 object 子键时按
+/// `<path>.<child>` 累加,进入 array 元素时按 `<path>[N]` 加后缀.
+fn json_to_toml_item(
+    value: &serde_json::Value,
+    path_so_far: &str,
+) -> Result<Item, OutputWriteError> {
     use serde_json::Value as JV;
     Ok(match value {
         JV::Null => {
             return Err(OutputWriteError::UnsupportedType {
-                key: String::new(),
+                key: path_so_far.to_string(),
                 reason: "null".into(),
             })
         }
@@ -600,7 +608,7 @@ fn json_to_toml_item(value: &serde_json::Value) -> Result<Item, OutputWriteError
                 Item::Value(TomlValue::from(f))
             } else {
                 return Err(OutputWriteError::UnsupportedType {
-                    key: String::new(),
+                    key: path_so_far.to_string(),
                     reason: "数字无法表示".into(),
                 });
             }
@@ -608,21 +616,23 @@ fn json_to_toml_item(value: &serde_json::Value) -> Result<Item, OutputWriteError
         JV::String(s) => Item::Value(TomlValue::from(s.as_str())),
         JV::Array(items) => {
             // 异构校验 — 所有元素必须同 type_tag.
+            // 首个非法元素的位置通过 [N] 后缀回报进 key.
             if items.len() > 1 {
                 let first_tag = type_tag(&items[0]);
-                for it in &items[1..] {
+                for (i, it) in items.iter().enumerate().skip(1) {
                     if type_tag(it) != first_tag {
                         return Err(OutputWriteError::UnsupportedType {
-                            key: String::new(),
+                            key: format!("{path_so_far}[{i}]"),
                             reason: "heterogeneous array".into(),
                         });
                     }
                 }
             }
-            let values: Vec<TomlValue> = items
-                .iter()
-                .map(json_to_scalar_toml_value)
-                .collect::<Result<_, _>>()?;
+            let mut values: Vec<TomlValue> = Vec::with_capacity(items.len());
+            for (i, item) in items.iter().enumerate() {
+                let element_path = format!("{path_so_far}[{i}]");
+                values.push(json_to_scalar_toml_value(item, &element_path)?);
+            }
             let arr: toml_edit::Array = values.into_iter().collect();
             Item::Value(TomlValue::from(arr))
         }
@@ -631,7 +641,8 @@ fn json_to_toml_item(value: &serde_json::Value) -> Result<Item, OutputWriteError
             // 按 schema 顺序由 caller 保证;此处 map 顺序为 serde_json 保留顺序
             // (preserve_order feature).keys 排序不强制.
             for (k, v) in map {
-                let inner = json_to_toml_item(v)?;
+                let child_path = format!("{path_so_far}.{k}");
+                let inner = json_to_toml_item(v, &child_path)?;
                 t.insert(k, inner);
             }
             t.set_implicit(true);
@@ -642,30 +653,35 @@ fn json_to_toml_item(value: &serde_json::Value) -> Result<Item, OutputWriteError
 
 /// 仅作 array 元素使用 — 必须能落到 `TomlValue`(`String`/`Integer`/`Float`/...).
 /// 序列里不能出现 Object / Array / Null.
+/// `path` 是当前 array 元素的完整路径(由调用方 `<key>[N]` 形式传入),
+/// 错误信息里精确定位哪个元素非法.
 fn json_to_scalar_toml_value(
     value: &serde_json::Value,
+    path: &str,
 ) -> Result<TomlValue, OutputWriteError> {
     use serde_json::Value as JV;
-    match value {
-        JV::Bool(b) => Ok(TomlValue::from(*b)),
+    Ok(match value {
+        JV::Bool(b) => TomlValue::from(*b),
         JV::Number(n) => {
             if let Some(i) = n.as_i64() {
-                Ok(TomlValue::from(i))
+                TomlValue::from(i)
             } else if let Some(f) = n.as_f64() {
-                Ok(TomlValue::from(f))
+                TomlValue::from(f)
             } else {
-                Err(OutputWriteError::UnsupportedType {
-                    key: String::new(),
+                return Err(OutputWriteError::UnsupportedType {
+                    key: path.to_string(),
                     reason: "数字无法表示".into(),
-                })
+                });
             }
         }
-        JV::String(s) => Ok(TomlValue::from(s.as_str())),
-        _ => Err(OutputWriteError::UnsupportedType {
-            key: String::new(),
-            reason: "array 元素必须是 scalar(bool / number / string)".into(),
-        }),
-    }
+        JV::String(s) => TomlValue::from(s.as_str()),
+        _ => {
+            return Err(OutputWriteError::UnsupportedType {
+                key: path.to_string(),
+                reason: "array 元素必须是 scalar(bool / number / string)".into(),
+            });
+        }
+    })
 }
 
 /// TOML 不接受的 value 形态 → 原因.由 `write_output_toml` 在写盘前调用.

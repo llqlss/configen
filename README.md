@@ -186,7 +186,7 @@ Configen 把"找不到 schema"和"找到但读不出来"区别对待,UI 上能�
 
 - 通用 schema 示例:
   - [`examples/schema.example.json`](examples/schema.example.json)
-  - [`examples/schema.example.toml`](examples/schema.example.toml) — 与 JSON 完全等价
+  - [`examples/schema.example.toml`](examples/schema.example.toml) — 字段等价,但 `output.format = "toml"`、path 指 `.toml`,与 JSON 版在 output 形态上故意错开(本文件就是 Phase 2 TOML 输出演示)
 - 演示 TOML 输出:
   - [`examples/schema.example.output-toml.toml`](examples/schema.example.output-toml.toml) — `output.format = "toml"` 的最小 schema
   - [`examples/output-with-comments.example.toml`](examples/output-with-comments.example.toml) — 手写带注释 + 自定义表的 output 文件,用来验证保留语义
