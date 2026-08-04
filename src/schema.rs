@@ -1158,6 +1158,22 @@ pub enum OutputFormat {
     Toml,
 }
 
+impl OutputFormat {
+    /// 字符串表示,与 ConfigenFormat::as_str 风格一致;UI 标签 / 日志用.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            OutputFormat::Json => "json",
+            OutputFormat::Toml => "toml",
+        }
+    }
+}
+
+impl std::fmt::Display for OutputFormat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// 输出路径 + 保存行为
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct OutputConfig {
@@ -2110,10 +2126,7 @@ pub fn ui_hide_menu_bar(schema: &ConfigSchema) -> bool {
 /// 没有 `output` 配置时返回 None(schema 完全没有 output 概念,标签也无需展示).
 pub fn format_label(schema: &ConfigSchema) -> Option<String> {
     let cfg = schema.output.as_ref()?;
-    Some(match cfg.format {
-        OutputFormat::Json => "(format: json)".to_string(),
-        OutputFormat::Toml => "(format: toml)".to_string(),
-    })
+    Some(format!("(format: {})", cfg.format.as_str()))
 }
 
 /// 校验 PostSaveConfig:

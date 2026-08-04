@@ -453,7 +453,7 @@ fn write_output_toml(
 /// - schema leaf 全部加入(写盘时按它们 set 值);
 /// - leaf 的所有 leading prefix 作为 schema 管理 tables 的路径(允许 prune 在范围内
 ///   发生的 stale leaves;在范围外则保留用户的自定义表).
-pub(crate) fn schema_footprint(schema: &ConfigSchema) -> SchemaFootprint {
+fn schema_footprint(schema: &ConfigSchema) -> SchemaFootprint {
     let mut leaves: Vec<Vec<String>> = Vec::new();
     let mut tables: Vec<Vec<String>> = Vec::new();
     for item in schema.all_items() {
@@ -474,10 +474,11 @@ pub(crate) fn schema_footprint(schema: &ConfigSchema) -> SchemaFootprint {
 }
 
 /// `schema_footprint` 的返回值 — 叶子路径集 + schema 管理的 tables 集.
+/// 仅模块内 use,外部不可见.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct SchemaFootprint {
-    pub leaves: Vec<Vec<String>>,
-    pub tables: Vec<Vec<String>>,
+struct SchemaFootprint {
+    leaves: Vec<Vec<String>>,
+    tables: Vec<Vec<String>>,
 }
 
 impl SchemaFootprint {
@@ -789,12 +790,13 @@ pub enum OutputWriteError {
 }
 
 impl OutputWriteError {
-    /// 出错的文件路径.
-    pub fn path(&self) -> &std::path::Path {
+    /// 出错的文件路径. `UnsupportedType` 变体没文件上下文(用户给定值本身就不合法),
+    /// 返回 `None` 比 `Path::new("")` 更准确,避免 UI 误把空路径当成"该文件不存在".
+    pub fn path(&self) -> Option<&std::path::Path> {
         match self {
-            OutputWriteError::Io { path, .. } => path,
-            OutputWriteError::Parse { path, .. } => path,
-            OutputWriteError::UnsupportedType { .. } => Path::new(""),
+            OutputWriteError::Io { path, .. } => Some(path),
+            OutputWriteError::Parse { path, .. } => Some(path),
+            OutputWriteError::UnsupportedType { .. } => None,
         }
     }
 
