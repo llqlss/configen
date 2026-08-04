@@ -2027,3 +2027,61 @@ fn write_output_with_format_toml_nested_null_error_carries_full_key() {
 }
 
 
+
+// =============================================================================
+// Phase 2.5: Commit 2 — TOML 1.1 数组里 inline table 写入支持
+// =============================================================================
+
+/// `defaults = [{k = "x"}, {k = "y"}]` 这种全 inline-table-of-objects 的形态
+/// 应当被序列化为单行 `[{k="x"}, {k="y"}]`,不再是 "array 元素必须是 scalar" 错误.
+#[test]
+fn write_output_with_format_toml_supports_array_of_inline_tables() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("arr.toml");
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"defaults","label":"D","type":"string","default":"x"}
+    ]}"#,
+    );
+    let mut state = AppState::from_schema(&schema);
+    state.set(
+        "defaults",
+        serde_json::json!([{"k": "alpha"}, {"k": "beta"}]),
+    );
+
+    write_output(&path, &schema, &state, true, OutputFormat::Toml)
+        .expect("array of inline tables should write successfully");
+    let content = fs::read_to_string(&path).unwrap();
+    // 序列化形态:`defaults = [{ k = "alpha" }, { k = "beta" }]`
+    // toml_edit 接受 inline-table 渲染为紧凑或带空格,我们只锁信息等价.
+    assert!(content.contains("alpha"));
+    assert!(content.contains("beta"));
+    assert!(content.contains("defaults"));
+    // 验证反读:toml 解析器接受这个文件,且拿到 array-of-tables 形数据.
+    let parsed: toml::Value = toml::from_str(&content).unwrap();
+    let arr = parsed.get("defaults").and_then(|v| v.as_array()).expect("defaults array");
+    assert_eq!(arr.len(), 2);
+    assert_eq!(arr[0].get("k").and_then(|v| v.as_str()), Some("alpha"));
+    assert_eq!(arr[1].get("k").and_then(|v| v.as_str()), Some("beta"));
+}
+
+/// 数组里混合 object 和 scalar 仍然被 heterogeneous 检查拒绝.
+#[test]
+fn write_output_with_format_toml_rejects_mixed_object_scalar_in_array() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("mix.toml");
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"defaults","label":"D","type":"string","default":"x"}
+    ]}"#,
+    );
+    let mut state = AppState::from_schema(&schema);
+    state.set(
+        "defaults",
+        serde_json::json!([{"k":"alpha"}, "scalar"]), // object then scalar → heterogeneous
+    );
+    let r = write_output(&path, &schema, &state, true, OutputFormat::Toml);
+    let err = r.expect_err("mixed should fail");
+    let msg = err.short();
+    assert!(msg.contains("defaults"), "错误应包含 schema leaf key: {msg}");
+}

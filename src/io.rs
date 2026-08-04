@@ -446,7 +446,7 @@ fn write_output_toml(
         if segs.is_empty() {
             continue;
         }
-        let item = json_to_toml_item(v, k)?;
+        let item = json_to_toml_item(v, k, false)?;
         set_dotted_path(&mut doc, &segs, item);
     }
 
@@ -591,6 +591,7 @@ fn set_dotted_path(doc: &mut DocumentMut, segments: &[&str], value: Item) {
 fn json_to_toml_item(
     value: &serde_json::Value,
     path_so_far: &str,
+    in_array: bool,
 ) -> Result<Item, OutputWriteError> {
     use serde_json::Value as JV;
     Ok(match value {
@@ -617,6 +618,7 @@ fn json_to_toml_item(
         JV::Array(items) => {
             // 异构校验 — 所有元素必须同 type_tag.
             // 首个非法元素的位置通过 [N] 后缀回报进 key.
+            // JSON object 在 array 里 → TOML inline-table;其它(scalar)走原 inline scalar.
             if items.len() > 1 {
                 let first_tag = type_tag(&items[0]);
                 for (i, it) in items.iter().enumerate().skip(1) {
@@ -629,24 +631,59 @@ fn json_to_toml_item(
                 }
             }
             let mut values: Vec<TomlValue> = Vec::with_capacity(items.len());
+            let homogeneous_object = !items.is_empty()
+                && items.iter().all(|v| matches!(v, serde_json::Value::Object(_)));
             for (i, item) in items.iter().enumerate() {
                 let element_path = format!("{path_so_far}[{i}]");
-                values.push(json_to_scalar_toml_value(item, &element_path)?);
+                if homogeneous_object {
+                    // array 里的 object 走 inline table 分支;递归时 in_array 仍传 true
+                    // 让嵌套 object 也走 inline(标准 TOML 1.1 写法).
+                    let Item::Value(value) = json_to_toml_item(item, &element_path, true)?
+                    else {
+                        return Err(OutputWriteError::UnsupportedType {
+                            key: element_path.clone(),
+                            reason: "array 内 object 必须是 inline-table".into(),
+                        });
+                    };
+                    values.push(value);
+                } else {
+                    values.push(json_to_scalar_toml_value(item, &element_path)?);
+                }
             }
             let arr: toml_edit::Array = values.into_iter().collect();
             Item::Value(TomlValue::from(arr))
         }
         JV::Object(map) => {
-            let mut t = Table::new();
-            // 按 schema 顺序由 caller 保证;此处 map 顺序为 serde_json 保留顺序
-            // (preserve_order feature).keys 排序不强制.
-            for (k, v) in map {
-                let child_path = format!("{path_so_far}.{k}");
-                let inner = json_to_toml_item(v, &child_path)?;
-                t.insert(k, inner);
+            // 在 array 里的 object 应该走 inline table(单行 `[{...}, {...}]` 形态),
+            // 否则走普通的 implicit table.
+            // 构造顺序按 serde_json preserve_order,inline table 用
+            // toml_edit::InlineTable(BTreeMap) 自然保持.
+            if in_array {
+                let mut inline = toml_edit::InlineTable::new();
+                for (k, v) in map {
+                    let child_path = format!("{path_so_far}.{k}");
+                    let inner = json_to_toml_item(v, &child_path, true)?;
+                    let Item::Value(value) = inner else {
+                        return Err(OutputWriteError::UnsupportedType {
+                            key: child_path,
+                            reason: "array 内 object 必须是 scalar / array / inline object".into(),
+                        });
+                    };
+                    inline.insert(k, value);
+                }
+                Item::Value(TomlValue::InlineTable(inline))
+            } else {
+                let mut t = Table::new();
+                // 按 schema 顺序由 caller 保证;此处 map 顺序为 serde_json 保留顺序
+                // (preserve_order feature).keys 排序不强制.
+                for (k, v) in map {
+                    let child_path = format!("{path_so_far}.{k}");
+                    let inner = json_to_toml_item(v, &child_path, false)?;
+                    t.insert(k, inner);
+                }
+                t.set_implicit(true);
+                Item::Table(t)
             }
-            t.set_implicit(true);
-            Item::Table(t)
         }
     })
 }
