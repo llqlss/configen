@@ -2239,3 +2239,93 @@ fn write_output_with_format_toml_supports_4_level_nesting() {
         "4 层嵌套 leaf 必须正确写入并能被 toml::from_str 反读"
     );
 }
+#[test]
+fn toml_parse_failure_keeps_original_and_removes_tmp() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("broken.toml");
+    let original = "[server\nhost = \"broken\"\n";
+    fs::write(&path, original).unwrap();
+    let schema = parse_schema(
+        r#"{"configs":[{"key":"server.host","label":"Host","type":"string","default":"new"}]}"#,
+    );
+    let state = AppState::from_schema(&schema);
+
+    let err = write_output(&path, &schema, &state, true, OutputFormat::Toml)
+        .expect_err("非法 TOML 必须拒绝覆盖");
+    assert!(matches!(err, configen::io::OutputWriteError::Parse { .. }));
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    assert!(!dir.path().join("broken.toml.tmp").exists());
+}
+
+#[test]
+fn toml_heterogeneous_array_reports_first_bad_index() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("out.toml");
+    let schema = parse_schema(
+        r#"{"configs":[{"key":"server.options","label":"Options","type":"string","default":"x"}]}"#,
+    );
+    let mut state = AppState::from_schema(&schema);
+    state.set("server.options", serde_json::json!(["fast", 1]));
+
+    let err = write_output(&path, &schema, &state, true, OutputFormat::Toml)
+        .expect_err("异构数组必须拒绝");
+    match err {
+        configen::io::OutputWriteError::UnsupportedType { key, .. } => {
+            assert_eq!(key, "server.options[1]");
+        }
+        other => panic!("错误类型不符: {other:?}"),
+    }
+    assert!(!path.exists());
+}
+
+#[test]
+fn toml_preserves_array_of_tables_outside_schema_and_is_idempotent() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("out.toml");
+    let original = r#"[server]
+host = "old"
+
+# 用户维护的数组表
+[[user_entries]]
+name = "custom"
+
+[[user_entries]]
+name = "another"
+"#;
+    fs::write(&path, original).unwrap();
+    let schema = parse_schema(
+        r#"{"configs":[{"key":"server.host","label":"Host","type":"string","default":"new"}]}"#,
+    );
+    let state = AppState::from_schema(&schema);
+
+    write_output(&path, &schema, &state, true, OutputFormat::Toml).unwrap();
+    let once = fs::read_to_string(&path).unwrap();
+    write_output(&path, &schema, &state, true, OutputFormat::Toml).unwrap();
+    let twice = fs::read_to_string(&path).unwrap();
+    assert_eq!(once, twice, "重复保存应稳定");
+    assert!(twice.contains("# 用户维护的数组表"));
+    let edit_doc: toml_edit::DocumentMut = twice.parse().unwrap();
+    assert_eq!(
+        edit_doc["user_entries"].as_array_of_tables().unwrap().len(),
+        2
+    );
+    let parsed: toml::Value = toml::from_str(&twice).unwrap();
+    assert_eq!(parsed["user_entries"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn toml_writes_integer_and_float_with_distinct_types() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("numbers.toml");
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"count","label":"Count","type":"integer","default":7},
+        {"key":"ratio","label":"Ratio","type":"number","default":1.5}
+    ]}"#,
+    );
+    let state = AppState::from_schema(&schema);
+    write_output(&path, &schema, &state, true, OutputFormat::Toml).unwrap();
+    let parsed: toml::Value = toml::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+    assert!(parsed["count"].is_integer());
+    assert!(parsed["ratio"].is_float());
+}

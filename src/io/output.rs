@@ -1,0 +1,219 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+
+use crate::schema::{ConfigSchema, OutputConfig, OutputFormat};
+use crate::state::AppState;
+
+use super::atomic::write_atomic;
+use super::toml_output::write_output_toml;
+use thiserror::Error;
+
+/// 写入 output 文件.
+pub fn write_output(
+    path: &Path,
+    schema: &ConfigSchema,
+    state: &AppState,
+    create_parents: bool,
+    format: OutputFormat,
+) -> Result<(), OutputWriteError> {
+    if create_parents
+        && let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent).map_err(|e| OutputWriteError::Io {
+            path: parent.to_path_buf(),
+            source: e,
+        })?;
+    }
+    match format {
+        OutputFormat::Json => write_output_json(path, schema, state),
+        OutputFormat::Toml => write_output_toml(path, schema, state),
+    }
+}
+
+/// 辅助:从 OutputConfig 直接调 write_output(`cfg.format` 决定 JSON / TOML).
+pub fn write_output_from_cfg(
+    cfg: &OutputConfig,
+    schema: &ConfigSchema,
+    state: &AppState,
+) -> Result<(), OutputWriteError> {
+    write_output(&cfg.path, schema, state, cfg.create_parents, cfg.format)
+}
+
+/// JSON 输出 — 历史行为:从 state 全量重建 JSON object,缩进 2 空格.
+/// 不读取已有文件;不保留注释(用户手写注释会被此次写盘覆盖).
+fn write_output_json(
+    path: &Path,
+    schema: &ConfigSchema,
+    state: &AppState,
+) -> Result<(), OutputWriteError> {
+    // 预分配与 schema 等大的容量,避免 Map 在 insert 时多次 rehash.
+    // key 中的 '.' 表示 JSON 层级分隔符:server.host → {server:{host:...}}.
+    let pairs = state.ordered_pairs(schema);
+    let mut obj = serde_json::Map::with_capacity(pairs.len());
+    for (k, v) in pairs {
+        let segments: Vec<&str> = crate::schema::key_segments(k);
+        if segments.is_empty() {
+            // schema 已经拦截空 key,理论上不会到这里;跳过以免破坏整次写盘.
+            continue;
+        }
+        crate::schema::insert_at_path(&mut obj, &segments, v.clone());
+    }
+    // JSON 末尾追加换行,与历史行为一致(原 write_output_json 含一个 `\n` 附加).
+    let mut body = serde_json::to_vec_pretty(&serde_json::Value::Object(obj)).map_err(|e| {
+        OutputWriteError::Parse {
+            path: path.to_path_buf(),
+            detail: format!("序列化 output JSON 失败: {e}"),
+        }
+    })?;
+    body.push(b'\n');
+    write_atomic(path, &body)
+}
+
+/// output 文件写盘错误.Phase 2 引入 TOML 写盘后统一返回.
+/// UI 层在状态栏按 [`crate::schema::ManifestError`] 同样的模式 toast 一次.
+#[derive(Debug, Error)]
+pub enum OutputWriteError {
+    #[error("无法写入 output 文件：{path}：{source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("无法解析 TOML output 文件：{path}：{detail}")]
+    Parse { path: PathBuf, detail: String },
+    #[error("output 字段 {key} 不支持 TOML 类型：{reason}")]
+    UnsupportedType { key: String, reason: String },
+}
+
+impl OutputWriteError {
+    /// 出错的文件路径. `UnsupportedType` 变体没文件上下文(用户给定值本身就不合法),
+    /// 返回 `None` 比 `Path::new("")` 更准确,避免 UI 误把空路径当成"该文件不存在".
+    pub fn path(&self) -> Option<&std::path::Path> {
+        match self {
+            OutputWriteError::Io { path, .. } => Some(path),
+            OutputWriteError::Parse { path, .. } => Some(path),
+            OutputWriteError::UnsupportedType { .. } => None,
+        }
+    }
+
+    /// 是否为 TOML 类型不支持错误，供调用方和测试稳定分类。
+    pub fn is_unsupported_type(&self) -> bool {
+        matches!(self, Self::UnsupportedType { .. })
+    }
+
+    /// 给 UI 用的简短描述(<= 1 行).
+    pub fn short(&self) -> String {
+        match self {
+            OutputWriteError::Io { path, source } => {
+                format!("output ({}) IO: {}", path.display(), source)
+            }
+            OutputWriteError::Parse { path, detail } => {
+                format!("output ({}) 解析失败: {}", path.display(), detail)
+            }
+            OutputWriteError::UnsupportedType { key, reason } => {
+                format!("TOML 拒绝字段 {key}: {reason}")
+            }
+        }
+    }
+}
+
+/// 从 output 文件读出已存在的 values(HashMap).
+///
+/// 顶层必须是 object;非 object 返回错误.
+/// `key` 含 `.` 时按 JSON 层级分隔符解释:schema 中声明的 `server.host` 会从
+/// `{server:{host:...}}` 里取回叶子值.返回值仍以完整 schema key 为键(`server.host`),
+/// 与内部 `AppState.values` 保持一致.
+///
+/// 缺失 / 中间节点不是 object / 叶子类型不匹配 → 该 key 不出现在结果中,
+/// 由调用方(from_schema_with_overrides) 回退 default.
+pub fn read_output(
+    path: &Path,
+    schema: &crate::schema::ConfigSchema,
+    format: OutputFormat,
+) -> Result<std::collections::HashMap<String, serde_json::Value>> {
+    let raw = fs::read_to_string(path).with_context(|| format!("读取 {} 失败", path.display()))?;
+    match format {
+        OutputFormat::Json => read_output_json(&raw, schema),
+        OutputFormat::Toml => read_output_toml(&raw, schema),
+    }
+}
+
+fn read_output_json(
+    raw: &str,
+    schema: &crate::schema::ConfigSchema,
+) -> Result<std::collections::HashMap<String, serde_json::Value>> {
+    let v: serde_json::Value = serde_json::from_str(raw).context("解析 output JSON 失败")?;
+    let mut obj = match v {
+        serde_json::Value::Object(m) => m,
+        _ => return Err(anyhow::anyhow!("output 顶层必须是 object")),
+    };
+    let mut out = std::collections::HashMap::with_capacity(schema.configs.len());
+    for item in &schema.configs {
+        let segments = crate::schema::key_segments(&item.key);
+        if segments.is_empty() {
+            continue;
+        }
+        if let Some(leaf) = crate::schema::take_at_path(&mut obj, &segments)
+            && crate::schema::value_matches_item_type(&leaf, item)
+        {
+            out.insert(item.key.clone(), leaf);
+        }
+    }
+    Ok(out)
+}
+
+fn read_output_toml(
+    raw: &str,
+    schema: &crate::schema::ConfigSchema,
+) -> Result<std::collections::HashMap<String, serde_json::Value>> {
+    // 用 `toml` 解析,直接拿 `toml::Value`(schema 无 datetime 字段,这里不需 toml_edit 保留注释).
+    let toml_value: toml::Value = toml::from_str(raw).context("解析 output TOML 失败")?;
+    let mut table = match toml_value {
+        toml::Value::Table(t) => t,
+        _ => return Err(anyhow::anyhow!("output 顶层必须是 table")),
+    };
+    let mut out = std::collections::HashMap::with_capacity(schema.configs.len());
+    for item in &schema.configs {
+        let segments = crate::schema::key_segments(&item.key);
+        if segments.is_empty() {
+            continue;
+        }
+        let seg_strings: Vec<String> = segments.iter().map(|s| s.to_string()).collect();
+        if let Some(leaf_toml) = crate::schema::take_at_path_toml(&mut table, &seg_strings)
+            && let Some(json_val) = toml_value_to_json(&leaf_toml)
+            && crate::schema::value_matches_item_type(&json_val, item)
+        {
+            out.insert(item.key.clone(), json_val);
+        }
+    }
+    Ok(out)
+}
+
+/// `toml::Value` → `serde_json::Value`.出现 datetime 等不兼容形态返回 None.
+fn toml_value_to_json(v: &toml::Value) -> Option<serde_json::Value> {
+    use toml::Value as TV;
+    Some(match v {
+        TV::Boolean(b) => serde_json::Value::Bool(*b),
+        TV::Integer(i) => serde_json::Value::Number((*i).into()),
+        TV::Float(f) => serde_json::Number::from_f64(*f)?.into(),
+        TV::String(s) => serde_json::Value::String(s.clone()),
+        TV::Datetime(_) => return None,
+        TV::Array(items) => {
+            let mut arr = Vec::with_capacity(items.len());
+            for item in items {
+                arr.push(toml_value_to_json(item)?);
+            }
+            serde_json::Value::Array(arr)
+        }
+        TV::Table(map) => {
+            let mut obj = serde_json::Map::with_capacity(map.len());
+            for (k, v) in map {
+                obj.insert(k.clone(), toml_value_to_json(v)?);
+            }
+            serde_json::Value::Object(obj)
+        }
+    })
+}

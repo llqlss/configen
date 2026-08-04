@@ -1,0 +1,219 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::schema::{MANIFEST_VERSION, Manifest, ManifestError, expand_tilde};
+
+/// 配置文件格式识别.
+///
+/// Phase 1 仅支持 **JSON** 与 **TOML**.扩展名为 `.toml` 时识别为 TOML,
+/// 其它任何扩展名(包括 `.json` / 无扩展 / 其它)都视作 JSON 以最大化
+/// 向后兼容 — 既存的 `manifest.json` / `schema.json` 用户零行为变化.
+///
+/// Phase 2 引入 output TOML 支持时本 enum 直接复用,且 `detect_format`
+/// 会扩展更多分支(如 envelope 格式、信封 yaml 等).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigenFormat {
+    Json,
+    Toml,
+}
+
+impl ConfigenFormat {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ConfigenFormat::Json => "json",
+            ConfigenFormat::Toml => "toml",
+        }
+    }
+}
+
+/// 按文件扩展名判定格式.
+/// - `.toml` → TOML
+/// - 其它(含 `.json` / 无扩展 / 全部不匹配)→ JSON
+pub fn detect_format(path: &Path) -> ConfigenFormat {
+    match path.extension().and_then(|s| s.to_str()) {
+        Some("toml") => ConfigenFormat::Toml,
+        _ => ConfigenFormat::Json,
+    }
+}
+
+pub fn locate_legacy_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
+    // 4 级回退查找,容量上限固定为 4.
+    // 每级先探 `<basename>.json` 再探 `<basename>.toml`(.json 优先);
+    // 用户显式 `CONFIGEN_SCHEMA=<path>` 走原值不参与回退序列.
+    let mut tried = Vec::with_capacity(8);
+
+    // 优先级:.json 优先于 .toml,JSON 用户零行为变化.
+    let try_path = |dir: &Path, tried: &mut Vec<PathBuf>| -> Option<PathBuf> {
+        for ext in ["json", "toml"] {
+            let pb = dir.join(format!("schema.{ext}"));
+            tried.push(pb.clone());
+            if pb.is_file() {
+                return Some(pb);
+            }
+        }
+        None
+    };
+
+    if let Ok(p) = std::env::var("CONFIGEN_SCHEMA") {
+        let pb = PathBuf::from(p);
+        tried.push(pb.clone());
+        if pb.is_file() {
+            return (Some(pb), tried);
+        }
+    }
+
+    if let Ok(cwd) = std::env::current_dir()
+        && let Some(found) = try_path(&cwd, &mut tried)
+    {
+        return (Some(found), tried);
+    }
+
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+        && let Some(found) = try_path(dir, &mut tried)
+    {
+        return (Some(found), tried);
+    }
+
+    if let Some(home) = dirs::home_dir() {
+        let base = home.join("configen");
+        if let Some(found) = try_path(&base, &mut tried) {
+            return (Some(found), tried);
+        }
+    }
+
+    (None, tried)
+}
+
+/// 向后兼容 alias.新代码应使用 [`locate_legacy_schema`].
+#[deprecated(since = "0.3.0", note = "请使用 locate_legacy_schema")]
+pub fn locate_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
+    locate_legacy_schema()
+}
+
+/// Manifest 默认存储路径查找顺序(跟 `locate_legacy_schema` 完全对称的 4 级):
+/// 1. `$CONFIGEN_MANIFEST`(若设)
+/// 2. `<cwd>/manifest.json`
+/// 3. `<exe_dir>/manifest.json`
+/// 4. `~/configen/manifest.json`
+///
+/// Phase 1 起,manifest 可以是 JSON 或 TOML — 默认路径按"JSON 优先、TOML 次之"
+/// 在每级查找里同时 push 两份;`load_manifest_with_warning` 按顺序取首个
+/// 实际存在的文件,json 命中优先于 toml,行为对既存 JSON 用户零变化.
+///
+/// 读侧遍历此列表取首个命中;写侧只写到"实际加载成功"的路径(不创建空 manifest).
+pub fn default_manifest_paths() -> Vec<PathBuf> {
+    // 与 schema 对称的 4 级查找,JSON 优先 .toml 在后.
+    let mut paths = Vec::with_capacity(8);
+    if let Ok(p) = std::env::var("CONFIGEN_MANIFEST") {
+        paths.push(PathBuf::from(p));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        for ext in ["json", "toml"] {
+            paths.push(cwd.join(format!("manifest.{ext}")));
+        }
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        for ext in ["json", "toml"] {
+            paths.push(dir.join(format!("manifest.{ext}")));
+        }
+    }
+    if let Some(home) = dirs::home_dir() {
+        let base = home.join("configen");
+        for ext in ["json", "toml"] {
+            paths.push(base.join(format!("manifest.{ext}")));
+        }
+    }
+    paths
+}
+
+/// 加载 manifest:返回 `(Option<Manifest>, Option<ManifestError>, Option<PathBuf>)`.
+/// - `(None, None, None)`:未找到 manifest 文件 → 启动走 legacy(不创建空 manifest).
+/// - `(Some(m), None, Some(path))`:成功,path 为实际加载的文件路径(供写入侧使用).
+/// - `(None, Some(err), _)`:找到但解析失败或版本不匹配 → 启动走 legacy + 弹告警.
+pub fn load_manifest_with_warning() -> (Option<Manifest>, Option<ManifestError>, Option<PathBuf>) {
+    let paths = default_manifest_paths();
+    for raw_path in &paths {
+        let path = expand_tilde(raw_path);
+        if !path.is_file() {
+            continue;
+        }
+        // 每次返回都是 path 的最后一次使用,直接 move 进去省一次 clone.
+        let raw = match fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(e) => {
+                return (
+                    None,
+                    Some(ManifestError::Io {
+                        path,
+                        detail: e.to_string(),
+                    }),
+                    None,
+                );
+            }
+        };
+        // 按 path 扩展名分发解析器;统一把 Err 归一成 String,再用
+        // 一个 match 把 Parse 错误转为 `ManifestError::Parse`.
+        let parsed: std::result::Result<Manifest, String> = match detect_format(&path) {
+            ConfigenFormat::Json => serde_json::from_str(&raw).map_err(|e| e.to_string()),
+            ConfigenFormat::Toml => toml::from_str::<Manifest>(&raw).map_err(|e| e.to_string()),
+        };
+        let m: Manifest = match parsed {
+            Ok(m) => m,
+            Err(detail) => {
+                return (None, Some(ManifestError::Parse { path, detail }), None);
+            }
+        };
+        if m.version != MANIFEST_VERSION {
+            return (
+                None,
+                Some(ManifestError::VersionMismatch {
+                    found: m.version,
+                    expected: MANIFEST_VERSION,
+                    path,
+                }),
+                None,
+            );
+        }
+        return (Some(m), None, Some(path));
+    }
+    (None, None, None)
+}
+
+/// 原子写 manifest:tmp + rename,中途失败保留旧文件.
+pub fn save_manifest(m: &Manifest, raw_path: &Path) -> std::result::Result<(), ManifestError> {
+    let path = expand_tilde(raw_path);
+    // 把 IO 错误统一转 ManifestError::Io.每次 map_err 都要 clone 一份 path
+    // (因为后续可能还会再用),这里集中复用以减少重复样板.
+    let io_err = |e: std::io::Error, p: &std::path::Path| ManifestError::Io {
+        path: p.to_path_buf(),
+        detail: e.to_string(),
+    };
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| io_err(e, &path))?;
+    }
+    // 按 raw_path 的扩展名分发序列化器(.toml → TOML,其它 → JSON).
+    // Phase 1 写入方:同路径命名决定同格式,不存在"写了一半"歧义.
+    let raw = match detect_format(&path) {
+        ConfigenFormat::Json => serde_json::to_string_pretty(m).map_err(|e| e.to_string()),
+        ConfigenFormat::Toml => toml::to_string_pretty(m).map_err(|e| e.to_string()),
+    }
+    .map_err(|detail| ManifestError::Parse {
+        path: path.clone(),
+        detail,
+    })?;
+    // tmp 后缀:用 OsString::push 直接追加 ".tmp".
+    // 之前的 path.with_extension("json.tmp") 语义上"替换 extension",
+    // 对 manifest.json 恰好产出 manifest.json.tmp,行为正确但读起来易误解;
+    // 对未来"多 extension"文件名(如 manifest.local.json)同样 OK,
+    // 但对无 extension 的文件名(如 /tmp/manifest)也 OK,行为一致.
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = std::path::PathBuf::from(tmp);
+    // 写失败时报告目标 path(用户关心的是哪个 manifest 文件写失败了,tmp 只是中间产物)
+    fs::write(&tmp, raw.as_bytes()).map_err(|e| io_err(e, &path))?;
+    fs::rename(&tmp, &path).map_err(|e| io_err(e, &path))?;
+    Ok(())
+}

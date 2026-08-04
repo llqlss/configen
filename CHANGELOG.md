@@ -7,6 +7,13 @@
 
 ### Added (新功能)
 
+#### output TOML 可靠性与结构抛光
+
+- output 格式与 `.json` / `.toml` 扩展名不一致时产生非阻断告警，实际格式仍以 `output.format` 为准。
+- TOML 预检递归定位嵌套 `null` 与异构数组的完整 key；数组表位于 schema footprint 外时完整保留。
+- `OutputWriteError` 统一中文诊断并提供稳定的类型判断；output IO 拆分为 manifest、output、TOML 转换和原子写盘模块。
+- 降低 macOS 系统字体测试对本机字体元数据的依赖，补充非法 TOML、重复写盘、数组表与数字类型回归测试。
+
 #### output 文件 TOML 支持(Phase 2 · preserve-on-rewrite)
 
 - `OutputConfig` 新增 `format` 字段(`"json"` / `"toml"`),缺省 `"json"` 完全向后兼容,既有 schema 反序列化零感知。
