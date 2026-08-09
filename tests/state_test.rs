@@ -700,9 +700,9 @@ fn undo_stack_50_steps_deltas_only() {
 // do_write 之前的签名是 `Option<anyhow::Error>`,无法区分"无需写"与"成功"。
 // 改为枚举返回值后,加上 clear_all_dirty 的三态清空测试。
 
+use configen::schema::OutputFormat;
 use std::sync::mpsc;
 use std::time::SystemTime;
-use configen::schema::OutputFormat;
 
 fn build_test_session(output_path: std::path::PathBuf) -> configen::app::SchemaSession {
     let schema = parse_schema(
@@ -733,6 +733,8 @@ fn build_test_session(output_path: std::path::PathBuf) -> configen::app::SchemaS
         post_save_tx: tx,
         post_save_task_pending: false,
         pending_toast: None,
+        item_views: Default::default(),
+        group_views: Default::default(),
     }
 }
 

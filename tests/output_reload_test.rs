@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::{Value, json};
 
 use configen::app::{ConfigApp, SchemaSession};
-use configen::schema::{ConfigSchema, ReloadPolicy, OutputFormat};
+use configen::schema::{ConfigSchema, OutputFormat, ReloadPolicy};
 use configen::state::AppState;
 use configen::watcher::WatcherEvent;
 // postfix below: ensure unused stays clean
@@ -78,6 +78,8 @@ fn session_with_schema_and_output(
         post_save_tx: std::sync::mpsc::channel::<configen::io::PostSaveSummary>().0,
         post_save_task_pending: false,
         pending_toast: None,
+        item_views: Default::default(),
+        group_views: Default::default(),
     };
     (session, schema)
 }

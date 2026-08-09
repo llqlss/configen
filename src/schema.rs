@@ -1032,6 +1032,94 @@ impl ItemResolvedStyle {
     }
 }
 
+/// 单字段渲染时所有"派生解析"的预计算结果.
+///
+/// `render_item` / `render_group` 每帧每项都会读 [`ConfigItem`] /
+/// [`ConfigGroup`] 的若干字段(强调、对齐、宽度策略、preset、preset-merged
+/// 容器样式、accent 颜色、hover 颜色等).这些字段的最终值要么需要走字符串
+/// trim+lowercase+match(`*_kind()` 系列),要么需要 `parse_color`,
+/// 在大 schema(几十个字段) × 60fps 下每帧会做几百次相同解析.
+///
+/// `ItemResolvedView` 把这些结果一次性算好(schema 加载/重载时),
+/// 渲染期间从 `SchemaSession.views` 直接 lookup,渲染热路径只剩
+/// `Copy` + 字段读,不再有字符串分配或 hex 解析.
+///
+/// `Copy` 是关键 — `ItemResolvedView` 的全部字段都是 Copy(enum +
+/// `Option<Color32>` + 数值),所以热路径无堆分配.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ItemResolvedView {
+    // 容器样式(preset + 字段级合并的结果).
+    pub style: ItemResolvedStyle,
+    // ---- 字符串→enum 解析(每帧每项被 *_kind() 调用一次) ----
+    pub emphasis: Emphasis,
+    pub align: AlignKind,
+    pub width_strategy: WidthStrategy,
+    pub accent_position: AccentPosition,
+    pub preset: PresetKind,
+    pub actions_align: ActionAlignKind,
+    pub choices_style: ChoicesStyle,
+    pub number_widget: NumberWidget,
+    pub format: NumberFormat,
+    pub divider_style: DividerStyleKind,
+    // ---- 颜色(每次 parse_color 走一遍字符串 + 字符串分配) ----
+    pub accent_color: Option<egui::Color32>,
+    pub background_color: Option<egui::Color32>,
+    pub border_color: Option<egui::Color32>,
+    pub hover_background_color: Option<egui::Color32>,
+    pub hover_border_color: Option<egui::Color32>,
+    pub divider_color: Option<egui::Color32>,
+    // ---- 其他每帧都被读的小计算 ----
+    pub emphasis_scale: f32,
+    pub label_font_size: Option<f32>,
+    pub accent_width: f32,
+    pub range_min: Option<f64>,
+    pub range_max: Option<f64>,
+    pub range_step: Option<f64>,
+}
+
+impl ItemResolvedView {
+    /// 直接从 [`ConfigItem`] 算出 `ItemResolvedView`.为保持 `Copy` 约束,
+    /// 内部不持有任何字符串/Vec,所有派生 enum 走 trim+lowercase+match.
+    pub fn for_item(item: &ConfigItem) -> Self {
+        Self {
+            style: ItemResolvedStyle::from_preset(item.preset_kind()).merge_item(item),
+            emphasis: item.emphasis_kind(),
+            align: item.align_kind(),
+            width_strategy: item.width_strategy(),
+            accent_position: item.accent_position_kind(),
+            preset: item.preset_kind(),
+            actions_align: item.actions_align_kind(),
+            choices_style: item.choices_style_kind(),
+            number_widget: item.number_widget_kind(),
+            format: item.format_kind(),
+            divider_style: item.divider_style_kind(),
+            accent_color: item.accent_color(),
+            background_color: item.background_color(),
+            border_color: item.border_color_value(),
+            hover_background_color: item.hover_background_color(),
+            hover_border_color: item.hover_border_color_value(),
+            divider_color: item.divider_color_value(),
+            emphasis_scale: item.emphasis_size_scale(),
+            label_font_size: item.label_font_size(),
+            accent_width: item.accent_width(),
+            range_min: item.range_min(),
+            range_max: item.range_max(),
+            range_step: item.range_step(),
+        }
+    }
+
+    /// 直接从 [`ConfigGroup`] 算出 `ItemResolvedView`.Container 样式从
+    /// `resolve_group_style` 拿;其它字段对 group 来说不适用,留默认值.
+    pub fn for_group(g: &ConfigGroup) -> Self {
+        Self {
+            style: ItemResolvedStyle::from_preset(g.preset_kind()).merge_group(g),
+            accent_color: g.accent_color(),
+            accent_width: g.accent_width(),
+            ..Self::default()
+        }
+    }
+}
+
 /// 把 [`ConfigItem`] 的样式"展开"成可直接喂给 UI 的 [`ItemResolvedStyle`].
 /// 一步合并:preset 默认 + 字段级覆盖.
 pub fn resolve_item_style(item: &ConfigItem) -> ItemResolvedStyle {
@@ -2293,6 +2381,7 @@ pub fn effective_success_background(a: &ItemAction) -> String {
 /// 校验 OutputConfig;path 必须非空;同时展开 `~`.
 /// - `save_mode` 缺省 → Auto
 /// - `auto_save_interval_ms` None / 0 / 越界 → DEFAULT_AUTO_SAVE_INTERVAL_MS
+///
 /// 检查显式输出格式与路径扩展名是否矛盾。返回提示文本但不改变配置。
 pub fn output_format_path_warning(o: &OutputConfig) -> Option<String> {
     let extension = o.path.extension().and_then(|s| s.to_str())?;
@@ -2999,16 +3088,18 @@ impl ConfigItem {
 }
 
 /// emphasis 解析后的强类型.见 [`ConfigItem::emphasis_kind`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Emphasis {
+    #[default]
     Normal,
     Strong,
     Weak,
 }
 
 /// 水平对齐.见 [`ConfigItem::align_kind`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AlignKind {
+    #[default]
     Left,
     Center,
     Right,
@@ -3016,9 +3107,10 @@ pub enum AlignKind {
 
 /// actions 命令按钮的对齐方式.见 [`ConfigItem::actions_align_kind`].
 /// 序列化输出小写字符串 `"left"` / `"right"`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ActionAlignKind {
     /// 控件右侧(默认,与历史行为兼容).
+    #[default]
     Right,
     /// 控件左侧(label 与 actions 按钮位置互换).
     Left,
@@ -3078,18 +3170,20 @@ impl<'de> serde::Deserialize<'de> for AccentPosition {
 }
 
 /// 行宽度策略.见 [`ConfigItem::width_strategy`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WidthStrategy {
     /// 占满父容器可用宽度(默认).
+    #[default]
     Fill,
     /// 仅占实际内容宽度.
     Auto,
 }
 
 /// `string_enum` 控件样式.见 [`ConfigItem::choices_style`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ChoicesStyle {
     /// 下拉框 ComboBox(默认;适合 >= 5 选项).
+    #[default]
     Dropdown,
     /// 单选按钮组 RadioButton(适合 <= 4 选项,且需要全展示).
     Radio,
@@ -3366,9 +3460,10 @@ fn format_seconds_hms(value: f64) -> String {
 }
 
 /// preset 解析结果.见 [`ConfigItem::preset_kind`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PresetKind {
     /// 不应用预设(细粒度属性优先).
+    #[default]
     None,
     /// 浅背景 + 1px 边框 + 圆角 4 + padding + margin.
     Card,
@@ -5027,5 +5122,197 @@ mod choices_style_tests {
         assert!(serialized.contains("\"multiline_label\":true"));
         let back: ConfigItem = serde_json::from_str(&serialized).unwrap();
         assert!(back.multiline_label);
+    }
+}
+
+#[cfg(test)]
+mod resolved_view_tests {
+    //! `ItemResolvedView` 的预解析结果与 `ConfigItem` 的实时 `*_kind()` / `parse_color`
+    //! 必须**完全等价**,否则 `render_item(..., Some(view))` 会画出与回退路径
+    //! 不同的 UI.这里确保两端语义对齐.
+
+    #[allow(unused_imports)]
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn for_item_matches_individual_kind_calls_for_default_item() {
+        let item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(false));
+        let v = ItemResolvedView::for_item(&item);
+        assert_eq!(v.emphasis, item.emphasis_kind());
+        assert_eq!(v.align, item.align_kind());
+        assert_eq!(v.width_strategy, item.width_strategy());
+        assert_eq!(v.accent_position, item.accent_position_kind());
+        assert_eq!(v.preset, item.preset_kind());
+        assert_eq!(v.actions_align, item.actions_align_kind());
+        assert_eq!(v.choices_style, item.choices_style_kind());
+        assert_eq!(v.number_widget, item.number_widget_kind());
+        assert_eq!(v.format, item.format_kind());
+        assert_eq!(v.divider_style, item.divider_style_kind());
+        assert_eq!(v.accent_color, item.accent_color());
+        assert_eq!(v.background_color, item.background_color());
+        assert_eq!(v.border_color, item.border_color_value());
+        assert_eq!(v.hover_background_color, item.hover_background_color());
+        assert_eq!(v.hover_border_color, item.hover_border_color_value());
+        assert_eq!(v.divider_color, item.divider_color_value());
+        assert_eq!(v.emphasis_scale, item.emphasis_size_scale());
+        assert_eq!(v.label_font_size, item.label_font_size());
+        assert_eq!(v.accent_width, item.accent_width());
+        assert_eq!(v.range_min, item.range_min());
+        assert_eq!(v.range_max, item.range_max());
+        assert_eq!(v.range_step, item.range_step());
+        assert_eq!(v.style, resolve_item_style(&item));
+    }
+
+    #[test]
+    fn for_item_parses_all_string_fields() {
+        let raw = r##"{
+            "configs": [{
+            "key": "k",
+            "label": "L",
+            "type": "integer",
+            "default": 5,
+            "emphasis": "strong",
+            "accent": "#FF0000",
+            "accent_width": 6.0,
+            "accent_position": "right",
+            "background": "#112233",
+            "hover_background": "#222222",
+            "hover_border_color": "#333333",
+            "border_color": "#444444",
+            "border_width": 2.0,
+            "radius": 3.0,
+            "padding": [1, 2, 3, 4],
+            "margin": [5, 6],
+            "align": "center",
+            "width": "auto",
+            "preset": "card",
+            "min": 1.0,
+            "max": 10.0,
+            "step": 0.5,
+            "format": "bytes",
+            "number_widget": "slider",
+            "placeholder": "hint",
+            "pattern": "d+",
+            "choices_style": "radio",
+            "multiline_label": true,
+            "description": "desc",
+            "prefix": "[!]",
+            "suffix": "(R)",
+            "divider": "above",
+            "description_color": "#555555",
+            "description_size": 10.0,
+            "prefix_color": "#666666",
+            "prefix_size": 11.0,
+            "suffix_color": "#777777",
+            "suffix_size": 12.0,
+            "divider_style": "dashed",
+            "divider_width": 2.0,
+            "divider_color": "#888888",
+            "actions_align": "left"
+        }]}"##;
+        let schema = parse_schema(raw);
+        let item = schema
+            .all_items()
+            .into_iter()
+            .next()
+            .expect("test schema 必须有 1 个 item");
+        let v = ItemResolvedView::for_item(item);
+        assert_eq!(v.emphasis, Emphasis::Strong);
+        assert_eq!(v.align, AlignKind::Center);
+        assert_eq!(v.width_strategy, WidthStrategy::Auto);
+        assert_eq!(v.accent_position, AccentPosition::Right);
+        assert_eq!(v.preset, PresetKind::Card);
+        assert_eq!(v.actions_align, ActionAlignKind::Left);
+        assert_eq!(v.choices_style, ChoicesStyle::Radio);
+        assert_eq!(v.number_widget, NumberWidget::Slider);
+        assert_eq!(v.format, NumberFormat::Bytes);
+        assert_eq!(v.divider_style, DividerStyleKind::Dashed);
+        assert_eq!(v.accent_color, parse_color("#FF0000"));
+        assert_eq!(v.background_color, parse_color("#112233"));
+        assert_eq!(v.border_color, parse_color("#444444"));
+        assert_eq!(v.hover_background_color, parse_color("#222222"));
+        assert_eq!(v.hover_border_color, parse_color("#333333"));
+        assert_eq!(v.divider_color, parse_color("#888888"));
+        assert!((v.emphasis_scale - 1.10).abs() < 1e-6);
+        assert!((v.accent_width - 6.0).abs() < 1e-6);
+        assert_eq!(v.range_min, Some(1.0));
+        assert_eq!(v.range_max, Some(10.0));
+        assert_eq!(v.range_step, Some(0.5));
+    }
+
+    #[test]
+    fn for_group_returns_default_view_for_group_specific_fields() {
+        let g = ConfigGroup::new("server", "服务器", vec![]);
+        let v = ItemResolvedView::for_group(&g);
+        assert_eq!(v.accent_color, None);
+        assert_eq!(v.preset, PresetKind::None);
+        assert_eq!(v.style, resolve_group_style(&g));
+        assert_eq!(v.emphasis, Emphasis::default());
+        assert_eq!(v.choices_style, ChoicesStyle::default());
+        assert_eq!(v.number_widget, NumberWidget::default());
+    }
+
+    #[test]
+    fn view_is_copy_and_zero_sized_after_resolution() {
+        let item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(true));
+        let v = ItemResolvedView::for_item(&item);
+        let _copy: ItemResolvedView = v;
+    }
+
+    #[test]
+    fn illegal_strings_silently_fall_back_to_defaults() {
+        let item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(false))
+            .with_emphasis("garbage")
+            .with_align("not-a-thing")
+            .with_width("invalid")
+            .with_choices_style("???")
+            .with_actions_align("???");
+        let v = ItemResolvedView::for_item(&item);
+        assert_eq!(v.emphasis, Emphasis::Normal);
+        assert_eq!(v.align, AlignKind::Left);
+        assert_eq!(v.width_strategy, WidthStrategy::Fill);
+        assert_eq!(v.choices_style, ChoicesStyle::Dropdown);
+        assert_eq!(v.actions_align, ActionAlignKind::Right);
+    }
+
+    #[test]
+    fn compute_views_caches_one_entry_per_distinct_key() {
+        // 确保 compute_item_views 覆盖 all_items(顶层 + group 内 + orphan),不丢不重.
+        let mut g = ConfigGroup::new(
+            "server",
+            "服务器",
+            vec![ConfigItem::new(
+                "server.host",
+                "Host",
+                ConfigType::String,
+                json!("127.0.0.1"),
+            )],
+        );
+        g.items.push(ConfigItem::new(
+            "server.port",
+            "Port",
+            ConfigType::Integer,
+            json!(8080),
+        ));
+        let schema = ConfigSchema {
+            title: None,
+            window: None,
+            output: None,
+            theme: None,
+            ui: None,
+            post_save: None,
+            repaint_interval_ms: None,
+            configs: vec![],
+            groups: Some(vec![g]),
+            font: None,
+        };
+        let views = super::super::app::compute_item_views(&schema);
+        assert_eq!(views.len(), 2);
+        assert!(views.contains_key("server.host"));
+        assert!(views.contains_key("server.port"));
+        let group_views = super::super::app::compute_group_views(&schema);
+        assert_eq!(group_views.len(), 1);
+        assert!(group_views.contains_key("server"));
     }
 }

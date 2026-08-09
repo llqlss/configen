@@ -2989,10 +2989,7 @@ options = ["debug", "info", "warn", "error"]
 "#;
     let path = std::path::Path::new("/tmp/whatever.toml");
     let (schema, warnings) = configen::schema::parse_schema_with_warnings(raw, Some(path));
-    assert!(
-        warnings.is_empty(),
-        "合法 TOML 不应产生告警: {warnings:?}"
-    );
+    assert!(warnings.is_empty(), "合法 TOML 不应产生告警: {warnings:?}");
     assert_eq!(schema.title.as_deref(), Some("TOML 示例"));
     let out = schema.output.expect("output 配置缺失");
     assert_eq!(out.path.to_str().unwrap(), "/tmp/toml-out.json");
@@ -3001,10 +2998,7 @@ options = ["debug", "info", "warn", "error"]
     assert_eq!(schema.configs[0].key, "feature.flag");
     assert_eq!(schema.configs[1].key, "log.level");
     // string_enum options 解析为 String 列表.
-    let opts = schema.configs[1]
-        .options
-        .as_ref()
-        .expect("options 缺失");
+    let opts = schema.configs[1].options.as_ref().expect("options 缺失");
     assert_eq!(opts.len(), 4);
     assert_eq!(opts[2], "warn");
 }
@@ -3012,7 +3006,8 @@ options = ["debug", "info", "warn", "error"]
 #[test]
 fn parse_schema_with_warnings_falls_back_to_json_when_path_has_no_extension() {
     // 不带扩展名的 path 应走 JSON 解析,显式保留旧行为.
-    let raw = r#"{"title":"json","configs":[{"key":"k","label":"K","type":"boolean","default":true}]}"#;
+    let raw =
+        r#"{"title":"json","configs":[{"key":"k","label":"K","type":"boolean","default":true}]}"#;
     let path = std::path::Path::new("/tmp/no_extension");
     let (schema, warnings) = configen::schema::parse_schema_with_warnings(raw, Some(path));
     assert!(warnings.is_empty(), "合法 JSON 应无告警");
@@ -3031,10 +3026,8 @@ fn example_schema_toml_and_json_parse_equivalent() {
     let toml_path = std::path::Path::new("examples/schema.example.toml");
     let json_path = std::path::Path::new("examples/schema.example.json");
 
-    let toml_raw =
-        std::fs::read_to_string(toml_path).expect("examples/schema.example.toml 缺失");
-    let json_raw =
-        std::fs::read_to_string(json_path).expect("examples/schema.example.json 缺失");
+    let toml_raw = std::fs::read_to_string(toml_path).expect("examples/schema.example.toml 缺失");
+    let json_raw = std::fs::read_to_string(json_path).expect("examples/schema.example.json 缺失");
 
     let (toml_schema, toml_warnings) =
         configen::schema::parse_schema_with_warnings(&toml_raw, Some(toml_path));
@@ -3060,7 +3053,10 @@ fn example_schema_toml_and_json_parse_equivalent() {
     let json_out = json_schema.output.as_ref().expect("json output");
     assert_eq!(toml_out.create_parents, json_out.create_parents);
     assert_eq!(toml_out.save_mode, json_out.save_mode);
-    assert_eq!(toml_out.auto_save_interval_ms, json_out.auto_save_interval_ms);
+    assert_eq!(
+        toml_out.auto_save_interval_ms,
+        json_out.auto_save_interval_ms
+    );
     assert_eq!(toml_out.reload_policy, json_out.reload_policy);
     // 演示 TOML 输出:format 与 path 故意不一致.
     assert_eq!(toml_out.format, configen::schema::OutputFormat::Toml);
@@ -3069,9 +3065,15 @@ fn example_schema_toml_and_json_parse_equivalent() {
     assert!(json_out.path.to_string_lossy().ends_with(".json"));
     assert_eq!(toml_schema.font, json_schema.font);
     assert_eq!(toml_schema.ui, json_schema.ui);
-    assert_eq!(toml_schema.repaint_interval_ms, json_schema.repaint_interval_ms);
+    assert_eq!(
+        toml_schema.repaint_interval_ms,
+        json_schema.repaint_interval_ms
+    );
     // post_save:enabled=false 时两边都归一为 None,与 `validate_post_save` 行为一致.
-    assert_eq!(toml_schema.post_save.is_some(), json_schema.post_save.is_some());
+    assert_eq!(
+        toml_schema.post_save.is_some(),
+        json_schema.post_save.is_some()
+    );
 
     // === configs 字段集对齐 ===
     assert_eq!(
@@ -3119,7 +3121,9 @@ shell = false
         warnings.is_empty(),
         "post_save toml 应零告警,实际 {warnings:?}"
     );
-    let ps = schema.post_save.expect("[post_save] 应产生 Some(PostSaveConfig)");
+    let ps = schema
+        .post_save
+        .expect("[post_save] 应产生 Some(PostSaveConfig)");
     assert!(ps.enabled);
     assert_eq!(ps.timeout_ms, Some(30000));
     assert!(!ps.stop_on_error);
@@ -3140,7 +3144,12 @@ fn dump_example_toml_top_level_keys() {
         for k in t.keys() {
             let inner = &t[k];
             if let Some(sub) = inner.as_table() {
-                println!("[{}] ({} keys): {:?}", k, sub.len(), sub.keys().collect::<Vec<_>>());
+                println!(
+                    "[{}] ({} keys): {:?}",
+                    k,
+                    sub.len(),
+                    sub.keys().collect::<Vec<_>>()
+                );
             } else if let Some(arr) = inner.as_array() {
                 println!("[[{k}]] ({} items)", arr.len());
             } else {
@@ -3215,14 +3224,20 @@ fn dump_toml_root_keys_only() {
         println!("repaint_interval_ms: NOT FOUND at top level");
         for (k, val) in t.iter() {
             if let Some(sub) = val.as_table() {
-                println!("  under [{k}] has repaint_interval_ms? {}", sub.contains_key("repaint_interval_ms"));
+                println!(
+                    "  under [{k}] has repaint_interval_ms? {}",
+                    sub.contains_key("repaint_interval_ms")
+                );
             } else if let Some(arr) = val.as_array() {
                 println!("  in [[{k}]] of len {}", arr.len());
                 for (i, el) in arr.iter().enumerate() {
-                    if let Some(sub) = el.as_table() {
-                        if sub.contains_key("repaint_interval_ms") {
-                            println!("    arr[{i}].repaint_interval_ms = {:?}", sub.get("repaint_interval_ms"));
-                        }
+                    if let Some(sub) = el.as_table()
+                        && sub.contains_key("repaint_interval_ms")
+                    {
+                        println!(
+                            "    arr[{i}].repaint_interval_ms = {:?}",
+                            sub.get("repaint_interval_ms")
+                        );
                     }
                 }
             }
@@ -3237,16 +3252,14 @@ fn example_manifest_toml_and_json_equivalent() {
     let toml_path = std::path::Path::new("examples/manifest.example.toml");
     let json_path = std::path::Path::new("examples/manifest.example.json");
 
-    let toml_raw =
-        std::fs::read_to_string(toml_path).expect("examples/manifest.example.toml 缺失");
-    let json_raw =
-        std::fs::read_to_string(json_path).expect("examples/manifest.example.json 缺失");
+    let toml_raw = std::fs::read_to_string(toml_path).expect("examples/manifest.example.toml 缺失");
+    let json_raw = std::fs::read_to_string(json_path).expect("examples/manifest.example.json 缺失");
 
     // 用底层 toml/json 反序列化对比产出同一 Manifest.
-    let t: configen::schema::Manifest = toml::from_str(&toml_raw)
-        .expect("examples/manifest.example.toml 反序列化失败");
-    let j: configen::schema::Manifest = serde_json::from_str(&json_raw)
-        .expect("examples/manifest.example.json 反序列化失败");
+    let t: configen::schema::Manifest =
+        toml::from_str(&toml_raw).expect("examples/manifest.example.toml 反序列化失败");
+    let j: configen::schema::Manifest =
+        serde_json::from_str(&json_raw).expect("examples/manifest.example.json 反序列化失败");
 
     // 顶层字段对齐(version / title / theme / lock_edits / repaint_interval_ms)
     assert_eq!(t.version, j.version, "version 不一致");
@@ -3310,10 +3323,7 @@ fn validate_output_preserves_format_field() {
     let raw = r#"{"output":{"path":"x.toml","format":"toml"},"configs":[]}"#;
     let s = parse_schema(raw);
     let v = validate_output(s.output);
-    assert_eq!(
-        v.unwrap().format,
-        configen::schema::OutputFormat::Toml
-    );
+    assert_eq!(v.unwrap().format, configen::schema::OutputFormat::Toml);
 }
 
 /// format_label: schema 缺 output / format 时正确返回.
@@ -3327,18 +3337,12 @@ fn format_label_returns_correct_text_for_each_case() {
     // 缺省 format (Json)
     let raw = r#"{"output":{"path":"x.json"},"configs":[]}"#;
     let s = parse_schema(raw);
-    assert_eq!(
-        format_label(&s).as_deref(),
-        Some("(format: json)")
-    );
+    assert_eq!(format_label(&s).as_deref(), Some("(format: json)"));
 
     // 显式 format = toml
     let raw = r#"{"output":{"path":"x.toml","format":"toml"},"configs":[]}"#;
     let s = parse_schema(raw);
-    assert_eq!(
-        format_label(&s).as_deref(),
-        Some("(format: toml)")
-    );
+    assert_eq!(format_label(&s).as_deref(), Some("(format: toml)"));
 }
 #[test]
 fn output_format_path_mismatch_warns_without_changing_format() {

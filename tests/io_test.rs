@@ -1790,8 +1790,7 @@ my_custom = true
     state.set("server.host", serde_json::json!("newhost.example.com"));
     state.set("server.port", serde_json::json!(8080));
 
-    write_output(&path, &schema, &state, true, OutputFormat::Toml)
-        .expect("write should succeed");
+    write_output(&path, &schema, &state, true, OutputFormat::Toml).expect("write should succeed");
 
     let content = fs::read_to_string(&path).unwrap();
     // 用户注释必须保留
@@ -1829,8 +1828,7 @@ debug = true
     let mut state = AppState::from_schema(&schema);
     state.set("server.host", serde_json::json!("updated"));
 
-    write_output(&path, &schema, &state, true, OutputFormat::Toml)
-        .expect("write should succeed");
+    write_output(&path, &schema, &state, true, OutputFormat::Toml).expect("write should succeed");
 
     let content = fs::read_to_string(&path).unwrap();
     assert!(content.contains("updated"));
@@ -1863,8 +1861,7 @@ foo = "bar"
     let mut state = AppState::from_schema(&schema);
     state.set("server.host", serde_json::json!("changed"));
 
-    write_output(&path, &schema, &state, true, OutputFormat::Toml)
-        .expect("write should succeed");
+    write_output(&path, &schema, &state, true, OutputFormat::Toml).expect("write should succeed");
 
     let content = fs::read_to_string(&path).unwrap();
     assert!(content.contains("changed"));
@@ -1989,10 +1986,7 @@ port = 8080
         m.get("server.host").and_then(|v| v.as_str()),
         Some("x.example.com")
     );
-    assert_eq!(
-        m.get("server.port").and_then(|v| v.as_i64()),
-        Some(8080)
-    );
+    assert_eq!(m.get("server.port").and_then(|v| v.as_i64()), Some(8080));
 }
 
 // =============================================================================
@@ -2012,10 +2006,7 @@ fn write_output_with_format_toml_nested_null_error_carries_full_key() {
     );
     let mut state = AppState::from_schema(&schema);
     // schema leaf 是 a.b.c,但 inner null 应能精确定位到 .b.c
-    state.set(
-        "a.b.c",
-        serde_json::json!({"b": {"c": null}}),
-    );
+    state.set("a.b.c", serde_json::json!({"b": {"c": null}}));
     let r = write_output(&path, &schema, &state, true, OutputFormat::Toml);
     let err = r.expect_err("null should fail");
     let msg = err.short();
@@ -2025,8 +2016,6 @@ fn write_output_with_format_toml_nested_null_error_carries_full_key() {
         "错误应含完整路径 a.b.c 子节点,实际:{msg}"
     );
 }
-
-
 
 // =============================================================================
 // Phase 2.5: Commit 2 — TOML 1.1 数组里 inline table 写入支持
@@ -2059,7 +2048,10 @@ fn write_output_with_format_toml_supports_array_of_inline_tables() {
     assert!(content.contains("defaults"));
     // 验证反读:toml 解析器接受这个文件,且拿到 array-of-tables 形数据.
     let parsed: toml::Value = toml::from_str(&content).unwrap();
-    let arr = parsed.get("defaults").and_then(|v| v.as_array()).expect("defaults array");
+    let arr = parsed
+        .get("defaults")
+        .and_then(|v| v.as_array())
+        .expect("defaults array");
     assert_eq!(arr.len(), 2);
     assert_eq!(arr[0].get("k").and_then(|v| v.as_str()), Some("alpha"));
     assert_eq!(arr[1].get("k").and_then(|v| v.as_str()), Some("beta"));
@@ -2083,7 +2075,10 @@ fn write_output_with_format_toml_rejects_mixed_object_scalar_in_array() {
     let r = write_output(&path, &schema, &state, true, OutputFormat::Toml);
     let err = r.expect_err("mixed should fail");
     let msg = err.short();
-    assert!(msg.contains("defaults"), "错误应包含 schema leaf key: {msg}");
+    assert!(
+        msg.contains("defaults"),
+        "错误应包含 schema leaf key: {msg}"
+    );
 }
 
 // =============================================================================
@@ -2197,11 +2192,17 @@ server.port = 8080
     assert!(content.contains("8080"));
     let parsed: toml::Value = toml::from_str(&content).unwrap();
     assert_eq!(
-        parsed.get("server").and_then(|v| v.get("host")).and_then(|v| v.as_str()),
+        parsed
+            .get("server")
+            .and_then(|v| v.get("host"))
+            .and_then(|v| v.as_str()),
         Some("x.example"),
     );
     assert_eq!(
-        parsed.get("server").and_then(|v| v.get("port")).and_then(|v| v.as_integer()),
+        parsed
+            .get("server")
+            .and_then(|v| v.get("port"))
+            .and_then(|v| v.as_integer()),
         Some(8080),
     );
     // 渲染形态:dotted 和 table 都允许.

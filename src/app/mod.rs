@@ -11,8 +11,8 @@ use crate::io::{
     run_post_save_async, save_manifest, write_output,
 };
 use crate::schema::{
-    ConfigSchema, Manifest, ManifestEntry, ManifestError, OutputFormat, ReloadPolicy, SaveMode, SchemaId,
-    SchemaLoadWarning, effective_auto_save_interval_ms, effective_pending_background,
+    ConfigSchema, Manifest, ManifestEntry, ManifestError, OutputFormat, ReloadPolicy, SaveMode,
+    SchemaId, SchemaLoadWarning, effective_auto_save_interval_ms, effective_pending_background,
     effective_pending_text, effective_success_background, effective_success_text, expand_tilde,
     parse_color,
 };
@@ -27,6 +27,31 @@ pub fn theme_is_dark(schema: &ConfigSchema) -> bool {
         .theme
         .as_deref()
         .is_some_and(crate::schema::is_dark_theme)
+}
+
+pub fn compute_item_views(
+    schema: &ConfigSchema,
+) -> std::collections::HashMap<String, crate::schema::ItemResolvedView> {
+    let mut out = std::collections::HashMap::new();
+    for item in schema.all_items() {
+        out.insert(
+            item.key.clone(),
+            crate::schema::ItemResolvedView::for_item(item),
+        );
+    }
+    out
+}
+
+pub fn compute_group_views(
+    schema: &ConfigSchema,
+) -> std::collections::HashMap<String, crate::schema::ItemResolvedView> {
+    let mut out = std::collections::HashMap::new();
+    if let Some(groups) = schema.groups.as_ref() {
+        for g in groups {
+            out.insert(g.key.clone(), crate::schema::ItemResolvedView::for_group(g));
+        }
+    }
+    out
 }
 
 use crate::state::{AppState, UndoStack};
@@ -80,6 +105,8 @@ pub struct SchemaSession {
     /// SchemaSession 没有顶层 toast 字段,由 ConfigApp::run_action 包装层
     /// 取走这个值后 push 到 self.toast,避免和 success toast 抢.
     pub pending_toast: Option<Toast>,
+    pub item_views: std::collections::HashMap<String, crate::schema::ItemResolvedView>,
+    pub group_views: std::collections::HashMap<String, crate::schema::ItemResolvedView>,
 }
 
 /// 用户点过 `ItemAction.confirm = true` 按钮后,等待在弹窗里"确认"的请求.
@@ -262,6 +289,8 @@ impl SchemaSession {
         };
         // output_mtime:启动期一次性读取(若有 output_path)。
         let output_mtime = output_path.as_ref().and_then(|p| crate::io::read_mtime(p));
+        let item_views = compute_item_views(&schema);
+        let group_views = compute_group_views(&schema);
         Self {
             schema,
             state,
@@ -280,6 +309,8 @@ impl SchemaSession {
             post_save_tx: tx,
             post_save_task_pending: false,
             pending_toast: None,
+            item_views,
+            group_views,
         }
     }
 
@@ -290,21 +321,22 @@ impl SchemaSession {
         // state 计算:在磁盘存在 output 时优先用其 values,否则走 schema default.
         let state = match &source {
             SchemaSource::File(p) if p.is_file() => match &schema.output {
-                Some(cfg) if cfg.path.is_file() => match crate::io::read_output(&cfg.path, &schema, cfg.format)
-                {
-                    Ok(overrides) => {
-                        info!(
-                            "从 {} 读取已有 values({} 个 key)",
-                            cfg.path.display(),
-                            overrides.len()
-                        );
-                        AppState::from_schema_with_overrides(&schema, &overrides)
+                Some(cfg) if cfg.path.is_file() => {
+                    match crate::io::read_output(&cfg.path, &schema, cfg.format) {
+                        Ok(overrides) => {
+                            info!(
+                                "从 {} 读取已有 values({} 个 key)",
+                                cfg.path.display(),
+                                overrides.len()
+                            );
+                            AppState::from_schema_with_overrides(&schema, &overrides)
+                        }
+                        Err(e) => {
+                            info!("读取 {} 失败: {e},使用 schema default", cfg.path.display());
+                            AppState::from_schema(&schema)
+                        }
                     }
-                    Err(e) => {
-                        info!("读取 {} 失败: {e},使用 schema default", cfg.path.display());
-                        AppState::from_schema(&schema)
-                    }
-                },
+                }
                 _ => AppState::from_schema(&schema),
             },
             _ => AppState::from_schema(&schema),
@@ -437,6 +469,15 @@ impl SchemaSession {
         self.schema_mtime = crate::io::read_mtime(&path);
         self.mark_dirty();
         Ok(())
+    }
+
+    /// 重建 [`Self::item_views`] 与 [`Self::group_views`],直接由 `schema` 重新计算.
+    /// 公开是为了让测试 / 外部调用在 schema 改动后强制 refresh,避免脏读.
+    /// 正常路径:schema 重载走 `reload_schema_from_disk`,初始化走 `new_with_state`,
+    /// 都不需要显式调用.
+    pub fn refresh_views(&mut self) {
+        self.item_views = compute_item_views(&self.schema);
+        self.group_views = compute_group_views(&self.schema);
     }
 
     /// 是否有未保存的修改(auto_save / manual 任一模式都算).
@@ -1502,6 +1543,8 @@ impl ConfigApp {
         let schema = crate::schema::default_schema();
         let state = AppState::from_schema(&schema);
         let dark_theme = theme_is_dark(&schema);
+        let item_views = compute_item_views(&schema);
+        let group_views = compute_group_views(&schema);
         let session = SchemaSession {
             schema,
             state,
@@ -1520,6 +1563,8 @@ impl ConfigApp {
             post_save_tx: tx,
             post_save_task_pending: false,
             pending_toast: None,
+            item_views,
+            group_views,
         };
         let mut sessions = IndexMap::new();
         sessions.insert(LEGACY_SCHEMA_ID.to_string(), session);
@@ -1782,6 +1827,7 @@ impl ConfigApp {
                         &mut s_ref.undo_stack,
                         item,
                         self.label_color_fallback,
+                        s_ref.item_views.get(&item.key),
                     );
                     render_post_divider(ui, item);
                 }
@@ -1794,7 +1840,9 @@ impl ConfigApp {
                             &mut s_ref.state,
                             &mut s_ref.undo_stack,
                             g,
+                            &s_ref.item_views,
                             self.label_color_fallback,
+                            s_ref.group_views.get(&g.key),
                         );
                     }
                 }
@@ -1819,6 +1867,7 @@ impl ConfigApp {
                         &mut s_ref.undo_stack,
                         item,
                         self.label_color_fallback,
+                        s_ref.item_views.get(&item.key),
                     );
                     render_post_divider(ui, item);
                 }

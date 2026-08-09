@@ -140,18 +140,14 @@ fn prune_table_recursive(item: &mut Item, path_prefix: &[String], footprint: &Sc
             // ArrayOfTables 是结构节点而不是普通 leaf；schema footprint 外必须完整保留。
             continue;
         }
-        if sub_is_table_or_inline {
-            if footprint.contains_table(&new_path) {
-                if let Some(sub) = item.get_mut(&k) {
-                    prune_table_recursive(sub, &new_path, footprint);
-                }
+        if sub_is_table_or_inline && footprint.contains_table(&new_path) {
+            if let Some(sub) = item.get_mut(&k) {
+                prune_table_recursive(sub, &new_path, footprint);
             }
             // else: schema-management 范围外的 sub-table,保留不碰.
-        } else {
-            // leaf
-            if !footprint.contains_leaf(&new_path) {
-                item.as_table_like_mut().map(|t| t.remove(&k));
-            }
+        } else if !sub_is_table_or_inline && !footprint.contains_leaf(&new_path) {
+            // leaf 不在 schema footprint 内 -> 删除 stale leaf
+            item.as_table_like_mut().map(|t| t.remove(&k));
         }
     }
 }
