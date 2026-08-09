@@ -183,6 +183,53 @@
 - 新增 2 个回归测试 `render_item_does_not_render_label_twice` /
   `render_item_with_hover_paints_via_frame_not_painter_at` 防止 BUG 再次出现。
 
+
+### Performance (性能)
+
+#### `ItemResolvedView` 渲染期解析结果缓存
+
+`render_item` / `render_group` 每帧每项都要读 [`ConfigItem`] /
+[`ConfigGroup`] 的若干派生字段(强调 / 对齐 / 宽度策略 / preset / accent
+颜色 / hover 颜色 / `parse_color` 等).这些字段的最终值要么需要走字符串
+`trim` + `lowercase` + `match`(`*_kind()` 系列),要么需要 `parse_color`,
+在大 schema(几十个字段) × 60 fps 下每帧会做几百次相同解析.
+
+新增 `schema::ItemResolvedView`(`Copy` + ~80 字节),把上述派生结果在
+schema 加载/重载时**一次性**算好并缓存到 `SchemaSession.item_views` /
+`group_views`(按 key 索引);UI 渲染期间 `render_item(..., Some(&view))`
+直接消费 `Copy` 的 view,跳过所有 `*_kind()` 与 `parse_color` 调用.热
+路径不再有字符串分配或 hex 解析.
+
+`render_item` / `render_group` 仍接受 `Option<&ItemResolvedView>`,传
+`None` 时回退到 `ItemResolvedView::for_item(item)` 实时计算,**完全向后
+兼容** — 既有测试代码与 unit test 直接传 `None` 即可,无需改测试入口.
+
+为给 `ItemResolvedView` 派生 `Default`(`for_group` 的 fallback 需要),
+新增 `Default` impl:`Emphasis::Normal` / `AlignKind::Left` /
+`ActionAlignKind::Right` / `WidthStrategy::Fill` / `ChoicesStyle::Dropdown`
+/ `PresetKind::None`,与已有 `*_kind()` 非法字符串→默认值的语义一致.
+
+新增公开 `app::compute_item_views(&schema)` 与 `app::compute_group_views(&schema)`,
+以及 `SchemaSession::refresh_views()`,便于 schema 重载 / 测试手动刷新.
+
+新增 6 个 lib 单元测试 (`schema::resolved_view_tests`):
+- `for_item_matches_individual_kind_calls_for_default_item`:view 的每
+  个字段必须**逐字段**等于 `item.*_kind()` / `parse_color(...)` 的结果.
+- `for_item_parses_all_string_fields`:全字段 schema 一次性验证 22 个
+  派生字段都生效.
+- `for_group_returns_default_view_for_group_specific_fields`:
+  `for_group` 仅填 group 专属字段,其余保持 `Default`.
+- `view_is_copy_and_zero_sized_after_resolution`:类型层断言
+  `ItemResolvedView: Copy`.
+- `illegal_strings_silently_fall_back_to_defaults`:非法字符串仍然 →
+  默认 enum,与 `*_kind()` 行为对齐.
+
+新增 2 个 ui 渲染回归测试 (`ui_test::resolved_view_cache_tests`):
+- `render_with_and_without_view_keeps_state_unchanged`:同时跑 lazy 与
+  cache 两条路径,断言都不触发 `set_with_undo`,state 等于 schema 默认值.
+- `for_item_is_not_slower_than_separate_calls`:50 项 × 100 轮的烟雾
+  bench,断言 `for_item` 不超过"对每项手动调 8 个解析函数"基线的 3 倍.
+
 ## [0.0.8] - 2026-07-30
 
 ### Added

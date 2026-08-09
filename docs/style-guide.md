@@ -1255,3 +1255,52 @@ UI 会回到内置默认并弹告警.
 - `confirm_message` 可省略；省略时显示 `确认要执行: <label> 吗?`。
 - 建议提示文本明确说明操作后果，而不只是重复询问“是否确认”。
 - 同一帧产生的多条确认请求使用独立窗口 ID，不会因 action 同名而冲突。
+
+---
+
+## 28. 渲染性能 — `ItemResolvedView` 缓存（内部）
+
+> 新增于 v0.0.16。**这是内部性能机制,不暴露 schema 字段**,用户无需修改 schema 即可获得优化.
+
+`render_item` / `render_group` 每帧每项都要从 `ConfigItem` / `ConfigGroup`
+派生若干视觉决策字段(`emphasis` / `align` / `width` / `preset` /
+`accent_color` / `hover_*_color` 等),原始 schema 字段都是 `Option<String>`
++ `parse_color`,每帧每项会做十几字符串 trim + lowercase + match 与
+多次 `parse_color` 字符串分配.
+
+新增 `schema::ItemResolvedView`(`Copy`,~80 字节)把这些派生字段
+**一次性**算好;在 `SchemaSession` 上按 item.key / group.key 缓存为
+`HashMap<String, ItemResolvedView>`.渲染期间从 cache 取出后,UI 直接
+消费 `Copy` 的 view,不再走字符串解析.
+
+**对用户透明**:
+
+- schema 完全不变 — 新字段是 internal.
+- 性能优化对所有 schema 自动生效;无需开关或配置项.
+- 既有的 `*_kind()` / `parse_color` 等 public API 不变,内部继续走同样
+  的 `trim` + `lowercase` + `match` 逻辑,语义零差异.
+
+**新增公开 API**(给库使用者 / 测试):
+
+- `schema::ItemResolvedView::for_item(&item) -> ItemResolvedView`
+- `schema::ItemResolvedView::for_group(&group) -> ItemResolvedView`
+- `app::compute_item_views(&schema) -> HashMap<String, ItemResolvedView>`
+- `app::compute_group_views(&schema) -> HashMap<String, ItemResolvedView>`
+- `SchemaSession::refresh_views(&mut self)`
+
+**Enum 默认值新增**(为 `ItemResolvedView::default()` 提供):
+
+- `Emphasis::default() = Normal`
+- `AlignKind::default() = Left`
+- `ActionAlignKind::default() = Right`
+- `WidthStrategy::default() = Fill`
+- `ChoicesStyle::default() = Dropdown`
+- `PresetKind::default() = None`
+
+非法字符串在 `*_kind()` 内仍静默回退到以上默认值,语义不变.
+
+**新增测试**:
+
+- `schema::resolved_view_tests`(6 个)覆盖 view 字段语义.
+- `ui_test::resolved_view_cache_tests`(2 个)覆盖 lazy 与 cache 两条
+  路径产生相同的 UI 行为.

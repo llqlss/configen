@@ -26,8 +26,8 @@ fn main() {
             eprintln!("[warn] {}", w.detail);
         }
     }
-    let same_as_default = schema.configs == default_schema().configs
-        && schema.title == default_schema().title;
+    let same_as_default =
+        schema.configs == default_schema().configs && schema.title == default_schema().title;
     if same_as_default && !raw.trim().is_empty() {
         eprintln!("注意:已回退到内置默认 schema (输入解析失败)");
     }
@@ -37,6 +37,10 @@ fn main() {
         println!("  {} ({:?}) = {:?}", item.key, item.r#type, item.default);
     }
     if let Some(out) = &schema.output {
-        println!("output.format = {:?}, output.path = {}", out.format, out.path.display());
+        println!(
+            "output.format = {:?}, output.path = {}",
+            out.format,
+            out.path.display()
+        );
     }
 }

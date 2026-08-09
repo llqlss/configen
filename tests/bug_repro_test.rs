@@ -63,11 +63,11 @@ fn bug2_group_items_missing_from_state_with_overrides() {
 // 不应触发"output 被外部修改,本地编辑待确认" toast.
 
 use configen::app::ConfigApp;
+use configen::schema::OutputFormat;
 use configen::watcher::WatcherEvent;
 use std::fs;
 use std::path::Path;
 use std::time::Instant;
-use configen::schema::OutputFormat;
 
 const BUG1_SCHEMA: &str = r##"{
   "title": "bug1 test",
@@ -133,6 +133,8 @@ fn session_with_schema_and_output(
         post_save_tx: std::sync::mpsc::channel::<configen::io::PostSaveSummary>().0,
         post_save_task_pending: false,
         pending_toast: None,
+        item_views: Default::default(),
+        group_views: Default::default(),
     };
     (session, schema)
 }

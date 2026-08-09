@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::schema::{
     AlignKind, ConfigGroup, ConfigItem, ConfigType, ItemResolvedStyle, WidthStrategy, parse_color,
-    resolve_group_style, resolve_item_style,
+    resolve_group_style,
 };
 use crate::state::{AppState, UndoStack};
 
@@ -50,21 +50,32 @@ pub fn render_item(
     undo_stack: &mut UndoStack,
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
+    view: Option<&crate::schema::ItemResolvedView>,
 ) {
     if !item.is_visible(state) {
         // 与 hidden 类似,只是 show_when 不满足.不画、不占空间,但 state 中值保留.
         return;
     }
-    let resolved = resolve_item_style(item);
+    // view: 由 SchemaSession 提供的预解析结果(preset 合并 + 所有 *_kind() + parse_color),
+    // 跳过每帧每项的字符串解析与颜色解析.None 时按 item 实时计算,保持向后兼容.
+    let owned_view;
+    let v: &crate::schema::ItemResolvedView = match view {
+        Some(v) => v,
+        None => {
+            owned_view = crate::schema::ItemResolvedView::for_item(item);
+            &owned_view
+        }
+    };
+    let resolved = v.style;
     let frame = build_item_frame(item, resolved);
-    let base_size = item.label_font_size();
-    let emph_scale = item.emphasis_size_scale();
+    let base_size = v.label_font_size;
+    let emph_scale = v.emphasis_scale;
     let effective_size = combine_size(base_size, emph_scale);
-    let align = item.align_kind();
-    let width_strategy = item.width_strategy();
-    let accent_color = item.accent_color();
+    let align = v.align;
+    let width_strategy = v.width_strategy;
+    let accent_color = v.accent_color;
     let accent_width = if accent_color.is_some() {
-        item.accent_width()
+        v.accent_width
     } else {
         0.0
     };
@@ -97,7 +108,7 @@ pub fn render_item(
             // accent_position: Left / Right 用 horizontal layout;
             // Top / Bottom 用 vertical layout(让色条占满宽度).
             use crate::schema::AccentPosition;
-            let accent_pos = item.accent_position_kind();
+            let accent_pos = v.accent_position;
             match accent_pos {
                 AccentPosition::Left | AccentPosition::Right => {
                     ui.horizontal(|ui| {
@@ -107,35 +118,54 @@ pub fn render_item(
                         // 主体:label + 控件 + actions(按 align 决定整行的位置)
                         // 注:label 由 render_*(...) 内部画,这里不再重复调用 labelled_with_key.
                         render_with_align(ui, align, |ui| {
-                            let actions_align_left = matches!(
-                                item.actions_align_kind(),
-                                crate::schema::ActionAlignKind::Left
-                            );
+                            let actions_align_left =
+                                matches!(v.actions_align, crate::schema::ActionAlignKind::Left);
 
                             if actions_align_left {
                                 render_actions(ui, item, true);
                             }
 
                             match item.r#type {
-                                ConfigType::Boolean => {
-                                    render_bool(ui, state, undo_stack, item, label_color_fallback)
-                                }
-                                ConfigType::StringEnum => {
-                                    render_enum(ui, state, undo_stack, item, label_color_fallback)
-                                }
-                                ConfigType::Number => {
-                                    render_number(ui, state, undo_stack, item, label_color_fallback)
-                                }
+                                ConfigType::Boolean => render_bool(
+                                    ui,
+                                    state,
+                                    undo_stack,
+                                    item,
+                                    label_color_fallback,
+                                    Some(v),
+                                ),
+                                ConfigType::StringEnum => render_enum(
+                                    ui,
+                                    state,
+                                    undo_stack,
+                                    item,
+                                    label_color_fallback,
+                                    Some(v),
+                                ),
+                                ConfigType::Number => render_number(
+                                    ui,
+                                    state,
+                                    undo_stack,
+                                    item,
+                                    label_color_fallback,
+                                    Some(v),
+                                ),
                                 ConfigType::Integer => render_integer(
                                     ui,
                                     state,
                                     undo_stack,
                                     item,
                                     label_color_fallback,
+                                    Some(v),
                                 ),
-                                ConfigType::String => {
-                                    render_string(ui, state, undo_stack, item, label_color_fallback)
-                                }
+                                ConfigType::String => render_string(
+                                    ui,
+                                    state,
+                                    undo_stack,
+                                    item,
+                                    label_color_fallback,
+                                    Some(v),
+                                ),
                             }
 
                             if !actions_align_left {
@@ -153,35 +183,54 @@ pub fn render_item(
                             render_accent_bar(ui, accent_color, accent_width, true);
                         }
                         render_with_align(ui, align, |ui| {
-                            let actions_align_left = matches!(
-                                item.actions_align_kind(),
-                                crate::schema::ActionAlignKind::Left
-                            );
+                            let actions_align_left =
+                                matches!(v.actions_align, crate::schema::ActionAlignKind::Left);
 
                             if actions_align_left {
                                 render_actions(ui, item, true);
                             }
 
                             match item.r#type {
-                                ConfigType::Boolean => {
-                                    render_bool(ui, state, undo_stack, item, label_color_fallback)
-                                }
-                                ConfigType::StringEnum => {
-                                    render_enum(ui, state, undo_stack, item, label_color_fallback)
-                                }
-                                ConfigType::Number => {
-                                    render_number(ui, state, undo_stack, item, label_color_fallback)
-                                }
+                                ConfigType::Boolean => render_bool(
+                                    ui,
+                                    state,
+                                    undo_stack,
+                                    item,
+                                    label_color_fallback,
+                                    Some(v),
+                                ),
+                                ConfigType::StringEnum => render_enum(
+                                    ui,
+                                    state,
+                                    undo_stack,
+                                    item,
+                                    label_color_fallback,
+                                    Some(v),
+                                ),
+                                ConfigType::Number => render_number(
+                                    ui,
+                                    state,
+                                    undo_stack,
+                                    item,
+                                    label_color_fallback,
+                                    Some(v),
+                                ),
                                 ConfigType::Integer => render_integer(
                                     ui,
                                     state,
                                     undo_stack,
                                     item,
                                     label_color_fallback,
+                                    Some(v),
                                 ),
-                                ConfigType::String => {
-                                    render_string(ui, state, undo_stack, item, label_color_fallback)
-                                }
+                                ConfigType::String => render_string(
+                                    ui,
+                                    state,
+                                    undo_stack,
+                                    item,
+                                    label_color_fallback,
+                                    Some(v),
+                                ),
                             }
 
                             if !actions_align_left {
@@ -205,10 +254,10 @@ pub fn render_item(
     // 这也修复了 BUG1:之前用 painter_at 在 frame 之外画 rect 覆盖了所有内部控件.
     let frame_response = prepared.allocate_space(ui);
     if frame_response.hovered() {
-        if let Some(bg) = item.hover_background_color() {
+        if let Some(bg) = v.hover_background_color {
             prepared.frame.fill = bg;
         }
-        if let Some(border) = item.hover_border_color_value() {
+        if let Some(border) = v.hover_border_color {
             let hover_w = if prepared.frame.stroke.width > 0.0 {
                 prepared.frame.stroke.width
             } else {
@@ -308,14 +357,21 @@ fn render_with_align<R>(
 
 /// 渲染一个 [`ConfigGroup`]:CollapsingHeader 包裹的子项集合.
 /// group 容器自身走 [`build_group_frame`] 的样式;items 内部走 [`render_item`].
+/// `view` 是 [`ConfigGroup`] 的预解析结果(`accent_color` + preset 合并后的样式),
+/// None 时按 group 实时解析.
 pub fn render_group(
     ui: &mut Ui,
     state: &mut AppState,
     undo_stack: &mut UndoStack,
     group: &ConfigGroup,
+    item_views: &std::collections::HashMap<String, crate::schema::ItemResolvedView>,
     label_color_fallback: Option<egui::Color32>,
+    view: Option<&crate::schema::ItemResolvedView>,
 ) {
-    let resolved = resolve_group_style(group);
+    let resolved = match view {
+        Some(v) => v.style,
+        None => resolve_group_style(group),
+    };
     let frame = build_group_frame(resolved);
     let outer = Margin {
         left: 0,
@@ -324,9 +380,12 @@ pub fn render_group(
         bottom: resolved.margin[1],
     };
     let frame = frame.outer_margin(outer);
-    let accent_color = group.accent_color();
+    let accent_color = view
+        .and_then(|v| v.accent_color)
+        .or_else(|| group.accent_color());
     let accent_width = if accent_color.is_some() {
-        group.accent_width()
+        view.map(|v| v.accent_width)
+            .unwrap_or_else(|| group.accent_width())
     } else {
         0.0
     };
@@ -363,6 +422,7 @@ pub fn render_group(
                             state,
                             undo_stack,
                             group,
+                            item_views,
                             accent_color,
                             accent_width,
                             label_color_fallback,
@@ -393,6 +453,7 @@ pub fn render_group(
                     state,
                     undo_stack,
                     group,
+                    item_views,
                     accent_color,
                     accent_width,
                     label_color_fallback,
@@ -413,11 +474,13 @@ fn render_empty_message(ui: &mut Ui, msg: &str) {
     ui.add_space(4.0);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_group_items(
     ui: &mut Ui,
     state: &mut AppState,
     undo_stack: &mut UndoStack,
     group: &ConfigGroup,
+    item_views: &std::collections::HashMap<String, crate::schema::ItemResolvedView>,
     _accent_color: Option<egui::Color32>,
     _accent_width: f32,
     label_color_fallback: Option<egui::Color32>,
@@ -426,13 +489,14 @@ fn render_group_items(
         if item.hidden {
             continue;
         }
+        let view = item_views.get(&item.key);
         if item.disabled {
             ui.scope(|ui| {
                 ui.disable();
-                render_item(ui, state, undo_stack, item, label_color_fallback);
+                render_item(ui, state, undo_stack, item, label_color_fallback, view);
             });
         } else {
-            render_item(ui, state, undo_stack, item, label_color_fallback);
+            render_item(ui, state, undo_stack, item, label_color_fallback, view);
         }
         // Below divider 在 item 后画,保持与顶层循环一致.
         render_post_divider(ui, item);
@@ -788,8 +852,12 @@ fn commit_stepper_value(
 /// 在数值控件旁显示 `format` 字段决定的人类可读 hint(如 `(= 5.0 MB)`).
 /// 仅在 `format != Raw` 时渲染;Raw 直接 return.
 /// 不响应交互,不参与右键菜单(只是个提示文本).
-fn render_format_hint(ui: &mut Ui, value: f64, item: &ConfigItem) {
-    let format = item.format_kind();
+fn render_format_hint(
+    ui: &mut Ui,
+    value: f64,
+    _item: &ConfigItem,
+    format: crate::schema::NumberFormat,
+) {
     if matches!(format, crate::schema::NumberFormat::Raw) {
         return;
     }
@@ -917,6 +985,7 @@ fn render_bool(
     undo_stack: &mut UndoStack,
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
+    _view: Option<&crate::schema::ItemResolvedView>,
 ) {
     let mut b = state
         .get(&item.key)
@@ -938,6 +1007,7 @@ fn render_enum(
     undo_stack: &mut UndoStack,
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
+    view: Option<&crate::schema::ItemResolvedView>,
 ) {
     let options = item.options.clone().unwrap_or_default();
     let prev = state
@@ -949,7 +1019,9 @@ fn render_enum(
 
     labelled_with_key(ui, item, label_color_fallback);
 
-    let style = item.choices_style_kind();
+    let style = view
+        .map(|v| v.choices_style)
+        .unwrap_or_else(|| item.choices_style_kind());
     match style {
         crate::schema::ChoicesStyle::Dropdown => {
             // ComboBox popup 延迟渲染,因此单独应用同样的字号缩放,且不污染外层 style.
@@ -1009,12 +1081,17 @@ fn render_number(
     undo_stack: &mut UndoStack,
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
+    view: Option<&crate::schema::ItemResolvedView>,
 ) {
     let prev = state.get(&item.key).and_then(Value::as_f64).unwrap_or(0.0);
     let mut f = prev;
     labelled_with_key(ui, item, label_color_fallback);
     use crate::schema::NumberWidget;
-    match item.number_widget_kind() {
+    let widget = view
+        .map(|v| v.number_widget)
+        .unwrap_or_else(|| item.number_widget_kind());
+    let fmt = view.map(|v| v.format);
+    match widget {
         NumberWidget::Drag => {
             let mut dv = DragValue::new(&mut f);
             if let Some(min) = item.range_min() {
@@ -1045,7 +1122,8 @@ fn render_number(
         }
     }
     // format hint:在控件旁显示格式化后的值(如 "5.0 MB").无值时跳过.
-    render_format_hint(ui, f, item);
+    // view 里有缓存的 NumberFormat,None/缺省时回退原路径(item.format_kind 一次).
+    render_format_hint(ui, f, item, fmt.unwrap_or_else(|| item.format_kind()));
 }
 
 fn render_integer(
@@ -1054,12 +1132,16 @@ fn render_integer(
     undo_stack: &mut UndoStack,
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
+    view: Option<&crate::schema::ItemResolvedView>,
 ) {
     let prev = state.get(&item.key).and_then(Value::as_i64).unwrap_or(0);
     let mut i = prev;
     labelled_with_key(ui, item, label_color_fallback);
     use crate::schema::NumberWidget;
-    match item.number_widget_kind() {
+    let widget = view
+        .map(|v| v.number_widget)
+        .unwrap_or_else(|| item.number_widget_kind());
+    match widget {
         NumberWidget::Drag => {
             let mut dv = DragValue::new(&mut i);
             if let Some(min) = item.range_min() {
@@ -1096,7 +1178,8 @@ fn render_integer(
             i = new_i;
         }
     }
-    render_format_hint(ui, i as f64, item);
+    let fmt = view.map(|v| v.format).unwrap_or_else(|| item.format_kind());
+    render_format_hint(ui, i as f64, item, fmt);
 }
 
 fn render_string(
@@ -1105,6 +1188,7 @@ fn render_string(
     undo_stack: &mut UndoStack,
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
+    _view: Option<&crate::schema::ItemResolvedView>,
 ) {
     let mut s = state
         .get(&item.key)

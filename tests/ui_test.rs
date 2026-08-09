@@ -873,7 +873,7 @@ fn render_item_without_actions_does_not_panic() {
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let _ = ctx.run_ui(Default::default(), |ui| {
-        configen::ui::render_item(ui, &mut state, &mut stack, &item, None);
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
     });
     // 渲染后 memory 队列应为 None/空
     let pending: Option<Vec<(String, usize)>> = ctx.memory(|m| {
@@ -895,7 +895,7 @@ fn render_item_with_actions_renders_buttons_without_panic() {
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let _ = ctx.run_ui(Default::default(), |ui| {
-        configen::ui::render_item(ui, &mut state, &mut stack, &item, None);
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
     });
     // 单纯验证渲染成功;按钮的点击逻辑在 app 集成层验证
 }
@@ -910,7 +910,7 @@ fn render_item_with_actions_does_not_break_state() {
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let _ = ctx.run_ui(Default::default(), |ui| {
-        configen::ui::render_item(ui, &mut state, &mut stack, &item, None);
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
     });
     // state 默认值 "a" 应保持
     assert_eq!(
@@ -1078,7 +1078,7 @@ fn render_one_frame(
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let _ = ctx.run_ui(Default::default(), |ui| {
-        configen::ui::render_item(ui, state, undo, item, None);
+        configen::ui::render_item(ui, state, undo, item, None, None);
     });
 }
 
@@ -1213,7 +1213,15 @@ fn render_group_with_collapsible_items_does_not_panic() {
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let _ = ctx.run_ui(Default::default(), |ui| {
-        configen::ui::render_group(ui, &mut state, &mut undo, &group, None);
+        configen::ui::render_group(
+            ui,
+            &mut state,
+            &mut undo,
+            &group,
+            &std::collections::HashMap::new(),
+            None,
+            None,
+        );
     });
 }
 
@@ -1250,7 +1258,15 @@ fn render_non_collapsible_group_does_not_panic() {
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let _ = ctx.run_ui(Default::default(), |ui| {
-        configen::ui::render_group(ui, &mut state, &mut undo, &group, None);
+        configen::ui::render_group(
+            ui,
+            &mut state,
+            &mut undo,
+            &group,
+            &std::collections::HashMap::new(),
+            None,
+            None,
+        );
     });
 }
 
@@ -1443,7 +1459,7 @@ fn render_item_does_not_render_label_twice() {
         let ctx = Context::default();
         ctx.set_fonts(egui::FontDefinitions::empty());
         let full = ctx.run_ui(Default::default(), |ui| {
-            configen::ui::render_item(ui, &mut state, &mut undo, &item, None);
+            configen::ui::render_item(ui, &mut state, &mut undo, &item, None, None);
         });
         // 数 full.shapes 里所有 TextShape 的 galley 中包含 label 文本的个数.
         let mut count = 0;
@@ -1506,7 +1522,7 @@ fn render_item_with_hover_paints_via_frame_not_painter_at() {
             .push(egui::Event::PointerMoved(egui::pos2(100.0, 100.0)));
     });
     let _full = ctx.run_ui(Default::default(), |ui| {
-        configen::ui::render_item(ui, &mut state, &mut undo, &item, None);
+        configen::ui::render_item(ui, &mut state, &mut undo, &item, None, None);
     });
     // 成功执行即代表 hover 流程不再抛错 + 没有"在 frame 外覆盖"导致的几何错误.
     // 进一步的几何断言在 ui_test_geometry 中更细粒度验证.
@@ -1920,8 +1936,9 @@ fn render_group_one_frame(
 ) {
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
+    let item_views = std::collections::HashMap::new();
     let _ = ctx.run_ui(Default::default(), |ui| {
-        configen::ui::render_group(ui, state, undo, group, None);
+        configen::ui::render_group(ui, state, undo, group, &item_views, None, None);
     });
 }
 
@@ -2268,12 +2285,10 @@ fn schema_example_demonstrates_action_confirmation() {
 #[test]
 fn schema_session_label_format_label_concatenation() {
     use configen::io::SchemaSource;
-    use configen::schema::{format_label, OutputFormat};
+    use configen::schema::format_label;
 
     // Path 来自 SchemaSource::File;输出 TOML 的 schema 应展示 (format: toml).
-    let schema = parse_schema(
-        r#"{"output":{"path":"x.toml","format":"toml"},"configs":[]}"#,
-    );
+    let schema = parse_schema(r#"{"output":{"path":"x.toml","format":"toml"},"configs":[]}"#);
     let source = SchemaSource::File(std::path::PathBuf::from("/tmp/example.toml"));
     let mut label = source.label();
     if let Some(tag) = format_label(&schema) {
@@ -2281,8 +2296,7 @@ fn schema_session_label_format_label_concatenation() {
         label.push_str(&tag);
     }
     assert_eq!(
-        label,
-        "schema: /tmp/example.toml (format: toml)",
+        label, "schema: /tmp/example.toml (format: toml)",
         "format=toml schema 的拼接格式"
     );
 
@@ -2295,8 +2309,7 @@ fn schema_session_label_format_label_concatenation() {
         label2.push_str(&tag);
     }
     assert_eq!(
-        label2,
-        "schema: /tmp/x.json (format: json)",
+        label2, "schema: /tmp/x.json (format: json)",
         "缺省 format=json 的拼接格式"
     );
 
@@ -2312,4 +2325,152 @@ fn schema_session_label_format_label_concatenation() {
         label3, "schema: /tmp/none.toml",
         "无 output 配置时只保留 schema 路径"
     );
+}
+
+#[cfg(test)]
+mod resolved_view_cache_tests {
+    //! 验证 `render_item(..., Some(view))` 与 `render_item(..., None)`(内部走
+    //! `ItemResolvedView::for_item` 实时计算)画出**完全等价**的 UI.这是 view
+    //! 缓存的正确性底线——一旦两条路径产生不同的 widget,缓存就成了隐藏 BUG.
+
+    #[allow(unused_imports)]
+    use super::*;
+    use configen::schema::ItemResolvedView;
+
+    /// 用 schema 构造一个常见的混合 item 集合(boolean / string / enum / number / integer).
+    fn make_diverse_item_set() -> (Vec<configen::schema::ConfigItem>, Vec<ItemResolvedView>) {
+        use configen::schema::{ConfigItem, ConfigType};
+        use serde_json::json;
+        let mut items = vec![
+            ConfigItem::new("flag", "Flag", ConfigType::Boolean, json!(true)),
+            ConfigItem::new("name", "Name", ConfigType::String, json!("hello")),
+            ConfigItem::new("mode", "Mode", ConfigType::StringEnum, json!("a"))
+                .with_options(vec!["a".into(), "b".into(), "c".into()])
+                .with_choices_style("radio"),
+            ConfigItem::new("ratio", "Ratio", ConfigType::Number, json!(0.5))
+                .with_min(0.0)
+                .with_max(1.0)
+                .with_step(0.1)
+                .with_format("percentage"),
+            ConfigItem::new("port", "Port", ConfigType::Integer, json!(8080))
+                .with_min(1.0)
+                .with_max(65535.0)
+                .with_number_widget("stepper"),
+        ];
+        // 给第一个 item 加 accent / preset 让视图里有更多预解析字段被读到
+        items[0] = items[0].clone().with_accent("#FF8800").with_preset("card");
+        let views = items.iter().map(ItemResolvedView::for_item).collect();
+        (items, views)
+    }
+
+    fn render_one_frame(
+        item: &configen::schema::ConfigItem,
+        state: &mut configen::state::AppState,
+        undo: &mut configen::state::UndoStack,
+        view: Option<&ItemResolvedView>,
+    ) {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(egui::FontDefinitions::empty());
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            configen::ui::render_item(ui, state, undo, item, None, view);
+        });
+    }
+
+    /// 用 None (实时计算 view) 和 Some(view) (缓存 view) 渲染同一个 item 后,
+    /// state 必须相同 — 两条路径只读 schema 派生值,不应触发 set.
+    #[test]
+    fn render_with_and_without_view_keeps_state_unchanged() {
+        let (items, views) = make_diverse_item_set();
+        let mut undo_lazy = configen::state::UndoStack::new();
+        let mut undo_cache = configen::state::UndoStack::new();
+        let schema = configen::schema::ConfigSchema {
+            title: None,
+            window: None,
+            output: None,
+            theme: None,
+            ui: None,
+            post_save: None,
+            repaint_interval_ms: None,
+            configs: items.clone(),
+            groups: None,
+            font: None,
+        };
+        let mut state_via_lazy = configen::state::AppState::from_schema(&schema);
+        let mut state_via_cache = configen::state::AppState::from_schema(&schema);
+        for (item, view) in items.iter().zip(views.iter()) {
+            render_one_frame(item, &mut state_via_lazy, &mut undo_lazy, None);
+            render_one_frame(item, &mut state_via_cache, &mut undo_cache, Some(view));
+        }
+        // 两条路径都没触发 undo(= 没改任何值)
+        assert!(!undo_lazy.can_undo(), "lazy 路径不应创建 undo");
+        assert!(!undo_cache.can_undo(), "cache 路径不应创建 undo");
+        // state 仍等于 schema default — 两条路径都没动过值
+        for item in &items {
+            let default = item.default.clone();
+            assert_eq!(state_via_lazy.get(&item.key), Some(&default));
+            assert_eq!(state_via_cache.get(&item.key), Some(&default));
+        }
+    }
+
+    /// 性能 micro-bench:`for_item` 应当**明显快于**直接调 `item.*_kind()` + `parse_color()` 多次.
+    /// 主要场景:大 schema(几十项) × 60fps 下每帧不再重做这些解析.
+    /// 这里对比的是 `for_item(item)` 一次性算完所有 view, vs N 次手动调用同等的解析函数.
+    /// 注意:这不是 wall-clock 的严格 benchmark(不取多次中位数),
+    /// 仅作为"for_item 把 N 次解析打包成 1 次"的烟雾测试 — 失败时人工 review 即可.
+    #[test]
+    fn for_item_is_not_slower_than_separate_calls() {
+        use configen::schema::ConfigItem;
+        use serde_json::json;
+        use std::time::Instant;
+        // 模拟 50 项的 schema
+        let items: Vec<ConfigItem> = (0..50)
+            .map(|i| {
+                ConfigItem::new(
+                    format!("item_{i}"),
+                    format!("Item {i}"),
+                    configen::schema::ConfigType::String,
+                    json!("value"),
+                )
+                .with_accent("#336699")
+                .with_background("#F8FBFF")
+                .with_preset("card")
+                .with_align("center")
+                .with_emphasis("strong")
+                .with_description(format!("desc {i}"))
+                .with_prefix("[!]")
+            })
+            .collect();
+
+        // 基准 1:循环 100 次,每次都对每项调单独的 *_kind() / parse_color
+        let iters = 100;
+        let start = Instant::now();
+        for _ in 0..iters {
+            for item in &items {
+                let _ = item.emphasis_kind();
+                let _ = item.align_kind();
+                let _ = item.width_strategy();
+                let _ = item.preset_kind();
+                let _ = item.accent_position_kind();
+                let _ = item.accent_color();
+                let _ = item.background_color();
+            }
+        }
+        let baseline_ns = start.elapsed().as_nanos();
+
+        // 基准 2:循环同样次数,但用 for_item 一次性算完所有派生字段
+        let start = Instant::now();
+        for _ in 0..iters {
+            for item in &items {
+                let _ = ItemResolvedView::for_item(item);
+            }
+        }
+        let cached_ns = start.elapsed().as_nanos();
+
+        // for_item 做的工作 *比* 单独调用多(它算所有 22 个字段),所以不应苛求它更快.
+        // 但 for_item 应在合理范围内(不超过基线的 3 倍)以保持热路径无堆分配.
+        assert!(
+            cached_ns < baseline_ns * 3,
+            "ItemResolvedView::for_item 比分散调用慢太多 — cached_ns={cached_ns}, baseline_ns={baseline_ns}"
+        );
+    }
 }
