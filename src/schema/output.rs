@@ -1,0 +1,144 @@
+//! Output 写盘配置 + UI 显隐开关:
+//! - [`SaveMode`] / [`ReloadPolicy`] / [`OutputFormat`] / [`OutputConfig`] —
+//!   output 写盘策略与路径配置.
+//! - [`UiConfig`] — schema 级 UI 显隐开关(隐藏 Open / schema 路径 / 菜单栏等).
+//! - 与 output 写入相关的常量、validate 函数后续可在此扩展.
+//!
+//! 注: ShellCommand / PostSaveConfig / `validate_post_save` /
+//! `effective_post_save_timeout_ms` / `effective_pending_*` 仍留在
+//! mod.rs 中(与本模块同源但调用链更长,本轮不拆,以避免 mod.rs 出现空洞).
+
+#[allow(unused_imports)]
+use super::*;
+
+///
+/// - `Auto` (默认):控件变化 → 按 `auto_save_interval_ms` 节流自动写盘
+/// - `Manual`:控件变化只在状态栏显示"未应用";需要点 Apply 按钮才写盘
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SaveMode {
+    #[default]
+    Auto,
+    Manual,
+}
+
+/// 反向 watch 策略:外部程序修改 output 文件时,Configen 是否要重新载入
+/// 到内存 state.
+///
+/// - `None` (默认, opt-in):完全不监听外部修改,保持 Configen 的写者独占语义.
+/// - `OnChange`:外部修改 → 走 mtime 兜底 + notify 推送双重检测;
+///   `state.is_dirty()` 时挂起到 `pending_external_changes`,
+///   `state` 干净时静默用 disk 内容重新覆盖.
+///
+/// 反序列化:缺失字段 / 未知字符串 / 类型不匹配 → 一律回退 `None`,
+/// 保证对老配置和老 schema 零侵入。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ReloadPolicy {
+    #[default]
+    None,
+    OnChange,
+}
+
+impl serde::Serialize for ReloadPolicy {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(match self {
+            Self::None => "none",
+            Self::OnChange => "on_change",
+        })
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for ReloadPolicy {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        // 任何无法识别 / 缺失 / 类型不匹配都视作 None,
+        // 与文档"opt-in"语义对齐:出错的配置不应阻塞启动。
+        let raw = String::deserialize(d).unwrap_or_default();
+        Ok(match raw.as_str() {
+            "on_change" => Self::OnChange,
+            _ => Self::None,
+        })
+    }
+}
+
+/// 输出文件格式(写盘格式).缺省 = Json,完全向后兼容既有 schema.
+///
+/// - `Json`:保持历史行为 — 全量 overwrite 写盘,无注释保留语义.
+/// - `Toml`:走 toml_edit 的 DocumentMut 做 read-modify-write,
+///   保留文件里用户手写的注释 / 空白 / 项顺序 / schema footprint 外的自定义表;
+///   null 字段与 heterogeneous array 拒绝并定位到首个非法 item.key.
+///
+/// 字段值用小写 `"json"` / `"toml"` 字符串;大小写不敏感由 serde 默认行为决定
+/// (大写 / 拼错 → 解析失败 → 走顶层 Parse warning,旧 fallback 路径不变).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum OutputFormat {
+    #[default]
+    Json,
+    Toml,
+}
+
+impl OutputFormat {
+    /// 字符串表示,与 ConfigenFormat::as_str 风格一致;UI 标签 / 日志用.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            OutputFormat::Json => "json",
+            OutputFormat::Toml => "toml",
+        }
+    }
+}
+
+impl std::fmt::Display for OutputFormat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// 输出路径 + 保存行为
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct OutputConfig {
+    /// 默认输出文件路径(绝对路径或相对 CWD 的相对路径)
+    pub path: PathBuf,
+    /// 写入前是否创建父目录(默认 true)
+    #[serde(default = "default_true")]
+    pub create_parents: bool,
+    /// 保存模式:auto / manual.缺省 → auto(实时保存).
+    #[serde(default)]
+    pub save_mode: SaveMode,
+    /// 自动保存模式下两次写盘的最小间隔(毫秒).
+    /// None / 0 → 使用内置默认 150ms.
+    /// 范围 [1, 60000];超出范围 → 静默回退 150ms(不报错).
+    #[serde(default)]
+    pub auto_save_interval_ms: Option<u64>,
+    /// 反向 watch 策略(opt-in).缺省 `None`,完全不监听外部对 output 文件的修改.
+    /// 见 [`ReloadPolicy`] 的语义说明.
+    #[serde(default)]
+    pub reload_policy: ReloadPolicy,
+    /// 输出格式.json / toml.缺省 = Json,与既有行为完全一致.
+    /// 详见 [`OutputFormat`].字段缺省 = Json,旧 schema 反序列化零侵入.
+    #[serde(default)]
+    pub format: OutputFormat,
+}
+
+/// schema 级 UI 显隐开关集合.所有字段缺省 `false`(即"显示"语义).
+/// 在 [`ConfigSchema::ui`] 处使用,缺省 `None` 等价于全部 `false`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UiConfig {
+    /// File 菜单中是否隐藏 "Open" 按钮(切换 output 路径).缺省 false.
+    #[serde(default)]
+    pub hide_open_button: bool,
+    /// 中央面板顶部是否隐藏 "schema: <path>" 源码来源行.缺省 false.
+    #[serde(default)]
+    pub hide_schema_path: bool,
+    /// 中央面板顶部是否隐藏 "output: <path>" 路径行(不影响 Show in Finder 按钮).缺省 false.
+    #[serde(default)]
+    pub hide_output_path: bool,
+    /// 中央面板顶部是否隐藏 "Show in Finder" 按钮.缺省 false.
+    /// 与 `hide_output_path` 独立,可单独控制.
+    #[serde(default)]
+    pub hide_show_in_finder_button: bool,
+    /// 是否隐藏整个顶部菜单栏(File / Edit / View).缺省 false.
+    /// 隐藏后快捷键仍然可用(撤销/重做/Apply/重置全部/帮助 仍然响应 Cmd+Z 等);
+    /// 用户使用此开关时仍可通过键盘或帮助弹窗触发这些动作.
+    #[serde(default)]
+    pub hide_menu_bar: bool,
+}
