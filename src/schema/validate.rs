@@ -1,0 +1,363 @@
+//! Schema 校验与路径处理:
+//! - [`validate_item`] / [`validate_window`] / [`validate_actions`] /
+//!   [`validate_string_enum`] / [`validate_config_paths`] / [`validate_output`] —
+//!   schema / item / action / output 各自的合法性校验.
+//! - [`matches_type`] / [`value_matches_item_type`] — 类型匹配判定.
+//! - [`ValidationError`] / [`SchemaPathError`] — 校验失败的 typed 错误.
+//! - [`key_segments`] / [`insert_at_path`] / [`lookup_at_path`] /
+//!   [`take_at_path`] / [`take_at_path_toml`] — dotted-path 操作.
+//! - [`expand_tilde`] — `~/xxx` 路径展开.
+
+#[allow(unused_imports)]
+use super::*;
+
+use thiserror::Error;
+
+#[derive(Debug, Error, PartialEq)]
+pub enum ValidationError {
+    #[error("key 为空")]
+    EmptyKey,
+    #[error("default 与 type 不匹配({ty:?} 期望的值类型不对)")]
+    TypeMismatch { ty: ConfigType },
+    #[error("string_enum 必须有非空 options")]
+    MissingOrEmptyOptions,
+    #[error("string_enum options 含重复值")]
+    DuplicateOptions,
+    #[error("string_enum default {default:?} 不在 options 中(options = {options:?})")]
+    DefaultNotInOptions {
+        default: String,
+        options: Vec<String>,
+    },
+    #[error("text_width 非法:{value}(必须 >= 0;负数没意义)")]
+    InvalidTextWidth { value: f32 },
+    #[error("min 必须 <= max(当前 min={min}, max={max})")]
+    InvalidRange { min: f64, max: f64 },
+    #[error("step 必须 > 0(当前 step={step})")]
+    InvalidStep { step: f64 },
+    #[error("pattern 不是合法正则表达式:{detail}")]
+    InvalidPattern { detail: String },
+}
+
+/// 配置路径结构冲突(整个 schema 加载失败,不是单项丢弃).
+///
+/// - `key` 含 `.` 时按层级分隔符解释:`server.host` → `{server:{host:...}}`.
+/// - 完整路径重复、叶子/对象冲突、空路径段都视为非法 schema.
+#[derive(Debug, Error, PartialEq)]
+pub enum SchemaPathError {
+    #[error("配置路径 '{path}' 重复声明")]
+    DuplicatePath { path: String },
+    #[error("配置路径冲突:'{path}' 不能同时作为配置值和对象(与 '{other}' 冲突)")]
+    LeafAndParentConflict { path: String, other: String },
+    #[error("配置路径非法:'{raw}' 含有空路径段")]
+    EmptySegment { raw: String },
+}
+
+/// 把配置 key 按 `.` 拆分成层级段.`host` → [`host`];`server.host` → [`server`, `host`].
+///
+/// 空 key 直接返空 Vec,由调用方按 EmptyKey 处理.
+pub fn key_segments(key: &str) -> Vec<&str> {
+    if key.is_empty() {
+        Vec::new()
+    } else {
+        key.split('.').collect()
+    }
+}
+
+/// 把 value 沿路径段插入嵌套 JSON Map.非空段假设;空路径调用方应拦截.
+///
+/// 当中间节点不是 object(本应在 schema 校验阶段被拦截)时,会被覆盖为空 object,
+/// 保证最终 JSON 结构与 schema 一致.
+pub fn insert_at_path(
+    root: &mut serde_json::Map<String, serde_json::Value>,
+    segments: &[&str],
+    value: serde_json::Value,
+) {
+    let (last, parents) = match segments.split_last() {
+        Some(parts) => parts,
+        None => return,
+    };
+    let mut cur = root;
+    for p in parents {
+        let entry = cur
+            .entry((*p).to_string())
+            .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+        if !entry.is_object() {
+            *entry = serde_json::Value::Object(serde_json::Map::new());
+        }
+        // unwrap 安全:上面刚确保是 object
+        cur = entry.as_object_mut().expect("just inserted as object");
+    }
+    cur.insert((*last).to_string(), value);
+}
+
+/// 在嵌套 JSON Map 中沿路径查找.路径中途不是 object → 返回 None.
+pub fn lookup_at_path<'a>(
+    root: &'a serde_json::Map<String, serde_json::Value>,
+    segments: &[&str],
+) -> Option<&'a serde_json::Value> {
+    let last_idx = segments.len().checked_sub(1)?;
+    let mut cur: &'a serde_json::Map<String, serde_json::Value> = root;
+    for (i, seg) in segments.iter().enumerate() {
+        let v = cur.get(*seg)?;
+        if i == last_idx {
+            return Some(v);
+        }
+        cur = v.as_object()?;
+    }
+    None
+}
+
+/// 在嵌套 JSON Map 中沿路径**移出**叶子节点.owned 版本,避免 clone.
+/// 中途节点不是 object → 返回 None 且不修改 Map.
+pub fn take_at_path(
+    root: &mut serde_json::Map<String, serde_json::Value>,
+    segments: &[&str],
+) -> Option<serde_json::Value> {
+    let last_idx = segments.len().checked_sub(1)?;
+    let mut cur: &mut serde_json::Map<String, serde_json::Value> = root;
+    for (i, seg) in segments.iter().enumerate() {
+        if i == last_idx {
+            return cur.remove(*seg);
+        }
+        let next = cur.get_mut(*seg)?;
+        cur = next.as_object_mut()?;
+    }
+    None
+}
+
+/// 与 [`take_at_path`] 同形,但输入是 `toml::Value::Table`(owned).
+/// read_output_toml 用它把 schema 声明的 leaf 从 TOML 顶层 table 中取出;
+/// 中途节点不是 table 时返回 None,且不会修改原 table.
+///
+/// # Example
+///
+/// ```
+/// use configen::schema::take_at_path_toml;
+/// use toml::value::Table;
+///
+/// // 构造 [server] table 嵌套场景:`server.host` leaf.
+/// let mut root: Table = [
+///     ("server".to_string(), toml::Value::Table([
+///         ("host".to_string(), toml::Value::String("127.0.0.1".to_string())),
+///     ].into_iter().collect())),
+/// ].into_iter().collect();
+///
+/// let segments = ["server".to_string(), "host".to_string()];
+/// let leaf = take_at_path_toml(&mut root, &segments);
+/// assert_eq!(leaf, Some(toml::Value::String("127.0.0.1".to_string())));
+/// // leaf 已被移出:[server] 现在是空的.
+/// assert!(root.get("server").and_then(|v| v.as_table()).map_or(true, |t| t.is_empty()));
+/// ```
+pub fn take_at_path_toml(
+    root: &mut toml::value::Table,
+    segments: &[String],
+) -> Option<toml::Value> {
+    let last_idx = segments.len().checked_sub(1)?;
+    let mut cur: &mut toml::value::Table = root;
+    for (i, seg) in segments.iter().enumerate() {
+        if i == last_idx {
+            return cur.remove(seg.as_str());
+        }
+        let next = cur.get_mut(seg.as_str())?;
+        cur = next.as_table_mut()?;
+    }
+    None
+}
+
+/// 校验一组 ConfigItem 的路径结构.
+///
+/// 检测:
+/// - 空路径段(`.host` / `server.` / `server..host`)
+/// - 完整路径重复
+/// - 叶子与对象冲突(互为严格前缀的两条 key)
+///
+/// 检测顺序:先按 schema 声明顺序逐项检查空段和完整重复,再做 O(n^2) 严格前缀扫描.
+pub fn validate_config_paths(configs: &[ConfigItem]) -> Result<(), SchemaPathError> {
+    use std::collections::HashSet;
+    // 第一遍:空段 + 完整路径重复.owned 列表同时给第二遍严格前缀扫描复用.
+    let mut seen_full: HashSet<String> = HashSet::with_capacity(configs.len());
+    let mut owned: Vec<Vec<String>> = Vec::with_capacity(configs.len());
+    for item in configs {
+        let segments = key_segments(&item.key);
+        if segments.iter().any(|s| s.is_empty()) {
+            return Err(SchemaPathError::EmptySegment {
+                raw: item.key.clone(),
+            });
+        }
+        let segs: Vec<String> = segments.into_iter().map(String::from).collect();
+        if !seen_full.insert(item.key.clone()) {
+            return Err(SchemaPathError::DuplicatePath {
+                path: item.key.clone(),
+            });
+        }
+        owned.push(segs);
+    }
+    // 第二遍:严格前缀扫描.
+    // 排序后,任意两条 strict prefix 必然相邻(更短的字典序在更长之前),
+    // 一次线性 windows(2) 扫描即可.整体 O(n log n).
+    let mut order: Vec<usize> = (0..owned.len()).collect();
+    order.sort_by(|&i, &j| owned[i].cmp(&owned[j]));
+    for w in order.windows(2) {
+        let (i, j) = (w[0], w[1]);
+        let (si, sj) = (owned[i].len(), owned[j].len());
+        if si == sj {
+            continue;
+        }
+        let (short_i, long_i) = if si < sj { (i, j) } else { (j, i) };
+        if owned[long_i].starts_with(&owned[short_i]) {
+            let (path, other) = if si < sj {
+                (owned[i].join("."), owned[j].join("."))
+            } else {
+                (owned[j].join("."), owned[i].join("."))
+            };
+            return Err(SchemaPathError::LeafAndParentConflict { path, other });
+        }
+    }
+    Ok(())
+}
+
+/// 校验单个 ConfigItem;返回 Err 表明应丢弃(err 携带具体原因).
+pub fn validate_item(item: &ConfigItem) -> Result<(), ValidationError> {
+    if item.key.is_empty() {
+        return Err(ValidationError::EmptyKey);
+    }
+    match item.r#type {
+        ConfigType::StringEnum => validate_string_enum(item),
+        ConfigType::Boolean | ConfigType::Number | ConfigType::Integer | ConfigType::String => {
+            if !matches_type(&item.default, item.r#type, item.options.as_deref()) {
+                return Err(ValidationError::TypeMismatch { ty: item.r#type });
+            }
+            Ok(())
+        }
+    }?;
+    // text_width 校验:负数没意义(0.0 表示尽可能小,正数表示固定像素,
+    // f32::INFINITY 表示占满可用空间,都合法)
+    if let Some(w) = item.text_width
+        && w < 0.0
+    {
+        return Err(ValidationError::InvalidTextWidth { value: w });
+    }
+    // min / max / step 校验:min <= max;step > 0
+    // (这些字段对其他类型无意义,但不阻断启动 —— 只在 number/integer 校验)
+    if matches!(item.r#type, ConfigType::Number | ConfigType::Integer) {
+        if let (Some(lo), Some(hi)) = (item.min, item.max)
+            && lo > hi
+        {
+            return Err(ValidationError::InvalidRange { min: lo, max: hi });
+        }
+        if let Some(step) = item.step
+            && step <= 0.0
+        {
+            return Err(ValidationError::InvalidStep { step });
+        }
+    }
+    // pattern 校验:为避免引入正则引擎依赖,我们仅检查"trim 后非空"的格式合法性.
+    // 真正的 regex 编译错误会推迟到运行时(用户在 TextEdit 中输入时不会强制匹配,
+    // 但 description 旁会显示"格式: <pattern>"作为提示).
+    // 想严格校验可以扩展引入 regex-lite 依赖;目前保持依赖最小.
+    if let Some(p) = item.pattern.as_deref()
+        && p.trim().is_empty()
+    {
+        return Err(ValidationError::InvalidPattern {
+            detail: "pattern 不能为空字符串".to_string(),
+        });
+    }
+    Ok(())
+}
+
+/// 校验 string_enum 类型项:必填 options,非空,不重复,default ∈ options
+fn validate_string_enum(item: &ConfigItem) -> Result<(), ValidationError> {
+    let opts = item
+        .options
+        .as_ref()
+        .filter(|o| !o.is_empty())
+        .ok_or(ValidationError::MissingOrEmptyOptions)?;
+    if !item.default.is_string() {
+        return Err(ValidationError::TypeMismatch { ty: item.r#type });
+    }
+    // HashSet<&str> 而非 &String:借用字符串内容,无需把 String 包装成 &String.
+    let unique: std::collections::HashSet<&str> = opts.iter().map(String::as_str).collect();
+    if unique.len() != opts.len() {
+        return Err(ValidationError::DuplicateOptions);
+    }
+    if !opts
+        .iter()
+        .any(|o| Some(o.as_str()) == item.default.as_str())
+    {
+        return Err(ValidationError::DefaultNotInOptions {
+            default: item.default.as_str().unwrap_or("").to_string(),
+            options: opts.clone(),
+        });
+    }
+    Ok(())
+}
+
+/// 校验某个 value 是否与 item 的 type 兼容(type + options).
+/// 用于启动时从 output.json 加载已有 values:类型不匹配的 key 回退 default.
+pub fn value_matches_item_type(value: &serde_json::Value, item: &ConfigItem) -> bool {
+    if !matches_type(value, item.r#type, item.options.as_deref()) {
+        return false;
+    }
+    if item.r#type == ConfigType::StringEnum {
+        // matches_type 已检查类型,但还需检查 value ∈ options
+        if let Some(s) = value.as_str()
+            && let Some(opts) = &item.options
+        {
+            return opts.iter().any(|o| o == s);
+        }
+        return false;
+    }
+    true
+}
+
+fn matches_type(value: &serde_json::Value, ty: ConfigType, options: Option<&[String]>) -> bool {
+    use serde_json::Value::*;
+    match (ty, value) {
+        (ConfigType::Boolean, Bool(_)) => true,
+        (ConfigType::String, String(_)) => true,
+        (ConfigType::StringEnum, String(s)) => {
+            options.map(|o| o.iter().any(|x| x == s)).unwrap_or(false)
+        }
+        (ConfigType::Number, Number(n)) => n.as_f64().map(|f| f.is_finite()).unwrap_or(false),
+        (ConfigType::Integer, Number(n)) => n
+            .as_i64()
+            .or_else(|| n.as_u64().and_then(|u| i64::try_from(u).ok()))
+            .is_some(),
+        _ => false,
+    }
+}
+
+/// 校验 WindowConfig;返回有效值(无效时回退默认)
+pub fn validate_window(w: Option<WindowConfig>) -> WindowConfig {
+    const MIN: f32 = 320.0;
+    const MAX: f32 = 8000.0;
+    match w {
+        Some(c)
+            if c.width.is_finite()
+                && c.height.is_finite()
+                && c.width >= MIN
+                && c.width <= MAX
+                && c.height >= MIN
+                && c.height <= MAX =>
+        {
+            c
+        }
+        _ => DEFAULT_WINDOW,
+    }
+}
+
+/// 展开 `~` 和 `~/...` 为 home 目录.
+/// 找不到 home 时回退原 path.`~user/...`(指定其他用户)不支持.
+pub fn expand_tilde(path: &std::path::Path) -> std::path::PathBuf {
+    let home = dirs::home_dir();
+    let s = path.to_string_lossy();
+    if s == "~" {
+        return home.unwrap_or_else(|| path.to_path_buf());
+    }
+    if let Some(rest) = s.strip_prefix("~/")
+        && let Some(h) = home
+    {
+        return h.join(rest);
+    }
+    path.to_path_buf()
+}
