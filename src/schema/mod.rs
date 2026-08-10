@@ -7,16 +7,20 @@ use serde::{Deserialize, Serialize};
 pub mod font;
 pub mod format;
 pub mod manifest;
+pub mod output;
 pub mod parse;
 pub mod show_when;
 pub mod style;
+pub mod theme;
 pub mod validate;
 pub use font::*;
 pub use format::*;
 pub use manifest::*;
+pub use output::*;
 pub use parse::*;
 pub use show_when::*;
 pub use style::*;
+pub use theme::*;
 pub use validate::*;
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -933,138 +937,6 @@ pub const DEFAULT_POST_SAVE_TIMEOUT_MS: u64 = 30_000;
 pub const MAX_POST_SAVE_TIMEOUT_MS: u64 = 600_000;
 
 /// 保存模式:自动 / 手动
-///
-/// - `Auto` (默认):控件变化 → 按 `auto_save_interval_ms` 节流自动写盘
-/// - `Manual`:控件变化只在状态栏显示"未应用";需要点 Apply 按钮才写盘
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum SaveMode {
-    #[default]
-    Auto,
-    Manual,
-}
-
-/// 反向 watch 策略:外部程序修改 output 文件时,Configen 是否要重新载入
-/// 到内存 state.
-///
-/// - `None` (默认, opt-in):完全不监听外部修改,保持 Configen 的写者独占语义.
-/// - `OnChange`:外部修改 → 走 mtime 兜底 + notify 推送双重检测;
-///   `state.is_dirty()` 时挂起到 `pending_external_changes`,
-///   `state` 干净时静默用 disk 内容重新覆盖.
-///
-/// 反序列化:缺失字段 / 未知字符串 / 类型不匹配 → 一律回退 `None`,
-/// 保证对老配置和老 schema 零侵入。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ReloadPolicy {
-    #[default]
-    None,
-    OnChange,
-}
-
-impl serde::Serialize for ReloadPolicy {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(match self {
-            Self::None => "none",
-            Self::OnChange => "on_change",
-        })
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for ReloadPolicy {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        // 任何无法识别 / 缺失 / 类型不匹配都视作 None,
-        // 与文档"opt-in"语义对齐:出错的配置不应阻塞启动。
-        let raw = String::deserialize(d).unwrap_or_default();
-        Ok(match raw.as_str() {
-            "on_change" => Self::OnChange,
-            _ => Self::None,
-        })
-    }
-}
-
-/// 输出文件格式(写盘格式).缺省 = Json,完全向后兼容既有 schema.
-///
-/// - `Json`:保持历史行为 — 全量 overwrite 写盘,无注释保留语义.
-/// - `Toml`:走 toml_edit 的 DocumentMut 做 read-modify-write,
-///   保留文件里用户手写的注释 / 空白 / 项顺序 / schema footprint 外的自定义表;
-///   null 字段与 heterogeneous array 拒绝并定位到首个非法 item.key.
-///
-/// 字段值用小写 `"json"` / `"toml"` 字符串;大小写不敏感由 serde 默认行为决定
-/// (大写 / 拼错 → 解析失败 → 走顶层 Parse warning,旧 fallback 路径不变).
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum OutputFormat {
-    #[default]
-    Json,
-    Toml,
-}
-
-impl OutputFormat {
-    /// 字符串表示,与 ConfigenFormat::as_str 风格一致;UI 标签 / 日志用.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            OutputFormat::Json => "json",
-            OutputFormat::Toml => "toml",
-        }
-    }
-}
-
-impl std::fmt::Display for OutputFormat {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// 输出路径 + 保存行为
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct OutputConfig {
-    /// 默认输出文件路径(绝对路径或相对 CWD 的相对路径)
-    pub path: PathBuf,
-    /// 写入前是否创建父目录(默认 true)
-    #[serde(default = "default_true")]
-    pub create_parents: bool,
-    /// 保存模式:auto / manual.缺省 → auto(实时保存).
-    #[serde(default)]
-    pub save_mode: SaveMode,
-    /// 自动保存模式下两次写盘的最小间隔(毫秒).
-    /// None / 0 → 使用内置默认 150ms.
-    /// 范围 [1, 60000];超出范围 → 静默回退 150ms(不报错).
-    #[serde(default)]
-    pub auto_save_interval_ms: Option<u64>,
-    /// 反向 watch 策略(opt-in).缺省 `None`,完全不监听外部对 output 文件的修改.
-    /// 见 [`ReloadPolicy`] 的语义说明.
-    #[serde(default)]
-    pub reload_policy: ReloadPolicy,
-    /// 输出格式.json / toml.缺省 = Json,与既有行为完全一致.
-    /// 详见 [`OutputFormat`].字段缺省 = Json,旧 schema 反序列化零侵入.
-    #[serde(default)]
-    pub format: OutputFormat,
-}
-
-/// schema 级 UI 显隐开关集合.所有字段缺省 `false`(即"显示"语义).
-/// 在 [`ConfigSchema::ui`] 处使用,缺省 `None` 等价于全部 `false`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct UiConfig {
-    /// File 菜单中是否隐藏 "Open" 按钮(切换 output 路径).缺省 false.
-    #[serde(default)]
-    pub hide_open_button: bool,
-    /// 中央面板顶部是否隐藏 "schema: <path>" 源码来源行.缺省 false.
-    #[serde(default)]
-    pub hide_schema_path: bool,
-    /// 中央面板顶部是否隐藏 "output: <path>" 路径行(不影响 Show in Finder 按钮).缺省 false.
-    #[serde(default)]
-    pub hide_output_path: bool,
-    /// 中央面板顶部是否隐藏 "Show in Finder" 按钮.缺省 false.
-    /// 与 `hide_output_path` 独立,可单独控制.
-    #[serde(default)]
-    pub hide_show_in_finder_button: bool,
-    /// 是否隐藏整个顶部菜单栏(File / Edit / View).缺省 false.
-    /// 隐藏后快捷键仍然可用(撤销/重做/Apply/重置全部/帮助 仍然响应 Cmd+Z 等);
-    /// 用户使用此开关时仍可通过键盘或帮助弹窗触发这些动作.
-    #[serde(default)]
-    pub hide_menu_bar: bool,
-}
-
 fn default_true() -> bool {
     true
 }
@@ -1500,144 +1372,6 @@ pub fn default_schema() -> ConfigSchema {
     schema.post_save = validate_post_save(schema.post_save);
     schema.repaint_interval_ms = validate_repaint_interval(schema.repaint_interval_ms);
     schema
-}
-
-/// 取 schema 标题,缺省回退 DEFAULT_TITLE
-pub fn effective_title(schema: &ConfigSchema) -> &str {
-    schema
-        .title
-        .as_deref()
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .unwrap_or(DEFAULT_TITLE)
-}
-
-/// 默认自动保存间隔(毫秒)
-pub const DEFAULT_AUTO_SAVE_INTERVAL_MS: u64 = 150;
-/// 自动保存间隔最大允许值(60s).超过视为非法 → 静默回退默认.
-pub const MAX_AUTO_SAVE_INTERVAL_MS: u64 = 60_000;
-/// 固定重绘间隔最大允许值(1 小时).超过视为非法 → 静默回退 None(不重绘).
-pub const MAX_REPAINT_INTERVAL_MS: u64 = 3_600_000;
-
-/// `Option<u64>` 在 `[1, max]` 范围内返回 Some(n),否则返回 None.
-/// 用于 repaint_interval 这类"越界静默禁用"语义(区别于 `clamp_ms` 的 clamp).
-fn in_range_or_none(ms: Option<u64>, max: u64) -> Option<u64> {
-    ms.filter(|n| (1..=max).contains(n))
-}
-
-/// 校验 `repaint_interval_ms`:
-/// - `None` 或 `Some(0)` → 返回 `None`,禁用固定重绘.
-/// - `Some(n)` 范围 [1, MAX_REPAINT_INTERVAL_MS] → 原样返回.
-/// - 越界 → 返回 `None`(静默禁用,不报错).
-pub fn validate_repaint_interval(ms: Option<u64>) -> Option<u64> {
-    in_range_or_none(ms, MAX_REPAINT_INTERVAL_MS)
-}
-
-/// 取 schema 配置的固定重绘间隔(已校验/归一化),None = 不做固定重绘.
-pub fn effective_repaint_interval(schema: &ConfigSchema) -> Option<std::time::Duration> {
-    schema
-        .repaint_interval_ms
-        .map(std::time::Duration::from_millis)
-}
-
-// -----------------------------------------------------------------------------
-// Manifest 覆盖层 helper:优先级 manifest > schema > default.
-// 三个 helper 签名一致:接收 `Option<&Manifest>`(legacy 模式等同 None),
-// 永远有确定的回退路径,不返回 `Result`.用于 UI 渲染 / 主循环.
-// -----------------------------------------------------------------------------
-
-/// 计算当前生效的窗口标题(manifest.title > schema.title > DEFAULT_TITLE).
-/// manifest 字段为 `Some("...")` 时用之;trim 后空串视为 None,回退 schema;
-/// None → 走 schema.title;再 None → DEFAULT_TITLE.
-/// `legacy_mode` 时调用方传 `None` 表示 manifest 无作用.
-pub fn effective_title_with_manifest(manifest: Option<&Manifest>, schema: &ConfigSchema) -> String {
-    if let Some(m) = manifest
-        && let Some(s) = m.title.as_deref().map(str::trim).filter(|s| !s.is_empty())
-    {
-        return s.to_string();
-    }
-    effective_title(schema).to_string()
-}
-
-/// 判断主题字符串是否代表深色主题.
-/// 白名单:`"dark"`、`"night"`.其余字符串一律浅色(向后兼容未知值).
-/// 与 manifest 优先级无关 —— 仅负责单值解析,优先级由 `theme_is_dark_with_manifest` 处理.
-pub(crate) fn is_dark_theme(theme: &str) -> bool {
-    matches!(theme, "dark" | "night")
-}
-
-/// 计算当前生效的主题(深 / 浅).manifest 字段 `Some(t)` → 按 [`is_dark_theme`] 解析;
-/// None → 走 schema.theme(同样白名单).无法识别字符串 → 浅色(用户默认).
-pub fn theme_is_dark_with_manifest(manifest: Option<&Manifest>, schema: &ConfigSchema) -> bool {
-    if let Some(m) = manifest
-        && let Some(t) = m.theme.as_deref()
-    {
-        return is_dark_theme(t);
-    }
-    theme_is_dark_inline(schema)
-}
-
-/// 计算当前生效的固定重绘间隔.manifest.Some(ms) 且在合法范围 → 用之;
-/// 否则 → 走 schema.repaint_interval_ms.越界值静默回退 None(不重绘).
-pub fn effective_repaint_with_manifest(
-    manifest: Option<&Manifest>,
-    schema: &ConfigSchema,
-) -> Option<std::time::Duration> {
-    if let Some(m) = manifest
-        && let Some(n) = in_range_or_none(m.repaint_interval_ms, MAX_REPAINT_INTERVAL_MS)
-    {
-        return Some(std::time::Duration::from_millis(n));
-    }
-    effective_repaint_interval(schema)
-}
-
-/// 内部小工具:对 schema.theme 做深色判断(白名单 `"dark"` / `"night"`).
-/// 与 `app::theme_is_dark` 共用 [`is_dark_theme`] 解析逻辑,
-/// 仅留在这里以便 `theme_is_dark_with_manifest` 在不依赖 app 模块的前提下完成 fallback.
-fn theme_is_dark_inline(schema: &ConfigSchema) -> bool {
-    schema.theme.as_deref().is_some_and(is_dark_theme)
-}
-
-/// 读取 UI 显隐开关的小工具.统一封装 `Option<UiConfig>` 的拆包,
-/// 避免在 UI 渲染点重复写 `as_ref().map().unwrap_or(false)`.None → 全部 false.
-fn ui_hide(schema: &ConfigSchema, f: impl FnOnce(&UiConfig) -> bool) -> bool {
-    schema.ui.as_ref().map(f).unwrap_or(false)
-}
-
-/// 顶部菜单 "Open" 按钮是否被隐藏.
-pub fn ui_hide_open_button(schema: &ConfigSchema) -> bool {
-    ui_hide(schema, |u| u.hide_open_button)
-}
-
-/// 中央面板顶部 "schema: <path>" 行是否被隐藏.
-pub fn ui_hide_schema_path(schema: &ConfigSchema) -> bool {
-    ui_hide(schema, |u| u.hide_schema_path)
-}
-
-/// 中央面板顶部 "output: <path>" 行是否被隐藏(不影响 Show in Finder 按钮).
-pub fn ui_hide_output_path(schema: &ConfigSchema) -> bool {
-    ui_hide(schema, |u| u.hide_output_path)
-}
-
-/// 中央面板顶部 "Show in Finder" 按钮是否被隐藏(与 `hide_output_path` 独立).
-pub fn ui_hide_show_in_finder_button(schema: &ConfigSchema) -> bool {
-    ui_hide(schema, |u| u.hide_show_in_finder_button)
-}
-
-/// 整个顶部菜单栏 (File / Edit / View) 是否被隐藏.
-/// 隐藏后键盘快捷键仍生效(kbd 模块独立工作);help 弹窗也可触发对应动作.
-pub fn ui_hide_menu_bar(schema: &ConfigSchema) -> bool {
-    ui_hide(schema, |u| u.hide_menu_bar)
-}
-
-/// 顶部 `schema: <path>` 一行后追加的 format 标签.
-///
-/// 当 schema 显式声明 `output.format = "toml"` 时返回 `Some("(format: toml)")`,
-/// 缺省 / json 时返回 `Some("(format: json)")` 让用户始终看得到当前生效的格式.
-/// 没有 `output` 配置时返回 None(schema 完全没有 output 概念,标签也无需展示).
-pub fn format_label(schema: &ConfigSchema) -> Option<String> {
-    let cfg = schema.output.as_ref()?;
-    Some(format!("(format: {})", cfg.format.as_str()))
 }
 
 /// 校验 PostSaveConfig:
