@@ -17,6 +17,8 @@
 - **修复 README 锚点断链**:`[\`ShellCommand\`](#-post_save)` → `[\`ShellCommand\`](#post_save)`.
 - **README 末尾"工程文档"小节扩展**:从 2 个链接扩展为 5 个(导航 / 架构 / 开发 / 样式 / 决策).
 
+- **示例 schema 增字段覆盖 + TOML 全面注释**:`examples/schema.example.toml` / `examples/schema.example.json` 同步扩展:`align` / `width` / `format = hex` / `format = duration_seconds` / `preset = flat` / `choices_style = segmented` 等. 同时把 `choices_style` 从 radio 升级为 segmented 演示更直观的分段控制器. 字段数量 / 顺序 / `key` / `type` / `label` / `default` 仍与 `default_schema()` 严格对齐 (`default_schema_configs_match_example` 测试锁定).
+
 ### Added (新功能)
 
 #### output TOML 可靠性与结构抛光
