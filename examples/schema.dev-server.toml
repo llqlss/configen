@@ -205,19 +205,22 @@ number_widget = "slider"
 description = "0 = 永不过期;3600 = 1 小时."
 
 # ---- cache.warm_on_start :启动预热(复合 show_when)----
-# 复合条件:cache.backend != "none" AND cache.ttl_secs > 0
-# TOML 写法用 `{ all = [...] }` inline table,每条子条件独立 inline table.
-# 用 `equals = "none"` 是不存在的 backend 值时 evaluate → false;这里用
-# equals = "<不关心的值>" + 实际语义在 description 里说明.
-# 严格来说 show_when 只支持 ==;复杂否定逻辑需要写代码或在 schema 层拆分.
-# 这里 demo 的是 all 复合语法本身.
+# 演示 show_when 的 `Compound::All` 形式:多个子条件都满足时才显示本字段.
+#
+# ⚠️ show_when 只支持严格 `equals`(==)比较,不支持 `!=` / `>` / `<` 等.
+# 所以这里 demo 的是"backend == "memory" AND ttl_secs == 300"——
+# 并不是通用"backend != none AND ttl_secs != 0"语义(那个做不到).
+#
+# 实际效果:本字段只在用户**正好**选了内存缓存 + TTL = 300s 时才出现;
+# 切到 redis 或调高 TTL 后本字段会消失. 这是 "all" + "equals" 严格
+# 等值组合的语义示例.
 [[groups.items]]
 key = "cache.warm_on_start"
 label = "启动时预热"
 type = "boolean"
 default = true
 description = "服务启动后立即预加载热门 key."
-# 复合条件:backend != none AND ttl_secs != 0
+# 复合条件:backend == "memory" AND ttl_secs == 300
 show_when = { all = [
   { key = "cache.backend", equals = "memory" },
   { key = "cache.ttl_secs", equals = 300 }

@@ -314,9 +314,10 @@ prefix_size = 11.0
 description = "用红色 prefix 标识敏感字段."
 
 # ---- suffix_color + suffix_size ----
+# 用一个普通整数字段演示 suffix 装饰(灰色小字 "(重启生效)" 跟在 label 后).
 [[groups.items]]
 key = "aux.suffix"
-label = "缓存大小"
+label = "整数示例 — suffix"
 type = "integer"
 default = 64
 suffix = "(重启生效)"
