@@ -3490,18 +3490,34 @@ fn gallery_actions_gallery_toml_parses_without_warnings() {
         warnings.is_empty(),
         "schema.actions-gallery.toml 解析应零告警,实际: {warnings:?}"
     );
+    // actions 画廊的所有演示项都放在 group.items 里(顶层 configs 允许为空).
     assert!(
-        !schema.configs.is_empty(),
-        "schema.actions-gallery.toml 应至少有一个顶层 configs 项"
+        schema
+            .groups
+            .as_ref()
+            .map(|g| !g.is_empty())
+            .unwrap_or(false),
+        "schema.actions-gallery.toml 应至少有一个 group"
     );
-    // actions 画廊的核心:至少 3 个不同 key 上挂 actions.
-    let with_actions = schema
+    // actions 画廊的核心:至少 3 个不同 key 上挂 actions(顶层 + group.items 都算).
+    let top_with_actions = schema
         .configs
         .iter()
         .filter(|item| item.actions.as_ref().is_some_and(|a| !a.is_empty()))
         .count();
+    let group_with_actions = schema
+        .groups
+        .as_ref()
+        .map(|gs| {
+            gs.iter()
+                .flat_map(|g| g.items.iter())
+                .filter(|item| item.actions.as_ref().is_some_and(|a| !a.is_empty()))
+                .count()
+        })
+        .unwrap_or(0);
+    let with_actions = top_with_actions + group_with_actions;
     assert!(
         with_actions >= 3,
-        "actions-gallery 应演示至少 3 个带 actions 的字段,实际 {with_actions}"
+        "actions-gallery 应演示至少 3 个带 actions 的字段,实际 {with_actions} (top={top_with_actions}, group_items={group_with_actions})"
     );
 }
