@@ -17,8 +17,33 @@
     },
     {
       "id": "configen-example",
-      "name": "Configen 示例",
+      "name": "Configen 示例(主参考 · JSON)",
       "path": "./schema.example.json"
+    },
+    {
+      "id": "configen-cli-toml",
+      "name": "Configen 示例 · CLI 工具 (TOML)",
+      "path": "./schema.cli.toml"
+    },
+    {
+      "id": "configen-cli-json",
+      "name": "Configen 示例 · CLI 工具 (JSON)",
+      "path": "./schema.cli.json"
+    },
+    {
+      "id": "configen-dev-server",
+      "name": "Configen 示例 · 本地开发服务器",
+      "path": "./schema.dev-server.toml"
+    },
+    {
+      "id": "configen-theme-gallery",
+      "name": "Configen 示例 · 视觉样式画廊",
+      "path": "./schema.theme-gallery.toml"
+    },
+    {
+      "id": "configen-actions-gallery",
+      "name": "Configen 示例 · Action 按钮画廊",
+      "path": "./schema.actions-gallery.toml"
     }
   ],
   "lock_edits": false,

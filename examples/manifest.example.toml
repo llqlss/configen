@@ -31,8 +31,35 @@ icon = "./icons/toggle.svg"
 
 [[schemas]]
 id = "configen-example"
-name = "Configen 示例"
+name = "Configen 示例(主参考 · JSON)"
 path = "./schema.example.json"
+
+# ─── 新增:场景化 / 画廊示例(全部 .toml,./ 表示 examples/ 目录) ───
+
+[[schemas]]
+id = "configen-cli-toml"
+name = "Configen 示例 · CLI 工具 (TOML)"
+path = "./schema.cli.toml"
+
+[[schemas]]
+id = "configen-cli-json"
+name = "Configen 示例 · CLI 工具 (JSON)"
+path = "./schema.cli.json"
+
+[[schemas]]
+id = "configen-dev-server"
+name = "Configen 示例 · 本地开发服务器"
+path = "./schema.dev-server.toml"
+
+[[schemas]]
+id = "configen-theme-gallery"
+name = "Configen 示例 · 视觉样式画廊"
+path = "./schema.theme-gallery.toml"
+
+[[schemas]]
+id = "configen-actions-gallery"
+name = "Configen 示例 · Action 按钮画廊"
+path = "./schema.actions-gallery.toml"
 
 # 与 JSON 顶层的 "font" object 等价.
 # 字段顺序不敏感,缺失字段走 default.
