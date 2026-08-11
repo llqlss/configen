@@ -1,0 +1,205 @@
+# =============================================================================
+# Configen Schema 示例 — CLI 工具配置
+# =============================================================================
+#
+# 这是一个**真实场景**示例:为假想的命令行工具 `ctool` 设计配置面板.
+# 主题聚焦在"实用 CLI 参数的可视化" — 日志级别、输出格式、超时、并发数等.
+#
+# 与 schema.example.{json,toml} 的差别:
+#   - 字段数量更少(8 项),专注于 CLI 场景
+#   - 默认用 `output.format = "toml"` 演示配置写盘为 TOML
+#   - 不演示冷门 UI 字段(actions / show_when / hover 等),
+#     那些在 schema.theme-gallery.toml / schema.actions-gallery.toml 里看
+#
+# ─────────────────── 使用方法 ───────────────────
+# 1. 复制到你的工具目录: cp examples/schema.cli.toml ctool-config.toml
+# 2. 改 title / output.path 为你的工具名
+# 3. 用 `cargo run --example parse_only -- ctool-config.toml` 验证
+# 4. 用 TOML 的 read-modify-write 优势:用户手写的注释会被原样保留
+
+title = "ctool — CLI 工具配置"
+
+# 全局固定心跳(可选);这里不需要,设 None 即可让 OS 事件循环驱动重绘.
+# repaint_interval_ms 不写即等价于 JSON 缺省:不主动 repaint.
+
+# ─── 输出:把用户配置写到 ~/.config/ctool/config.toml ───
+[output]
+format = "toml"                                     # TOML 输出:用户手写注释会保留
+path = "~/.config/ctool/config.toml"
+create_parents = true                               # 自动创建 ~/.config/ctool
+save_mode = "auto"                                  # 字段变更后自动保存
+auto_save_interval_ms = 200                         # 200ms 防抖窗口
+reload_policy = "on_change"                         # 监听外部修改
+
+# ─── 字体:简洁的等宽风格 ───
+[font]
+family = "Menlo, Consolas, monospace"               # CLI 工具用等宽字体更协调
+style = "normal"
+weight = 400
+default_size = 13.0                                 # 比默认 14pt 略小,适合密集配置
+default_color = "#222222"
+
+# =============================================================================
+# 字段列表(8 项,聚焦 CLI 场景)
+# =============================================================================
+
+# ---- 1. log_level :日志级别(单选,默认 info)----
+[[configs]]
+key = "log_level"
+label = "日志级别"
+type = "string_enum"
+default = "info"
+options = ["debug", "info", "warn", "error"]
+description = "全局日志输出阈值. debug 会显著增加日志量."
+choices_style = "segmented"                         # 分段按钮,4 个选项放得下
+
+# ---- 2. color_output :是否彩色输出 ----
+# 隐藏的默认值:某些终端不支持 ANSI 颜色;disable 时所有输出走 plain text.
+[[configs]]
+key = "color_output"
+label = "启用彩色输出"
+type = "boolean"
+default = true
+description = "关闭后所有彩色 ANSI 转义码都会被去除(适合管道 / 不支持的终端)."
+
+# ---- 3. editor :默认编辑器命令 ----
+# 字段前缀 + suffix 给"参数型"字段装饰一个语义标识.
+[[configs]]
+key = "editor"
+label = "默认编辑器"
+type = "string"
+default = "vim"
+text_width = 320.0
+placeholder = "vim / code --wait / nano ..."
+prefix = "$"
+prefix_color = "#888888"
+prefix_size = 11.0
+tooltip = "不带参数;子命令 `ctool edit` 会传文件路径."
+
+# ---- 4. output_format :默认输出格式 ----
+# 用户挑 json 时,通常配合 `| jq`;挑 yaml 时配合 `| yq`.
+[[configs]]
+key = "output_format"
+label = "默认输出格式"
+type = "string_enum"
+default = "text"
+options = ["text", "json", "yaml", "csv"]
+choices_style = "dropdown"                          # 4 个选项用 dropdown 更省空间
+description = "stdout 输出格式;管道场景下用 json/yaml 便于二次处理."
+
+# ---- 5. timeout_secs :网络超时 ----
+# format = duration_seconds:用户看到 "30s" 而不是裸数字.
+[[configs]]
+key = "timeout_secs"
+label = "网络超时(秒)"
+type = "number"
+default = 30.0
+min = 1.0
+max = 600.0
+step = 1.0
+format = "duration_seconds"
+description = "HTTP / API 请求超时;超过即中断."
+
+# ---- 6. parallel_jobs :并发任务数(slider)----
+# slider + percentage 让用户一眼看出当前占上限的百分比.
+[[configs]]
+key = "parallel_jobs"
+label = "并发任务数"
+type = "integer"
+default = 4
+min = 1
+max = 32
+step = 1
+number_widget = "slider"
+format = "percentage"                               # 显示 "= 12.5%" 提示
+description = "批量任务的并发上限;太高可能触发 rate limit."
+preset = "flat"                                     # 透明背景,让 slider 占满
+
+# ---- 7. dry_run :演练模式(危险操作前的兜底)----
+# accent 用红色色条,视觉上提醒"谨慎启用".
+[[configs]]
+key = "dry_run"
+label = "演练模式"
+type = "boolean"
+default = true
+accent = "#C83232"                                  # 红色色条:风险标识
+accent_position = "left"
+accent_width = 4.0
+description = "开启时所有破坏性操作只打印不执行;推荐默认开启."
+
+# ---- 8. verbose :详细输出(短 label + 短 suffix 装饰)----
+[[configs]]
+key = "verbose"
+label = "详细输出"
+type = "boolean"
+default = false
+suffix = "(-v)"
+suffix_color = "#888888"
+suffix_size = 11.0
+description = "等价于命令行 `-v` 标志."
+
+# =============================================================================
+# group "advanced" :高级 / 危险设置(默认折叠)
+# =============================================================================
+#
+# 把"大多数用户用不到"的设置折叠起来,降低首屏视觉噪音.
+# default_open = false 让用户主动展开才看得到 — 这是"减少误操作"的标准做法.
+
+[[groups]]
+key = "advanced"
+label = "高级选项"
+description = "下列选项默认值对大多数场景已经够用"
+default_open = false
+collapsible = true
+preset = "card"
+background = "#FAFAFA"
+border_color = "#E0E0E0"
+border_width = 1.0
+radius = 4.0
+padding = [10, 10, 10, 10]
+margin = [6, 6]
+
+# ---- 8a. shell_command :执行外部命令的 shell ----
+[[groups.items]]
+key = "advanced.shell_command"
+label = "外部命令 shell"
+type = "string"
+default = "/bin/sh"
+text_width = 320.0
+placeholder = "/bin/sh / /bin/zsh / cmd.exe"
+description = "post_save 钩子执行命令时使用的 shell."
+
+# ---- 8b. env_overrides :环境变量覆盖(多行)----
+# multiline_rows 让用户能多行粘贴 K=V 对,每行一条.
+[[groups.items]]
+key = "advanced.env_overrides"
+label = "环境变量覆盖"
+type = "string"
+default = ""
+multiline_rows = 6
+text_width = 480.0
+preset = "underlined"
+placeholder = "FOO=bar\nBAZ=qux"
+description = "每行一个 K=V;启动时会注入到子进程环境."
+
+# =============================================================================
+# post_save :保存配置后自动跑 lint
+# =============================================================================
+#
+# 用户改完字段保存时,自动执行 `ctool config lint` 校验配置文件合法性.
+# 故意 enabled = false:演示默认安全语义;真实使用改成 true 即可激活.
+
+[post_save]
+enabled = false                                      # 默认关闭,避免误触发副作用
+timeout_ms = 10000                                   # 整个 post_save 块 10s 超时
+stop_on_error = false                                # 即便 lint 失败也不影响主流程
+
+# 命令 1:直接执行 ctool 子命令;不走 shell,args 原样传递.
+[[post_save.commands]]
+command = "ctool"
+args = ["config", "lint", "--config", "${output_path}"]
+
+# 命令 2:shell 模式;展示如何配合管道.
+[[post_save.commands]]
+command = "grep -E '^[a-z_]+ = ' ${output_path} | wc -l | awk '{printf \"config entries: %s\\n\", $1}' >> ~/.config/ctool/lint-history.log"
+shell = true

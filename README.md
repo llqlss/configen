@@ -207,13 +207,23 @@ Configen 把"找不到 schema"和"找到但读不出来"区别对待,UI 上能�
 
 ### 范例
 
-- 通用 schema 示例:
+- 通用 schema 示例(主参考):
   - [`examples/schema.example.json`](examples/schema.example.json)
   - [`examples/schema.example.toml`](examples/schema.example.toml) — 字段等价,但 `output.format = "toml"`、path 指 `.toml`,与 JSON 版在 output 形态上故意错开(本文件就是 Phase 2 TOML 输出演示)
-- 演示 TOML 输出:
+- 场景化示例(领域真实用例):
+  - [`examples/schema.cli.toml`](examples/schema.cli.toml) / [`.json`](examples/schema.cli.json) — CLI 工具配置(`log_level` / `output_format` / `parallel_jobs` / `dry_run` 等)
+  - [`examples/schema.dev-server.toml`](examples/schema.dev-server.toml) — 本地开发服务器(server / tls / cache / logging 四组,`show_when` 条件显示)
+- 视觉样式画廊(`preset` / `accent` / `emphasis` / `divider` / `hover` 全套):
+  - [`examples/schema.theme-gallery.toml`](examples/schema.theme-gallery.toml) — 9 组共 30+ 字段纯样式参考
+- Action 按钮画廊(单/多按钮 / `confirm` 二次确认 / `timeout` / `stop_on_error`):
+  - [`examples/schema.actions-gallery.toml`](examples/schema.actions-gallery.toml) — 7 组共 11 个动作按钮参考
+- TOML 输出演示:
   - [`examples/schema.example.output-toml.toml`](examples/schema.example.output-toml.toml) — `output.format = "toml"` 的最小 schema
   - [`examples/output-with-comments.example.toml`](examples/output-with-comments.example.toml) — 手写带注释 + 自定义表的 output 文件,用来验证保留语义
 - [`examples/manifest.example.toml`](examples/manifest.example.toml)
+
+> 所有 `examples/schema.<topic>.{toml,json}` 都受 `gallery_*_parses_without_warnings` 测试守护 —
+> 任何人删了字段 / 改了解析逻辑,都能立刻在这组测试里发现.
 
 ## Schema 示例
 

@@ -21,6 +21,13 @@
 
 ### Added (新功能)
 
+- **新增 5 个 schema 示例 + 守护测试**:
+  - `examples/schema.cli.toml` + `examples/schema.cli.json` — CLI 工具(`ctool`)真实场景:8 个字段 + advanced group + post_save 钩子.
+  - `examples/schema.dev-server.toml` — 本地开发服务器(`devserve`):server / network.tls / cache / logging 四组,演示 `show_when` 的 `Single` 与 `Compound(All)` 两种语法.
+  - `examples/schema.theme-gallery.toml` — 视觉样式画廊:9 组共 30+ 字段,覆盖 7 种 `preset` / 4 种 `accent_position` / 3 种 `emphasis` / 3 种 `divider_style` / hover / 辅助文本独立颜色 / `align`+`width` / `multiline_label` / 容器细节.
+  - `examples/schema.actions-gallery.toml` — Action 按钮画廊:7 组共 11 个动作,覆盖单按钮 / `confirm` 二次确认 / 多按钮 / `actions_align` / `timeout` + `stop_on_error` / shell 模式 / `${output_path}` 变量替换.
+  - 新增 `tests/schema_test.rs::gallery_*_parses_without_warnings` 5 个测试守护:任何人删了字段 / 改了解析逻辑 / 改了类型签名都能立刻发现.
+
 #### output TOML 可靠性与结构抛光
 
 - output 格式与 `.json` / `.toml` 扩展名不一致时产生非阻断告警，实际格式仍以 `output.format` 为准。

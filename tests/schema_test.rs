@@ -3402,3 +3402,106 @@ fn output_format_unknown_value_is_parse_warning() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(warnings[0].kind, SchemaLoadWarningKind::Parse);
 }
+
+// =============================================================================
+// Gallery 示例:examples/ 下所有"画廊 / 场景"示例必须能用
+// parse_schema_with_warnings 解析成功(零告警).
+//
+// 这一组测试是"防腐":任何人删了字段 / 改了解析逻辑 / 改了类型签名,
+// 都能在这组测试里立刻发现,而不是等到用户自己跑 example 才报错.
+//
+// 范围:任何 examples/schema.<topic>.{toml,json} 都视为画廊成员(除了
+// 锁定的 schema.example.{json,toml},它们另有 default_schema_configs_match_example
+// 和 example_schema_toml_and_json_parse_equivalent 守护).
+// =============================================================================
+
+fn parse_gallery(path: &str) -> (ConfigSchema, Vec<configen::schema::SchemaLoadWarning>) {
+    use std::path::Path;
+    let raw = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("读取 {path} 失败: {e}"));
+    let p = Path::new(path);
+    configen::schema::parse_schema_with_warnings(&raw, Some(p))
+}
+
+#[test]
+fn gallery_cli_toml_parses_without_warnings() {
+    let (schema, warnings) = parse_gallery("examples/schema.cli.toml");
+    assert!(
+        warnings.is_empty(),
+        "schema.cli.toml 解析应零告警,实际: {warnings:?}"
+    );
+    assert!(
+        !schema.configs.is_empty(),
+        "schema.cli.toml 应至少有一个顶层 configs 项"
+    );
+}
+
+#[test]
+fn gallery_cli_json_parses_without_warnings() {
+    let (schema, warnings) = parse_gallery("examples/schema.cli.json");
+    assert!(
+        warnings.is_empty(),
+        "schema.cli.json 解析应零告警,实际: {warnings:?}"
+    );
+    assert!(
+        !schema.configs.is_empty(),
+        "schema.cli.json 应至少有一个顶层 configs 项"
+    );
+}
+
+#[test]
+fn gallery_dev_server_toml_parses_without_warnings() {
+    let (schema, warnings) = parse_gallery("examples/schema.dev-server.toml");
+    assert!(
+        warnings.is_empty(),
+        "schema.dev-server.toml 解析应零告警,实际: {warnings:?}"
+    );
+    // dev-server 把所有字段都放在 groups 里;顶层 configs 可空但 groups 必须有
+    assert!(
+        schema
+            .groups
+            .as_ref()
+            .map(|g| !g.is_empty())
+            .unwrap_or(false),
+        "schema.dev-server.toml 应至少有一个 group"
+    );
+}
+
+#[test]
+fn gallery_theme_gallery_toml_parses_without_warnings() {
+    let (schema, warnings) = parse_gallery("examples/schema.theme-gallery.toml");
+    assert!(
+        warnings.is_empty(),
+        "schema.theme-gallery.toml 解析应零告警,实际: {warnings:?}"
+    );
+    assert!(
+        schema
+            .groups
+            .as_ref()
+            .map(|g| !g.is_empty())
+            .unwrap_or(false),
+        "schema.theme-gallery.toml 应至少有一个 group(全部字段都在 groups 里)"
+    );
+}
+
+#[test]
+fn gallery_actions_gallery_toml_parses_without_warnings() {
+    let (schema, warnings) = parse_gallery("examples/schema.actions-gallery.toml");
+    assert!(
+        warnings.is_empty(),
+        "schema.actions-gallery.toml 解析应零告警,实际: {warnings:?}"
+    );
+    assert!(
+        !schema.configs.is_empty(),
+        "schema.actions-gallery.toml 应至少有一个顶层 configs 项"
+    );
+    // actions 画廊的核心:至少 3 个不同 key 上挂 actions.
+    let with_actions = schema
+        .configs
+        .iter()
+        .filter(|item| item.actions.as_ref().is_some_and(|a| !a.is_empty()))
+        .count();
+    assert!(
+        with_actions >= 3,
+        "actions-gallery 应演示至少 3 个带 actions 的字段,实际 {with_actions}"
+    );
+}
