@@ -2,6 +2,29 @@
 
 Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `schema.json`,动态生成表单,并将用户输入写入 schema 指定的 output 文件.
 
+> 第一次接触 Configen?从 [快速开始](#快速开始) 走 30 秒.
+> 已经在用,想看特定功能?跳到 [配置项](#配置项) / [`actions`](#字段命令按钮-actions) / [`post_save`](#post_save) / [全局字体配置](#全局字体配置).
+> 二次开发 / 维护?看 [开发指南](docs/development.md) / [架构说明](docs/architecture.md) / [决策记录](docs/decisions/).
+
+## 目录
+
+- [功能](#功能)
+- [快速开始](#快速开始) — `cp` + `cargo run` 30 秒上手
+- [多 Schema 管理(manifest 模式)](#多-schema-管理manifest-模式) — 一个进程管多份配置
+- [支持的格式](#支持的格式) — manifest / schema / output 各自的 JSON / TOML 支持矩阵
+- [Schema 示例](#schema-示例) — 复制可改的最小例子
+- [顶层字段](#顶层字段) — `title` / `window` / `output` / `theme` / `ui` 等
+- [配置项 key 的点号路径(嵌套 JSON)](#配置项-key-的点号路径嵌套-json) — `server.host` → 嵌套对象
+- [配置项](#配置项) — `boolean` / `string_enum` / `integer` / `number` / `string`
+- [全局字体配置](#全局字体配置) — `font.family` 链 / `face` 精确选择
+- [UI 样式定制](#ui-样式定制) — 重点提示 / 卡片 / 色条 / 分割线
+- [字段命令按钮 (`actions`)](#字段命令按钮-actions) — 字段旁的命令按钮
+- [`post_save`](#post_save) — 保存后钩子 / 安全建议
+- [`repaint_interval_ms`](#repaint_interval_ms) — 强制固定重绘心跳
+- [保存与交互](#保存与交互) — auto / manual 模式 / 快捷键
+- [开发](#开发) — 常用命令 / `make` 目标 / macOS 打包
+- [工程文档](#工程文档) — 架构 / 开发 / 决策
+
 ## 功能
 
 - 支持 `boolean` / `string_enum` / `integer` / `number` / `string` 五种字段类型.
@@ -21,7 +44,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 ## 快速开始
 
 ```bash
-cp schema.example.json schema.json
+cp examples/schema.example.json schema.json
 cargo run
 ```
 
@@ -194,7 +217,7 @@ Configen 把"找不到 schema"和"找到但读不出来"区别对待,UI 上能�
 
 ## Schema 示例
 
-仓库中的 [`schema.example.json`](schema.example.json) 覆盖全部字段类型/UI 属性/保存策略和 post_save 执行模式.下面是精简结构:
+仓库中的 [`schema.example.json`](examples/schema.example.json) 覆盖全部字段类型/UI 属性/保存策略和 post_save 执行模式.下面是精简结构:
 
 ```json
 {
@@ -684,7 +707,7 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
 
 > 点击按钮触发的"先保存"会顺带执行 `post_save`(若启用),所以一次点击可能同时跑出"保存后钩子"和"按钮命令"两组后台任务.二者各自带独立 origin 标签,日志和错误历史可分别追溯.
 
-按钮结构和 [`ShellCommand`](#-post_save) 共享同一种 `commands` 语法,因此 `${output_path}` 占位符和 shell 模式都适用.按钮适用于所有字段类型(`boolean` / `string_enum` / `number` / `integer` / `string`).
+按钮结构和 [`ShellCommand`](#post_save) 共享同一种 `commands` 语法,因此 `${output_path}` 占位符和 shell 模式都适用.按钮适用于所有字段类型(`boolean` / `string_enum` / `number` / `integer` / `string`).
 
 ```json
 {
@@ -883,6 +906,10 @@ post_save 在以下写盘成功后触发:
 ### 安全建议
 
 - 只对可信 schema 启用 post_save.
+- 普通 CLI 优先使用直接执行模式.
+- 只有需要 shell 语法时才使用 `shell: true`.
+- shell 模式中的用户可控内容必须正确引用,避免命令注入.
+- 脚本路径建议使用绝对路径,避免 GUI 启动环境中的 PATH 差异.
 
 ## `repaint_interval_ms`
 
@@ -901,10 +928,6 @@ egui 默认只在收到输入事件时才重绘.但有些 UI(状态栏时钟、�
 | 越界 (> 3600000) | 静默回退到禁用,不报错 |
 
 固定间隔被显式唤醒后,从"本次实际绘制时间"重新开始计时,所以即便长时间高强度操作也不会堆积.被后台任务 / 输入事件抢占唤醒时,同样重置起点,行为与"上次实际绘制"对齐.
-- 普通 CLI 优先使用直接执行模式.
-- 只有需要 shell 语法时才使用 `shell: true`.
-- shell 模式中的用户可控内容必须正确引用,避免命令注入.
-- 脚本路径建议使用绝对路径,避免 GUI 启动环境中的 PATH 差异.
 
 ## 保存与交互
 
@@ -995,5 +1018,8 @@ make repack-x86_64 CONFIGEN_MANIFEST=/Users/example/configen/manifest.json
 
 ## 工程文档
 
-- [架构说明](docs/architecture.md)
-- [开发指南](docs/development.md)
+- [文档导航](docs/index.md) — 全部文档的入口与分类
+- [架构说明](docs/architecture.md) — 模块边界 / 数据流 / 设计约束
+- [开发指南](docs/development.md) — 验证顺序 / 修改同步要求
+- [UI 样式定制](docs/style-guide.md) — 所有 `configs[].*` / `groups[].*` 字段速查
+- [决策记录](docs/decisions/) — 重要设计决策与权衡(ADR)
