@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+### Documentation
+
+- **修复 README `安全建议` 章节内容错位 BUG**:原 README 中 `### 安全建议` 标题下只剩 1 条 bullet,而 4 条真正的安全建议(`普通 CLI 优先使用直接执行模式` / `shell 模式引用` / `脚本路径绝对路径`)却错误地出现在 `### repaint_interval_ms` 章节尾部,成为无标题的孤儿列表.已统一归位到 `安全建议` 标题下.
+- **新增 `docs/index.md`**:作为整个项目文档的导航中心,按"使用者 / 二次开发者 / 打包人员"三类角色给出"按需速查"路径,并列出全部文档清单与维护约定.
+- **新增 `docs/decisions/` 目录 + 两份 ADR**:
+  - [0001-schema-dotted-path-keys.md](docs/decisions/0001-schema-dotted-path-keys.md) — schema key 点号路径产生嵌套 JSON output 的设计决策.
+  - [0002-toml-preserve-on-rewrite.md](docs/decisions/0002-toml-preserve-on-rewrite.md) — TOML output 走 preserve-on-rewrite 而非全量重建的权衡.
+- **README 顶部新增目录与"第一次接触"引导**:30 秒快速开始入口 + 各章节直链.
+- **`docs/style-guide.md` 新增目录**:28 个章节的快速跳转链接.
+- **修复 README 锚点断链**:`[\`ShellCommand\`](#-post_save)` → `[\`ShellCommand\`](#post_save)`.
+- **README 末尾"工程文档"小节扩展**:从 2 个链接扩展为 5 个(导航 / 架构 / 开发 / 样式 / 决策).
+
 ### Added (新功能)
 
 #### output TOML 可靠性与结构抛光

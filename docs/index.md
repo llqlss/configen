@@ -1,0 +1,60 @@
+# Configen 文档导航
+
+本文是 Configen 项目全部文档的入口.不同角色请按下面的"按需速查"选择对应的文档.
+
+---
+
+## 按需速查
+
+### 我是使用者(schema 作者 / 终端用户)
+
+想搭一个配置文件编辑器?按这个顺序看:
+
+1. [README.md](../README.md) — 功能简介 / 快速开始 / schema 字段表.
+2. [docs/style-guide.md](./style-guide.md) — `configs[].*` / `groups[].*` 全部样式字段速查(包含 `emphasis` / `accent` / `preset` / `divider` / `actions` 等).
+3. [examples/](../examples/) — 复制可改的最小例子:`schema.example.json` / `schema.example.toml` / `manifest.example.json`.
+
+### 我是二次开发者(改源码 / 加字段)
+
+想给 Configen 加新功能或修 BUG?按这个顺序看:
+
+1. [README.md](../README.md) — 了解整个项目的功能边界.
+2. [docs/architecture.md](./architecture.md) — 模块边界 / 启动数据流 / 保存流程 / post_save / Item Actions / UI 更新循环.
+3. [docs/development.md](./development.md) — 环境 / 验证顺序 / 修改同步要求(改 schema 时哪些文件要跟着改).
+4. [docs/decisions/](./decisions/) — 重大设计决策的 ADR,了解"为什么这样设计"而非"现在是什么样".
+
+### 我是发布 / 打包人员
+
+1. [README.md#开发](../README.md#开发) — `make` 目标 / `make app-{arch}` / `make repack-{arch}` / `CONFIGEN_MANIFEST` 烘包.
+2. [docs/development.md](./development.md) — 验证顺序.
+
+---
+
+## 文档清单
+
+| 文档 | 用途 | 受众 |
+|---|---|---|
+| [README.md](../README.md) | 项目门面 / 用户文档 / schema 字段参考 | 所有人 |
+| [docs/architecture.md](./architecture.md) | 模块边界 / 数据流 / 设计约束 | 二次开发者 |
+| [docs/development.md](./development.md) | 开发环境 / 验证顺序 / 修改同步要求 | 二次开发者 |
+| [docs/style-guide.md](./style-guide.md) | UI 样式定制完整手册 | schema 作者 / 二次开发者 |
+| [docs/decisions/](./decisions/) | 重要设计决策记录(ADR) | 二次开发者 |
+| [CHANGELOG.md](../CHANGELOG.md) | 每个版本的变更记录 | 所有人 |
+| [examples/](../examples/) | 可复制的 schema / manifest / output 例子 | schema 作者 |
+
+---
+
+## 文档维护约定
+
+- **新增功能时**:同时更新 README.md 的"功能"列表 + 对应章节(如 `actions` / `post_save`),并在 [CHANGELOG.md](../CHANGELOG.md) 的 `[Unreleased]` 区域加一行.
+- **修改架构时**:更新 [docs/architecture.md](./architecture.md),并在 [docs/decisions/](./decisions/) 写一份 ADR 说明权衡.
+- **修改验证流程时**:更新 [docs/development.md](./development.md).
+- **新增样式字段时**:在 [docs/style-guide.md](./style-guide.md) 增加专门小节,README.md 的字段表同步更新.
+
+## 文档风格
+
+- 中文为主,标点用英文半角以保持与代码片段展示一致.
+- API / 字段 / 类型名 / 常量保留原始大小写(如 `ConfigItem` / `output.reload_policy` / `MANIFEST_VERSION`).
+- 表格优先于长段落,字段表用 `字段 | 类型 | 默认 | 说明` 四列结构.
+- 包含路径时用 `~/...` 而非 `${HOME}/...` 以匹配实际项目使用风格.
+- 引用其他文档使用相对路径(如 `[architecture.md](./architecture.md)`).

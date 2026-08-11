@@ -6,6 +6,37 @@
 - **schema 作者**:想让自己配置文件在编辑器里更好看(分组 / 卡片 / 强调色条).
 - **configen 维护者**:扩展样式能力时的字段语义参考.
 
+## 目录
+
+- [1. 字段分类速览](#1-字段分类速览) — 哪些字段控制 label / 容器 / 强调 / hover / 分隔线
+- [2. 单字段样式 (`configs[].*`)](#2-单字段样式-configs) — `size` / `color` / `emphasis` / `accent` / `preset` 等
+- [3. 分组容器 (`groups[].*`)](#3-分组容器-groups) — 折叠卡片 / items / 渲染顺序
+- [4. 完整示例:模块化配置](#4-完整示例模块化配置) — 把所有新能力组合起来
+- [5. 常见模式速查](#5-常见模式速查) — "重点字段"/"实验性字段"/"暂时屏蔽"等
+- [6. Rust 程序化构造](#6-rust-程序化构造) — `with_*` 链式方法
+- [7. 兼容性与迁移](#7-兼容性与迁移) — 老 schema 100% 向后兼容
+- [8. 字段装饰(`description` / `prefix` / `suffix` / `divider`)](#8-字段装饰description-prefix-suffix-divider)
+- [9. 增强 preset(`ghost` / `pill` / `outlined`)](#9-增强-presetghost-pill-outlined)
+- [10. 完整字段参考表](#10-完整字段参考表) — 所有字段一表速查
+- [11. 范围与格式验证(`min` / `max` / `step` / `placeholder` / `pattern`)](#11-范围与格式验证min-max-step-placeholder-pattern)
+- [12. FAQ](#12-faq) — 常见问题
+- [13. 性能与调试](#13-性能与调试) — `cargo test` 提示
+- [14. 控件样式选择(`choices_style`)](#14-控件样式选择choices_style) — dropdown / radio / segmented
+- [15. 多行 label(`multiline_label`)](#15-多行-labelmultiline_label)
+- [16. 从老版本迁移到 v0.0.9(本文档版本)](#16-从老版本迁移到-v009本文档版本)
+- [17. 色条位置(`accent_position`)](#17-色条位置accent_position)
+- [18. hover 状态(`hover_background` / `hover_border_color`)](#18-hover-状态hover_background-hover_border_color)
+- [19. 二级样式:`prefix` / `suffix` / `description` 独立颜色 + 字号](#19-二级样式prefix-suffix-description-独立颜色-字号)
+- [20. 行间分隔线增强(`divider_style` / `divider_width` / `divider_color`)](#20-行间分隔线增强divider_style-divider_width-divider_color)
+- [21. `actions` 按钮位置(`actions_align`)](#21-actions-按钮位置actions_align)
+- [22. 空 group 占位提示(`empty_message`)](#22-空-group-占位提示empty_message)
+- [23. 新 preset:`accented`](#23-新-presetaccented)
+- [24. 数值字段显示格式(`format`)](#24-数值字段显示格式format)
+- [25. 条件字段显示(`show_when`)](#25-条件字段显示show_when)
+- [26. 数值字段控件类型(`number_widget`)](#26-数值字段控件类型number_widget) — drag / slider / stepper
+- [27. Action 二次确认(`confirm`)](#27-action-二次确认confirm) — 防止误点危险操作
+- [28. 渲染性能 — `ItemResolvedView` 缓存(内部)](#28-渲染性能-itemresolvedview-缓存内部) — 内部优化
+
 ---
 
 ## 1. 字段分类速览
