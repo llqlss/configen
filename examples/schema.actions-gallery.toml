@@ -1,0 +1,463 @@
+# =============================================================================
+# Configen Schema 示例 — Action 按钮画廊
+# =============================================================================
+#
+# 这是**action 按钮专题画廊**:每条字段都演示 actions 的不同特性组合.
+# 没有"实际业务含义",纯粹把 pending_text / timeout_ms / confirm 等排列给你看.
+#
+# ─────────────────── 涵盖的 action 特性 ───────────────────
+#   * 单按钮 / 多按钮
+#   * pending_text / pending_background:点击后等待时的视觉
+#   * success_text / success_background:执行成功后的视觉(短暂高亮)
+#   * timeout_ms:单条命令超时(超过即 kill)
+#   * stop_on_error:true 时某条命令失败则中断后续
+#   * confirm + confirm_message:危险操作的二次确认弹窗
+#   * actions_align:left / right:按钮在字段中的水平位置
+#   * command + args[]:直接传参(不走 shell)
+#   * command + shell=true:整条传给 /bin/sh -c
+#   * ${output_path}:变量替换为 output 实际路径
+#
+# 重要的安全语义:
+#   * confirm = true 时,点击按钮会弹"确认执行"模态;
+#     用户必须点"确认"才执行 commands. 防止误触破坏性操作.
+#   * 没有 confirm 的按钮适合"幂等 / 读操作 / 通知".
+
+title = "actions 画廊 — Configen 命令按钮参考"
+
+[output]
+format = "json"
+path = "~/.config/configen/actions-gallery.json"
+create_parents = true
+
+[font]
+family = "PingFang SC, Helvetica Neue, sans-serif"
+default_size = 14.0
+default_color = "#222222"
+
+# =============================================================================
+# 第 1 组:基础 actions — 单按钮 + 单命令
+# =============================================================================
+
+[[groups]]
+key = "basic"
+label = "基础 actions"
+description = "单按钮 + 单命令的最简形态"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+# ---- 1.1 最简单的 action:一个按钮跑一条 shell 命令 ----
+[[groups.items]]
+key = "basic.simple"
+label = "简单按钮"
+type = "boolean"
+default = true
+actions = []                                        # 占位:后面定义
+
+# 实际按钮定义(同一个 field 上重复 key 会覆盖,这里仅演示单一字段多个按钮).
+[[configs]]
+key = "action.simple_log"
+label = "写一行日志到文件"
+type = "boolean"
+default = true
+description = "点击按钮 → 调用 echo 把一行写入 ~/.configen/actions-demo.log."
+
+# 单按钮 + 单 shell 命令.
+[[configs.actions]]
+label = "log"
+size = 13.0
+color = "#0066CC"
+background = "#E6F2FF"
+pending_text = "正在写入..."
+pending_background = "#82B4E6"
+success_text = "已写入"
+success_background = "#4FA85F"
+timeout_ms = 3000
+stop_on_error = false
+
+[[configs.actions.commands]]
+command = "printf '%s\\n' 'button clicked at $(date) → ${output_path}' >> ~/.configen/actions-demo.log"
+shell = true
+
+# ---- 1.2 直接传 args 不走 shell(更安全)----
+# 不走 shell 时不需要转义,适合参数化命令.
+[[configs]]
+key = "action.simple_ls"
+label = "列出 output 文件所在目录"
+type = "boolean"
+default = true
+
+[[configs.actions]]
+label = "list"
+size = 13.0
+color = "#888888"
+background = "#F8F8F8"
+
+[[configs.actions.commands]]
+# 注意 shell = false 时 command + args[] 形式;command 作为可执行文件名,
+# args 作为参数数组原样拼接.
+command = "ls"
+args = ["-la", "$(dirname ${output_path})"]
+
+# =============================================================================
+# 第 2 组:多按钮 — 一个字段上挂多个 action
+# =============================================================================
+#
+# 多个按钮放同一个字段,用户挑一个执行.
+# 每个按钮的 label / color / background 独立;按下时各自执行自己的 commands.
+
+[[groups]]
+key = "multi"
+label = "多按钮"
+description = "同一字段上挂多个按钮"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+# ---- 2.1 三个按钮:test / debug / reset ----
+[[groups.items]]
+key = "multi.button_row"
+label = "三个按钮"
+type = "boolean"
+default = true
+
+[[configs]]
+key = "action.three_buttons"
+label = "诊断操作"
+type = "string_enum"
+default = "test"
+options = ["test", "debug", "reset"]
+
+# 按钮 1:test — 写一行 "test mode" 到日志.
+[[configs.actions]]
+label = "test"
+size = 13.0
+color = "#0066CC"
+background = "#E6F2FF"
+pending_text = "测试中..."
+success_text = "测试完成"
+
+[[configs.actions.commands]]
+command = "printf 'test mode at ${output_path}\\n' >> ~/.configen/actions-demo.log"
+shell = true
+
+# 按钮 2:debug — 输出更详细的诊断信息.
+[[configs.actions]]
+label = "debug"
+size = 13.0
+color = "#888888"
+background = "#F0F0F0"
+pending_text = "诊断中..."
+success_text = "诊断已写入"
+
+[[configs.actions.commands]]
+command = "printf 'debug dump at ${output_path}\\n' >> ~/.configen/actions-demo.log"
+shell = true
+
+# 按钮 3:reset — 重置文件(下面单独演示 confirm).
+
+# =============================================================================
+# 第 3 组:confirm 二次确认 — 危险操作的兜底
+# =============================================================================
+#
+# confirm = true 是"防误触"标准做法.常见危险操作:
+#   * 删除文件 / 重置配置
+#   * 部署 / 推送到生产环境
+#   * 任何不可逆的数据修改
+#
+# confirm_message 给用户清晰的提示;留空时 configen 会用 "确认执行 {label} 吗?" 作为默认.
+
+[[groups]]
+key = "confirm"
+label = "二次确认"
+description = "confirm = true 时点击按钮弹模态确认"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+# ---- 3.1 删除文件 ----
+[[groups.items]]
+key = "confirm.delete_file"
+label = "删除 output 文件"
+type = "boolean"
+default = false
+description = "勾选后,删除按钮才显示;删除有二次确认."
+
+# 配一个独立的字段来承载"删除"按钮(避免和上面 reset 共用).
+[[configs]]
+key = "action.delete"
+label = "删除"
+type = "boolean"
+default = false
+hidden = true                                        # 仅作为按钮容器,不渲染
+
+[[configs.actions]]
+label = "删除 output 文件"
+size = 13.0
+color = "#FFFFFF"                                    # 白字
+background = "#C83232"                              # 红底(危险色)
+pending_text = "删除中..."
+pending_background = "#999999"
+success_text = "已删除"
+success_background = "#666666"
+confirm = true                                       # ← 关键:开启二次确认
+confirm_message = "确认删除 ${output_path} 吗?此操作不可撤销!"
+
+[[configs.actions.commands]]
+command = "rm"
+args = ["-f", "${output_path}"]
+
+# ---- 3.2 重置配置(同样 confirm)----
+[[configs]]
+key = "action.reset"
+label = "重置"
+type = "boolean"
+default = false
+hidden = true
+
+[[configs.actions]]
+label = "重置为默认"
+size = 12.0
+color = "#888888"
+background = "#F8F8F8"
+confirm = true
+confirm_message = "确认重置为默认配置吗?当前配置会被覆盖."
+
+[[configs.actions.commands]]
+command = "echo"
+args = ["reset to defaults; output at ${output_path}"]
+
+# ---- 3.3 部署到生产(更明显的危险标识)----
+[[configs]]
+key = "action.deploy"
+label = "部署"
+type = "boolean"
+default = false
+hidden = true
+
+[[configs.actions]]
+label = "部署到生产"
+size = 13.0
+color = "#FFFFFF"
+background = "#C83232"
+confirm = true
+confirm_message = "⚠️ 即将部署到生产环境.\n确认操作前请确保:\n  1. 已在 staging 跑通所有测试\n  2. 已通知运维 / SRE\n  3. 当前时间在维护窗口内\n\n继续吗?"
+
+[[configs.actions.commands]]
+command = "/usr/local/bin/deploy"
+args = ["--env", "production", "--config", "${output_path}"]
+
+# =============================================================================
+# 第 4 组:actions_align 按钮位置
+# =============================================================================
+
+[[groups]]
+key = "align"
+label = "actions_align"
+description = "按钮在字段中的水平位置:left / right"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+# ---- 4.1 按钮在 label 左侧(默认是右侧)----
+[[groups.items]]
+key = "align.left"
+label = "按钮在左"
+type = "boolean"
+default = true
+actions_align = "left"
+
+# ---- 4.2 按钮在 label 右侧(默认)----
+[[groups.items]]
+key = "align.right"
+label = "按钮在右"
+type = "boolean"
+default = false
+actions_align = "right"
+
+# =============================================================================
+# 第 5 组:timeout + stop_on_error 组合
+# =============================================================================
+#
+# 一个按钮有 3 条命令,演示:
+#   * timeout_ms 控制**整块**超时
+#   * 单条命令设置自己 timeout(覆盖块级)
+#   * stop_on_error = true 时,某条失败后续命令不跑
+
+[[groups]]
+key = "timeout"
+label = "timeout + stop_on_error"
+description = "整块超时 vs 单条超时;失败是否中断后续"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+# ---- 5.1 整块 10s 超时,失败不中断 ----
+[[groups.items]]
+key = "timeout.lenient"
+label = "lenient — 失败不中断"
+type = "boolean"
+default = true
+
+[[configs]]
+key = "action.lenient"
+label = "Lenient"
+type = "boolean"
+default = false
+hidden = true
+
+[[configs.actions]]
+label = "run all"
+timeout_ms = 10000
+stop_on_error = false                                # 三条命令全跑(即便有失败)
+
+[[configs.actions.commands]]
+command = "echo"
+args = ["step 1 ok"]
+
+[[configs.actions.commands]]
+command = "/bin/false"                                # 故意失败
+args = []
+
+[[configs.actions.commands]]
+command = "echo"
+args = ["step 3 ok"]
+
+# ---- 5.2 整块 3s 超时,失败就停 ----
+[[configs]]
+key = "action.strict"
+label = "Strict"
+type = "boolean"
+default = false
+hidden = true
+
+[[configs.actions]]
+label = "run first failure stops"
+timeout_ms = 3000
+stop_on_error = true                                 # 任一失败立刻停
+
+[[configs.actions.commands]]
+command = "echo"
+args = ["step 1 ok"]
+
+[[configs.actions.commands]]
+command = "/bin/false"
+args = []
+
+[[configs.actions.commands]]
+command = "echo"
+args = ["step 3 ok (will not run if step 2 fails)"]
+
+# =============================================================================
+# 第 6 组:shell=true vs shell=false 两种命令形式
+# =============================================================================
+#
+# shell = false 时:
+#   * command 作为可执行文件名,args 作为参数数组(原样拼接,不解释 shell 元字符)
+#   * 安全;适合参数化命令(无注入风险)
+# shell = true 时:
+#   * command 整条传给 /bin/sh -c
+#   * 可以用管道 / 重定向 / 通配符等 shell 特性
+#   * 但要注意内层双引号转义(尤其 ${output_path} 这种变量)
+
+[[groups]]
+key = "shell_modes"
+label = "shell=true vs shell=false"
+description = "直接传参 vs 走 shell"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+# ---- 6.1 shell=false :安全形式,适合参数化 ----
+[[groups.items]]
+key = "shell_modes.safe"
+label = "shell=false — 不走 shell"
+type = "boolean"
+default = true
+
+[[configs]]
+key = "action.safe"
+label = "Safe mode"
+type = "boolean"
+default = false
+hidden = true
+
+[[configs.actions]]
+label = "safe"
+
+[[configs.actions.commands]]
+# args 原样拼接成 ["echo", "config at /path/to/output"]
+# 即便 ${output_path} 包含空格 / 元字符也不会被 shell 解释
+command = "echo"
+args = ["config", "at", "${output_path}"]
+
+# ---- 6.2 shell=true :可以用 shell 特性 ----
+[[configs]]
+key = "action.shell_mode"
+label = "Shell mode"
+type = "boolean"
+default = false
+hidden = true
+
+[[configs.actions]]
+label = "shell mode"
+
+[[configs.actions.commands]]
+# 用管道 + 重定向 + 命令替换
+command = "echo \"config saved to ${output_path}\" | tee -a ~/.configen/actions-demo.log > /dev/null"
+shell = true
+
+# =============================================================================
+# 第 7 组:${output_path} 变量替换
+# =============================================================================
+#
+# ${output_path} 在执行时会被替换为 output 文件的**实际绝对路径**.
+# 即使 schema 里写的是 `~/...`,运行时也是展开后的真实路径.
+#
+# 替换发生在 src/app/post_save.rs 内;command / args 都支持.
+
+[[groups]]
+key = "variable_substitution"
+label = "${output_path} 变量替换"
+description = "执行时替换为 output 文件的实际路径"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+# ---- 7.1 在 shell 命令里用 ----
+[[groups.items]]
+key = "variable_substitution.demo"
+label = "用变量在命令里"
+type = "boolean"
+default = true
+
+[[configs]]
+key = "action.var_demo"
+label = "var demo"
+type = "boolean"
+default = false
+hidden = true
+
+[[configs.actions]]
+label = "show path"
+
+[[configs.actions.commands]]
+# ${output_path} 会被替换成 ~/.config/configen/actions-gallery.json 的展开路径.
+command = "echo \"file at: ${output_path}\""
+shell = true
+
+# ---- 7.2 在 args 数组里用 ----
+[[configs.actions]]
+label = "show dir"
+
+[[configs.actions.commands]]
+# 即使 args 数组里也支持 ${output_path}.
+command = "dirname"
+args = ["${output_path}"]
