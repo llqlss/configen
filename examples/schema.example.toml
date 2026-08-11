@@ -1,50 +1,87 @@
-# configen schema 的 TOML 写法.与 schema.example.json **逐字段等价** —
-# 测试会校验两个文件解析结果完全一致(详见 tests/schema_test.rs)。
+# =============================================================================
+# Configen Schema 示例 — TOML 版本(详细注释版)
+# =============================================================================
 #
-# TOML 写法相对 JSON 的优势:
-#   - 注释解释每个字段的语义,review 时不用查文档
-#   - [[table]] / [table] 分块视觉对齐,大 schema 仍可一目了然
-#   - [parent.child] 形式的 nested table,padding/margin 等元组在 TOML 用
-#     inline 数组写最直观
-#   - 同时支持 inline table `{ key = "...", equals = true }`,对应 JSON 内嵌对象
+# 本文件与 examples/schema.example.json 在结构上完全等价(详见
+# `example_schema_toml_and_json_parse_equivalent` 测试);
+# 输出路径 / 格式故意不同 —— TOML 版演示 "output.format = toml + read-modify-write
+# 保留用户注释" 的能力,JSON 版演示默认 JSON 输出.
 #
-# Phase 1 规则提醒:
-#   - 文件扩展名必须是 .toml,configen 才会走 TOML 解析
-#   - 与 schema.json 共存时,JSON 优先
-#   - 顶层字段缺失等价于 JSON 的字段缺失,行为与同名字段缺省的 JSON 完全等价
+# ─────────────────── 字段分块 ───────────────────
+# 1. 顶层元数据      :title / theme / window / output / font / ui / repaint_interval_ms
+# 2. 顶层 configs[]  :每个 ConfigItem; 顺序与 default_schema() 的 src/schema/mod.rs 保持一致
+# 3. 顶层 groups[]   :可折叠容器;items 数组列出属于本组的配置项
+# 4. [post_save]     :保存后执行的外部命令
 #
-# 重要 TOML 写法注意:
-#   - [[a.b]] array-of-tables 之后,任何不重新打头表名的顶层字段都会被吞进
-#     最后一个 [[a.b]] 项.因此 `repaint_interval_ms = 1000` 必须放在
-#     [post_save] / [[post_save.commands]] 之前,而不是像 JSON 那样文件末尾。
+# ─────────────────── 为什么写详细的注释? ───────────────────
+#   * 二次开发者可以"看 schema 就懂配置",不必跳到 style-guide.md 反查每个字段
+#   * 字段命名风格(size / color / accent / preset / choices_style ...)较多,
+#     每个 inline 注释解释"语义 / 取值范围 / 缺省"有助于避免凭猜测写错
+#   * TOML 的 # 注释会被 toml_edit 引擎视为 schema 头部以外的说明文本,不影响解析
+#
+# ─────────────────── TOML 写法的几个陷阱 ───────────────────
+#   * `[[a.b]]` 是 array-of-tables;在它之后出现的"未声明表头的字段"
+#     会被收纳进最后一个 [[a.b]] 项.因此顶层字段(如 `repaint_interval_ms`)
+#     必须放在所有 [[table]] / [[a.b]] 之前,否则它会变成 group.items 的字段.
+#   * `[parent.child]` 是 nested table;一旦写过 [post_save] 子句,
+#     后续若没有重新声明表头,任何字段都属于 [post_save].
+#   * 复杂 inline 对象(`{ key = "...", equals = true }`)适合表达嵌套结构,
+#     例如 show_when;复杂 array(`["a", "b"]`)适合 options / padding / margin.
+#
+# ─────────────────── Phase 1/2 规则 ───────────────────
+#   * 文件扩展名必须是 .toml,configen 才会走 TOML 解析
+#   * 与 schema.json 共存时,JSON 优先
+#   * 顶层字段缺失等价于 JSON 中同名字段缺失,行为与内置 default_schema 一致
 
+# =============================================================================
+# 1. 顶层元数据
+# =============================================================================
+
+# 应用窗口标题(显示在顶部).缺省 "Configen".
 title = "Configen 示例配置"
+
+# 主题:light / dark / 自定义(取决于 theme.rs 的实现).缺省 light.
 theme = "light"
 
-# === 顶层 repaint_interval_ms(必须放在任何 [table] / [[a.b]] 之前) ===
-# 固定心跳(ms);用于状态栏时钟 / 后台 polling / 简单动画场景.
+# 固定心跳(毫秒):控制 UI repaint 频率(状态栏时钟 / 后台 polling / 简单动画场景).
+# 1000 = 1 FPS;0 = 不主动 repaint(交给 OS 事件循环).
 #
-# TOML 摆放陷阱:在 [ui] 这种表头之后的字段,会被收纳进 [ui],而不是回到 root。
-# array-of-tables [[a.b]] 之后任何字段都会被吞进最后一个 [[a.b]] 项(TOML 1.0
-# 没有空 `[]` 复位机制,只有 1.1+ 支持)。
-# 因此这个 root 字段放在文件顶部、和 title/theme 同一层最稳。
-
+# ⚠️ TOML 摆放陷阱:本字段必须放在任何 [table] / [[a.b]] 之前;
+# 否则会被收纳进最后一个 [[a.b]] 项,而丢失"顶层字段"的语义.
 repaint_interval_ms = 1000
 
-# === 顶层 [window] / [output] / [font] / [ui] table ===
-
+# 窗口尺寸(width / height,像素).缺省 560 × 460.
+# 写在这里方便 review 时一眼看到;实际生效在 src/app/mod.rs 的 viewport 设置.
 [window]
-width = 1000
-height = 800
+width = 1000.0
+height = 800.0
 
+# 输出配置:决定"用户改了字段后,值写到哪个文件、用什么格式".
+# 注意:`format` 决定 serializer 选 JSON 还是 TOML;
+#        `path` 决定文件落地位置;两者必须匹配(否则会弹 format/path 不一致告警).
+#
+#   * format             : "json" | "toml"
+#   * path               : 输出文件的绝对 / `~`-展开路径
+#   * create_parents     : true 时自动 mkdir -p 父目录
+#   * save_mode          : "auto" = 字段变更后自动保存;"manual" = 用户按 Save 按钮
+#   * auto_save_interval_ms: auto 模式下,变更稳定多久后写盘(防抖窗口)
+#   * reload_policy      : "none" = 不监听文件外部变化;
+#                         "on_change" = 监听外部 mtime 变更,弹 "外部修改待确认" 提示
 [output]
-format = "toml"
+format = "toml"  # 本文件演示 TOML 输出:toml_edit 按 read-modify-write 保留用户手写注释
 path = "~/.config/configen/example-output.toml"
-create_parents = true
-save_mode = "auto"
-auto_save_interval_ms = 200
-reload_policy = "on_change"
+create_parents = true  # 自动创建父目录
+save_mode = "auto"  # auto = 字段变更后自动保存
+auto_save_interval_ms = 200  # auto 防抖窗口(毫秒)
+reload_policy = "on_change"  # 监听外部修改 → UI 弹"output 被外部修改"待确认弹窗
 
+# 全局字体配置.所有文字(label / description / prefix / suffix / 按钮 ...)都从这里取.
+#   * family        : CSS 风格 fallback 链;找不到字体会逐级降级
+#   * style         : "normal" / "italic" / "oblique"
+#   * weight        : CSS font-weight 数字 (100-900),常规正文用 400
+#   * default_size  : 默认字号(pt);可在 ConfigItem 上用 size 单独覆盖
+#   * default_color : 默认文字色;ConfigItem.color / accent 单独覆盖
+#   * face          : 一些平台 (Linux fontconfig) 需要的额外 hint;macOS / Windows 可忽略
 [font]
 family = "PingFang SC, Helvetica Neue, Helvetica, Arial, sans-serif"
 style = "normal"
@@ -53,6 +90,12 @@ default_size = 14.0
 default_color = "#333333"
 face = "Regular"
 
+# UI 配置项:按需隐藏某些默认控件(给高级用户做极简面板).
+#   * hide_open_button        : 隐藏顶部 "Open schema" 按钮
+#   * hide_schema_path        : 隐藏顶部 schema 文件路径 label
+#   * hide_output_path        : 隐藏顶部 output 文件路径 label
+#   * hide_show_in_finder_button: 隐藏 "Show in Finder" 按钮
+#   * hide_menu_bar           : 隐藏原生菜单栏(macOS / Windows)
 [ui]
 hide_open_button = false
 hide_schema_path = false
@@ -60,31 +103,131 @@ hide_output_path = false
 hide_show_in_finder_button = false
 hide_menu_bar = false
 
-# === 顶层 configs[[]] ===
-# 每一项是一个 ConfigItem(数组顺序就是渲染顺序).
-# show_when 等嵌套对象使用 TOML inline table (`{ key = "...", equals = true }`),
-# 对应 JSON 的内嵌 `{ ... }`.
 
+# =============================================================================
+# 2. 顶层 configs[]
+# =============================================================================
+#
+# 每一个 [[configs]] 是一个 ConfigItem;渲染顺序 = 文件顺序.
+# 注意:schema 字段数量 / 顺序 / key / type / label / default 必须与
+# `default_schema()` (src/schema/mod.rs) 严格对齐,这是
+# `default_schema_configs_match_example` 测试锁住的硬约束.
+#
+# ─────────────────── 每个字段的语义 ───────────────────
+# 必填:
+#   * key   :配置项 ID;点号 (.) 表示输出 JSON 的层级("server.host" → {server:{host:...}})
+#   * label :UI 上看到的标签
+#   * type  :"boolean" / "string" / "integer" / "number" / "string_enum"
+#   * default:缺省值(JSON 类型匹配 type)
+#
+# 可选样式:
+#   * size              :字号(pt)
+#   * color             :CSS 颜色或命名色 ("blue" / "orange" / "#FF0000")
+#   * emphasis          :"normal" / "strong" / "weak"
+#   * tooltip           :鼠标悬停气泡
+#   * accent            :左侧 / 顶部色条颜色
+#   * accent_width      :色条像素宽度
+#   * accent_position   :"left" / "top"
+#   * background        :字段卡片背景色
+#   * hover_background  :鼠标悬停时的背景色
+#   * hover_border_color:鼠标悬停时的边框色
+#   * border_color      :边框色
+#   * border_width      :边框像素宽度
+#   * radius            :卡片圆角(像素)
+#   * padding           :[上, 右, 下, 左] 内边距
+#   * margin            :[垂直, 水平] 外边距
+#   * align             :"left" / "center" / "right" — 整行在父容器内的对齐
+#   * width             :"fill" / "auto" — "fill" 占满可用宽度,"auto" 仅占内容宽度
+#   * preset            :"card" / "flat" / "underlined" / "bordered" / "minimal"
+#                        / "ghost" / "accented"
+#   * description       :控件下方的辅助说明
+#   * description_color / description_size:辅助说明的独立颜色 + 字号
+#   * prefix            :label 前的装饰文字
+#   * prefix_color / prefix_size:prefix 的独立颜色 + 字号
+#   * suffix            :label 后的装饰文字
+#   * suffix_color / suffix_size:suffix 的独立颜色 + 字号
+#   * divider           :"above" / "below" — 该字段上下方的横线
+#   * divider_style     :"solid" / "dashed" / "thick"
+#   * divider_width     :横线像素宽度
+#   * divider_color     :横线颜色
+#   * hidden            :true = 不渲染(但 state 仍用 default 初始化)
+#   * disabled          :true = 渲染但用户不能改值
+#   * multiline_label   :true = label 自动换行(用于长说明)
+#
+# 数字 / 字符串专属:
+#   * min / max / step  :数字字段范围;min ≤ max,step > 0
+#   * placeholder       :string 字段空值时的占位提示
+#   * pattern           :string 字段期望的格式(正则),仅做提示,不强制匹配
+#   * text_width        :string 字段文本框像素宽度
+#   * multiline_rows    :string 字段多行文本框行数
+#
+# 数字专属:
+#   * number_widget     :"drag" / "slider" / "stepper" — 控件类型
+#   * format            :"raw" / "hex" / "bytes" / "si_bytes"
+#                        / "duration_seconds" / "duration_ms"
+#                        / "percentage" / "seconds"
+#
+# string_enum 专属:
+#   * options           :候选值数组(非空、无重复)
+#   * choices_style     :"radio" / "segmented" / "dropdown" (默认 dropdown)
+#
+# 字段命令按钮(仅 field 上有,group 容器上没有):
+#   * actions_align     :"left" / "right" — actions 按钮的水平位置
+#   * actions[]         :按钮数组;每条按钮的字段详见下方 log_level 示例
+#     * label / size / color / background
+#     * pending_text / pending_background :点击后等待结果的视觉
+#     * success_text / success_background :执行成功后的视觉
+#     * timeout_ms      :单条命令超时(毫秒)
+#     * stop_on_error   :某条命令失败时是否中断后续命令
+#     * confirm         :true 时点击按钮弹二次确认弹窗(防误触)
+#     * confirm_message :确认弹窗的提示文本
+#     * commands[]      :执行的 shell 命令;支持 `command + args[]` 或 `command + shell=true`
+#
+# 条件显示:
+#   * show_when         :inline table `{ key = "...", equals = <value> }`;
+#                        目标字段等于给定值时才渲染本字段
+
+# ---- 2.1 enable_logging :strong emphasis + accent 色条 -------------------------------
+# 演示:基础 label 样式 + emphasis="strong" + 左侧 accent 色条.
+# 这里 accent_position 显式写 "left" 仅为文档化目的 —— 它本就是缺省值.
 [[configs]]
 key = "enable_logging"
 label = "启用日志"
 type = "boolean"
 default = true
-size = 18.0
-color = "blue"
-emphasis = "strong"
-accent = "#4A90E2"
-accent_width = 4.0
+size = 18.0             # 字号 18pt(比默认 14pt 大,体现 "strong" 的视觉权重)
+color = "blue"          # 命名色;也支持 "#0066CC" 这种 hex
+emphasis = "strong"     # 字号权重系数 1.10(见 src/schema/mod.rs 的 EmphasisKind)
+accent = "#4A90E2"      # 左侧色条颜色
+accent_width = 4.0      # 色条像素宽度;缺省 4.0
+accent_position = "left"  # 色条在 label 左侧;另一可选值 "top"
 tooltip = "全局日志开关(强调示例:strong + 左侧蓝色色条)"
 
+# ---- 2.2 enable_experimental_timeouts :layout 对齐 + 宽度 ----------------------
+# 演示:align / width 字段(整行在父容器中的水平对齐 + 占据方式).
+#   * align = "left"   :label + 控件 + 按钮 这一整行,在父容器中左对齐
+#   * width = "auto"   :整行只占实际需要的宽度(不强行填满)
+# 这个字段同时也是下方 experimental.timeout_ms 的 show_when 触发条件.
 [[configs]]
 key = "enable_experimental_timeouts"
 label = "启用实验性超时控制"
 type = "boolean"
 default = false
 description = "开启后,下方 \"请求超时(毫秒)\" 字段才会出现."
+align = "left"   # 整行左对齐
+width = "auto"   # 整行仅占内容所需宽度
 
-# string_enum 用 inline 数组表示 options.
+# ---- 2.3 log_level :string_enum + radio + card preset + actions ---------------
+# 演示:string_enum 的 options / choices_style / actions.
+#   * options       :候选值列表(必填、非空、无重复)
+#   * choices_style :控件样式 —— "radio" 单选圆点 / "segmented" 分段控制器 / "dropdown" 下拉
+#                    此处用 "radio" 作为最直观展示
+#   * preset = "card":浅色卡片背景 + 边框 + 圆角
+#   * actions[]     :字段末尾的命令按钮数组
+#     - pending_*  :点击后,等待命令完成时的文字 / 背景(传达"正在执行")
+#     - success_*  :命令成功完成后的文字 / 背景(短暂高亮后恢复)
+#     - timeout_ms :单条命令执行超时(毫秒);命令执行超过此值会被 kill
+#     - stop_on_error:true 时,某条命令失败则后续命令不再执行
 [[configs]]
 key = "log_level"
 label = "日志级别"
@@ -92,94 +235,143 @@ type = "string_enum"
 default = "info"
 size = 16.0
 color = "#4A90E2"
-options = ["debug", "info", "warn", "error"]
-accent = "#82B4E6"
-preset = "card"
-choices_style = "radio"
+options = ["debug", "info", "warn", "error"]  # 候选值
+accent = "#82B4E6"   # 左侧色条
+preset = "card"      # 浅色卡片背景 + 边框 + 圆角
+choices_style = "radio"  # radio 控件
 
-# actions 是 array-of-tables;内部 commands 再开一维.
+# actions 数组:每条 = 一个按钮.每个按钮可独立配置颜色 / 状态文本 / 命令列表.
 [[configs.actions]]
-label = "show"
-size = 13.0
-color = "#0066CC"
-background = "#E6F2FF"
-pending_text = "正在记录..."
-pending_background = "#82B4E6"
-success_text = "已记录"
-success_background = "#4FA85F"
-timeout_ms = 5000
-stop_on_error = false
+label = "show"      # 按钮显示文字
+size = 13.0         # 按钮字号
+color = "#0066CC"   # 按钮文字色
+background = "#E6F2FF"  # 按钮背景色
+pending_text = "正在记录..."            # 点击后(命令执行中)的按钮文字
+pending_background = "#82B4E6"         # 点击后的按钮背景
+success_text = "已记录"                  # 执行成功后的按钮文字(短暂高亮)
+success_background = "#4FA85F"          # 执行成功后的按钮背景
+timeout_ms = 5000                       # 单条命令超时(毫秒)
+stop_on_error = false                   # 此条命令失败不中断后续命令
 
 [[configs.actions.commands]]
+# shell=true 时 command 作为整条 shell 命令传给 /bin/sh -c
 command = "printf '%s\\n' 'log_level changed; output at ${output_path}' >> ~/.configen/example.log"
 shell = true
 
+# ---- 2.4 ui.volume :slider + percentage + flat preset --------------------------
+# 演示:integer 字段的 slider 控件 + percentage 格式提示 + flat preset.
+#   * number_widget = "slider" :横向 slider 拖动条(需要配 min/max)
+#   * format       = "percentage":UI 旁显示 "= 70%" 的人类可读提示
+#   * preset       = "flat"    :透明背景 + 无边框(给 slider 让出最大拖动区)
 [[configs]]
 key = "ui.volume"
 label = "主音量"
 type = "integer"
 default = 70
-min = 0
-max = 100
-step = 5
-number_widget = "slider"
-format = "percentage"
+min = 0               # 范围下限
+max = 100             # 范围上限
+step = 5              # 拖动 / +/- 按钮的单步
+number_widget = "slider"  # 控件类型:slider(横向拖动条)
+format = "percentage"     # 显示格式:把数字视为 0-100 百分比
+preset = "flat"           # 透明背景,无边框,让 slider 看起来"轻"
 description = "slider 控件 + percentage 格式提示,UI 上拖动条 + \"= 70%\" 提示."
 
+# ---- 2.5 max_connections :hex format + align/width + minimal -------------------
+# 演示:number 字段的 hex 格式(适合二进制掩码、颜色寄存器等"位"场景);
+#      align="right" 把整行右对齐(仪表盘常用),
+#      width="auto" 让整行只占内容宽度;
+#      weak emphasis 让 label 视觉上"弱化"(字号系数 0.92).
 [[configs]]
 key = "max_connections"
 label = "最大连接数"
 type = "integer"
 default = 100
 color = "green"
-emphasis = "weak"
-preset = "minimal"
+emphasis = "weak"   # 字号系数 0.92(强调"次要"信息)
+preset = "minimal"  # 无背景 / 无边框,仅文字(适合次要参数)
+align = "right"     # 整行右对齐(仪表盘 / 数值列常用)
+width = "auto"      # 整行仅占内容所需宽度(不撑满)
+format = "hex"      # 整数 → "0x64" 十六进制显示;非整数截断为 i64
+tooltip = "整数 100 在 hex 格式下显示为 \"0x64\";演示 format = \"hex\" 字段."
 
+# ---- 2.6 timeout_secs :duration_seconds 格式 --------------------------------
+# 演示:number 字段的 duration_seconds 格式(秒数视为时长,如 "30.5s").
+# 与 experimental.timeout_ms 的 duration_ms 形成对照 —— 两个时长字段分别用
+# 秒 / 毫秒单位,格式提示自动单位换算.
 [[configs]]
 key = "timeout_secs"
 label = "超时(秒)"
 type = "number"
 default = 30.5
 color = "orange"
+format = "duration_seconds"  # 秒数视为时长 → "30s" / "1m30s" 形式
+description = "number 字段 + duration_seconds 格式;UI 旁显示 \"30s\" 这种人类可读 hint."
 
+# ---- 2.7 api_token :placeholder + pattern + 文本字段样式 ----------------------
+# 演示:string 字段的占位提示 + 期望格式(pattern) + 文本框宽度.
+#   * placeholder:空值时显示的占位提示(灰色文字)
+#   * pattern    :提示用户期望的格式(如 "sk-...");非强制(用户仍可输入非匹配文本)
+#   * text_width :文本框像素宽度(> 0 表示固定像素,0 表示最小,INFINITY 表示占满)
 [[configs]]
 key = "api_token"
 label = "API Token"
 type = "string"
 default = ""
-text_width = 640.0
+text_width = 640.0  # 文本框宽 640px
 color = "gray"
 tooltip = "复制后请妥善保管"
-placeholder = "sk-xxxxxxxxxxxxxxxx"
-pattern = "^sk-[A-Za-z0-9_-]+$"
+placeholder = "sk-xxxxxxxxxxxxxxxx"             # 空值时的占位文字
+pattern = "^sk-[A-Za-z0-9_-]+$"                # 期望格式(仅提示,不强制)
 
+# ---- 2.8 custom_template :multiline_rows + underlined preset ------------------
+# 演示:string 字段的多行文本框 + underlined preset(无背景,仅底边线).
+#   * multiline_rows :多行文本框行数;> 1 时切换到 TextEdit::multiline
+#   * preset = "underlined":透明背景,仅底边线 —— 适合长文本输入(代码片段 / 模板)
 [[configs]]
 key = "custom_template"
 label = "自定义模板"
 type = "string"
 default = ""
 text_width = 640.0
-multiline_rows = 8
-preset = "underlined"
+multiline_rows = 8       # 多行文本框,8 行高
+preset = "underlined"    # 透明背景 + 底边线
 
+# ---- 2.9 deprecated_legacy_flag :hidden 状态 ----------------------------------
+# 演示:hidden = true 时字段完全不渲染(不出现在面板中),
+# 但 AppState 仍会用 default 初始化该 key,保证 schema 输出结构完整.
+#   * hidden = true:该字段永远不渲染;用户看不到、不能改
+#   * 用途:迁移期保留旧字段 schema 位置,新用户界面里不再出现
 [[configs]]
 key = "deprecated_legacy_flag"
 label = "[已弃用] 旧版兼容开关"
 type = "boolean"
 default = false
-hidden = true
+hidden = true               # 字段完全不渲染
 tooltip = "仅在迁移期使用,新部署可忽略"
 
+# ---- 2.10 maintenance_mode :disabled + multiline_label + 灰条 ----------------
+# 演示:disabled = true 时字段渲染但用户不能改值(配合 multiline_label 长说明);
+# accent 灰条表示"维护中"语义.
+#   * disabled = true:控件灰显,点击 / 输入无效
+#   * multiline_label = true:label 自动按宽度换行(适合长说明)
 [[configs]]
 key = "maintenance_mode"
 label = "维护模式(只读):开启后所有用户操作都将暂停,直至重启进程"
 type = "boolean"
 default = false
-disabled = true
-accent = "#999999"
+disabled = true                # 灰显 + 不可改
+accent = "#999999"             # 灰条表示"维护中"
 tooltip = "需要重启进程才能切换"
-multiline_label = true
+multiline_label = true         # label 自动换行
 
+# ---- 2.11 experimental.cache_size_mb :pill preset + bytes 格式 + divider -------
+# 演示:pill preset(胶囊形)+ bytes 格式(二进制 KB/MB/GB)+ 上下分隔线 +
+#      prefix / suffix / description 的独立颜色与字号.
+#   * preset = "pill"     :圆角胶囊背景(背景色由 background 派生)
+#   * format = "bytes"    :整数视为二进制字节数 → "5.0 MB" / "1.5 GB"
+#   * divider = "above"   :在该字段上方画一条分隔线(分组视觉)
+#   * prefix / suffix     :label 前后的装饰文字(各自可独立颜色 + 字号)
+#   * description_*       :description 的独立颜色 + 字号
 [[configs]]
 key = "experimental.cache_size_mb"
 label = "缓存大小(MB)"
@@ -188,127 +380,206 @@ default = 64
 min = 32
 max = 1024
 step = 32
-prefix = "[实验]"
-suffix = "(重启生效)"
+prefix = "[实验]"                              # label 前的装饰文字
+prefix_color = "#E69500"                       # prefix 文字颜色
+prefix_size = 11.0                             # prefix 字号
+suffix = "(重启生效)"                          # label 后的装饰文字
+suffix_color = "#888888"                       # suffix 文字颜色
+suffix_size = 11.0                             # suffix 字号
 description = "较大的缓存能减少 I/O,但会占用更多内存;建议 32-256 MB."
-divider = "above"
-preset = "pill"
-format = "bytes"
+description_color = "#336699"                  # description 文字颜色
+description_size = 11.0                        # description 字号
+divider = "above"                              # 字段上方画分隔线
+divider_style = "solid"                        # 分隔线样式:实线
+divider_width = 1.0                            # 分隔线像素宽度
+divider_color = "#E0E0E0"                      # 分隔线颜色
+preset = "pill"                                # 胶囊形 preset
+format = "bytes"                               # 二进制字节数 → "64 KB" 等
 
-# show_when 是 nested object — TOML 用 inline table 表达:
+# ---- 2.12 experimental.timeout_ms :stepper + duration_ms + show_when -----------
+# 演示:number_widget=stepper([-] 数字 [+] 按钮)+ duration_ms 格式 +
+#      show_when 条件渲染.
+#   * number_widget = "stepper" :三段控件:[-] 数字 [+];触屏 / 键盘场景友好
+#   * format       = "duration_ms":毫秒视为时长 → "5.000s" / "1m30s"
+#   * show_when    :inline table 表达"目标字段等于给定值时才显示本字段"
+#     这里 "enable_experimental_timeouts" 必须为 true,本字段才渲染
 [[configs]]
 key = "experimental.timeout_ms"
 label = "请求超时(毫秒)"
 type = "integer"
 default = 5000
-format = "duration_ms"
+format = "duration_ms"   # 毫秒视为时长 → "5.000s"
+number_widget = "stepper"  # [-] 数字 [+] 三段控件
 min = 100
 max = 60000
 step = 100
-description = "拖动时旁边会显示 `5.000s` 这样的人类可读 hint."
-number_widget = "stepper"
+description = "拖动 / +/- 按钮时旁边会显示 \"5.000s\" 这样的人类可读 hint."
+# show_when 是 nested object — TOML 用 inline table 表达:
+# { key = "<目标字段 key>", equals = <JSON value> }
+# 含义:仅当 enable_experimental_timeouts == true 时,本字段才渲染.
 show_when = { key = "enable_experimental_timeouts", equals = true }
 
+# ---- 2.13 experimental.bypass_cache :hover 状态 + accent_position=top ---------
+# 演示:hover_background / hover_border_color 让字段在鼠标悬停时变色;
+#      accent_position = "top" 把色条从默认的"左侧"挪到"顶部".
+#   * hover_background / hover_border_color:鼠标悬停时的背景色 / 边框色
+#   * accent_position = "top"   :色条在字段顶部(另一种布局节奏)
+#   * preset = "card" + background / border_color :卡片背景 + 静态边框
 [[configs]]
 key = "experimental.bypass_cache"
 label = "跳过缓存(实验)"
 type = "boolean"
 default = false
-accent = "#E69500"
-accent_position = "top"
-accent_width = 2.0
-preset = "card"
-background = "#FFFFFF"
-hover_background = "#FFF4E0"
-hover_border_color = "#E69500"
-border_width = 1.0
-border_color = "#E0E0E0"
+accent = "#E69500"                   # 色条颜色
+accent_position = "top"              # 色条位置:顶部(非默认的左侧)
+accent_width = 2.0                   # 色条像素宽度(顶部窄一些更协调)
+preset = "card"                      # 卡片样式
+background = "#FFFFFF"               # 静态背景
+hover_background = "#FFF4E0"         # 悬停背景(暖黄)
+hover_border_color = "#E69500"       # 悬停边框色(与 accent 同色)
+border_width = 1.0                   # 静态边框像素宽度
+border_color = "#E0E0E0"             # 静态边框色
 description = "鼠标悬停时整个字段从白色变为暖黄色,边框同步切换为强调色;色条在顶部,色条宽度 2px."
 
+# ---- 2.14 experimental.advanced_format :segmented + 颜色/字号 + confirm action
+# 演示:string_enum 的 segmented choices_style(分段按钮组)+ 完整 prefix / suffix /
+#      description 独立颜色 + 字号 + dashed 分隔线 + actions 二次确认.
+#   * choices_style = "segmented" :分段控制器(按钮组形式,适合 2-5 个选项)
+#   * prefix_color / prefix_size / suffix_color / suffix_size:独立控制 prefix / suffix 的颜色 + 字号
+#   * description_color / description_size:独立控制 description 的颜色 + 字号
+#   * actions_align = "left"       :按钮放在 label 左侧(默认是右侧)
+#   * divider_style = "dashed"     :虚线分隔线
+#   * actions[].confirm = true      :点击按钮弹二次确认弹窗(防误触;适合破坏性操作)
+#   * actions[].confirm_message    :确认弹窗的提示文本
 [[configs]]
 key = "experimental.advanced_format"
 label = "高级输出格式"
 type = "string_enum"
 default = "json"
-options = ["json", "yaml", "toml", "msgpack"]
+options = ["json", "yaml", "toml", "msgpack"]  # 候选值(此处 4 个,segmented 控件容纳得下)
 prefix = "[!]"
 prefix_color = "#E69500"
 prefix_size = 11.0
 suffix = "(实验)"
 suffix_color = "#888888"
 suffix_size = 11.0
-description = "切换后下次保存生效.可在 description 等辅助文本上独立设置颜色和字号."
+description = "切换后下次保存生效.可在 description / prefix / suffix 上独立设置颜色和字号."
 description_color = "#336699"
 description_size = 11.0
-actions_align = "left"
-divider_style = "dashed"
+actions_align = "left"        # 按钮放在字段左侧(默认右侧)
+divider_style = "dashed"      # 上方分隔线:虚线
 divider_width = 1.0
 divider_color = "#E69500"
 
+# actions 数组(可多个按钮).此处演示:reset 命令 + confirm 二次确认.
 [[configs.actions]]
 label = "reset"
 size = 12.0
 color = "#888888"
 background = "#F8F8F8"
-confirm = true
+confirm = true                                              # 点击时弹"确认执行"弹窗
 confirm_message = "确认重置高级输出格式吗?此操作会立即执行重置命令."
 
 [[configs.actions.commands]]
+# command + args[] :把 command 作为可执行文件名,args 作为参数列表(不走 shell).
+# 这里 args=["reset", "to", "${output_path}"] → 实际执行 echo "reset" "to" "<output_path>".
 command = "echo"
-args = ["reset to ${output_path}"]
+args = ["reset", "to", "${output_path}"]
 
+# ---- 2.15 experimental.accent_demo :accented preset + thick divider -----------
+# 演示:accented preset(浅色卡片 + 左侧重点色条,一行替代 "preset + accent + ..." 组合)+
+#      divider_style = "thick" 粗实线分隔线.
+#   * preset = "accented" :浅色卡片 + 左侧重点色条 + 圆角 — 一行拿到重点视觉
+#   * divider_style = "thick" :粗实线分隔线(默认 2 倍宽度)
 [[configs]]
 key = "experimental.accent_demo"
 label = "重点字段示例(accented preset)"
 type = "boolean"
 default = true
-preset = "accented"
-accent = "#E69500"
+preset = "accented"          # 一行式"卡片 + 左侧色条"
+accent = "#E69500"           # 色条颜色
 description = "本字段用 preset=\"accented\" 一行快速获得「浅色卡片 + 左侧重点色条」效果."
-divider_style = "thick"
+divider_style = "thick"      # 上方分隔线:粗实线
 divider_color = "#E69500"
 
-# === 顶层 groups[[]] ===
-# group 把若干 ConfigItem 折叠成可样式化的容器.
-# padding/margin 是固定元组,用 inline 数组写最直观.
-# group.items[[]] 是 nested array-of-tables,等价于 JSON 的 items[] 数组.
+# =============================================================================
+# 3. 顶层 groups[]
+# =============================================================================
+#
+# group 是可折叠的容器:可设置标题 / 描述 / 默认展开 / 容器样式 / 左侧色条.
+# group.items 是一个 ConfigItem 数组;group 内部按 items 顺序渲染.
+# group 容器本身支持的样式字段与 ConfigItem 完全同义(background / border_* /
+# radius / padding / margin / accent / preset 等),其他 ConfigItem 专属字段
+# (如 number_widget / choices_style / show_when)对 group 无效.
+#
+# ─────────────────── 顺序与归属 ───────────────────
+# group 的渲染顺序由顶层 groups 数组顺序决定;group 内的 ConfigItem 按 items 顺序渲染.
+# 同一 key 既出现在顶层 configs 也出现在某 group.items 时,
+# 顶层那份会被解析时归一为 None(以 group.items 为准),保证输出去重.
+#
+# ─────────────────── 必备字段 ───────────────────
+#   * key             :组 id;被顶层 configs 项的 group 字段引用(可选)
+#   * label           :CollapsingHeader 的标题
+#   * items[]         :组内 ConfigItem 数组
+#
+# ─────────────────── 可选字段 ───────────────────
+#   * description      :标题下方的描述(折叠时仍可见)
+#   * default_open     :缺省 true
+#   * collapsible      :缺省 true;false = 永远展开(类似一个 section)
+#   * background       :容器卡片背景色
+#   * border_color / border_width :容器边框色 / 宽度
+#   * radius           :容器圆角
+#   * padding          :[上, 右, 下, 左] 内边距
+#   * margin           :[垂直, 水平] 外边距
+#   * accent / accent_width :容器标题左侧色条
+#   * preset           :与 ConfigItem 同样的 preset(card / flat / ...)
+#   * empty_message    :items 为空时的占位提示(让空 group 也友好)
 
+# ---- 3.1 server :服务器连接 -------------------------------------------------
+# 演示:card preset + 浅色背景 + 圆角 + 默认展开 + padding/margin 元组.
+# padding/margin 是固定元组,用 TOML inline 数组写最直观.
 [[groups]]
 key = "server"
 label = "服务器连接"
 description = "客户端与服务器之间的网络设置"
-default_open = true
-collapsible = true
-preset = "card"
-background = "#F8FBFF"
-border_color = "#C8DCEC"
-border_width = 1.0
-radius = 6.0
-padding = [12, 8, 12, 8]
-margin = [6, 6]
+default_open = true       # 缺省展开
+collapsible = true        # 允许用户折叠
+preset = "card"           # 卡片容器
+background = "#F8FBFF"    # 容器背景(浅蓝白)
+border_color = "#C8DCEC"  # 边框色(更深的蓝灰)
+border_width = 1.0        # 边框宽度
+radius = 6.0              # 圆角
+padding = [12, 8, 12, 8]  # [上, 右, 下, 左] 内边距
+margin = [6, 6]           # [垂直, 水平] 外边距
 
+# server.host:无样式,展示"最朴素的字段写法".
 [[groups.items]]
 key = "server.host"
 label = "服务器地址"
 type = "string"
 default = "127.0.0.1"
 
+# server.port:演示 accent(左侧色条)在 group.items 内部依然生效.
 [[groups.items]]
 key = "server.port"
 label = "服务器端口"
 type = "integer"
 default = 8080
-accent = "#E69500"
+accent = "#E69500"        # 左侧色条强调"端口"是高频改动项
 
+# ---- 3.2 tls :TLS 安全选项 --------------------------------------------------
+# 演示:default_open = false(初始折叠)+ 红色 accent(标识"安全敏感")+
+#      组内 items 包含 emphasis=strong(强调"启用 TLS").
 [[groups]]
 key = "tls"
 label = "TLS 安全选项"
 description = "留空证书路径 = 不启用 TLS"
-default_open = false
+default_open = false      # 默认折叠(降低视觉噪音)
 collapsible = true
-accent = "#C83232"
+accent = "#C83232"        # 红色色条(标识"安全敏感"语义)
 accent_width = 4.0
 
+# network.tls.enabled:emphasis="strong" 让 label 视觉权重 +10%.
 [[groups.items]]
 key = "network.tls.enabled"
 label = "启用 TLS"
@@ -316,6 +587,7 @@ type = "boolean"
 default = true
 emphasis = "strong"
 
+# network.tls.cert_path:text_width 演示 group 内部 item 也能设文本框宽度.
 [[groups.items]]
 key = "network.tls.cert_path"
 label = "证书路径"
@@ -323,45 +595,70 @@ type = "string"
 default = "~/.config/configen/cert.pem"
 text_width = 480.0
 
+# network.tls.verify:无样式字段,展示 group.items 可以混合"有样式"与"无样式".
 [[groups.items]]
 key = "network.tls.verify"
 label = "校验证书"
 type = "boolean"
 default = true
 
+# ---- 3.3 experimental :空 group + 占位提示 ----------------------------------
+# 演示:empty_message 在 items = [] 时展示占位提示;
+#      collapsible = false 让该组永远展开(类似一个 section),
+#      即使用户没 items 也能看到 "该模块暂无配置项" 提示.
+# 注意:items 字段必须显式写出,即使为空 —— ConfigGroup.items 不是 Optional.
 [[groups]]
 key = "experimental"
 label = "实验性功能"
 description = "下列选项可能在未来版本调整或移除"
 default_open = true
-collapsible = false
+collapsible = false       # 不可折叠(类似一个 section)
 preset = "minimal"
 margin = [8, 8]
-empty_message = "该模块暂无配置项"
-# empty group 必须显式写 `items = []`(ConfigGroup.items 不是 Optional)
+empty_message = "该模块暂无配置项"  # items 为空时的占位提示
 items = []
 
-# === 顶层 [post_save] table ===
-# 顺序执行 commands;任一失败后由 stop_on_error 决定是否继续.
-# commands 同时支持直接传 shell 字符串 (shell = true) 或 args 数组.
+# =============================================================================
+# 4. [post_save] :保存后执行的外部命令
+# =============================================================================
+#
+# post_save 在用户每次写盘到 output 后触发(成功 / 失败都会尝试执行).
+# 默认 `enabled = false`(避免默认 schema 触发外部副作用);用户必须显式开启.
+# 字段:
+#   * enabled        :true 时,每次写盘后按 commands 顺序执行
+#   * timeout_ms     :整个 post_save 块的超时(毫秒);超过会被 kill
+#   * stop_on_error  :true 时,某条命令失败则后续命令不再执行
+#   * commands[]     :命令数组;每条支持两种形式:
+#                       1) command + args[]   :把 command 当可执行文件名,args 当参数(不走 shell)
+#                       2) command + shell=true:把 command 整条传给 /bin/sh -c
+#     `${output_path}` 会被替换成实际 output 文件路径(沙箱外可访问).
+#
+# 注意:`enabled = false` 时整块归一为 None(不执行任何命令).
+# 下面 enabled = false 是为了"演示配置写法",实际不执行 —— 把 false 改成 true 即可激活.
 
 [post_save]
-enabled = false
-timeout_ms = 30000
-stop_on_error = false
+enabled = false           # 演示用 false;真实使用时改成 true 才生效
+timeout_ms = 30000        # 整块超时 30s
+stop_on_error = false     # 失败不中断后续命令
 
+# 命令 1:echo + args(不走 shell).args 会被原样拼接,不需 shell 转义.
 [[post_save.commands]]
 command = "echo"
 args = ["config saved to ${output_path}"]
 
+# 命令 2:osascript + args(macOS 系统通知),演示 `${output_path}` 占位替换.
 [[post_save.commands]]
 command = "/usr/bin/osascript"
 args = ["-e", "display notification \"Config saved\" with title \"Configen\""]
 
+# 命令 3:shell 模式 —— printf 写日志;command 是整条 shell 命令串.
 [[post_save.commands]]
 command = "printf '%s\\n' 'config saved to ${output_path}' >> ~/.configen/save-history.log"
 shell = true
 
+# 命令 4:shell 模式 + 相对路径脚本;演示"在 schema 同目录的 scripts/ 下调用脚本".
+# ⚠️ shell=true 时要小心:command 中包含 \"${output_path}\" 需要转义内层双引号,
+# 避免被解析成多个 shell token.
 [[post_save.commands]]
 command = "./scripts/reload.sh --config \"${output_path}\" --no-backup"
 shell = true

@@ -1,17 +1,18 @@
 {
   "title": "Configen 示例配置",
+  "theme": "light",
   "window": {
-    "width": 1000,
-    "height": 800
+    "width": 1000.0,
+    "height": 800.0
   },
   "output": {
+    "format": "json",
     "path": "~/.config/configen/example-output.json",
     "create_parents": true,
     "save_mode": "auto",
     "auto_save_interval_ms": 200,
     "reload_policy": "on_change"
   },
-  "theme": "light",
   "font": {
     "family": "PingFang SC, Helvetica Neue, Helvetica, Arial, sans-serif",
     "style": "normal",
@@ -27,6 +28,7 @@
     "hide_show_in_finder_button": false,
     "hide_menu_bar": false
   },
+  "repaint_interval_ms": 1000,
   "configs": [
     {
       "key": "enable_logging",
@@ -38,6 +40,7 @@
       "emphasis": "strong",
       "accent": "#4A90E2",
       "accent_width": 4.0,
+      "accent_position": "left",
       "tooltip": "全局日志开关(强调示例:strong + 左侧蓝色色条)"
     },
     {
@@ -45,7 +48,9 @@
       "label": "启用实验性超时控制",
       "type": "boolean",
       "default": false,
-      "description": "开启后,下方 \"请求超时(毫秒)\" 字段才会出现."
+      "description": "开启后,下方 \"请求超时(毫秒)\" 字段才会出现.",
+      "align": "left",
+      "width": "auto"
     },
     {
       "key": "log_level",
@@ -54,12 +59,7 @@
       "default": "info",
       "size": 16.0,
       "color": "#4A90E2",
-      "options": [
-        "debug",
-        "info",
-        "warn",
-        "error"
-      ],
+      "options": ["debug", "info", "warn", "error"],
       "accent": "#82B4E6",
       "preset": "card",
       "choices_style": "radio",
@@ -73,14 +73,14 @@
           "pending_background": "#82B4E6",
           "success_text": "已记录",
           "success_background": "#4FA85F",
+          "timeout_ms": 5000,
+          "stop_on_error": false,
           "commands": [
             {
               "command": "printf '%s\\n' 'log_level changed; output at ${output_path}' >> ~/.configen/example.log",
               "shell": true
             }
-          ],
-          "timeout_ms": 5000,
-          "stop_on_error": false
+          ]
         }
       ]
     },
@@ -94,6 +94,7 @@
       "step": 5,
       "number_widget": "slider",
       "format": "percentage",
+      "preset": "flat",
       "description": "slider 控件 + percentage 格式提示,UI 上拖动条 + \"= 70%\" 提示."
     },
     {
@@ -103,14 +104,20 @@
       "default": 100,
       "color": "green",
       "emphasis": "weak",
-      "preset": "minimal"
+      "preset": "minimal",
+      "align": "right",
+      "width": "auto",
+      "format": "hex",
+      "tooltip": "整数 100 在 hex 格式下显示为 \"0x64\";演示 format = \"hex\" 字段."
     },
     {
       "key": "timeout_secs",
       "label": "超时(秒)",
       "type": "number",
       "default": 30.5,
-      "color": "orange"
+      "color": "orange",
+      "format": "duration_seconds",
+      "description": "number 字段 + duration_seconds 格式;UI 旁显示 \"30s\" 这种人类可读 hint."
     },
     {
       "key": "api_token",
@@ -159,9 +166,18 @@
       "max": 1024,
       "step": 32,
       "prefix": "[实验]",
+      "prefix_color": "#E69500",
+      "prefix_size": 11.0,
       "suffix": "(重启生效)",
+      "suffix_color": "#888888",
+      "suffix_size": 11.0,
       "description": "较大的缓存能减少 I/O,但会占用更多内存;建议 32-256 MB.",
+      "description_color": "#336699",
+      "description_size": 11.0,
       "divider": "above",
+      "divider_style": "solid",
+      "divider_width": 1.0,
+      "divider_color": "#E0E0E0",
       "preset": "pill",
       "format": "bytes"
     },
@@ -171,15 +187,15 @@
       "type": "integer",
       "default": 5000,
       "format": "duration_ms",
+      "number_widget": "stepper",
       "min": 100,
       "max": 60000,
       "step": 100,
-      "description": "拖动时旁边会显示 `5.000s` 这样的人类可读 hint.",
+      "description": "拖动 / +/- 按钮时旁边会显示 \"5.000s\" 这样的人类可读 hint.",
       "show_when": {
         "key": "enable_experimental_timeouts",
         "equals": true
-      },
-      "number_widget": "stepper"
+      }
     },
     {
       "key": "experimental.bypass_cache",
@@ -202,21 +218,20 @@
       "label": "高级输出格式",
       "type": "string_enum",
       "default": "json",
-      "options": [
-        "json",
-        "yaml",
-        "toml",
-        "msgpack"
-      ],
+      "options": ["json", "yaml", "toml", "msgpack"],
       "prefix": "[!]",
       "prefix_color": "#E69500",
       "prefix_size": 11.0,
       "suffix": "(实验)",
       "suffix_color": "#888888",
       "suffix_size": 11.0,
-      "description": "切换后下次保存生效.可在 description 等辅助文本上独立设置颜色和字号.",
+      "description": "切换后下次保存生效.可在 description / prefix / suffix 上独立设置颜色和字号.",
       "description_color": "#336699",
       "description_size": 11.0,
+      "actions_align": "left",
+      "divider_style": "dashed",
+      "divider_width": 1.0,
+      "divider_color": "#E69500",
       "actions": [
         {
           "label": "reset",
@@ -224,21 +239,15 @@
           "color": "#888888",
           "background": "#F8F8F8",
           "confirm": true,
-          "confirm_message": "确认重置高级输出格式吗？此操作会立即执行重置命令。",
+          "confirm_message": "确认重置高级输出格式吗?此操作会立即执行重置命令.",
           "commands": [
             {
               "command": "echo",
-              "args": [
-                "reset to ${output_path}"
-              ]
+              "args": ["reset", "to", "${output_path}"]
             }
           ]
         }
-      ],
-      "actions_align": "left",
-      "divider_style": "dashed",
-      "divider_width": 1.0,
-      "divider_color": "#E69500"
+      ]
     },
     {
       "key": "experimental.accent_demo",
@@ -264,16 +273,8 @@
       "border_color": "#C8DCEC",
       "border_width": 1.0,
       "radius": 6.0,
-      "padding": [
-        12,
-        8,
-        12,
-        8
-      ],
-      "margin": [
-        6,
-        6
-      ],
+      "padding": [12, 8, 12, 8],
+      "margin": [6, 6],
       "items": [
         {
           "key": "server.host",
@@ -328,12 +329,9 @@
       "default_open": true,
       "collapsible": false,
       "preset": "minimal",
-      "margin": [
-        8,
-        8
-      ],
-      "items": [],
-      "empty_message": "该模块暂无配置项"
+      "margin": [8, 8],
+      "empty_message": "该模块暂无配置项",
+      "items": []
     }
   ],
   "post_save": {
@@ -343,16 +341,11 @@
     "commands": [
       {
         "command": "echo",
-        "args": [
-          "config saved to ${output_path}"
-        ]
+        "args": ["config saved to ${output_path}"]
       },
       {
         "command": "/usr/bin/osascript",
-        "args": [
-          "-e",
-          "display notification \"Config saved\" with title \"Configen\""
-        ]
+        "args": ["-e", "display notification \"Config saved\" with title \"Configen\""]
       },
       {
         "command": "printf '%s\\n' 'config saved to ${output_path}' >> ~/.configen/save-history.log",
@@ -363,6 +356,5 @@
         "shell": true
       }
     ]
-  },
-  "repaint_interval_ms": 1000
+  }
 }
