@@ -998,6 +998,12 @@ impl ConfigSchema {
     /// 3. 顶层 `configs` 中 `group == Some(_)` 但 key 未在任何 `groups[*].items`
     ///    出现的项(orphan,按文件顺序追加)
     ///
+    /// 同一 key 在多处出现时,按上述顺序保留先出现的(顶层 `group == None` 优先,
+    /// 之后是 group.items,最后是 orphan 顶层项).这同时修复了 `default_schema()`
+    /// 早期版本中 `experimental.cache_size_mb` 在顶层 + group.items 重复声明导致
+    /// 自身违反 `validate_config_paths` 的回退自相矛盾:即使将来再出现重复声明,
+    /// `all_items()` 仍能给出去重的稳定结果.
+    ///
     /// 这一份清单同时供:
     /// - `AppState::from_schema[_with_overrides]` 初始化 values
     /// - `AppState::ordered_pairs` 写盘顺序
@@ -1007,13 +1013,17 @@ impl ConfigSchema {
     /// `parse_schema` 校验阶段归一化:顶层那一份 group=Some(_)+ 出现在 group.items
     /// 中的 key 会被忽略,只有 group.items 内的那一份进入 values.
     pub fn all_items(&self) -> Vec<&ConfigItem> {
+        use std::collections::HashSet;
         let mut out: Vec<&ConfigItem> = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
         // 1) 顶层 configs 中无 group 归属的项
         for item in self.configs.iter().filter(|i| i.group.is_none()) {
-            out.push(item);
+            if seen.insert(item.key.as_str()) {
+                out.push(item);
+            }
         }
         // 收集 group.items 已声明的 key(用于第 3 步去重)
-        let grouped_keys: std::collections::HashSet<&str> = self
+        let grouped_keys: HashSet<&str> = self
             .groups
             .as_ref()
             .map(|gs| {
@@ -1022,11 +1032,13 @@ impl ConfigSchema {
                     .collect()
             })
             .unwrap_or_default();
-        // 2) 所有 group.items
+        // 2) 所有 group.items(去重避免 group 内部自身重复)
         if let Some(groups) = self.groups.as_ref() {
             for g in groups {
                 for item in &g.items {
-                    out.push(item);
+                    if seen.insert(item.key.as_str()) {
+                        out.push(item);
+                    }
                 }
             }
         }
@@ -1037,7 +1049,9 @@ impl ConfigSchema {
             .filter(|i| i.group.is_some())
             .filter(|i| !grouped_keys.contains(i.key.as_str()))
         {
-            out.push(item);
+            if seen.insert(item.key.as_str()) {
+                out.push(item);
+            }
         }
         out
     }
@@ -2428,6 +2442,43 @@ mod default_schema_sync_tests {
         ] {
             assert_eq!(f(&default), f(&example), "ui hide 行为不一致");
         }
+    }
+
+    /// `experimental.cache_size_mb` 在顶层 `configs` 与 `groups[experimental].items`
+    /// 各声明了一份.修复前: `all_items()` 返回两次,触发 `validate_config_paths`
+    /// `DuplicatePath` → 回退默认 → 默认自己也过不了 → 自相矛盾.
+    /// 修复后: `all_items()` 去重返回 1 份, validate 通过.
+    #[test]
+    fn all_items_dedupes_default_schema_duplicate() {
+        let default = default_schema();
+        let items = default.all_items();
+        let key = "experimental.cache_size_mb";
+        let count = items.iter().filter(|i| i.key == key).count();
+        assert_eq!(count, 1, "all_items() 应去重 {key},实际出现 {count} 次");
+    }
+
+    /// 序列化 `default_schema()` → JSON → 再 `parse_schema_with_warnings` 读回,
+    /// 不应产生 PathConflict 告警.这是「默认 schema 不违反自己的 validate」的直接证明.
+    #[test]
+    fn default_schema_roundtrips_through_parse_without_path_conflict() {
+        let default = default_schema();
+        let raw = serde_json::to_string(&default).expect("default_schema 序列化");
+        let (parsed, warnings) = parse_schema_with_warnings(&raw, None);
+        let path_conflicts: Vec<_> = warnings
+            .iter()
+            .filter(|w| w.kind == crate::schema::SchemaLoadWarningKind::PathConflict)
+            .collect();
+        assert!(
+            path_conflicts.is_empty(),
+            "default_schema() 不应触发 PathConflict 告警,实际: {warnings:?}"
+        );
+        // 顺带确认 roundtrip 后 all_items 仍去重.
+        let parsed_count = parsed
+            .all_items()
+            .iter()
+            .filter(|i| i.key == "experimental.cache_size_mb")
+            .count();
+        assert_eq!(parsed_count, 1, "roundtrip 后 all_items 仍应去重");
     }
 }
 
