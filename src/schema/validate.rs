@@ -4,8 +4,8 @@
 //!   schema / item / action / output 各自的合法性校验.
 //! - [`matches_type`] / [`value_matches_item_type`] — 类型匹配判定.
 //! - [`ValidationError`] / [`SchemaPathError`] — 校验失败的 typed 错误.
-//! - [`key_segments`] / [`insert_at_path`] / [`lookup_at_path`] /
-//!   [`take_at_path`] / [`take_at_path_toml`] — dotted-path 操作.
+//! - [`key_segments`] / [`insert_at_path`] / [`take_at_path`] /
+//!   [`take_at_path_toml`] — dotted-path 操作.
 //! - [`expand_tilde`] — `~/xxx` 路径展开.
 
 #[allow(unused_imports)]
@@ -88,23 +88,6 @@ pub fn insert_at_path(
         cur = entry.as_object_mut().expect("just inserted as object");
     }
     cur.insert((*last).to_string(), value);
-}
-
-/// 在嵌套 JSON Map 中沿路径查找.路径中途不是 object → 返回 None.
-pub fn lookup_at_path<'a>(
-    root: &'a serde_json::Map<String, serde_json::Value>,
-    segments: &[&str],
-) -> Option<&'a serde_json::Value> {
-    let last_idx = segments.len().checked_sub(1)?;
-    let mut cur: &'a serde_json::Map<String, serde_json::Value> = root;
-    for (i, seg) in segments.iter().enumerate() {
-        let v = cur.get(*seg)?;
-        if i == last_idx {
-            return Some(v);
-        }
-        cur = v.as_object()?;
-    }
-    None
 }
 
 /// 在嵌套 JSON Map 中沿路径**移出**叶子节点.owned 版本,避免 clone.

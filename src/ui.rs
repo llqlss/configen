@@ -740,7 +740,6 @@ fn labelled_with_key(ui: &mut Ui, item: &ConfigItem, label_color_fallback: Optio
 /// 渲染 `number_widget = slider` 的 egui 横向 slider.
 /// 需要 `min` + `max` 都设置;否则回退到 DragValue 不报错.
 fn render_slider_widget(ui: &mut Ui, value: &mut f64, item: &ConfigItem) -> egui::Response {
-    use crate::schema::NumberWidget;
     if let (Some(min), Some(max)) = (item.range_min(), item.range_max()) {
         let mut slider = egui::Slider::new(value, min..=max);
         if let Some(step) = item.range_step() {
@@ -761,7 +760,6 @@ fn render_slider_widget(ui: &mut Ui, value: &mut f64, item: &ConfigItem) -> egui
         if let Some(step) = item.range_step() {
             dv = dv.speed(step);
         }
-        let _ = NumberWidget::Slider; // 保持 import 防止未使用
         ui.add(dv)
     }
 }

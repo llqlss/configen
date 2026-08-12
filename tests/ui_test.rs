@@ -1290,8 +1290,6 @@ fn render_item_with_prefix_suffix_does_not_panic() {
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
     render_one_frame(&item, &mut state, &mut undo);
-    // 验证 composed_label 把 prefix/suffix 拼起来
-    assert_eq!(item.composed_label(), "[!] K (只读)");
 }
 
 #[test]

@@ -19,10 +19,9 @@ mod manifest;
 mod output;
 mod toml_output;
 
-#[allow(deprecated)]
 pub use manifest::{
     ConfigenFormat, default_manifest_paths, detect_format, load_manifest_with_warning,
-    locate_legacy_schema, locate_schema, save_manifest,
+    locate_legacy_schema, save_manifest,
 };
 pub use output::{OutputWriteError, read_output, write_output, write_output_from_cfg};
 

@@ -85,12 +85,6 @@ pub fn locate_legacy_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
     (None, tried)
 }
 
-/// 向后兼容 alias.新代码应使用 [`locate_legacy_schema`].
-#[deprecated(since = "0.3.0", note = "请使用 locate_legacy_schema")]
-pub fn locate_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
-    locate_legacy_schema()
-}
-
 /// Manifest 默认存储路径查找顺序(跟 `locate_legacy_schema` 完全对称的 4 级):
 /// 1. `$CONFIGEN_MANIFEST`(若设)
 /// 2. `<cwd>/manifest.json`

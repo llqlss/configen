@@ -474,13 +474,6 @@ fn prepend_unique(family: &mut Vec<String>, inserted: &[String]) {
 // 主线程安装 + 默认字号.
 // =============================================================================
 
-/// 在 egui context 中安装合并后的字体.等同于 `build_font_definitions(None)`,
-/// 保留作为兼容 API(原有测试和外部示例可能调用).
-pub fn install_cjk(ctx: &Context) {
-    let fonts = build_font_definitions(None);
-    ctx.set_fonts(fonts);
-}
-
 /// 应用 `default_size` 到所有 `TextStyle.size`.`None` 时不动 style,保持原行为.
 /// 在 `App::ui` 里紧跟 `ctx.set_fonts(...)` 之后调用一次即可.
 /// 同时按比例缩放 `spacing`(以 13.0 为基准 Body 字号),避免字号变大后按钮高度过小.
@@ -656,13 +649,6 @@ fn font_real_name_from_path(handle: &Handle) -> String {
             .unwrap_or_else(|| "<unknown>".to_string()),
         Handle::Memory { .. } => "<unknown>".to_string(),
     }
-}
-
-/// 旧 API 兼容:导出原 `build_cjk_font_definitions`,作为 `build_font_definitions(None)` 的别名.
-/// 内部调用方应迁移到 `build_font_definitions`,但保留对外部 crate 的向后兼容.
-#[deprecated(note = "请改用 build_font_definitions(user_cfg)")]
-pub fn build_cjk_font_definitions() -> FontDefinitions {
-    build_font_definitions(None)
 }
 
 // =============================================================================
@@ -1184,9 +1170,9 @@ mod tests {
 
     /// 字体安装流程不应 panic.
     #[test]
-    fn install_cjk_does_not_panic() {
+    fn set_fonts_with_build_font_definitions_does_not_panic() {
         let ctx = Context::default();
-        install_cjk(&ctx);
+        ctx.set_fonts(build_font_definitions(None));
     }
 
     /// macOS 上应能找到至少一个 CJK 字体.
@@ -1258,7 +1244,7 @@ mod tests {
     #[test]
     fn installed_font_supports_zh_en_glyphs() {
         let ctx = Context::default();
-        install_cjk(&ctx);
+        ctx.set_fonts(build_font_definitions(None));
         ctx.begin_pass(eframe::egui::RawInput {
             screen_rect: Some(eframe::egui::Rect::from_min_size(
                 Default::default(),
@@ -1281,11 +1267,11 @@ mod tests {
 
     /// 字体定义构建不依赖 egui Context.
     #[test]
-    fn build_cjk_font_definitions_is_pure() {
+    fn build_font_definitions_is_pure() {
         let fonts = build_font_definitions(None);
         let has_cjk = !fonts.font_data.is_empty();
         eprintln!(
-            "[build_cjk] font_data keys: {:?}",
+            "[build_font_definitions] font_data keys: {:?}",
             fonts.font_data.keys().collect::<Vec<_>>()
         );
         #[cfg(target_os = "macos")]

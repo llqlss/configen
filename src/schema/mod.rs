@@ -1753,26 +1753,6 @@ impl ConfigItem {
         }
     }
 
-    /// 把 prefix + label + suffix 拼接成完整 label 文本,带间隔空格.
-    /// `prefix=None` / 空字符串 / 只含空白 → 不加前缀.
-    pub fn composed_label(&self) -> String {
-        let mut parts = Vec::new();
-        if let Some(p) = self.prefix.as_deref() {
-            let trimmed = p.trim();
-            if !trimmed.is_empty() {
-                parts.push(trimmed.to_string());
-            }
-        }
-        parts.push(self.label.clone());
-        if let Some(s) = self.suffix.as_deref() {
-            let trimmed = s.trim();
-            if !trimmed.is_empty() {
-                parts.push(trimmed.to_string());
-            }
-        }
-        parts.join(" ")
-    }
-
     /// hover tooltip 文本:None → 默认"key: <key>";Some("") → 关闭;
     /// Some(s) → 用 s.
     pub fn tooltip_text(&self) -> Option<String> {
@@ -2995,28 +2975,6 @@ mod style_tests {
 mod style_extension_tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn composed_label_concatenates_prefix_label_suffix_with_spaces() {
-        let mut item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(true));
-        item.prefix = Some("[!]".into());
-        item.suffix = Some("(只读)".into());
-        assert_eq!(item.composed_label(), "[!] K (只读)");
-    }
-
-    #[test]
-    fn composed_label_skips_empty_or_whitespace_only_parts() {
-        let mut item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(true));
-        item.prefix = Some("   ".into());
-        item.suffix = Some(String::new());
-        assert_eq!(item.composed_label(), "K");
-    }
-
-    #[test]
-    fn composed_label_uses_label_only_when_no_prefix_or_suffix() {
-        let item = ConfigItem::new("k", "My Key", ConfigType::Boolean, json!(true));
-        assert_eq!(item.composed_label(), "My Key");
-    }
 
     #[test]
     fn divider_kind_accepts_bool_true() {

@@ -726,10 +726,6 @@ impl ConfigApp {
         // start_in_legacy_mode 拿到 schema 后再设置.为统一处理,我们在两路
         // 启动后再用 `resolve_user_font` 在 ConfigApp 上覆盖一次.
         let user_font = resolve_user_font_from_manifest(&manifest_opt);
-        let label_color_fallback = user_font
-            .as_ref()
-            .and_then(|f| f.default_color.as_deref())
-            .and_then(crate::schema::parse_color);
 
         // Stage 1 真正发生:后台字体 spawn(异步,与其他阶段并行).
         let t_font_start = Instant::now();
@@ -757,7 +753,6 @@ impl ConfigApp {
                 .as_deref()
                 .and_then(crate::schema::parse_color);
         }
-        let _ = label_color_fallback; // 已通过上面 if 分支补全
         timings.total = t_total_start.elapsed();
         app.startup_timings = timings;
 
