@@ -23,6 +23,23 @@ pub use style::*;
 pub use theme::*;
 pub use validate::*;
 
+/// 给 `ConfigItem` / `ConfigGroup` 生成 `Option<Color32>` getter:
+/// `self.<field>.as_deref().and_then(parse_color)`.所有 7 个 `_color_value`
+/// 函数(以及未来同类字段)都用它替代,避免一个字段配一个手写 getter.
+///
+/// 调用方传字段名和"对外方法名(已带 _value 后缀)";macro 只拼接实现体,
+/// 避开 stable Rust 不支持 `paste!` 的限制.
+macro_rules! impl_color_value_getter {
+    ($($field:ident => $method:ident),+ $(,)?) => {
+        $(
+            #[doc = concat!("解析 `", stringify!($field), "` 字段为 Color32.")]
+            pub fn $method(&self) -> Option<egui::Color32> {
+                self.$field.as_deref().and_then(parse_color)
+            }
+        )+
+    };
+}
+
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ConfigType {
@@ -835,9 +852,7 @@ impl ConfigGroup {
     pub fn background_color(&self) -> Option<egui::Color32> {
         self.background.as_deref().and_then(parse_color)
     }
-    pub fn border_color_value(&self) -> Option<egui::Color32> {
-        self.border_color.as_deref().and_then(parse_color)
-    }
+    impl_color_value_getter!(border_color => border_color_value);
     pub fn accent_color(&self) -> Option<egui::Color32> {
         self.accent.as_deref().and_then(parse_color)
     }
@@ -1642,10 +1657,7 @@ impl ConfigItem {
         self.background.as_deref().and_then(parse_color)
     }
 
-    /// 解析边框色为 Color32.
-    pub fn border_color_value(&self) -> Option<egui::Color32> {
-        self.border_color.as_deref().and_then(parse_color)
-    }
+    impl_color_value_getter!(border_color => border_color_value);
 
     /// 解析左侧色条颜色.
     pub fn accent_color(&self) -> Option<egui::Color32> {
@@ -1666,10 +1678,7 @@ impl ConfigItem {
     pub fn hover_background_color(&self) -> Option<egui::Color32> {
         self.hover_background.as_deref().and_then(parse_color)
     }
-    /// hover 时的边框颜色(若有).
-    pub fn hover_border_color_value(&self) -> Option<egui::Color32> {
-        self.hover_border_color.as_deref().and_then(parse_color)
-    }
+    impl_color_value_getter!(hover_border_color => hover_border_color_value);
 
     /// 边框宽度.<= 0 视为无边框.
     pub fn border_width_value(&self) -> f32 {
@@ -1864,26 +1873,17 @@ impl ConfigItem {
     //   - 不引入新的 [Default] 行为,以保持现有"未配置就走主题"的语义.
     // ========================================================================
 
-    /// description 文字色(hex / named color).
-    pub fn description_color_value(&self) -> Option<egui::Color32> {
-        self.description_color.as_deref().and_then(parse_color)
-    }
+    impl_color_value_getter!(description_color => description_color_value);
     /// description 字号(pt).None → 走主题 small 字号(由调用方 .small() 处理).
     pub fn description_size_value(&self) -> Option<f32> {
         self.description_size.filter(|&s| s > 0.0)
     }
-    /// prefix 文本颜色.
-    pub fn prefix_color_value(&self) -> Option<egui::Color32> {
-        self.prefix_color.as_deref().and_then(parse_color)
-    }
+    impl_color_value_getter!(prefix_color => prefix_color_value);
     /// prefix 文本字号(pt).
     pub fn prefix_size_value(&self) -> Option<f32> {
         self.prefix_size.filter(|&s| s > 0.0)
     }
-    /// suffix 文本颜色.
-    pub fn suffix_color_value(&self) -> Option<egui::Color32> {
-        self.suffix_color.as_deref().and_then(parse_color)
-    }
+    impl_color_value_getter!(suffix_color => suffix_color_value);
     /// suffix 文本字号(pt).
     pub fn suffix_size_value(&self) -> Option<f32> {
         self.suffix_size.filter(|&s| s > 0.0)
@@ -1906,10 +1906,7 @@ impl ConfigItem {
     pub fn divider_width_value(&self) -> Option<f32> {
         self.divider_width.filter(|&w| w > 0.0)
     }
-    /// divider 颜色(若设置).
-    pub fn divider_color_value(&self) -> Option<egui::Color32> {
-        self.divider_color.as_deref().and_then(parse_color)
-    }
+    impl_color_value_getter!(divider_color => divider_color_value);
 
     /// actions 按钮的对齐方式.未知/缺省 → Right(保持历史行为).
     pub fn actions_align_kind(&self) -> ActionAlignKind {
