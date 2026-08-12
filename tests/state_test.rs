@@ -732,6 +732,9 @@ fn build_test_session(output_path: std::path::PathBuf) -> configen::app::SchemaS
         post_save_rx: rx,
         post_save_tx: tx,
         post_save_task_pending: false,
+        write_in_progress: false,
+        write_rx: None,
+        schema_reload_in_progress: false,
         pending_toast: None,
         item_views: Default::default(),
         group_views: Default::default(),
@@ -830,6 +833,43 @@ fn do_write_succeeds_returns_wrote_outcome_and_clears_dirty() {
     assert!(
         on_disk.contains("\"flag\": true"),
         "do_write 成功后磁盘应含新值,实际 {on_disk:?}"
+    );
+}
+
+#[test]
+fn async_flush_if_dirty_writes_via_background_thread() {
+    let dir = tempdir().unwrap();
+    let out_path = dir.path().join("out.json");
+    std::fs::write(&out_path, r#"{"flag":false}"#).unwrap();
+    let mut session = build_test_session(out_path.clone());
+    // 改字段 + dirty,模拟 auto-save 触发条件
+    session.state.set_with_undo(
+        &mut configen::state::UndoStack::new(),
+        "flag",
+        serde_json::json!(true),
+    );
+    session.dirty = true;
+    // 跳过 debounce 等待
+    session.last_write = std::time::Instant::now() - std::time::Duration::from_secs(60);
+
+    session.flush_if_dirty();
+    assert!(session.write_in_progress, "flush 后应有在飞任务");
+    // 轮询直到完成(后台线程最多几 ms)
+    for _ in 0..200 {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        let outcome = session.poll_write_results();
+        if !matches!(outcome, configen::app::DoWriteOutcome::NoPath) {
+            assert!(matches!(outcome, configen::app::DoWriteOutcome::Wrote(_)));
+            break;
+        }
+    }
+    assert!(!session.write_in_progress, "poll 后 in_progress 应清掉");
+    assert!(!session.dirty, "成功后 dirty 应清掉");
+    assert!(session.last_save_at.is_some(), "last_save_at 应已更新");
+    let on_disk = std::fs::read_to_string(&out_path).unwrap();
+    assert!(
+        on_disk.contains("\"flag\": true"),
+        "落盘应有新值,实际 {on_disk:?}"
     );
 }
 

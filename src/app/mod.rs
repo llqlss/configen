@@ -101,6 +101,15 @@ pub struct SchemaSession {
     pub post_save_tx: std::sync::mpsc::Sender<PostSaveSummary>,
     /// 该 session 是否有尚未消化完的后台任务在飞.
     pub post_save_task_pending: bool,
+    /// auto-save 后台写盘任务在飞标记.为 true 时 `flush_if_dirty` 直接跳过,
+    /// 等待 `poll_write_results` 消化完当前任务;同时 `last_write` 等
+    /// 状态字段在结果回来前不会被修改,避免连续触发重复写盘.
+    pub write_in_progress: bool,
+    /// auto-save 后台写盘线程 → UI 线程的结果通道.None 表示无在飞任务.
+    pub write_rx: Option<std::sync::mpsc::Receiver<crate::io::WriteResult>>,
+    /// schema 5s mtime 兜底重载在飞标记.为 true 时不再 spawn 新 reload,
+    /// 避免在同一个 mtime 变化点重复读盘 + parse.
+    pub schema_reload_in_progress: bool,
     /// run_action 弹出的 pending toast(浅蓝 Info,"正在执行: <label>").
     /// SchemaSession 没有顶层 toast 字段,由 ConfigApp::run_action 包装层
     /// 取走这个值后 push 到 self.toast,避免和 success toast 抢.
@@ -120,6 +129,17 @@ pub struct PendingActionConfirm {
     pub message: String,
     /// 按钮 label — 弹窗标题里用,让用户知道点的是哪个按钮.
     pub action_label: String,
+}
+
+/// schema 5s mtime 兜底重载后台线程 → UI 线程的结果.
+/// `Ok(new_schema)` 包含重新 parse 后的 `ConfigSchema`;`Err(msg)` 是 IO 错误.
+/// UI 线程 poll 时消化结果 → 写回 `session.schema` / `state` / `schema_mtime`,
+/// 并按既有逻辑弹 "schema 已重新加载" toast.
+#[derive(Debug)]
+pub struct SchemaReloadResult {
+    pub id: SchemaId,
+    pub path: PathBuf,
+    pub outcome: Result<ConfigSchema, String>,
 }
 
 /// Configen 主应用容器.管理 manifest / 多个 session / 顶层的全局 UI 状态.
@@ -194,6 +214,9 @@ pub struct ConfigApp {
     /// output 文件被外部改动、但当前 session 处于 dirty 状态时,等待用户在状态栏点
     /// "Reload from disk" 确认的 session 集合.键是 SchemaId,值是 output 文件路径(供后续读取).
     pub pending_external_changes: std::collections::HashMap<SchemaId, PathBuf>,
+    /// schema 5s mtime 兜底重载在飞任务:键是 SchemaId,值是后台线程的结果通道.
+    /// mtime 变化 spawn 一路 → 收到结果后从 map 中移除,并把结果应用到对应 session.
+    pub schema_reload_rxs: std::collections::HashMap<SchemaId, std::sync::mpsc::Receiver<SchemaReloadResult>>,
 }
 
 #[derive(Clone, Debug)]
@@ -308,6 +331,9 @@ impl SchemaSession {
             post_save_rx: rx,
             post_save_tx: tx,
             post_save_task_pending: false,
+            write_in_progress: false,
+            write_rx: None,
+            schema_reload_in_progress: false,
             pending_toast: None,
             item_views,
             group_views,
@@ -385,6 +411,12 @@ impl SchemaSession {
             self.dirty = false;
             return;
         }
+        // 已有后台写盘任务在飞:本次跳过,等 poll_write_results 消化.
+        // 避免同 session 并发两路写盘,后启动的可能在前一个之前完成,
+        // 导致 mtime / last_save_at 顺序错乱.
+        if self.write_in_progress {
+            return;
+        }
         if !self.dirty {
             return;
         }
@@ -392,7 +424,102 @@ impl SchemaSession {
         if self.last_write.elapsed() < debounce {
             return;
         }
-        self.do_write();
+        self.spawn_write();
+    }
+
+    /// 收集写盘所需的可克隆数据,在 std::thread 中跑 `write_output`,
+    /// 通过 `write_rx` 把 [`crate::io::WriteResult`] 发回 UI 线程.
+    /// 失败 / 没有 output_path 仍同步清 dirty,与原 `do_write` NoPath 行为一致.
+    fn spawn_write(&mut self) {
+        let Some(path) = self.output_path.clone() else {
+            self.clear_all_dirty();
+            return;
+        };
+        let create_parents = self
+            .schema
+            .output
+            .as_ref()
+            .map(|o| o.create_parents)
+            .unwrap_or(true);
+        let format = self
+            .schema
+            .output
+            .as_ref()
+            .map(|o| o.format)
+            .unwrap_or_default();
+        let post_save = self
+            .schema
+            .post_save
+            .clone()
+            .filter(|cfg| cfg.enabled && !cfg.commands.is_empty());
+        let schema = self.schema.clone();
+        let state_values = self.state.values.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        crate::io::spawn_write_job(
+            path,
+            schema,
+            state_values,
+            create_parents,
+            format,
+            post_save,
+            tx,
+        );
+        self.write_rx = Some(rx);
+        self.write_in_progress = true;
+    }
+
+    /// 轮询后台写盘线程的完成事件.返回 `DoWriteOutcome`:
+    /// - `NoPath` 表示当前没有在飞任务,或任务还在跑(没结果).
+    /// - `Wrote` / `Failed` 表示任务已完成,状态已更新.
+    /// 调用方在 UI 帧里 poll 一次即可.同一 session 同一时刻最多一个在飞任务.
+    pub fn poll_write_results(&mut self) -> DoWriteOutcome {
+        if !self.write_in_progress {
+            return DoWriteOutcome::NoPath;
+        }
+        let Some(rx) = self.write_rx.as_ref() else {
+            self.write_in_progress = false;
+            return DoWriteOutcome::NoPath;
+        };
+        let result = match rx.try_recv() {
+            Ok(r) => r,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return DoWriteOutcome::NoPath,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                // 后台线程异常退出(panic / 早退).视作一次失败,
+                // 让 dirty 保留以便下次 retry;但 in_progress 必须清掉.
+                self.write_in_progress = false;
+                self.write_rx = None;
+                return DoWriteOutcome::Failed(anyhow::anyhow!("写盘线程异常断开"));
+            }
+        };
+        self.write_in_progress = false;
+        self.write_rx = None;
+        let now = SystemTime::now();
+        match result.outcome {
+            Ok(mtime) => {
+                self.clear_all_dirty();
+                self.last_write = Instant::now();
+                self.last_save_at = Some(mtime.unwrap_or(now));
+                self.last_save_error = None;
+                self.output_mtime = mtime;
+                if let Some(cfg) = result.post_save {
+                    run_post_save_async(
+                        cfg,
+                        result.path.clone(),
+                        self.post_save_tx.clone(),
+                        "post_save".to_string(),
+                        None,
+                        None,
+                        None,
+                    );
+                    self.post_save_task_pending = true;
+                }
+                DoWriteOutcome::Wrote(mtime.unwrap_or(now))
+            }
+            Err(msg) => {
+                self.last_save_error = Some(msg.clone());
+                DoWriteOutcome::Failed(anyhow::anyhow!(msg))
+            }
+        }
     }
 
     /// 立即写盘。返回 `DoWriteOutcome` 显式区分 NoPath / Wrote / Failed 三种结果。
@@ -718,6 +845,7 @@ impl ConfigApp {
             // 尝试走真正的 WatcherHub::new() (启动 notify 后台线程); 仅当 notify 完全不可用时才退化到 empty() 降级模式.
             watcher: WatcherHub::new().unwrap_or_else(|_| WatcherHub::empty()),
             pending_external_changes: std::collections::HashMap::new(),
+            schema_reload_rxs: std::collections::HashMap::new(),
             // manifest 模式构造时其他阶段已先并行填好;只有 struct_init 真正串行写入.
             startup_timings: *timings,
         };
@@ -790,6 +918,7 @@ impl ConfigApp {
             // 尝试走真正的 WatcherHub::new() (启动 notify 后台线程); 仅当 notify 完全不可用时才退化到 empty() 降级模式.
             watcher: WatcherHub::new().unwrap_or_else(|_| WatcherHub::empty()),
             pending_external_changes: std::collections::HashMap::new(),
+            schema_reload_rxs: std::collections::HashMap::new(),
             startup_timings: *timings,
         };
         timings.struct_init = t_struct_start.elapsed();
@@ -1562,6 +1691,9 @@ impl ConfigApp {
             post_save_rx: rx,
             post_save_tx: tx,
             post_save_task_pending: false,
+            write_in_progress: false,
+            write_rx: None,
+            schema_reload_in_progress: false,
             pending_toast: None,
             item_views,
             group_views,
@@ -1600,6 +1732,7 @@ impl ConfigApp {
             // 尝试走真正的 WatcherHub::new() (启动 notify 后台线程); 仅当 notify 完全不可用时才退化到 empty() 降级模式.
             watcher: WatcherHub::new().unwrap_or_else(|_| WatcherHub::empty()),
             pending_external_changes: std::collections::HashMap::new(),
+            schema_reload_rxs: std::collections::HashMap::new(),
             startup_timings: StartupTimings::default(),
         }
     }
@@ -1632,6 +1765,9 @@ impl eframe::App for ConfigApp {
         self.apply_theme(ui.ctx());
         // 走 notify watcher:每帧 drain 后台推送的事件,按 type 路由.
         self.drain_and_process_watcher_events();
+        // 消化 spawn 在后台的写盘 / schema reload 结果(同步极快,只做 try_recv).
+        self.poll_write_results_all_sessions();
+        self.poll_schema_reload_results();
         // 5s mtime 兜底轮询:处理 notify 漏事件 / 沙盒 / 网络 FS 等边缘场景.
         self.check_schema_reload_all_sessions();
         self.check_output_reload_all_sessions();
@@ -1898,9 +2034,22 @@ impl ConfigApp {
         }
     }
 
+    /// 跨 sessions 调用 [`SchemaSession::poll_write_results`].
+    /// auto-save 的成功/失败都通过 `last_save_at` / `last_save_error` 反映到状态栏,
+    /// 不额外弹 toast — 与原同步 auto-save 失败行为保持一致(只把错误写到状态栏).
+    pub fn poll_write_results_all_sessions(&mut self) {
+        for (_, s) in self.sessions.iter_mut() {
+            s.poll_write_results();
+        }
+    }
+
     /// 跨 sessions 检查所有已 open session 的 schema mtime.
     /// 节流周期由 `last_global_schema_check` 控制(顶层共享),
     /// 避免 N session 同时 fs::metadata.
+    ///
+    /// 读盘 + `parse_schema` 已挪到 [`Self::poll_schema_reload_results`] 的后台线程:
+    /// mtime 变化时这里只 spawn 一路重载任务,UI 帧不被 `fs::read_to_string` /
+    /// 几 MB 的 JSON/TOML parse 阻塞.恶意/超大 schema 不会再让 UI 卡死数秒.
     #[doc(hidden)]
     pub fn check_schema_reload_all_sessions(&mut self) {
         if self.last_global_schema_check.elapsed() < repaint::SCHEMA_CHECK_INTERVAL {
@@ -1908,46 +2057,97 @@ impl ConfigApp {
         }
         self.last_global_schema_check = Instant::now();
 
-        // Phase 1:收集 (id, path) 对每个 File source session(单 immutable borrow)
-        // 预分配 sessions 容量,大多数都不会进入 targets.
-        let mut targets: Vec<(String, std::path::PathBuf)> =
+        // Phase 1+2:收集 (id, path) 对 + 同步 mtime 比对.纯 fs::metadata,极快.
+        // 已有 in-flight reload 的 session 跳过,避免同一个 mtime 变化点 spawn 多路.
+        let mut to_spawn: Vec<(String, std::path::PathBuf)> =
             Vec::with_capacity(self.sessions.len());
         for (id, s) in self.sessions.iter() {
-            if let SchemaSource::File(p) = &s.source {
-                targets.push((id.clone(), p.clone()));
+            if s.schema_reload_in_progress {
+                continue;
             }
-        }
-        // Phase 2:检查 mtime(独立 IO)
-        let mut to_reload: Vec<(String, std::path::PathBuf)> = Vec::with_capacity(targets.len());
-        for (id, path) in targets {
-            let cur = match crate::io::read_mtime(&path) {
+            let SchemaSource::File(p) = &s.source else {
+                continue;
+            };
+            let cur = match crate::io::read_mtime(p) {
                 Some(t) => t,
                 None => continue,
             };
-            let prev = self.sessions.get(&id).and_then(|s| s.schema_mtime);
-            if Some(cur) != prev {
-                to_reload.push((id, path));
+            if Some(cur) != s.schema_mtime {
+                to_spawn.push((id.clone(), p.clone()));
             }
         }
-        if to_reload.is_empty() {
+        if to_spawn.is_empty() {
             return;
         }
-        // Phase 3:重载(独立可处理失败)
-        let mut reloaded: Vec<String> = Vec::with_capacity(to_reload.len());
-        for (id, path) in to_reload {
-            match std::fs::read_to_string(&path) {
-                Ok(raw) => {
-                    let new_schema = crate::schema::parse_schema(&raw);
-                    if let Some(s) = self.sessions.get_mut(&id) {
+        // Phase 3:每条 spawn 一路后台读盘 + parse,结果通过 mpsc 发回.
+        for (id, path) in to_spawn {
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.schema_reload_rxs.insert(id.clone(), rx);
+            if let Some(s) = self.sessions.get_mut(&id) {
+                s.schema_reload_in_progress = true;
+            }
+            let id_for_thread = id.clone();
+            std::thread::spawn(move || {
+                let outcome = match std::fs::read_to_string(&path) {
+                    Ok(raw) => Ok(crate::schema::parse_schema(&raw)),
+                    Err(e) => Err(format!("{e}")),
+                };
+                let _ = tx.send(SchemaReloadResult {
+                    id: id_for_thread,
+                    path,
+                    outcome,
+                });
+            });
+        }
+    }
+
+    /// 消化 [`Self::check_schema_reload_all_sessions`] spawn 的后台 reload 任务.
+    /// 成功路径写回 `session.schema` / `state` / `schema_mtime` 并弹 "schema 已重新加载" toast;
+    /// 失败路径弹错误 toast.与原同步实现行为完全一致,只是不再阻塞 UI 帧.
+    pub fn poll_schema_reload_results(&mut self) {
+        let mut completed: Vec<SchemaReloadResult> = Vec::new();
+        let mut disconnected: Vec<String> = Vec::new();
+        self.schema_reload_rxs.retain(|id, rx| {
+            match rx.try_recv() {
+                Ok(result) => {
+                    completed.push(result);
+                    false
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => true,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    disconnected.push(id.clone());
+                    false
+                }
+            }
+        });
+        for id in disconnected {
+            if let Some(s) = self.sessions.get_mut(&id) {
+                s.schema_reload_in_progress = false;
+            }
+        }
+        if completed.is_empty() {
+            return;
+        }
+        let mut reloaded: Vec<String> = Vec::with_capacity(completed.len());
+        for result in completed {
+            if let Some(s) = self.sessions.get_mut(&result.id) {
+                s.schema_reload_in_progress = false;
+            }
+            match result.outcome {
+                Ok(new_schema) => {
+                    if let Some(s) = self.sessions.get_mut(&result.id) {
                         s.schema = new_schema;
                         s.state.retain_for_schema(&s.schema);
-                        s.schema_mtime = crate::io::read_mtime(&path);
+                        s.schema_mtime = crate::io::read_mtime(&result.path);
                         s.mark_dirty();
                     }
-                    reloaded.push(id);
+                    reloaded.push(result.id);
                 }
                 Err(e) => {
-                    notifications::show_toast_error(self, format!("schema 重载失败:{e}"));
+                    notifications::show_toast_error(
+                        self,
+                        format!("schema 重载失败:{e}"),
+                    );
                 }
             }
         }

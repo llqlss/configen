@@ -638,6 +638,120 @@ pub fn run_post_save_async(
 }
 
 // =============================================================================
+// 后台写盘:让 auto-save 不再阻塞 UI 帧.
+// -----------------------------------------------------------------------------
+// 之前 `flush_if_dirty` 同步调 `write_output` 在 egui `update()` 里跑,
+// 大 schema + 大 output 时一帧可被 fs::write + parse 卡数百 ms.
+// 这里把"克隆必要数据 + 跑 write_output"挪到 std::thread,UI 线程继续
+// 渲染;后台线程完成后通过 mpsc 把 [`WriteResult`] 发回,UI 线程在
+// 下一帧 poll 时消化.同步 [`do_write`](crate::app::SchemaSession::do_write)
+// 仍保留:用户主动 Apply / 字段命令按钮 仍需要即时反馈成功/失败.
+// =============================================================================
+
+/// 后台写盘结果.UI 线程收到后:
+/// - `Ok(mtime)` → 更新 `last_write` / `last_save_at` / `output_mtime`,
+///   若 `post_save.is_some()` 再调 `run_post_save_async` 启动钩子.
+/// - `Err(msg)` → 写入 `last_save_error`,UI 弹保存失败 toast.
+#[derive(Debug)]
+pub struct WriteResult {
+    pub path: PathBuf,
+    /// 写盘后读取的 mtime(成功才有值,None 表示文件已被删/权限丢失).
+    pub outcome: Result<Option<SystemTime>, String>,
+    /// spawn 时捕获的 post_save 配置.UI 线程负责启动 `run_post_save_async`,
+    /// 保持与同步 do_write 相同行为("成功才跑 post_save").
+    pub post_save: Option<PostSaveConfig>,
+}
+
+/// 在后台线程跑一次 `write_output` + 读 mtime,通过 `tx` 把结果发回 UI 线程.
+///
+/// - `schema` / `state_values` 都被 clone 后 move 进线程 — 调用方需要负责 clone 成本.
+///   状态对每个被写盘字段是一次 `serde_json::Value::clone`,O(总字节数).
+///   对典型 schema(< 100 字段)< 1ms;超大 schema 仍是同步 fs::write 的代替品,显著更好.
+/// - `tx` 关闭(UI 端 rx drop)时静默忽略,后台线程仍跑完,只丢结果.
+pub fn spawn_write_job(
+    path: PathBuf,
+    schema: ConfigSchema,
+    state_values: std::collections::HashMap<String, serde_json::Value>,
+    create_parents: bool,
+    format: crate::schema::OutputFormat,
+    post_save: Option<PostSaveConfig>,
+    tx: mpsc::Sender<WriteResult>,
+) {
+    thread::spawn(move || {
+        let state = crate::state::AppState::from_values(state_values);
+        let write_result = write_output(&path, &schema, &state, create_parents, format);
+        let outcome = match write_result {
+            Ok(()) => Ok(read_mtime(&path)),
+            Err(e) => Err(e.short()),
+        };
+        let _ = tx.send(WriteResult {
+            path,
+            outcome,
+            post_save,
+        });
+    });
+}
+
+// =============================================================================
+// 后台写盘测试:验证 `spawn_write_job` 通过 mpsc 发回 `WriteResult` 后,
+// 文件确实被写出 + 状态字段与同步 do_write 一致.
+// =============================================================================
+#[cfg(test)]
+mod write_job_tests {
+    use super::*;
+    use crate::schema::{ConfigSchema, ConfigType, OutputConfig, OutputFormat, SaveMode};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    fn fresh_dir() -> tempfile::TempDir {
+        tempfile::tempdir().expect("tempdir")
+    }
+
+    #[test]
+    fn spawn_write_job_writes_file_and_reports_mtime() {
+        let dir = fresh_dir();
+        let path = dir.path().join("output.json");
+        let schema = ConfigSchema {
+            output: Some(OutputConfig {
+                path: path.clone(),
+                create_parents: true,
+                save_mode: SaveMode::Auto,
+                auto_save_interval_ms: Some(200),
+                reload_policy: Default::default(),
+                format: OutputFormat::Json,
+            }),
+            configs: vec![crate::schema::ConfigItem::new(
+                "demo",
+                "Demo",
+                ConfigType::Boolean,
+                serde_json::json!(true),
+            )],
+            ..Default::default()
+        };
+        let mut values = std::collections::HashMap::new();
+        values.insert("demo".to_string(), serde_json::json!(true));
+        let (tx, rx) = mpsc::channel();
+        spawn_write_job(
+            path.clone(),
+            schema,
+            values,
+            true,
+            OutputFormat::Json,
+            None,
+            tx,
+        );
+        let result = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("后台写盘应在 5s 内完成");
+        let mtime = result.outcome.expect("write 成功应 Ok");
+        assert!(mtime.is_some(), "成功路径应读到 mtime");
+        assert!(path.is_file(), "文件应已写盘");
+        let raw = std::fs::read_to_string(&path).expect("读回 output");
+        assert!(raw.contains("\"demo\""), "output 应包含 demo 字段,实际: {raw}");
+    }
+}
+
+// =============================================================================
 // Manifest 加载 / 原子写测试
 // =============================================================================
 #[cfg(test)]
