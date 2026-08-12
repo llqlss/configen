@@ -1598,6 +1598,61 @@ fn fast_command_exit_returns_quickly_with_10ms_poll() {
     );
 }
 
+/// timeout kill 端到端验证:启动 sleep 子进程,timeout=100ms,
+/// SystemCommandExecutor 必须在 ~100ms 时 kill 并返 Err.
+/// 修复前的 bug:不 kill 的话测试会等到 sleep 跑完,耗时 5s.
+#[test]
+fn system_command_executor_kills_child_on_timeout() {
+    use std::time::Instant;
+    let start = Instant::now();
+    let mut exec = configen::io::SystemCommandExecutor;
+    // shell=true 时只有 command 字符串进 sh -c,args 被忽略.
+    let cmd = configen::schema::ShellCommand {
+        command: "sleep 5".into(),
+        args: vec![],
+        shell: true,
+    };
+    let result = exec.run(&cmd, Duration::from_millis(100));
+    let elapsed = start.elapsed();
+    assert!(
+        result.is_err(),
+        "sleep 5 + 100ms timeout 必须 Err(被 kill);实际成功完成"
+    );
+    let err_msg = result.unwrap_err().to_string();
+    assert!(
+        err_msg.contains("超时") || err_msg.contains("timeout"),
+        "错误消息应说明超时,实际: {err_msg}"
+    );
+    // 必须远早于 sleep 5 自身 5s 跑完 — kill 路径生效的强证据.
+    assert!(
+        elapsed < Duration::from_millis(2000),
+        "kill 应在 ~100ms 触发,不等到 5s 自然结束;实际:{elapsed:?}"
+    );
+}
+
+/// timeout 边界:timeout=0ms 时 try_wait 在第一次循环时立即触发超时分支.
+#[test]
+fn system_command_executor_timeout_zero_kills_immediately() {
+    use std::time::Instant;
+    let start = Instant::now();
+    let mut exec = configen::io::SystemCommandExecutor;
+    let cmd = configen::schema::ShellCommand {
+        command: "sleep 1".into(),
+        args: vec![],
+        shell: true,
+    };
+    let result = exec.run(&cmd, Duration::from_millis(0));
+    let elapsed = start.elapsed();
+    assert!(
+        result.is_err(),
+        "timeout=0 必须立即 kill + 报 Err;实际: {result:?}"
+    );
+    assert!(
+        elapsed < Duration::from_millis(500),
+        "timeout=0 应几乎立即返回;实际:{elapsed:?}"
+    );
+}
+
 // ============================================================================
 // 点号路径生成嵌套 JSON 的端到端测试.
 // ============================================================================

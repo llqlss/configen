@@ -3521,3 +3521,84 @@ fn gallery_actions_gallery_toml_parses_without_warnings() {
         "actions-gallery 应演示至少 3 个带 actions 的字段,实际 {with_actions} (top={top_with_actions}, group_items={group_with_actions})"
     );
 }
+
+// ============================================================================
+// output_format_path_warning — 此前 0 测试覆盖.补 3 个 case:
+// mismatch(json 配 .toml)、mismatch(toml 配 .json)、match(无 warning).
+// ============================================================================
+
+#[test]
+fn output_format_path_warning_detects_json_format_with_toml_extension() {
+    use configen::schema::{OutputConfig, OutputFormat, output_format_path_warning};
+    let cfg = OutputConfig {
+        path: std::path::PathBuf::from("/tmp/out.toml"),
+        create_parents: true,
+        save_mode: Default::default(),
+        auto_save_interval_ms: None,
+        reload_policy: Default::default(),
+        format: OutputFormat::Json,
+    };
+    let warning = output_format_path_warning(&cfg);
+    assert!(
+        warning.is_some(),
+        "format=Json + .toml 扩展名应产生 warning"
+    );
+    let s = warning.unwrap();
+    assert!(s.contains("JSON"), "warning 应提到 JSON: {s}");
+    assert!(s.contains(".toml"), "warning 应提到 .toml 扩展名: {s}");
+}
+
+#[test]
+fn output_format_path_warning_detects_toml_format_with_json_extension() {
+    use configen::schema::{OutputConfig, OutputFormat, output_format_path_warning};
+    let cfg = OutputConfig {
+        path: std::path::PathBuf::from("/tmp/out.json"),
+        create_parents: true,
+        save_mode: Default::default(),
+        auto_save_interval_ms: None,
+        reload_policy: Default::default(),
+        format: OutputFormat::Toml,
+    };
+    let warning = output_format_path_warning(&cfg);
+    assert!(
+        warning.is_some(),
+        "format=Toml + .json 扩展名应产生 warning"
+    );
+    let s = warning.unwrap();
+    assert!(s.contains("TOML"), "warning 应提到 TOML: {s}");
+    assert!(s.contains(".json"), "warning 应提到 .json 扩展名: {s}");
+}
+
+#[test]
+fn output_format_path_warning_returns_none_when_extension_matches_format() {
+    use configen::schema::{OutputConfig, OutputFormat, output_format_path_warning};
+    let cfg = OutputConfig {
+        path: std::path::PathBuf::from("/tmp/out.json"),
+        create_parents: true,
+        save_mode: Default::default(),
+        auto_save_interval_ms: None,
+        reload_policy: Default::default(),
+        format: OutputFormat::Json,
+    };
+    assert!(
+        output_format_path_warning(&cfg).is_none(),
+        "format=Json + .json 扩展名应无 warning"
+    );
+}
+
+#[test]
+fn output_format_path_warning_returns_none_when_path_has_no_extension() {
+    use configen::schema::{OutputConfig, OutputFormat, output_format_path_warning};
+    let cfg = OutputConfig {
+        path: std::path::PathBuf::from("/tmp/out"),
+        create_parents: true,
+        save_mode: Default::default(),
+        auto_save_interval_ms: None,
+        reload_policy: Default::default(),
+        format: OutputFormat::Json,
+    };
+    assert!(
+        output_format_path_warning(&cfg).is_none(),
+        "无扩展名不应触发 warning(无扩展名视为合法,format 仍按配置生效)"
+    );
+}
