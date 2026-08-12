@@ -14,7 +14,6 @@ use crate::schema::{
     effective_item_action_timeout_ms, effective_post_save_timeout_ms, parse_schema_with_warnings,
 };
 
-mod atomic;
 mod manifest;
 mod output;
 mod toml_output;

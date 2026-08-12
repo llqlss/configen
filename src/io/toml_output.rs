@@ -5,8 +5,7 @@ use crate::schema::ConfigSchema;
 use crate::state::AppState;
 use toml_edit::{DocumentMut, Item, Table, Value as TomlValue};
 
-use super::atomic::write_atomic;
-use super::output::OutputWriteError;
+use super::output::{OutputWriteError, write_atomic};
 
 /// TOML 输出 — read-modify-write via `toml_edit::DocumentMut`.
 /// 保留用户手写的注释 / 空白 / 项顺序,以及 schema footprint 外的自定义表;

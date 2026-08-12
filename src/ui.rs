@@ -115,62 +115,8 @@ pub fn render_item(
                         if accent_pos == AccentPosition::Left {
                             render_accent_bar(ui, accent_color, accent_width, false);
                         }
-                        // 主体:label + 控件 + actions(按 align 决定整行的位置)
-                        // 注:label 由 render_*(...) 内部画,这里不再重复调用 labelled_with_key.
                         render_with_align(ui, align, |ui| {
-                            let actions_align_left =
-                                matches!(v.actions_align, crate::schema::ActionAlignKind::Left);
-
-                            if actions_align_left {
-                                render_actions(ui, item, true);
-                            }
-
-                            match item.r#type {
-                                ConfigType::Boolean => render_bool(
-                                    ui,
-                                    state,
-                                    undo_stack,
-                                    item,
-                                    label_color_fallback,
-                                    Some(v),
-                                ),
-                                ConfigType::StringEnum => render_enum(
-                                    ui,
-                                    state,
-                                    undo_stack,
-                                    item,
-                                    label_color_fallback,
-                                    Some(v),
-                                ),
-                                ConfigType::Number => render_number(
-                                    ui,
-                                    state,
-                                    undo_stack,
-                                    item,
-                                    label_color_fallback,
-                                    Some(v),
-                                ),
-                                ConfigType::Integer => render_integer(
-                                    ui,
-                                    state,
-                                    undo_stack,
-                                    item,
-                                    label_color_fallback,
-                                    Some(v),
-                                ),
-                                ConfigType::String => render_string(
-                                    ui,
-                                    state,
-                                    undo_stack,
-                                    item,
-                                    label_color_fallback,
-                                    Some(v),
-                                ),
-                            }
-
-                            if !actions_align_left {
-                                render_actions(ui, item, true);
-                            }
+                            render_item_body(ui, state, undo_stack, item, label_color_fallback, v);
                         });
                         if accent_pos == AccentPosition::Right {
                             render_accent_bar(ui, accent_color, accent_width, false);
@@ -183,59 +129,7 @@ pub fn render_item(
                             render_accent_bar(ui, accent_color, accent_width, true);
                         }
                         render_with_align(ui, align, |ui| {
-                            let actions_align_left =
-                                matches!(v.actions_align, crate::schema::ActionAlignKind::Left);
-
-                            if actions_align_left {
-                                render_actions(ui, item, true);
-                            }
-
-                            match item.r#type {
-                                ConfigType::Boolean => render_bool(
-                                    ui,
-                                    state,
-                                    undo_stack,
-                                    item,
-                                    label_color_fallback,
-                                    Some(v),
-                                ),
-                                ConfigType::StringEnum => render_enum(
-                                    ui,
-                                    state,
-                                    undo_stack,
-                                    item,
-                                    label_color_fallback,
-                                    Some(v),
-                                ),
-                                ConfigType::Number => render_number(
-                                    ui,
-                                    state,
-                                    undo_stack,
-                                    item,
-                                    label_color_fallback,
-                                    Some(v),
-                                ),
-                                ConfigType::Integer => render_integer(
-                                    ui,
-                                    state,
-                                    undo_stack,
-                                    item,
-                                    label_color_fallback,
-                                    Some(v),
-                                ),
-                                ConfigType::String => render_string(
-                                    ui,
-                                    state,
-                                    undo_stack,
-                                    item,
-                                    label_color_fallback,
-                                    Some(v),
-                                ),
-                            }
-
-                            if !actions_align_left {
-                                render_actions(ui, item, true);
-                            }
+                            render_item_body(ui, state, undo_stack, item, label_color_fallback, v);
                         });
                         if accent_pos == AccentPosition::Bottom {
                             render_accent_bar(ui, accent_color, accent_width, true);
@@ -277,6 +171,41 @@ pub fn render_item(
     // divider=Below 在此处无法画(下一项还没渲染);交给 app/mod.rs 渲染循环
     // 在两次 render_item 调用之间插入 line_separator().
     let _ = frame_response;
+}
+
+/// 渲染 item 的"主体":actions 按钮 + 类型对应控件 + 反向 actions.
+/// 抽出来让 [`render_item`] 不用在 4 个 accent_pos 分支里重复粘贴同一段 match.
+fn render_item_body(
+    ui: &mut Ui,
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    item: &ConfigItem,
+    label_color_fallback: Option<egui::Color32>,
+    v: &crate::schema::ItemResolvedView,
+) {
+    let actions_align_left = matches!(v.actions_align, crate::schema::ActionAlignKind::Left);
+
+    if actions_align_left {
+        render_actions(ui, item, true);
+    }
+
+    match item.r#type {
+        ConfigType::Boolean => render_bool(ui, state, undo_stack, item, label_color_fallback, Some(v)),
+        ConfigType::StringEnum => {
+            render_enum(ui, state, undo_stack, item, label_color_fallback, Some(v))
+        }
+        ConfigType::Number => {
+            render_number(ui, state, undo_stack, item, label_color_fallback, Some(v))
+        }
+        ConfigType::Integer => {
+            render_integer(ui, state, undo_stack, item, label_color_fallback, Some(v))
+        }
+        ConfigType::String => render_string(ui, state, undo_stack, item, label_color_fallback, Some(v)),
+    }
+
+    if !actions_align_left {
+        render_actions(ui, item, true);
+    }
 }
 
 /// 把 base_size 与 emphasis scale 合并为最终字号.

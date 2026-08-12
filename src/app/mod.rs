@@ -837,8 +837,8 @@ impl ConfigApp {
             pending_viewport_cmds: Vec::new(),
             // 失败一律走 empty():不创建 notify 后台线程,所有 watch/unwatch 返回 Err,
             // 但 UI 的 5s mtime 兜底轮询仍能 reload schema.
-            // 尝试走真正的 WatcherHub::new() (启动 notify 后台线程); 仅当 notify 完全不可用时才退化到 empty() 降级模式.
-            watcher: WatcherHub::new().unwrap_or_else(|_| WatcherHub::empty()),
+            // 启动 watcher hub(失败退化到 empty 模式,5s mtime 兜底轮询接管).
+            watcher: WatcherHub::new_or_empty(),
             pending_external_changes: std::collections::HashMap::new(),
             schema_reload_rxs: std::collections::HashMap::new(),
             // manifest 模式构造时其他阶段已先并行填好;只有 struct_init 真正串行写入.
@@ -910,8 +910,8 @@ impl ConfigApp {
             pending_viewport_cmds: Vec::new(),
             // 失败一律走 empty():不创建 notify 后台线程,所有 watch/unwatch 返回 Err,
             // 但 UI 的 5s mtime 兜底轮询仍能 reload schema.
-            // 尝试走真正的 WatcherHub::new() (启动 notify 后台线程); 仅当 notify 完全不可用时才退化到 empty() 降级模式.
-            watcher: WatcherHub::new().unwrap_or_else(|_| WatcherHub::empty()),
+            // 启动 watcher hub(失败退化到 empty 模式,5s mtime 兜底轮询接管).
+            watcher: WatcherHub::new_or_empty(),
             pending_external_changes: std::collections::HashMap::new(),
             schema_reload_rxs: std::collections::HashMap::new(),
             startup_timings: *timings,
@@ -1724,8 +1724,8 @@ impl ConfigApp {
             pending_viewport_cmds: Vec::new(),
             // 失败一律走 empty():不创建 notify 后台线程,所有 watch/unwatch 返回 Err,
             // 但 UI 的 5s mtime 兜底轮询仍能 reload schema.
-            // 尝试走真正的 WatcherHub::new() (启动 notify 后台线程); 仅当 notify 完全不可用时才退化到 empty() 降级模式.
-            watcher: WatcherHub::new().unwrap_or_else(|_| WatcherHub::empty()),
+            // 启动 watcher hub(失败退化到 empty 模式,5s mtime 兜底轮询接管).
+            watcher: WatcherHub::new_or_empty(),
             pending_external_changes: std::collections::HashMap::new(),
             schema_reload_rxs: std::collections::HashMap::new(),
             startup_timings: StartupTimings::default(),

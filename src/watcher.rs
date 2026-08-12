@@ -72,6 +72,12 @@ impl WatcherHub {
         Self::with_debounce_window(Duration::from_millis(0))
     }
 
+    /// 启动 hub:`new()` 失败时退到 [`WatcherHub::empty`].
+    /// 用于 ConfigApp 构造点统一处理 — 失败不致命,只是 5s mtime 兜底轮询接管.
+    pub fn new_or_empty() -> Self {
+        Self::new().unwrap_or_else(|_| Self::empty())
+    }
+
     /// 构造一个 no-op hub:`watch`/`unwatch` 一律返回 `Err`,`drain` 永远空 vec。
     /// 替代之前的 panic fallback (`new().unwrap_or_else(|_| new().expect(...))`),
     /// 让 fs watcher 不可用时不破坏启动。
