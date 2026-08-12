@@ -40,6 +40,36 @@ macro_rules! impl_color_value_getter {
     };
 }
 
+/// 给 `ConfigItem` / `ConfigGroup` 生成 `with_<method>(value) -> Self`
+/// 链式 setter,目标字段是 `Option<T>` 且 `T: Into<String>`.
+/// 调用方传字段名与"对外方法名(已带 with_ 前缀)"(macro 展开稳定,
+/// 不依赖 stable Rust 暂未支持的 `[< >]` fragment).
+macro_rules! impl_with_option_string {
+    ($($field:ident => $method:ident),+ $(,)?) => {
+        $(
+            #[doc = concat!("设置 ", stringify!($field), "(链式).")]
+            pub fn $method(mut self, value: impl Into<String>) -> Self {
+                self.$field = Some(value.into());
+                self
+            }
+        )+
+    };
+}
+
+/// 给 `ConfigItem` 生成 `with_<method>(value: f32) -> Self` 链式 setter,
+/// 目标字段是 `Option<f32>`.
+macro_rules! impl_with_option_f32 {
+    ($($field:ident => $method:ident),+ $(,)?) => {
+        $(
+            #[doc = concat!("设置 ", stringify!($field), "(链式,f32).")]
+            pub fn $method(mut self, value: f32) -> Self {
+                self.$field = Some(value);
+                self
+            }
+        )+
+    };
+}
+
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ConfigType {
@@ -359,27 +389,55 @@ impl ConfigItem {
         }
     }
 
-    /// 设置 label 字号(链式,单位 pt)
-    pub fn with_size(mut self, size: f32) -> Self {
-        self.size = Some(size);
-        self
-    }
+    // ============ 链式 setter ============
+    // 25 个 `Option<String>` 字段统一生成:
+    impl_with_option_string!(
+        color => with_color,
+        actions_align => with_actions_align,
+        description_color => with_description_color,
+        prefix_color => with_prefix_color,
+        suffix_color => with_suffix_color,
+        emphasis => with_emphasis,
+        accent => with_accent,
+        hover_background => with_hover_background,
+        hover_border_color => with_hover_border_color,
+        background => with_background,
+        border_color => with_border_color,
+        align => with_align,
+        width => with_width,
+        preset => with_preset,
+        tooltip => with_tooltip,
+        group => with_group,
+        description => with_description,
+        prefix => with_prefix,
+        suffix => with_suffix,
+        divider_style => with_divider_style,
+        divider_color => with_divider_color,
+        format => with_format,
+        number_widget => with_number_widget,
+        placeholder => with_placeholder,
+        pattern => with_pattern,
+        choices_style => with_choices_style,
+    );
 
-    /// 设置 label 文字色(链式):hex "#RRGGBB" 或 named color
-    pub fn with_color(mut self, color: impl Into<String>) -> Self {
-        self.color = Some(color.into());
-        self
-    }
+    // 9 个 `Option<f32>` 字段统一生成:
+    impl_with_option_f32!(
+        size => with_size,
+        text_width => with_text_width,
+        description_size => with_description_size,
+        prefix_size => with_prefix_size,
+        suffix_size => with_suffix_size,
+        accent_width => with_accent_width,
+        border_width => with_border_width,
+        radius => with_radius,
+        divider_width => with_divider_width,
+    );
+
+    // ============ 特殊形态 setter(保留手写) ============
 
     /// 设置 string_enum 的 options(链式)
     pub fn with_options(mut self, options: Vec<String>) -> Self {
         self.options = Some(options);
-        self
-    }
-
-    /// 设置 string 类型的 TextEdit desired_width(链式,单位像素)
-    pub fn with_text_width(mut self, width: f32) -> Self {
-        self.text_width = Some(width);
         self
     }
 
@@ -400,179 +458,37 @@ impl ConfigItem {
         };
         self
     }
-    /// 设置 actions 命令按钮的对齐方式(left/right).链式.默认 right.
-    pub fn with_actions_align(mut self, align: impl Into<String>) -> Self {
-        self.actions_align = Some(align.into());
-        self
-    }
-    /// 设置 description 文字颜色.链式.
-    pub fn with_description_color(mut self, color: impl Into<String>) -> Self {
-        self.description_color = Some(color.into());
-        self
-    }
-    /// 设置 description 字号(pt).链式.
-    pub fn with_description_size(mut self, size: f32) -> Self {
-        self.description_size = Some(size);
-        self
-    }
-    /// 设置 prefix 文本颜色.链式.
-    pub fn with_prefix_color(mut self, color: impl Into<String>) -> Self {
-        self.prefix_color = Some(color.into());
-        self
-    }
-    /// 设置 prefix 文本字号(pt).链式.
-    pub fn with_prefix_size(mut self, size: f32) -> Self {
-        self.prefix_size = Some(size);
-        self
-    }
-    /// 设置 suffix 文本颜色.链式.
-    pub fn with_suffix_color(mut self, color: impl Into<String>) -> Self {
-        self.suffix_color = Some(color.into());
-        self
-    }
-    /// 设置 suffix 文本字号(pt).链式.
-    pub fn with_suffix_size(mut self, size: f32) -> Self {
-        self.suffix_size = Some(size);
-        self
-    }
 
-    // ============ 样式定制链式方法(链式 API 一致,便于 Rust 程序化构造 schema) ============
-
-    /// 设置 label 强调强度("normal" / "strong" / "weak").链式.
-    pub fn with_emphasis(mut self, emphasis: impl Into<String>) -> Self {
-        self.emphasis = Some(emphasis.into());
-        self
-    }
-    /// 设置行左侧色条颜色.链式.
-    pub fn with_accent(mut self, color: impl Into<String>) -> Self {
-        self.accent = Some(color.into());
-        self
-    }
-    /// 设置行左侧色条宽度(像素).链式.
-    pub fn with_accent_width(mut self, width: f32) -> Self {
-        self.accent_width = Some(width);
-        self
-    }
     /// 设置行色条位置(`left` / `right` / `top` / `bottom`).链式.
     pub fn with_accent_position(mut self, position: AccentPosition) -> Self {
         self.accent_position = Some(position);
         self
     }
-    /// 设置 hover 时的行背景色.链式.
-    pub fn with_hover_background(mut self, color: impl Into<String>) -> Self {
-        self.hover_background = Some(color.into());
-        self
-    }
-    /// 设置 hover 时的边框颜色.链式.
-    pub fn with_hover_border_color(mut self, color: impl Into<String>) -> Self {
-        self.hover_border_color = Some(color.into());
-        self
-    }
-    /// 设置行背景色.链式.
-    pub fn with_background(mut self, color: impl Into<String>) -> Self {
-        self.background = Some(color.into());
-        self
-    }
-    /// 设置行边框颜色.链式.
-    pub fn with_border_color(mut self, color: impl Into<String>) -> Self {
-        self.border_color = Some(color.into());
-        self
-    }
-    /// 设置行边框宽度(像素).链式.
-    pub fn with_border_width(mut self, width: f32) -> Self {
-        self.border_width = Some(width);
-        self
-    }
-    /// 设置行圆角半径(像素).链式.
-    pub fn with_radius(mut self, radius: f32) -> Self {
-        self.radius = Some(radius);
-        self
-    }
-    /// 设置行内边距 [left, right, top, bottom].链式.
-    pub fn with_padding(mut self, padding: [i8; 4]) -> Self {
-        self.padding = Some(padding);
-        self
-    }
-    /// 设置行外边距 [top, bottom].链式.
-    pub fn with_margin(mut self, margin: [i8; 2]) -> Self {
-        self.margin = Some(margin);
-        self
-    }
-    /// 设置对齐方式("left" / "center" / "right").链式.
-    pub fn with_align(mut self, align: impl Into<String>) -> Self {
-        self.align = Some(align.into());
-        self
-    }
-    /// 设置宽度策略("fill" / "auto").链式.
-    pub fn with_width(mut self, width: impl Into<String>) -> Self {
-        self.width = Some(width.into());
-        self
-    }
-    /// 设置快速样式预设.链式.
-    pub fn with_preset(mut self, preset: impl Into<String>) -> Self {
-        self.preset = Some(preset.into());
-        self
-    }
-    /// 设置自定义 hover tooltip.链式.空字符串关闭 hover.
-    pub fn with_tooltip(mut self, tooltip: impl Into<String>) -> Self {
-        self.tooltip = Some(tooltip.into());
-        self
-    }
-    /// 设置 disabled 标志.链式.
-    pub fn with_disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-    /// 设置 hidden 标志.链式.
-    pub fn with_hidden(mut self, hidden: bool) -> Self {
-        self.hidden = hidden;
-        self
-    }
+
     /// 设置 show_when 条件.链式.见 [`ConfigItem::show_when`].
     pub fn with_show_when(mut self, spec: crate::schema::ShowWhenSpec) -> Self {
         self.show_when = Some(spec);
         self
     }
-    /// 设置所属分组 key.链式.
-    pub fn with_group(mut self, group: impl Into<String>) -> Self {
-        self.group = Some(group.into());
-        self
-    }
-    /// 设置 description.链式.
-    pub fn with_description(mut self, desc: impl Into<String>) -> Self {
-        self.description = Some(desc.into());
-        self
-    }
-    /// 设置 label 前缀文本.链式.
-    pub fn with_prefix(mut self, prefix: impl Into<String>) -> Self {
-        self.prefix = Some(prefix.into());
-        self
-    }
-    /// 设置 label 后缀文本.链式.
-    pub fn with_suffix(mut self, suffix: impl Into<String>) -> Self {
-        self.suffix = Some(suffix.into());
-        self
-    }
+
     /// 设置 divider 位置.链式.
     pub fn with_divider(mut self, divider: DividerKind) -> Self {
         self.divider = Some(divider);
         self
     }
-    /// 设置 divider 视觉样式(solid/dashed/thick/double/dotted).链式.
-    pub fn with_divider_style(mut self, style: impl Into<String>) -> Self {
-        self.divider_style = Some(style.into());
+
+    /// 设置行内边距 [left, right, top, bottom].链式.
+    pub fn with_padding(mut self, padding: [i8; 4]) -> Self {
+        self.padding = Some(padding);
         self
     }
-    /// 设置 divider 像素宽度.链式.
-    pub fn with_divider_width(mut self, width: f32) -> Self {
-        self.divider_width = Some(width);
+
+    /// 设置行外边距 [top, bottom].链式.
+    pub fn with_margin(mut self, margin: [i8; 2]) -> Self {
+        self.margin = Some(margin);
         self
     }
-    /// 设置 divider 颜色.链式.
-    pub fn with_divider_color(mut self, color: impl Into<String>) -> Self {
-        self.divider_color = Some(color.into());
-        self
-    }
+
     /// 设置数字字段最小值.链式.
     pub fn with_min(mut self, min: f64) -> Self {
         self.min = Some(min);
@@ -588,30 +504,15 @@ impl ConfigItem {
         self.step = Some(step);
         self
     }
-    /// 设置数字字段的 UI 显示格式(hex / bytes / si_bytes /
-    /// duration_seconds / duration_ms / percentage / seconds / raw).链式.
-    pub fn with_format(mut self, format: impl Into<String>) -> Self {
-        self.format = Some(format.into());
+
+    /// 设置 disabled 标志.链式.
+    pub fn with_disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
-    /// 设置数字字段的 UI 控件类型(drag / slider / stepper).链式.
-    pub fn with_number_widget(mut self, kind: impl Into<String>) -> Self {
-        self.number_widget = Some(kind.into());
-        self
-    }
-    /// 设置 string 字段 hint_text.链式.
-    pub fn with_placeholder(mut self, placeholder: impl Into<String>) -> Self {
-        self.placeholder = Some(placeholder.into());
-        self
-    }
-    /// 设置 string 字段格式正则提示.链式.
-    pub fn with_pattern(mut self, pattern: impl Into<String>) -> Self {
-        self.pattern = Some(pattern.into());
-        self
-    }
-    /// 设置 string_enum 控件样式.链式.
-    pub fn with_choices_style(mut self, style: impl Into<String>) -> Self {
-        self.choices_style = Some(style.into());
+    /// 设置 hidden 标志.链式.
+    pub fn with_hidden(mut self, hidden: bool) -> Self {
+        self.hidden = hidden;
         self
     }
     /// 设置 label 多行模式.链式.
@@ -791,37 +692,22 @@ impl ConfigGroup {
         self.collapsible = collapsible;
         self
     }
-    /// 设置空 group 的占位提示文本.链式.
-    /// 仅当 `items.len() == 0` 时渲染;空字符串 / None 不显示.
-    pub fn with_empty_message(mut self, msg: impl Into<String>) -> Self {
-        self.empty_message = Some(msg.into());
-        self
-    }
-    /// 设置 description.链式.
-    pub fn with_description(mut self, description: impl Into<String>) -> Self {
-        self.description = Some(description.into());
-        self
-    }
-    /// 设置容器背景色.链式.
-    pub fn with_background(mut self, color: impl Into<String>) -> Self {
-        self.background = Some(color.into());
-        self
-    }
-    /// 设置容器边框颜色.链式.
-    pub fn with_border_color(mut self, color: impl Into<String>) -> Self {
-        self.border_color = Some(color.into());
-        self
-    }
-    /// 设置容器边框宽度.链式.
-    pub fn with_border_width(mut self, width: f32) -> Self {
-        self.border_width = Some(width);
-        self
-    }
-    /// 设置容器圆角.链式.
-    pub fn with_radius(mut self, radius: f32) -> Self {
-        self.radius = Some(radius);
-        self
-    }
+
+    impl_with_option_string!(
+        empty_message => with_empty_message,
+        description => with_description,
+        background => with_background,
+        border_color => with_border_color,
+        preset => with_preset,
+        accent => with_accent,
+    );
+
+    impl_with_option_f32!(
+        border_width => with_border_width,
+        radius => with_radius,
+        accent_width => with_accent_width,
+    );
+
     /// 设置容器 padding.链式.
     pub fn with_padding(mut self, padding: [i8; 4]) -> Self {
         self.padding = Some(padding);
@@ -830,21 +716,6 @@ impl ConfigGroup {
     /// 设置容器 margin.链式.
     pub fn with_margin(mut self, margin: [i8; 2]) -> Self {
         self.margin = Some(margin);
-        self
-    }
-    /// 设置容器 preset.链式.
-    pub fn with_preset(mut self, preset: impl Into<String>) -> Self {
-        self.preset = Some(preset.into());
-        self
-    }
-    /// 设置容器 accent 色条颜色.链式.
-    pub fn with_accent(mut self, color: impl Into<String>) -> Self {
-        self.accent = Some(color.into());
-        self
-    }
-    /// 设置容器 accent 色条宽度.链式.
-    pub fn with_accent_width(mut self, width: f32) -> Self {
-        self.accent_width = Some(width);
         self
     }
 
