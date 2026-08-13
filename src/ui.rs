@@ -95,16 +95,24 @@ pub fn render_item(
     //
     // 关键实现细节:
     // - egui 的 `Layout::left_to_right` 主轴是水平,Align 控制垂直,不能直接用它
-    //   控制"整行的水平位置".正确做法是用 vertical layout (`top_down`) +
-    //   水平 `Align` 包住整个 row(色条 + body).
-    // - `ui.with_layout(outer_layout, ...)` 不能直接生效 — 闭包内的 ui.horizontal
-    //   仍然从 cursor.left 开始,widget 不重排.必须用 `allocate_ui_with_layout` 创建
-    //   子 ui,horizontal widget 在子 vertical ui 中才能被 cross_align 居中/靠左/靠右.
-    // 见 src/ui.rs::layout_for_align.
+    //   控制"整行的水平位置".
+    // - **`Layout::top_down(Align::Center)` 在 parent vertical layout 中也不能让
+    //   horizontal 子项真正居中**:egui 的 `Layout::left_to_right` 在主轴上
+    //   **写死用 `Align::LEFT`**(egui layout.rs:617),子 ui 内 horizontal widget
+    //   永远从 max_rect.left 开始;加之 `allocate_ui_with_layout(desired=(0,0), ...)`
+    //   在 parent `top_down(Align::Min)` 中算出的 child_rect 是 0-width 钉在左侧,
+    //   没有"可居中的空间".
+    // - 正确做法:
+    //   - **fill** 模式:row 撑满父容器宽度,horizontal widget 占满 avail,
+    //     视觉上"看起来"居中(虽然内部 widget 仍左对齐,因为没有空白所以看不出来).
+    //     用 `allocate_ui_with_layout(available_width, top_down(Align::Center), ...)`
+    //   - **auto** 模式:必须 **two-pass**:先用 sizing_pass 测量 row 实际宽度,
+    //     再用 `scope_builder` + `Rect::from_min_size` 把 row 放在 **真正的居中位置**
+    //     (align=center: center - measured_w/2;align=right: right - measured_w).
+    //     see also egui 0.35 ui_builder.rs:146 (sizing_pass).
     //
-    // width_strategy:
-    // - Fill(默认) → row 撑满父容器宽度(desired_size.x = available_width)
-    // - Auto → row 收缩到内容宽度(desired_size.x = 0 + shrink_width_to_current)
+    // measure pass 用 cloned state,避免测量副作用污染真实 state
+    // (TextEdit 在 sizing_pass 下可能改 caret state,但 cloned state 不影响真实 state).
     let outer_layout = layout_for_align(align);
     let is_auto = matches!(width_strategy, WidthStrategy::Auto);
 
@@ -118,64 +126,104 @@ pub fn render_item(
         with_size(content_ui, effective_size, |ui| {
             use crate::schema::AccentPosition;
             let accent_pos = v.accent_position;
-            // desired_size.y = 0 让 vertical inner 高度由内容决定(避免色条撑爆).
-            // desired_size.x 控制 row 宽度:fill → available_width;auto → 0 + shrink.
-            let desired_w = if is_auto {
-                0.0
-            } else {
-                ui.available_width()
-            };
-            ui.allocate_ui_with_layout(
-                Vec2::new(desired_w, 0.0),
-                outer_layout,
-                |ui| {
-                    match accent_pos {
-                        AccentPosition::Left | AccentPosition::Right => {
+
+            // 提取 row 渲染闭包:measure + real 两遍共用,保证测量和实际渲染
+            // 完全一致(同一份 widget + spacing + 顺序).
+            let render_row = |ui: &mut Ui, state: &mut AppState, undo: &mut UndoStack| {
+                match accent_pos {
+                    AccentPosition::Left | AccentPosition::Right => {
+                        ui.horizontal(|ui| {
+                            if accent_pos == AccentPosition::Left {
+                                render_accent_bar(ui, accent_color, accent_width, false);
+                            }
+                            render_item_body(
+                                ui,
+                                state,
+                                undo,
+                                item,
+                                label_color_fallback,
+                                v,
+                            );
+                            if accent_pos == AccentPosition::Right {
+                                render_accent_bar(ui, accent_color, accent_width, false);
+                            }
+                        });
+                    }
+                    AccentPosition::Top | AccentPosition::Bottom => {
+                        ui.vertical(|ui| {
+                            if accent_pos == AccentPosition::Top {
+                                render_accent_bar(ui, accent_color, accent_width, true);
+                            }
                             ui.horizontal(|ui| {
-                                if accent_pos == AccentPosition::Left {
-                                    render_accent_bar(ui, accent_color, accent_width, false);
-                                }
                                 render_item_body(
                                     ui,
                                     state,
-                                    undo_stack,
+                                    undo,
                                     item,
                                     label_color_fallback,
                                     v,
                                 );
-                                if accent_pos == AccentPosition::Right {
-                                    render_accent_bar(ui, accent_color, accent_width, false);
-                                }
                             });
-                        }
-                        AccentPosition::Top | AccentPosition::Bottom => {
-                            ui.vertical(|ui| {
-                                if accent_pos == AccentPosition::Top {
-                                    render_accent_bar(ui, accent_color, accent_width, true);
-                                }
-                                ui.horizontal(|ui| {
-                                    render_item_body(
-                                        ui,
-                                        state,
-                                        undo_stack,
-                                        item,
-                                        label_color_fallback,
-                                        v,
-                                    );
-                                });
-                                if accent_pos == AccentPosition::Bottom {
-                                    render_accent_bar(ui, accent_color, accent_width, true);
-                                }
-                            });
-                        }
+                            if accent_pos == AccentPosition::Bottom {
+                                render_accent_bar(ui, accent_color, accent_width, true);
+                            }
+                        });
                     }
-                    if is_auto {
-                        // 让 inner ui 的 max 宽度收到当前内容宽度,保证 outer
-                        // top_down(Align::Center/Max) 能正确计算居中/靠右位置.
-                        ui.shrink_width_to_current();
+                }
+            };
+
+            if is_auto {
+                // ---- Two-pass:auto 模式必须 measure + place ----
+                // Pass 1: sizing_pass 测 row 宽度.
+                // 用 cloned state 防止 TextEdit 等 widget 在 sizing_pass 下改 caret
+                // state 污染真实 state.
+                let measured_w = {
+                    let mut measure_state = state.clone();
+                    let mut measure_undo = UndoStack::new();
+                    let mut measure_ui = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(ui.available_rect_before_wrap())
+                            .sizing_pass(),
+                    );
+                    render_row(&mut measure_ui, &mut measure_state, &mut measure_undo);
+                    measure_ui.min_rect().width()
+                };
+
+                // Pass 2: 按 align 计算目标 x,在 row_rect 内实际渲染.
+                let avail = ui.available_rect_before_wrap();
+                let target_x = match align {
+                    AlignKind::Left => avail.left(),
+                    AlignKind::Center => {
+                        0.5 * (avail.left() + avail.right()) - 0.5 * measured_w
                     }
-                },
-            );
+                    AlignKind::Right => avail.right() - measured_w,
+                };
+                // 用 ui.cursor().top() 作为起点,高度由内容决定(INFINITY 让 egui
+                // 自然按 row 内容高度扩展,不会算出负 height).
+                let row_top = ui.cursor().top();
+                let row_rect = egui::Rect::from_min_size(
+                    egui::Pos2::new(target_x, row_top),
+                    egui::Vec2::new(measured_w, f32::INFINITY),
+                );
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(row_rect)
+                        .layout(egui::Layout::left_to_right(egui::Align::Min)),
+                    |ui| {
+                        render_row(ui, state, undo_stack);
+                    },
+                );
+            } else {
+                // ---- Fill:保留旧路径 ----
+                // horizontal widget 占满 avail 看起来"居中"(实际是左对齐但无空白).
+                ui.allocate_ui_with_layout(
+                    Vec2::new(ui.available_width(), 0.0),
+                    outer_layout,
+                    |ui| {
+                        render_row(ui, state, undo_stack);
+                    },
+                );
+            }
             // 控件下方 description(若设置).放 frame 内让背景色覆盖到 description 行.
             render_description(ui, item);
         });
