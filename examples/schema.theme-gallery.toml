@@ -55,7 +55,7 @@ type = "boolean"
 default = true
 preset = "card"
 
-# ---- preset = "flat" :无背景无边框,只画控件本身 ----
+# ---- preset = "flat" :无背景无边框,只画控件本身(紧凑 padding 隔开相邻项) ----
 [[groups.items]]
 key = "preset.flat"
 label = "flat"
@@ -63,7 +63,8 @@ type = "boolean"
 default = false
 preset = "flat"
 
-# ---- preset = "underlined" :透明背景 + 底边线 ----
+# ---- preset = "underlined" :透明背景 + 仅底边线(egui Frame::stroke 只能画四边,
+# 渲染层关掉 frame.stroke 后用 Painter::hline 单独画一条) ----
 [[groups.items]]
 key = "preset.underlined"
 label = "underlined"
@@ -71,7 +72,7 @@ type = "boolean"
 default = false
 preset = "underlined"
 
-# ---- preset = "bordered" :透明背景 + 描边(锐利边框)----
+# ---- preset = "bordered" :透明背景 + 1px 锐利边框(无圆角,与 card 的 radius=4 形成"硬 vs 软"对照) ----
 [[groups.items]]
 key = "preset.bordered"
 label = "bordered"
@@ -79,7 +80,7 @@ type = "boolean"
 default = false
 preset = "bordered"
 
-# ---- preset = "minimal" :纯文字,无任何装饰 ----
+# ---- preset = "minimal" :纯文字,无 padding 无边框,只隔开 1px 让相邻项不粘连 ----
 [[groups.items]]
 key = "preset.minimal"
 label = "minimal"
@@ -87,14 +88,15 @@ type = "boolean"
 default = false
 preset = "minimal"
 
-# ---- preset = "ghost" :透明背景 + 仅 hover 时高亮(适合按钮)----
+# ---- preset = "ghost" :默认完全透明,鼠标悬停时自动注入主题 hovered.bg_fill,
+# 无需显式配 hover_background 也能看到反馈(适合按钮 / 次要操作) ----
 [[groups.items]]
 key = "preset.ghost"
 label = "ghost"
 type = "boolean"
 default = false
 preset = "ghost"
-description = "默认透明;鼠标悬停才显现."
+description = "默认透明;悬停时显现(主题 hover 背景)."
 
 # ---- preset = "accented" :浅色卡片 + 左侧重点色条(一键式重点)----
 [[groups.items]]

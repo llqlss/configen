@@ -763,6 +763,10 @@ impl ConfigGroup {
             "underlined" => PresetKind::Underlined,
             "bordered" => PresetKind::Bordered,
             "minimal" => PresetKind::Minimal,
+            "ghost" => PresetKind::Ghost,
+            "pill" => PresetKind::Pill,
+            "outlined" => PresetKind::Outlined,
+            "accented" => PresetKind::Accented,
             _ => PresetKind::None,
         }
     }

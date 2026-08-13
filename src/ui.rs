@@ -90,12 +90,23 @@ pub fn render_item(
     };
     let frame = frame.outer_margin(outer);
 
-    // width_strategy: "auto" 用 Senwind::shrink 收缩;fill(默认) 走 egui 默认.
-    if matches!(width_strategy, WidthStrategy::Auto) {
-        // 不强占满,让 frame 自然收缩.
-        // egui 0.35 没有直接的 shrink API,但内层 ui.horizontal 不会强制 fill.
-        // 这里无需额外 API,只要不在 frame.show 里 ui.set_width 即可.
-    }
+    // align / width 决定整行(同一行内所有 widget,包含色条 + body)在父容器
+    // 内的水平位置和宽度.
+    //
+    // 关键实现细节:
+    // - egui 的 `Layout::left_to_right` 主轴是水平,Align 控制垂直,不能直接用它
+    //   控制"整行的水平位置".正确做法是用 vertical layout (`top_down`) +
+    //   水平 `Align` 包住整个 row(色条 + body).
+    // - `ui.with_layout(outer_layout, ...)` 不能直接生效 — 闭包内的 ui.horizontal
+    //   仍然从 cursor.left 开始,widget 不重排.必须用 `allocate_ui_with_layout` 创建
+    //   子 ui,horizontal widget 在子 vertical ui 中才能被 cross_align 居中/靠左/靠右.
+    // 见 src/ui.rs::layout_for_align.
+    //
+    // width_strategy:
+    // - Fill(默认) → row 撑满父容器宽度(desired_size.x = available_width)
+    // - Auto → row 收缩到内容宽度(desired_size.x = 0 + shrink_width_to_current)
+    let outer_layout = layout_for_align(align);
+    let is_auto = matches!(width_strategy, WidthStrategy::Auto);
 
     // 用 Frame::begin / Frame::end 而不是 Frame::show,以便在 content_ui
     // 闭包内根据 hover 状态动态修改 frame.fill / frame.stroke,这样 hover 时的
@@ -105,38 +116,66 @@ pub fn render_item(
     {
         let content_ui = &mut prepared.content_ui;
         with_size(content_ui, effective_size, |ui| {
-            // accent_position: Left / Right 用 horizontal layout;
-            // Top / Bottom 用 vertical layout(让色条占满宽度).
             use crate::schema::AccentPosition;
             let accent_pos = v.accent_position;
-            match accent_pos {
-                AccentPosition::Left | AccentPosition::Right => {
-                    ui.horizontal(|ui| {
-                        if accent_pos == AccentPosition::Left {
-                            render_accent_bar(ui, accent_color, accent_width, false);
+            // desired_size.y = 0 让 vertical inner 高度由内容决定(避免色条撑爆).
+            // desired_size.x 控制 row 宽度:fill → available_width;auto → 0 + shrink.
+            let desired_w = if is_auto {
+                0.0
+            } else {
+                ui.available_width()
+            };
+            ui.allocate_ui_with_layout(
+                Vec2::new(desired_w, 0.0),
+                outer_layout,
+                |ui| {
+                    match accent_pos {
+                        AccentPosition::Left | AccentPosition::Right => {
+                            ui.horizontal(|ui| {
+                                if accent_pos == AccentPosition::Left {
+                                    render_accent_bar(ui, accent_color, accent_width, false);
+                                }
+                                render_item_body(
+                                    ui,
+                                    state,
+                                    undo_stack,
+                                    item,
+                                    label_color_fallback,
+                                    v,
+                                );
+                                if accent_pos == AccentPosition::Right {
+                                    render_accent_bar(ui, accent_color, accent_width, false);
+                                }
+                            });
                         }
-                        render_with_align(ui, align, |ui| {
-                            render_item_body(ui, state, undo_stack, item, label_color_fallback, v);
-                        });
-                        if accent_pos == AccentPosition::Right {
-                            render_accent_bar(ui, accent_color, accent_width, false);
+                        AccentPosition::Top | AccentPosition::Bottom => {
+                            ui.vertical(|ui| {
+                                if accent_pos == AccentPosition::Top {
+                                    render_accent_bar(ui, accent_color, accent_width, true);
+                                }
+                                ui.horizontal(|ui| {
+                                    render_item_body(
+                                        ui,
+                                        state,
+                                        undo_stack,
+                                        item,
+                                        label_color_fallback,
+                                        v,
+                                    );
+                                });
+                                if accent_pos == AccentPosition::Bottom {
+                                    render_accent_bar(ui, accent_color, accent_width, true);
+                                }
+                            });
                         }
-                    });
-                }
-                AccentPosition::Top | AccentPosition::Bottom => {
-                    ui.vertical(|ui| {
-                        if accent_pos == AccentPosition::Top {
-                            render_accent_bar(ui, accent_color, accent_width, true);
-                        }
-                        render_with_align(ui, align, |ui| {
-                            render_item_body(ui, state, undo_stack, item, label_color_fallback, v);
-                        });
-                        if accent_pos == AccentPosition::Bottom {
-                            render_accent_bar(ui, accent_color, accent_width, true);
-                        }
-                    });
-                }
-            }
+                    }
+                    if is_auto {
+                        // 让 inner ui 的 max 宽度收到当前内容宽度,保证 outer
+                        // top_down(Align::Center/Max) 能正确计算居中/靠右位置.
+                        ui.shrink_width_to_current();
+                    }
+                },
+            );
             // 控件下方 description(若设置).放 frame 内让背景色覆盖到 description 行.
             render_description(ui, item);
         });
@@ -146,22 +185,58 @@ pub fn render_item(
     // 切换 frame 自身的 fill / stroke(在 frame.end() 绘制前),这样背景色和
     // 边框色会作为 frame 的一部分被绘制,而不会覆盖在控件(label/checkbox 等)之上.
     // 这也修复了 BUG1:之前用 painter_at 在 frame 之外画 rect 覆盖了所有内部控件.
+    //
+    // ghost preset:无 hover_background 时也自动注入 hovered.bg_fill,
+    // 实现"默认透明,鼠标悬停才显现"的预设语义(用户无需额外配 hover_background).
+    //
+    // 边框 hover 只对 BorderSides::All 生效:Bottom / None 的 stroke 已被关掉,
+    // 若再覆盖会突然出现四边.underlined 的 hover 边框色由下方的 bottom-hline
+    // 路径处理.
     let frame_response = prepared.allocate_space(ui);
-    if frame_response.hovered() {
+    let content_rect = frame_response.rect;
+    let is_hovered = frame_response.hovered();
+    if is_hovered {
         if let Some(bg) = v.hover_background_color {
             prepared.frame.fill = bg;
+        } else if matches!(v.preset, crate::schema::PresetKind::Ghost) {
+            prepared.frame.fill = ui.visuals().widgets.hovered.bg_fill;
         }
-        if let Some(border) = v.hover_border_color {
-            let hover_w = if prepared.frame.stroke.width > 0.0 {
-                prepared.frame.stroke.width
-            } else {
-                1.0
-            };
-            prepared.frame.stroke = Stroke::new(hover_w, border);
+        if resolved.border_sides == crate::schema::BorderSides::All {
+            if let Some(border) = v.hover_border_color {
+                let hover_w = if prepared.frame.stroke.width > 0.0 {
+                    prepared.frame.stroke.width
+                } else {
+                    1.0
+                };
+                prepared.frame.stroke = Stroke::new(hover_w, border);
+            }
         }
     }
     // paint 必须在 allocate_space 之后才能正确绘制 frame 背景.
     prepared.paint(ui);
+
+    // ---- 底边线 (underlined preset):egui 的 Frame::stroke 只能画四边,
+    // "只画底边"通过这里关掉 frame.stroke 后单独用 hline 画一条.
+    // 颜色:用户 hover 时取 hover_border_color,否则取 border_color,否则 fallback 灰.
+    if resolved.border_sides == crate::schema::BorderSides::Bottom {
+        let color = if is_hovered && v.hover_border_color.is_some() {
+            v.hover_border_color.unwrap()
+        } else {
+            resolved
+                .border_color
+                .unwrap_or_else(|| egui::Color32::from_rgb(200, 200, 200))
+        };
+        let stroke = Stroke::new(resolved.border_width, color);
+        let [pl, pr, _pt, pb] = resolved.padding;
+        // frame 的外缘在 content_rect 上下各加 inner_margin.
+        let pl = pl as f32;
+        let pr = pr as f32;
+        let pb = pb as f32;
+        let x_start = content_rect.left() - pl;
+        let x_end = content_rect.right() + pr;
+        let y = content_rect.bottom() + pb;
+        ui.painter().hline(x_start..=x_end, y, stroke);
+    }
 
     // divider=Above:在 frame 上方画一条分隔线.
     // 在 frame paint 之后画,这样分隔线不会和 frame 的背景/边框重叠.
@@ -229,29 +304,41 @@ fn render_accent_bar(ui: &mut Ui, color: Option<egui::Color32>, width: f32, hori
         let needed = Vec2::new(ui.available_width(), width);
         let (rect, _) = ui.allocate_exact_size(needed, egui::Sense::hover());
         ui.painter().rect_filled(rect, 0.0, color);
-        ui.add_space(2.0);
+        // 不要 add_space:horizontal layout 已经有 item_spacing 在兄弟元素之间
+        // 自动插入,额外的 add_space 会让 top/bottom 不对称(top 色条上方多了 2px,
+        // bottom 色条下方多了 2px,而 body 行的 item_spacing 是同一对值).
     } else {
         // 竖条:宽度固定为 width,高度撑满父容器.
         let needed = Vec2::new(width, ui.available_height());
         let (rect, _) = ui.allocate_exact_size(needed, egui::Sense::hover());
         ui.painter().rect_filled(rect, 0.0, color);
-        ui.add_space(6.0);
+        // 不要 add_space:让 horizontal item_spacing 统一控制左右间距(对称).
     }
 }
 
 /// 把 [`ConfigItem`] 的样式字段展开为 [`Frame`].
-/// background / border_color / border_width / radius / padding 由 [`resolve_item_style`] 算出.
+/// background / border_color / border_width / border_sides / radius / padding 由 [`resolve_item_style`] 算出.
+///
+/// 关键:用 `Frame::new()` 而不是 `Frame::group()`,因为后者会继承 egui 主题的
+/// 默认 1px 灰 stroke(`visuals.widgets.noninteractive.bg_stroke`),导致
+/// `border_width == 0.0` 的 preset(flat / minimal / ghost 等)仍然画出边框.
+/// 我们这里显式控制 stroke:`All` → 画四边;`Bottom` / `None` → 关掉 stroke,
+/// 由 `render_item` 单独画底边线.
 fn build_item_frame(item: &ConfigItem, resolved: ItemResolvedStyle) -> Frame {
-    let mut frame = Frame::group(&egui::Style::default());
+    let _ = item;
+    let mut frame = Frame::new();
     if let Some(bg) = resolved.background {
         frame = frame.fill(bg);
     }
-    if resolved.border_width > 0.0 {
+    if resolved.border_sides == crate::schema::BorderSides::All && resolved.border_width > 0.0 {
         let color = resolved.border_color.unwrap_or_else(|| {
             // 边框未指定颜色时用主题的 widgets.inactive.bg_stroke(灰)
             egui::Color32::from_rgb(200, 200, 200)
         });
         frame = frame.stroke(Stroke::new(resolved.border_width, color));
+    } else {
+        // All 以外(Bottom / None)都关掉 stroke.底边线由 render_item 在 paint 之后画.
+        frame = frame.stroke(Stroke::NONE);
     }
     if resolved.radius > 0.0 {
         frame = frame.corner_radius(resolved.radius);
@@ -265,23 +352,20 @@ fn build_item_frame(item: &ConfigItem, resolved: ItemResolvedStyle) -> Frame {
             bottom: pb,
         });
     }
-    let _ = item; // 暂时未用;扩展时按 item.emphasis 等加颜色微调.
     frame
 }
 
-/// 用 [`egui::Ui::with_layout`] 在闭包内设置水平对齐方式.
-/// 整行作为一个整体放到 Left/Center/Right 容器里.
-fn render_with_align<R>(
-    ui: &mut Ui,
-    align: AlignKind,
-    f: impl FnOnce(&mut Ui) -> R,
-) -> egui::InnerResponse<R> {
-    let layout = match align {
-        AlignKind::Left => Layout::left_to_right(Align::Min),
-        AlignKind::Center => Layout::left_to_right(Align::Center),
-        AlignKind::Right => Layout::left_to_right(Align::Max),
-    };
-    ui.with_layout(layout, f)
+/// 根据 `align` 算出 body 渲染用的 outer layout.
+///
+/// 关键陷阱:egui 的 `Layout::left_to_right` 主轴是**水平方向**,所以
+/// `Align` 控制的是**垂直方向**(交叉轴)对齐.想控制"整行内容的水平位置",
+/// 必须用 vertical layout (`top_down`),让水平 `Align` 作用在 cross_align 上.
+fn layout_for_align(align: AlignKind) -> Layout {
+    match align {
+        AlignKind::Left => Layout::top_down(Align::Min),
+        AlignKind::Center => Layout::top_down(Align::Center),
+        AlignKind::Right => Layout::top_down(Align::Max),
+    }
 }
 
 /// 渲染一个 [`ConfigGroup`]:CollapsingHeader 包裹的子项集合.
@@ -433,15 +517,19 @@ fn render_group_items(
 }
 
 fn build_group_frame(resolved: ItemResolvedStyle) -> Frame {
-    let mut frame = Frame::group(&egui::Style::default());
+    let mut frame = Frame::new();
     if let Some(bg) = resolved.background {
         frame = frame.fill(bg);
     }
-    if resolved.border_width > 0.0 {
+    if resolved.border_sides == crate::schema::BorderSides::All && resolved.border_width > 0.0 {
         let color = resolved
             .border_color
             .unwrap_or_else(|| egui::Color32::from_rgb(200, 200, 200));
         frame = frame.stroke(Stroke::new(resolved.border_width, color));
+    } else {
+        // 见 build_item_frame 的注释:All 以外的 border_sides 必须显式
+        // 关掉 stroke,否则 egui 主题默认 1px 灰边会漏出来.
+        frame = frame.stroke(Stroke::NONE);
     }
     if resolved.radius > 0.0 {
         frame = frame.corner_radius(resolved.radius);

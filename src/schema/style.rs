@@ -19,6 +19,21 @@ use super::{
 // 这样既支持"preset + 微调",也支持"完全不用 preset、只写细粒度属性".
 // =============================================================================
 
+/// 边框画在哪些边.egui 的 `Frame::stroke` 只能画 4 边,无法只画某一侧,
+/// 所以"只画底边线"等场景需要显式声明 `Bottom` 并在 UI 层单独画 hline.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BorderSides {
+    /// 四边全画(`Frame::stroke` 默认).
+    #[default]
+    All,
+    /// 仅底边.渲染时关闭 `Frame::stroke`,在 `Frame::paint` 之后用
+    /// `Painter::hline` 在 frame 外缘下方画一条线.
+    Bottom,
+    /// 完全不画.与 `border_width == 0.0` 等价,但语义更明确(避免 egui
+    /// `Frame::group` 的默认 stroke 漏出来).
+    None,
+}
+
 /// 解析后的样式中间表示:preset 展开 + 字段级覆盖前的"默认值".
 /// UI 层把 `ItemResolvedStyle::from_preset(p)` 与 `ConfigItem` 字段做合并.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -26,6 +41,9 @@ pub struct ItemResolvedStyle {
     pub background: Option<egui::Color32>,
     pub border_color: Option<egui::Color32>,
     pub border_width: f32,
+    /// 边框绘制位置(`All` / `Bottom` / `None`).`None` 是显式 no-border,
+    /// 防止 `Frame::group` 的默认 stroke 漏出.
+    pub border_sides: BorderSides,
     pub radius: f32,
     pub padding: [i8; 4],
     pub margin: [i8; 2],
@@ -40,76 +58,91 @@ impl ItemResolvedStyle {
                 background: None,
                 border_color: None,
                 border_width: DEFAULT_PRESET_BORDER_WIDTH,
+                border_sides: BorderSides::All,
                 radius: DEFAULT_PRESET_RADIUS,
                 padding: [12, 8, 12, 8],
                 margin: [4, 4],
             },
+            // flat:无背景 / 无边框 / 紧凑 padding.
+            // border_sides=None 显式告诉 UI 层不要画任何 stroke(避免
+            // `Frame::group` 的默认 1px 灰边漏出来).
             PresetKind::Flat => Self {
                 background: None,
                 border_color: None,
                 border_width: 0.0,
+                border_sides: BorderSides::None,
                 radius: 0.0,
-                padding: [8, 4, 8, 4],
-                margin: [0, 0],
+                padding: [6, 4, 6, 4],
+                margin: [2, 2],
             },
+            // underlined:仅画底边线.渲染层关掉 frame.stroke,在 paint 之后
+            // 用 Painter::hline 在 frame 外缘下方单独画一条线.
             PresetKind::Underlined => Self {
                 background: None,
                 border_color: None,
                 border_width: DEFAULT_PRESET_BORDER_WIDTH,
+                border_sides: BorderSides::Bottom,
                 radius: 0.0,
-                padding: [0, 0, 4, 0],
-                margin: [2, 6],
+                padding: [2, 0, 6, 0],
+                margin: [4, 6],
             },
+            // bordered:1px 锐利边框(无圆角).与 card(radius=4)形成"硬 vs 软"对照.
             PresetKind::Bordered => Self {
                 background: None,
                 border_color: None,
                 border_width: DEFAULT_PRESET_BORDER_WIDTH,
-                radius: DEFAULT_PRESET_RADIUS,
+                border_sides: BorderSides::All,
+                radius: 0.0,
                 padding: [8, 4, 8, 4],
                 margin: [2, 2],
             },
+            // minimal:纯文字,无任何装饰(连 padding 都不要,只有 1px margin 隔开相邻项).
             PresetKind::Minimal => Self {
                 background: None,
                 border_color: None,
                 border_width: 0.0,
-                radius: 0.0,
-                padding: [0, 0, 0, 0],
-                margin: [2, 2],
-            },
-            // 幽灵:无背景无边框,只在垂直方向给点间距.适合"提示行 / 占位项".
-            PresetKind::Ghost => Self {
-                background: None,
-                border_color: None,
-                border_width: 0.0,
+                border_sides: BorderSides::None,
                 radius: 0.0,
                 padding: [0, 0, 0, 0],
                 margin: [1, 1],
             },
-            // 胶囊:大圆角 + 较宽 padding.适合"开关 / 单选"类视觉.
+            // ghost:完全透明 + 1px margin.hover 时的背景由 UI 层自动注入
+            // 主题的 hovered.bg_fill(用户不需显式配 hover_background 也能看到反馈).
+            PresetKind::Ghost => Self {
+                background: None,
+                border_color: None,
+                border_width: 0.0,
+                border_sides: BorderSides::None,
+                radius: 0.0,
+                padding: [2, 4, 2, 4],
+                margin: [0, 0],
+            },
+            // pill:大圆角胶囊(适合开关 / 单选).
             PresetKind::Pill => Self {
                 background: None,
                 border_color: None,
                 border_width: 0.0,
+                border_sides: BorderSides::None,
                 radius: 12.0,
                 padding: [12, 8, 12, 8],
                 margin: [4, 4],
             },
-            // 粗边框:2px 边框 + 圆角 4.比 bordered 更厚重.
+            // outlined:2px 粗边框 + radius 4.比 bordered 更厚重.
             PresetKind::Outlined => Self {
                 background: None,
                 border_color: None,
                 border_width: 2.0,
+                border_sides: BorderSides::All,
                 radius: 4.0,
                 padding: [10, 6, 10, 6],
                 margin: [2, 2],
             },
-            // "重点卡片":浅橙底色 + 圆角 4 + 较宽 padding,搭配 `accent` 字段形成视觉强调.
-            // 仅容器样式(背景+圆角+padding+margin);色条仍由用户显式 `accent` 提供,
-            // 避免隐式给颜色带来"不知道颜色从哪来"的困惑.
+            // accented:浅橙底 + 圆角 + 较宽 padding.色条由用户显式 accent 提供.
             PresetKind::Accented => Self {
                 background: Some(egui::Color32::from_rgb(255, 250, 236)),
                 border_color: None,
                 border_width: 0.0,
+                border_sides: BorderSides::None,
                 radius: 4.0,
                 padding: [12, 8, 12, 8],
                 margin: [6, 6],
