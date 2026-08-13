@@ -21,6 +21,10 @@
 
 title = "样式画廊 — Configen 视觉参考"
 
+[window]
+width = 1000
+height = 800
+
 [output]
 format = "json"
 path = "~/.config/configen/theme-gallery.json"
@@ -44,7 +48,7 @@ label = "7 种 preset"
 description = "card / flat / underlined / bordered / minimal / ghost / accented"
 default_open = true
 collapsible = true
-preset = "minimal"                                  # group 容器本身用最简样式
+preset = "minimal"                                                               # group 容器本身用最简样式
 margin = [4, 4]
 
 # ---- preset = "card" :浅色卡片背景 + 边框 + 圆角 ----
@@ -283,7 +287,7 @@ type = "boolean"
 default = false
 preset = "card"
 background = "#F8F8F8"
-hover_background = "#FFE4B5"                         # 比上面的更明显的橙色
+hover_background = "#FFE4B5"   # 比上面的更明显的橙色
 hover_border_color = "#FF8C00"
 border_width = 1.0
 border_color = "#E0E0E0"
@@ -365,11 +369,19 @@ margin = [4, 4]
 
 [[groups.items]]
 key = "layout.left_fill"
+label = "左对齐 + 仅占内容"
+type = "boolean"
+default = true
+align = "left"
+width = "auto"
+
+[[groups.items]]
+key = "layout.left_fill"
 label = "左对齐 + 占满"
 type = "boolean"
 default = true
 align = "left"
-width = "fill"                                       # 默认:占满可用空间
+width = "fill"           # 默认:占满可用空间
 
 [[groups.items]]
 key = "layout.center_auto"
@@ -377,7 +389,23 @@ label = "居中 + 仅占内容"
 type = "boolean"
 default = false
 align = "center"
-width = "auto"                                       # 仅占实际内容宽度
+width = "auto"             # 仅占实际内容宽度
+
+[[groups.items]]
+key = "layout.center_auto"
+label = "居中 + 占满"
+type = "boolean"
+default = false
+align = "center"
+width = "fill"
+
+[[groups.items]]
+key = "layout.right_fill"
+label = "右对齐 + 仅占内容"
+type = "boolean"
+default = false
+align = "right"
+width = "auto"
 
 [[groups.items]]
 key = "layout.right_fill"

@@ -175,6 +175,14 @@ pub fn render_item(
             if is_auto {
                 // ---- Two-pass:auto 模式必须 measure + place ----
                 // Pass 1: sizing_pass 测 row 宽度.
+                //
+                // 注意:必须链上 .invisible(),否则 measure Ui 内的 ui.label / checkbox
+                // 等 widget 会把 TextShape / Shape 写到与 Pass 2 共享的 painter 上,
+                // 表现为"label 出现两次"(一份在 row 真实位置,一份粘在父 ui 左/上角).
+                // 这是 egui 0.35 的拐点:sizing_pass() 自身只改 cross_justify / cross_align;
+                // 只有 .invisible() 会 painter.set_invisible() 并设 fade_to_color = TRANSPARENT.
+                // 同款模式见 egui 0.35 containers/area.rs:623-625.
+                //
                 // 用 cloned state 防止 TextEdit 等 widget 在 sizing_pass 下改 caret
                 // state 污染真实 state.
                 let measured_w = {
@@ -183,7 +191,8 @@ pub fn render_item(
                     let mut measure_ui = ui.new_child(
                         egui::UiBuilder::new()
                             .max_rect(ui.available_rect_before_wrap())
-                            .sizing_pass(),
+                            .sizing_pass()
+                            .invisible(), // 必须:否则 measure pass 的 label / shape 泄到可视输出
                     );
                     render_row(&mut measure_ui, &mut measure_state, &mut measure_undo);
                     measure_ui.min_rect().width()

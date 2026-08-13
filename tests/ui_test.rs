@@ -1477,6 +1477,68 @@ fn render_item_does_not_render_label_twice() {
 }
 
 #[test]
+fn render_item_center_auto_does_not_render_label_twice() {
+    // BUG3 回归测试:align="center" + width="auto" 走的是两-pass 布局路径
+    // (src/ui.rs:175-225).修复前,measure Ui 仅调 .sizing_pass() 而没有
+    // .invisible(),导致 measure 阶段的 ui.label(...) 把 TextShape 写到了
+    // 同一个 painter 上 — 结果在可视输出中看到一行 label 的两份:
+    // 一份在 row 真正的居中位置,另一份在父 ui 的 (avail.left, row.top),
+    // 视觉上是"靠左的重复居中标签".
+    //
+    // see egui 0.35 containers/area.rs:623-625 是 Area 自身 measure-pass
+    // 调 .sizing_pass().invisible() 的同款模式.
+    //
+    // 验证:和 BUG2 测试同形态 — count=TextShape 出现且 galley.text()
+    // 包含 label 的次数.期望 1(measure pass 不再写出可视 TextShape).
+    let cases = [
+        (ConfigType::Boolean, serde_json::json!(true), "Centered-12345"),
+        (ConfigType::StringEnum, serde_json::json!("a"), "EnumC-12345"),
+        (ConfigType::Number, serde_json::json!(1.0), "NumberC-12345"),
+        (ConfigType::Integer, serde_json::json!(1), "IntC-12345"),
+        (ConfigType::String, serde_json::json!("x"), "StrC-12345"),
+    ];
+    for (ty, default, label) in &cases {
+        let item = ConfigItem::new("k", *label, *ty, default.clone())
+            .with_align("center")
+            .with_width("auto");
+        let schema = configen::schema::ConfigSchema {
+            title: None,
+            window: None,
+            output: None,
+            theme: None,
+            ui: None,
+            post_save: None,
+            repaint_interval_ms: None,
+            configs: vec![item.clone()],
+            groups: None,
+            font: None,
+        };
+        let mut state = configen::state::AppState::from_schema(&schema);
+        let mut undo = configen::state::UndoStack::new();
+        let ctx = Context::default();
+        ctx.set_fonts(egui::FontDefinitions::empty());
+        let full = ctx.run_ui(Default::default(), |ui| {
+            configen::ui::render_item(ui, &mut state, &mut undo, &item, None, None);
+        });
+        let mut count = 0;
+        for cs in &full.shapes {
+            if let egui::Shape::Text(ts) = &cs.shape
+                && ts.galley.text().contains(label)
+            {
+                count += 1;
+            }
+        }
+        assert_eq!(
+            count, 1,
+            "label {:?} (align=center width=auto) rendered {count} times \
+             (expected 1) for type {:?} — sizing_pass measure pass is leaking \
+             TextShape into the visible output",
+            label, ty
+        );
+    }
+}
+
+#[test]
 fn render_item_with_hover_paints_via_frame_not_painter_at() {
     // BUG1 回归测试:render_item 修复前,hover 时用 painter_at(...) 在 frame 之外
     // 重画了 hover_background / hover_border,导致整个字段被暖黄色覆盖,内部控件
