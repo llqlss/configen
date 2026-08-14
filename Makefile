@@ -20,7 +20,7 @@
 # ---- 可调参数(命令行覆盖:make app BUNDLE_NAME=MyApp) ---------------------
 BUNDLE_NAME        ?= Configen
 BUNDLE_ID          ?= io.github.llq-emoji.configen
-BUNDLE_VERSION     ?= 0.3.1
+BUNDLE_VERSION     ?= 0.5.0
 COPYRIGHT          ?= Copyright (c) 2026 llq
 OSX_MIN_VERSION    ?= 10.15
 ICON_ICNS          ?= icon/icon.icns
@@ -46,10 +46,10 @@ UNIVERSAL_DIR      := target/universal
 
 ARM64_APP          := $(ARM64_DIR)/bundle/osx/$(BUNDLE_NAME).app
 X86_APP            := $(X86_DIR)/bundle/osx/$(BUNDLE_NAME).app
-ARM64_DMG          := $(ARM64_DIR)/bundle/dmg/$(BUNDLE_NAME).dmg
-X86_DMG            := $(X86_DIR)/bundle/dmg/$(BUNDLE_NAME).dmg
+ARM64_DMG          := $(ARM64_DIR)/bundle/dmg/$(BUNDLE_NAME)_V$(BUNDLE_VERSION)_arm64.dmg
+X86_DMG            := $(X86_DIR)/bundle/dmg/$(BUNDLE_NAME)_V$(BUNDLE_VERSION)_x86_64.dmg
 UNIVERSAL_APP      := $(UNIVERSAL_DIR)/bundle/osx/$(BUNDLE_NAME).app
-UNIVERSAL_DMG      := $(UNIVERSAL_DIR)/bundle/dmg/$(BUNDLE_NAME).dmg
+UNIVERSAL_DMG      := $(UNIVERSAL_DIR)/bundle/dmg/$(BUNDLE_NAME)_V$(BUNDLE_VERSION)_universal.dmg
 
 # CFBundleVersion(发布构建号):UTC 日期时分
 BUNDLE_BUILD       := $(shell date -u +%Y%m%d.%H%M%S)
