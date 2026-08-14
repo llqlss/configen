@@ -1311,13 +1311,13 @@ fn config_app_manifest_carries_three_new_fields() {
 
 #[test]
 fn manifest_overrides_ui_hide_tab_bar_when_present() {
-    use configen::schema::ui_hide_tab_bar_with_manifest;
+    use configen::schema::ui_hide_with_manifest;
     use configen::schema::UiConfig;
 
     // schema 不写 ui.tab_bar → 默认显示
     let schema = parse_schema(r#"{"configs":[]}"#);
     assert!(
-        !ui_hide_tab_bar_with_manifest(None, &schema),
+        !ui_hide_with_manifest(None, &schema, |u| u.hide_tab_bar),
         "无 manifest + schema 不写 → 默认显示"
     );
 
@@ -1336,14 +1336,14 @@ fn manifest_overrides_ui_hide_tab_bar_when_present() {
         }),
     };
     assert!(
-        ui_hide_tab_bar_with_manifest(Some(&m), &schema),
+        ui_hide_with_manifest(Some(&m), &schema, |u| u.hide_tab_bar),
         "manifest.ui.hide_tab_bar=true → 隐藏"
     );
 
     // manifest.ui.hide_tab_bar=false → 强制显示(覆盖 schema 即使 schema 写 hide)
     let schema_hide = parse_schema(r#"{"ui":{"hide_tab_bar":true},"configs":[]}"#);
     assert!(
-        ui_hide_tab_bar_with_manifest(None, &schema_hide),
+        ui_hide_with_manifest(None, &schema_hide, |u| u.hide_tab_bar),
         "schema 自己 hide_tab_bar=true → 隐藏"
     );
     let m_show = Manifest {
@@ -1360,18 +1360,14 @@ fn manifest_overrides_ui_hide_tab_bar_when_present() {
         }),
     };
     assert!(
-        !ui_hide_tab_bar_with_manifest(Some(&m_show), &schema_hide),
+        !ui_hide_with_manifest(Some(&m_show), &schema_hide, |u| u.hide_tab_bar),
         "manifest.ui.hide_tab_bar=false → 覆盖 schema 的 hide_tab_bar=true,显示"
     );
 }
 
 #[test]
 fn manifest_does_not_override_ui_when_absent() {
-    use configen::schema::{
-        ui_hide_menu_bar_with_manifest, ui_hide_open_button_with_manifest,
-        ui_hide_output_path_with_manifest, ui_hide_schema_path_with_manifest,
-        ui_hide_show_in_finder_button_with_manifest, ui_hide_tab_bar_with_manifest,
-    };
+    use configen::schema::ui_hide_with_manifest;
 
     // manifest.ui = None → 完全走 schema,schema 自己说了算
     let schema_hide_all = parse_schema(
@@ -1399,19 +1395,19 @@ fn manifest_does_not_override_ui_when_absent() {
         ui: None,
     };
 
-    assert!(ui_hide_open_button_with_manifest(Some(&m_no_ui), &schema_hide_all));
-    assert!(ui_hide_schema_path_with_manifest(Some(&m_no_ui), &schema_hide_all));
-    assert!(ui_hide_output_path_with_manifest(Some(&m_no_ui), &schema_hide_all));
-    assert!(ui_hide_show_in_finder_button_with_manifest(
+    assert!(ui_hide_with_manifest(Some(&m_no_ui), &schema_hide_all, |u| u.hide_open_button));
+    assert!(ui_hide_with_manifest(Some(&m_no_ui), &schema_hide_all, |u| u.hide_schema_path));
+    assert!(ui_hide_with_manifest(Some(&m_no_ui), &schema_hide_all, |u| u.hide_output_path));
+    assert!(ui_hide_with_manifest(
         Some(&m_no_ui),
         &schema_hide_all
-    ));
-    assert!(ui_hide_menu_bar_with_manifest(Some(&m_no_ui), &schema_hide_all));
-    assert!(ui_hide_tab_bar_with_manifest(Some(&m_no_ui), &schema_hide_all));
+    , |u| u.hide_show_in_finder_button));
+    assert!(ui_hide_with_manifest(Some(&m_no_ui), &schema_hide_all, |u| u.hide_menu_bar));
+    assert!(ui_hide_with_manifest(Some(&m_no_ui), &schema_hide_all, |u| u.hide_tab_bar));
 
     // 完全没 manifest (legacy 模式) → 同样走 schema
-    assert!(ui_hide_menu_bar_with_manifest(None, &schema_hide_all));
-    assert!(ui_hide_tab_bar_with_manifest(None, &schema_hide_all));
+    assert!(ui_hide_with_manifest(None, &schema_hide_all, |u| u.hide_menu_bar));
+    assert!(ui_hide_with_manifest(None, &schema_hide_all, |u| u.hide_tab_bar));
 }
 
 #[test]
@@ -1459,10 +1455,7 @@ fn manifest_ui_section_round_trips_through_serde() {
 #[test]
 fn manifest_without_ui_section_parses_with_none() {
     // 老 manifest 文件没有 [ui] 段 → 解析为 ui: None,所有 helper 返回 false
-    use configen::schema::{
-        ui_hide_menu_bar_with_manifest, ui_hide_open_button_with_manifest,
-        ui_hide_tab_bar_with_manifest,
-    };
+    use configen::schema::ui_hide_with_manifest;
 
     let raw_toml = r#"
 version = 1
@@ -1477,7 +1470,7 @@ path = "/tmp/x.json"
     assert_eq!(m.ui, None, "老 manifest 无 [ui] 段 → ui = None");
 
     let s = parse_schema(r#"{"configs":[]}"#);
-    assert!(!ui_hide_open_button_with_manifest(Some(&m), &s));
-    assert!(!ui_hide_menu_bar_with_manifest(Some(&m), &s));
-    assert!(!ui_hide_tab_bar_with_manifest(Some(&m), &s));
+    assert!(!ui_hide_with_manifest(Some(&m), &s, |u| u.hide_open_button));
+    assert!(!ui_hide_with_manifest(Some(&m), &s, |u| u.hide_menu_bar));
+    assert!(!ui_hide_with_manifest(Some(&m), &s, |u| u.hide_tab_bar));
 }

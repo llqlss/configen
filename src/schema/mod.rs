@@ -2286,12 +2286,12 @@ mod default_schema_sync_tests {
         // 比对 helper 行为以验证二者都是"全部显示"语义.
         assert_eq!(default.ui, None, "default_schema().ui 应为 None");
         for f in [
-            |s: &ConfigSchema| crate::schema::ui_hide_open_button(s),
-            |s: &ConfigSchema| crate::schema::ui_hide_schema_path(s),
-            |s: &ConfigSchema| crate::schema::ui_hide_output_path(s),
-            |s: &ConfigSchema| crate::schema::ui_hide_show_in_finder_button(s),
-            |s: &ConfigSchema| crate::schema::ui_hide_menu_bar(s),
-            |s: &ConfigSchema| crate::schema::ui_hide_tab_bar(s),
+            |s: &ConfigSchema| crate::schema::ui_hide(s, |u| u.hide_open_button),
+            |s: &ConfigSchema| crate::schema::ui_hide(s, |u| u.hide_schema_path),
+            |s: &ConfigSchema| crate::schema::ui_hide(s, |u| u.hide_output_path),
+            |s: &ConfigSchema| crate::schema::ui_hide(s, |u| u.hide_show_in_finder_button),
+            |s: &ConfigSchema| crate::schema::ui_hide(s, |u| u.hide_menu_bar),
+            |s: &ConfigSchema| crate::schema::ui_hide(s, |u| u.hide_tab_bar),
         ] {
             assert_eq!(f(&default), f(&example), "ui hide 行为不一致");
         }

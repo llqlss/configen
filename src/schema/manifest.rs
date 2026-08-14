@@ -72,7 +72,7 @@ pub struct Manifest {
     /// `None` → 走每个 session 自己的 schema.ui.
     /// 与 `theme` / `font` 同语义的工作区级覆盖.每个 bool 字段独立(参见
     /// [`crate::schema::UiConfig`]),缺省全为 false(全部显示).
-    /// 合并优先级由 `schema/theme.rs` 的 `ui_hide_*_with_manifest` 家族统一处理.
+    /// 合并优先级由 `schema/theme.rs` 的 `ui_hide` / `ui_hide_with_manifest` 统一处理.
     #[serde(default)]
     pub ui: Option<UiConfig>,
 }
