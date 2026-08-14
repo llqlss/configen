@@ -1166,6 +1166,7 @@ fn default_schema_has_light_theme_and_all_ui_shown() {
         "默认显示 Show in Finder"
     );
     assert!(!configen::schema::ui_hide_menu_bar(&s), "默认显示菜单栏");
+    assert!(!configen::schema::ui_hide_tab_bar(&s), "默认显示 tab 标签栏");
 }
 
 // ============================================================================
@@ -1268,6 +1269,50 @@ fn parse_schema_ui_hide_menu_bar_false() {
     }"#;
     let s = configen::schema::parse_schema(raw);
     assert!(!configen::schema::ui_hide_menu_bar(&s));
+}
+
+#[test]
+fn parse_schema_ui_hide_tab_bar_true_hides_tab_bar() {
+    let raw = r#"{
+        "ui": { "hide_tab_bar": true },
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    assert!(
+        configen::schema::ui_hide_tab_bar(&s),
+        "hide_tab_bar=true → 隐藏 tab 栏"
+    );
+}
+
+#[test]
+fn parse_schema_ui_hide_tab_bar_false_means_visible() {
+    let raw = r#"{
+        "ui": { "hide_tab_bar": false },
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    assert!(
+        !configen::schema::ui_hide_tab_bar(&s),
+        "hide_tab_bar=false → tab 栏显示"
+    );
+}
+
+#[test]
+fn parse_schema_ui_hide_tab_bar_defaults_to_false_when_missing() {
+    let raw = r#"{
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    assert!(
+        !configen::schema::ui_hide_tab_bar(&s),
+        "未声明 ui 段 → 默认显示 tab 栏"
+    );
 }
 
 #[test]

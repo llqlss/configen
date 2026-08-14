@@ -61,6 +61,25 @@ id = "configen-actions-gallery"
 name = "Configen 示例 · Action 按钮画廊"
 path = "./schema.actions-gallery.toml"
 
+# ─── 工作区级 UI 显隐覆盖(可选). ───
+# 任意字段设为 true 即隐藏对应控件.缺省 / 缺失 = 全部显示.
+# 优先级:manifest.ui > schema.ui > schema 行为不变(legacy 单 schema 模式不生效).
+# 注意:此 [ui] 段控制工作区级统一开关,与单个 schema 内的 [ui] 段独立;
+# 两个 [ui] 段都不写时,所有控件按缺省显示.
+#   * hide_open_button         : 隐藏菜单栏 File → "Open" 按钮(切换 output 路径)
+#   * hide_schema_path         : 隐藏中央面板顶部 schema 文件路径 label
+#   * hide_output_path         : 隐藏中央面板顶部 output 文件路径 label
+#   * hide_show_in_finder_button: 隐藏 "Show in Finder" 按钮
+#   * hide_menu_bar            : 隐藏整个顶部菜单栏 (File / Edit / View)
+#   * hide_tab_bar             : 隐藏顶部 tab 标签栏(manifest 多 session 模式)
+[ui]
+hide_open_button = false
+hide_schema_path = false
+hide_output_path = false
+hide_show_in_finder_button = false
+hide_menu_bar = false
+hide_tab_bar = false
+
 # 与 JSON 顶层的 "font" object 等价.
 # 字段顺序不敏感,缺失字段走 default.
 [font]

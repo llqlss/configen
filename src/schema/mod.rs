@@ -2291,6 +2291,7 @@ mod default_schema_sync_tests {
             |s: &ConfigSchema| crate::schema::ui_hide_output_path(s),
             |s: &ConfigSchema| crate::schema::ui_hide_show_in_finder_button(s),
             |s: &ConfigSchema| crate::schema::ui_hide_menu_bar(s),
+            |s: &ConfigSchema| crate::schema::ui_hide_tab_bar(s),
         ] {
             assert_eq!(f(&default), f(&example), "ui hide 行为不一致");
         }
@@ -2356,6 +2357,7 @@ mod manifest_tests {
             theme: None,
             repaint_interval_ms: None,
             font: None,
+            ui: None,
         };
         let raw = serde_json::to_string(&m).unwrap();
         let back: Manifest = serde_json::from_str(&raw).unwrap();
@@ -2428,6 +2430,7 @@ mod manifest_tests {
             theme: None,
             repaint_interval_ms: None,
             font: None,
+            ui: None,
         };
         assert_eq!(m.unique_id("configen"), "configen-2");
         let m2 = Manifest {
@@ -2446,6 +2449,7 @@ mod manifest_tests {
             theme: None,
             repaint_interval_ms: None,
             font: None,
+            ui: None,
         };
         assert_eq!(m2.unique_id("configen"), "configen-3");
     }
@@ -2479,6 +2483,7 @@ mod manifest_tests {
             theme: None,
             repaint_interval_ms: None,
             font: None,
+            ui: None,
         };
         // 关闭 b → 优先切到右侧 c,再回退左侧 a.
         assert_eq!(m.next_after("b").unwrap(), "c");
@@ -2508,6 +2513,7 @@ mod manifest_tests {
             theme: None,
             repaint_interval_ms: None,
             font: None,
+            ui: None,
         };
         let raw = serde_json::to_string(&m).unwrap();
         assert!(
@@ -2532,6 +2538,7 @@ mod manifest_tests {
             theme: None,
             repaint_interval_ms: None,
             font: None,
+            ui: None,
         };
         let raw = serde_json::to_string(&m).unwrap();
         // false 也应被序列化出来,确保 round-trip 一致

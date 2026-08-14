@@ -96,12 +96,14 @@ face = "Regular"
 #   * hide_output_path        : 隐藏顶部 output 文件路径 label
 #   * hide_show_in_finder_button: 隐藏 "Show in Finder" 按钮
 #   * hide_menu_bar           : 隐藏原生菜单栏(macOS / Windows)
+#   * hide_tab_bar            : 隐藏顶部 tab 标签栏(manifest 多 session 模式)
 [ui]
 hide_open_button = false
 hide_schema_path = false
 hide_output_path = false
 hide_show_in_finder_button = false
 hide_menu_bar = false
+hide_tab_bar = false
 
 
 # =============================================================================
