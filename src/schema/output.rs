@@ -141,4 +141,12 @@ pub struct UiConfig {
     /// 用户使用此开关时仍可通过键盘或帮助弹窗触发这些动作.
     #[serde(default)]
     pub hide_menu_bar: bool,
+    /// 顶部 tab 标签栏是否被隐藏(manifest 多 session 模式).
+    /// legacy 模式无效(tab bar 本来就不渲染).
+    /// 隐藏后用户仍可通过左侧 sidebar 激活 schema;
+    /// 切换 schema 的 UX 退化到单 schema 体验,适合高级用户的极简面板.
+    /// 与 manifest 模式下的"非空 schemas 才渲染"是 AND 关系:
+    /// `hide_tab_bar = true` 在 schemas 非空时也强制隐藏整个 top tab bar.
+    #[serde(default)]
+    pub hide_tab_bar: bool,
 }

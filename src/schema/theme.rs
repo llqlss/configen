@@ -136,6 +136,83 @@ pub fn ui_hide_menu_bar(schema: &ConfigSchema) -> bool {
     ui_hide(schema, |u| u.hide_menu_bar)
 }
 
+/// 顶部 tab 标签栏是否被隐藏(manifest 多 session 模式).
+/// legacy 模式无效(tab bar 本来就不渲染).
+/// 隐藏后用户仍可通过左侧 sidebar 激活 schema.
+pub fn ui_hide_tab_bar(schema: &ConfigSchema) -> bool {
+    ui_hide(schema, |u| u.hide_tab_bar)
+}
+
+// =============================================================================
+// Manifest 覆盖层 helpers:优先级 manifest.ui > schema.ui > false.
+// 与 `effective_title_with_manifest` / `theme_is_dark_with_manifest` /
+// `effective_repaint_with_manifest` 同样的合并语义.
+// 调用方在 legacy 模式传 `None` 表示 manifest 无作用.
+// =============================================================================
+
+/// 内部小工具:合并 manifest.ui 与 schema.ui 后读取单个 bool 字段.
+/// 优先级:`manifest.ui == Some(u)` → 用之;否则 → 走 schema.ui;都没有 → false.
+fn ui_hide_with_manifest(
+    manifest: Option<&Manifest>,
+    schema: &ConfigSchema,
+    f: impl FnOnce(&UiConfig) -> bool,
+) -> bool {
+    if let Some(m) = manifest
+        && let Some(u) = m.ui.as_ref()
+    {
+        return f(u);
+    }
+    schema.ui.as_ref().map(f).unwrap_or(false)
+}
+
+/// 见 [`ui_hide_open_button`] —— 加 manifest 覆盖层.
+pub fn ui_hide_open_button_with_manifest(
+    manifest: Option<&Manifest>,
+    schema: &ConfigSchema,
+) -> bool {
+    ui_hide_with_manifest(manifest, schema, |u| u.hide_open_button)
+}
+
+/// 见 [`ui_hide_schema_path`] —— 加 manifest 覆盖层.
+pub fn ui_hide_schema_path_with_manifest(
+    manifest: Option<&Manifest>,
+    schema: &ConfigSchema,
+) -> bool {
+    ui_hide_with_manifest(manifest, schema, |u| u.hide_schema_path)
+}
+
+/// 见 [`ui_hide_output_path`] —— 加 manifest 覆盖层.
+pub fn ui_hide_output_path_with_manifest(
+    manifest: Option<&Manifest>,
+    schema: &ConfigSchema,
+) -> bool {
+    ui_hide_with_manifest(manifest, schema, |u| u.hide_output_path)
+}
+
+/// 见 [`ui_hide_show_in_finder_button`] —— 加 manifest 覆盖层.
+pub fn ui_hide_show_in_finder_button_with_manifest(
+    manifest: Option<&Manifest>,
+    schema: &ConfigSchema,
+) -> bool {
+    ui_hide_with_manifest(manifest, schema, |u| u.hide_show_in_finder_button)
+}
+
+/// 见 [`ui_hide_menu_bar`] —— 加 manifest 覆盖层.
+pub fn ui_hide_menu_bar_with_manifest(
+    manifest: Option<&Manifest>,
+    schema: &ConfigSchema,
+) -> bool {
+    ui_hide_with_manifest(manifest, schema, |u| u.hide_menu_bar)
+}
+
+/// 见 [`ui_hide_tab_bar`] —— 加 manifest 覆盖层.
+pub fn ui_hide_tab_bar_with_manifest(
+    manifest: Option<&Manifest>,
+    schema: &ConfigSchema,
+) -> bool {
+    ui_hide_with_manifest(manifest, schema, |u| u.hide_tab_bar)
+}
+
 /// 顶部 `schema: <path>` 一行后追加的 format 标签.
 ///
 /// 当 schema 显式声明 `output.format = "toml"` 时返回 `Some("(format: toml)")`,

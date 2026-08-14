@@ -1776,20 +1776,38 @@ impl eframe::App for ConfigApp {
         // 多 session 模式:绘制左侧栏 + 顶部 tab.
         // sidebar 在 legacy 模式之外总是渲染:即使 schemas 为空,
         // 顶部 + 按钮也必须可见,否则用户陷入"中央提示说点左侧,
-        // 但左侧不存在"的死锁. tab_bar 仅在有 schemas 时渲染(空时省掉 32px 空白).
+        // 但左侧不存在"的死锁. tab_bar 仅在有 schemas 且未通过
+        // manifest.ui.hide_tab_bar / schema.ui.hide_tab_bar 隐藏时渲染.
         if !self.legacy_mode {
             sidebar::render_sidebar(self, ui);
             if !self.manifest.schemas.is_empty() {
-                tab_bar::render_tab_bar(self, ui);
+                let show_tab_bar = self
+                    .active_or_legacy_session()
+                    .map(|s| {
+                        !crate::schema::ui_hide_tab_bar_with_manifest(
+                            Some(&self.manifest),
+                            &s.schema,
+                        )
+                    })
+                    .unwrap_or(true);
+                if show_tab_bar {
+                    tab_bar::render_tab_bar(self, ui);
+                }
             }
         }
 
         egui::CentralPanel::default().show(ui, |ui| {
-            // 整个菜单栏 (File / Edit / View) 可由 schema 隐藏;
+            // 整个菜单栏 (File / Edit / View) 可由 schema.ui.hide_menu_bar 或
+            // manifest.ui.hide_menu_bar 隐藏;manifest 优先.
             // 隐藏后快捷键仍然可用 (keyboard.rs 独立工作).
             let show_menu_bar = self
                 .active_or_legacy_session()
-                .map(|s| !crate::schema::ui_hide_menu_bar(&s.schema))
+                .map(|s| {
+                    !crate::schema::ui_hide_menu_bar_with_manifest(
+                        Some(&self.manifest),
+                        &s.schema,
+                    )
+                })
                 .unwrap_or(true);
             if show_menu_bar {
                 menu::render_menu_bar(self, ui);
@@ -1892,9 +1910,18 @@ impl ConfigApp {
                     None => "output: (未设置)".to_string(),
                 },
                 s.output_path.is_some(),
-                crate::schema::ui_hide_schema_path(&s.schema),
-                crate::schema::ui_hide_output_path(&s.schema),
-                crate::schema::ui_hide_show_in_finder_button(&s.schema),
+                crate::schema::ui_hide_schema_path_with_manifest(
+                    Some(&self.manifest),
+                    &s.schema,
+                ),
+                crate::schema::ui_hide_output_path_with_manifest(
+                    Some(&self.manifest),
+                    &s.schema,
+                ),
+                crate::schema::ui_hide_show_in_finder_button_with_manifest(
+                    Some(&self.manifest),
+                    &s.schema,
+                ),
             )
         };
 

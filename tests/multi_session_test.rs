@@ -113,6 +113,7 @@ fn manifest_roundtrip_preserves_entries() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+        ui: None,
     };
     save_manifest(&m, &path).unwrap();
 
@@ -573,6 +574,7 @@ fn remove_schema_from_manifest_locked_does_not_modify_state() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+        ui: None,
     };
 
     let before: Vec<String> = app.manifest.schemas.iter().map(|e| e.id.clone()).collect();
@@ -614,6 +616,7 @@ fn remove_schema_from_manifest_unlocked_removes_entry() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+        ui: None,
     };
 
     // 旁路 save_manifest:write 到一个隔离的临时路径上以避免污染用户 home.
@@ -649,6 +652,7 @@ fn add_schema_via_dialog_locked_does_not_modify_manifest() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+        ui: None,
     };
 
     // 调用应在 lock 守卫处立即返回,不打开文件对话框,不修改 schemas.
@@ -677,6 +681,7 @@ fn manifest_lock_edits_persists_through_disk_roundtrip() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+        ui: None,
     };
     save_manifest(&m, &path).unwrap();
 
@@ -743,6 +748,7 @@ fn make_manifest_with_two_schemas() -> Manifest {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+        ui: None,
     }
 }
 
@@ -942,6 +948,7 @@ fn reload_schema_from_disk_queues_command_if_size_changed() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+        ui: None,
     };
     app.ensure_session("reload-me").unwrap();
     app.open_tabs.clear();
@@ -1046,6 +1053,7 @@ fn manifest_overrides_title_when_present() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+        ui: None,
     };
     assert_eq!(
         effective_title_with_manifest(Some(&m), &schema),
@@ -1061,6 +1069,7 @@ fn manifest_overrides_title_when_present() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+        ui: None,
     };
     assert_eq!(
         effective_title_with_manifest(Some(&m), &schema),
@@ -1081,6 +1090,7 @@ fn manifest_overrides_title_when_present() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+        ui: None,
     };
     assert_eq!(effective_title_with_manifest(Some(&m), &empty), "Configen");
 }
@@ -1098,6 +1108,7 @@ fn manifest_overrides_theme_when_present() {
         theme: Some("dark".into()),
         repaint_interval_ms: None,
         font: None,
+        ui: None,
     };
     assert!(theme_is_dark_with_manifest(Some(&m_dark), &schema));
 
@@ -1109,6 +1120,7 @@ fn manifest_overrides_theme_when_present() {
         theme: Some("light".into()),
         repaint_interval_ms: None,
         font: None,
+        ui: None,
     };
     assert!(!theme_is_dark_with_manifest(Some(&m_light), &schema));
     assert!(!theme_is_dark_with_manifest(None, &schema));
@@ -1126,6 +1138,7 @@ fn manifest_overrides_theme_when_present() {
         theme: Some("night".into()),
         repaint_interval_ms: None,
         font: None,
+        ui: None,
     };
     assert!(
         theme_is_dark_with_manifest(Some(&m_night), &schema),
@@ -1155,6 +1168,7 @@ fn manifest_overrides_repaint_interval_when_present() {
         theme: None,
         repaint_interval_ms: Some(200),
         font: None,
+        ui: None,
     };
     assert_eq!(
         effective_repaint_with_manifest(Some(&m), &schema),
@@ -1168,6 +1182,7 @@ fn manifest_overrides_repaint_interval_when_present() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+        ui: None,
     };
     assert_eq!(
         effective_repaint_with_manifest(Some(&m_none), &schema),
@@ -1187,6 +1202,7 @@ fn manifest_three_fields_round_trip() {
         theme: Some("dark".into()),
         repaint_interval_ms: Some(750),
         font: None,
+        ui: None,
     };
     let s = serde_json::to_string(&m).expect("serialize");
     let back: Manifest = serde_json::from_str(&s).expect("deserialize");
@@ -1286,4 +1302,182 @@ fn config_app_manifest_carries_three_new_fields() {
     assert_eq!(app.manifest.title.as_deref(), Some("工作区A"));
     assert_eq!(app.manifest.theme.as_deref(), Some("dark"));
     assert_eq!(app.manifest.repaint_interval_ms, Some(500));
+}
+
+// =============================================================================
+// Manifest [ui] 段覆盖语义 (manifest.ui > schema.ui > false)
+// 参考 manifest_overrides_title_when_present / theme / repaint_interval 的模式.
+// =============================================================================
+
+#[test]
+fn manifest_overrides_ui_hide_tab_bar_when_present() {
+    use configen::schema::ui_hide_tab_bar_with_manifest;
+    use configen::schema::UiConfig;
+
+    // schema 不写 ui.tab_bar → 默认显示
+    let schema = parse_schema(r#"{"configs":[]}"#);
+    assert!(
+        !ui_hide_tab_bar_with_manifest(None, &schema),
+        "无 manifest + schema 不写 → 默认显示"
+    );
+
+    // manifest.ui.hide_tab_bar=true → 强制隐藏(覆盖 schema)
+    let m = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![],
+        lock_edits: false,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
+        font: None,
+        ui: Some(UiConfig {
+            hide_tab_bar: true,
+            ..Default::default()
+        }),
+    };
+    assert!(
+        ui_hide_tab_bar_with_manifest(Some(&m), &schema),
+        "manifest.ui.hide_tab_bar=true → 隐藏"
+    );
+
+    // manifest.ui.hide_tab_bar=false → 强制显示(覆盖 schema 即使 schema 写 hide)
+    let schema_hide = parse_schema(r#"{"ui":{"hide_tab_bar":true},"configs":[]}"#);
+    assert!(
+        ui_hide_tab_bar_with_manifest(None, &schema_hide),
+        "schema 自己 hide_tab_bar=true → 隐藏"
+    );
+    let m_show = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![],
+        lock_edits: false,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
+        font: None,
+        ui: Some(UiConfig {
+            hide_tab_bar: false,
+            ..Default::default()
+        }),
+    };
+    assert!(
+        !ui_hide_tab_bar_with_manifest(Some(&m_show), &schema_hide),
+        "manifest.ui.hide_tab_bar=false → 覆盖 schema 的 hide_tab_bar=true,显示"
+    );
+}
+
+#[test]
+fn manifest_does_not_override_ui_when_absent() {
+    use configen::schema::{
+        ui_hide_menu_bar_with_manifest, ui_hide_open_button_with_manifest,
+        ui_hide_output_path_with_manifest, ui_hide_schema_path_with_manifest,
+        ui_hide_show_in_finder_button_with_manifest, ui_hide_tab_bar_with_manifest,
+    };
+
+    // manifest.ui = None → 完全走 schema,schema 自己说了算
+    let schema_hide_all = parse_schema(
+        r#"{
+            "ui": {
+                "hide_open_button": true,
+                "hide_schema_path": true,
+                "hide_output_path": true,
+                "hide_show_in_finder_button": true,
+                "hide_menu_bar": true,
+                "hide_tab_bar": true
+            },
+            "configs": []
+        }"#,
+    );
+
+    let m_no_ui = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![],
+        lock_edits: false,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
+        font: None,
+        ui: None,
+    };
+
+    assert!(ui_hide_open_button_with_manifest(Some(&m_no_ui), &schema_hide_all));
+    assert!(ui_hide_schema_path_with_manifest(Some(&m_no_ui), &schema_hide_all));
+    assert!(ui_hide_output_path_with_manifest(Some(&m_no_ui), &schema_hide_all));
+    assert!(ui_hide_show_in_finder_button_with_manifest(
+        Some(&m_no_ui),
+        &schema_hide_all
+    ));
+    assert!(ui_hide_menu_bar_with_manifest(Some(&m_no_ui), &schema_hide_all));
+    assert!(ui_hide_tab_bar_with_manifest(Some(&m_no_ui), &schema_hide_all));
+
+    // 完全没 manifest (legacy 模式) → 同样走 schema
+    assert!(ui_hide_menu_bar_with_manifest(None, &schema_hide_all));
+    assert!(ui_hide_tab_bar_with_manifest(None, &schema_hide_all));
+}
+
+#[test]
+fn manifest_ui_section_round_trips_through_serde() {
+    use configen::schema::UiConfig;
+
+    let m = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![],
+        lock_edits: false,
+        title: Some("工作区 UI".into()),
+        theme: Some("light".into()),
+        repaint_interval_ms: None,
+        font: None,
+        ui: Some(UiConfig {
+            hide_open_button: true,
+            hide_schema_path: false,
+            hide_output_path: true,
+            hide_show_in_finder_button: false,
+            hide_menu_bar: true,
+            hide_tab_bar: true,
+        }),
+    };
+
+    // JSON
+    let s_json = serde_json::to_string(&m).expect("serialize json");
+    let back_json: Manifest = serde_json::from_str(&s_json).expect("deserialize json");
+    assert_eq!(m, back_json, "JSON 往返一致");
+
+    // TOML
+    let s_toml = toml::to_string(&m).expect("serialize toml");
+    let back_toml: Manifest = toml::from_str(&s_toml).expect("deserialize toml");
+    assert_eq!(m, back_toml, "TOML 往返一致");
+
+    // 字段语义保持
+    let ui = back_toml.ui.expect("ui 段往返后应存在");
+    assert!(ui.hide_open_button);
+    assert!(!ui.hide_schema_path);
+    assert!(ui.hide_output_path);
+    assert!(!ui.hide_show_in_finder_button);
+    assert!(ui.hide_menu_bar);
+    assert!(ui.hide_tab_bar);
+}
+
+#[test]
+fn manifest_without_ui_section_parses_with_none() {
+    // 老 manifest 文件没有 [ui] 段 → 解析为 ui: None,所有 helper 返回 false
+    use configen::schema::{
+        ui_hide_menu_bar_with_manifest, ui_hide_open_button_with_manifest,
+        ui_hide_tab_bar_with_manifest,
+    };
+
+    let raw_toml = r#"
+version = 1
+title = "老 manifest"
+
+[[schemas]]
+id = "x"
+name = "X"
+path = "/tmp/x.json"
+"#;
+    let m: Manifest = toml::from_str(raw_toml).expect("parse legacy manifest");
+    assert_eq!(m.ui, None, "老 manifest 无 [ui] 段 → ui = None");
+
+    let s = parse_schema(r#"{"configs":[]}"#);
+    assert!(!ui_hide_open_button_with_manifest(Some(&m), &s));
+    assert!(!ui_hide_menu_bar_with_manifest(Some(&m), &s));
+    assert!(!ui_hide_tab_bar_with_manifest(Some(&m), &s));
 }

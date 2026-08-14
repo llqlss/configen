@@ -26,7 +26,8 @@
     "hide_schema_path": false,
     "hide_output_path": false,
     "hide_show_in_finder_button": false,
-    "hide_menu_bar": false
+    "hide_menu_bar": false,
+    "hide_tab_bar": false
   },
   "repaint_interval_ms": 1000,
   "configs": [

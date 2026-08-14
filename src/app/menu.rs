@@ -13,7 +13,10 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
         // mut 操作仍走 active_or_legacy_session_mut.
         let snapshot = app.active_or_legacy_session().map(|s| {
             (
-                !crate::schema::ui_hide_open_button(&s.schema),
+                !crate::schema::ui_hide_open_button_with_manifest(
+                    Some(&app.manifest),
+                    &s.schema,
+                ),
                 matches!(s.source, SchemaSource::File(_)),
                 app.is_manual_mode(),
                 s.manual_pending,

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::font::FontConfig;
+use super::output::UiConfig;
 
 // =============================================================================
 // Manifest: 一个 Configen 实例管理多个 schema 的注册表.
@@ -67,6 +68,13 @@ pub struct Manifest {
     /// 与 `title` / `theme` / `repaint_interval_ms` 同样的工作区级覆盖语义.
     #[serde(default)]
     pub font: Option<FontConfig>,
+    /// 工作区级 UI 显隐覆盖:`Some(_)` → 所有 session 用此 ui 配置覆盖 schema.ui;
+    /// `None` → 走每个 session 自己的 schema.ui.
+    /// 与 `theme` / `font` 同语义的工作区级覆盖.每个 bool 字段独立(参见
+    /// [`crate::schema::UiConfig`]),缺省全为 false(全部显示).
+    /// 合并优先级由 `schema/theme.rs` 的 `ui_hide_*_with_manifest` 家族统一处理.
+    #[serde(default)]
+    pub ui: Option<UiConfig>,
 }
 
 fn default_manifest_version() -> u32 {
@@ -84,6 +92,7 @@ impl Manifest {
             theme: None,
             repaint_interval_ms: None,
             font: None,
+            ui: None,
         }
     }
 
