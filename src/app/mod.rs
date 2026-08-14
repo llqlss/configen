@@ -590,7 +590,10 @@ impl SchemaSession {
             SchemaSource::Builtin => return Err("内置 schema 不能重载".into()),
         };
         let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        let new_schema = crate::schema::parse_schema(&raw);
+        // 必须传 path:仅当扩展名是 .toml 时 parse_schema_with_warnings 才会走 TOML
+        // 分派.无 path 的便捷包装 parse_schema 永远按 JSON 解析,会让 TOML 重载
+        // 退化为 default_schema().详见 plan/schema-json-toml-bug.
+        let new_schema = crate::schema::parse_schema_with_warnings(&raw, Some(&path)).0;
         self.schema = new_schema;
         self.state.retain_for_schema(&self.schema);
         self.schema_mtime = crate::io::read_mtime(&path);
@@ -2083,8 +2086,12 @@ impl ConfigApp {
             }
             let id_for_thread = id.clone();
             std::thread::spawn(move || {
+                // 必须传 path: parse_schema_with_warnings 仅在 .toml 扩展名时走 TOML
+                // 分派.否则 TOML schema 会被当 JSON 解析失败,后台线程静默返回
+                // default_schema(),UI 线程把它当成 "重载成功但内容是 default",用户
+                // 完全感知不到,只会看到 UI 不更新.
                 let outcome = match std::fs::read_to_string(&path) {
-                    Ok(raw) => Ok(crate::schema::parse_schema(&raw)),
+                    Ok(raw) => Ok(crate::schema::parse_schema_with_warnings(&raw, Some(&path)).0),
                     Err(e) => Err(format!("{e}")),
                 };
                 let _ = tx.send(SchemaReloadResult {

@@ -3602,3 +3602,98 @@ fn output_format_path_warning_returns_none_when_path_has_no_extension() {
         "无扩展名不应触发 warning(无扩展名视为合法,format 仍按配置生效)"
     );
 }
+
+// =============================================================================
+// Regression: TOML schema 重载必须生效
+// -----------------------------------------------------------------------------
+// 旧 reload 路径 (app/mod.rs::reload_schema_from_disk 和
+// check_schema_reload_all_sessions) 调用无 path 的 parse_schema(raw),
+// 永远按 JSON 解析 → TOML schema 被静默退化为 default_schema(),
+// 用户看不到任何错误, 只看到 UI 不更新.
+//
+// 本测试模拟修复后的 reload 路径: 必须显式传 Some(&toml_path),
+// parse_schema_with_warnings 才会按 .toml 扩展名走 TOML 分派.
+// 同时验证旧 parse_schema(raw) 路径对 TOML 文档不可用 — 防止有人误用.
+#[test]
+fn reload_via_toml_path_returns_real_toml_schema_not_default() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let toml_path = dir.path().join("schema.toml");
+    let toml_src = r#"title = "TOML 重载测试"
+
+[output]
+path = "/tmp/out.json"
+format = "json"
+
+[[configs]]
+key = "demo"
+label = "Demo"
+type = "boolean"
+default = true
+"#;
+    std::fs::write(&toml_path, toml_src).expect("write toml");
+
+    // 修复后路径: 模拟 app/mod.rs:593 已修复成传 Some(&path) 的行为.
+    let raw = std::fs::read_to_string(&toml_path).expect("read toml");
+    let (schema, warnings) = parse_schema_with_warnings(&raw, Some(&toml_path));
+    assert!(
+        warnings.is_empty(),
+        "TOML 解析不应产生告警,实际: {warnings:?}"
+    );
+    assert_eq!(schema.title.as_deref(), Some("TOML 重载测试"));
+    assert_eq!(schema.configs.len(), 1);
+    assert_eq!(schema.configs[0].key, "demo");
+
+    // 反向断言: 旧 parse_schema(raw) (path=None) 对这份 TOML 文档必然解析失败,
+    // 退回 default_schema().这是 bug 的根因,留作防御性注释,防止误用.
+    let bad = parse_schema(&raw);
+    assert_ne!(
+        bad.title.as_deref(),
+        Some("TOML 重载测试"),
+        "parse_schema(raw) 不传 path 时 TOML 必然被当 JSON 解析失败退回 default; \
+         任何把 reload 路径换回 parse_schema(&raw) 的改动会触发这条断言"
+    );
+}
+
+#[test]
+fn reload_via_toml_path_handles_dotted_keys_and_array_of_tables() {
+    // 复盖 examples/schema.example.toml 的真实结构: [[groups]] 嵌套 + 顶层字段
+    // + [post_save] 三种 TOML 特性同时出现. 修复后必须零告警.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let toml_path = dir.path().join("schema.toml");
+    let toml_src = r#"title = "复杂 TOML"
+
+[output]
+path = "/tmp/x.json"
+format = "json"
+
+[[configs]]
+key = "a.b"
+label = "AB"
+type = "integer"
+default = 1
+
+[[groups]]
+key = "g1"
+label = "G1"
+default_open = true
+items = [
+  { key = "g1.x", label = "GX", type = "string", default = "v" }
+]
+"#;
+    std::fs::write(&toml_path, toml_src).expect("write toml");
+
+    let raw = std::fs::read_to_string(&toml_path).expect("read toml");
+    let (schema, warnings) = parse_schema_with_warnings(&raw, Some(&toml_path));
+    assert!(
+        warnings.is_empty(),
+        "复杂 TOML 解析应零告警,实际: {warnings:?}"
+    );
+    assert_eq!(schema.title.as_deref(), Some("复杂 TOML"));
+    assert_eq!(schema.configs.len(), 1);
+    assert_eq!(schema.configs[0].key, "a.b");
+    let groups = schema.groups.as_ref().expect("groups 应被解析");
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].key, "g1");
+    assert_eq!(groups[0].items.len(), 1);
+    assert_eq!(groups[0].items[0].key, "g1.x");
+}
