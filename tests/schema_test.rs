@@ -1127,7 +1127,7 @@ fn parse_schema_ui_hide_open_button_false_means_visible() {
     }"#;
     let s = configen::schema::parse_schema(raw);
     assert!(
-        !configen::schema::ui_hide_open_button(&s),
+        !configen::schema::ui_hide(&s, |u| u.hide_open_button),
         "hide_open_button = false → Open 按钮显示"
     );
 }
@@ -1142,7 +1142,7 @@ fn parse_schema_ui_hide_open_button_true_hides_open() {
     }"#;
     let s = configen::schema::parse_schema(raw);
     assert!(
-        configen::schema::ui_hide_open_button(&s),
+        configen::schema::ui_hide(&s, |u| u.hide_open_button),
         "hide_open_button = true → Open 按钮隐藏"
     );
 }
@@ -1152,21 +1152,21 @@ fn default_schema_has_light_theme_and_all_ui_shown() {
     let s = configen::schema::default_schema();
     assert_eq!(s.theme.as_deref(), Some("light"), "默认 light");
     assert_eq!(s.ui, None, "默认 ui 字段为 None → 全部 UI 元素显示");
-    assert!(!configen::schema::ui_hide_open_button(&s), "默认显示 Open");
+    assert!(!configen::schema::ui_hide(&s, |u| u.hide_open_button), "默认显示 Open");
     assert!(
-        !configen::schema::ui_hide_schema_path(&s),
+        !configen::schema::ui_hide(&s, |u| u.hide_schema_path),
         "默认显示 schema 行"
     );
     assert!(
-        !configen::schema::ui_hide_output_path(&s),
+        !configen::schema::ui_hide(&s, |u| u.hide_output_path),
         "默认显示 output 行"
     );
     assert!(
-        !configen::schema::ui_hide_show_in_finder_button(&s),
+        !configen::schema::ui_hide(&s, |u| u.hide_show_in_finder_button),
         "默认显示 Show in Finder"
     );
-    assert!(!configen::schema::ui_hide_menu_bar(&s), "默认显示菜单栏");
-    assert!(!configen::schema::ui_hide_tab_bar(&s), "默认显示 tab 标签栏");
+    assert!(!configen::schema::ui_hide(&s, |u| u.hide_menu_bar), "默认显示菜单栏");
+    assert!(!configen::schema::ui_hide(&s, |u| u.hide_tab_bar), "默认显示 tab 标签栏");
 }
 
 // ============================================================================
@@ -1182,7 +1182,7 @@ fn parse_schema_ui_hide_schema_path_true() {
         ]
     }"#;
     let s = configen::schema::parse_schema(raw);
-    assert!(configen::schema::ui_hide_schema_path(&s));
+    assert!(configen::schema::ui_hide(&s, |u| u.hide_schema_path));
 }
 
 #[test]
@@ -1194,7 +1194,7 @@ fn parse_schema_ui_hide_schema_path_false() {
         ]
     }"#;
     let s = configen::schema::parse_schema(raw);
-    assert!(!configen::schema::ui_hide_schema_path(&s));
+    assert!(!configen::schema::ui_hide(&s, |u| u.hide_schema_path));
 }
 
 #[test]
@@ -1206,9 +1206,9 @@ fn parse_schema_ui_hide_output_path_true() {
         ]
     }"#;
     let s = configen::schema::parse_schema(raw);
-    assert!(configen::schema::ui_hide_output_path(&s));
+    assert!(configen::schema::ui_hide(&s, |u| u.hide_output_path));
     // 该字段不影响 Show in Finder 按钮独立判断
-    assert!(!configen::schema::ui_hide_show_in_finder_button(&s));
+    assert!(!configen::schema::ui_hide(&s, |u| u.hide_show_in_finder_button));
 }
 
 #[test]
@@ -1220,7 +1220,7 @@ fn parse_schema_ui_hide_output_path_false() {
         ]
     }"#;
     let s = configen::schema::parse_schema(raw);
-    assert!(!configen::schema::ui_hide_output_path(&s));
+    assert!(!configen::schema::ui_hide(&s, |u| u.hide_output_path));
 }
 
 #[test]
@@ -1232,7 +1232,7 @@ fn parse_schema_ui_hide_show_in_finder_button_true() {
         ]
     }"#;
     let s = configen::schema::parse_schema(raw);
-    assert!(configen::schema::ui_hide_show_in_finder_button(&s));
+    assert!(configen::schema::ui_hide(&s, |u| u.hide_show_in_finder_button));
 }
 
 #[test]
@@ -1244,7 +1244,7 @@ fn parse_schema_ui_hide_show_in_finder_button_false() {
         ]
     }"#;
     let s = configen::schema::parse_schema(raw);
-    assert!(!configen::schema::ui_hide_show_in_finder_button(&s));
+    assert!(!configen::schema::ui_hide(&s, |u| u.hide_show_in_finder_button));
 }
 
 #[test]
@@ -1256,7 +1256,7 @@ fn parse_schema_ui_hide_menu_bar_true() {
         ]
     }"#;
     let s = configen::schema::parse_schema(raw);
-    assert!(configen::schema::ui_hide_menu_bar(&s));
+    assert!(configen::schema::ui_hide(&s, |u| u.hide_menu_bar));
 }
 
 #[test]
@@ -1268,7 +1268,7 @@ fn parse_schema_ui_hide_menu_bar_false() {
         ]
     }"#;
     let s = configen::schema::parse_schema(raw);
-    assert!(!configen::schema::ui_hide_menu_bar(&s));
+    assert!(!configen::schema::ui_hide(&s, |u| u.hide_menu_bar));
 }
 
 #[test]
@@ -1281,7 +1281,7 @@ fn parse_schema_ui_hide_tab_bar_true_hides_tab_bar() {
     }"#;
     let s = configen::schema::parse_schema(raw);
     assert!(
-        configen::schema::ui_hide_tab_bar(&s),
+        configen::schema::ui_hide(&s, |u| u.hide_tab_bar),
         "hide_tab_bar=true → 隐藏 tab 栏"
     );
 }
@@ -1296,7 +1296,7 @@ fn parse_schema_ui_hide_tab_bar_false_means_visible() {
     }"#;
     let s = configen::schema::parse_schema(raw);
     assert!(
-        !configen::schema::ui_hide_tab_bar(&s),
+        !configen::schema::ui_hide(&s, |u| u.hide_tab_bar),
         "hide_tab_bar=false → tab 栏显示"
     );
 }
@@ -1310,7 +1310,7 @@ fn parse_schema_ui_hide_tab_bar_defaults_to_false_when_missing() {
     }"#;
     let s = configen::schema::parse_schema(raw);
     assert!(
-        !configen::schema::ui_hide_tab_bar(&s),
+        !configen::schema::ui_hide(&s, |u| u.hide_tab_bar),
         "未声明 ui 段 → 默认显示 tab 栏"
     );
 }
@@ -1325,11 +1325,11 @@ fn parse_schema_ui_default_is_all_visible() {
     }"#;
     let s = configen::schema::parse_schema(raw);
     assert_eq!(s.ui, None);
-    assert!(!configen::schema::ui_hide_open_button(&s));
-    assert!(!configen::schema::ui_hide_schema_path(&s));
-    assert!(!configen::schema::ui_hide_output_path(&s));
-    assert!(!configen::schema::ui_hide_show_in_finder_button(&s));
-    assert!(!configen::schema::ui_hide_menu_bar(&s));
+    assert!(!configen::schema::ui_hide(&s, |u| u.hide_open_button));
+    assert!(!configen::schema::ui_hide(&s, |u| u.hide_schema_path));
+    assert!(!configen::schema::ui_hide(&s, |u| u.hide_output_path));
+    assert!(!configen::schema::ui_hide(&s, |u| u.hide_show_in_finder_button));
+    assert!(!configen::schema::ui_hide(&s, |u| u.hide_menu_bar));
 
     // 空 ui 块 → 同样全部 false
     let raw2 = r#"{

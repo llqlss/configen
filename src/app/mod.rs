@@ -1787,9 +1787,10 @@ impl eframe::App for ConfigApp {
                 let show_tab_bar = self
                     .active_or_legacy_session()
                     .map(|s| {
-                        !crate::schema::ui_hide_tab_bar_with_manifest(
+                        !crate::schema::ui_hide_with_manifest(
                             Some(&self.manifest),
                             &s.schema,
+                            |u| u.hide_tab_bar,
                         )
                     })
                     .unwrap_or(true);
@@ -1806,9 +1807,10 @@ impl eframe::App for ConfigApp {
             let show_menu_bar = self
                 .active_or_legacy_session()
                 .map(|s| {
-                    !crate::schema::ui_hide_menu_bar_with_manifest(
+                    !crate::schema::ui_hide_with_manifest(
                         Some(&self.manifest),
                         &s.schema,
+                        |u| u.hide_menu_bar,
                     )
                 })
                 .unwrap_or(true);
@@ -1913,17 +1915,20 @@ impl ConfigApp {
                     None => "output: (未设置)".to_string(),
                 },
                 s.output_path.is_some(),
-                crate::schema::ui_hide_schema_path_with_manifest(
+                crate::schema::ui_hide_with_manifest(
                     Some(&self.manifest),
                     &s.schema,
+                    |u| u.hide_schema_path,
                 ),
-                crate::schema::ui_hide_output_path_with_manifest(
+                crate::schema::ui_hide_with_manifest(
                     Some(&self.manifest),
                     &s.schema,
+                    |u| u.hide_output_path,
                 ),
-                crate::schema::ui_hide_show_in_finder_button_with_manifest(
+                crate::schema::ui_hide_with_manifest(
                     Some(&self.manifest),
                     &s.schema,
+                    |u| u.hide_show_in_finder_button,
                 ),
             )
         };

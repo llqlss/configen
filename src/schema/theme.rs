@@ -3,7 +3,7 @@
 //! - [`effective_title_with_manifest`] / [`effective_repaint_with_manifest`] /
 //!   [`theme_is_dark_with_manifest`] — 合并 manifest 后的覆盖语义.
 //! - [`theme_is_dark_inline`] / [`is_dark_theme`] — 主题识别底层.
-//! - [`ui_hide_*`] / [`format_label`] — UI 显隐开关与 schema 路径标签.
+//! - [`ui_hide`] / [`ui_hide_with_manifest`] / [`format_label`] — UI 显隐开关与 schema 路径标签.
 
 #[allow(unused_imports)]
 use super::*;
@@ -106,41 +106,10 @@ fn theme_is_dark_inline(schema: &ConfigSchema) -> bool {
 
 /// 读取 UI 显隐开关的小工具.统一封装 `Option<UiConfig>` 的拆包,
 /// 避免在 UI 渲染点重复写 `as_ref().map().unwrap_or(false)`.None → 全部 false.
-fn ui_hide(schema: &ConfigSchema, f: impl FnOnce(&UiConfig) -> bool) -> bool {
+///
+/// 调用方直接传闭包选择字段:`ui_hide(schema, |u| u.hide_open_button)`.
+pub fn ui_hide(schema: &ConfigSchema, f: impl FnOnce(&UiConfig) -> bool) -> bool {
     schema.ui.as_ref().map(f).unwrap_or(false)
-}
-
-/// 顶部菜单 "Open" 按钮是否被隐藏.
-pub fn ui_hide_open_button(schema: &ConfigSchema) -> bool {
-    ui_hide(schema, |u| u.hide_open_button)
-}
-
-/// 中央面板顶部 "schema: <path>" 行是否被隐藏.
-pub fn ui_hide_schema_path(schema: &ConfigSchema) -> bool {
-    ui_hide(schema, |u| u.hide_schema_path)
-}
-
-/// 中央面板顶部 "output: <path>" 行是否被隐藏(不影响 Show in Finder 按钮).
-pub fn ui_hide_output_path(schema: &ConfigSchema) -> bool {
-    ui_hide(schema, |u| u.hide_output_path)
-}
-
-/// 中央面板顶部 "Show in Finder" 按钮是否被隐藏(与 `hide_output_path` 独立).
-pub fn ui_hide_show_in_finder_button(schema: &ConfigSchema) -> bool {
-    ui_hide(schema, |u| u.hide_show_in_finder_button)
-}
-
-/// 整个顶部菜单栏 (File / Edit / View) 是否被隐藏.
-/// 隐藏后键盘快捷键仍生效(kbd 模块独立工作);help 弹窗也可触发对应动作.
-pub fn ui_hide_menu_bar(schema: &ConfigSchema) -> bool {
-    ui_hide(schema, |u| u.hide_menu_bar)
-}
-
-/// 顶部 tab 标签栏是否被隐藏(manifest 多 session 模式).
-/// legacy 模式无效(tab bar 本来就不渲染).
-/// 隐藏后用户仍可通过左侧 sidebar 激活 schema.
-pub fn ui_hide_tab_bar(schema: &ConfigSchema) -> bool {
-    ui_hide(schema, |u| u.hide_tab_bar)
 }
 
 // =============================================================================
@@ -152,7 +121,9 @@ pub fn ui_hide_tab_bar(schema: &ConfigSchema) -> bool {
 
 /// 内部小工具:合并 manifest.ui 与 schema.ui 后读取单个 bool 字段.
 /// 优先级:`manifest.ui == Some(u)` → 用之;否则 → 走 schema.ui;都没有 → false.
-fn ui_hide_with_manifest(
+///
+/// 调用方:`ui_hide_with_manifest(manifest, schema, |u| u.hide_open_button)`.
+pub fn ui_hide_with_manifest(
     manifest: Option<&Manifest>,
     schema: &ConfigSchema,
     f: impl FnOnce(&UiConfig) -> bool,
@@ -163,54 +134,6 @@ fn ui_hide_with_manifest(
         return f(u);
     }
     schema.ui.as_ref().map(f).unwrap_or(false)
-}
-
-/// 见 [`ui_hide_open_button`] —— 加 manifest 覆盖层.
-pub fn ui_hide_open_button_with_manifest(
-    manifest: Option<&Manifest>,
-    schema: &ConfigSchema,
-) -> bool {
-    ui_hide_with_manifest(manifest, schema, |u| u.hide_open_button)
-}
-
-/// 见 [`ui_hide_schema_path`] —— 加 manifest 覆盖层.
-pub fn ui_hide_schema_path_with_manifest(
-    manifest: Option<&Manifest>,
-    schema: &ConfigSchema,
-) -> bool {
-    ui_hide_with_manifest(manifest, schema, |u| u.hide_schema_path)
-}
-
-/// 见 [`ui_hide_output_path`] —— 加 manifest 覆盖层.
-pub fn ui_hide_output_path_with_manifest(
-    manifest: Option<&Manifest>,
-    schema: &ConfigSchema,
-) -> bool {
-    ui_hide_with_manifest(manifest, schema, |u| u.hide_output_path)
-}
-
-/// 见 [`ui_hide_show_in_finder_button`] —— 加 manifest 覆盖层.
-pub fn ui_hide_show_in_finder_button_with_manifest(
-    manifest: Option<&Manifest>,
-    schema: &ConfigSchema,
-) -> bool {
-    ui_hide_with_manifest(manifest, schema, |u| u.hide_show_in_finder_button)
-}
-
-/// 见 [`ui_hide_menu_bar`] —— 加 manifest 覆盖层.
-pub fn ui_hide_menu_bar_with_manifest(
-    manifest: Option<&Manifest>,
-    schema: &ConfigSchema,
-) -> bool {
-    ui_hide_with_manifest(manifest, schema, |u| u.hide_menu_bar)
-}
-
-/// 见 [`ui_hide_tab_bar`] —— 加 manifest 覆盖层.
-pub fn ui_hide_tab_bar_with_manifest(
-    manifest: Option<&Manifest>,
-    schema: &ConfigSchema,
-) -> bool {
-    ui_hide_with_manifest(manifest, schema, |u| u.hide_tab_bar)
 }
 
 /// 顶部 `schema: <path>` 一行后追加的 format 标签.
