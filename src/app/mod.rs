@@ -12,9 +12,7 @@ use crate::io::{
 };
 use crate::schema::{
     ConfigSchema, Manifest, ManifestEntry, ManifestError, OutputFormat, ReloadPolicy, SaveMode,
-    SchemaId, SchemaLoadWarning, effective_auto_save_interval_ms, effective_pending_background,
-    effective_pending_text, effective_success_background, effective_success_text, expand_tilde,
-    parse_color,
+    SchemaId, SchemaLoadWarning, effective_auto_save_interval_ms, expand_tilde, parse_color,
 };
 use crate::telemetry::StartupTimings;
 use crate::watcher::{WatchTarget, WatcherEvent, WatcherHub};
@@ -675,10 +673,21 @@ impl SchemaSession {
             return Err(format!("未找到 action: {item_key}[{action_idx}]"));
         };
         let label = action.label.clone();
-        let pending_text = effective_pending_text(action);
-        let pending_bg = parse_color(&effective_pending_background(action));
-        let success_text = effective_success_text(action);
-        let success_bg = effective_success_background(action);
+        let pending_text = crate::schema::trimmed_or_default(action.pending_text.as_deref(), || {
+            format!("正在执行: {}", action.label)
+        });
+        let pending_bg = parse_color(&crate::schema::trimmed_or_default(
+            action.pending_background.as_deref(),
+            || crate::schema::DEFAULT_PENDING_BACKGROUND.to_string(),
+        ));
+        let success_text = crate::schema::trimmed_or_default(
+            action.success_text.as_deref(),
+            || format!("已完成: {}", action.label),
+        );
+        let success_bg = crate::schema::trimmed_or_default(
+            action.success_background.as_deref(),
+            || crate::schema::DEFAULT_SUCCESS_BACKGROUND.to_string(),
+        );
         let origin = format!("action:{}.{}", item_key, label);
         let cfg = item_action_post_save(action);
         // 立刻弹 pending toast(浅蓝 Info),"正在执行: <label>".

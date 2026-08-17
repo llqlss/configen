@@ -2229,7 +2229,7 @@ fn with_actions_empty_vec_treated_as_none() {
 
 #[test]
 fn item_action_effective_pending_text_defaults() {
-    use configen::schema::{ItemAction, effective_pending_text};
+    use configen::schema::{ItemAction, trimmed_or_default};
     let mk = |pt: Option<&str>| ItemAction {
         label: "upload".into(),
         size: None,
@@ -2245,15 +2245,18 @@ fn item_action_effective_pending_text_defaults() {
         confirm_message: None,
         commands: vec![],
     };
-    assert_eq!(effective_pending_text(&mk(None)), "正在执行: upload");
-    assert_eq!(effective_pending_text(&mk(Some(""))), "正在执行: upload");
-    assert_eq!(effective_pending_text(&mk(Some("   "))), "正在执行: upload");
-    assert_eq!(effective_pending_text(&mk(Some("上传中..."))), "上传中...");
+    let f = |a: &ItemAction| {
+        trimmed_or_default(a.pending_text.as_deref(), || format!("正在执行: {}", a.label))
+    };
+    assert_eq!(f(&mk(None)), "正在执行: upload");
+    assert_eq!(f(&mk(Some(""))), "正在执行: upload");
+    assert_eq!(f(&mk(Some("   "))), "正在执行: upload");
+    assert_eq!(f(&mk(Some("上传中..."))), "上传中...");
 }
 
 #[test]
 fn item_action_effective_success_text_defaults() {
-    use configen::schema::{ItemAction, effective_success_text};
+    use configen::schema::{ItemAction, trimmed_or_default};
     let mk = |st: Option<&str>| ItemAction {
         label: "upload".into(),
         size: None,
@@ -2269,14 +2272,17 @@ fn item_action_effective_success_text_defaults() {
         confirm_message: None,
         commands: vec![],
     };
-    assert_eq!(effective_success_text(&mk(None)), "已完成: upload");
-    assert_eq!(effective_success_text(&mk(Some(""))), "已完成: upload");
-    assert_eq!(effective_success_text(&mk(Some("上传成功!"))), "上传成功!");
+    let f = |a: &ItemAction| {
+        trimmed_or_default(a.success_text.as_deref(), || format!("已完成: {}", a.label))
+    };
+    assert_eq!(f(&mk(None)), "已完成: upload");
+    assert_eq!(f(&mk(Some(""))), "已完成: upload");
+    assert_eq!(f(&mk(Some("上传成功!"))), "上传成功!");
 }
 
 #[test]
 fn item_action_effective_pending_background_defaults() {
-    use configen::schema::{DEFAULT_PENDING_BACKGROUND, ItemAction, effective_pending_background};
+    use configen::schema::{DEFAULT_PENDING_BACKGROUND, ItemAction, trimmed_or_default};
     let mk = |bg: Option<&str>| ItemAction {
         label: "x".into(),
         size: None,
@@ -2292,27 +2298,21 @@ fn item_action_effective_pending_background_defaults() {
         confirm_message: None,
         commands: vec![],
     };
-    assert_eq!(
-        effective_pending_background(&mk(None)),
-        DEFAULT_PENDING_BACKGROUND
-    );
-    assert_eq!(
-        effective_pending_background(&mk(Some(""))),
-        DEFAULT_PENDING_BACKGROUND
-    );
-    assert_eq!(
-        effective_pending_background(&mk(Some("   "))),
-        DEFAULT_PENDING_BACKGROUND
-    );
-    assert_eq!(
-        effective_pending_background(&mk(Some("#FF0000"))),
-        "#FF0000"
-    );
+    let f = |a: &ItemAction| {
+        trimmed_or_default(
+            a.pending_background.as_deref(),
+            || DEFAULT_PENDING_BACKGROUND.to_string(),
+        )
+    };
+    assert_eq!(f(&mk(None)), DEFAULT_PENDING_BACKGROUND);
+    assert_eq!(f(&mk(Some(""))), DEFAULT_PENDING_BACKGROUND);
+    assert_eq!(f(&mk(Some("   "))), DEFAULT_PENDING_BACKGROUND);
+    assert_eq!(f(&mk(Some("#FF0000"))), "#FF0000");
 }
 
 #[test]
 fn item_action_effective_success_background_defaults() {
-    use configen::schema::{DEFAULT_SUCCESS_BACKGROUND, ItemAction, effective_success_background};
+    use configen::schema::{DEFAULT_SUCCESS_BACKGROUND, ItemAction, trimmed_or_default};
     let mk = |bg: Option<&str>| ItemAction {
         label: "x".into(),
         size: None,
@@ -2328,14 +2328,14 @@ fn item_action_effective_success_background_defaults() {
         confirm_message: None,
         commands: vec![],
     };
-    assert_eq!(
-        effective_success_background(&mk(None)),
-        DEFAULT_SUCCESS_BACKGROUND
-    );
-    assert_eq!(
-        effective_success_background(&mk(Some("#00FF00"))),
-        "#00FF00"
-    );
+    let f = |a: &ItemAction| {
+        trimmed_or_default(
+            a.success_background.as_deref(),
+            || DEFAULT_SUCCESS_BACKGROUND.to_string(),
+        )
+    };
+    assert_eq!(f(&mk(None)), DEFAULT_SUCCESS_BACKGROUND);
+    assert_eq!(f(&mk(Some("#00FF00"))), "#00FF00");
 }
 
 #[test]

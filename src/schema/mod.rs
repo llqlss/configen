@@ -1386,37 +1386,11 @@ pub const DEFAULT_SUCCESS_BACKGROUND: &str = "#4FA85F";
 
 /// 文本回退共用:`Option<&str>` 整体 trim 后非空返回该字符串的 owned 副本,
 /// 否则调 `fallback` 闭包构造默认值.
-fn trimmed_or_default<F: FnOnce() -> String>(s: Option<&str>, fallback: F) -> String {
+pub fn trimmed_or_default<F: FnOnce() -> String>(s: Option<&str>, fallback: F) -> String {
     s.map(str::trim)
         .filter(|t| !t.is_empty())
         .map(str::to_string)
         .unwrap_or_else(fallback)
-}
-
-/// 解析后的点击瞬间 toast 文案.空字符串回退默认.
-pub fn effective_pending_text(a: &ItemAction) -> String {
-    trimmed_or_default(a.pending_text.as_deref(), || {
-        format!("正在执行: {}", a.label)
-    })
-}
-
-/// 解析后的全部成功 toast 文案.空字符串回退默认.
-pub fn effective_success_text(a: &ItemAction) -> String {
-    trimmed_or_default(a.success_text.as_deref(), || format!("已完成: {}", a.label))
-}
-
-/// 解析后的点击瞬间 toast 背景色字符串.空字符串回退默认.
-pub fn effective_pending_background(a: &ItemAction) -> String {
-    trimmed_or_default(a.pending_background.as_deref(), || {
-        DEFAULT_PENDING_BACKGROUND.to_string()
-    })
-}
-
-/// 解析后的全部成功 toast 背景色字符串.空字符串回退默认.
-pub fn effective_success_background(a: &ItemAction) -> String {
-    trimmed_or_default(a.success_background.as_deref(), || {
-        DEFAULT_SUCCESS_BACKGROUND.to_string()
-    })
 }
 
 /// 校验 OutputConfig;path 必须非空;同时展开 `~`.
