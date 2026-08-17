@@ -1,6 +1,10 @@
 {
   "title": "spacing_scale 演示",
-  "spacing_scale": "lg",
+  "spacing_scale": "xl",
+  "window": {
+    "width": 1000.0,
+    "height": 800.0
+  },
   "output": {
     "format": "json",
     "path": "~/.config/configen/spacing-demo-output.json",
@@ -12,53 +16,60 @@
       "key": "host",
       "label": "Host",
       "type": "string",
+      "preset": "card",
       "default": "localhost"
     },
     {
       "key": "port",
       "label": "Port",
       "type": "integer",
+      "preset": "card",
       "default": 8080
     },
     {
       "key": "enable_tls",
       "label": "启用 TLS",
       "type": "boolean",
+      "preset": "card",
       "default": true
     },
     {
       "key": "note",
-      "label": "备注(显式 padding=[16,16,16,16])",
+      "label": "备注(显式 padding=[0,0,0,0])",
       "type": "string",
+      "preset": "card",
       "default": "",
-      "padding": [16, 16, 16, 16]
+      "padding": [0, 0, 0, 0]
     },
     {
       "key": "api_key",
-      "label": "API Key(preset=card + 自定义 padding=[24,24,24,24])",
+      "label": "API Key(preset=card + 自定义 padding=[80,80,80,80])",
       "type": "string",
-      "default": "",
       "preset": "card",
-      "padding": [24, 24, 24, 24]
+      "default": "",
+      "padding": [80, 80, 80, 80]
     }
   ],
   "groups": [
     {
       "key": "advanced",
-      "label": "高级设置(spacing_scale=lg 推导)",
+      "label": "高级设置(spacing_scale=xl 推导)",
       "collapsible": true,
+      "preset": "card",
       "default_open": false,
       "items": [
         {
           "key": "max_connections",
           "label": "最大连接数",
           "type": "integer",
+          "preset": "card",
           "default": 100
         },
         {
           "key": "timeout_secs",
           "label": "超时(秒)",
           "type": "number",
+          "preset": "card",
           "default": 30.0
         }
       ]

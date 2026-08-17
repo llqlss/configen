@@ -1,6 +1,6 @@
 # Configen UI 样式定制手册
 
-> 适用版本:`configen 0.0.8` 起,所有样式字段均为 **opt-in**:缺省即维持原有外观,新功能不会破坏老 schema.
+> 适用版本:`configen 0.2.0` 起,所有样式字段均为 **opt-in**:缺省即维持原有外观,新功能不会破坏老 schema.
 
 本文档汇总 `schema.json` 中所有与"界面长什么样"相关的字段.阅读对象:
 - **schema 作者**:想让自己配置文件在编辑器里更好看(分组 / 卡片 / 强调色条).
@@ -70,7 +70,7 @@
 | **设计 token** | `spacing_scale` | 工作区 padding / margin 归一化 | `md` (8 px) |
 | **设计 token** | `motion` (struct) | 工作区 hover / focus / transition 时长 + 缓动 | 全部 None → 瞬切 |
 
-> 颜色都支持 hex `#RRGGBB` / `#RGB` / named 颜色(red / green / blue / yellow / orange / purple / gray / black / white).
+> 颜色都支持 hex #RRGGBB / #RGB` /named 颜色(red / green / blue / yellow / orange / purple / gray / black / white).
 > 大小 / 像素字段均按 egui 的 logical pixel 计.
 > `spacing_scale` 与 `motion` 是 **工作区级**字段(只放 schema / manifest 顶层),详见 [§9](#9-间距栅格-spacing-scale) 与 [§11](#11-动画原则-motion).
 
@@ -436,7 +436,7 @@ configen 没有「主题 JSON / IDE 配置 / 二套样式系统」.一份 schema
 
 ### 6.2 向后兼容是底线
 
-所有样式字段都是 **`Option<T>` + `#[serde(default)]`**,老 schema 反序列化零感知:
+所有样式字段都是 **`Option<T>` + #[serdedefault)]`**,老 schema 反序列化零感知:
 
 - 加字段 → 老 schema 完全不受影响,新字段读不到时走缺省.
 - 改字段语义 → 必须做兼容层,允许老值仍工作(典型案例:`emphasis` 的非法字符串静默 → `normal`).
@@ -474,61 +474,61 @@ configen 不强制你用哪套颜色.但如果你刚入门,推荐先从下面 5 
 
 | 槽位 | hex | 用途示例 |
 |---|---|---|
-| `accent` | `#4A90E2` | 主色条、按钮 focus |
-| `success` | `#4FA85F` | 已保存、成功 toast |
-| `warning` | `#E6A23C` | 实验性字段 |
-| `error` | `#C83232` | 危险操作、二次确认 |
-| `info` | `#82B4E6` | 帮助信息、链接 |
-| `surface` | `#FFFFFF` | 卡片背景 |
-| `on_surface` | `#1F1F1F` | 主文字 |
+| `accent` | #4A90E2 | 主色条、按钮 focus |
+| `success` | #4FA85F | 已保存、成功 toast |
+| `warning` | #E6A23C | 实验性字段 |
+| `error` | #C83232 | 危险操作、二次确认 |
+| `info` | #82B4E6 | 帮助信息、链接 |
+| `surface` | #FFFFFF | 卡片背景 |
+| `on_surface` | #1F1F1F | 主文字 |
 
 #### Dark Default(深色默认)
 
 | 槽位 | hex | 用途示例 |
 |---|---|---|
-| `accent` | `#6BA6E8` | 主色条 |
-| `success` | `#5BC176` | 成功提示 |
-| `warning` | `#E8B65C` | 警告 |
-| `error` | `#E66B6B` | 错误 |
-| `info` | `#9CC2EC` | 信息 |
-| `surface` | `#2A2A2C` | 卡片背景 |
-| `on_surface` | `#E5E5E5` | 主文字 |
+| `accent` | #6BA6E8 | 主色条 |
+| `success` | #5BC176 | 成功提示 |
+| `warning` | #E8B65C | 警告 |
+| `error` | #E66B6B | 错误 |
+| `info` | #9CC2EC | 信息 |
+| `surface` | #2A2A2C | 卡片背景 |
+| `on_surface` | #E5E5E5 | 主文字 |
 
 #### Solarized(类 Solarized 暖色调)
 
 | 槽位 | hex |
 |---|---|
-| `accent` | `#268BD2` |
-| `success` | `#859900` |
-| `warning` | `#B58900` |
-| `error` | `#DC322F` |
-| `info` | `#2AA198` |
-| `surface` | `#FDF6E3` |
-| `on_surface` | `#586E75` |
+| `accent` | #268BD2 |
+| `success` | #859900 |
+| `warning` | #B58900 |
+| `error` | #DC322F |
+| `info` | #2AA198 |
+| `surface` | #FDF6E3 |
+| `on_surface` | #586E75 |
 
 #### Nord-ish(冷色调)
 
 | 槽位 | hex |
 |---|---|
-| `accent` | `#5E81AC` |
-| `success` | `#A3BE8C` |
-| `warning` | `#EBCB8B` |
-| `error` | `#BF616A` |
-| `info` | `#88C0D0` |
-| `surface` | `#ECEFF4` |
-| `on_surface` | `#2E3440` |
+| `accent` | #5E81AC |
+| `success` | #A3BE8C |
+| `warning` | #EBCB8B |
+| `error` | #BF616A |
+| `info` | #88C0D0 |
+| `surface` | #ECEFF4 |
+| `on_surface` | #2E3440 |
 
 #### High-Contrast(高对比度 — 优先可访问性)
 
 | 槽位 | hex |
 |---|---|
-| `accent` | `#0050B3` |
-| `success` | `#006A2C` |
-| `warning` | `#8A4500` |
-| `error` | `#8B0000` |
-| `info` | `#003E7E` |
-| `surface` | `#FFFFFF` |
-| `on_surface` | `#000000` |
+| `accent` | #0050B3 |
+| `success` | #006A2C |
+| `warning` | #8A4500 |
+| `error` | #8B0000 |
+| `info` | #003E7E |
+| `surface` | #FFFFFF |
+| `on_surface` | #000000 |
 
 ### 7.2 使用方法
 
@@ -539,7 +539,7 @@ configen 不强制你用哪套颜色.但如果你刚入门,推荐先从下面 5 
   "accent": "#C83232", "emphasis": "strong" }
 ```
 
-或者批量替换:`accent` 全部用 `#4A90E2`,`success` 全部用 `#4FA85F`.
+或者批量替换:`accent` 全部用 #4A90E2,`success` 全部用 #4FA85F.
 
 ### 7.3 命名色(命名空间)
 
@@ -664,11 +664,11 @@ configen 暗色模式是 **二元切换**(light / dark),由 `theme = "dark"` / `
 
 #### 铁律 1:用户 hex 不自动反相
 
-你在 light 模式写 `accent = "#1F1F1F"`,切到 dark 模式**仍然是 `#1F1F1F`**——configen 不会帮你反相.这是设计决策:避免「我明明写的是黑,系统给我变白」的可读性破坏.
+你在 light 模式写 `accent = "#1F1F1F"`,切到 dark 模式**仍然是 #1F1F1F**——configen 不会帮你反相.这是设计决策:避免「我明明写的是黑,系统给我变白」的可读性破坏.
 
 正确做法:
 
-- 让你的 accent / background 用**中等亮度**颜色(如 `#82B4E6`),在两种主题下都不刺眼.
+- 让你的 accent / background 用**中等亮度**颜色(如 #82B4E6),在两种主题下都不刺眼.
 - 或者写两份 schema,分别给 light / dark 用(配合 manifest 切换).
 
 #### 铁律 2:toast / 状态栏 / 错误历史硬编码色不随主题切换
@@ -715,7 +715,7 @@ configen 暗色模式是 **二元切换**(light / dark),由 `theme = "dark"` / `
 }
 ```
 
-`#FFFFFF` 在 dark 模式下仍是纯白,会很刺眼.改用 `null`(透明)或中等亮度如 `#2A2A2C`.
+#FFFFFF 在 dark 模式下仍是纯白,会很刺眼.改用 `null`(透明)或中等亮度如 #2A2A2C.
 
 ### 10.4 三方系统颜色跟随
 
@@ -811,10 +811,10 @@ egui 的 Tab 焦点顺序 = schema 声明顺序.所以:
 
 | 文本 | 背景 | 对比度 |
 |---|---|---|
-| `#1F1F1F` | `#FFFFFF` | 16.10 ✓ |
-| `#1F1F1F` | `#82B4E6` | 7.91 ✓ |
-| `#82B4E6` | `#FFFFFF` | 2.41 ✗(避免) |
-| `#999999` | `#FFFFFF` | 2.85 ✗(避免) |
+| #1F1F1F | #FFFFFF | 16.10 ✓ |
+| #1F1F1F | #82B4E6 | 7.91 ✓ |
+| #82B4E6 | #FFFFFF | 2.41 ✗(避免) |
+| #999999 | #FFFFFF | 2.85 ✗(避免) |
 
 「避免」行典型场景:浅蓝文字配白底看不清、深灰文字配白底对比度不足.推荐要么加深文字颜色,要么加深背景.
 
@@ -953,7 +953,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 
 ## 15. 兼容性与迁移
 
-- 所有新字段都 `#[serde(default)]`,旧 schema 文件继续按原行为渲染,无需修改.
+- 所有新字段都 #[serdedefault)]`,旧 schema 文件继续按原行为渲染,无需修改.
 - preset 字符串为非法值时静默忽略(等同 None),不会破坏启动.
 - emphasis / align / width 等字符串字段同理(非法值 → 默认).
 - groups 是可选顶层字段;未配置时所有 items 走老的纯 configs 渲染路径.
@@ -1353,7 +1353,7 @@ UI 会回到内置默认并弹告警.
 
 ## 24. 从老版本迁移到 v0.0.9(本文档版本)
 
-所有新字段都是 `#[serde(default)]`,所以**老 schema 完全不动,继续按原行为渲染**.
+所有新字段都是 #[serdedefault)]`,所以**老 schema 完全不动,继续按原行为渲染**.
 
 ### 如果你想启用新能力,逐步推荐:
 

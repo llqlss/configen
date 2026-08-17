@@ -18,11 +18,46 @@
 - **新增 `src/schema/spacing.rs` 子模块**:`SpacingScale` enum + `as_px` / `padding` /
   `margin` helpers,与 `src/schema/font.rs` 同构(独立文件便于将来扩展).
 - **新增示例**: [examples/schema.spacing-demo.toml](examples/schema.spacing-demo.toml)
-  + 配套 JSON 版,演示「整套 lg 间距 + 字段显式覆盖」组合.
+  + 配套 JSON 版,演示「整套 xl 间距 + 字段显式覆盖」组合.
 - **新增 14 个测试**:`schema::spacing_scale_tests` 8 个 (5 取值 / 大小写 / 缺省 /
   非法 / trim / TOML roundtrip / compute_views 透传 / 缺省零 padding) +
   `resolved_view_tests` 3 个 (Lg 注入 12 px / 显式覆盖 / 旧 API 零回归) +
   `schema_test` 2 个 gallery 守护.
+
+#### 设计系统字段:`motion`
+
+- **新增 `motion` 顶层字段** ([`MotionConfig`](src/schema/motion.rs) struct):
+  - `hover_ms` / `focus_ms` / `transition_ms` (毫秒,`Option<u32>`,缺省 None → 0 ms 瞬切)
+  - `easing` (`linear` / `ease_in` / `ease_out` / `ease_in_out` / `cubic`,大小写不敏感 + trim + 非法 → `linear`)
+  - v0.2.0 仅 `hover_ms` + `easing` 消费:用 egui 0.35 `animate_bool_with_time` +
+    `Color32` lerp 实现 hover 背景色 / 边框色的平滑过渡.
+  - `focus_ms` / `transition_ms` 字段先暴露,后续 PR 落地消费侧(egui
+    `CollapsingHeader` / `set_visuals` 路径).
+  - 100% 向后兼容 — 老 schema 零感知.
+- **新增 `src/schema/motion.rs` 子模块**:`MotionConfig` struct + `EasingKind` enum
+  (Copy) + `apply(t)` 缓动函数实现,无外部依赖.
+- **新增示例**: [examples/schema.motion-demo.toml](examples/schema.motion-demo.toml)
+  + 配套 JSON 版,演示「hover 120 ms ease_out」组合 + 4 类 hover 场景.
+- **新增 21 个 motion 单元测试**:`schema::motion_tests` 10 个 (TOML roundtrip /
+  部分字段 / 缺省值 / easing 5 取值识别 / 大小写 / trim / 非法回退 /
+  has_hover_animation / motion_config getter) + `motion.rs` 内部 `#[cfg(test)] mod`
+  11 个 (apply_easing 5 个单调性测试 / from_str_kind 5 个 / builder / has_hover_animation)
+  + `schema_test` 2 个 gallery 守护.
+
+#### 渲染层集成
+
+- `src/ui.rs::render_item` 接入 hover 进度计算:
+  - 仅当 `v.motion_hover_ms > 0` 时用 `ctx.animate_bool_with_time(id, hovered, ms)`
+    计算 0→1 进度,经 `v.motion_easing.apply()` 缓动后 lerp 背景色 / 边框色.
+  - `motion_hover_ms == 0` 时走瞬切路径(零回归).
+  - 新增 `lerp_color32(from, to, t)` 4 行手写(egui 0.35 无内置 Color32::lerp),
+    不引入第三方依赖.
+- `src/schema/style.rs::ItemResolvedView` 加 2 个 Copy 字段:`motion_hover_ms: u32`
+  与 `motion_easing: EasingKind`.新增 `for_item_with_motion` / `for_group_with_motion`
+  重载,让 motion 独立于 spacing_scale 传播.
+- `src/app/mod.rs::compute_item_views` / `compute_group_views` 提取 schema 顶层 motion,
+  与 spacing_scale 独立地注入到 view,实现「未设 spacing_scale 但设了 motion」的场景.
+- `ConfigSchema::motion_config()` getter 方便外部消费.
 
 ### Documentation
 
@@ -37,8 +72,10 @@
   工作区级双层解析.
 - **`docs/development.md`** 新增「修改样式系统」5 步流程 + 硬规则
   (spacing_scale / motion 不联动 toast / 状态栏).
-- **`README.md`** 功能列表加 `spacing_scale` 描述,「UI 样式定制」引导段加
+- **`README.md`** 功能列表加 `spacing_scale` / `motion` 描述,「UI 样式定制」引导段加
   §6–§13 设计系统指引.
+- **Cargo.toml 版本 bump 0.0.8 → 0.2.0**:首次 minor bump,标志顶层样式 token
+  公开 schema 字段稳定.
 
 - **修复 README `安全建议` 章节内容错位 BUG**:原 README 中 `### 安全建议` 标题下只剩 1 条 bullet,而 4 条真正的安全建议(`普通 CLI 优先使用直接执行模式` / `shell 模式引用` / `脚本路径绝对路径`)却错误地出现在 `### repaint_interval_ms` 章节尾部,成为无标题的孤儿列表.已统一归位到 `安全建议` 标题下.
 - **新增 `docs/index.md`**:作为整个项目文档的导航中心,按"使用者 / 二次开发者 / 打包人员"三类角色给出"按需速查"路径,并列出全部文档清单与维护约定.

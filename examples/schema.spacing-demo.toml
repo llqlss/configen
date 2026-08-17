@@ -15,7 +15,11 @@
 title = "spacing_scale 演示"
 
 # 一行设定整套间距:lg (12 px) 应用到所有未显式写 padding/margin 的项.
-spacing_scale = "lg"
+spacing_scale = "xl"
+
+[window]
+width = 1000
+height = 800
 
 # ─── 输出位置(本示例只看不写,可改成任意路径) ───
 [output]
@@ -29,18 +33,21 @@ save_mode = "manual"
 key = "host"
 label = "Host"
 type = "string"
+preset = "card"
 default = "localhost"
 
 [[configs]]
 key = "port"
 label = "Port"
 type = "integer"
+preset = "card"
 default = 8080
 
 [[configs]]
 key = "enable_tls"
 label = "启用 TLS"
 type = "boolean"
+preset = "card"
 default = true
 
 # ─── B. 字段显式 padding 覆盖 spacing_scale 推导值(独立于 token) ───
@@ -49,7 +56,8 @@ key = "note"
 label = "备注(显式 padding=[16,16,16,16])"
 type = "string"
 default = ""
-padding = [16, 16, 16, 16]
+preset = "card"
+padding = [0, 0, 0, 0]
 
 # ─── C. preset = "card" 自带 padding(12,8,12,8),仍会被字段级显式覆盖 ───
 [[configs]]
@@ -58,23 +66,26 @@ label = "API Key(preset=card + 自定义 padding=[24,24,24,24])"
 type = "string"
 default = ""
 preset = "card"
-padding = [24, 24, 24, 24]
+padding = [80, 80, 80, 80]
 
 # ─── D. groups 也走 spacing_scale 推导(组级容器未写 padding/margin 时) ───
 [[groups]]
 key = "advanced"
 label = "高级设置(spacing_scale=lg 推导)"
 collapsible = true
+preset = "card"
 default_open = false
 
 [[groups.items]]
 key = "max_connections"
 label = "最大连接数"
 type = "integer"
+preset = "card"
 default = 100
 
 [[groups.items]]
 key = "timeout_secs"
 label = "超时(秒)"
 type = "number"
+preset = "card"
 default = 30.0
