@@ -1,0 +1,67 @@
+{
+  "title": "spacing_scale 演示",
+  "spacing_scale": "lg",
+  "output": {
+    "format": "json",
+    "path": "~/.config/configen/spacing-demo-output.json",
+    "create_parents": true,
+    "save_mode": "manual"
+  },
+  "configs": [
+    {
+      "key": "host",
+      "label": "Host",
+      "type": "string",
+      "default": "localhost"
+    },
+    {
+      "key": "port",
+      "label": "Port",
+      "type": "integer",
+      "default": 8080
+    },
+    {
+      "key": "enable_tls",
+      "label": "启用 TLS",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "key": "note",
+      "label": "备注(显式 padding=[16,16,16,16])",
+      "type": "string",
+      "default": "",
+      "padding": [16, 16, 16, 16]
+    },
+    {
+      "key": "api_key",
+      "label": "API Key(preset=card + 自定义 padding=[24,24,24,24])",
+      "type": "string",
+      "default": "",
+      "preset": "card",
+      "padding": [24, 24, 24, 24]
+    }
+  ],
+  "groups": [
+    {
+      "key": "advanced",
+      "label": "高级设置(spacing_scale=lg 推导)",
+      "collapsible": true,
+      "default_open": false,
+      "items": [
+        {
+          "key": "max_connections",
+          "label": "最大连接数",
+          "type": "integer",
+          "default": 100
+        },
+        {
+          "key": "timeout_secs",
+          "label": "超时(秒)",
+          "type": "number",
+          "default": 30.0
+        }
+      ]
+    }
+  ]
+}

@@ -5,7 +5,40 @@
 
 ## [Unreleased]
 
+### Added (新功能)
+
+#### 设计系统字段:`spacing_scale`
+
+- **新增 `spacing_scale` 顶层字段**:接受 `xs` / `sm` / `md` / `lg` / `xl`,
+  对应 2 / 4 / 8 / 12 / 16 像素,作为未显式写 `padding` / `margin` 的项的归一化默认值.
+  字段级 `padding` / `margin` 显式值优先级最高;未配置 / 非法字符串一律视为未配置,
+  保持 `[0,0,0,0]` 历史行为,100% 向后兼容 — 老 schema 完全不受影响.
+  详见 [docs/style-guide.md §9](docs/style-guide.md) 与
+  [ADR 0003](docs/decisions/0003-spacing-scale-and-motion.md).
+- **新增 `src/schema/spacing.rs` 子模块**:`SpacingScale` enum + `as_px` / `padding` /
+  `margin` helpers,与 `src/schema/font.rs` 同构(独立文件便于将来扩展).
+- **新增示例**: [examples/schema.spacing-demo.toml](examples/schema.spacing-demo.toml)
+  + 配套 JSON 版,演示「整套 lg 间距 + 字段显式覆盖」组合.
+- **新增 14 个测试**:`schema::spacing_scale_tests` 8 个 (5 取值 / 大小写 / 缺省 /
+  非法 / trim / TOML roundtrip / compute_views 透传 / 缺省零 padding) +
+  `resolved_view_tests` 3 个 (Lg 注入 12 px / 显式覆盖 / 旧 API 零回归) +
+  `schema_test` 2 个 gallery 守护.
+
 ### Documentation
+
+- **新增 `docs/style-guide.md` §6–§13 设计系统 8 章**:设计原则 / 推荐调色板
+  (5 套) / 字号梯度 / 间距栅格 / 暗色模式行为 / 动画原则 / 可访问性 / 快速入门
+  8 个最小可复制片段.原 §6–§27 章节编号顺延至 §14–§35,原 §28 下沉为「附录 A:
+  ItemResolvedView 缓存(内部)」.
+- **新增 ADR**: [0003-spacing-scale-and-motion.md](docs/decisions/0003-spacing-scale-and-motion.md)
+  — 背景 / 决策 / 权衡 / 后果.
+- **`docs/index.md`** 加设计系统入门指引,style-guide.md 行注明「35 章 + 附录 A」.
+- **`docs/architecture.md`** 新增「样式与设计系统」小节,描述字段级 +
+  工作区级双层解析.
+- **`docs/development.md`** 新增「修改样式系统」5 步流程 + 硬规则
+  (spacing_scale / motion 不联动 toast / 状态栏).
+- **`README.md`** 功能列表加 `spacing_scale` 描述,「UI 样式定制」引导段加
+  §6–§13 设计系统指引.
 
 - **修复 README `安全建议` 章节内容错位 BUG**:原 README 中 `### 安全建议` 标题下只剩 1 条 bullet,而 4 条真正的安全建议(`普通 CLI 优先使用直接执行模式` / `shell 模式引用` / `脚本路径绝对路径`)却错误地出现在 `### repaint_interval_ms` 章节尾部,成为无标题的孤儿列表.已统一归位到 `安全建议` 标题下.
 - **新增 `docs/index.md`**:作为整个项目文档的导航中心,按"使用者 / 二次开发者 / 打包人员"三类角色给出"按需速查"路径,并列出全部文档清单与维护约定.

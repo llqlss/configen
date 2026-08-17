@@ -3567,6 +3567,42 @@ fn gallery_actions_gallery_toml_parses_without_warnings() {
     );
 }
 
+#[test]
+fn gallery_spacing_demo_toml_parses_without_warnings() {
+    let (schema, warnings) = parse_gallery("examples/schema.spacing-demo.toml");
+    assert!(
+        warnings.is_empty(),
+        "schema.spacing-demo.toml 解析应零告警,实际: {warnings:?}"
+    );
+    // 核心字段:spacing_scale = "lg" 被正确反序列化并解析.
+    assert_eq!(
+        schema.spacing_scale.as_deref(),
+        Some("lg"),
+        "spacing_scale 字段应原样保留 \"lg\""
+    );
+    // 演示结构:顶层 5 个 configs + 1 个 group(2 个 items),至少 1 个 item 显式写 padding.
+    assert_eq!(schema.configs.len(), 5, "应演示 5 个顶层 configs");
+    assert!(
+        schema.configs.iter().any(|c| c.padding.is_some()),
+        "应至少 1 个 item 演示显式 padding 覆盖 spacing_scale"
+    );
+    assert!(
+        schema.groups.as_ref().is_some_and(|g| !g.is_empty()),
+        "应演示至少 1 个 group 走 spacing_scale 推导"
+    );
+}
+
+#[test]
+fn gallery_spacing_demo_json_parses_without_warnings() {
+    let (schema, warnings) = parse_gallery("examples/schema.spacing-demo.json");
+    assert!(
+        warnings.is_empty(),
+        "schema.spacing-demo.json 解析应零告警,实际: {warnings:?}"
+    );
+    assert_eq!(schema.spacing_scale.as_deref(), Some("lg"));
+    assert_eq!(schema.configs.len(), 5);
+}
+
 // ============================================================================
 // output_format_path_warning — 此前 0 测试覆盖.补 3 个 case:
 // mismatch(json 配 .toml)、mismatch(toml 配 .json)、match(无 warning).

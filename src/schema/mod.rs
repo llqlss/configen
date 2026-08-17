@@ -1,4 +1,5 @@
 use crate::info;
+use crate::schema::spacing::SpacingScale;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -10,6 +11,7 @@ pub mod manifest;
 pub mod output;
 pub mod parse;
 pub mod show_when;
+pub mod spacing;
 pub mod style;
 pub mod theme;
 pub mod validate;
@@ -871,6 +873,13 @@ pub struct ConfigSchema {
     ///   范围 [1, MAX_REPAINT_INTERVAL_MS];越界静默回退 None.
     #[serde(default)]
     pub repaint_interval_ms: Option<u64>,
+    /// 工作区级间距栅格 token.接受 `xs` / `sm` / `md` / `lg` / `xl`(大小写不敏感),
+    /// 对应 2 / 4 / 8 / 12 / 16 像素,作为未显式写 `padding` / `margin` 的项的归一化默认值.
+    /// 字段级 `padding` / `margin` 显式值优先级高于本字段推导值.
+    /// 缺省 / 非法字符串 → `Md` (8 px).
+    /// 详见 [`crate::schema::spacing::SpacingScale`] 与 `docs/style-guide.md` §9.
+    #[serde(default)]
+    pub spacing_scale: Option<String>,
     #[serde(default)]
     pub configs: Vec<ConfigItem>,
     /// 可选:把若干 ConfigItem 包成可折叠/可样式化的分组.
@@ -944,6 +953,26 @@ impl ConfigSchema {
             }
         }
         out
+    }
+
+    /// 解析 `spacing_scale` 字符串到 [`SpacingScale`] 枚举.
+    ///
+    /// 大小写不敏感 + trim;非法值静默回退 `Md`(缺省),与字段缺省行为一致.
+    /// 返回 `Copy`,渲染热路径零分配.
+    pub fn spacing_scale_kind(&self) -> SpacingScale {
+        match self
+            .spacing_scale
+            .as_deref()
+            .map(str::trim)
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("xs") => SpacingScale::Xs,
+            Some("sm") => SpacingScale::Sm,
+            Some("lg") => SpacingScale::Lg,
+            Some("xl") => SpacingScale::Xl,
+            _ => SpacingScale::Md,
+        }
     }
 }
 
@@ -1268,6 +1297,8 @@ pub fn default_schema() -> ConfigSchema {
             post_save: None,
             // 默认不做固定重绘;用户按需在 schema.json 里开启.
             repaint_interval_ms: None,
+            // 默认走 Md(8 px),与现有 card preset 的 padding 等价.
+            spacing_scale: None,
         };
 
     // 内置配置与文件配置复用同一组归一化规则,保证路径展开和边界处理一致.
@@ -3339,6 +3370,31 @@ mod resolved_view_tests {
     }
 
     #[test]
+    fn for_item_in_schema_with_lg_uses_12px_padding() {
+        let item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(true));
+        let v = ItemResolvedView::for_item_in_schema(&item, SpacingScale::Lg);
+        assert_eq!(v.spacing_scale, SpacingScale::Lg);
+        assert_eq!(v.style.padding, [12, 12, 12, 12]);
+        assert_eq!(v.style.margin, [12, 12]);
+    }
+
+    #[test]
+    fn for_item_in_schema_does_not_override_explicit_padding() {
+        let item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(true))
+            .with_padding([20, 20, 20, 20]);
+        let v = ItemResolvedView::for_item_in_schema(&item, SpacingScale::Lg);
+        assert_eq!(v.style.padding, [20, 20, 20, 20]);
+    }
+
+    #[test]
+    fn for_item_default_still_keeps_zero_padding_for_backward_compat() {
+        let item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(true));
+        let v = ItemResolvedView::for_item(&item);
+        assert_eq!(v.style.padding, [0, 0, 0, 0]);
+        assert_eq!(v.style.margin, [0, 0]);
+    }
+
+    #[test]
     fn illegal_strings_silently_fall_back_to_defaults() {
         let item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(false))
             .with_emphasis("garbage")
@@ -3381,6 +3437,7 @@ mod resolved_view_tests {
             ui: None,
             post_save: None,
             repaint_interval_ms: None,
+            spacing_scale: None,
             configs: vec![],
             groups: Some(vec![g]),
             font: None,
@@ -3392,5 +3449,107 @@ mod resolved_view_tests {
         let group_views = super::super::app::compute_group_views(&schema);
         assert_eq!(group_views.len(), 1);
         assert!(group_views.contains_key("server"));
+    }
+}
+
+#[cfg(test)]
+mod spacing_scale_tests {
+    use super::*;
+
+    fn schema_with_spacing(value: Option<&str>) -> ConfigSchema {
+        ConfigSchema {
+            title: None,
+            window: None,
+            output: None,
+            theme: None,
+            font: None,
+            ui: None,
+            post_save: None,
+            repaint_interval_ms: None,
+            spacing_scale: value.map(str::to_string),
+            configs: vec![],
+            groups: None,
+        }
+    }
+
+    #[test]
+    fn parses_all_five_values() {
+        for (raw, expected) in [
+            ("xs", SpacingScale::Xs),
+            ("sm", SpacingScale::Sm),
+            ("md", SpacingScale::Md),
+            ("lg", SpacingScale::Lg),
+            ("xl", SpacingScale::Xl),
+        ] {
+            let s = schema_with_spacing(Some(raw));
+            assert_eq!(s.spacing_scale_kind(), expected, "raw={raw}");
+        }
+    }
+
+    #[test]
+    fn case_insensitive() {
+        for raw in ["XS", "Lg", "XL", "Md", "sM"] {
+            let s = schema_with_spacing(Some(raw));
+            assert!(s.spacing_scale_kind() != SpacingScale::default() || raw.eq_ignore_ascii_case("md"));
+        }
+    }
+
+    #[test]
+    fn defaults_to_md_on_missing() {
+        let s = schema_with_spacing(None);
+        assert_eq!(s.spacing_scale_kind(), SpacingScale::Md);
+    }
+
+    #[test]
+    fn defaults_to_md_on_illegal() {
+        for raw in ["", "huge", "  ", "xxl"] {
+            let s = schema_with_spacing(Some(raw));
+            assert_eq!(s.spacing_scale_kind(), SpacingScale::Md, "raw={raw:?}");
+        }
+    }
+
+    #[test]
+    fn trims_whitespace() {
+        let s = schema_with_spacing(Some("  lg  "));
+        assert_eq!(s.spacing_scale_kind(), SpacingScale::Lg);
+    }
+
+    #[test]
+    fn as_px_returns_correct_pixel_for_each_variant() {
+        assert_eq!(SpacingScale::Xs.as_px(), 2);
+        assert_eq!(SpacingScale::Sm.as_px(), 4);
+        assert_eq!(SpacingScale::Md.as_px(), 8);
+        assert_eq!(SpacingScale::Lg.as_px(), 12);
+        assert_eq!(SpacingScale::Xl.as_px(), 16);
+    }
+
+    #[test]
+    fn full_schema_roundtrip_via_toml() {
+        let original = schema_with_spacing(Some("lg"));
+        let serialized = toml::to_string(&original).expect("serialize");
+        assert!(serialized.contains("spacing_scale = \"lg\""));
+        let parsed: ConfigSchema = toml::from_str(&serialized).expect("deserialize");
+        assert_eq!(parsed.spacing_scale_kind(), SpacingScale::Lg);
+    }
+
+    #[test]
+    fn compute_item_views_propagates_spacing_to_views() {
+        let mut schema = schema_with_spacing(Some("xl"));
+        schema.configs = vec![ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(false))];
+        let views = super::super::app::compute_item_views(&schema);
+        let v = views.get("k").expect("view");
+        assert_eq!(v.spacing_scale, SpacingScale::Xl);
+        assert_eq!(v.style.padding, [16, 16, 16, 16]);
+        assert_eq!(v.style.margin, [16, 16]);
+    }
+
+    #[test]
+    fn compute_item_views_with_default_spacing_keeps_zero_padding() {
+        let mut schema = schema_with_spacing(None);
+        schema.configs = vec![ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(false))];
+        let views = super::super::app::compute_item_views(&schema);
+        let v = views.get("k").expect("view");
+        // 未设 spacing_scale 字段,保持 [0,0,0,0] 历史行为.
+        assert_eq!(v.style.padding, [0, 0, 0, 0]);
     }
 }

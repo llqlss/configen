@@ -1315,7 +1315,7 @@ mod stepper_tests {
             ui: None,
             post_save: None,
             repaint_interval_ms: None,
-            configs: vec![item.clone()],
+            spacing_scale: None,            configs: vec![item.clone()],
             groups: None,
             font: None,
         };
@@ -1343,7 +1343,7 @@ mod stepper_tests {
             ui: None,
             post_save: None,
             repaint_interval_ms: None,
-            configs: vec![item.clone()],
+            spacing_scale: None,            configs: vec![item.clone()],
             groups: None,
             font: None,
         };
