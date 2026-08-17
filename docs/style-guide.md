@@ -8,34 +8,47 @@
 
 ## 目录
 
+### 设计系统(§6–§13) — 推荐先读
+
+- [6. 设计原则 (Philosophy)](#6-设计原则-philosophy) — 4 条贯穿全文的原则
+- [7. 推荐调色板 (Palette)](#7-推荐调色板-palette) — 5 套即取即用配色
+- [8. 字号梯度 (Type Scale)](#8-字号梯度-type-scale) — label / body / heading / caption
+- [9. 间距栅格 (Spacing Scale)](#9-间距栅格-spacing-scale) — `spacing_scale` 字段
+- [10. 暗色模式行为 (Dark Mode)](#10-暗色模式行为-dark-mode) — 三条铁律 + 切换示例
+- [11. 动画原则 (Motion)](#11-动画原则-motion) — `motion` 字段 + 推荐时长
+- [12. 可访问性 (Accessibility)](#12-可访问性-accessibility) — 焦点 / 键盘 / 对比度
+- [13. 快速入门 (Quick Recipes)](#13-快速入门-quick-recipes) — 8 个最小可复制片段
+
+### 字段与模式(§1–§5、§14–§35)
+
 - [1. 字段分类速览](#1-字段分类速览) — 哪些字段控制 label / 容器 / 强调 / hover / 分隔线
 - [2. 单字段样式 (`configs[].*`)](#2-单字段样式-configs) — `size` / `color` / `emphasis` / `accent` / `preset` 等
 - [3. 分组容器 (`groups[].*`)](#3-分组容器-groups) — 折叠卡片 / items / 渲染顺序
 - [4. 完整示例:模块化配置](#4-完整示例模块化配置) — 把所有新能力组合起来
 - [5. 常见模式速查](#5-常见模式速查) — "重点字段"/"实验性字段"/"暂时屏蔽"等
-- [6. Rust 程序化构造](#6-rust-程序化构造) — `with_*` 链式方法
-- [7. 兼容性与迁移](#7-兼容性与迁移) — 老 schema 100% 向后兼容
-- [8. 字段装饰(`description` / `prefix` / `suffix` / `divider`)](#8-字段装饰description-prefix-suffix-divider)
-- [9. 增强 preset(`ghost` / `pill` / `outlined`)](#9-增强-presetghost-pill-outlined)
-- [10. 完整字段参考表](#10-完整字段参考表) — 所有字段一表速查
-- [11. 范围与格式验证(`min` / `max` / `step` / `placeholder` / `pattern`)](#11-范围与格式验证min-max-step-placeholder-pattern)
-- [12. FAQ](#12-faq) — 常见问题
-- [13. 性能与调试](#13-性能与调试) — `cargo test` 提示
-- [14. 控件样式选择(`choices_style`)](#14-控件样式选择choices_style) — dropdown / radio / segmented
-- [15. 多行 label(`multiline_label`)](#15-多行-labelmultiline_label)
-- [16. 从老版本迁移到 v0.0.9(本文档版本)](#16-从老版本迁移到-v009本文档版本)
-- [17. 色条位置(`accent_position`)](#17-色条位置accent_position)
-- [18. hover 状态(`hover_background` / `hover_border_color`)](#18-hover-状态hover_background-hover_border_color)
-- [19. 二级样式:`prefix` / `suffix` / `description` 独立颜色 + 字号](#19-二级样式prefix-suffix-description-独立颜色-字号)
-- [20. 行间分隔线增强(`divider_style` / `divider_width` / `divider_color`)](#20-行间分隔线增强divider_style-divider_width-divider_color)
-- [21. `actions` 按钮位置(`actions_align`)](#21-actions-按钮位置actions_align)
-- [22. 空 group 占位提示(`empty_message`)](#22-空-group-占位提示empty_message)
-- [23. 新 preset:`accented`](#23-新-presetaccented)
-- [24. 数值字段显示格式(`format`)](#24-数值字段显示格式format)
-- [25. 条件字段显示(`show_when`)](#25-条件字段显示show_when)
-- [26. 数值字段控件类型(`number_widget`)](#26-数值字段控件类型number_widget) — drag / slider / stepper
-- [27. Action 二次确认(`confirm`)](#27-action-二次确认confirm) — 防止误点危险操作
-- [28. 渲染性能 — `ItemResolvedView` 缓存(内部)](#28-渲染性能-itemresolvedview-缓存内部) — 内部优化
+- [14. Rust 程序化构造](#14-rust-程序化构造) — `with_*` 链式方法
+- [15. 兼容性与迁移](#15-兼容性与迁移) — 老 schema 100% 向后兼容
+- [16. 字段装饰(`description` / `prefix` / `suffix` / `divider`)](#16-字段装饰description-prefix-suffix-divider)
+- [17. 增强 preset(`ghost` / `pill` / `outlined`)](#17-增强-presetghost-pill-outlined)
+- [18. 完整字段参考表](#18-完整字段参考表) — 所有字段一表速查
+- [19. 范围与格式验证(`min` / `max` / `step` / `placeholder` / `pattern`)](#19-范围与格式验证min-max-step-placeholder-pattern)
+- [20. FAQ](#20-faq) — 常见问题
+- [21. 性能与调试](#21-性能与调试) — `cargo test` 提示
+- [22. 控件样式选择(`choices_style`)](#22-控件样式选择choices_style) — dropdown / radio / segmented
+- [23. 多行 label(`multiline_label`)](#23-多行-labelmultiline_label)
+- [24. 从老版本迁移到 v0.0.9(本文档版本)](#24-从老版本迁移到-v009本文档版本)
+- [25. 色条位置(`accent_position`)](#25-色条位置accent_position)
+- [26. hover 状态(`hover_background` / `hover_border_color`)](#26-hover-状态hover_background-hover_border_color)
+- [27. 二级样式:`prefix` / `suffix` / `description` 独立颜色 + 字号](#27-二级样式prefix-suffix-description-独立颜色-字号)
+- [28. 行间分隔线增强(`divider_style` / `divider_width` / `divider_color`)](#28-行间分隔线增强divider_style-divider_width-divider_color)
+- [29. `actions` 按钮位置(`actions_align`)](#29-actions-按钮位置actions_align)
+- [30. 空 group 占位提示(`empty_message`)](#30-空-group-占位提示empty_message)
+- [31. 新 preset:`accented`](#31-新-presetaccented)
+- [32. 数值字段显示格式(`format`)](#32-数值字段显示格式format)
+- [33. 条件字段显示(`show_when`)](#33-条件字段显示show_when)
+- [34. 数值字段控件类型(`number_widget`)](#34-数值字段控件类型number_widget) — drag / slider / stepper
+- [35. Action 二次确认(`confirm`)](#35-action-二次确认confirm) — 防止误点危险操作
+- [附录 A:渲染性能 — `ItemResolvedView` 缓存(内部)](#附录-a渲染性能--itemresolvedview-缓存内部) — 内部优化
 
 ---
 
@@ -54,9 +67,12 @@
 | 按钮 | `actions` + `actions_align` | 控件旁命令按钮 | 无按钮 / 右侧 |
 | 组合 | `preset` | 一组样式预设 | 无 |
 | group | `items` / `default_open` / `collapsible` / `empty_message` | 分组容器 | 看具体字段 |
+| **设计 token** | `spacing_scale` | 工作区 padding / margin 归一化 | `md` (8 px) |
+| **设计 token** | `motion` (struct) | 工作区 hover / focus / transition 时长 + 缓动 | 全部 None → 瞬切 |
 
 > 颜色都支持 hex `#RRGGBB` / `#RGB` / named 颜色(red / green / blue / yellow / orange / purple / gray / black / white).
 > 大小 / 像素字段均按 egui 的 logical pixel 计.
+> `spacing_scale` 与 `motion` 是 **工作区级**字段(只放 schema / manifest 顶层),详见 [§9](#9-间距栅格-spacing-scale) 与 [§11](#11-动画原则-motion).
 
 ---
 
@@ -388,9 +404,525 @@
   "tooltip": "需要重启进程才能切换" }
 ```
 
+### 5.6 视觉画廊
+
+完整样式参考见 [`examples/schema.theme-gallery.toml`](../examples/schema.theme-gallery.toml)
+(配套 JSON 版).画廊覆盖:
+
+- 7 种 `preset`:`card` / `flat` / `underlined` / `bordered` / `minimal` / `ghost` / `accented`
+- 4 种 `accent_position`:`left` / `right` / `top` / `bottom`
+- 3 种 `emphasis` / 3 种 `divider_style`
+- 完整 `actions`(单按钮 / `confirm` 二次确认 / 多按钮 / `actions_align` / shell 模式)
+- `hover_background` / `hover_border_color` 状态视觉
+- `description` / `prefix` / `suffix` 独立颜色 + 字号
+
+启动方式:`cargo run -- examples/schema.theme-gallery.toml`.改动任一样式字段后,用 `git diff` 即可视觉对照画廊效果.
+
 ---
 
-## 6. Rust 程序化构造
+## 6. 设计原则 (Philosophy)
+
+这一章写的是贯穿本文档与 configen 样式系统设计的 4 条原则.读完它能帮你判断「某个样式决定是该由 configen 提供,还是留在 schema 里手写」.
+
+### 6.1 Schema 即样式
+
+configen 没有「主题 JSON / IDE 配置 / 二套样式系统」.一份 schema 文件管全部视觉.这意味着:
+
+- 想给某个部署做品牌色?改 schema 的 `accent`.
+- 想给实验性 schema 加警告色?再开一个 `accent`.
+- 想给 dev / staging / prod 各自一套视觉?三份 schema 各自定义 `theme` 与 `palette`,互不污染.
+
+反例:不要试图在 schema 之外再开一个 CSS 文件或主题文件,那样会和 schema 解析路径分叉,watcher 热重载覆盖不到.
+
+### 6.2 向后兼容是底线
+
+所有样式字段都是 **`Option<T>` + `#[serde(default)]`**,老 schema 反序列化零感知:
+
+- 加字段 → 老 schema 完全不受影响,新字段读不到时走缺省.
+- 改字段语义 → 必须做兼容层,允许老值仍工作(典型案例:`emphasis` 的非法字符串静默 → `normal`).
+- 删字段 → 视为破坏性变更,必须先走 deprecation 警告,至少保留一个 minor 版本.
+
+### 6.3 默认即好用
+
+不设置任何样式字段时,configen 应该「长得跟 git push 之前一样」.我们禁止通过升级悄悄改动默认外观:
+
+- 新增样式字段的默认值 = 关闭(off),不影响现有渲染.
+- 新增预设(如 `accented`)不影响未指定 `preset` 的字段.
+- 主题切换必须显式触发:`schema.theme = "dark"` 或 manifest `theme`,**不会**跟随系统设置.
+
+### 6.4 懒哲学
+
+不到用第二次的样式抽象不做,新依赖不引入:
+
+- 用户已经在用 `padding` 写裸像素 → 不会强推 `spacing_scale` 改造现有 schema.
+- egui 0.35 自带 `AnimationManager` 已经能算 0→1 进度 → 不引 tween 库.
+- `ItemResolvedView` 缓存是为了消除每帧字符串解析 → 不会再加一层泛型抽象.
+
+**判断标准**:如果一个抽象只服务一个调用点,先写裸的;等服务到第二个调用点再说.
+
+---
+
+## 7. 推荐调色板 (Palette)
+
+configen 不强制你用哪套颜色.但如果你刚入门,推荐先从下面 5 套任选其一,再按需微调.
+
+### 7.1 5 套预设调色板
+
+每套 7 个语义槽位:`accent`(主色条) / `success`(成功提示) / `warning`(警告) / `error`(错误) / `info`(信息) / `surface`(行背景) / `on_surface`(文字).
+
+#### Light Default(浅色默认 — 推荐入门)
+
+| 槽位 | hex | 用途示例 |
+|---|---|---|
+| `accent` | `#4A90E2` | 主色条、按钮 focus |
+| `success` | `#4FA85F` | 已保存、成功 toast |
+| `warning` | `#E6A23C` | 实验性字段 |
+| `error` | `#C83232` | 危险操作、二次确认 |
+| `info` | `#82B4E6` | 帮助信息、链接 |
+| `surface` | `#FFFFFF` | 卡片背景 |
+| `on_surface` | `#1F1F1F` | 主文字 |
+
+#### Dark Default(深色默认)
+
+| 槽位 | hex | 用途示例 |
+|---|---|---|
+| `accent` | `#6BA6E8` | 主色条 |
+| `success` | `#5BC176` | 成功提示 |
+| `warning` | `#E8B65C` | 警告 |
+| `error` | `#E66B6B` | 错误 |
+| `info` | `#9CC2EC` | 信息 |
+| `surface` | `#2A2A2C` | 卡片背景 |
+| `on_surface` | `#E5E5E5` | 主文字 |
+
+#### Solarized(类 Solarized 暖色调)
+
+| 槽位 | hex |
+|---|---|
+| `accent` | `#268BD2` |
+| `success` | `#859900` |
+| `warning` | `#B58900` |
+| `error` | `#DC322F` |
+| `info` | `#2AA198` |
+| `surface` | `#FDF6E3` |
+| `on_surface` | `#586E75` |
+
+#### Nord-ish(冷色调)
+
+| 槽位 | hex |
+|---|---|
+| `accent` | `#5E81AC` |
+| `success` | `#A3BE8C` |
+| `warning` | `#EBCB8B` |
+| `error` | `#BF616A` |
+| `info` | `#88C0D0` |
+| `surface` | `#ECEFF4` |
+| `on_surface` | `#2E3440` |
+
+#### High-Contrast(高对比度 — 优先可访问性)
+
+| 槽位 | hex |
+|---|---|
+| `accent` | `#0050B3` |
+| `success` | `#006A2C` |
+| `warning` | `#8A4500` |
+| `error` | `#8B0000` |
+| `info` | `#003E7E` |
+| `surface` | `#FFFFFF` |
+| `on_surface` | `#000000` |
+
+### 7.2 使用方法
+
+调色板只是「命名参考」.configen 当前**不提供**名为 `palette` 的 schema 字段.你可以直接 copy 上面表格的 hex 写到字段上:
+
+```json
+{ "key": "danger_zone", "label": "危险操作", "type": "boolean", "default": false,
+  "accent": "#C83232", "emphasis": "strong" }
+```
+
+或者批量替换:`accent` 全部用 `#4A90E2`,`success` 全部用 `#4FA85F`.
+
+### 7.3 命名色(命名空间)
+
+除 hex 外,configen 还支持 9 个命名色,见 [§2.1](#2-单字段样式-configs) 的颜色字段说明:
+
+`red` / `green` / `blue` / `yellow` / `orange` / `purple` / `gray` / `black` / `white`.
+
+**何时用命名色 vs hex**:
+
+- 命名色方便但不能微调(亮度 / 饱和度).适合快速原型.
+- hex 精确可控,适合生产视觉.推荐入门后切到 hex.
+
+---
+
+## 8. 字号梯度 (Type Scale)
+
+configen 没有 `font_size` token 字段——但你已经有两条等价的「字号路径」,本节告诉你怎么选.
+
+### 8.1 推荐字号梯度
+
+| 角色 | 推荐 pt | 用途 |
+|---|---|---|
+| `label` | 13 | 普通字段 label(egui 默认) |
+| `body` | 13 | 普通控件 |
+| `heading` | 16 | group 标题(`emphasis = "strong"` 或 `size = 16.0` 等价) |
+| `caption` | 11 | 辅助说明(`description_size = 11.0` 等价) |
+| `strong` | × 1.10 | `emphasis = "strong"` 强调关键字段 |
+| `weak` | × 0.92 | `emphasis = "weak"` 次要 / 已弃用字段 |
+
+### 8.2 两条路径
+
+#### 全局路径:`font.default_size`
+
+```json
+{ "font": { "default_size": 14.0 } }
+```
+
+一键改所有未指定 `size` 的字段.适合「公司标准字号 14pt」.
+
+#### 字段级路径:`size` / `emphasis` / `description_size`
+
+```json
+{ "key": "volume", "label": "音量", "type": "integer", "default": 50,
+  "size": 16.0, "emphasis": "strong" }
+```
+
+适合「个别字段需要特别大 / 小」.
+
+### 8.3 行高 / 字间距
+
+configen 当前不暴露 `line_height` / `letter_spacing` 字段.egui 默认行高对 CJK / 西文混排都已够用.如有需求,请提交 issue.
+
+---
+
+## 9. 间距栅格 (Spacing Scale)
+
+字段级 `padding` / `margin` 是裸像素:你需要写 `[12, 8, 12, 8]` 这样的 4 元 / 2 元数组.改整套间距时容易遗漏字段.
+
+`spacing_scale` 是 **工作区级 token**,一行开启整套间距.
+
+### 9.1 取值
+
+| 取值 | 像素 |
+|---|---|
+| `xs` | 2 |
+| `sm` | 4 |
+| `md`(默认) | 8 |
+| `lg` | 12 |
+| `xl` | 16 |
+
+大小写不敏感,非法值静默 → `md`.**只放 schema 顶层**,字段 / 组层不暴露.
+
+### 9.2 优先级
+
+```
+padding / margin 显式值 > spacing_scale 推导值 > 0
+```
+
+例子:
+
+- 字段写了 `padding = [12,8,12,8]` → 用 12/8/12/8(显式优先)
+- 字段没写 padding,schema 顶层 `spacing_scale = "lg"` → 推导为 `[12,12,12,12]`
+- 都没写 → `[0,0,0,0]`(零间距,egui 默认)
+
+`margin` 同理:`spacing_scale = "sm"` 时没写 margin 的项默认 `[4,4]`.
+
+### 9.3 最小示例
+
+```json
+{
+  "spacing_scale": "lg",
+  "configs": [
+    { "key": "host", "label": "Host", "type": "string", "default": "" },
+    { "key": "port", "label": "Port", "type": "integer", "default": 8080 },
+    { "key": "note", "label": "备注", "type": "string", "default": "",
+      "padding": [16, 16, 16, 16] }
+  ]
+}
+```
+
+`host` / `port` 推导为 `[12,12,12,12]` padding + `[12,12]` margin;`note` 显式覆盖为 `[16,16,16,16]`.
+
+### 9.4 与 9 种 preset 的关系
+
+preset 自带 padding(如 `card` → `(12,8,12,8)`),会先于 `spacing_scale` 应用,然后字段显式 padding 仍然覆盖.三层关系:
+
+```
+preset 默认 padding → spacing_scale 推导 padding → 字段显式 padding
+```
+
+如果你想让 `spacing_scale = "lg"` 在 preset `card` 上生效,只能显式写 padding(没有 token 优先级的复杂配置).
+
+---
+
+## 10. 暗色模式行为 (Dark Mode)
+
+configen 暗色模式是 **二元切换**(light / dark),由 `theme = "dark"` / `"night"` 触发.读这一章能避开 80% 的暗色模式踩坑.
+
+> **硬边界**:现有 toast / 状态栏 / 错误历史 / 按钮 pending/success 背景色走 helper 函数(`src/app/notifications.rs` 等),**不响应 theme 切换**.本次及未来都不动这块.
+
+### 10.1 三条铁律
+
+#### 铁律 1:用户 hex 不自动反相
+
+你在 light 模式写 `accent = "#1F1F1F"`,切到 dark 模式**仍然是 `#1F1F1F`**——configen 不会帮你反相.这是设计决策:避免「我明明写的是黑,系统给我变白」的可读性破坏.
+
+正确做法:
+
+- 让你的 accent / background 用**中等亮度**颜色(如 `#82B4E6`),在两种主题下都不刺眼.
+- 或者写两份 schema,分别给 light / dark 用(配合 manifest 切换).
+
+#### 铁律 2:toast / 状态栏 / 错误历史硬编码色不随主题切换
+
+这些组件的 RGB 是直接硬编码(`src/app/notifications.rs` / `status_bar.rs` / `modals.rs`),保证信息颜色语义稳定(红色 = 错误,无论主题).视觉上可能在深色背景下略不协调,但语义清晰.
+
+#### 铁律 3:整体切换靠 `theme` 字段
+
+```json
+{ "theme": "dark", "configs": [...] }
+```
+
+或 manifest 顶层:
+
+```json
+{ "title": "My App", "theme": "dark", "schemas": [...] }
+```
+
+优先级:manifest `theme` > schema `theme`.白名单 `"dark"` / `"night"` 是深色,其他字符串一律浅色.
+
+### 10.2 最小示例
+
+```json
+{
+  "theme": "dark",
+  "configs": [
+    { "key": "host", "label": "Host", "type": "string", "default": "" },
+    { "key": "port", "label": "Port", "type": "integer", "default": 8080 }
+  ]
+}
+```
+
+启动后:菜单栏 / 控件底色 / 侧栏自动跟随深色;但 `host` / `port` 等用户字段颜色不变(若未显式写 `background`).
+
+### 10.3 反例
+
+```json
+{
+  "theme": "dark",
+  "configs": [
+    { "key": "bg_test", "label": "测试", "type": "string", "default": "",
+      "background": "#FFFFFF" }
+  ]
+}
+```
+
+`#FFFFFF` 在 dark 模式下仍是纯白,会很刺眼.改用 `null`(透明)或中等亮度如 `#2A2A2C`.
+
+### 10.4 三方系统颜色跟随
+
+egui 0.35 支持 `ThemePreference::System`,configen **当前未使用**——切换必须显式.
+
+---
+
+## 11. 动画原则 (Motion)
+
+`motion` 是 **工作区级 struct**,提供 hover / focus / transition 三个时长槽位与一个缓动函数.
+
+### 11.1 字段定义
+
+| 子字段 | 含义 | 缺省 |
+|---|---|---|
+| `hover_ms` | hover 状态过渡时长 | 0 ms(瞬切) |
+| `focus_ms` | 焦点环过渡时长 | 0 ms(瞬切) |
+| `transition_ms` | 容器展开 / 折叠 / 主题切换 | 0 ms(瞬切)**v0.2.0 仅读不消费** |
+| `easing` | 缓动函数 | `linear` |
+
+### 11.2 推荐值
+
+| 角色 | 推荐 ms |
+|---|---|
+| hover 颜色过渡 | 100 ms |
+| 焦点环过渡 | 80 ms |
+| 容器展开 / 折叠 | 200 ms |
+| 全局主题切换 | 250 ms |
+
+缓动建议:`ease_out`(开始快,结尾慢)用于 hover;`ease_in_out`(对称)用于展开 / 折叠;`cubic`(平滑 step)用于精细反馈.
+
+### 11.3 缓动函数
+
+| 取值 | 曲线 | 典型用途 |
+|---|---|---|
+| `linear` | 匀速 | 系统 / 加载条 |
+| `ease_in` | 慢开始,快结束 | 退场 |
+| `ease_out` | 快开始,慢结束 | hover / focus |
+| `ease_in_out` | 两端慢 | 容器展开 |
+| `cubic` | smoothstep,近似 cubic-bezier(0.4, 0, 0.2, 1) | Material Design 风格 |
+
+### 11.4 最小示例
+
+```json
+{
+  "motion": { "hover_ms": 120, "easing": "ease_out" },
+  "configs": [
+    { "key": "host", "label": "Host", "type": "string", "default": "" }
+  ]
+}
+```
+
+效果:鼠标悬停到 `host` 行时,`hover_background` 在 120 ms 内用 ease_out 渐入.松开时同样渐出.
+
+### 11.5 与 `repaint_interval_ms` 的区别
+
+- `repaint_interval_ms`:全局心跳(活动时钟 / loading 旋转),即使无输入也按 N ms 唤醒.
+- `motion.hover_ms`:一次性动画时长,只在 hover 状态切换时启用过渡.
+
+两者正交,可以并存.
+
+### 11.6 限制
+
+v0.2.0 阶段 `motion.transition_ms` **仅写不消费**——schema 可以写但实际效果留待后续版本.文档承诺它未来用于 group 折叠 / 主题切换动画.
+
+---
+
+## 12. 可访问性 (Accessibility)
+
+本节是 **设计建议**,不是 schema 校验规则.读完后能用键盘 + 屏幕阅读器顺畅使用 configen 渲染的表单.
+
+### 12.1 焦点顺序
+
+egui 的 Tab 焦点顺序 = schema 声明顺序.所以:
+
+- 把「最重要的字段」放 schema 前面(Tab 第一下就到).
+- 把「实验性 / 危险字段」放最后(避免误 Tab 触发).
+- group 内的 fields 在 group 展开状态下按 `items` 顺序 Tab;折叠时跳过整个 group.
+
+### 12.2 键盘导航
+
+- **Tab / Shift+Tab**:字段间切换.
+- **Space / Enter**:激活 checkbox / button.
+- **方向键**:`string_enum` 的 `segmented` 控件左右切选项;`radio` 控件上下切.
+- **Esc**:关闭当前 modal / 取消 toast.
+- **Cmd+Z / Cmd+Shift+Z**(macOS)或 **Ctrl+Z / Ctrl+Shift+Z**(其他):撤销 / 重做.
+
+`disabled = true` 的字段 Tab 会跳过.完全 `hidden = true` 的字段不会出现在 Tab 序列里.
+
+### 12.3 对比度建议
+
+文本对背景的对比度推荐 ≥ **4.5:1**(WCAG AA 正文标准):
+
+| 文本 | 背景 | 对比度 |
+|---|---|---|
+| `#1F1F1F` | `#FFFFFF` | 16.10 ✓ |
+| `#1F1F1F` | `#82B4E6` | 7.91 ✓ |
+| `#82B4E6` | `#FFFFFF` | 2.41 ✗(避免) |
+| `#999999` | `#FFFFFF` | 2.85 ✗(避免) |
+
+「避免」行典型场景:浅蓝文字配白底看不清、深灰文字配白底对比度不足.推荐要么加深文字颜色,要么加深背景.
+
+### 12.4 屏幕阅读器
+
+egui 0.35 屏幕阅读器支持仍在演进.当前 configen:
+
+- 所有控件都有可读的 `key` / `label`(用 `tooltip` 字段补全语义).
+- `description` / `prefix` / `suffix` 字段会被读屏软件一并念出.
+- `aria-label` 当前未手动设置,默认行为由 egui 决定.
+
+如果你重度依赖读屏,建议给每个字段写 `tooltip` 字段,作为冗余语义层.
+
+---
+
+## 13. 快速入门 (Quick Recipes)
+
+8 个最小可复制片段,每个覆盖一个常见场景.复制到 schema 顶部或对应字段即可.
+
+> **硬边界提醒**:现有 toast / 状态栏 / 错误历史 / 按钮 pending/success 背景色不响应 theme 切换(详见 [§10](#10-暗色模式行为-dark-mode)).本节示例都不涉及这些组件.
+
+### 13.1 卡片分组
+
+```json
+{ "groups": [
+  { "key": "server", "label": "服务器连接", "preset": "card",
+    "background": "#F8FBFF", "border_color": "#C8DCEC",
+    "items": [
+      { "key": "host", "label": "Host", "type": "string", "default": "" },
+      { "key": "port", "label": "Port", "type": "integer", "default": 8080 }
+    ]
+  }
+] }
+```
+
+### 13.2 实验性字段标记
+
+```json
+{ "key": "experimental.cache_size", "label": "[实验] 缓存大小", "type": "integer",
+  "default": 64, "preset": "minimal", "color": "gray", "emphasis": "weak" }
+```
+
+### 13.3 危险操作二次确认
+
+```json
+{ "key": "wipe_data", "label": "清空数据", "type": "boolean", "default": false,
+  "accent": "#C83232", "emphasis": "strong",
+  "actions": [
+    { "key": "wipe", "label": "立即清空", "color": "#FFFFFF",
+      "background": "#C83232",
+      "confirm": true, "confirm_message": "确认清空全部数据?该操作不可恢复.",
+      "commands": ["rm -rf ${output_path}"] }
+  ] }
+```
+
+### 13.4 暗色模式开关
+
+顶层 `theme` 字段:
+
+```json
+{ "theme": "dark", "configs": [...] }
+```
+
+或 manifest 顶层:
+
+```json
+{ "title": "My App", "theme": "dark", "schemas": [...] }
+```
+
+### 13.5 自定义色条强调
+
+```json
+{ "key": "timeout_secs", "label": "超时(秒)", "type": "number", "default": 30.5,
+  "accent": "#E69500", "accent_width": 6.0 }
+```
+
+### 13.6 主音量滑块
+
+数字字段用 `number_widget = "slider"` + `min` / `max` / `step`:
+
+```json
+{ "key": "master_volume", "label": "主音量", "type": "integer", "default": 50,
+  "min": 0, "max": 100, "step": 5,
+  "number_widget": "slider",
+  "format": "percentage" }
+```
+
+### 13.7 一行设定整套间距
+
+```json
+{ "spacing_scale": "lg", "configs": [
+  { "key": "host", "label": "Host", "type": "string", "default": "" },
+  { "key": "port", "label": "Port", "type": "integer", "default": 8080 }
+] }
+```
+
+### 13.8 一行开启 hover 平滑过渡
+
+```json
+{ "motion": { "hover_ms": 120, "easing": "ease_out" }, "configs": [
+  { "key": "enable_log", "label": "启用日志", "type": "boolean", "default": true,
+    "hover_background": "#F0F8FF" }
+] }
+```
+
+---
+
+## 14. Rust 程序化构造
 
 如果用 Rust 代码生成 schema,所有样式字段都提供链式方法:
 
@@ -419,7 +951,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 
 ---
 
-## 7. 兼容性与迁移
+## 15. 兼容性与迁移
 
 - 所有新字段都 `#[serde(default)]`,旧 schema 文件继续按原行为渲染,无需修改.
 - preset 字符串为非法值时静默忽略(等同 None),不会破坏启动.
@@ -429,7 +961,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 
 ---
 
-## 8. 字段装饰(`description` / `prefix` / `suffix` / `divider`)
+## 16. 字段装饰(`description` / `prefix` / `suffix` / `divider`)
 
 ### 8.1 `description` — 控件下方的辅助说明
 
@@ -492,7 +1024,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 
 ---
 
-## 9. 增强 preset(`ghost` / `pill` / `outlined`)
+## 17. 增强 preset(`ghost` / `pill` / `outlined`)
 
 在原有 `card` / `flat` / `underlined` / `bordered` / `minimal` 基础上新增三种:
 
@@ -506,7 +1038,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 
 ---
 
-## 10. 完整字段参考表
+## 18. 完整字段参考表
 
 | 字段 | 必填 | 缺省 | 类型 / 取值 |
 |---|---|---|---|
@@ -574,7 +1106,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 
 ---
 
-## 11. 范围与格式验证(`min` / `max` / `step` / `placeholder` / `pattern`)
+## 19. 范围与格式验证(`min` / `max` / `step` / `placeholder` / `pattern`)
 
 ### 11.1 `min` / `max` / `step` — 数字字段范围
 
@@ -641,7 +1173,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 
 ---
 
-## 12. FAQ
+## 20. FAQ
 
 ### Q1: 一个字段想用 `card` preset,但要改 padding,怎么办?
 
@@ -733,7 +1265,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 
 ---
 
-## 13. 性能与调试
+## 21. 性能与调试
 
 ### 13.1 性能注意事项
 
@@ -758,7 +1290,7 @@ UI 会回到内置默认并弹告警.
 
 ---
 
-## 14. 控件样式选择(`choices_style`)
+## 22. 控件样式选择(`choices_style`)
 
 ### 14.1 string_enum 三种控件样式
 
@@ -794,7 +1326,7 @@ UI 会回到内置默认并弹告警.
 
 ---
 
-## 15. 多行 label(`multiline_label`)
+## 23. 多行 label(`multiline_label`)
 
 `multiline_label=true` 让 label 按可用宽度自动换行(默认 false,超长 label 被截断为 `...`).
 
@@ -819,7 +1351,7 @@ UI 会回到内置默认并弹告警.
 
 ---
 
-## 16. 从老版本迁移到 v0.0.9(本文档版本)
+## 24. 从老版本迁移到 v0.0.9(本文档版本)
 
 所有新字段都是 `#[serde(default)]`,所以**老 schema 完全不动,继续按原行为渲染**.
 
@@ -884,7 +1416,7 @@ UI 会回到内置默认并弹告警.
 - 不引入新依赖,二进制大小不变.
 - 不破坏现有 CLI / manifest / output 行为.
 
-## 17. 色条位置(`accent_position`)
+## 25. 色条位置(`accent_position`)
 
 > 新增于 v0.0.10,延续左侧色条的能力.
 
@@ -919,7 +1451,7 @@ UI 会回到内置默认并弹告警.
 大小写不敏感;非法值会触发 serde 错误(因为非 `Option<...>` 默认值的字段必须严格合法).
 `accent` 未设置时,`accent_position` 不生效(无色条).
 
-## 18. hover 状态(`hover_background` / `hover_border_color`)
+## 26. hover 状态(`hover_background` / `hover_border_color`)
 
 > 新增于 v0.0.10.
 
@@ -952,7 +1484,7 @@ UI 会回到内置默认并弹告警.
 
 ---
 
-## 19. 二级样式:`prefix` / `suffix` / `description` 独立颜色 + 字号
+## 27. 二级样式:`prefix` / `suffix` / `description` 独立颜色 + 字号
 
 > 新增于 v0.0.11.
 
@@ -999,7 +1531,7 @@ UI 会回到内置默认并弹告警.
 
 ---
 
-## 20. 行间分隔线增强(`divider_style` / `divider_width` / `divider_color`)
+## 28. 行间分隔线增强(`divider_style` / `divider_width` / `divider_color`)
 
 > 新增于 v0.0.11.
 
@@ -1039,7 +1571,7 @@ UI 会回到内置默认并弹告警.
 
 ---
 
-## 21. `actions` 按钮位置(`actions_align`)
+## 29. `actions` 按钮位置(`actions_align`)
 
 > 新增于 v0.0.11.
 
@@ -1063,7 +1595,7 @@ UI 会回到内置默认并弹告警.
 
 ---
 
-## 22. 空 group 占位提示(`empty_message`)
+## 30. 空 group 占位提示(`empty_message`)
 
 > 新增于 v0.0.11.
 
@@ -1088,7 +1620,7 @@ UI 会回到内置默认并弹告警.
 
 ---
 
-## 23. 新 preset:`accented`
+## 31. 新 preset:`accented`
 
 > 新增于 v0.0.11.
 
@@ -1111,7 +1643,7 @@ UI 会回到内置默认并弹告警.
 
 ---
 
-## 24. 数值字段显示格式(`format`)
+## 32. 数值字段显示格式(`format`)
 
 > 新增于 v0.0.12.
 
@@ -1161,7 +1693,7 @@ UI 会回到内置默认并弹告警.
 
 ---
 
-## 25. 条件字段显示(`show_when`)
+## 33. 条件字段显示(`show_when`)
 
 > 新增于 v0.0.13.
 
@@ -1211,7 +1743,7 @@ UI 会回到内置默认并弹告警.
 
 ---
 
-## 26. 数值字段控件类型(`number_widget`)
+## 34. 数值字段控件类型(`number_widget`)
 
 > 新增于 v0.0.14.
 
@@ -1265,7 +1797,7 @@ UI 会回到内置默认并弹告警.
 
 ---
 
-## 27. Action 二次确认（`confirm`）
+## 35. Action 二次确认（`confirm`）
 
 > 新增于 v0.0.15。
 
@@ -1289,7 +1821,7 @@ UI 会回到内置默认并弹告警.
 
 ---
 
-## 28. 渲染性能 — `ItemResolvedView` 缓存（内部）
+## 附录 A：渲染性能 — `ItemResolvedView` 缓存（内部）
 
 > 新增于 v0.0.16。**这是内部性能机制,不暴露 schema 字段**,用户无需修改 schema 即可获得优化.
 
