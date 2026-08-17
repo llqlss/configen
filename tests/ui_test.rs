@@ -195,7 +195,7 @@ fn with_size_scales_spacing_for_visual_consistency() {
         before_interact_y = ui.spacing().interact_size.y;
 
         // 模拟 with_size(30.0, ...) 的内部状态
-        ui::with_size_for_test(ui, Some(30.0), |ui| {
+        ui::with_size(ui, Some(30.0), |ui| {
             inside_icon_width = ui.spacing().icon_width;
             inside_interact_y = ui.spacing().interact_size.y;
             inside_body_size = ui
@@ -259,7 +259,7 @@ fn with_size_none_does_not_modify_style() {
     ctx.set_fonts(egui::FontDefinitions::empty());
     let _ = ctx.run_ui(Default::default(), |ui| {
         let before = ui.style().spacing.clone();
-        ui::with_size_for_test(ui, None, |_ui| {});
+        ui::with_size(ui, None, |_ui| {});
         let after = ui.style().spacing.clone();
         assert_eq!(before.icon_width, after.icon_width);
         assert_eq!(before.interact_size.y, after.interact_size.y);
@@ -281,7 +281,7 @@ fn with_size_isolates_spacing_changes_between_items() {
         let initial = ui.style().spacing.clone();
 
         // item 1: size=30
-        ui::with_size_for_test(ui, Some(30.0), |ui| {
+        ui::with_size(ui, Some(30.0), |ui| {
             assert!(
                 (ui.spacing().interact_size.y - initial.interact_size.y * (30.0 / 13.0)).abs()
                     < 0.01
@@ -293,7 +293,7 @@ fn with_size_isolates_spacing_changes_between_items() {
         assert_eq!(ui.spacing().icon_width, initial.icon_width);
 
         // item 2: size=80
-        ui::with_size_for_test(ui, Some(80.0), |ui| {
+        ui::with_size(ui, Some(80.0), |ui| {
             assert!(
                 (ui.spacing().interact_size.y - initial.interact_size.y * (80.0 / 13.0)).abs()
                     < 0.01
@@ -305,7 +305,7 @@ fn with_size_isolates_spacing_changes_between_items() {
         assert_eq!(ui.spacing().icon_width, initial.icon_width);
 
         // item 3: size=None(用默认)→ 不改
-        ui::with_size_for_test(ui, None, |ui| {
+        ui::with_size(ui, None, |ui| {
             assert_eq!(ui.spacing().interact_size.y, initial.interact_size.y);
         });
         assert_eq!(ui.spacing().interact_size.y, initial.interact_size.y);

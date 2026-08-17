@@ -672,12 +672,7 @@ fn render_action_buttons(ui: &mut Ui, item: &ConfigItem, actions: &[crate::schem
 ///
 /// 使用 text_styles 而不是 override_font_id,可让不同 widget 保留各自的字体语义.
 /// 同步缩放 spacing 是为了让点击区域/图标和文字保持一致比例.
-/// 暴露给测试用:直接调 with_size 验证 spacing/text_styles 缩放逻辑.
-pub fn with_size_for_test<R>(ui: &mut Ui, size: Option<f32>, f: impl FnOnce(&mut Ui) -> R) -> R {
-    with_size(ui, size, f)
-}
-
-fn with_size<R>(ui: &mut Ui, size: Option<f32>, f: impl FnOnce(&mut Ui) -> R) -> R {
+pub fn with_size<R>(ui: &mut Ui, size: Option<f32>, f: impl FnOnce(&mut Ui) -> R) -> R {
     let Some(sz) = size else {
         return f(ui);
     };
