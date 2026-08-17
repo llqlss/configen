@@ -26,7 +26,7 @@ OSX_MIN_VERSION    ?= 10.15
 ICON_ICNS          ?= icon/icon.icns
 # 烘进 .app/Contents/Info.plist 的 LSEnvironment:非空时让 launchd 把该路径注入到
 # 双击/启动进程,作为 manifest 查找的最高优先级. 空 = 现状(走 ~/configen/manifest.json).
-CONFIGEN_MANIFEST  ?= ~/Library/SampleApp/Customize/forConfigen/manifest.json
+CONFIGEN_MANIFEST  ?= ~/Library/SampleApp/Customize/forConfigen/manifest.toml
 
 # ---- 性能旋钮(命令行覆盖:make app CARGO_PROFILE=release) --------------------
 #   CARGO_PROFILE   用哪个 profile(默认 release-dev=快档;分发时可改 release=体积优先)
