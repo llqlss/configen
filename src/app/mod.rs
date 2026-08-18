@@ -252,8 +252,18 @@ pub struct ConfigApp {
     /// 手动拖拽窗口改变大小不应触发自动回弹——此字段此时已经"落后"于真实窗口,
     /// 除非用户再次切换 schema,程序不会再干预.
     pub previous_window_size: Option<(f32, f32)>,
+    /// 上一次要求 eframe 设置过的窗口最小尺寸.同 previous_window_size 的"首次不发"约定.
+    pub previous_min_size: Option<(f32, f32)>,
+    /// 上一次要求 eframe 设置过的窗口 resizable 状态.
+    pub previous_resizable: Option<bool>,
+    /// 上一次要求 eframe 设置过的窗口置顶状态.
+    pub previous_always_on_top: Option<bool>,
     /// 已应用过的窗口标题.
     pub previous_title: Option<String>,
+    /// 启动期 preset 位置(待首帧 monitor_size 推导屏幕坐标后塞进 pending_viewport_cmds).
+    /// None 表示"启动期没有显式 preset"——可能是 xy 模式(已在 main.rs 处理)
+    /// 或用 OS 默认(Center / 都不写).
+    pub startup_window_preset: Option<crate::schema::WindowPositionPreset>,
     /// 待发送给 eframe 的 viewport 命令队列(在 `ui()` 入口用 ctx.send_viewport_cmd 消费).
     /// 用于在切换 schema 时调整窗口大小,因为发命令需要 `egui::Context`,
     /// 但 `ConfigApp::activate()` 等方法只在 ui 上下文外被调用.
@@ -268,7 +278,8 @@ pub struct ConfigApp {
     pub pending_external_changes: std::collections::HashMap<SchemaId, PathBuf>,
     /// schema 5s mtime 兜底重载在飞任务:键是 SchemaId,值是后台线程的结果通道.
     /// mtime 变化 spawn 一路 → 收到结果后从 map 中移除,并把结果应用到对应 session.
-    pub schema_reload_rxs: std::collections::HashMap<SchemaId, std::sync::mpsc::Receiver<SchemaReloadResult>>,
+    pub schema_reload_rxs:
+        std::collections::HashMap<SchemaId, std::sync::mpsc::Receiver<SchemaReloadResult>>,
 }
 
 #[derive(Clone, Debug)]
@@ -727,21 +738,22 @@ impl SchemaSession {
             return Err(format!("未找到 action: {item_key}[{action_idx}]"));
         };
         let label = action.label.clone();
-        let pending_text = crate::schema::trimmed_or_default(action.pending_text.as_deref(), || {
-            format!("正在执行: {}", action.label)
-        });
+        let pending_text =
+            crate::schema::trimmed_or_default(action.pending_text.as_deref(), || {
+                format!("正在执行: {}", action.label)
+            });
         let pending_bg = parse_color(&crate::schema::trimmed_or_default(
             action.pending_background.as_deref(),
             || crate::schema::DEFAULT_PENDING_BACKGROUND.to_string(),
         ));
-        let success_text = crate::schema::trimmed_or_default(
-            action.success_text.as_deref(),
-            || format!("已完成: {}", action.label),
-        );
-        let success_bg = crate::schema::trimmed_or_default(
-            action.success_background.as_deref(),
-            || crate::schema::DEFAULT_SUCCESS_BACKGROUND.to_string(),
-        );
+        let success_text =
+            crate::schema::trimmed_or_default(action.success_text.as_deref(), || {
+                format!("已完成: {}", action.label)
+            });
+        let success_bg =
+            crate::schema::trimmed_or_default(action.success_background.as_deref(), || {
+                crate::schema::DEFAULT_SUCCESS_BACKGROUND.to_string()
+            });
         let origin = format!("action:{}.{}", item_key, label);
         let cfg = item_action_post_save(action);
         // 立刻弹 pending toast(浅蓝 Info),"正在执行: <label>".
@@ -899,8 +911,12 @@ impl ConfigApp {
             show_post_save_errors_window: false,
             any_post_save_pending: false,
             previous_window_size: None,
+            previous_min_size: None,
+            previous_resizable: None,
+            previous_always_on_top: None,
             previous_title: None,
             pending_viewport_cmds: Vec::new(),
+            startup_window_preset: None,
             // 失败一律走 empty():不创建 notify 后台线程,所有 watch/unwatch 返回 Err,
             // 但 UI 的 5s mtime 兜底轮询仍能 reload schema.
             // 启动 watcher hub(失败退化到 empty 模式,5s mtime 兜底轮询接管).
@@ -920,6 +936,13 @@ impl ConfigApp {
                 crate::schema::theme_is_dark_with_manifest(Some(&app.manifest), &s.schema);
         }
         app.queue_window_title_change(&app.current_window_title());
+        // 启动期 preset 位置:首帧 monitor_size 可用时再发 OuterPosition.
+        // 仅当 schema 显式给出 preset 时记录;xy 模式由 main.rs 在 NativeOptions 阶段处理.
+        app.startup_window_preset = app
+            .first_schema_or_default()
+            .window
+            .as_ref()
+            .and_then(|w| w.position);
         timings.derived = t_derived_start.elapsed();
         // manifest 模式不在启动期写盘:first_flush 保持 0.
         timings.first_flush = Duration::ZERO;
@@ -972,8 +995,12 @@ impl ConfigApp {
             show_post_save_errors_window: false,
             any_post_save_pending: false,
             previous_window_size: None,
+            previous_min_size: None,
+            previous_resizable: None,
+            previous_always_on_top: None,
             previous_title: None,
             pending_viewport_cmds: Vec::new(),
+            startup_window_preset: None,
             // 失败一律走 empty():不创建 notify 后台线程,所有 watch/unwatch 返回 Err,
             // 但 UI 的 5s mtime 兜底轮询仍能 reload schema.
             // 启动 watcher hub(失败退化到 empty 模式,5s mtime 兜底轮询接管).
@@ -986,8 +1013,14 @@ impl ConfigApp {
         // legacy 模式下派生计算只有 dark_theme,已在 state_init 内一并完成,
         // 这里仍测一次以保证 format_summary 字段稳定.
         let t_derived_start = Instant::now();
-        let mut app = app;
         timings.derived = t_derived_start.elapsed();
+        // 启动期 preset 位置:首帧 monitor_size 可用时再发 OuterPosition.
+        let mut app = app;
+        app.startup_window_preset = app
+            .first_schema_or_default()
+            .window
+            .as_ref()
+            .and_then(|w| w.position);
         // first_flush:legacy + auto 模式 + output 已配置 → 启动期立即写盘.
         let t_flush_start = Instant::now();
         if let Some(s) = app.sessions.get_mut(LEGACY_SCHEMA_ID)
@@ -1059,6 +1092,9 @@ impl ConfigApp {
             .unwrap_or(false);
         self.theme_applied = false;
         self.queue_window_size_change(&target_window);
+        self.queue_window_min_size_change(&target_window);
+        self.queue_window_resizable_change(&target_window);
+        self.queue_window_always_on_top_change(&target_window);
         self.queue_window_title_change(&self.current_window_title());
     }
 
@@ -1085,6 +1121,9 @@ impl ConfigApp {
                     .unwrap_or(false);
                 self.theme_applied = false;
                 self.queue_window_size_change(&target_window);
+                self.queue_window_min_size_change(&target_window);
+                self.queue_window_resizable_change(&target_window);
+                self.queue_window_always_on_top_change(&target_window);
                 self.queue_window_title_change(&self.current_window_title());
             }
         }
@@ -1302,6 +1341,130 @@ impl ConfigApp {
         self.previous_title = Some(target.to_string());
     }
 
+    /// 与 queue_window_size_change 同款:目标最小尺寸与 `previous_min_size` 不同则发 MinInnerSize.
+    /// 首帧不发(由 main.rs 在 NativeOptions 阶段 with_min_inner_size 处理过).
+    fn queue_window_min_size_change(&mut self, target: &Option<crate::schema::WindowConfig>) {
+        let Some(t) = target else { return };
+        let (w, h) = (t.min_width, t.min_height);
+        if let Some(prev) = self.previous_min_size
+            && (prev.0 - w).abs() < f32::EPSILON
+            && (prev.1 - h).abs() < f32::EPSILON
+        {
+            return;
+        }
+        self.pending_viewport_cmds
+            .push(egui::ViewportCommand::MinInnerSize(egui::vec2(w, h)));
+        self.previous_min_size = Some((w, h));
+    }
+
+    /// 与 queue_window_size_change 同款:目标 resizable 与 `previous_resizable` 不同则发 Resizable.
+    /// 首帧不发(由 main.rs 在 NativeOptions 阶段 with_resizable 处理过).
+    fn queue_window_resizable_change(&mut self, target: &Option<crate::schema::WindowConfig>) {
+        let Some(t) = target else { return };
+        if let Some(prev) = self.previous_resizable
+            && prev == t.resizable
+        {
+            return;
+        }
+        self.pending_viewport_cmds
+            .push(egui::ViewportCommand::Resizable(t.resizable));
+        self.previous_resizable = Some(t.resizable);
+    }
+
+    /// 与 queue_window_size_change 同款:目标 always_on_top 与 `previous_always_on_top` 不同则发 WindowLevel.
+    /// 首帧不发(由 main.rs 在 NativeOptions 阶段 with_always_on_top 处理过).
+    /// egui 0.35 没有 `AlwaysOnTop` 变体,通过 `WindowLevel(WindowLevel::AlwaysOnTop|Normal)` 切换.
+    fn queue_window_always_on_top_change(&mut self, target: &Option<crate::schema::WindowConfig>) {
+        let Some(t) = target else { return };
+        if let Some(prev) = self.previous_always_on_top
+            && prev == t.always_on_top
+        {
+            return;
+        }
+        let level = if t.always_on_top {
+            egui::WindowLevel::AlwaysOnTop
+        } else {
+            egui::WindowLevel::Normal
+        };
+        self.pending_viewport_cmds
+            .push(egui::ViewportCommand::WindowLevel(level));
+        self.previous_always_on_top = Some(t.always_on_top);
+    }
+
+    /// 启动期 preset 位置首帧应用:把 `startup_window_preset` 按 monitor_size
+    /// 推导为屏幕坐标,塞进 pending_viewport_cmds,然后清空字段.
+    /// 仅在 Some(preset) 时执行;None / xy(已在 main.rs NativeOptions 阶段处理过)
+    /// / 都不写(用 OS 默认) → 不发命令.
+    fn apply_startup_window_position(&mut self, ctx: &egui::Context) {
+        let Some(preset) = self.startup_window_preset.take() else {
+            return;
+        };
+        // 取当前 monitor 尺寸.拿不到(沙盒 / headless 测试)时静默放弃,启动期跳过该命令.
+        let Some(monitor_size) = ctx.input(|i| i.viewport().monitor_size) else {
+            return;
+        };
+        // 用当前激活 session 的 window.width / height 作为窗口尺寸推导坐标;
+        // 拿不到就 fallback 到 DEFAULT_WINDOW.
+        let win = self
+            .first_schema_or_default()
+            .window
+            .unwrap_or(crate::schema::DEFAULT_WINDOW);
+        let pos = crate::schema::position_from_preset(preset, win.width, win.height, monitor_size);
+        self.pending_viewport_cmds
+            .push(egui::ViewportCommand::OuterPosition(pos));
+    }
+
+    /// 运行时 API:设置窗口最小尺寸(像素).立刻发 MinInnerSize 命令,下次 ui() 帧消费.
+    pub fn set_window_min_size(&mut self, w: f32, h: f32) {
+        if w.is_finite() && h.is_finite() && w >= 0.0 && h >= 0.0 {
+            self.pending_viewport_cmds
+                .push(egui::ViewportCommand::MinInnerSize(egui::vec2(w, h)));
+            self.previous_min_size = Some((w, h));
+        }
+    }
+
+    /// 运行时 API:设置窗口是否可缩放.立刻发 Resizable 命令.
+    pub fn set_window_resizable(&mut self, resizable: bool) {
+        self.pending_viewport_cmds
+            .push(egui::ViewportCommand::Resizable(resizable));
+        self.previous_resizable = Some(resizable);
+    }
+
+    /// 运行时 API:设置窗口是否始终置顶.立刻发 WindowLevel 命令.
+    pub fn set_window_always_on_top(&mut self, on_top: bool) {
+        let level = if on_top {
+            egui::WindowLevel::AlwaysOnTop
+        } else {
+            egui::WindowLevel::Normal
+        };
+        self.pending_viewport_cmds
+            .push(egui::ViewportCommand::WindowLevel(level));
+        self.previous_always_on_top = Some(on_top);
+    }
+
+    /// 运行时 API:设置窗口位置.走 [`crate::schema::WindowPositionUpdate`] 枚举:
+    /// - `Preset(p)` → 需要 monitor_size,启动期推导;运行时调用时若 monitor_size 不可用,
+    ///   退化为 OS 默认(仍发 OuterPosition(0,0),行为由 OS 决定).
+    /// - `Coords(x, y)` → 屏幕坐标,直接发 OuterPosition.
+    /// - `MonitorDefault` → 不发命令,让 OS / WM 处理.
+    pub fn set_window_position(&mut self, position: crate::schema::WindowPositionUpdate) {
+        match position {
+            crate::schema::WindowPositionUpdate::MonitorDefault => {}
+            crate::schema::WindowPositionUpdate::Coords(x, y) => {
+                if x.is_finite() && y.is_finite() && x >= 0.0 && y >= 0.0 {
+                    self.pending_viewport_cmds
+                        .push(egui::ViewportCommand::OuterPosition(egui::pos2(x, y)));
+                }
+            }
+            crate::schema::WindowPositionUpdate::Preset(preset) => {
+                // 运行时 monitor_size 用 ctx.input 拿;但 set_window_position 不在 ui 上下文,
+                // 拿不到 ctx.退化为"在 ui() 头部由 apply_startup_window_position 兜底",
+                // 即把 preset 塞回 startup_window_preset,等下次 ui() 首帧生效.
+                self.startup_window_preset = Some(preset);
+            }
+        }
+    }
+
     /// schema 重载后,由 caller 主动通知 app 重新评估窗口尺寸 / 主题 / output watcher.
     /// legacy 模式 no-op.
     pub fn handle_schema_reload(&mut self, id: &str) {
@@ -1315,6 +1478,9 @@ impl ConfigApp {
             .and_then(|s| s.schema.window.as_ref())
             .cloned();
         self.queue_window_size_change(&target_window);
+        self.queue_window_min_size_change(&target_window);
+        self.queue_window_resizable_change(&target_window);
+        self.queue_window_always_on_top_change(&target_window);
         // 2. output.path 变更:如有,unwatch 旧路径 + watch 新路径(若 policy 仍为 OnChange).
         let old_output = self
             .sessions
@@ -1786,8 +1952,12 @@ impl ConfigApp {
             show_post_save_errors_window: false,
             any_post_save_pending: false,
             previous_window_size: None,
+            previous_min_size: None,
+            previous_resizable: None,
+            previous_always_on_top: None,
             previous_title: None,
             pending_viewport_cmds: Vec::new(),
+            startup_window_preset: None,
             // 失败一律走 empty():不创建 notify 后台线程,所有 watch/unwatch 返回 Err,
             // 但 UI 的 5s mtime 兜底轮询仍能 reload schema.
             // 启动 watcher hub(失败退化到 empty 模式,5s mtime 兜底轮询接管).
@@ -1821,6 +1991,9 @@ impl eframe::App for ConfigApp {
         // 把上一帧 / 切 tab 时累积的 viewport 命令一次性推给 eframe.
         // 必须在 ui 头部消费,因为发命令需要 `egui::Context`.
         self.apply_pending_viewport_commands(ui.ctx());
+        // 启动期 preset 位置:首帧 monitor_size 可用时把 preset 转 OuterPosition.
+        // 注意要在 viewport cmd 消费之后,因为 startup_window_preset 走自己的入队路径.
+        self.apply_startup_window_position(ui.ctx());
 
         keyboard::handle_keyboard_input(self, ui.ctx());
         self.apply_theme(ui.ctx());
@@ -1870,11 +2043,9 @@ impl eframe::App for ConfigApp {
             let show_menu_bar = self
                 .active_or_legacy_session()
                 .map(|s| {
-                    !crate::schema::ui_hide_with_manifest(
-                        Some(&self.manifest),
-                        &s.schema,
-                        |u| u.hide_menu_bar,
-                    )
+                    !crate::schema::ui_hide_with_manifest(Some(&self.manifest), &s.schema, |u| {
+                        u.hide_menu_bar
+                    })
                 })
                 .unwrap_or(true);
             if show_menu_bar {
@@ -1978,21 +2149,15 @@ impl ConfigApp {
                     None => "output: (未设置)".to_string(),
                 },
                 s.output_path.is_some(),
-                crate::schema::ui_hide_with_manifest(
-                    Some(&self.manifest),
-                    &s.schema,
-                    |u| u.hide_schema_path,
-                ),
-                crate::schema::ui_hide_with_manifest(
-                    Some(&self.manifest),
-                    &s.schema,
-                    |u| u.hide_output_path,
-                ),
-                crate::schema::ui_hide_with_manifest(
-                    Some(&self.manifest),
-                    &s.schema,
-                    |u| u.hide_show_in_finder_button,
-                ),
+                crate::schema::ui_hide_with_manifest(Some(&self.manifest), &s.schema, |u| {
+                    u.hide_schema_path
+                }),
+                crate::schema::ui_hide_with_manifest(Some(&self.manifest), &s.schema, |u| {
+                    u.hide_output_path
+                }),
+                crate::schema::ui_hide_with_manifest(Some(&self.manifest), &s.schema, |u| {
+                    u.hide_show_in_finder_button
+                }),
             )
         };
 
@@ -2204,17 +2369,15 @@ impl ConfigApp {
     pub fn poll_schema_reload_results(&mut self) {
         let mut completed: Vec<SchemaReloadResult> = Vec::new();
         let mut disconnected: Vec<String> = Vec::new();
-        self.schema_reload_rxs.retain(|id, rx| {
-            match rx.try_recv() {
-                Ok(result) => {
-                    completed.push(result);
-                    false
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => true,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    disconnected.push(id.clone());
-                    false
-                }
+        self.schema_reload_rxs.retain(|id, rx| match rx.try_recv() {
+            Ok(result) => {
+                completed.push(result);
+                false
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => true,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                disconnected.push(id.clone());
+                false
             }
         });
         for id in disconnected {
@@ -2241,10 +2404,7 @@ impl ConfigApp {
                     reloaded.push(result.id);
                 }
                 Err(e) => {
-                    notifications::show_toast_error(
-                        self,
-                        format!("schema 重载失败:{e}"),
-                    );
+                    notifications::show_toast_error(self, format!("schema 重载失败:{e}"));
                 }
             }
         }

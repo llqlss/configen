@@ -1,0 +1,46 @@
+{
+  "title": "Configen 窗口扩展演示",
+  "window": {
+    "width": 720,
+    "height": 560,
+    "min_width": 480,
+    "min_height": 360,
+    "resizable": false,
+    "always_on_top": true,
+    "position": "topright",
+    "x": null,
+    "y": null
+  },
+  "output": {
+    "path": "~/.config/configen/window-features-output.json",
+    "create_parents": true,
+    "save_mode": "auto",
+    "auto_save_interval_ms": 200
+  },
+  "theme": "light",
+  "configs": [
+    {
+      "key": "maximize_button_disabled",
+      "label": "最大化按钮(已禁用)",
+      "type": "boolean",
+      "default": false,
+      "disabled": true,
+      "description": "仅作为占位.实际禁用需通过 OS — 本字段只是视觉提示."
+    },
+    {
+      "key": "lock_position",
+      "label": "锁定窗口位置",
+      "type": "boolean",
+      "default": true,
+      "description": "开启后,拖拽窗口不会改变位置(仅 OS 行为,schema 不强制)."
+    }
+  ],
+  "_example_notes": [
+    "本文件演示 window 扩展的全部 6 个新字段.",
+    "min_width / min_height 必须 ∈ [200, width] / [150, height];越界静默回退默认.",
+    "resizable=false 关闭用户拖拽缩放;OS 最大化按钮行为由系统决定.",
+    "always_on_top=true 让窗口置顶;runtime 通过 ConfigApp::set_window_always_on_top 切换.",
+    "position=topright 等预设;同时给 position + x/y 时以 position 为准.",
+    "x / y 是精确屏幕坐标(像素),负数或非有限值视为非法,自动改为 null."
+  ]
+}

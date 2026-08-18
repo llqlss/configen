@@ -156,12 +156,7 @@ pub fn parse_schema_with_warnings(
         // 避免出现 "default_schema() 自身违反 validate_config_paths" 的回退自相矛盾.
         let mut seen_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut all_paths: Vec<ConfigItem> = Vec::with_capacity(schema.configs.len());
-        for item in schema
-            .configs
-            .iter()
-            .filter(|i| i.group.is_none())
-            .cloned()
-        {
+        for item in schema.configs.iter().filter(|i| i.group.is_none()).cloned() {
             if seen_keys.insert(item.key.clone()) {
                 all_paths.push(item);
             }

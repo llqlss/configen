@@ -170,9 +170,18 @@ mod tests {
 
     #[test]
     fn easing_from_str_recognizes_all_values() {
-        assert_eq!(EasingKind::from_str_kind(Some("linear")), EasingKind::Linear);
-        assert_eq!(EasingKind::from_str_kind(Some("ease_in")), EasingKind::EaseIn);
-        assert_eq!(EasingKind::from_str_kind(Some("ease_out")), EasingKind::EaseOut);
+        assert_eq!(
+            EasingKind::from_str_kind(Some("linear")),
+            EasingKind::Linear
+        );
+        assert_eq!(
+            EasingKind::from_str_kind(Some("ease_in")),
+            EasingKind::EaseIn
+        );
+        assert_eq!(
+            EasingKind::from_str_kind(Some("ease_out")),
+            EasingKind::EaseOut
+        );
         assert_eq!(
             EasingKind::from_str_kind(Some("ease_in_out")),
             EasingKind::EaseInOut
@@ -182,13 +191,22 @@ mod tests {
 
     #[test]
     fn easing_from_str_is_case_insensitive_and_trims() {
-        assert_eq!(EasingKind::from_str_kind(Some("EASE_OUT")), EasingKind::EaseOut);
-        assert_eq!(EasingKind::from_str_kind(Some("  Cubic  ")), EasingKind::Cubic);
+        assert_eq!(
+            EasingKind::from_str_kind(Some("EASE_OUT")),
+            EasingKind::EaseOut
+        );
+        assert_eq!(
+            EasingKind::from_str_kind(Some("  Cubic  ")),
+            EasingKind::Cubic
+        );
     }
 
     #[test]
     fn easing_from_str_falls_back_to_linear_on_invalid() {
-        assert_eq!(EasingKind::from_str_kind(Some("bouncy")), EasingKind::Linear);
+        assert_eq!(
+            EasingKind::from_str_kind(Some("bouncy")),
+            EasingKind::Linear
+        );
         assert_eq!(EasingKind::from_str_kind(Some("")), EasingKind::Linear);
         assert_eq!(EasingKind::from_str_kind(None), EasingKind::Linear);
     }
@@ -224,15 +242,19 @@ mod tests {
     #[test]
     fn has_hover_animation_only_when_ms_positive() {
         assert!(!MotionConfig::default().has_hover_animation());
-        assert!(!MotionConfig {
-            hover_ms: Some(0),
-            ..MotionConfig::default()
-        }
-        .has_hover_animation());
-        assert!(MotionConfig {
-            hover_ms: Some(1),
-            ..MotionConfig::default()
-        }
-        .has_hover_animation());
+        assert!(
+            !MotionConfig {
+                hover_ms: Some(0),
+                ..MotionConfig::default()
+            }
+            .has_hover_animation()
+        );
+        assert!(
+            MotionConfig {
+                hover_ms: Some(1),
+                ..MotionConfig::default()
+            }
+            .has_hover_animation()
+        );
     }
 }

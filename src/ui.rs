@@ -142,21 +142,14 @@ pub fn render_item(
 
             // 提取 row 渲染闭包:measure + real 两遍共用,保证测量和实际渲染
             // 完全一致(同一份 widget + spacing + 顺序).
-            let render_row = |ui: &mut Ui, state: &mut AppState, undo: &mut UndoStack| {
-                match accent_pos {
+            let render_row =
+                |ui: &mut Ui, state: &mut AppState, undo: &mut UndoStack| match accent_pos {
                     AccentPosition::Left | AccentPosition::Right => {
                         ui.horizontal(|ui| {
                             if accent_pos == AccentPosition::Left {
                                 render_accent_bar(ui, accent_color, accent_width, false);
                             }
-                            render_item_body(
-                                ui,
-                                state,
-                                undo,
-                                item,
-                                label_color_fallback,
-                                v,
-                            );
+                            render_item_body(ui, state, undo, item, label_color_fallback, v);
                             if accent_pos == AccentPosition::Right {
                                 render_accent_bar(ui, accent_color, accent_width, false);
                             }
@@ -168,22 +161,14 @@ pub fn render_item(
                                 render_accent_bar(ui, accent_color, accent_width, true);
                             }
                             ui.horizontal(|ui| {
-                                render_item_body(
-                                    ui,
-                                    state,
-                                    undo,
-                                    item,
-                                    label_color_fallback,
-                                    v,
-                                );
+                                render_item_body(ui, state, undo, item, label_color_fallback, v);
                             });
                             if accent_pos == AccentPosition::Bottom {
                                 render_accent_bar(ui, accent_color, accent_width, true);
                             }
                         });
                     }
-                }
-            };
+                };
 
             if is_auto {
                 // ---- Two-pass:auto 模式必须 measure + place ----
@@ -215,9 +200,7 @@ pub fn render_item(
                 let avail = ui.available_rect_before_wrap();
                 let target_x = match align {
                     AlignKind::Left => avail.left(),
-                    AlignKind::Center => {
-                        0.5 * (avail.left() + avail.right()) - 0.5 * measured_w
-                    }
+                    AlignKind::Center => 0.5 * (avail.left() + avail.right()) - 0.5 * measured_w,
                     AlignKind::Right => avail.right() - measured_w,
                 };
                 // 用 ui.cursor().top() 作为起点,高度由内容决定(INFINITY 让 egui
@@ -273,11 +256,9 @@ pub fn render_item(
     let has_hover_border = v.hover_border_color.is_some();
     let hover_target = is_hovered && (has_hover_bg || has_hover_border);
     let hover_anim_id = ui.id().with("hover_anim").with(item.key.as_str());
-    let raw_progress = ui.ctx().animate_bool_with_time(
-        hover_anim_id,
-        hover_target,
-        v.motion_hover_ms as f32,
-    );
+    let raw_progress =
+        ui.ctx()
+            .animate_bool_with_time(hover_anim_id, hover_target, v.motion_hover_ms as f32);
     let progress = v.motion_easing.apply(raw_progress);
 
     if progress > 0.0 {
@@ -356,7 +337,9 @@ fn render_item_body(
     }
 
     match item.r#type {
-        ConfigType::Boolean => render_bool(ui, state, undo_stack, item, label_color_fallback, Some(v)),
+        ConfigType::Boolean => {
+            render_bool(ui, state, undo_stack, item, label_color_fallback, Some(v))
+        }
         ConfigType::StringEnum => {
             render_enum(ui, state, undo_stack, item, label_color_fallback, Some(v))
         }
@@ -366,7 +349,9 @@ fn render_item_body(
         ConfigType::Integer => {
             render_integer(ui, state, undo_stack, item, label_color_fallback, Some(v))
         }
-        ConfigType::String => render_string(ui, state, undo_stack, item, label_color_fallback, Some(v)),
+        ConfigType::String => {
+            render_string(ui, state, undo_stack, item, label_color_fallback, Some(v))
+        }
     }
 
     if !actions_align_left {

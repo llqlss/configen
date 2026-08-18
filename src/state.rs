@@ -17,7 +17,10 @@ impl AppState {
     /// 构造一个只指定 values、dirty=false 的 AppState.
     /// 主要用于后台线程构造"用于一次性写盘"的 state(不参与撤销/脏标记).
     pub fn from_values(values: HashMap<String, Value>) -> Self {
-        Self { values, dirty: false }
+        Self {
+            values,
+            dirty: false,
+        }
     }
 
     /// 当前 values 是否有未保存的修改(自从上次 reset/load 以来)

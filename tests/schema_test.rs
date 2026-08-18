@@ -1152,7 +1152,10 @@ fn default_schema_has_light_theme_and_all_ui_shown() {
     let s = configen::schema::default_schema();
     assert_eq!(s.theme.as_deref(), Some("light"), "默认 light");
     assert_eq!(s.ui, None, "默认 ui 字段为 None → 全部 UI 元素显示");
-    assert!(!configen::schema::ui_hide(&s, |u| u.hide_open_button), "默认显示 Open");
+    assert!(
+        !configen::schema::ui_hide(&s, |u| u.hide_open_button),
+        "默认显示 Open"
+    );
     assert!(
         !configen::schema::ui_hide(&s, |u| u.hide_schema_path),
         "默认显示 schema 行"
@@ -1165,8 +1168,14 @@ fn default_schema_has_light_theme_and_all_ui_shown() {
         !configen::schema::ui_hide(&s, |u| u.hide_show_in_finder_button),
         "默认显示 Show in Finder"
     );
-    assert!(!configen::schema::ui_hide(&s, |u| u.hide_menu_bar), "默认显示菜单栏");
-    assert!(!configen::schema::ui_hide(&s, |u| u.hide_tab_bar), "默认显示 tab 标签栏");
+    assert!(
+        !configen::schema::ui_hide(&s, |u| u.hide_menu_bar),
+        "默认显示菜单栏"
+    );
+    assert!(
+        !configen::schema::ui_hide(&s, |u| u.hide_tab_bar),
+        "默认显示 tab 标签栏"
+    );
 }
 
 // ============================================================================
@@ -2246,7 +2255,9 @@ fn item_action_effective_pending_text_defaults() {
         commands: vec![],
     };
     let f = |a: &ItemAction| {
-        trimmed_or_default(a.pending_text.as_deref(), || format!("正在执行: {}", a.label))
+        trimmed_or_default(a.pending_text.as_deref(), || {
+            format!("正在执行: {}", a.label)
+        })
     };
     assert_eq!(f(&mk(None)), "正在执行: upload");
     assert_eq!(f(&mk(Some(""))), "正在执行: upload");
@@ -2299,10 +2310,9 @@ fn item_action_effective_pending_background_defaults() {
         commands: vec![],
     };
     let f = |a: &ItemAction| {
-        trimmed_or_default(
-            a.pending_background.as_deref(),
-            || DEFAULT_PENDING_BACKGROUND.to_string(),
-        )
+        trimmed_or_default(a.pending_background.as_deref(), || {
+            DEFAULT_PENDING_BACKGROUND.to_string()
+        })
     };
     assert_eq!(f(&mk(None)), DEFAULT_PENDING_BACKGROUND);
     assert_eq!(f(&mk(Some(""))), DEFAULT_PENDING_BACKGROUND);
@@ -2329,10 +2339,9 @@ fn item_action_effective_success_background_defaults() {
         commands: vec![],
     };
     let f = |a: &ItemAction| {
-        trimmed_or_default(
-            a.success_background.as_deref(),
-            || DEFAULT_SUCCESS_BACKGROUND.to_string(),
-        )
+        trimmed_or_default(a.success_background.as_deref(), || {
+            DEFAULT_SUCCESS_BACKGROUND.to_string()
+        })
     };
     assert_eq!(f(&mk(None)), DEFAULT_SUCCESS_BACKGROUND);
     assert_eq!(f(&mk(Some("#00FF00"))), "#00FF00");
@@ -3611,10 +3620,7 @@ fn gallery_motion_demo_toml_parses_without_warnings() {
         "schema.motion-demo.toml 解析应零告警,实际: {warnings:?}"
     );
     // 核心字段:motion = { hover_ms = 120, easing = "ease_out" } 被正确反序列化.
-    let m = schema
-        .motion
-        .as_ref()
-        .expect("motion 字段应被反序列化");
+    let m = schema.motion.as_ref().expect("motion 字段应被反序列化");
     assert_eq!(m.hover_ms, Some(120));
     assert_eq!(m.easing.as_deref(), Some("ease_out"));
     assert!(m.has_hover_animation());

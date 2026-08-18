@@ -59,12 +59,33 @@ fn main() -> eframe::Result<()> {
     let size = validate_window(schema_for_size.window);
     let title = effective_title(&schema_for_size).to_string();
 
+    // 启动期视口:`inner_size` / `min_inner_size` / `resizable` / `always_on_top`
+    // 都是已知信息,直接塞进 NativeOptions.
+    //
+    // `position` 例外:preset 模式需要 monitor 尺寸推导屏幕坐标,而 eframe 在
+    // `run_native` 调用前拿不到 monitor 信息;preset 推迟到首帧,由 ConfigApp
+    // 用 `pending_viewport_cmds` 发 `ViewportCommand::OuterPosition`.
+    // 坐标模式(x, y)在本段直接 with_position(屏幕坐标,无需 monitor).
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size([size.width, size.height])
+        .with_min_inner_size([size.min_width, size.min_height])
+        .with_resizable(size.resizable)
+        .with_title(title)
+        // 空 IconData 会阻止 eframe 注入默认图标,让 macOS 使用 .app 内的 icon.icns.
+        .with_icon(eframe::egui::IconData::default());
+
+    // 启动期:`with_always_on_top()` 在 egui 0.35 是无参数方法(总是开启),
+    // 所以只能"开 / 不开"二选一.always_on_top=false 时不调用即可.
+    if size.always_on_top {
+        viewport = viewport.with_always_on_top();
+    }
+
+    if let (Some(x), Some(y)) = (size.x, size.y) {
+        viewport = viewport.with_position(egui::pos2(x, y));
+    }
+
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([size.width as f32, size.height as f32])
-            .with_title(title)
-            // 空 IconData 会阻止 eframe 注入默认图标,让 macOS 使用 .app 内的 icon.icns.
-            .with_icon(eframe::egui::IconData::default()),
+        viewport,
         ..Default::default()
     };
 

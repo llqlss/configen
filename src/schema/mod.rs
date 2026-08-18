@@ -776,10 +776,135 @@ impl ConfigGroup {
     }
 }
 
+/// 启动期窗口设置:`width`/`height` 控制初始尺寸,其余 6 个字段控制行为与位置.
+///
+/// 字段缺失或非法时由 [`crate::schema::validate_window`] 静默回退默认值.
+/// 详见 `docs/decisions/0005-window-extensions.md`.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct WindowConfig {
     pub width: f32,
     pub height: f32,
+    /// 最小宽度(像素).范围 `[200, width]`,越界静默回退 [`DEFAULT_WINDOW_MIN_WIDTH`].
+    pub min_width: f32,
+    /// 最小高度(像素).范围 `[150, height]`,越界静默回退 [`DEFAULT_WINDOW_MIN_HEIGHT`].
+    pub min_height: f32,
+    /// 用户是否可以通过拖拽窗口边缘/角改变窗口大小.
+    /// `false` 时窗口固定初始大小;最大化/还原按钮不受本字段影响(由 OS 决定).
+    pub resizable: bool,
+    /// 窗口是否始终置顶.启动期通过 `ViewportBuilder::with_always_on_top`,
+    /// 运行时通过 `ConfigApp::set_window_always_on_top` 走
+    /// [`egui::ViewportCommand::AlwaysOnTop`].
+    pub always_on_top: bool,
+    /// 启动期窗口位置预设.见 [`WindowPositionPreset`].
+    /// 与 `x` / `y` 同时给出时,按需求以本字段为准,`x` / `y` 被忽略.
+    /// 字符串不识别 → serde 静默归一为 `None`,由 [`crate::schema::validate_window`]
+    /// 在既无 preset 又无坐标时回退 [`WindowPositionPreset::Center`].
+    #[serde(deserialize_with = "deserialize_position_opt")]
+    pub position: Option<WindowPositionPreset>,
+    /// 启动期窗口左上角 X 坐标(像素,屏幕坐标).负数或非有限值视为非法,自动改为 `None`.
+    /// 仅在 `position` 为 `None` 时生效.
+    pub x: Option<f32>,
+    /// 启动期窗口左上角 Y 坐标(像素,屏幕坐标).负数或非有限值视为非法,自动改为 `None`.
+    /// 仅在 `position` 为 `None` 时生效.
+    pub y: Option<f32>,
+}
+
+impl Default for WindowConfig {
+    fn default() -> Self {
+        WindowConfig {
+            width: 560.0,
+            height: 460.0,
+            min_width: DEFAULT_WINDOW_MIN_WIDTH,
+            min_height: DEFAULT_WINDOW_MIN_HEIGHT,
+            resizable: true,
+            always_on_top: false,
+            position: Some(WindowPositionPreset::Center),
+            x: None,
+            y: None,
+        }
+    }
+}
+
+/// 把 JSON `position` 字段解析为 `Option<WindowPositionPreset>`:
+/// - 字符串命中(含 `centre` 别名) → `Some(preset)`.
+/// - 字符串不识别 → `None`(不报错,由 `validate_window` 决定是否回退默认).
+/// - 字段缺失 → `None`.
+fn deserialize_position_opt<'de, D>(
+    deserializer: D,
+) -> Result<Option<WindowPositionPreset>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize;
+    let opt = Option::<String>::deserialize(deserializer)?;
+    Ok(opt.and_then(|s| WindowPositionPreset::from_str_compat(&s)))
+}
+
+/// 默认窗口最小宽度
+pub const DEFAULT_WINDOW_MIN_WIDTH: f32 = 200.0;
+/// 默认窗口最小高度
+pub const DEFAULT_WINDOW_MIN_HEIGHT: f32 = 150.0;
+
+/// 启动期窗口预设位置.字符串不识别时由 [`crate::schema::validate_window`] 静默回退 [`WindowPositionPreset::Center`].
+///
+/// `serde(rename_all = "kebab-case")` 与 README 中 `position` 字符串字面值一致.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowPositionPreset {
+    TopLeft,
+    Left,
+    BottomLeft,
+    Top,
+    Center,
+    Bottom,
+    TopRight,
+    Right,
+    BottomRight,
+}
+
+impl WindowPositionPreset {
+    /// 所有合法预设字符串清单,用于启动期日志 / 错误提示.
+    pub const ALL: &'static [&'static str] = &[
+        "topleft",
+        "left",
+        "bottomleft",
+        "top",
+        "center",
+        "centre",
+        "bottom",
+        "topright",
+        "right",
+        "bottomright",
+    ];
+
+    /// 兼容英美拼写:`centre` ≡ `Center`.返回 `Some` 即命中.
+    pub fn from_str_compat(s: &str) -> Option<Self> {
+        Some(match s {
+            "topleft" => WindowPositionPreset::TopLeft,
+            "left" => WindowPositionPreset::Left,
+            "bottomleft" => WindowPositionPreset::BottomLeft,
+            "top" => WindowPositionPreset::Top,
+            "center" | "centre" => WindowPositionPreset::Center,
+            "bottom" => WindowPositionPreset::Bottom,
+            "topright" => WindowPositionPreset::TopRight,
+            "right" => WindowPositionPreset::Right,
+            "bottomright" => WindowPositionPreset::BottomRight,
+            _ => return None,
+        })
+    }
+}
+
+/// 运行时窗口位置变更请求.见
+/// [`crate::app::ConfigApp::set_window_position`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WindowPositionUpdate {
+    /// 让 OS / WM 决定(等价不调用 ViewportCommand::OuterPosition).
+    MonitorDefault,
+    /// 屏幕坐标.
+    Coords(f32, f32),
+    /// 按 preset 推导(需要 monitor_size).
+    Preset(WindowPositionPreset),
 }
 
 /// 单条保存后命令.
@@ -998,6 +1123,13 @@ pub const DEFAULT_TITLE: &str = "Configen";
 pub const DEFAULT_WINDOW: WindowConfig = WindowConfig {
     width: 560.0,
     height: 460.0,
+    min_width: DEFAULT_WINDOW_MIN_WIDTH,
+    min_height: DEFAULT_WINDOW_MIN_HEIGHT,
+    resizable: true,
+    always_on_top: false,
+    position: Some(WindowPositionPreset::Center),
+    x: None,
+    y: None,
 };
 
 /// 内置默认 schema,核心字段与仓库根目录的 `schema.example.json` 保持一致.
@@ -1012,6 +1144,13 @@ pub fn default_schema() -> ConfigSchema {
             window: Some(WindowConfig {
                 width: 1000.0,
                 height: 800.0,
+                min_width: DEFAULT_WINDOW_MIN_WIDTH,
+                min_height: DEFAULT_WINDOW_MIN_HEIGHT,
+                resizable: true,
+                always_on_top: false,
+                position: Some(WindowPositionPreset::Center),
+                x: None,
+                y: None,
             }),
             output: Some(OutputConfig {
                 path: PathBuf::from("~/.config/configen/example-output.json"),
@@ -3465,7 +3604,8 @@ mod resolved_view_tests {
             post_save: None,
             repaint_interval_ms: None,
             spacing_scale: None,
-            motion: None,            configs: vec![],
+            motion: None,
+            configs: vec![],
             groups: Some(vec![g]),
             font: None,
         };
@@ -3518,7 +3658,9 @@ mod spacing_scale_tests {
     fn case_insensitive() {
         for raw in ["XS", "Lg", "XL", "Md", "sM"] {
             let s = schema_with_spacing(Some(raw));
-            assert!(s.spacing_scale_kind() != SpacingScale::default() || raw.eq_ignore_ascii_case("md"));
+            assert!(
+                s.spacing_scale_kind() != SpacingScale::default() || raw.eq_ignore_ascii_case("md")
+            );
         }
     }
 
@@ -3563,7 +3705,12 @@ mod spacing_scale_tests {
     #[test]
     fn compute_item_views_propagates_spacing_to_views() {
         let mut schema = schema_with_spacing(Some("xl"));
-        schema.configs = vec![ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(false))];
+        schema.configs = vec![ConfigItem::new(
+            "k",
+            "K",
+            ConfigType::Boolean,
+            serde_json::json!(false),
+        )];
         let views = super::super::app::compute_item_views(&schema);
         let v = views.get("k").expect("view");
         assert_eq!(v.spacing_scale, SpacingScale::Xl);
@@ -3574,7 +3721,12 @@ mod spacing_scale_tests {
     #[test]
     fn compute_item_views_with_default_spacing_keeps_zero_padding() {
         let mut schema = schema_with_spacing(None);
-        schema.configs = vec![ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(false))];
+        schema.configs = vec![ConfigItem::new(
+            "k",
+            "K",
+            ConfigType::Boolean,
+            serde_json::json!(false),
+        )];
         let views = super::super::app::compute_item_views(&schema);
         let v = views.get("k").expect("view");
         // 未设 spacing_scale 字段,保持 [0,0,0,0] 历史行为.
@@ -3657,7 +3809,12 @@ mod motion_tests {
             .with_hover_ms(200)
             .with_easing("cubic");
         let mut schema = schema_with_motion(Some(m));
-        schema.configs = vec![ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(false))];
+        schema.configs = vec![ConfigItem::new(
+            "k",
+            "K",
+            ConfigType::Boolean,
+            serde_json::json!(false),
+        )];
         let views = super::super::app::compute_item_views(&schema);
         let v = views.get("k").expect("view");
         assert_eq!(v.motion_hover_ms, 200);
@@ -3667,7 +3824,12 @@ mod motion_tests {
     #[test]
     fn compute_item_views_with_no_motion_keeps_zero_hover_ms() {
         let mut schema = schema_with_motion(None);
-        schema.configs = vec![ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(false))];
+        schema.configs = vec![ConfigItem::new(
+            "k",
+            "K",
+            ConfigType::Boolean,
+            serde_json::json!(false),
+        )];
         let views = super::super::app::compute_item_views(&schema);
         let v = views.get("k").expect("view");
         // 未设 motion 字段,保持 0 ms(瞬切,历史行为).
@@ -3700,13 +3862,22 @@ mod motion_tests {
 
     #[test]
     fn easing_kind_is_case_insensitive_and_trims() {
-        assert_eq!(EasingKind::from_str_kind(Some("EASE_OUT")), EasingKind::EaseOut);
-        assert_eq!(EasingKind::from_str_kind(Some("  Cubic  ")), EasingKind::Cubic);
+        assert_eq!(
+            EasingKind::from_str_kind(Some("EASE_OUT")),
+            EasingKind::EaseOut
+        );
+        assert_eq!(
+            EasingKind::from_str_kind(Some("  Cubic  ")),
+            EasingKind::Cubic
+        );
     }
 
     #[test]
     fn easing_kind_falls_back_to_linear_on_illegal() {
-        assert_eq!(EasingKind::from_str_kind(Some("bouncy")), EasingKind::Linear);
+        assert_eq!(
+            EasingKind::from_str_kind(Some("bouncy")),
+            EasingKind::Linear
+        );
         assert_eq!(EasingKind::from_str_kind(Some("")), EasingKind::Linear);
     }
 }

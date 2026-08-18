@@ -311,22 +311,112 @@ fn matches_type(value: &serde_json::Value, ty: ConfigType, options: Option<&[Str
 }
 
 /// 校验 WindowConfig;返回有效值(无效时回退默认)
+///
+/// 校验规则(均沿用项目既有契约 — 无效字段静默回退,不阻断启动):
+/// - `width` / `height` ∈ `[320, 8000]` 且有限.不在范围或缺省 → 整段回退 [`DEFAULT_WINDOW`].
+/// - `min_width` ∈ `[200, width]` 且有限;否则回退 [`DEFAULT_WINDOW_MIN_WIDTH`].
+/// - `min_height` ∈ `[150, height]` 且有限;否则回退 [`DEFAULT_WINDOW_MIN_HEIGHT`].
+/// - `resizable` / `always_on_top` 是 bool,缺省保持默认.
+/// - `position`:字符串不识别 → 静默回退 `Some(Center)`.
+/// - `position` 与 `x` / `y` 同时给出 → 按需求以 `position` 为准,`x` / `y` 改写为 `None`.
+/// - `x` / `y` 负数或非有限 → 视为非法,改写为 `None`.
 pub fn validate_window(w: Option<WindowConfig>) -> WindowConfig {
-    const MIN: f32 = 320.0;
-    const MAX: f32 = 8000.0;
-    match w {
-        Some(c)
-            if c.width.is_finite()
-                && c.height.is_finite()
-                && c.width >= MIN
-                && c.width <= MAX
-                && c.height >= MIN
-                && c.height <= MAX =>
-        {
-            c
-        }
-        _ => DEFAULT_WINDOW,
+    const MIN_DIM: f32 = 320.0;
+    const MAX_DIM: f32 = 8000.0;
+    const MIN_MIN_WIDTH: f32 = DEFAULT_WINDOW_MIN_WIDTH;
+    const MIN_MIN_HEIGHT: f32 = DEFAULT_WINDOW_MIN_HEIGHT;
+    let Some(c) = w else {
+        return DEFAULT_WINDOW;
+    };
+    if !c.width.is_finite()
+        || !c.height.is_finite()
+        || c.width < MIN_DIM
+        || c.width > MAX_DIM
+        || c.height < MIN_DIM
+        || c.height > MAX_DIM
+    {
+        return DEFAULT_WINDOW;
     }
+    // min_width 校验:[MIN_MIN_WIDTH, width]
+    let min_width =
+        if c.min_width.is_finite() && c.min_width >= MIN_MIN_WIDTH && c.min_width <= c.width {
+            c.min_width
+        } else {
+            MIN_MIN_WIDTH
+        };
+    // min_height 校验:[MIN_MIN_HEIGHT, height]
+    let min_height =
+        if c.min_height.is_finite() && c.min_height >= MIN_MIN_HEIGHT && c.min_height <= c.height {
+            c.min_height
+        } else {
+            MIN_MIN_HEIGHT
+        };
+    // position 优先级高于 x/y. 同时给出 → 忽略 x/y.
+    // c.position == None + 给了 x/y → 坐标模式(保留 x/y).
+    // c.position == None + 没给 x/y → 默认 Center.
+    // c.position == None 但字符串非法(serde 已归一为 None)→ 同上,默认 Center.
+    let x = sanitize_xy(c.x);
+    let y = sanitize_xy(c.y);
+    let (position, x, y) = if let Some(p) = c.position {
+        (Some(p), None, None)
+    } else if x.is_some() || y.is_some() {
+        (None, x, y)
+    } else {
+        (Some(WindowPositionPreset::Center), None, None)
+    };
+    WindowConfig {
+        width: c.width,
+        height: c.height,
+        min_width,
+        min_height,
+        resizable: c.resizable,
+        always_on_top: c.always_on_top,
+        position,
+        x,
+        y,
+    }
+}
+
+/// 把 `Option<f32>` 坐标过滤为合法值:负数或非有限 → None.
+fn sanitize_xy(v: Option<f32>) -> Option<f32> {
+    match v {
+        Some(f) if f.is_finite() && f >= 0.0 => Some(f),
+        _ => None,
+    }
+}
+
+/// 按 preset + 窗口尺寸 + monitor 尺寸推导窗口左上角的屏幕坐标.
+pub fn position_from_preset(
+    preset: WindowPositionPreset,
+    win_w: f32,
+    win_h: f32,
+    monitor_size: egui::Vec2,
+) -> egui::Pos2 {
+    let (mx, my) = (monitor_size.x, monitor_size.y);
+    // 用 saturating_sub 保证结果非负(罕见:窗口比 monitor 还大).
+    let x = match preset {
+        WindowPositionPreset::TopLeft
+        | WindowPositionPreset::Left
+        | WindowPositionPreset::BottomLeft => 0.0,
+        WindowPositionPreset::TopRight
+        | WindowPositionPreset::Right
+        | WindowPositionPreset::BottomRight => (mx - win_w).max(0.0),
+        WindowPositionPreset::Top | WindowPositionPreset::Center | WindowPositionPreset::Bottom => {
+            ((mx - win_w) * 0.5).max(0.0)
+        }
+    };
+    let y = match preset {
+        WindowPositionPreset::TopLeft
+        | WindowPositionPreset::Top
+        | WindowPositionPreset::TopRight => 0.0,
+        WindowPositionPreset::Left | WindowPositionPreset::Center | WindowPositionPreset::Right => {
+            ((my - win_h) * 0.5).max(0.0)
+        }
+        WindowPositionPreset::BottomLeft
+        | WindowPositionPreset::Bottom
+        | WindowPositionPreset::BottomRight => (my - win_h).max(0.0),
+    };
+    egui::pos2(x, y)
 }
 
 /// 展开 `~` 和 `~/...` 为 home 目录.
