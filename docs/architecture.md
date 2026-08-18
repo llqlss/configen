@@ -1,26 +1,49 @@
 # Configen 架构说明
 
-本文描述 Configen 的当前模块边界/数据流和关键设计约束.
+本文描述 Configen 的当前模块边界 / 数据流和关键设计约束.
+
+> **当前版本:`0.5.0`** — 版本号单一来源是 [`VERSION`](../VERSION);模块路径与 `src/` 实际目录保持一致;任何字段 / 行为变更需同步更新本文件与 [`docs/development.md`](./development.md).详见 [版本同步规则](./development.md#当前版本).
 
 ## 目标
 
-Configen 将 schema 定义/运行时值/文件写入和界面渲染分离.这种结构让 schema 校验与 IO 可以独立测试,同时保持 egui 更新循环简洁.
+Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.这种结构让 schema 校验与 IO 可以独立测试,同时保持 egui 更新循环简洁.
 
 ## 模块
 
 | 模块 | 职责 |
 |---|---|
-| `src/main.rs` | CLI 参数/窗口尺寸和 eframe 入口 |
-| `src/schema.rs` | schema 数据结构/默认值/校验和路径归一化 |
-| `src/state.rs` | 运行时 values/dirty 标志和撤销 / 重做 |
-| `src/io.rs` | schema 定位/output 读写/文件定位和 post_save |
-| `src/ui.rs` | 单个配置项的控件渲染/样式作用域和字段命令按钮 |
-| `src/app/mod.rs` | 保存调度/schema 重载/toast 和线程事件编排 |
+| `src/main.rs` | CLI 参数 / 窗口尺寸和 eframe 入口 |
+| `src/lib.rs` | 公共 API + re-export,供 examples / 单元测试引用 |
+| `src/schema/mod.rs` | schema 顶层容器 `ConfigSchema` / 默认值 / 校验入口 |
+| `src/schema/parse.rs` | TOML / JSON 解析与归一化 |
+| `src/schema/validate.rs` | 字段级 / 路径级合法性校验(点号路径冲突等) |
+| `src/schema/style.rs` | `ItemResolvedStyle` / `ItemResolvedView` 缓存(preset + padding/margin/motion 合并) |
+| `src/schema/spacing.rs` | `SpacingScale` enum + 像素换算(`spacing_scale` 顶层字段) |
+| `src/schema/motion.rs` | `MotionConfig` struct + `EasingKind` enum + `hover_ms_seconds()` 桥接 |
+| `src/schema/font.rs` | 顶层 `font` 字段 family chain / face 精确选择 |
+| `src/schema/theme.rs` | `theme` 顶层字段 |
+| `src/schema/output.rs` | `output` 顶层字段(路径 / 保存模式 / reload_policy) |
+| `src/schema/manifest.rs` | `Manifest` 多 schema 注册 |
+| `src/schema/format.rs` | output 格式选择(JSON / TOML) |
+| `src/schema/show_when.rs` | 条件字段显示(`show_when` 单条件 / AND / OR) |
+| `src/state.rs` | 运行时 values / dirty 标志和撤销 / 重做 |
+| `src/io.rs` | schema 定位 / manifest 定位 / 文件 IO 入口 |
+| `src/io/` | IO 子模块(scheduler / writer / fs events 等) |
+| `src/watcher.rs` | notify-based 文件监听(output reload_policy + schema mtime) |
+| `src/ui.rs` | 单个配置项的控件渲染 / 样式作用域和字段命令按钮 |
+| `src/app/mod.rs` | 保存调度 / schema 重载 / toast 和线程事件编排 |
 | `src/app/keyboard.rs` | 快捷键分发 |
 | `src/app/menu.rs` | 顶部菜单 |
 | `src/app/modals.rs` | 帮助和 schema 告警窗口 |
 | `src/app/status_bar.rs` | 保存状态和 post_save 错误入口 |
-| `src/fonts.rs` | CJK 字体发现/后台构建和主线程安装 |
+| `src/app/notifications.rs` | toast 生命周期与渲染队列 |
+| `src/app/sidebar.rs` | manifest 模式下 schema 列表侧边栏 |
+| `src/app/tab_bar.rs` | 多 session tab 切换 |
+| `src/app/repaint.rs` | `repaint_interval_ms` 强制心跳逻辑 |
+| `src/clipboard.rs` | 字段旁"复制"按钮剪贴板支持 |
+| `src/fonts.rs` | CJK 字体发现 / 后台构建和主线程安装 |
+| `src/info.rs` | 由 [`build.rs`](../build.rs) 编译期注入版本号 / BUNDLE_ID 等元信息 |
+| `src/log.rs` | 日志初始化(运行时诊断) |
 | `src/telemetry.rs` | 启动阶段耗时统计 |
 
 ## 启动数据流
@@ -136,6 +159,18 @@ macOS 直接读取 `/System/Library/Fonts/STHeiti Medium.ttc` 的简体中文 fa
 - **工作区级**:`ConfigSchema.spacing_scale` (顶层 enum) 在 `ItemResolvedView` 缓存里推导未显式写 padding / margin 的项;`ConfigSchema.motion` (顶层 struct) 提供动画时长与缓动函数,供 `render_item` 用 `egui::AnimationManager` 做颜色 lerp.
 
 新字段不引入新依赖.详见 [`docs/decisions/0003-spacing-scale-and-motion.md`](./decisions/0003-spacing-scale-and-motion.md) 与 [`docs/style-guide.md` §9 / §11](./style-guide.md).
+
+### Motion 单位桥接(v0.5.0)
+
+`motion.hover_ms` 在 schema 层是**毫秒**(`u32`),egui `animate_bool_with_time` 第三个参数单位是**秒**(`f64`).v0.2.0 直接把毫秒当秒喂,导致 hover 动画在视觉上从 0→1 被压缩到几乎瞬切.
+
+v0.5.0 修复路径:
+
+1. [`src/schema/motion.rs`](../src/schema/motion.rs) 暴露 `MotionConfig::hover_ms_seconds() -> f64` 单一入口,内部做 `hover_ms as f64 / 1000.0`.
+2. [`src/ui.rs`](../src/ui.rs) 调用处改用 `hover_ms_seconds()` 而不是直接拿 `hover_ms`.
+3. 配套单元测试 `hover_ms_seconds_converts_ms_to_seconds_for_egui` 钉死 ms→s 桥接,任何人改回旧 API 都会被这条测试抓住.
+
+`motion.focus_ms` / `motion.transition_ms` 当前仍为 schema 可写但渲染层不读的占位字段,消费路径留给后续 minor 版本.
 
 ## 测试边界
 

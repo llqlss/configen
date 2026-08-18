@@ -1,6 +1,10 @@
 # Configen
 
+**当前版本:`0.5.0`** — 版本号单一来源为仓库根目录 [`VERSION`](./VERSION) 文件;`Cargo.toml` 的 `[package].version` 与 `Makefile` 的 `BUNDLE_VERSION` 必须保持一致,由 `make check-version-sync` 强制校验(`make ci` 与 GitHub CI 都自动跑).
+
 Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `schema.json`,动态生成表单,并将用户输入写入 schema 指定的 output 文件.
+
+> **离线优先**:本项目不发布到 crates.io 等公网包仓库,不提供线上下载链接.所有分发产物通过 [`Makefile`](./Makefile) 的 `make app-{arm64,x86_64,universal}` 一站式产出 `.app` + `.dmg`,**完全在本地构建**,ad-hoc codesign 后双击即可运行.
 
 > 第一次接触 Configen?从 [快速开始](#快速开始) 走 30 秒.
 > 已经在用,想看特定功能?跳到 [配置项](#配置项) / [`actions`](#字段命令按钮-actions) / [`post_save`](#post_save) / [全局字体配置](#全局字体配置).
@@ -8,6 +12,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 
 ## 目录
 
+- [当前版本](#当前版本) — `0.5.0`,版本号同步与离线打包约束
 - [功能](#功能)
 - [快速开始](#快速开始) — `cp` + `cargo run` 30 秒上手
 - [多 Schema 管理(manifest 模式)](#多-schema-管理manifest-模式) — 一个进程管多份配置
@@ -22,8 +27,33 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 - [`post_save`](#post_save) — 保存后钩子 / 安全建议
 - [`repaint_interval_ms`](#repaint_interval_ms) — 强制固定重绘心跳
 - [保存与交互](#保存与交互) — auto / manual 模式 / 快捷键
-- [开发](#开发) — 常用命令 / `make` 目标 / macOS 打包
+- [开发](#开发) — 常用命令 / `make` 目标 / 离线打包
 - [工程文档](#工程文档) — 架构 / 开发 / 决策
+
+## 当前版本
+
+**`0.5.0`** — 版本号单一来源是仓库根目录的 [`VERSION`](./VERSION) 文件.
+
+| 位置 | 值 | 谁负责同步 |
+|---|---|---|
+| [`VERSION`](./VERSION) | `0.5.0` | **手动修改的唯一入口**(单一来源) |
+| [`Cargo.toml` `[package].version`](./Cargo.toml) | `0.5.0` | 改 `VERSION` 后必同步;`make check-version-sync` 强制校验 |
+| [`Makefile` `BUNDLE_VERSION`](./Makefile) | 从 `VERSION` 读取 | 自动跟随,无需手动 |
+| `.app/Info.plist` 的 `CFBundleShortVersionString` | 来自 `BUNDLE_VERSION` | `make app-{arch}` 写入 |
+
+**版本同步硬规则**:
+
+1. 改 `VERSION` → **必须**同步 `Cargo.toml` 的 `[package].version`.漏改会让 `cargo` 读到的版本与 `VERSION` 不一致,CI 会红.
+2. 改文档里"vX.Y.Z 起"的措辞 → 必须与 `VERSION` 保持一致,避免文档与实际行为脱节.
+3. 任何改动版本号时遵循 [Semantic Versioning 2.0.0](https://semver.org/):不兼容 API 变更 → MAJOR,新功能(向后兼容)→ MINOR,Bug 修复 / 内部重构 → PATCH.
+4. 发布前必跑 `make ci`(已包含 `check-version-sync`);CI workflow `.github/workflows/ci.yml` 也跑一次作为冗余防御.
+
+**离线打包约束**:
+
+- 本项目**不发布**到 crates.io / 公网包仓库,**不提供**线上下载链接.
+- 所有分发产物通过 [`Makefile`](./Makefile) 在本地构建: `make app-{arm64,x86_64,universal}` 产 `.app` + `.dmg`(拖拽安装器).
+- ad-hoc codesign 是 `make app-*` 自动执行的步骤,确保在 Apple Silicon 上双击即可运行;无需 Apple Developer ID 账号.
+- `make app-universal` 合成 arm64 + x86_64 胖二进制,一份产物同时覆盖 Apple Silicon 与 Intel Mac.
 
 ## 功能
 
@@ -1002,12 +1032,13 @@ egui 默认只在收到输入事件时才重绘.但有些 UI(状态栏时钟、�
 |---|---|
 | 快速编译检查 | `cargo check` |
 | 运行应用 | `cargo run` |
-| 解析 schema,不启动 GUI | `cargo run --example parse_only -- schema.example.json` (parse_only 已删除;改用 `cargo run -- schema.example.json` 启动应用验证) |
+| 解析 schema,不启动 GUI | `cargo run -- schema.example.json`(parse_only 已移除,改用启动应用验证) |
 | 格式化 | `cargo fmt` |
 | 单线程运行测试 | `cargo test -- --test-threads=1` |
 | 完整开发检查 | `make dev` |
 | 构建并打开单架构 app | `make run-$(uname -m)` |
 | 查看全部 Makefile 目标 | `make help` |
+| **版本号一致性校验**(必跑) | `make check-version-sync` |
 
 `.cargo/config.toml` 使用 sccache 缓存编译结果,并在 macOS 上通过 clang 驱动 lld 链接.本机开发需要:
 
@@ -1015,9 +1046,15 @@ egui 默认只在收到输入事件时才重绘.但有些 UI(状态栏时钟、�
 brew install sccache lld
 ```
 
-### macOS 打包
+### 版本同步(发布前必跑)
 
-`make app-{arch}` 一站式产 .app + .dmg(用 `scripts/write_info_plist.py`,Info.plist 可控,可烘 `CONFIGEN_MANIFEST`).`make build-{arch}` 只产二进制不产 .app;`make run-{arch}` 构建后启动.三系列 + 三架构共 9 个核心命令.
+`make check-version-sync` 比对 [`VERSION`](./VERSION) 与 [`Cargo.toml`](./Cargo.toml) 的 `[package].version`,两者不一致时非零退出.已经隐式依赖到所有打包 / 验证 / 测试目标,**直接 `make ci` 或 `make app-*` 即可**,无需单独跑.
+
+校验实现细节见 [`Makefile`](./Makefile) 末尾的 `check-version-sync` 目标;CI workflow [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) 也在 `Build .app + .dmg` 之前独立跑一次作为冗余防御.
+
+### 离线打包(macOS)
+
+**本项目不联网发布,所有分发产物通过 [`Makefile`](./Makefile) 在本地构建.**`make app-{arch}` 一站式产 `.app` + `.dmg`(用 `scripts/write_info_plist.py`,Info.plist 可控,可烘 `CONFIGEN_MANIFEST`).`make build-{arch}` 只产二进制不产 `.app`;`make run-{arch}` 构建后启动.三系列 × 三架构 = 9 个核心命令.
 
 ```bash
 # Apple Silicon(本机最常见,推荐给 M 系列 Mac)
@@ -1026,7 +1063,7 @@ make app-arm64
 # Intel Mac
 make app-x86_64
 
-# 同时支持 Apple Silicon 与 Intel(发布产物)
+# 同时支持 Apple Silicon 与 Intel(发布产物,推荐)
 make app-universal
 
 # 只编译二进制 / 构建后启动
@@ -1035,6 +1072,8 @@ make run-universal   # = open target/universal/bundle/osx/Configen.app
 
 # 默认产物路径参考 `make help` 或文件规则定义
 ```
+
+**ad-hoc codesign**:`make app-*` 自动执行 `codesign --force --deep --sign -`(ad-hoc 签名),无需 Apple Developer ID 账号,产物在 Apple Silicon 上双击即可启动;Intel Mac 与 Apple Silicon 共用一份产物时,统一选 `app-universal`.
 
 #### `CONFIGEN_MANIFEST`(可选):烘 manifest 路径到 .app
 
@@ -1058,6 +1097,24 @@ make repack-x86_64 CONFIGEN_MANIFEST=/Users/example/configen/manifest.json
 ```
 
 `repack-{arch}` 删 `$(.*_APP)` + `$(.*_DMG)` (保留 binary, Cargo cache 让 build_app_recipe 极快), 整个端到端 < 5s. 与 `clean-{arch}` (删整个 `target/{arch}/`) 区分: repack 只重打 bundle, clean 是 debug build issue 时重头来.
+
+#### 发布前完整流程
+
+```bash
+# 1. 同步版本号(改 VERSION 后必做)
+make check-version-sync
+
+# 2. 跑全套 CI 等价验证
+make ci
+
+# 3. 产出 universal .app + .dmg
+make app-universal
+
+# 产物路径: target/universal/bundle/osx/Configen.app
+#           target/universal/bundle/dmg/Configen_V0.5.0_universal.dmg
+```
+
+无需任何网络操作,不依赖 crates.io / 公网 CDN,产物完全本地构建 + 本地签名 + 本地分发.
 
 ## 工程文档
 
