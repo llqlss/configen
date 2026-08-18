@@ -42,7 +42,7 @@ spacing_scale = "xl"
 # ─── 顶层 token:hover 状态在 120 ms 内 ease_out 过渡 ───
 # 缺省 hover_ms = 0 时所有 hover_* 字段瞬切(零开销).
 [motion]
-hover_ms = 120
+hover_ms = 500
 easing = "ease_out"
 
 [window]
