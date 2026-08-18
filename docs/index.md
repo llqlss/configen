@@ -11,7 +11,7 @@
 想搭一个配置文件编辑器?按这个顺序看:
 
 1. [README.md](../README.md) — 功能简介 / 快速开始 / schema 字段表.
-2. [docs/style-guide.md](./style-guide.md) — `configs[].*` / `groups[].*` 全部样式字段速查(包含 `emphasis` / `accent` / `preset` / `divider` / `actions` 等).
+2. [docs/style-guide.md](./style-guide.md) — `configs[].*` / `groups[].*` 全部样式字段速查(包含 `emphasis` / `accent` / `preset` / `divider` / `actions` 等).**设计系统入门推荐先读 §6–§13**:设计原则 / 推荐调色板 / 字号梯度 / 间距栅格 / 暗色模式 / 动画 / 可访问性 / 快速入门.
 3. [examples/](../examples/) — 复制可改的例子:
    - **主参考**: `schema.example.json` / `schema.example.toml`(覆盖全部字段类型 + UI 属性).
    - **场景化**: `schema.cli.toml` (CLI 工具) / `schema.dev-server.toml` (本地服务器).
@@ -42,7 +42,7 @@
 | [README.md](../README.md) | 项目门面 / 用户文档 / schema 字段参考 | 所有人 |
 | [docs/architecture.md](./architecture.md) | 模块边界 / 数据流 / 设计约束 | 二次开发者 |
 | [docs/development.md](./development.md) | 开发环境 / 验证顺序 / 修改同步要求 | 二次开发者 |
-| [docs/style-guide.md](./style-guide.md) | UI 样式定制完整手册 | schema 作者 / 二次开发者 |
+| [docs/style-guide.md](./style-guide.md) | UI 样式定制完整手册(35 章 + 设计系统 8 章 + 附录 A) | schema 作者 / 二次开发者 |
 | [docs/decisions/](./decisions/) | 重要设计决策记录(ADR) | 二次开发者 |
 | [CHANGELOG.md](../CHANGELOG.md) | 每个版本的变更记录 | 所有人 |
 | [examples/](../examples/) | 主参考 + 场景化 + 样式/Action 画廊,均可零告警解析(`gallery_*` 测试守护) | schema 作者 |

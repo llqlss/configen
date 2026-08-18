@@ -3567,6 +3567,82 @@ fn gallery_actions_gallery_toml_parses_without_warnings() {
     );
 }
 
+#[test]
+fn gallery_spacing_demo_toml_parses_without_warnings() {
+    let (schema, warnings) = parse_gallery("examples/schema.spacing-demo.toml");
+    assert!(
+        warnings.is_empty(),
+        "schema.spacing-demo.toml 解析应零告警,实际: {warnings:?}"
+    );
+    // 核心字段:spacing_scale = "xl" 被正确反序列化并解析.
+    assert_eq!(
+        schema.spacing_scale.as_deref(),
+        Some("xl"),
+        "spacing_scale 字段应原样保留 \"xl\""
+    );
+    // 演示结构:顶层 5 个 configs + 1 个 group(2 个 items),至少 1 个 item 显式写 padding.
+    assert_eq!(schema.configs.len(), 5, "应演示 5 个顶层 configs");
+    assert!(
+        schema.configs.iter().any(|c| c.padding.is_some()),
+        "应至少 1 个 item 演示显式 padding 覆盖 spacing_scale"
+    );
+    assert!(
+        schema.groups.as_ref().is_some_and(|g| !g.is_empty()),
+        "应演示至少 1 个 group 走 spacing_scale 推导"
+    );
+}
+
+#[test]
+fn gallery_spacing_demo_json_parses_without_warnings() {
+    let (schema, warnings) = parse_gallery("examples/schema.spacing-demo.json");
+    assert!(
+        warnings.is_empty(),
+        "schema.spacing-demo.json 解析应零告警,实际: {warnings:?}"
+    );
+    assert_eq!(schema.spacing_scale.as_deref(), Some("xl"));
+    assert_eq!(schema.configs.len(), 5);
+}
+
+#[test]
+fn gallery_motion_demo_toml_parses_without_warnings() {
+    let (schema, warnings) = parse_gallery("examples/schema.motion-demo.toml");
+    assert!(
+        warnings.is_empty(),
+        "schema.motion-demo.toml 解析应零告警,实际: {warnings:?}"
+    );
+    // 核心字段:motion = { hover_ms = 120, easing = "ease_out" } 被正确反序列化.
+    let m = schema
+        .motion
+        .as_ref()
+        .expect("motion 字段应被反序列化");
+    assert_eq!(m.hover_ms, Some(120));
+    assert_eq!(m.easing.as_deref(), Some("ease_out"));
+    assert!(m.has_hover_animation());
+    // 演示结构:4 个顶层 configs,至少 3 个演示 hover_background / hover_border_color.
+    assert_eq!(schema.configs.len(), 4, "应演示 4 个顶层 configs");
+    let with_hover_bg = schema
+        .configs
+        .iter()
+        .filter(|c| c.hover_background.is_some() || c.hover_border_color.is_some())
+        .count();
+    assert!(
+        with_hover_bg >= 3,
+        "应至少 3 个 item 演示 hover_background / hover_border_color,实际 {with_hover_bg}"
+    );
+}
+
+#[test]
+fn gallery_motion_demo_json_parses_without_warnings() {
+    let (schema, warnings) = parse_gallery("examples/schema.motion-demo.json");
+    assert!(
+        warnings.is_empty(),
+        "schema.motion-demo.json 解析应零告警,实际: {warnings:?}"
+    );
+    let m = schema.motion.as_ref().expect("motion 字段应被反序列化");
+    assert_eq!(m.hover_ms, Some(120));
+    assert_eq!(schema.configs.len(), 4);
+}
+
 // ============================================================================
 // output_format_path_warning — 此前 0 测试覆盖.补 3 个 case:
 // mismatch(json 配 .toml)、mismatch(toml 配 .json)、match(无 warning).

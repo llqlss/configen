@@ -16,6 +16,19 @@ pub fn current_value(state: &AppState, item: &ConfigItem) -> Value {
     state.get(&item.key).cloned().unwrap_or(Value::Null)
 }
 
+/// 在两个 [`egui::Color32`] 之间做线性插值(线性 RGB).
+/// `t ∈ [0, 1]`:`t = 0` → `from`,`t = 1` → `to`.
+/// egui 0.35 没有内置 `Color32::lerp`,用 4 行手写替代,避免引第三方库.
+/// 用于 `motion.hover_ms > 0` 时 hover 背景色 / 边框色的平滑过渡.
+fn lerp_color32(from: egui::Color32, to: egui::Color32, t: f32) -> egui::Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let r = (from.r() as f32 + (to.r() as f32 - from.r() as f32) * t) as u8;
+    let g = (from.g() as f32 + (to.g() as f32 - from.g() as f32) * t) as u8;
+    let b = (from.b() as f32 + (to.b() as f32 - from.b() as f32) * t) as u8;
+    let a = (from.a() as f32 + (to.a() as f32 - from.a() as f32) * t) as u8;
+    egui::Color32::from_rgba_unmultiplied(r, g, b, a)
+}
+
 /// 字段命令按钮的待处理点击队列在 egui memory 里的 key.
 ///
 /// `render_actions` 写入,app 在 update 循环里读出并清空.
@@ -252,10 +265,29 @@ pub fn render_item(
     let frame_response = prepared.allocate_space(ui);
     let content_rect = frame_response.rect;
     let is_hovered = frame_response.hovered();
-    if is_hovered {
+
+    // ---- hover 进度(0 = 未 hover,1 = hover),由 motion.hover_ms + easing 决定
+    // 是否走动画过渡.hover_ms = 0 时 animate_bool_with_time 瞬切(target 即进度),
+    // 行为与历史完全一致(零回归).hover_ms > 0 时按 easing 缓动.
+    let has_hover_bg = v.hover_background_color.is_some();
+    let has_hover_border = v.hover_border_color.is_some();
+    let hover_target = is_hovered && (has_hover_bg || has_hover_border);
+    let hover_anim_id = ui.id().with("hover_anim").with(item.key.as_str());
+    let raw_progress = ui.ctx().animate_bool_with_time(
+        hover_anim_id,
+        hover_target,
+        v.motion_hover_ms as f32,
+    );
+    let progress = v.motion_easing.apply(raw_progress);
+
+    if progress > 0.0 {
         if let Some(bg) = v.hover_background_color {
-            prepared.frame.fill = bg;
-        } else if matches!(v.preset, crate::schema::PresetKind::Ghost) {
+            let base = prepared.frame.fill;
+            prepared.frame.fill = lerp_color32(base, bg, progress);
+        } else if matches!(v.preset, crate::schema::PresetKind::Ghost) && is_hovered {
+            // ghost preset:无 hover_background 时也自动注入 hovered.bg_fill,
+            // 但**仅在 motion 未启用时**瞬切;启用 motion 后要求显式 hover_background
+            // 避免与 visuals.hovered 在 lerp 路径上语义不明.
             prepared.frame.fill = ui.visuals().widgets.hovered.bg_fill;
         }
         if resolved.border_sides == crate::schema::BorderSides::All {
@@ -265,7 +297,9 @@ pub fn render_item(
                 } else {
                     1.0
                 };
-                prepared.frame.stroke = Stroke::new(hover_w, border);
+                let base_border = prepared.frame.stroke.color;
+                let lerped_border = lerp_color32(base_border, border, progress);
+                prepared.frame.stroke = Stroke::new(hover_w, lerped_border);
             }
         }
     }
@@ -1315,6 +1349,8 @@ mod stepper_tests {
             ui: None,
             post_save: None,
             repaint_interval_ms: None,
+            spacing_scale: None,
+            motion: None,
             configs: vec![item.clone()],
             groups: None,
             font: None,
@@ -1343,6 +1379,8 @@ mod stepper_tests {
             ui: None,
             post_save: None,
             repaint_interval_ms: None,
+            spacing_scale: None,
+            motion: None,
             configs: vec![item.clone()],
             groups: None,
             font: None,

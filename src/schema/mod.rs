@@ -1,4 +1,5 @@
 use crate::info;
+use crate::schema::spacing::SpacingScale;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -7,15 +8,18 @@ use serde::{Deserialize, Serialize};
 pub mod font;
 pub mod format;
 pub mod manifest;
+pub mod motion;
 pub mod output;
 pub mod parse;
 pub mod show_when;
+pub mod spacing;
 pub mod style;
 pub mod theme;
 pub mod validate;
 pub use font::*;
 pub use format::*;
 pub use manifest::*;
+pub use motion::*;
 pub use output::*;
 pub use parse::*;
 pub use show_when::*;
@@ -871,6 +875,20 @@ pub struct ConfigSchema {
     ///   范围 [1, MAX_REPAINT_INTERVAL_MS];越界静默回退 None.
     #[serde(default)]
     pub repaint_interval_ms: Option<u64>,
+    /// 工作区级间距栅格 token.接受 `xs` / `sm` / `md` / `lg` / `xl`(大小写不敏感),
+    /// 对应 2 / 4 / 8 / 12 / 16 像素,作为未显式写 `padding` / `margin` 的项的归一化默认值.
+    /// 字段级 `padding` / `margin` 显式值优先级高于本字段推导值.
+    /// 缺省 / 非法字符串 → `Md` (8 px).
+    /// 详见 [`crate::schema::spacing::SpacingScale`] 与 `docs/style-guide.md` §9.
+    #[serde(default)]
+    pub spacing_scale: Option<String>,
+    /// 工作区级动画 token.见 [`crate::schema::motion::MotionConfig`].
+    /// 4 个字段全部 `Option` + `#[serde(default)]`,缺省 / 全部 None → 0 ms(瞬切,历史行为).
+    /// v0.2.0 仅 `hover_ms` + `easing` 消费(hover 背景色 / 边框色 lerp);
+    /// `focus_ms` / `transition_ms` 留作后续 PR.
+    /// 详见 `docs/style-guide.md` §11.
+    #[serde(default)]
+    pub motion: Option<MotionConfig>,
     #[serde(default)]
     pub configs: Vec<ConfigItem>,
     /// 可选:把若干 ConfigItem 包成可折叠/可样式化的分组.
@@ -944,6 +962,32 @@ impl ConfigSchema {
             }
         }
         out
+    }
+
+    /// 解析 `spacing_scale` 字符串到 [`SpacingScale`] 枚举.
+    ///
+    /// 大小写不敏感 + trim;非法值静默回退 `Md`(缺省),与字段缺省行为一致.
+    /// 返回 `Copy`,渲染热路径零分配.
+    pub fn spacing_scale_kind(&self) -> SpacingScale {
+        match self
+            .spacing_scale
+            .as_deref()
+            .map(str::trim)
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("xs") => SpacingScale::Xs,
+            Some("sm") => SpacingScale::Sm,
+            Some("lg") => SpacingScale::Lg,
+            Some("xl") => SpacingScale::Xl,
+            _ => SpacingScale::Md,
+        }
+    }
+
+    /// 返回 schema 顶层 `motion` 配置的克隆;`None` → 全 `None` 默认值.
+    /// 调用方可安全地 `.unwrap_or_default()` 链式取值.
+    pub fn motion_config(&self) -> MotionConfig {
+        self.motion.clone().unwrap_or_default()
     }
 }
 
@@ -1268,6 +1312,10 @@ pub fn default_schema() -> ConfigSchema {
             post_save: None,
             // 默认不做固定重绘;用户按需在 schema.json 里开启.
             repaint_interval_ms: None,
+            // 默认走 Md(8 px),与现有 card preset 的 padding 等价.
+            spacing_scale: None,
+            // 默认无动画,hover 颜色瞬切(egui 默认行为).
+            motion: None,
         };
 
     // 内置配置与文件配置复用同一组归一化规则,保证路径展开和边界处理一致.
@@ -3339,6 +3387,41 @@ mod resolved_view_tests {
     }
 
     #[test]
+    fn for_item_in_schema_with_lg_uses_12px_padding() {
+        let item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(true));
+        let v = ItemResolvedView::for_item_in_schema(
+            &item,
+            SpacingScale::Lg,
+            0,
+            crate::schema::EasingKind::default(),
+        );
+        assert_eq!(v.spacing_scale, SpacingScale::Lg);
+        assert_eq!(v.style.padding, [12, 12, 12, 12]);
+        assert_eq!(v.style.margin, [12, 12]);
+    }
+
+    #[test]
+    fn for_item_in_schema_does_not_override_explicit_padding() {
+        let item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(true))
+            .with_padding([20, 20, 20, 20]);
+        let v = ItemResolvedView::for_item_in_schema(
+            &item,
+            SpacingScale::Lg,
+            0,
+            crate::schema::EasingKind::default(),
+        );
+        assert_eq!(v.style.padding, [20, 20, 20, 20]);
+    }
+
+    #[test]
+    fn for_item_default_still_keeps_zero_padding_for_backward_compat() {
+        let item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(true));
+        let v = ItemResolvedView::for_item(&item);
+        assert_eq!(v.style.padding, [0, 0, 0, 0]);
+        assert_eq!(v.style.margin, [0, 0]);
+    }
+
+    #[test]
     fn illegal_strings_silently_fall_back_to_defaults() {
         let item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(false))
             .with_emphasis("garbage")
@@ -3381,7 +3464,8 @@ mod resolved_view_tests {
             ui: None,
             post_save: None,
             repaint_interval_ms: None,
-            configs: vec![],
+            spacing_scale: None,
+            motion: None,            configs: vec![],
             groups: Some(vec![g]),
             font: None,
         };
@@ -3392,5 +3476,237 @@ mod resolved_view_tests {
         let group_views = super::super::app::compute_group_views(&schema);
         assert_eq!(group_views.len(), 1);
         assert!(group_views.contains_key("server"));
+    }
+}
+
+#[cfg(test)]
+mod spacing_scale_tests {
+    use super::*;
+
+    fn schema_with_spacing(value: Option<&str>) -> ConfigSchema {
+        ConfigSchema {
+            title: None,
+            window: None,
+            output: None,
+            theme: None,
+            font: None,
+            ui: None,
+            post_save: None,
+            repaint_interval_ms: None,
+            spacing_scale: value.map(str::to_string),
+            motion: None,
+            configs: vec![],
+            groups: None,
+        }
+    }
+
+    #[test]
+    fn parses_all_five_values() {
+        for (raw, expected) in [
+            ("xs", SpacingScale::Xs),
+            ("sm", SpacingScale::Sm),
+            ("md", SpacingScale::Md),
+            ("lg", SpacingScale::Lg),
+            ("xl", SpacingScale::Xl),
+        ] {
+            let s = schema_with_spacing(Some(raw));
+            assert_eq!(s.spacing_scale_kind(), expected, "raw={raw}");
+        }
+    }
+
+    #[test]
+    fn case_insensitive() {
+        for raw in ["XS", "Lg", "XL", "Md", "sM"] {
+            let s = schema_with_spacing(Some(raw));
+            assert!(s.spacing_scale_kind() != SpacingScale::default() || raw.eq_ignore_ascii_case("md"));
+        }
+    }
+
+    #[test]
+    fn defaults_to_md_on_missing() {
+        let s = schema_with_spacing(None);
+        assert_eq!(s.spacing_scale_kind(), SpacingScale::Md);
+    }
+
+    #[test]
+    fn defaults_to_md_on_illegal() {
+        for raw in ["", "huge", "  ", "xxl"] {
+            let s = schema_with_spacing(Some(raw));
+            assert_eq!(s.spacing_scale_kind(), SpacingScale::Md, "raw={raw:?}");
+        }
+    }
+
+    #[test]
+    fn trims_whitespace() {
+        let s = schema_with_spacing(Some("  lg  "));
+        assert_eq!(s.spacing_scale_kind(), SpacingScale::Lg);
+    }
+
+    #[test]
+    fn as_px_returns_correct_pixel_for_each_variant() {
+        assert_eq!(SpacingScale::Xs.as_px(), 2);
+        assert_eq!(SpacingScale::Sm.as_px(), 4);
+        assert_eq!(SpacingScale::Md.as_px(), 8);
+        assert_eq!(SpacingScale::Lg.as_px(), 12);
+        assert_eq!(SpacingScale::Xl.as_px(), 16);
+    }
+
+    #[test]
+    fn full_schema_roundtrip_via_toml() {
+        let original = schema_with_spacing(Some("lg"));
+        let serialized = toml::to_string(&original).expect("serialize");
+        assert!(serialized.contains("spacing_scale = \"lg\""));
+        let parsed: ConfigSchema = toml::from_str(&serialized).expect("deserialize");
+        assert_eq!(parsed.spacing_scale_kind(), SpacingScale::Lg);
+    }
+
+    #[test]
+    fn compute_item_views_propagates_spacing_to_views() {
+        let mut schema = schema_with_spacing(Some("xl"));
+        schema.configs = vec![ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(false))];
+        let views = super::super::app::compute_item_views(&schema);
+        let v = views.get("k").expect("view");
+        assert_eq!(v.spacing_scale, SpacingScale::Xl);
+        assert_eq!(v.style.padding, [16, 16, 16, 16]);
+        assert_eq!(v.style.margin, [16, 16]);
+    }
+
+    #[test]
+    fn compute_item_views_with_default_spacing_keeps_zero_padding() {
+        let mut schema = schema_with_spacing(None);
+        schema.configs = vec![ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(false))];
+        let views = super::super::app::compute_item_views(&schema);
+        let v = views.get("k").expect("view");
+        // 未设 spacing_scale 字段,保持 [0,0,0,0] 历史行为.
+        assert_eq!(v.style.padding, [0, 0, 0, 0]);
+    }
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+
+    fn schema_with_motion(motion: Option<MotionConfig>) -> ConfigSchema {
+        ConfigSchema {
+            title: None,
+            window: None,
+            output: None,
+            theme: None,
+            font: None,
+            ui: None,
+            post_save: None,
+            repaint_interval_ms: None,
+            spacing_scale: None,
+            motion,
+            configs: vec![],
+            groups: None,
+        }
+    }
+
+    #[test]
+    fn motion_default_is_all_none_and_zero_ms() {
+        let m = MotionConfig::default();
+        assert_eq!(m.hover_ms_value(), 0);
+        assert_eq!(m.focus_ms_value(), 0);
+        assert!(!m.has_hover_animation());
+        assert_eq!(m.easing_kind(), EasingKind::Linear);
+    }
+
+    #[test]
+    fn parses_full_motion_config_from_toml() {
+        #[derive(Deserialize)]
+        struct Wrapper {
+            motion: MotionConfig,
+        }
+        let raw = r##"motion = { hover_ms = 150, focus_ms = 80, transition_ms = 200, easing = "ease_out" }"##;
+        let parsed: Wrapper = toml::from_str(raw).expect("parse");
+        let m = parsed.motion;
+        assert_eq!(m.hover_ms, Some(150));
+        assert_eq!(m.focus_ms, Some(80));
+        assert_eq!(m.transition_ms, Some(200));
+        assert_eq!(m.easing.as_deref(), Some("ease_out"));
+        assert!(m.has_hover_animation());
+        assert_eq!(m.easing_kind(), EasingKind::EaseOut);
+    }
+
+    #[test]
+    fn parses_partial_motion_config_with_missing_fields() {
+        #[derive(Deserialize)]
+        struct Wrapper {
+            motion: MotionConfig,
+        }
+        let raw = r##"motion = { hover_ms = 100 }"##;
+        let parsed: Wrapper = toml::from_str(raw).expect("parse");
+        let m = parsed.motion;
+        assert_eq!(m.hover_ms, Some(100));
+        assert_eq!(m.focus_ms, None);
+        assert_eq!(m.transition_ms, None);
+        assert_eq!(m.easing, None);
+    }
+
+    #[test]
+    fn motion_config_getter_falls_back_to_default_when_none() {
+        let s = schema_with_motion(None);
+        assert_eq!(s.motion_config().hover_ms, None);
+        assert!(!s.motion_config().has_hover_animation());
+    }
+
+    #[test]
+    fn compute_item_views_propagates_motion_to_views() {
+        let m = MotionConfig::default()
+            .with_hover_ms(200)
+            .with_easing("cubic");
+        let mut schema = schema_with_motion(Some(m));
+        schema.configs = vec![ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(false))];
+        let views = super::super::app::compute_item_views(&schema);
+        let v = views.get("k").expect("view");
+        assert_eq!(v.motion_hover_ms, 200);
+        assert_eq!(v.motion_easing, EasingKind::Cubic);
+    }
+
+    #[test]
+    fn compute_item_views_with_no_motion_keeps_zero_hover_ms() {
+        let mut schema = schema_with_motion(None);
+        schema.configs = vec![ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(false))];
+        let views = super::super::app::compute_item_views(&schema);
+        let v = views.get("k").expect("view");
+        // 未设 motion 字段,保持 0 ms(瞬切,历史行为).
+        assert_eq!(v.motion_hover_ms, 0);
+        assert_eq!(v.motion_easing, EasingKind::Linear);
+    }
+
+    #[test]
+    fn hover_ms_zero_is_treated_as_disabled() {
+        let m = MotionConfig {
+            hover_ms: Some(0),
+            ..MotionConfig::default()
+        };
+        assert!(!m.has_hover_animation());
+        assert_eq!(m.hover_ms_value(), 0);
+    }
+
+    #[test]
+    fn easing_kind_recognizes_all_five_values() {
+        for (raw, expected) in [
+            ("linear", EasingKind::Linear),
+            ("ease_in", EasingKind::EaseIn),
+            ("ease_out", EasingKind::EaseOut),
+            ("ease_in_out", EasingKind::EaseInOut),
+            ("cubic", EasingKind::Cubic),
+        ] {
+            assert_eq!(EasingKind::from_str_kind(Some(raw)), expected, "raw={raw}");
+        }
+    }
+
+    #[test]
+    fn easing_kind_is_case_insensitive_and_trims() {
+        assert_eq!(EasingKind::from_str_kind(Some("EASE_OUT")), EasingKind::EaseOut);
+        assert_eq!(EasingKind::from_str_kind(Some("  Cubic  ")), EasingKind::Cubic);
+    }
+
+    #[test]
+    fn easing_kind_falls_back_to_linear_on_illegal() {
+        assert_eq!(EasingKind::from_str_kind(Some("bouncy")), EasingKind::Linear);
+        assert_eq!(EasingKind::from_str_kind(Some("")), EasingKind::Linear);
     }
 }

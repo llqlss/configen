@@ -6,9 +6,10 @@
 
 use super::{
     AccentPosition, ActionAlignKind, AlignKind, ChoicesStyle, ConfigGroup, ConfigItem,
-    DEFAULT_PRESET_BORDER_WIDTH, DEFAULT_PRESET_RADIUS, DividerStyleKind, Emphasis, NumberFormat,
-    NumberWidget, PresetKind, WidthStrategy,
+    DEFAULT_PRESET_BORDER_WIDTH, DEFAULT_PRESET_RADIUS, DividerStyleKind, EasingKind, Emphasis,
+    NumberFormat, NumberWidget, PresetKind, WidthStrategy,
 };
+use crate::schema::spacing::SpacingScale;
 
 // =============================================================================
 // preset 展开:把 `preset` 字符串解析为完整的「样式默认」结构.
@@ -152,6 +153,10 @@ impl ItemResolvedStyle {
 
     /// 与 [`ConfigItem`] 字段级属性合并(字段级优先).
     /// 字段级 padding/margin 完全覆盖 preset 的同名属性(整组替换,不做按维度合并).
+    ///
+    /// 旧 API 行为:**不应用工作区级 spacing_scale**,保持「未写 spacing_scale 字段
+    /// 时 padding/margin 沿用 preset 默认 / 0」的历史行为,100% 向后兼容.
+    /// 新代码需工作区级 spacing 推导,请改用 [`Self::merge_item_with_spacing`].
     pub fn merge_item(&self, item: &ConfigItem) -> Self {
         let mut out = *self;
         if let Some(c) = item.background_color() {
@@ -177,7 +182,48 @@ impl ItemResolvedStyle {
         out
     }
 
+    /// 把工作区级 [`SpacingScale`] 推导值注入 padding/margin,
+    /// 再与 [`ConfigItem`] 字段级属性合并.
+    ///
+    /// 优先级(从高到低):
+    /// 1. 字段级 `padding` / `margin` 显式值(若 Some)
+    /// 2. `spacing_scale` 推导值(若字段级未设)
+    /// 3. preset 默认值(若前两者都未设)
+    ///
+    /// 只有调用方**显式传入非默认 `spacing_scale`** 时,padding/margin 才会
+    /// 被工作区级 token 推导——避免污染老 schema 与旧调用路径的渲染结果.
+    pub fn merge_item_with_spacing(&self, item: &ConfigItem, spacing_scale: SpacingScale) -> Self {
+        let mut out = *self;
+        if let Some(c) = item.background_color() {
+            out.background = Some(c);
+        }
+        if let Some(c) = item.border_color_value() {
+            out.border_color = Some(c);
+        }
+        let bw = item.border_width_value();
+        if bw > 0.0 {
+            out.border_width = bw;
+        }
+        let r = item.radius_value();
+        if r > 0.0 {
+            out.radius = r;
+        }
+        if item.padding.is_some() {
+            out.padding = item.padding_lr_tb();
+        } else {
+            out.padding = spacing_scale.padding();
+        }
+        if item.margin.is_some() {
+            out.margin = item.margin_tb();
+        } else {
+            out.margin = spacing_scale.margin();
+        }
+        out
+    }
+
     /// 与 [`ConfigGroup`] 字段级属性合并(语义同上).
+    ///
+    /// 旧 API 行为:不应用 spacing_scale.新代码请用 [`Self::merge_group_with_spacing`].
     pub fn merge_group(&self, g: &ConfigGroup) -> Self {
         let mut out = *self;
         if let Some(c) = g.background_color() {
@@ -199,6 +245,36 @@ impl ItemResolvedStyle {
         }
         if g.margin.is_some() {
             out.margin = g.margin_tb();
+        }
+        out
+    }
+
+    /// group 版本的工作区级 spacing_scale 合并.优先级同 [`Self::merge_item_with_spacing`].
+    pub fn merge_group_with_spacing(&self, g: &ConfigGroup, spacing_scale: SpacingScale) -> Self {
+        let mut out = *self;
+        if let Some(c) = g.background_color() {
+            out.background = Some(c);
+        }
+        if let Some(c) = g.border_color_value() {
+            out.border_color = Some(c);
+        }
+        let bw = g.border_width_value();
+        if bw > 0.0 {
+            out.border_width = bw;
+        }
+        let r = g.radius_value();
+        if r > 0.0 {
+            out.radius = r;
+        }
+        if g.padding.is_some() {
+            out.padding = g.padding_lr_tb();
+        } else {
+            out.padding = spacing_scale.padding();
+        }
+        if g.margin.is_some() {
+            out.margin = g.margin_tb();
+        } else {
+            out.margin = spacing_scale.margin();
         }
         out
     }
@@ -233,6 +309,13 @@ pub struct ItemResolvedView {
     pub number_widget: NumberWidget,
     pub format: NumberFormat,
     pub divider_style: DividerStyleKind,
+    // ---- 工作区级 token(由 ConfigSchema 顶层传入,影响未显式 padding/margin 的项) ----
+    pub spacing_scale: SpacingScale,
+    // ---- 工作区级 motion token(由 ConfigSchema 顶层传入,影响 hover 颜色 lerp) ----
+    /// `motion.hover_ms` 的归一化值.0 = 瞬切,>0 = 用 easing 缓动 N 毫秒.
+    pub motion_hover_ms: u32,
+    /// `motion.easing` 解析后的 `EasingKind`.`Linear` 是缺省.
+    pub motion_easing: EasingKind,
     // ---- 颜色(每次 parse_color 走一遍字符串 + 字符串分配) ----
     pub accent_color: Option<egui::Color32>,
     pub background_color: Option<egui::Color32>,
@@ -252,9 +335,34 @@ pub struct ItemResolvedView {
 impl ItemResolvedView {
     /// 直接从 [`ConfigItem`] 算出 `ItemResolvedView`.为保持 `Copy` 约束,
     /// 内部不持有任何字符串/Vec,所有派生 enum 走 trim+lowercase+match.
+    ///
+    /// 旧 API 行为:**不应用工作区级 spacing_scale**,保持「未写 spacing_scale
+    /// 字段时 padding/margin 沿用 preset 默认 / 0」的历史行为.
+    /// 新代码需工作区级 spacing 推导,请改用 [`Self::for_item_in_schema`].
+    /// `spacing_scale` 字段填充为 [`SpacingScale::default()`] (= `Md`),仅作元数据.
+    ///
+    /// motion 参数仍可显式传入(`motion_hover_ms` / `motion_easing`);调用方不传时
+    /// 走 0 ms + Linear(瞬切,历史行为).
     pub fn for_item(item: &ConfigItem) -> Self {
+        Self::for_item_inner(item, SpacingScale::default(), 0, EasingKind::default())
+    }
+
+    /// 内部共享实现,被 `for_item` / `for_item_in_schema` 复用.
+    fn for_item_inner(
+        item: &ConfigItem,
+        spacing_scale: SpacingScale,
+        motion_hover_ms: u32,
+        motion_easing: EasingKind,
+    ) -> Self {
+        let use_spacing = spacing_scale != SpacingScale::default();
+        let style = if use_spacing {
+            ItemResolvedStyle::from_preset(item.preset_kind())
+                .merge_item_with_spacing(item, spacing_scale)
+        } else {
+            ItemResolvedStyle::from_preset(item.preset_kind()).merge_item(item)
+        };
         Self {
-            style: ItemResolvedStyle::from_preset(item.preset_kind()).merge_item(item),
+            style,
             emphasis: item.emphasis_kind(),
             align: item.align_kind(),
             width_strategy: item.width_strategy(),
@@ -265,6 +373,9 @@ impl ItemResolvedView {
             number_widget: item.number_widget_kind(),
             format: item.format_kind(),
             divider_style: item.divider_style_kind(),
+            spacing_scale,
+            motion_hover_ms,
+            motion_easing,
             accent_color: item.accent_color(),
             background_color: item.background_color(),
             border_color: item.border_color_value(),
@@ -280,8 +391,42 @@ impl ItemResolvedView {
         }
     }
 
+    /// 把 [`ConfigItem`] + 工作区级 [`SpacingScale`] 一起算出 `ItemResolvedView`.
+    ///
+    /// `spacing_scale` 字段会被缓存进 `ItemResolvedView` 供渲染层读取,
+    /// 让 `build_item_frame` 在字段未显式写 padding/margin 时按工作区 token 推导.
+    /// 字段级显式 padding/margin 优先级仍最高 — 由 `merge_item_with_spacing` 判定后覆盖 token 推导值.
+    ///
+    /// 与 [`Self::for_item`] 的差异:本方法把工作区级 spacing 注入 padding/margin,
+    /// 因此 `view.style.padding` 在字段未显式写时不再是 `[0,0,0,0]` 而是 spacing 推导值.
+    pub fn for_item_in_schema(
+        item: &ConfigItem,
+        spacing_scale: SpacingScale,
+        motion_hover_ms: u32,
+        motion_easing: EasingKind,
+    ) -> Self {
+        Self::for_item_inner(item, spacing_scale, motion_hover_ms, motion_easing)
+    }
+
+    /// 仅传 motion(不应用 spacing_scale)的便捷方法.用于「未设 spacing_scale
+    /// 但设了 motion」的场景 — motion 走真实值,padding/margin 沿用旧 `[0,0,0,0]` 行为.
+    pub fn for_item_with_motion(
+        item: &ConfigItem,
+        motion_hover_ms: u32,
+        motion_easing: EasingKind,
+    ) -> Self {
+        Self::for_item_inner(
+            item,
+            SpacingScale::default(),
+            motion_hover_ms,
+            motion_easing,
+        )
+    }
+
     /// 直接从 [`ConfigGroup`] 算出 `ItemResolvedView`.Container 样式从
     /// `resolve_group_style` 拿;其它字段对 group 来说不适用,留默认值.
+    ///
+    /// 旧 API 行为:不应用 spacing_scale.新代码请用 [`Self::for_group_in_schema`].
     pub fn for_group(g: &ConfigGroup) -> Self {
         Self {
             style: ItemResolvedStyle::from_preset(g.preset_kind()).merge_group(g),
@@ -289,6 +434,42 @@ impl ItemResolvedView {
             accent_width: g.accent_width(),
             ..Self::default()
         }
+    }
+
+    /// group 版本的工作区级 spacing_scale 推导.语义同 [`Self::for_item_in_schema`],
+    /// 但只走 group 自己的容器样式字段(`background` / `border_*` / `padding` /
+    /// `margin` / `accent`),不复制 `emphasis` 等单字段专属 enum.
+    pub fn for_group_in_schema(
+        g: &ConfigGroup,
+        spacing_scale: SpacingScale,
+        motion_hover_ms: u32,
+        motion_easing: EasingKind,
+    ) -> Self {
+        let use_spacing = spacing_scale != SpacingScale::default();
+        let style = if use_spacing {
+            ItemResolvedStyle::from_preset(g.preset_kind())
+                .merge_group_with_spacing(g, spacing_scale)
+        } else {
+            ItemResolvedStyle::from_preset(g.preset_kind()).merge_group(g)
+        };
+        Self {
+            style,
+            spacing_scale,
+            motion_hover_ms,
+            motion_easing,
+            accent_color: g.accent_color(),
+            accent_width: g.accent_width(),
+            ..Self::default()
+        }
+    }
+
+    /// group 版本,仅传 motion 不应用 spacing_scale.
+    pub fn for_group_with_motion(
+        g: &ConfigGroup,
+        motion_hover_ms: u32,
+        motion_easing: EasingKind,
+    ) -> Self {
+        Self::for_group_in_schema(g, SpacingScale::default(), motion_hover_ms, motion_easing)
     }
 }
 

@@ -1,0 +1,238 @@
+//! 动画原则 token.
+//!
+//! 提供 [`MotionConfig`] struct 与 [`EasingKind`] enum,配合 `ConfigSchema.motion`
+//! 字段,让 schema 作者一行开启整套 hover / focus 过渡动画时长.
+//!
+//! 设计哲学(参见 `docs/style-guide.md` §11):
+//! - 仅在 `ConfigSchema` 顶层暴露,与 `spacing_scale` 同级.
+//! - 缺省全部 None → 瞬切(0 ms),与历史行为完全一致.
+//! - 不引入新依赖 — egui 0.35 自带 `AnimationManager` 足够.
+//! - `transition_ms` 字段先暴露,group 折叠 / 主题切换动画留待后续 PR.
+
+use serde::{Deserialize, Serialize};
+
+/// 工作区级动画配置.4 个字段全部 `Option` + `#[serde(default)]`,
+/// 100% 向后兼容 — 老 schema 零感知.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct MotionConfig {
+    /// hover 状态过渡时长(毫秒).`None` / `Some(0)` → 瞬切(历史行为).
+    /// `Some(N)` with `N > 0` → N 毫秒内用 easing 缓动函数插值.
+    #[serde(default)]
+    pub hover_ms: Option<u32>,
+    /// 焦点环 / 选中态过渡时长(毫秒).语义同 `hover_ms`.
+    /// v0.2.0 仅 hover 消费;`focus_ms` 留作后续 PR(v0.3.x).
+    #[serde(default)]
+    pub focus_ms: Option<u32>,
+    /// 容器展开 / 折叠 / 主题切换时长(毫秒).v0.2.0 **仅读不消费** —
+    /// 字段先暴露,后续 PR 单独落地消费侧(egui `CollapsingHeader` /
+    /// `set_visuals` 路径).
+    #[serde(default)]
+    pub transition_ms: Option<u32>,
+    /// 缓动函数.大小写不敏感,非法字符串 → `Linear`.
+    /// 取值:`linear` / `ease_in` / `ease_out` / `ease_in_out` / `cubic`.
+    #[serde(default)]
+    pub easing: Option<String>,
+}
+
+/// 缓动函数枚举.所有变体都是 `Copy`,渲染热路径零分配.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EasingKind {
+    /// 匀速.t=0.5 → 0.5.
+    #[default]
+    Linear,
+    /// 慢开始,快结束.t=0.5 → 0.25.
+    EaseIn,
+    /// 快开始,慢结束.t=0.5 → 0.75.hover / focus 推荐.
+    EaseOut,
+    /// 两端慢,中间快.t=0.5 → 0.5.容器展开推荐.
+    EaseInOut,
+    /// smoothstep 近似 cubic-bezier(0.4, 0, 0.2, 1).Material Design 风格.
+    /// t=0.5 → 0.5.
+    Cubic,
+}
+
+impl EasingKind {
+    /// 把线性进度 `t ∈ [0, 1]` 应用缓动后输出.公式见每支 match.
+    /// 不传外部依赖,5 行实现覆盖全部 5 种缓动.
+    pub fn apply(self, t: f32) -> f32 {
+        match self {
+            Self::Linear => t,
+            Self::EaseIn => t * t,
+            Self::EaseOut => 1.0 - (1.0 - t) * (1.0 - t),
+            Self::EaseInOut => {
+                if t < 0.5 {
+                    2.0 * t * t
+                } else {
+                    1.0 - (-2.0 * t + 2.0).powi(2) / 2.0
+                }
+            }
+            // smoothstep: 3t² − 2t³,与 cubic-bezier(0.4, 0, 0.2, 1) 视觉接近.
+            Self::Cubic => t * t * (3.0 - 2.0 * t),
+        }
+    }
+
+    /// 把 `easing` 字符串解析为 [`EasingKind`],大小写不敏感 + trim.
+    /// 非法字符串静默 → `Linear`.
+    pub fn from_str_kind(raw: Option<&str>) -> Self {
+        match raw.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+            Some("ease_in") => Self::EaseIn,
+            Some("ease_out") => Self::EaseOut,
+            Some("ease_in_out") => Self::EaseInOut,
+            Some("cubic") => Self::Cubic,
+            _ => Self::Linear,
+        }
+    }
+}
+
+impl MotionConfig {
+    /// `hover_ms` 的归一化值:`None` 或 `Some(0)` 都视为 0(瞬切).
+    pub fn hover_ms_value(&self) -> u32 {
+        self.hover_ms.unwrap_or(0)
+    }
+
+    /// `focus_ms` 的归一化值.
+    pub fn focus_ms_value(&self) -> u32 {
+        self.focus_ms.unwrap_or(0)
+    }
+
+    /// 解析后的 [`EasingKind`].`easing` 字段为 `None` / 非法值时回退 [`EasingKind::Linear`].
+    pub fn easing_kind(&self) -> EasingKind {
+        EasingKind::from_str_kind(self.easing.as_deref())
+    }
+
+    /// `motion` 字段是否启用了任何 hover 动画.
+    /// 即 `hover_ms > 0`(`focus_ms` v0.2.0 不消费,只看 hover).
+    pub fn has_hover_animation(&self) -> bool {
+        self.hover_ms_value() > 0
+    }
+
+    // ---- 链式 builder ----
+
+    pub fn with_hover_ms(mut self, ms: u32) -> Self {
+        self.hover_ms = Some(ms);
+        self
+    }
+
+    pub fn with_focus_ms(mut self, ms: u32) -> Self {
+        self.focus_ms = Some(ms);
+        self
+    }
+
+    pub fn with_transition_ms(mut self, ms: u32) -> Self {
+        self.transition_ms = Some(ms);
+        self
+    }
+
+    pub fn with_easing(mut self, easing: impl Into<String>) -> Self {
+        self.easing = Some(easing.into());
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn easing_apply_linear_is_identity() {
+        assert_eq!(EasingKind::Linear.apply(0.0), 0.0);
+        assert_eq!(EasingKind::Linear.apply(0.5), 0.5);
+        assert_eq!(EasingKind::Linear.apply(1.0), 1.0);
+    }
+
+    #[test]
+    fn easing_apply_ease_in_slows_start() {
+        assert!(EasingKind::EaseIn.apply(0.5) < 0.5);
+        assert_eq!(EasingKind::EaseIn.apply(0.0), 0.0);
+        assert_eq!(EasingKind::EaseIn.apply(1.0), 1.0);
+    }
+
+    #[test]
+    fn easing_apply_ease_out_speeds_start() {
+        assert!(EasingKind::EaseOut.apply(0.5) > 0.5);
+        assert_eq!(EasingKind::EaseOut.apply(0.0), 0.0);
+        assert_eq!(EasingKind::EaseOut.apply(1.0), 1.0);
+    }
+
+    #[test]
+    fn easing_apply_ease_in_out_passes_through_half() {
+        assert!((EasingKind::EaseInOut.apply(0.5) - 0.5).abs() < 0.01);
+        assert_eq!(EasingKind::EaseInOut.apply(0.0), 0.0);
+        assert_eq!(EasingKind::EaseInOut.apply(1.0), 1.0);
+    }
+
+    #[test]
+    fn easing_apply_cubic_is_smoothstep() {
+        assert!((EasingKind::Cubic.apply(0.5) - 0.5).abs() < 0.01);
+        assert_eq!(EasingKind::Cubic.apply(0.0), 0.0);
+        assert_eq!(EasingKind::Cubic.apply(1.0), 1.0);
+    }
+
+    #[test]
+    fn easing_from_str_recognizes_all_values() {
+        assert_eq!(EasingKind::from_str_kind(Some("linear")), EasingKind::Linear);
+        assert_eq!(EasingKind::from_str_kind(Some("ease_in")), EasingKind::EaseIn);
+        assert_eq!(EasingKind::from_str_kind(Some("ease_out")), EasingKind::EaseOut);
+        assert_eq!(
+            EasingKind::from_str_kind(Some("ease_in_out")),
+            EasingKind::EaseInOut
+        );
+        assert_eq!(EasingKind::from_str_kind(Some("cubic")), EasingKind::Cubic);
+    }
+
+    #[test]
+    fn easing_from_str_is_case_insensitive_and_trims() {
+        assert_eq!(EasingKind::from_str_kind(Some("EASE_OUT")), EasingKind::EaseOut);
+        assert_eq!(EasingKind::from_str_kind(Some("  Cubic  ")), EasingKind::Cubic);
+    }
+
+    #[test]
+    fn easing_from_str_falls_back_to_linear_on_invalid() {
+        assert_eq!(EasingKind::from_str_kind(Some("bouncy")), EasingKind::Linear);
+        assert_eq!(EasingKind::from_str_kind(Some("")), EasingKind::Linear);
+        assert_eq!(EasingKind::from_str_kind(None), EasingKind::Linear);
+    }
+
+    #[test]
+    fn motion_default_is_all_none() {
+        let m = MotionConfig::default();
+        assert_eq!(m.hover_ms, None);
+        assert_eq!(m.focus_ms, None);
+        assert_eq!(m.transition_ms, None);
+        assert_eq!(m.easing, None);
+        assert_eq!(m.hover_ms_value(), 0);
+        assert_eq!(m.focus_ms_value(), 0);
+        assert!(!m.has_hover_animation());
+        assert_eq!(m.easing_kind(), EasingKind::Linear);
+    }
+
+    #[test]
+    fn motion_builder_chains_correctly() {
+        let m = MotionConfig::default()
+            .with_hover_ms(150)
+            .with_focus_ms(80)
+            .with_transition_ms(200)
+            .with_easing("ease_out");
+        assert_eq!(m.hover_ms, Some(150));
+        assert_eq!(m.focus_ms, Some(80));
+        assert_eq!(m.transition_ms, Some(200));
+        assert_eq!(m.easing.as_deref(), Some("ease_out"));
+        assert!(m.has_hover_animation());
+        assert_eq!(m.easing_kind(), EasingKind::EaseOut);
+    }
+
+    #[test]
+    fn has_hover_animation_only_when_ms_positive() {
+        assert!(!MotionConfig::default().has_hover_animation());
+        assert!(!MotionConfig {
+            hover_ms: Some(0),
+            ..MotionConfig::default()
+        }
+        .has_hover_animation());
+        assert!(MotionConfig {
+            hover_ms: Some(1),
+            ..MotionConfig::default()
+        }
+        .has_hover_animation());
+    }
+}

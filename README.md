@@ -33,6 +33,9 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 - 支持亮色 / 暗色主题/自定义窗口尺寸/字段字号和字段颜色.
 - 支持单行 / 多行文本/自适应宽度和固定宽度.
 - UI 样式完全可定制:`emphasis`(strong/weak)+ `accent`(左侧色条)+ `background` / `border_color` / `border_width` / `radius` / `padding` / `margin` + `preset`(card / flat / underlined / bordered / minimal)+ `align` + `width` + `tooltip` + `disabled` + `hidden`.详见 [`docs/style-guide.md`](docs/style-guide.md).
+- **设计系统 token**:一行开启整套间距 / 动画风格.
+  - `spacing_scale`(`xs` / `sm` / `md` / `lg` / `xl`,工作区级)
+  - `motion`(`hover_ms` / `focus_ms` / `transition_ms` + `easing`,工作区级).
 - 分组容器:`groups[]` 字段把若干 ConfigItem 包成可折叠 / 可样式化的卡片,支持独立的标题 / 描述 / 容器样式 / 色条.
 - 自动检测 schema 文件修改并重新加载.
 - 配置项 key 支持点号路径(如 `server.host` / `network.tls.enabled`),自动产出嵌套 JSON output;启动时校验整组路径结构,冲突时回退默认 schema 并弹告警.
@@ -711,6 +714,8 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
 
 完整字段语义、preset 表格、渲染顺序、链式方法、常见模式:**[`docs/style-guide.md`](docs/style-guide.md)**.
 
+**设计系统推荐先读** [`docs/style-guide.md` §6–§13](./docs/style-guide.md):设计原则 / 推荐调色板 / 字号梯度 / 间距栅格 / 暗色模式行为 / 动画原则 / 可访问性 / 快速入门 8 个最小可复制片段.
+
 ## 字段命令按钮 (`actions`)
 
 `configs[].actions` 在每个字段控件的右侧追加可点击的命令按钮.点击按钮会先保存当前配置,然后在后台线程执行该按钮的 `commands`,失败反馈复用 `post_save` 的 toast / 状态栏红点 / 错误历史窗口.
@@ -1031,5 +1036,5 @@ make repack-x86_64 CONFIGEN_MANIFEST=/Users/example/configen/manifest.json
 - [文档导航](docs/index.md) — 全部文档的入口与分类
 - [架构说明](docs/architecture.md) — 模块边界 / 数据流 / 设计约束
 - [开发指南](docs/development.md) — 验证顺序 / 修改同步要求
-- [UI 样式定制](docs/style-guide.md) — 所有 `configs[].*` / `groups[].*` 字段速查
+- [UI 样式定制](docs/style-guide.md) — 所有 `configs[].*` / `groups[].*` 字段速查 + 设计系统 §6–§13(8 章设计原则 / 调色板 / 字号 / 间距 / 暗色模式 / 动画 / 可访问性 / 快速入门)
 - [决策记录](docs/decisions/) — 重要设计决策与权衡(ADR)

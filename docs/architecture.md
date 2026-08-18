@@ -128,6 +128,15 @@ macOS 直接读取 `/System/Library/Fonts/STHeiti Medium.ttc` 的简体中文 fa
 
 直接路径不可用时,font-kit 按候选顺序发现系统字体.构建发生在后台线程,窗口可以先显示;结果到达后由 update loop 安装到 egui Context.
 
+## 样式与设计系统
+
+样式解析分两层:
+
+- **字段级**:`ItemResolvedStyle::merge_item` 合并 preset 默认值与字段显式值(详见 [`src/schema/style.rs`](../src/schema/style.rs)).每个字段独立决定自己的 padding / margin / 颜色 / preset.
+- **工作区级**:`ConfigSchema.spacing_scale` (顶层 enum) 在 `ItemResolvedView` 缓存里推导未显式写 padding / margin 的项;`ConfigSchema.motion` (顶层 struct) 提供动画时长与缓动函数,供 `render_item` 用 `egui::AnimationManager` 做颜色 lerp.
+
+新字段不引入新依赖.详见 [`docs/decisions/0003-spacing-scale-and-motion.md`](./decisions/0003-spacing-scale-and-motion.md) 与 [`docs/style-guide.md` §9 / §11](./style-guide.md).
+
 ## 测试边界
 
 - `tests/schema_test.rs` 覆盖解析/默认值/边界和非法项过滤.
