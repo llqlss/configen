@@ -650,7 +650,7 @@ fn manifest_default_lock_edits_allows_edits() {
 //   6. 启动期 ConfigApp::new_for_test() 时 pending_viewport_cmds 应为空,previous_window_size=None
 
 use configen::app::ConfigApp;
-use configen::schema::WindowConfig;
+use configen::schema::{WindowConfig, WindowPositionPreset};
 
 fn make_manifest_with_two_schemas() -> Manifest {
     Manifest {
@@ -686,6 +686,13 @@ fn set_session_window(app: &mut ConfigApp, id: &str, size: (f32, f32)) {
     s.schema.window = Some(WindowConfig {
         width: size.0,
         height: size.1,
+        min_width: 200.0,
+        min_height: 150.0,
+        resizable: true,
+        always_on_top: false,
+        position: Some(WindowPositionPreset::Center),
+        x: None,
+        y: None,
     });
 }
 
@@ -897,22 +904,52 @@ fn reload_schema_from_disk_queues_command_if_size_changed() {
         s.schema.window,
         Some(WindowConfig {
             width: 800.0,
-            height: 600.0
+            height: 600.0,
+            min_width: 200.0,
+            min_height: 150.0,
+            resizable: true,
+            always_on_top: false,
+            position: Some(WindowPositionPreset::Center),
+            x: None,
+            y: None,
         })
     );
 
-    // 重载成功后应该通知 app 重新评估窗口尺寸.
+    // 重载成功后应该通知 app 重新评估窗口尺寸 + 最小尺寸 + 可缩放 + 置顶.
+    // 启动后所有 previous_* 字段都是 None,所以全部 4 个 viewport 命令会发出.
     app.handle_schema_reload("reload-me");
 
-    assert_eq!(app.pending_viewport_cmds.len(), 1);
-    match app.pending_viewport_cmds.first().expect("queued cmd") {
+    let cmds = std::mem::take(&mut app.pending_viewport_cmds);
+    assert_eq!(
+        cmds.len(),
+        4,
+        "expected 4 viewport cmds (size + min_size + resizable + always_on_top), got {cmds:?}"
+    );
+    // 第一个是 InnerSize.
+    match cmds.first().expect("queued cmd") {
         ViewportCommand::InnerSize(s) => {
             assert_eq!(s.x, 800.0);
             assert_eq!(s.y, 600.0);
         }
         other => panic!("expected InnerSize command, got {other:?}"),
     }
+    // 其余 3 个分别是 MinInnerSize / Resizable / WindowLevel(顺序由 queue 调用顺序固定).
+    assert!(matches!(
+        cmds.get(1).expect("min_size cmd"),
+        ViewportCommand::MinInnerSize(_)
+    ));
+    assert!(matches!(
+        cmds.get(2).expect("resizable cmd"),
+        ViewportCommand::Resizable(_)
+    ));
+    assert!(matches!(
+        cmds.get(3).expect("window level cmd"),
+        ViewportCommand::WindowLevel(_)
+    ));
     assert_eq!(app.previous_window_size, Some((800.0, 600.0)));
+    assert_eq!(app.previous_min_size, Some((200.0, 150.0)));
+    assert_eq!(app.previous_resizable, Some(true));
+    assert_eq!(app.previous_always_on_top, Some(false));
 }
 
 // -----------------------------------------------------------------------------

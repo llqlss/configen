@@ -321,6 +321,49 @@ schema 加载/重载时**一次性**算好并缓存到 `SchemaSession.item_views
 - `for_item_is_not_slower_than_separate_calls`:50 项 × 100 轮的烟雾
   bench,断言 `for_item` 不超过"对每项手动调 8 个解析函数"基线的 3 倍.
 
+#### 窗口配置扩展:`window` 新增 6 个字段
+
+- **顶层 `window` 对象新增 6 个字段**(均向后兼容,缺省走默认值):
+  - `min_width` / `min_height` — 窗口最小尺寸约束(像素).
+    默认 `200` / `150`;有效范围 `[200, width]` / `[150, height]`,越界静默回退默认.
+  - `resizable` — 用户能否通过拖拽窗口边缘/角缩放.
+    默认 `true`;`false` 时窗口固定为初始大小(最大化按钮由 OS 决定).
+  - `always_on_top` — 窗口是否始终置顶.
+    默认 `false`;启动期通过 `ViewportBuilder::with_always_on_top()`,运行时通过
+    `ConfigApp::set_window_always_on_top` 走 `ViewportCommand::WindowLevel`.
+  - `position` — 启动期预设位置字符串,支持 `topleft` / `left` / `bottomleft` /
+    `top` / `center` / `centre`(英美拼写别名)/ `bottom` / `topright` / `right` /
+    `bottomright`;未知字符串静默回退 `center`.与 `x` / `y` 同时给时按需求以
+    `position` 为准,`x` / `y` 被忽略.
+  - `x` / `y` — 启动期窗口左上角屏幕坐标(像素);负数或非有限值视为非法,
+    自动改为 `null`.仅在 `position` 为 `null` 时生效.
+- **启动期接入**:`src/main.rs` 在 `NativeOptions` 阶段直接挂 `with_inner_size` /
+  `with_min_inner_size` / `with_resizable` / `with_always_on_top`;preset 模式因
+  启动期拿不到 monitor 尺寸,推迟到首帧由 `ConfigApp::apply_startup_window_position`
+  根据 `egui::ViewportInfo::monitor_size` 推导屏幕坐标并发 `ViewportCommand::OuterPosition`.
+- **运行时 API**:`ConfigApp` 公开 4 个方法(走与 `queue_window_size_change` 相同的
+  `pending_viewport_cmds` 机制,下次 `ui()` 帧消费):
+  - `set_window_min_size(w, h)` — 非法值静默忽略.
+  - `set_window_resizable(b)`.
+  - `set_window_always_on_top(b)` — 通过 `WindowLevel(AlwaysOnTop | Normal)` 切换
+    (egui 0.35 没有独立 `AlwaysOnTop` 变体).
+  - `set_window_position(WindowPositionUpdate)` — 接受 `MonitorDefault` /
+    `Coords(x, y)` / `Preset(p)` 三种形式;`Preset` 同样推迟到首帧推导.
+- **schema 重载时同步**: `handle_schema_reload` / `activate` / `close_tab` fallback
+  在 `queue_window_size_change` 之后追加 3 个 `queue_window_*_change` 调用,把
+  4 个 viewport 状态全部同步过去.
+- **新增示例**: [examples/schema.window-features.example.json](examples/schema.window-features.example.json)
+  + 配套 TOML 版,演示 `resizable=false + always_on_top=true + position=topright`
+  + `min 480x360` 的组合.
+- **新增 22 个 `window_config_tests`**:覆盖默认值 / 9 个 preset + `centre` 别名 /
+  未知字符串归一为 None 后 validate 回退 Center / position-vs-coords 优先级 /
+  负数 / NaN / Inf 坐标静默改为 None / min 越界 / 全字段 serde round-trip /
+  部分字段缺省 serde 默认 / `position_from_preset` 9 preset + 大窗小 monitor clamp.
+- **新增 8 个 `window_runtime_api_tests`**:覆盖 4 个运行时 set_* 方法的 viewport
+  命令生成 + 非法输入静默忽略 + `Preset` 推迟 + `MonitorDefault` 不发命令.
+
+详见 [ADR 0005](docs/decisions/0005-window-extensions.md) 与 [README §`window`](README.md#window).
+
 ## [0.0.8] - 2026-07-30
 
 ### Added

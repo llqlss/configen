@@ -343,20 +343,52 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
 
 ### `window`
 
+控制窗口初始尺寸、最小尺寸、是否可缩放、是否置顶以及启动位置.7 个字段全部可选,缺失或非法时按默认值静默生效.
+
 ```json
 {
   "window": {
     "width": 720,
-    "height": 560
+    "height": 560,
+    "min_width": 480,
+    "min_height": 360,
+    "resizable": true,
+    "always_on_top": false,
+    "position": "topright",
+    "x": null,
+    "y": null
   }
 }
 ```
 
-`width` 和 `height` 必须是有限数字,有效范围为 `320..=8000`.字段缺失或数值无效时使用 `560 x 460`.
+| 字段 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `width` | number | `560` | 窗口初始宽度(像素).必须 ∈ `[320, 8000]` 的有限数,无效 → 整段回退 `560×460` |
+| `height` | number | `460` | 窗口初始高度(像素).同 `width` |
+| `min_width` | number | `200` | 用户拖拽时允许的最小宽度.范围 `[200, width]`,越界 → 默认 200 |
+| `min_height` | number | `150` | 用户拖拽时允许的最小高度.范围 `[150, height]`,越界 → 默认 150 |
+| `resizable` | boolean | `true` | 用户能否通过拖拽窗口边缘/角改变大小.`false` 时窗口固定为初始尺寸;最大化按钮由 OS 决定 |
+| `always_on_top` | boolean | `false` | 窗口是否始终置顶.启动期生效;运行时通过 `ConfigApp::set_window_always_on_top` 切换 |
+| `position` | string \| null | `"center"` | 预设位置字符串(`topleft` / `left` / `bottomleft` / `top` / `center` / `centre` / `bottom` / `topright` / `right` / `bottomright`),不识别静默回退 `center`.与 `x` / `y` 同时给出时以本字段为准,`x` / `y` 被忽略 |
+| `x` | number \| null | `null` | 启动期窗口左上角 X 屏幕坐标(像素).负数或非有限值视为非法,自动改为 `null`.仅在 `position` 为 `null` 时生效 |
+| `y` | number \| null | `null` | 启动期窗口左上角 Y 屏幕坐标(像素).同 `x` |
 
-在 **多 session 模式** 下(manifest 注册了多个 schema),`window` 同时控制切换行为:
-在侧栏或顶部 tab 切到对应 schema 后,应用窗口会自动 resize 到该尺寸.
-手动拖拽窗口边界不会触发回弹.
+> **多 session 模式**(manifest 注册了多个 schema)下,`window` 同时控制切换行为:在侧栏或顶部 tab 切到对应 schema 后,应用窗口会自动 resize 到该尺寸.手动拖拽窗口边界不会触发回弹.
+>
+> **`resizable=false` 时的细节**:egui 0.35 中 `ViewportCommand::Resizable(false)` 只控制"用户拖拽边缘缩放",OS 自带的最大化按钮、最小化按钮、菜单栏拉伸行为由系统决定,不在本字段控制范围内.
+
+### 运行时窗口 API(ConfigApp)
+
+Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗口行为,可调用 4 个公开方法,内部走与 `queue_window_size_change` 相同的 `pending_viewport_cmds` 机制,在下一次 `ui()` 帧消费:
+
+| 方法 | 说明 |
+|---|---|
+| `set_window_min_size(&mut self, w: f32, h: f32)` | 设置最小尺寸;非法值(负数 / 非有限)静默忽略 |
+| `set_window_resizable(&mut self, resizable: bool)` | 切换用户拖拽缩放权限 |
+| `set_window_always_on_top(&mut self, on_top: bool)` | 切换置顶;egui 0.35 通过 `ViewportCommand::WindowLevel(AlwaysOnTop/Normal)` 实现 |
+| `set_window_position(&mut self, pos: WindowPositionUpdate)` | 移动窗口.`MonitorDefault` / `Coords(x, y)` / `Preset(p)` 三种形式,详见 [`docs/decisions/0005-window-extensions.md`](docs/decisions/0005-window-extensions.md) |
+
+本 PR 不在 UI 上提供切换按钮 — 调用入口仅为 Rust API;后续 PR 会在 View 菜单或状态栏加入交互入口.
 
 ### `output`
 
