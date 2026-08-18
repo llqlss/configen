@@ -1,10 +1,12 @@
 # Configen UI 样式定制手册
 
-> 适用版本:`configen 0.2.0` 起,所有样式字段均为 **opt-in**:缺省即维持原有外观,新功能不会破坏老 schema.
+> 适用版本:`configen 0.5.0` 起,所有样式字段均为 **opt-in**:缺省即维持原有外观,新功能不会破坏老 schema.
 
 本文档汇总 `schema.json` 中所有与"界面长什么样"相关的字段.阅读对象:
 - **schema 作者**:想让自己配置文件在编辑器里更好看(分组 / 卡片 / 强调色条).
 - **configen 维护者**:扩展样式能力时的字段语义参考.
+
+> **版本同步约定**:本文档中出现的"vX.Y.Z"措辞与 `VERSION` 文件保持一致;新增字段或行为变更时需同步更新 `VERSION` / `Cargo.toml` 的 `[package].version` 以及本文档.详见 [`docs/development.md`](./development.md) 「版本同步」与 [`docs/decisions/` ADR 索引](./decisions/README.md).
 
 ## 目录
 
@@ -36,7 +38,7 @@
 - [21. 性能与调试](#21-性能与调试) — `cargo test` 提示
 - [22. 控件样式选择(`choices_style`)](#22-控件样式选择choices_style) — dropdown / radio / segmented
 - [23. 多行 label(`multiline_label`)](#23-多行-labelmultiline_label)
-- [24. 从老版本迁移到 v0.0.9(本文档版本)](#24-从老版本迁移到-v009本文档版本)
+- [24. 从老版本迁移(本文档对应 v0.5.0)](#24-从老版本迁移本文档对应-v050)
 - [25. 色条位置(`accent_position`)](#25-色条位置accent_position)
 - [26. hover 状态(`hover_background` / `hover_border_color`)](#26-hover-状态hover_background-hover_border_color)
 - [27. 二级样式:`prefix` / `suffix` / `description` 独立颜色 + 字号](#27-二级样式prefix-suffix-description-独立颜色-字号)
@@ -727,27 +729,29 @@ egui 0.35 支持 `ThemePreference::System`,configen **当前未使用**——切
 
 `motion` 是 **工作区级 struct**,提供 hover / focus / transition 三个时长槽位与一个缓动函数.
 
+> **版本提示(v0.5.0)**:v0.2.0 阶段仅消费 `hover_ms` + `easing`,`focus_ms` 与 `transition_ms` 仅写不消费.从 v0.5.0 起,`hover_ms` 已经经过 **`MotionConfig::hover_ms_seconds()` 桥接**(毫秒 → 秒),确保喂给 `animate_bool_with_time` 的单位与 egui 期望一致.其它两个槽位仍为 schema 可写但渲染层不读的"占位字段",消费路径在后续 minor 版本中补齐.
+
 ### 11.1 字段定义
 
 | 子字段 | 含义 | 缺省 |
 |---|---|---|
 | `hover_ms` | hover 状态过渡时长 | 0 ms(瞬切) |
-| `focus_ms` | 焦点环过渡时长 | 0 ms(瞬切)**v0.2.0 仅读不消费**(同 §11.6) |
-| `transition_ms` | 容器展开 / 折叠 / 主题切换 | 0 ms(瞬切)**v0.2.0 仅读不消费** |
+| `focus_ms` | 焦点环过渡时长 | 0 ms(瞬切)**v0.5.0 仅读不消费**(同 §11.6) |
+| `transition_ms` | 容器展开 / 折叠 / 主题切换 | 0 ms(瞬切)**v0.5.0 仅读不消费** |
 | `easing` | 缓动函数 | `linear` |
 
-> **§11.1 字段消费范围(v0.2.0)**
-> - **真生效**:`hover_ms` + `easing` —— 仅作用于 `hover_background` / `hover_border_color` 的颜色插值.
-> - **schema 可写,但渲染层不读**:`focus_ms`、`transition_ms`.字段保留是为了后续 v0.3.x 加焦点环与 group 折叠动画时不用改 schema.
+> **§11.1 字段消费范围(v0.5.0)**
+> - **真生效**:`hover_ms` + `easing` —— 仅作用于 `hover_background` / `hover_border_color` 的颜色插值.内部通过 [`MotionConfig::hover_ms_seconds()`](../src/schema/motion.rs) 把毫秒转成 `f64` 秒喂给 egui.
+> - **schema 可写,但渲染层不读**:`focus_ms`、`transition_ms`.字段保留是为了后续版本加焦点环与 group 折叠动画时不用改 schema.
 
 ### 11.2 推荐值
 
 | 角色 | 推荐 ms |
 |---|---|
-| hover 颜色过渡 | 100 ms |
-| 焦点环过渡 | 80 ms **(v0.2.0 不生效,仅作 v0.3.x 预填)** |
-| 容器展开 / 折叠 | 200 ms **(v0.2.0 不生效,仅作 v0.3.x 预填)** |
-| 全局主题切换 | 250 ms **(v0.2.0 不生效,仅作 v0.3.x 预填)** |
+| hover 颜色过渡 | 100-500 ms |
+| 焦点环过渡 | 80 ms **(v0.5.0 不生效,仅作 v0.6.x 预填)** |
+| 容器展开 / 折叠 | 200 ms **(v0.5.0 不生效,仅作 v0.6.x 预填)** |
+| 全局主题切换 | 250 ms **(v0.5.0 不生效,仅作 v0.6.x 预填)** |
 
 缓动建议:`ease_out`(开始快,结尾慢)用于 hover;`ease_in_out`(对称)用于展开 / 折叠;`cubic`(平滑 step)用于精细反馈.
 
@@ -765,7 +769,7 @@ egui 0.35 支持 `ThemePreference::System`,configen **当前未使用**——切
 
 ```json
 {
-  "motion": { "hover_ms": 120, "easing": "ease_out" },
+  "motion": { "hover_ms": 500, "easing": "ease_out" },
   "configs": [
     {
       "key": "host",
@@ -778,10 +782,12 @@ egui 0.35 支持 `ThemePreference::System`,configen **当前未使用**——切
 }
 ```
 
-效果:鼠标悬停到 `host` 行时,`hover_background` 在 120 ms 内用 ease_out 渐入.松开时同样渐出.
+效果:鼠标悬停到 `host` 行时,`hover_background` 在 500 ms 内用 ease_out 渐入.松开时同样渐出.
 
-> **§11.4 必读陷阱**:`motion` 只对**显式写了 `hover_background` 或 `hover_border_color` 的字段**生效——参见 `src/ui.rs:255-262` 的 `hover_target = is_hovered && (has_hover_bg || has_hover_border)`.
+> **§11.4 必读陷阱**:`motion` 只对**显式写了 `hover_background` 或 `hover_border_color` 的字段**生效——参见 `src/ui.rs` 的 `hover_target = is_hovered && (has_hover_bg || has_hover_border)`.
 > 不写 hover_* 的话,即使 `motion.hover_ms > 0`,鼠标悬停也不会有任何视觉变化(motion 字段零开销).这个坑在 v0.1.x 反复出现,文档以前 §11.4 漏配 `hover_background` 让示例看起来"无效",现已修正.
+>
+> **§11.4 单位陷阱(v0.2.0 历史 bug → v0.5.0 修复)**:`motion.hover_ms` 的单位是**毫秒**,而 egui `animate_bool_with_time` 第三个参数单位是**秒**.旧实现直接把毫秒当成秒喂给 egui,导致 hover 动画在视觉上从 0→1 的进度被压缩到几乎瞬切.现在 `src/ui.rs` 调用处先除以 `1000.0` 桥接为秒,详见 [`MotionConfig::hover_ms_seconds()` 单元测试](../src/schema/motion.rs)(`hover_ms_seconds_converts_ms_to_seconds_for_egui`)— 这是 motion_ms → egui_s 的唯一回归守卫.
 
 ### 11.5 与 `repaint_interval_ms` 的区别
 
@@ -792,7 +798,7 @@ egui 0.35 支持 `ThemePreference::System`,configen **当前未使用**——切
 
 ### 11.6 限制
 
-v0.2.0 阶段 `motion.focus_ms` 与 `motion.transition_ms` **仅写不消费**——schema 可以写但渲染层不读.文档承诺它们未来用于焦点环(group 折叠 / 主题切换动画留给 v0.3.x).零配置的 hover 行为不受影响:`hover_ms = 0` 时 `animate_bool_with_time` 瞬切,与历史行为一致.
+v0.5.0 阶段 `motion.focus_ms` 与 `motion.transition_ms` **仅写不消费**——schema 可以写但渲染层不读.文档承诺它们未来用于焦点环(group 折叠 / 主题切换动画留给 v0.6.x).零配置的 hover 行为不受影响:`hover_ms = 0` 时 `animate_bool_with_time` 瞬切,与历史行为一致.
 
 显式启用 hover 动画的两个**必备**条件(否则 motion 字段零开销):
 1. `motion.hover_ms > 0`(否则 `animate_bool_with_time` 走瞬切路径)
@@ -1370,9 +1376,16 @@ UI 会回到内置默认并弹告警.
 
 ---
 
-## 24. 从老版本迁移到 v0.0.9(本文档版本)
+## 24. 从老版本迁移(本文档对应 v0.5.0)
 
-所有新字段都是 #[serdedefault)]`,所以**老 schema 完全不动,继续按原行为渲染**.
+> 本节是**给老用户的迁移指引**,不是 v0.5.0 的"新增功能列表".新增字段散落在 §16–§23,本节只给出"如何无脑升级 + 逐步启用新能力"的最小路径.
+
+所有新字段都是 `#[serde(default)]`,所以**老 schema 完全不动,继续按原行为渲染**.Configen 0.5.0 在样式系统上的累计能力:
+
+- 字段级:`emphasis` / `accent` / `accent_position` / `preset`(8 种)/ `background` / `border_color` / `hover_background` / `hover_border_color` / `padding` / `margin` / `divider_style` 等详见 §1 字段速查表。
+- 工作区级:`spacing_scale`(xs/sm/md/lg/xl)+ `motion`(hover_ms + easing + focus_ms + transition_ms).
+- 字段级增强:`description` / `prefix` / `suffix` 独立配色与字号、`show_when` 条件显示、`format` 数值显示格式、`number_widget` 拖拽控件切换、`confirm` 按钮二次确认.
+- 分组:`groups[]` 折叠卡片 + `empty_message` 占位提示.
 
 ### 如果你想启用新能力,逐步推荐:
 
