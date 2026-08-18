@@ -732,18 +732,22 @@ egui 0.35 支持 `ThemePreference::System`,configen **当前未使用**——切
 | 子字段 | 含义 | 缺省 |
 |---|---|---|
 | `hover_ms` | hover 状态过渡时长 | 0 ms(瞬切) |
-| `focus_ms` | 焦点环过渡时长 | 0 ms(瞬切) |
+| `focus_ms` | 焦点环过渡时长 | 0 ms(瞬切)**v0.2.0 仅读不消费**(同 §11.6) |
 | `transition_ms` | 容器展开 / 折叠 / 主题切换 | 0 ms(瞬切)**v0.2.0 仅读不消费** |
 | `easing` | 缓动函数 | `linear` |
+
+> **§11.1 字段消费范围(v0.2.0)**
+> - **真生效**:`hover_ms` + `easing` —— 仅作用于 `hover_background` / `hover_border_color` 的颜色插值.
+> - **schema 可写,但渲染层不读**:`focus_ms`、`transition_ms`.字段保留是为了后续 v0.3.x 加焦点环与 group 折叠动画时不用改 schema.
 
 ### 11.2 推荐值
 
 | 角色 | 推荐 ms |
 |---|---|
 | hover 颜色过渡 | 100 ms |
-| 焦点环过渡 | 80 ms |
-| 容器展开 / 折叠 | 200 ms |
-| 全局主题切换 | 250 ms |
+| 焦点环过渡 | 80 ms **(v0.2.0 不生效,仅作 v0.3.x 预填)** |
+| 容器展开 / 折叠 | 200 ms **(v0.2.0 不生效,仅作 v0.3.x 预填)** |
+| 全局主题切换 | 250 ms **(v0.2.0 不生效,仅作 v0.3.x 预填)** |
 
 缓动建议:`ease_out`(开始快,结尾慢)用于 hover;`ease_in_out`(对称)用于展开 / 折叠;`cubic`(平滑 step)用于精细反馈.
 
@@ -763,12 +767,21 @@ egui 0.35 支持 `ThemePreference::System`,configen **当前未使用**——切
 {
   "motion": { "hover_ms": 120, "easing": "ease_out" },
   "configs": [
-    { "key": "host", "label": "Host", "type": "string", "default": "" }
+    {
+      "key": "host",
+      "label": "Host",
+      "type": "string",
+      "default": "",
+      "hover_background": "#FFF4E0"
+    }
   ]
 }
 ```
 
 效果:鼠标悬停到 `host` 行时,`hover_background` 在 120 ms 内用 ease_out 渐入.松开时同样渐出.
+
+> **§11.4 必读陷阱**:`motion` 只对**显式写了 `hover_background` 或 `hover_border_color` 的字段**生效——参见 `src/ui.rs:255-262` 的 `hover_target = is_hovered && (has_hover_bg || has_hover_border)`.
+> 不写 hover_* 的话,即使 `motion.hover_ms > 0`,鼠标悬停也不会有任何视觉变化(motion 字段零开销).这个坑在 v0.1.x 反复出现,文档以前 §11.4 漏配 `hover_background` 让示例看起来"无效",现已修正.
 
 ### 11.5 与 `repaint_interval_ms` 的区别
 
@@ -779,7 +792,13 @@ egui 0.35 支持 `ThemePreference::System`,configen **当前未使用**——切
 
 ### 11.6 限制
 
-v0.2.0 阶段 `motion.transition_ms` **仅写不消费**——schema 可以写但实际效果留待后续版本.文档承诺它未来用于 group 折叠 / 主题切换动画.
+v0.2.0 阶段 `motion.focus_ms` 与 `motion.transition_ms` **仅写不消费**——schema 可以写但渲染层不读.文档承诺它们未来用于焦点环(group 折叠 / 主题切换动画留给 v0.3.x).零配置的 hover 行为不受影响:`hover_ms = 0` 时 `animate_bool_with_time` 瞬切,与历史行为一致.
+
+显式启用 hover 动画的两个**必备**条件(否则 motion 字段零开销):
+1. `motion.hover_ms > 0`(否则 `animate_bool_with_time` 走瞬切路径)
+2. 字段上写了 `hover_background` 或 `hover_border_color`(否则 `hover_target` 永远 false)
+
+详见 §11.4 最小示例.
 
 ---
 
