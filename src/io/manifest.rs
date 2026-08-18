@@ -36,10 +36,30 @@ pub fn detect_format(path: &Path) -> ConfigenFormat {
     }
 }
 
+/// 定位 legacy schema 文件.薄壳:唯一负责从进程环境取值,
+/// 顺序逻辑在 [`locate_legacy_schema_from`] 里(测试注入参数,不改进程环境).
 pub fn locate_legacy_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
-    // 4 级回退查找,容量上限固定为 4.
-    // 每级先探 `<basename>.json` 再探 `<basename>.toml`(.json 优先);
-    // 用户显式 `CONFIGEN_SCHEMA=<path>` 走原值不参与回退序列.
+    locate_legacy_schema_from(
+        std::env::var("CONFIGEN_SCHEMA").ok().map(PathBuf::from),
+        std::env::current_dir().ok(),
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf)),
+        dirs::home_dir(),
+    )
+}
+
+/// [`locate_legacy_schema`] 的纯函数内核:所有外部输入都是参数,不读进程环境.
+///
+/// 返回 `(命中路径, 尝试过的全部路径)`.每级先探 `schema.json` 再探 `schema.toml`
+/// (JSON 优先);`env_override` 例外 — 显式指定的路径原样使用,不参与扩展名回退.
+pub fn locate_legacy_schema_from(
+    env_override: Option<PathBuf>,
+    cwd: Option<PathBuf>,
+    exe_dir: Option<PathBuf>,
+    home: Option<PathBuf>,
+) -> (Option<PathBuf>, Vec<PathBuf>) {
+    // 4 级回退查找,容量上限固定为 8.
     let mut tried = Vec::with_capacity(8);
 
     // 优先级:.json 优先于 .toml,JSON 用户零行为变化.
@@ -54,30 +74,18 @@ pub fn locate_legacy_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
         None
     };
 
-    if let Ok(p) = std::env::var("CONFIGEN_SCHEMA") {
-        let pb = PathBuf::from(p);
+    if let Some(pb) = env_override {
         tried.push(pb.clone());
         if pb.is_file() {
             return (Some(pb), tried);
         }
     }
 
-    if let Ok(cwd) = std::env::current_dir()
-        && let Some(found) = try_path(&cwd, &mut tried)
+    for dir in [cwd, exe_dir, home.map(|h| h.join("configen"))]
+        .into_iter()
+        .flatten()
     {
-        return (Some(found), tried);
-    }
-
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-        && let Some(found) = try_path(dir, &mut tried)
-    {
-        return (Some(found), tried);
-    }
-
-    if let Some(home) = dirs::home_dir() {
-        let base = home.join("configen");
-        if let Some(found) = try_path(&base, &mut tried) {
+        if let Some(found) = try_path(&dir, &mut tried) {
             return (Some(found), tried);
         }
     }
@@ -96,28 +104,42 @@ pub fn locate_legacy_schema() -> (Option<PathBuf>, Vec<PathBuf>) {
 /// 实际存在的文件,json 命中优先于 toml,行为对既存 JSON 用户零变化.
 ///
 /// 读侧遍历此列表取首个命中;写侧只写到"实际加载成功"的路径(不创建空 manifest).
+///
+/// 本函数是薄壳:唯一负责从进程环境(env / cwd / exe / home)取值,
+/// 真正的顺序逻辑在纯函数 [`manifest_paths_from`] 里 — 测试注入参数即可,
+/// 无需 `unsafe set_var` 改进程级环境(那在多线程测试进程里是数据竞争).
 pub fn default_manifest_paths() -> Vec<PathBuf> {
+    manifest_paths_from(
+        std::env::var("CONFIGEN_MANIFEST").ok().map(PathBuf::from),
+        std::env::current_dir().ok(),
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf)),
+        dirs::home_dir(),
+    )
+}
+
+/// [`default_manifest_paths`] 的纯函数内核:所有外部输入都是参数,不读进程环境.
+///
+/// 每级传 `None` 表示该级不可用(跳过);每级都先 push `.json` 再 push `.toml`
+/// (JSON 优先),`env_override` 例外 — 用户显式指定的路径原样使用,不加扩展名.
+pub fn manifest_paths_from(
+    env_override: Option<PathBuf>,
+    cwd: Option<PathBuf>,
+    exe_dir: Option<PathBuf>,
+    home: Option<PathBuf>,
+) -> Vec<PathBuf> {
     // 与 schema 对称的 4 级查找,JSON 优先 .toml 在后.
     let mut paths = Vec::with_capacity(8);
-    if let Ok(p) = std::env::var("CONFIGEN_MANIFEST") {
-        paths.push(PathBuf::from(p));
+    if let Some(p) = env_override {
+        paths.push(p);
     }
-    if let Ok(cwd) = std::env::current_dir() {
-        for ext in ["json", "toml"] {
-            paths.push(cwd.join(format!("manifest.{ext}")));
-        }
-    }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
+    for dir in [cwd, exe_dir, home.map(|h| h.join("configen"))]
+        .into_iter()
+        .flatten()
     {
         for ext in ["json", "toml"] {
             paths.push(dir.join(format!("manifest.{ext}")));
-        }
-    }
-    if let Some(home) = dirs::home_dir() {
-        let base = home.join("configen");
-        for ext in ["json", "toml"] {
-            paths.push(base.join(format!("manifest.{ext}")));
         }
     }
     paths
@@ -128,8 +150,15 @@ pub fn default_manifest_paths() -> Vec<PathBuf> {
 /// - `(Some(m), None, Some(path))`:成功,path 为实际加载的文件路径(供写入侧使用).
 /// - `(None, Some(err), _)`:找到但解析失败或版本不匹配 → 启动走 legacy + 弹告警.
 pub fn load_manifest_with_warning() -> (Option<Manifest>, Option<ManifestError>, Option<PathBuf>) {
-    let paths = default_manifest_paths();
-    for raw_path in &paths {
+    load_manifest_from(&default_manifest_paths())
+}
+
+/// [`load_manifest_with_warning`] 的纯函数内核:在给定的候选路径列表上查找并加载,
+/// 不读任何进程环境.测试直接构造 `paths` 即可,无需改 env / cwd.
+pub fn load_manifest_from(
+    paths: &[PathBuf],
+) -> (Option<Manifest>, Option<ManifestError>, Option<PathBuf>) {
+    for raw_path in paths {
         let path = expand_tilde(raw_path);
         if !path.is_file() {
             continue;
