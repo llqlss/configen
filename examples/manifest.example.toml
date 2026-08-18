@@ -5,7 +5,28 @@
 #   - 用 [table] 风格替代大括号嵌套,关键字段一目了然
 #   - 对带中文路径的 key 原样书写即可(JSON 需要 \u 转义时更痛苦)
 #
-# Phase 1 规则提醒:
+# ─────────────────── Manifest 字段语义 ───────────────────
+#
+# 顶层字段:
+#   * version             — manifest schema 版本;当前 1,版本不匹配会被 manifest 拒绝
+#   * title               — 工作区标题(显示在 UI 顶部 tab 区;与单 schema 的 title 不同)
+#   * theme               — 工作区主题(dark / light / night);对所有 schema 全局覆盖
+#   * repaint_interval_ms — 工作区级 repaint 心跳;与 schema 字段语义一致
+#   * lock_edits          — true 时 UI 隐藏 "+" 按钮和"从 manifest 删除"项,manifest 只读
+#   * schemas             — 多 schema 数组;每个 entry 描述一个可切换的 tab
+#
+# schemas[] 字段:
+#   * id                  — 稳定唯一 ID;schema 重命名 / 移动后仍能识别同一 entry
+#   * name                — UI 显示名
+#   * path                — schema 文件绝对 / ~ 展开路径;支持 .json / .toml
+#   * icon                — 可选;tab 上的图标文件路径
+#
+# ─────────────────── 工作区级覆盖(可选) ───────────────────
+#
+# [font] / [ui] 块:对所有 schema 全局覆盖(与单个 schema 内的同名字段独立).
+# 设置示例见下方.两个块都不写时,所有字段走各 schema 自身值.
+#
+# ─────────────────── Phase 1 规则提醒 ───────────────────
 #   - 文件扩展名必须是 .toml,configen 才会走 TOML 解析
 #   - 与 manifest.json 共存时,JSON 优先 — 要让 TOML 生效请先把同名 .json 删掉
 #   - 显式 CONFIGEN_MANIFEST=/path/to/manifest.toml 可以绕过自动发现

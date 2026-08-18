@@ -60,6 +60,7 @@ repaint_interval_ms = 1000
 # 窗口尺寸 + 窗口行为顶层字段.
 # 写在这里方便 review 时一眼看到;实际生效在 src/app/mod.rs 的 viewport 设置.
 #
+# 字段含义:
 #   * width / height      : 初始窗口尺寸,范围 [320, 8000],单位 px
 #   * min_width / min_height: 最小尺寸约束,范围 [200, width] / [150, height]
 #   * resizable           : 用户能否拖拽边缘缩放;false = 固定窗口
@@ -69,6 +70,14 @@ repaint_interval_ms = 1000
 #                            同时给 position + x/y 时,以 position 为准
 #   * x / y               : 屏幕坐标精确位置(像素);负数或非有限值视为非法,自动改为 None
 #                          TOML 无 null 字面量 — 字段缺失即 None
+#
+# 静默回退语义(由 validate_window 实现):
+#   * width / height 越界 → 整段 window 回退 DEFAULT_WINDOW(560 × 460)
+#   * min_width > width  → 回退 DEFAULT_WINDOW_MIN_WIDTH(200)
+#   * min_height > height → 回退 DEFAULT_WINDOW_MIN_HEIGHT(150)
+#   * position 字符串不识别 → 静默回退 Center
+#   * x / y 负数或非有限值 → 改写为 None
+# 这些 fallback 在 demo 故意触发时不会被 warning 打断,而是悄悄回到默认值.
 [window]
 width = 1000.0
 height = 800.0

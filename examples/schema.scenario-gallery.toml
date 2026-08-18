@@ -31,6 +31,18 @@
 
 title = "场景画廊 — CLI 工具 + 本地开发服务器"
 
+# ───────────────────────────────── 1. 顶层元数据 ─────────────────────────────────
+#
+# 与 style-gallery.toml 的关键差别:这里用 `spacing_scale = "md"` 演示"非极端"值.
+# 取值说明:
+#   * xs (2 px)  — 密集 UI(IDE 设置面板,字段很多)
+#   * sm (4 px)  — 紧凑 UI(弹出菜单,选项很少)
+#   * md (8 px)  — 默认;大多数 desktop 应用
+#   * lg (12 px) — 呼吸感强(macOS 设置)
+#   * xl (16 px) — 大间距(landing page / 移动端)
+# style-gallery 用 xl 突出"间距生成器"效果;此处用 md 演示"真实业务面板"的常见选择.
+spacing_scale = "md"
+
 # =============================================================================
 # 1. 顶层元数据
 # =============================================================================
@@ -187,6 +199,34 @@ type = "boolean"
 default = false
 description = "开启 build 命令按钮(详见 schema.actions-gallery.toml)."
 preset = "minimal"
+
+# ---- 10. env_overrides :多行环境变量(multiline_rows=12)----
+# multiline_rows 控制多行编辑器的可见行数(默认 4);12 行足够粘贴一整段 .env 文件.
+# 每行 "K=V" 启动时注入到子进程环境;此处仅演示 UI 形态,实际注入由调用方实现.
+[[groups.items]]
+key = "cli_tool.env_overrides"
+label = "环境变量覆盖(12 行)"
+type = "string"
+default = ""
+multiline_rows = 12
+text_width = 480.0
+preset = "underlined"
+placeholder = "FOO=bar\nBAZ=qux"
+description = "每行一个 K=V;启动时注入到子进程环境."
+
+# ---- 11. hidden :完全不渲染的字段(hidden)----
+# hidden=true 时字段参与 state.values 但完全不渲染.适合:
+#   * 临时禁用某些配置(后续会重新启用)
+#   * 给脚本用的"隐藏开关"(UI 用户看不到,但 schema 仍声明字段类型 / default)
+#   * 高级 / 调试字段,默认隐藏在 UI
+# 本例模拟"实验性功能开关":schema 声明 default = false,但 UI 上看不到.
+[[groups.items]]
+key = "cli_tool.experimental_flag"
+label = "实验性功能开关(hidden)"
+type = "boolean"
+default = false
+hidden = true
+description = "字段参与 state.values 但 UI 不显示;适合高级 / 调试 / 临时禁用字段."
 
 # =============================================================================
 # 3. group "dev_server" :假想本地开发服务器 devserve(原 schema.dev-server.toml)
