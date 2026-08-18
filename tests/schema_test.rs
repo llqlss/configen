@@ -3477,63 +3477,55 @@ fn parse_gallery(path: &str) -> (ConfigSchema, Vec<configen::schema::SchemaLoadW
 }
 
 #[test]
-fn gallery_cli_toml_parses_without_warnings() {
-    let (schema, warnings) = parse_gallery("examples/schema.cli.toml");
+fn gallery_style_gallery_toml_parses_without_warnings() {
+    // 合并了原 theme-gallery.toml + spacing-demo.{json,toml} + motion-demo.{json,toml}.
+    let (schema, warnings) = parse_gallery("examples/schema.style-gallery.toml");
     assert!(
         warnings.is_empty(),
-        "schema.cli.toml 解析应零告警,实际: {warnings:?}"
+        "schema.style-gallery.toml 解析应零告警,实际: {warnings:?}"
+    );
+    // 顶层 token:spacing_scale = "xl" 必须被反序列化.
+    assert_eq!(
+        schema.spacing_scale.as_deref(),
+        Some("xl"),
+        "spacing_scale 字段应原样保留 \"xl\""
+    );
+    // 顶层 token:motion = { hover_ms = 500, easing = "ease_out" }(hover_ms 提到
+    // 500 ms 让 demo 里的 hover 过渡肉眼可见,与 examples/schema.style-gallery.toml 同步).
+    let m = schema.motion.as_ref().expect("motion 字段应被反序列化");
+    assert_eq!(m.hover_ms, Some(500));
+    assert_eq!(m.easing.as_deref(), Some("ease_out"));
+    assert!(m.has_hover_animation());
+    // 至少 1 个 group;至少 1 个 item 演示 hover_background / emphasis / accent /
+    // divider / preset 这五类样式字段.
+    assert!(
+        schema.groups.as_ref().is_some_and(|g| !g.is_empty()),
+        "style-gallery 应至少有一个 group"
+    );
+    let all_items: Vec<_> = schema
+        .groups
+        .as_ref()
+        .map(|gs| gs.iter().flat_map(|g| g.items.iter()).collect::<Vec<_>>())
+        .unwrap_or_default();
+    assert!(
+        all_items.iter().any(|c| c.hover_background.is_some() || c.hover_border_color.is_some()),
+        "应至少 1 个 item 演示 hover_background / hover_border_color"
     );
     assert!(
-        !schema.configs.is_empty(),
-        "schema.cli.toml 应至少有一个顶层 configs 项"
-    );
-}
-
-#[test]
-fn gallery_cli_json_parses_without_warnings() {
-    let (schema, warnings) = parse_gallery("examples/schema.cli.json");
-    assert!(
-        warnings.is_empty(),
-        "schema.cli.json 解析应零告警,实际: {warnings:?}"
+        all_items.iter().any(|c| c.emphasis.is_some()),
+        "应至少 1 个 item 演示 emphasis"
     );
     assert!(
-        !schema.configs.is_empty(),
-        "schema.cli.json 应至少有一个顶层 configs 项"
-    );
-}
-
-#[test]
-fn gallery_dev_server_toml_parses_without_warnings() {
-    let (schema, warnings) = parse_gallery("examples/schema.dev-server.toml");
-    assert!(
-        warnings.is_empty(),
-        "schema.dev-server.toml 解析应零告警,实际: {warnings:?}"
-    );
-    // dev-server 把所有字段都放在 groups 里;顶层 configs 可空但 groups 必须有
-    assert!(
-        schema
-            .groups
-            .as_ref()
-            .map(|g| !g.is_empty())
-            .unwrap_or(false),
-        "schema.dev-server.toml 应至少有一个 group"
-    );
-}
-
-#[test]
-fn gallery_theme_gallery_toml_parses_without_warnings() {
-    let (schema, warnings) = parse_gallery("examples/schema.theme-gallery.toml");
-    assert!(
-        warnings.is_empty(),
-        "schema.theme-gallery.toml 解析应零告警,实际: {warnings:?}"
+        all_items.iter().any(|c| c.accent.is_some()),
+        "应至少 1 个 item 演示 accent"
     );
     assert!(
-        schema
-            .groups
-            .as_ref()
-            .map(|g| !g.is_empty())
-            .unwrap_or(false),
-        "schema.theme-gallery.toml 应至少有一个 group(全部字段都在 groups 里)"
+        all_items.iter().any(|c| c.divider_style.is_some() || c.divider.is_some()),
+        "应至少 1 个 item 演示 divider / divider_style"
+    );
+    assert!(
+        all_items.iter().any(|c| c.preset.is_some()),
+        "应至少 1 个 item 演示 preset"
     );
 }
 
@@ -3577,114 +3569,38 @@ fn gallery_actions_gallery_toml_parses_without_warnings() {
 }
 
 #[test]
-fn gallery_spacing_demo_toml_parses_without_warnings() {
-    let (schema, warnings) = parse_gallery("examples/schema.spacing-demo.toml");
+fn gallery_scenario_gallery_toml_parses_without_warnings() {
+    // 合并了原 cli.{json,toml} + dev-server.toml.
+    let (schema, warnings) = parse_gallery("examples/schema.scenario-gallery.toml");
     assert!(
         warnings.is_empty(),
-        "schema.spacing-demo.toml 解析应零告警,实际: {warnings:?}"
+        "schema.scenario-gallery.toml 解析应零告警,实际: {warnings:?}"
     );
-    // 核心字段:spacing_scale = "xl" 被正确反序列化并解析.
-    assert_eq!(
-        schema.spacing_scale.as_deref(),
-        Some("xl"),
-        "spacing_scale 字段应原样保留 \"xl\""
-    );
-    // 演示结构:顶层 5 个 configs + 1 个 group(2 个 items),至少 1 个 item 显式写 padding.
-    assert_eq!(schema.configs.len(), 5, "应演示 5 个顶层 configs");
+    // 至少 2 个 group(cli_tool + dev_server).
     assert!(
-        schema.configs.iter().any(|c| c.padding.is_some()),
-        "应至少 1 个 item 演示显式 padding 覆盖 spacing_scale"
+        schema
+            .groups
+            .as_ref()
+            .is_some_and(|g| g.len() >= 2),
+        "scenario-gallery 应至少有 2 个 group (cli_tool + dev_server)"
     );
+    // 至少 1 个 item 演示 post_save 顶层字段(由 group.items 内 actions 替代 CLI 场景的
+    // post_save 后,scenario-gallery 的 post_save 仅由 dev_server 演示).
+    // 注:[post_save].enabled = false 时 validate_post_save 会把它规范化为 None
+    // (这是设计意图:disabled 的 post_save 在运行时无效果).所以这里不强断言 is_some(),
+    // 而是通过 [[post_save.commands]] 在解析时被读到、零告警来验证 schema 是有效的.
+    // 不再断言 post_save.is_some() — 由 validate_post_save 在 enabled=false 时丢弃,
+    // 这是正确的安全语义.我们已用零 warnings 验证 [post_save] 块解析无误.
+    // 至少 1 个 item 演示 show_when(原 dev-server 的核心).
+    let all_items: Vec<_> = schema
+        .groups
+        .as_ref()
+        .map(|gs| gs.iter().flat_map(|g| g.items.iter()).collect::<Vec<_>>())
+        .unwrap_or_default();
     assert!(
-        schema.groups.as_ref().is_some_and(|g| !g.is_empty()),
-        "应演示至少 1 个 group 走 spacing_scale 推导"
+        all_items.iter().any(|c| c.show_when.is_some()),
+        "scenario-gallery 应至少 1 个 item 演示 show_when"
     );
-}
-
-#[test]
-fn gallery_spacing_demo_json_parses_without_warnings() {
-    let (schema, warnings) = parse_gallery("examples/schema.spacing-demo.json");
-    assert!(
-        warnings.is_empty(),
-        "schema.spacing-demo.json 解析应零告警,实际: {warnings:?}"
-    );
-    assert_eq!(schema.spacing_scale.as_deref(), Some("xl"));
-    assert_eq!(schema.configs.len(), 5);
-}
-
-#[test]
-fn gallery_motion_demo_toml_parses_without_warnings() {
-    let (schema, warnings) = parse_gallery("examples/schema.motion-demo.toml");
-    assert!(
-        warnings.is_empty(),
-        "schema.motion-demo.toml 解析应零告警,实际: {warnings:?}"
-    );
-    // 核心字段:motion = { hover_ms = 120, easing = "ease_out" } 被正确反序列化.
-    let m = schema.motion.as_ref().expect("motion 字段应被反序列化");
-    assert_eq!(m.hover_ms, Some(120));
-    assert_eq!(m.easing.as_deref(), Some("ease_out"));
-    assert!(m.has_hover_animation());
-    // 演示结构:4 个顶层 configs,至少 3 个演示 hover_background / hover_border_color.
-    assert_eq!(schema.configs.len(), 4, "应演示 4 个顶层 configs");
-    let with_hover_bg = schema
-        .configs
-        .iter()
-        .filter(|c| c.hover_background.is_some() || c.hover_border_color.is_some())
-        .count();
-    assert!(
-        with_hover_bg >= 3,
-        "应至少 3 个 item 演示 hover_background / hover_border_color,实际 {with_hover_bg}"
-    );
-}
-
-#[test]
-fn gallery_motion_demo_json_parses_without_warnings() {
-    let (schema, warnings) = parse_gallery("examples/schema.motion-demo.json");
-    assert!(
-        warnings.is_empty(),
-        "schema.motion-demo.json 解析应零告警,实际: {warnings:?}"
-    );
-    let m = schema.motion.as_ref().expect("motion 字段应被反序列化");
-    assert_eq!(m.hover_ms, Some(120));
-    assert_eq!(schema.configs.len(), 4);
-}
-
-#[test]
-fn gallery_window_features_toml_parses_without_warnings() {
-    let (schema, warnings) = parse_gallery("examples/schema.window-features.example.toml");
-    assert!(
-        warnings.is_empty(),
-        "schema.window-features.example.toml 解析应零告警,实际: {warnings:?}"
-    );
-    let w = schema.window.as_ref().expect("window 字段应被反序列化");
-    assert_eq!(w.width, 720.0);
-    assert_eq!(w.height, 560.0);
-    assert_eq!(w.min_width, 480.0);
-    assert_eq!(w.min_height, 360.0);
-    assert!(!w.resizable);
-    assert!(w.always_on_top);
-    use configen::schema::WindowPositionPreset;
-    assert_eq!(w.position, Some(WindowPositionPreset::TopRight));
-    assert_eq!(w.x, None);
-    assert_eq!(w.y, None);
-    assert_eq!(schema.configs.len(), 2);
-}
-
-#[test]
-fn gallery_window_features_json_parses_without_warnings() {
-    let (schema, warnings) = parse_gallery("examples/schema.window-features.example.json");
-    assert!(
-        warnings.is_empty(),
-        "schema.window-features.example.json 解析应零告警,实际: {warnings:?}"
-    );
-    let w = schema.window.as_ref().expect("window 字段应被反序列化");
-    assert_eq!(w.width, 720.0);
-    assert_eq!(w.height, 560.0);
-    assert!(!w.resizable);
-    assert!(w.always_on_top);
-    use configen::schema::WindowPositionPreset;
-    assert_eq!(w.position, Some(WindowPositionPreset::TopRight));
-    assert_eq!(schema.configs.len(), 2);
 }
 
 // ============================================================================

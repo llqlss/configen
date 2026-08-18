@@ -275,6 +275,20 @@
   `render_item_with_hover_paints_via_frame_not_painter_at` 防止 BUG 再次出现。
 
 
+### Documentation
+
+- **examples/ 目录整理为 7 个文件**(18 → 7):合并 `theme-gallery` + `spacing-demo` +
+  `motion-demo` 为 `schema.style-gallery.toml`(样式 token + 顶层 spacing_scale /
+  motion 全在一处);合并 `cli.{json,toml}` + `dev-server.toml` 为
+  `schema.scenario-gallery.toml`(CLI 工具 + 本地开发服务器两个场景);`window` 9 字段
+  并入 `schema.example.{json,toml}` 顶层;删除 `output-with-comments.example.toml`、
+  `schema.example.output-toml.toml`、`parse_only.rs`(功能保留为 `cargo run` 启动验证).
+  整体保留 JSON + TOML 两种格式(主参考双格式,画廊单 TOML).
+- **测试同步**:`tests/schema_test.rs` 的 `parse_gallery` 块从 11 个测试精简到 3 个
+  (style-gallery / actions-gallery / scenario-gallery);`tests/ui_test.rs` 与
+  `src/schema/mod.rs` 新增 `window` 9 字段断言(`schema_example_demonstrates_window_extensions`
+  + `example_schema_window_matches_window_features_demo`).
+
 ### Performance (性能)
 
 #### `ItemResolvedView` 渲染期解析结果缓存

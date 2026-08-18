@@ -5,45 +5,25 @@
   "repaint_interval_ms": 1000,
   "schemas": [
     {
-      "id": "configen-main",
-      "name": "Configen 主配置",
-      "path": "~/Library/Application Support/Configen/schema.json"
-    },
-    {
-      "id": "configen-quick",
-      "name": "Configen 快速开关",
-      "path": "~/Library/Application Support/Configen/quick_toggle.json",
-      "icon": "./icons/toggle.svg"
-    },
-    {
       "id": "configen-example",
       "name": "Configen 示例(主参考 · JSON)",
       "path": "./schema.example.json"
     },
     {
-      "id": "configen-cli-toml",
-      "name": "Configen 示例 · CLI 工具 (TOML)",
-      "path": "./schema.cli.toml"
-    },
-    {
-      "id": "configen-cli-json",
-      "name": "Configen 示例 · CLI 工具 (JSON)",
-      "path": "./schema.cli.json"
-    },
-    {
-      "id": "configen-dev-server",
-      "name": "Configen 示例 · 本地开发服务器",
-      "path": "./schema.dev-server.toml"
-    },
-    {
-      "id": "configen-theme-gallery",
+      "id": "configen-style-gallery",
       "name": "Configen 示例 · 视觉样式画廊",
-      "path": "./schema.theme-gallery.toml"
+      "path": "./schema.style-gallery.toml"
     },
     {
       "id": "configen-actions-gallery",
       "name": "Configen 示例 · Action 按钮画廊",
-      "path": "./schema.actions-gallery.toml"
+      "path": "./schema.actions-gallery.toml",
+      "icon": "./icons/actions.svg"
+    },
+    {
+      "id": "configen-scenario-gallery",
+      "name": "Configen 示例 · 场景画廊(CLI / dev server)",
+      "path": "./schema.scenario-gallery.toml"
     }
   ],
   "lock_edits": false,

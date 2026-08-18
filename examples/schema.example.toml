@@ -2,6 +2,13 @@
 # Configen Schema 示例 — TOML 版本(详细注释版)
 # =============================================================================
 #
+# 本文件是 configen schema 的 kitchen-sink 主参考,演示**全部顶层字段与配置项**.
+# 单一特性深入参考:
+#   * schema.style-gallery.toml  — 视觉样式 token(preset / accent / hover / divider /
+#                                  spacing_scale / motion)
+#   * schema.actions-gallery.toml — ItemAction 命令按钮变体
+#   * schema.scenario-gallery.toml — CLI 工具 + 本地开发服务器 真实场景
+#
 # 本文件与 examples/schema.example.json 在结构上完全等价(详见
 # `example_schema_toml_and_json_parse_equivalent` 测试);
 # 输出路径 / 格式故意不同 —— TOML 版演示 "output.format = toml + read-modify-write
@@ -50,11 +57,37 @@ theme = "light"
 # 否则会被收纳进最后一个 [[a.b]] 项,而丢失"顶层字段"的语义.
 repaint_interval_ms = 1000
 
-# 窗口尺寸(width / height,像素).缺省 560 × 460.
+# 窗口尺寸 + 窗口行为顶层字段.
 # 写在这里方便 review 时一眼看到;实际生效在 src/app/mod.rs 的 viewport 设置.
+#
+# 字段含义:
+#   * width / height      : 初始窗口尺寸,范围 [320, 8000],单位 px
+#   * min_width / min_height: 最小尺寸约束,范围 [200, width] / [150, height]
+#   * resizable           : 用户能否拖拽边缘缩放;false = 固定窗口
+#   * always_on_top       : 窗口是否始终置顶;运行时由 ConfigApp::set_window_always_on_top 切换
+#   * position            : WindowPositionPreset 9 种预设之一(top_left / left / bottom_left /
+#                            top / center / bottom / top_right / right / bottom_right);
+#                            同时给 position + x/y 时,以 position 为准
+#   * x / y               : 屏幕坐标精确位置(像素);负数或非有限值视为非法,自动改为 None
+#                          TOML 无 null 字面量 — 字段缺失即 None
+#
+# 静默回退语义(由 validate_window 实现):
+#   * width / height 越界 → 整段 window 回退 DEFAULT_WINDOW(560 × 460)
+#   * min_width > width  → 回退 DEFAULT_WINDOW_MIN_WIDTH(200)
+#   * min_height > height → 回退 DEFAULT_WINDOW_MIN_HEIGHT(150)
+#   * position 字符串不识别 → 静默回退 Center
+#   * x / y 负数或非有限值 → 改写为 None
+# 这些 fallback 在 demo 故意触发时不会被 warning 打断,而是悄悄回到默认值.
 [window]
 width = 1000.0
 height = 800.0
+min_width = 480.0
+min_height = 360.0
+resizable = false
+always_on_top = true
+position = "topright"
+# x = 100.0     # 故意省略;position 优先
+# y = 100.0
 
 # 输出配置:决定"用户改了字段后,值写到哪个文件、用什么格式".
 # 注意:`format` 决定 serializer 选 JSON 还是 TOML;

@@ -39,6 +39,9 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
+      - name: Version sync check (VERSION == Cargo.toml)
+        # 防御:即使本地跳过 `make ci` 直接 `make app-*`,CI 仍能拦截 release-time 分裂.
+        run: make check-version-sync
       - name: Build .app + .dmg
         # GitHub runner 是 macos-latest 通常 arm64, uname -m 直接即 host arch;
         # sed 把历史上的 aarch64 输出归一化到 Makefile target 名 (arm64).

@@ -13,9 +13,9 @@
 1. [README.md](../README.md) — 功能简介 / 快速开始 / schema 字段表.
 2. [docs/style-guide.md](./style-guide.md) — `configs[].*` / `groups[].*` 全部样式字段速查(包含 `emphasis` / `accent` / `preset` / `divider` / `actions` 等).**设计系统入门推荐先读 §6–§13**:设计原则 / 推荐调色板 / 字号梯度 / 间距栅格 / 暗色模式 / 动画 / 可访问性 / 快速入门.
 3. [examples/](../examples/) — 复制可改的例子:
-   - **主参考**: `schema.example.json` / `schema.example.toml`(覆盖全部字段类型 + UI 属性).
-   - **场景化**: `schema.cli.toml` (CLI 工具) / `schema.dev-server.toml` (本地服务器).
-   - **样式画廊**: `schema.theme-gallery.toml` — `preset` / `accent` / `emphasis` / `divider` / `hover` 全套.
+   - **主参考**: `schema.example.json` / `schema.example.toml`(覆盖全部字段类型 + UI 属性 + 顶层 `window` 9 字段).
+   - **场景化**: `schema.scenario-gallery.toml`(CLI 工具 + 本地服务器两个场景合并).
+   - **样式画廊**: `schema.style-gallery.toml` — `preset` / `accent` / `emphasis` / `divider` / `hover` 全套 + 顶层 `spacing_scale` / `motion` token.
    - **Action 画廊**: `schema.actions-gallery.toml` — 单/多按钮 / `confirm` 二次确认 / `timeout`.
    - **Manifest**: `manifest.example.json` / `manifest.example.toml`.
 

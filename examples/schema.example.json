@@ -3,7 +3,12 @@
   "theme": "light",
   "window": {
     "width": 1000.0,
-    "height": 800.0
+    "height": 800.0,
+    "min_width": 480.0,
+    "min_height": 360.0,
+    "resizable": false,
+    "always_on_top": true,
+    "position": "topright"
   },
   "output": {
     "format": "json",

@@ -238,7 +238,7 @@ pub trait CommandExecutor {
 /// 默认执行器:用 `std::process::Command` 真实 fork 子进程.
 ///
 /// - stdout / stderr 都 pipe 住,方便后续读出
-/// - 通过 try_wait 轮询实现 timeout:到时强制 kill 子进程并返回 timeout 错误
+/// - 通过 try_wait 轮询实现 timeout(10ms poll):到时强制 kill 子进程并返回 timeout 错误
 pub struct SystemCommandExecutor;
 
 impl CommandExecutor for SystemCommandExecutor {
@@ -269,7 +269,10 @@ impl CommandExecutor for SystemCommandExecutor {
             .spawn()
             .with_context(|| format!("启动 {} 失败", command.command))?;
 
-        let poll = Duration::from_millis(50);
+        // 10ms poll:快速命令(/bin/sh -c "true")在 ~10~20ms 内拿到 exit status,
+        // 慢命令(timeout 路径)在超时后最多再睡 10ms 就 kill.旧 50ms 让 fast_command_exit
+        // 测试在 CI 满载时 flaky(0~50ms 随机落到 >80ms 阈值).
+        let poll = Duration::from_millis(10);
         let start = Instant::now();
         loop {
             match child.try_wait() {

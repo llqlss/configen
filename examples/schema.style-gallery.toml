@@ -1,0 +1,859 @@
+# =============================================================================
+# Configen Schema 示例 — 视觉样式 + 顶层 token 画廊
+# =============================================================================
+#
+# 合并原 schema.theme-gallery.toml / schema.spacing-demo.{json,toml} /
+# schema.motion-demo.{json,toml} 三份 demo,集中演示"视觉相关"特性.
+#
+# ─────────────────── 涵盖的特性 ───────────────────
+# 顶层 token
+#   * spacing_scale = "xl" : 一行开启整套 padding / margin 推导
+#   * motion = { hover_ms = 120, easing = "ease_out" } : hover 平滑过渡
+#
+# ConfigItem / ConfigGroup 视觉字段(每个 group 演示一个主题)
+#   * 7 种 preset            : card / flat / underlined / bordered / minimal / ghost / accented
+#   * 4 种 accent_position   : left / right / top / bottom
+#   * 3 种 emphasis          : normal / strong / weak
+#   * 5 种 divider_style     : solid / dashed / thick / double / dotted
+#   * hover 状态             : hover_background / hover_border_color 与 motion 联动
+#   * prefix / suffix / description 独立颜色 + 字号
+#   * align / width          : 整行对齐 + 占据方式
+#   * multiline_label        : 长 label 自动换行
+#   * 容器组合                : background / border / radius / padding / margin
+#   * spacing_scale 推导     : 字段不写 padding 时自动按 spacing_scale 注入
+#   * motion 零开销          : 不设 hover_* 时 motion 字段不影响任何项
+#
+# ─────────────────── 与 schema.example.{json,toml} 的差别 ───────────────────
+# example.* 演示"实际可用"的字段组合(单一 group 形态,语义清晰);
+# 本文件是"纯样式参考",每条 item 只为展示一个或几个视觉特性而存在.
+#
+# ─────────────────── 详细文档 ───────────────────
+# docs/style-guide.md § 9 (spacing_scale) / § 11 (motion)
+# docs/decisions/0003-spacing-scale-and-motion.md
+# =============================================================================
+
+title = "样式画廊 — Configen 视觉参考"
+
+# ─── 顶层 token:一行开启整套间距推导 ───
+# 取值 xs(2px) / sm(4px) / md(8px,默认) / lg(12px) / xl(16px).
+# 优先级:字段显式 padding/margin > spacing_scale 推导 > 0.
+spacing_scale = "xl"
+
+# ─── 顶层 token:hover 状态在 120 ms 内 ease_out 过渡 ───
+# 缺省 hover_ms = 0 时所有 hover_* 字段瞬切(零开销).
+[motion]
+hover_ms = 500
+easing = "ease_out"
+
+[window]
+width = 1000
+height = 800
+
+[output]
+format = "json"
+path = "~/.config/configen/style-gallery.json"
+create_parents = true
+
+[font]
+# 5 个字段全部演示,涵盖 workspace 级字体覆盖的所有维度:
+#   * family        — 字体回退链(逗号分隔).某些平台没有 PingFang SC 时回退到 Helvetica Neue.
+#   * style         — normal / italic / oblique(底层走 egui TextStyle).
+#   * weight        — 100..=900,直接映射到 OpenType 字重表.700 = Bold,300 = Light.
+#   * default_size  — 默认字号(单位 pt).覆盖 egui 默认的 14.0.
+#   * default_color — 默认前景色;CSS-style 颜色字符串,hex/rgb/named 都可.
+#   * face          — 部分字体(Tatsu / Cormorant 等)用 face 名选择 OpenType 子面
+#                    (例:"Bold Italic").缺省 "Regular".
+#   * path          — 本地 .ttf / .otf 路径.显式指定时绕开系统字体回退链,
+#                    适合需要"无依赖可复现"渲染的场景.
+family = "PingFang SC, Helvetica Neue, sans-serif"
+style = "normal"
+weight = 700
+default_size = 14.0
+default_color = "#222222"
+face = "Bold Italic"
+path = "/System/Library/Fonts/Supplemental/Verdana.ttf"
+
+# =============================================================================
+# 第 1 组:7 种 preset 横向对比
+# =============================================================================
+#
+# 字段类型统一用 boolean — 这是"演示",不是"实际用法".
+
+[[groups]]
+key = "presets"
+label = "9 种 preset 横向对比"
+description = "card / flat / underlined / bordered / minimal / ghost / accented / pill / outlined"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+[[groups.items]]
+key = "preset.card"
+label = "card"
+type = "boolean"
+default = true
+preset = "card"
+
+[[groups.items]]
+key = "preset.flat"
+label = "flat"
+type = "boolean"
+default = false
+preset = "flat"
+
+[[groups.items]]
+key = "preset.underlined"
+label = "underlined"
+type = "boolean"
+default = false
+preset = "underlined"
+
+[[groups.items]]
+key = "preset.bordered"
+label = "bordered"
+type = "boolean"
+default = false
+preset = "bordered"
+
+[[groups.items]]
+key = "preset.minimal"
+label = "minimal"
+type = "boolean"
+default = false
+preset = "minimal"
+
+[[groups.items]]
+key = "preset.ghost"
+label = "ghost"
+type = "boolean"
+default = false
+preset = "ghost"
+description = "默认透明;悬停时显现(主题 hover 背景)."
+
+[[groups.items]]
+key = "preset.accented"
+label = "accented"
+type = "boolean"
+default = true
+preset = "accented"
+accent = "#E69500"
+
+[[groups.items]]
+key = "preset.pill"
+label = "pill"
+type = "boolean"
+default = false
+preset = "pill"
+description = "胶囊形:radius 自动推到 height/2,适合 chip / 状态标签."
+
+[[groups.items]]
+key = "preset.outlined"
+label = "outlined"
+type = "boolean"
+default = false
+preset = "outlined"
+description = "比 bordered 更醒目的轮廓边框;适合 CTA / 主操作按钮."
+
+# =============================================================================
+# 第 2 组:4 种 accent_position 横向对比
+# =============================================================================
+
+[[groups]]
+key = "accent_positions"
+label = "4 种 accent_position"
+description = "left / right / top / bottom"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+[[groups.items]]
+key = "accent.left"
+label = "left (默认)"
+type = "boolean"
+default = true
+accent = "#4A90E2"
+accent_position = "left"
+accent_width = 4.0
+
+[[groups.items]]
+key = "accent.right"
+label = "right"
+type = "boolean"
+default = false
+accent = "#4A90E2"
+accent_position = "right"
+accent_width = 4.0
+
+[[groups.items]]
+key = "accent.top"
+label = "top"
+type = "boolean"
+default = false
+accent = "#4A90E2"
+accent_position = "top"
+accent_width = 2.0
+
+[[groups.items]]
+key = "accent.bottom"
+label = "bottom"
+type = "boolean"
+default = false
+accent = "#4A90E2"
+accent_position = "bottom"
+accent_width = 2.0
+
+# =============================================================================
+# 第 3 组:emphasis 三档对比(normal × 1.0 / strong × 1.10 / weak × 0.92)
+# =============================================================================
+
+[[groups]]
+key = "emphasis"
+label = "3 种 emphasis"
+description = "normal / strong / weak"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+[[groups.items]]
+key = "emphasis.normal"
+label = "normal — 基准字号"
+type = "boolean"
+default = true
+emphasis = "normal"
+
+[[groups.items]]
+key = "emphasis.strong"
+label = "strong — 视觉权重 +10%"
+type = "boolean"
+default = false
+emphasis = "strong"
+
+[[groups.items]]
+key = "emphasis.weak"
+label = "weak — 视觉权重 -8%"
+type = "boolean"
+default = false
+emphasis = "weak"
+
+# =============================================================================
+# 第 4 组:divider_style 5 种线型
+# =============================================================================
+#
+# divider = "above" / "below" 决定线在哪一侧;divider_style 决定线型.
+
+[[groups]]
+key = "dividers"
+label = "divider_style 5 种线型"
+description = "solid / dashed / thick / double / dotted"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+[[groups.items]]
+key = "divider.solid"
+label = "solid — 默认细实线"
+type = "boolean"
+default = true
+divider = "above"
+divider_style = "solid"
+divider_width = 1.0
+divider_color = "#E0E0E0"
+
+[[groups.items]]
+key = "divider.dashed"
+label = "dashed — 虚线分隔"
+type = "boolean"
+default = false
+divider = "above"
+divider_style = "dashed"
+divider_width = 1.0
+divider_color = "#82B4E6"
+
+[[groups.items]]
+key = "divider.thick"
+label = "thick — 粗实线,适合分大段"
+type = "boolean"
+default = false
+divider = "above"
+divider_style = "thick"
+divider_color = "#E69500"
+
+[[groups.items]]
+key = "divider.double"
+label = "double — 双实线"
+type = "boolean"
+default = false
+divider = "above"
+divider_style = "double"
+divider_color = "#888888"
+
+[[groups.items]]
+key = "divider.dotted"
+label = "dotted — 点线"
+type = "boolean"
+default = false
+divider = "above"
+divider_style = "dotted"
+divider_color = "#BBBBBB"
+
+# =============================================================================
+# 第 5 组:hover 状态 + motion 联动
+# =============================================================================
+#
+# motion.hover_ms = 120 / easing = "ease_out" 让以下字段 hover 时平滑过渡.
+# 不设 hover_* 的字段,motion 字段不影响任何项(零开销).
+
+[[groups]]
+key = "hover_styles"
+label = "hover 状态(与 motion 联动)"
+description = "鼠标悬停时背景 + 边框色 120ms ease_out 平滑切换"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+[[groups.items]]
+key = "hover.bg_only"
+label = "只换背景色"
+type = "boolean"
+default = true
+preset = "card"
+background = "#FFFFFF"
+hover_background = "#FFF4E0"
+
+[[groups.items]]
+key = "hover.bg_and_border"
+label = "背景 + 边框都换"
+type = "boolean"
+default = false
+preset = "card"
+background = "#FFFFFF"
+border_color = "#E0E0E0"
+border_width = 1.0
+hover_background = "#FFF4E0"
+hover_border_color = "#E69500"
+
+[[groups.items]]
+key = "hover.strong"
+label = "强烈 hover 反馈"
+type = "boolean"
+default = false
+preset = "card"
+background = "#F8F8F8"
+hover_background = "#FFE4B5"
+hover_border_color = "#FF8C00"
+border_width = 1.0
+border_color = "#E0E0E0"
+
+[[groups.items]]
+key = "hover.no_motion_consumer"
+label = "不设 hover_*(motion 不消耗)"
+type = "boolean"
+default = false
+preset = "card"
+background = "#FFFFFF"
+border_color = "#E0E0E0"
+description = "本项不设 hover_background / hover_border_color,motion 字段对此项零开销."
+
+# =============================================================================
+# 第 6 组:辅助文本独立颜色 / 字号
+# =============================================================================
+
+[[groups]]
+key = "auxiliary_text"
+label = "prefix / suffix / description 独立样式"
+description = "辅助文字可以独立设置颜色 + 字号"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+[[groups.items]]
+key = "aux.prefix"
+label = "API Key"
+type = "string"
+default = ""
+prefix = "[secret]"
+prefix_color = "#C83232"
+prefix_size = 11.0
+description = "用红色 prefix 标识敏感字段."
+
+[[groups.items]]
+key = "aux.suffix"
+label = "整数示例 — suffix"
+type = "integer"
+default = 64
+suffix = "(重启生效)"
+suffix_color = "#888888"
+suffix_size = 11.0
+
+[[groups.items]]
+key = "aux.description"
+label = "实验性功能"
+type = "boolean"
+default = false
+description = "蓝色小字描述;视觉上明显弱于 label."
+description_color = "#336699"
+description_size = 11.0
+
+[[groups.items]]
+key = "aux.all"
+label = "全独立配色"
+type = "string"
+default = ""
+prefix = "[!]"
+prefix_color = "#E69500"
+prefix_size = 11.0
+suffix = "(实验)"
+suffix_color = "#888888"
+suffix_size = 11.0
+description = "label 是黑色 14pt,prefix 橙 11pt,suffix 灰 11pt,description 蓝 11pt."
+
+# =============================================================================
+# 第 7 组:align + width 整行对齐
+# =============================================================================
+
+[[groups]]
+key = "layout"
+label = "整行对齐 + 占据方式"
+description = "align / width 决定整行在父容器内的位置和宽度策略"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+[[groups.items]]
+key = "layout.left_auto"
+label = "左对齐 + 仅占内容"
+type = "boolean"
+default = true
+align = "left"
+width = "auto"
+
+[[groups.items]]
+key = "layout.left_fill"
+label = "左对齐 + 占满"
+type = "boolean"
+default = true
+align = "left"
+width = "fill"
+
+[[groups.items]]
+key = "layout.center_auto"
+label = "居中 + 仅占内容"
+type = "boolean"
+default = false
+align = "center"
+width = "auto"
+
+[[groups.items]]
+key = "layout.center_fill"
+label = "居中 + 占满"
+type = "boolean"
+default = false
+align = "center"
+width = "fill"
+
+[[groups.items]]
+key = "layout.right_auto"
+label = "右对齐 + 仅占内容"
+type = "boolean"
+default = false
+align = "right"
+width = "auto"
+
+[[groups.items]]
+key = "layout.right_fill"
+label = "右对齐 + 占满"
+type = "boolean"
+default = false
+align = "right"
+width = "fill"
+
+# =============================================================================
+# 第 8 组:multiline_label 长 label 自动换行
+# =============================================================================
+
+[[groups]]
+key = "multiline"
+label = "multiline_label"
+description = "长 label 自动换行(适合免责声明 / 风险提示)"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+[[groups.items]]
+key = "multiline.warning"
+label = "维护模式(只读):开启后所有用户操作都将暂停,直至重启进程;开启前请确认已保存所有数据并通知相关人员"
+type = "boolean"
+default = false
+disabled = true
+multiline_label = true
+accent = "#999999"
+
+# =============================================================================
+# 第 9 组:容器组合(background / border / radius / padding / margin)
+# =============================================================================
+
+[[groups]]
+key = "container"
+label = "background / border / radius 组合"
+description = "4 个容器细节字段自由组合"
+default_open = true
+collapsible = true
+margin = [4, 4]
+
+[[groups.items]]
+key = "container.rounded_card"
+label = "圆角卡片"
+type = "boolean"
+default = true
+background = "#FFFFFF"
+border_color = "#C8DCEC"
+border_width = 1.0
+radius = 8.0
+
+[[groups.items]]
+key = "container.sharp_card"
+label = "直角卡片"
+type = "boolean"
+default = false
+background = "#FFFFFF"
+border_color = "#333333"
+border_width = 2.0
+radius = 0.0
+
+[[groups.items]]
+key = "container.soft"
+label = "柔和背景(无边框)"
+type = "boolean"
+default = false
+background = "#F8FBFF"
+radius = 12.0
+
+# =============================================================================
+# 第 10 组:spacing_scale 推导演示(原 spacing-demo.toml 合并入此)
+# =============================================================================
+#
+# spacing_scale = "xl" → 推导 padding [16,16,16,16] / margin [16,16]
+# 字段显式 padding 覆盖推导值;组级容器未写 padding/margin 时也走推导.
+
+[[groups]]
+key = "spacing_inheritance"
+label = "spacing_scale = xl 推导"
+description = "字段未写 padding 时由 spacing_scale 注入;显式 padding 覆盖推导值"
+default_open = true
+collapsible = true
+preset = "card"
+
+[[groups.items]]
+key = "spacing.host"
+label = "Host(继承 spacing_scale)"
+type = "string"
+preset = "card"
+default = "localhost"
+
+[[groups.items]]
+key = "spacing.port"
+label = "Port(继承 spacing_scale)"
+type = "integer"
+preset = "card"
+default = 8080
+
+[[groups.items]]
+key = "spacing.note"
+label = "备注(显式 padding=[0,0,0,0])"
+type = "string"
+default = ""
+preset = "card"
+padding = [0, 0, 0, 0]
+
+[[groups.items]]
+key = "spacing.api_key"
+label = "API Key(显式 padding=[80,80,80,80])"
+type = "string"
+default = ""
+preset = "card"
+padding = [80, 80, 80, 80]
+
+# =============================================================================
+# 第 11 组:number_format 8 种格式(整数/数字字段)
+# =============================================================================
+#
+# `format` 字段决定 number/integer 在 UI 上的渲染形式.
+# 仅修饰显示,不影响实际写入 output 文件的数值.非法字符串静默 fallback 为 "raw".
+#
+#   * raw              — 直接显示数值(默认)
+#   * hex              — 整数 → "0x64" 十六进制;非整数截断为 i64
+#   * bytes            — 二进制字节 → "1.0 KB" / "1.5 MB"(1024 进位)
+#   * si_bytes         — SI 字节 → "1.0 kB" / "1.5 MB"(1000 进位,类似硬盘厂商)
+#   * duration_seconds — 秒数视为时长 → "30s" / "1m30s" / "2h15m"
+#   * duration_ms      — 毫秒视为时长 → "5.000s"
+#   * percentage       — 数字视为 0-100 百分比 → "12.5%"
+#   * seconds          — 别名 "time",纯秒数显示 "30s"
+
+[[groups]]
+key = "number_formats"
+label = "number_format 8 种"
+description = "raw / hex / bytes / si_bytes / duration_seconds / duration_ms / percentage / seconds"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+[[groups.items]]
+key = "fmt.raw"
+label = "raw(默认)"
+type = "integer"
+default = 42
+format = "raw"
+
+[[groups.items]]
+key = "fmt.hex"
+label = "hex"
+type = "integer"
+default = 255
+format = "hex"
+description = "整数 → 0xFF;调试 bitmask / 权限位常用."
+
+[[groups.items]]
+key = "fmt.bytes"
+label = "bytes(1024 进位)"
+type = "integer"
+default = 1048576
+format = "bytes"
+
+[[groups.items]]
+key = "fmt.si_bytes"
+label = "si_bytes(1000 进位)"
+type = "integer"
+default = 1048576
+format = "si_bytes"
+description = "适合磁盘/带宽等 SI 单位场景."
+
+[[groups.items]]
+key = "fmt.duration_seconds"
+label = "duration_seconds"
+type = "number"
+default = 90.0
+format = "duration_seconds"
+
+[[groups.items]]
+key = "fmt.duration_ms"
+label = "duration_ms"
+type = "integer"
+default = 5000
+format = "duration_ms"
+
+[[groups.items]]
+key = "fmt.percentage"
+label = "percentage"
+type = "number"
+default = 33.3
+format = "percentage"
+
+[[groups.items]]
+key = "fmt.seconds"
+label = "seconds(time 别名)"
+type = "integer"
+default = 3600
+format = "seconds"
+
+# =============================================================================
+# 第 12 组:number_widget 3 种控件
+# =============================================================================
+#
+# `number_widget` 决定 number/integer 的交互控件.非法字符串 fallback 为 "drag".
+#   * drag   — 默认;直接拖动数字增减
+#   * slider — 横向 slider,适合 min..=max 范围有意义的场景
+#   * stepper — [-] 数字 [+] 三段控件,适合需要精确输入的场景
+
+[[groups]]
+key = "number_widgets"
+label = "number_widget 3 种"
+description = "drag(default) / slider / stepper"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+[[groups.items]]
+key = "widget.drag"
+label = "drag(默认)"
+type = "number"
+default = 50.0
+number_widget = "drag"
+
+[[groups.items]]
+key = "widget.slider"
+label = "slider"
+type = "integer"
+default = 50
+min = 0
+max = 100
+number_widget = "slider"
+
+[[groups.items]]
+key = "widget.stepper"
+label = "stepper"
+type = "integer"
+default = 4
+min = 1
+max = 32
+step = 1
+number_widget = "stepper"
+
+# =============================================================================
+# 第 13 组:border_sides 3 种边框策略
+# =============================================================================
+#
+# `border_sides` 决定 1px 边框画在哪些边.配合 border_color / border_width 使用.
+#   * All   — 默认;四边都画
+#   * Bottom — 只画底边(常见于"分隔行"模式,模拟 list divider)
+#   * None  — 无边框(只有 background,适合纯背景提示)
+#
+# 注意:`preset = "card"` 等内置 preset 已经预设了 border_sides = All;
+# 在 preset 之上覆盖 border_sides 可让"卡片"变成"下边线分隔条".
+
+[[groups]]
+key = "border_sides"
+label = "border_sides 3 种"
+description = "All / Bottom / None"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+[[groups.items]]
+key = "border.all"
+label = "All — 四边都画(默认)"
+type = "boolean"
+default = true
+preset = "card"
+border_sides = "all"
+border_color = "#C8DCEC"
+border_width = 1.0
+
+[[groups.items]]
+key = "border.bottom"
+label = "Bottom — 只画底边"
+type = "boolean"
+default = false
+preset = "card"
+border_sides = "bottom"
+border_color = "#E0E0E0"
+border_width = 1.0
+description = "模拟 list divider:多个字段堆叠时只画底边分隔."
+
+[[groups.items]]
+key = "border.none"
+label = "None — 无边框"
+type = "boolean"
+default = false
+background = "#F8F8F8"
+border_sides = "none"
+description = "无边框;只剩 background 作为视觉提示."
+
+# =============================================================================
+# 第 14 组:placeholder / pattern / tooltip 装饰
+# =============================================================================
+#
+# placeholder:空值时显示的灰色提示文字(egui TextEdit::hint_text).
+# pattern:正则格式提示(仅 UI 显示,不强制校验).
+# tooltip:hover 字段 label 时弹出的悬浮说明.
+# 这三个都是"非阻塞提示"— 不会阻止用户输入非法值,只起引导作用.
+
+[[groups]]
+key = "input_hints"
+label = "placeholder / pattern / tooltip"
+description = "三个非阻塞提示字段;不强制校验,只引导"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+[[groups.items]]
+key = "hint.api_key"
+label = "API Key"
+type = "string"
+default = ""
+placeholder = "sk-xxxxxxxxxxxxxxxx"
+pattern = "^sk-[A-Za-z0-9_-]+$"
+tooltip = "复制后请妥善保管"
+
+[[groups.items]]
+key = "hint.regex_email"
+label = "邮箱地址"
+type = "string"
+default = ""
+placeholder = "user@example.com"
+pattern = "^[^@]+@[^@]+\\.[^@]+$"
+tooltip = "格式仅提示,不强制;真要校验请用 post_save 钩子"
+
+[[groups.items]]
+key = "hint.long_text"
+label = "多行备注(multiline_rows=12)"
+type = "string"
+default = ""
+multiline_rows = 12
+text_width = 600.0
+placeholder = "粘贴长文本……"
+
+[[groups.items]]
+key = "hint.short_text"
+label = "单行命令"
+type = "string"
+default = ""
+text_width = 480.0
+placeholder = "echo hello"
+tooltip = "直接传给 shell 的 /bin/sh -c"
+
+# =============================================================================
+# 第 15 组:disabled / hidden / multiline_label
+# =============================================================================
+#
+#   * disabled       — 渲染灰态,用户不能交互但仍可见;常用于"先决条件未满足"或
+#                     "由系统管理,用户不应改" 的字段(如 lock_position).
+#   * hidden         — 完全不渲染;字段仍参与 state.values,只是 UI 不显示.
+#                     适合"高级用户才用 / 临时禁用" 字段.
+#   * multiline_label — 长 label 自动换行,适合免责声明 / 风险提示.
+
+[[groups]]
+key = "field_states"
+label = "disabled / hidden / multiline_label"
+description = "字段的 3 种可见状态"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+[[groups.items]]
+key = "state.disabled"
+label = "disabled(灰态不可交互)"
+type = "boolean"
+default = false
+disabled = true
+description = "渲染灰态,用户不能改;常用于系统管理字段."
+
+[[groups.items]]
+key = "state.hidden"
+label = "hidden(完全不渲染)"
+type = "boolean"
+default = false
+hidden = true
+description = "字段参与 state.values,UI 不显示;适合高级用户临时禁用."
+
+[[groups.items]]
+key = "state.multiline_label"
+label = "维护模式(只读):开启后所有用户操作都将暂停,直至重启进程;开启前请确认已保存所有数据并通知相关人员"
+type = "boolean"
+default = false
+disabled = true
+multiline_label = true
+accent = "#999999"
+description = "长 label 自动换行;典型场景:免责声明 / 风险提示 / 复杂说明."

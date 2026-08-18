@@ -1493,14 +1493,20 @@ fn write_output_atomic_writes_valid_json() {
 /// 快速命令应该在 < 30ms 内被检测到退出,而不是被 50ms 的旧 poll 间隔阻塞.
 /// 此测试确保 fast poll 改进有效:旧 50ms poll 时,正常退出时间会在 0~50ms 之间;
 /// 10ms poll 应让绝大多数 fast 命令在 10~20ms 内拿到 exit status.
+///
+/// 命令构造:`shell=true` + `command="true"` → executor 跑 `/bin/sh -c "true"`.
+/// 之前用 `command="/bin/sh"` + `args=["-c", "true"]` 是错的——shell=true 时 args 被
+/// executor 忽略,只把 command 字符串塞给 sh -c,实际执行的是嵌套 shell
+/// `/bin/sh -c "/bin/sh"`,内层 sh 无参数读 stdin,在 cargo test 上下文里 100% hang
+/// 到 timeout.对照组实测:正确写法 ~11ms 退出,错误写法 2s timeout.
 #[test]
 fn fast_command_exit_returns_quickly_with_10ms_poll() {
     use std::time::Instant;
     let start = Instant::now();
     let mut exec = configen::io::SystemCommandExecutor;
     let cmd = configen::schema::ShellCommand {
-        command: "/bin/sh".into(),
-        args: vec!["-c".into(), "true".into()],
+        command: "true".into(),
+        args: vec![],
         shell: true,
     };
     let out = exec

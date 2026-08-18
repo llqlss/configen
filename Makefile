@@ -20,7 +20,9 @@
 # ---- 可调参数(命令行覆盖:make app BUNDLE_NAME=MyApp) ---------------------
 BUNDLE_NAME        ?= Configen
 BUNDLE_ID          ?= io.github.llq-emoji.configen
-BUNDLE_VERSION     ?= 0.5.0
+# BUNDLE_VERSION 走 VERSION 文件(cargo crates 不必发布也强一致).首次 clone 仓库
+# 若 VERSION 不存在,fallback 到 0.0.0,但 check-version-sync 会报错提醒.
+BUNDLE_VERSION     ?= $(shell cat VERSION 2>/dev/null || echo "0.0.0")
 COPYRIGHT          ?= Copyright (c) 2026 llq
 OSX_MIN_VERSION    ?= 10.15
 ICON_ICNS          ?= icon/icon.icns
@@ -62,6 +64,7 @@ BUNDLE_BUILD       := $(shell date -u +%Y%m%d.%H%M%S)
         run-arm64 run-x86_64 run-universal \
         repack-arm64 repack-x86_64 repack-universal \
         clean-arm64 clean-x86_64 clean-all \
+        check-version-sync \
         test test-release lint fmt fmt-check check ci dev quiet
 
 help: ## 列出所有目标
@@ -144,10 +147,10 @@ $(X86_BIN): $(RUST_SRCS) Cargo.toml
 	@echo "✓ $(X86_BIN)"
 	@file $(X86_BIN)
 
-build-arm64: ## 只构建 arm64 release 二进制
+build-arm64: check-version-sync $(ARM64_BIN) ## 只构建 arm64 release 二进制
 	@$(MAKE) $(ARM64_BIN)
 
-build-x86_64: ## 只构建 x86_64 release 二进制(Intel Mac 用,跨编译)
+build-x86_64: check-version-sync $(X86_BIN) ## 只构建 x86_64 release 二进制(Intel Mac 用,跨编译)
 	@$(MAKE) $(X86_BIN)
 
 # 共享 recipe 宏:run-* 共用,把"先关后开"逻辑收敛在一处.
@@ -234,31 +237,31 @@ $(UNIVERSAL_DMG): $(UNIVERSAL_APP)
 	$(call build_dmg_recipe,$(UNIVERSAL_DMG),$(UNIVERSAL_APP),universal .dmg)
 
 # ---- 便捷 phony 别名(一个文件规则可能被多个 phony 调用)---------------------
-build-universal: ## 合成 arm64 + x86_64 胖二进制(不进 .app)
+build-universal: check-version-sync ## 合成 arm64 + x86_64 胖二进制(不进 .app)
 	@$(MAKE) $(UNIVERSAL_BIN)
 
 # app-* 用文件作 prereq(而非 sub-make),让 make 一次推导整个依赖图: dmg → app → bin.
 # 之前两个 sub-make 各自推导依赖图,dmg chain 触发 .APP 重做时又触发 .BIN rebuild,
 # stdout 显示两次 'cargo build' (第二次实际是 cache hit, 但 UX 上像跑了两遍).
-app-arm64: $(ARM64_APP) $(ARM64_DMG) ## arm64-only .app + .dmg(单架构发布一站式)
+app-arm64: check-version-sync $(ARM64_APP) $(ARM64_DMG) ## arm64-only .app + .dmg(单架构发布一站式)
 	@echo "✓ $(ARM64_APP)"
 	@echo "✓ $(ARM64_DMG)"
 
-app-x86_64: $(X86_APP) $(X86_DMG) ## x86_64-only .app + .dmg(单架构发布一站式)
+app-x86_64: check-version-sync $(X86_APP) $(X86_DMG) ## x86_64-only .app + .dmg(单架构发布一站式)
 	@echo "✓ $(X86_APP)"
 	@echo "✓ $(X86_DMG)"
 
-app-universal: $(UNIVERSAL_APP) $(UNIVERSAL_DMG) ## 双架构 .app + .dmg(单架构发布一站式,推荐分发)
+app-universal: check-version-sync $(UNIVERSAL_APP) $(UNIVERSAL_DMG) ## 双架构 .app + .dmg(单架构发布一站式,推荐分发)
 	@echo "✓ $(UNIVERSAL_APP)"
 	@echo "✓ $(UNIVERSAL_DMG)
 
-run-arm64: app-arm64 ## 构建 + 关闭旧实例 + 启动 arm64 .app
+run-arm64: check-version-sync app-arm64 ## 构建 + 关闭旧实例 + 启动 arm64 .app
 	$(call close_and_open_recipe,$(ARM64_APP))
 
-run-x86_64: app-x86_64 ## 构建 + 关闭旧实例 + 启动 x86_64 .app
+run-x86_64: check-version-sync app-x86_64 ## 构建 + 关闭旧实例 + 启动 x86_64 .app
 	$(call close_and_open_recipe,$(X86_APP))
 
-run-universal: app-universal ## 构建 + 关闭旧实例 + 启动 universal .app
+run-universal: check-version-sync app-universal ## 构建 + 关闭旧实例 + 启动 universal .app
 	$(call close_and_open_recipe,$(UNIVERSAL_APP))
 
 # 显式重打 .{arch} 的 .app + .dmg,无视上次 build 的产物.
@@ -266,15 +269,15 @@ run-universal: app-universal ## 构建 + 关闭旧实例 + 启动 universal .app
 # 这种 build-time-only 变量 —— 改它后用 repack-{arch} 强制重打, Info.plist 的
 # LSEnvironment 会用现在 env 重新写一遍. 也用于 .icns 改动后 / debug 包结构场景.
 # 注意不删 binary, Cargo 内部 cache 让 cp + write_info_plist + codesign 极快.
-repack-arm64: ## 显式重打 arm64 .app + .dmg(改 CONFIGEN_MANIFEST 后用)
+repack-arm64: check-version-sync ## 显式重打 arm64 .app + .dmg(改 CONFIGEN_MANIFEST 后用)
 	@rm -rf $(ARM64_APP) $(ARM64_DMG)
 	@$(MAKE) app-arm64
 
-repack-x86_64: ## 显式重打 x86_64 .app + .dmg
+repack-x86_64: check-version-sync ## 显式重打 x86_64 .app + .dmg
 	@rm -rf $(X86_APP) $(X86_DMG)
 	@$(MAKE) app-x86_64
 
-repack-universal: ## 显式重打 universal .app + .dmg
+repack-universal: check-version-sync ## 显式重打 universal .app + .dmg
 	@rm -rf $(UNIVERSAL_APP) $(UNIVERSAL_DMG)
 	@$(MAKE) app-universal
 
@@ -292,27 +295,50 @@ clean-all: ## 清空整个 target/(universal + host default build 也一起删)
 # 辅助目标:测试 / lint / fmt(开发循环)
 # =============================================================================
 
-test: ## 跑全套测试(--test-threads=1 兼容 io_test 的 env 隔离问题)
+test: check-version-sync ## 跑全套测试(--test-threads=1 兼容 io_test 的 env 隔离问题)
 	@cargo test -- --test-threads=1
 
-test-release: ## 跑 $(CARGO_PROFILE) 模式测试(编译慢但能发现 release-only 问题)
+test-release: check-version-sync ## 跑 $(CARGO_PROFILE) 模式测试(编译慢但能发现 release-only 问题)
 	@cargo test --profile $(CARGO_PROFILE) -- --test-threads=1
 
-lint: ## clippy -D warnings(CI 等价)
+lint: check-version-sync ## clippy -D warnings(CI 等价)
 	@cargo clippy --all-targets -- -D warnings
 
-fmt: ## 自动格式化所有 .rs
+fmt: check-version-sync ## 自动格式化所有 .rs
 	@cargo fmt --all
 
-fmt-check: ## 仅检查格式不修改(CI 用)
+fmt-check: check-version-sync ## 仅检查格式不修改(CI 用)
 	@cargo fmt --all -- --check
 
-check: ## 快速过编译错误
+check: check-version-sync ## 快速过编译错误
 	@cargo check --all-targets
 
-ci: check lint test ## CI 风格:check + lint + test
+ci: check-version-sync check lint test ## CI 风格:check + lint + test
 
-dev: fmt check lint test ## 本地开发循环:fmt + check + lint + test
+dev: fmt check-version-sync check lint test ## 本地开发循环:fmt + check + lint + test
 
-quiet: ## CONFIGEN_QUIET=1 跑一遍(验证 log 抑制, 走 $(CARGO_PROFILE) 提速)
+quiet: check-version-sync ## CONFIGEN_QUIET=1 跑一遍(验证 log 抑制, 走 $(CARGO_PROFILE) 提速)
 	@CONFIGEN_QUIET=1 cargo run --quiet --profile $(CARGO_PROFILE) 2>&1 | head -5 || true
+
+# ---- 版本号一致性校验 ------------------------------------------------------
+# release 前必跑:确保 VERSION 文件与 Cargo.toml [package].version 完全一致,
+# 防止「改了 VERSION 但忘了同步 Cargo.toml」或反之.集成在 `make ci` 流程.
+# 注意:仅同步 VERSION ↔ Cargo.toml;Makefile 自身从 VERSION 读,自动跟随.
+#
+# 任何「产出版本化产物 / 验证代码」的目标都隐式依赖此检查 —— 防止有人直接
+# `make app-arm64` 跳过 release-time 一致性门.被排除的只有 help / install-tools /
+# clean-* / check-version-sync 本身(它们与版本无关).
+#
+# 实现:不用静态模式规则,因为 GNU Make 合并多条规则的 prereq 时按文件位置
+# 顺序拼接——静态模式写在底部会把 check-version-sync 追加到末尾,造成「先编译
+# dmg 才检查」的错误顺序.改用「每个目标的 prereq 列表首位写 check-version-sync」,
+# 顺序语义清晰且与 `.PHONY` 协同一致.
+check-version-sync: ## VERSION 文件与 Cargo.toml [package].version 一致性校验
+	@V=$$(cat VERSION); \
+	  CV=$$(awk -F'"' '/^version[[:space:]]*=/{print $$2; exit}' Cargo.toml); \
+	  if [ "$$V" != "$$CV" ]; then \
+	    echo "✗ VERSION ($$V) != Cargo.toml ($$CV)"; \
+	    echo "  改 VERSION 后记得同步 Cargo.toml 的 [package].version."; \
+	    exit 1; \
+	  fi; \
+	  echo "✓ VERSION ($$V) == Cargo.toml ($$CV)"

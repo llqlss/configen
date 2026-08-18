@@ -534,6 +534,7 @@ impl SchemaSession {
     /// 轮询后台写盘线程的完成事件.返回 `DoWriteOutcome`:
     /// - `NoPath` 表示当前没有在飞任务,或任务还在跑(没结果).
     /// - `Wrote` / `Failed` 表示任务已完成,状态已更新.
+    ///
     /// 调用方在 UI 帧里 poll 一次即可.同一 session 同一时刻最多一个在飞任务.
     pub fn poll_write_results(&mut self) -> DoWriteOutcome {
         if !self.write_in_progress {

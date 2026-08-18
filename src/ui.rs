@@ -256,9 +256,11 @@ pub fn render_item(
     let has_hover_border = v.hover_border_color.is_some();
     let hover_target = is_hovered && (has_hover_bg || has_hover_border);
     let hover_anim_id = ui.id().with("hover_anim").with(item.key.as_str());
-    let raw_progress =
-        ui.ctx()
-            .animate_bool_with_time(hover_anim_id, hover_target, v.motion_hover_ms as f32);
+    let raw_progress = ui.ctx().animate_bool_with_time(
+        hover_anim_id,
+        hover_target,
+        (v.motion_hover_ms as f32) / 1000.0,
+    );
     let progress = v.motion_easing.apply(raw_progress);
 
     if progress > 0.0 {
@@ -271,17 +273,17 @@ pub fn render_item(
             // 避免与 visuals.hovered 在 lerp 路径上语义不明.
             prepared.frame.fill = ui.visuals().widgets.hovered.bg_fill;
         }
-        if resolved.border_sides == crate::schema::BorderSides::All {
-            if let Some(border) = v.hover_border_color {
-                let hover_w = if prepared.frame.stroke.width > 0.0 {
-                    prepared.frame.stroke.width
-                } else {
-                    1.0
-                };
-                let base_border = prepared.frame.stroke.color;
-                let lerped_border = lerp_color32(base_border, border, progress);
-                prepared.frame.stroke = Stroke::new(hover_w, lerped_border);
-            }
+        if resolved.border_sides == crate::schema::BorderSides::All
+            && let Some(border) = v.hover_border_color
+        {
+            let hover_w = if prepared.frame.stroke.width > 0.0 {
+                prepared.frame.stroke.width
+            } else {
+                1.0
+            };
+            let base_border = prepared.frame.stroke.color;
+            let lerped_border = lerp_color32(base_border, border, progress);
+            prepared.frame.stroke = Stroke::new(hover_w, lerped_border);
         }
     }
     // paint 必须在 allocate_space 之后才能正确绘制 frame 背景.
@@ -291,8 +293,10 @@ pub fn render_item(
     // "只画底边"通过这里关掉 frame.stroke 后单独用 hline 画一条.
     // 颜色:用户 hover 时取 hover_border_color,否则取 border_color,否则 fallback 灰.
     if resolved.border_sides == crate::schema::BorderSides::Bottom {
-        let color = if is_hovered && v.hover_border_color.is_some() {
-            v.hover_border_color.unwrap()
+        let color = if is_hovered
+            && let Some(hover_border) = v.hover_border_color
+        {
+            hover_border
         } else {
             resolved
                 .border_color

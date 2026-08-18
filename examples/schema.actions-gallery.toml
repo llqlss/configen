@@ -6,21 +6,36 @@
 # 没有"实际业务含义",纯粹把 pending_text / timeout_ms / confirm 等排列给你看.
 #
 # ─────────────────── 涵盖的 action 特性 ───────────────────
-#   * 单按钮 / 多按钮
-#   * pending_text / pending_background:点击后等待时的视觉
-#   * success_text / success_background:执行成功后的视觉(短暂高)
-#   * timeout_ms:单条命令超时(超过即 kill)
-#   * stop_on_error:true 时某条命令失败则中断后续
-#   * confirm + confirm_message:危险操作的二次确认弹窗
-#   * actions_align:left / right:按钮在字段中的水平位置
-#   * command + args[]:直接传参(不走 shell)
-#   * command + shell=true:整条传给 /bin/sh -c
-#   * ${output_path}:变量替换为 output 实际路径
+#   * 单按钮 / 多按钮                       (一个字段挂多个 ItemAction)
+#   * pending_text / pending_background     (点击后等待时的视觉)
+#   * success_text / success_background     (执行成功后的视觉,短暂高亮)
+#   * timeout_ms                            (单条命令超时,超过即 kill)
+#   * stop_on_error                         (true 时命令失败则中断后续)
+#   * confirm + confirm_message             (危险操作的二次确认弹窗)
+#   * actions_align: left / right           (按钮在字段中的水平位置)
+#   * command + args[]                      (直接传参,不走 shell)
+#   * command + shell = true                (整条传给 /bin/sh -c)
+#   * shell_warning                         (弹"将执行 shell" 提示)
+#   * 变量替换: ${output_path}              (output 文件绝对路径)
+#              ${output_dir}                (output 所在目录)
+#              ${output_stem}               (output 文件名去掉扩展名)
+#              ${output_ext}                (output 文件扩展名,带点)
+#              ${manifest_title}            (manifest 顶层 title)
 #
-# 重要的安全语义:
+# ─────────────────── 重要的安全语义 ───────────────────
 #   * confirm = true 时,点击按钮会弹"确认执行"模态;
 #     用户必须点"确认"才执行 commands. 防止误触破坏性操作.
 #   * 没有 confirm 的按钮适合"幂等 / 读操作 / 通知".
+#   * shell = true 时,command 字符串会走 /bin/sh -c — 元字符 ($ ` ; | 等)
+#     都会被 shell 解释.因此 ${output_path} 等变量虽然会被替换,但替换后
+#     若含空格 / 元字符,会被 shell 当作分隔符.这是有意为之:让你能写
+#     "grep ${output_path}" 这样的 shell 管道;代价是用户必须信任 output path.
+#   * shell = false 时,args 列表中的变量替换结果会作为单个参数传递,
+#     即便含空格 / 元字符也不会被 shell 解释.这是推荐的安全默认.
+#
+# ─────────────────── 与 schema.example.{json,toml} 的差别 ───────────────────
+# example.* 演示"实际可用"的字段组合(单一 group 形态,语义清晰);
+# 本文件是"action 按钮特性参考",每条 item 只为展示一个或几个 actions 特性.
 
 title = "actions 画廊 — Configen 命令按钮参考"
 

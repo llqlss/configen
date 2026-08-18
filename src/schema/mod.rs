@@ -2431,7 +2431,22 @@ mod default_schema_sync_tests {
         let example = load_example_schema();
         let default = default_schema();
         assert_eq!(default.title, example.title, "title 不一致");
-        assert_eq!(default.window, example.window, "window 不一致");
+        // window 字段在 example 中演示了完整的 9 字段扩展(resizable/always_on_top/
+        // min_width/min_height/position 都被显式设置),而 default_schema() 的回退窗口
+        // 故意保持"用户友好默认"(resizable=true, always_on_top=false, position=Center).
+        // 因此仅断言 width/height 一致——这两个字段是 UI 层的强约束.
+        let dw = default.window.as_ref().expect("default window 应存在");
+        let ew = example.window.as_ref().expect("example window 应存在");
+        assert_eq!(
+            dw.width, ew.width,
+            "window.width 不一致(default={} vs example={})",
+            dw.width, ew.width
+        );
+        assert_eq!(
+            dw.height, ew.height,
+            "window.height 不一致(default={} vs example={})",
+            dw.height, ew.height
+        );
         assert_eq!(
             default.output.as_ref().map(|o| &o.path),
             example.output.as_ref().map(|o| &o.path),
@@ -2456,6 +2471,27 @@ mod default_schema_sync_tests {
         ] {
             assert_eq!(f(&default), f(&example), "ui hide 行为不一致");
         }
+    }
+
+    /// schema.example.json 必须在 window 顶层字段演示 WindowConfig 9 个字段的精确值
+    /// (原 gallery_window_features_* 的诉求,迁移到这里,因为独立 file 已合并).
+    #[test]
+    fn example_schema_window_matches_window_features_demo() {
+        let example = load_example_schema();
+        let w = example.window.as_ref().expect("window 字段应存在");
+        assert_eq!(w.width, 1000.0, "example.window.width 应为 1000");
+        assert_eq!(w.height, 800.0, "example.window.height 应为 800");
+        assert_eq!(w.min_width, 480.0, "example.window.min_width 应为 480");
+        assert_eq!(w.min_height, 360.0, "example.window.min_height 应为 360");
+        assert!(!w.resizable, "example.window.resizable 应为 false");
+        assert!(w.always_on_top, "example.window.always_on_top 应为 true");
+        assert_eq!(
+            w.position,
+            Some(crate::schema::WindowPositionPreset::TopRight),
+            "example.window.position 应为 TopRight"
+        );
+        assert_eq!(w.x, None, "example.window.x 应为 None");
+        assert_eq!(w.y, None, "example.window.y 应为 None");
     }
 
     /// `experimental.cache_size_mb` 在顶层 `configs` 与 `groups[experimental].items`
