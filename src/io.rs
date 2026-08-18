@@ -19,8 +19,9 @@ mod output;
 mod toml_output;
 
 pub use manifest::{
-    ConfigenFormat, default_manifest_paths, detect_format, load_manifest_with_warning,
-    locate_legacy_schema, save_manifest,
+    ConfigenFormat, default_manifest_paths, detect_format, load_manifest_from,
+    load_manifest_with_warning, locate_legacy_schema, locate_legacy_schema_from,
+    manifest_paths_from, save_manifest,
 };
 pub use output::{OutputWriteError, read_output, write_output, write_output_from_cfg};
 
@@ -54,8 +55,31 @@ pub fn load_schema_for(path: &Path) -> (ConfigSchema, SchemaSource, Option<Schem
 /// 加载 schema 并返回需要展示的告警.
 /// 未找到文件属于可用的默认启动路径,不会产生告警;
 /// 已定位文件但解析或读取失败时返回具体错误,便于 UI 指导用户修正.
+///
+/// 薄壳:环境读取集中在 [`locate_legacy_schema`],真正逻辑在
+/// [`load_schema_with_warning_from`](测试注入参数,不改进程环境).
 pub fn load_schema_with_warning() -> (ConfigSchema, SchemaSource, Option<SchemaLoadWarning>) {
     let (path_opt, tried) = locate_legacy_schema();
+    load_schema_from_located(path_opt, &tried)
+}
+
+/// [`load_schema_with_warning`] 的注入版:env / cwd / exe_dir / home 全部作为参数,
+/// 不读任何进程环境.测试用这个即可,无需 `unsafe set_var` 或 `set_current_dir`.
+pub fn load_schema_with_warning_from(
+    env_override: Option<PathBuf>,
+    cwd: Option<PathBuf>,
+    exe_dir: Option<PathBuf>,
+    home: Option<PathBuf>,
+) -> (ConfigSchema, SchemaSource, Option<SchemaLoadWarning>) {
+    let (path_opt, tried) = locate_legacy_schema_from(env_override, cwd, exe_dir, home);
+    load_schema_from_located(path_opt, &tried)
+}
+
+/// 从"已定位结果"读出 schema.纯 IO,不碰环境 — 两个入口共用的尾段.
+fn load_schema_from_located(
+    path_opt: Option<PathBuf>,
+    tried: &[PathBuf],
+) -> (ConfigSchema, SchemaSource, Option<SchemaLoadWarning>) {
     if let Some(path) = path_opt {
         match fs::read_to_string(&path) {
             Ok(raw) => {
@@ -745,7 +769,10 @@ mod write_job_tests {
         assert!(mtime.is_some(), "成功路径应读到 mtime");
         assert!(path.is_file(), "文件应已写盘");
         let raw = std::fs::read_to_string(&path).expect("读回 output");
-        assert!(raw.contains("\"demo\""), "output 应包含 demo 字段,实际: {raw}");
+        assert!(
+            raw.contains("\"demo\""),
+            "output 应包含 demo 字段,实际: {raw}"
+        );
     }
 }
 
@@ -806,45 +833,24 @@ mod manifest_io_tests {
     fn default_manifest_paths_env_first_when_set() {
         let dir = fresh_dir();
         let env_path = dir.path().join("manifest.json");
-        let original = std::env::var("CONFIGEN_MANIFEST").ok();
-        unsafe {
-            std::env::set_var("CONFIGEN_MANIFEST", &env_path);
-        }
-        let paths = default_manifest_paths();
-        if let Some(v) = original {
-            unsafe {
-                std::env::set_var("CONFIGEN_MANIFEST", v);
-            }
-        } else {
-            unsafe {
-                std::env::remove_var("CONFIGEN_MANIFEST");
-            }
-        }
-        assert_eq!(
-            paths[0], env_path,
-            "env 路径应是 default_manifest_paths 的第一项"
-        );
+        // 直接注入 env 覆盖值,不碰进程级 CONFIGEN_MANIFEST(并发安全).
+        let paths = manifest_paths_from(Some(env_path.clone()), None, None, None);
+        assert_eq!(paths[0], env_path, "env 路径应是路径列表的第一项");
         assert!(paths.contains(&env_path));
     }
 
     #[test]
     fn default_manifest_paths_unset_returns_cwd_then_exe_then_home() {
-        // 清除 env,然后验证 4 级路径顺序:cwd -> exe -> home
-        let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
-        unsafe {
-            std::env::remove_var("CONFIGEN_MANIFEST");
-        }
-        let paths = default_manifest_paths();
-        if let Some(v) = original_env {
-            unsafe {
-                std::env::set_var("CONFIGEN_MANIFEST", v);
-            }
-        }
-
-        let cwd = std::env::current_dir().unwrap();
-        let exe = std::env::current_exe().unwrap();
-        let exe_dir = exe.parent().unwrap().to_path_buf();
-        let home = dirs::home_dir().expect("dirs::home_dir");
+        // env 注入 None,cwd/exe/home 显式给定,验证 4 级路径顺序.
+        let cwd = PathBuf::from("/tmp/cg-cwd");
+        let exe_dir = PathBuf::from("/tmp/cg-exe");
+        let home = PathBuf::from("/tmp/cg-home");
+        let paths = manifest_paths_from(
+            None,
+            Some(cwd.clone()),
+            Some(exe_dir.clone()),
+            Some(home.clone()),
+        );
 
         let expected_cwd_json = cwd.join("manifest.json");
         let expected_cwd_toml = cwd.join("manifest.toml");
@@ -883,7 +889,7 @@ mod manifest_io_tests {
 
     #[test]
     fn load_manifest_prefers_env_over_cwd_over_home() {
-        // 在 3 个位置各放 manifest,验证优先级:env > cwd > home (exe_dir 在测试中拿不到稳定路径,跳过)
+        // 在 3 个位置各放 manifest,验证优先级:env > cwd > home
         let dir = fresh_dir();
         let work_dir = dir.path().join("work");
         std::fs::create_dir_all(&work_dir).unwrap();
@@ -901,38 +907,14 @@ mod manifest_io_tests {
         std::fs::create_dir_all(home_manifest_path.parent().unwrap()).unwrap();
         save_manifest(&Manifest::empty(), &home_manifest_path).unwrap();
 
-        let original_home = std::env::var("HOME").ok();
-        let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
-        let original_cwd = std::env::current_dir().unwrap();
-        unsafe {
-            std::env::set_var("CONFIGEN_MANIFEST", &env_path);
-        }
-        unsafe {
-            std::env::set_var("HOME", &fake_home);
-        }
-        std::env::set_current_dir(&work_dir).unwrap();
-
-        let (loaded, err, loaded_path) = load_manifest_with_warning();
-
-        std::env::set_current_dir(&original_cwd).unwrap();
-        if let Some(v) = original_home {
-            unsafe {
-                std::env::set_var("HOME", v);
-            }
-        } else {
-            unsafe {
-                std::env::remove_var("HOME");
-            }
-        }
-        if let Some(v) = original_env {
-            unsafe {
-                std::env::set_var("CONFIGEN_MANIFEST", v);
-            }
-        } else {
-            unsafe {
-                std::env::remove_var("CONFIGEN_MANIFEST");
-            }
-        }
+        // 注入 env/cwd/home,不碰任何进程级全局.
+        let paths = manifest_paths_from(
+            Some(env_path.clone()),
+            Some(work_dir.clone()),
+            None,
+            Some(fake_home.clone()),
+        );
+        let (loaded, err, loaded_path) = load_manifest_from(&paths);
 
         assert!(err.is_none(), "load 不应有错误,实际: {:?}", err);
         let loaded_path = loaded_path.expect("应返回加载成功的路径");
@@ -948,48 +930,17 @@ mod manifest_io_tests {
         let fake_home = dir.path().join("fake-home");
         std::fs::create_dir_all(&fake_home).unwrap();
 
-        // 先 set cwd 拿到 set_current_dir 后的规范化路径(macOS /var 是 symlink)
-        let original_home = std::env::var("HOME").ok();
-        let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
-        let original_cwd = std::env::current_dir().unwrap();
-        unsafe {
-            std::env::remove_var("CONFIGEN_MANIFEST");
-        }
-        unsafe {
-            std::env::set_var("HOME", &fake_home);
-        }
-        std::env::set_current_dir(&work_dir).unwrap();
-        let cwd_after = std::env::current_dir().unwrap();
-
-        // cwd 路径(用 set_current_dir 后的真实 cwd)
-        let cwd_path = cwd_after.join("manifest.json");
+        // cwd 路径
+        let cwd_path = work_dir.join("manifest.json");
         save_manifest(&Manifest::empty(), &cwd_path).unwrap();
         // home 路径
         let home_manifest_path = fake_home.join("configen").join("manifest.json");
         std::fs::create_dir_all(home_manifest_path.parent().unwrap()).unwrap();
         save_manifest(&Manifest::empty(), &home_manifest_path).unwrap();
 
-        let (loaded, err, loaded_path) = load_manifest_with_warning();
-
-        std::env::set_current_dir(&original_cwd).unwrap();
-        if let Some(v) = original_home {
-            unsafe {
-                std::env::set_var("HOME", v);
-            }
-        } else {
-            unsafe {
-                std::env::remove_var("HOME");
-            }
-        }
-        if let Some(v) = original_env {
-            unsafe {
-                std::env::set_var("CONFIGEN_MANIFEST", v);
-            }
-        } else {
-            unsafe {
-                std::env::remove_var("CONFIGEN_MANIFEST");
-            }
-        }
+        let paths =
+            manifest_paths_from(None, Some(work_dir.clone()), None, Some(fake_home.clone()));
+        let (loaded, err, loaded_path) = load_manifest_from(&paths);
 
         assert!(err.is_none(), "load 不应有错误,实际: {:?}", err);
         let loaded_path = loaded_path.expect("应返回加载成功的路径");
@@ -1038,43 +989,16 @@ mod manifest_io_tests {
         let cwd_toml = work_dir.join("manifest.toml");
         save_manifest(&Manifest::empty(), &cwd_toml).unwrap();
 
-        let original_home = std::env::var("HOME").ok();
-        let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
-        let original_cwd = std::env::current_dir().unwrap();
-        unsafe {
-            std::env::remove_var("CONFIGEN_MANIFEST");
-        }
-        unsafe {
-            std::env::set_var("HOME", &fake_home);
-        }
-        std::env::set_current_dir(&work_dir).unwrap();
-
-        let (loaded, err, loaded_path) = load_manifest_with_warning();
-        let cwd_after = std::env::current_dir().unwrap();
-
-        std::env::set_current_dir(&original_cwd).unwrap();
-        if let Some(v) = original_home {
-            unsafe {
-                std::env::set_var("HOME", v);
-            }
-        } else {
-            unsafe {
-                std::env::remove_var("HOME");
-            }
-        }
-        if let Some(v) = original_env {
-            unsafe {
-                std::env::set_var("CONFIGEN_MANIFEST", v);
-            }
-        } else {
-            unsafe {
-                std::env::remove_var("CONFIGEN_MANIFEST");
-            }
-        }
+        let paths =
+            manifest_paths_from(None, Some(work_dir.clone()), None, Some(fake_home.clone()));
+        let (loaded, err, loaded_path) = load_manifest_from(&paths);
 
         assert!(err.is_none(), "load 不应有错误,实际: {:?}", err);
-        let expected_path = cwd_after.join("manifest.toml");
-        assert_eq!(loaded_path.as_ref(), Some(&expected_path));
+        assert_eq!(
+            loaded_path.as_ref(),
+            Some(&cwd_toml),
+            "cwd 只有 .toml 时应命中 .toml"
+        );
         assert!(loaded.is_some());
     }
 
@@ -1084,20 +1008,8 @@ mod manifest_io_tests {
         let env_path = dir.path().join("explicit.toml");
         save_manifest(&Manifest::empty(), &env_path).unwrap();
 
-        let original = std::env::var("CONFIGEN_MANIFEST").ok();
-        unsafe {
-            std::env::set_var("CONFIGEN_MANIFEST", &env_path);
-        }
-        let (loaded, err, loaded_path) = load_manifest_with_warning();
-        if let Some(v) = original {
-            unsafe {
-                std::env::set_var("CONFIGEN_MANIFEST", v);
-            }
-        } else {
-            unsafe {
-                std::env::remove_var("CONFIGEN_MANIFEST");
-            }
-        }
+        let paths = manifest_paths_from(Some(env_path.clone()), None, None, None);
+        let (loaded, err, loaded_path) = load_manifest_from(&paths);
 
         assert!(err.is_none(), "load 不应有错误,实际: {:?}", err);
         assert_eq!(loaded_path, Some(env_path));

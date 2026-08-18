@@ -1,7 +1,7 @@
 use std::fs;
 use std::time::SystemTime;
 
-use configen::io::{load_manifest_with_warning, save_manifest, write_output_from_cfg};
+use configen::io::{load_manifest_from, manifest_paths_from, save_manifest, write_output_from_cfg};
 use configen::schema::{
     ConfigSchema, MANIFEST_VERSION, Manifest, ManifestEntry, default_schema, parse_schema,
 };
@@ -135,38 +135,14 @@ fn load_manifest_with_warning_returns_none_when_no_file() {
     let fake_home = dir.path().join("fake-home");
     std::fs::create_dir_all(&fake_home).unwrap();
 
-    let original_home = std::env::var("HOME").ok();
-    let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
-    let original_cwd = std::env::current_dir().unwrap();
-    unsafe {
-        std::env::remove_var("CONFIGEN_MANIFEST");
-    }
-    unsafe {
-        std::env::set_var("HOME", &fake_home);
-    }
-    std::env::set_current_dir(dir.path()).unwrap();
-
-    let (manifest_opt, warn, loaded_path) = load_manifest_with_warning();
-
-    std::env::set_current_dir(&original_cwd).unwrap();
-    if let Some(v) = original_home {
-        unsafe {
-            std::env::set_var("HOME", v);
-        }
-    } else {
-        unsafe {
-            std::env::remove_var("HOME");
-        }
-    }
-    if let Some(v) = original_env {
-        unsafe {
-            std::env::set_var("CONFIGEN_MANIFEST", v);
-        }
-    } else {
-        unsafe {
-            std::env::remove_var("CONFIGEN_MANIFEST");
-        }
-    }
+    // 注入 env/cwd/home,不碰进程级环境与 cwd(并发安全).
+    let paths = manifest_paths_from(
+        None,
+        Some(dir.path().to_path_buf()),
+        None,
+        Some(fake_home.clone()),
+    );
+    let (manifest_opt, warn, loaded_path) = load_manifest_from(&paths);
 
     assert!(manifest_opt.is_none(), "应返回 None 表示未找到");
     assert!(warn.is_none(), "未找到文件不应产生警告");
@@ -190,39 +166,14 @@ fn load_manifest_with_warning_returns_err_for_bad_json() {
     )
     .unwrap();
 
-    let original_home = std::env::var("HOME").ok();
-    let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
-    let original_cwd = std::env::current_dir().unwrap();
-    unsafe {
-        std::env::remove_var("CONFIGEN_MANIFEST");
-    }
-    unsafe {
-        std::env::set_var("HOME", &fake_home);
-    }
-    std::env::set_current_dir(dir.path()).unwrap();
     // dir.path() 下不放 manifest.json,确保 cwd 这一支不会命中
-
-    let (manifest_opt, warn, loaded_path) = load_manifest_with_warning();
-
-    std::env::set_current_dir(&original_cwd).unwrap();
-    if let Some(v) = original_home {
-        unsafe {
-            std::env::set_var("HOME", v);
-        }
-    } else {
-        unsafe {
-            std::env::remove_var("HOME");
-        }
-    }
-    if let Some(v) = original_env {
-        unsafe {
-            std::env::set_var("CONFIGEN_MANIFEST", v);
-        }
-    } else {
-        unsafe {
-            std::env::remove_var("CONFIGEN_MANIFEST");
-        }
-    }
+    let paths = manifest_paths_from(
+        None,
+        Some(dir.path().to_path_buf()),
+        None,
+        Some(fake_home.clone()),
+    );
+    let (manifest_opt, warn, loaded_path) = load_manifest_from(&paths);
 
     assert!(manifest_opt.is_none());
     assert!(loaded_path.is_none(), "解析失败时 loaded_path 应为 None");
@@ -254,38 +205,13 @@ fn load_manifest_with_warning_detects_version_mismatch() {
     )
     .unwrap();
 
-    let original_home = std::env::var("HOME").ok();
-    let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
-    let original_cwd = std::env::current_dir().unwrap();
-    unsafe {
-        std::env::remove_var("CONFIGEN_MANIFEST");
-    }
-    unsafe {
-        std::env::set_var("HOME", &fake_home);
-    }
-    std::env::set_current_dir(dir.path()).unwrap();
-
-    let (manifest_opt, warn, loaded_path) = load_manifest_with_warning();
-
-    std::env::set_current_dir(&original_cwd).unwrap();
-    if let Some(v) = original_home {
-        unsafe {
-            std::env::set_var("HOME", v);
-        }
-    } else {
-        unsafe {
-            std::env::remove_var("HOME");
-        }
-    }
-    if let Some(v) = original_env {
-        unsafe {
-            std::env::set_var("CONFIGEN_MANIFEST", v);
-        }
-    } else {
-        unsafe {
-            std::env::remove_var("CONFIGEN_MANIFEST");
-        }
-    }
+    let paths = manifest_paths_from(
+        None,
+        Some(dir.path().to_path_buf()),
+        None,
+        Some(fake_home.clone()),
+    );
+    let (manifest_opt, warn, loaded_path) = load_manifest_from(&paths);
 
     assert!(manifest_opt.is_none());
     assert!(loaded_path.is_none(), "版本不匹配时 loaded_path 应为 None");
@@ -1244,38 +1170,13 @@ fn manifest_with_empty_schemas_does_not_enter_legacy_mode() {
     )
     .unwrap();
 
-    let original_home = std::env::var("HOME").ok();
-    let original_env = std::env::var("CONFIGEN_MANIFEST").ok();
-    let original_cwd = std::env::current_dir().unwrap();
-    unsafe {
-        std::env::remove_var("CONFIGEN_MANIFEST");
-    }
-    unsafe {
-        std::env::set_var("HOME", &fake_home);
-    }
-    std::env::set_current_dir(dir.path()).unwrap();
-
-    let (loaded, warn, loaded_path) = load_manifest_with_warning();
-
-    std::env::set_current_dir(&original_cwd).unwrap();
-    if let Some(v) = original_home {
-        unsafe {
-            std::env::set_var("HOME", v);
-        }
-    } else {
-        unsafe {
-            std::env::remove_var("HOME");
-        }
-    }
-    if let Some(v) = original_env {
-        unsafe {
-            std::env::set_var("CONFIGEN_MANIFEST", v);
-        }
-    } else {
-        unsafe {
-            std::env::remove_var("CONFIGEN_MANIFEST");
-        }
-    }
+    let paths = manifest_paths_from(
+        None,
+        Some(dir.path().to_path_buf()),
+        None,
+        Some(fake_home.clone()),
+    );
+    let (loaded, warn, loaded_path) = load_manifest_from(&paths);
 
     // manifest 加载成功,即使 schemas=[] 也应该返回 Some + 有效路径
     assert!(warn.is_none(), "空 schemas 不应产生告警,实际: {:?}", warn);
@@ -1311,8 +1212,8 @@ fn config_app_manifest_carries_three_new_fields() {
 
 #[test]
 fn manifest_overrides_ui_hide_tab_bar_when_present() {
-    use configen::schema::ui_hide_with_manifest;
     use configen::schema::UiConfig;
+    use configen::schema::ui_hide_with_manifest;
 
     // schema 不写 ui.tab_bar → 默认显示
     let schema = parse_schema(r#"{"configs":[]}"#);
@@ -1395,15 +1296,36 @@ fn manifest_does_not_override_ui_when_absent() {
         ui: None,
     };
 
-    assert!(ui_hide_with_manifest(Some(&m_no_ui), &schema_hide_all, |u| u.hide_open_button));
-    assert!(ui_hide_with_manifest(Some(&m_no_ui), &schema_hide_all, |u| u.hide_schema_path));
-    assert!(ui_hide_with_manifest(Some(&m_no_ui), &schema_hide_all, |u| u.hide_output_path));
     assert!(ui_hide_with_manifest(
         Some(&m_no_ui),
-        &schema_hide_all
-    , |u| u.hide_show_in_finder_button));
-    assert!(ui_hide_with_manifest(Some(&m_no_ui), &schema_hide_all, |u| u.hide_menu_bar));
-    assert!(ui_hide_with_manifest(Some(&m_no_ui), &schema_hide_all, |u| u.hide_tab_bar));
+        &schema_hide_all,
+        |u| u.hide_open_button
+    ));
+    assert!(ui_hide_with_manifest(
+        Some(&m_no_ui),
+        &schema_hide_all,
+        |u| u.hide_schema_path
+    ));
+    assert!(ui_hide_with_manifest(
+        Some(&m_no_ui),
+        &schema_hide_all,
+        |u| u.hide_output_path
+    ));
+    assert!(ui_hide_with_manifest(
+        Some(&m_no_ui),
+        &schema_hide_all,
+        |u| u.hide_show_in_finder_button
+    ));
+    assert!(ui_hide_with_manifest(
+        Some(&m_no_ui),
+        &schema_hide_all,
+        |u| u.hide_menu_bar
+    ));
+    assert!(ui_hide_with_manifest(
+        Some(&m_no_ui),
+        &schema_hide_all,
+        |u| u.hide_tab_bar
+    ));
 
     // 完全没 manifest (legacy 模式) → 同样走 schema
     assert!(ui_hide_with_manifest(None, &schema_hide_all, |u| u.hide_menu_bar));

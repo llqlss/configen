@@ -1,8 +1,8 @@
 use std::fs;
 
 use configen::io::{
-    SchemaSource, load_schema, load_schema_for, load_schema_with_warning, read_output,
-    write_output, write_output_from_cfg,
+    SchemaSource, load_schema_for, load_schema_with_warning_from, read_output, write_output,
+    write_output_from_cfg,
 };
 use configen::schema::{
     OutputConfig, OutputFormat, SaveMode, SchemaLoadWarningKind, default_schema, parse_schema,
@@ -113,40 +113,15 @@ fn write_output_from_cfg_works() {
 
 #[test]
 fn load_schema_uses_default_when_no_file() {
-    // 用临时 HOME 避免被用户 ~/configen/schema.json 干扰
+    // 全部位置都指向空临时目录,不碰进程级 HOME / CONFIGEN_SCHEMA / cwd.
     let home_dir = tempdir().unwrap();
     let work_dir = tempdir().unwrap();
-    let original_home = std::env::var("HOME").ok();
-    let original_schema = std::env::var("CONFIGEN_SCHEMA").ok();
-    unsafe {
-        std::env::set_var("HOME", home_dir.path());
-    }
-    unsafe {
-        std::env::set_var("CONFIGEN_SCHEMA", work_dir.path().join("nope.json"));
-    }
-    let original_cwd = std::env::current_dir().unwrap();
-    std::env::set_current_dir(work_dir.path()).unwrap();
-    let (schema, source) = load_schema();
-    std::env::set_current_dir(original_cwd).unwrap();
-    // 恢复
-    if let Some(v) = original_home {
-        unsafe {
-            std::env::set_var("HOME", v);
-        }
-    } else {
-        unsafe {
-            std::env::remove_var("HOME");
-        }
-    }
-    if let Some(v) = original_schema {
-        unsafe {
-            std::env::set_var("CONFIGEN_SCHEMA", v);
-        }
-    } else {
-        unsafe {
-            std::env::remove_var("CONFIGEN_SCHEMA");
-        }
-    }
+    let (schema, source, _warning) = load_schema_with_warning_from(
+        Some(work_dir.path().join("nope.json")),
+        Some(work_dir.path().to_path_buf()),
+        None,
+        Some(home_dir.path().to_path_buf()),
+    );
 
     assert!(matches!(source, SchemaSource::Builtin));
     // 默认 schema 项数 = default_schema().configs.len()(避免以后加 multiline 例子又碎)
@@ -166,20 +141,8 @@ fn load_schema_picks_env_var_path() {
         r#"{"output":{"path":"/tmp/foo.json","create_parents":true},"configs":[{"key":"k","label":"K","type":"boolean","default":false}]}"#,
     )
     .unwrap();
-    let original = std::env::var("CONFIGEN_SCHEMA").ok();
-    unsafe {
-        std::env::set_var("CONFIGEN_SCHEMA", &p);
-    }
-    let (schema, source) = load_schema();
-    if let Some(v) = original {
-        unsafe {
-            std::env::set_var("CONFIGEN_SCHEMA", v);
-        }
-    } else {
-        unsafe {
-            std::env::remove_var("CONFIGEN_SCHEMA");
-        }
-    }
+    let (schema, source, _warning) =
+        load_schema_with_warning_from(Some(p.clone()), None, None, None);
     assert!(matches!(source, SchemaSource::File(_)));
     assert_eq!(schema.configs[0].key, "k");
     assert_eq!(
@@ -439,20 +402,9 @@ fn load_schema_with_warning_returns_parse_warning_for_bad_json() {
         r#"{"configs": [{"key":"x","label":"X","type":"boolean","default":true,},]}"#,
     )
     .unwrap();
-    let original = std::env::var("CONFIGEN_SCHEMA").ok();
-    unsafe {
-        std::env::set_var("CONFIGEN_SCHEMA", &p);
-    }
-    let (schema, source, warning) = load_schema_with_warning();
-    if let Some(v) = original {
-        unsafe {
-            std::env::set_var("CONFIGEN_SCHEMA", v);
-        }
-    } else {
-        unsafe {
-            std::env::remove_var("CONFIGEN_SCHEMA");
-        }
-    }
+    // 注入 env 覆盖值,不碰进程级 CONFIGEN_SCHEMA(并发安全).
+    let (schema, source, warning) =
+        load_schema_with_warning_from(Some(p.clone()), None, None, None);
     // 应该 fallback 到 default_schema
     assert_eq!(schema.configs.len(), default_schema().configs.len());
     // source 仍是 File(path 是用户实际配置文件,方便 UI 提示)
@@ -473,59 +425,23 @@ fn load_schema_with_warning_returns_none_warning_for_valid_json() {
         r#"{"output":{"path":"/tmp/x.json"},"configs":[{"key":"k","label":"K","type":"boolean","default":false}]}"#,
     )
     .unwrap();
-    let original = std::env::var("CONFIGEN_SCHEMA").ok();
-    unsafe {
-        std::env::set_var("CONFIGEN_SCHEMA", &p);
-    }
-    let (_schema, source, warning) = load_schema_with_warning();
-    if let Some(v) = original {
-        unsafe {
-            std::env::set_var("CONFIGEN_SCHEMA", v);
-        }
-    } else {
-        unsafe {
-            std::env::remove_var("CONFIGEN_SCHEMA");
-        }
-    }
+    let (_schema, source, warning) =
+        load_schema_with_warning_from(Some(p.clone()), None, None, None);
     assert!(matches!(source, SchemaSource::File(_)));
     assert!(warning.is_none(), "合法 JSON 不应产生告警");
 }
 
 #[test]
 fn load_schema_with_warning_returns_none_warning_when_no_file() {
-    // 跟 load_schema_uses_default_when_no_file 一样的隔离手法
+    // 全部位置都指向空临时目录:env 指向不存在的文件,cwd/home 都是空目录.
     let home_dir = tempdir().unwrap();
     let work_dir = tempdir().unwrap();
-    let original_home = std::env::var("HOME").ok();
-    let original_schema = std::env::var("CONFIGEN_SCHEMA").ok();
-    unsafe {
-        std::env::set_var("HOME", home_dir.path());
-    }
-    unsafe {
-        std::env::set_var("CONFIGEN_SCHEMA", work_dir.path().join("nope.json"));
-    }
-    let original_cwd = std::env::current_dir().unwrap();
-    std::env::set_current_dir(work_dir.path()).unwrap();
-    let (_schema, source, warning) = load_schema_with_warning();
-    std::env::set_current_dir(original_cwd).unwrap();
-    if let Some(v) = original_home {
-        unsafe {
-            std::env::set_var("HOME", v);
-        }
-    } else {
-        unsafe {
-            std::env::remove_var("HOME");
-        }
-    }
-    if let Some(v) = original_schema {
-        unsafe {
-            std::env::set_var("CONFIGEN_SCHEMA", v);
-        }
-    } else {
-        unsafe {
-            std::env::remove_var("CONFIGEN_SCHEMA");
-        }
-    }
+    let (_schema, source, warning) = load_schema_with_warning_from(
+        Some(work_dir.path().join("nope.json")),
+        Some(work_dir.path().to_path_buf()),
+        None,
+        Some(home_dir.path().to_path_buf()),
+    );
     assert!(matches!(source, SchemaSource::Builtin));
     // 没找到文件时不弹窗(首次运行的正常路径,不打扰用户)
     assert!(warning.is_none());
