@@ -3490,9 +3490,10 @@ fn gallery_style_gallery_toml_parses_without_warnings() {
         Some("xl"),
         "spacing_scale 字段应原样保留 \"xl\""
     );
-    // 顶层 token:motion = { hover_ms = 120, easing = "ease_out" }.
+    // 顶层 token:motion = { hover_ms = 500, easing = "ease_out" }(hover_ms 提到
+    // 500 ms 让 demo 里的 hover 过渡肉眼可见,与 examples/schema.style-gallery.toml 同步).
     let m = schema.motion.as_ref().expect("motion 字段应被反序列化");
-    assert_eq!(m.hover_ms, Some(120));
+    assert_eq!(m.hover_ms, Some(500));
     assert_eq!(m.easing.as_deref(), Some("ease_out"));
     assert!(m.has_hover_animation());
     // 至少 1 个 group;至少 1 个 item 演示 hover_background / emphasis / accent /
