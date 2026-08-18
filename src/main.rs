@@ -1,8 +1,6 @@
 use configen::app::ConfigApp;
+use configen::info::{NAME, VERSION};
 use configen::schema::{effective_title, validate_window};
-
-const VERSION: &str = env!("CARGO_PKG_VERSION");
-const NAME: &str = env!("CARGO_PKG_NAME");
 
 fn print_help() {
     println!("{NAME} {VERSION}");

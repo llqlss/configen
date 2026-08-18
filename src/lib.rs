@@ -1,5 +1,6 @@
 pub mod app;
 pub mod fonts;
+pub mod info;
 pub mod io;
 pub mod log;
 pub mod schema;
