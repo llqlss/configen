@@ -1,0 +1,396 @@
+# =============================================================================
+# Configen Schema 示例 — 场景画廊(CLI 工具 + 本地开发服务器)
+# =============================================================================
+#
+# 合并原 schema.cli.{json,toml} / schema.dev-server.toml 两份场景化 demo,
+# 集中演示"真实业务配置面板"会怎么组合字段.
+#
+# ─────────────────── 涵盖的场景 ───────────────────
+# group "cli_tool"
+#   * CLI 工具的常见字段组合:log_level / color_output / editor / output_format
+#   * 数值字段格式(format = duration_seconds / percentage)
+#   * 多种 choices_style:segmented / dropdown
+#   * 多种 number_widget:slider / stepper
+#   * prefix / suffix / accent 装饰
+#   * group.items 用 dotted-path key (advanced.shell_command 等)
+#   * actions[] 单按钮 + confirm 弹窗 + ${output_path} 替换 + shell=true
+#
+# group "dev_server"
+#   * dotted-path key 形成嵌套输出 {server:{host,port,workers}}
+#   * group 容器样式(background / border / padding / margin / accent)
+#   * show_when Single:{ key = "...", equals = true }
+#   * show_when Compound(All):多个子条件都满足时显示
+#   * placeholder / pattern 提示
+#   * 顶层 post_save + ShellCommand { command, args[], shell }
+#
+# ─────────────────── 与 schema.example.{json,toml} / schema.style-gallery.toml 的差别 ───────────────────
+# example.* 演示"实际可用"的字段组合(单一 group 形态,语义清晰);
+# style-gallery.* 演示"纯样式参考"(每个 item 只为展示一个视觉特性);
+# 本文件演示"真实业务场景"如何把字段、group、show_when、actions 组合起来.
+# =============================================================================
+
+title = "场景画廊 — CLI 工具 + 本地开发服务器"
+
+# =============================================================================
+# 1. 顶层元数据
+# =============================================================================
+
+[post_save]
+enabled = false
+timeout_ms = 5000
+stop_on_error = true
+
+[[post_save.commands]]
+command = "/usr/bin/osascript"
+args = ["-e", "display notification \"devserve config updated\" with title \"configen\""]
+
+[[post_save.commands]]
+command = "curl"
+args = ["-s", "-X", "POST", "http://127.0.0.1:8080/__reload"]
+shell = false
+
+[output]
+format = "json"
+path = "~/.config/configen/scenario-gallery.json"
+create_parents = true
+save_mode = "auto"
+auto_save_interval_ms = 300
+reload_policy = "on_change"
+
+[font]
+family = "PingFang SC, Helvetica Neue, sans-serif"
+default_size = 14.0
+default_color = "#222222"
+
+[ui]
+hide_menu_bar = true
+
+# =============================================================================
+# 2. group "cli_tool" :假想 CLI 工具 ctool(原 schema.cli.toml)
+# =============================================================================
+#
+# 字段:日志级别 / 彩色输出 / 默认编辑器 / 输出格式 / 网络超时 / 并发数 / 演练模式 / 详细输出
+# 子组 advanced:外部命令 shell + 环境变量覆盖
+# actions[]:build 命令(confirm + ${output_path})+ watch 命令(shell=true 管道)
+
+[[groups]]
+key = "cli_tool"
+label = "ctool — CLI 工具配置"
+description = "假想 CLI 工具的配置面板:8 项常用 CLI 字段 + advanced 子组 + actions 演示"
+default_open = true
+collapsible = true
+preset = "card"
+background = "#FAFAFA"
+border_color = "#E0E0E0"
+border_width = 1.0
+radius = 4.0
+padding = [10, 10, 10, 10]
+margin = [6, 6]
+
+# ---- 1. log_level :日志级别(segmented)----
+[[groups.items]]
+key = "cli_tool.log_level"
+label = "日志级别"
+type = "string_enum"
+default = "info"
+options = ["debug", "info", "warn", "error"]
+description = "全局日志输出阈值. debug 会显著增加日志量."
+choices_style = "segmented"
+
+# ---- 2. color_output :彩色输出开关 ----
+[[groups.items]]
+key = "cli_tool.color_output"
+label = "启用彩色输出"
+type = "boolean"
+default = true
+description = "关闭后所有彩色 ANSI 转义码都会被去除(适合管道 / 不支持的终端)."
+
+# ---- 3. editor :默认编辑器(prefix + tooltip)----
+[[groups.items]]
+key = "cli_tool.editor"
+label = "默认编辑器"
+type = "string"
+default = "vim"
+text_width = 320.0
+placeholder = "vim / code --wait / nano ..."
+prefix = "$"
+prefix_color = "#888888"
+prefix_size = 11.0
+tooltip = "不带参数;子命令 `ctool edit` 会传文件路径."
+
+# ---- 4. output_format :默认输出格式(dropdown)----
+[[groups.items]]
+key = "cli_tool.output_format"
+label = "默认输出格式"
+type = "string_enum"
+default = "text"
+options = ["text", "json", "yaml", "csv"]
+choices_style = "dropdown"
+description = "stdout 输出格式;管道场景下用 json/yaml 便于二次处理."
+
+# ---- 5. timeout_secs :网络超时(duration_seconds 格式)----
+[[groups.items]]
+key = "cli_tool.timeout_secs"
+label = "网络超时(秒)"
+type = "number"
+default = 30.0
+min = 1.0
+max = 600.0
+step = 1.0
+format = "duration_seconds"
+description = "HTTP / API 请求超时;超过即中断."
+
+# ---- 6. parallel_jobs :并发任务数(slider + percentage)----
+[[groups.items]]
+key = "cli_tool.parallel_jobs"
+label = "并发任务数"
+type = "integer"
+default = 4
+min = 1
+max = 32
+step = 1
+number_widget = "slider"
+format = "percentage"
+description = "批量任务的并发上限;太高可能触发 rate limit."
+preset = "flat"
+
+# ---- 7. dry_run :演练模式(accent 红色色条)----
+[[groups.items]]
+key = "cli_tool.dry_run"
+label = "演练模式"
+type = "boolean"
+default = true
+accent = "#C83232"
+accent_position = "left"
+accent_width = 4.0
+description = "开启时所有破坏性操作只打印不执行;推荐默认开启."
+
+# ---- 8. verbose :详细输出(suffix 装饰)----
+[[groups.items]]
+key = "cli_tool.verbose"
+label = "详细输出"
+type = "boolean"
+default = false
+suffix = "(-v)"
+suffix_color = "#888888"
+suffix_size = 11.0
+description = "等价于命令行 `-v` 标志."
+
+# ---- 9. build :build 触发器(本身只作为占位 boolean)----
+# ItemAction 命令按钮的详细变体(confirm / ${output_path} / shell=true / timeout /
+# stop_on_error / pending_text / success_text)全部在 schema.actions-gallery.toml
+# 演示.本文件保留这个 boolean 字段只是为了让 cli_tool group 演示完整.
+[[groups.items]]
+key = "cli_tool.build"
+label = "build 触发器"
+type = "boolean"
+default = false
+description = "开启 build 命令按钮(详见 schema.actions-gallery.toml)."
+preset = "minimal"
+
+# =============================================================================
+# 3. group "dev_server" :假想本地开发服务器 devserve(原 schema.dev-server.toml)
+# =============================================================================
+#
+# 子组:server / network.tls / cache / logging
+# 全部字段都用 dotted-path key 形成嵌套输出.
+
+[[groups]]
+key = "dev_server"
+label = "devserve — 本地开发服务器"
+description = "网络 + TLS + 缓存 + 日志;show_when Single + Compound(All)"
+default_open = true
+collapsible = true
+preset = "card"
+background = "#F0F7FF"
+border_color = "#C8DCEC"
+border_width = 1.0
+radius = 6.0
+padding = [12, 8, 12, 8]
+margin = [6, 6]
+accent = "#4A90E2"
+accent_width = 4.0
+
+# ---- 顶层开关(放在 dev_server group 内,key 加 dev_server 前缀以避免冲突)----
+[[groups.items]]
+key = "dev_server.watch_files"
+label = "监听文件变更"
+type = "boolean"
+default = true
+accent = "#4A90E2"
+accent_position = "left"
+description = "开发模式下文件改动后自动重启服务."
+
+[[groups.items]]
+key = "dev_server.verbose_log"
+label = "详细日志"
+type = "boolean"
+default = false
+suffix = "(debug)"
+suffix_color = "#888888"
+
+# ---- 子组 1:server ----
+[[groups]]
+key = "dev_server.server"
+label = "网络绑定"
+description = "HTTP 服务器监听的地址 / 端口 / 工作线程数"
+default_open = true
+collapsible = true
+preset = "card"
+background = "#F0F7FF"
+border_color = "#C8DCEC"
+border_width = 1.0
+radius = 6.0
+padding = [12, 8, 12, 8]
+margin = [6, 6]
+accent = "#4A90E2"
+accent_width = 4.0
+
+[[groups.items]]
+key = "dev_server.server.host"
+label = "绑定地址"
+type = "string"
+default = "127.0.0.1"
+text_width = 320.0
+placeholder = "127.0.0.1 / 0.0.0.0 / localhost"
+pattern = "^(127\\.0\\.0\\.1|0\\.0\\.0\\.0|localhost|[a-zA-Z0-9._-]+)$"
+tooltip = "本地开发用 127.0.0.1;容器间互通用 0.0.0.0."
+
+[[groups.items]]
+key = "dev_server.server.port"
+label = "监听端口"
+type = "integer"
+default = 8080
+min = 1
+max = 65535
+step = 1
+accent = "#E69500"
+description = "常用开发端口:3000 / 5173 / 8080 / 8000."
+
+[[groups.items]]
+key = "dev_server.server.workers"
+label = "工作线程数"
+type = "integer"
+default = 4
+min = 1
+max = 32
+step = 1
+number_widget = "slider"
+format = "percentage"
+description = "默认 = CPU 核数;调高能提升并发但增加内存占用."
+
+# ---- 子组 2:network.tls(show_when Single)----
+[[groups]]
+key = "dev_server.network.tls"
+label = "TLS 安全选项"
+description = "留空证书路径 = 不启用 TLS(纯 HTTP)"
+default_open = false
+collapsible = true
+accent = "#C83232"
+accent_width = 4.0
+
+[[groups.items]]
+key = "dev_server.network.tls.enabled"
+label = "启用 TLS"
+type = "boolean"
+default = false
+emphasis = "strong"
+description = "开启后下方 cert_path 字段才出现."
+
+[[groups.items]]
+key = "dev_server.network.tls.cert_path"
+label = "证书路径"
+type = "string"
+default = ""
+text_width = 480.0
+placeholder = "/path/to/cert.pem"
+show_when = { key = "dev_server.network.tls.enabled", equals = true }
+
+[[groups.items]]
+key = "dev_server.network.tls.verify"
+label = "校验客户端证书"
+type = "boolean"
+default = false
+show_when = { key = "dev_server.network.tls.enabled", equals = true }
+
+# ---- 子组 3:cache(show_when Compound(All))----
+[[groups]]
+key = "dev_server.cache"
+label = "缓存策略"
+description = "中间件缓存;关闭可减少内存但增加 I/O"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+[[groups.items]]
+key = "dev_server.cache.backend"
+label = "缓存后端"
+type = "string_enum"
+default = "memory"
+options = ["memory", "redis", "none"]
+choices_style = "segmented"
+description = "memory = 进程内 LRU;redis = 外部共享;none = 不缓存."
+
+[[groups.items]]
+key = "dev_server.cache.ttl_secs"
+label = "默认 TTL(秒)"
+type = "integer"
+default = 300
+min = 0
+max = 3600
+step = 30
+number_widget = "slider"
+description = "0 = 永不过期;3600 = 1 小时."
+
+# Compound(All) 演示:仅当 backend == "memory" AND ttl_secs == 300 时显示.
+[[groups.items]]
+key = "dev_server.cache.warm_on_start"
+label = "启动时预热"
+type = "boolean"
+default = true
+description = "服务启动后立即预加载热门 key."
+show_when = { all = [
+  { key = "dev_server.cache.backend", equals = "memory" },
+  { key = "dev_server.cache.ttl_secs", equals = 300 }
+] }
+
+# ---- 子组 4:logging(show_when)----
+[[groups]]
+key = "dev_server.logging"
+label = "日志设置"
+description = "日志级别 + 输出位置"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+[[groups.items]]
+key = "dev_server.logging.level"
+label = "日志级别"
+type = "string_enum"
+default = "info"
+options = ["trace", "debug", "info", "warn", "error"]
+choices_style = "segmented"
+
+[[groups.items]]
+key = "dev_server.logging.output"
+label = "日志输出"
+type = "string_enum"
+default = "stderr"
+options = ["stdout", "stderr", "file", "syslog"]
+choices_style = "dropdown"
+description = "file 时下方 path 才生效."
+
+[[groups.items]]
+key = "dev_server.logging.path"
+label = "日志文件路径"
+type = "string"
+default = "/tmp/devserve.log"
+text_width = 480.0
+show_when = { key = "dev_server.logging.output", equals = "file" }
+
+# ---- 4. post_save :保存后通知 + reload(dev-server 的核心特性) ----
+# post_save 已移到文件开头(在 [[groups]] 之前)— TOML 在 [[a.b]] array-of-tables 之后
+# 重新声明顶层 [xxx] 表头时,某些 toml crate 版本会把它误收纳到当前 [[a.b]] 项,
+# 把它移到前面避开这个 corner case.

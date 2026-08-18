@@ -1017,6 +1017,36 @@ fn schema_no_longer_references_show_open_button() {
     );
 }
 
+/// 顶层 `window` 字段必须演示 7 个核心扩展属性(原 schema.window-features.example.json
+/// 已合并入 schema.example.json).每个字段名必须在源文件中出现(防腐锁).
+#[test]
+fn schema_example_demonstrates_window_extensions() {
+    assert!(
+        SCHEMA_EXAMPLE_SOURCE.contains("\"window\""),
+        "schema.example.json 必须包含 window 顶层字段"
+    );
+    for field in [
+        "width",
+        "height",
+        "min_width",
+        "min_height",
+        "resizable",
+        "always_on_top",
+        "position",
+    ] {
+        assert!(
+            SCHEMA_EXAMPLE_SOURCE.contains(field),
+            "schema.example.json 必须演示 window.{field} 字段(防止示例回潮)"
+        );
+    }
+    // position 必须给一个具体预设(不能是缺省),topright 是最常用的演示值.
+    assert!(
+        SCHEMA_EXAMPLE_SOURCE.contains("\"position\": \"topright\"")
+            || SCHEMA_EXAMPLE_SOURCE.contains("\"position\":\"topright\""),
+        "schema.example.json 必须演示 position = \"topright\"(WindowPositionPreset 9 种之一)"
+    );
+}
+
 // ============================================================================
 // manifest 覆盖:manifest.example.json 必须演示新字段
 // ============================================================================

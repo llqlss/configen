@@ -212,17 +212,13 @@ Configen 把"找不到 schema"和"找到但读不出来"区别对待,UI 上能�
 
 - 通用 schema 示例(主参考):
   - [`examples/schema.example.json`](examples/schema.example.json)
-  - [`examples/schema.example.toml`](examples/schema.example.toml) — 字段等价,但 `output.format = "toml"`、path 指 `.toml`,与 JSON 版在 output 形态上故意错开(本文件就是 Phase 2 TOML 输出演示)
+  - [`examples/schema.example.toml`](examples/schema.example.toml) — 字段等价,但 `output.format = "toml"`、path 指 `.toml`,与 JSON 版在 output 形态上故意错开(本文件就是 Phase 2 TOML 输出演示).顶层 `window` 字段演示 9 个扩展字段(width / height / min_width / min_height / resizable / always_on_top / position)
 - 场景化示例(领域真实用例):
-  - [`examples/schema.cli.toml`](examples/schema.cli.toml) / [`.json`](examples/schema.cli.json) — CLI 工具配置(`log_level` / `output_format` / `parallel_jobs` / `dry_run` 等)
-  - [`examples/schema.dev-server.toml`](examples/schema.dev-server.toml) — 本地开发服务器(server / tls / cache / logging 四组,`show_when` 条件显示)
-- 视觉样式画廊(`preset` / `accent` / `emphasis` / `divider` / `hover` 全套):
-  - [`examples/schema.theme-gallery.toml`](examples/schema.theme-gallery.toml) — 9 组共 30+ 字段纯样式参考
+  - [`examples/schema.scenario-gallery.toml`](examples/schema.scenario-gallery.toml) — CLI 工具 + 本地开发服务器两个场景合并:server / tls / cache / logging 四组,`show_when` Single + Compound(All)
+- 视觉样式画廊(`preset` / `accent` / `emphasis` / `divider` / `hover` + `spacing_scale` / `motion` 顶层 token):
+  - [`examples/schema.style-gallery.toml`](examples/schema.style-gallery.toml) — 10 组共 50+ 字段,样式 token + 顶层 spacing_scale / motion 一站式
 - Action 按钮画廊(单/多按钮 / `confirm` 二次确认 / `timeout` / `stop_on_error`):
   - [`examples/schema.actions-gallery.toml`](examples/schema.actions-gallery.toml) — 7 组共 11 个动作按钮参考
-- TOML 输出演示:
-  - [`examples/schema.example.output-toml.toml`](examples/schema.example.output-toml.toml) — `output.format = "toml"` 的最小 schema
-  - [`examples/output-with-comments.example.toml`](examples/output-with-comments.example.toml) — 手写带注释 + 自定义表的 output 文件,用来验证保留语义
 - [`examples/manifest.example.toml`](examples/manifest.example.toml)
 
 > 所有 `examples/schema.<topic>.{toml,json}` 都受 `gallery_*_parses_without_warnings` 测试守护 —
@@ -1006,7 +1002,7 @@ egui 默认只在收到输入事件时才重绘.但有些 UI(状态栏时钟、�
 |---|---|
 | 快速编译检查 | `cargo check` |
 | 运行应用 | `cargo run` |
-| 解析 schema,不启动 GUI | `cargo run --example parse_only -- schema.example.json` |
+| 解析 schema,不启动 GUI | `cargo run --example parse_only -- schema.example.json` (parse_only 已删除;改用 `cargo run -- schema.example.json` 启动应用验证) |
 | 格式化 | `cargo fmt` |
 | 单线程运行测试 | `cargo test -- --test-threads=1` |
 | 完整开发检查 | `make dev` |

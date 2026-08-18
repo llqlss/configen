@@ -406,7 +406,7 @@
 
 ### 5.6 视觉画廊
 
-完整样式参考见 [`examples/schema.theme-gallery.toml`](../examples/schema.theme-gallery.toml)
+完整样式参考见 [`examples/schema.style-gallery.toml`](../examples/schema.style-gallery.toml)
 (配套 JSON 版).画廊覆盖:
 
 - 7 种 `preset`:`card` / `flat` / `underlined` / `bordered` / `minimal` / `ghost` / `accented`
@@ -416,7 +416,7 @@
 - `hover_background` / `hover_border_color` 状态视觉
 - `description` / `prefix` / `suffix` 独立颜色 + 字号
 
-启动方式:`cargo run -- examples/schema.theme-gallery.toml`.改动任一样式字段后,用 `git diff` 即可视觉对照画廊效果.
+启动方式:`cargo run -- examples/schema.style-gallery.toml`.改动任一样式字段后,用 `git diff` 即可视觉对照画廊效果.
 
 ---
 

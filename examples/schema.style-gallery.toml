@@ -1,25 +1,49 @@
 # =============================================================================
-# Configen Schema 示例 — 视觉样式画廊
+# Configen Schema 示例 — 视觉样式 + 顶层 token 画廊
 # =============================================================================
 #
-# 这是**纯样式画廊**:每条 ConfigItem 演示一个或几个特定的视觉特性.
-# 没有"实际含义",纯粹是把所有 preset / accent / emphasis / divider 排列给你看.
+# 合并原 schema.theme-gallery.toml / schema.spacing-demo.{json,toml} /
+# schema.motion-demo.{json,toml} 三份 demo,集中演示"视觉相关"特性.
 #
-# ─────────────────── 涵盖的样式 ───────────────────
-#   * 7 种 preset:card / flat / underlined / bordered / minimal / ghost / accented
-#   * 4 种 accent_position:left / right / top / bottom
-#   * 3 种 emphasis:normal / strong / weak
-#   * 3 种 divider_style:solid / dashed / thick
-#   * hover_background / hover_border_color 交互态
-#   * description_color|size / prefix_color|size / suffix_color|size 独立颜色
-#   * align / width 整行对齐 + 占据方式
-#   * multiline_label 长 label 自动换行
-#   * background / border_color / radius 容器细节
+# ─────────────────── 涵盖的特性 ───────────────────
+# 顶层 token
+#   * spacing_scale = "xl" : 一行开启整套 padding / margin 推导
+#   * motion = { hover_ms = 120, easing = "ease_out" } : hover 平滑过渡
 #
-# 与 schema.example.toml 的差别:这里每个字段只演示一个特性,不再混入实际语义.
-# 想看完整可用的 schema,看那个;想看单一特性的视觉参考,看这个.
+# ConfigItem / ConfigGroup 视觉字段(每个 group 演示一个主题)
+#   * 7 种 preset            : card / flat / underlined / bordered / minimal / ghost / accented
+#   * 4 种 accent_position   : left / right / top / bottom
+#   * 3 种 emphasis          : normal / strong / weak
+#   * 5 种 divider_style     : solid / dashed / thick / double / dotted
+#   * hover 状态             : hover_background / hover_border_color 与 motion 联动
+#   * prefix / suffix / description 独立颜色 + 字号
+#   * align / width          : 整行对齐 + 占据方式
+#   * multiline_label        : 长 label 自动换行
+#   * 容器组合                : background / border / radius / padding / margin
+#   * spacing_scale 推导     : 字段不写 padding 时自动按 spacing_scale 注入
+#   * motion 零开销          : 不设 hover_* 时 motion 字段不影响任何项
+#
+# ─────────────────── 与 schema.example.{json,toml} 的差别 ───────────────────
+# example.* 演示"实际可用"的字段组合(单一 group 形态,语义清晰);
+# 本文件是"纯样式参考",每条 item 只为展示一个或几个视觉特性而存在.
+#
+# ─────────────────── 详细文档 ───────────────────
+# docs/style-guide.md § 9 (spacing_scale) / § 11 (motion)
+# docs/decisions/0003-spacing-scale-and-motion.md
+# =============================================================================
 
 title = "样式画廊 — Configen 视觉参考"
+
+# ─── 顶层 token:一行开启整套间距推导 ───
+# 取值 xs(2px) / sm(4px) / md(8px,默认) / lg(12px) / xl(16px).
+# 优先级:字段显式 padding/margin > spacing_scale 推导 > 0.
+spacing_scale = "xl"
+
+# ─── 顶层 token:hover 状态在 120 ms 内 ease_out 过渡 ───
+# 缺省 hover_ms = 0 时所有 hover_* 字段瞬切(零开销).
+[motion]
+hover_ms = 120
+easing = "ease_out"
 
 [window]
 width = 1000
@@ -27,7 +51,7 @@ height = 800
 
 [output]
 format = "json"
-path = "~/.config/configen/theme-gallery.json"
+path = "~/.config/configen/style-gallery.json"
 create_parents = true
 
 [font]
@@ -39,7 +63,6 @@ default_color = "#222222"
 # 第 1 组:7 种 preset 横向对比
 # =============================================================================
 #
-# 把 7 种 preset 各演示一次.注意 preset 名字大小写不敏感,但写小写更直观.
 # 字段类型统一用 boolean — 这是"演示",不是"实际用法".
 
 [[groups]]
@@ -48,10 +71,9 @@ label = "7 种 preset"
 description = "card / flat / underlined / bordered / minimal / ghost / accented"
 default_open = true
 collapsible = true
-preset = "minimal"                                                               # group 容器本身用最简样式
+preset = "minimal"
 margin = [4, 4]
 
-# ---- preset = "card" :浅色卡片背景 + 边框 + 圆角 ----
 [[groups.items]]
 key = "preset.card"
 label = "card"
@@ -59,7 +81,6 @@ type = "boolean"
 default = true
 preset = "card"
 
-# ---- preset = "flat" :无背景无边框,只画控件本身(紧凑 padding 隔开相邻项) ----
 [[groups.items]]
 key = "preset.flat"
 label = "flat"
@@ -67,8 +88,6 @@ type = "boolean"
 default = false
 preset = "flat"
 
-# ---- preset = "underlined" :透明背景 + 仅底边线(egui Frame::stroke 只能画四边,
-# 渲染层关掉 frame.stroke 后用 Painter::hline 单独画一条) ----
 [[groups.items]]
 key = "preset.underlined"
 label = "underlined"
@@ -76,7 +95,6 @@ type = "boolean"
 default = false
 preset = "underlined"
 
-# ---- preset = "bordered" :透明背景 + 1px 锐利边框(无圆角,与 card 的 radius=4 形成"硬 vs 软"对照) ----
 [[groups.items]]
 key = "preset.bordered"
 label = "bordered"
@@ -84,7 +102,6 @@ type = "boolean"
 default = false
 preset = "bordered"
 
-# ---- preset = "minimal" :纯文字,无 padding 无边框,只隔开 1px 让相邻项不粘连 ----
 [[groups.items]]
 key = "preset.minimal"
 label = "minimal"
@@ -92,8 +109,6 @@ type = "boolean"
 default = false
 preset = "minimal"
 
-# ---- preset = "ghost" :默认完全透明,鼠标悬停时自动注入主题 hovered.bg_fill,
-# 无需显式配 hover_background 也能看到反馈(适合按钮 / 次要操作) ----
 [[groups.items]]
 key = "preset.ghost"
 label = "ghost"
@@ -102,7 +117,6 @@ default = false
 preset = "ghost"
 description = "默认透明;悬停时显现(主题 hover 背景)."
 
-# ---- preset = "accented" :浅色卡片 + 左侧重点色条(一键式重点)----
 [[groups.items]]
 key = "preset.accented"
 label = "accented"
@@ -114,8 +128,6 @@ accent = "#E69500"
 # =============================================================================
 # 第 2 组:4 种 accent_position 横向对比
 # =============================================================================
-#
-# 色条可以放 4 个位置:left(默认)/ right / top / bottom.
 
 [[groups]]
 key = "accent_positions"
@@ -163,13 +175,13 @@ accent_position = "bottom"
 accent_width = 2.0
 
 # =============================================================================
-# 第 3 组:emphasis 三档对比
+# 第 3 组:emphasis 三档对比(normal × 1.0 / strong × 1.10 / weak × 0.92)
 # =============================================================================
 
 [[groups]]
 key = "emphasis"
 label = "3 种 emphasis"
-description = "normal(系数 1.0) / strong(1.10) / weak(0.92)"
+description = "normal / strong / weak"
 default_open = true
 collapsible = true
 preset = "minimal"
@@ -197,15 +209,15 @@ default = false
 emphasis = "weak"
 
 # =============================================================================
-# 第 4 组:divider_style 三种线型
+# 第 4 组:divider_style 5 种线型
 # =============================================================================
 #
 # divider = "above" / "below" 决定线在哪一侧;divider_style 决定线型.
 
 [[groups]]
 key = "dividers"
-label = "divider_style 三种线型"
-description = "solid(实线) / dashed(虚线) / thick(粗实线)"
+label = "divider_style 5 种线型"
+description = "solid / dashed / thick / double / dotted"
 default_open = true
 collapsible = true
 preset = "minimal"
@@ -240,23 +252,40 @@ divider = "above"
 divider_style = "thick"
 divider_color = "#E69500"
 
+[[groups.items]]
+key = "divider.double"
+label = "double — 双实线"
+type = "boolean"
+default = false
+divider = "above"
+divider_style = "double"
+divider_color = "#888888"
+
+[[groups.items]]
+key = "divider.dotted"
+label = "dotted — 点线"
+type = "boolean"
+default = false
+divider = "above"
+divider_style = "dotted"
+divider_color = "#BBBBBB"
+
 # =============================================================================
-# 第 5 组:hover 状态对比(同一字段不同 hover 实现)
+# 第 5 组:hover 状态 + motion 联动
 # =============================================================================
 #
-# 鼠标悬停时:背景从白变暖黄,边框从灰变橙.
-# 这种"轻交互态"适合"次要但可点"的字段(如快捷设置项).
+# motion.hover_ms = 120 / easing = "ease_out" 让以下字段 hover 时平滑过渡.
+# 不设 hover_* 的字段,motion 字段不影响任何项(零开销).
 
 [[groups]]
 key = "hover_styles"
-label = "hover 状态"
-description = "鼠标悬停时背景 + 边框色同时切换"
+label = "hover 状态(与 motion 联动)"
+description = "鼠标悬停时背景 + 边框色 120ms ease_out 平滑切换"
 default_open = true
 collapsible = true
 preset = "minimal"
 margin = [4, 4]
 
-# ---- hover_background 单色切换 ----
 [[groups.items]]
 key = "hover.bg_only"
 label = "只换背景色"
@@ -266,7 +295,6 @@ preset = "card"
 background = "#FFFFFF"
 hover_background = "#FFF4E0"
 
-# ---- hover_background + hover_border_color 双色切换 ----
 [[groups.items]]
 key = "hover.bg_and_border"
 label = "背景 + 边框都换"
@@ -279,7 +307,6 @@ border_width = 1.0
 hover_background = "#FFF4E0"
 hover_border_color = "#E69500"
 
-# ---- 静态卡片 + 强 hover 反馈(对比基线)----
 [[groups.items]]
 key = "hover.strong"
 label = "强烈 hover 反馈"
@@ -287,17 +314,24 @@ type = "boolean"
 default = false
 preset = "card"
 background = "#F8F8F8"
-hover_background = "#FFE4B5"   # 比上面的更明显的橙色
+hover_background = "#FFE4B5"
 hover_border_color = "#FF8C00"
 border_width = 1.0
 border_color = "#E0E0E0"
 
+[[groups.items]]
+key = "hover.no_motion_consumer"
+label = "不设 hover_*(motion 不消耗)"
+type = "boolean"
+default = false
+preset = "card"
+background = "#FFFFFF"
+border_color = "#E0E0E0"
+description = "本项不设 hover_background / hover_border_color,motion 字段对此项零开销."
+
 # =============================================================================
 # 第 6 组:辅助文本独立颜色 / 字号
 # =============================================================================
-#
-# prefix / suffix / description 都能独立设置颜色 + 字号,不影响 label 主样式.
-# 用途:用 prefix 给字段打类型标签, 用 description_color 把次要说明弱化.
 
 [[groups]]
 key = "auxiliary_text"
@@ -308,7 +342,6 @@ collapsible = true
 preset = "minimal"
 margin = [4, 4]
 
-# ---- prefix_color + prefix_size ----
 [[groups.items]]
 key = "aux.prefix"
 label = "API Key"
@@ -319,8 +352,6 @@ prefix_color = "#C83232"
 prefix_size = 11.0
 description = "用红色 prefix 标识敏感字段."
 
-# ---- suffix_color + suffix_size ----
-# 用一个普通整数字段演示 suffix 装饰(灰色小字 "(重启生效)" 跟在 label 后).
 [[groups.items]]
 key = "aux.suffix"
 label = "整数示例 — suffix"
@@ -330,7 +361,6 @@ suffix = "(重启生效)"
 suffix_color = "#888888"
 suffix_size = 11.0
 
-# ---- description_color + description_size ----
 [[groups.items]]
 key = "aux.description"
 label = "实验性功能"
@@ -340,7 +370,6 @@ description = "蓝色小字描述;视觉上明显弱于 label."
 description_color = "#336699"
 description_size = 11.0
 
-# ---- 三者都独立 ----
 [[groups.items]]
 key = "aux.all"
 label = "全独立配色"
@@ -368,7 +397,7 @@ preset = "minimal"
 margin = [4, 4]
 
 [[groups.items]]
-key = "layout.left_fill"
+key = "layout.left_auto"
 label = "左对齐 + 仅占内容"
 type = "boolean"
 default = true
@@ -381,7 +410,7 @@ label = "左对齐 + 占满"
 type = "boolean"
 default = true
 align = "left"
-width = "fill"           # 默认:占满可用空间
+width = "fill"
 
 [[groups.items]]
 key = "layout.center_auto"
@@ -389,10 +418,10 @@ label = "居中 + 仅占内容"
 type = "boolean"
 default = false
 align = "center"
-width = "auto"             # 仅占实际内容宽度
+width = "auto"
 
 [[groups.items]]
-key = "layout.center_auto"
+key = "layout.center_fill"
 label = "居中 + 占满"
 type = "boolean"
 default = false
@@ -400,7 +429,7 @@ align = "center"
 width = "fill"
 
 [[groups.items]]
-key = "layout.right_fill"
+key = "layout.right_auto"
 label = "右对齐 + 仅占内容"
 type = "boolean"
 default = false
@@ -438,11 +467,8 @@ multiline_label = true
 accent = "#999999"
 
 # =============================================================================
-# 第 9 组:背景 / 边框 / 圆角组合
+# 第 9 组:容器组合(background / border / radius / padding / margin)
 # =============================================================================
-#
-# 演示 background / border_color / border_width / radius 4 个字段组合.
-# 所有数值都是合法范围(>= 0,hex / rgb 颜色).
 
 [[groups]]
 key = "container"
@@ -479,3 +505,48 @@ type = "boolean"
 default = false
 background = "#F8FBFF"
 radius = 12.0
+
+# =============================================================================
+# 第 10 组:spacing_scale 推导演示(原 spacing-demo.toml 合并入此)
+# =============================================================================
+#
+# spacing_scale = "xl" → 推导 padding [16,16,16,16] / margin [16,16]
+# 字段显式 padding 覆盖推导值;组级容器未写 padding/margin 时也走推导.
+
+[[groups]]
+key = "spacing_inheritance"
+label = "spacing_scale = xl 推导"
+description = "字段未写 padding 时由 spacing_scale 注入;显式 padding 覆盖推导值"
+default_open = true
+collapsible = true
+preset = "card"
+
+[[groups.items]]
+key = "spacing.host"
+label = "Host(继承 spacing_scale)"
+type = "string"
+preset = "card"
+default = "localhost"
+
+[[groups.items]]
+key = "spacing.port"
+label = "Port(继承 spacing_scale)"
+type = "integer"
+preset = "card"
+default = 8080
+
+[[groups.items]]
+key = "spacing.note"
+label = "备注(显式 padding=[0,0,0,0])"
+type = "string"
+default = ""
+preset = "card"
+padding = [0, 0, 0, 0]
+
+[[groups.items]]
+key = "spacing.api_key"
+label = "API Key(显式 padding=[80,80,80,80])"
+type = "string"
+default = ""
+preset = "card"
+padding = [80, 80, 80, 80]

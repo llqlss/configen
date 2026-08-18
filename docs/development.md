@@ -104,7 +104,7 @@ egui 是 immediate mode UI,每帧都会重新执行渲染代码.注释应解释�
 2. 在 `src/schema/style.rs` 的 `ItemResolvedView` 加对应 `Copy` 字段(保持热路径零分配).
 3. `for_item` / `for_group` 内部委托到 `for_item_in_schema(item, schema_ctx)` 重载,旧签名调用点零变化.
 4. `compute_item_views` / `compute_group_views` 在 `src/app/mod.rs` 接收 `Option<&ConfigSchema>` 并透传.
-5. 单元测试 + 至少 1 个 `tests/ui_test.rs` 回归覆盖 + `docs/style-guide.md` 新增专门小节 + `examples/` 加最小示例 + `CHANGELOG.md` `[Unreleased]` 加一行.
+5. 单元测试 + 至少 1 个 `tests/ui_test.rs` 回归覆盖 + `docs/style-guide.md` 新增专门小节 + `examples/schema.style-gallery.toml`(单一特性)或 `examples/schema.example.toml`(组合用法)加最小示例 + `CHANGELOG.md` `[Unreleased]` 加一行.
 
 **硬规则**:`spacing_scale` / `motion` 不应该影响 toast / 状态栏 / 错误历史.这三块走硬编码色,本次及未来都不动.如发现需要联动,先开 issue 讨论,不要在样式字段里偷偷加 hook.
 
