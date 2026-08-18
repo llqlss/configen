@@ -29,9 +29,9 @@ resizable    = false
 always_on_top = true
 # 预设位置:与 x / y 同时给时,按需求以 position 为准.
 position     = "topright"
-# 屏幕坐标(像素).负数或非有限值视为非法,自动改为 null.
-x = null
-y = null
+# x / y 是屏幕坐标(像素).Option<f32>,TOML 没有 null 字面量,字段缺失即为 None.
+# 如需给精确坐标,显式写 x = 100.0 / y = 200.0 即可.负数或非有限值视为非法,
+# 由 validate_window 自动改为 None.
 
 [output]
 path                  = "~/.config/configen/window-features-output-toml.toml"

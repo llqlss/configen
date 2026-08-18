@@ -3649,6 +3649,44 @@ fn gallery_motion_demo_json_parses_without_warnings() {
     assert_eq!(schema.configs.len(), 4);
 }
 
+#[test]
+fn gallery_window_features_toml_parses_without_warnings() {
+    let (schema, warnings) = parse_gallery("examples/schema.window-features.example.toml");
+    assert!(
+        warnings.is_empty(),
+        "schema.window-features.example.toml 解析应零告警,实际: {warnings:?}"
+    );
+    let w = schema.window.as_ref().expect("window 字段应被反序列化");
+    assert_eq!(w.width, 720.0);
+    assert_eq!(w.height, 560.0);
+    assert_eq!(w.min_width, 480.0);
+    assert_eq!(w.min_height, 360.0);
+    assert!(!w.resizable);
+    assert!(w.always_on_top);
+    use configen::schema::WindowPositionPreset;
+    assert_eq!(w.position, Some(WindowPositionPreset::TopRight));
+    assert_eq!(w.x, None);
+    assert_eq!(w.y, None);
+    assert_eq!(schema.configs.len(), 2);
+}
+
+#[test]
+fn gallery_window_features_json_parses_without_warnings() {
+    let (schema, warnings) = parse_gallery("examples/schema.window-features.example.json");
+    assert!(
+        warnings.is_empty(),
+        "schema.window-features.example.json 解析应零告警,实际: {warnings:?}"
+    );
+    let w = schema.window.as_ref().expect("window 字段应被反序列化");
+    assert_eq!(w.width, 720.0);
+    assert_eq!(w.height, 560.0);
+    assert!(!w.resizable);
+    assert!(w.always_on_top);
+    use configen::schema::WindowPositionPreset;
+    assert_eq!(w.position, Some(WindowPositionPreset::TopRight));
+    assert_eq!(schema.configs.len(), 2);
+}
+
 // ============================================================================
 // output_format_path_warning — 此前 0 测试覆盖.补 3 个 case:
 // mismatch(json 配 .toml)、mismatch(toml 配 .json)、match(无 warning).
