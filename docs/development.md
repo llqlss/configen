@@ -1,19 +1,42 @@
 # Configen 开发指南
 
-本文说明当前开发环境/验证顺序和常见修改的同步要求.
+本文说明当前开发环境 / 验证顺序 / 常见修改的同步要求和**版本同步**规则.
+
+## 当前版本
+
+**`0.5.0`** — 版本号单一来源是仓库根目录 [`VERSION`](../VERSION) 文件;`Cargo.toml` 的 `[package].version` 与 `Makefile` 的 `BUNDLE_VERSION`(从 `VERSION` 自动读取)必须保持一致,由 [`Makefile`](../Makefile) 的 `check-version-sync` 目标强制校验.任何 `make ci` / `make app-*` / `make test` / `make lint` 等产出版本化产物或验证代码的目标都会隐式依赖 `check-version-sync`.
+
+版本变更流程:
+
+1. 修改 [`VERSION`](../VERSION)(手动唯一入口).
+2. 同步 [`Cargo.toml`](../Cargo.toml) 的 `[package].version`(`Makefile` 自动跟随,无需手动).
+3. 同步本指南 / [README.md](../README.md) / [style-guide.md](./style-guide.md) 中"vX.Y.Z 起"的措辞与新版本号.
+5. 跑 `make ci` 全套验证.
+6. 在 [CHANGELOG.md](../CHANGELOG.md) 新增一行 + 把 `[Unreleased]` 条目迁入新的版本小节.
+
+版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/):
+
+| 变更类型 | 版本段 | 例 |
+|---|---|---|
+| 不兼容 API 变更 | MAJOR | `0.4.0 → 1.0.0` |
+| 新功能(向后兼容) | MINOR | `0.4.0 → 0.5.0` |
+| Bug 修复 / 内部重构(向后兼容) | PATCH | `0.5.0 → 0.5.1` |
+
+> **本项目当前 MAJOR 仍是 0** — 任何 schema 字段的兼容变更视为 MINOR,新增未声明行为的字段同样按 MINOR 处理;只有 schema 字段语义被改窄(老 schema 行为改变)时才考虑 MAJOR bump.
 
 ## 环境
 
 - Rust stable.
-- macOS 10.15 或更高版本.
+- macOS 10.15 或更高版本(arm64 + x86_64 双架构均支持;universal binary 一份覆盖两平台).
 - sccache,用于缓存 rustc 结果.
 - lld,用于缩短 Darwin 链接时间.
-- cargo-bundle,用于 host 架构 app 打包.
+- `codesign` + `hdiutil` + `lipo`,系统自带,无需额外安装.
 
 ```bash
 brew install sccache lld
-cargo install cargo-bundle
 ```
+
+> **不再需要 `cargo-bundle`**:早期版本依赖 `cargo install cargo-bundle` 做 host 架构打包,现已被本仓库 [`Makefile`](../Makefile) 的 `make app-{arm64,x86_64,universal}` 完全替代(走自写的 `scripts/write_info_plist.py` + `hdiutil`,可控 + 跨架构统一).本项目**仅离线打包**,不发布到 crates.io / 公网包仓库.
 
 ## 日常命令
 
@@ -34,7 +57,50 @@ cargo test -- --test-threads=1
 cargo run
 ```
 
-`make dev` 顺序执行 fmt/check/lint 和 test.`make help` 可查看构建与打包目标.
+`make dev` 顺序执行 fmt / check / lint 和 test.`make help` 可查看构建与打包目标.
+
+## 离线打包(Makefile)
+
+本项目不联网发布,**所有分发产物通过 [`Makefile`](../Makefile) 在本地构建**.`make app-{arch}` 一站式产 `.app`(自写 `scripts/write_info_plist.py`)+ `.dmg`(`hdiutil` 拖拽安装器)+ ad-hoc codesign.
+
+### 三架构 × 三系列 = 9 个核心目标
+
+| 目标 | 行为 |
+|---|---|
+| `make build-{arch}` | 只编译二进制,无 `.app` / `.dmg` |
+| `make app-{arch}` | `.app` + `.dmg` 一站式产出(隐式依赖 `check-version-sync`) |
+| `make run-{arch}` | build + 关闭旧实例 + 启动对应 `.app` |
+| `make repack-{arch}` | 显式重打 `.app` + `.dmg`(改 `CONFIGEN_MANIFEST` 后用) |
+| `make clean-{arch}` | 删 `target/{arch}/` 整目录 |
+| `make clean-all` | 清空整个 `target/` |
+| `make install-tools` | 一次性装 `lld` + `sccache` |
+
+### 通用打包流程
+
+```bash
+# 1. 同步版本号(改 VERSION 后必做)
+make check-version-sync
+
+# 2. 跑全套 CI 等价验证(fmt + check + lint + test)
+make ci
+
+# 3. 产出 universal .app + .dmg(双架构一站式,推荐发布产物)
+make app-universal
+
+# 产物路径:
+#   target/universal/bundle/osx/Configen.app
+#   target/universal/bundle/dmg/Configen_V<VERSION>_universal.dmg
+```
+
+### 版本号注入路径
+
+```
+VERSION ──► Makefile BUNDLE_VERSION ──► .app/Contents/Info.plist (CFBundleShortVersionString)
+                                  └─► .dmg 文件名
+Cargo.toml [package].version   ──► cargo 内嵌 --version 输出 + rustc 编译期可见
+```
+
+`check-version-sync` 保证 `VERSION` 与 `Cargo.toml` 完全一致;`Makefile` 与 `Info.plist` / `.dmg` 文件名均从 `VERSION` 自动派生,无需手动同步.
 
 ## 修改 Schema 模型
 
