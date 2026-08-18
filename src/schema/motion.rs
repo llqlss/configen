@@ -90,6 +90,15 @@ impl MotionConfig {
         self.hover_ms.unwrap_or(0)
     }
 
+    /// `hover_ms` 转秒(供 egui `animate_bool_with_time` 消费).
+    /// egui 0.35 `Style::animation_time` 注释明确单位是"seconds";若直接把
+    /// 毫秒值传过去(例如 150),egui 会当作 150 秒——动画永远完不成而看似瞬切.
+    /// 渲染层调用本 getter 即可拿到正确的秒值.`None` / `Some(0)` → 0.0,
+    /// `Some(N)` → `N / 1000`.
+    pub fn hover_ms_seconds(&self) -> f32 {
+        self.hover_ms_value() as f32 / 1000.0
+    }
+
     /// `focus_ms` 的归一化值.
     pub fn focus_ms_value(&self) -> u32 {
         self.focus_ms.unwrap_or(0)
@@ -255,6 +264,46 @@ mod tests {
                 ..MotionConfig::default()
             }
             .has_hover_animation()
+        );
+    }
+
+    #[test]
+    fn hover_ms_seconds_converts_ms_to_seconds_for_egui() {
+        // 关键桥接测试:egui 0.35 `Style::animation_time` 单位是"seconds",
+        // configen 配置 hover_ms 单位是毫秒.若忘记 /1000,150 ms 的过渡
+        // 在 egui 看来就是 150 秒,看起来像瞬切.本测试钉死这条单位转换.
+        assert_eq!(MotionConfig::default().hover_ms_seconds(), 0.0);
+        assert_eq!(
+            MotionConfig {
+                hover_ms: None,
+                ..MotionConfig::default()
+            }
+            .hover_ms_seconds(),
+            0.0
+        );
+        assert_eq!(
+            MotionConfig {
+                hover_ms: Some(0),
+                ..MotionConfig::default()
+            }
+            .hover_ms_seconds(),
+            0.0
+        );
+        assert_eq!(
+            MotionConfig {
+                hover_ms: Some(150),
+                ..MotionConfig::default()
+            }
+            .hover_ms_seconds(),
+            0.15
+        );
+        assert_eq!(
+            MotionConfig {
+                hover_ms: Some(1000),
+                ..MotionConfig::default()
+            }
+            .hover_ms_seconds(),
+            1.0
         );
     }
 }
