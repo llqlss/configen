@@ -5,6 +5,22 @@
 
 ## [Unreleased]
 
+### Documentation
+
+- **文档全面对齐当前版本 `0.5.0`**:
+  - [README.md](../README.md) 顶部新增"当前版本"段落:版本号单一来源表 + 离线打包约束 + 版本同步硬规则.
+  - [README.md#开发](../README.md#开发) 重写,删除过时的 `cargo install cargo-bundle` 提示,新增"版本同步 + 离线打包 Makefile"完整流程,产物路径示例用 `Configen_V0.5.0_universal.dmg`.
+  - [docs/style-guide.md](../docs/style-guide.md) 顶部版本说明从 `0.2.0` 更新到 `0.5.0`;§11 motion 部分把"v0.2.0 仅读不消费 / v0.3.x 预填"统一为 `v0.5.0` 现状,并加入 `MotionConfig::hover_ms_seconds()` ms→s 桥接修复说明;§24 标题从"迁移到 v0.0.9"改成"迁移(本文档对应 v0.5.0)".
+  - [docs/architecture.md](../docs/architecture.md) 模块表更新为当前 25 个子模块(`src/schema/mod.rs` + 11 个 schema 子模块 + `src/info.rs` / `src/watcher.rs` / `src/clipboard.rs` / `src/app/{notifications,sidebar,tab_bar,repaint}.rs`);新增「Motion 单位桥接(v0.5.0)」小节,描述 `hover_ms_seconds()` 修复路径.
+  - [docs/development.md](../docs/development.md) 顶部新增「当前版本」小节(版本同步流程 + SemVer 表格);移除 `cargo install cargo-bundle`(已被 Makefile 替代);新增「离线打包(Makefile)」章节.
+  - [docs/index.md](../docs/index.md) 顶部加"当前版本 0.5.0"提示;文档维护约定新增「修改版本号时必做 3 步」;文档风格补充版本号引用规则.
+  - 全部文档中"vX.Y.Z 起 / 适用版本 / 本文档对应"措辞以 `VERSION` 为唯一锚点,版本变更时遵循 [[version-sync-rule]] 持久化记忆.
+- **本次会话提交合并工作**:本 [Unreleased] 段记录本次 0.5.0 文档优化;原有 [Unreleased] 内容已随版本号统一迁移到下方 `[0.5.0]` 小节.
+
+## [0.5.0] - 2026-08-18
+
+> 本节是历史上 [Unreleased] 区域在 0.5.0 发布时整体迁移的内容.涵盖 `spacing_scale` / `motion` 设计系统 / TOML 输出 / manifest TOML 支持 / 字段样式累计能力 / motion hover 单位桥接修复 / 版本号统一来源等多个 minor bump.
+
 ### Added (新功能)
 
 #### 设计系统字段:`spacing_scale`
