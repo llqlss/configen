@@ -256,9 +256,11 @@ pub fn render_item(
     let has_hover_border = v.hover_border_color.is_some();
     let hover_target = is_hovered && (has_hover_bg || has_hover_border);
     let hover_anim_id = ui.id().with("hover_anim").with(item.key.as_str());
-    let raw_progress =
-        ui.ctx()
-            .animate_bool_with_time(hover_anim_id, hover_target, v.motion_hover_ms as f32);
+    let raw_progress = ui.ctx().animate_bool_with_time(
+        hover_anim_id,
+        hover_target,
+        (v.motion_hover_ms as f32) / 1000.0,
+    );
     let progress = v.motion_easing.apply(raw_progress);
 
     if progress > 0.0 {
