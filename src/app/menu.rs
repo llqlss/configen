@@ -43,7 +43,15 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 } else {
                     "Apply (无可用)"
                 };
-                if ui.button(apply_label).clicked() {
+                let apply_shortcut = if cfg!(target_os = "macos") {
+                    "⌘S"
+                } else {
+                    "Ctrl+S"
+                };
+                if ui
+                    .add(egui::Button::new(apply_label).shortcut_text(apply_shortcut))
+                    .clicked()
+                {
                     app.apply_now();
                     ui.close();
                 }

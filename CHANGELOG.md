@@ -5,6 +5,17 @@
 
 ## [Unreleased]
 
+### Added (新功能)
+
+- **新增 `Cmd/Ctrl+S` 快捷键触发 Apply**:
+  - 在 manual mode 下,`Cmd+S`(macOS)/ `Ctrl+S`(Win/Linux) 等价于点击 Apply 按钮,
+    与既有 `Cmd/Ctrl+Enter` 并存(S 为主要路径,Enter 保留为 legacy 兼容).
+  - Edit 菜单 Apply 项旁显示快捷键提示 `⌘S` / `Ctrl+S`,通过 `egui::Button::shortcut_text()` 实现,
+    与现有按钮样式一致.
+  - 焦点行为:始终生效(包括文本输入框获得焦点时),与浏览器/VSCode 一致.
+  - 实现位于 `src/app/keyboard.rs` 的 `handle_keyboard_input`,
+    与既有的撤销/重做/重置全部快捷键共用一次 `ctx.input` 快照(避免每帧多次穿过 input 状态机的 rwlock).
+
 ### Documentation
 
 - **文档全面对齐当前版本 `0.5.0`**:

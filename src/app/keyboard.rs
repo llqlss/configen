@@ -40,16 +40,19 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
     };
     // 一次性读出所有快捷键状态,4 次 ctx.input() 合并为 1 次,
     // 避免每帧多次穿过 input 状态机的 rwlock.
-    let (undo_pressed, redo_pressed, reset_all_pressed, apply_pressed) = ctx.input(|i| {
-        let ctrl = i.modifiers.contains(cmd_or_ctrl);
-        (
-            ctrl && i.key_pressed(egui::Key::Z) && !i.modifiers.shift,
-            ctrl && i.key_pressed(egui::Key::Z) && i.modifiers.shift,
-            ctrl && i.key_pressed(egui::Key::R) && i.modifiers.shift,
-            ctrl && i.key_pressed(egui::Key::Enter) && !i.modifiers.shift,
-        )
-    });
-    if apply_pressed && app.is_manual_mode() {
+    let (undo_pressed, redo_pressed, reset_all_pressed, save_pressed, legacy_apply_pressed) =
+        ctx.input(|i| {
+            let ctrl = i.modifiers.contains(cmd_or_ctrl);
+            (
+                ctrl && i.key_pressed(egui::Key::Z) && !i.modifiers.shift,
+                ctrl && i.key_pressed(egui::Key::Z) && i.modifiers.shift,
+                ctrl && i.key_pressed(egui::Key::R) && i.modifiers.shift,
+                // Apply 触发:Cmd/Ctrl+S(主路径)或 Cmd/Ctrl+Enter(legacy).
+                ctrl && i.key_pressed(egui::Key::S) && !i.modifiers.shift,
+                ctrl && i.key_pressed(egui::Key::Enter) && !i.modifiers.shift,
+            )
+        });
+    if (save_pressed || legacy_apply_pressed) && app.is_manual_mode() {
         app.apply_now();
     }
     if reset_all_pressed {
