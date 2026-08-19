@@ -3,7 +3,7 @@
 //! - [`effective_title_with_manifest`] / [`effective_repaint_with_manifest`] /
 //!   [`theme_is_dark_with_manifest`] — 合并 manifest 后的覆盖语义.
 //! - [`theme_is_dark_inline`] / [`is_dark_theme`] — 主题识别底层.
-//! - [`ui_hide`] / [`ui_hide_with_manifest`] / [`format_label`] — UI 显隐开关与 schema 路径标签.
+//! - [`ui_hide`] / [`ui_hide_with_manifest`] — UI 显隐开关.
 
 #[allow(unused_imports)]
 use super::*;
@@ -136,12 +136,3 @@ pub fn ui_hide_with_manifest(
     schema.ui.as_ref().map(f).unwrap_or(false)
 }
 
-/// 顶部 `schema: <path>` 一行后追加的 format 标签.
-///
-/// 当 schema 显式声明 `output.format = "toml"` 时返回 `Some("(format: toml)")`,
-/// 缺省 / json 时返回 `Some("(format: json)")` 让用户始终看得到当前生效的格式.
-/// 没有 `output` 配置时返回 None(schema 完全没有 output 概念,标签也无需展示).
-pub fn format_label(schema: &ConfigSchema) -> Option<String> {
-    let cfg = schema.output.as_ref()?;
-    Some(format!("(format: {})", cfg.format.as_str()))
-}
