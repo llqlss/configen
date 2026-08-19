@@ -23,6 +23,24 @@
   - 焦点行为:始终生效(包括文本输入框获得焦点时),与浏览器/VSCode 一致.
   - 实现位于 `src/app/keyboard.rs` 的 `handle_keyboard_input`,
     与既有的撤销/重做/重置全部快捷键共用一次 `ctx.input` 快照(避免每帧多次穿过 input 状态机的 rwlock).
+- **`section_order` 按源文件顺序渲染顶层 `configs` / `groups`**:
+  - 解析阶段从 raw TOML/JSON 扫描顶层两个数组的相对出现顺序,存入
+    `ConfigSchema.section_order: Option<Vec<SectionKind>>`(`#[serde(skip)]`,
+    内部计算产物,作者无需关心).
+  - 渲染单 dispatch 按该顺序交错渲染顶层 `ConfigItem` 与整组 `ConfigGroup`;
+    组内 items 顺序仍由 `group.items` 数组控制.
+  - 解决父开关字段写在 group 之后却要"渲染在 group 之下"的阅读顺序痛点:
+    `[[groups]] experimental_block { items = [...] }` 后跟 `[[configs]] enable_experimental`
+    现在会以"整组在前、父开关在后"渲染.
+  - fallback 兼容:`default_schema()` / 程序构造的 `ConfigSchema` /
+    raw 解析失败路径全部走既有 3 阶段渲染,`section_order == None` 不影响
+    100% 向后兼容;`all_items()` / `state.ordered_pairs` 写盘顺序 /
+    `run_action` 查找语义三者不变.
+  - 顶层 `configs` 中 `group = Some(k)` 但 key 未在任何 `group.items` 的项
+    (orphan)与同 key 已在 `group.items` 内的项都保持原渲染语义(group.items
+    优先,与 `all_items()` 既有 dedup 一致).
+  - 配套依赖:`toml` crate 启用 `preserve_order` feature(原本仅 `serde_json`
+    启用),保证 `toml::Value::Table` 的 iteration order 与文件一致.
 
 ### Documentation
 

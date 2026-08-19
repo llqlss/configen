@@ -278,12 +278,54 @@
 
 ### 3.3 渲染顺序
 
+解析阶段从 raw 文本扫描顶层 `configs` / `groups` 数组的相对出现顺序,生
+成内部 `section_order: Vec<SectionKind>`(`#[serde(skip)]`,用户无需关心).
+
+渲染阶段严格按 `section_order` 交错渲染顶层 `ConfigItem` 与整组
+`ConfigGroup`.组内 items 仍由 `render_group` 内部按 `group.items` 数组顺序
+渲染.
+
+**fallback**:`section_order == None`(如 `default_schema()` / 程序构造 /
+raw 解析失败)走既有 3 阶段渲染,完全等价今日行为:
+
 ```
 1. 顶层 configs 中 group == None 的项(按文件顺序)
 2. 顶层 groups(按数组顺序)
    └─ 每个 group 内:items(按数组顺序)
 3. 顶层 configs 中 group == Some(k) 但未在任何 group.items 出现的项(按文件顺序)
 ```
+
+### 3.4 为什么使用 source order
+
+最常见的场景:**"组的父开关字段写在 group 之后"**.
+
+```toml
+[[groups]]
+key = "experimental_block"
+label = "实验性功能区"
+show_when = { key = "enable_experimental", equals = true }
+... (group.items)
+
+[[configs]]
+key = "enable_experimental"
+label = "启用实验性功能"
+type = "boolean"
+default = false
+```
+
+- 老版本(无 `section_order`)会把 `enable_experimental` 渲染在
+  `experimental_block` group **之前**(因为顶层 `configs` 永远在 groups
+  之前渲染),阅读顺序与文件顺序相反.
+- v0.6.0 起,渲染顺序与文件顺序对齐:整组在前、父开关在后,与"父→子"
+  的视觉顺序一致.
+
+**TOML**:天然顺序保留(`toml` crate 的 `[[a]]` 数组 + `preserve_order`
+feature),多个 `[[groups]]` 块合并到同一个 `groups` 数组,内顺序仍按文件
+出现先后.
+
+**JSON**:由顶层 `configs` / `groups` 数组在 object 中的相对顺序决定
+(`serde_json` 的 `preserve_order` feature 已开).用户把 `groups` 数组
+写在 `configs` 之前即可让 groups 先出现.
 
 ---
 

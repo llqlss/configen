@@ -1347,6 +1347,7 @@ mod stepper_tests {
             motion: None,
             configs: vec![item.clone()],
             groups: None,
+            section_order: None,
             font: None,
         };
         let mut state = AppState::from_schema(&schema);
@@ -1377,6 +1378,7 @@ mod stepper_tests {
             motion: None,
             configs: vec![item.clone()],
             groups: None,
+            section_order: None,
             font: None,
         };
         let mut state = AppState::from_schema(&schema);

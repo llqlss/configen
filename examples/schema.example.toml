@@ -668,6 +668,10 @@ type = "integer"
 default = 3
 
 # ---- 3.4 enable_experimental :实验性功能总开关(作为 3.3 的父字段)-----------
+# 本字段紧跟 experimental_block group 之后出现,v0.6.0 起 `section_order`
+# 让它渲染在 group 之后,与"父开关位于子项组之后"的阅读顺序一致;
+# 老版本会按 group.items 顺序渲染整组,而此字段会出现在所有 group 之前
+# —— 这条行为变化已在 CHANGELOG [Unreleased] "section_order" 条目注明.
 [[configs]]
 key = "enable_experimental"
 label = "启用实验性功能"

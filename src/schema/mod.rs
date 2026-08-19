@@ -984,6 +984,22 @@ fn default_true() -> bool {
     true
 }
 
+/// 顶层 render 区段的轻量引用.
+///
+/// 纯解析产物;`#[serde(skip)]` 不进入 schema 文本.用 key (`String`) 而非
+/// index 引用特定 item / group,经得起 validate / retain / clamped_default
+/// 等下游 pass 删 key 后仍稳定.详见 [`ConfigSchema::section_order`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SectionKind {
+    /// 顶层 `configs` 中 `key` 指定的那一项
+    Config(String),
+    /// 顶层 `groups` 中 `key` 指定的那一个组(整组,内含 items)
+    Group(String),
+}
+
+/// [`ConfigSchema::section_order`] 的便捷别名.
+pub type SectionOrder = Vec<SectionKind>;
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct ConfigSchema {
     /// 应用标题(heading + 窗口标题);缺省时使用 DEFAULT_TITLE
@@ -1044,6 +1060,16 @@ pub struct ConfigSchema {
     /// 渲染顺序见 [`ConfigGroup`] 文档.缺省 None → 仅按 `configs` 顺序渲染.
     #[serde(default)]
     pub groups: Option<Vec<ConfigGroup>>,
+    /// 可选:解析阶段从 raw 文本扫描出的"顶层 configs / groups 数组在源文
+    /// 件中的出现顺序",`None` 时回退 legacy 3 阶段渲染.
+    ///
+    /// - `#[serde(skip)]` 防止 schema 作者误写;始终由 parse 阶段填充.
+    /// - `default_schema()` / 程序内直接构造的 `ConfigSchema` 都设 `None`,
+    ///   走 fallback,与历史行为逐位等价.
+    /// - parse 后 validate / retain 可能丢弃 key;若某 `SectionKind` 引用
+    ///   的 key 在最终 schema 中不存在,render 时 `info!` 静默 skip.
+    #[serde(skip)]
+    pub section_order: Option<SectionOrder>,
 }
 
 impl ConfigSchema {
@@ -1517,6 +1543,9 @@ pub fn default_schema() -> ConfigSchema {
             spacing_scale: None,
             // 默认无动画,hover 颜色瞬切(egui 默认行为).
             motion: None,
+            // 内置默认不走 source-order 渲染:用 legacy 3 阶段路径,既与历史
+            // 行为逐位等价,又避开 25+ 个 with_* chain 重组引入的顺序歧义.
+            section_order: None,
         };
 
     // 内置配置与文件配置复用同一组归一化规则,保证路径展开和边界处理一致.
@@ -3719,6 +3748,7 @@ mod resolved_view_tests {
             motion: None,
             configs: vec![],
             groups: Some(vec![g]),
+            section_order: None,
             font: None,
         };
         let views = super::super::app::compute_item_views(&schema);
@@ -3749,6 +3779,7 @@ mod spacing_scale_tests {
             motion: None,
             configs: vec![],
             groups: None,
+            section_order: None,
         }
     }
 
@@ -3864,6 +3895,7 @@ mod motion_tests {
             motion,
             configs: vec![],
             groups: None,
+            section_order: None,
         }
     }
 

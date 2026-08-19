@@ -34,7 +34,9 @@ indexmap = { version = "2", features = ["serde"] }
 # 文件系统 watcher. 跨平台 FS 事件 (macOS FSEvents / Linux inotify / Windows ReadDirectoryChangesW).
 # manifest / schema TOML 读写 (Phase 1).
 # 1.x 在我们用到的 toml::from_str / toml::to_string_pretty 上与 0.8 API 兼容.
-toml = "1.1"
+# preserve_order feature 让 toml::Value::Table 用 IndexMap 代替 BTreeMap,
+# 迭代顺序与文件一致 — section_order 解析依赖此行为.
+toml = { version = "1.1", features = ["preserve_order"] }
 # TOML 写盘走 toml_edit 的 DocumentMut,保留用户注释/空白/顺序(schema-managed 范围外不动).
 toml_edit = "0.25"
 notify = "8"

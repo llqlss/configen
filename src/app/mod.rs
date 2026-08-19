@@ -12,7 +12,8 @@ use crate::io::{
 };
 use crate::schema::{
     ConfigSchema, Manifest, ManifestEntry, ManifestError, OutputFormat, ReloadPolicy, SaveMode,
-    SchemaId, SchemaLoadWarning, effective_auto_save_interval_ms, expand_tilde, parse_color,
+    SchemaId, SchemaLoadWarning, SectionKind, effective_auto_save_interval_ms, expand_tilde,
+    parse_color,
 };
 use crate::telemetry::StartupTimings;
 use crate::watcher::{WatchTarget, WatcherEvent, WatcherHub};
@@ -2214,57 +2215,121 @@ impl ConfigApp {
                     })
                     .unwrap_or_default();
 
-                // 1) 顶层 configs 中无 group 归属的项
-                for item in s_ref.schema.configs.iter().filter(|i| i.group.is_none()) {
-                    render_item(
-                        ui,
-                        &mut s_ref.state,
-                        &mut s_ref.undo_stack,
-                        item,
-                        self.label_color_fallback,
-                        s_ref.item_views.get(&item.key),
-                    );
-                    render_post_divider(ui, item);
-                }
+                // source-order 渲染:parse 阶段从 raw 文本扫描顶层 configs /
+                // groups 的相对出现顺序,渲染按此顺序交错.仅当 `section_order`
+                // 被设置(从 raw 文件解析得到)时走新路径;`None` 时走既有
+                // legacy 3 阶段(原代码逐位搬过来),保证 default_schema() 与
+                // 程序构造的 schema 行为不变.
+                if let Some(section_order) = s_ref.schema.section_order.as_ref() {
+                    for sec in section_order {
+                        match sec {
+                            SectionKind::Config(key) => {
+                                let Some(item) = s_ref
+                                    .schema
+                                    .configs
+                                    .iter()
+                                    .find(|i| i.key == *key)
+                                else {
+                                    info!(
+                                        "section_order 跳过缺失的顶层 config:key={key}"
+                                    );
+                                    continue;
+                                };
+                                // 顶层 configs 中 group=Some 但 key 不在 group.items
+                                // 的项(orphan)在 source 位置渲染;同 key 已在
+                                // group.items 内的项在 parse 阶段已被 dedup,不会
+                                // 出现在 section_order 中.
+                                render_item(
+                                    ui,
+                                    &mut s_ref.state,
+                                    &mut s_ref.undo_stack,
+                                    item,
+                                    self.label_color_fallback,
+                                    s_ref.item_views.get(&item.key),
+                                );
+                                render_post_divider(ui, item);
+                            }
+                            SectionKind::Group(key) => {
+                                let Some(g) = s_ref
+                                    .schema
+                                    .groups
+                                    .as_ref()
+                                    .and_then(|gs| gs.iter().find(|g| g.key == *key))
+                                else {
+                                    info!(
+                                        "section_order 跳过缺失的 group:key={key}"
+                                    );
+                                    continue;
+                                };
+                                render_group(
+                                    ui,
+                                    &mut s_ref.state,
+                                    &mut s_ref.undo_stack,
+                                    g,
+                                    &s_ref.item_views,
+                                    self.label_color_fallback,
+                                    s_ref.group_views.get(&g.key),
+                                );
+                            }
+                        }
+                    }
+                } else {
+                    // Legacy 3 阶段:从 v0.5.0 行为逐位搬过来,作为 fallback.
+                    // 仅在 section_order 为 None(default_schema / 程序构造 /
+                    // raw 解析失败)时执行.
 
-                // 2) groups(按数组顺序)
-                if let Some(groups) = s_ref.schema.groups.as_ref() {
-                    for g in groups {
-                        render_group(
+                    // 1) 顶层 configs 中无 group 归属的项
+                    for item in s_ref.schema.configs.iter().filter(|i| i.group.is_none()) {
+                        render_item(
                             ui,
                             &mut s_ref.state,
                             &mut s_ref.undo_stack,
-                            g,
-                            &s_ref.item_views,
+                            item,
                             self.label_color_fallback,
-                            s_ref.group_views.get(&g.key),
+                            s_ref.item_views.get(&item.key),
                         );
+                        render_post_divider(ui, item);
                     }
-                }
 
-                // 3) 顶层 configs 中带 group 字段但未在任何 group.items 出现的项:
-                //    作为该 group 的"末尾补充项"渲染,保持 schema 文件声明顺序.
-                //    当前实现仅按文件顺序追加到所有 group 之后;若用户用 group 字段
-                //    想精确控制位置,推荐把项直接放进 group.items.
-                let orphan_grouped: Vec<&crate::schema::ConfigItem> = s_ref
-                    .schema
-                    .configs
-                    .iter()
-                    .filter(|i| i.group.is_some())
-                    .filter(|i| !grouped_keys.contains(i.key.as_str()))
-                    .collect();
-                for item in orphan_grouped {
-                    // 用一个"无容器"的标记渲染(调用方不会复用 orphan 的样式,但
-                    // item 自身的 preset/style 仍生效).
-                    render_item(
-                        ui,
-                        &mut s_ref.state,
-                        &mut s_ref.undo_stack,
-                        item,
-                        self.label_color_fallback,
-                        s_ref.item_views.get(&item.key),
-                    );
-                    render_post_divider(ui, item);
+                    // 2) groups(按数组顺序)
+                    if let Some(groups) = s_ref.schema.groups.as_ref() {
+                        for g in groups {
+                            render_group(
+                                ui,
+                                &mut s_ref.state,
+                                &mut s_ref.undo_stack,
+                                g,
+                                &s_ref.item_views,
+                                self.label_color_fallback,
+                                s_ref.group_views.get(&g.key),
+                            );
+                        }
+                    }
+
+                    // 3) 顶层 configs 中带 group 字段但未在任何 group.items 出现的项:
+                    //    作为该 group 的"末尾补充项"渲染,保持 schema 文件声明顺序.
+                    //    当前实现仅按文件顺序追加到所有 group 之后;若用户用 group 字段
+                    //    想精确控制位置,推荐把项直接放进 group.items.
+                    let orphan_grouped: Vec<&crate::schema::ConfigItem> = s_ref
+                        .schema
+                        .configs
+                        .iter()
+                        .filter(|i| i.group.is_some())
+                        .filter(|i| !grouped_keys.contains(i.key.as_str()))
+                        .collect();
+                    for item in orphan_grouped {
+                        // 用一个"无容器"的标记渲染(调用方不会复用 orphan 的样式,但
+                        // item 自身的 preset/style 仍生效).
+                        render_item(
+                            ui,
+                            &mut s_ref.state,
+                            &mut s_ref.undo_stack,
+                            item,
+                            self.label_color_fallback,
+                            s_ref.item_views.get(&item.key),
+                        );
+                        render_post_divider(ui, item);
+                    }
                 }
             }
             if s_ref.state.is_dirty() {
