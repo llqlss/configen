@@ -205,6 +205,10 @@ pub fn parse_schema_with_warnings(
             return (default_schema(), vec![warning]);
         }
     }
+    // 解析成功后,从 raw 文本扫描顶层 configs / groups 数组的相对出现顺序,
+    // 渲染时按此顺序交错渲染(orphan 不再单独后置).`#[serde(skip)]` 字段,
+    // 不影响序列化输出.失败 / 不可解析 → None → render 走 legacy fallback.
+    schema.section_order = compute_section_order(&schema, raw, format);
     let warnings = output_format_warning
         .take()
         .map(|detail| SchemaLoadWarning {
@@ -290,5 +294,184 @@ fn warn_group_field_misuse(
                 }
             }
         }
+    }
+}
+
+/// 从 raw 文本扫描顶层 `configs` / `groups` 数组的相对出现顺序,作为
+/// `ConfigSchema::section_order` 的值.
+///
+/// - **TOML**:`toml::Value::Table`(内部 indexmap-like,iteration order
+///   与文件次序一致)+ `as_array()` 返回的 `Vec` 自然保留文档顺序.
+/// - **JSON**:`serde_json::Value::Object`(`preserve_order` feature 已开).
+/// - raw 解析失败 / raw 不含 `configs` / `groups` 任一 → `None`,渲染走
+///   legacy 3 阶段 fallback.
+///
+/// 同 key 同时出现在顶层 `configs` 与某 `group.items` 时,`SectionKind::Config`
+/// 被丢弃 —— group.items 赢;与既有 `all_items()` 阶段 1→2 的优先级对齐.
+fn compute_section_order(
+    schema: &ConfigSchema,
+    raw: &str,
+    format: crate::io::ConfigenFormat,
+) -> Option<SectionOrder> {
+    use std::collections::HashSet;
+
+    // 持有 owned String 的中间表示;`serde_json::Value` / `toml::Value` 是
+    // owned tree,key 字段是 String,直接 clone 出 owned key 即可.
+    enum Raw {
+        ConfigItem(String),
+        Group(String),
+    }
+
+    let raws: Vec<Raw> = match format {
+        crate::io::ConfigenFormat::Json => {
+            let v: serde_json::Value = serde_json::from_str(raw).ok()?;
+            let obj = v.as_object()?;
+            let mut out = Vec::new();
+            for (k, val) in obj {
+                match (k.as_str(), val.as_array()) {
+                    ("configs", Some(arr)) => {
+                        for entry in arr {
+                            if let Some(key) = entry.get("key").and_then(|x| x.as_str()) {
+                                out.push(Raw::ConfigItem(key.to_string()));
+                            }
+                        }
+                    }
+                    ("groups", Some(arr)) => {
+                        for entry in arr {
+                            if let Some(key) = entry.get("key").and_then(|x| x.as_str()) {
+                                out.push(Raw::Group(key.to_string()));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            out
+        }
+        crate::io::ConfigenFormat::Toml => {
+            let v: toml::Value = toml::from_str(raw).ok()?;
+            let tbl = v.as_table()?;
+            let mut out = Vec::new();
+            for (k, val) in tbl {
+                match (k.as_str(), val.as_array()) {
+                    ("configs", Some(arr)) => {
+                        for entry in arr {
+                            if let Some(t) = entry.as_table()
+                                && let Some(key) = t.get("key").and_then(|x| x.as_str())
+                            {
+                                out.push(Raw::ConfigItem(key.to_string()));
+                            }
+                        }
+                    }
+                    ("groups", Some(arr)) => {
+                        for entry in arr {
+                            if let Some(t) = entry.as_table()
+                                && let Some(key) = t.get("key").and_then(|x| x.as_str())
+                            {
+                                out.push(Raw::Group(key.to_string()));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            out
+        }
+    };
+
+    if raws.is_empty() {
+        return None;
+    }
+
+    // group.items 已声明的 key → 与顶层 configs 同 key 时 group 版本赢.
+    let group_item_keys: HashSet<String> = schema
+        .groups
+        .as_ref()
+        .map(|gs| {
+            gs.iter()
+                .flat_map(|g| g.items.iter().map(|i| i.key.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut order: SectionOrder = Vec::with_capacity(raws.len());
+    for r in raws {
+        match r {
+            Raw::ConfigItem(key) => {
+                let exists_top = schema.configs.iter().any(|i| i.key == key);
+                if !exists_top {
+                    continue;
+                }
+                if group_item_keys.contains(&key) {
+                    info!(
+                        "section_order 跳过顶层 configs 条目:key={key} 已在 group.items 内声明,group 版本优先"
+                    );
+                    continue;
+                }
+                order.push(SectionKind::Config(key));
+            }
+            Raw::Group(key) => {
+                let exists_group = schema
+                    .groups
+                    .as_ref()
+                    .map(|gs| gs.iter().any(|g| g.key == key))
+                    .unwrap_or(false);
+                if !exists_group {
+                    continue;
+                }
+                order.push(SectionKind::Group(key));
+            }
+        }
+    }
+
+    if order.is_empty() {
+        None
+    } else {
+        Some(order)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compute_section_order_corrupt_raw_returns_none() {
+        // 坏 raw → parse 失败 → 走 default_schema() fallback,section_order 为 None.
+        let raw = "this is not toml {{";
+        let (schema, _warn) = parse_schema_with_warnings(raw, None);
+        assert!(schema.section_order.is_none());
+    }
+
+    #[test]
+    fn compute_section_order_preserves_toml_array_of_tables_order() {
+        // 顶层 [[groups]] g1, [[configs]] c1, [[groups]] g2 → 期望源序保留.
+        let raw = r#"
+[[groups]]
+key = "g1"
+label = "G1"
+items = []
+
+[[configs]]
+key = "c1"
+label = "C1"
+type = "boolean"
+default = false
+
+[[groups]]
+key = "g2"
+label = "G2"
+items = []
+"#;
+        let (schema, _warn) =
+            parse_schema_with_warnings(raw, Some(std::path::Path::new("s.toml")));
+        let order = schema
+            .section_order
+            .as_ref()
+            .expect("toml 应得到 section_order");
+        assert_eq!(order.len(), 3);
+        assert!(matches!(&order[0], SectionKind::Group(k) if k == "g1"));
+        assert!(matches!(&order[1], SectionKind::Group(k) if k == "g2"));
+        assert!(matches!(&order[2], SectionKind::Config(k) if k == "c1"));
     }
 }
