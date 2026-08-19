@@ -3841,3 +3841,144 @@ items = [
     assert_eq!(groups[0].items.len(), 1);
     assert_eq!(groups[0].items[0].key, "g1.x");
 }
+
+// =============================================================================
+// section_order:解析阶段从 raw 文本扫描顶层 configs / groups 相对出现顺序
+// =============================================================================
+
+#[test]
+fn section_order_populated_for_toml_with_groups_before_configs() {
+    // 模拟用户的实际痛点例:experimental_block group 在前,enable_experimental
+    // config 在后 —— 期望 section_order 还原源序.
+    let toml_src = r#"
+[[groups]]
+key = "experimental_block"
+label = "实验性功能区"
+items = [
+  { key = "experimental_block.timeout_ms", label = "超时", type = "integer", default = 5000 }
+]
+
+[[configs]]
+key = "enable_experimental"
+label = "启用实验性功能"
+type = "boolean"
+default = false
+"#;
+    let (schema, _warn) =
+        parse_schema_with_warnings(toml_src, Some(std::path::Path::new("s.toml")));
+    let order = schema
+        .section_order
+        .as_ref()
+        .expect("toml 应得到 section_order");
+    assert_eq!(order.len(), 2);
+    assert!(matches!(&order[0], SectionKind::Group(k) if k == "experimental_block"));
+    assert!(matches!(&order[1], SectionKind::Config(k) if k == "enable_experimental"));
+}
+
+#[test]
+fn section_order_populated_for_json_with_groups_before_configs() {
+    // JSON 顶层 object key 顺序由 preserve_order 保留.
+    let json_raw = r#"{
+        "groups": [
+            {"key": "g1", "label": "G1", "items": []}
+        ],
+        "configs": [
+            {"key": "c1", "label": "C1", "type": "boolean", "default": false}
+        ]
+    }"#;
+    let (schema, _warn) = parse_schema_with_warnings(json_raw, None);
+    let order = schema
+        .section_order
+        .as_ref()
+        .expect("json 应得到 section_order");
+    assert_eq!(order.len(), 2);
+    assert!(matches!(order[0], SectionKind::Group(ref k) if k == "g1"));
+    assert!(matches!(order[1], SectionKind::Config(ref k) if k == "c1"));
+}
+
+#[test]
+fn section_order_none_for_default_schema() {
+    // default_schema() 不走 parse,必须保留 None 让渲染走 legacy 3 阶段.
+    let s = default_schema();
+    assert!(s.section_order.is_none());
+}
+
+#[test]
+fn section_order_dedup_drops_top_config_when_key_in_group_items() {
+    // 顶层 configs 有 key="x" 同时 group.items 也有 key="x":
+    // group.items 赢,SectionKind::Config("x") 被丢弃.
+    let toml_src = r#"
+[[groups]]
+key = "g1"
+label = "G1"
+items = [
+  { key = "x", label = "X-in-group", type = "string", default = "from-group" }
+]
+
+[[configs]]
+key = "x"
+label = "X-top"
+type = "string"
+default = "from-top"
+"#;
+    let (schema, _warn) =
+        parse_schema_with_warnings(toml_src, Some(std::path::Path::new("s.toml")));
+    let order = schema
+        .section_order
+        .as_ref()
+        .expect("toml 应得到 section_order");
+    // 不应含 SectionKind::Config("x"),只含 SectionKind::Group("g1")
+    assert_eq!(order.len(), 1);
+    assert!(matches!(&order[0], SectionKind::Group(k) if k == "g1"));
+    // 反向断言:确实没有 SectionKind::Config("x")
+    assert!(!order
+        .iter()
+        .any(|s| matches!(s, SectionKind::Config(k) if k == "x")));
+}
+
+#[test]
+fn section_order_drops_keys_dropped_by_validate_item() {
+    // 顶层 config 通过 serde 但被 validate_item 拒绝(min > max):
+    // 该 item 被 drop → section_order 不应再引用该 key.
+    let toml_src = r#"
+[[configs]]
+key = "valid_a"
+label = "A"
+type = "boolean"
+default = false
+
+[[configs]]
+key = "bad_range"
+label = "B"
+type = "integer"
+default = 5
+min = 100
+max = 10
+# min > max → validate_item 拒绝 → drop
+
+[[groups]]
+key = "g1"
+label = "G1"
+items = []
+"#;
+    let (schema, _warn) =
+        parse_schema_with_warnings(toml_src, Some(std::path::Path::new("s.toml")));
+    assert_eq!(schema.configs.len(), 1);
+    assert_eq!(schema.configs[0].key, "valid_a");
+    let order = schema
+        .section_order
+        .as_ref()
+        .expect("toml 应得到 section_order");
+    assert_eq!(order.len(), 2);
+    assert!(matches!(&order[0], SectionKind::Config(k) if k == "valid_a"));
+    assert!(matches!(&order[1], SectionKind::Group(k) if k == "g1"));
+}
+
+#[test]
+fn section_order_empty_returns_none() {
+    // raw 完全不含 configs / groups 顶层 key → None(空 schema 无意义走
+    // source order;渲染走 legacy fallback 即可).
+    let raw = r#"{"title": "Empty"}"#;
+    let (schema, _warn) = parse_schema_with_warnings(raw, None);
+    assert!(schema.section_order.is_none());
+}
