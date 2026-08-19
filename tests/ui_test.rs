@@ -2326,6 +2326,114 @@ fn render_item_hidden_flag_overrides_show_when() {
 }
 
 // ============================================================================
+// group 级别 hidden / show_when 渲染测试(与 ConfigItem 语义对称)
+// ============================================================================
+
+/// 走一次 egui 渲染一个 group.与 [`render_one_frame`] 类似,
+/// 但 `render_group` 签名多 `item_views` / `label_color_fallback` / `view` 三参,
+/// 这里给空 / None 即可触发 visibility 短路逻辑.
+fn render_one_group_frame(
+    group: &configen::schema::ConfigGroup,
+    state: &mut configen::state::AppState,
+    undo: &mut configen::state::UndoStack,
+) {
+    let ctx = egui::Context::default();
+    ctx.set_fonts(egui::FontDefinitions::empty());
+    let item_views: std::collections::HashMap<String, configen::schema::ItemResolvedView> =
+        std::collections::HashMap::new();
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        configen::ui::render_group(
+            ui,
+            state,
+            undo,
+            group,
+            &item_views,
+            None,
+            None,
+        );
+    });
+}
+
+#[test]
+fn render_group_hidden_by_show_when_does_not_panic() {
+    use configen::schema::{ShowWhenClause, ConfigGroup, ShowWhenSpec};
+    let mut group = ConfigGroup::new(
+        "g1",
+        "G",
+        vec![ConfigItem::new(
+            "g1.x",
+            "GX",
+            ConfigType::Boolean,
+            serde_json::json!(true),
+        )],
+    );
+    group.show_when = Some(ShowWhenSpec::Single(ShowWhenClause {
+        key: "enabled".into(),
+        equals: serde_json::json!(true),
+    }));
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        spacing_scale: None,
+        motion: None,
+        configs: vec![],
+        groups: Some(vec![group.clone()]),
+        font: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    // enabled=false → show_when 不满足 → group 整组跳过,item 不该被遍历.
+    state
+        .values
+        .insert("enabled".into(), serde_json::json!(false));
+    let mut undo = configen::state::UndoStack::new();
+    render_one_group_frame(&group, &mut state, &mut undo);
+}
+
+#[test]
+fn render_group_visible_when_show_when_satisfied() {
+    use configen::schema::{ShowWhenClause, ConfigGroup, ShowWhenSpec};
+    let mut group = ConfigGroup::new(
+        "g1",
+        "G",
+        vec![ConfigItem::new(
+            "g1.x",
+            "GX",
+            ConfigType::Boolean,
+            serde_json::json!(true),
+        )],
+    );
+    group.show_when = Some(ShowWhenSpec::Single(ShowWhenClause {
+        key: "enabled".into(),
+        equals: serde_json::json!(true),
+    }));
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        spacing_scale: None,
+        motion: None,
+        configs: vec![],
+        groups: Some(vec![group.clone()]),
+        font: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    state
+        .values
+        .insert("enabled".into(), serde_json::json!(true));
+    let mut undo = configen::state::UndoStack::new();
+    render_one_group_frame(&group, &mut state, &mut undo);
+}
+
+// ============================================================================
 // v0.0.14 number_widget 渲染测试
 // ============================================================================
 
