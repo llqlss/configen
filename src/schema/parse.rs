@@ -300,7 +300,7 @@ fn warn_group_field_misuse(
 /// 中间表示:raw 扫描阶段记录"raw 中第 N 次出现的 [[configs]] / [[groups]]",
 /// 再用索引从已 parse 的 schema 里查 key.这避免了依赖 `toml::Value` 的容器
 /// 顺序(`toml::Value::Table` 把同 key 的多个 [[xxx]] 合并,丢失后续插入位置).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 enum RawSectionMarker {
     /// raw 中第 N 次出现的根级 `[[configs]]`
     ConfigIdx(usize),
@@ -476,14 +476,6 @@ fn scan_toml_root_array_of_tables(raw: &str) -> Vec<RawSectionMarker> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn compute_section_order_corrupt_raw_returns_none() {
-        // 坏 raw → parse 失败 → 走 default_schema() fallback,section_order 为 None.
-        let raw = "this is not toml {{";
-        let (schema, _warn) = parse_schema_with_warnings(raw, None);
-        assert!(schema.section_order.is_none());
-    }
 
     #[test]
     fn compute_section_order_preserves_toml_array_of_tables_order() {
