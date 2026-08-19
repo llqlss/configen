@@ -1125,6 +1125,8 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 | `description` | 否 | `null` | string |
 | `default_open` | 否 | `true` | bool |
 | `collapsible` | 否 | `true` | bool |
+| `hidden` | 否 | `false` | bool |
+| **`show_when`**(本次新增) | 否 | `null` | 单条件 `{key,equals}` 或 复合 `{all:[...]}` / `{any:[...]}` |
 | `items` | 否 | `[]` | ConfigItem array |
 | **`empty_message`**(v0.0.11 新增) | 否 | `null` | string(空组时显示的占位提示) |
 | `background` / `border_*` / `radius` / `padding` / `margin` / `width` / `preset` / `accent` / `accent_width` | 否 | `null` | 同 ConfigItem 同名字段 |
@@ -1772,6 +1774,31 @@ UI 会回到内置默认并弹告警.
 - `equals` 支持任意 JSON 值(`bool` / `number` / `string` / `null` / `array` / `object`).
 - 比较用 `serde_json::Value::eq`:**严格匹配**,不做隐式转换.
 - `state` 中不存在的 key 视为 JSON `Null`;只有当 `equals` 也是 `null` 时匹配.
+
+### 25.5 Group 级别的 `show_when`
+
+`ConfigGroup` 也支持 `show_when` / `hidden`,**与 `ConfigItem` 完全同义**:
+
+- `hidden = true` → 整组永远不渲染
+- `hidden = false` + `show_when` 不满足 → 整组不渲染(header / accent / `description` / items / `empty_message` 全部跳过)
+- `hidden = false` + `show_when` 满足 → 正常渲染
+
+组内 item 的 `show_when` 与 group 的 `show_when` 各自独立判断:即使 group 显示,内部 item 仍按各自条件决定;group 隐藏时 item 不会被遍历到。
+
+```toml
+[[groups]]
+key = "experimental"
+label = "实验性功能"
+show_when = { key = "enable_experimental", equals = true }
+
+[[groups.items]]
+key = "experimental.timeout_ms"
+label = "超时"
+type = "integer"
+default = 5000
+```
+
+state 中各 item 的值与 group 是否显示无关,output 仍写入全部 item。group 顶层误用 item 专属字段(如 `divider` / `format` / `number_widget` / `type`)时,解析日志会发 `info!` 警告,提示该字段只对 ConfigItem 生效。
 
 ---
 

@@ -544,8 +544,11 @@ divider_color = "#E69500"
 # group 是可折叠的容器:可设置标题 / 描述 / 默认展开 / 容器样式 / 左侧色条.
 # group.items 是一个 ConfigItem 数组;group 内部按 items 顺序渲染.
 # group 容器本身支持的样式字段与 ConfigItem 完全同义(background / border_* /
-# radius / padding / margin / accent / preset 等),其他 ConfigItem 专属字段
-# (如 number_widget / choices_style / show_when)对 group 无效.
+# radius / padding / margin / accent / preset 等);visibility 类字段 hidden /
+# show_when 也对 group 生效,语义与 ConfigItem 完全一致(整体跳过整组 vs
+# 逐项判断).
+# 仍有部分 ConfigItem 专属字段(如 type / default / divider / number_widget /
+# choices_style 等)对 group 无效,误用会在解析日志中发 info! 警告.
 #
 # ─────────────────── 顺序与归属 ───────────────────
 # group 的渲染顺序由顶层 groups 数组顺序决定;group 内的 ConfigItem 按 items 顺序渲染.
@@ -561,6 +564,8 @@ divider_color = "#E69500"
 #   * description      :标题下方的描述(折叠时仍可见)
 #   * default_open     :缺省 true
 #   * collapsible      :缺省 true;false = 永远展开(类似一个 section)
+#   * hidden           :缺省 false;true = 永远不渲染整组
+#   * show_when        :与 ConfigItem 同义;不满足时整组跳过
 #   * background       :容器卡片背景色
 #   * border_color / border_width :容器边框色 / 宽度
 #   * radius           :容器圆角
@@ -637,7 +642,40 @@ label = "校验证书"
 type = "boolean"
 default = true
 
-# ---- 3.3 experimental :空 group + 占位提示 ----------------------------------
+# ---- 3.3 experimental_block :整组条件隐藏(show_when 控制 group 整体可见)----
+# 演示:group.show_when 让"父开关"控制整组可见性 — header / accent / items
+# 全部一起跳过,不只是组内 item 单独判断.
+# 父开关 enable_experimental 位于顶层 [[configs]] 节(下方 3.4).
+#   * show_when :与 ConfigItem 同义;不满足时整组容器不绘制、不占布局
+[[groups]]
+key = "experimental_block"
+label = "实验性功能区(整组条件隐藏)"
+description = "由 enable_experimental 全局开关控制整组可见"
+default_open = true
+collapsible = true
+show_when = { key = "enable_experimental", equals = true }
+
+[[groups.items]]
+key = "experimental_block.timeout_ms"
+label = "请求超时"
+type = "integer"
+default = 5000
+
+[[groups.items]]
+key = "experimental_block.retries"
+label = "重试次数"
+type = "integer"
+default = 3
+
+# ---- 3.4 enable_experimental :实验性功能总开关(作为 3.3 的父字段)-----------
+[[configs]]
+key = "enable_experimental"
+label = "启用实验性功能"
+type = "boolean"
+default = false
+description = "开启后显示上方的 实验性功能区 整组."
+
+# ---- 3.5 experimental :空 group + 占位提示 ----------------------------------
 # 演示:empty_message 在 items = [] 时展示占位提示;
 #      collapsible = false 让该组永远展开(类似一个 section),
 #      即使用户没 items 也能看到 "该模块暂无配置项" 提示.
