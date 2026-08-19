@@ -205,6 +205,12 @@ hide_tab_bar = false
 # string_enum 专属:
 #   * options           :候选值数组(非空、无重复)
 #   * choices_style     :"radio" / "segmented" / "dropdown" (默认 dropdown)
+#   * option_values     :(可选)label → value 的映射表.
+#                        写 output 时用 value(可任意 JSON scalar)替代 label;
+#                        keys 必须与 options 严格相等(校验阶段拦截 drift).
+#                        例:`option_values = { 灰色 = 1, 蓝色 = 4, 绿色 = 3 }`
+#                        → UI 仍显示 "灰色/蓝色/绿色",但落盘为 1/4/3(数字).
+#                        不写此字段时,label 即落盘值(旧行为).
 #
 # 字段命令按钮(仅 field 上有,group 容器上没有):
 #   * actions_align     :"left" / "right" — actions 按钮的水平位置

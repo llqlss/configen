@@ -523,6 +523,7 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 | `type` | string | 是 | 控件类型 |
 | `default` | JSON value | 是 | 默认值,类型必须匹配 `type` |
 | `options` | string array | `string_enum` 必填 | 枚举候选项,必须非空且无重复 |
+| `option_values` | JSON object | 否 | `string_enum` 可选:label → 落盘值的映射表,keys 须与 `options` 严格相等;value 可为任意 JSON scalar |
 | `size` / `color` | number / string | 否 | label 和控件字号 / 颜色 |
 | `text_width` / `multiline_rows` | number / integer | 否 | string 编辑器宽度 / 多行行数 |
 | `actions` | array | 否 | 字段旁的命令按钮列表,适用所有字段类型 |
@@ -549,7 +550,7 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 | `type` | `default` 类型 | UI 控件 | 额外要求 |
 |---|---|---|---|
 | `boolean` | boolean | Checkbox | 无 |
-| `string_enum` | string | ComboBox | `default` 必须在 `options` 中 |
+| `string_enum` | string | ComboBox | `default` 必须在 `options` 中;设 `option_values` 后落盘值改为映射 scalar |
 | `integer` | integer | DragValue | 必须可表示为 i64 |
 | `number` | finite number | DragValue | 不接受 NaN / Infinity |
 | `string` | string | TextEdit | 可配置宽度和多行行数 |
@@ -570,6 +571,23 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
   "color": "#4A90E2"
 }
 ```
+
+`string_enum` 可选 `option_values` 字段,把 UI 标签映射到写入 output 的实际值(可任意 JSON scalar).
+keys 必须与 `options` 严格相等:
+
+```json
+{
+  "key": "part_number.color",
+  "label": "料号颜色",
+  "type": "string_enum",
+  "default": "灰色",
+  "options": ["灰色", "蓝色", "绿色"],
+  "option_values": { "灰色": 1, "蓝色": 4, "绿色": 3 }
+}
+```
+
+UI 仍显示 "灰色 / 蓝色 / 绿色" 三个选项,选中后写入 output 的实际是 `1` / `4` / `3`(数字),
+适合与下游脚本按数字约定对齐.不写 `option_values` 时与历史行为一致:label 即落盘值.
 
 `color` 支持 `#RGB` / `#RRGGBB` / 无 `#` 的 hex,以及以下名称:
 

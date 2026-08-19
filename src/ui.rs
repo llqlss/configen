@@ -1060,8 +1060,17 @@ fn attach_reset_menu(
     undo_stack: &mut UndoStack,
     item: &ConfigItem,
 ) {
-    let current = state.get(&item.key);
-    let is_default = current.map(|v| v == &item.default).unwrap_or(false);
+    // option_values 存在时,stored value 是 mapped scalar (数字/布尔/...),
+    // item.default 仍是 label 字符串;两者类型不同不能直接 == 比较.
+    // 反查 stored value 的 label 再与 default label 对比,语义一致.
+    let is_default = if item.option_values.is_some() {
+        let stored_label = state
+            .get(&item.key)
+            .and_then(|v| item.resolve_label_for_value(v));
+        stored_label.as_deref() == item.default.as_str()
+    } else {
+        state.get(&item.key).map(|v| v == &item.default).unwrap_or(false)
+    };
     if is_default {
         return;
     }
@@ -1069,7 +1078,10 @@ fn attach_reset_menu(
     let menu_id = resp.id.with("__configen_reset_menu");
     egui::Popup::context_menu(resp).id(menu_id).show(|ui| {
         if ui.button("重置为默认").clicked() {
-            state.set_with_undo(undo_stack, &item.key, item.default.clone());
+            // 必须走 resolve_value_for_label,否则 option_values 场景下会写入
+            // label 字符串而非 mapped value,落盘类型与 schema 声明不一致.
+            let label = item.default.as_str().unwrap_or("");
+            state.set_with_undo(undo_stack, &item.key, item.resolve_value_for_label(label));
         }
     });
 }
@@ -1105,11 +1117,22 @@ fn render_enum(
     view: Option<&crate::schema::ItemResolvedView>,
 ) {
     let options = item.options.clone().unwrap_or_default();
-    let prev = state
-        .get(&item.key)
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
+    // 反查路径:有 option_values → 从存储的 value 反查对应 label;
+    // 无 option_values → 沿用旧行为(存储的字符串即 label,缺省 "").
+    let prev = if item.option_values.is_some() {
+        match state.get(&item.key) {
+            Some(v) => item
+                .resolve_label_for_value(v)
+                .unwrap_or_else(|| item.default.as_str().unwrap_or("").to_string()),
+            None => item.default.as_str().unwrap_or("").to_string(),
+        }
+    } else {
+        state
+            .get(&item.key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
     let mut cur = prev.clone();
 
     labelled_with_key(ui, item, label_color_fallback);
@@ -1134,7 +1157,7 @@ fn render_enum(
                     }
                 });
             if cur != prev {
-                state.set_with_undo(undo_stack, &item.key, Value::String(cur));
+                state.set_with_undo(undo_stack, &item.key, item.resolve_value_for_label(&cur));
             }
             attach_reset_menu(&resp.response, state, undo_stack, item);
         }
@@ -1149,7 +1172,7 @@ fn render_enum(
                 }
             });
             if cur != prev {
-                state.set_with_undo(undo_stack, &item.key, Value::String(cur));
+                state.set_with_undo(undo_stack, &item.key, item.resolve_value_for_label(&cur));
             }
             attach_reset_menu(&resp.response, state, undo_stack, item);
         }
@@ -1163,7 +1186,7 @@ fn render_enum(
                 }
             });
             if cur != prev {
-                state.set_with_undo(undo_stack, &item.key, Value::String(cur));
+                state.set_with_undo(undo_stack, &item.key, item.resolve_value_for_label(&cur));
             }
             attach_reset_menu(&resp.response, state, undo_stack, item);
         }

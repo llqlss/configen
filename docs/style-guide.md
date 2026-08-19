@@ -1114,6 +1114,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 | `type` | 是 | — | `boolean` / `string_enum` / `number` / `integer` / `string` |
 | `default` | 是 | — | JSON 值(匹配 type) |
 | `options` | `string_enum` 必填 | `null` | string array(非空且无重复) |
+| `option_values` | 否 | `null` | `string_enum` 可选:label → value 的 inline table;keys 须与 `options` 严格相等;value 可为任意 JSON scalar(number/string/bool/null) |
 | `size` | 否 | `null` | number(pt) |
 | `color` | 否 | `null` | hex / named color |
 | `text_width` | 否 | `null` | number(像素) |
@@ -1392,6 +1393,42 @@ UI 会回到内置默认并弹告警.
 - 选项数 2-4: `radio` 或 `segmented` 全展示更直观
 - 选项数 5-10: `dropdown` 节省空间
 - 选项数 > 10: `dropdown` 是唯一合理选择
+
+### 14.3 选项映射(`option_values`)
+
+`string_enum` 默认把 UI 标签直接写入 output.当 label 是人可读文本(如 "灰色")但下游消费者需要
+机器可读值(如数字 1)时,用 `option_values` 建立 label → value 的映射:
+
+```json
+{
+  "key": "part_number.color",
+  "label": "料号颜色",
+  "type": "string_enum",
+  "default": "灰色",
+  "options": ["灰色", "蓝色", "绿色"],
+  "option_values": { "灰色": 1, "蓝色": 4, "绿色": 3 },
+  "choices_style": "segmented"
+}
+```
+
+**语义**:
+- UI 仍渲染 `options` 中的 label("灰色 / 蓝色 / 绿色"),用户感知不到映射存在
+- 落盘到 output 文件的是 `option_values[label]`(数字 1 / 4 / 3)
+- 重启加载时,反查 `option_values` 把数字映回 label,UI 仍正确显示选中状态
+- 右键"重置为默认"会把 default label 转成对应 mapped value 后写入
+
+**约束**:
+- `option_values` 的 keys 必须与 `options` 严格相等(校验阶段拦截 drift,不允许缺失或多出 key)
+- value 类型可为任意 JSON scalar:number / string / bool / null
+- 不写 `option_values` 时完全不影响行为(向后兼容)
+
+**适用场景**:
+- 下游脚本按数字约定对齐(如 SN 解析器期望颜色字段为 `1`/`4`/`3`)
+- 老 schema 已用汉字/英文作为 enum 值,新接入方要求数字
+- 同一枚举在 UI 与 API 之间语义不同(避免破坏既有 schema)
+
+**与 `default` 的关系**:`default` 始终是 label 字符串(如 `"灰色"`),不能直接写为 mapped value(如 `1`),
+否则会被 TypeMismatch 拒绝.落盘时通过 `effective_default_value()` 自动转换.
 
 ---
 
