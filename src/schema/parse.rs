@@ -8,6 +8,29 @@ use std::path::PathBuf;
 #[allow(unused_imports)]
 use super::*; // parse 流程需要 schema 内的多个 helper (default_schema / validate_*)
 
+/// `ConfigGroup` 不识别但 `ConfigItem` 识别的字段.出现在 `[[groups]]` 顶层时
+/// 视为误用,解析阶段发 `info!` 警告.`ConfigItem` 增删字段时同步维护此列表.
+///
+/// 注意:`hidden` / `show_when` 也对 group 生效,不算误用 — 故不在此列表.
+const GROUP_MISUSE_FIELDS: &[&str] = &[
+    // widget / 控件类型
+    "type", "default", "options", "format", "number_widget", "choices_style",
+    // 验证
+    "min", "max", "step", "pattern", "placeholder",
+    // 布局
+    "divider", "divider_style", "divider_width", "divider_color",
+    // 交互
+    "tooltip", "disabled", "multiline_label", "multiline_rows",
+    // label 装饰
+    "prefix", "prefix_color", "prefix_size", "suffix", "suffix_color", "suffix_size",
+    "description_color", "description_size", "align", "text_width",
+    // 引用 — group 不需要
+    "group",
+    // actions / emphasis — item 专属
+    "actions", "actions_align", "emphasis", "hover_background", "hover_border_color",
+    "size", "color", "accent_position",
+];
+
 /// Schema 加载/解析过程中的告警(用于 UI 弹窗).
 ///
 /// 目前 UI 只在启动时弹"Parse"(整体 JSON 解析失败)这一类;
@@ -85,6 +108,9 @@ pub fn parse_schema_with_warnings(
             return (default_schema(), vec![warning]);
         }
     };
+    // 解析成功后再扫一遍 raw:group 顶层出现 item 专属字段时,发 info! 警告.
+    // 软警告不进 SchemaLoadWarning(后者会触发回退默认 schema,过重).
+    warn_group_field_misuse(raw, source_path, format);
     schema.window = Some(validate_window(schema.window));
     schema.output = validate_output(schema.output);
     let mut output_format_warning = schema.output.as_ref().and_then(output_format_path_warning);
@@ -196,4 +222,73 @@ pub fn deduplicate_keys(schema: &mut ConfigSchema) {
     use std::collections::HashSet;
     let mut seen: HashSet<String> = HashSet::new();
     schema.configs.retain(|item| seen.insert(item.key.clone()));
+}
+
+/// 软警告 pass:`[[groups]]` 顶层出现 item 专属字段时,`info!` 输出警告.
+///
+/// serde 默认会静默忽略 group 不识别的字段;不警告的话,schema 作者写出
+/// `show_when = { ... }` 后以为生效(历史上 group 上确实被忽略),排错成本高.
+/// 解析失败(raw 不合法)直接返回;不做兜底.
+fn warn_group_field_misuse(
+    raw: &str,
+    source_path: Option<&Path>,
+    format: crate::io::ConfigenFormat,
+) {
+    let misuse: std::collections::HashSet<&'static str> =
+        GROUP_MISUSE_FIELDS.iter().copied().collect();
+
+    let emit = |group_idx: usize, group_key: &str, bad: &[&str]| {
+        info!(
+            "schema group 顶层误用 item 专属字段: group={:?} (index {}) 字段={:?} \
+             (path={:?}); 这些字段只对 ConfigItem 生效,对 group 无效,请移到 items[] 内",
+            group_key, group_idx, bad, source_path
+        );
+    };
+
+    match format {
+        crate::io::ConfigenFormat::Json => {
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else {
+                return;
+            };
+            let Some(arr) = value.get("groups").and_then(|v| v.as_array()) else {
+                return;
+            };
+            for (idx, g_val) in arr.iter().enumerate() {
+                let Some(obj) = g_val.as_object() else { continue };
+                let group_key = obj
+                    .get("key")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("<unknown>");
+                let bad: Vec<&str> = obj
+                    .keys()
+                    .filter_map(|k| misuse.get(k.as_str()).copied())
+                    .collect();
+                if !bad.is_empty() {
+                    emit(idx, group_key, &bad);
+                }
+            }
+        }
+        crate::io::ConfigenFormat::Toml => {
+            let Ok(value) = toml::from_str::<toml::Value>(raw) else {
+                return;
+            };
+            let Some(arr) = value.get("groups").and_then(|v| v.as_array()) else {
+                return;
+            };
+            for (idx, g_val) in arr.iter().enumerate() {
+                let Some(obj) = g_val.as_table() else { continue };
+                let group_key = obj
+                    .get("key")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("<unknown>");
+                let bad: Vec<&str> = obj
+                    .keys()
+                    .filter_map(|k| misuse.get(k.as_str()).copied())
+                    .collect();
+                if !bad.is_empty() {
+                    emit(idx, group_key, &bad);
+                }
+            }
+        }
+    }
 }
