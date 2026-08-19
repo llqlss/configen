@@ -2137,13 +2137,7 @@ impl ConfigApp {
             hide_show_in_finder_button,
         ) = {
             let s = self.sessions.get(&id).expect("checked above");
-            let mut source_label = s.source.label();
-            // 在 schema 行末尾追加 (format: json|toml) 标签,让用户直接看到当前
-            // 生效的输出格式;缺省仍展示 json,便于确认.
-            if let Some(tag) = crate::schema::format_label(&s.schema) {
-                source_label.push(' ');
-                source_label.push_str(&tag);
-            }
+            let source_label = s.source.label();
             (
                 source_label,
                 match &s.output_path {
