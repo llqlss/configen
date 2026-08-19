@@ -59,6 +59,13 @@
       "width": "auto"
     },
     {
+      "key": "enable_experimental",
+      "label": "启用实验性功能",
+      "type": "boolean",
+      "default": false,
+      "description": "开启后显示下方的 实验性功能区 整组."
+    },
+    {
       "key": "log_level",
       "label": "日志级别",
       "type": "string_enum",
@@ -325,6 +332,28 @@
           "label": "校验证书",
           "type": "boolean",
           "default": true
+        }
+      ]
+    },
+    {
+      "key": "experimental_block",
+      "label": "实验性功能区(整组条件隐藏)",
+      "description": "由 enable_experimental 全局开关控制整组可见",
+      "default_open": true,
+      "collapsible": true,
+      "show_when": { "key": "enable_experimental", "equals": true },
+      "items": [
+        {
+          "key": "experimental_block.timeout_ms",
+          "label": "请求超时",
+          "type": "integer",
+          "default": 5000
+        },
+        {
+          "key": "experimental_block.retries",
+          "label": "重试次数",
+          "type": "integer",
+          "default": 3
         }
       ]
     },

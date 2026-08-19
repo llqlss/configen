@@ -7,7 +7,7 @@ fn default_schema_is_valid() {
     // 新样式字段(prefix/suffix color/size、description color/size、
     // divider_style/color/width、actions_align、accented preset).
     let s = default_schema();
-    assert_eq!(s.configs.len(), 15);
+    assert_eq!(s.configs.len(), 16);
     for item in &s.configs {
         assert!(validate_item(item).is_ok(), "项 {:?} 校验失败", item.key);
     }
@@ -2918,6 +2918,69 @@ fn is_visible_returns_true_when_show_when_is_none_and_not_hidden() {
     let item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true));
     let state = make_test_state(&[]);
     assert!(item.is_visible(&state));
+}
+
+// ============================================================================
+// group 级别 hidden / show_when 字段(与 ConfigItem 语义对称)
+// ============================================================================
+
+#[test]
+fn group_deserializes_hidden_field_with_default_false() {
+    let raw = r#"{"configs":[],"groups":[{"key":"g1","label":"G","items":[]}]}"#;
+    let s = parse_schema(raw);
+    let g = &s.groups.as_ref().expect("groups 应被解析")[0];
+    assert!(!g.hidden);
+    assert!(g.show_when.is_none());
+}
+
+#[test]
+fn group_deserializes_show_when_single_form() {
+    let raw = r#"{"configs":[],"groups":[{"key":"g1","label":"G","items":[],
+        "show_when":{"key":"parent","equals":true}}]}"#;
+    let s = parse_schema(raw);
+    let g = &s.groups.as_ref().expect("groups 应被解析")[0];
+    match g.show_when.as_ref().expect("show_when 应被反序列化") {
+        configen::schema::ShowWhenSpec::Single(c) => {
+            assert_eq!(c.key, "parent");
+            assert_eq!(c.equals, serde_json::json!(true));
+        }
+        _ => panic!("应是 Single 形态"),
+    }
+}
+
+#[test]
+fn group_is_visible_respects_hidden_true_overriding_show_when() {
+    use configen::schema::{ShowWhenClause, ShowWhenSpec};
+    let mut g = ConfigGroup::new("g1", "G", vec![]);
+    g.hidden = true;
+    g.show_when = Some(ShowWhenSpec::Single(ShowWhenClause {
+        key: "anything".into(),
+        equals: serde_json::json!(true),
+    }));
+    let state = make_test_state(&[("anything", serde_json::json!(true))]);
+    // hidden=true → 永远不可见,即使 show_when 满足.
+    assert!(!g.is_visible(&state));
+}
+
+#[test]
+fn group_is_visible_uses_show_when_when_not_hidden() {
+    use configen::schema::{ShowWhenClause, ShowWhenSpec};
+    let mut g = ConfigGroup::new("g1", "G", vec![]);
+    g.show_when = Some(ShowWhenSpec::Single(ShowWhenClause {
+        key: "enabled".into(),
+        equals: serde_json::json!(true),
+    }));
+    let true_state = make_test_state(&[("enabled", serde_json::json!(true))]);
+    let false_state = make_test_state(&[("enabled", serde_json::json!(false))]);
+    assert!(g.is_visible(&true_state));
+    assert!(!g.is_visible(&false_state));
+}
+
+#[test]
+fn group_is_visible_true_when_both_default() {
+    let g = ConfigGroup::new("g1", "G", vec![]);
+    let state = make_test_state(&[]);
+    assert!(g.is_visible(&state));
 }
 
 // ============================================================================

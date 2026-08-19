@@ -7,6 +7,14 @@
 
 ### Added (新功能)
 
+- **`[[groups]]` 顶层支持 `hidden` / `show_when`**:
+  - 新增字段:`hidden: bool` (缺省 `false`) 与 `show_when: Option<ShowWhenSpec>` (缺省 `None`).
+  - 语义与 `ConfigItem` 完全对称 — `hidden = true` 永远不渲染整组;`hidden = false` + `show_when` 不满足时整组跳过(header / accent / `description` / items / `empty_message` 全部不绘制、不占布局).
+  - 支持三种条件形态:`Single` `{key, equals}` / `All` `{all: [...]}` / `Any` `{any: [...]}` — 与 `ConfigItem.show_when` 同.
+  - group 内 item 的 `show_when` 与 group 的 `show_when` 各自独立判断:group 隐藏时 item 不会被遍历到;group 显示时 item 按自身条件决定.
+  - state 中各 item 的值与 group 是否显示无关,output 仍写入全部 item.
+  - 实现位置:`ConfigGroup::is_visible` 位于 `src/schema/mod.rs`(复用 `evaluate_show_when`),短路下放至 `src/ui.rs::render_group` 头部,与 `ConfigItem::is_visible -> render_item` 模式一致.
+  - `[[groups]]` 顶层误用 item 专属字段(如 `type` / `divider` / `format` / `number_widget`)时,解析阶段发 `info!` 警告提示误用 — `src/schema/parse.rs` 新增 `GROUP_MISUSE_FIELDS` 常量 + `warn_group_field_misuse` 函数(TOML / JSON 双格式覆盖).
 - **新增 `Cmd/Ctrl+S` 快捷键触发 Apply**:
   - 在 manual mode 下,`Cmd+S`(macOS)/ `Ctrl+S`(Win/Linux) 等价于点击 Apply 按钮,
     与既有 `Cmd/Ctrl+Enter` 并存(S 为主要路径,Enter 保留为 legacy 兼容).

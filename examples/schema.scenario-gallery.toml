@@ -269,6 +269,13 @@ default = false
 suffix = "(debug)"
 suffix_color = "#888888"
 
+[[groups.items]]
+key = "dev_server.enable_metrics"
+label = "启用监控指标上报"
+type = "boolean"
+default = false
+description = "开启后下方 metrics 子组才会出现."
+
 # ---- 子组 1:server ----
 [[groups]]
 key = "dev_server.server"
@@ -429,6 +436,38 @@ type = "string"
 default = "/tmp/devserve.log"
 text_width = 480.0
 show_when = { key = "dev_server.logging.output", equals = "file" }
+
+# ---- 子组 5:metrics(group 级别 show_when Compound All)----
+# 演示:group.show_when 用 Compound(All) — 必须 enable_metrics=true 且
+#      dev_server.logging.output=file 两者同时满足,整组 metrics 才可见.
+#      即使 group 显示,内部 item 仍按各自 show_when 决定(group 与 item
+#      show_when 各自独立判断).
+[[groups]]
+key = "dev_server.metrics"
+label = "监控指标"
+description = "由 enable_metrics 与 logging.output=file 同时控制整组可见"
+default_open = false
+collapsible = true
+show_when = { all = [
+  { key = "dev_server.enable_metrics",          equals = true },
+  { key = "dev_server.logging.output",          equals = "file" }
+] }
+
+[[groups.items]]
+key = "dev_server.metrics.endpoint"
+label = "上报端点"
+type = "string"
+default = "http://localhost:9090/metrics"
+text_width = 480.0
+
+[[groups.items]]
+key = "dev_server.metrics.sample_interval_secs"
+label = "采样间隔(秒)"
+type = "integer"
+default = 15
+min = 1
+max = 3600
+step = 1
 
 # ---- 4. post_save :保存后通知 + reload(dev-server 的核心特性) ----
 # post_save 已移到文件开头(在 [[groups]] 之前)— TOML 在 [[a.b]] array-of-tables 之后

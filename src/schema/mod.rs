@@ -622,6 +622,18 @@ pub struct ConfigGroup {
     /// 是否可折叠.缺省 true;设 false 时该 group 永远展开(类似一个 section).
     #[serde(default = "default_true")]
     pub collapsible: bool,
+    /// 永远不渲染该 group.优先级高于 show_when:hidden=true 时即使 show_when
+    /// 满足也强制不渲染.缺省 false.
+    #[serde(default)]
+    pub hidden: bool,
+    /// 条件显示.与 hidden 的组合规则:
+    ///   * hidden=false + show_when=None            → 始终可见
+    ///   * hidden=false + show_when={满足}          → 可见
+    ///   * hidden=false + show_when={不满足}        → 不渲染(整段跳过)
+///
+    /// 详见 [`ConfigGroup::is_visible`].
+    #[serde(default)]
+    pub show_when: Option<ShowWhenSpec>,
     /// 组内嵌套的 ConfigItem,按数组顺序渲染.
     pub items: Vec<ConfigItem>,
     /// `items` 为空时显示的占位提示文本.常用于"该模块无可配置项"等场景.
@@ -671,6 +683,8 @@ impl ConfigGroup {
             description: None,
             default_open: true,
             collapsible: true,
+            hidden: false,
+            show_when: None,
             items,
             background: None,
             border_color: None,
@@ -694,6 +708,16 @@ impl ConfigGroup {
     /// 设置 collapsible.链式.
     pub fn with_collapsible(mut self, collapsible: bool) -> Self {
         self.collapsible = collapsible;
+        self
+    }
+    /// 设置 hidden.链式.
+    pub fn with_hidden(mut self, hidden: bool) -> Self {
+        self.hidden = hidden;
+        self
+    }
+    /// 设置 show_when.链式.
+    pub fn with_show_when(mut self, spec: crate::schema::ShowWhenSpec) -> Self {
+        self.show_when = Some(spec);
         self
     }
 
@@ -1184,6 +1208,15 @@ pub fn default_schema() -> ConfigSchema {
                 serde_json::json!(false),
             )
             .with_description("开启后,下方 \"请求超时(毫秒)\" 字段才会出现."),
+            // 本次新增:演示 group 级别 show_when — 控制 experimental_block
+            // group 整体可见性.
+            ConfigItem::new(
+                "enable_experimental",
+                "启用实验性功能",
+                ConfigType::Boolean,
+                serde_json::json!(false),
+            )
+            .with_description("开启后显示下方的 实验性功能区 整组."),
             ConfigItem::new(
                 "log_level",
                 "日志级别",
@@ -1425,6 +1458,35 @@ pub fn default_schema() -> ConfigSchema {
                 .with_collapsible(true)
                 .with_accent("#C83232")
                 .with_accent_width(4.0),
+                // 本次新增:演示 group 级别 show_when — experimental_block 整组由
+                // enable_experimental 控制可见性.
+                ConfigGroup::new(
+                    "experimental_block",
+                    "实验性功能区(整组条件隐藏)",
+                    vec![
+                        ConfigItem::new(
+                            "experimental_block.timeout_ms",
+                            "请求超时",
+                            ConfigType::Integer,
+                            serde_json::json!(5000),
+                        ),
+                        ConfigItem::new(
+                            "experimental_block.retries",
+                            "重试次数",
+                            ConfigType::Integer,
+                            serde_json::json!(3),
+                        ),
+                    ],
+                )
+                .with_description("由 enable_experimental 全局开关控制整组可见")
+                .with_default_open(true)
+                .with_collapsible(true)
+                .with_show_when(crate::schema::ShowWhenSpec::Single(
+                    crate::schema::ShowWhenClause {
+                        key: "enable_experimental".into(),
+                        equals: serde_json::json!(true),
+                    },
+                )),
                 ConfigGroup::new(
                     "experimental",
                     "实验性功能",
@@ -2131,6 +2193,20 @@ impl NumberWidget {
 impl ConfigItem {
     /// 字段是否应该在 UI 中渲染.hidden = true 永远不渲染;
     /// 否则看 show_when 是否满足(show_when = None 时永远显示).
+    pub fn is_visible(&self, state: &crate::state::AppState) -> bool {
+        if self.hidden {
+            return false;
+        }
+        evaluate_show_when(self.show_when.as_ref(), state)
+    }
+}
+
+/// `ConfigGroup` 的可见性判断:`hidden = true` 永远不渲染,
+/// 否则看 `show_when` 是否满足(同 [`ConfigItem::is_visible`] 语义).
+impl ConfigGroup {
+    /// group 是否应该在 UI 中渲染.隐藏时整个容器(header / accent /
+    /// description / items / empty_message)都不绘制、不占布局空间.
+    /// 与 [`ConfigItem::is_visible`] 语义完全对称.
     pub fn is_visible(&self, state: &crate::state::AppState) -> bool {
         if self.hidden {
             return false;

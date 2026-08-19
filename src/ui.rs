@@ -461,6 +461,11 @@ pub fn render_group(
     label_color_fallback: Option<egui::Color32>,
     view: Option<&crate::schema::ItemResolvedView>,
 ) {
+    // 可见性短路:hidden / show_when 不满足时整组跳过,
+    // 与 ConfigItem::is_visible -> render_item 的语义对称.
+    if !group.is_visible(state) {
+        return;
+    }
     let resolved = match view {
         Some(v) => v.style,
         None => resolve_group_style(group),
