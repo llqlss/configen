@@ -297,13 +297,29 @@ fn warn_group_field_misuse(
     }
 }
 
+/// 中间表示:raw 扫描阶段记录"raw 中第 N 次出现的 [[configs]] / [[groups]]",
+/// 再用索引从已 parse 的 schema 里查 key.这避免了依赖 `toml::Value` 的容器
+/// 顺序(`toml::Value::Table` 把同 key 的多个 [[xxx]] 合并,丢失后续插入位置).
+#[derive(Debug, Clone, Copy)]
+enum RawSectionMarker {
+    /// raw 中第 N 次出现的根级 `[[configs]]`
+    ConfigIdx(usize),
+    /// raw 中第 N 次出现的根级 `[[groups]]`
+    GroupIdx(usize),
+}
+
 /// 从 raw 文本扫描顶层 `configs` / `groups` 数组的相对出现顺序,作为
 /// `ConfigSchema::section_order` 的值.
 ///
-/// - **TOML**:`toml::Value::Table`(内部 indexmap-like,iteration order
-///   与文件次序一致)+ `as_array()` 返回的 `Vec` 自然保留文档顺序.
+/// - **TOML**:**直接扫描 raw 文本**找根级 `[[xxx]]` 头(路径无点),按出现
+///   先后累加 `configs` / `groups` 计数,再用索引从已 parse 的
+///   `schema.configs[N].key` / `schema.groups[N].key` 解析 key.
+///   *不能用 `toml::Value::Table` iter*:它把多个 `[[configs]]` 合并到
+///   同一个数组,但顶层 key 的插入位置只反映**首次出现**,后续
+///   `[[configs]]` 不会在 parent table 里产生新条目 — 用户文件中
+///   `[[configs]]` a → `[[groups]]` b → `[[configs]]` c 的真实源序会丢.
 /// - **JSON**:`serde_json::Value::Object`(`preserve_order` feature 已开).
-/// - raw 解析失败 / raw 不含 `configs` / `groups` 任一 → `None`,渲染走
+/// - raw 解析失败 / 不含 `configs` / `groups` 顶层条目 → `None`,渲染走
 ///   legacy 3 阶段 fallback.
 ///
 /// 同 key 同时出现在顶层 `configs` 与某 `group.items` 时,`SectionKind::Config`
@@ -315,14 +331,10 @@ fn compute_section_order(
 ) -> Option<SectionOrder> {
     use std::collections::HashSet;
 
-    // 持有 owned String 的中间表示;`serde_json::Value` / `toml::Value` 是
-    // owned tree,key 字段是 String,直接 clone 出 owned key 即可.
-    enum Raw {
-        ConfigItem(String),
-        Group(String),
-    }
-
-    let raws: Vec<Raw> = match format {
+    // 中间表示:扫描阶段只记"第 N 个顶层 [[configs]] / [[groups]]",
+    // 再用索引从 schema 里查 key.这样既不依赖 `toml::Value` 的容器顺序,
+    // 又能让后续 dedup / skip 逻辑保持稳定.
+    let markers: Vec<RawSectionMarker> = match format {
         crate::io::ConfigenFormat::Json => {
             let v: serde_json::Value = serde_json::from_str(raw).ok()?;
             let obj = v.as_object()?;
@@ -330,16 +342,16 @@ fn compute_section_order(
             for (k, val) in obj {
                 match (k.as_str(), val.as_array()) {
                     ("configs", Some(arr)) => {
-                        for entry in arr {
-                            if let Some(key) = entry.get("key").and_then(|x| x.as_str()) {
-                                out.push(Raw::ConfigItem(key.to_string()));
+                        for (i, entry) in arr.iter().enumerate() {
+                            if entry.get("key").and_then(|x| x.as_str()).is_some() {
+                                out.push(RawSectionMarker::ConfigIdx(i));
                             }
                         }
                     }
                     ("groups", Some(arr)) => {
-                        for entry in arr {
-                            if let Some(key) = entry.get("key").and_then(|x| x.as_str()) {
-                                out.push(Raw::Group(key.to_string()));
+                        for (i, entry) in arr.iter().enumerate() {
+                            if entry.get("key").and_then(|x| x.as_str()).is_some() {
+                                out.push(RawSectionMarker::GroupIdx(i));
                             }
                         }
                     }
@@ -349,37 +361,11 @@ fn compute_section_order(
             out
         }
         crate::io::ConfigenFormat::Toml => {
-            let v: toml::Value = toml::from_str(raw).ok()?;
-            let tbl = v.as_table()?;
-            let mut out = Vec::new();
-            for (k, val) in tbl {
-                match (k.as_str(), val.as_array()) {
-                    ("configs", Some(arr)) => {
-                        for entry in arr {
-                            if let Some(t) = entry.as_table()
-                                && let Some(key) = t.get("key").and_then(|x| x.as_str())
-                            {
-                                out.push(Raw::ConfigItem(key.to_string()));
-                            }
-                        }
-                    }
-                    ("groups", Some(arr)) => {
-                        for entry in arr {
-                            if let Some(t) = entry.as_table()
-                                && let Some(key) = t.get("key").and_then(|x| x.as_str())
-                            {
-                                out.push(Raw::Group(key.to_string()));
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            out
+            scan_toml_root_array_of_tables(raw)
         }
     };
 
-    if raws.is_empty() {
+    if markers.is_empty() {
         return None;
     }
 
@@ -394,14 +380,14 @@ fn compute_section_order(
         })
         .unwrap_or_default();
 
-    let mut order: SectionOrder = Vec::with_capacity(raws.len());
-    for r in raws {
-        match r {
-            Raw::ConfigItem(key) => {
-                let exists_top = schema.configs.iter().any(|i| i.key == key);
-                if !exists_top {
+    let mut order: SectionOrder = Vec::with_capacity(markers.len());
+    for m in markers {
+        match m {
+            RawSectionMarker::ConfigIdx(i) => {
+                let Some(item) = schema.configs.get(i) else {
                     continue;
-                }
+                };
+                let key = item.key.clone();
                 if group_item_keys.contains(&key) {
                     info!(
                         "section_order 跳过顶层 configs 条目:key={key} 已在 group.items 内声明,group 版本优先"
@@ -410,16 +396,11 @@ fn compute_section_order(
                 }
                 order.push(SectionKind::Config(key));
             }
-            Raw::Group(key) => {
-                let exists_group = schema
-                    .groups
-                    .as_ref()
-                    .map(|gs| gs.iter().any(|g| g.key == key))
-                    .unwrap_or(false);
-                if !exists_group {
+            RawSectionMarker::GroupIdx(i) => {
+                let Some(g) = schema.groups.as_ref().and_then(|gs| gs.get(i)) else {
                     continue;
-                }
-                order.push(SectionKind::Group(key));
+                };
+                order.push(SectionKind::Group(g.key.clone()));
             }
         }
     }
@@ -429,6 +410,67 @@ fn compute_section_order(
     } else {
         Some(order)
     }
+}
+
+/// 扫描 raw TOML 文本,收集所有**根级** `[[xxx]]` 头的源序与 nth-index.
+///
+/// - 路径含 `.`(如 `[[configs.actions]]` / `[[groups.items]]`)视为嵌套,不收.
+/// - 只收 `[[configs]]` 与 `[[groups]]`(其他顶层 [[xxx]] 与本特性无关).
+/// - 注释行(`#` 开头)跳过;多行字符串 `"""..."""` / `'''...'''` 内部也跳过
+///   —— 跨行奇偶计数器统计 `"""` / `'''` 出现次数,简单但足够.
+/// - `[[xxx]]` 必须出现在 trim_start 后行首,避免 mid-line 表达式(如 inline
+///   数组 `arr = [[1,2]]`)被误判为顶层 header.
+fn scan_toml_root_array_of_tables(raw: &str) -> Vec<RawSectionMarker> {
+
+    let mut result = Vec::new();
+    let mut config_count = 0usize;
+    let mut group_count = 0usize;
+    // 跨行的奇偶计数器:""" 出现 1 次 = 进入多行字符串,2 次 = 离开,3 次 = 再次进入...
+    let mut triple_dquote_depth: i32 = 0;
+    let mut triple_squote_depth: i32 = 0;
+
+    for line in raw.lines() {
+        // 1. 维护多行字符串深度.
+        triple_dquote_depth += line.matches("\"\"\"").count() as i32;
+        triple_squote_depth += line.matches("'''").count() as i32;
+        let inside_multiline =
+            (triple_dquote_depth % 2 != 0) || (triple_squote_depth % 2 != 0);
+        if inside_multiline {
+            continue;
+        }
+
+        // 2. 注释行跳过.
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('#') {
+            continue;
+        }
+
+        // 3. `[[xxx]]` 必须出现在 trim_start 后行首.
+        if !trimmed.starts_with("[[") {
+            continue;
+        }
+        let after = &trimmed[2..];
+        let Some(end) = after.find("]]") else {
+            continue;
+        };
+        let content = after[..end].trim();
+        if content.contains('.') {
+            continue; // 嵌套
+        }
+        match content {
+            "configs" => {
+                result.push(RawSectionMarker::ConfigIdx(config_count));
+                config_count += 1;
+            }
+            "groups" => {
+                result.push(RawSectionMarker::GroupIdx(group_count));
+                group_count += 1;
+            }
+            _ => {}
+        }
+    }
+
+    result
 }
 
 #[cfg(test)]
@@ -445,7 +487,9 @@ mod tests {
 
     #[test]
     fn compute_section_order_preserves_toml_array_of_tables_order() {
-        // 顶层 [[groups]] g1, [[configs]] c1, [[groups]] g2 → 期望源序保留.
+        // raw 扫描器应保留真实源序:`[[groups]] g1, [[configs]] c1, [[groups]] g2`
+        // → `[Group(g1), Config(c1), Group(g2)]` —— 即使 [[groups]] 在两个
+        // 不同位置出现,第二段仍接在 c1 之后.
         let raw = r#"
 [[groups]]
 key = "g1"
@@ -471,7 +515,61 @@ items = []
             .expect("toml 应得到 section_order");
         assert_eq!(order.len(), 3);
         assert!(matches!(&order[0], SectionKind::Group(k) if k == "g1"));
-        assert!(matches!(&order[1], SectionKind::Group(k) if k == "g2"));
-        assert!(matches!(&order[2], SectionKind::Config(k) if k == "c1"));
+        assert!(matches!(&order[1], SectionKind::Config(k) if k == "c1"));
+        assert!(matches!(&order[2], SectionKind::Group(k) if k == "g2"));
+    }
+
+    #[test]
+    fn scan_toml_skips_array_of_tables_inside_multiline_string() {
+        // 多行字符串内部的 `[[xxx]]` 不应被识别为顶层 header.
+        let raw = r#"
+[[configs]]
+key = "real_config"
+label = "R"
+type = "boolean"
+default = false
+description = """
+这是说明文字,里面有一行:
+[[configs]] not a real header
+结束
+"""
+"#;
+        let markers = scan_toml_root_array_of_tables(raw);
+        // 只应识别一个根级 [[configs]]
+        assert_eq!(markers.len(), 1);
+        assert!(matches!(&markers[0], RawSectionMarker::ConfigIdx(0)));
+    }
+
+    #[test]
+    fn scan_toml_skips_nested_array_of_tables() {
+        // `[[groups.items]]` 与 `[[configs.actions]]` 是嵌套,应被过滤.
+        let raw = r#"
+[[groups]]
+key = "g1"
+label = "G1"
+items = [
+  { key = "g1.x", label = "X", type = "string", default = "" }
+]
+
+[[groups.items]]
+key = "g1.y"
+label = "Y"
+type = "string"
+default = ""
+
+[[configs]]
+key = "c1"
+label = "C1"
+type = "boolean"
+default = false
+
+[[configs.actions]]
+label = "Do"
+"#;
+        let markers = scan_toml_root_array_of_tables(raw);
+        // 期望:`[[groups]] g1` + `[[configs]] c1` = 共 2 个
+        assert_eq!(markers.len(), 2);
+        assert!(matches!(&markers[0], RawSectionMarker::GroupIdx(0)));
+        assert!(matches!(&markers[1], RawSectionMarker::ConfigIdx(0)));
     }
 }
