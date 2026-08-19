@@ -2203,18 +2203,6 @@ impl ConfigApp {
             if total == 0 {
                 ui.weak("暂无配置项");
             } else {
-                // 收集所有 group.items 已包含的 key,用于顶层 configs 去重.
-                let grouped_keys: std::collections::HashSet<&str> = s_ref
-                    .schema
-                    .groups
-                    .as_ref()
-                    .map(|gs| {
-                        gs.iter()
-                            .flat_map(|g| g.items.iter().map(|i| i.key.as_str()))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-
                 // source-order 渲染:parse 阶段从 raw 文本扫描顶层 configs /
                 // groups 的相对出现顺序,渲染按此顺序交错.仅当 `section_order`
                 // 被设置(从 raw 文件解析得到)时走新路径;`None` 时走既有
@@ -2277,6 +2265,18 @@ impl ConfigApp {
                     // Legacy 3 阶段:从 v0.5.0 行为逐位搬过来,作为 fallback.
                     // 仅在 section_order 为 None(default_schema / 程序构造 /
                     // raw 解析失败)时执行.
+
+                    // 收集所有 group.items 已包含的 key,用于顶层 configs 去重.
+                    let grouped_keys: std::collections::HashSet<&str> = s_ref
+                        .schema
+                        .groups
+                        .as_ref()
+                        .map(|gs| {
+                            gs.iter()
+                                .flat_map(|g| g.items.iter().map(|i| i.key.as_str()))
+                                .collect()
+                        })
+                        .unwrap_or_default();
 
                     // 1) 顶层 configs 中无 group 归属的项
                     for item in s_ref.schema.configs.iter().filter(|i| i.group.is_none()) {
