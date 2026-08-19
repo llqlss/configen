@@ -1,5 +1,6 @@
 use crate::info;
 use crate::schema::spacing::SpacingScale;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -93,6 +94,12 @@ pub struct ConfigItem {
     pub default: serde_json::Value,
     #[serde(default)]
     pub options: Option<Vec<String>>,
+    /// string_enum 专属:把 UI 标签映射到写入 output 的实际值.
+    /// keys 必须与 `options` 严格相等(校验阶段拦截 drift),
+    /// value 可为任意 JSON scalar(number / string / bool / null).
+    /// 缺省 None → 沿用旧行为(标签即存储值).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub option_values: Option<BTreeMap<String, serde_json::Value>>,
     /// string 类型专用:多行编辑器的默认显示行数.
     ///
     /// - `None` 或 `Some(0)` → 单行(`TextEdit::singleline`)
@@ -341,6 +348,7 @@ impl ConfigItem {
             r#type,
             default,
             options: None,
+            option_values: None,
             size: None,
             color: None,
             text_width: None,
@@ -442,6 +450,13 @@ impl ConfigItem {
     /// 设置 string_enum 的 options(链式)
     pub fn with_options(mut self, options: Vec<String>) -> Self {
         self.options = Some(options);
+        self
+    }
+
+    /// 设置 string_enum 的 option_values 映射(链式).
+    /// 调用方需保证 keys == options(由 [`validate_string_enum`] 在解析阶段校验).
+    pub fn with_option_values(mut self, m: BTreeMap<String, serde_json::Value>) -> Self {
+        self.option_values = Some(m);
         self
     }
 
@@ -1886,6 +1901,49 @@ impl ConfigItem {
             "segmented" => ChoicesStyle::Segmented,
             "dropdown" | "combobox" | "select" => ChoicesStyle::Dropdown,
             _ => ChoicesStyle::Dropdown,
+        }
+    }
+
+    /// 暴露 `option_values` 字段供外部模块读取;缺省返回 None.
+    /// 主要服务于 UI 与 state 的双向映射.
+    pub fn option_values_map(&self) -> Option<&BTreeMap<String, serde_json::Value>> {
+        self.option_values.as_ref()
+    }
+
+    /// 给定 UI 标签,返回其在 option_values 中的映射值;
+    /// 无映射或缺省 → 退回 `Value::String(label)`(与历史行为一致).
+    /// 校验已保证 label ∈ options,即使无映射也安全.
+    pub fn resolve_value_for_label(&self, label: &str) -> serde_json::Value {
+        match &self.option_values {
+            Some(map) => map
+                .get(label)
+                .cloned()
+                .unwrap_or_else(|| serde_json::Value::String(label.to_string())),
+            None => serde_json::Value::String(label.to_string()),
+        }
+    }
+
+    /// 给定已存储的 value,反查对应 UI 标签;无匹配返回 None.
+    /// 调用方(如 render_enum、state 加载路径)在 None 时回退 `default` 标签.
+    /// BTreeMap 通常 ≤ 10 项,线性扫描足够,无需维护反向索引.
+    pub fn resolve_label_for_value(&self, value: &serde_json::Value) -> Option<String> {
+        let map = self.option_values.as_ref()?;
+        map.iter()
+            .find_map(|(k, v)| if v == value { Some(k.clone()) } else { None })
+    }
+
+    /// 推导"应存入 AppState 的 default 值".
+    ///
+    /// string_enum + option_values 场景:把 label 通过 [`resolve_value_for_label`] 转成 mapped
+    /// value(否则 state 会持有 label 字符串而非 mapped scalar,落盘类型与 schema 不一致,
+    /// 且反查/回退逻辑产生 type mismatch).
+    ///
+    /// 其他情况:直接克隆 `self.default`,保持原行为.
+    /// 类型守卫避免对非字符串 default(如 Number 的 0.0)误走映射路径.
+    pub fn effective_default_value(&self) -> serde_json::Value {
+        match (&self.option_values, self.default.as_str()) {
+            (Some(_), Some(label)) => self.resolve_value_for_label(label),
+            _ => self.default.clone(),
         }
     }
 
@@ -3528,6 +3586,107 @@ mod choices_style_tests {
         assert!(serialized.contains("\"multiline_label\":true"));
         let back: ConfigItem = serde_json::from_str(&serialized).unwrap();
         assert!(back.multiline_label);
+    }
+}
+
+#[cfg(test)]
+mod option_values_tests {
+    //! `option_values` 字段的三个 helper 方法的纯逻辑测试.
+    //! 校验由 [`validate_string_enum`] 单独覆盖.
+
+    use super::*;
+    use serde_json::json;
+
+    fn item_with_mapping() -> ConfigItem {
+        let mut m = BTreeMap::new();
+        m.insert("灰色".to_string(), json!(1));
+        m.insert("蓝色".to_string(), json!(4));
+        m.insert("绿色".to_string(), json!(3));
+        ConfigItem::new("part_number.color", "料号颜色", ConfigType::StringEnum, json!("灰色"))
+            .with_options(vec!["灰色".into(), "蓝色".into(), "绿色".into()])
+            .with_option_values(m)
+    }
+
+    #[test]
+    fn option_values_map_exposes_inner_btreemap() {
+        let item = item_with_mapping();
+        let map = item.option_values_map().expect("应存在");
+        assert_eq!(map.get("蓝色"), Some(&json!(4)));
+        assert_eq!(map.len(), 3);
+    }
+
+    #[test]
+    fn option_values_map_returns_none_when_unset() {
+        let item = ConfigItem::new("k", "K", ConfigType::StringEnum, json!("a"))
+            .with_options(vec!["a".into(), "b".into()]);
+        assert!(item.option_values_map().is_none());
+    }
+
+    #[test]
+    fn resolve_value_for_label_returns_mapped_scalar() {
+        let item = item_with_mapping();
+        assert_eq!(item.resolve_value_for_label("灰色"), json!(1));
+        assert_eq!(item.resolve_value_for_label("蓝色"), json!(4));
+        assert_eq!(item.resolve_value_for_label("绿色"), json!(3));
+    }
+
+    #[test]
+    fn resolve_value_for_label_falls_back_to_string_when_mapping_unset() {
+        let item = ConfigItem::new("k", "K", ConfigType::StringEnum, json!("a"))
+            .with_options(vec!["a".into(), "b".into()]);
+        assert_eq!(item.resolve_value_for_label("a"), json!("a"));
+        assert_eq!(item.resolve_value_for_label("b"), json!("b"));
+    }
+
+    #[test]
+    fn resolve_value_for_label_falls_back_to_string_for_missing_label() {
+        // 校验已保证 keys == options,理论上不会出现;但 helper 仍需安全 fallback
+        // (防止 schema 被外部代码绕过校验直接构造).
+        let item = item_with_mapping();
+        assert_eq!(item.resolve_value_for_label("未定义"), json!("未定义"));
+    }
+
+    #[test]
+    fn resolve_label_for_value_round_trips() {
+        let item = item_with_mapping();
+        assert_eq!(item.resolve_label_for_value(&json!(1)), Some("灰色".into()));
+        assert_eq!(item.resolve_label_for_value(&json!(4)), Some("蓝色".into()));
+        assert_eq!(item.resolve_label_for_value(&json!(3)), Some("绿色".into()));
+    }
+
+    #[test]
+    fn resolve_label_for_value_returns_none_when_no_mapping() {
+        let item = ConfigItem::new("k", "K", ConfigType::StringEnum, json!("a"))
+            .with_options(vec!["a".into()]);
+        assert!(item.resolve_label_for_value(&json!("a")).is_none());
+    }
+
+    #[test]
+    fn resolve_label_for_value_returns_none_for_unmapped_scalar() {
+        // 不会因为 stored value 是数字就凑数匹配——必须严格相等.
+        let item = item_with_mapping();
+        assert_eq!(item.resolve_label_for_value(&json!(99)), None);
+        assert_eq!(item.resolve_label_for_value(&json!("蓝色")), None); // 字符串与整数不同类型
+    }
+
+    #[test]
+    fn effective_default_value_runs_label_through_mapping() {
+        let item = item_with_mapping();
+        assert_eq!(item.effective_default_value(), json!(1));
+    }
+
+    #[test]
+    fn effective_default_value_passthrough_without_mapping() {
+        let item = ConfigItem::new("k", "K", ConfigType::StringEnum, json!("info"))
+            .with_options(vec!["info".into()]);
+        assert_eq!(item.effective_default_value(), json!("info"));
+    }
+
+    #[test]
+    fn effective_default_value_handles_non_string_default() {
+        // 类型守卫:非 string default(如 Number 0.0)不应走映射路径(否则 as_str()=None → fallback)
+        let item = ConfigItem::new("n", "N", ConfigType::Number, json!(0.0));
+        assert_eq!(item.effective_default_value(), json!(0.0));
     }
 }
 

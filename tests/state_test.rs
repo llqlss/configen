@@ -132,6 +132,36 @@ fn string_enum_override_must_be_in_options() {
     );
 }
 
+/// string_enum + option_values:override 必须是 mapped value 之一.
+/// value_matches_item_type 在 option_values 场景下应检查 value ∈ map.values().
+#[test]
+fn string_enum_override_must_be_in_option_values() {
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"c","label":"C","type":"string_enum","default":"灰色",
+         "options":["灰色","蓝色","绿色"],
+         "option_values":{"灰色":1,"蓝色":4,"绿色":3}}
+    ]}"#,
+    );
+    let mut overrides = HashMap::new();
+    // 合法 mapped value → 通过校验,使用 override 值
+    overrides.insert("c".into(), json!(4));
+    let s = AppState::from_schema_with_overrides(&schema, &overrides);
+    assert_eq!(s.get("c"), Some(&json!(4)));
+
+    // 非法值(不在 map.values()) → 回退 default (灰色→1)
+    let mut bad = HashMap::new();
+    bad.insert("c".into(), json!(99));
+    let s2 = AppState::from_schema_with_overrides(&schema, &bad);
+    assert_eq!(s2.get("c"), Some(&json!(1)));
+
+    // 字符串("蓝色")即使等于 label 也不在 map.values() → 回退 default
+    let mut string_label = HashMap::new();
+    string_label.insert("c".into(), json!("蓝色"));
+    let s3 = AppState::from_schema_with_overrides(&schema, &string_label);
+    assert_eq!(s3.get("c"), Some(&json!(1)));
+}
+
 #[test]
 fn overrides_preserve_schema_order() {
     let schema = parse_schema(

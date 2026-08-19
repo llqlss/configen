@@ -89,6 +89,90 @@ fn string_enum_non_default_value_round_trips_through_state() {
     assert_eq!(state.get("log_level"), Some(&json!("info")));
 }
 
+// ============================================================================
+// string_enum + option_values(可选 label→value 映射):UI/state 行为
+// ============================================================================
+
+/// 用户点击 "灰色" → state 应存 mapped value (1)而非 label.
+/// 这是通过直接调 ConfigItem::resolve_value_for_label 模拟 UI click 路径,
+/// 验证映射转换在 helper 层正确(UI 渲染路径在 lib 单元测试间接覆盖).
+#[test]
+fn string_enum_with_option_values_click_stores_mapped_value() {
+    use configen::schema::{ConfigItem, ConfigType};
+    use std::collections::BTreeMap;
+
+    let mut m = BTreeMap::new();
+    m.insert("灰色".to_string(), json!(1));
+    m.insert("蓝色".to_string(), json!(4));
+    m.insert("绿色".to_string(), json!(3));
+    let item = ConfigItem::new(
+        "part_number.color",
+        "料号颜色",
+        ConfigType::StringEnum,
+        json!("灰色"),
+    )
+    .with_options(vec!["灰色".into(), "蓝色".into(), "绿色".into()])
+    .with_option_values(m);
+
+    // 模拟 UI click:resolve_value_for_label 把 label 转成 mapped value
+    assert_eq!(item.resolve_value_for_label("灰色"), json!(1));
+    assert_eq!(item.resolve_value_for_label("蓝色"), json!(4));
+    assert_eq!(item.resolve_value_for_label("绿色"), json!(3));
+
+    // 验证 helper 不存在的 label 安全 fallback (理论上不会出现,因校验已拦截)
+    assert_eq!(item.resolve_value_for_label("不存在"), json!("不存在"));
+}
+
+/// 加载已有 output 文件:value 是 mapped scalar (数字),UI 反查 label 显示.
+/// 这是 UI 渲染前的准备步骤,模拟 render_enum 读取 prev 的路径.
+#[test]
+fn string_enum_with_option_values_loads_mapped_value_and_shows_label() {
+    use configen::schema::{ConfigItem, ConfigType};
+    use std::collections::BTreeMap;
+
+    let mut m = BTreeMap::new();
+    m.insert("灰色".to_string(), json!(1));
+    m.insert("蓝色".to_string(), json!(4));
+    m.insert("绿色".to_string(), json!(3));
+    let item = ConfigItem::new(
+        "part_number.color",
+        "料号颜色",
+        ConfigType::StringEnum,
+        json!("灰色"),
+    )
+    .with_options(vec!["灰色".into(), "蓝色".into(), "绿色".into()])
+    .with_option_values(m);
+
+    // 从 output 读到的值 (e.g. {"part_number.color": 4})
+    let stored = json!(4);
+    let label = item
+        .resolve_label_for_value(&stored)
+        .expect("应反查到 label");
+    assert_eq!(label, "蓝色", "value=4 应反查为 '蓝色'");
+
+    // 验证未映射值返回 None (调用方 fallback 到 default label)
+    assert_eq!(item.resolve_label_for_value(&json!(99)), None);
+}
+
+/// 回归守护:无 option_values 时,label 即存储值(字符串),与历史行为字节级一致.
+/// 任何对 resolve_value_for_label / resolve_label_for_value 的"统一化"修改都不能
+/// 改变这一行为,否则现有 4 个 string_enum 配置项的落盘都会出问题.
+#[test]
+fn string_enum_without_option_values_unchanged_behavior() {
+    use configen::schema::{ConfigItem, ConfigType};
+
+    let item = ConfigItem::new("mode", "Mode", ConfigType::StringEnum, json!("开启"))
+        .with_options(vec!["关闭".into(), "开启".into()]);
+
+    // 无映射:label = 存储值(字符串)
+    assert_eq!(item.option_values_map(), None);
+    assert_eq!(item.resolve_value_for_label("开启"), json!("开启"));
+    assert_eq!(item.resolve_value_for_label("关闭"), json!("关闭"));
+
+    // 无映射:反查永远返回 None (与 UI 在 prev_label 计算时的 fallback 逻辑一致)
+    assert_eq!(item.resolve_label_for_value(&json!("开启")), None);
+}
+
 /// parse_schema 保留 string_enum 的 options 字段.
 #[test]
 fn parse_schema_preserves_string_enum_options() {
@@ -402,6 +486,7 @@ fn text_width_negative_is_rejected() {
         r#type: ConfigType::String,
         default: serde_json::json!(""),
         options: None,
+        option_values: None,
         size: None,
         color: None,
         text_width: Some(-100.0),
@@ -516,6 +601,7 @@ fn multiline_rows_implicitly_enables_multiline() {
         r#type: configen::schema::ConfigType::String,
         default: serde_json::json!(""),
         options: None,
+        option_values: None,
         size: None,
         color: None,
         text_width: None,
@@ -582,6 +668,7 @@ fn multiline_rows_none_means_singleline() {
         r#type: ConfigType::String,
         default: serde_json::json!(""),
         options: None,
+        option_values: None,
         size: None,
         color: None,
         text_width: None,

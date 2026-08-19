@@ -53,6 +53,83 @@ fn reject_string_enum_default_not_in_options() {
     assert!(s.configs.is_empty());
 }
 
+// ============================================================================
+// string_enum + option_values(可选 label→value 映射)
+// ============================================================================
+
+#[test]
+fn accept_string_enum_with_option_values() {
+    // keys == options 时通过校验
+    let raw = r#"{"configs":[
+        {"key":"c","label":"C","type":"string_enum","default":"灰色",
+         "options":["灰色","蓝色","绿色"],
+         "option_values":{"灰色":1,"蓝色":4,"绿色":3}}
+    ]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.configs.len(), 1, "应通过校验并保留 1 项");
+    let item = &s.configs[0];
+    let map = item.option_values.as_ref().expect("option_values 应保留");
+    assert_eq!(map.get("灰色"), Some(&serde_json::json!(1)));
+    assert_eq!(map.get("蓝色"), Some(&serde_json::json!(4)));
+    assert_eq!(map.get("绿色"), Some(&serde_json::json!(3)));
+}
+
+#[test]
+fn reject_option_values_with_extra_keys() {
+    // keys 多于 options → 整个 configs 被丢弃
+    let raw = r#"{"configs":[
+        {"key":"c","label":"C","type":"string_enum","default":"a",
+         "options":["a","b"],
+         "option_values":{"a":1,"b":2,"c":3}}
+    ]}"#;
+    let s = parse_schema(raw);
+    assert!(s.configs.is_empty(), "option_values 多余 key 应被拒绝");
+}
+
+#[test]
+fn reject_option_values_with_missing_keys() {
+    // keys 少于 options → 整个 configs 被丢弃
+    let raw = r#"{"configs":[
+        {"key":"c","label":"C","type":"string_enum","default":"a",
+         "options":["a","b","c"],
+         "option_values":{"a":1,"b":2}}
+    ]}"#;
+    let s = parse_schema(raw);
+    assert!(s.configs.is_empty(), "option_values 缺失 key 应被拒绝");
+}
+
+#[test]
+fn accept_option_values_with_mixed_value_types() {
+    // value 可以是 number / string / bool / null 任意 JSON scalar
+    let raw = r#"{"configs":[
+        {"key":"c","label":"C","type":"string_enum","default":"a",
+         "options":["a","b","c","d"],
+         "option_values":{"a":1,"b":"hello","c":true,"d":null}}
+    ]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.configs.len(), 1);
+    let map = s.configs[0].option_values.as_ref().unwrap();
+    assert_eq!(map.get("a"), Some(&serde_json::json!(1)));
+    assert_eq!(map.get("b"), Some(&serde_json::json!("hello")));
+    assert_eq!(map.get("c"), Some(&serde_json::json!(true)));
+    assert_eq!(map.get("d"), Some(&serde_json::json!(null)));
+}
+
+#[test]
+fn option_values_default_still_validates_as_label() {
+    // default 仍然是 label 字符串,不能等于 mapped value (e.g. 数字 1)
+    let raw = r#"{"configs":[
+        {"key":"c","label":"C","type":"string_enum","default":1,
+         "options":["a","b"],
+         "option_values":{"a":1,"b":2}}
+    ]}"#;
+    let s = parse_schema(raw);
+    assert!(
+        s.configs.is_empty(),
+        "default=1(数字)应被 TypeMismatch 拒绝,即使 1 是 mapped value"
+    );
+}
+
 #[test]
 fn reject_unknown_type() {
     // 未知 type 让整个 JSON 反序列化失败 → parse_schema 回退到 default_schema().
@@ -73,6 +150,7 @@ fn reject_number_with_string_default() {
         r#type: ConfigType::Number,
         default: serde_json::json!("not a number"),
         options: None,
+        option_values: None,
         size: None,
         color: None,
         text_width: None,
@@ -133,6 +211,7 @@ fn accept_number_finite() {
         r#type: ConfigType::Number,
         default: serde_json::json!(3.1),
         options: None,
+        option_values: None,
         size: None,
         color: None,
         text_width: None,
@@ -314,6 +393,7 @@ fn empty_key_returns_empty_key_error() {
         r#type: ConfigType::Boolean,
         default: serde_json::json!(true),
         options: None,
+        option_values: None,
         size: None,
         color: None,
         text_width: None,
@@ -375,6 +455,7 @@ fn type_mismatch_returns_error() {
         r#type: ConfigType::Boolean,
         default: serde_json::json!("not a bool"),
         options: None,
+        option_values: None,
         size: None,
         color: None,
         text_width: None,
@@ -439,6 +520,7 @@ fn string_enum_missing_options_errors() {
         r#type: ConfigType::StringEnum,
         default: serde_json::json!("x"),
         options: None,
+        option_values: None,
         size: None,
         color: None,
         text_width: None,
@@ -503,6 +585,7 @@ fn string_enum_duplicate_options_errors() {
         r#type: ConfigType::StringEnum,
         default: serde_json::json!("x"),
         options: Some(vec!["x".into(), "x".into(), "y".into()]),
+        option_values: None,
         size: None,
         color: None,
         text_width: None,
@@ -564,6 +647,7 @@ fn string_enum_default_not_in_options_errors() {
         r#type: ConfigType::StringEnum,
         default: serde_json::json!("z"),
         options: Some(vec!["x".into(), "y".into()]),
+        option_values: None,
         size: None,
         color: None,
         text_width: None,
@@ -811,6 +895,7 @@ fn boolean_default_false_is_distinct_from_missing() {
         r#type: ConfigType::Boolean,
         default: serde_json::json!(false),
         options: None,
+        option_values: None,
         size: None,
         color: None,
         text_width: None,

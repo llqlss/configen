@@ -28,6 +28,11 @@ pub enum ValidationError {
         default: String,
         options: Vec<String>,
     },
+    #[error("string_enum option_values 的 keys 必须与 options 严格一致(options = {options:?}, option_values keys = {keys:?})")]
+    OptionValuesKeyMismatch {
+        options: Vec<String>,
+        keys: Vec<String>,
+    },
     #[error("text_width 非法:{value}(必须 >= 0;负数没意义)")]
     InvalidTextWidth { value: f32 },
     #[error("min 必须 <= max(当前 min={min}, max={max})")]
@@ -248,7 +253,8 @@ pub fn validate_item(item: &ConfigItem) -> Result<(), ValidationError> {
     Ok(())
 }
 
-/// 校验 string_enum 类型项:必填 options,非空,不重复,default ∈ options
+/// 校验 string_enum 类型项:必填 options,非空,不重复,default ∈ options.
+/// 若声明了 option_values,还要求其 keys 与 options 严格相等(消除 drift).
 fn validate_string_enum(item: &ConfigItem) -> Result<(), ValidationError> {
     let opts = item
         .options
@@ -262,6 +268,18 @@ fn validate_string_enum(item: &ConfigItem) -> Result<(), ValidationError> {
     let unique: std::collections::HashSet<&str> = opts.iter().map(String::as_str).collect();
     if unique.len() != opts.len() {
         return Err(ValidationError::DuplicateOptions);
+    }
+    // option_values 若声明,keys 必须与 options 严格相等.
+    // 用 set 相等(而非各自 ⊃/⊂)同时拦截"额外 key"与"缺失 key"两类 drift.
+    if let Some(map) = &item.option_values {
+        let key_set: std::collections::HashSet<&str> =
+            map.keys().map(String::as_str).collect();
+        if key_set != unique {
+            return Err(ValidationError::OptionValuesKeyMismatch {
+                options: opts.clone(),
+                keys: map.keys().cloned().collect(),
+            });
+        }
     }
     if !opts
         .iter()
@@ -277,20 +295,25 @@ fn validate_string_enum(item: &ConfigItem) -> Result<(), ValidationError> {
 
 /// 校验某个 value 是否与 item 的 type 兼容(type + options).
 /// 用于启动时从 output.json 加载已有 values:类型不匹配的 key 回退 default.
+///
+/// string_enum 优先级:
+/// 1. 有 option_values → value 类型不限(任意 JSON scalar),只要在 mapped values 集合中
+/// 2. 无 option_values → value 必须是字符串且 ∈ options labels(旧行为)
+/// 3. 非 string_enum → 用通用类型校验
 pub fn value_matches_item_type(value: &serde_json::Value, item: &ConfigItem) -> bool {
-    if !matches_type(value, item.r#type, item.options.as_deref()) {
-        return false;
-    }
     if item.r#type == ConfigType::StringEnum {
-        // matches_type 已检查类型,但还需检查 value ∈ options
-        if let Some(s) = value.as_str()
-            && let Some(opts) = &item.options
-        {
-            return opts.iter().any(|o| o == s);
+        if let Some(map) = &item.option_values {
+            // 有映射:不经 matches_type(它只接受 String),直接对 mapped values 做包含检查
+            return map.values().any(|v| v == value);
         }
-        return false;
+        // 无映射:必须既是字符串又是 options 之一
+        return value.as_str().is_some_and(|s| {
+            item.options
+                .as_deref()
+                .is_some_and(|opts| opts.iter().any(|o| o == s))
+        });
     }
-    true
+    matches_type(value, item.r#type, item.options.as_deref())
 }
 
 fn matches_type(value: &serde_json::Value, ty: ConfigType, options: Option<&[String]>) -> bool {

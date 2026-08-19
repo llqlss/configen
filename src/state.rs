@@ -43,7 +43,9 @@ impl AppState {
         let mut values = HashMap::with_capacity(items.len());
         for item in items {
             if validate_item(item).is_ok() {
-                values.insert(item.key.clone(), item.default.clone());
+                // string_enum + option_values:default 是 label 字符串,
+                // 必须转成 mapped value 才能正确落盘;其他类型直接克隆.
+                values.insert(item.key.clone(), item.effective_default_value());
             }
         }
         Self {
@@ -70,7 +72,7 @@ impl AppState {
                     .get(&item.key)
                     .filter(|v| value_matches_item_type(v, item))
                     .cloned()
-                    .unwrap_or_else(|| item.default.clone());
+                    .unwrap_or_else(|| item.effective_default_value());
                 values.insert(item.key.clone(), v);
             }
         }
