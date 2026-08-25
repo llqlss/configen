@@ -9,6 +9,12 @@
 
 ### Bug Fixes
 
+- **修复 x86 Mac 自动保存模式下错误弹出 "Reload from disk" 提示**:
+  - **背景**:自动保存模式下,用户编辑 item 触发 `spawn_write_job` 后,后台线程写盘会经 `notify` 触发 `OutputChanged` 事件。x86 Mac 上 FSEvents 推送 DataWrite 事件经常比 mpsc 后台写盘结果更早到达 UI 线程,此时 `session.output_mtime` 还是 spawn 前的旧值,`cur_mtime` 已是磁盘新值,原 BUG1 修复的"mtime 一致 = 自写"判断失败 → `has_unsaved_changes() = true` 错误进入 dirty 分支 → 错误弹出 "output 被外部修改" toast 与 "↻ Reload from disk" 按钮,提示用户覆盖本地编辑(实际上 Configen 自己正在自动保存)。
+  - **修复 1(`src/app/mod.rs` `process_watcher_event`)**:`spawn_write_job` 设置 `write_in_progress = true` 之后,任何 `OutputChanged` 事件都视为自写盘事件并跳过 `apply_external_overrides`,等 `poll_write_results_all_sessions` 回来再统一更新 `output_mtime`。这个窗口覆盖 `fs::write` 中、`fs::write` 完成但 `read_mtime` 未到、mpsc 未到达 UI 三个阶段,比 mtime 一致判断更早且更可靠。
+  - **修复 2(`src/app/mod.rs` `ui()` 帧顺序)**:把 `poll_write_results_all_sessions` / `poll_schema_reload_results` 调到 `drain_and_process_watcher_events` 之前,大多数平台(mpsc 比 FSEvents 快)上 WriteResult 会被先消化,`output_mtime` 提前更新,drain 时 mtime 一致判断命中。两个修复正交,组合后无已知失效场景。
+  - **测试覆盖**:`tests/output_self_write_regression_test.rs` 新增 3 个回归测试:核心场景(`write_in_progress=true` + dirty + mtime 变化 → 不进 pending_external_changes、不弹外部修改 toast、本地编辑保留)、控制组(`write_in_progress=false` + dirty + mtime 真变 → 仍正确排队)、`mtime` 一致路径(`write_in_progress=false` + mtime 一致 → 仍正确识别为自写)。全套测试零回归。
+
 ## [0.5.2] - 2026-08-25
 
 > 本节是历史上 [Unreleased] 区域在 0.5.2 发布时整体迁移的内容,涵盖 `ShellCommand.serial` 串行执行模式、`PostSaveConfig.blocking` 阻塞执行模式与 4 个样式自定义字段,以及 `read_output` `groups.items` 读取 BUG 修复 (PATCH).

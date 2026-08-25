@@ -1230,13 +1230,53 @@ impl ConfigApp {
                 // 解决:do_write 成功后会把 session.output_mtime 更新为新 mtime;
                 // watcher 事件到达时如果磁盘 mtime 与 session.output_mtime 一致,说明是
                 // 自己刚写盘触发的,直接跳过 apply_external_overrides 即可.
-                let cur_mtime = crate::io::read_mtime(&canonical);
-                let prev_mtime = self.sessions.get(&id).and_then(|s| s.output_mtime);
+                //
+                // ---- BUG2 修复:write_in_progress 检查 ----
+                // x86 Mac 上 FSEvents 推送 DataWrite 事件经常比 mpsc(后台写盘结果)更早
+                // 到达 UI 线程. 此时 session.output_mtime 还是 spawn 前的旧值,cur_mtime
+                // 是磁盘新值, mtime 一致判断失败 → 进入 dirty 分支 → 错误弹出
+                // "Reload from disk" 按钮. 解决:在 spawn_write_job() 设置
+                // write_in_progress=true 后,任何 OutputChanged 事件都视为自写,
+                // 等 poll_write_results 回来再统一更新 output_mtime. 这个窗口覆盖
+                // fs::write 中、 fs::write 完成但 read_mtime 未到、 mpsc 未到达 UI
+                // 三个阶段, 比 mtime 一致判断更早且更可靠.
+                //
+                // 两阶段自写识别都是 immutable borrow, 后续 mut borrow(apply /
+                // reseed)才能编译过.
+                let (cur_mtime, prev_mtime, write_in_progress) = {
+                    let s = self
+                        .sessions
+                        .get(&id)
+                        .expect("target_id 已确认存在, session 不应消失");
+                    (
+                        crate::io::read_mtime(&canonical),
+                        s.output_mtime,
+                        s.write_in_progress,
+                    )
+                };
                 if cur_mtime.is_some() && prev_mtime == cur_mtime {
-                    // 是自己刚写盘触发的事件;更新 mtime 防止兜底轮询重复处理.
+                    // 自写识别 1(mtime 一致):do_write 已成功 + output_mtime 已被
+                    // poll 更新 → 与磁盘当前 mtime 匹配. 把 mtime 同步到 cur_mtime
+                    // 防止兜底轮询重复处理.
                     if let Some(s) = self.sessions.get_mut(&id) {
                         s.output_mtime = cur_mtime;
                     }
+                    return true;
+                }
+                if write_in_progress {
+                    // 自写识别 2(write_in_progress):Configen 自己刚启动的写盘
+                    // (spawn_write_job 已发出, fs::write 已发生或正在发生, mpsc
+                    // 结果还没回 UI). 等 poll_write_results 回来再统一更新
+                    // output_mtime. 不需要现在更新 cur_mtime, 因为兜底轮询
+                    // 比较的是 session.output_mtime, 保持旧值意味着下次
+                    // check_output_reload_all_sessions 会再次看到 mtime 不一致,
+                    // 但此时 write_in_progress 已经 false(写盘完成),会走正常路径.
+                    crate::info!(
+                        "watcher: 跳过 write_in_progress 中的 output 事件 \
+                         (id={}, path={})",
+                        id,
+                        canonical.display()
+                    );
                     return true;
                 }
                 // 读磁盘失败:之前静默返回 false,改为至少留一行诊断,
@@ -2014,11 +2054,18 @@ impl eframe::App for ConfigApp {
 
         keyboard::handle_keyboard_input(self, ui.ctx());
         self.apply_theme(ui.ctx());
-        // 走 notify watcher:每帧 drain 后台推送的事件,按 type 路由.
-        self.drain_and_process_watcher_events();
         // 消化 spawn 在后台的写盘 / schema reload 结果(同步极快,只做 try_recv).
+        // **必须在 drain_and_process_watcher_events 之前**:自动保存模式下, x86 Mac 上
+        // FSEvents 推送 DataWrite 事件经常比 mpsc 后台写盘结果更早到达 UI 线程. 如果
+        // drain 先跑, watcher 事件处理时 session.output_mtime 还是 spawn 前的旧值,
+        // mtime 一致判断失败, 错误进入 dirty 分支 → 错误弹出 "Reload from disk" 按钮.
+        // poll 先跑能让 WriteResult 提前更新 output_mtime, drain 时 mtime 一致判断命中,
+        // 正确识别为自写. (process_watcher_event 还有 write_in_progress 兜底判断,
+        // 即使 mpsc 比 FSEvents 慢也能 cover, 见 BUG2 修复.)
         self.poll_write_results_all_sessions();
         self.poll_schema_reload_results();
+        // 走 notify watcher:每帧 drain 后台推送的事件,按 type 路由.
+        self.drain_and_process_watcher_events();
         // 5s mtime 兜底轮询:处理 notify 漏事件 / 沙盒 / 网络 FS 等边缘场景.
         self.check_schema_reload_all_sessions();
         self.check_output_reload_all_sessions();
