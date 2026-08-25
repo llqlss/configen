@@ -652,6 +652,7 @@ fn poll_action_confirms_builds_modal_request_without_running_action() {
             command: "echo".into(),
             args: vec![],
             shell: false,
+            serial: false,
         }],
     }]);
 
@@ -698,6 +699,7 @@ fn poll_action_confirms_uses_default_message_and_drops_stale_request() {
             command: "echo".into(),
             args: vec![],
             shell: false,
+            serial: false,
         }],
     }]);
 

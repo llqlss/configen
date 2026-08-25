@@ -144,6 +144,32 @@ post_save 同时包含进程管理/线程通信/错误展示和日志写入.修�
 
 优先在 `tests/io_test.rs` 使用 mock executor 验证参数和停止策略.只有 shell 解析行为需要启动真实 shell.
 
+### 串行 worker 模式(`serial: true`)
+
+`ShellCommand.serial: bool` (Unreleased) 把命令标记为「串行执行」:
+
+- `run_post_save_async` 检测到任意一条 `serial: true` 命令后,会按 `command`
+  字符串哈希到全局 `SERIAL_WORKERS: LazyLock<Mutex<HashMap<String, Sender>>>` 表,
+  把 job 发给对应 worker 的 mpsc channel. 同一 `command` 字符串共享一个 worker.
+- `serial_worker_loop` 永久阻塞 `recv`,逐个跑 `run_post_save_blocking`.
+  空闲不消耗 CPU;进程退出时由 OS 回收.
+- `serial: false`(默认)仍走原始 `thread::spawn` fire-and-forget 路径,行为与
+  0.5.1 完全一致.
+- 测试守护位于 `tests/io_test.rs::serial_commands_with_same_command_share_worker`
+  / `serial_commands_with_different_command_run_in_parallel` /
+  `serial_false_command_still_runs_concurrently_as_before`.
+
+修改这块时要保持的不变量:
+
+- 串行路径与并发路径的 `PostSaveSummary` 输出**必须完全一致**(复用
+  `run_post_save_blocking`,不要在两条路径上各自实现汇总逻辑).
+- `SERIAL_WORKERS` 是单进程全局静态,**不要**带 schema 生命周期.
+- worker key 仅用 `command` 字符串,**不要**把 `args` / `shell` 加入 key
+  (语义是"同一 shell 命令的多次触发天然串行",跨 args 也要串行).
+- `cfg` 中第一条 `serial: true` 命令的 `command` 字符串作为该 job 的 worker key.
+  若列表含多条 `serial: true` 且 `command` 不同,行为未定义(plan 阶段决策是
+  取第一条;后续若要支持多条不同,扩展成"每个 serial 命令独占 worker").
+
 ## 修改 Item Actions
 
 字段命令按钮是 `post_save` 的简化版,行为约束基本一致,但需要额外注意:

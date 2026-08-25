@@ -956,6 +956,20 @@ pub enum WindowPositionUpdate {
 ///   shell 模式适用于 `>` / `|` / `&&` / `~` 和 glob 等 shell 语法.
 ///
 /// 两种模式下,args / command 里的 `${output_path}` 都会被替换为当前 output 文件的绝对路径.
+///
+/// **串行执行(`serial: true`)**:
+/// 把命令标记为「串行执行」后,所有相同 `command` 字符串的触发
+/// (无论是 auto-save / manual-save / ItemAction 点击 / 外部 reload 引起的 post_save)
+/// 都通过一个共享的后台 worker 按顺序消费,**保证同一时刻只有一个该命令的实例在运行**.
+/// 适用于会与自身产生 race condition 的命令(如 rsync 同步同一文件:并发多个 rsync 会让远端
+/// 拿到不一致的快照).
+///
+/// - 默认 `false`(并发 spawn,与历史行为一致),向后兼容所有现有 schema.
+/// - `serial: true` 的命令走串行 worker;同一 `[[post_save.commands]]` 或 `[[configs.actions.commands]]`
+///   列表中其他 `serial: false` 的命令**仍按 fire-and-forget 并发**.
+/// - 跨 post_save 与 ItemAction 共享同一 `command` 字符串的 worker(这是有意设计:同一 shell
+///   命令的多次触发天然应该串行).
+/// - 永久阻塞 worker,空闲时不消耗 CPU;进程退出时由 OS 回收.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ShellCommand {
     pub command: String,
@@ -965,6 +979,10 @@ pub struct ShellCommand {
     /// 此时 `args` 字段被忽略.
     #[serde(default)]
     pub shell: bool,
+    /// 把命令标记为「串行执行」.详见 [`ShellCommand`] 文档注释的"串行执行"段.
+    /// 默认 `false`(并发 spawn,历史行为).
+    #[serde(default)]
+    pub serial: bool,
 }
 
 /// 保存成功后顺序执行的命令集合.

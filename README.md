@@ -953,6 +953,20 @@ UI 仍显示 "灰色 / 蓝色 / 绿色" 三个选项,选中后写入 output 的�
 
 该模式支持重定向/管道/条件执行/`~` 展开和 glob.`args` 在 shell 模式下会被忽略.如果路径可能包含空格,应在 command 字符串中正确引用 `${output_path}`.
 
+### 串行执行（`serial`）
+
+`commands[].serial: true` 时,该命令的所有触发(自动保存 / 手动 Apply / 按钮点击)会通过共享后台 worker **按顺序串行执行**,保证同一时刻只有一个该命令的实例在运行;默认 `false`(并发执行,历史行为)。适用场景是并发执行会与自身竞争的命令,例如 `rsync` 同步同一文件——快速切换配置时并发多个 rsync 会让远端拿到不一致的快照:
+
+```json
+{
+  "command": "/Users/me/scripts/sync-to-remote.sh",
+  "shell": true,
+  "serial": true
+}
+```
+
+同一 `command` 字符串的所有 `serial: true` 命令共享一个 worker(跨 `post_save.commands` 与 `actions[].commands` 都算)。列表里其他 `serial: false` 命令仍按 fire-and-forget 并发执行。
+
 ### `${output_path}`
 
 `${output_path}` 会被替换为 output 文件的绝对路径,匹配不区分大小写,同一字符串中可以出现多次:

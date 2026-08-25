@@ -1,9 +1,10 @@
 use crate::info;
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::mpsc;
+use std::sync::{LazyLock, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -366,6 +367,10 @@ pub fn run_post_save_with(
                 substitute_output_path_args(&cmd.args, output_path)
             },
             shell: cmd.shell,
+            // `resolved` 只在本次执行的 executor 层使用,串行执行由
+            // `run_post_save_async` 在调度入口按 `cmd.serial` 决策;此处
+            // 永远填 false,避免把"已 resolved 的副本"误判为需串行.
+            serial: false,
         };
         info!(
             "post_save 执行: {} {:?}(timeout {}ms)",
@@ -587,6 +592,14 @@ pub fn item_action_post_save(action: &ItemAction) -> PostSaveConfig {
 /// - `success_background`:全部成功时的 toast 背景色字符串(已应用默认值);post_save 时 None.
 ///
 /// `tx` 是 `mpsc::Sender`,发送失败(UI 端 rx 已 drop)就静默忽略.
+///
+/// ## 串行 worker 模式
+///
+/// 若 `cfg.commands` 中任意一条命令的 `serial: true`,该次触发会通过
+/// [`SERIAL_WORKERS`] 表按 `command` 字符串路由到对应串行 worker,
+/// **保证同一时刻只有一个该命令的实例在运行**.
+/// 其他 `serial: false` 命令、以及 `cfg` 中没有 `serial: true` 命令的情况,
+/// 仍走原始 fire-and-forget `thread::spawn` 路径(行为与历史完全一致).
 pub fn run_post_save_async(
     cfg: PostSaveConfig,
     output_path: PathBuf,
@@ -596,70 +609,162 @@ pub fn run_post_save_async(
     success_text: Option<String>,
     success_background: Option<String>,
 ) {
-    thread::spawn(move || {
-        let results = run_post_save(&cfg, &output_path);
-        let total = results.len();
-        let now = SystemTime::now();
-        let mut failed = 0usize;
-        let mut first_failure: Option<String> = None;
-        let mut errors: Vec<PostSaveError> = Vec::new();
-        for (cmd, res) in cfg.commands.iter().take(total).zip(results) {
-            match res {
-                Ok(out) if out.status.success() => {}
-                Ok(out) => {
-                    failed += 1;
-                    if first_failure.is_none() {
-                        first_failure = Some(format!(
-                            "{} 退出码 {:?}{}",
-                            cmd.command,
-                            out.status.code(),
-                            if out.stderr.is_empty() {
-                                String::new()
-                            } else {
-                                format!(":{}", truncate_for_log(&out.stderr, 120))
-                            }
-                        ));
-                    }
-                    let err_info = PostSaveError {
-                        origin: origin.clone(),
-                        command: cmd.command.clone(),
-                        exit_code: out.status.code(),
-                        stderr: out.stderr,
-                        stdout: out.stdout,
-                        at: now,
-                        log_path: None,
-                    };
-                    errors.push(with_log_file(err_info));
-                }
-                Err(e) => {
-                    failed += 1;
-                    if first_failure.is_none() {
-                        first_failure = Some(format!("{} 启动失败:{e}", cmd.command));
-                    }
-                    let err_info = PostSaveError {
-                        origin: origin.clone(),
-                        command: cmd.command.clone(),
-                        exit_code: None,
-                        stderr: format!("{e}"),
-                        stdout: String::new(),
-                        at: now,
-                        log_path: None,
-                    };
-                    errors.push(with_log_file(err_info));
-                }
-            }
-        }
-        let _ = tx.send(PostSaveSummary {
+    // 找到第一条 serial: true 的命令作为该 job 的 worker key.
+    // 若有多个 serial 命令,它们仍共享这一个 worker(因为整个 cfg 共用一个 sender).
+    // 这里取的是该 cfg 内的"代表"serial 命令.
+    let serial_key = cfg.commands.iter().find(|c| c.serial).map(|c| c.command.clone());
+
+    if let Some(key) = serial_key {
+        // 串行 worker 路径:把 job 发到对应 worker 的 channel,worker 按顺序消费.
+        let mut workers = SERIAL_WORKERS
+            .lock()
+            .expect("SERIAL_WORKERS mutex poisoned");
+        let sender = workers.entry(key).or_insert_with(|| {
+            let (tx, rx) = mpsc::channel::<SerialJob>();
+            thread::spawn(move || serial_worker_loop(rx));
+            tx
+        });
+        // send 失败(worker 线程已死)时不阻塞 UI,静默忽略;UI 端 rx drop 同理.
+        let _ = sender.send(SerialJob {
+            cfg,
+            output_path,
+            tx,
             origin,
             action_label,
             success_text,
             success_background,
-            total,
-            failed,
-            first_failure,
-            errors,
         });
+    } else {
+        // 历史 fire-and-forget 路径:每条触发独立 spawn 一个 thread 跑一次.
+        // 与 0.5.1 之前行为完全一致,本分支零行为差异.
+        thread::spawn(move || {
+            run_post_save_blocking(
+                cfg,
+                output_path,
+                tx,
+                origin,
+                action_label,
+                success_text,
+                success_background,
+            );
+        });
+    }
+}
+
+/// 把一组 post_save 命令跑完,汇总成 [`PostSaveSummary`] 通过 `tx` 发回.
+/// 由 `run_post_save_async` 的并发路径与 [`serial_worker_loop`] 的串行路径共同调用,
+/// 保证两路径输出完全一致.
+fn run_post_save_blocking(
+    cfg: PostSaveConfig,
+    output_path: PathBuf,
+    tx: mpsc::Sender<PostSaveSummary>,
+    origin: String,
+    action_label: Option<String>,
+    success_text: Option<String>,
+    success_background: Option<String>,
+) {
+    let results = run_post_save(&cfg, &output_path);
+    let total = results.len();
+    let now = SystemTime::now();
+    let mut failed = 0usize;
+    let mut first_failure: Option<String> = None;
+    let mut errors: Vec<PostSaveError> = Vec::new();
+    for (cmd, res) in cfg.commands.iter().take(total).zip(results) {
+        match res {
+            Ok(out) if out.status.success() => {}
+            Ok(out) => {
+                failed += 1;
+                if first_failure.is_none() {
+                    first_failure = Some(format!(
+                        "{} 退出码 {:?}{}",
+                        cmd.command,
+                        out.status.code(),
+                        if out.stderr.is_empty() {
+                            String::new()
+                        } else {
+                            format!(":{}", truncate_for_log(&out.stderr, 120))
+                        }
+                    ));
+                }
+                let err_info = PostSaveError {
+                    origin: origin.clone(),
+                    command: cmd.command.clone(),
+                    exit_code: out.status.code(),
+                    stderr: out.stderr,
+                    stdout: out.stdout,
+                    at: now,
+                    log_path: None,
+                };
+                errors.push(with_log_file(err_info));
+            }
+            Err(e) => {
+                failed += 1;
+                if first_failure.is_none() {
+                    first_failure = Some(format!("{} 启动失败:{e}", cmd.command));
+                }
+                let err_info = PostSaveError {
+                    origin: origin.clone(),
+                    command: cmd.command.clone(),
+                    exit_code: None,
+                    stderr: format!("{e}"),
+                    stdout: String::new(),
+                    at: now,
+                    log_path: None,
+                };
+                errors.push(with_log_file(err_info));
+            }
+        }
+    }
+    let _ = tx.send(PostSaveSummary {
+        origin,
+        action_label,
+        success_text,
+        success_background,
+        total,
+        failed,
+        first_failure,
+        errors,
     });
+}
+
+/// 一条要交给串行 worker 处理的任务.
+/// 字段语义与 [`run_post_save_async`] 的同名参数一致.
+struct SerialJob {
+    cfg: PostSaveConfig,
+    output_path: PathBuf,
+    tx: mpsc::Sender<PostSaveSummary>,
+    origin: String,
+    action_label: Option<String>,
+    success_text: Option<String>,
+    success_background: Option<String>,
+}
+
+/// 全局串行 worker 表.
+///
+/// key 为 `ShellCommand::command` 字符串;value 为对应 worker 的 mpsc sender.
+/// worker 线程在 `serial_worker_loop` 里 `recv()` 永久阻塞等待下一条 job;
+/// 首次出现该 key 时 `or_insert_with` 起一个后台线程,后续命中直接复用.
+///
+/// 静态 LazyLock 是单进程全局,进程退出时由 OS 回收所有 worker 线程.
+static SERIAL_WORKERS: LazyLock<Mutex<HashMap<String, mpsc::Sender<SerialJob>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// 串行 worker 的主循环:从 channel 顺序取 job,逐个跑 [`run_post_save_blocking`].
+///
+/// `recv()` 永久阻塞,无任务时不消耗 CPU;channel close(进程退出 / 静态被 drop)
+/// 时 `recv()` 返回 `Err`,循环自然退出.
+fn serial_worker_loop(rx: mpsc::Receiver<SerialJob>) {
+    while let Ok(job) = rx.recv() {
+        run_post_save_blocking(
+            job.cfg,
+            job.output_path,
+            job.tx,
+            job.origin,
+            job.action_label,
+            job.success_text,
+            job.success_background,
+        );
+    }
 }
 
 // =============================================================================

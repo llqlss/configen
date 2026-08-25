@@ -928,6 +928,7 @@ fn make_action(label: &str) -> configen::schema::ItemAction {
             command: "echo".into(),
             args: vec![],
             shell: false,
+            serial: false,
         }],
         pending_text: None,
         pending_background: None,

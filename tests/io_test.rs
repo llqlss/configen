@@ -456,7 +456,7 @@ use configen::io::{
     CommandExecutor, CommandOutput, PostSaveSummary, run_post_save, run_post_save_async,
     run_post_save_with, truncate_for_log,
 };
-use configen::schema::{PostSaveConfig, ShellCommand};
+use configen::schema::{ItemAction, PostSaveConfig, ShellCommand};
 use std::time::Duration;
 
 /// 记录 executor 收到的命令,可注入预制的返回 / 异常.
@@ -539,11 +539,13 @@ fn cfg_two_commands() -> PostSaveConfig {
                 command: "echo".into(),
                 args: vec!["hello".into()],
                 shell: false,
+                serial: false,
             },
             ShellCommand {
                 command: "echo".into(),
                 args: vec!["world".into()],
                 shell: false,
+                serial: false,
             },
         ],
         timeout_ms: Some(5000),
@@ -601,6 +603,7 @@ fn run_post_save_substitutes_output_path() {
             command: "reload.sh".into(),
             args: vec!["--config".into(), "${output_path}".into()],
             shell: false,
+            serial: false,
         }],
         timeout_ms: Some(1000),
         stop_on_error: false,
@@ -764,6 +767,7 @@ fn shell_mode_passes_original_command_to_executor() {
             command: "echo saved > /tmp/cfgtest.log".into(),
             args: vec!["this-is-ignored".into()],
             shell: true,
+            serial: false,
         }],
         timeout_ms: Some(2000),
         stop_on_error: false,
@@ -793,6 +797,7 @@ fn shell_mode_substitutes_output_path_in_command_string() {
             command: "deploy ${output_path}".into(),
             args: vec![],
             shell: true,
+            serial: false,
         }],
         timeout_ms: Some(2000),
         stop_on_error: false,
@@ -814,6 +819,7 @@ fn non_shell_mode_still_works() {
             command: "echo".into(),
             args: vec!["hello".into()],
             shell: false,
+            serial: false,
         }],
         timeout_ms: Some(2000),
         stop_on_error: false,
@@ -837,6 +843,7 @@ fn shell_mode_actually_redirects_output_to_file() {
             command: format!("echo hello-from-shell > {}", log.display()),
             args: vec![],
             shell: true,
+            serial: false,
         }],
         timeout_ms: Some(5000),
         stop_on_error: false,
@@ -864,6 +871,7 @@ fn shell_mode_supports_pipe() {
             command: format!("echo 'a b c' | tr ' ' '\\n' | sort > {}", log.display()),
             args: vec![],
             shell: true,
+            serial: false,
         }],
         timeout_ms: Some(5000),
         stop_on_error: false,
@@ -893,6 +901,7 @@ fn shell_mode_expands_tilde() {
             command: cmd,
             args: vec![],
             shell: true,
+            serial: false,
         }],
         timeout_ms: Some(5000),
         stop_on_error: false,
@@ -933,6 +942,7 @@ fn run_post_save_async_populates_error_details() {
             command: "echo error-from-stderr 1>&2; exit 42".into(),
             args: vec![],
             shell: true,
+            serial: false,
         }],
         timeout_ms: Some(5000),
         stop_on_error: false,
@@ -975,16 +985,19 @@ fn run_post_save_async_collects_multiple_failures() {
                 command: "exit 11".into(),
                 args: vec![],
                 shell: true,
+                serial: false,
             },
             ShellCommand {
                 command: "exit 22".into(),
                 args: vec![],
                 shell: true,
+                serial: false,
             },
             ShellCommand {
                 command: "echo ok".into(),
                 args: vec![],
                 shell: true,
+                serial: false,
             },
         ],
         timeout_ms: Some(5000),
@@ -1021,6 +1034,7 @@ fn run_post_save_async_success_has_empty_errors() {
             command: "echo hello".into(),
             args: vec![],
             shell: true,
+            serial: false,
         }],
         timeout_ms: Some(5000),
         stop_on_error: false,
@@ -1120,6 +1134,7 @@ fn run_post_save_async_attaches_log_path_to_errors() {
             command: "echo boom 1>&2; exit 9".into(),
             args: vec![],
             shell: true,
+            serial: false,
         }],
         timeout_ms: Some(5000),
         stop_on_error: false,
@@ -1169,6 +1184,7 @@ fn item_action_post_save_returns_enabled_post_save_config() {
             command: "echo".into(),
             args: vec!["hi".into()],
             shell: false,
+            serial: false,
         }],
         pending_text: None,
         pending_background: None,
@@ -1202,6 +1218,7 @@ fn item_action_post_save_clamps_timeout_to_default_when_missing() {
             command: "echo".into(),
             args: vec![],
             shell: false,
+            serial: false,
         }],
         pending_text: None,
         pending_background: None,
@@ -1230,6 +1247,7 @@ fn run_post_save_async_propagates_origin_to_summary_and_errors() {
             command: "false".into(),
             args: vec![],
             shell: false,
+            serial: false,
         }],
         timeout_ms: Some(5000),
         stop_on_error: false,
@@ -1276,6 +1294,7 @@ fn run_post_save_async_success_still_propagates_origin() {
             command: cmd.into(),
             args: vec![],
             shell: false,
+            serial: false,
         }],
         timeout_ms: Some(5000),
         stop_on_error: false,
@@ -1316,6 +1335,7 @@ fn run_post_save_async_action_success_carries_label_to_summary() {
             command: cmd.into(),
             args: vec![],
             shell: false,
+            serial: false,
         }],
         timeout_ms: Some(5000),
         stop_on_error: false,
@@ -1361,6 +1381,7 @@ fn run_post_save_async_post_save_success_has_none_label() {
             command: cmd.into(),
             args: vec![],
             shell: false,
+            serial: false,
         }],
         timeout_ms: Some(5000),
         stop_on_error: false,
@@ -1509,6 +1530,7 @@ fn fast_command_exit_returns_quickly_with_10ms_poll() {
         command: "true".into(),
         args: vec![],
         shell: true,
+        serial: false,
     };
     let out = exec
         .run(&cmd, Duration::from_secs(2))
@@ -1534,6 +1556,7 @@ fn system_command_executor_kills_child_on_timeout() {
         command: "sleep 5".into(),
         args: vec![],
         shell: true,
+        serial: false,
     };
     let result = exec.run(&cmd, Duration::from_millis(100));
     let elapsed = start.elapsed();
@@ -1563,6 +1586,7 @@ fn system_command_executor_timeout_zero_kills_immediately() {
         command: "sleep 1".into(),
         args: vec![],
         shell: true,
+        serial: false,
     };
     let result = exec.run(&cmd, Duration::from_millis(0));
     let elapsed = start.elapsed();
@@ -2441,4 +2465,274 @@ fn read_output_key_at_top_level_can_look_like_group_path() {
     );
     let v = read_output(&path, &schema, OutputFormat::Json).unwrap();
     assert_eq!(v.get("a.b"), Some(&serde_json::json!("v")));
+}
+
+// =============================================================================
+// ShellCommand.serial 字段 + 串行 worker 守护测试
+// ----------------------------------------------------------------------------
+// Bug 背景:用户快速切换 string_enum 选项时,多个 rsync 进程并发跑同一文件,
+// 远端可能拿到不一致的快照.新增 `serial: true` 字段后,相同 command 字符串
+// 的触发应通过共享 worker 串行执行.
+// =============================================================================
+
+/// 缺省:ShellCommand 的 serial 字段反序列化默认为 false.
+#[test]
+fn shell_command_serial_field_defaults_to_false() {
+    let toml = r#"
+command = "echo"
+args = []
+shell = false
+"#;
+    let cmd: ShellCommand = toml::from_str(toml).unwrap();
+    assert!(!cmd.serial, "未指定 serial 字段时应默认为 false");
+
+    // 反过来:也可以构造并显式置 true,然后断言被读回
+    let cmd_with = ShellCommand {
+        command: "echo".into(),
+        args: vec![],
+        shell: false,
+        serial: true,
+    };
+    assert!(cmd_with.serial);
+}
+
+/// PostSaveConfig 的 commands 列表能正确解析 serial = true.
+#[test]
+fn post_save_commands_serial_field_is_parsed() {
+    let toml = r#"
+enabled = true
+
+[[commands]]
+command = "/tmp/rsync.sh"
+shell = true
+serial = true
+
+[[commands]]
+command = "/tmp/local-notify.sh"
+shell = true
+serial = false
+"#;
+    let cfg: PostSaveConfig = toml::from_str(toml).unwrap();
+    assert_eq!(cfg.commands.len(), 2);
+    assert!(cfg.commands[0].serial, "rsync 命令应被标记为 serial");
+    assert!(!cfg.commands[1].serial, "本地通知应保持 false");
+    assert!(cfg.commands[0].shell);
+}
+
+/// ItemAction 的 commands 列表也能正确解析 serial = true(共用 ShellCommand).
+#[test]
+fn item_action_commands_serial_field_is_parsed() {
+    let toml = r#"
+label = "同步"
+
+[[commands]]
+command = "/tmp/rsync.sh"
+shell = true
+serial = true
+"#;
+    let action: ItemAction = toml::from_str(toml).unwrap();
+    assert_eq!(action.commands.len(), 1);
+    assert!(action.commands[0].serial, "ItemAction 也应支持 serial");
+}
+
+/// 串行路径:serial=true 的命令通过 run_post_save_async 触发后,应能收到正常的
+/// PostSaveSummary(不丢失 summary 字段,语义与并发路径一致).
+#[test]
+fn serial_true_command_runs_through_serial_worker_and_emits_summary() {
+    use configen::io::run_post_save_async;
+    use std::path::PathBuf;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let cfg = PostSaveConfig {
+        enabled: true,
+        commands: vec![ShellCommand {
+            command: "true".into(),
+            args: vec![],
+            shell: true,
+            serial: true,
+        }],
+        timeout_ms: Some(2000),
+        stop_on_error: true,
+    };
+    let (tx, rx) = mpsc::channel();
+    run_post_save_async(
+        cfg,
+        PathBuf::from("/tmp/unused.json"),
+        tx,
+        "post_save".into(),
+        None,
+        None,
+        None,
+    );
+    // 等到 worker 处理完成(worker 在另一线程)
+    let summary = rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("串行 worker 应当在 3s 内返回 summary");
+    assert_eq!(summary.origin, "post_save");
+    assert_eq!(summary.total, 1);
+    assert_eq!(summary.failed, 0);
+    assert!(summary.first_failure.is_none());
+}
+
+/// 串行路径:同一 command 字符串多次触发时,共享 worker → 总耗时 ≈ N × 单次.
+#[test]
+fn serial_commands_with_same_command_share_worker() {
+    use configen::io::run_post_save_async;
+    use std::path::PathBuf;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    const N: usize = 4;
+    const SLEEP_MS: u64 = 200;
+
+    // shell 模式 sleep ${SLEEP_MS} 毫秒,然后退出 0.
+    let sleep_cmd = format!("sleep 0.{}", SLEEP_MS);
+    let cfg = PostSaveConfig {
+        enabled: true,
+        commands: vec![ShellCommand {
+            command: sleep_cmd.clone(),
+            args: vec![],
+            shell: true,
+            serial: true,
+        }],
+        timeout_ms: Some(10_000),
+        stop_on_error: true,
+    };
+    let (tx, rx) = mpsc::channel();
+    let start = Instant::now();
+    for _ in 0..N {
+        run_post_save_async(
+            cfg.clone(),
+            PathBuf::from("/tmp/unused.json"),
+            tx.clone(),
+            "post_save".into(),
+            None,
+            None,
+            None,
+        );
+    }
+    for _ in 0..N {
+        let _ = rx
+            .recv_timeout(Duration::from_secs(15))
+            .expect("serial worker 应在 15s 内返回 N 个 summary");
+    }
+    let elapsed = start.elapsed();
+
+    // 串行:N 次 × SLEEP_MS。给 50% 的下限避免 CI 抖动,但仍必须显著大于单次。
+    let min_serial = Duration::from_millis(SLEEP_MS * N as u64 - 50);
+    assert!(
+        elapsed >= min_serial,
+        "serial=true 同名命令应串行执行:elapsed={:?}, 至少 {:?}",
+        elapsed,
+        min_serial
+    );
+}
+
+/// 不同 command 字符串各自独立 worker:并发触发应并行,总耗时 ≈ 1 × 单次.
+#[test]
+fn serial_commands_with_different_command_run_in_parallel() {
+    use configen::io::run_post_save_async;
+    use std::path::PathBuf;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    const N: usize = 4;
+    const SLEEP_MS: u64 = 200;
+
+    let (tx, rx) = mpsc::channel();
+    let start = Instant::now();
+    for i in 0..N {
+        // 每个 i 用不同的 command 路径,触发不同 worker(或并发路径)
+        let sleep_cmd = format!("sleep 0.{} #{}", SLEEP_MS, i);
+        let cfg = PostSaveConfig {
+            enabled: true,
+            commands: vec![ShellCommand {
+                command: sleep_cmd,
+                args: vec![],
+                shell: true,
+                serial: true, // 即便标 serial,不同 command 字符串仍并行
+            }],
+            timeout_ms: Some(10_000),
+            stop_on_error: true,
+        };
+        run_post_save_async(
+            cfg,
+            PathBuf::from("/tmp/unused.json"),
+            tx.clone(),
+            "post_save".into(),
+            None,
+            None,
+            None,
+        );
+    }
+    for _ in 0..N {
+        let _ = rx
+            .recv_timeout(Duration::from_secs(15))
+            .expect("并行触发应在 15s 内收到 N 个 summary");
+    }
+    let elapsed = start.elapsed();
+
+    // 并行:4 个不同 worker → 总耗时 ≈ 1 × SLEEP_MS(再加调度抖动)
+    let max_parallel = Duration::from_millis(SLEEP_MS + 800);
+    assert!(
+        elapsed < max_parallel,
+        "不同 command 字符串应并行执行:elapsed={:?}, 应小于 {:?}",
+        elapsed,
+        max_parallel
+    );
+}
+
+/// 回归保护:serial=false 仍走并发路径,总耗时 ≈ 1 × 单次.
+/// 不允许本次重构把"并发"路径错误地串行化.
+#[test]
+fn serial_false_command_still_runs_concurrently_as_before() {
+    use configen::io::run_post_save_async;
+    use std::path::PathBuf;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    const N: usize = 4;
+    const SLEEP_MS: u64 = 200;
+
+    let (tx, rx) = mpsc::channel();
+    let start = Instant::now();
+    for i in 0..N {
+        let sleep_cmd = format!("sleep 0.{} #{}", SLEEP_MS, i);
+        let cfg = PostSaveConfig {
+            enabled: true,
+            commands: vec![ShellCommand {
+                command: sleep_cmd,
+                args: vec![],
+                shell: true,
+                serial: false,
+            }],
+            timeout_ms: Some(10_000),
+            stop_on_error: true,
+        };
+        run_post_save_async(
+            cfg,
+            PathBuf::from("/tmp/unused.json"),
+            tx.clone(),
+            "post_save".into(),
+            None,
+            None,
+            None,
+        );
+    }
+    for _ in 0..N {
+        let _ = rx
+            .recv_timeout(Duration::from_secs(15))
+            .expect("serial=false 应保持并发,15s 内收到 N 个 summary");
+    }
+    let elapsed = start.elapsed();
+
+    // 并发:总耗时 ≈ 1 × SLEEP_MS(给 800ms 调度抖动上限)
+    let max_parallel = Duration::from_millis(SLEEP_MS + 800);
+    assert!(
+        elapsed < max_parallel,
+        "serial=false 必须保持并发(回归保护):elapsed={:?}, 应小于 {:?}",
+        elapsed,
+        max_parallel
+    );
 }

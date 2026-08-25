@@ -388,7 +388,8 @@
       },
       {
         "command": "./scripts/reload.sh --config \"${output_path}\" --no-backup",
-        "shell": true
+        "shell": true,
+        "serial": true
       }
     ]
   }

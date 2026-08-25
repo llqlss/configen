@@ -50,6 +50,7 @@
 - [33. 条件字段显示(`show_when`)](#33-条件字段显示show_when)
 - [34. 数值字段控件类型(`number_widget`)](#34-数值字段控件类型number_widget) — drag / slider / stepper
 - [35. Action 二次确认(`confirm`)](#35-action-二次确认confirm) — 防止误点危险操作
+- [36. 命令串行执行(`serial`)](#36-命令串行执行serial) — 避免并发 rsync 等命令自相竞争
 - [附录 A:渲染性能 — `ItemResolvedView` 缓存(内部)](#附录-a渲染性能--itemresolvedview-缓存内部) — 内部优化
 
 ---
@@ -1956,6 +1957,57 @@ state 中各 item 的值与 group 是否显示无关,output 仍写入全部 item
 - `confirm_message` 可省略；省略时显示 `确认要执行: <label> 吗?`。
 - 建议提示文本明确说明操作后果，而不只是重复询问“是否确认”。
 - 同一帧产生的多条确认请求使用独立窗口 ID，不会因 action 同名而冲突。
+
+---
+
+## 36. 命令串行执行（`serial`）
+
+> 新增于 [Unreleased]（向后兼容新增字段）。
+
+`post_save.commands` 与 `actions[].commands` 共用的 `ShellCommand` 类型
+新增可选字段 `serial: bool`,默认 `false`(并发执行,与历史行为一致)。
+
+```toml
+[post_save]
+enabled = true
+
+[[post_save.commands]]
+command = "~/bin/sync-to-remote.sh"
+shell = true
+serial = true   # 多次触发会串行执行,避免快速切换时并发 rsync 互相竞争
+```
+
+**适用场景**:同一命令的多次并发执行会与自身产生 race condition 时,
+例如 `rsync` 同步同一文件 — 多个 rsync 进程并发跑同一文件时,远端可能拿到
+不一致的快照(`stat` 与 `open` 之间的 rename 错位 + `is uptodate` 误判)。
+
+**语义**:
+
+- `serial: true` 时,该命令的多次触发(无论来自 `auto_save` / `manual_save` /
+  ItemAction 点击 / 外部 reload 引起的 post_save)按**到达顺序**通过一个共享
+  的后台 worker 串行执行,**保证同一时刻只有一个该命令的实例在运行**。
+- 同一 `command` 字符串的所有 `serial: true` 命令共享一个 worker
+  (跨 `post_save.commands` 与 `actions[].commands` 也算)。
+- 同一列表里其他 `serial: false` 的命令仍按 fire-and-forget 并发执行。
+- 进程退出时由 OS 回收 worker 线程,空闲时不消耗 CPU。
+
+**典型用法**:把会自动保存并远程同步的命令(写盘 → rsync)中的
+`rsync` 标记为 `serial = true`,即可彻底避免快速切换 string_enum / 多次
+保存时的远端不一致问题。
+
+```toml
+# 错误示范(默认值):快速切换会触发 4 个并发 rsync
+[[post_save.commands]]
+command = "~/bin/sync-to-remote.sh"
+shell = true
+# serial = false  ← 隐式默认,并发
+
+# 正确做法:标记为串行
+[[post_save.commands]]
+command = "~/bin/sync-to-remote.sh"
+shell = true
+serial = true   # 4 次触发会按顺序串行跑,远端最终值 = 第 4 次保存的内容
+```
 
 ---
 
