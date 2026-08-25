@@ -14,14 +14,6 @@
   - **修复 1(`src/app/mod.rs` `process_watcher_event`)**:`spawn_write_job` 设置 `write_in_progress = true` 之后,任何 `OutputChanged` 事件都视为自写盘事件并跳过 `apply_external_overrides`,等 `poll_write_results_all_sessions` 回来再统一更新 `output_mtime`。这个窗口覆盖 `fs::write` 中、`fs::write` 完成但 `read_mtime` 未到、mpsc 未到达 UI 三个阶段,比 mtime 一致判断更早且更可靠。
   - **修复 2(`src/app/mod.rs` `ui()` 帧顺序)**:把 `poll_write_results_all_sessions` / `poll_schema_reload_results` 调到 `drain_and_process_watcher_events` 之前,大多数平台(mpsc 比 FSEvents 快)上 WriteResult 会被先消化,`output_mtime` 提前更新,drain 时 mtime 一致判断命中。两个修复正交,组合后无已知失效场景。
   - **测试覆盖**:`tests/output_self_write_regression_test.rs` 新增 3 个回归测试:核心场景(`write_in_progress=true` + dirty + mtime 变化 → 不进 pending_external_changes、不弹外部修改 toast、本地编辑保留)、控制组(`write_in_progress=false` + dirty + mtime 真变 → 仍正确排队)、`mtime` 一致路径(`write_in_progress=false` + mtime 一致 → 仍正确识别为自写)。全套测试零回归。
-- **修复 macOS 12.x 带 Touch Bar 的 Intel MacBook Pro 点红点关闭崩溃**:
-  - **背景**:macOS 12.x(MacBookPro14,x 等)关闭窗口时,AppKit `_NSTouchBarFinderObservation.invalidate` 在 `NSDisplayCycleFlush` 阶段触发 `NSInternalInconsistencyException`,AppKit 在 `-[NSApplication _crashOnException:]` 内 `abort()` 升级为 `EXC_BAD_INSTRUCTION / SIGILL`,留下 `Configen-*.ips`。macOS 13.0+ AppKit 已修复该路径。
-  - **修复(`src/main.rs` `fn main()` 启动期)**:三层防御,任一成功即可:
-    - Plan A:`std::env::set_var("NSAppCrashOnExceptions", "NO")` 进程级开关,macOS 12.0~12.5 有效。
-    - Plan C:`method_setImplementation` swizzle `-[NSApplication _crashOnException:]` 为 `process::exit(1)` 的 no-op,任何 ObjC msgSend 进入即被接管,真正在 macOS 12.6+ 生效(Plan A 在此版本被 Apple hardcode 失效)。
-    - Plan B:`NSSetUncaughtExceptionHandler` 兜底,仅在 `macos_crash_swizzle::install()` 失败时启用。
-  - **诊断**:swizzle 装载后写 `/tmp/configen-guard.<pid>`,swizzled 方法被调用时写 `/tmp/configen-intercepted.<pid>`,e2e 验证 GUI 启动不依赖 stderr/ASL。`src/app/modals.rs` 帮助菜单已有 ⌘Q 退出提示。
-  - **影响面**:仅 `#[cfg(target_os = "macos")]`,Windows/Linux 完全不感知;macOS 13+ 上全部 Plan 都是合法 no-op。详细方案见 `docs/macos-12-close-crash.md`。本机 macOS 15.7.2 无法复现,CI 仅验证到 `cargo check` / `cargo clippy -D warnings` / `cargo fmt` / `cargo test`(809 个零回归)层,e2e 依赖用户机型验证。
 
 ## [0.5.2] - 2026-08-25
 
