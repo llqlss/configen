@@ -713,6 +713,10 @@ items = []
 #   * stop_on_error  :true 时,某条命令失败则后续命令不再执行
 #   * blocking       :true 时,命令执行期间禁止整个界面操作(控件禁用 + 居中提示),
 #                     直到命令执行完毕才解锁;false(默认)异步执行不阻塞界面
+#   * blocking_text  :blocking 居中提示文案;缺省 "正在执行保存后命令…"
+#   * blocking_background:blocking 提示背景色(hex / 命名色);缺省无背景
+#   * blocking_color :blocking 提示文字颜色(hex / 命名色);缺省主题前景色
+#   * blocking_size  :blocking 提示字号(px);缺省主题字号
 #   * commands[]     :命令数组;每条支持两种形式:
 #                       1) command + args[]   :把 command 当可执行文件名,args 当参数(不走 shell)
 #                       2) command + shell=true:把 command 整条传给 /bin/sh -c
@@ -726,6 +730,11 @@ enabled = false           # 演示用 false;真实使用时改成 true 才生效
 timeout_ms = 30000        # 整块超时 30s
 stop_on_error = false     # 失败不中断后续命令
 blocking = false          # true:命令执行期间禁用整个界面并等待完成;false(默认)异步不阻塞
+# blocking 提示样式(仅在 blocking = true 时生效):
+blocking_text = "正在同步配置…"        # 提示文案
+blocking_background = "#1E1E2E"       # 提示背景色
+blocking_color = "#CDD6F4"            # 提示文字颜色
+blocking_size = 18                    # 提示字号(px)
 
 # 命令 1:echo + args(不走 shell).args 会被原样拼接,不需 shell 转义.
 [[post_save.commands]]

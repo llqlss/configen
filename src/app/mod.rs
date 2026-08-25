@@ -2076,11 +2076,37 @@ impl eframe::App for ConfigApp {
             }
             self.render_active_form(ui);
             if ui_blocked {
+                let ps = self
+                    .active_or_legacy_session()
+                    .and_then(|s| s.schema.post_save.as_ref());
+                let blocking_text = crate::schema::trimmed_or_default(
+                    ps.and_then(|c| c.blocking_text.as_deref()),
+                    || "正在执行保存后命令…".to_string(),
+                );
+                let blocking_bg = ps
+                    .and_then(|c| c.blocking_background.as_deref())
+                    .and_then(crate::schema::parse_color);
+                let blocking_color = ps
+                    .and_then(|c| c.blocking_color.as_deref())
+                    .and_then(crate::schema::parse_color);
+                let blocking_size = ps.and_then(|c| c.blocking_size);
                 egui::Area::new(egui::Id::new("post_save_blocking"))
                     .order(egui::Order::Foreground)
                     .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                     .show(ui.ctx(), |ui| {
-                        ui.label(egui::RichText::new("正在执行保存后命令…").strong());
+                        let mut text = egui::RichText::new(blocking_text).strong();
+                        if let Some(color) = blocking_color {
+                            text = text.color(color);
+                        }
+                        if let Some(size) = blocking_size {
+                            text = text.size(size);
+                        }
+                        egui::Frame::default()
+                            .fill(blocking_bg.unwrap_or(egui::Color32::TRANSPARENT))
+                            .inner_margin(egui::Margin::symmetric(12, 8))
+                            .show(ui, |ui| {
+                                ui.label(text);
+                            });
                     });
             }
         });

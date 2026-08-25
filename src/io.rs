@@ -581,6 +581,10 @@ pub fn item_action_post_save(action: &ItemAction) -> PostSaveConfig {
         stop_on_error: action.stop_on_error,
         // 字段按钮 action 无 blocking 概念,始终异步执行.
         blocking: false,
+        blocking_text: None,
+        blocking_background: None,
+        blocking_color: None,
+        blocking_size: None,
     }
 }
 

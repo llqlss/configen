@@ -994,6 +994,8 @@ pub struct ShellCommand {
 /// - `stop_on_error`:true 时遇到失败立刻停止后续命令;false(默认)继续跑
 /// - `blocking`:true 时命令执行期间禁止整个界面操作(控件禁用 + 居中提示),
 ///   直到所有命令执行完毕才解锁;false(默认)异步 fire-and-forget,界面不阻塞
+/// - `blocking_text` / `blocking_background` / `blocking_color` / `blocking_size`:
+///   blocking 居中提示的自定义文案 / 背景色 / 文字颜色 / 字号;缺省用默认
 ///
 /// post_save 与文件保存分离:命令失败不会回滚已写入的 output 文件,
 /// 从而保证配置数据不会因外部工具故障而丢失.
@@ -1011,6 +1013,18 @@ pub struct PostSaveConfig {
     /// 直到所有命令执行完毕才解锁。默认 `false`(异步 fire-and-forget,界面不阻塞)。
     #[serde(default)]
     pub blocking: bool,
+    /// blocking 居中提示文案;None → "正在执行保存后命令…"
+    #[serde(default)]
+    pub blocking_text: Option<String>,
+    /// blocking 居中提示背景色(hex / named color);None → 无背景
+    #[serde(default)]
+    pub blocking_background: Option<String>,
+    /// blocking 居中提示文字颜色(hex / named color);None → 主题前景色
+    #[serde(default)]
+    pub blocking_color: Option<String>,
+    /// blocking 居中提示字号(像素);None → 主题默认字号
+    #[serde(default)]
+    pub blocking_size: Option<f32>,
 }
 
 /// 默认 post_save 单条命令超时(毫秒)
@@ -1624,6 +1638,10 @@ pub fn validate_post_save(p: Option<PostSaveConfig>) -> Option<PostSaveConfig> {
         timeout_ms: Some(timeout_ms),
         stop_on_error: cfg.stop_on_error,
         blocking: cfg.blocking,
+        blocking_text: cfg.blocking_text,
+        blocking_background: cfg.blocking_background,
+        blocking_color: cfg.blocking_color,
+        blocking_size: cfg.blocking_size,
     })
 }
 

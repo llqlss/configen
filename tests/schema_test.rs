@@ -1896,6 +1896,42 @@ fn post_save_blocking_true_preserved() {
 }
 
 #[test]
+fn post_save_blocking_style_defaults_none() {
+    // blocking 样式字段缺省 → 全部 None(渲染用默认)
+    let raw = r#"{"post_save":{
+        "enabled": true,
+        "blocking": true,
+        "commands":[{"command":"echo"}]
+    },"configs":[]}"#;
+    let s = parse_schema(raw);
+    let ps = s.post_save.expect("post_save 应被解析");
+    assert!(ps.blocking_text.is_none());
+    assert!(ps.blocking_background.is_none());
+    assert!(ps.blocking_color.is_none());
+    assert!(ps.blocking_size.is_none());
+}
+
+#[test]
+fn post_save_blocking_style_fields_preserved() {
+    // 显式配置样式字段 → validate_post_save 透传保留
+    let raw = r##"{"post_save":{
+        "enabled": true,
+        "blocking": true,
+        "blocking_text": "正在同步配置…",
+        "blocking_background": "#1E1E2E",
+        "blocking_color": "#CDD6F4",
+        "blocking_size": 18,
+        "commands":[{"command":"echo"}]
+    },"configs":[]}"##;
+    let s = parse_schema(raw);
+    let ps = s.post_save.expect("post_save 应被解析");
+    assert_eq!(ps.blocking_text.as_deref(), Some("正在同步配置…"));
+    assert_eq!(ps.blocking_background.as_deref(), Some("#1E1E2E"));
+    assert_eq!(ps.blocking_color.as_deref(), Some("#CDD6F4"));
+    assert_eq!(ps.blocking_size, Some(18.0));
+}
+
+#[test]
 fn post_save_enabled_false_disables() {
     // 显式 enabled=false → validate 后变 None
     let raw = r#"{"post_save":{
@@ -2027,6 +2063,10 @@ fn effective_post_save_timeout_clamps_to_min_one() {
         timeout_ms: Some(0),
         stop_on_error: false,
         blocking: false,
+        blocking_text: None,
+        blocking_background: None,
+        blocking_color: None,
+        blocking_size: None,
     };
     // 即使 schema 校验后这里不会是 0,effective 仍要做最小保护
     assert!(effective_post_save_timeout_ms(&cfg) >= 1);

@@ -2025,6 +2025,11 @@ enabled = true
 timeout_ms = 30000
 stop_on_error = true
 blocking = true   # 命令执行期间禁用整个界面,直到执行完毕
+# blocking 提示样式(可选,缺省用默认):
+blocking_text = "正在同步配置…"
+blocking_background = "#1E1E2E"
+blocking_color = "#CDD6F4"
+blocking_size = 18
 
 [[post_save.commands]]
 command = "~/bin/sync-to-remote.sh"
@@ -2040,6 +2045,9 @@ shell = true
 - 与 `commands[].serial` 正交,两者可组合使用(serial 保证命令之间不并发,
   blocking 保证界面等待执行完毕)。
 - 仅 `post_save` 块生效;字段按钮 `actions[]` 无 blocking 概念,始终异步执行。
+- 居中提示的文案与样式可通过 `blocking_text` / `blocking_background` /
+  `blocking_color` / `blocking_size` 自定义(背景 / 文字颜色支持 hex 或命名色,
+  字号单位为 px);全部缺省时保持默认外观,向后兼容。
 
 ---
 

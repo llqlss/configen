@@ -909,6 +909,10 @@ UI 仍显示 "灰色 / 蓝色 / 绿色" 三个选项,选中后写入 output 的�
 | `timeout_ms` | integer | `30000` | 每条命令的独立超时,范围 `1..=600000` |
 | `stop_on_error` | boolean | `false` | 命令失败后是否停止执行后续命令 |
 | `blocking` | boolean | `false` | 命令执行期间禁止整个界面操作,直到命令执行完毕 |
+| `blocking_text` | string | `正在执行保存后命令…` | blocking 提示文案 |
+| `blocking_background` | string | 无背景 | blocking 提示背景色(hex / 命名色) |
+| `blocking_color` | string | 主题前景色 | blocking 提示文字颜色 |
+| `blocking_size` | number | 主题字号 | blocking 提示字号(px) |
 | `commands` | array | `[]` | 按数组顺序执行的命令 |
 
 `enabled: false`/空 commands 或所有 command 为空时,post_save 不执行.`timeout_ms` 为 `0`/缺失或超过上限时使用 `30000`.
@@ -978,6 +982,10 @@ UI 仍显示 "灰色 / 蓝色 / 绿色" 三个选项,选中后写入 output 的�
   "timeout_ms": 30000,
   "stop_on_error": true,
   "blocking": true,
+  "blocking_text": "正在同步配置…",
+  "blocking_background": "#1E1E2E",
+  "blocking_color": "#CDD6F4",
+  "blocking_size": 18,
   "commands": [
     {"command": "/Users/me/scripts/sync-to-remote.sh", "shell": true}
   ]
@@ -985,6 +993,8 @@ UI 仍显示 "灰色 / 蓝色 / 绿色" 三个选项,选中后写入 output 的�
 ```
 
 命令仍在后台线程执行(不卡死事件循环),`blocking` 只控制界面是否锁定,与 `commands[].serial` 正交,两者可组合使用。命令执行完毕(成功或失败)都会自动解锁;失败时照常展示错误 toast。
+
+居中提示的文案与样式可通过 `blocking_text` / `blocking_background` / `blocking_color` / `blocking_size` 自定义(背景 / 文字颜色支持 hex 或命名色,字号单位为 px)。全部缺省时保持默认外观,向后兼容。
 
 ### `${output_path}`
 

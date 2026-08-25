@@ -551,6 +551,10 @@ fn cfg_two_commands() -> PostSaveConfig {
         timeout_ms: Some(5000),
         stop_on_error: false,
         blocking: false,
+        blocking_text: None,
+        blocking_background: None,
+        blocking_color: None,
+        blocking_size: None,
     }
 }
 
@@ -609,6 +613,10 @@ fn run_post_save_substitutes_output_path() {
         timeout_ms: Some(1000),
         stop_on_error: false,
         blocking: false,
+        blocking_text: None,
+        blocking_background: None,
+        blocking_color: None,
+        blocking_size: None,
     };
     let target = PathBuf::from("/tmp/some/output.json");
     let r = run_post_save_with(&cfg, &target, &mut exec);
@@ -630,6 +638,10 @@ fn run_post_save_stop_on_error_halts() {
     let cfg = PostSaveConfig {
         stop_on_error: true,
         blocking: false,
+        blocking_text: None,
+        blocking_background: None,
+        blocking_color: None,
+        blocking_size: None,
         ..cfg_two_commands()
     };
     let r = run_post_save_with(&cfg, Path::new("/tmp/x.json"), &mut exec);
@@ -650,6 +662,10 @@ fn run_post_save_no_stop_continues_after_failure() {
     let cfg = PostSaveConfig {
         stop_on_error: false,
         blocking: false,
+        blocking_text: None,
+        blocking_background: None,
+        blocking_color: None,
+        blocking_size: None,
         ..cfg_two_commands()
     };
     let r = run_post_save_with(&cfg, Path::new("/tmp/x.json"), &mut exec);
@@ -776,6 +792,10 @@ fn shell_mode_passes_original_command_to_executor() {
         timeout_ms: Some(2000),
         stop_on_error: false,
         blocking: false,
+        blocking_text: None,
+        blocking_background: None,
+        blocking_color: None,
+        blocking_size: None,
     };
     let r = run_post_save_with(&cfg, Path::new("/tmp/out.json"), &mut exec);
     assert_eq!(r.len(), 1);
@@ -807,6 +827,10 @@ fn shell_mode_substitutes_output_path_in_command_string() {
         timeout_ms: Some(2000),
         stop_on_error: false,
         blocking: false,
+        blocking_text: None,
+        blocking_background: None,
+        blocking_color: None,
+        blocking_size: None,
     };
     run_post_save_with(&cfg, Path::new("/var/tmp/cfg/x.json"), &mut exec);
     let calls = exec.calls.borrow();
@@ -830,6 +854,10 @@ fn non_shell_mode_still_works() {
         timeout_ms: Some(2000),
         stop_on_error: false,
         blocking: false,
+        blocking_text: None,
+        blocking_background: None,
+        blocking_color: None,
+        blocking_size: None,
     };
     run_post_save_with(&cfg, Path::new("/tmp/out.json"), &mut exec);
     let calls = exec.calls.borrow();
@@ -855,6 +883,10 @@ fn shell_mode_actually_redirects_output_to_file() {
         timeout_ms: Some(5000),
         stop_on_error: false,
         blocking: false,
+        blocking_text: None,
+        blocking_background: None,
+        blocking_color: None,
+        blocking_size: None,
     };
     let r = run_post_save(&cfg, Path::new("/tmp/x.json"));
     assert_eq!(r.len(), 1, "应跑一条命令");
@@ -884,6 +916,10 @@ fn shell_mode_supports_pipe() {
         timeout_ms: Some(5000),
         stop_on_error: false,
         blocking: false,
+        blocking_text: None,
+        blocking_background: None,
+        blocking_color: None,
+        blocking_size: None,
     };
     let r = run_post_save(&cfg, Path::new("/tmp/x.json"));
     assert!(r[0].is_ok());
@@ -915,6 +951,10 @@ fn shell_mode_expands_tilde() {
         timeout_ms: Some(5000),
         stop_on_error: false,
         blocking: false,
+        blocking_text: None,
+        blocking_background: None,
+        blocking_color: None,
+        blocking_size: None,
     };
     // 设 HOME=tempdir 让 $HOME 落在 tempdir 下
     let original_home = std::env::var("HOME").ok();
@@ -957,6 +997,10 @@ fn run_post_save_async_populates_error_details() {
         timeout_ms: Some(5000),
         stop_on_error: false,
         blocking: false,
+        blocking_text: None,
+        blocking_background: None,
+        blocking_color: None,
+        blocking_size: None,
     };
     run_post_save_async(
         cfg,
@@ -1014,6 +1058,10 @@ fn run_post_save_async_collects_multiple_failures() {
         timeout_ms: Some(5000),
         stop_on_error: false,
         blocking: false,
+        blocking_text: None,
+        blocking_background: None,
+        blocking_color: None,
+        blocking_size: None,
     };
     run_post_save_async(
         cfg,
@@ -1051,6 +1099,10 @@ fn run_post_save_async_success_has_empty_errors() {
         timeout_ms: Some(5000),
         stop_on_error: false,
         blocking: false,
+        blocking_text: None,
+        blocking_background: None,
+        blocking_color: None,
+        blocking_size: None,
     };
     run_post_save_async(
         cfg,
@@ -1152,6 +1204,10 @@ fn run_post_save_async_attaches_log_path_to_errors() {
         timeout_ms: Some(5000),
         stop_on_error: false,
         blocking: false,
+        blocking_text: None,
+        blocking_background: None,
+        blocking_color: None,
+        blocking_size: None,
     };
     run_post_save_async(
         cfg,
@@ -1266,6 +1322,10 @@ fn run_post_save_async_propagates_origin_to_summary_and_errors() {
         timeout_ms: Some(5000),
         stop_on_error: false,
         blocking: false,
+        blocking_text: None,
+        blocking_background: None,
+        blocking_color: None,
+        blocking_size: None,
     };
     let (tx, rx) = mpsc::channel();
     run_post_save_async(
@@ -1314,6 +1374,10 @@ fn run_post_save_async_success_still_propagates_origin() {
         timeout_ms: Some(5000),
         stop_on_error: false,
         blocking: false,
+        blocking_text: None,
+        blocking_background: None,
+        blocking_color: None,
+        blocking_size: None,
     };
     let (tx, rx) = mpsc::channel();
     run_post_save_async(
@@ -1356,6 +1420,10 @@ fn run_post_save_async_action_success_carries_label_to_summary() {
         timeout_ms: Some(5000),
         stop_on_error: false,
         blocking: false,
+        blocking_text: None,
+        blocking_background: None,
+        blocking_color: None,
+        blocking_size: None,
     };
     let (tx, rx) = mpsc::channel();
     run_post_save_async(
@@ -1403,6 +1471,10 @@ fn run_post_save_async_post_save_success_has_none_label() {
         timeout_ms: Some(5000),
         stop_on_error: false,
         blocking: false,
+        blocking_text: None,
+        blocking_background: None,
+        blocking_color: None,
+        blocking_size: None,
     };
     let (tx, rx) = mpsc::channel();
     run_post_save_async(
@@ -2580,6 +2652,10 @@ fn serial_true_command_runs_through_serial_worker_and_emits_summary() {
         timeout_ms: Some(2000),
         stop_on_error: true,
         blocking: false,
+        blocking_text: None,
+        blocking_background: None,
+        blocking_color: None,
+        blocking_size: None,
     };
     let (tx, rx) = mpsc::channel();
     run_post_save_async(
@@ -2625,6 +2701,10 @@ fn serial_commands_with_same_command_share_worker() {
         timeout_ms: Some(10_000),
         stop_on_error: true,
         blocking: false,
+        blocking_text: None,
+        blocking_background: None,
+        blocking_color: None,
+        blocking_size: None,
     };
     let (tx, rx) = mpsc::channel();
     let start = Instant::now();
@@ -2683,6 +2763,10 @@ fn serial_commands_with_different_command_run_in_parallel() {
             timeout_ms: Some(10_000),
             stop_on_error: true,
             blocking: false,
+            blocking_text: None,
+            blocking_background: None,
+            blocking_color: None,
+            blocking_size: None,
         };
         run_post_save_async(
             cfg,
@@ -2738,6 +2822,10 @@ fn serial_false_command_still_runs_concurrently_as_before() {
             timeout_ms: Some(10_000),
             stop_on_error: true,
             blocking: false,
+            blocking_text: None,
+            blocking_background: None,
+            blocking_color: None,
+            blocking_size: None,
         };
         run_post_save_async(
             cfg,

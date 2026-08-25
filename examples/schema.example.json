@@ -374,6 +374,10 @@
     "timeout_ms": 30000,
     "stop_on_error": false,
     "blocking": false,
+    "blocking_text": "正在同步配置…",
+    "blocking_background": "#1E1E2E",
+    "blocking_color": "#CDD6F4",
+    "blocking_size": 18,
     "commands": [
       {
         "command": "echo",
