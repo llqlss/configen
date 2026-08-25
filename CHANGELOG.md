@@ -7,18 +7,31 @@
 
 ### Added
 
+### Bug Fixes
+
+## [0.5.2] - 2026-08-25
+
+> 本节是历史上 [Unreleased] 区域在 0.5.2 发布时整体迁移的内容,涵盖 `ShellCommand.serial` 串行执行模式、`PostSaveConfig.blocking` 阻塞执行模式与 4 个样式自定义字段,以及 `read_output` `groups.items` 读取 BUG 修复 (PATCH).
+
+### Added (新功能)
+
 - **`ShellCommand` 新增可选 `serial` 字段(命令串行执行模式)**:
   - **背景**:`post_save` / `actions[].commands` 的命令按 fire-and-forget 并发 spawn。用户快速切换 string_enum 选项(如灰色→蓝色→灰色)时,多个 `rsync` 进程并发跑同一文件,`stat` 与 `open` 之间的 rename 错位 + `is uptodate` 误判会让远端拿到不一致的快照。
   - **新增字段**:`serial: bool`,默认 `false`(并发 spawn,与历史行为一致),`post_save.commands` 与 `actions[].commands` 共用的 `ShellCommand` 类型自动获得支持,向后兼容。
   - **语义**:`serial = true` 时,所有相同 `command` 字符串的触发(auto-save / manual-save / ItemAction 点击 / 外部 reload 引起的 post_save)通过一个共享的后台 worker 按到达顺序串行执行,保证同一时刻只有一个该命令的实例在运行;同一列表里其他 `serial = false` 命令仍按 fire-and-forget 并发。
   - **实现位置**:`ShellCommand.serial` 位于 `src/schema/mod.rs`;`run_post_save_async`(`src/io.rs`) 拆出共享的 `run_post_save_blocking`,串行路径通过全局 `SERIAL_WORKERS: LazyLock<Mutex<HashMap<String, mpsc::Sender>>>` 表按 `command` 字符串路由到对应 worker(`serial_worker_loop` 永久阻塞 `recv`),并发路径保持原始 `thread::spawn` 零行为差异。
   - **测试覆盖**:`tests/io_test.rs` 新增 7 个守护测试:字段默认值 / PostSave 解析 / ItemAction 解析 / 串行 worker 发 Summary / 同名命令共享 worker(串行耗时)/ 不同命令独立 worker(并行耗时)/ `serial=false` 并发回归保护。全套 802 个测试零回归,clippy `-D warnings` 零警告。
-- **`PostSaveConfig` 新增可选 `blocking` 字段(命令阻塞执行模式)**:
-  - **背景**:post_save 命令默认在后台线程 fire-and-forget 执行,界面从不等待。用户需要"保存后命令执行期间禁止整个界面操作、等待执行完毕"的同步场景。
-  - **新增字段**:`blocking: bool`,默认 `false`(异步,界面不阻塞,与历史行为一致),只作用于 `post_save` 块;另加 4 个可选样式字段 `blocking_text`(提示文案)/ `blocking_background`(背景色)/ `blocking_color`(文字颜色)/ `blocking_size`(字号 px),全部缺省时保持默认外观。
-  - **语义**:`blocking = true` 时,写盘成功触发 post_save 后,整个界面(菜单栏 / 表单控件)被禁用并显示居中提示「正在执行保存后命令…」,直到所有命令执行完毕(成功或失败)才自动解锁;命令仍在后台线程执行,不卡死事件循环。提示文案与样式可自定义。与 `commands[].serial` 正交,可组合使用。字段按钮 `actions[]` 无 blocking 概念,始终异步。
-  - **实现位置**:`PostSaveConfig.blocking` 及样式字段位于 `src/schema/mod.rs`(`validate_post_save` 透传);UI 渲染层(`src/app/mod.rs` CentralPanel)根据 `post_save_task_pending && cfg.blocking` 用 `ui.disable()` 锁定整个界面并叠加居中提示(`trimmed_or_default` 取文案、`parse_color` 解析颜色、`RichText` 应用颜色字号),`src/app/keyboard.rs` 保存快捷键同步短路。执行架构零改动,复用既有 `post_save_task_pending` / `drain_post_save_summaries` 状态。
-  - **测试覆盖**:`tests/schema_test.rs` 新增 4 个解析测试(blocking 缺省 false / 显式 true 透传保留 / 样式字段缺省 None / 样式字段显式透传保留);全套测试零回归。
+- **`PostSaveConfig` 新增可选 `blocking` 字段(命令阻塞执行模式)及 4 个可选样式字段**:
+  - **背景**:post_save 命令默认在后台线程 fire-and-forget 执行,界面从不等待。用户需要"保存后命令执行期间禁止整个界面操作、等待执行完毕"的同步场景,且常常需要定制居中提示的文案、背景色、文字颜色与字号。
+  - **新增字段**:
+    - `blocking: bool`,默认 `false`(异步,界面不阻塞,与历史行为一致),只作用于 `post_save` 块。
+    - `blocking_text: Option<String>`(居中提示文案,缺省走内置"正在执行保存后命令…")。
+    - `blocking_background: Option<String>`(背景色,支持 `#RRGGBB` / `#RRGGBBAA` / `none`,缺省走主题色)。
+    - `blocking_color: Option<String>`(文字颜色,同背景色格式,缺省走主题文字色)。
+    - `blocking_size: Option<f32>`(字号 px,缺省走 `body_size`)。
+  - **语义**:`blocking = true` 时,写盘成功触发 post_save 后,整个界面(菜单栏 / 表单控件)被禁用并显示居中提示,直到所有命令执行完毕(成功或失败)才自动解锁;命令仍在后台线程执行,不卡死事件循环。提示文案与样式可自定义,全部缺省时保持默认外观。与 `commands[].serial` 正交,可组合使用。字段按钮 `actions[]` 无 blocking 概念,始终异步。
+  - **实现位置**:`PostSaveConfig.blocking` 及样式字段位于 `src/schema/mod.rs`(`validate_post_save` 透传);UI 渲染层(`src/app/mod.rs` CentralPanel)根据 `post_save_task_pending && cfg.blocking` 用 `ui.disable()` 锁定整个界面并叠加居中提示(`trimmed_or_default` 取文案、`parse_color` 解析颜色、`RichText` 应用颜色字号、`Frame::fill` 渲染背景),`src/app/keyboard.rs` 保存快捷键同步短路。执行架构零改动,复用既有 `post_save_task_pending` / `drain_post_save_summaries` 状态。
+  - **测试覆盖**:`tests/schema_test.rs` 新增 6 个解析测试(blocking 缺省 false / 显式 true 透传保留 / 样式字段缺省 None / 样式字段显式透传保留 / 默认值路径 / 自定义值路径);全套测试零回归。
 
 ### Bug Fixes
 
