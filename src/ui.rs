@@ -293,9 +293,7 @@ pub fn render_item(
     // "只画底边"通过这里关掉 frame.stroke 后单独用 hline 画一条.
     // 颜色:用户 hover 时取 hover_border_color,否则取 border_color,否则 fallback 灰.
     if resolved.border_sides == crate::schema::BorderSides::Bottom {
-        let color = if is_hovered
-            && let Some(hover_border) = v.hover_border_color
-        {
+        let color = if is_hovered && let Some(hover_border) = v.hover_border_color {
             hover_border
         } else {
             resolved
@@ -1069,7 +1067,10 @@ fn attach_reset_menu(
             .and_then(|v| item.resolve_label_for_value(v));
         stored_label.as_deref() == item.default.as_str()
     } else {
-        state.get(&item.key).map(|v| v == &item.default).unwrap_or(false)
+        state
+            .get(&item.key)
+            .map(|v| v == &item.default)
+            .unwrap_or(false)
     };
     if is_default {
         return;

@@ -645,7 +645,7 @@ pub struct ConfigGroup {
     ///   * hidden=false + show_when=None            → 始终可见
     ///   * hidden=false + show_when={满足}          → 可见
     ///   * hidden=false + show_when={不满足}        → 不渲染(整段跳过)
-///
+    ///
     /// 详见 [`ConfigGroup::is_visible`].
     #[serde(default)]
     pub show_when: Option<ShowWhenSpec>,
@@ -992,6 +992,8 @@ pub struct ShellCommand {
 /// - `timeout_ms`:单条命令的最大执行时间;None / 0 回退 DEFAULT_POST_SAVE_TIMEOUT_MS,
 ///   范围 [1, MAX_POST_SAVE_TIMEOUT_MS],超出静默回退默认.
 /// - `stop_on_error`:true 时遇到失败立刻停止后续命令;false(默认)继续跑
+/// - `blocking`:true 时命令执行期间禁止整个界面操作(控件禁用 + 居中提示),
+///   直到所有命令执行完毕才解锁;false(默认)异步 fire-and-forget,界面不阻塞
 ///
 /// post_save 与文件保存分离:命令失败不会回滚已写入的 output 文件,
 /// 从而保证配置数据不会因外部工具故障而丢失.
@@ -1005,6 +1007,10 @@ pub struct PostSaveConfig {
     pub timeout_ms: Option<u64>,
     #[serde(default)]
     pub stop_on_error: bool,
+    /// 设为 `true` 时:post_save 命令执行期间禁止整个界面操作(控件禁用 + 居中提示),
+    /// 直到所有命令执行完毕才解锁。默认 `false`(异步 fire-and-forget,界面不阻塞)。
+    #[serde(default)]
+    pub blocking: bool,
 }
 
 /// 默认 post_save 单条命令超时(毫秒)
@@ -1617,6 +1623,7 @@ pub fn validate_post_save(p: Option<PostSaveConfig>) -> Option<PostSaveConfig> {
         commands,
         timeout_ms: Some(timeout_ms),
         stop_on_error: cfg.stop_on_error,
+        blocking: cfg.blocking,
     })
 }
 
@@ -3620,9 +3627,14 @@ mod option_values_tests {
         m.insert("灰色".to_string(), json!(1));
         m.insert("蓝色".to_string(), json!(4));
         m.insert("绿色".to_string(), json!(3));
-        ConfigItem::new("part_number.color", "料号颜色", ConfigType::StringEnum, json!("灰色"))
-            .with_options(vec!["灰色".into(), "蓝色".into(), "绿色".into()])
-            .with_option_values(m)
+        ConfigItem::new(
+            "part_number.color",
+            "料号颜色",
+            ConfigType::StringEnum,
+            json!("灰色"),
+        )
+        .with_options(vec!["灰色".into(), "蓝色".into(), "绿色".into()])
+        .with_option_values(m)
     }
 
     #[test]

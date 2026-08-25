@@ -2468,21 +2468,13 @@ fn render_one_group_frame(
     let item_views: std::collections::HashMap<String, configen::schema::ItemResolvedView> =
         std::collections::HashMap::new();
     let _ = ctx.run_ui(Default::default(), |ui| {
-        configen::ui::render_group(
-            ui,
-            state,
-            undo,
-            group,
-            &item_views,
-            None,
-            None,
-        );
+        configen::ui::render_group(ui, state, undo, group, &item_views, None, None);
     });
 }
 
 #[test]
 fn render_group_hidden_by_show_when_does_not_panic() {
-    use configen::schema::{ShowWhenClause, ConfigGroup, ShowWhenSpec};
+    use configen::schema::{ConfigGroup, ShowWhenClause, ShowWhenSpec};
     let mut group = ConfigGroup::new(
         "g1",
         "G",
@@ -2523,7 +2515,7 @@ fn render_group_hidden_by_show_when_does_not_panic() {
 
 #[test]
 fn render_group_visible_when_show_when_satisfied() {
-    use configen::schema::{ShowWhenClause, ConfigGroup, ShowWhenSpec};
+    use configen::schema::{ConfigGroup, ShowWhenClause, ShowWhenSpec};
     let mut group = ConfigGroup::new(
         "g1",
         "G",
@@ -2697,7 +2689,6 @@ fn schema_example_demonstrates_action_confirmation() {
             .is_some_and(|s| !s.trim().is_empty())
     );
 }
-
 
 #[cfg(test)]
 mod resolved_view_cache_tests {

@@ -40,8 +40,8 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
     };
     // 一次性读出所有快捷键状态,4 次 ctx.input() 合并为 1 次,
     // 避免每帧多次穿过 input 状态机的 rwlock.
-    let (undo_pressed, redo_pressed, reset_all_pressed, save_pressed, legacy_apply_pressed) =
-        ctx.input(|i| {
+    let (undo_pressed, redo_pressed, reset_all_pressed, save_pressed, legacy_apply_pressed) = ctx
+        .input(|i| {
             let ctrl = i.modifiers.contains(cmd_or_ctrl);
             (
                 ctrl && i.key_pressed(egui::Key::Z) && !i.modifiers.shift,
@@ -53,7 +53,10 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
             )
         });
     if (save_pressed || legacy_apply_pressed) && app.is_manual_mode() {
-        app.apply_now();
+        // post_save blocking 模式下界面已禁用,忽略保存快捷键,避免并发触发第二个写盘.
+        if !app.post_save_blocking_active() {
+            app.apply_now();
+        }
     }
     if reset_all_pressed {
         if let Some(s) = app.active_or_legacy_session_mut() {

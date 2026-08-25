@@ -908,6 +908,7 @@ UI 仍显示 "灰色 / 蓝色 / 绿色" 三个选项,选中后写入 output 的�
 | `enabled` | boolean | `false` | 总开关 |
 | `timeout_ms` | integer | `30000` | 每条命令的独立超时,范围 `1..=600000` |
 | `stop_on_error` | boolean | `false` | 命令失败后是否停止执行后续命令 |
+| `blocking` | boolean | `false` | 命令执行期间禁止整个界面操作,直到命令执行完毕 |
 | `commands` | array | `[]` | 按数组顺序执行的命令 |
 
 `enabled: false`/空 commands 或所有 command 为空时,post_save 不执行.`timeout_ms` 为 `0`/缺失或超过上限时使用 `30000`.
@@ -966,6 +967,24 @@ UI 仍显示 "灰色 / 蓝色 / 绿色" 三个选项,选中后写入 output 的�
 ```
 
 同一 `command` 字符串的所有 `serial: true` 命令共享一个 worker(跨 `post_save.commands` 与 `actions[].commands` 都算)。列表里其他 `serial: false` 命令仍按 fire-and-forget 并发执行。
+
+### 阻塞执行（`blocking`）
+
+`blocking: true` 时,保存成功触发 post_save 后,整个界面(菜单栏 / 表单控件)被禁用并显示居中提示"正在执行保存后命令…",直到所有命令执行完毕才自动解锁;默认 `false`(异步 fire-and-forget,界面不阻塞)。适合需要"保存期间请勿操作"的同步场景:
+
+```json
+{
+  "enabled": true,
+  "timeout_ms": 30000,
+  "stop_on_error": true,
+  "blocking": true,
+  "commands": [
+    {"command": "/Users/me/scripts/sync-to-remote.sh", "shell": true}
+  ]
+}
+```
+
+命令仍在后台线程执行(不卡死事件循环),`blocking` 只控制界面是否锁定,与 `commands[].serial` 正交,两者可组合使用。命令执行完毕(成功或失败)都会自动解锁;失败时照常展示错误 toast。
 
 ### `${output_path}`
 

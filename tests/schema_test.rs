@@ -1871,6 +1871,31 @@ fn post_save_parses_minimal_with_defaults() {
 }
 
 #[test]
+fn post_save_blocking_defaults_false() {
+    // blocking 字段缺省 → false(异步 fire-and-forget,历史行为)
+    let raw = r#"{"post_save":{
+        "enabled": true,
+        "commands":[{"command":"echo"}]
+    },"configs":[]}"#;
+    let s = parse_schema(raw);
+    let ps = s.post_save.expect("post_save 应被解析");
+    assert!(!ps.blocking, "blocking 缺省应为 false");
+}
+
+#[test]
+fn post_save_blocking_true_preserved() {
+    // blocking=true 显式配置 → validate_post_save 透传保留
+    let raw = r#"{"post_save":{
+        "enabled": true,
+        "blocking": true,
+        "commands":[{"command":"echo"}]
+    },"configs":[]}"#;
+    let s = parse_schema(raw);
+    let ps = s.post_save.expect("post_save 应被解析");
+    assert!(ps.blocking, "blocking=true 应被透传保留");
+}
+
+#[test]
 fn post_save_enabled_false_disables() {
     // 显式 enabled=false → validate 后变 None
     let raw = r#"{"post_save":{
@@ -2001,6 +2026,7 @@ fn effective_post_save_timeout_clamps_to_min_one() {
         }],
         timeout_ms: Some(0),
         stop_on_error: false,
+        blocking: false,
     };
     // 即使 schema 校验后这里不会是 0,effective 仍要做最小保护
     assert!(effective_post_save_timeout_ms(&cfg) >= 1);
@@ -3643,7 +3669,9 @@ fn gallery_style_gallery_toml_parses_without_warnings() {
         .map(|gs| gs.iter().flat_map(|g| g.items.iter()).collect::<Vec<_>>())
         .unwrap_or_default();
     assert!(
-        all_items.iter().any(|c| c.hover_background.is_some() || c.hover_border_color.is_some()),
+        all_items
+            .iter()
+            .any(|c| c.hover_background.is_some() || c.hover_border_color.is_some()),
         "应至少 1 个 item 演示 hover_background / hover_border_color"
     );
     assert!(
@@ -3655,7 +3683,9 @@ fn gallery_style_gallery_toml_parses_without_warnings() {
         "应至少 1 个 item 演示 accent"
     );
     assert!(
-        all_items.iter().any(|c| c.divider_style.is_some() || c.divider.is_some()),
+        all_items
+            .iter()
+            .any(|c| c.divider_style.is_some() || c.divider.is_some()),
         "应至少 1 个 item 演示 divider / divider_style"
     );
     assert!(
@@ -3713,10 +3743,7 @@ fn gallery_scenario_gallery_toml_parses_without_warnings() {
     );
     // 至少 2 个 group(cli_tool + dev_server).
     assert!(
-        schema
-            .groups
-            .as_ref()
-            .is_some_and(|g| g.len() >= 2),
+        schema.groups.as_ref().is_some_and(|g| g.len() >= 2),
         "scenario-gallery 应至少有 2 个 group (cli_tool + dev_server)"
     );
     // 至少 1 个 item 演示 post_save 顶层字段(由 group.items 内 actions 替代 CLI 场景的
@@ -4003,9 +4030,11 @@ default = "from-top"
     assert_eq!(order.len(), 1);
     assert!(matches!(&order[0], SectionKind::Group(k) if k == "g1"));
     // 反向断言:确实没有 SectionKind::Config("x")
-    assert!(!order
-        .iter()
-        .any(|s| matches!(s, SectionKind::Config(k) if k == "x")));
+    assert!(
+        !order
+            .iter()
+            .any(|s| matches!(s, SectionKind::Config(k) if k == "x"))
+    );
 }
 
 #[test]

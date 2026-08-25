@@ -579,6 +579,8 @@ pub fn item_action_post_save(action: &ItemAction) -> PostSaveConfig {
         commands: action.commands.clone(),
         timeout_ms: Some(effective_item_action_timeout_ms(action)),
         stop_on_error: action.stop_on_error,
+        // 字段按钮 action 无 blocking 概念,始终异步执行.
+        blocking: false,
     }
 }
 
@@ -612,7 +614,11 @@ pub fn run_post_save_async(
     // 找到第一条 serial: true 的命令作为该 job 的 worker key.
     // 若有多个 serial 命令,它们仍共享这一个 worker(因为整个 cfg 共用一个 sender).
     // 这里取的是该 cfg 内的"代表"serial 命令.
-    let serial_key = cfg.commands.iter().find(|c| c.serial).map(|c| c.command.clone());
+    let serial_key = cfg
+        .commands
+        .iter()
+        .find(|c| c.serial)
+        .map(|c| c.command.clone());
 
     if let Some(key) = serial_key {
         // 串行 worker 路径:把 job 发到对应 worker 的 channel,worker 按顺序消费.

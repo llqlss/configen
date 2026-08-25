@@ -373,6 +373,7 @@
     "enabled": false,
     "timeout_ms": 30000,
     "stop_on_error": false,
+    "blocking": false,
     "commands": [
       {
         "command": "echo",

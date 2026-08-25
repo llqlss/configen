@@ -135,4 +135,3 @@ pub fn ui_hide_with_manifest(
     }
     schema.ui.as_ref().map(f).unwrap_or(false)
 }
-

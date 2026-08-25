@@ -13,6 +13,12 @@
   - **语义**:`serial = true` 时,所有相同 `command` 字符串的触发(auto-save / manual-save / ItemAction 点击 / 外部 reload 引起的 post_save)通过一个共享的后台 worker 按到达顺序串行执行,保证同一时刻只有一个该命令的实例在运行;同一列表里其他 `serial = false` 命令仍按 fire-and-forget 并发。
   - **实现位置**:`ShellCommand.serial` 位于 `src/schema/mod.rs`;`run_post_save_async`(`src/io.rs`) 拆出共享的 `run_post_save_blocking`,串行路径通过全局 `SERIAL_WORKERS: LazyLock<Mutex<HashMap<String, mpsc::Sender>>>` 表按 `command` 字符串路由到对应 worker(`serial_worker_loop` 永久阻塞 `recv`),并发路径保持原始 `thread::spawn` 零行为差异。
   - **测试覆盖**:`tests/io_test.rs` 新增 7 个守护测试:字段默认值 / PostSave 解析 / ItemAction 解析 / 串行 worker 发 Summary / 同名命令共享 worker(串行耗时)/ 不同命令独立 worker(并行耗时)/ `serial=false` 并发回归保护。全套 802 个测试零回归,clippy `-D warnings` 零警告。
+- **`PostSaveConfig` 新增可选 `blocking` 字段(命令阻塞执行模式)**:
+  - **背景**:post_save 命令默认在后台线程 fire-and-forget 执行,界面从不等待。用户需要"保存后命令执行期间禁止整个界面操作、等待执行完毕"的同步场景。
+  - **新增字段**:`blocking: bool`,默认 `false`(异步,界面不阻塞,与历史行为一致),只作用于 `post_save` 块。
+  - **语义**:`blocking = true` 时,写盘成功触发 post_save 后,整个界面(菜单栏 / 表单控件)被禁用并显示居中提示「正在执行保存后命令…」,直到所有命令执行完毕(成功或失败)才自动解锁;命令仍在后台线程执行,不卡死事件循环。与 `commands[].serial` 正交,可组合使用。字段按钮 `actions[]` 无 blocking 概念,始终异步。
+  - **实现位置**:`PostSaveConfig.blocking` 位于 `src/schema/mod.rs`(`validate_post_save` 透传);UI 渲染层(`src/app/mod.rs` CentralPanel)根据 `post_save_task_pending && cfg.blocking` 用 `ui.disable()` 锁定整个界面并叠加居中提示,`src/app/keyboard.rs` 保存快捷键同步短路。执行架构零改动,复用既有 `post_save_task_pending` / `drain_post_save_summaries` 状态。
+  - **测试覆盖**:`tests/schema_test.rs` 新增 2 个解析测试(缺省 false / 显式 true 透传保留);全套测试零回归。
 
 ### Bug Fixes
 

@@ -51,6 +51,7 @@
 - [34. 数值字段控件类型(`number_widget`)](#34-数值字段控件类型number_widget) — drag / slider / stepper
 - [35. Action 二次确认(`confirm`)](#35-action-二次确认confirm) — 防止误点危险操作
 - [36. 命令串行执行(`serial`)](#36-命令串行执行serial) — 避免并发 rsync 等命令自相竞争
+- [37. 命令阻塞执行(`blocking`)](#37-命令阻塞执行blocking) — 命令执行期间禁用整个界面
 - [附录 A:渲染性能 — `ItemResolvedView` 缓存(内部)](#附录-a渲染性能--itemresolvedview-缓存内部) — 内部优化
 
 ---
@@ -2008,6 +2009,37 @@ command = "~/bin/sync-to-remote.sh"
 shell = true
 serial = true   # 4 次触发会按顺序串行跑,远端最终值 = 第 4 次保存的内容
 ```
+
+---
+
+## 37. 命令阻塞执行（`blocking`）
+
+> 新增于 [Unreleased]（向后兼容新增字段）。
+
+`PostSaveConfig` 新增可选字段 `blocking: bool`,默认 `false`
+(异步 fire-and-forget,界面不阻塞)。
+
+```toml
+[post_save]
+enabled = true
+timeout_ms = 30000
+stop_on_error = true
+blocking = true   # 命令执行期间禁用整个界面,直到执行完毕
+
+[[post_save.commands]]
+command = "~/bin/sync-to-remote.sh"
+shell = true
+```
+
+**语义**:
+
+- `blocking: true` 时,保存成功触发 post_save 后,整个界面(菜单栏 / 表单控件)
+  被禁用并显示居中提示「正在执行保存后命令…」,直到所有命令执行完毕
+  (成功或失败)才自动解锁。
+- 命令仍在后台线程执行,不卡死事件循环;`blocking` 只控制界面是否锁定。
+- 与 `commands[].serial` 正交,两者可组合使用(serial 保证命令之间不并发,
+  blocking 保证界面等待执行完毕)。
+- 仅 `post_save` 块生效;字段按钮 `actions[]` 无 blocking 概念,始终异步执行。
 
 ---
 

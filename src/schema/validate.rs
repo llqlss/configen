@@ -28,7 +28,9 @@ pub enum ValidationError {
         default: String,
         options: Vec<String>,
     },
-    #[error("string_enum option_values 的 keys 必须与 options 严格一致(options = {options:?}, option_values keys = {keys:?})")]
+    #[error(
+        "string_enum option_values 的 keys 必须与 options 严格一致(options = {options:?}, option_values keys = {keys:?})"
+    )]
     OptionValuesKeyMismatch {
         options: Vec<String>,
         keys: Vec<String>,
@@ -272,8 +274,7 @@ fn validate_string_enum(item: &ConfigItem) -> Result<(), ValidationError> {
     // option_values 若声明,keys 必须与 options 严格相等.
     // 用 set 相等(而非各自 ⊃/⊂)同时拦截"额外 key"与"缺失 key"两类 drift.
     if let Some(map) = &item.option_values {
-        let key_set: std::collections::HashSet<&str> =
-            map.keys().map(String::as_str).collect();
+        let key_set: std::collections::HashSet<&str> = map.keys().map(String::as_str).collect();
         if key_set != unique {
             return Err(ValidationError::OptionValuesKeyMismatch {
                 options: opts.clone(),

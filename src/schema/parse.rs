@@ -14,21 +14,50 @@ use super::*; // parse 流程需要 schema 内的多个 helper (default_schema /
 /// 注意:`hidden` / `show_when` 也对 group 生效,不算误用 — 故不在此列表.
 const GROUP_MISUSE_FIELDS: &[&str] = &[
     // widget / 控件类型
-    "type", "default", "options", "format", "number_widget", "choices_style",
+    "type",
+    "default",
+    "options",
+    "format",
+    "number_widget",
+    "choices_style",
     // 验证
-    "min", "max", "step", "pattern", "placeholder",
+    "min",
+    "max",
+    "step",
+    "pattern",
+    "placeholder",
     // 布局
-    "divider", "divider_style", "divider_width", "divider_color",
+    "divider",
+    "divider_style",
+    "divider_width",
+    "divider_color",
     // 交互
-    "tooltip", "disabled", "multiline_label", "multiline_rows",
+    "tooltip",
+    "disabled",
+    "multiline_label",
+    "multiline_rows",
     // label 装饰
-    "prefix", "prefix_color", "prefix_size", "suffix", "suffix_color", "suffix_size",
-    "description_color", "description_size", "align", "text_width",
+    "prefix",
+    "prefix_color",
+    "prefix_size",
+    "suffix",
+    "suffix_color",
+    "suffix_size",
+    "description_color",
+    "description_size",
+    "align",
+    "text_width",
     // 引用 — group 不需要
     "group",
     // actions / emphasis — item 专属
-    "actions", "actions_align", "emphasis", "hover_background", "hover_border_color",
-    "size", "color", "accent_position",
+    "actions",
+    "actions_align",
+    "emphasis",
+    "hover_background",
+    "hover_border_color",
+    "size",
+    "color",
+    "accent_position",
 ];
 
 /// Schema 加载/解析过程中的告警(用于 UI 弹窗).
@@ -258,7 +287,9 @@ fn warn_group_field_misuse(
                 return;
             };
             for (idx, g_val) in arr.iter().enumerate() {
-                let Some(obj) = g_val.as_object() else { continue };
+                let Some(obj) = g_val.as_object() else {
+                    continue;
+                };
                 let group_key = obj
                     .get("key")
                     .and_then(|v| v.as_str())
@@ -280,7 +311,9 @@ fn warn_group_field_misuse(
                 return;
             };
             for (idx, g_val) in arr.iter().enumerate() {
-                let Some(obj) = g_val.as_table() else { continue };
+                let Some(obj) = g_val.as_table() else {
+                    continue;
+                };
                 let group_key = obj
                     .get("key")
                     .and_then(|v| v.as_str())
@@ -360,9 +393,7 @@ fn compute_section_order(
             }
             out
         }
-        crate::io::ConfigenFormat::Toml => {
-            scan_toml_root_array_of_tables(raw)
-        }
+        crate::io::ConfigenFormat::Toml => scan_toml_root_array_of_tables(raw),
     };
 
     if markers.is_empty() {
@@ -405,11 +436,7 @@ fn compute_section_order(
         }
     }
 
-    if order.is_empty() {
-        None
-    } else {
-        Some(order)
-    }
+    if order.is_empty() { None } else { Some(order) }
 }
 
 /// 扫描 raw TOML 文本,收集所有**根级** `[[xxx]]` 头的源序与 nth-index.
@@ -421,7 +448,6 @@ fn compute_section_order(
 /// - `[[xxx]]` 必须出现在 trim_start 后行首,避免 mid-line 表达式(如 inline
 ///   数组 `arr = [[1,2]]`)被误判为顶层 header.
 fn scan_toml_root_array_of_tables(raw: &str) -> Vec<RawSectionMarker> {
-
     let mut result = Vec::new();
     let mut config_count = 0usize;
     let mut group_count = 0usize;
@@ -433,8 +459,7 @@ fn scan_toml_root_array_of_tables(raw: &str) -> Vec<RawSectionMarker> {
         // 1. 维护多行字符串深度.
         triple_dquote_depth += line.matches("\"\"\"").count() as i32;
         triple_squote_depth += line.matches("'''").count() as i32;
-        let inside_multiline =
-            (triple_dquote_depth % 2 != 0) || (triple_squote_depth % 2 != 0);
+        let inside_multiline = (triple_dquote_depth % 2 != 0) || (triple_squote_depth % 2 != 0);
         if inside_multiline {
             continue;
         }
@@ -499,8 +524,7 @@ key = "g2"
 label = "G2"
 items = []
 "#;
-        let (schema, _warn) =
-            parse_schema_with_warnings(raw, Some(std::path::Path::new("s.toml")));
+        let (schema, _warn) = parse_schema_with_warnings(raw, Some(std::path::Path::new("s.toml")));
         let order = schema
             .section_order
             .as_ref()

@@ -1861,6 +1861,21 @@ impl ConfigApp {
         self.sessions.get(id)
     }
 
+    /// post_save blocking 模式是否生效:当前 session 有未完成的后台任务且配置了 blocking.
+    /// 生效期间 UI 层禁用整个界面,键盘保存快捷键也短路,直到命令完成自动解锁.
+    pub fn post_save_blocking_active(&self) -> bool {
+        self.active_or_legacy_session()
+            .map(|s| {
+                s.post_save_task_pending
+                    && s.schema
+                        .post_save
+                        .as_ref()
+                        .map(|c| c.blocking)
+                        .unwrap_or(false)
+            })
+            .unwrap_or(false)
+    }
+
     /// 取第一条 manifest entry 的 schema.若都没有回退 default.用于 main.rs 取窗口尺寸.
     pub fn first_schema_or_default(&self) -> ConfigSchema {
         if let Some(s) = self.active_or_legacy_session() {
@@ -2050,10 +2065,24 @@ impl eframe::App for ConfigApp {
                     })
                 })
                 .unwrap_or(true);
+            // post_save blocking 模式:命令执行期间禁用整个界面(控件变灰 + 居中提示).
+            // 命令完成后 post_save_task_pending 被 drain_post_save_summaries 清除 → 自动解锁.
+            let ui_blocked = self.post_save_blocking_active();
+            if ui_blocked {
+                ui.disable();
+            }
             if show_menu_bar {
                 menu::render_menu_bar(self, ui);
             }
             self.render_active_form(ui);
+            if ui_blocked {
+                egui::Area::new(egui::Id::new("post_save_blocking"))
+                    .order(egui::Order::Foreground)
+                    .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                    .show(ui.ctx(), |ui| {
+                        ui.label(egui::RichText::new("正在执行保存后命令…").strong());
+                    });
+            }
         });
 
         self.poll_action_clicks(ui.ctx());
@@ -2206,15 +2235,10 @@ impl ConfigApp {
                     for sec in section_order {
                         match sec {
                             SectionKind::Config(key) => {
-                                let Some(item) = s_ref
-                                    .schema
-                                    .configs
-                                    .iter()
-                                    .find(|i| i.key == *key)
+                                let Some(item) =
+                                    s_ref.schema.configs.iter().find(|i| i.key == *key)
                                 else {
-                                    info!(
-                                        "section_order 跳过缺失的顶层 config:key={key}"
-                                    );
+                                    info!("section_order 跳过缺失的顶层 config:key={key}");
                                     continue;
                                 };
                                 // 顶层 configs 中 group=Some 但 key 不在 group.items
@@ -2238,9 +2262,7 @@ impl ConfigApp {
                                     .as_ref()
                                     .and_then(|gs| gs.iter().find(|g| g.key == *key))
                                 else {
-                                    info!(
-                                        "section_order 跳过缺失的 group:key={key}"
-                                    );
+                                    info!("section_order 跳过缺失的 group:key={key}");
                                     continue;
                                 };
                                 render_group(
