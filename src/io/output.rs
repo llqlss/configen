@@ -149,8 +149,9 @@ fn read_output_json(
         serde_json::Value::Object(m) => m,
         _ => return Err(anyhow::anyhow!("output 顶层必须是 object")),
     };
-    let mut out = std::collections::HashMap::with_capacity(schema.configs.len());
-    for item in &schema.configs {
+    let items = schema.all_items();
+    let mut out = std::collections::HashMap::with_capacity(items.len());
+    for item in items {
         let segments = crate::schema::key_segments(&item.key);
         if segments.is_empty() {
             continue;
@@ -174,8 +175,9 @@ fn read_output_toml(
         toml::Value::Table(t) => t,
         _ => return Err(anyhow::anyhow!("output 顶层必须是 table")),
     };
-    let mut out = std::collections::HashMap::with_capacity(schema.configs.len());
-    for item in &schema.configs {
+    let items = schema.all_items();
+    let mut out = std::collections::HashMap::with_capacity(items.len());
+    for item in items {
         let segments = crate::schema::key_segments(&item.key);
         if segments.is_empty() {
             continue;

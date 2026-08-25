@@ -2,17 +2,19 @@
 
 本文说明当前开发环境 / 验证顺序 / 常见修改的同步要求和**版本同步**规则.
 
-## 当前版本
+## 版本号同步
 
-**`0.5.0`** — 版本号单一来源是仓库根目录 [`VERSION`](../VERSION) 文件;`Cargo.toml` 的 `[package].version` 与 `Makefile` 的 `BUNDLE_VERSION`(从 `VERSION` 自动读取)必须保持一致,由 [`Makefile`](../Makefile) 的 `check-version-sync` 目标强制校验.任何 `make ci` / `make app-*` / `make test` / `make lint` 等产出版本化产物或验证代码的目标都会隐式依赖 `check-version-sync`.
+版本号单一来源是仓库根目录 [`VERSION`](../VERSION) 文件.任何"vX.Y.Z 起 / 适用版本 / 本文档对应"的位置 **不写死字符串**,而以 `VERSION` 文件 + Makefile 的自动校验为准.
 
-版本变更流程:
+**变更流程**:
 
-1. 修改 [`VERSION`](../VERSION)(手动唯一入口).
-2. 同步 [`Cargo.toml`](../Cargo.toml) 的 `[package].version`(`Makefile` 自动跟随,无需手动).
-3. 同步本指南 / [README.md](../README.md) / [style-guide.md](./style-guide.md) 中"vX.Y.Z 起"的措辞与新版本号.
-5. 跑 `make ci` 全套验证.
-6. 在 [CHANGELOG.md](../CHANGELOG.md) 新增一行 + 把 `[Unreleased]` 条目迁入新的版本小节.
+1. 修改 [`VERSION`](../VERSION) **(手动唯一入口)**.
+2. 同步 [`Cargo.toml`](../Cargo.toml) 的 `[package].version`.`Makefile` 通过 `check-version-sync` 目标强制校验一致性,任何 `make ci` / `make app-*` / `make test` / `make lint` 都会隐式依赖.
+3. (可选) 跑一次 `make docs-render` 重新渲染文档占位符.
+4. 跑 `make ci` 全套验证.
+5. 在 [CHANGELOG.md](../CHANGELOG.md) 增/改对应版本小节.
+
+> **「写死 X.Y.Z」反模式 — 引以为戒**:早期版本在 4-5 个文档中都重复了"当前版本:0.5.1"的字符串,每次 bump 都要全文替换.当前规则是 README.md 顶部[「当前版本」段](../README.md#当前版本)为**唯一显式声明**,其他文档以"见 `VERSION`"或相对链接替代.例外:`src/app/mod.rs` / `docs/style-guide.md §11` 等历史 anchor 描述特定版本引入行为,作为历史标记保留.
 
 版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/):
 

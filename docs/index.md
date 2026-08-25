@@ -2,7 +2,7 @@
 
 本文是 Configen 项目全部文档的入口.不同角色请按下面的"按需速查"选择对应的文档.
 
-> **当前版本:`0.5.0`** — 版本号单一来源是 [`VERSION`](../VERSION);所有文档中"vX.Y.Z"的措辞必须与 `VERSION` 保持一致,任何字段 / 行为变更后需同步更新.详见 [`docs/development.md` 「当前版本」](./development.md#当前版本).
+> **当前版本**:见根目录 [`VERSION`](../VERSION) 文件.**版本号同步与变更流程**详见 [`docs/development.md` 「版本号同步」](./development.md#版本号同步).
 
 ---
 
@@ -59,12 +59,7 @@
 - **修改架构时**:更新 [docs/architecture.md](./architecture.md),并在 [docs/decisions/](./decisions/) 写一份 ADR 说明权衡.
 - **修改验证流程时**:更新 [docs/development.md](./development.md).
 - **新增样式字段时**:在 [docs/style-guide.md](./style-guide.md) 增加专门小节,README.md 的字段表同步更新.
-- **修改版本号时(必做 3 步)**:
-  1. 改 [`VERSION`](../VERSION)(手动唯一入口).
-  2. 同步 [`Cargo.toml`](../Cargo.toml) 的 `[package].version`(`Makefile` 自动跟随,无需手动).
-  3. 同步受影响文档里"vX.Y.Z 起 / 适用版本 / 本文档对应 vX.Y.Z"的措辞.
-
-  详见 [`docs/development.md` 「当前版本」](./development.md#当前版本) 与 [[version-sync-rule]] 持久化记忆.
+- **修改版本号时**:重写为 **『跑一遍 `make docs-render` + `cargo build`』** — 见 [`docs/development.md` 「版本号同步」](./development.md#版本号同步).详细规则见 [[version-sync-rule]] 持久化记忆.
 
 ## 文档风格
 
@@ -73,4 +68,4 @@
 - 表格优先于长段落,字段表用 `字段 | 类型 | 默认 | 说明` 四列结构.
 - 包含路径时用 `~/...` 而非 `${HOME}/...` 以匹配实际项目使用风格.
 - 引用其他文档使用相对路径(如 `[architecture.md](./architecture.md)`).
-- 版本号引用一律锚定到当前 [`VERSION`](../VERSION);禁止"v0.0.x"这类历史版本号出现在"适用版本 / 本文档对应"位置(只允许在"新增于 v0.0.x"字段史位置出现).
+- 版本号引用一律锚定到当前 [`VERSION`](../VERSION);"适用版本 / 本文档对应"位置不写死 X.Y.Z(只允许在"新增于 v0.x.y" 字段史位置出现历史版本号).

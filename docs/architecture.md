@@ -2,7 +2,7 @@
 
 本文描述 Configen 的当前模块边界 / 数据流和关键设计约束.
 
-> **当前版本:`0.5.0`** — 版本号单一来源是 [`VERSION`](../VERSION);模块路径与 `src/` 实际目录保持一致;任何字段 / 行为变更需同步更新本文件与 [`docs/development.md`](./development.md).详见 [版本同步规则](./development.md#当前版本).
+> **当前版本**:见根目录 [`VERSION`](../VERSION) 文件.**模块路径与 `src/` 实际目录保持一致**;任何字段 / 行为变更需同步更新本文件与 [`docs/development.md`](./development.md).详见 [版本号同步规则](./development.md#版本号同步).
 
 ## 目标
 

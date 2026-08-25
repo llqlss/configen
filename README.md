@@ -1,6 +1,6 @@
 # Configen
 
-**当前版本:`0.5.0`** — 版本号单一来源为仓库根目录 [`VERSION`](./VERSION) 文件;`Cargo.toml` 的 `[package].version` 与 `Makefile` 的 `BUNDLE_VERSION` 必须保持一致,由 `make check-version-sync` 强制校验(`make ci` 与 GitHub CI 都自动跑).
+**当前版本:`0.5.1`** — 版本号单一来源为仓库根目录 [`VERSION`](./VERSION) 文件(由 [`Makefile`](./Makefile) `docs-render` 一键渲染);`Cargo.toml` 的 `[package].version` 与 `Makefile` 的 `BUNDLE_VERSION` 必须保持一致,由 `make check-version-sync` 强制校验(`make ci` 与 GitHub CI 都自动跑).
 
 Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `schema.json`,动态生成表单,并将用户输入写入 schema 指定的 output 文件.
 
@@ -12,7 +12,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 
 ## 目录
 
-- [当前版本](#当前版本) — `0.5.0`,版本号同步与离线打包约束
+- [当前版本](#当前版本) — `0.5.1`,版本号同步与离线打包约束
 - [功能](#功能)
 - [快速开始](#快速开始) — `cp` + `cargo run` 30 秒上手
 - [多 Schema 管理(manifest 模式)](#多-schema-管理manifest-模式) — 一个进程管多份配置
@@ -32,21 +32,20 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 
 ## 当前版本
 
-**`0.5.0`** — 版本号单一来源是仓库根目录的 [`VERSION`](./VERSION) 文件.
+**`0.5.1`** — 版本号单一来源是仓库根目录的 [`VERSION`](./VERSION) 文件(由 `make docs-render` 注入).
 
 | 位置 | 值 | 谁负责同步 |
 |---|---|---|
-| [`VERSION`](./VERSION) | `0.5.0` | **手动修改的唯一入口**(单一来源) |
-| [`Cargo.toml` `[package].version`](./Cargo.toml) | `0.5.0` | 改 `VERSION` 后必同步;`make check-version-sync` 强制校验 |
+| [`VERSION`](./VERSION) | `0.5.1` | **手动修改的唯一入口**(单一来源) |
+| [`Cargo.toml` `[package].version`](./Cargo.toml) | `0.5.1` | 改 `VERSION` 后必同步;`make check-version-sync` 强制校验 |
 | [`Makefile` `BUNDLE_VERSION`](./Makefile) | 从 `VERSION` 读取 | 自动跟随,无需手动 |
 | `.app/Info.plist` 的 `CFBundleShortVersionString` | 来自 `BUNDLE_VERSION` | `make app-{arch}` 写入 |
 
-**版本同步硬规则**:
+**版本同步硬规则**(详见 [`docs/development.md` 「版本号同步」](docs/development.md#版本号同步)):
 
-1. 改 `VERSION` → **必须**同步 `Cargo.toml` 的 `[package].version`.漏改会让 `cargo` 读到的版本与 `VERSION` 不一致,CI 会红.
-2. 改文档里"vX.Y.Z 起"的措辞 → 必须与 `VERSION` 保持一致,避免文档与实际行为脱节.
-3. 任何改动版本号时遵循 [Semantic Versioning 2.0.0](https://semver.org/):不兼容 API 变更 → MAJOR,新功能(向后兼容)→ MINOR,Bug 修复 / 内部重构 → PATCH.
-4. 发布前必跑 `make ci`(已包含 `check-version-sync`);CI workflow `.github/workflows/ci.yml` 也跑一次作为冗余防御.
+1. 改 [`VERSION`](./VERSION) → 同步 [`Cargo.toml`](./Cargo.toml) 的 `[package].version` → 跑 `make docs-render`(把 README.md 内的花括号占位符渲染为 VERSION 当前内容).
+2. 跑 `make check-version-sync`(已并入 `make ci`)自动校验 `VERSION ↔ Cargo.toml` + 文档无未渲染占位符.
+3. 遵循 [Semantic Versioning 2.0.0](https://semver.org/):不兼容 API → MAJOR,新功能(向后兼容) → MINOR,Bug 修复 → PATCH.
 
 **离线打包约束**:
 
@@ -1129,7 +1128,7 @@ make ci
 make app-universal
 
 # 产物路径: target/universal/bundle/osx/Configen.app
-#           target/universal/bundle/dmg/Configen_V0.5.0_universal.dmg
+#           target/universal/bundle/dmg/Configen_V0.5.1_universal.dmg
 ```
 
 无需任何网络操作,不依赖 crates.io / 公网 CDN,产物完全本地构建 + 本地签名 + 本地分发.

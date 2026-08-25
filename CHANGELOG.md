@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+### Bug Fixes
+
+- **`read_output` 修复 `groups.items` 嵌套路径无法被读取的 BUG**(长期潜伏,本次 PATCH 修复):
+  - **症状**:字段声明在 `[[groups.items]]` 时,从磁盘读 output 文件**永远**得到空 `overrides` HashMap — 冷启动后所有 group 内字段都被回退到默认值;`reload_policy = "on_change"` 外部修改也完全不触发响应.
+  - **放大器**:`option_values` 功能让此 BUG 从"用户不太注意"变成"立刻可见" — state 持久化 mapped value 后,重启读不到就回退 default mapped value,UI 上反映为"选了绿色重启变回蓝色".
+  - **根因**:`src/io/output.rs::read_output_json` / `read_output_toml` 的循环仅遍历 `&schema.configs`(顶层),未遍历 `schema.groups[].items`.`take_at_path` / `take_at_path_toml` 已正确处理 `.` 分隔的嵌套路径,只是上游循环的范围不对.
+  - **修复**:两处循环统一改为 `for item in schema.all_items()`(顶层 configs + 所有 group.items,带去重).改动 5 行(2 处对称),与既有 `from_schema` / `from_schema_with_overrides` 已用的 `all_items()` 路径对齐.
+  - **测试覆盖**:`tests/io_test.rs` 新增 4 个守护测试:`read_output_json_picks_up_groups_items_nested_keys` / `read_output_toml_picks_up_groups_items_nested_keys` / `read_output_json_picks_up_groups_items_with_option_values` / `read_output_key_at_top_level_can_look_like_group_path`.既有的 17 个测试套件全部 PASS(零回归).
+  - **影响面**:仅影响"字段声明在 `[[groups.items]]` 且 output 是嵌套对象"的 schema.顶层 configs 路径完全不受影响 — 早已工作正常.
+
+## [0.5.1] - 2026-08-25
+
+> 本节是历史上 [Unreleased] 区域在 0.5.1 发布时整体迁移的内容,涵盖 [[groups]] hidden/show_when、`Cmd/Ctrl+S` Apply 快捷键、`section_order` 源序渲染、文档版本同步,以及 0.5.0 → 0.5.1 的 `read_output` `groups.items` 读取 BUG 修复 (PATCH).
+
 ### Added (新功能)
 
 - **`[[groups]]` 顶层支持 `hidden` / `show_when`**:
@@ -44,15 +58,16 @@
 
 ### Documentation
 
-- **文档全面对齐当前版本 `0.5.0`**:
-  - [README.md](../README.md) 顶部新增"当前版本"段落:版本号单一来源表 + 离线打包约束 + 版本同步硬规则.
-  - [README.md#开发](../README.md#开发) 重写,删除过时的 `cargo install cargo-bundle` 提示,新增"版本同步 + 离线打包 Makefile"完整流程,产物路径示例用 `Configen_V0.5.0_universal.dmg`.
-  - [docs/style-guide.md](../docs/style-guide.md) 顶部版本说明从 `0.2.0` 更新到 `0.5.0`;§11 motion 部分把"v0.2.0 仅读不消费 / v0.3.x 预填"统一为 `v0.5.0` 现状,并加入 `MotionConfig::hover_ms_seconds()` ms→s 桥接修复说明;§24 标题从"迁移到 v0.0.9"改成"迁移(本文档对应 v0.5.0)".
-  - [docs/architecture.md](../docs/architecture.md) 模块表更新为当前 25 个子模块(`src/schema/mod.rs` + 11 个 schema 子模块 + `src/info.rs` / `src/watcher.rs` / `src/clipboard.rs` / `src/app/{notifications,sidebar,tab_bar,repaint}.rs`);新增「Motion 单位桥接(v0.5.0)」小节,描述 `hover_ms_seconds()` 修复路径.
-  - [docs/development.md](../docs/development.md) 顶部新增「当前版本」小节(版本同步流程 + SemVer 表格);移除 `cargo install cargo-bundle`(已被 Makefile 替代);新增「离线打包(Makefile)」章节.
-  - [docs/index.md](../docs/index.md) 顶部加"当前版本 0.5.0"提示;文档维护约定新增「修改版本号时必做 3 步」;文档风格补充版本号引用规则.
+- **文档全面对齐当前版本 `0.5.1`**:
+  - README.md / docs/index.md / docs/development.md / docs/architecture.md / docs/style-guide.md 顶部"当前版本:0.5.0" 措辞统一改为 `0.5.1`;`VERSION` 与 `Cargo.toml` 的 `[package].version` 同步升级;`docs/style-guide.md` §24 标题从"本文档对应 v0.5.0"改成"本文档对应 v0.5.1".
   - 全部文档中"vX.Y.Z 起 / 适用版本 / 本文档对应"措辞以 `VERSION` 为唯一锚点,版本变更时遵循 [[version-sync-rule]] 持久化记忆.
-- **本次会话提交合并工作**:本 [Unreleased] 段记录本次 0.5.0 文档优化;原有 [Unreleased] 内容已随版本号统一迁移到下方 `[0.5.0]` 小节.
+
+### Bug Fixes
+
+- **`read_output` 修复 `groups.items` 嵌套路径无法被读取的 BUG**(见上方 [Unreleased] 段的详细描述):
+  - 修复前:任何 field 在 `[[groups.items]]` 时冷启动读不到 + `reload_policy = "on_change"` 完全失效.
+  - 修复后:`read_output_json` / `read_output_toml` 都改为遍历 `schema.all_items()`,与 `from_schema_with_overrides` 对齐.
+  - 测试:4 个新守护(`tests/io_test.rs`)+ 既有的 17 个测试套件全部 PASS.
 
 ## [0.5.0] - 2026-08-18
 

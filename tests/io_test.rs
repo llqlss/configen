@@ -5,7 +5,8 @@ use configen::io::{
     write_output_from_cfg,
 };
 use configen::schema::{
-    OutputConfig, OutputFormat, SaveMode, SchemaLoadWarningKind, default_schema, parse_schema,
+    ConfigSchema, OutputConfig, OutputFormat, SaveMode, SchemaLoadWarningKind, default_schema,
+    parse_schema,
 };
 use configen::state::AppState;
 use serde_json::Value;
@@ -2306,4 +2307,138 @@ fn toml_writes_integer_and_float_with_distinct_types() {
     let parsed: toml::Value = toml::from_str(&fs::read_to_string(path).unwrap()).unwrap();
     assert!(parsed["count"].is_integer());
     assert!(parsed["ratio"].is_float());
+}
+
+// === read_output + groups.items(嵌套路径) 覆盖 ===
+// 历史上 read_output 只遍历 schema.configs(顶层),对 groups.items 路径永远读不到,
+// 引发"冷启动丢值 / reload_policy on_change 失效" BUG.
+// 这组测试守护:无论字段藏在顶层 configs 还是 groups.items,JSON/TOML 都能正确读出.
+
+#[test]
+fn read_output_json_picks_up_groups_items_nested_keys() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("nested.json");
+    fs::write(
+        &path,
+        r#"{"top":{"a":"alpha"},"part_number":{"color":"3","diode":"2"}}"#,
+    )
+    .unwrap();
+    let schema_raw = r#"{
+        "title":"t","output":{"path":"x.json"},
+        "configs":[
+            {"key":"top.a","label":"Top A","type":"string","default":"alpha"}
+        ],
+        "groups":[{
+            "key":"g1","label":"G1","items":[
+                {"key":"part_number.color","label":"Color","type":"string","default":"蓝色"},
+                {"key":"part_number.diode","label":"Diode","type":"string","default":"1"}
+            ]
+        }]
+    }"#;
+    let schema: ConfigSchema = serde_json::from_str(schema_raw).unwrap();
+    let v = read_output(&path, &schema, OutputFormat::Json).unwrap();
+    eprintln!("overrides = {:#?}", v);
+
+    // 顶层 + groups.items 都被读到
+    assert_eq!(v.get("top.a"), Some(&serde_json::json!("alpha")));
+    assert_eq!(v.get("part_number.color"), Some(&serde_json::json!("3")));
+    assert_eq!(v.get("part_number.diode"), Some(&serde_json::json!("2")));
+    assert_eq!(v.len(), 3, "应读到全部 3 个 key,got={:?}", v);
+}
+
+#[test]
+fn read_output_toml_picks_up_groups_items_nested_keys() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("nested.toml");
+    fs::write(
+        &path,
+        r#"
+top = { a = "alpha" }
+
+[part_number]
+color = "3"
+diode = "2"
+"#,
+    )
+    .unwrap();
+    let schema_raw = r#"{
+        "title":"t","output":{"path":"x.toml"},
+        "configs":[
+            {"key":"top.a","label":"Top A","type":"string","default":"alpha"}
+        ],
+        "groups":[{
+            "key":"g1","label":"G1","items":[
+                {"key":"part_number.color","label":"Color","type":"string","default":"蓝色"},
+                {"key":"part_number.diode","label":"Diode","type":"string","default":"1"}
+            ]
+        }]
+    }"#;
+    let schema: ConfigSchema = serde_json::from_str(schema_raw).unwrap();
+    let v = read_output(&path, &schema, OutputFormat::Toml).unwrap();
+    eprintln!("overrides = {:#?}", v);
+
+    assert_eq!(v.get("top.a"), Some(&serde_json::json!("alpha")));
+    assert_eq!(v.get("part_number.color"), Some(&serde_json::json!("3")));
+    assert_eq!(v.get("part_number.diode"), Some(&serde_json::json!("2")));
+    assert_eq!(v.len(), 3, "TOML 也应读到全部 3 个 key,got={:?}", v);
+}
+
+#[test]
+fn read_output_json_picks_up_groups_items_with_option_values() {
+    // 复现用户实际场景:group.items + option_values (string → string 映射)
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("ov.json");
+    fs::write(&path, r#"{"part_number":{"color":"3"}}"#).unwrap();
+
+    let schema_raw = r#"{
+        "title":"t","output":{"path":"x.json"},
+        "groups":[{
+            "key":"g1","label":"G1","items":[{
+                "key":"part_number.color","label":"Color","type":"string_enum",
+                "default":"蓝色",
+                "options":["灰色","蓝色","绿色"],
+                "option_values":{"灰色":"1","蓝色":"4","绿色":"3"}
+            }]
+        }]
+    }"#;
+    let schema: ConfigSchema = serde_json::from_str(schema_raw).unwrap();
+    let v = read_output(&path, &schema, OutputFormat::Json).unwrap();
+    eprintln!("overrides = {:#?}", v);
+
+    // value_matches_item_type 在 option_values 场景下检查 map.values() 集合;
+    // map.values() = ["1","4","3"],"3" ∈ 该集合 → 通过校验
+    assert_eq!(v.get("part_number.color"), Some(&serde_json::json!("3")),
+        "mapped value 字符串应通过校验并进入 overrides");
+
+    // 进一步:把它喂进 from_schema_with_overrides,state 应当读到 "3" 而非 default "4"
+    let state = AppState::from_schema_with_overrides(&schema, &v);
+    let item = schema
+        .all_items()
+        .into_iter()
+        .find(|i| i.key == "part_number.color")
+        .expect("item exists");
+    assert_eq!(
+        state.get("part_number.color"),
+        Some(&serde_json::json!("3")),
+        "state 应是 override '3' 而非 effective default '4'"
+    );
+    let label = item.resolve_label_for_value(state.get("part_number.color").unwrap());
+    assert_eq!(label, Some("绿色".to_string()),
+        "反查应回到 '绿色',got={:?}", label);
+}
+
+#[test]
+fn read_output_key_at_top_level_can_look_like_group_path() {
+    // 反例防御:schema 顶层声明 `a.b`(没有 group),JSON 写 `{"a":{"b":"v"}}`,
+    // 仍应被正确读到.这是 take_at_path 已有的能力,只验证未被引入的回归.
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("t.json");
+    fs::write(&path, r#"{"a":{"b":"v"}}"#).unwrap();
+    let schema = parse_schema(
+        r#"{"configs":[
+            {"key":"a.b","label":"X","type":"string","default":"d"}
+        ]}"#,
+    );
+    let v = read_output(&path, &schema, OutputFormat::Json).unwrap();
+    assert_eq!(v.get("a.b"), Some(&serde_json::json!("v")));
 }

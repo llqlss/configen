@@ -1,6 +1,6 @@
 # Configen UI 样式定制手册
 
-> 适用版本:`configen 0.5.0` 起,所有样式字段均为 **opt-in**:缺省即维持原有外观,新功能不会破坏老 schema.
+> 适用版本:见根目录 [`VERSION`](./..) 文件.所有样式字段均为 **opt-in**:缺省即维持原有外观,新功能不会破坏老 schema.
 
 本文档汇总 `schema.json` 中所有与"界面长什么样"相关的字段.阅读对象:
 - **schema 作者**:想让自己配置文件在编辑器里更好看(分组 / 卡片 / 强调色条).
@@ -38,7 +38,7 @@
 - [21. 性能与调试](#21-性能与调试) — `cargo test` 提示
 - [22. 控件样式选择(`choices_style`)](#22-控件样式选择choices_style) — dropdown / radio / segmented
 - [23. 多行 label(`multiline_label`)](#23-多行-labelmultiline_label)
-- [24. 从老版本迁移(本文档对应 v0.5.0)](#24-从老版本迁移本文档对应-v050)
+- [24. 从老版本迁移](#24-从老版本迁移)
 - [25. 色条位置(`accent_position`)](#25-色条位置accent_position)
 - [26. hover 状态(`hover_background` / `hover_border_color`)](#26-hover-状态hover_background-hover_border_color)
 - [27. 二级样式:`prefix` / `suffix` / `description` 独立颜色 + 字号](#27-二级样式prefix-suffix-description-独立颜色-字号)
@@ -1457,11 +1457,11 @@ UI 会回到内置默认并弹告警.
 
 ---
 
-## 24. 从老版本迁移(本文档对应 v0.5.0)
+## 24. 从老版本迁移
 
-> 本节是**给老用户的迁移指引**,不是 v0.5.0 的"新增功能列表".新增字段散落在 §16–§23,本节只给出"如何无脑升级 + 逐步启用新能力"的最小路径.
+> 本节是**给老用户的迁移指引**,不是当前版本的新增功能列表.新增字段散落在 §16–§23,本节只给出"如何无脑升级 + 逐步启用新能力"的最小路径.
 
-所有新字段都是 `#[serde(default)]`,所以**老 schema 完全不动,继续按原行为渲染**.Configen 0.5.0 在样式系统上的累计能力:
+所有新字段都是 `#[serde(default)]`,所以**老 schema 完全不动,继续按原行为渲染**.当前 Configen 在样式系统上的累计能力(以 [`VERSION`](../VERSION) 为准):
 
 - 字段级:`emphasis` / `accent` / `accent_position` / `preset`(8 种)/ `background` / `border_color` / `hover_background` / `hover_border_color` / `padding` / `margin` / `divider_style` 等详见 §1 字段速查表。
 - 工作区级:`spacing_scale`(xs/sm/md/lg/xl)+ `motion`(hover_ms + easing + focus_ms + transition_ms).

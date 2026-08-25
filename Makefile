@@ -342,3 +342,48 @@ check-version-sync: ## VERSION 文件与 Cargo.toml [package].version 一致性�
 	    exit 1; \
 	  fi; \
 	  echo "✓ VERSION ($$V) == Cargo.toml ($$CV)"
+
+# 文档占位符 {{VERSION}} 渲染.全部 README.md / docs/*.md 中的 {{VERSION}}
+# 会被替换为 VERSION 文件当前内容.本目标就地修改文件 — 提交前请确认改动.
+#
+# 设计动机:让文档不再写死 X.Y.Z,从此 bump 流程 3 处(VERSION + Cargo.toml + docs-render),
+# 由 make ci 自动拦截"未渲染就提交"的情况.
+#
+# 文档之外的源码 / 测试注释里的 v0.X.Y 字符串(描述历史 anchor)是**有意保留**的,
+# docs-render 不替换,以维护 git blame / 历史 anchor 的可读性.
+#
+# 用法:make docs-render (默认替换为 VERSION 内容)
+#      make docs-render VERSION=0.5.2 (临时指定覆盖)
+DOCS_RENDER_VERSION ?= $(BUNDLE_VERSION)
+DOCS_FILES := README.md docs/index.md docs/development.md docs/architecture.md docs/style-guide.md
+.PHONY: docs-render check-docs-rendered
+docs-render: ## README.md / docs/*.md 内 {{VERSION}} 占位符 → VERSION 内容
+	@echo "==> docs-render: 替换 {{VERSION}} -> $(DOCS_RENDER_VERSION)"; \
+	  for f in $(DOCS_FILES); do \
+	    if [ -f "$$f" ]; then \
+	      before=$$(grep -c '{{VERSION}}' "$$f" 2>/dev/null || echo 0); \
+	      sed -i '' "s|{{VERSION}}|$(DOCS_RENDER_VERSION)|g" "$$f"; \
+	      after=$$(grep -c '{{VERSION}}' "$$f" 2>/dev/null || echo 0); \
+	      echo "  $$f  ($$before 处占位符已渲染)"; \
+	    fi; \
+	  done; \
+	  echo "✓ 完成. 渲染后请 git diff README.md / docs/*.md 校对."
+
+check-docs-rendered: ## {{VERSION}} 占位符必须先渲染才能提交(CI 拦截)
+	@bad=0; \
+	  for f in $(DOCS_FILES); do \
+	    if [ -f "$$f" ] && grep -q '{{VERSION}}' "$$f"; then \
+	      echo "✗ $$f 仍含 {{VERSION}} 占位符 — 跑 \`make docs-render\`"; \
+	      bad=1; \
+	    fi; \
+	  done; \
+	  if [ $$bad -ne 0 ]; then \
+	    echo; echo "  {{VERSION}} 是 docs-render 的占位符,渲染后才进 git."; \
+	    exit 1; \
+	  fi; \
+	  echo "✓ 所有 docs 占位符已渲染"
+
+# 把 check-docs-rendered 自动并入 check-version-sync:
+# VERSION 改了 → Cargo.toml 没同步 → 红;或者渲染没跑 → 红.
+# docs-render 自身不要 check-version-sync 入口依赖(否则两个目标互相等待形成循环).
+check-version-sync: check-docs-rendered
