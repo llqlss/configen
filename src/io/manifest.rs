@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::info;
 use crate::schema::{MANIFEST_VERSION, Manifest, ManifestError, expand_tilde};
 
 /// 配置文件格式识别.
@@ -237,6 +238,21 @@ pub fn save_manifest(m: &Manifest, raw_path: &Path) -> std::result::Result<(), M
     let tmp = std::path::PathBuf::from(tmp);
     // 写失败时报告目标 path(用户关心的是哪个 manifest 文件写失败了,tmp 只是中间产物)
     fs::write(&tmp, raw.as_bytes()).map_err(|e| io_err(e, &path))?;
+    // fsync 兜底:与 write_atomic 对齐,断电/崩溃后 metadata 与内容错位防护.
+    fsync_quietly(&tmp);
     fs::rename(&tmp, &path).map_err(|e| io_err(e, &path))?;
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fsync_quietly(parent);
+    }
     Ok(())
+}
+
+/// 对 path 指向的文件 / 目录做 `sync_all`,失败仅记 info 日志.
+/// 与 `io/output.rs::fsync_quietly` 同语义,这里复制一份避免 module 间互相 import.
+fn fsync_quietly(path: &Path) {
+    if let Ok(file) = std::fs::File::open(path)
+        && let Err(e) = file.sync_all()
+    {
+        info!("fsync({}) 失败: {e}", path.display());
+    }
 }

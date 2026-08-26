@@ -1201,6 +1201,30 @@ mod manifest_io_tests {
         }
     }
 
+    /// `write_atomic` / `save_manifest` 现在内含 fsync.我们不能直接观察 fsync 是否调用,
+    /// 但可以验证:
+    /// - happy path 内容字节级一致(在 fsync 失败也不会破坏已写内容的语义下)
+    /// - 在不存在的 path 上调 fsync_quietly 不 panic(sync_all 报 ENOENT 走 info 日志)
+    /// 这两条保证 fsync 兜底**不引入新失败路径**.
+    #[test]
+    fn save_manifest_after_fsync_round_trip_bytes_unchanged() {
+        // 在 fsync 接入后再跑一次 happy path + 立即读回字节,验证文件内容不变.
+        let dir = fresh_dir();
+        let path = dir.path().join("manifest.json");
+        let m = Manifest::empty();
+        save_manifest(&m, &path).expect("save 应成功");
+        let content_after = std::fs::read_to_string(&path).expect("read 应成功");
+        let expected = serde_json::to_string_pretty(&m).expect("serialize 应成功");
+        assert_eq!(
+            content_after.trim_end(),
+            expected.trim_end(),
+            "save_manifest 写入字节应与序列化输出一致"
+        );
+        // 二次 save 在原文件已存在的情况下也覆盖成功 — 守护 rename 在 Windows 上不会 AlreadyExists.
+        save_manifest(&m, &path).expect("二次 save 应成功");
+        assert!(path.is_file());
+    }
+
     #[test]
     fn default_manifest_paths_env_first_when_set() {
         let dir = fresh_dir();

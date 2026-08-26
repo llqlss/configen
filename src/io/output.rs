@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
+use crate::info;
 use crate::schema::{ConfigSchema, OutputConfig, OutputFormat};
 use crate::state::AppState;
 
@@ -229,6 +230,10 @@ fn toml_value_to_json(v: &toml::Value) -> Option<serde_json::Value> {
 ///
 /// 与 save_manifest 的实现对齐,跨同 fs 时 POSIX 保证原子性;
 /// JSON 末尾的 `\n` 由调用方负责拼接进 body.
+///
+/// **fsync 兜底**:写 tmp → fsync(tmp) → rename → fsync(parent).
+/// 应对"用户按 Apply 后立刻断电"导致的 metadata 与内容错位 — POSIX `rename(2)`
+/// 只保证文件名切换原子,不保证数据已落盘.失败仅记日志,不阻塞写盘路径.
 pub(super) fn write_atomic(path: &Path, body: &[u8]) -> Result<(), OutputWriteError> {
     let mut tmp_os = path.as_os_str().to_owned();
     tmp_os.push(".tmp");
@@ -239,11 +244,28 @@ pub(super) fn write_atomic(path: &Path, body: &[u8]) -> Result<(), OutputWriteEr
     };
     let result: Result<(), OutputWriteError> = (|| {
         fs::write(&tmp, body).map_err(io_err)?;
+        fsync_quietly(&tmp);
         fs::rename(&tmp, path).map_err(io_err)?;
+        // rename 后 fsync 父目录,确保新文件名 entry 也持久化.
+        // (空 path 在 read_output 等价路径里是 None.parent,这里跳过.)
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fsync_quietly(parent);
+        }
         Ok(())
     })();
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
     result
+}
+
+/// 对 path 指向的文件 / 目录做 `sync_all`,失败仅记 info 日志.
+/// 用于写盘 fsync 兜底:写盘已经成功,fsync 失败不应再返 Err 给 UI,
+/// 但要写日志便于排查磁盘/容器故障.
+fn fsync_quietly(path: &Path) {
+    if let Ok(file) = std::fs::File::open(path)
+        && let Err(e) = file.sync_all()
+    {
+        info!("fsync({}) 失败: {e}", path.display());
+    }
 }

@@ -25,6 +25,11 @@
     - 新增 `tests/write_job_panic_regression_test.rs`(5 个):`spawn_write_job_panic_payload_roundtrips_through_channel_as_err`、`panic_payload_to_string_handles_*`(3 个)、`post_save_summary_debug_includes_failed_count`.
     - 全套测试零回归(220 lib + 5 new + 596 已有 = 821 个测试全部 PASS,clippy `-D warnings` 零警告,`cargo fmt --check` 无 diff).
 
+- **`write_atomic` / `save_manifest` 接入 fsync 兜底,断电 / OS 崩溃后 metadata 与内容错位防护**:
+  - **背景**:之前 `write_atomic` / `save_manifest` 都是 `fs::write(tmp) → fs::rename(tmp, path)` 两步,既没 `File::sync_all()` 也没对 tmp 做 fsync。POSIX `rename(2)` 只保证文件名切换原子,不保证数据已落盘。用户按 Apply 后立刻强制关机时,新内容可能因 page cache 未刷而全丢;或者 `fs::rename` 后的目录 mtime 更新未刷盘,造成下次启动 `read_mtime` 读到旧 mtime 触发 watcher 误判外部修改。
+  - **修复**(`src/io/output.rs` `write_atomic` / `src/io/manifest.rs` `save_manifest`):完整 POSIX 严格原子写盘:`fs::write(tmp) → fsync(tmp) → fs::rename(tmp, path) → fsync(parent)`。新增 `fsync_quietly` helper,失败仅记 info 日志,不阻塞写盘路径(`fsync` 失败通常意味着 OS 硬件故障,此时继续走 fsync 也无法修复,真实数据会通过 OS 内核尽力刷出)。
+  - **测试覆盖**:`src/io.rs` 新增 `save_manifest_after_fsync_round_trip_bytes_unchanged` 守护 happy path 内容字节级一致 + 二次 save 在原文件已存在场景下覆盖成功(守护 Windows rename 行为)。全套测试零回归。
+
 - **修复 x86 Mac 自动保存模式下错误弹出 "Reload from disk" 提示**:
   - **背景**:自动保存模式下,用户编辑 item 触发 `spawn_write_job` 后,后台线程写盘会经 `notify` 触发 `OutputChanged` 事件。x86 Mac 上 FSEvents 推送 DataWrite 事件经常比 mpsc 后台写盘结果更早到达 UI 线程,此时 `session.output_mtime` 还是 spawn 前的旧值,`cur_mtime` 已是磁盘新值,原 BUG1 修复的"mtime 一致 = 自写"判断失败 → `has_unsaved_changes() = true` 错误进入 dirty 分支 → 错误弹出 "output 被外部修改" toast 与 "↻ Reload from disk" 按钮,提示用户覆盖本地编辑(实际上 Configen 自己正在自动保存)。
   - **修复 1(`src/app/mod.rs` `process_watcher_event`)**:`spawn_write_job` 设置 `write_in_progress = true` 之后,任何 `OutputChanged` 事件都视为自写盘事件并跳过 `apply_external_overrides`,等 `poll_write_results_all_sessions` 回来再统一更新 `output_mtime`。这个窗口覆盖 `fs::write` 中、`fs::write` 完成但 `read_mtime` 未到、mpsc 未到达 UI 三个阶段,比 mtime 一致判断更早且更可靠。
