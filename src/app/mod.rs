@@ -551,9 +551,18 @@ impl SchemaSession {
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 // 后台线程异常退出(panic / 早退).视作一次失败,
                 // 让 dirty 保留以便下次 retry;但 in_progress 必须清掉.
+                //
+                // 之前只有 `Failed` 一条返回路径,Disconnected 默默吞错:
+                // 用户在 UI 上看不到任何"已尝试写盘但失败"的反馈.
+                // 这里把"写盘线程异常断开"也写进 `last_save_error`,
+                // 让 `poll_write_results_all_sessions` 拿到 Failed 后能弹持久 toast.
+                // spawn_write_job 现在用 catch_unwind 把 panic 转成正常 Err 送出,
+                // 大部分 panic 不会走到这里;走这里只剩 catch_unwind 没覆盖的边缘退出.
                 self.write_in_progress = false;
                 self.write_rx = None;
-                return DoWriteOutcome::Failed(anyhow::anyhow!("写盘线程异常断开"));
+                let msg = "写盘线程异常断开(后台未送出结果)".to_string();
+                self.last_save_error = Some(msg.clone());
+                return DoWriteOutcome::Failed(anyhow::anyhow!(msg));
             }
         };
         self.write_in_progress = false;
@@ -2448,11 +2457,20 @@ impl ConfigApp {
     }
 
     /// 跨 sessions 调用 [`SchemaSession::poll_write_results`].
-    /// auto-save 的成功/失败都通过 `last_save_at` / `last_save_error` 反映到状态栏,
-    /// 不额外弹 toast — 与原同步 auto-save 失败行为保持一致(只把错误写到状态栏).
+    /// auto-save 成功的反馈通过 `last_save_at` 反映到状态栏;失败(后台 panic /
+    /// fs::write err / spawn WriteResult 被 drop)现在会通过 `show_toast_error`
+    /// 弹一条 persistent 红色提示 — 与手动 Apply 路径行为对齐.
     pub fn poll_write_results_all_sessions(&mut self) {
+        // 先收集失败信息再一次性 toast,避免在 self.sessions.iter_mut() 的活跃 borrow
+        // 内调用 show_toast_error 引发 E0499 二次可变借用.
+        let mut failures: Vec<String> = Vec::new();
         for (_, s) in self.sessions.iter_mut() {
-            s.poll_write_results();
+            if let DoWriteOutcome::Failed(err) = s.poll_write_results() {
+                failures.push(format!("保存失败: {err:#}"));
+            }
+        }
+        for msg in failures {
+            notifications::show_toast_error(self, msg);
         }
     }
 

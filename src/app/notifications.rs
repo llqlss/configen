@@ -129,19 +129,65 @@ pub fn post_save_error_count(app: &ConfigApp) -> usize {
 
 /// 跨所有 session 的 post_save 通道 drain.
 /// `any_post_save_pending` 用于 schedule_next_repaint 决定是否需要继续短轮询.
+///
+/// `post_save_rx` 现在也会处理 `Err(Disconnected)` 兜底:
+/// - `run_post_save_blocking` 已用 catch_unwind 把 panic 转成 summary,
+///   但仍存在两个会 Disconnected 的路径:`thread::spawn` 自身失败
+///   (资源耗尽,JoinHandle 拿不到,closure 没运行,tx 直接 drop)和
+///   串行 worker panic 后通道 Send 失败的链式 fallback.
+/// - 之前 while-let-Ok 把 Disconnected 当 "Empty" 静默放过,留下
+///   `post_save_task_pending = true` 与一个永远不会到的 summary,
+///   `post_save.blocking = true` 的 session 因此永久 UI 锁定.
 pub fn drain_post_save_summaries(app: &mut ConfigApp) {
     // Phase 1:drain 所有 channel + 顺便汇总 any_post_save_pending,
     // 省掉一次单独的 sessions.values().any() 全表扫描.
     let mut summaries: Vec<PostSaveSummary> = Vec::new();
     let mut any_pending = false;
+    let mut disconnects: usize = 0;
     for s in app.sessions.values_mut() {
-        while let Ok(summary) = s.post_save_rx.try_recv() {
-            summaries.push(summary);
-            s.post_save_task_pending = false;
+        // 一次循环最多消化一个 Disconnected;UI 线程下一帧继续 drain
+        // 时若该 session 已重新 spawn,会走 Ok 分支正常路径.
+        loop {
+            match s.post_save_rx.try_recv() {
+                Ok(summary) => {
+                    summaries.push(summary);
+                    s.post_save_task_pending = false;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    // 后台线程已死(panic / 提前退出 / spawn 失败).
+                    // 清 pending 并补发一条 "未知" summary 让 UI 端能解锁 blocking.
+                    if s.post_save_task_pending {
+                        disconnects += 1;
+                        summaries.push(PostSaveSummary {
+                            origin: "post_save".to_string(),
+                            action_label: None,
+                            success_text: None,
+                            success_background: None,
+                            total: 0,
+                            failed: 1,
+                            first_failure: Some(
+                                "post_save worker 异常断开(后台未送出结果)".to_string(),
+                            ),
+                            errors: Vec::new(),
+                        });
+                        s.post_save_task_pending = false;
+                    }
+                    break;
+                }
+            }
         }
         any_pending |= s.post_save_task_pending;
     }
     app.any_post_save_pending = any_pending;
+    if disconnects > 0 {
+        // 至少有一个 session 的 worker 异常断开 — 弹一条 persistent toast
+        // (多个 session 共用一条,避免抖动).
+        show_toast_error(
+            app,
+            format!("post_save 后台异常断开 {disconnects} 个 session,UI 已解锁但命令可能未执行"),
+        );
+    }
     // Phase 2:处理每条 summary(touch self.toast / post_save_errors)
     for summary in summaries {
         apply_summary_toast(app, &summary);

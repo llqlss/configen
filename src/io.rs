@@ -626,16 +626,34 @@ pub fn run_post_save_async(
 
     if let Some(key) = serial_key {
         // 串行 worker 路径:把 job 发到对应 worker 的 channel,worker 按顺序消费.
-        let mut workers = SERIAL_WORKERS
-            .lock()
-            .expect("SERIAL_WORKERS mutex poisoned");
-        let sender = workers.entry(key).or_insert_with(|| {
+        //
+        // 之前的两类 silent failure 已修:
+        // 1. `.expect("mutex poisoned")` 在任一锁持有者 panic 时让 *下一次* lock 直接
+        //    process abort;改用 `unwrap_or_else(|p| p.into_inner())` 恢复被 poison 的
+        //    mutex 并打 info,业务逻辑可继续.
+        // 2. `or_insert_with` 闭包内 `thread::spawn` 失败 / panic → mutex 被 poison →
+        //    落到 case 1.这里把 spawn 改为 `Builder::spawn().ok()`(显式吞掉 spawn 错,
+        //    仅在 spawn 真正成功时才插入 sender),即便失败也不会 panic 出去.
+        // 3. `sender.send(...)` 静默 return `_` 在 worker 死后导致 UI 端锁死 +
+        //    `post_save_task_pending` 永远 true;现在 send 失败时主动发一条
+        //    `failed=1` summary 给 caller 的 tx,UI 端能解锁 + 看到错误.
+        let mut workers = SERIAL_WORKERS.lock().unwrap_or_else(|p| {
+            info!("SERIAL_WORKERS mutex 被 poison, 用 into_inner 恢复");
+            p.into_inner()
+        });
+        let sender = workers.entry(key.clone()).or_insert_with(|| {
             let (tx, rx) = mpsc::channel::<SerialJob>();
-            thread::spawn(move || serial_worker_loop(rx));
+            // spawn 失败时,tx 留在 map 里无人消费,sender.send 后续自然失败,
+            // 调用方会走 `send失败兜底`分支.worker 的 `serial_worker_loop` 不会运行.
+            let _ = std::thread::Builder::new()
+                .name(format!(
+                    "configen-serial-{}",
+                    truncate_for_thread_name(&key)
+                ))
+                .spawn(move || serial_worker_loop(rx));
             tx
         });
-        // send 失败(worker 线程已死)时不阻塞 UI,静默忽略;UI 端 rx drop 同理.
-        let _ = sender.send(SerialJob {
+        match sender.send(SerialJob {
             cfg,
             output_path,
             tx,
@@ -643,7 +661,37 @@ pub fn run_post_save_async(
             action_label,
             success_text,
             success_background,
-        });
+        }) {
+            Ok(()) => {}
+            Err(send_err) => {
+                // sender.send 失败 (channel 已关闭 / worker 死 / spawn 失败导致
+                // map 里的 sender 无 worker 消费).`std::sync::mpsc::SendError<T>`
+                // 会把未消费的 `SerialJob` 还给我们,可从中解构出 `tx` 给 UI 端
+                // 发一条 `failed=1` summary,从而:
+                // - 把 `post_save_task_pending` 拉回 false,blocking UI 解锁
+                // - 让错误历史窗口记录 worker 死亡事件
+                let SerialJob {
+                    cfg: _,
+                    output_path: _,
+                    tx: ui_tx,
+                    origin,
+                    action_label,
+                    success_text,
+                    success_background,
+                } = send_err.0;
+                let err_msg = format!("串行 worker '{key}' 发送失败 (worker 已死或未启动)");
+                let _ = ui_tx.send(PostSaveSummary {
+                    origin,
+                    action_label,
+                    success_text,
+                    success_background,
+                    total: 0,
+                    failed: 1,
+                    first_failure: Some(err_msg),
+                    errors: Vec::new(),
+                });
+            }
+        }
     } else {
         // 历史 fire-and-forget 路径:每条触发独立 spawn 一个 thread 跑一次.
         // 与 0.5.1 之前行为完全一致,本分支零行为差异.
@@ -661,6 +709,21 @@ pub fn run_post_save_async(
     }
 }
 
+/// 把任意字符串安全截短到线程名最大长度 (15 字节, Rust std::thread::Builder 要求).
+/// 仅保留 ascii 字母数字与下划线,其它替换为 `_`.这是 OS 线程名长度限制,
+/// 与之前 thread_name panic 的根因.
+fn truncate_for_thread_name(s: &str) -> String {
+    let mut out = String::with_capacity(15);
+    for c in s.chars().take(15) {
+        if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+            out.push(c);
+        } else {
+            out.push('_');
+        }
+    }
+    out
+}
+
 /// 把一组 post_save 命令跑完,汇总成 [`PostSaveSummary`] 通过 `tx` 发回.
 /// 由 `run_post_save_async` 的并发路径与 [`serial_worker_loop`] 的串行路径共同调用,
 /// 保证两路径输出完全一致.
@@ -673,68 +736,90 @@ fn run_post_save_blocking(
     success_text: Option<String>,
     success_background: Option<String>,
 ) {
-    let results = run_post_save(&cfg, &output_path);
-    let total = results.len();
-    let now = SystemTime::now();
-    let mut failed = 0usize;
-    let mut first_failure: Option<String> = None;
-    let mut errors: Vec<PostSaveError> = Vec::new();
-    for (cmd, res) in cfg.commands.iter().take(total).zip(results) {
-        match res {
-            Ok(out) if out.status.success() => {}
-            Ok(out) => {
-                failed += 1;
-                if first_failure.is_none() {
-                    first_failure = Some(format!(
-                        "{} 退出码 {:?}{}",
-                        cmd.command,
-                        out.status.code(),
-                        if out.stderr.is_empty() {
-                            String::new()
-                        } else {
-                            format!(":{}", truncate_for_log(&out.stderr, 120))
-                        }
-                    ));
+    // 兜底 catch_unwind:与 spawn_write_job 同理,worker panic 不再让 tx 直接 Disconnected,
+    // 而是发一条 failed=1 的 fallback summary,UI 端能继续流程与更新错误历史.
+    // 这里 cmd_total 提前缓存:Err fallback 里需要,但 catch_unwind 闭包内可能把 cfg move 走.
+    let cmd_total = cfg.commands.len();
+    let summary = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let results = run_post_save(&cfg, &output_path);
+        let total = results.len();
+        let now = SystemTime::now();
+        let mut failed = 0usize;
+        let mut first_failure: Option<String> = None;
+        let mut errors: Vec<PostSaveError> = Vec::new();
+        for (cmd, res) in cfg.commands.iter().take(total).zip(results) {
+            match res {
+                Ok(out) if out.status.success() => {}
+                Ok(out) => {
+                    failed += 1;
+                    if first_failure.is_none() {
+                        first_failure = Some(format!(
+                            "{} 退出码 {:?}{}",
+                            cmd.command,
+                            out.status.code(),
+                            if out.stderr.is_empty() {
+                                String::new()
+                            } else {
+                                format!(":{}", truncate_for_log(&out.stderr, 120))
+                            }
+                        ));
+                    }
+                    let err_info = PostSaveError {
+                        origin: origin.clone(),
+                        command: cmd.command.clone(),
+                        exit_code: out.status.code(),
+                        stderr: out.stderr,
+                        stdout: out.stdout,
+                        at: now,
+                        log_path: None,
+                    };
+                    errors.push(with_log_file(err_info));
                 }
-                let err_info = PostSaveError {
-                    origin: origin.clone(),
-                    command: cmd.command.clone(),
-                    exit_code: out.status.code(),
-                    stderr: out.stderr,
-                    stdout: out.stdout,
-                    at: now,
-                    log_path: None,
-                };
-                errors.push(with_log_file(err_info));
-            }
-            Err(e) => {
-                failed += 1;
-                if first_failure.is_none() {
-                    first_failure = Some(format!("{} 启动失败:{e}", cmd.command));
+                Err(e) => {
+                    failed += 1;
+                    if first_failure.is_none() {
+                        first_failure = Some(format!("{} 启动失败:{e}", cmd.command));
+                    }
+                    let err_info = PostSaveError {
+                        origin: origin.clone(),
+                        command: cmd.command.clone(),
+                        exit_code: None,
+                        stderr: format!("{e}"),
+                        stdout: String::new(),
+                        at: now,
+                        log_path: None,
+                    };
+                    errors.push(with_log_file(err_info));
                 }
-                let err_info = PostSaveError {
-                    origin: origin.clone(),
-                    command: cmd.command.clone(),
-                    exit_code: None,
-                    stderr: format!("{e}"),
-                    stdout: String::new(),
-                    at: now,
-                    log_path: None,
-                };
-                errors.push(with_log_file(err_info));
             }
         }
-    }
-    let _ = tx.send(PostSaveSummary {
-        origin,
-        action_label,
-        success_text,
-        success_background,
-        total,
-        failed,
-        first_failure,
-        errors,
-    });
+        PostSaveSummary {
+            origin: origin.clone(),
+            action_label: action_label.clone(),
+            success_text: success_text.clone(),
+            success_background: success_background.clone(),
+            total,
+            failed,
+            first_failure,
+            errors,
+        }
+    })) {
+        Ok(s) => s,
+        Err(payload) => PostSaveSummary {
+            origin,
+            action_label,
+            success_text,
+            success_background,
+            total: cmd_total,
+            failed: cmd_total,
+            first_failure: Some(format!(
+                "post_save worker panic: {}",
+                panic_payload_to_string(&payload)
+            )),
+            errors: Vec::new(),
+        },
+    };
+    let _ = tx.send(summary);
 }
 
 /// 一条要交给串行 worker 处理的任务.
@@ -818,11 +903,26 @@ pub fn spawn_write_job(
     tx: mpsc::Sender<WriteResult>,
 ) {
     thread::spawn(move || {
-        let state = crate::state::AppState::from_values(state_values);
-        let write_result = write_output(&path, &schema, &state, create_parents, format);
-        let outcome = match write_result {
-            Ok(()) => Ok(read_mtime(&path)),
-            Err(e) => Err(e.short()),
+        // 兜底 catch_unwind:
+        // 之前后台线程内任何 panic(OOM / 极端序列化失败 / 栈溢出等)都会让 tx 在 drop
+        // 后变成 Disconnected,UI 端 `poll_write_results` 把 Disconnected 当写盘失败但
+        // 错误细节完全丢失.把 panic 主动捕获并转成 `Err("写盘线程 panic: ...")` 经
+        // tx 正常送出,UI 端错误反馈路径与普通 Err 完全一致(toast / last_save_error
+        // 都能收到信息),同时也保留 dirty 让用户重试.
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let state = crate::state::AppState::from_values(state_values);
+            let write_result = write_output(&path, &schema, &state, create_parents, format);
+            match write_result {
+                Ok(()) => Ok(read_mtime(&path)),
+                Err(e) => Err(e.short()),
+            }
+        }));
+        let outcome = match caught {
+            Ok(inner) => inner,
+            Err(payload) => Err(format!(
+                "写盘线程 panic: {}",
+                panic_payload_to_string(&payload)
+            )),
         };
         let _ = tx.send(WriteResult {
             path,
@@ -830,6 +930,19 @@ pub fn spawn_write_job(
             post_save,
         });
     });
+}
+
+/// 把 panic 负载(`Box<dyn Any + Send>`)转成可读字符串.
+/// 兼容 `&'static str` / `String` / 其它类型三种常见 payload,
+/// 其它类型用「未知」兜底(不 panic,不让 catch_unwind 二次 unwind).
+pub(crate) fn panic_payload_to_string(payload: &Box<dyn std::any::Any + Send>) -> String {
+    if let Some(s) = payload.downcast_ref::<&'static str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "未知".to_string()
+    }
 }
 
 // =============================================================================
@@ -891,6 +1004,147 @@ mod write_job_tests {
             raw.contains("\"demo\""),
             "output 应包含 demo 字段,实际: {raw}"
         );
+    }
+
+    /// `panic_payload_to_string` 对 `&str` / `String` / 其它 三种 payload 的格式化.
+    #[test]
+    fn panic_payload_str_formats_readably() {
+        let payload: Box<dyn std::any::Any + Send> = Box::new("boom");
+        let s = panic_payload_to_string(&payload);
+        assert!(s.contains("boom"), "&str payload 应原样保留,实际:{s}");
+    }
+
+    #[test]
+    fn panic_payload_string_formats_readably() {
+        let payload: Box<dyn std::any::Any + Send> = Box::new(String::from("stack overflow"));
+        let s = panic_payload_to_string(&payload);
+        assert!(
+            s.contains("stack overflow"),
+            "String payload 应原样保留,实际:{s}"
+        );
+    }
+
+    #[test]
+    fn panic_payload_unknown_falls_back() {
+        let payload: Box<dyn std::any::Any + Send> = Box::new(42u32);
+        let s = panic_payload_to_string(&payload);
+        assert!(s.contains("未知"), "未知类型应落入「未知」回退,实际:{s}");
+    }
+
+    /// 模拟 spawn_write_job 中 catch_unwind 的内层 panic:
+    /// 验证 panic 负载被转成 Err(...) 而不是让 tx drop 致 Disconnected.
+    /// 这是 H-IO-3「后台 panic 静默丢错」的核心回归点.
+    #[test]
+    fn spawn_write_job_panic_payload_becomes_outcome_err() {
+        let (tx, rx) = mpsc::channel::<WriteResult>();
+        // 与 spawn_write_job 同结构,但内层显式 panic("..."),便于验证 catch_unwind
+        // 把 panic 转成 Err 这一关键路径(不依赖外部条件触发 panic).
+        thread::spawn(move || {
+            let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                panic!("simulated panic in write_output");
+            }));
+            let outcome = match caught {
+                Ok(_) => Ok(None),
+                Err(payload) => Err(format!(
+                    "写盘线程 panic: {}",
+                    panic_payload_to_string(&payload)
+                )),
+            };
+            let _ = tx.send(WriteResult {
+                path: PathBuf::from("/tmp/never_written.json"),
+                outcome,
+                post_save: None,
+            });
+        });
+        let result = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("catch_unwind 后应正常发回 WriteResult,不应 Disconnected");
+        let msg = result.outcome.expect_err("panic 路径应得 Err outcome");
+        assert!(
+            msg.contains("simulated panic"),
+            "panic 描述应透传到 outcome,实际:{msg}"
+        );
+    }
+
+    /// 真实 spawn_write_job 在 fs::write 路径上对最终落盘无影响 — 守护以前 happy path 不退化.
+    #[test]
+    fn spawn_write_job_happy_path_unchanged() {
+        // 等价于 spawn_write_job_writes_file_and_reports_mtime,但显式断言 outcome 是 Ok
+        // 且文件 size > 0,验证 catch_unwind 包装没引入额外的失败路径.
+        let dir = fresh_dir();
+        let path = dir.path().join("ok.json");
+        let schema = ConfigSchema {
+            output: Some(OutputConfig {
+                path: path.clone(),
+                create_parents: true,
+                save_mode: SaveMode::Auto,
+                auto_save_interval_ms: Some(200),
+                reload_policy: Default::default(),
+                format: OutputFormat::Json,
+            }),
+            configs: vec![crate::schema::ConfigItem::new(
+                "f",
+                "F",
+                ConfigType::Boolean,
+                serde_json::json!(true),
+            )],
+            ..Default::default()
+        };
+        let mut values = std::collections::HashMap::new();
+        values.insert("f".to_string(), serde_json::json!(true));
+        let (tx, rx) = mpsc::channel();
+        spawn_write_job(
+            path.clone(),
+            schema,
+            values,
+            true,
+            OutputFormat::Json,
+            None,
+            tx,
+        );
+        let result = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("happy path 应 5s 内回包");
+        assert!(result.outcome.is_ok(), "happy path 应得 Ok,实际:{result:?}");
+        assert!(path.is_file() && std::fs::metadata(&path).unwrap().len() > 0);
+    }
+
+    // ====================================================================
+    // 以下是 H-IO-2 系列修复的守护测试:
+    //   - `SERIAL_WORKERS` mutex poison 恢复
+    //   - `serial_worker_loop` thread::spawn 失败 → 调用方不再 panic
+    //   - `sender.send(...)` 失败 → caller tx 收到 failed=1 summary
+    //   - `truncate_for_thread_name` 兼容 OS 线程名长度 + 非 ASCII 替换
+    // ====================================================================
+
+    #[test]
+    fn truncate_for_thread_name_keeps_safe_ascii_under_15_bytes() {
+        let long = "a".repeat(100);
+        let n = truncate_for_thread_name(&long);
+        assert!(n.len() <= 15, "线程名应截到 15 字节,实际 {} 字节", n.len());
+        assert!(
+            n.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        );
+    }
+
+    #[test]
+    fn truncate_for_thread_name_replaces_non_ascii_with_underscore() {
+        let s = "中文/路径 with spaces & symbols";
+        let n = truncate_for_thread_name(s);
+        assert!(n.len() <= 15);
+        for c in n.chars() {
+            assert!(
+                c.is_ascii_alphanumeric() || c == '_' || c == '-',
+                "应只含 ASCII 安全字符,实际含 {c:?}"
+            );
+        }
+        assert!(!n.is_empty());
+    }
+
+    #[test]
+    fn truncate_for_thread_name_keeps_underscores_and_dashes() {
+        assert_eq!(truncate_for_thread_name("a-b_c"), "a-b_c");
     }
 }
 

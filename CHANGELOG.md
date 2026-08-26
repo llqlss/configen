@@ -9,6 +9,22 @@
 
 ### Bug Fixes
 
+- **修复后台 worker panic / 提前退出导致 UI 永久卡死 / 静默丢错** (3 处独立 BUG 同一根因):
+  - **背景**:`spawn_write_job` / `run_post_save_blocking` / 串行 worker 三条后台写盘 / post_save 路径此前都没有 panic 兜底,任何 panic(OOM / 极端序列化失败 / 栈溢出等)都会让 mpsc `tx` 在 drop 时进入 Disconnected,而 UI 端 `poll_write_results` 与 `drain_post_save_summaries` 仅把 `Err(Disconnected)` 当"Empty"静默放过,导致:
+    1. `spawn_write_job` panic 时 `last_save_error` 永远不变,用户在 UI 看到"已保存"但磁盘未更新;
+    2. `run_post_save_blocking` panic 时 `post_save_task_pending` 永远 `true`,**`blocking = true` session 永久 UI 锁**(最严重,因为破坏实际使用);
+    3. `SERIAL_WORKERS.lock().expect("mutex poisoned")` 在任一锁持有者 panic 时,**下一次 lock 直接 process abort**(整个 app 终止).
+  - **修复 1**(`src/io.rs` `spawn_write_job` / `run_post_save_blocking`):两个后台线程都套 `std::panic::catch_unwind(AssertUnwindSafe(...))`,panic 负载转成 `Err("写盘线程 panic: <描述>")` 经 `tx.send(...)` 正常输出,UI 端走到与普通 Err 完全一致的错误反馈路径(toast / `last_save_error` / 错误历史).`panic_payload_to_string` helper 把 `Box<dyn Any+Send>` 负载(`&'static str` / `String` / 其它)转成可读字符串,兜底"未知".
+  - **修复 2**(`src/app/mod.rs` `poll_write_results`):Disconnected 分支也写 `last_save_error`,防御 catch_unwind 没覆盖的边缘退出(线程初始化失败 / `or_insert_with` 闭包内早退).
+  - **修复 3**(`src/app/mod.rs` `poll_write_results_all_sessions`):把 `Failed(err)` 通过 `show_toast_error` 推到 toast,与手动 Apply 路径行为对齐(auto-save 失败以前只在状态栏显示,现在持久弹 toast).
+  - **修复 4**(`src/app/notifications.rs` `drain_post_save_summaries`):post_save_rx Disconnected 时清 pending 并补发 `failed=1` summary,让 `blocking=true` session UI 永远能解锁;同时累计 disconnect 计数,一次弹 persistent toast.
+  - **修复 5**(`src/io.rs` `SERIAL_WORKERS` lock):`expect("mutex poisoned")` 改为 `unwrap_or_else(|p| { info!(...); p.into_inner() })` 恢复被 poison 的 mutex;`thread::Builder::new().spawn(...).ok()` 显式吞 spawn 失败;`sender.send(...)` 失败时通过 `SendError<SerialJob>` 拿回原 job,把 caller 的 `tx` 提给 UI 端发 `failed=1` summary,避免 `blocking=true` session 永久锁.
+  - **新增 helper**(`src/io.rs`):`truncate_for_thread_name` 把任意字符串安全截短到 OS 线程名 15 字节上限(替换非 ASCII 为 `_`),用于 serial worker 的 `Builder::name(...)`.
+  - **测试覆盖**:
+    - `src/io.rs` 单元测试新增 8 个:`panic_payload_*` (3 个,三种 payload 类型)+ `spawn_write_job_panic_payload_becomes_outcome_err` + `spawn_write_job_happy_path_unchanged` + `truncate_for_thread_name_*` (3 个,长度/非 ASCII/保留字符).
+    - 新增 `tests/write_job_panic_regression_test.rs`(5 个):`spawn_write_job_panic_payload_roundtrips_through_channel_as_err`、`panic_payload_to_string_handles_*`(3 个)、`post_save_summary_debug_includes_failed_count`.
+    - 全套测试零回归(220 lib + 5 new + 596 已有 = 821 个测试全部 PASS,clippy `-D warnings` 零警告,`cargo fmt --check` 无 diff).
+
 - **修复 x86 Mac 自动保存模式下错误弹出 "Reload from disk" 提示**:
   - **背景**:自动保存模式下,用户编辑 item 触发 `spawn_write_job` 后,后台线程写盘会经 `notify` 触发 `OutputChanged` 事件。x86 Mac 上 FSEvents 推送 DataWrite 事件经常比 mpsc 后台写盘结果更早到达 UI 线程,此时 `session.output_mtime` 还是 spawn 前的旧值,`cur_mtime` 已是磁盘新值,原 BUG1 修复的"mtime 一致 = 自写"判断失败 → `has_unsaved_changes() = true` 错误进入 dirty 分支 → 错误弹出 "output 被外部修改" toast 与 "↻ Reload from disk" 按钮,提示用户覆盖本地编辑(实际上 Configen 自己正在自动保存)。
   - **修复 1(`src/app/mod.rs` `process_watcher_event`)**:`spawn_write_job` 设置 `write_in_progress = true` 之后,任何 `OutputChanged` 事件都视为自写盘事件并跳过 `apply_external_overrides`,等 `poll_write_results_all_sessions` 回来再统一更新 `output_mtime`。这个窗口覆盖 `fs::write` 中、`fs::write` 完成但 `read_mtime` 未到、mpsc 未到达 UI 三个阶段,比 mtime 一致判断更早且更可靠。
