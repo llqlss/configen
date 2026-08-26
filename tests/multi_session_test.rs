@@ -590,6 +590,192 @@ fn add_schema_via_dialog_locked_does_not_modify_manifest() {
     assert_eq!(app.manifest.schemas[0].id, "alpha");
 }
 
+/// H-SCHEMA-1 修复守护:`add_schema_via_dialog` 弹出的文件对话框 filter
+/// 必须同时支持 JSON + TOML(后端 `parse_schema_with_warnings` 已按扩展名分发
+/// 到 `serde_json::from_str` / `toml::from_str`,见 `src/schema/parse.rs:104-127`)。
+///
+/// 此前 UI filter 写死 `add_filter("JSON", &["json"])`,导致用户在原生 dialog
+/// 里切不到 .toml schema,UI 能力 < 后端能力。修复后 filter 走 `SCHEMA_FILE_EXTS`
+/// 常量,测试断言常量内容覆盖两种扩展名,任何一方被误删都能被这条测试抓住。
+///
+/// 注意:`rfd::FileDialog` 是 native dialog,不能 unit test 直接调用;本测试
+/// 通过 `pub(crate) const SCHEMA_FILE_EXTS` 校验"被传递给 rfd 的字符串切片"
+/// 仍含 toml,与 UI 实际行为是等价契约(同一份常量,不会有漂移)。
+#[test]
+fn add_schema_via_dialog_filter_includes_toml() {
+    use configen::app::SCHEMA_FILE_EXTS;
+    assert!(
+        SCHEMA_FILE_EXTS.contains(&"toml"),
+        "schema 文件对话框 filter 必须支持 toml, 当前 filter: {:?}",
+        SCHEMA_FILE_EXTS
+    );
+    assert!(
+        SCHEMA_FILE_EXTS.contains(&"json"),
+        "filter 必须保留 json 兼容(向后兼容旧用户), 当前 filter: {:?}",
+        SCHEMA_FILE_EXTS
+    );
+    // 防止有人写成 "*.json" 这种包含点的形式(API 要求纯扩展名,带点会被 rfd 当字面量匹配)
+    for ext in SCHEMA_FILE_EXTS {
+        assert!(
+            !ext.starts_with('.'),
+            "filter 扩展名不应带点,rfd 要求纯扩展名, 命中: {:?}",
+            ext
+        );
+    }
+}
+
+/// H-SCHEMA-2 修复守护:`add_schema_path` 收到坏 schema 时必须拒绝添加.
+///
+/// 此前 `add_schema_via_dialog` 写的是 `let _ = load_schema_for(&path);`,
+/// 完全丢弃返回值 — 坏 JSON 坏 TOML 都会被静默 push 进 `manifest.schemas`,
+/// 等 `activate(&id)` 后 UI 才弹警告. 用户视角:"已添加成功" toast 弹出,
+/// 但激活 tab 后看到 default schema,体验灾难.
+///
+/// 修复:`add_schema_path` 接收 `load_schema_for` 的警告,致命警告
+/// (`Parse` / `Read` / `PathConflict`)直接 toast 拒绝 + return,根本不进 push.
+///
+/// 本测试覆盖两条路径:
+/// - 整体 JSON 反序列化失败(尾逗号 + 缺括号)
+/// - 整体 TOML 反序列化失败(toml 语法错误)
+///
+/// 这两类 fix 后 H-SCHEMA-1 让 toml 路径走通后才暴露给 UI 用户,优先级最高.
+#[test]
+fn add_schema_path_rejects_unparseable_json() {
+    use configen::app::{ConfigApp, ToastKind};
+
+    let mut app = ConfigApp::new_for_test();
+    app.legacy_mode = false;
+    app.manifest = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![],
+        lock_edits: false,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
+        font: None,
+        ui: None,
+    };
+    app.manifest_loaded_path = Some(std::path::PathBuf::from("/tmp/some-manifest.json"));
+
+    let dir = tempdir().unwrap();
+    let bad = dir.path().join("bad.json");
+    fs::write(&bad, b"{ \"title\": \"X\", \"configs\":, , }").unwrap(); // 非法 JSON
+
+    let schemas_before = app.manifest.schemas.len();
+    app.add_schema_path(bad.clone());
+
+    assert_eq!(
+        app.manifest.schemas.len(),
+        schemas_before,
+        "H-SCHEMA-2: 坏 JSON schema 必须不进 schemas, 实际 push 了. 当前: {:?}",
+        app.manifest.schemas
+    );
+    let t = app
+        .toast
+        .as_ref()
+        .expect("坏 schema 应弹错误 toast 告知用户");
+    assert_eq!(t.kind, ToastKind::Error);
+    assert!(
+        t.text.contains("拒绝添加"),
+        "toast 应明确说明已拒绝添加, 实际: {}",
+        t.text
+    );
+}
+
+#[test]
+fn add_schema_path_rejects_unparseable_toml() {
+    use configen::app::{ConfigApp, ToastKind};
+
+    let mut app = ConfigApp::new_for_test();
+    app.legacy_mode = false;
+    app.manifest = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![],
+        lock_edits: false,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
+        font: None,
+        ui: None,
+    };
+    app.manifest_loaded_path = Some(std::path::PathBuf::from("/tmp/some-manifest.json"));
+
+    let dir = tempdir().unwrap();
+    let bad = dir.path().join("bad.toml");
+    // TOML 语法错:key 后面接 = 但 value 缺失
+    fs::write(&bad, b"title = \"X\"\nconfigs = \n").unwrap();
+
+    let schemas_before = app.manifest.schemas.len();
+    app.add_schema_path(bad.clone());
+
+    assert_eq!(
+        app.manifest.schemas.len(),
+        schemas_before,
+        "H-SCHEMA-2: 坏 TOML schema 必须不进 schemas(H-SCHEMA-1 启用 toml 后这条更要紧)"
+    );
+    let t = app.toast.as_ref().expect("坏 toml schema 应弹错误 toast");
+    assert_eq!(t.kind, ToastKind::Error);
+    assert!(
+        t.text.contains("拒绝添加"),
+        "toast 应明确说明已拒绝添加, 实际: {}",
+        t.text
+    );
+}
+
+/// H-SCHEMA-2 happy path:好 schema 仍应被正常添加(本测试守护 H-SCHEMA-2
+/// 修复不能误伤合法路径). 同时也间接覆盖 H-SCHEMA-1 — 选 .toml 文件
+/// 能走通 load_schema_for → 走通 add_schema_path 整条链.
+#[test]
+fn add_schema_path_accepts_well_formed_toml() {
+    use configen::app::ConfigApp;
+
+    let mut app = ConfigApp::new_for_test();
+    app.legacy_mode = false;
+    app.manifest = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![],
+        lock_edits: false,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
+        font: None,
+        ui: None,
+    };
+
+    let dir = tempdir().unwrap();
+    let manifest_path = dir.path().join("manifest.json");
+    app.manifest_loaded_path = Some(manifest_path.clone());
+    let good_toml = dir.path().join("good.toml");
+    fs::write(
+        &good_toml,
+        br#"title = "Good"
+configs = []
+"#,
+    )
+    .unwrap();
+
+    let schemas_before = app.manifest.schemas.len();
+    app.add_schema_path(good_toml.clone());
+
+    assert_eq!(
+        app.manifest.schemas.len(),
+        schemas_before + 1,
+        "好 TOML schema 应被正常添加, 实际: {:?}",
+        app.manifest.schemas
+    );
+    assert!(
+        app.toast.is_none() || !app.toast.as_ref().unwrap().text.contains("拒绝添加"),
+        "happy path 不应弹 '拒绝添加' toast, 实际: {:?}",
+        app.toast
+    );
+    // manifest 应已落盘(save_manifest 走完后 _path 写盘)
+    let raw = fs::read_to_string(&manifest_path).expect("manifest 应已写盘");
+    assert!(
+        raw.contains("good.toml"),
+        "落盘 manifest 应含新 schema 路径, 实际: {raw}"
+    );
+}
+
 #[test]
 fn manifest_lock_edits_persists_through_disk_roundtrip() {
     let dir = tempdir().unwrap();

@@ -130,6 +130,15 @@ pub const WRITE_IN_PROGRESS_GRACE: Duration = Duration::from_secs(30);
 /// 用户在保存几分钟后用编辑器改 output 文件,mtime 相等几乎肯定是真外部修改.
 pub const MTIME_EQUAL_GRACE: Duration = Duration::from_secs(30);
 
+/// H-SCHEMA-1 修复:`add_schema_via_dialog` 文件对话框允许的 schema 扩展名.
+/// 后端 `parse_schema_with_warnings` 已支持 JSON + TOML(`src/schema/parse.rs:104-127`
+/// 按 `source_path` 扩展名分发到 `serde_json::from_str` 或 `toml::from_str`),
+/// UI 端 rfd filter 必须同步覆盖两种格式,否则用户在原生 dialog 里切不到 toml schema.
+///
+/// `pub` 让 `tests/multi_session_test.rs` 内的回归测试能引用同一常量,
+/// 避免硬编码两份白名单导致漂移(`pub(crate)` 在 integration test 里不可见).
+pub const SCHEMA_FILE_EXTS: &[&str] = &["json", "toml"];
+
 /// 状态栏右侧"错误历史"小红点保留的最大错误条数
 /// 实时保存默认最小间隔:避免 DragValue 拖动时每帧 IO.
 /// 实际间隔由 schema.output.auto_save_interval_ms 决定;缺省走 DEFAULT_AUTO_SAVE_INTERVAL_MS.
@@ -1890,7 +1899,7 @@ impl ConfigApp {
     // Manifest CRUD UI helpers — 由 sidebar.rs 调用
     // =============================================================================
 
-    /// 用户在菜单 / 侧栏点 + 时调用:弹文件选择 → 读 schema.json → 写入 manifest → 保存到 disk.
+    /// 用户在菜单 / 侧栏点 + 时调用:弹文件选择 → 调 `add_schema_path` 添加 → 保存到 disk.
     /// 完成后立即激活新的 tab.
     pub fn add_schema_via_dialog(&mut self) {
         if self.legacy_mode {
@@ -1905,15 +1914,50 @@ impl ConfigApp {
             return;
         }
         let path = match rfd::FileDialog::new()
-            .set_title("选择 schema.json")
-            .add_filter("JSON", &["json"])
+            .set_title("选择 schema 文件")
+            .add_filter("Schema", SCHEMA_FILE_EXTS)
             .pick_file()
         {
             Some(p) => p,
             None => return,
         };
-        // 1. 校验能解析
-        let _ = load_schema_for(&path);
+        self.add_schema_path(path);
+    }
+
+    /// 给定路径添加 schema 到 manifest.
+    ///
+    /// 与 `add_schema_via_dialog` 拆分的目的:把"弹文件选择"这一 native dialog
+    /// 调用与"添加 + 校验 + 写盘"逻辑分离,后者是纯 Rust,可在 integration test
+    /// 里直接调用验证 H-SCHEMA-2 修复(坏 schema 不再被静默添加).
+    ///
+    /// 前置条件:`!self.legacy_mode` 且 `manifest.edits_allowed()`.
+    /// 违反前置时静默 no-op,调用方应先检查或自行处理 toast.
+    pub fn add_schema_path(&mut self, path: PathBuf) {
+        if self.legacy_mode || !self.manifest.edits_allowed() {
+            return;
+        }
+        // 1. 校验能解析 — H-SCHEMA-2 修复:之前 `let _ = load_schema_for(&path)`
+        // 完全丢弃结果,坏 schema(整体 JSON/TOML 反序列化失败 / 路径冲突 /
+        // 文件不可读)会被静默添加进 manifest,等 activate 后 UI 才弹警告,
+        // 用户体验灾难 — 选了坏文件后"成功"提示,但 tab 激活看到 default schema.
+        //
+        // 现在拦截致命警告(Parse / Read / PathConflict).FormatPathMismatch
+        // 是用户故意写的不匹配(output.format vs path 扩展名),继续允许,
+        // UI 路径(`schema_load_warning`)会自己弹软警告.
+        let (_schema, _source, load_warning) = load_schema_for(&path);
+        if let Some(w) = load_warning.as_ref() {
+            use crate::schema::SchemaLoadWarningKind as K;
+            if matches!(w.kind, K::Parse | K::Read | K::PathConflict) {
+                notifications::show_toast_error(
+                    self,
+                    format!(
+                        "schema 加载失败 ({:?}), 已拒绝添加到 manifest: {}",
+                        w.kind, w.detail
+                    ),
+                );
+                return;
+            }
+        }
         // 2. 派生 id
         let abs = expand_tilde(&path);
         let name = abs

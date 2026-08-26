@@ -87,6 +87,28 @@
   - **修复 2(`src/app/mod.rs` `ui()` 帧顺序)**:把 `poll_write_results_all_sessions` / `poll_schema_reload_results` 调到 `drain_and_process_watcher_events` 之前,大多数平台(mpsc 比 FSEvents 快)上 WriteResult 会被先消化,`output_mtime` 提前更新,drain 时 mtime 一致判断命中。两个修复正交,组合后无已知失效场景。
   - **测试覆盖**:`tests/output_self_write_regression_test.rs` 新增 3 个回归测试:核心场景(`write_in_progress=true` + dirty + mtime 变化 → 不进 pending_external_changes、不弹外部修改 toast、本地编辑保留)、控制组(`write_in_progress=false` + dirty + mtime 真变 → 仍正确排队)、`mtime` 一致路径(`write_in_progress=false` + mtime 一致 → 仍正确识别为自写)。全套测试零回归。
 
+- **侧栏 `+` 按钮弹出的"选择 schema"对话框支持 `.toml` schema** (H-SCHEMA-1):
+  - **背景**:`add_schema_via_dialog` (`src/app/mod.rs`) 写死 `add_filter("JSON", &["json"])` + 标题 `"选择 schema.json"`,导致用户在原生 dialog 里切不到 `.toml` schema。但后端 `parse_schema_with_warnings` (`src/schema/parse.rs:104-127`) 早已按 `source_path` 扩展名分发到 `serde_json::from_str` / `toml::from_str`,UI 能力落后于后端,等于"功能可用但用户不可达"。`manifest.lock_edits` 字段控制是否显示 `+` 按钮,与 filter 内容无关,即便 lock_edits=false 也走的是同一个错误 filter。
+  - **修复**:
+    - `src/app/mod.rs` 顶部 const 区域新增 `pub const SCHEMA_FILE_EXTS: &[&str] = &["json", "toml"]`,作为"UI 与后端能力契约"的单一来源。
+    - `add_schema_via_dialog` 把 filter 改为 `add_filter("Schema", SCHEMA_FILE_EXTS)`,标题同步改为 `"选择 schema 文件"`,避免误导用户以为只能选 JSON。
+    - `src/app/sidebar.rs` `+` 按钮 hover_text 从 `"添加 schema.json 到 manifest"` 改为 `"添加 schema 文件到 manifest"`,文案与新能力对齐。
+  - **测试覆盖**:`tests/multi_session_test.rs` 新增 `add_schema_via_dialog_filter_includes_toml`,断言 `SCHEMA_FILE_EXTS` 同时含 `"json"` 与 `"toml"` 且扩展名不带前缀点(防有人误写成 `"*.json"`,rfd 会按字面量匹配)。
+  - **不在本次范围**:`open_output_dialog` (`src/app/mod.rs:763-777`) 同样写死 JSON filter,output 文件确实也支持 TOML(见 `OutputFormat` 枚举);用户本次未报此 BUG,留作后续 PR 单独修,避免一次改动影响面过宽。
+  全套测试零回归,clippy 零警告,fmt 无 diff。
+
+- **`add_schema_path` 拒绝加载失败的 schema,不再静默添加** (H-SCHEMA-2,与 H-SCHEMA-1 同次修复合并):
+  - **背景**:与 H-SCHEMA-1 同步审计发现,`add_schema_via_dialog` 此前写的是 `let _ = load_schema_for(&path);`,**完全丢弃加载结果**。坏 JSON / 坏 TOML(整体反序列化失败、文件不可读、配置路径冲突)会被静默 `push` 进 `manifest.schemas`,然后 `save_manifest` 落盘 + `activate(&id)` 激活新 tab —— 走完整个"成功添加"流程。等 UI 渲染才发现 `load_schema_for` 返回了 `default_schema()`,警告 toast 姗姗来迟。用户体验:看到"已添加 schema: foo" toast,但打开 tab 看到 default schema,既找不到自己刚选的配置项,又莫名奇妙多了个 manifest 条目。
+  - **修复**(`src/app/mod.rs`):
+    - 把 `add_schema_via_dialog` 拆成 IO + 逻辑两层:`add_schema_via_dialog()` 只负责 `rfd::FileDialog::pick_file()` + 调 `add_schema_path(path)`;新增 `add_schema_path(&mut self, path: PathBuf)` 承载"校验 + push + save + activate"逻辑,可被 integration test 直接调用(避开 native dialog)。
+    - `add_schema_path` 在 push 之前检查 `load_schema_for` 返回的 `Option<SchemaLoadWarning>`:`Parse` / `Read` / `PathConflict` 视为致命警告,弹 toast `"schema 加载失败 ({:?}), 已拒绝添加到 manifest: <detail>"` 后直接 return,不进 push、不进 save。`FormatPathMismatch` 是用户故意写的 output.format vs path 扩展名不匹配,继续允许添加(UI 路径会自己弹软警告)。
+  - **测试覆盖**:`tests/multi_session_test.rs` 新增 3 个守护:
+    - `add_schema_path_rejects_unparseable_json`(坏 JSON 整体反序列化失败 → 拒绝);
+    - `add_schema_path_rejects_unparseable_toml`(坏 TOML 整体反序列化失败 → 拒绝;H-SCHEMA-1 启用 toml 后这条更要紧);
+    - `add_schema_path_accepts_well_formed_toml`(happy path:合法 toml schema 仍能正常 push + save,守护修复不能误伤合法路径)。
+  - **额外收益**:`add_schema_path` 拆出来之后,任何想绕过 native dialog 自动化测试 schema 添加流程的代码(比如未来的 CI / fixture 注入)都有了干净的 Rust 入口。
+  全套测试零回归,clippy 零警告,fmt 无 diff。
+
 ## [0.5.2] - 2026-08-25
 
 > 本节是历史上 [Unreleased] 区域在 0.5.2 发布时整体迁移的内容,涵盖 `ShellCommand.serial` 串行执行模式、`PostSaveConfig.blocking` 阻塞执行模式与 4 个样式自定义字段,以及 `read_output` `groups.items` 读取 BUG 修复 (PATCH).

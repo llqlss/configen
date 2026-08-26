@@ -22,7 +22,7 @@ pub fn render_sidebar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                     if app.manifest.edits_allowed()
                         && ui
                             .button("+")
-                            .on_hover_text("添加 schema.json 到 manifest")
+                            .on_hover_text("添加 schema 文件到 manifest")
                             .clicked()
                     {
                         app.add_schema_via_dialog();
