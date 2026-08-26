@@ -2568,11 +2568,29 @@ impl ConfigApp {
             }
             match result.outcome {
                 Ok(new_schema) => {
+                    // 修复 H-IO-6:schema 重载前先检查用户是否有未保存编辑.
+                    //   `retain_for_schema` 会 discard 新 schema 中不再存在的字段,
+                    //   紧接 `mark_dirty` 自动 flush 把"retain 后的 state + 旧字段被 evict 的值"
+                    //   写回磁盘 → 用户在外部编辑器改 schema 期间手输的字段值被静默覆盖.
+                    //   这里在 evict 前 snapshot dirty 状态,如有未保存编辑,apply schema 后
+                    //   弹一条 persistent toast 明确告知用户"本地编辑已被 schema 覆盖".
+                    //   不主动 defer apply(那会引入更复杂的确认 UI),但提示必须存在.
+                    let had_unsaved_edits = self
+                        .sessions
+                        .get(&result.id)
+                        .map(|s| s.state.is_dirty() || s.dirty || s.manual_pending)
+                        .unwrap_or(false);
                     if let Some(s) = self.sessions.get_mut(&result.id) {
                         s.schema = new_schema;
                         s.state.retain_for_schema(&s.schema);
                         s.schema_mtime = crate::io::read_mtime(&result.path);
                         s.mark_dirty();
+                    }
+                    if had_unsaved_edits {
+                        notifications::show_toast_error(
+                            self,
+                            format!("schema 已重载,本地未保存编辑被覆盖 (id={})", result.id),
+                        );
                     }
                     reloaded.push(result.id);
                 }

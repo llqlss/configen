@@ -1205,6 +1205,7 @@ mod manifest_io_tests {
     /// 但可以验证:
     /// - happy path 内容字节级一致(在 fsync 失败也不会破坏已写内容的语义下)
     /// - 在不存在的 path 上调 fsync_quietly 不 panic(sync_all 报 ENOENT 走 info 日志)
+    ///
     /// 这两条保证 fsync 兜底**不引入新失败路径**.
     #[test]
     fn save_manifest_after_fsync_round_trip_bytes_unchanged() {
