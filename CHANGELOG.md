@@ -50,6 +50,15 @@
     `resolve_watched_handles_event_with_different_canonical_form_than_watch`(symlink 边界场景)。
   全套 830 个测试零回归,clippy 零警告,fmt 无 diff。
 
+- **修复 `apply_now` 漏报 `state.dirty`,Cmd+S 静默失效** (H-IO-5):
+  - **背景**:`apply_now` 之前在第 1 步用 `s.manual_pending || s.dirty` 判定"是否有未应用编辑",**漏掉了 `s.state.is_dirty()`** 这一第三态。用户在同帧内编辑 TextEdit / SelectableLabel + 按 Cmd+S 时,`set_with_undo` 已把 `state.dirty = true` 但 `session.dirty` 还没在 `render_active_form` 末尾被 flush,旧路径误判 has_unapplied = false → 弹"没有未应用的修改" toast → 本帧编辑被推迟到下一帧才被 flush。键盘党会觉得 Cmd+S 失效。
+  - **修复**(`src/app/mod.rs` `apply_now`):第 1 步 dirty 判定改用 `SchemaSession::has_unsaved_changes` 这个统一 helper(`state.is_dirty() || self.dirty || self.manual_pending`),三态完整覆盖,不再漏报。
+  - **测试覆盖**:新增 `tests/apply_now_dirty_state_test.rs`(4 个):
+    `apply_now_writes_when_manual_pending_is_true`、`apply_now_writes_when_session_dirty_is_true`(守护不再回归)、
+    `apply_now_reports_no_changes_when_all_clean`(控制组,clean session 仍弹原始 toast)、
+    `has_unsaved_changes_tristate_contract`(直接契约断言)。
+  全套 837 个测试零回归,clippy 零警告,fmt 无 diff。
+
 - **修复 x86 Mac 自动保存模式下错误弹出 "Reload from disk" 提示**:
   - **背景**:自动保存模式下,用户编辑 item 触发 `spawn_write_job` 后,后台线程写盘会经 `notify` 触发 `OutputChanged` 事件。x86 Mac 上 FSEvents 推送 DataWrite 事件经常比 mpsc 后台写盘结果更早到达 UI 线程,此时 `session.output_mtime` 还是 spawn 前的旧值,`cur_mtime` 已是磁盘新值,原 BUG1 修复的"mtime 一致 = 自写"判断失败 → `has_unsaved_changes() = true` 错误进入 dirty 分支 → 错误弹出 "output 被外部修改" toast 与 "↻ Reload from disk" 按钮,提示用户覆盖本地编辑(实际上 Configen 自己正在自动保存)。
   - **修复 1(`src/app/mod.rs` `process_watcher_event`)**:`spawn_write_job` 设置 `write_in_progress = true` 之后,任何 `OutputChanged` 事件都视为自写盘事件并跳过 `apply_external_overrides`,等 `poll_write_results_all_sessions` 回来再统一更新 `output_mtime`。这个窗口覆盖 `fs::write` 中、`fs::write` 完成但 `read_mtime` 未到、mpsc 未到达 UI 三个阶段,比 mtime 一致判断更早且更可靠。

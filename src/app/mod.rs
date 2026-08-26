@@ -1609,12 +1609,18 @@ impl ConfigApp {
         }
     }
     pub fn apply_now(&mut self) {
-        // 第 1 步:只读快照,避免嵌套 mut borrow
+        // 第 1 步:只读快照,避免嵌套 mut borrow.
+        // H-IO-5:`has_unapplied` 之前用 `s.manual_pending || s.dirty`,
+        // 漏掉了 `s.state.is_dirty()`(用户在同一帧内编辑 TextEdit + 按 Cmd+S 时,
+        // `state.dirty` 已 true,但 `session.dirty` 还没在 `render_active_form` 末尾
+        // 被 flush 过去,旧路径会误判 has_unapplied = false,弹"没有未应用的修改"
+        // 把本帧编辑推迟到下一帧,键盘党会以为 Cmd+S 失效).
+        // 现在用 `SchemaSession::has_unsaved_changes` 这个统一 dirty 三态判定.
         let (has_output, has_unapplied) = {
             let Some(s) = self.active_or_legacy_session() else {
                 return;
             };
-            (s.output_path.is_some(), s.manual_pending || s.dirty)
+            (s.output_path.is_some(), s.has_unsaved_changes())
         };
         if !has_output {
             notifications::show_toast_error(self, "未设置 output 路径,请先通过 File → Open 选择");
