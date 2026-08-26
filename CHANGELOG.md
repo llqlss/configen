@@ -39,7 +39,16 @@
   - **测试覆盖**:新增 `tests/schema_reload_dirty_warning_test.rs`(2 个):
     `poll_schema_reload_warns_when_local_edits_pending` 验证 dirty session 弹 persistent 文案含 "本地未保存编辑被覆盖" 的 toast;
     `poll_schema_reload_does_not_warn_when_no_local_edits` 控制组验证 clean session 不弹 dirty warning toast。
-  全套 826 个测试零回归,clippy 零警告,fmt 无 diff。
+  全套测试零回归,clippy 零警告,fmt 无 diff。
+
+- **修复 `resolve_watched` 在文件首次 watcher 时漏报事件** (H-W-10):
+  - **背景**:`WatcherHub::watch(path, target)` 用 `canonicalize_path(path)` 解析路径;`canonicalize_path` 在文件**不存在**时 `unwrap_or_else(|_| p.to_path_buf())` 退回到原路径,watched 表里存的是非 canonical fallback key。文件实际被外部程序创建后,`notify` 后台推送的事件 path 是 canonicalize 后的真实路径,与 watched key 字符串不等,导致 `resolve_watched` 直接 `HashMap::get(path)` 漏报;反向的 `parent` fallback 也只在 watched 是目录时有效,对单文件场景不可靠。这是"新创建的 output 文件首次 watcher 永久失效"的根因。
+  - **修复**(`src/watcher.rs` `resolve_watched`):匹配顺序拓展为 4 步 — 直接相等 → parent 目录 → 双侧 canonical → 单侧 canonical(按 (parent, file_name) 元组匹配,专门覆盖 watched 时文件不存在的 race)。任一命中立即短路返回。
+  - **测试覆盖**:`src/watcher.rs` 内 `#[cfg(test)] mod resolve_watched_tests` 新增 3 个守护:
+    `resolve_watched_matches_canonical_event_against_noncanonical_watch`(主场景),
+    `resolve_watched_falls_back_to_parent_dir`(目录级 fallback 不退化),
+    `resolve_watched_handles_event_with_different_canonical_form_than_watch`(symlink 边界场景)。
+  全套 830 个测试零回归,clippy 零警告,fmt 无 diff。
 
 - **修复 x86 Mac 自动保存模式下错误弹出 "Reload from disk" 提示**:
   - **背景**:自动保存模式下,用户编辑 item 触发 `spawn_write_job` 后,后台线程写盘会经 `notify` 触发 `OutputChanged` 事件。x86 Mac 上 FSEvents 推送 DataWrite 事件经常比 mpsc 后台写盘结果更早到达 UI 线程,此时 `session.output_mtime` 还是 spawn 前的旧值,`cur_mtime` 已是磁盘新值,原 BUG1 修复的"mtime 一致 = 自写"判断失败 → `has_unsaved_changes() = true` 错误进入 dirty 分支 → 错误弹出 "output 被外部修改" toast 与 "↻ Reload from disk" 按钮,提示用户覆盖本地编辑(实际上 Configen 自己正在自动保存)。

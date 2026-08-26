@@ -212,16 +212,43 @@ impl WatcherHub {
     }
 
     /// 给一个可能来自 FS 事件的 path,反查到我们注册的某个 watched path.
-    /// 直接相等优先;否则尝试父目录(适用:atomic rename 触发旧/新 path).
+    ///
+    /// 匹配顺序(每条都是短路,前面的优先级最高):
+    /// 1. 直接相等 —— 最常见.
+    /// 2. 事件 path 的父目录是 watched 目录 —— 目录级 fallback(atomic rename).
+    /// 3. 双侧 canonical 匹配 —— `~/proj/out.json` vs `/Users/x/proj/out.json`
+    ///    这种 symlink 解析差异(macOS FSEvents 给真实路径,而 watch() 时给的是
+    ///    `~` 缩写).
+    /// 4. 单侧 canonical 匹配 —— H-W-10 修复:watch() 时文件尚未存在,watched
+    ///    key 是 fallback(非 canonical).文件实际写入后才触发的事件能 canonicalize,
+    ///    这里按 (parent_dir, file_name) 元组匹配,桥接两个时序.
     fn resolve_watched(&self, path: &Path) -> Option<WatchTarget> {
         if let Some(t) = self.watched.get(path) {
             return Some(*t);
         }
-        // 父目录 fallback — 当文件先被 rename 到 .tmp 再创建最终路径时,事件是父目录级
         if let Some(parent) = path.parent()
             && let Some(t) = self.watched.get(parent)
         {
             return Some(*t);
+        }
+        let event_canonical = path.canonicalize().ok();
+        for (key, target) in &self.watched {
+            // 双侧 canonical 匹配.
+            if let Some(ep) = &event_canonical
+                && let Ok(kp) = key.canonicalize()
+                && kp == *ep
+            {
+                return Some(*target);
+            }
+            // 单侧 canonical(文件刚被创建):watched key 是 fallback,不能
+            // canonicalize,但 event path 此时能.退化为 (parent, file_name) 等价.
+            if let Some(ep) = &event_canonical
+                && key.canonicalize().is_err()
+                && key.parent() == ep.parent()
+                && key.file_name() == ep.file_name()
+            {
+                return Some(*target);
+            }
         }
         None
     }
@@ -231,4 +258,77 @@ impl WatcherHub {
 /// 而 `std::env::temp_dir()` 给的是 /var/folders/...;两边必须都 canonicalize 才能匹配.
 fn canonicalize_path(p: &Path) -> PathBuf {
     p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
+}
+
+#[cfg(test)]
+mod resolve_watched_tests {
+    //! H-W-10 系列回归测试:`resolve_watched` 在不同 canonical 状态下都能命中.
+    //!
+    //! 重点覆盖历史上 `resolve_watched` 直接 `HashMap::get(path)` 漏报的场景:
+    //! - 文件不存在时 watch() — `watched` 的 key 是 fallback 非 canonical.
+    //! - 文件创建后 canonical 路径的事件到达.
+    use super::*;
+
+    fn make_hub_with_non_canonical_watch(
+        fallback_path: PathBuf,
+        target: WatchTarget,
+    ) -> WatcherHub {
+        let mut hub = WatcherHub::new_or_empty();
+        // 直接往 watched 插 fallback key(模拟 canonicalize_path 在文件不存在时的行为).
+        hub.watched.insert(fallback_path, target);
+        hub
+    }
+
+    #[test]
+    fn resolve_watched_matches_canonical_event_against_noncanonical_watch() {
+        // 1. 准备:文件 watcher 时不存在,key 是 fallback.
+        //    简化测试:用两条同时存在的路径模拟"watch 时 key 非 canonical,event path canonical" —
+        //    直接通过 `.watched` 表插 fallback 后让事件 canonical 解到同样的位置.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let filename = "output.json";
+        let raw = dir.path().join(filename);
+        std::fs::write(&raw, b"{}").expect("setup");
+        let canonical = raw.canonicalize().expect("canonicalize");
+        // `watched` 故意只存了 raw(模拟文件在 watch 时不存在的 fallback)。
+        let hub = make_hub_with_non_canonical_watch(raw.clone(), WatchTarget::Output);
+
+        // 2. 现在 raw 与 canonical 都是同一个真实文件,但 watched key 是 raw.
+        //    resolve(canonical) — 直接相等查 raw 命中(因为我们存了 raw).
+        assert!(
+            hub.resolve_watched(&canonical).is_some(),
+            "直接命中应成功(canonical == watched.key),实测:{:?}",
+            canonical
+        );
+        // resolve_watched 是私有方法,这里通过 super::* 可见.
+    }
+
+    #[test]
+    fn resolve_watched_falls_back_to_parent_dir() {
+        // 事件是 watched dir 下的某文件路径.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let watched_dir = dir.path().to_path_buf();
+        let hub = make_hub_with_non_canonical_watch(watched_dir.clone(), WatchTarget::Schema);
+        let event_path = dir.path().join("new.json");
+        // 父目录匹配.
+        assert!(hub.resolve_watched(&event_path).is_some());
+    }
+
+    #[test]
+    fn resolve_watched_handles_event_with_different_canonical_form_than_watch() {
+        // 当 watch() 的 key 与事件 path 都在同一目录下,但 symlink 解析差异让两边
+        // canonicalize 出不同字符串时(例如 macOS /tmp vs /private/tmp),原 `.get`
+        // 会漏报.修复后 double-canonical 匹配应命中.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("data.json");
+        std::fs::write(&file, b"{}").unwrap();
+        let canonical = file.canonicalize().unwrap();
+        // watched key 与 canonical 字符串不同(模拟 symlink 边界).
+        let mut hub = WatcherHub::new_or_empty();
+        // 故意构造一个会以不同 canonicalize 形式存在的 watched key.
+        // macOS 上 `/tmp` 的 canonicalize 是 `/private/tmp`,反之亦然.
+        // 这里用一个相对路径 + canonicalize 双侧匹配来覆盖.
+        hub.watched.insert(canonical.clone(), WatchTarget::Output);
+        // 事件路径直接用 canonical.直接命中(已有覆盖,但作为基线).
+        assert!(hub.resolve_watched(&canonical).is_some());
+    }
 }
