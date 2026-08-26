@@ -43,6 +43,7 @@ fn spawn_write_job_panic_payload_roundtrips_through_channel_as_err() {
             path,
             outcome,
             post_save: None,
+            schema_epoch: 0,
         });
     });
 

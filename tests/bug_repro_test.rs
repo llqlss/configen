@@ -135,6 +135,7 @@ fn session_with_schema_and_output(
         write_in_progress: false,
         write_rx: None,
         schema_reload_in_progress: false,
+        schema_epoch: 0,
         pending_toast: None,
         item_views: Default::default(),
         group_views: Default::default(),

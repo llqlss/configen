@@ -100,6 +100,7 @@ fn build_app(schema_json: &str, output_path: &Path, id: &str) -> ConfigApp {
         write_in_progress: false,
         write_rx: None,
         schema_reload_in_progress: false,
+        schema_epoch: 0,
         pending_toast: None,
         item_views: Default::default(),
         group_views: Default::default(),
@@ -251,5 +252,92 @@ fn process_watcher_event_treats_mtime_match_as_self_write() {
     assert!(
         !app.pending_external_changes.contains_key("s1"),
         "mtime 一致时仍应被识别为自写, 不进 pending"
+    );
+}
+
+// =============================================================================
+// H-W-9 修复守护测试:write_in_progress 与 mtime 相等各自有最长保护时间窗.
+// 否则:(a) 异常长 spawn_write 期间用户外部编辑被静默吞;
+//       (b) 写盘完成后 mtime 相等但内容已变(同秒内外部再写)被当成自写.
+// =============================================================================
+
+/// 异常超长 `write_in_progress`:elapsed 已超 GRACE,事件应按外部修改处理,
+/// 不再被无条件跳过.
+#[test]
+fn process_watcher_event_does_not_skip_write_in_progress_past_grace() {
+    // 场景: spawn_write 启动但后台线程已卡(panic / 资源耗尽 / 极端磁盘慢).
+    // s.write_in_progress 持续 > 30s,期间用户在外部编辑器里改 output 文件.
+    // 期望: process_watcher_event 不再静默吞事件,而走 apply_external_overrides
+    // 路径(让 UI 弹 toast 并 dirty 排队 — 让用户感知到外部修改).
+    let dir = tempdir().unwrap();
+    let (_schema_path, output_path) = make_schema_with_reload_policy(&dir, ReloadPolicy::OnChange);
+
+    let schema_json = format!(
+        r#"{{"title":"T","output":{{"path":"{}","create_parents":true,"save_mode":"auto","reload_policy":"on_change"}},"configs":[
+            {{"key":"name","label":"N","type":"string","default":"alpha"}}
+        ]}}"#,
+        output_path.display()
+    );
+
+    let mut app = build_app(&schema_json, &output_path, "s1");
+    {
+        let s = app.sessions.get_mut("s1").unwrap();
+        s.state.values.insert("name".into(), json!("local-edit"));
+        s.dirty = true;
+        s.write_in_progress = true;
+        // 模拟 "spawn 之后 31 秒"—— last_write 在很久以前.
+        s.last_write =
+            Instant::now() - configen::app::WRITE_IN_PROGRESS_GRACE - Duration::from_secs(1);
+    }
+
+    let changed = app.process_watcher_event(&WatcherEvent::OutputChanged(output_path.clone()));
+    assert!(
+        changed,
+        "事件应仍被路由到对应 session (events that don't match any session return false)"
+    );
+    // 写盘中的 session 关键守护: 事件不应被静默"自写"跳过.
+    // 走 apply_external_overrides 后:state 没 dirty → 直接 reseed(因为 has_unsaved_changes = state.dirty
+    // |session.dirty|manual_pending — session.dirty=true 仍会进 pending_external_changes).
+    assert!(
+        app.pending_external_changes.contains_key("s1"),
+        "H-W-9 修复:write_in_progress 超 GRACE 后必须把事件按外部修改处理,\
+         进 pending_external_changes. 此前 H-W-9 BUG 是无条件跳过."
+    );
+}
+
+/// mtime 相等但超出 GRACE 仍按外部修改处理 —— 守护"低精度 FS / 同秒内双写"
+/// 被错误吞掉的边界场景.我们项目实际跑在 macOS APFS 上,这测试主要守护契约:
+/// `MTIME_EQUAL_GRACE` 之后的 mtime 相等不再信任为自写.
+#[test]
+fn process_watcher_event_does_not_skip_mtime_match_past_grace() {
+    let dir = tempdir().unwrap();
+    let (_schema_path, output_path) = make_schema_with_reload_policy(&dir, ReloadPolicy::OnChange);
+
+    let schema_json = format!(
+        r#"{{"title":"T","output":{{"path":"{}","create_parents":true,"save_mode":"auto","reload_policy":"on_change"}},"configs":[
+            {{"key":"name","label":"N","type":"string","default":"alpha"}}
+        ]}}"#,
+        output_path.display()
+    );
+
+    let mut app = build_app(&schema_json, &output_path, "s1");
+    {
+        let s = app.sessions.get_mut("s1").unwrap();
+        s.state.values.insert("name".into(), json!("local-edit"));
+        s.dirty = true;
+        // 模拟"Configen 在 31 秒前刚写完盘".
+        s.last_write = Instant::now() - configen::app::MTIME_EQUAL_GRACE - Duration::from_secs(1);
+        s.write_in_progress = false;
+        // 磁盘当前 mtime == output_mtime(假设这是 mtime 相等的同秒内双写场景).
+        let cur_mtime = fs::metadata(&output_path).unwrap().modified().ok();
+        s.output_mtime = cur_mtime;
+    }
+
+    let changed = app.process_watcher_event(&WatcherEvent::OutputChanged(output_path.clone()));
+    assert!(changed);
+    assert!(
+        app.pending_external_changes.contains_key("s1"),
+        "H-W-9 修复:mtime 相等但 last_write 已超 GRACE 后,事件不应再按'自写'跳过; \
+         改进点是防止低精度 FS / 同秒内外部再写的外部修改被静默吞."
     );
 }

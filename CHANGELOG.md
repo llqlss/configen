@@ -59,6 +59,28 @@
     `has_unsaved_changes_tristate_contract`(直接契约断言)。
   全套 837 个测试零回归,clippy 零警告,fmt 无 diff。
 
+- **`process_watcher_event` 自写识别加 30 秒宽限期**(H-W-9,Round 2):
+  - **背景**:`process_watcher_event` 之前两个"自写"分支(`write_in_progress=true` 与 `mtime 相等`)都没有时间上限 —
+    1. 异常长 spawn_write 期间(> 30s)用户在外部编辑 output,事件被无条件吞掉;
+    2. 写盘完成后 mtime 与 session.output_mtime 相等,但同一秒内外部再写盘(APFS / FAT32 / SMB 等低精度 FS,以及 macOS 上巧合的同秒双写),事件被错误识别为自写。
+  - **修复**(`src/app/mod.rs`):新增 `WRITE_IN_PROGRESS_GRACE` 与 `MTIME_EQUAL_GRACE` 两个常量(均 30s)卡死自写识别有效期;超过时间窗的事件不再被默认跳过,走 `apply_external_overrides` 正常路径。`write_in_progress=true && elapsed > GRACE` 时额外打 info 日志,提示后台写盘可能被阻塞。
+  - **测试覆盖**:`tests/output_self_write_regression_test.rs` 新增 2 个守护:
+    `process_watcher_event_does_not_skip_write_in_progress_past_grace`、`process_watcher_event_does_not_skip_mtime_match_past_grace`。
+  全套测试零回归,clippy 零警告。
+
+- **`spawn_write_job` 与 `poll_schema_reload_results` 新增 `schema_epoch`,防止旧 schema state 覆盖新 schema 期间的用户编辑** (H-IO-4,Round 2):
+  - **背景**:`spawn_write_job` 在 t0 把 `self.schema.clone()` + `self.state.values.clone()` move 进后台线程;UI 线程在 t0+10ms 可能因为 watcher 事件 / 用户 reload 按钮改了 `self.schema` 和 `self.state.values`。后台线程在 t0+50ms 写盘用的是 t0 的快照 → 用户能看到 UI 是新 schema / 新 state,但下次启动 `read_output` 又把旧值加载回来,schema 改动仿佛没生效。
+  - **修复**:
+    - `SchemaSession` 新增 `schema_epoch: u64`,每次 `s.schema = new_schema` 时 `wrapping_add(1)`(`poll_schema_reload_results`)。
+    - `WriteResult` 新增 `schema_epoch` 字段,与 `post_save` / `path` / `outcome` 同级。
+    - `spawn_write_job` 加 `schema_epoch: u64` 入参,spawn 时快照写进 WriteResult。
+    - `poll_write_results` 收到 WriteResult 时若 `result.schema_epoch != self.schema_epoch`,视为"reload race"——丢弃 WriteResult(不清 dirty、不更新 `last_save_at` / `output_mtime`、不跑 post_save),返回 `Failed` 并写 `last_save_error` 提示用户。
+  - **测试覆盖**:`tests/schema_epoch_regression_test.rs` 新增 2 个守护:
+    `poll_write_results_accepts_write_result_with_matching_epoch`(happy path 不退化)、
+    `poll_write_results_discards_stale_epoch_result`(核心 race 路径)。
+  既有 5 个直接构造 `SchemaSession` 的回归测试文件(bug_repro_test / output_reload_test / output_reverse_watch_regression_test / output_self_write_regression_test / state_test)同步加 `schema_epoch: 0` 字段。
+  全套 835 个测试零回归,clippy 零警告,fmt 无 diff。
+
 - **修复 x86 Mac 自动保存模式下错误弹出 "Reload from disk" 提示**:
   - **背景**:自动保存模式下,用户编辑 item 触发 `spawn_write_job` 后,后台线程写盘会经 `notify` 触发 `OutputChanged` 事件。x86 Mac 上 FSEvents 推送 DataWrite 事件经常比 mpsc 后台写盘结果更早到达 UI 线程,此时 `session.output_mtime` 还是 spawn 前的旧值,`cur_mtime` 已是磁盘新值,原 BUG1 修复的"mtime 一致 = 自写"判断失败 → `has_unsaved_changes() = true` 错误进入 dirty 分支 → 错误弹出 "output 被外部修改" toast 与 "↻ Reload from disk" 按钮,提示用户覆盖本地编辑(实际上 Configen 自己正在自动保存)。
   - **修复 1(`src/app/mod.rs` `process_watcher_event`)**:`spawn_write_job` 设置 `write_in_progress = true` 之后,任何 `OutputChanged` 事件都视为自写盘事件并跳过 `apply_external_overrides`,等 `poll_write_results_all_sessions` 回来再统一更新 `output_mtime`。这个窗口覆盖 `fs::write` 中、`fs::write` 完成但 `read_mtime` 未到、mpsc 未到达 UI 三个阶段,比 mtime 一致判断更早且更可靠。

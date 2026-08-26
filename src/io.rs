@@ -885,6 +885,11 @@ pub struct WriteResult {
     /// spawn 时捕获的 post_save 配置.UI 线程负责启动 `run_post_save_async`,
     /// 保持与同步 do_write 相同行为("成功才跑 post_save").
     pub post_save: Option<PostSaveConfig>,
+    /// H-IO-4:spawn 时快照的 `SchemaSession::schema_epoch`.UI 端在
+    /// `poll_write_results` 里与当前 `s.schema_epoch` 比对,不相等表示
+    /// "spawn 写盘期间 schema 已被 reload",立即丢弃该 WriteResult —
+    /// 这是修复"旧 schema state 在新 schema 期间回写磁盘 覆盖用户编辑"的核心机制.
+    pub schema_epoch: u64,
 }
 
 /// 在后台线程跑一次 `write_output` + 读 mtime,通过 `tx` 把结果发回 UI 线程.
@@ -893,6 +898,10 @@ pub struct WriteResult {
 ///   状态对每个被写盘字段是一次 `serde_json::Value::clone`,O(总字节数).
 ///   对典型 schema(< 100 字段)< 1ms;超大 schema 仍是同步 fs::write 的代替品,显著更好.
 /// - `tx` 关闭(UI 端 rx drop)时静默忽略,后台线程仍跑完,只丢结果.
+// 8 个参数(其中 schema / state_values / tx / path / schema_epoch 是 metadata 级,
+// create_parents / format / post_save 是 spawn 上下文).clippy 限 7,但因为每个
+// 参数语义独立且不可批量抽 struct(调用方在 spawn_write 一处),加 allow.
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_write_job(
     path: PathBuf,
     schema: ConfigSchema,
@@ -900,6 +909,10 @@ pub fn spawn_write_job(
     create_parents: bool,
     format: crate::schema::OutputFormat,
     post_save: Option<PostSaveConfig>,
+    // H-IO-4:spawn 时的 schema 版本.回写到 [`WriteResult::schema_epoch`],
+    // 由 UI 端 `poll_write_results` 与当前 `SchemaSession::schema_epoch` 比对,
+    // 不一致则视为"spawn 写盘期间 schema 已被 reload",丢弃该 WriteResult.
+    schema_epoch: u64,
     tx: mpsc::Sender<WriteResult>,
 ) {
     thread::spawn(move || {
@@ -928,6 +941,7 @@ pub fn spawn_write_job(
             path,
             outcome,
             post_save,
+            schema_epoch,
         });
     });
 }
@@ -991,6 +1005,7 @@ mod write_job_tests {
             true,
             OutputFormat::Json,
             None,
+            0,
             tx,
         );
         let result = rx
@@ -1054,6 +1069,7 @@ mod write_job_tests {
                 path: PathBuf::from("/tmp/never_written.json"),
                 outcome,
                 post_save: None,
+                schema_epoch: 0,
             });
         });
         let result = rx
@@ -1100,6 +1116,7 @@ mod write_job_tests {
             true,
             OutputFormat::Json,
             None,
+            0,
             tx,
         );
         let result = rx

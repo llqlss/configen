@@ -113,6 +113,23 @@ use crate::ui::{render_group, render_item, render_post_divider};
 /// 顶层 toast 屏幕停留时长(常驻错误 toast 由 `persistent=true` 单独标记,不受此限制).
 pub const TOAST_DURATION: Duration = Duration::from_secs(3);
 
+/// H-W-9 修复:`process_watcher_event` 中"自写识别"两个分支的最长保护窗口.
+/// 之前 `write_in_progress=true` 期间任何 OutputChanged 事件都被无条件跳过 ——
+/// 如果磁盘慢/文件大让 spawn_write 持续超过 30 秒,期间用户在外部编辑器里改 output
+/// 文件,Configen 会**静默丢弃**外部修改.类似地,mtime 相等判定过去没有任何最近写盘
+/// 时间窗,在 FAT32 / SMB / 其它低精度文件系统(以及 macOS APFS 上同一秒内两次写盘的
+/// 巧合)上会把真正外部修改当成自写.
+///
+/// 30 秒远大于任何本地磁盘写盘在合理 schema 上的耗时(典型 < 1s);超过 30 秒时
+/// `write_in_progress` 几乎肯定是被阻塞了,不再当作自写保护,而 log warning + 走
+/// 正常 `apply_external_overrides` 路径.
+pub const WRITE_IN_PROGRESS_GRACE: Duration = Duration::from_secs(30);
+
+/// H-W-9 修复:同上,mtime 相等判定的最近写盘有效期.
+/// 30 秒保证 SPAWN 写盘的窗口与正常用户编辑节奏区分得开 ——
+/// 用户在保存几分钟后用编辑器改 output 文件,mtime 相等几乎肯定是真外部修改.
+pub const MTIME_EQUAL_GRACE: Duration = Duration::from_secs(30);
+
 /// 状态栏右侧"错误历史"小红点保留的最大错误条数
 /// 实时保存默认最小间隔:避免 DragValue 拖动时每帧 IO.
 /// 实际间隔由 schema.output.auto_save_interval_ms 决定;缺省走 DEFAULT_AUTO_SAVE_INTERVAL_MS.
@@ -163,6 +180,12 @@ pub struct SchemaSession {
     /// schema 5s mtime 兜底重载在飞标记.为 true 时不再 spawn 新 reload,
     /// 避免在同一个 mtime 变化点重复读盘 + parse.
     pub schema_reload_in_progress: bool,
+    /// H-IO-4:`schema` 被成功 update(从 disk reload / open_schema_with_path 等)时
+    /// 自增.spawn_write_job 在 spawn 时快照当时的 `schema_epoch` 写进 WriteResult;
+    /// poll_write_results 收到 WriteResult 时若发现 `schema_epoch` 与当前不一致,
+    /// 视为"重载 race"——丢弃该 WriteResult(不更新 `last_save_at` / `output_mtime` /
+    /// 不跑 post_save),防止旧 schema state 把新 schema 期间用户编辑覆盖回磁盘.
+    pub schema_epoch: u64,
     /// run_action 弹出的 pending toast(浅蓝 Info,"正在执行: <label>").
     /// SchemaSession 没有顶层 toast 字段,由 ConfigApp::run_action 包装层
     /// 取走这个值后 push 到 self.toast,避免和 success toast 抢.
@@ -398,6 +421,7 @@ impl SchemaSession {
             write_in_progress: false,
             write_rx: None,
             schema_reload_in_progress: false,
+            schema_epoch: 0,
             pending_toast: None,
             item_views,
             group_views,
@@ -518,6 +542,10 @@ impl SchemaSession {
             .filter(|cfg| cfg.enabled && !cfg.commands.is_empty());
         let schema = self.schema.clone();
         let state_values = self.state.values.clone();
+        // H-IO-4:快照当前 schema_epoch,后台写盘完成后由 UI 端比对,
+        // 若已被新 schema reload 顶掉则丢弃 WriteResult(防止旧 schema state
+        // 写盘覆盖新 schema 期间的用户编辑).
+        let schema_epoch = self.schema_epoch;
         let (tx, rx) = std::sync::mpsc::channel();
         crate::io::spawn_write_job(
             path,
@@ -526,6 +554,7 @@ impl SchemaSession {
             create_parents,
             format,
             post_save,
+            schema_epoch,
             tx,
         );
         self.write_rx = Some(rx);
@@ -568,6 +597,29 @@ impl SchemaSession {
         self.write_in_progress = false;
         self.write_rx = None;
         let now = SystemTime::now();
+        // H-IO-4 修复:schema epoch race.
+        //   spawn_write_job 在 spawn 时快照 `self.schema_epoch` 写进 WriteResult.
+        //   若后台写盘飞行的同时 schema 已被新版本 reload(外部编辑器 / 重载按钮),
+        //   self.schema_epoch 已自增,该 WriteResult 对应的旧 schema state 与当前
+        //   UI 不一致 — 若继续 apply 它的 outcome,会把旧 state 写回磁盘覆盖
+        //   用户编辑过的字段.直接丢弃:不清 dirty(让新 schema 期间的后续编辑触发
+        //   新的 spawn),不更新 output_mtime,不跑 post_save.
+        if result.schema_epoch != self.schema_epoch {
+            crate::info!(
+                "poll_write_results: 丢弃 schema_epoch 不一致的 WriteResult \
+                 (spawn={}, current={}). 后台写盘期间 schema 已被 reload,\
+                 apply 该结果会把旧 schema state 覆盖到磁盘.",
+                result.schema_epoch,
+                self.schema_epoch,
+            );
+            self.last_save_error = Some(format!(
+                "后台写盘已被新 schema 取代(epoch {} != {}),不覆盖磁盘",
+                result.schema_epoch, self.schema_epoch
+            ));
+            return DoWriteOutcome::Failed(anyhow::anyhow!(
+                "schema 已被新版本取代,后台写盘不覆盖磁盘"
+            ));
+        }
         match result.outcome {
             Ok(mtime) => {
                 self.clear_all_dirty();
@@ -1252,7 +1304,7 @@ impl ConfigApp {
                 //
                 // 两阶段自写识别都是 immutable borrow, 后续 mut borrow(apply /
                 // reseed)才能编译过.
-                let (cur_mtime, prev_mtime, write_in_progress) = {
+                let (cur_mtime, prev_mtime, write_in_progress, last_write_elapsed) = {
                     let s = self
                         .sessions
                         .get(&id)
@@ -1261,32 +1313,60 @@ impl ConfigApp {
                         crate::io::read_mtime(&canonical),
                         s.output_mtime,
                         s.write_in_progress,
+                        s.last_write.elapsed(),
                     )
                 };
-                if cur_mtime.is_some() && prev_mtime == cur_mtime {
-                    // 自写识别 1(mtime 一致):do_write 已成功 + output_mtime 已被
-                    // poll 更新 → 与磁盘当前 mtime 匹配. 把 mtime 同步到 cur_mtime
-                    // 防止兜底轮询重复处理.
+                // ---- H-W-9 修复:`write_in_progress` 与 mtime 相等 都加最近写盘时长保护 ----
+                //
+                // 旧的"自写识别 1"(mtime 相等)与"自写识别 2"(`write_in_progress=true`)
+                // 都没有时间窗,导致两类静默丢外部修改:
+                // 1. 慢 spawn_write 期间(> 30s)的外部修改 — `write_in_progress` 一律吞掉.
+                // 2. 写盘刚完成不久,外部在同一秒内再次写盘(APFS / FAT32 mtime 精度退化,
+                //    或 macOS 上两次写盘巧合在同一秒),mtime 相等把外部也吞掉.
+                //
+                // 修复:`WRITE_IN_PROGRESS_GRACE` / `MTIME_EQUAL_GRACE` 两个常量卡死
+                // 自写识别的有效期,超过时间窗的事件不再被默认跳过,而是走正常
+                // `apply_external_overrides` 路径 — 可能 roundtrip 一次用户编辑.
+                let mtime_match_recent = cur_mtime.is_some()
+                    && prev_mtime == cur_mtime
+                    && last_write_elapsed < MTIME_EQUAL_GRACE;
+                let write_in_progress_recent =
+                    write_in_progress && last_write_elapsed < WRITE_IN_PROGRESS_GRACE;
+                if mtime_match_recent {
+                    // 自写识别 1(mtime 相等 + 最近写盘):do_write 已成功 + output_mtime
+                    // 已被 poll 更新 + 与磁盘 mtime 匹配 + 在最近写盘窗口内.把 mtime 同步
+                    // 到 cur_mtime 防止兜底轮询重复处理.
                     if let Some(s) = self.sessions.get_mut(&id) {
                         s.output_mtime = cur_mtime;
                     }
                     return true;
                 }
-                if write_in_progress {
-                    // 自写识别 2(write_in_progress):Configen 自己刚启动的写盘
-                    // (spawn_write_job 已发出, fs::write 已发生或正在发生, mpsc
-                    // 结果还没回 UI). 等 poll_write_results 回来再统一更新
-                    // output_mtime. 不需要现在更新 cur_mtime, 因为兜底轮询
-                    // 比较的是 session.output_mtime, 保持旧值意味着下次
-                    // check_output_reload_all_sessions 会再次看到 mtime 不一致,
-                    // 但此时 write_in_progress 已经 false(写盘完成),会走正常路径.
+                if write_in_progress_recent {
+                    // 自写识别 2(write_in_progress + 在最近写盘窗口):Configen 自己刚启动
+                    // 的写盘. 不需要现在更新 cur_mtime, 因为兜底轮询比较的是 session.output_mtime
                     crate::info!(
                         "watcher: 跳过 write_in_progress 中的 output 事件 \
-                         (id={}, path={})",
+                         (id={}, path={}, elapsed={:?})",
                         id,
-                        canonical.display()
+                        canonical.display(),
+                        last_write_elapsed
                     );
                     return true;
+                }
+                // H-W-9 兜底保护 — 异常超长 write_in_progress:
+                //   write_in_progress=true 但 elapsed 已超 GRACE,几乎肯定是被卡了
+                //   (panic / 资源耗尽 / 极端磁盘慢). 记 warning 并把事件当外部处理:
+                //   让用户继续编辑 output 文件时,UI 端能看到 dirty toast 与 reload 选项,
+                //   而不是无限期静默.
+                if write_in_progress {
+                    crate::info!(
+                        "watcher: write_in_progress=true 但 elapsed={:?} 已超 GRACE,\
+                         本事件按外部修改处理 (id={}, path={}). \
+                         后台写盘可能已被阻塞.",
+                        last_write_elapsed,
+                        id,
+                        canonical.display(),
+                    );
                 }
                 // 读磁盘失败:之前静默返回 false,改为至少留一行诊断,
                 // 便于上线后排查 atomic save 风暴 / 权限问题。
@@ -1993,6 +2073,7 @@ impl ConfigApp {
             write_in_progress: false,
             write_rx: None,
             schema_reload_in_progress: false,
+            schema_epoch: 0,
             pending_toast: None,
             item_views,
             group_views,
@@ -2588,6 +2669,11 @@ impl ConfigApp {
                         .unwrap_or(false);
                     if let Some(s) = self.sessions.get_mut(&result.id) {
                         s.schema = new_schema;
+                        // H-IO-4:`schema` 一变就 bump schema_epoch.
+                        // 后台飞行的 spawn_write_job 在 poll_write_results 会发现
+                        // WriteResult.schema_epoch 与当前不一致,自动丢弃结果,
+                        // 防止旧 schema state 覆盖回磁盘.
+                        s.schema_epoch = s.schema_epoch.wrapping_add(1);
                         s.state.retain_for_schema(&s.schema);
                         s.schema_mtime = crate::io::read_mtime(&result.path);
                         s.mark_dirty();
