@@ -11,9 +11,8 @@ use crate::io::{
     run_post_save_async, save_manifest, write_output,
 };
 use crate::schema::{
-    ConfigSchema, Manifest, ManifestEntry, ManifestError, OutputFormat, ReloadPolicy, SaveMode,
-    SchemaId, SchemaLoadWarning, SectionKind, effective_auto_save_interval_ms, expand_tilde,
-    parse_color,
+    ConfigSchema, Manifest, ManifestEntry, ManifestError, ReloadPolicy, SaveMode, SchemaId,
+    SchemaLoadWarning, SectionKind, effective_auto_save_interval_ms, expand_tilde, parse_color,
 };
 use crate::telemetry::StartupTimings;
 use crate::watcher::{WatchTarget, WatcherEvent, WatcherHub};
@@ -250,6 +249,11 @@ pub struct ConfigApp {
     /// 都会被 `modals::render_action_confirm` 渲染为独立确认弹窗.
     /// 用户点"确认" → 调 `run_action`;点"取消" → 直接移除.
     pub pending_action_confirms: Vec<PendingActionConfirm>,
+    /// ROUND-3a UX-1:从 manifest 移除 schema 时,如果对应 session 有未保存编辑,
+    ///   不直接 close_tab + retain + save_manifest(会静默丢弃用户的本地输入),
+    ///   而是把 schema id push 到这里 → `modals::render_remove_schema_confirm` 弹
+    ///   二次确认.确认后调 `confirm_remove_schema_from_manifest` 才真正写盘.
+    pub pending_schema_removals: Vec<SchemaId>,
     /// 帮助弹窗
     pub show_help: bool,
     /// 暗色主题(true = 暗,false = 亮;默认亮色)
@@ -440,7 +444,14 @@ impl SchemaSession {
     pub fn from_manifest_entry(entry: &ManifestEntry) -> (Self, Option<SchemaLoadWarning>) {
         let path = expand_tilde(&entry.path);
         let (schema, source, warn) = load_schema_for(&path);
-        let output_path = schema.output.as_ref().map(|o| o.path.clone());
+        // ROUND-3a BUG-4:canonicalize 让后续 watcher event 匹配能命中.
+        //   启动时 output.path 一般已存在 → canonicalize 成功;若文件尚不存在
+        //   (用户第一次启动,还没写过 output),canonicalize 退回原 path,
+        //   等 do_write 成功后会在 poll_write_results 里再 canonicalize 一次.
+        let output_path = schema
+            .output
+            .as_ref()
+            .map(|o| crate::watcher::canonicalize_path(&o.path));
         // state 计算:在磁盘存在 output 时优先用其 values,否则走 schema default.
         let state = match &source {
             SchemaSource::File(p) if p.is_file() => match &schema.output {
@@ -625,6 +636,14 @@ impl SchemaSession {
                 "后台写盘已被新 schema 取代(epoch {} != {}),不覆盖磁盘",
                 result.schema_epoch, self.schema_epoch
             ));
+            // ROUND-3a BUG-5:即使 epoch 不一致,后台的写盘本身已经成功落盘,
+            //   磁盘上的 mtime 就是我们刚写入的版本.如果不更新 self.output_mtime,
+            //   下一帧 check_output_reload_all_sessions 会发现磁盘 mtime != session.output_mtime
+            //   → 触发一个"output 被外部修改"的伪报警.
+            //   从 result.outcome 里 peek 出 Ok 的 mtime 同步即可,不读盘,免一次 syscall.
+            if let Ok(Some(mtime)) = result.outcome.as_ref() {
+                self.output_mtime = Some(*mtime);
+            }
             return DoWriteOutcome::Failed(anyhow::anyhow!(
                 "schema 已被新版本取代,后台写盘不覆盖磁盘"
             ));
@@ -689,6 +708,14 @@ impl SchemaSession {
                 self.last_save_error = None;
                 // 写盘后立刻读 mtime,避免后续轮询误把"我们自己写的"当成"外部改动".
                 self.output_mtime = crate::io::read_mtime(&path);
+                // ROUND-3a BUG-4 续:首次写盘后文件才在磁盘上"真正存在",
+                //   启动期 canonicalize 会失败(文件尚不存在 → 退回原 path).
+                //   现在文件存在了,重新 canonicalize 让 watcher event 与
+                //   session.output_path 严格匹配,避免后续 5s mtime 兜底。
+                let canonical = crate::watcher::canonicalize_path(&path);
+                if canonical != path {
+                    self.output_path = Some(canonical);
+                }
                 if let Some(cfg) = self.schema.post_save.clone()
                     && cfg.enabled
                     && !cfg.commands.is_empty()
@@ -770,7 +797,21 @@ impl SchemaSession {
     }
 
     pub fn open_output_dialog(&mut self) -> Option<PathBuf> {
-        let mut dlg = rfd::FileDialog::new().add_filter("JSON", &["json"]);
+        // ROUND-3a BUG-2:`add_filter` 写死 JSON 会让 schema 声明 `output.format = "toml"`
+        //   时,用户在原生 dialog 切不到 toml,只能键入 toml 名字但 filter 显示的是 JSON
+        //   label — 错位且与 schema intent 不一致.沿用 SCHEMA_FILE_EXTS 的同款思路,
+        //   按 schema 的 output.format 动态选 filter.
+        let format = self
+            .schema
+            .output
+            .as_ref()
+            .map(|o| o.format)
+            .unwrap_or_default();
+        let (filter_name, filter_exts): (&str, &[&str]) = match format {
+            crate::schema::OutputFormat::Toml => ("TOML", &["toml"]),
+            crate::schema::OutputFormat::Json => ("JSON", &["json"]),
+        };
+        let mut dlg = rfd::FileDialog::new().add_filter(filter_name, filter_exts);
         if let Some(p) = &self.output_path {
             if let Some(parent) = p.parent() {
                 dlg = dlg.set_directory(parent);
@@ -780,7 +821,12 @@ impl SchemaSession {
             }
         }
         let path = dlg.save_file()?;
-        self.output_path = Some(path.clone());
+        // ROUND-3a BUG-4:canonicalize 选中的路径,使后续 `process_watcher_event` 的
+        //   `op == canonical` 匹配能命中(FSEvents 给的是 canonical 形式).
+        //   文件不存在时 canonicalize 失败(用户可能正在新建),退回原路径 —
+        //   这种情况下 watcher 匹配本来就退化到 5s mtime 兜底,不影响功能.
+        let canonical = crate::watcher::canonicalize_path(&path);
+        self.output_path = Some(canonical);
         self.force_flush_now();
         Some(path)
     }
@@ -970,6 +1016,7 @@ impl ConfigApp {
             manifest_loaded_path: Some(loaded_path),
             toast: None,
             pending_action_confirms: Vec::new(),
+            pending_schema_removals: Vec::new(),
             show_help: false,
             dark_theme: false,
             theme_applied: false,
@@ -1034,7 +1081,12 @@ impl ConfigApp {
         // legacy 模式:self.manifest 是 Manifest::empty() (theme/title/repaint 均为 None),
         // 等价于 helper 不干预,这里直接走 schema 即可.
         let dark_theme = theme_is_dark(&schema);
-        let output_path = schema.output.as_ref().map(|o| o.path.clone());
+        // ROUND-3a BUG-4:见 `from_manifest_entry` 同款注释 — canonicalize 让
+        //   watcher event 匹配能命中.
+        let output_path = schema
+            .output
+            .as_ref()
+            .map(|o| crate::watcher::canonicalize_path(&o.path));
         let state = AppState::from_schema(&schema);
         let mut session = SchemaSession::new_with_state(schema, source, output_path, state);
         session.schema_load_warning = schema_load_warning;
@@ -1054,6 +1106,7 @@ impl ConfigApp {
             manifest_loaded_path: None,
             toast: None,
             pending_action_confirms: Vec::new(),
+            pending_schema_removals: Vec::new(),
             show_help: false,
             dark_theme,
             theme_applied: false,
@@ -1379,7 +1432,16 @@ impl ConfigApp {
                 }
                 // 读磁盘失败:之前静默返回 false,改为至少留一行诊断,
                 // 便于上线后排查 atomic save 风暴 / 权限问题。
-                let overrides = match read_output(&canonical, schema_ref, OutputFormat::default()) {
+                // ROUND-3a BUG-1:`OutputFormat::default()` 会让 TOML output schema
+                //   的外部 reload 永远走 JSON 解析 → 失败 → 静默丢弃,用户看到的
+                //   "Reload from disk" 功能对 TOML 文件永远失效.改成读取 schema 自己的
+                //   `output.format`,与兄弟函数 `accept_external_output_for` 行为一致.
+                let output_format = schema_ref
+                    .output
+                    .as_ref()
+                    .map(|o| o.format)
+                    .unwrap_or_default();
+                let overrides = match read_output(&canonical, schema_ref, output_format) {
                     Ok(v) => v,
                     Err(e) => {
                         crate::info!(
@@ -1732,9 +1794,29 @@ impl ConfigApp {
         }
     }
     pub fn open_dialog(&mut self) {
+        // ROUND-3a BUG-3:在调 SchemaSession::open_output_dialog 之前先快照
+        //   旧 output_path — 切完后用它告诉 watcher.unwatch,让旧路径不再被监听.
+        //   session id 也提前 snapshot,避免后续 register 时和 mut borrow 冲突.
+        let id_snapshot = self
+            .active
+            .clone()
+            .unwrap_or_else(|| LEGACY_SCHEMA_ID.to_string());
+        let old_output = self
+            .sessions
+            .get(&id_snapshot)
+            .and_then(|s| s.output_path.clone());
         if let Some(s) = self.active_or_legacy_session_mut()
             && let Some(path) = s.open_output_dialog()
         {
+            // 旧 output watcher 必须解注册 — watcher 内部按 canonical 路径去重,
+            // 如果不解注册,旧路径上的外部修改会触发已经过期的 session,产生误报 toast.
+            if let Some(old) = old_output {
+                self.watcher.unwatch(&old);
+            }
+            // 新 output 路径走 register_session_watchers(内部会按 reload_policy 决定
+            // 是否 watch output 文件).schema 路径上 watch 是按 canonical 去重的,
+            // 多次注册幂等,不影响.
+            self.register_session_watchers(&id_snapshot);
             notifications::show_toast(
                 self,
                 format!("输出已切换到 {}", path.display()),
@@ -1998,7 +2080,12 @@ impl ConfigApp {
     }
 
     /// 从 manifest 移除 schema.同时关闭 tab(自动)并写盘.
-    /// 如果 session 有未保存 dirty → 弹二次确认(本 PR 简化:不阻断,直接关闭).
+    ///
+    /// ROUND-3a UX-1:对应 session 有未保存编辑时,不再静默 close_tab 后丢弃 —
+    ///   把 id push 到 `pending_schema_removals`,由 `modals::render_remove_schema_confirm`
+    ///   弹二次确认.用户点"确认"才调 `confirm_remove_schema_from_manifest` 真正写盘;
+    ///   "取消"则只把 pending 项移除,不动 manifest.
+    ///   legacy 模式只有一个 schema,根本进不了这个路径,无需考虑.
     pub fn remove_schema_from_manifest(&mut self, id: &str) {
         if self.legacy_mode {
             return;
@@ -2010,6 +2097,40 @@ impl ConfigApp {
             );
             return;
         }
+        let has_unsaved = self
+            .sessions
+            .get(id)
+            .map(|s| s.has_unsaved_changes())
+            .unwrap_or(false);
+        if has_unsaved && !self.pending_schema_removals.iter().any(|p| p == id) {
+            self.pending_schema_removals.push(id.to_string());
+            return;
+        }
+        // 没有未保存编辑,或者已经在 pending 队列里(重复点击幂等).
+        if has_unsaved {
+            return;
+        }
+        self.do_remove_schema_from_manifest(id);
+    }
+
+    /// 用户在确认弹窗里点了"确认移除"后调用,真正执行 close_tab + retain + save_manifest.
+    /// 与 `remove_schema_from_manifest` 的差异:不再二次弹确认.
+    pub fn confirm_remove_schema_from_manifest(&mut self, id: &str) {
+        self.pending_schema_removals.retain(|p| p != id);
+        if self.legacy_mode || !self.manifest.edits_allowed() {
+            return;
+        }
+        self.do_remove_schema_from_manifest(id);
+    }
+
+    /// 取消 pending schema 移除确认(用户点弹窗的"取消"按钮或 × 关闭).
+    pub fn cancel_remove_schema_from_manifest(&mut self, id: &str) {
+        self.pending_schema_removals.retain(|p| p != id);
+    }
+
+    /// 实际执行 schema 移除:close_tab → retain → save_manifest → toast.
+    /// `remove_schema_from_manifest` 与 `confirm_remove_schema_from_manifest` 共用.
+    fn do_remove_schema_from_manifest(&mut self, id: &str) {
         if self.open_tabs.contains(id) {
             self.close_tab(id);
         }
@@ -2136,6 +2257,7 @@ impl ConfigApp {
             manifest_loaded_path: None,
             toast: None,
             pending_action_confirms: Vec::new(),
+            pending_schema_removals: Vec::new(),
             show_help: false,
             dark_theme,
             theme_applied: true,
@@ -2313,6 +2435,10 @@ impl eframe::App for ConfigApp {
         // action confirm 弹窗(危险 action 二次确认)
         if !self.pending_action_confirms.is_empty() {
             modals::render_action_confirm(self, ui.ctx());
+        }
+        // ROUND-3a UX-1:从 manifest 移除 schema 时的脏数据二次确认
+        if !self.pending_schema_removals.is_empty() {
+            modals::render_remove_schema_confirm(self, ui.ctx());
         }
 
         // schema 加载告警弹窗(任意 session 失败 → 弹一次)
@@ -2720,6 +2846,11 @@ impl ConfigApp {
                         s.schema_epoch = s.schema_epoch.wrapping_add(1);
                         s.state.retain_for_schema(&s.schema);
                         s.schema_mtime = crate::io::read_mtime(&result.path);
+                        // ROUND-3a PERF-6:`schema` 已替换,`item_views` / `group_views`
+                        //   的 key 集合与新 schema 不再匹配 — 新字段会走
+                        //   `ItemResolvedView::for_item` fallback,每帧重新 `parse_color`
+                        //   + 解析 preset.显式 refresh_views 让新字段立刻用上预设样式.
+                        s.refresh_views();
                         s.mark_dirty();
                     }
                     if had_unsaved_edits {

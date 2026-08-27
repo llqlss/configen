@@ -256,8 +256,45 @@ impl WatcherHub {
 /// 把任意路径解析成一致的绝对路径(canonicalize).找不到时退回原 path.
 /// 重要:macOS 上 FSEvents 给的是 symlink 解析后的真实路径(/private/var/folders/...),
 /// 而 `std::env::temp_dir()` 给的是 /var/folders/...;两边必须都 canonicalize 才能匹配.
-fn canonicalize_path(p: &Path) -> PathBuf {
+///
+/// `pub` 是 ROUND-3a BUG-4 修复引入:`src/app::open_output_dialog` 选完路径后必须
+/// 立即把 `session.output_path` canonicalize,否则 watcher event(canonical)无法
+/// 与之匹配,Reload from disk 功能对 macOS `/tmp` 用户永远失效.
+pub fn canonicalize_path(p: &Path) -> PathBuf {
     p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
+}
+
+#[cfg(test)]
+mod canonicalize_path_tests {
+    //! ROUND-3a BUG-4 回归测试:`canonicalize_path` 是 BUG-4 修复的核心,
+    //!   必须保证"文件存在 → 真 canonical 路径;文件不存在 → 退回原路径"两端稳定.
+    //! 之前没有 pub,所以只能在 watcher 内部单测;现在 pub 后测试在 lib 单测里能跑.
+
+    use super::canonicalize_path;
+    use std::os::unix::fs::MetadataExt;
+
+    #[test]
+    fn existing_file_returns_canonical() {
+        // /tmp 在 macOS 上是 /private/tmp 的 symlink;canonicalize 后必须指向真实路径.
+        let tmp = std::env::temp_dir().join("configen_canonicalize_test_existing.tmp");
+        std::fs::write(&tmp, b"hello").unwrap();
+        let canonical = canonicalize_path(&tmp);
+        // canonicalize 必须解析 symlink(在 macOS 上 /tmp → /private/tmp)
+        let raw_metadata = std::fs::metadata(&tmp).unwrap();
+        let canonical_metadata = std::fs::metadata(&canonical).unwrap();
+        assert_eq!(raw_metadata.ino(), canonical_metadata.ino());
+        assert!(canonical.is_absolute());
+        std::fs::remove_file(&tmp).ok();
+    }
+
+    #[test]
+    fn nonexistent_file_falls_back_to_original() {
+        // 用户在新建文件场景下,canonicalize 必然失败,要稳定退回原路径.
+        let bogus = std::path::PathBuf::from("/tmp/configen_definitely_nonexistent_xyz_123.tmp");
+        let result = canonicalize_path(&bogus);
+        // 退回策略:文件不存在 → 返回原 path 的 owned 版本(内容不变).
+        assert_eq!(result, bogus);
+    }
 }
 
 #[cfg(test)]

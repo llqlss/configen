@@ -9,6 +9,22 @@
 
 ### Bug Fixes
 
+- **Round 3a — 多维审查后的 9 项 BUG + 性能修复**:
+  - **BUG-1**(`src/app/mod.rs` `process_watcher_event`):之前对所有 output watcher 事件硬编码 `OutputFormat::default()`(JSON),导致 schema 声明 `output.format = "toml"` 时,**TOML output 文件的外部修改永远走 JSON 解析失败 → 静默丢弃**,"Reload from disk" 功能对 TOML 用户完全失效.改为从 `schema.output.format` 读取,与兄弟函数 `accept_external_output_for` 行为对齐.
+  - **BUG-2**(`src/app/mod.rs` `SchemaSession::open_output_dialog`):rfd 文件对话框 filter 之前写死 `add_filter("JSON", &["json"])`,用户声明 TOML output 时仍只能选 JSON 文件,与 schema intent 矛盾.改为根据 `schema.output.format` 动态选 TOML/JSON filter,沿用 `SCHEMA_FILE_EXTS` 常量的同款思路.
+  - **BUG-3**(`src/app/mod.rs` `ConfigApp::open_dialog`):用户 File→Open 切换 output 路径后,**watcher 没切到新路径**,外部修改只能靠 5s mtime 兜底捡到(慢且不可预测).修复:snapshot 旧 output_path → `unwatch(old)` → `register_session_watchers(active_id)` 重新注册.
+  - **BUG-4**(`src/app/mod.rs` + `src/watcher.rs`):`session.output_path` 之前从不 canonicalize,与 watcher event 路径(canonical)在 macOS 上(`/tmp` ↔ `/private/tmp`,`/var/folders` ↔ `/private/var/folders`)对不上,Reload 静默失效.修复:`canonicalize_path` 改为 `pub`;`from_manifest_entry` / `start_in_legacy_mode` / `open_output_dialog` / `do_write` 成功路径全部 canonicalize 输出路径.
+  - **BUG-5**(`src/app/mod.rs` `SchemaSession::poll_write_results`):H-IO-4 epoch-mismatch 丢弃成功写盘结果时**没有同步 `output_mtime`**,下一帧 5s mtime 兜底会看到"磁盘 mtime ≠ session.output_mtime"→ 触发"output 被外部修改"伪报警.修复:从 `result.outcome` peek 出 Ok 的 mtime 同步,不读盘,免一次 syscall.
+  - **BUG-6**(`src/schema/format.rs` `parse_color`):之前在多字节 UTF-8 输入(中文颜色名 / emoji / 全角空格)下,`hex.len() == 6` 分支的 `&hex[0..2]` 可能切到非字符边界 → **`byte index N is not a char boundary` panic** UI 线程.修复:前置 `is_ascii()` 守卫,非 ASCII 直接返回 None,hex 分支只对纯 ASCII 工作.
+  - **UX-1**(`src/app/mod.rs` + `modals.rs`):从 manifest 移除 schema 时,对应 session 有未保存编辑的情况下,**之前直接 close_tab + retain + save_manifest,用户的本地输入静默丢弃**(commit 文档自己写了"本 PR 简化:不阻断,直接关闭"作为已知问题).修复:复用 `pending_action_confirms` 模式,新增 `pending_schema_removals` 字段 + `render_remove_schema_confirm` 弹二次确认;`confirm_remove_schema_from_manifest` 真正写盘.
+  - **PERF-1**(`src/ui.rs` `with_size`):之前每帧每 item 走 "Arc clone + 内部 Style deep clone + Arc::new 重新包" 三次复制,Style 是大 struct (visuals / spacing / text_styles / interaction / animation_manager ...) 是渲染热路径上的大头.修复:`ui.style_mut()` 拿 `&mut Style`,只快照本函数真正改动的两个字段 (`text_styles` + `spacing`),其余走 Arc 共享,大幅减少每帧拷贝.
+  - **PERF-6**(`src/app/mod.rs` `poll_schema_reload_results`):schema reload 替换了 `s.schema` 但**没调 `s.refresh_views()`**,新字段的 `item_views` / `group_views` 仍是旧 schema 的 key 集合 → 渲染走 `ItemResolvedView::for_item` fallback,**每帧重新 `parse_color` + 解析 preset**.修复:reload 后立即 `refresh_views()`.
+  - **测试覆盖**:
+    - `src/schema/format.rs` 新增 `parse_color_tests` (5 个):中文颜色名 / emoji / 中英混合 / 全角空格 / ASCII 命名色回归(锁死 BUG-6).
+    - `src/watcher.rs` 新增 `canonicalize_path_tests` (2 个):文件存在 → canonical,文件不存在 → 退回原路径(锁死 BUG-4).
+    - `tests/output_reload_test.rs` 新增 `app_process_watcher_event_toml_output_reseeds_state`:TOML output + clean session,OutputChanged 事件应被 TOML 解析 reseed(锁死 BUG-1).
+    - 全套质量门全绿(234 lib + 全部 integration 测试零回归,clippy `-D warnings` 零警告,`cargo fmt --check` 无 diff).
+
 - **修复后台 worker panic / 提前退出导致 UI 永久卡死 / 静默丢错** (3 处独立 BUG 同一根因):
   - **背景**:`spawn_write_job` / `run_post_save_blocking` / 串行 worker 三条后台写盘 / post_save 路径此前都没有 panic 兜底,任何 panic(OOM / 极端序列化失败 / 栈溢出等)都会让 mpsc `tx` 在 drop 时进入 Disconnected,而 UI 端 `poll_write_results` 与 `drain_post_save_summaries` 仅把 `Err(Disconnected)` 当"Empty"静默放过,导致:
     1. `spawn_write_job` panic 时 `last_save_error` 永远不变,用户在 UI 看到"已保存"但磁盘未更新;

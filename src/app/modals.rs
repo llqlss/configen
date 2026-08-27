@@ -268,3 +268,83 @@ pub fn render_action_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
         }
     }
 }
+
+/// ROUND-3a UX-1:`pending_schema_removals` 里的每个 id 弹一个二次确认弹窗.
+/// 提示用户"该 schema 有未保存编辑,确认移除会丢弃本地输入".
+/// 确认 → `confirm_remove_schema_from_manifest` 真正写盘;取消或关窗 → 仅出队.
+pub fn render_remove_schema_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
+    if app.pending_schema_removals.is_empty() {
+        return;
+    }
+    // 提前 snapshot:每条 id 渲染时需要决定 confirm/cancel,统一最后 apply.
+    let snapshot: Vec<(usize, String, String)> = app
+        .pending_schema_removals
+        .iter()
+        .enumerate()
+        .map(|(i, id)| {
+            let name = app
+                .manifest
+                .schemas
+                .iter()
+                .find(|e| &e.id == id)
+                .map(|e| e.name.clone())
+                .unwrap_or_else(|| id.clone());
+            (i, id.clone(), name)
+        })
+        .collect();
+    let mut confirmed: Vec<String> = Vec::new();
+    let mut cancelled: Vec<usize> = Vec::new();
+    for (i, id, name) in snapshot {
+        let window_title = format!("确认从 manifest 移除: {name}");
+        let mut open = true;
+        egui::Window::new(window_title)
+            .id(egui::Id::new(("remove_schema", &id)))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.vertical(|ui| {
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "schema \"{}\" 有未保存的本地编辑,移除后将无法恢复.",
+                            name
+                        ))
+                        .color(err_color(ui)),
+                    );
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(
+                            "确认前建议先 Apply 或 Reload from disk;取消则保留 schema 与本地编辑.",
+                        )
+                        .weak()
+                        .small(),
+                    );
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("确认移除").clicked() {
+                            confirmed.push(id.clone());
+                        }
+                        if ui.button("取消").clicked() {
+                            cancelled.push(i);
+                        }
+                    });
+                });
+            });
+        if !open {
+            cancelled.push(i);
+        }
+    }
+    // 先处理确认(真正写盘),再处理取消.中间不再迭代 Vec 避免 shift 错位.
+    for id in confirmed {
+        app.confirm_remove_schema_from_manifest(&id);
+    }
+    cancelled.sort_unstable();
+    cancelled.dedup();
+    for i in cancelled.into_iter().rev() {
+        if i < app.pending_schema_removals.len() {
+            app.pending_schema_removals.remove(i);
+        }
+    }
+}

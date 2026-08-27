@@ -300,3 +300,59 @@ fn watcher_drive_clean_session_app() {
     let session = app.sessions.get("s1").unwrap();
     assert_eq!(session.state.values.get("name").unwrap(), &json!("delta"));
 }
+
+// ============================================================================
+// ROUND-3a BUG-1 回归:`process_watcher_event` 必须用 schema 的 output.format,
+//   不能写死 JSON.修复前 TOML output 文件的外部修改永远失败被静默丢弃.
+// ============================================================================
+
+#[test]
+fn app_process_watcher_event_toml_output_reseeds_state() {
+    let dir = tempdir().unwrap();
+    // 用 helper 写 schema(声明 output.format = "toml") + canonical 后的 output 路径.
+    let schema_path = dir.path().join("schema.json");
+    let output_path = dir.path().join("output.toml");
+    fs::write(&output_path, "name = \"alpha\"\n").unwrap();
+    let schema_raw = json!({
+        "title": "T",
+        "output": {
+            "path": output_path.display().to_string(),
+            "create_parents": true,
+            "save_mode": "manual",
+            "reload_policy": "on_change",
+            "format": "toml",
+        },
+        "configs": [
+            {"key":"name", "label":"Name", "type":"string", "default":"alpha"}
+        ]
+    });
+    fs::write(
+        &schema_path,
+        serde_json::to_string_pretty(&schema_raw).unwrap(),
+    )
+    .unwrap();
+    let _schema_path_canon = schema_path.canonicalize().unwrap();
+    let output_path_canon = output_path.canonicalize().unwrap();
+
+    let schema_json_str = serde_json::to_string(&schema_raw).unwrap();
+    let mut app = build_app_with_single_session(&schema_json_str, &output_path_canon, "s1");
+    app.pending_external_changes.clear();
+    // 外部把 TOML 改成 "delta"
+    fs::write(&output_path_canon, "name = \"delta\"\n").unwrap();
+    let changed =
+        app.process_watcher_event(&WatcherEvent::OutputChanged(output_path_canon.clone()));
+    assert!(
+        changed,
+        "TOML output 的 OutputChanged 事件应被处理(修复前会被错误格式丢弃)"
+    );
+    let session = app.sessions.get("s1").unwrap();
+    assert_eq!(
+        session.state.values.get("name").unwrap(),
+        &json!("delta"),
+        "state 应被 TOML 解析结果 reseed,修复前因写死 JSON 解析失败而丢弃"
+    );
+    assert!(
+        app.pending_external_changes.is_empty(),
+        "clean session 不应有 pending_external_changes"
+    );
+}

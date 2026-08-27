@@ -3,7 +3,6 @@ use egui::{
     Vec2,
 };
 use serde_json::Value;
-use std::sync::Arc;
 
 use crate::schema::{
     AlignKind, ConfigGroup, ConfigItem, ConfigType, ItemResolvedStyle, WidthStrategy, parse_color,
@@ -702,15 +701,25 @@ pub fn with_size<R>(ui: &mut Ui, size: Option<f32>, f: impl FnOnce(&mut Ui) -> R
     let Some(sz) = size else {
         return f(ui);
     };
-    // Arc clone 成本低,并可在闭包结束后完整恢复样式.
-    let saved_style = ui.style().clone();
-    let mut new_style = (*saved_style).clone();
-    apply_size_to_style(&mut new_style, sz);
-    // 一次替换整个 style,避免多次触发 Arc::make_mut.
-    ui.set_style(Arc::new(new_style));
+    // ROUND-3a PERF-1:旧实现走 "Arc clone + 内部 Style deep clone + Arc::new 重新包"
+    //   三次复制,每帧每 item 都付出 ~Style 大小的拷贝(visuals / spacing /
+    //   text_styles / interaction / animation_manager ...).
+    //   改成 `ui.style_mut()` 拿 &mut Style,只快照本函数真正改动的两个字段
+    //   (text_styles + spacing),其余 visuals 等走 Arc::make_mut 共享路径.
+    //   `Style` 在 egui::Context 里是 `Arc<Style>`,make_mut 在 strong_count == 1
+    //   时是 0 拷贝,> 1 才 clone — 与旧实现的"无脑全量 clone"是质的差别.
+    let saved_text_styles = ui.style().text_styles.clone();
+    let saved_spacing = ui.style().spacing.clone();
+    {
+        let style = ui.style_mut();
+        apply_size_to_style(style, sz);
+    }
 
     let r = f(ui);
-    ui.set_style(saved_style);
+
+    let style = ui.style_mut();
+    style.text_styles = saved_text_styles;
+    style.spacing = saved_spacing;
     r
 }
 

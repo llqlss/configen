@@ -304,40 +304,47 @@ pub fn parse_color(s: &str) -> Option<egui::Color32> {
     if s.is_empty() {
         return None;
     }
-    // 命名色:用 eq_ignore_ascii_case 避免 to_ascii_lowercase 每次分配新 String.
-    if s.eq_ignore_ascii_case("red") {
-        return Some(egui::Color32::from_rgb(220, 80, 80));
-    }
-    if s.eq_ignore_ascii_case("green") {
-        return Some(egui::Color32::from_rgb(80, 180, 80));
-    }
-    if s.eq_ignore_ascii_case("blue") {
-        return Some(egui::Color32::from_rgb(80, 140, 220));
-    }
-    if s.eq_ignore_ascii_case("yellow") {
-        return Some(egui::Color32::from_rgb(220, 200, 60));
-    }
-    if s.eq_ignore_ascii_case("orange") {
-        return Some(egui::Color32::from_rgb(230, 150, 50));
-    }
-    if s.eq_ignore_ascii_case("purple") {
-        return Some(egui::Color32::from_rgb(160, 90, 200));
-    }
-    if s.eq_ignore_ascii_case("gray") || s.eq_ignore_ascii_case("grey") {
-        return Some(egui::Color32::from_rgb(140, 140, 140));
-    }
-    if s.eq_ignore_ascii_case("black") {
-        return Some(egui::Color32::BLACK);
-    }
-    if s.eq_ignore_ascii_case("white") {
-        return Some(egui::Color32::WHITE);
+    // named colors 全部 ASCII,这一段已经在字节边界上安全.提前消费掉避免后面
+    // hex 解析分支误把中文/全角字符误判为 hex.
+    if s.is_ascii() {
+        if s.eq_ignore_ascii_case("red") {
+            return Some(egui::Color32::from_rgb(220, 80, 80));
+        }
+        if s.eq_ignore_ascii_case("green") {
+            return Some(egui::Color32::from_rgb(80, 180, 80));
+        }
+        if s.eq_ignore_ascii_case("blue") {
+            return Some(egui::Color32::from_rgb(80, 140, 220));
+        }
+        if s.eq_ignore_ascii_case("yellow") {
+            return Some(egui::Color32::from_rgb(220, 200, 60));
+        }
+        if s.eq_ignore_ascii_case("orange") {
+            return Some(egui::Color32::from_rgb(230, 150, 50));
+        }
+        if s.eq_ignore_ascii_case("purple") {
+            return Some(egui::Color32::from_rgb(160, 90, 200));
+        }
+        if s.eq_ignore_ascii_case("gray") || s.eq_ignore_ascii_case("grey") {
+            return Some(egui::Color32::from_rgb(140, 140, 140));
+        }
+        if s.eq_ignore_ascii_case("black") {
+            return Some(egui::Color32::BLACK);
+        }
+        if s.eq_ignore_ascii_case("white") {
+            return Some(egui::Color32::WHITE);
+        }
+    } else {
+        // 含非 ASCII 字符(中文 / emoji / 全角空格等),不可能是合法颜色,直接 None.
+        // 同时避免后面的 hex 分支在 `&hex[0..2]` 处切到非 UTF-8 字符边界导致 panic.
+        return None;
     }
     // hex
     let hex = s.strip_prefix('#').unwrap_or(s);
     let parse_byte = |pair: &str| u8::from_str_radix(pair, 16).ok();
     let bytes = match hex.len() {
         3 => {
-            // #RGB → #RRGGBB
+            // #RGB → #RRGGBB.上面的 is_ascii() 已保证 `hex` 全 ASCII,所以 chars() 与 len() 1:1.
             let mut chars = hex.chars();
             let r = chars.next()?.to_digit(16)?;
             let g = chars.next()?.to_digit(16)?;
@@ -353,4 +360,63 @@ pub fn parse_color(s: &str) -> Option<egui::Color32> {
         _ => None,
     }?;
     Some(egui::Color32::from_rgb(bytes.0, bytes.1, bytes.2))
+}
+
+#[cfg(test)]
+mod parse_color_tests {
+    //! ROUND-3a BUG-6 回归测试:`parse_color` 之前在多字节 UTF-8 输入下 panic —
+    //!   `&hex[0..2]` 可能切到非字符边界,导致 UI 线程崩溃.
+    //! 修复后非 ASCII 输入一律返回 None,且 hex 分支只对纯 ASCII 工作.
+
+    use super::parse_color;
+
+    #[test]
+    fn chinese_color_name_returns_none_without_panic() {
+        // 模拟用户把颜色名"红"或随机中文字符粘到 color 字段.
+        // 修复前:`hex.len() == 6` 分支按字节切 6 个 hex 字符可能切到 CJK
+        //   字符中间触发 "byte index N is not a char boundary" panic.
+        assert!(parse_color("紫红色").is_none());
+        assert!(parse_color("红色").is_none());
+        assert!(parse_color("#紫红").is_none());
+    }
+
+    #[test]
+    fn emoji_input_returns_none_without_panic() {
+        // emoji 占 4 字节,如果进入 hex 分支 `&hex[0..2]` 必 panic.
+        assert!(parse_color("🎨").is_none());
+        assert!(parse_color("#🎨🎨🎨").is_none());
+    }
+
+    #[test]
+    fn mixed_ascii_and_cjk_returns_none() {
+        // "abc紫" 长度 6 字节,但只有 3 个 ASCII + 1 CJK — 老代码会进 6 分支并 panic.
+        assert!(parse_color("abc紫").is_none());
+    }
+
+    #[test]
+    fn full_width_space_returns_none() {
+        // 全角空格是常见误输入,不应 panic 也不应误判为合法颜色.
+        assert!(parse_color("\u{3000}").is_none());
+    }
+
+    #[test]
+    fn ascii_named_colors_still_work() {
+        // 修复不应影响正常 ASCII 路径.
+        assert_eq!(
+            parse_color("red"),
+            Some(egui::Color32::from_rgb(220, 80, 80))
+        );
+        assert_eq!(
+            parse_color("Gray"),
+            Some(egui::Color32::from_rgb(140, 140, 140))
+        );
+        assert_eq!(
+            parse_color("#FF8800"),
+            Some(egui::Color32::from_rgb(0xFF, 0x88, 0x00))
+        );
+        assert_eq!(
+            parse_color("#F80"),
+            Some(egui::Color32::from_rgb(0xFF, 0x88, 0x00))
+        );
+    }
 }
