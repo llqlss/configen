@@ -701,6 +701,18 @@ pub fn with_size<R>(ui: &mut Ui, size: Option<f32>, f: impl FnOnce(&mut Ui) -> R
     let Some(sz) = size else {
         return f(ui);
     };
+    // ROUND-4 PERF-2:早退短路 — sz 与当前 Body 字号一致时,改后立刻还原 = no-op,
+    //   直接跳过 `text_styles.clone()` + `spacing.clone()` 两份深克隆 + `apply_size_to_style`
+    //   内的 5 个 spacing 字段乘法.大多数用户没设 `label_font_size`(effective_size 走默认
+    //   13.0 = egui Body 字号),整个 with_size 调用变成零拷贝转发.
+    let parent_body_size = ui
+        .style()
+        .text_styles
+        .get(&egui::TextStyle::Body)
+        .map(|font| font.size);
+    if parent_body_size == Some(sz) {
+        return f(ui);
+    }
     // ROUND-3a PERF-1:旧实现走 "Arc clone + 内部 Style deep clone + Arc::new 重新包"
     //   三次复制,每帧每 item 都付出 ~Style 大小的拷贝(visuals / spacing /
     //   text_styles / interaction / animation_manager ...).
