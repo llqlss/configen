@@ -9,6 +9,12 @@
 
 ### Bug Fixes
 
+## [0.5.3] - 2026-08-27
+
+> 本节是历史上 [Unreleased] 区域在 0.5.3 发布时整体迁移的内容(PATCH),涵盖 6 项已存在 main 的真实 BUG (process_watcher_event 写死 JSON 格式 / open_output_dialog filter / output 切换 watcher 不刷新 / session.output_path 未 canonicalize / epoch-mismatch 后 output_mtime 未同步 / parse_color 多字节 UTF-8 panic)、1 项 UX 数据丢失(从 manifest 移除 schema 时脏编辑静默丢弃),以及 2 项性能优化(with_size 改 style_mut 字段级快照 / schema reload 后未 refresh_views).
+
+### Bug Fixes
+
 - **Round 3a — 多维审查后的 9 项 BUG + 性能修复**:
   - **BUG-1**(`src/app/mod.rs` `process_watcher_event`):之前对所有 output watcher 事件硬编码 `OutputFormat::default()`(JSON),导致 schema 声明 `output.format = "toml"` 时,**TOML output 文件的外部修改永远走 JSON 解析失败 → 静默丢弃**,"Reload from disk" 功能对 TOML 用户完全失效.改为从 `schema.output.format` 读取,与兄弟函数 `accept_external_output_for` 行为对齐.
   - **BUG-2**(`src/app/mod.rs` `SchemaSession::open_output_dialog`):rfd 文件对话框 filter 之前写死 `add_filter("JSON", &["json"])`,用户声明 TOML output 时仍只能选 JSON 文件,与 schema intent 矛盾.改为根据 `schema.output.format` 动态选 TOML/JSON filter,沿用 `SCHEMA_FILE_EXTS` 常量的同款思路.
