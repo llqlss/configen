@@ -2927,7 +2927,7 @@ fn make_test_state(pairs: &[(&str, serde_json::Value)]) -> configen::state::AppS
     let schema = default_schema();
     let mut state = configen::state::AppState::from_schema(&schema);
     for (k, v) in pairs {
-        state.values.insert((*k).into(), v.clone());
+        state.values_mut().insert((*k).into(), v.clone());
     }
     state
 }

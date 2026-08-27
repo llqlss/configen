@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -7,7 +8,11 @@ use crate::schema::{ConfigSchema, validate_item};
 #[derive(Debug, Clone, Default)]
 pub struct AppState {
     /// schema 中每个合法 key 对应当前值;顺序由 schema 决定
-    pub values: HashMap<String, Value>,
+    /// ROUND-4 PERF-3:`Arc<HashMap>` 让 `AppState::clone()` 在 measure pass
+    ///   等只读场景下从深克隆降为原子引用计数,免去每帧每 auto-width item
+    ///   一次完整 values 深拷贝.写入路径走 `Arc::make_mut`(single owner 时 0 拷贝,
+    ///   多个 owner 才触发 deep clone,与 `egui::Style` 的 Arc 共享策略一致).
+    pub values: Arc<HashMap<String, Value>>,
     /// values 是否在载入或写盘后发生变化.
     /// 该标志只描述状态变化,写盘调度由 app 层负责,从而分离数据状态与保存策略.
     dirty: bool,
@@ -17,6 +22,17 @@ impl AppState {
     /// 构造一个只指定 values、dirty=false 的 AppState.
     /// 主要用于后台线程构造"用于一次性写盘"的 state(不参与撤销/脏标记).
     pub fn from_values(values: HashMap<String, Value>) -> Self {
+        // ROUND-4 PERF-3:把 HashMap 包进 Arc,与 AppState 字段类型保持一致.
+        Self {
+            values: Arc::new(values),
+            dirty: false,
+        }
+    }
+
+    /// ROUND-4 PERF-3:从 `Arc<HashMap>` 直接构造 AppState,与 `from_values` 等价但
+    ///   省去 `Arc::new` 的一层包装 — 用于 [`crate::io::spawn_write_job`] 等已经把
+    ///   values 提前包成 Arc 的场景.
+    pub fn from_arc_values(values: Arc<HashMap<String, Value>>) -> Self {
         Self {
             values,
             dirty: false,
@@ -49,7 +65,8 @@ impl AppState {
             }
         }
         Self {
-            values,
+            // ROUND-4 PERF-3:见 AppState 字段注释.
+            values: Arc::new(values),
             dirty: false,
         }
     }
@@ -78,7 +95,8 @@ impl AppState {
         }
         // 从 output 载入的值代表已保存状态.
         Self {
-            values,
+            // ROUND-4 PERF-3:见 AppState 字段注释.
+            values: Arc::new(values),
             dirty: false,
         }
     }
@@ -91,7 +109,8 @@ impl AppState {
     /// 写入一个值(覆盖式).仅修改 state,不记录撤销.
     /// 想支持撤销请用 `set_with_undo`.
     pub fn set(&mut self, key: impl Into<String>, value: Value) {
-        self.values.insert(key.into(), value);
+        // ROUND-4 PERF-3:见 AppState 字段注释,Arc::make_mut 替换直接 insert.
+        Arc::make_mut(&mut self.values).insert(key.into(), value);
     }
 
     /// 写入一个值,并在变化前把 `(key, old_value)` 记录到 undo 栈.
@@ -110,7 +129,8 @@ impl AppState {
         if let Some(prev) = prev {
             undo_stack.record(key.clone(), prev);
         }
-        self.values.insert(key, value);
+        // ROUND-4 PERF-3:Arc::make_mut 替换直接 insert.
+        Arc::make_mut(&mut self.values).insert(key, value);
         // app 层据此决定自动保存或显示未应用状态.
         self.dirty = true;
     }
@@ -121,12 +141,21 @@ impl AppState {
         if current != Some(&entry.old_value) {
             self.dirty = true;
         }
-        self.values.insert(entry.key, entry.old_value);
+        // ROUND-4 PERF-3:Arc::make_mut 替换原 `self.values.insert`,single owner
+        //   时 0 拷贝,>1 owner 才 deep clone,与原 HashMap insert 行为等价.
+        Arc::make_mut(&mut self.values).insert(entry.key, entry.old_value);
     }
 
     /// 取出某个 key 的当前值
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.values.get(key)
+    }
+
+    /// ROUND-4 PERF-3:`&mut HashMap<String, Value>` 视图,等价于
+    ///   `Arc::make_mut(&mut self.values)`,为外部/测试代码提供一条「直接写
+    ///   values」的便捷通道.单 owner 时 0 拷贝,多 owner 时触发 deep clone.
+    pub fn values_mut(&mut self) -> &mut HashMap<String, Value> {
+        Arc::make_mut(&mut self.values)
     }
 
     /// 按 schema 顺序导出的有序键值列表(用于写 JSON 时稳定输出)
@@ -248,6 +277,7 @@ impl AppState {
             .into_iter()
             .map(|i| i.key.as_str())
             .collect();
-        self.values.retain(|k, _| valid.contains(k.as_str()));
+        // ROUND-4 PERF-3:Arc::make_mut 替换直接 retain,与 set / set_with_undo 路径一致.
+        Arc::make_mut(&mut self.values).retain(|k, _| valid.contains(k.as_str()));
     }
 }

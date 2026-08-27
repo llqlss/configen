@@ -20,7 +20,7 @@ fn apply_now_writes_when_manual_pending_is_true() {
         s.output_path = Some(output);
         s.manual_pending = true;
         s.state
-            .values
+            .values_mut()
             .insert("demo".to_string(), serde_json::json!(true));
     }
     app.apply_now();

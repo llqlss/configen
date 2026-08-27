@@ -128,7 +128,7 @@ fn session_apply_external_overrides_dirty_session_keeps_state_returns_false() {
     // 改 state 里的值,同时把 SchemaSession.dirty 置 true(让 has_unsaved_changes 看到).
     session
         .state
-        .values
+        .values_mut()
         .insert("name".into(), json!("local-edit"));
     session.dirty = true;
     // 也让 AppState.dirty 触发 is_dirty=true
@@ -202,7 +202,9 @@ fn app_process_watcher_event_output_dirty_queues_pending_external() {
     let mut app = build_app_with_single_session(&schema_json, &output_path, "s1");
     {
         let s = app.sessions.get_mut("s1").unwrap();
-        s.state.values.insert("name".into(), json!("local-edit"));
+        s.state
+            .values_mut()
+            .insert("name".into(), json!("local-edit"));
         s.dirty = true;
     }
     assert!(app.sessions.get("s1").unwrap().has_unsaved_changes());

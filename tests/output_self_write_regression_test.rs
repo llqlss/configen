@@ -136,7 +136,9 @@ fn process_watcher_event_skips_output_change_when_write_in_progress() {
     {
         let s = app.sessions.get_mut("s1").unwrap();
         // 用户编辑: state.dirty = true.
-        s.state.values.insert("name".into(), json!("local-edit"));
+        s.state
+            .values_mut()
+            .insert("name".into(), json!("local-edit"));
         s.dirty = true;
         // spawn_write_job 已发出: write_in_progress = true.
         s.write_in_progress = true;
@@ -202,7 +204,9 @@ fn process_watcher_event_still_queues_when_write_in_progress_false_and_mtime_cha
     let mut app = build_app(&schema_json, &output_path, "s1");
     {
         let s = app.sessions.get_mut("s1").unwrap();
-        s.state.values.insert("name".into(), json!("local-edit"));
+        s.state
+            .values_mut()
+            .insert("name".into(), json!("local-edit"));
         s.dirty = true;
         // session.output_mtime 显式设为 60s 前, 与新 mtime 一定不一致.
         s.output_mtime = Some(SystemTime::now() - Duration::from_secs(60));
@@ -239,7 +243,9 @@ fn process_watcher_event_treats_mtime_match_as_self_write() {
     let mut app = build_app(&schema_json, &output_path, "s1");
     {
         let s = app.sessions.get_mut("s1").unwrap();
-        s.state.values.insert("name".into(), json!("local-edit"));
+        s.state
+            .values_mut()
+            .insert("name".into(), json!("local-edit"));
         s.dirty = true;
         // 模拟"do_write 已成功 + output_mtime 已被 poll 更新":
         //   session.output_mtime = 磁盘当前 mtime → 一致.
@@ -282,7 +288,9 @@ fn process_watcher_event_does_not_skip_write_in_progress_past_grace() {
     let mut app = build_app(&schema_json, &output_path, "s1");
     {
         let s = app.sessions.get_mut("s1").unwrap();
-        s.state.values.insert("name".into(), json!("local-edit"));
+        s.state
+            .values_mut()
+            .insert("name".into(), json!("local-edit"));
         s.dirty = true;
         s.write_in_progress = true;
         // 模拟 "spawn 之后 31 秒"—— last_write 在很久以前.
@@ -323,7 +331,9 @@ fn process_watcher_event_does_not_skip_mtime_match_past_grace() {
     let mut app = build_app(&schema_json, &output_path, "s1");
     {
         let s = app.sessions.get_mut("s1").unwrap();
-        s.state.values.insert("name".into(), json!("local-edit"));
+        s.state
+            .values_mut()
+            .insert("name".into(), json!("local-edit"));
         s.dirty = true;
         // 模拟"Configen 在 31 秒前刚写完盘".
         s.last_write = Instant::now() - configen::app::MTIME_EQUAL_GRACE - Duration::from_secs(1);

@@ -562,7 +562,9 @@ impl SchemaSession {
             .clone()
             .filter(|cfg| cfg.enabled && !cfg.commands.is_empty());
         let schema = self.schema.clone();
-        let state_values = self.state.values.clone();
+        // ROUND-4 PERF-3:state.values 现在是 Arc<HashMap>,`Arc::clone` 是
+        //   原子引用计数,免去原 HashMap 深克隆.
+        let state_values = std::sync::Arc::clone(&self.state.values);
         // H-IO-4:快照当前 schema_epoch,后台写盘完成后由 UI 端比对,
         // 若已被新 schema reload 顶掉则丢弃 WriteResult(防止旧 schema state
         // 写盘覆盖新 schema 期间的用户编辑).

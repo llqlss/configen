@@ -905,7 +905,10 @@ pub struct WriteResult {
 pub fn spawn_write_job(
     path: PathBuf,
     schema: ConfigSchema,
-    state_values: std::collections::HashMap<String, serde_json::Value>,
+    // ROUND-4 PERF-3:从 `HashMap<String, Value>` 改为 `Arc<HashMap<String, Value>>`,
+    //   与 AppState.values 类型一致,clone 仅一次原子引用计数.后台线程内
+    //   `AppState::from_values` 也接受 Arc,省去一次完整深拷贝.
+    state_values: std::sync::Arc<std::collections::HashMap<String, serde_json::Value>>,
     create_parents: bool,
     format: crate::schema::OutputFormat,
     post_save: Option<PostSaveConfig>,
@@ -923,7 +926,9 @@ pub fn spawn_write_job(
         // tx 正常送出,UI 端错误反馈路径与普通 Err 完全一致(toast / last_save_error
         // 都能收到信息),同时也保留 dirty 让用户重试.
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let state = crate::state::AppState::from_values(state_values);
+            // ROUND-4 PERF-3:`state_values` 是 Arc<HashMap>,走 from_arc_values
+            //   直接接 Arc,免去 from_values 内 `Arc::new` 的冗余包装.
+            let state = crate::state::AppState::from_arc_values(state_values);
             let write_result = write_output(&path, &schema, &state, create_parents, format);
             match write_result {
                 Ok(()) => Ok(read_mtime(&path)),
@@ -997,6 +1002,8 @@ mod write_job_tests {
         };
         let mut values = std::collections::HashMap::new();
         values.insert("demo".to_string(), serde_json::json!(true));
+        // ROUND-4 PERF-3:spawn_write_job 现在接受 Arc<HashMap>,测试内手动包一层.
+        let values = std::sync::Arc::new(values);
         let (tx, rx) = mpsc::channel();
         spawn_write_job(
             path.clone(),
@@ -1108,6 +1115,8 @@ mod write_job_tests {
         };
         let mut values = std::collections::HashMap::new();
         values.insert("f".to_string(), serde_json::json!(true));
+        // ROUND-4 PERF-3:spawn_write_job 现在接受 Arc<HashMap>,测试内手动包一层.
+        let values = std::sync::Arc::new(values);
         let (tx, rx) = mpsc::channel();
         spawn_write_job(
             path.clone(),

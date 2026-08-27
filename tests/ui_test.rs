@@ -2382,7 +2382,7 @@ fn render_item_hidden_by_show_when_does_not_panic() {
     let mut state = configen::state::AppState::from_schema(&schema);
     // state 中 enabled = false 时,item 不该渲染.
     state
-        .values
+        .values_mut()
         .insert("enabled".into(), serde_json::json!(false));
     let mut undo = configen::state::UndoStack::new();
     render_one_frame(&item, &mut state, &mut undo);
@@ -2413,7 +2413,7 @@ fn render_item_visible_when_show_when_satisfied() {
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     state
-        .values
+        .values_mut()
         .insert("enabled".into(), serde_json::json!(true));
     let mut undo = configen::state::UndoStack::new();
     render_one_frame(&item, &mut state, &mut undo);
@@ -2445,7 +2445,7 @@ fn render_item_hidden_flag_overrides_show_when() {
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     state
-        .values
+        .values_mut()
         .insert("enabled".into(), serde_json::json!(true));
     let mut undo = configen::state::UndoStack::new();
     render_one_frame(&item, &mut state, &mut undo);
@@ -2507,7 +2507,7 @@ fn render_group_hidden_by_show_when_does_not_panic() {
     let mut state = configen::state::AppState::from_schema(&schema);
     // enabled=false → show_when 不满足 → group 整组跳过,item 不该被遍历.
     state
-        .values
+        .values_mut()
         .insert("enabled".into(), serde_json::json!(false));
     let mut undo = configen::state::UndoStack::new();
     render_one_group_frame(&group, &mut state, &mut undo);
@@ -2547,7 +2547,7 @@ fn render_group_visible_when_show_when_satisfied() {
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     state
-        .values
+        .values_mut()
         .insert("enabled".into(), serde_json::json!(true));
     let mut undo = configen::state::UndoStack::new();
     render_one_group_frame(&group, &mut state, &mut undo);
