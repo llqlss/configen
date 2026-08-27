@@ -79,7 +79,10 @@ pub fn render_item(
         }
     };
     let resolved = v.style;
-    let frame = build_item_frame(item, resolved);
+    // ROUND-4 PERF-6:frame 在 ItemResolvedView::item_frame 预构建(schema 层
+    //   for_item_inner 时一次构造),渲染层直接 clone 字段,跳过
+    //   `Frame::new() + 链式 fill/stroke/corner_radius/inner_margin` 构造.
+    let frame = v.item_frame;
     let base_size = v.label_font_size;
     let emph_scale = v.emphasis_scale;
     let effective_size = combine_size(base_size, emph_scale);
@@ -391,45 +394,6 @@ fn render_accent_bar(ui: &mut Ui, color: Option<egui::Color32>, width: f32, hori
         ui.painter().rect_filled(rect, 0.0, color);
         // 不要 add_space:让 horizontal item_spacing 统一控制左右间距(对称).
     }
-}
-
-/// 把 [`ConfigItem`] 的样式字段展开为 [`Frame`].
-/// background / border_color / border_width / border_sides / radius / padding 由 [`resolve_item_style`] 算出.
-///
-/// 关键:用 `Frame::new()` 而不是 `Frame::group()`,因为后者会继承 egui 主题的
-/// 默认 1px 灰 stroke(`visuals.widgets.noninteractive.bg_stroke`),导致
-/// `border_width == 0.0` 的 preset(flat / minimal / ghost 等)仍然画出边框.
-/// 我们这里显式控制 stroke:`All` → 画四边;`Bottom` / `None` → 关掉 stroke,
-/// 由 `render_item` 单独画底边线.
-fn build_item_frame(item: &ConfigItem, resolved: ItemResolvedStyle) -> Frame {
-    let _ = item;
-    let mut frame = Frame::new();
-    if let Some(bg) = resolved.background {
-        frame = frame.fill(bg);
-    }
-    if resolved.border_sides == crate::schema::BorderSides::All && resolved.border_width > 0.0 {
-        let color = resolved.border_color.unwrap_or_else(|| {
-            // 边框未指定颜色时用主题的 widgets.inactive.bg_stroke(灰)
-            egui::Color32::from_rgb(200, 200, 200)
-        });
-        frame = frame.stroke(Stroke::new(resolved.border_width, color));
-    } else {
-        // All 以外(Bottom / None)都关掉 stroke.底边线由 render_item 在 paint 之后画.
-        frame = frame.stroke(Stroke::NONE);
-    }
-    if resolved.radius > 0.0 {
-        frame = frame.corner_radius(resolved.radius);
-    }
-    let [pl, pr, pt, pb] = resolved.padding;
-    if pl != 0 || pr != 0 || pt != 0 || pb != 0 {
-        frame = frame.inner_margin(Margin {
-            left: pl,
-            right: pr,
-            top: pt,
-            bottom: pb,
-        });
-    }
-    frame
 }
 
 /// 根据 `align` 算出 body 渲染用的 outer layout.

@@ -333,6 +333,15 @@ pub struct ItemResolvedView {
     pub has_suffix: bool,
     pub prefix_color: Option<egui::Color32>,
     pub suffix_color: Option<egui::Color32>,
+    // ---- 预构建 Frame ----
+    // ROUND-4 PERF-6:`build_item_frame` 旧实现每帧每 item 都要构造一次
+    //   `Frame`(`Frame::new()` + 链式 `.fill().stroke().corner_radius().inner_margin()`).
+    //   `egui::Frame` 是 Copy + 所有字段是 Copy(`Margin` / `Color32` /
+    //   `Stroke` / `CornerRadius`),把它存进 view 不破坏 `Copy` 约束.
+    //   预构建后,渲染层直接读 `view.item_frame`,跳过链式构造.
+    //   注意:**不带 outer_margin**——render_item 在拿到 frame 后才 `.outer_margin(outer)`
+    //   设置 margin[top, bottom],这两条路径分离避免每次 render 都覆盖 view 里的 frame.
+    pub item_frame: egui::Frame,
     // ---- 其他每帧都被读的小计算 ----
     pub emphasis_scale: f32,
     pub label_font_size: Option<f32>,
@@ -414,6 +423,10 @@ impl ItemResolvedView {
                 .unwrap_or(false),
             prefix_color: item.prefix_color_value(),
             suffix_color: item.suffix_color_value(),
+            // ROUND-4 PERF-6:从 style 派生 egui::Frame.逻辑与 ui.rs 原
+            //   `build_item_frame` 等价,迁移过来以便 view 一次性预构建,
+            //   渲染时跳过链式 Frame 构造.
+            item_frame: build_item_frame_from_style(&style),
         }
     }
 
@@ -508,4 +521,127 @@ pub fn resolve_item_style(item: &ConfigItem) -> ItemResolvedStyle {
 /// 把 [`ConfigGroup`] 的容器样式展开.
 pub fn resolve_group_style(g: &ConfigGroup) -> ItemResolvedStyle {
     ItemResolvedStyle::from_preset(g.preset_kind()).merge_group(g)
+}
+
+// =============================================================================
+// ROUND-4 PERF-6:从 ItemResolvedStyle 派生 egui::Frame,与 ui.rs 原
+//   `build_item_frame` 逻辑等价.搬到 schema 层以便 ItemResolvedView 一次性
+//   预构建,渲染层直接读 `view.item_frame`,省掉每帧每 item 的链式 Frame 构造.
+//
+// 注意:与 ui.rs 原版本不同 — 此处**不**设置 outer_margin.渲染层 render_item
+//   在拿到 frame 后才 `.outer_margin(margin[0], margin[1])` 设置行间距,
+//   两条路径分离避免 view.frame 总是带 outer_margin 后又被 render_item 覆盖.
+//
+// 同时不依赖任何 ui/theme(`Stroke::NONE` / `Color32::TRANSPARENT` 全是常量),
+//   适合 schema 层纯函数调用.
+// =============================================================================
+pub(crate) fn build_item_frame_from_style(resolved: &ItemResolvedStyle) -> egui::Frame {
+    use egui::{Margin, Stroke};
+    let mut frame = egui::Frame::new();
+    if let Some(bg) = resolved.background {
+        frame = frame.fill(bg);
+    }
+    if resolved.border_sides == BorderSides::All && resolved.border_width > 0.0 {
+        // 边框未指定颜色时退化到灰.原 ui.rs 版本用 `Color32::from_rgb(200, 200, 200)`,
+        // 此处保持完全等价避免视觉差异.
+        let color = resolved
+            .border_color
+            .unwrap_or_else(|| egui::Color32::from_rgb(200, 200, 200));
+        frame = frame.stroke(Stroke::new(resolved.border_width, color));
+    } else {
+        // All 以外的 border_sides 显式关 stroke,避免 egui 主题默认 1px 灰边漏出.
+        frame = frame.stroke(Stroke::NONE);
+    }
+    if resolved.radius > 0.0 {
+        // egui 0.35 `Frame::corner_radius` 接受 `impl Into<CornerRadius>`,
+        // f32 即可直接传(实现 From<f32>).
+        frame = frame.corner_radius(resolved.radius);
+    }
+    let [pl, pr, pt, pb] = resolved.padding;
+    if pl != 0 || pr != 0 || pt != 0 || pb != 0 {
+        frame = frame.inner_margin(Margin {
+            left: pl,
+            right: pr,
+            top: pt,
+            bottom: pb,
+        });
+    }
+    frame
+}
+
+#[cfg(test)]
+mod perf6_item_frame_tests {
+    //! ROUND-4 PERF-6:确保 `ItemResolvedView::item_frame` 与
+    //! `build_item_frame_from_style` 在关键字段上语义一致 — 至少 fill / stroke /
+    //! inner_margin 三个分支都被覆盖,防止 view 预构建与手算的 Frame 漂移.
+
+    use super::{ItemResolvedView, build_item_frame_from_style};
+    use crate::schema::{BorderSides, ConfigItem, ConfigType, ItemResolvedStyle, PresetKind};
+    use egui::{Color32, Margin, Stroke};
+
+    fn item_with_preset(p: PresetKind, key: &str) -> ConfigItem {
+        let mut item = ConfigItem::new(key, key, ConfigType::String, serde_json::json!("x"));
+        item.preset = Some(format!("{:?}", p).to_ascii_lowercase());
+        item
+    }
+
+    #[test]
+    fn item_frame_matches_build_for_card_preset() {
+        let item = item_with_preset(PresetKind::Card, "k1");
+        let view = ItemResolvedView::for_item(&item);
+        let expected = build_item_frame_from_style(&view.style);
+        assert_eq!(view.item_frame.fill, expected.fill);
+        assert_eq!(view.item_frame.stroke, expected.stroke);
+        assert_eq!(view.item_frame.inner_margin, expected.inner_margin);
+        assert_eq!(view.item_frame.corner_radius, expected.corner_radius);
+        // outer_margin 必须在 view.item_frame 上是 ZERO(由 render_item 单独设).
+        assert_eq!(view.item_frame.outer_margin, Margin::ZERO);
+    }
+
+    #[test]
+    fn item_frame_stroke_is_none_for_flat_preset() {
+        let item = item_with_preset(PresetKind::Flat, "k1");
+        let view = ItemResolvedView::for_item(&item);
+        // flat preset:border_sides=None,预构建必须把 stroke 关掉,避免 egui 主题
+        // 默认 1px 灰边漏出.
+        assert_eq!(view.item_frame.stroke, Stroke::NONE);
+    }
+
+    #[test]
+    fn item_frame_falls_back_to_gray_border_color_when_unset() {
+        let mut style = ItemResolvedStyle::from_preset(PresetKind::Card);
+        style.border_color = None;
+        let frame = build_item_frame_from_style(&style);
+        assert_eq!(frame.stroke.color, Color32::from_rgb(200, 200, 200));
+        assert!(frame.stroke.width > 0.0);
+    }
+
+    #[test]
+    fn item_frame_skips_inner_margin_when_all_zero() {
+        let style = ItemResolvedStyle {
+            padding: [0, 0, 0, 0],
+            ..ItemResolvedStyle::from_preset(PresetKind::Flat)
+        };
+        let frame = build_item_frame_from_style(&style);
+        assert_eq!(frame.inner_margin, Margin::ZERO);
+    }
+
+    #[test]
+    fn item_frame_preserves_explicit_padding() {
+        let style = ItemResolvedStyle {
+            padding: [12, 8, 6, 4],
+            border_sides: BorderSides::None,
+            ..ItemResolvedStyle::default()
+        };
+        let frame = build_item_frame_from_style(&style);
+        assert_eq!(
+            frame.inner_margin,
+            Margin {
+                left: 12,
+                right: 8,
+                top: 6,
+                bottom: 4
+            }
+        );
+    }
 }
