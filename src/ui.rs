@@ -770,29 +770,42 @@ pub fn apply_size_to_style(style: &mut egui::Style, sz: f32) {
 /// label / prefix / suffix 通过 ui.horizontal 并排渲染,顺序固定:`prefix | label | suffix`.
 /// 只有 label 部分应用 multiline_label 换行;prefix / suffix 是短装饰物,不参与换行.
 /// tooltip 挂在 label 上(prefix/suffix 短且通常不需要 hover 解释).
-fn labelled_with_key(ui: &mut Ui, item: &ConfigItem, label_color_fallback: Option<egui::Color32>) {
+///
+/// ROUND-4 PERF-5:加 `view: Option<&ItemResolvedView>`.view 已预解析
+/// `has_prefix` / `has_suffix` / `prefix_color` / `suffix_color`,本函数跳过
+/// 每帧每项的 `as_deref + trim + parse_color` 链. None 时按 item 实时解析,
+/// 保持向后兼容.
+fn labelled_with_key(
+    ui: &mut Ui,
+    item: &ConfigItem,
+    label_color_fallback: Option<egui::Color32>,
+    view: Option<&crate::schema::ItemResolvedView>,
+) {
     let label_color = item.label_color(label_color_fallback);
     let explicit_size_for_text = |s: Option<f32>| -> Option<f32> { s.filter(|&v| v > 0.0) };
 
     // ---- prefix(若有) ----
-    let prefix_color = item.prefix_color_value().or(label_color);
+    // ROUND-4 PERF-5:view 直接给 `has_prefix` + `prefix_color`,免 `as_deref + trim + parse_color`.
+    let has_prefix = view.map(|v| v.has_prefix).unwrap_or_else(|| {
+        item.prefix
+            .as_deref()
+            .map(str::trim)
+            .map(|s| !s.is_empty())
+            .unwrap_or(false)
+    });
+    let prefix_color = view.and_then(|v| v.prefix_color).or(label_color);
     let prefix_size = explicit_size_for_text(item.prefix_size_value());
-    let has_prefix = item
-        .prefix
-        .as_deref()
-        .map(str::trim)
-        .map(|s| !s.is_empty())
-        .unwrap_or(false);
 
     // ---- suffix(若有) ----
-    let suffix_color = item.suffix_color_value().or(label_color);
+    let has_suffix = view.map(|v| v.has_suffix).unwrap_or_else(|| {
+        item.suffix
+            .as_deref()
+            .map(str::trim)
+            .map(|s| !s.is_empty())
+            .unwrap_or(false)
+    });
+    let suffix_color = view.and_then(|v| v.suffix_color).or(label_color);
     let suffix_size = explicit_size_for_text(item.suffix_size_value());
-    let has_suffix = item
-        .suffix
-        .as_deref()
-        .map(str::trim)
-        .map(|s| !s.is_empty())
-        .unwrap_or(false);
 
     // 把 label 文字准备好(颜色 + emphasis 处理),调用方自己决定 ui.label vs Label::wrap.
     let build_label_text = || -> egui::RichText {
@@ -1120,7 +1133,7 @@ fn render_bool(
     undo_stack: &mut UndoStack,
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
-    _view: Option<&crate::schema::ItemResolvedView>,
+    view: Option<&crate::schema::ItemResolvedView>,
 ) {
     let mut b = state
         .get(&item.key)
@@ -1128,7 +1141,7 @@ fn render_bool(
         .unwrap_or(false);
     // label 在左,checkbox 在右,与其他类型保持一致
     // (Checkbox widget 自带的 label 画在勾选框右侧,破坏布局对齐)
-    labelled_with_key(ui, item, label_color_fallback);
+    labelled_with_key(ui, item, label_color_fallback, view);
     let resp = ui.checkbox(&mut b, "");
     if resp.changed() {
         state.set_with_undo(undo_stack, &item.key, Value::Bool(b));
@@ -1163,7 +1176,7 @@ fn render_enum(
     };
     let mut cur = prev.clone();
 
-    labelled_with_key(ui, item, label_color_fallback);
+    labelled_with_key(ui, item, label_color_fallback, view);
 
     let style = view
         .map(|v| v.choices_style)
@@ -1231,7 +1244,7 @@ fn render_number(
 ) {
     let prev = state.get(&item.key).and_then(Value::as_f64).unwrap_or(0.0);
     let mut f = prev;
-    labelled_with_key(ui, item, label_color_fallback);
+    labelled_with_key(ui, item, label_color_fallback, view);
     use crate::schema::NumberWidget;
     let widget = view
         .map(|v| v.number_widget)
@@ -1282,7 +1295,7 @@ fn render_integer(
 ) {
     let prev = state.get(&item.key).and_then(Value::as_i64).unwrap_or(0);
     let mut i = prev;
-    labelled_with_key(ui, item, label_color_fallback);
+    labelled_with_key(ui, item, label_color_fallback, view);
     use crate::schema::NumberWidget;
     let widget = view
         .map(|v| v.number_widget)
@@ -1334,7 +1347,7 @@ fn render_string(
     undo_stack: &mut UndoStack,
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
-    _view: Option<&crate::schema::ItemResolvedView>,
+    view: Option<&crate::schema::ItemResolvedView>,
 ) {
     let mut s = state
         .get(&item.key)
@@ -1342,7 +1355,7 @@ fn render_string(
         .unwrap_or("")
         .to_string();
     let prev = s.clone();
-    labelled_with_key(ui, item, label_color_fallback);
+    labelled_with_key(ui, item, label_color_fallback, view);
     // 左侧 label 已说明字段含义,因此 TextEdit 不重复显示 placeholder.
     // text_width:
     //   - None(缺省)→ f32::INFINITY(占满行内剩余空间,响应式跟随窗口宽度).

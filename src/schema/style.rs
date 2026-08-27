@@ -323,6 +323,16 @@ pub struct ItemResolvedView {
     pub hover_background_color: Option<egui::Color32>,
     pub hover_border_color: Option<egui::Color32>,
     pub divider_color: Option<egui::Color32>,
+    // ---- prefix / suffix 派生(每帧每项被 `labelled_with_key` 用一次) ----
+    // ROUND-4 PERF-5:`prefix` / `suffix` 是 `Option<String>`,旧实现每帧每项
+    //   都要跑 `as_deref().map(str::trim).map(|s| !s.is_empty())` 判断 has,
+    //   + `prefix_color_value` / `suffix_color_value` 每次都跑 `parse_color` 走
+    //   字符串 trim+lowercase+match + 可能的字符串分配.预计算进 view 后,
+    //   渲染时直接读 bool + Color32,免去 per-frame 字符串操作.
+    pub has_prefix: bool,
+    pub has_suffix: bool,
+    pub prefix_color: Option<egui::Color32>,
+    pub suffix_color: Option<egui::Color32>,
     // ---- 其他每帧都被读的小计算 ----
     pub emphasis_scale: f32,
     pub label_font_size: Option<f32>,
@@ -388,6 +398,22 @@ impl ItemResolvedView {
             range_min: item.range_min(),
             range_max: item.range_max(),
             range_step: item.range_step(),
+            // ROUND-4 PERF-5:预计算 prefix/suffix 是否非空 + 颜色.与 view
+            //   其它字段一起在 schema reload 时算一次,渲染时直接读.
+            has_prefix: item
+                .prefix
+                .as_deref()
+                .map(str::trim)
+                .map(|s| !s.is_empty())
+                .unwrap_or(false),
+            has_suffix: item
+                .suffix
+                .as_deref()
+                .map(str::trim)
+                .map(|s| !s.is_empty())
+                .unwrap_or(false),
+            prefix_color: item.prefix_color_value(),
+            suffix_color: item.suffix_color_value(),
         }
     }
 
