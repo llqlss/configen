@@ -11,8 +11,9 @@ use crate::io::{
     run_post_save_async, save_manifest, write_output,
 };
 use crate::schema::{
-    ConfigSchema, Manifest, ManifestEntry, ManifestError, ReloadPolicy, SaveMode, SchemaId,
-    SchemaLoadWarning, SectionKind, effective_auto_save_interval_ms, expand_tilde, parse_color,
+    ConfigSchema, DividerKind, Manifest, ManifestEntry, ManifestError, ReloadPolicy, SaveMode,
+    SchemaId, SchemaLoadWarning, SectionKind, effective_auto_save_interval_ms, expand_tilde,
+    parse_color,
 };
 use crate::telemetry::StartupTimings;
 use crate::watcher::{WatchTarget, WatcherEvent, WatcherHub};
@@ -107,7 +108,7 @@ fn parse_spacing_scale(raw: Option<&str>) -> Option<SpacingScale> {
 }
 
 use crate::state::{AppState, UndoStack};
-use crate::ui::{render_group, render_item, render_post_divider};
+use crate::ui::{render_group, render_horizontal_separator, render_item};
 
 /// 顶层 toast 屏幕停留时长(常驻错误 toast 由 `persistent=true` 单独标记,不受此限制).
 pub const TOAST_DURATION: Duration = Duration::from_secs(3);
@@ -2592,7 +2593,10 @@ impl ConfigApp {
                                     self.label_color_fallback,
                                     s_ref.item_views.get(&item.key),
                                 );
-                                render_post_divider(ui, item);
+                                // ROUND-4 PERF-4:内联判断,省一次 fn call + matches!.
+                                if matches!(item.divider_kind(), Some(DividerKind::Below)) {
+                                    render_horizontal_separator(ui, item);
+                                }
                             }
                             SectionKind::Group(key) => {
                                 let Some(g) = s_ref
@@ -2643,7 +2647,10 @@ impl ConfigApp {
                             self.label_color_fallback,
                             s_ref.item_views.get(&item.key),
                         );
-                        render_post_divider(ui, item);
+                        // ROUND-4 PERF-4:内联判断,省一次 fn call + matches!.
+                        if matches!(item.divider_kind(), Some(DividerKind::Below)) {
+                            render_horizontal_separator(ui, item);
+                        }
                     }
 
                     // 2) groups(按数组顺序)
@@ -2683,7 +2690,10 @@ impl ConfigApp {
                             self.label_color_fallback,
                             s_ref.item_views.get(&item.key),
                         );
-                        render_post_divider(ui, item);
+                        // ROUND-4 PERF-4:内联判断,省一次 fn call + matches!.
+                        if matches!(item.divider_kind(), Some(DividerKind::Below)) {
+                            render_horizontal_separator(ui, item);
+                        }
                     }
                 }
             }

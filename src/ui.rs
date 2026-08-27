@@ -593,8 +593,12 @@ fn render_group_items(
         } else {
             render_item(ui, state, undo_stack, item, label_color_fallback, view);
         }
-        // Below divider 在 item 后画,保持与顶层循环一致.
-        render_post_divider(ui, item);
+        // ROUND-4 PERF-4:上提 divider_kind 判断,免一次 fn call + matches!.
+        //   大多数 item 没配 divider(None),短路后连 render_post_divider 函数
+        //   都不会进入.
+        if matches!(item.divider_kind(), Some(crate::schema::DividerKind::Below)) {
+            render_horizontal_separator(ui, item);
+        }
     }
 }
 
@@ -1018,7 +1022,9 @@ fn render_description(ui: &mut Ui, item: &ConfigItem) {
 /// 在调用者 ui 上画一条水平分隔线(divider 入口).
 /// 颜色 / 宽度 / 样式全部可由 item 上的 [ConfigItem::divider_color] / [ConfigItem::divider_width_value] /
 /// [ConfigItem::divider_style_kind] 控制.缺省走主题 separator(1 px solid).
-fn render_horizontal_separator(ui: &mut Ui, item: &ConfigItem) {
+// ROUND-4 PERF-4:从 private 提到 pub(crate),让 app/mod.rs 顶层循环
+//   hot-path 可以直接内联"判断 + 调用"避免 render_post_divider 那一层 fn call.
+pub(crate) fn render_horizontal_separator(ui: &mut Ui, item: &ConfigItem) {
     let rect = ui.available_rect_before_wrap();
     let style = item.divider_style_kind();
     let width = crate::schema::resolve_divider_width(item.divider_width_value(), style);
