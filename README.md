@@ -1,6 +1,6 @@
 # Configen
 
-**当前版本:`0.5.3`** — 版本号单一来源为仓库根目录 [`VERSION`](./VERSION) 文件(由 [`Makefile`](./Makefile) `docs-render` 一键渲染);`Cargo.toml` 的 `[package].version` 与 `Makefile` 的 `BUNDLE_VERSION` 必须保持一致,由 `make check-version-sync` 强制校验(`make ci` 与 GitHub CI 都自动跑).
+**当前版本:`0.5.4`** — 版本号单一来源为仓库根目录 [`VERSION`](./VERSION) 文件(由 [`Makefile`](./Makefile) `docs-render` 一键渲染);`Cargo.toml` 的 `[package].version` 与 `Makefile` 的 `BUNDLE_VERSION` 必须保持一致,由 `make check-version-sync` 强制校验(`make ci` 与 GitHub CI 都自动跑).
 
 Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `schema.json`,动态生成表单,并将用户输入写入 schema 指定的 output 文件.
 
@@ -12,7 +12,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 
 ## 目录
 
-- [当前版本](#当前版本) — `0.5.3`,版本号同步与离线打包约束
+- [当前版本](#当前版本) — `0.5.4`,版本号同步与离线打包约束
 - [功能](#功能)
 - [快速开始](#快速开始) — `cp` + `cargo run` 30 秒上手
 - [多 Schema 管理(manifest 模式)](#多-schema-管理manifest-模式) — 一个进程管多份配置
@@ -32,12 +32,12 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 
 ## 当前版本
 
-**`0.5.3`** — 版本号单一来源是仓库根目录的 [`VERSION`](./VERSION) 文件(由 `make docs-render` 注入).
+**`0.5.4`** — 版本号单一来源是仓库根目录的 [`VERSION`](./VERSION) 文件(由 `make docs-render` 注入).
 
 | 位置 | 值 | 谁负责同步 |
 |---|---|---|
-| [`VERSION`](./VERSION) | `0.5.3` | **手动修改的唯一入口**(单一来源) |
-| [`Cargo.toml` `[package].version`](./Cargo.toml) | `0.5.3` | 改 `VERSION` 后必同步;`make check-version-sync` 强制校验 |
+| [`VERSION`](./VERSION) | `0.5.4` | **手动修改的唯一入口**(单一来源) |
+| [`Cargo.toml` `[package].version`](./Cargo.toml) | `0.5.4` | 改 `VERSION` 后必同步;`make check-version-sync` 强制校验 |
 | [`Makefile` `BUNDLE_VERSION`](./Makefile) | 从 `VERSION` 读取 | 自动跟随,无需手动 |
 | `.app/Info.plist` 的 `CFBundleShortVersionString` | 来自 `BUNDLE_VERSION` | `make app-{arch}` 写入 |
 
@@ -1171,7 +1171,7 @@ make ci
 make app-universal
 
 # 产物路径: target/universal/bundle/osx/Configen.app
-#           target/universal/bundle/dmg/Configen_V0.5.3_universal.dmg
+#           target/universal/bundle/dmg/Configen_V0.5.4_universal.dmg
 ```
 
 无需任何网络操作,不依赖 crates.io / 公网 CDN,产物完全本地构建 + 本地签名 + 本地分发.

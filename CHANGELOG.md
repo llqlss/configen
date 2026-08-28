@@ -5,9 +5,17 @@
 
 ## [Unreleased]
 
-### Added
+## [0.5.4] - 2026-08-28
 
-### Bug Fixes
+> 本节是历史上 [Unreleased] 区域在 0.5.4 发布时整体迁移的内容(PATCH),仅含 5 项性能优化(`fix/round4-perf` 分支 5 个 commit),不引入新功能 / 不修 BUG / 不破坏 API.
+
+### Performance
+
+- **PERF-2**(`src/ui.rs` `with_size`):每帧每项调用都做 `text_styles.clone()`(BTreeMap) + `spacing.clone()` 两份深克隆;即使 `effective_size` 等于当前 Body 字号(用户未配 `label_font_size` 时默认 13.0),`apply_size_to_style` 内的 5 个 spacing 字段 *= scale 改成后又被还原,整段调用是 no-op.改成在函数顶部比对 `sz` 与 `ui.style().text_styles[Body].size`,相等时直接 `f(ui)` 返回,跳过两份深克隆 + apply + 还原.预期 N=20~50 项 × 60fps 省下 2×N×M 次深克隆.
+- **PERF-3**(`src/state.rs` + `src/io.rs` + `src/app/mod.rs` + 4 个 integration tests):`AppState.values` 从 `HashMap<String, Value>` 改为 `Arc<HashMap<String, Value>>`. 旧实现 ui.rs auto-width 测量 pass 每帧每项都做 `state.clone()`,而 `HashMap` clone 是 O(N) 深克隆 + 递归深克隆所有 `Value` 内部 `String/Vec/Map` —— 20-50 项 × 60fps × ~1KB/clone ≈ 1.2 MB/s 持续内存拷贝. 改造后:写路径(`set` / `set_with_undo` / `apply_undo_entry` / `retain_for_schema`)走 `Arc::make_mut`(single owner 0 拷贝,>1 owner 才 deep clone),测量 pass 的 `state.clone()` 从深克隆降为原子引用计数. 同步新增 `AppState::from_arc_values` / `AppState::values_mut()` 让 `spawn_write_job` 与测试适配新类型.
+- **PERF-4**(`src/ui.rs` `render_group_items` + `src/app/mod.rs` 三处顶层循环):`render_post_divider` 是 fn call + matches! + 内部调 `render_horizontal_separator` 的薄包装,每帧每项调用一次(绝大多数 item 没配 divider 立即返回). 把 4 处 hot-path 调用点改为 inline `if matches!(item.divider_kind(), Some(DividerKind::Below)) { render_horizontal_separator(ui, item); }`;`render_horizontal_separator` 从 private 提到 `pub(crate)` 让 `app/mod.rs` 顶层循环可直接调,`render_post_divider` 函数保留作为 public API 向后兼容.
+- **PERF-5**(`src/schema/style.rs` `ItemResolvedView` + `src/ui.rs` `labelled_with_key`):每帧每项跑 2 次 `as_deref().map(str::trim).map(|s| !s.is_empty())` 闭包链 + 2 次 `prefix_color_value` / `suffix_color_value`(`parse_color` 内部字符串 trim+lowercase+match + 可能的字符串分配). 把 `has_prefix` / `has_suffix` / `prefix_color` / `suffix_color` 4 个派生值预计算进 `ItemResolvedView.for_item_inner`(schema reload 时一次),渲染时 `view` 是 `Some` 时直接读 bool + Color32;`labelled_with_key` 加 `view` 参数透传,5 个 `render_*` 调用点(render_bool / render_enum / render_number / render_integer / render_string)同步更新.
+- **PERF-6**(`src/schema/style.rs` `ItemResolvedView.item_frame` + 新增 `build_item_frame_from_style` helper + 删除 `src/ui.rs` 死代码 `build_item_frame`):`build_item_frame` 每帧每 item 跑 `Frame::new() + 链式 fill/stroke/corner_radius/inner_margin` 构造. `egui::Frame` 是 Copy 且所有字段是 Copy(`Margin` / `Color32` / `Stroke` / `CornerRadius`),把它存进 `view.item_frame` 不破坏 `Copy` 约束. `for_item_inner` 时一次预构建,`render_item` 用 `let frame = v.item_frame;` 代替链式构造. 新增 5 个 `perf6_item_frame_tests` 覆盖关键分支(view.item_frame 与 build_item_frame_from_style 字段一致 / flat preset 的 stroke == NONE / border_color 未指定回退灰 / padding 全零不设 inner_margin / 显式 padding 完整保留).
 
 ## [0.5.3] - 2026-08-27
 
