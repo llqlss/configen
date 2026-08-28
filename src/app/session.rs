@@ -1,0 +1,531 @@
+use std::path::PathBuf;
+use std::time::{Duration, Instant, SystemTime};
+
+use crate::info;
+use crate::state::{AppState, UndoStack};
+
+use super::{
+    ConfigSchema, DoWriteOutcome, ManifestEntry, PostSaveSummary, SaveMode, SchemaLoadWarning,
+    SchemaSession, SchemaSource, Toast, ToastKind, compute_group_views, compute_item_views,
+    default_write_debounce, effective_auto_save_interval_ms, expand_tilde, item_action_post_save,
+    load_schema_for, parse_color, run_post_save_async, write_output,
+};
+
+impl SchemaSession {
+    /// 同时清空 `state.dirty` / `Session.dirty` / `manual_pending` 三个标志。
+    /// 在 do_write 成功、external reseed、accept_external_output_for
+    /// 等"清空所有未保存标记"的入口处统一调用,避免三态不一致。
+    pub fn clear_all_dirty(&mut self) {
+        self.state.clear_dirty();
+        self.dirty = false;
+        self.manual_pending = false;
+    }
+
+    /// 构造辅助函数:已知 schema + source + output_path + state,创建完整的 session。
+    /// 集中 mtime / channel / dirty 初值等"启动期一次性"的设定,
+    /// 让 `from_manifest_entry` 与 legacy 启动块共享同一构造逻辑。
+    pub fn new_with_state(
+        schema: ConfigSchema,
+        source: SchemaSource,
+        output_path: Option<PathBuf>,
+        state: AppState,
+    ) -> Self {
+        let dirty_at_start = schema
+            .output
+            .as_ref()
+            .map(|o| matches!(o.save_mode, SaveMode::Auto))
+            .unwrap_or(false);
+        let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
+        // 提前算 schema_mtime,因为 source 马上要被 move
+        let schema_mtime = match &source {
+            SchemaSource::File(p) => crate::io::read_mtime(p),
+            SchemaSource::Builtin => None,
+        };
+        // output_mtime:启动期一次性读取(若有 output_path)。
+        let output_mtime = output_path.as_ref().and_then(|p| crate::io::read_mtime(p));
+        let item_views = compute_item_views(&schema);
+        let group_views = compute_group_views(&schema);
+        Self {
+            schema,
+            state,
+            source,
+            output_path,
+            dirty: dirty_at_start,
+            manual_pending: false,
+            last_write: Instant::now() - default_write_debounce(),
+            last_save_at: None,
+            last_save_error: None,
+            undo_stack: UndoStack::new(),
+            schema_mtime,
+            output_mtime,
+            schema_load_warning: None,
+            post_save_rx: rx,
+            post_save_tx: tx,
+            post_save_task_pending: false,
+            write_in_progress: false,
+            write_rx: None,
+            schema_reload_in_progress: false,
+            schema_epoch: 0,
+            pending_toast: None,
+            item_views,
+            group_views,
+        }
+    }
+
+    pub fn from_manifest_entry(entry: &ManifestEntry) -> (Self, Option<SchemaLoadWarning>) {
+        let path = expand_tilde(&entry.path);
+        let (schema, source, warn) = load_schema_for(&path);
+        // ROUND-3a BUG-4:canonicalize 让后续 watcher event 匹配能命中.
+        //   启动时 output.path 一般已存在 → canonicalize 成功;若文件尚不存在
+        //   (用户第一次启动,还没写过 output),canonicalize 退回原 path,
+        //   等 do_write 成功后会在 poll_write_results 里再 canonicalize 一次.
+        let output_path = schema
+            .output
+            .as_ref()
+            .map(|o| crate::watcher::canonicalize_path(&o.path));
+        // state 计算:在磁盘存在 output 时优先用其 values,否则走 schema default.
+        let state = match &source {
+            SchemaSource::File(p) if p.is_file() => match &schema.output {
+                Some(cfg) if cfg.path.is_file() => {
+                    match crate::io::read_output(&cfg.path, &schema, cfg.format) {
+                        Ok(overrides) => {
+                            info!(
+                                "从 {} 读取已有 values({} 个 key)",
+                                cfg.path.display(),
+                                overrides.len()
+                            );
+                            AppState::from_schema_with_overrides(&schema, &overrides)
+                        }
+                        Err(e) => {
+                            info!("读取 {} 失败: {e},使用 schema default", cfg.path.display());
+                            AppState::from_schema(&schema)
+                        }
+                    }
+                }
+                _ => AppState::from_schema(&schema),
+            },
+            _ => AppState::from_schema(&schema),
+        };
+        let mut session = Self::new_with_state(schema, source, output_path, state);
+        session.schema_load_warning = warn.clone();
+        // 同 startup:trigger 一个 flush(自动模式)
+        if session.output_path.is_some() && !session.is_manual_mode() {
+            session.flush_if_dirty();
+        }
+        (session, warn)
+    }
+
+    // ---- per-session 行为实现 ----
+
+    /// 标记 state 已变更.
+    /// - 自动模式:dirty=true → debounce 后自动 flush
+    /// - 手动模式:manual_pending=true → 状态栏显示"未应用";Apply 按钮置可点
+    pub fn mark_dirty(&mut self) {
+        if self.is_manual_mode() {
+            self.manual_pending = true;
+        } else {
+            self.dirty = true;
+        }
+    }
+
+    pub fn is_manual_mode(&self) -> bool {
+        matches!(
+            self.schema.output.as_ref().map(|o| o.save_mode),
+            Some(SaveMode::Manual)
+        )
+    }
+
+    pub fn write_debounce(&self) -> Duration {
+        Duration::from_millis(
+            self.schema
+                .output
+                .as_ref()
+                .map(effective_auto_save_interval_ms)
+                .unwrap_or(crate::schema::DEFAULT_AUTO_SAVE_INTERVAL_MS),
+        )
+    }
+
+    pub fn flush_if_dirty(&mut self) {
+        if self.is_manual_mode() {
+            self.dirty = false;
+            return;
+        }
+        // 已有后台写盘任务在飞:本次跳过,等 poll_write_results 消化.
+        // 避免同 session 并发两路写盘,后启动的可能在前一个之前完成,
+        // 导致 mtime / last_save_at 顺序错乱.
+        if self.write_in_progress {
+            return;
+        }
+        if !self.dirty {
+            return;
+        }
+        let debounce = self.write_debounce();
+        if self.last_write.elapsed() < debounce {
+            return;
+        }
+        self.spawn_write();
+    }
+
+    /// 收集写盘所需的可克隆数据,在 std::thread 中跑 `write_output`,
+    /// 通过 `write_rx` 把 [`crate::io::WriteResult`] 发回 UI 线程.
+    /// 失败 / 没有 output_path 仍同步清 dirty,与原 `do_write` NoPath 行为一致.
+    fn spawn_write(&mut self) {
+        let Some(path) = self.output_path.clone() else {
+            self.clear_all_dirty();
+            return;
+        };
+        let create_parents = self
+            .schema
+            .output
+            .as_ref()
+            .map(|o| o.create_parents)
+            .unwrap_or(true);
+        let format = self
+            .schema
+            .output
+            .as_ref()
+            .map(|o| o.format)
+            .unwrap_or_default();
+        let post_save = self
+            .schema
+            .post_save
+            .clone()
+            .filter(|cfg| cfg.enabled && !cfg.commands.is_empty());
+        let schema = self.schema.clone();
+        // ROUND-4 PERF-3:state.values 现在是 Arc<HashMap>,`Arc::clone` 是
+        //   原子引用计数,免去原 HashMap 深克隆.
+        let state_values = std::sync::Arc::clone(&self.state.values);
+        // H-IO-4:快照当前 schema_epoch,后台写盘完成后由 UI 端比对,
+        // 若已被新 schema reload 顶掉则丢弃 WriteResult(防止旧 schema state
+        // 写盘覆盖新 schema 期间的用户编辑).
+        let schema_epoch = self.schema_epoch;
+        let (tx, rx) = std::sync::mpsc::channel();
+        crate::io::spawn_write_job(
+            path,
+            schema,
+            state_values,
+            create_parents,
+            format,
+            post_save,
+            schema_epoch,
+            tx,
+        );
+        self.write_rx = Some(rx);
+        self.write_in_progress = true;
+    }
+
+    /// 轮询后台写盘线程的完成事件.返回 `DoWriteOutcome`:
+    /// - `NoPath` 表示当前没有在飞任务,或任务还在跑(没结果).
+    /// - `Wrote` / `Failed` 表示任务已完成,状态已更新.
+    ///
+    /// 调用方在 UI 帧里 poll 一次即可.同一 session 同一时刻最多一个在飞任务.
+    pub fn poll_write_results(&mut self) -> DoWriteOutcome {
+        if !self.write_in_progress {
+            return DoWriteOutcome::NoPath;
+        }
+        let Some(rx) = self.write_rx.as_ref() else {
+            self.write_in_progress = false;
+            return DoWriteOutcome::NoPath;
+        };
+        let result = match rx.try_recv() {
+            Ok(r) => r,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return DoWriteOutcome::NoPath,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                // 后台线程异常退出(panic / 早退).视作一次失败,
+                // 让 dirty 保留以便下次 retry;但 in_progress 必须清掉.
+                //
+                // 之前只有 `Failed` 一条返回路径,Disconnected 默默吞错:
+                // 用户在 UI 上看不到任何"已尝试写盘但失败"的反馈.
+                // 这里把"写盘线程异常断开"也写进 `last_save_error`,
+                // 让 `poll_write_results_all_sessions` 拿到 Failed 后能弹持久 toast.
+                // spawn_write_job 现在用 catch_unwind 把 panic 转成正常 Err 送出,
+                // 大部分 panic 不会走到这里;走这里只剩 catch_unwind 没覆盖的边缘退出.
+                self.write_in_progress = false;
+                self.write_rx = None;
+                let msg = "写盘线程异常断开(后台未送出结果)".to_string();
+                self.last_save_error = Some(msg.clone());
+                return DoWriteOutcome::Failed(anyhow::anyhow!(msg));
+            }
+        };
+        self.write_in_progress = false;
+        self.write_rx = None;
+        let now = SystemTime::now();
+        // H-IO-4 修复:schema epoch race.
+        //   spawn_write_job 在 spawn 时快照 `self.schema_epoch` 写进 WriteResult.
+        //   若后台写盘飞行的同时 schema 已被新版本 reload(外部编辑器 / 重载按钮),
+        //   self.schema_epoch 已自增,该 WriteResult 对应的旧 schema state 与当前
+        //   UI 不一致 — 若继续 apply 它的 outcome,会把旧 state 写回磁盘覆盖
+        //   用户编辑过的字段.直接丢弃:不清 dirty(让新 schema 期间的后续编辑触发
+        //   新的 spawn),不更新 output_mtime,不跑 post_save.
+        if result.schema_epoch != self.schema_epoch {
+            crate::info!(
+                "poll_write_results: 丢弃 schema_epoch 不一致的 WriteResult \
+                 (spawn={}, current={}). 后台写盘期间 schema 已被 reload,\
+                 apply 该结果会把旧 schema state 覆盖到磁盘.",
+                result.schema_epoch,
+                self.schema_epoch,
+            );
+            self.last_save_error = Some(format!(
+                "后台写盘已被新 schema 取代(epoch {} != {}),不覆盖磁盘",
+                result.schema_epoch, self.schema_epoch
+            ));
+            // ROUND-3a BUG-5:即使 epoch 不一致,后台的写盘本身已经成功落盘,
+            //   磁盘上的 mtime 就是我们刚写入的版本.如果不更新 self.output_mtime,
+            //   下一帧 check_output_reload_all_sessions 会发现磁盘 mtime != session.output_mtime
+            //   → 触发一个"output 被外部修改"的伪报警.
+            //   从 result.outcome 里 peek 出 Ok 的 mtime 同步即可,不读盘,免一次 syscall.
+            if let Ok(Some(mtime)) = result.outcome.as_ref() {
+                self.output_mtime = Some(*mtime);
+            }
+            return DoWriteOutcome::Failed(anyhow::anyhow!(
+                "schema 已被新版本取代,后台写盘不覆盖磁盘"
+            ));
+        }
+        match result.outcome {
+            Ok(mtime) => {
+                self.clear_all_dirty();
+                self.last_write = Instant::now();
+                self.last_save_at = Some(mtime.unwrap_or(now));
+                self.last_save_error = None;
+                self.output_mtime = mtime;
+                if let Some(cfg) = result.post_save {
+                    run_post_save_async(
+                        cfg,
+                        result.path.clone(),
+                        self.post_save_tx.clone(),
+                        "post_save".to_string(),
+                        None,
+                        None,
+                        None,
+                    );
+                    self.post_save_task_pending = true;
+                }
+                DoWriteOutcome::Wrote(mtime.unwrap_or(now))
+            }
+            Err(msg) => {
+                self.last_save_error = Some(msg.clone());
+                DoWriteOutcome::Failed(anyhow::anyhow!(msg))
+            }
+        }
+    }
+
+    /// 立即写盘。返回 `DoWriteOutcome` 显式区分 NoPath / Wrote / Failed 三种结果。
+    pub fn do_write(&mut self) -> DoWriteOutcome {
+        let Some(path) = self.output_path.clone() else {
+            // 没有 output_path 时清 dirty:之前 mark_dirty 把它置位,现在无目标可写,
+            // 与"写成功"语义不同,但 UI 不再显示"未保存"标记。
+            self.clear_all_dirty();
+            return DoWriteOutcome::NoPath;
+        };
+        // 直接调 write_output,不再构建一次性 OutputConfig(原代码为了传
+        // create_parents 而拼一个完整 OutputConfig 再丢掉,4 次 schema.output
+        // map/unwrap_or 在每帧调用时浪费)。save_mode / auto_save_interval_ms
+        // / reload_policy 在构造期已固化到 schema.output,无需再次读取。
+        let create_parents = self
+            .schema
+            .output
+            .as_ref()
+            .map(|o| o.create_parents)
+            .unwrap_or(true);
+        let format = self
+            .schema
+            .output
+            .as_ref()
+            .map(|o| o.format)
+            .unwrap_or_default();
+        match write_output(&path, &self.schema, &self.state, create_parents, format) {
+            Ok(()) => {
+                self.clear_all_dirty();
+                self.last_write = Instant::now();
+                self.last_save_at = Some(SystemTime::now());
+                self.last_save_error = None;
+                // 写盘后立刻读 mtime,避免后续轮询误把"我们自己写的"当成"外部改动".
+                self.output_mtime = crate::io::read_mtime(&path);
+                // ROUND-3a BUG-4 续:首次写盘后文件才在磁盘上"真正存在",
+                //   启动期 canonicalize 会失败(文件尚不存在 → 退回原 path).
+                //   现在文件存在了,重新 canonicalize 让 watcher event 与
+                //   session.output_path 严格匹配,避免后续 5s mtime 兜底。
+                let canonical = crate::watcher::canonicalize_path(&path);
+                if canonical != path {
+                    self.output_path = Some(canonical);
+                }
+                if let Some(cfg) = self.schema.post_save.clone()
+                    && cfg.enabled
+                    && !cfg.commands.is_empty()
+                {
+                    run_post_save_async(
+                        cfg,
+                        path.clone(),
+                        self.post_save_tx.clone(),
+                        "post_save".to_string(),
+                        None,
+                        None,
+                        None,
+                    );
+                    self.post_save_task_pending = true;
+                }
+                DoWriteOutcome::Wrote(SystemTime::now())
+            }
+            Err(e) => {
+                self.last_save_error = Some(format!("{e}"));
+                DoWriteOutcome::Failed(anyhow::anyhow!(e.short()))
+            }
+        }
+    }
+
+    pub fn force_flush_now(&mut self) {
+        self.last_write = Instant::now() - self.write_debounce();
+        self.do_write();
+    }
+
+    /// 从磁盘重载 schema 文件.仅 caller 确认 mtime 已变才调用.
+    pub fn reload_schema_from_disk(&mut self) -> Result<(), String> {
+        let path = match &self.source {
+            SchemaSource::File(p) => p.clone(),
+            SchemaSource::Builtin => return Err("内置 schema 不能重载".into()),
+        };
+        let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        // 必须传 path:仅当扩展名是 .toml 时 parse_schema_with_warnings 才会走 TOML
+        // 分派.无 path 的便捷包装 parse_schema 永远按 JSON 解析,会让 TOML 重载
+        // 退化为 default_schema().详见 plan/schema-json-toml-bug.
+        let new_schema = crate::schema::parse_schema_with_warnings(&raw, Some(&path)).0;
+        self.schema = new_schema;
+        self.state.retain_for_schema(&self.schema);
+        self.schema_mtime = crate::io::read_mtime(&path);
+        self.mark_dirty();
+        Ok(())
+    }
+
+    /// 重建 [`Self::item_views`] 与 [`Self::group_views`],直接由 `schema` 重新计算.
+    /// 公开是为了让测试 / 外部调用在 schema 改动后强制 refresh,避免脏读.
+    /// 正常路径:schema 重载走 `reload_schema_from_disk`,初始化走 `new_with_state`,
+    /// 都不需要显式调用.
+    pub fn refresh_views(&mut self) {
+        self.item_views = compute_item_views(&self.schema);
+        self.group_views = compute_group_views(&self.schema);
+    }
+
+    /// 是否有未保存的修改(auto_save / manual 任一模式都算).
+    /// `apply_external_overrides` 与 UI 上"Reload from disk"按钮都看这个 flag.
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.state.is_dirty() || self.dirty || self.manual_pending
+    }
+
+    /// 把 `overrides` 应用到内存 state(用于反向 reload).
+    /// - `has_unsaved_changes() == false`:直接 reseed state 并返回 true.
+    /// - 本地有未保存编辑:不改 state,返回 false(调用方应排队到
+    ///   `ConfigApp::pending_external_changes`,由用户在状态栏点"
+    ///   Reload from disk" 按钮确认).
+    pub fn apply_external_overrides(
+        &mut self,
+        overrides: &std::collections::HashMap<String, serde_json::Value>,
+    ) -> bool {
+        if self.has_unsaved_changes() {
+            return false;
+        }
+        self.state = AppState::from_schema_with_overrides(&self.schema, overrides);
+        // Reseed 视为"已同步到磁盘",统一清三态避免下次外部变更误判 dirty.
+        self.clear_all_dirty();
+        true
+    }
+
+    pub fn open_output_dialog(&mut self) -> Option<PathBuf> {
+        // ROUND-3a BUG-2:`add_filter` 写死 JSON 会让 schema 声明 `output.format = "toml"`
+        //   时,用户在原生 dialog 切不到 toml,只能键入 toml 名字但 filter 显示的是 JSON
+        //   label — 错位且与 schema intent 不一致.沿用 SCHEMA_FILE_EXTS 的同款思路,
+        //   按 schema 的 output.format 动态选 filter.
+        let format = self
+            .schema
+            .output
+            .as_ref()
+            .map(|o| o.format)
+            .unwrap_or_default();
+        let (filter_name, filter_exts): (&str, &[&str]) = match format {
+            crate::schema::OutputFormat::Toml => ("TOML", &["toml"]),
+            crate::schema::OutputFormat::Json => ("JSON", &["json"]),
+        };
+        let mut dlg = rfd::FileDialog::new().add_filter(filter_name, filter_exts);
+        if let Some(p) = &self.output_path {
+            if let Some(parent) = p.parent() {
+                dlg = dlg.set_directory(parent);
+            }
+            if let Some(name) = p.file_name() {
+                dlg = dlg.set_file_name(name.to_string_lossy().into_owned());
+            }
+        }
+        let path = dlg.save_file()?;
+        // ROUND-3a BUG-4:canonicalize 选中的路径,使后续 `process_watcher_event` 的
+        //   `op == canonical` 匹配能命中(FSEvents 给的是 canonical 形式).
+        //   文件不存在时 canonicalize 失败(用户可能正在新建),退回原路径 —
+        //   这种情况下 watcher 匹配本来就退化到 5s mtime 兜底,不影响功能.
+        let canonical = crate::watcher::canonicalize_path(&path);
+        self.output_path = Some(canonical);
+        self.force_flush_now();
+        Some(path)
+    }
+
+    pub fn reveal_in_finder(&self) -> Result<(), anyhow::Error> {
+        let path = self
+            .output_path
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("未设置 output 路径"))?;
+        crate::io::reveal_in_file_manager(path)
+    }
+
+    pub fn run_action(&mut self, item_key: &str, action_idx: usize) -> Result<(), String> {
+        let path = self
+            .output_path
+            .clone()
+            .ok_or_else(|| "未设置 output 路径".to_string())?;
+        if (self.dirty || self.manual_pending)
+            && let DoWriteOutcome::Failed(_) = self.do_write()
+        {
+            return Err("写入失败".into());
+        }
+        let Some(item) = self.schema.configs.iter().find(|i| i.key == item_key) else {
+            return Err(format!("未找到 item: {item_key}"));
+        };
+        let Some(action) = item.actions.as_ref().and_then(|a| a.get(action_idx)) else {
+            return Err(format!("未找到 action: {item_key}[{action_idx}]"));
+        };
+        let label = action.label.clone();
+        let pending_text =
+            crate::schema::trimmed_or_default(action.pending_text.as_deref(), || {
+                format!("正在执行: {}", action.label)
+            });
+        let pending_bg = parse_color(&crate::schema::trimmed_or_default(
+            action.pending_background.as_deref(),
+            || crate::schema::DEFAULT_PENDING_BACKGROUND.to_string(),
+        ));
+        let success_text =
+            crate::schema::trimmed_or_default(action.success_text.as_deref(), || {
+                format!("已完成: {}", action.label)
+            });
+        let success_bg =
+            crate::schema::trimmed_or_default(action.success_background.as_deref(), || {
+                crate::schema::DEFAULT_SUCCESS_BACKGROUND.to_string()
+            });
+        let origin = format!("action:{}.{}", item_key, label);
+        let cfg = item_action_post_save(action);
+        // 立刻弹 pending toast(浅蓝 Info),"正在执行: <label>".
+        // 由 ConfigApp::run_action 包装层从 self.pending_toast 拿走.
+        self.pending_toast = Some(Toast {
+            text: pending_text,
+            kind: ToastKind::Info,
+            shown_at: Instant::now(),
+            persistent: false,
+            background: pending_bg,
+        });
+        run_post_save_async(
+            cfg,
+            path,
+            self.post_save_tx.clone(),
+            origin,
+            Some(label.clone()),
+            Some(success_text),
+            Some(success_bg),
+        );
+        self.post_save_task_pending = true;
+        Ok(())
+    }
+}
