@@ -1,0 +1,182 @@
+use std::path::PathBuf;
+
+use super::ConfigApp;
+use super::notifications;
+
+use super::{Manifest, ManifestEntry, SCHEMA_FILE_EXTS, ToastKind};
+
+use crate::io::{load_schema_for, save_manifest};
+use crate::schema::expand_tilde;
+
+impl ConfigApp {
+    /// 用户在菜单 / 侧栏点 + 时调用:弹文件选择 → 调 `add_schema_path` 添加 → 保存到 disk.
+    /// 完成后立即激活新的 tab.
+    pub fn add_schema_via_dialog(&mut self) {
+        if self.legacy_mode {
+            notifications::show_toast_error(self, "manifest 模式下才能添加 schema");
+            return;
+        }
+        if !self.manifest.edits_allowed() {
+            notifications::show_toast_error(
+                self,
+                "manifest 已锁定 (lock_edits=true),无法添加 schema",
+            );
+            return;
+        }
+        let path = match rfd::FileDialog::new()
+            .set_title("选择 schema 文件")
+            .add_filter("Schema", SCHEMA_FILE_EXTS)
+            .pick_file()
+        {
+            Some(p) => p,
+            None => return,
+        };
+        self.add_schema_path(path);
+    }
+
+    /// 给定路径添加 schema 到 manifest.
+    ///
+    /// 与 `add_schema_via_dialog` 拆分的目的:把"弹文件选择"这一 native dialog
+    /// 调用与"添加 + 校验 + 写盘"逻辑分离,后者是纯 Rust,可在 integration test
+    /// 里直接调用验证 H-SCHEMA-2 修复(坏 schema 不再被静默添加).
+    ///
+    /// 前置条件:`!self.legacy_mode` 且 `manifest.edits_allowed()`.
+    /// 违反前置时静默 no-op,调用方应先检查或自行处理 toast.
+    pub fn add_schema_path(&mut self, path: PathBuf) {
+        if self.legacy_mode || !self.manifest.edits_allowed() {
+            return;
+        }
+        // 1. 校验能解析 — H-SCHEMA-2 修复:之前 `let _ = load_schema_for(&path)`
+        // 完全丢弃结果,坏 schema(整体 JSON/TOML 反序列化失败 / 路径冲突 /
+        // 文件不可读)会被静默添加进 manifest,等 activate 后 UI 才弹警告,
+        // 用户体验灾难 — 选了坏文件后"成功"提示,但 tab 激活看到 default schema.
+        //
+        // 现在拦截致命警告(Parse / Read / PathConflict).FormatPathMismatch
+        // 是用户故意写的不匹配(output.format vs path 扩展名),继续允许,
+        // UI 路径(`schema_load_warning`)会自己弹软警告.
+        let (_schema, _source, load_warning) = load_schema_for(&path);
+        if let Some(w) = load_warning.as_ref() {
+            use crate::schema::SchemaLoadWarningKind as K;
+            if matches!(w.kind, K::Parse | K::Read | K::PathConflict) {
+                notifications::show_toast_error(
+                    self,
+                    format!(
+                        "schema 加载失败 ({:?}), 已拒绝添加到 manifest: {}",
+                        w.kind, w.detail
+                    ),
+                );
+                return;
+            }
+        }
+        // 2. 派生 id
+        let abs = expand_tilde(&path);
+        let name = abs
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("schema")
+            .to_string();
+        let base_id = Manifest::derive_id(&abs, Some(&name));
+        let id = self.manifest.unique_id(&base_id);
+        let entry = ManifestEntry {
+            id: id.clone(),
+            name: name.clone(),
+            path: abs.clone(),
+            icon: None,
+        };
+        self.manifest.schemas.push(entry);
+        self.manifest.version = crate::schema::MANIFEST_VERSION;
+        // 3. 保存到 disk. 写到"实际加载成功"的路径(读到哪写到哪).
+        let Some(write_path) = self.manifest_loaded_path.clone() else {
+            notifications::show_toast_error(self, "manifest 未加载,无法保存".to_string());
+            return;
+        };
+        match save_manifest(&self.manifest, &write_path) {
+            Ok(()) => notifications::show_toast(
+                self,
+                format!("已添加 schema: {name}"),
+                ToastKind::Success,
+            ),
+            Err(e) => {
+                notifications::show_toast_error(self, format!("保存 manifest 失败:{e}"));
+                // 回滚
+                self.manifest.schemas.pop();
+                return;
+            }
+        }
+        // 4. 激活新 tab
+        self.activate(&id);
+    }
+
+    /// 从 manifest 移除 schema.同时关闭 tab(自动)并写盘.
+    ///
+    /// ROUND-3a UX-1:对应 session 有未保存编辑时,不再静默 close_tab 后丢弃 —
+    ///   把 id push 到 `pending_schema_removals`,由 `modals::render_remove_schema_confirm`
+    ///   弹二次确认.用户点"确认"才调 `confirm_remove_schema_from_manifest` 真正写盘;
+    ///   "取消"则只把 pending 项移除,不动 manifest.
+    ///   legacy 模式只有一个 schema,根本进不了这个路径,无需考虑.
+    pub fn remove_schema_from_manifest(&mut self, id: &str) {
+        if self.legacy_mode {
+            return;
+        }
+        if !self.manifest.edits_allowed() {
+            notifications::show_toast_error(
+                self,
+                "manifest 已锁定 (lock_edits=true),无法移除 schema",
+            );
+            return;
+        }
+        let has_unsaved = self
+            .sessions
+            .get(id)
+            .map(|s| s.has_unsaved_changes())
+            .unwrap_or(false);
+        if has_unsaved && !self.pending_schema_removals.iter().any(|p| p == id) {
+            self.pending_schema_removals.push(id.to_string());
+            return;
+        }
+        // 没有未保存编辑,或者已经在 pending 队列里(重复点击幂等).
+        if has_unsaved {
+            return;
+        }
+        self.do_remove_schema_from_manifest(id);
+    }
+
+    /// 用户在确认弹窗里点了"确认移除"后调用,真正执行 close_tab + retain + save_manifest.
+    /// 与 `remove_schema_from_manifest` 的差异:不再二次弹确认.
+    pub fn confirm_remove_schema_from_manifest(&mut self, id: &str) {
+        self.pending_schema_removals.retain(|p| p != id);
+        if self.legacy_mode || !self.manifest.edits_allowed() {
+            return;
+        }
+        self.do_remove_schema_from_manifest(id);
+    }
+
+    /// 取消 pending schema 移除确认(用户点弹窗的"取消"按钮或 × 关闭).
+    pub fn cancel_remove_schema_from_manifest(&mut self, id: &str) {
+        self.pending_schema_removals.retain(|p| p != id);
+    }
+
+    /// 实际执行 schema 移除:close_tab → retain → save_manifest → toast.
+    /// `remove_schema_from_manifest` 与 `confirm_remove_schema_from_manifest` 共用.
+    fn do_remove_schema_from_manifest(&mut self, id: &str) {
+        if self.open_tabs.contains(id) {
+            self.close_tab(id);
+        }
+        let before = self.manifest.schemas.len();
+        self.manifest.schemas.retain(|e| e.id != id);
+        if self.manifest.schemas.len() == before {
+            notifications::show_toast_error(self, format!("未找到 id={id}"));
+            return;
+        }
+        let Some(write_path) = self.manifest_loaded_path.clone() else {
+            notifications::show_toast_error(self, "manifest 未加载,无法保存".to_string());
+            return;
+        };
+        match save_manifest(&self.manifest, &write_path) {
+            Ok(()) => notifications::show_toast(self, "已从 manifest 移除", ToastKind::Info),
+            Err(e) => {
+                notifications::show_toast_error(self, format!("保存 manifest 失败:{e}"));
+            }
+        }
+    }
+}
