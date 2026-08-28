@@ -7,8 +7,8 @@ use eframe::egui;
 use crate::fonts::FontLoader;
 use crate::io::{
     PostSaveError, PostSaveSummary, SchemaSource, item_action_post_save,
-    load_manifest_with_warning, load_schema_for, load_schema_with_warning, read_output,
-    run_post_save_async, write_output,
+    load_manifest_with_warning, load_schema_for, load_schema_with_warning, run_post_save_async,
+    write_output,
 };
 use crate::schema::{
     ConfigSchema, DividerKind, Manifest, ManifestEntry, ManifestError, ReloadPolicy, SaveMode,
@@ -639,235 +639,6 @@ impl ConfigApp {
         timings.first_flush = t_flush_start.elapsed();
         app.startup_timings = *timings;
         app
-    }
-
-    /// 为一个 session 注册其 schema 文件 + output 文件的 watcher.
-    /// 任何已经 watch 过的路径不会重复注册(我们的 watcher 内部按路径去重).
-    /// 启动期或 reload_schema 后若 output.path 发生变化,应在本方法返回后
-    /// unwatch 旧 output path 再 watch 新 path.
-    pub fn register_session_watchers(&mut self, id: &str) {
-        let Some(session) = self.sessions.get(id) else {
-            return;
-        };
-        // schema 路径:只要来自 File 源就 watch.
-        if let SchemaSource::File(p) = &session.source {
-            let _ = self.watcher.watch(p, WatchTarget::Schema);
-        }
-        // output 路径:仅当 reload_policy = OnChange 才 watch.
-        let policy = session
-            .schema
-            .output
-            .as_ref()
-            .map(|o| o.reload_policy)
-            .unwrap_or_default();
-        if matches!(policy, ReloadPolicy::OnChange)
-            && let Some(p) = &session.output_path
-        {
-            let _ = self.watcher.watch(p, WatchTarget::Output);
-        }
-    }
-
-    /// 处理一个 watcher 事件.返回 true 表示事件被路由到对应 session;
-    /// false 表示没有匹配的 session(此时事件被静默丢弃).
-    ///
-    /// - `SchemaChanged`:本版本仍走 mtime 兜底(`check_schema_reload_all_sessions`),
-    ///   notify 只负责"提前提示",不直接 reapplies schema(避免与兜底竞争).
-    /// - `OutputChanged`:找到匹配 output_path 的 session,根据 dirty 状态
-    ///   决定 reseed 还是排队到 `pending_external_changes`.
-    pub fn process_watcher_event(&mut self, ev: &WatcherEvent) -> bool {
-        match ev {
-            WatcherEvent::SchemaChanged(_p) => {
-                // 留给 check_schema_reload_all_sessions 的兜底 mtime 比对统一做 reload.
-                // 这避免了"事件来了先 reload,马上又被兜底 reload 一次"的双重写盘.
-                true
-            }
-            WatcherEvent::OutputChanged(p) => {
-                // `watch()` 注册时已 canonicalize 并存进 `watcher.watched`,
-                // 这里同样先 canonicalize 一次;不再做 `op == &canonical || op == p` 的双向探测
-                // (测试已验证 `notify` 在 macOS 给的路径就是注册时的 canonical 形式)。
-                let canonical = p.canonicalize().unwrap_or_else(|_| p.clone());
-                let target_id = self
-                    .sessions
-                    .iter()
-                    .find_map(|(id, s)| match &s.output_path {
-                        Some(op) if op.as_path() == canonical.as_path() => Some(id.clone()),
-                        _ => None,
-                    });
-                let Some(id) = target_id else {
-                    crate::info!(
-                        "watcher: 收到 output 事件,但没有任何 session 注册 {} (canonical={})",
-                        p.display(),
-                        canonical.display(),
-                    );
-                    return false;
-                };
-                // session 可能中途被关闭;取 schema 需要 borrow,与读盘分两次,避免借用冲突.
-                let schema_clone = self.sessions.get(&id).map(|s| s.schema.clone());
-                let Some(schema_ref) = schema_clone.as_ref() else {
-                    return false;
-                };
-                // ---- BUG1 修复:自我写盘识别 ----
-                // 我们自己写盘后会立刻触发 notify,这个事件不能当作"外部修改"处理.
-                // 否则:用户拖动 DragValue → state.dirty=true(在 mark_dirty 清 dirty 之前
-                // 帧处理 watcher 事件)→ has_unsaved_changes() 返回 true → 误报 toast.
-                // 解决:do_write 成功后会把 session.output_mtime 更新为新 mtime;
-                // watcher 事件到达时如果磁盘 mtime 与 session.output_mtime 一致,说明是
-                // 自己刚写盘触发的,直接跳过 apply_external_overrides 即可.
-                //
-                // ---- BUG2 修复:write_in_progress 检查 ----
-                // x86 Mac 上 FSEvents 推送 DataWrite 事件经常比 mpsc(后台写盘结果)更早
-                // 到达 UI 线程. 此时 session.output_mtime 还是 spawn 前的旧值,cur_mtime
-                // 是磁盘新值, mtime 一致判断失败 → 进入 dirty 分支 → 错误弹出
-                // "Reload from disk" 按钮. 解决:在 spawn_write_job() 设置
-                // write_in_progress=true 后,任何 OutputChanged 事件都视为自写,
-                // 等 poll_write_results 回来再统一更新 output_mtime. 这个窗口覆盖
-                // fs::write 中、 fs::write 完成但 read_mtime 未到、 mpsc 未到达 UI
-                // 三个阶段, 比 mtime 一致判断更早且更可靠.
-                //
-                // 两阶段自写识别都是 immutable borrow, 后续 mut borrow(apply /
-                // reseed)才能编译过.
-                let (cur_mtime, prev_mtime, write_in_progress, last_write_elapsed) = {
-                    let s = self
-                        .sessions
-                        .get(&id)
-                        .expect("target_id 已确认存在, session 不应消失");
-                    (
-                        crate::io::read_mtime(&canonical),
-                        s.output_mtime,
-                        s.write_in_progress,
-                        s.last_write.elapsed(),
-                    )
-                };
-                // ---- H-W-9 修复:`write_in_progress` 与 mtime 相等 都加最近写盘时长保护 ----
-                //
-                // 旧的"自写识别 1"(mtime 相等)与"自写识别 2"(`write_in_progress=true`)
-                // 都没有时间窗,导致两类静默丢外部修改:
-                // 1. 慢 spawn_write 期间(> 30s)的外部修改 — `write_in_progress` 一律吞掉.
-                // 2. 写盘刚完成不久,外部在同一秒内再次写盘(APFS / FAT32 mtime 精度退化,
-                //    或 macOS 上两次写盘巧合在同一秒),mtime 相等把外部也吞掉.
-                //
-                // 修复:`WRITE_IN_PROGRESS_GRACE` / `MTIME_EQUAL_GRACE` 两个常量卡死
-                // 自写识别的有效期,超过时间窗的事件不再被默认跳过,而是走正常
-                // `apply_external_overrides` 路径 — 可能 roundtrip 一次用户编辑.
-                let mtime_match_recent = cur_mtime.is_some()
-                    && prev_mtime == cur_mtime
-                    && last_write_elapsed < MTIME_EQUAL_GRACE;
-                let write_in_progress_recent =
-                    write_in_progress && last_write_elapsed < WRITE_IN_PROGRESS_GRACE;
-                if mtime_match_recent {
-                    // 自写识别 1(mtime 相等 + 最近写盘):do_write 已成功 + output_mtime
-                    // 已被 poll 更新 + 与磁盘 mtime 匹配 + 在最近写盘窗口内.把 mtime 同步
-                    // 到 cur_mtime 防止兜底轮询重复处理.
-                    if let Some(s) = self.sessions.get_mut(&id) {
-                        s.output_mtime = cur_mtime;
-                    }
-                    return true;
-                }
-                if write_in_progress_recent {
-                    // 自写识别 2(write_in_progress + 在最近写盘窗口):Configen 自己刚启动
-                    // 的写盘. 不需要现在更新 cur_mtime, 因为兜底轮询比较的是 session.output_mtime
-                    crate::info!(
-                        "watcher: 跳过 write_in_progress 中的 output 事件 \
-                         (id={}, path={}, elapsed={:?})",
-                        id,
-                        canonical.display(),
-                        last_write_elapsed
-                    );
-                    return true;
-                }
-                // H-W-9 兜底保护 — 异常超长 write_in_progress:
-                //   write_in_progress=true 但 elapsed 已超 GRACE,几乎肯定是被卡了
-                //   (panic / 资源耗尽 / 极端磁盘慢). 记 warning 并把事件当外部处理:
-                //   让用户继续编辑 output 文件时,UI 端能看到 dirty toast 与 reload 选项,
-                //   而不是无限期静默.
-                if write_in_progress {
-                    crate::info!(
-                        "watcher: write_in_progress=true 但 elapsed={:?} 已超 GRACE,\
-                         本事件按外部修改处理 (id={}, path={}). \
-                         后台写盘可能已被阻塞.",
-                        last_write_elapsed,
-                        id,
-                        canonical.display(),
-                    );
-                }
-                // 读磁盘失败:之前静默返回 false,改为至少留一行诊断,
-                // 便于上线后排查 atomic save 风暴 / 权限问题。
-                // ROUND-3a BUG-1:`OutputFormat::default()` 会让 TOML output schema
-                //   的外部 reload 永远走 JSON 解析 → 失败 → 静默丢弃,用户看到的
-                //   "Reload from disk" 功能对 TOML 文件永远失效.改成读取 schema 自己的
-                //   `output.format`,与兄弟函数 `accept_external_output_for` 行为一致.
-                let output_format = schema_ref
-                    .output
-                    .as_ref()
-                    .map(|o| o.format)
-                    .unwrap_or_default();
-                let overrides = match read_output(&canonical, schema_ref, output_format) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        crate::info!(
-                            "watcher: 读 output {} 失败:{e}(已丢弃本次外部变更事件)",
-                            canonical.display()
-                        );
-                        return false;
-                    }
-                };
-                // dirty guard:让 schema-session 决定能否 reseed
-                let Some(session) = self.sessions.get_mut(&id) else {
-                    return false;
-                };
-                if session.apply_external_overrides(&overrides) {
-                    // reseed 成功 → 把 mtime 同步更新到当前值,避免下次 notify 重复触发.
-                    session.output_mtime = cur_mtime;
-                    true
-                } else {
-                    self.pending_external_changes.insert(id.clone(), canonical);
-                    // 直接覆盖而非 show_toast():output 变更通知需要抢在 persistent 错误 toast 之上展示,
-                    // 避免用户漏掉 schema 反向 reload.
-                    self.toast = Some(crate::app::Toast {
-                        text: "output 被外部修改,本地编辑待确认".into(),
-                        kind: crate::app::ToastKind::Info,
-                        persistent: false,
-                        background: None,
-                        shown_at: Instant::now(),
-                    });
-                    true
-                }
-            }
-        }
-    }
-
-    /// 用户在状态栏点 "Reload from disk" 时调用.把 `id` 对应的 pending change
-    /// 强制应用到 state.无 pending 时返回 false.
-    pub fn accept_external_output_for(&mut self, id: &str) -> bool {
-        let Some(path) = self.pending_external_changes.remove(id) else {
-            return false;
-        };
-        let Some(session) = self.sessions.get_mut(id) else {
-            return false;
-        };
-        let overrides = match read_output(
-            &path,
-            &session.schema,
-            session
-                .schema
-                .output
-                .as_ref()
-                .map(|o| o.format)
-                .unwrap_or_default(),
-        ) {
-            Ok(m) => m,
-            Err(_) => return false,
-        };
-        // 强制 reseed(忽略 dirty)。统一清三态,避免下一次外部变更误判 dirty.
-        session.state = AppState::from_schema_with_overrides(&session.schema, &overrides);
-        session.clear_all_dirty();
-        // 顺手修复:重算 dark_theme + 让 ui() 下帧重 apply.
-        if self.active.as_deref() == Some(id) {
-            self.dark_theme =
-                crate::schema::theme_is_dark_with_manifest(Some(&self.manifest), &session.schema);
-            self.theme_applied = false;
-        }
-        true
     }
 
     /// schema 重载后,由 caller 主动通知 app 重新评估窗口尺寸 / 主题 / output watcher.
@@ -1639,20 +1410,6 @@ impl ConfigApp {
             .values()
             .any(|s| s.schema_load_warning.is_some())
     }
-    /// 每帧把 WatcherHub 累计的事件取出,按 type 分发到对应 session.
-    /// - `OutputChanged`:经 [`Self::process_watcher_event`] 走 dirty 守护 / reseed.
-    /// - `SchemaChanged`:暂不直接 reload schema,留给
-    ///   [`Self::check_schema_reload_all_sessions`] 的 5s mtime 兜底统一处理;
-    ///   避免"事件先 reload → 兜底又 reload"的双重写盘.
-    fn drain_and_process_watcher_events(&mut self) {
-        let events = self.watcher.drain();
-        if events.is_empty() {
-            return;
-        }
-        for ev in events {
-            self.process_watcher_event(&ev);
-        }
-    }
 
     /// 跨 sessions 调用 [`SchemaSession::poll_write_results`].
     /// auto-save 成功的反馈通过 `last_save_at` 反映到状态栏;失败(后台 panic /
@@ -1886,3 +1643,4 @@ mod status_bar;
 mod tab_bar;
 mod tabs;
 mod viewport;
+mod watcher_dispatch;
