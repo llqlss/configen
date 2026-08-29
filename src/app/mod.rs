@@ -1,4 +1,3 @@
-use crate::info;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -10,9 +9,8 @@ use crate::io::{
     run_post_save_async, write_output,
 };
 use crate::schema::{
-    ConfigSchema, DividerKind, Manifest, ManifestEntry, ManifestError, ReloadPolicy, SaveMode,
-    SchemaId, SchemaLoadWarning, SectionKind, effective_auto_save_interval_ms, expand_tilde,
-    parse_color,
+    ConfigSchema, Manifest, ManifestEntry, ManifestError, ReloadPolicy, SaveMode, SchemaId,
+    SchemaLoadWarning, effective_auto_save_interval_ms, expand_tilde, parse_color,
 };
 use crate::telemetry::StartupTimings;
 use crate::watcher::{WatchTarget, WatcherEvent, WatcherHub};
@@ -107,7 +105,6 @@ fn parse_spacing_scale(raw: Option<&str>) -> Option<SpacingScale> {
 }
 
 use crate::state::{AppState, UndoStack};
-use crate::ui::{render_group, render_horizontal_separator, render_item};
 
 /// 顶层 toast 屏幕停留时长(常驻错误 toast 由 `persistent=true` 单独标记,不受此限制).
 pub const TOAST_DURATION: Duration = Duration::from_secs(3);
@@ -601,255 +598,6 @@ impl eframe::App for ConfigApp {
 }
 
 impl ConfigApp {
-    /// 渲染当前 active session 的中央面板内容;多 session 中,菜单只显示 active session 操作.
-    /// 渲染当前 active session 的中央面板内容.
-    /// 注意:不能持有 &mut SchemaSession 横跨 ui callback,因为 callback 内需要再 &mut self.
-    /// 这里用 active_session_id 先快照,callback 内重新 get_mut.
-    fn render_active_form(&mut self, ui: &mut egui::Ui) {
-        let active_id = self.active.clone();
-        let Some(id) = active_id else {
-            ui.vertical_centered(|ui| {
-                ui.add_space(40.0);
-                if self.manifest.schemas.is_empty() {
-                    // 真正没有 schema entry:提示用户怎么添加.
-                    ui.heading("manifest 为空");
-                    ui.add_space(8.0);
-                    if self.manifest.edits_allowed() {
-                        ui.label("点击左侧 \"+\" 按钮，选择一个 schema.json 添加到 manifest。");
-                    } else {
-                        ui.label("manifest 已锁定（lock_edits=true），无法在软件内添加 schema。");
-                        ui.label("请直接编辑 ~/configen/manifest.json 添加 schema。");
-                    }
-                } else {
-                    // manifest 还有 entry，只是用户把所有 tab 都关了,引导去侧边栏.
-                    ui.heading("当前没有打开的 tab");
-                    ui.add_space(8.0);
-                    ui.label("点击左侧已配置的 schema 即可激活。关闭 tab 不会从 manifest 中移除。");
-                }
-            });
-            return;
-        };
-        if !self.sessions.contains_key(&id) {
-            ui.vertical_centered(|ui| {
-                ui.add_space(40.0);
-                ui.label("session 还未实例化（懒加载中...）");
-            });
-            return;
-        }
-        // 一次性快照:把同一帧内所需的所有只读 session 字段(包括 ui hide 三态)
-        // 收集到一个 tuple,避免 4 次 self.active_or_legacy_session() 重复查询。
-        let (
-            source_label,
-            output_text,
-            output_set,
-            hide_schema_path,
-            hide_output_path,
-            hide_show_in_finder_button,
-        ) = {
-            let s = self.sessions.get(&id).expect("checked above");
-            let source_label = s.source.label();
-            (
-                source_label,
-                match &s.output_path {
-                    Some(p) => format!("output: {}", p.display()),
-                    None => "output: (未设置)".to_string(),
-                },
-                s.output_path.is_some(),
-                crate::schema::ui_hide_with_manifest(Some(&self.manifest), &s.schema, |u| {
-                    u.hide_schema_path
-                }),
-                crate::schema::ui_hide_with_manifest(Some(&self.manifest), &s.schema, |u| {
-                    u.hide_output_path
-                }),
-                crate::schema::ui_hide_with_manifest(Some(&self.manifest), &s.schema, |u| {
-                    u.hide_show_in_finder_button
-                }),
-            )
-        };
-
-        if !hide_schema_path {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(source_label).weak());
-            });
-        }
-        if !hide_output_path || !hide_show_in_finder_button {
-            ui.horizontal(|ui| {
-                if !hide_output_path {
-                    ui.label(egui::RichText::new(output_text).weak());
-                }
-                if !hide_show_in_finder_button {
-                    let reveal_btn =
-                        ui.add_enabled(output_set, egui::Button::new("Show in Finder"));
-                    if reveal_btn.clicked() {
-                        self.reveal_in_finder();
-                    }
-                    if !output_set {
-                        reveal_btn.on_disabled_hover_text("请通过 File → Open 菜单项选择");
-                    }
-                }
-            });
-        }
-
-        // 配置项区:再次拿 mut borrow,在 callback 内调用 ui.
-        // 直接 iter configs.items(),无需先 collect 到 Vec(原版 collect 是为绕过
-        // render_item callback 持有 mut borrow 时再次 self.sessions.get_mut 的假冲突,
-        // 但 iter 本就是不可变借用,直接拿来迭代即可).
-        //
-        // 渲染顺序:
-        //   1) 顶层 `configs` 中 `group == None` 的项,按文件顺序渲染
-        //   2) 顶层 `groups`(按数组顺序)用 render_group 渲染,组内 items 由它自己迭代
-        //   3) 顶层 `configs` 中 `group == Some(_)` 的项会被去重:已在任何 group.items
-        //      出现过的 key 不再单独渲染,避免重复.
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            let s_ref: &mut SchemaSession = self.sessions.get_mut(&id).expect("checked above");
-            let total = s_ref.schema.configs.len()
-                + s_ref.schema.groups.as_ref().map(|g| g.len()).unwrap_or(0);
-            if total == 0 {
-                ui.weak("暂无配置项");
-            } else {
-                // source-order 渲染:parse 阶段从 raw 文本扫描顶层 configs /
-                // groups 的相对出现顺序,渲染按此顺序交错.仅当 `section_order`
-                // 被设置(从 raw 文件解析得到)时走新路径;`None` 时走既有
-                // legacy 3 阶段(原代码逐位搬过来),保证 default_schema() 与
-                // 程序构造的 schema 行为不变.
-                if let Some(section_order) = s_ref.schema.section_order.as_ref() {
-                    for sec in section_order {
-                        match sec {
-                            SectionKind::Config(key) => {
-                                let Some(item) =
-                                    s_ref.schema.configs.iter().find(|i| i.key == *key)
-                                else {
-                                    info!("section_order 跳过缺失的顶层 config:key={key}");
-                                    continue;
-                                };
-                                // 顶层 configs 中 group=Some 但 key 不在 group.items
-                                // 的项(orphan)在 source 位置渲染;同 key 已在
-                                // group.items 内的项在 parse 阶段已被 dedup,不会
-                                // 出现在 section_order 中.
-                                render_item(
-                                    ui,
-                                    &mut s_ref.state,
-                                    &mut s_ref.undo_stack,
-                                    item,
-                                    self.label_color_fallback,
-                                    s_ref.item_views.get(&item.key),
-                                );
-                                // ROUND-4 PERF-4:内联判断,省一次 fn call + matches!.
-                                if matches!(item.divider_kind(), Some(DividerKind::Below)) {
-                                    render_horizontal_separator(ui, item);
-                                }
-                            }
-                            SectionKind::Group(key) => {
-                                let Some(g) = s_ref
-                                    .schema
-                                    .groups
-                                    .as_ref()
-                                    .and_then(|gs| gs.iter().find(|g| g.key == *key))
-                                else {
-                                    info!("section_order 跳过缺失的 group:key={key}");
-                                    continue;
-                                };
-                                render_group(
-                                    ui,
-                                    &mut s_ref.state,
-                                    &mut s_ref.undo_stack,
-                                    g,
-                                    &s_ref.item_views,
-                                    self.label_color_fallback,
-                                    s_ref.group_views.get(&g.key),
-                                );
-                            }
-                        }
-                    }
-                } else {
-                    // Legacy 3 阶段:从 v0.5.0 行为逐位搬过来,作为 fallback.
-                    // 仅在 section_order 为 None(default_schema / 程序构造 /
-                    // raw 解析失败)时执行.
-
-                    // 收集所有 group.items 已包含的 key,用于顶层 configs 去重.
-                    let grouped_keys: std::collections::HashSet<&str> = s_ref
-                        .schema
-                        .groups
-                        .as_ref()
-                        .map(|gs| {
-                            gs.iter()
-                                .flat_map(|g| g.items.iter().map(|i| i.key.as_str()))
-                                .collect()
-                        })
-                        .unwrap_or_default();
-
-                    // 1) 顶层 configs 中无 group 归属的项
-                    for item in s_ref.schema.configs.iter().filter(|i| i.group.is_none()) {
-                        render_item(
-                            ui,
-                            &mut s_ref.state,
-                            &mut s_ref.undo_stack,
-                            item,
-                            self.label_color_fallback,
-                            s_ref.item_views.get(&item.key),
-                        );
-                        // ROUND-4 PERF-4:内联判断,省一次 fn call + matches!.
-                        if matches!(item.divider_kind(), Some(DividerKind::Below)) {
-                            render_horizontal_separator(ui, item);
-                        }
-                    }
-
-                    // 2) groups(按数组顺序)
-                    if let Some(groups) = s_ref.schema.groups.as_ref() {
-                        for g in groups {
-                            render_group(
-                                ui,
-                                &mut s_ref.state,
-                                &mut s_ref.undo_stack,
-                                g,
-                                &s_ref.item_views,
-                                self.label_color_fallback,
-                                s_ref.group_views.get(&g.key),
-                            );
-                        }
-                    }
-
-                    // 3) 顶层 configs 中带 group 字段但未在任何 group.items 出现的项:
-                    //    作为该 group 的"末尾补充项"渲染,保持 schema 文件声明顺序.
-                    //    当前实现仅按文件顺序追加到所有 group 之后;若用户用 group 字段
-                    //    想精确控制位置,推荐把项直接放进 group.items.
-                    let orphan_grouped: Vec<&crate::schema::ConfigItem> = s_ref
-                        .schema
-                        .configs
-                        .iter()
-                        .filter(|i| i.group.is_some())
-                        .filter(|i| !grouped_keys.contains(i.key.as_str()))
-                        .collect();
-                    for item in orphan_grouped {
-                        // 用一个"无容器"的标记渲染(调用方不会复用 orphan 的样式,但
-                        // item 自身的 preset/style 仍生效).
-                        render_item(
-                            ui,
-                            &mut s_ref.state,
-                            &mut s_ref.undo_stack,
-                            item,
-                            self.label_color_fallback,
-                            s_ref.item_views.get(&item.key),
-                        );
-                        // ROUND-4 PERF-4:内联判断,省一次 fn call + matches!.
-                        if matches!(item.divider_kind(), Some(DividerKind::Below)) {
-                            render_horizontal_separator(ui, item);
-                        }
-                    }
-                }
-            }
-            if s_ref.state.is_dirty() {
-                s_ref.mark_dirty();
-                s_ref.state.clear_dirty();
-            }
-        });
-    }
-    fn any_schema_load_warning(&self) -> bool {
-        self.sessions
-            .values()
-            .any(|s| s.schema_load_warning.is_some())
-    }
-
     /// 应用 dark_theme 到 ctx 的 visuals.幂等(只在 theme_applied=false 时真正调用 set_visuals).
     fn apply_theme(&mut self, ctx: &egui::Context) {
         if self.theme_applied {
@@ -867,6 +615,7 @@ impl ConfigApp {
 mod actions;
 mod boot;
 mod commands;
+mod form;
 mod keyboard;
 mod manifest_ops;
 mod menu;
