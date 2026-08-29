@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 // 内部模块 — 见各子文件.重新导出保持 `use configen::schema::XXX` 路径不变.
+pub mod config_item;
 pub mod font;
 pub mod format;
 pub mod manifest;
@@ -17,6 +18,11 @@ pub mod spacing;
 pub mod style;
 pub mod theme;
 pub mod validate;
+pub mod view;
+// 把 ConfigItem 相关 enum (AccentPosition / Emphasis / AlignKind / ...) 提到 schema 顶层,
+// 保持 `crate::schema::AccentPosition` 路径不变 — 见 config_item/enums.rs 注释.
+// 把 schema → view 的纯函数也提到 schema 顶层,保持 `crate::schema::compute_item_views` 路径不变.
+pub use config_item::enums::*;
 pub use font::*;
 pub use format::*;
 pub use manifest::*;
@@ -27,53 +33,7 @@ pub use show_when::*;
 pub use style::*;
 pub use theme::*;
 pub use validate::*;
-
-/// 给 `ConfigItem` / `ConfigGroup` 生成 `Option<Color32>` getter:
-/// `self.<field>.as_deref().and_then(parse_color)`.所有 7 个 `_color_value`
-/// 函数(以及未来同类字段)都用它替代,避免一个字段配一个手写 getter.
-///
-/// 调用方传字段名和"对外方法名(已带 _value 后缀)";macro 只拼接实现体,
-/// 避开 stable Rust 不支持 `paste!` 的限制.
-macro_rules! impl_color_value_getter {
-    ($($field:ident => $method:ident),+ $(,)?) => {
-        $(
-            #[doc = concat!("解析 `", stringify!($field), "` 字段为 Color32.")]
-            pub fn $method(&self) -> Option<egui::Color32> {
-                self.$field.as_deref().and_then(parse_color)
-            }
-        )+
-    };
-}
-
-/// 给 `ConfigItem` / `ConfigGroup` 生成 `with_<method>(value) -> Self`
-/// 链式 setter,目标字段是 `Option<T>` 且 `T: Into<String>`.
-/// 调用方传字段名与"对外方法名(已带 with_ 前缀)"(macro 展开稳定,
-/// 不依赖 stable Rust 暂未支持的 `[< >]` fragment).
-macro_rules! impl_with_option_string {
-    ($($field:ident => $method:ident),+ $(,)?) => {
-        $(
-            #[doc = concat!("设置 ", stringify!($field), "(链式).")]
-            pub fn $method(mut self, value: impl Into<String>) -> Self {
-                self.$field = Some(value.into());
-                self
-            }
-        )+
-    };
-}
-
-/// 给 `ConfigItem` 生成 `with_<method>(value: f32) -> Self` 链式 setter,
-/// 目标字段是 `Option<f32>`.
-macro_rules! impl_with_option_f32 {
-    ($($field:ident => $method:ident),+ $(,)?) => {
-        $(
-            #[doc = concat!("设置 ", stringify!($field), "(链式,f32).")]
-            pub fn $method(mut self, value: f32) -> Self {
-                self.$field = Some(value);
-                self
-            }
-        )+
-    };
-}
+pub use view::*;
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -331,216 +291,6 @@ pub struct ConfigItem {
     pub actions_align: Option<String>,
 }
 
-impl ConfigItem {
-    /// 创建一个新 ConfigItem(options=None, multiline_rows=None, size=None, color=None,
-    /// text_width=None, actions=None)
-    /// 默认单行;设 `multiline_rows=Some(N>0)` 切到多行.
-    /// 字段旁的命令按钮不在 `new` 里设置,通过 `with_actions` 链式追加.
-    pub fn new(
-        key: impl Into<String>,
-        label: impl Into<String>,
-        r#type: ConfigType,
-        default: serde_json::Value,
-    ) -> Self {
-        Self {
-            key: key.into(),
-            label: label.into(),
-            r#type,
-            default,
-            options: None,
-            option_values: None,
-            size: None,
-            color: None,
-            text_width: None,
-            multiline_rows: None,
-            actions: None,
-            emphasis: None,
-            accent: None,
-            accent_width: None,
-            accent_position: None,
-            background: None,
-            hover_background: None,
-            hover_border_color: None,
-            border_color: None,
-            border_width: None,
-            radius: None,
-            padding: None,
-            margin: None,
-            align: None,
-            width: None,
-            preset: None,
-            tooltip: None,
-            disabled: false,
-            hidden: false,
-            group: None,
-            description: None,
-            prefix: None,
-            suffix: None,
-            divider: None,
-            min: None,
-            max: None,
-            step: None,
-            format: None,
-            number_widget: None,
-            show_when: None,
-            placeholder: None,
-            pattern: None,
-            choices_style: None,
-            multiline_label: false,
-            // ---- 二级样式扩展(均为 None,保持未配置就完全不应用) ----
-            description_color: None,
-            description_size: None,
-            prefix_color: None,
-            prefix_size: None,
-            suffix_color: None,
-            suffix_size: None,
-            divider_style: None,
-            divider_width: None,
-            divider_color: None,
-            actions_align: None,
-        }
-    }
-
-    // ============ 链式 setter ============
-    // 25 个 `Option<String>` 字段统一生成:
-    impl_with_option_string!(
-        color => with_color,
-        actions_align => with_actions_align,
-        description_color => with_description_color,
-        prefix_color => with_prefix_color,
-        suffix_color => with_suffix_color,
-        emphasis => with_emphasis,
-        accent => with_accent,
-        hover_background => with_hover_background,
-        hover_border_color => with_hover_border_color,
-        background => with_background,
-        border_color => with_border_color,
-        align => with_align,
-        width => with_width,
-        preset => with_preset,
-        tooltip => with_tooltip,
-        group => with_group,
-        description => with_description,
-        prefix => with_prefix,
-        suffix => with_suffix,
-        divider_style => with_divider_style,
-        divider_color => with_divider_color,
-        format => with_format,
-        number_widget => with_number_widget,
-        placeholder => with_placeholder,
-        pattern => with_pattern,
-        choices_style => with_choices_style,
-    );
-
-    // 9 个 `Option<f32>` 字段统一生成:
-    impl_with_option_f32!(
-        size => with_size,
-        text_width => with_text_width,
-        description_size => with_description_size,
-        prefix_size => with_prefix_size,
-        suffix_size => with_suffix_size,
-        accent_width => with_accent_width,
-        border_width => with_border_width,
-        radius => with_radius,
-        divider_width => with_divider_width,
-    );
-
-    // ============ 特殊形态 setter(保留手写) ============
-
-    /// 设置 string_enum 的 options(链式)
-    pub fn with_options(mut self, options: Vec<String>) -> Self {
-        self.options = Some(options);
-        self
-    }
-
-    /// 设置 string_enum 的 option_values 映射(链式).
-    /// 调用方需保证 keys == options(由 [`validate_string_enum`] 在解析阶段校验).
-    pub fn with_option_values(mut self, m: BTreeMap<String, serde_json::Value>) -> Self {
-        self.option_values = Some(m);
-        self
-    }
-
-    /// 设置多行 TextEdit 的行数(链式).
-    /// - rows == 0:单行(等同于 None)
-    /// - rows > 0:多行,默认显示 rows 行
-    pub fn with_multiline_rows(mut self, rows: u32) -> Self {
-        self.multiline_rows = Some(rows);
-        self
-    }
-
-    /// 设置字段旁的命令按钮(链式).空 Vec 等同于不配置.
-    pub fn with_actions(mut self, actions: Vec<ItemAction>) -> Self {
-        self.actions = if actions.is_empty() {
-            None
-        } else {
-            Some(actions)
-        };
-        self
-    }
-
-    /// 设置行色条位置(`left` / `right` / `top` / `bottom`).链式.
-    pub fn with_accent_position(mut self, position: AccentPosition) -> Self {
-        self.accent_position = Some(position);
-        self
-    }
-
-    /// 设置 show_when 条件.链式.见 [`ConfigItem::show_when`].
-    pub fn with_show_when(mut self, spec: crate::schema::ShowWhenSpec) -> Self {
-        self.show_when = Some(spec);
-        self
-    }
-
-    /// 设置 divider 位置.链式.
-    pub fn with_divider(mut self, divider: DividerKind) -> Self {
-        self.divider = Some(divider);
-        self
-    }
-
-    /// 设置行内边距 [left, right, top, bottom].链式.
-    pub fn with_padding(mut self, padding: [i8; 4]) -> Self {
-        self.padding = Some(padding);
-        self
-    }
-
-    /// 设置行外边距 [top, bottom].链式.
-    pub fn with_margin(mut self, margin: [i8; 2]) -> Self {
-        self.margin = Some(margin);
-        self
-    }
-
-    /// 设置数字字段最小值.链式.
-    pub fn with_min(mut self, min: f64) -> Self {
-        self.min = Some(min);
-        self
-    }
-    /// 设置数字字段最大值.链式.
-    pub fn with_max(mut self, max: f64) -> Self {
-        self.max = Some(max);
-        self
-    }
-    /// 设置数字字段步长.链式.
-    pub fn with_step(mut self, step: f64) -> Self {
-        self.step = Some(step);
-        self
-    }
-
-    /// 设置 disabled 标志.链式.
-    pub fn with_disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-    /// 设置 hidden 标志.链式.
-    pub fn with_hidden(mut self, hidden: bool) -> Self {
-        self.hidden = hidden;
-        self
-    }
-    /// 设置 label 多行模式.链式.
-    pub fn with_multiline_label(mut self, multiline: bool) -> Self {
-        self.multiline_label = multiline;
-        self
-    }
-}
-
 /// 字段旁的命令按钮.
 ///
 /// - `label`:按钮显示文字(必填;trim 后空字符串会被 validate 过滤)
@@ -736,20 +486,52 @@ impl ConfigGroup {
         self
     }
 
-    impl_with_option_string!(
-        empty_message => with_empty_message,
-        description => with_description,
-        background => with_background,
-        border_color => with_border_color,
-        preset => with_preset,
-        accent => with_accent,
-    );
+    /// 设置空状态展示文本.
+    pub fn with_empty_message(mut self, value: impl Into<String>) -> Self {
+        self.empty_message = Some(value.into());
+        self
+    }
+    /// 设置容器说明文字.
+    pub fn with_description(mut self, value: impl Into<String>) -> Self {
+        self.description = Some(value.into());
+        self
+    }
+    /// 设置容器背景色.
+    pub fn with_background(mut self, value: impl Into<String>) -> Self {
+        self.background = Some(value.into());
+        self
+    }
+    /// 设置容器边框色.
+    pub fn with_border_color(mut self, value: impl Into<String>) -> Self {
+        self.border_color = Some(value.into());
+        self
+    }
+    /// 设置样式预设 (card/flat/...).
+    pub fn with_preset(mut self, value: impl Into<String>) -> Self {
+        self.preset = Some(value.into());
+        self
+    }
+    /// 设置左侧色条颜色.
+    pub fn with_accent(mut self, value: impl Into<String>) -> Self {
+        self.accent = Some(value.into());
+        self
+    }
 
-    impl_with_option_f32!(
-        border_width => with_border_width,
-        radius => with_radius,
-        accent_width => with_accent_width,
-    );
+    /// 设置容器边框宽度.
+    pub fn with_border_width(mut self, value: f32) -> Self {
+        self.border_width = Some(value);
+        self
+    }
+    /// 设置容器圆角半径.
+    pub fn with_radius(mut self, value: f32) -> Self {
+        self.radius = Some(value);
+        self
+    }
+    /// 设置左侧色条宽度.
+    pub fn with_accent_width(mut self, value: f32) -> Self {
+        self.accent_width = Some(value);
+        self
+    }
 
     /// 设置容器 padding.链式.
     pub fn with_padding(mut self, padding: [i8; 4]) -> Self {
@@ -766,7 +548,10 @@ impl ConfigGroup {
     pub fn background_color(&self) -> Option<egui::Color32> {
         self.background.as_deref().and_then(parse_color)
     }
-    impl_color_value_getter!(border_color => border_color_value);
+    /// 解析 border_color 字段为 Color32.
+    pub fn border_color_value(&self) -> Option<egui::Color32> {
+        self.border_color.as_deref().and_then(parse_color)
+    }
     pub fn accent_color(&self) -> Option<egui::Color32> {
         self.accent.as_deref().and_then(parse_color)
     }
@@ -1783,567 +1568,6 @@ pub fn effective_auto_save_interval_ms(o: &OutputConfig) -> u64 {
     )
 }
 
-impl ConfigItem {
-    /// 返回 label 字号,与其他展示属性保持统一的访问方式.
-    pub fn label_font_size(&self) -> Option<f32> {
-        self.size
-    }
-
-    /// 解析后的实际多行模式:multiline_rows > 0 时才算多行
-    /// 0 和 None 都是单行
-    pub fn effective_multiline(&self) -> bool {
-        self.multiline_rows.map(|n| n > 0).unwrap_or(false)
-    }
-
-    /// 解析后的实际行数:仅在多行时调用;0 在调用方已被过滤,所以这里直接 unwrap
-    pub fn effective_multiline_rows(&self) -> u32 {
-        // 调用方保证 effective_multiline() == true,所以这里 unwrap_or 是安全的
-        self.multiline_rows.filter(|&n| n > 0).unwrap_or(1)
-    }
-
-    /// color 字符串 → egui::Color32.
-    /// 接受 hex "#RRGGBB" / "#RGB"(缩写),或 named color.
-    /// 字段级 `color` 始终优先;`None` 时回退到 `fallback`(通常来自
-    /// `FontConfig::default_color`),仍为 `None` 则让 UI 用主题默认.
-    pub fn label_color(&self, fallback: Option<egui::Color32>) -> Option<egui::Color32> {
-        if let Some(raw) = self.color.as_deref() {
-            return parse_color(raw);
-        }
-        fallback
-    }
-}
-
-impl ConfigItem {
-    /// 强调强度枚举:返回 None 表示 None/"normal"(默认).
-    /// 字符串不区分大小写;非法值返回 None(静默容错).
-    pub fn emphasis_kind(&self) -> Emphasis {
-        let Some(s) = self.emphasis.as_deref() else {
-            return Emphasis::Normal;
-        };
-        match s.trim().to_ascii_lowercase().as_str() {
-            "strong" => Emphasis::Strong,
-            "weak" => Emphasis::Weak,
-            _ => Emphasis::Normal,
-        }
-    }
-
-    /// emphasis 应用于 label 字号的乘数(对 `size` 字段再缩放一次).
-    /// strong=1.10,weak=0.92,normal=1.0.
-    pub fn emphasis_size_scale(&self) -> f32 {
-        match self.emphasis_kind() {
-            Emphasis::Strong => 1.10,
-            Emphasis::Weak => 0.92,
-            Emphasis::Normal => 1.0,
-        }
-    }
-
-    /// 解析背景色为 Color32.None / 非法字符串 → None.
-    pub fn background_color(&self) -> Option<egui::Color32> {
-        self.background.as_deref().and_then(parse_color)
-    }
-
-    impl_color_value_getter!(border_color => border_color_value);
-
-    /// 解析左侧色条颜色.
-    pub fn accent_color(&self) -> Option<egui::Color32> {
-        self.accent.as_deref().and_then(parse_color)
-    }
-
-    /// 左侧色条宽度.缺省走 [DEFAULT_ACCENT_WIDTH].
-    pub fn accent_width(&self) -> f32 {
-        self.accent_width
-            .filter(|&w| w > 0.0)
-            .unwrap_or(DEFAULT_ACCENT_WIDTH)
-    }
-    /// accent 色条相对字段内容的位置.缺省 [`AccentPosition::Left`].
-    pub fn accent_position_kind(&self) -> AccentPosition {
-        self.accent_position.unwrap_or_default()
-    }
-    /// hover 时的行背景色(若有).
-    pub fn hover_background_color(&self) -> Option<egui::Color32> {
-        self.hover_background.as_deref().and_then(parse_color)
-    }
-    impl_color_value_getter!(hover_border_color => hover_border_color_value);
-
-    /// 边框宽度.<= 0 视为无边框.
-    pub fn border_width_value(&self) -> f32 {
-        self.border_width.filter(|&w| w > 0.0).unwrap_or(0.0)
-    }
-
-    /// 圆角半径(像素).None / 负值 → 0.
-    pub fn radius_value(&self) -> f32 {
-        self.radius.filter(|&r| r >= 0.0).unwrap_or(0.0)
-    }
-
-    /// 解析 padding 字段 → [left, right, top, bottom].
-    /// 缺省 → 全 0.
-    pub fn padding_lr_tb(&self) -> [i8; 4] {
-        self.padding.unwrap_or([0, 0, 0, 0])
-    }
-
-    /// 解析 margin 字段 → [top, bottom].
-    /// 缺省 → 全 0.
-    pub fn margin_tb(&self) -> [i8; 2] {
-        self.margin.unwrap_or([0, 0])
-    }
-
-    /// 对齐方式.缺省 / 非法字符串 → Left.
-    pub fn align_kind(&self) -> AlignKind {
-        let Some(s) = self.align.as_deref() else {
-            return AlignKind::Left;
-        };
-        match s.trim().to_ascii_lowercase().as_str() {
-            "center" => AlignKind::Center,
-            "right" => AlignKind::Right,
-            _ => AlignKind::Left,
-        }
-    }
-
-    /// 宽度策略.缺省 / 非法 → Fill.
-    pub fn width_strategy(&self) -> WidthStrategy {
-        let Some(s) = self.width.as_deref() else {
-            return WidthStrategy::Fill;
-        };
-        match s.trim().to_ascii_lowercase().as_str() {
-            "auto" => WidthStrategy::Auto,
-            _ => WidthStrategy::Fill,
-        }
-    }
-
-    /// preset 字符串 → PresetKind.非法 / 缺省 → None(不应用预设).
-    pub fn preset_kind(&self) -> PresetKind {
-        let Some(s) = self.preset.as_deref() else {
-            return PresetKind::None;
-        };
-        match s.trim().to_ascii_lowercase().as_str() {
-            "card" => PresetKind::Card,
-            "flat" => PresetKind::Flat,
-            "underlined" => PresetKind::Underlined,
-            "bordered" => PresetKind::Bordered,
-            "minimal" => PresetKind::Minimal,
-            "ghost" => PresetKind::Ghost,
-            "pill" => PresetKind::Pill,
-            "outlined" => PresetKind::Outlined,
-            "accented" => PresetKind::Accented,
-            _ => PresetKind::None,
-        }
-    }
-
-    /// divider 字段 → DividerKind.缺省 / 非法 → None.
-    pub fn divider_kind(&self) -> Option<DividerKind> {
-        self.divider
-    }
-
-    /// choices_style 字段 → ChoicesStyle.缺省 / 非法 → Dropdown.
-    pub fn choices_style_kind(&self) -> ChoicesStyle {
-        let Some(s) = self.choices_style.as_deref() else {
-            return ChoicesStyle::Dropdown;
-        };
-        match s.trim().to_ascii_lowercase().as_str() {
-            "radio" => ChoicesStyle::Radio,
-            "segmented" => ChoicesStyle::Segmented,
-            "dropdown" | "combobox" | "select" => ChoicesStyle::Dropdown,
-            _ => ChoicesStyle::Dropdown,
-        }
-    }
-
-    /// 暴露 `option_values` 字段供外部模块读取;缺省返回 None.
-    /// 主要服务于 UI 与 state 的双向映射.
-    pub fn option_values_map(&self) -> Option<&BTreeMap<String, serde_json::Value>> {
-        self.option_values.as_ref()
-    }
-
-    /// 给定 UI 标签,返回其在 option_values 中的映射值;
-    /// 无映射或缺省 → 退回 `Value::String(label)`(与历史行为一致).
-    /// 校验已保证 label ∈ options,即使无映射也安全.
-    pub fn resolve_value_for_label(&self, label: &str) -> serde_json::Value {
-        match &self.option_values {
-            Some(map) => map
-                .get(label)
-                .cloned()
-                .unwrap_or_else(|| serde_json::Value::String(label.to_string())),
-            None => serde_json::Value::String(label.to_string()),
-        }
-    }
-
-    /// 给定已存储的 value,反查对应 UI 标签;无匹配返回 None.
-    /// 调用方(如 render_enum、state 加载路径)在 None 时回退 `default` 标签.
-    /// BTreeMap 通常 ≤ 10 项,线性扫描足够,无需维护反向索引.
-    pub fn resolve_label_for_value(&self, value: &serde_json::Value) -> Option<String> {
-        let map = self.option_values.as_ref()?;
-        map.iter()
-            .find_map(|(k, v)| if v == value { Some(k.clone()) } else { None })
-    }
-
-    /// 推导"应存入 AppState 的 default 值".
-    ///
-    /// string_enum + option_values 场景:把 label 通过 [`resolve_value_for_label`] 转成 mapped
-    /// value(否则 state 会持有 label 字符串而非 mapped scalar,落盘类型与 schema 不一致,
-    /// 且反查/回退逻辑产生 type mismatch).
-    ///
-    /// 其他情况:直接克隆 `self.default`,保持原行为.
-    /// 类型守卫避免对非字符串 default(如 Number 的 0.0)误走映射路径.
-    pub fn effective_default_value(&self) -> serde_json::Value {
-        match (&self.option_values, self.default.as_str()) {
-            (Some(_), Some(label)) => self.resolve_value_for_label(label),
-            _ => self.default.clone(),
-        }
-    }
-
-    /// hover tooltip 文本:None → 默认"key: <key>";Some("") → 关闭;
-    /// Some(s) → 用 s.
-    pub fn tooltip_text(&self) -> Option<String> {
-        match &self.tooltip {
-            None => Some(format!("key: {}", self.key)),
-            Some(s) if s.is_empty() => None,
-            Some(s) => Some(s.clone()),
-        }
-    }
-
-    /// 数字字段最小值.<= None 表示无下限.
-    pub fn range_min(&self) -> Option<f64> {
-        self.min
-    }
-    /// 数字字段最大值.<= None 表示无上限.
-    pub fn range_max(&self) -> Option<f64> {
-        self.max
-    }
-    /// 数字字段步长.None → 走 egui 内置默认.
-    pub fn range_step(&self) -> Option<f64> {
-        self.step.filter(|&s| s > 0.0)
-    }
-
-    /// `format` 字段解析后的强类型.未知 / 缺省 → [NumberFormat::Raw].
-    pub fn format_kind(&self) -> NumberFormat {
-        let Some(s) = self.format.as_deref() else {
-            return NumberFormat::Raw;
-        };
-        match s.trim().to_ascii_lowercase().as_str() {
-            "hex" => NumberFormat::Hex,
-            "bytes" => NumberFormat::Bytes,
-            "si_bytes" => NumberFormat::SiBytes,
-            "duration_seconds" | "duration" => NumberFormat::DurationSeconds,
-            "duration_ms" => NumberFormat::DurationMs,
-            "percentage" | "percent" => NumberFormat::Percentage,
-            "seconds" | "time" => NumberFormat::Seconds,
-            "raw" | "" => NumberFormat::Raw,
-            _ => NumberFormat::Raw,
-        }
-    }
-
-    /// `number_widget` 字段解析后的强类型.未知 / 缺省 → [NumberWidget::Drag].
-    pub fn number_widget_kind(&self) -> NumberWidget {
-        let Some(s) = self.number_widget.as_deref() else {
-            return NumberWidget::Drag;
-        };
-        match s.trim().to_ascii_lowercase().as_str() {
-            "slider" => NumberWidget::Slider,
-            "stepper" => NumberWidget::Stepper,
-            "drag" | "" | "default" => NumberWidget::Drag,
-            _ => NumberWidget::Drag,
-        }
-    }
-
-    /// 返回 `description` 与 `pattern` 提示拼接后的完整辅助说明.
-    /// 若两个都设置,会拼成 `<description>\n格式: <pattern>`.
-    /// 仅 description:返回 description;仅 pattern:返回 `格式: <pattern>`;都缺省:None.
-    pub fn full_hint(&self) -> Option<String> {
-        let desc = self
-            .description
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let pattern = self
-            .pattern
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        match (desc, pattern) {
-            (Some(d), Some(p)) => Some(format!("{d}\n格式: {p}")),
-            (Some(d), None) => Some(d.to_string()),
-            (None, Some(p)) => Some(format!("格式: {p}")),
-            (None, None) => None,
-        }
-    }
-
-    /// 校验 `default` 是否在 `[min, max]` 范围内;若越界返回校正后的值.
-    /// 当前仅对 `number` / `integer` 类型生效.返回 `Some(corrected)` 表示越界,
-    /// `None` 表示无需修正.
-    pub fn clamped_default(&self) -> Option<f64> {
-        if !matches!(self.r#type, ConfigType::Number | ConfigType::Integer) {
-            return None;
-        }
-        let v = self.default.as_f64()?;
-        let lo = self.range_min();
-        let hi = self.range_max();
-        let mut corrected = v;
-        let mut changed = false;
-        if let Some(lo) = lo
-            && corrected < lo
-        {
-            corrected = lo;
-            changed = true;
-        }
-        if let Some(hi) = hi
-            && corrected > hi
-        {
-            corrected = hi;
-            changed = true;
-        }
-        if changed { Some(corrected) } else { None }
-    }
-
-    // ========================================================================
-    // 二级样式 helper(对应 [`ConfigItem`] 上新加的字段).
-    // 设计原则:
-    //   - 字段是 `Option<String>` / `Option<f32>` 时,直接返回 `Color32` / `f32`,
-    //     parse_color 已处理"非法值静默返回 None".
-    //   - 不引入新的 [Default] 行为,以保持现有"未配置就走主题"的语义.
-    // ========================================================================
-
-    impl_color_value_getter!(description_color => description_color_value);
-    /// description 字号(pt).None → 走主题 small 字号(由调用方 .small() 处理).
-    pub fn description_size_value(&self) -> Option<f32> {
-        self.description_size.filter(|&s| s > 0.0)
-    }
-    impl_color_value_getter!(prefix_color => prefix_color_value);
-    /// prefix 文本字号(pt).
-    pub fn prefix_size_value(&self) -> Option<f32> {
-        self.prefix_size.filter(|&s| s > 0.0)
-    }
-    impl_color_value_getter!(suffix_color => suffix_color_value);
-    /// suffix 文本字号(pt).
-    pub fn suffix_size_value(&self) -> Option<f32> {
-        self.suffix_size.filter(|&s| s > 0.0)
-    }
-    /// divider 视觉样式.未知/缺省 → [DividerStyleKind::Solid](默认实线).
-    pub fn divider_style_kind(&self) -> DividerStyleKind {
-        let Some(s) = self.divider_style.as_deref() else {
-            return DividerStyleKind::Solid;
-        };
-        match s.trim().to_ascii_lowercase().as_str() {
-            "dashed" => DividerStyleKind::Dashed,
-            "thick" => DividerStyleKind::Thick,
-            "double" => DividerStyleKind::Double,
-            "dotted" => DividerStyleKind::Dotted,
-            "solid" | "" => DividerStyleKind::Solid,
-            _ => DividerStyleKind::Solid,
-        }
-    }
-    /// divider 宽度(像素).None → 走 [resolve_divider_width] 推导.
-    pub fn divider_width_value(&self) -> Option<f32> {
-        self.divider_width.filter(|&w| w > 0.0)
-    }
-    impl_color_value_getter!(divider_color => divider_color_value);
-
-    /// actions 按钮的对齐方式.未知/缺省 → Right(保持历史行为).
-    pub fn actions_align_kind(&self) -> ActionAlignKind {
-        let Some(s) = self.actions_align.as_deref() else {
-            return ActionAlignKind::Right;
-        };
-        match s.trim().to_ascii_lowercase().as_str() {
-            "left" => ActionAlignKind::Left,
-            "right" => ActionAlignKind::Right,
-            _ => ActionAlignKind::Right,
-        }
-    }
-}
-
-/// emphasis 解析后的强类型.见 [`ConfigItem::emphasis_kind`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Emphasis {
-    #[default]
-    Normal,
-    Strong,
-    Weak,
-}
-
-/// 水平对齐.见 [`ConfigItem::align_kind`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum AlignKind {
-    #[default]
-    Left,
-    Center,
-    Right,
-}
-
-/// actions 命令按钮的对齐方式.见 [`ConfigItem::actions_align_kind`].
-/// 序列化输出小写字符串 `"left"` / `"right"`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ActionAlignKind {
-    /// 控件右侧(默认,与历史行为兼容).
-    #[default]
-    Right,
-    /// 控件左侧(label 与 actions 按钮位置互换).
-    Left,
-}
-
-/// 色条相对字段内容的位置.见 [`ConfigItem::accent_position`].
-/// 序列化输出小写字符串 `"left"` / `"right"` / `"top"` / `"bottom"`.
-/// 反序列化宽容接受以上 4 个值,大小写不敏感;非法值返回 `Left`(与历史行为兼容).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum AccentPosition {
-    #[default]
-    Left,
-    Right,
-    Top,
-    Bottom,
-}
-
-impl AccentPosition {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Left => "left",
-            Self::Right => "right",
-            Self::Top => "top",
-            Self::Bottom => "bottom",
-        }
-    }
-}
-
-impl serde::Serialize for AccentPosition {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for AccentPosition {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        use serde::de::{self, Visitor};
-        use std::fmt;
-        struct AccentPositionVisitor;
-        impl<'de> Visitor<'de> for AccentPositionVisitor {
-            type Value = AccentPosition;
-            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str("`left` / `right` / `top` / `bottom`")
-            }
-            fn visit_str<E: de::Error>(self, s: &str) -> Result<Self::Value, E> {
-                match s.trim().to_ascii_lowercase().as_str() {
-                    "left" => Ok(AccentPosition::Left),
-                    "right" => Ok(AccentPosition::Right),
-                    "top" => Ok(AccentPosition::Top),
-                    "bottom" => Ok(AccentPosition::Bottom),
-                    other => Err(E::custom(format!("accent_position 未知值:{other}"))),
-                }
-            }
-        }
-        d.deserialize_any(AccentPositionVisitor)
-    }
-}
-
-/// 行宽度策略.见 [`ConfigItem::width_strategy`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum WidthStrategy {
-    /// 占满父容器可用宽度(默认).
-    #[default]
-    Fill,
-    /// 仅占实际内容宽度.
-    Auto,
-}
-
-/// `string_enum` 控件样式.见 [`ConfigItem::choices_style`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ChoicesStyle {
-    /// 下拉框 ComboBox(默认;适合 >= 5 选项).
-    #[default]
-    Dropdown,
-    /// 单选按钮组 RadioButton(适合 <= 4 选项,且需要全展示).
-    Radio,
-    /// 分段按钮 SelectableLabel group(适合 <= 5 选项,视觉强调).
-    Segmented,
-}
-
-/// `number` / `integer` 字段的 UI 显示格式.
-/// 控制 "拖动控件 + label" 旁边或内部的人类可读展示,**不改变 output 文件的值**.
-/// 见 [`ConfigItem::format_kind`] 与 [`number_format_display`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum NumberFormat {
-    /// 原样显示数字(默认).`f64` 直接 `{}` 或 `integer` 直接显示.
-    #[default]
-    Raw,
-    /// 整数十六进制(`0xFF`).非整数先截断为 i64.
-    Hex,
-    /// 二进制字节(KB/MB/GB, 1024^n).`5242880` → `"5.0 MB"`.
-    Bytes,
-    /// 十进制字节(KB/MB/GB, 1000^n).`1500000` → `"1.5 MB"`.
-    SiBytes,
-    /// 秒数视为时长,显示为 `1h30m15s` / `45s`.
-    DurationSeconds,
-    /// 毫秒数视为时长,显示为 `1m30.5s`.
-    DurationMs,
-    /// 数字视为百分比 0-100,显示为 `50.0%`.
-    Percentage,
-    /// 整数秒数显示为 `1:30:45`(时分秒).
-    Seconds,
-}
-
-impl NumberFormat {
-    /// 字符串表示,用于序列化(`"hex"` / `"bytes"` 等).
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Raw => "raw",
-            Self::Hex => "hex",
-            Self::Bytes => "bytes",
-            Self::SiBytes => "si_bytes",
-            Self::DurationSeconds => "duration_seconds",
-            Self::DurationMs => "duration_ms",
-            Self::Percentage => "percentage",
-            Self::Seconds => "seconds",
-        }
-    }
-}
-
-/// 数字字段在 UI 上的控件类型.见 [`ConfigItem::number_widget_kind`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum NumberWidget {
-    /// DragValue 数字框 + 拖动(默认).历史行为.
-    #[default]
-    Drag,
-    /// 横向 slider;需要 `min` / `max` 配对,否则回退到 drag.
-    /// 输出 `min`/`max` 区间内的连续值;支持 `step` 步进.
-    Slider,
-    /// 三段 stepper:`[-] 数字 [+]`,点击 ± step 调整.
-    /// 与 drag 同样可点编辑;但提供显式 ± 按钮,触屏/键盘场景更友好.
-    Stepper,
-}
-
-impl NumberWidget {
-    /// 字符串表示(小写),与 `number_widget` 字段反序列化输入对齐.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Drag => "drag",
-            Self::Slider => "slider",
-            Self::Stepper => "stepper",
-        }
-    }
-}
-
-/// `ConfigItem::is_visible(state)` 便捷 helper:除 `hidden = true` 外,
-/// 还把 `show_when` 检查算进去.
-impl ConfigItem {
-    /// 字段是否应该在 UI 中渲染.hidden = true 永远不渲染;
-    /// 否则看 show_when 是否满足(show_when = None 时永远显示).
-    pub fn is_visible(&self, state: &crate::state::AppState) -> bool {
-        if self.hidden {
-            return false;
-        }
-        evaluate_show_when(self.show_when.as_ref(), state)
-    }
-}
-
-/// `ConfigGroup` 的可见性判断:`hidden = true` 永远不渲染,
-/// 否则看 `show_when` 是否满足(同 [`ConfigItem::is_visible`] 语义).
-impl ConfigGroup {
-    /// group 是否应该在 UI 中渲染.隐藏时整个容器(header / accent /
-    /// description / items / empty_message)都不绘制、不占布局空间.
-    /// 与 [`ConfigItem::is_visible`] 语义完全对称.
-    pub fn is_visible(&self, state: &crate::state::AppState) -> bool {
-        if self.hidden {
-            return false;
-        }
-        evaluate_show_when(self.show_when.as_ref(), state)
-    }
-}
 #[cfg(test)]
 mod font_config_tests {
     //! `FontConfig` 的 JSON 解析、字段校验、Schema/Manifest 集成.
@@ -3958,11 +3182,11 @@ mod resolved_view_tests {
             section_order: None,
             font: None,
         };
-        let views = super::super::app::compute_item_views(&schema);
+        let views = super::view::compute_item_views(&schema);
         assert_eq!(views.len(), 2);
         assert!(views.contains_key("server.host"));
         assert!(views.contains_key("server.port"));
-        let group_views = super::super::app::compute_group_views(&schema);
+        let group_views = super::view::compute_group_views(&schema);
         assert_eq!(group_views.len(), 1);
         assert!(group_views.contains_key("server"));
     }
@@ -4061,7 +3285,7 @@ mod spacing_scale_tests {
             ConfigType::Boolean,
             serde_json::json!(false),
         )];
-        let views = super::super::app::compute_item_views(&schema);
+        let views = super::view::compute_item_views(&schema);
         let v = views.get("k").expect("view");
         assert_eq!(v.spacing_scale, SpacingScale::Xl);
         assert_eq!(v.style.padding, [16, 16, 16, 16]);
@@ -4077,7 +3301,7 @@ mod spacing_scale_tests {
             ConfigType::Boolean,
             serde_json::json!(false),
         )];
-        let views = super::super::app::compute_item_views(&schema);
+        let views = super::view::compute_item_views(&schema);
         let v = views.get("k").expect("view");
         // 未设 spacing_scale 字段,保持 [0,0,0,0] 历史行为.
         assert_eq!(v.style.padding, [0, 0, 0, 0]);
@@ -4166,7 +3390,7 @@ mod motion_tests {
             ConfigType::Boolean,
             serde_json::json!(false),
         )];
-        let views = super::super::app::compute_item_views(&schema);
+        let views = super::view::compute_item_views(&schema);
         let v = views.get("k").expect("view");
         assert_eq!(v.motion_hover_ms, 200);
         assert_eq!(v.motion_easing, EasingKind::Cubic);
@@ -4181,7 +3405,7 @@ mod motion_tests {
             ConfigType::Boolean,
             serde_json::json!(false),
         )];
-        let views = super::super::app::compute_item_views(&schema);
+        let views = super::view::compute_item_views(&schema);
         let v = views.get("k").expect("view");
         // 未设 motion 字段,保持 0 ms(瞬切,历史行为).
         assert_eq!(v.motion_hover_ms, 0);

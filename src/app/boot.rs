@@ -1,11 +1,13 @@
 use super::{
     AppState, ConfigApp, IndexMap, IndexSet, LEGACY_SCHEMA_ID, SchemaSession, SchemaSource,
-    UndoStack, compute_group_views, compute_item_views, default_write_debounce, theme_is_dark,
+    UndoStack, default_write_debounce,
 };
 use crate::fonts::FontLoader;
 use crate::info;
 use crate::io::{PostSaveSummary, load_manifest_with_warning, load_schema_with_warning};
-use crate::schema::{Manifest, ManifestError};
+use crate::schema::{
+    Manifest, ManifestError, compute_group_views, compute_item_views, theme_is_dark,
+};
 use crate::telemetry::StartupTimings;
 use crate::watcher::WatcherHub;
 use std::path::PathBuf;

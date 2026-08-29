@@ -6,10 +6,11 @@ use crate::state::{AppState, UndoStack};
 
 use super::{
     ConfigSchema, DoWriteOutcome, ManifestEntry, PostSaveSummary, SaveMode, SchemaLoadWarning,
-    SchemaSession, SchemaSource, Toast, ToastKind, compute_group_views, compute_item_views,
-    default_write_debounce, effective_auto_save_interval_ms, expand_tilde, item_action_post_save,
-    load_schema_for, parse_color, run_post_save_async, write_output,
+    SchemaSession, SchemaSource, Toast, ToastKind, default_write_debounce,
+    effective_auto_save_interval_ms, expand_tilde, item_action_post_save, load_schema_for,
+    parse_color, run_post_save_async, write_output,
 };
+use crate::schema::{compute_group_views, compute_item_views};
 
 impl SchemaSession {
     /// 同时清空 `state.dirty` / `Session.dirty` / `manual_pending` 三个标志。

@@ -12,99 +12,10 @@ use crate::schema::{
     ConfigSchema, Manifest, ManifestEntry, ManifestError, ReloadPolicy, SaveMode, SchemaId,
     SchemaLoadWarning, effective_auto_save_interval_ms, expand_tilde, parse_color,
 };
+use crate::state::{AppState, UndoStack};
 use crate::telemetry::StartupTimings;
 use crate::watcher::{WatchTarget, WatcherEvent, WatcherHub};
 use indexmap::{IndexMap, IndexSet};
-
-/// 根据 schema.theme 决定 dark_theme 标志.
-/// 深色白名单 `"dark"` / `"night"`,其余字符串(含缺省)→ 浅色(用户默认亮色).
-pub fn theme_is_dark(schema: &ConfigSchema) -> bool {
-    schema
-        .theme
-        .as_deref()
-        .is_some_and(crate::schema::is_dark_theme)
-}
-
-use crate::schema::spacing::SpacingScale;
-
-pub fn compute_item_views(
-    schema: &ConfigSchema,
-) -> std::collections::HashMap<String, crate::schema::ItemResolvedView> {
-    let mut out = std::collections::HashMap::new();
-    // spacing token:仅当 schema 顶层显式写 `spacing_scale` 时才应用工作区级 token.
-    // 未设置(字段为 None)时用 `Md`(= 8 px)占位,但通过 `parse_spacing_scale` 把它降级
-    // 为 `None` 走旧 `for_item` 路径,保持 `[0,0,0,0]` 历史行为,
-    // 避免零配置用户的默认渲染突然被 8 px padding 撑开.
-    let spacing = parse_spacing_scale(schema.spacing_scale.as_deref());
-    // motion token 独立传播:`motion.hover_ms` / `easing` 总会进入 view;
-    // 若用户未设 motion,hover_ms = 0 即「瞬切」,与历史行为一致.
-    let motion = schema.motion_config();
-    for item in schema.all_items() {
-        let view = match spacing {
-            Some(s) => crate::schema::ItemResolvedView::for_item_in_schema(
-                item,
-                s,
-                motion.hover_ms_value(),
-                motion.easing_kind(),
-            ),
-            // 即使 spacing 是 None,motion 也要进 view —— 走 for_item 的 motion_hover_ms=0
-            // 路径会让 view 的 motion 字段丢失.这里复用 for_item_in_schema 传 motion,
-            // 但 spacing 用 `Md` 占位 + 一个 `use_spacing` 判断来保持旧行为.
-            None => crate::schema::ItemResolvedView::for_item_with_motion(
-                item,
-                motion.hover_ms_value(),
-                motion.easing_kind(),
-            ),
-        };
-        out.insert(item.key.clone(), view);
-    }
-    out
-}
-
-pub fn compute_group_views(
-    schema: &ConfigSchema,
-) -> std::collections::HashMap<String, crate::schema::ItemResolvedView> {
-    let mut out = std::collections::HashMap::new();
-    let spacing = parse_spacing_scale(schema.spacing_scale.as_deref());
-    let motion = schema.motion_config();
-    if let Some(groups) = schema.groups.as_ref() {
-        for g in groups {
-            let view = match spacing {
-                Some(s) => crate::schema::ItemResolvedView::for_group_in_schema(
-                    g,
-                    s,
-                    motion.hover_ms_value(),
-                    motion.easing_kind(),
-                ),
-                None => crate::schema::ItemResolvedView::for_group_with_motion(
-                    g,
-                    motion.hover_ms_value(),
-                    motion.easing_kind(),
-                ),
-            };
-            out.insert(g.key.clone(), view);
-        }
-    }
-    out
-}
-
-/// 把 schema 顶层 `spacing_scale` 字符串解析为 [`SpacingScale`].
-/// 返回 `None` 表示用户未配置工作区级 token(应保留 `[0,0,0,0]` 历史行为).
-/// 非法字符串一律静默忽略(返回 `None`),与「未设置」等价,避免零配置用户的
-/// 默认渲染被意外撑开.
-fn parse_spacing_scale(raw: Option<&str>) -> Option<SpacingScale> {
-    let s = raw?.trim().to_ascii_lowercase();
-    match s.as_str() {
-        "xs" => Some(SpacingScale::Xs),
-        "sm" => Some(SpacingScale::Sm),
-        "md" => Some(SpacingScale::Md),
-        "lg" => Some(SpacingScale::Lg),
-        "xl" => Some(SpacingScale::Xl),
-        _ => None,
-    }
-}
-
-use crate::state::{AppState, UndoStack};
 
 /// 顶层 toast 屏幕停留时长(常驻错误 toast 由 `persistent=true` 单独标记,不受此限制).
 pub const TOAST_DURATION: Duration = Duration::from_secs(3);

@@ -1485,7 +1485,7 @@ fn ui_config_partial_fields_use_defaults_for_missing() {
 
 #[test]
 fn theme_is_dark_helper() {
-    use configen::app::theme_is_dark;
+    use configen::schema::theme_is_dark;
     let mut s = configen::schema::default_schema();
     assert!(!theme_is_dark(&s), "默认 light → false");
     s.theme = Some("dark".into());
