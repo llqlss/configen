@@ -376,10 +376,6 @@ pub enum DoWriteOutcome {
 }
 
 impl ConfigApp {
-    // =============================================================================
-    // Manifest CRUD UI helpers — 由 sidebar.rs 调用
-    // =============================================================================
-
     /// post_save blocking 模式是否生效:当前 session 有未完成的后台任务且配置了 blocking.
     /// 生效期间 UI 层禁用整个界面,键盘保存快捷键也短路,直到命令完成自动解锁.
     pub fn post_save_blocking_active(&self) -> bool {
