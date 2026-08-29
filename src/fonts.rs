@@ -629,7 +629,10 @@ pub fn load_font_info(
 
     // 兜底:从 Handle::Path 读文件
     let bytes = load_handle_bytes(&handle)?;
-    let real = font_real_name_from_path(&handle);
+    // 原 load_font_info 是从已加载的 font 取 family_name 失败后才到这里,
+    // 统一成 handle_real_name 后只是对 Memory 走了一次 (大概率失败的) load
+    // 重试 — 若仍失败则按 Path file_stem / "<unknown>" 兜底,行为兼容.
+    let real = handle_real_name(&handle, "<unknown>");
     Some((registered, real, bytes))
 }
 
@@ -637,17 +640,6 @@ fn load_handle_bytes(handle: &Handle) -> Option<Arc<Vec<u8>>> {
     match handle {
         Handle::Memory { bytes, .. } => Some(bytes.clone()),
         Handle::Path { path, .. } => std::fs::read(path).ok().map(Arc::new),
-    }
-}
-
-fn font_real_name_from_path(handle: &Handle) -> String {
-    match handle {
-        Handle::Path { path, .. } => path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| "<unknown>".to_string()),
-        Handle::Memory { .. } => "<unknown>".to_string(),
     }
 }
 
@@ -1206,24 +1198,34 @@ mod tests {
         assert!(result.is_none());
     }
 
-    /// 路径字体名取自 file_stem.
+    /// 路径字体名取自 file_stem;Memory handle 在 load 失败时走 fallback.
     #[test]
-    fn font_real_name_reads_file_stem() {
-        let handle = Handle::Path {
+    fn handle_real_name_extracts_from_path_or_falls_back() {
+        let h_path_ok = Handle::Path {
             path: std::path::PathBuf::from("/tmp/some-font.ttf"),
             font_index: 0,
         };
-        assert_eq!(font_real_name_from_path(&handle), "some-font");
-        let handle = Handle::Path {
+        assert_eq!(handle_real_name(&h_path_ok, "<unknown>"), "some-font");
+
+        let h_no_ext = Handle::Path {
             path: std::path::PathBuf::from("/no/extension"),
             font_index: 0,
         };
-        assert_eq!(font_real_name_from_path(&handle), "extension");
-        let handle = Handle::Path {
+        assert_eq!(handle_real_name(&h_no_ext, "<unknown>"), "extension");
+
+        let h_root = Handle::Path {
             path: std::path::PathBuf::from("/"),
             font_index: 0,
         };
-        assert_eq!(font_real_name_from_path(&handle), "<unknown>");
+        // Path file_stem 返回 None → 兜底到传入的 fallback
+        assert_eq!(handle_real_name(&h_root, "<unknown>"), "<unknown>");
+
+        // Memory 句柄 load() 在 cargo test 沙箱里大概率失败 → 也走 fallback.
+        let h_mem = Handle::Memory {
+            bytes: Arc::new(b"not a real font".to_vec()),
+            font_index: 0,
+        };
+        assert_eq!(handle_real_name(&h_mem, "<unknown>"), "<unknown>");
     }
 
     /// load_handle_bytes 对 Path 句柄的兜底.
