@@ -343,45 +343,67 @@ check-version-sync: ## VERSION 文件与 Cargo.toml [package].version 一致性�
 	  fi; \
 	  echo "✓ VERSION ($$V) == Cargo.toml ($$CV)"
 
-# 文档占位符 {{VERSION}} 渲染.全部 README.md / docs/*.md 中的 {{VERSION}}
-# 会被替换为 VERSION 文件当前内容.本目标就地修改文件 — 提交前请确认改动.
+# 文档占位符 {{VERSION}} 处理 (2026-08-31 工作流反转).
 #
-# 设计动机:让文档不再写死 X.Y.Z,从此 bump 流程 3 处(VERSION + Cargo.toml + docs-render),
-# 由 make ci 自动拦截"未渲染就提交"的情况.
+# 设计动机:之前 docs-render 是"占位符 → 字面,就地修改源文件",这要求源文件总是变成字面
+# 才能入 git (CI check-docs-rendered 强制要求),但实际开发中没人主动跑 docs-render 维护这个中间态,
+# 导致每次 bump 都得手动 sed 6 处 README 字面 — 也就是用户当下的痛点.
 #
-# 文档之外的源码 / 测试注释里的 v0.X.Y 字符串(描述历史 anchor)是**有意保留**的,
-# docs-render 不替换,以维护 git blame / 历史 anchor 的可读性.
+# 反转后:docs 文件在 git 中永远保留 {{VERSION}} 占位符形式(占位符是 source-of-truth).
+#        bump 流程从 3 处 (VERSION + Cargo.toml + 手动 sed README 6 处) 降到 2 处
+#        (VERSION + Cargo.toml),docs-render 仅作为**渲染验证工具**把字面产物打印到 stdout 或
+#        写入 target/docs-rendered/(适合 release pipeline 用),不再改动 git 跟踪文件.
 #
-# 用法:make docs-render (默认替换为 VERSION 内容)
-#      make docs-render VERSION=0.5.2 (临时指定覆盖)
+# 文档之外的源码 / 测试注释里的 v0.X.Y 字符串(描述历史 anchor)仍然是有意保留,
+# docs-render 不替换,git blame / 历史 anchor 的可读性保持.
+#
+# 用法:
+#   make docs-render                    # 从 VERSION 读取,字面渲染到 stdout(不动源文件)
+#   make docs-render VERSION=0.5.2      # 临时指定 VERSION 覆盖
+#   make docs-render-to-dir             # 渲染到 target/docs-rendered/<file>(适合 release 流水线)
 DOCS_RENDER_VERSION ?= $(BUNDLE_VERSION)
 DOCS_FILES := README.md docs/index.md docs/development.md docs/architecture.md docs/style-guide.md
-.PHONY: docs-render check-docs-rendered
-docs-render: ## README.md / docs/*.md 内 {{VERSION}} 占位符 → VERSION 内容
-	@echo "==> docs-render: 替换 {{VERSION}} -> $(DOCS_RENDER_VERSION)"; \
+DOCS_RENDER_OUTDIR ?= target/docs-rendered
+.PHONY: docs-render docs-render-to-dir check-docs-rendered
+docs-render: ## 渲染所有 docs 占位符 {{VERSION}} → $(VERSION) 字面到 stdout(源文件不动)
+	@for f in $(DOCS_FILES); do \
+	  if [ -f "$$f" ]; then \
+	    echo "==> $$f (渲染预览):"; \
+	    sed "s|{{VERSION}}|$(DOCS_RENDER_VERSION)|g" "$$f"; \
+	    echo; \
+	  fi; \
+	done
+
+docs-render-to-dir: ## 把渲染产物写入 $(DOCS_RENDER_OUTDIR)/<file>(适合 release pipeline 拷到分发包)
+	@mkdir -p $(DOCS_RENDER_OUTDIR); \
+	for f in $(DOCS_FILES); do \
+	  if [ -f "$$f" ]; then \
+	    out="$(DOCS_RENDER_OUTDIR)/$$f"; \
+	    mkdir -p $$(dirname "$$out"); \
+	    sed "s|{{VERSION}}|$(DOCS_RENDER_VERSION)|g" "$$f" > "$$out"; \
+	    echo "  ✓ $$f → $$out"; \
+	  fi; \
+	done; \
+	echo "✓ 渲染产物目录: $(DOCS_RENDER_OUTDIR)/"
+
+check-docs-rendered: ## docs 不能含当前 VERSION 字面(必须用 {{VERSION}} 占位符;docs-render 渲染到 stdout / target/docs-rendered/)
+	@bad=0; \
+	  current=$$(cat VERSION); \
 	  for f in $(DOCS_FILES); do \
 	    if [ -f "$$f" ]; then \
-	      before=$$(grep -c '{{VERSION}}' "$$f" 2>/dev/null || echo 0); \
-	      sed -i '' "s|{{VERSION}}|$(DOCS_RENDER_VERSION)|g" "$$f"; \
-	      after=$$(grep -c '{{VERSION}}' "$$f" 2>/dev/null || echo 0); \
-	      echo "  $$f  ($$before 处占位符已渲染)"; \
-	    fi; \
-	  done; \
-	  echo "✓ 完成. 渲染后请 git diff README.md / docs/*.md 校对."
-
-check-docs-rendered: ## {{VERSION}} 占位符必须先渲染才能提交(CI 拦截)
-	@bad=0; \
-	  for f in $(DOCS_FILES); do \
-	    if [ -f "$$f" ] && grep -q '{{VERSION}}' "$$f"; then \
-	      echo "✗ $$f 仍含 {{VERSION}} 占位符 — 跑 \`make docs-render\`"; \
-	      bad=1; \
+	      hits=$$(grep -nF "$$current" "$$f" 2>/dev/null || true); \
+	      if [ -n "$$hits" ]; then \
+	        echo "✗ $$f 含 $$current 字面 — 把这些字面替换为 {{VERSION}} 占位符(grep -nF 字面匹配);"; \
+	        echo "$$hits" | sed 's/^/    /'; \
+	        bad=1; \
+	      fi; \
 	    fi; \
 	  done; \
 	  if [ $$bad -ne 0 ]; then \
-	    echo; echo "  {{VERSION}} 是 docs-render 的占位符,渲染后才进 git."; \
+	    echo; echo "  docs 反模式回潮:之前手动写死 vX.Y.Z 字面导致每次 bump 都要全文替换,本规则强制改用 {{VERSION}} 占位符."; \
 	    exit 1; \
 	  fi; \
-	  echo "✓ 所有 docs 占位符已渲染"
+	  echo "✓ docs 干净 (无 $$current 字面,所有 docs 文件必须用 {{VERSION}} 占位符)"
 
 # 把 check-docs-rendered 自动并入 check-version-sync:
 # VERSION 改了 → Cargo.toml 没同步 → 红;或者渲染没跑 → 红.
