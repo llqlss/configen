@@ -5,6 +5,33 @@
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-08-31
+
+> 本节是历史上 [Unreleased] 区域在 0.5.5 发布时整体迁移的内容(PATCH),涵盖 Round 5 + Round 6 两轮 god file 拆分重构(`src/app/mod.rs` 与 `src/schema/mod.rs`)+ 字体 helper 去重 + 设计/计划文档,不引入新功能 / 不修 BUG / 不破坏 API.
+
+### Refactor
+
+- **Round 5 — 拆分 `src/app/mod.rs` god file**(原 ~2954 行 → 多模块协作,纯搬运 + 窄化可见性,不破坏 API):
+  - **`src/app/viewport.rs`** (`f0dee2c`):抽出窗口 viewport 命令(set_max_size / set_min_size / set_window_size).
+  - **`src/app/actions.rs`** (`0d5eac8`):抽出 item action 轮询(`run_action` / `poll_action_results`).
+  - **`src/app/manifest_ops.rs`** (`2747e22`):抽出 manifest 增删(`add_to_manifest` / `remove_from_manifest`).
+  - **`src/app/tabs.rs`** (`b0a6213`):抽出 session 访问与 tab 管理(`with_sessions_mut` / 切 tab / 关 tab).
+  - **`src/app/watcher_dispatch.rs`** (`f4b115d`):抽出文件系统事件分发(`drain_and_process_watcher_events` 主体).
+  - **`src/app/schema_reload.rs`** (`b6044c3`):抽出 schema 与 output 重载(`check_schema_reload` / `poll_schema_reload_results` / `poll_write_results_all_sessions` / `do_reload`).
+  - **`src/app/commands.rs`** (`5d51bf5`):抽出写盘状态机与菜单动作入口(`execute_menu_action` 重做逻辑相关).
+  - **`src/app/boot.rs`** (`94a1188`):抽出应用构造与启动(`new()` / `new_for_test()`).
+  - **`src/app/form.rs`** (`2bd89ba`):抽出主表单渲染(`render_active_form` / `any_schema_load_warning`).
+  - **`src/app/main_loop.rs`** (`85f84e1`):抽出 eframe 主循环(`ui()` 调度).
+  - **清理孤儿 section 注释 + 收尾验证** (`5868eea`):移除 doc(hidden) boot.rs 残留等小幅清理,完成 Round 5 全套 853+ 测试 / clippy / fmt 验证.
+- **Round 6 — 拆分 `src/schema/mod.rs` god file + 抽出 view 层** (`a72792a`):延续 Round 5 思路,把 schema 模块的混合导出 + 重新导出 god file 拆分到 schema 子目录,并把 item 视图派生独立成 view 子模块.
+- **`src/fonts.rs`**:合并重复的 `font_real_name_from_path` 到统一的 `handle_real_name` helper (`2fc9d6c`),消除两份几乎相同的字面量字符串解析代码.
+
+### Documentation
+
+- 新增 Round 5 `src/app/mod.rs` 拆分设计文档 (`434bb26`).
+- 新增 Round 5 拆分实施计划,同步 spec 行数核算 (`ca0c585`).
+- 修正 Task 7 行号自洽缺陷 + Task 1 方法计数 (`798e83e`).
+
 ## [0.5.4] - 2026-08-28
 
 > 本节是历史上 [Unreleased] 区域在 0.5.4 发布时整体迁移的内容(PATCH),仅含 5 项性能优化(`fix/round4-perf` 分支 5 个 commit),不引入新功能 / 不修 BUG / 不破坏 API.
