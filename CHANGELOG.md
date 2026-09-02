@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+### Refactor
+
+- **Round 6 review fixes — 消除 `schema/mod.rs` god file 拆分残留的重复 / 悬空结构**:
+  - **`impl_shared_style_accessors!` macro 重新引入** (`src/schema/mod.rs`):Round 6 拆分时把原本的 `impl_color_value_getter!` macro 删了,留下 `background_color` / `border_color_value` / `accent_color` / `accent_width` / `border_width_value` / `radius_value` / `padding_lr_tb` / `margin_tb` / `width_strategy` / `preset_kind` 共 10 个访问器在 `ConfigItem` (`src/schema/config_item/enums.rs`) 与 `ConfigGroup` (`src/schema/mod.rs`) 两处手写 body 1:1 重复的 20 段代码.重新引入 macro 在两个类型上同时生成,单 body 来源,改一处自动同步,杜绝 drift.零行为差异(`cargo check` + 全套测试零回归).
+  - **`src/schema/defaults.rs` 抽出 `PRESET_*` / `DEFAULT_ACCENT_WIDTH` / `DEFAULT_PRESET_RADIUS` / `DEFAULT_PRESET_BORDER_WIDTH`** 共 8 个常量:之前散落在 `src/schema/mod.rs:358-372`,把 `ConfigGroup` struct 定义与描述它的 section header (`src/schema/mod.rs:342-356`) 隔开了 20 行无关内容,正是 `5868eea` 清理的反模式(section header 描述 X 但 X 不紧接着定义).抽出后 section header 与 struct 直接相邻,常量有独立模块可审计,`schema/mod.rs` 通过 `pub use defaults::*;` 保持 `crate::schema::DEFAULT_ACCENT_WIDTH` 等顶层路径不变,下游零影响.
+  - **合并 `theme_is_dark_inline` 到 `theme_is_dark`** (`src/schema/theme.rs`):之前 `theme_is_dark` (在 `view.rs`) 与 `theme_is_dark_inline` (在 `theme.rs`) body 完全相同,后者仅被 `theme_is_dark_with_manifest` 内部调用,docstring 方向不同但行为相同,深色白名单扩展时容易只改一处.统一调用 `crate::schema::theme_is_dark`,删除冗余副本,module doc 注释同步更新.零行为差异.
+
 ## [0.5.5] - 2026-08-31
 
 > 本节是历史上 [Unreleased] 区域在 0.5.5 发布时整体迁移的内容(PATCH),涵盖 Round 5 + Round 6 两轮 god file 拆分重构(`src/app/mod.rs` 与 `src/schema/mod.rs`)+ 字体 helper 去重 + 设计/计划文档,不引入新功能 / 不修 BUG / 不破坏 API.
@@ -23,8 +30,15 @@
   - **`src/app/form.rs`** (`2bd89ba`):抽出主表单渲染(`render_active_form` / `any_schema_load_warning`).
   - **`src/app/main_loop.rs`** (`85f84e1`):抽出 eframe 主循环(`ui()` 调度).
   - **清理孤儿 section 注释 + 收尾验证** (`5868eea`):移除 doc(hidden) boot.rs 残留等小幅清理,完成 Round 5 全套 853+ 测试 / clippy / fmt 验证.
-- **Round 6 — 拆分 `src/schema/mod.rs` god file + 抽出 view 层** (`a72792a`):延续 Round 5 思路,把 schema 模块的混合导出 + 重新导出 god file 拆分到 schema 子目录,并把 item 视图派生独立成 view 子模块.
+- **Round 6 — 拆分 `src/schema/mod.rs` god file + 抽出 view 层** (`a72792a`):延续 Round 5 思路,把 schema 模块的混合导出 + 重新导出 god file 拆分到 schema 子目录,并把 item 视图派生独立成 view 子模块:
+  - **`src/schema/config_item/mod.rs`** (`a72792a`):子模块入口 + 按职责拆 4 个文件的分组说明.
+  - **`src/schema/config_item/core.rs`** (`a72792a`):`ConfigItem` struct 定义 + builder chain + 链式 setter;字段数量与顺序与拆分前 mod.rs 逐字段对齐,零字段漂移.
+  - **`src/schema/config_item/display.rs`** (`a72792a`):label 字号 / 多行编辑行数 / label 颜色等"显示层"派生 helper.
+  - **`src/schema/config_item/enums.rs`** (`a72792a`):8 个 enum (`Emphasis` / `AlignKind` / `ActionAlignKind` / `AccentPosition` / `WidthStrategy` / `ChoicesStyle` / `NumberFormat` / `NumberWidget`) + `AccentPosition` serde 自定义 Visitor(`IllegalValue` 严格拒绝,与文档声称的"宽容"语义不符,在 0.5.5 release 后已作为单独 BUG 跟踪).
+  - **`src/schema/config_item/visibility.rs`** (`a72792a`):`ConfigItem::is_visible` / `ConfigGroup::is_visible`(持 AppState,pre-existing 边界模糊,Round 6 仅 1:1 迁移;后续 Round 6 review fix 留作独立 ticket).
+  - **`src/schema/view.rs`** (`a72792a`):`compute_item_views` / `compute_group_views` / `theme_is_dark` / `parse_spacing_scale` 四个 schema → view 纯函数层.纯度已验证:无 `AppState` / `IO` / `egui::Context` 依赖,守住 schema-vs-app-layer 边界口诀.
 - **`src/fonts.rs`**:合并重复的 `font_real_name_from_path` 到统一的 `handle_real_name` helper (`2fc9d6c`),消除两份几乎相同的字面量字符串解析代码.
+- **反转 `docs-render` 工作流 — `{{VERSION}}` 占位符成为 source-of-truth** (`d758e17`):此前发布流程需 3 步手动同步版本号(VERSION + Cargo.toml + `sed` README 6 处),反转后 README 直接以 `{{VERSION}}` 占位符入 git,渲染仅生成 `target/docs-rendered/` 镜像或 stdout,`make check-docs-rendered` 强制镜像与 source-of-truth 一致.下个维护者 bump 版本只需 2 处(VERSION + Cargo.toml),CI 拦截源文件被直接 sed 改字面值的反模式.
 
 ### Documentation
 

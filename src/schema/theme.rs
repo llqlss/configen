@@ -2,7 +2,7 @@
 //! - [`effective_title`] / [`effective_repaint_interval`] — 从 schema 派生运行时标题与重绘间隔.
 //! - [`effective_title_with_manifest`] / [`effective_repaint_with_manifest`] /
 //!   [`theme_is_dark_with_manifest`] — 合并 manifest 后的覆盖语义.
-//! - [`theme_is_dark_inline`] / [`is_dark_theme`] — 主题识别底层.
+//! - [`theme_is_dark`] (在 [`crate::schema::view`]) / [`is_dark_theme`] — 主题识别底层.
 //! - [`ui_hide`] / [`ui_hide_with_manifest`] — UI 显隐开关.
 
 #[allow(unused_imports)]
@@ -80,7 +80,7 @@ pub fn theme_is_dark_with_manifest(manifest: Option<&Manifest>, schema: &ConfigS
     {
         return is_dark_theme(t);
     }
-    theme_is_dark_inline(schema)
+    crate::schema::theme_is_dark(schema)
 }
 
 /// 计算当前生效的固定重绘间隔.manifest.Some(ms) 且在合法范围 → 用之;
@@ -95,13 +95,6 @@ pub fn effective_repaint_with_manifest(
         return Some(std::time::Duration::from_millis(n));
     }
     effective_repaint_interval(schema)
-}
-
-/// 内部小工具:对 schema.theme 做深色判断(白名单 `"dark"` / `"night"`).
-/// 与 `app::theme_is_dark` 共用 [`is_dark_theme`] 解析逻辑,
-/// 仅留在这里以便 `theme_is_dark_with_manifest` 在不依赖 app 模块的前提下完成 fallback.
-fn theme_is_dark_inline(schema: &ConfigSchema) -> bool {
-    schema.theme.as_deref().is_some_and(is_dark_theme)
 }
 
 /// 读取 UI 显隐开关的小工具.统一封装 `Option<UiConfig>` 的拆包,

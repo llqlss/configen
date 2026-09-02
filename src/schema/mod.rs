@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 // 内部模块 — 见各子文件.重新导出保持 `use configen::schema::XXX` 路径不变.
 pub mod config_item;
+pub mod defaults;
 pub mod font;
 pub mod format;
 pub mod manifest;
@@ -22,7 +23,10 @@ pub mod view;
 // 把 ConfigItem 相关 enum (AccentPosition / Emphasis / AlignKind / ...) 提到 schema 顶层,
 // 保持 `crate::schema::AccentPosition` 路径不变 — 见 config_item/enums.rs 注释.
 // 把 schema → view 的纯函数也提到 schema 顶层,保持 `crate::schema::compute_item_views` 路径不变.
+// 把样式预设 / 默认值常量提到 schema 顶层,保持 `crate::schema::DEFAULT_ACCENT_WIDTH` 等路径不变
+// — 见 defaults.rs 注释.
 pub use config_item::enums::*;
+pub use defaults::*;
 pub use font::*;
 pub use format::*;
 pub use manifest::*;
@@ -34,6 +38,85 @@ pub use style::*;
 pub use theme::*;
 pub use validate::*;
 pub use view::*;
+
+/// 给 [`ConfigItem`] / [`ConfigGroup`] 同时生成 10 个共享的样式 / preset 访问器.
+///
+/// 两者字段名 + 语义一致(都是 `Option<String>` → 派生类型);Round 6 god file 拆分时
+/// 把原本的 `impl_color_value_getter!` macro 删了,留下 16 段手写重复(body 完全一致,
+/// 仅 `self` 类型不同).重新引入 macro 保证 body 单一来源 —— 改一处同时改两个类型,
+/// 杜绝 drift.
+///
+/// 调用点需要 `parse_color` / `DEFAULT_ACCENT_WIDTH` / `WidthStrategy` / `PresetKind`
+/// 在 scope(schema 顶层都通过 `pub use *` 暴露,自然满足).
+macro_rules! impl_shared_style_accessors {
+    ($T:ty) => {
+        impl $T {
+            /// 解析背景色为 Color32. None / 非法字符串 → None.
+            pub fn background_color(&self) -> Option<egui::Color32> {
+                self.background.as_deref().and_then(parse_color)
+            }
+            /// 解析边框色为 Color32. None / 非法字符串 → None.
+            pub fn border_color_value(&self) -> Option<egui::Color32> {
+                self.border_color.as_deref().and_then(parse_color)
+            }
+            /// 解析左侧色条颜色.
+            pub fn accent_color(&self) -> Option<egui::Color32> {
+                self.accent.as_deref().and_then(parse_color)
+            }
+            /// 左侧色条宽度. 缺省走 [`DEFAULT_ACCENT_WIDTH`].
+            pub fn accent_width(&self) -> f32 {
+                self.accent_width
+                    .filter(|&w| w > 0.0)
+                    .unwrap_or(DEFAULT_ACCENT_WIDTH)
+            }
+            /// 边框宽度. <= 0 视为无边框.
+            pub fn border_width_value(&self) -> f32 {
+                self.border_width.filter(|&w| w > 0.0).unwrap_or(0.0)
+            }
+            /// 圆角半径 (像素). None / 负值 → 0.
+            pub fn radius_value(&self) -> f32 {
+                self.radius.filter(|&r| r >= 0.0).unwrap_or(0.0)
+            }
+            /// 解析 padding → [left, right, top, bottom]. 缺省全 0.
+            pub fn padding_lr_tb(&self) -> [i8; 4] {
+                self.padding.unwrap_or([0, 0, 0, 0])
+            }
+            /// 解析 margin → [top, bottom]. 缺省全 0.
+            pub fn margin_tb(&self) -> [i8; 2] {
+                self.margin.unwrap_or([0, 0])
+            }
+            /// 宽度策略. 缺省 / 非法 → Fill.
+            pub fn width_strategy(&self) -> WidthStrategy {
+                let Some(s) = self.width.as_deref() else {
+                    return WidthStrategy::Fill;
+                };
+                match s.trim().to_ascii_lowercase().as_str() {
+                    "auto" => WidthStrategy::Auto,
+                    _ => WidthStrategy::Fill,
+                }
+            }
+            /// preset 字符串 → PresetKind. 非法 / 缺省 → None (不应用预设).
+            pub fn preset_kind(&self) -> PresetKind {
+                let Some(s) = self.preset.as_deref() else {
+                    return PresetKind::None;
+                };
+                match s.trim().to_ascii_lowercase().as_str() {
+                    "card" => PresetKind::Card,
+                    "flat" => PresetKind::Flat,
+                    "underlined" => PresetKind::Underlined,
+                    "bordered" => PresetKind::Bordered,
+                    "minimal" => PresetKind::Minimal,
+                    "ghost" => PresetKind::Ghost,
+                    "pill" => PresetKind::Pill,
+                    "outlined" => PresetKind::Outlined,
+                    "accented" => PresetKind::Accented,
+                    _ => PresetKind::None,
+                }
+            }
+        }
+    };
+}
+pub(crate) use impl_shared_style_accessors;
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -353,23 +436,11 @@ pub struct ItemAction {
 //
 // 目的:让用户既能完全内联定义 group(类似 section 写法),
 // 也能把跨 schema 复用的项抽到顶层 configs 再通过 `group` 字段归类.
+//
+// 共享样式常量(PRESET_* / DEFAULT_ACCENT_WIDTH / DEFAULT_PRESET_RADIUS /
+// DEFAULT_PRESET_BORDER_WIDTH)见 [`defaults`];访问器由 [`impl_shared_style_accessors`]
+// 统一生成,与 ConfigItem 共用同一 body 来源.
 // =============================================================================
-
-/// 快速样式预设常量(字符串字面量).解析时大小写不敏感,未知字符串静默忽略.
-pub const PRESET_CARD: &str = "card";
-pub const PRESET_FLAT: &str = "flat";
-pub const PRESET_UNDERLINED: &str = "underlined";
-pub const PRESET_BORDERED: &str = "bordered";
-pub const PRESET_MINIMAL: &str = "minimal";
-
-/// 默认左侧色条宽度(像素).`accent` 设了颜色但没设宽度时使用.
-pub const DEFAULT_ACCENT_WIDTH: f32 = 4.0;
-
-/// 默认圆角半径(像素).`preset="card"` / `"bordered"` 未设 radius 时使用.
-pub const DEFAULT_PRESET_RADIUS: f32 = 4.0;
-
-/// 默认边框宽度(像素).预设使用.
-pub const DEFAULT_PRESET_BORDER_WIDTH: f32 = 1.0;
 
 /// 一组可折叠/可样式化的配置项集合.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -544,61 +615,10 @@ impl ConfigGroup {
         self
     }
 
-    // ============ 样式访问器(与 ConfigItem 同名字段同语义) ============
-    pub fn background_color(&self) -> Option<egui::Color32> {
-        self.background.as_deref().and_then(parse_color)
-    }
-    /// 解析 border_color 字段为 Color32.
-    pub fn border_color_value(&self) -> Option<egui::Color32> {
-        self.border_color.as_deref().and_then(parse_color)
-    }
-    pub fn accent_color(&self) -> Option<egui::Color32> {
-        self.accent.as_deref().and_then(parse_color)
-    }
-    pub fn accent_width(&self) -> f32 {
-        self.accent_width
-            .filter(|&w| w > 0.0)
-            .unwrap_or(DEFAULT_ACCENT_WIDTH)
-    }
-    pub fn border_width_value(&self) -> f32 {
-        self.border_width.filter(|&w| w > 0.0).unwrap_or(0.0)
-    }
-    pub fn radius_value(&self) -> f32 {
-        self.radius.filter(|&r| r >= 0.0).unwrap_or(0.0)
-    }
-    pub fn padding_lr_tb(&self) -> [i8; 4] {
-        self.padding.unwrap_or([0, 0, 0, 0])
-    }
-    pub fn margin_tb(&self) -> [i8; 2] {
-        self.margin.unwrap_or([0, 0])
-    }
-    pub fn width_strategy(&self) -> WidthStrategy {
-        let Some(s) = self.width.as_deref() else {
-            return WidthStrategy::Fill;
-        };
-        match s.trim().to_ascii_lowercase().as_str() {
-            "auto" => WidthStrategy::Auto,
-            _ => WidthStrategy::Fill,
-        }
-    }
-    pub fn preset_kind(&self) -> PresetKind {
-        let Some(s) = self.preset.as_deref() else {
-            return PresetKind::None;
-        };
-        match s.trim().to_ascii_lowercase().as_str() {
-            "card" => PresetKind::Card,
-            "flat" => PresetKind::Flat,
-            "underlined" => PresetKind::Underlined,
-            "bordered" => PresetKind::Bordered,
-            "minimal" => PresetKind::Minimal,
-            "ghost" => PresetKind::Ghost,
-            "pill" => PresetKind::Pill,
-            "outlined" => PresetKind::Outlined,
-            "accented" => PresetKind::Accented,
-            _ => PresetKind::None,
-        }
-    }
+    // ============ 样式访问器(由 macro 统一生成,见 schema/mod.rs 顶部) ============
 }
+
+impl_shared_style_accessors!(ConfigGroup);
 
 /// 启动期窗口设置:`width`/`height` 控制初始尺寸,其余 6 个字段控制行为与位置.
 ///

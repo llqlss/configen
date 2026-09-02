@@ -14,6 +14,7 @@
 
 use super::super::{ConfigItem, DEFAULT_ACCENT_WIDTH};
 use crate::schema::format::{DividerStyleKind, PresetKind, parse_color};
+use crate::schema::impl_shared_style_accessors;
 
 // =============================================================================
 // 1. ConfigItem 上的 *_kind() 方法 (block 3,原 mod.rs:1816-2150)
@@ -41,28 +42,6 @@ impl ConfigItem {
         }
     }
 
-    /// 解析背景色为 Color32. None / 非法字符串 → None.
-    pub fn background_color(&self) -> Option<egui::Color32> {
-        self.background.as_deref().and_then(parse_color)
-    }
-
-    /// 解析边框色为 Color32. None / 非法字符串 → None.
-    pub fn border_color_value(&self) -> Option<egui::Color32> {
-        self.border_color.as_deref().and_then(parse_color)
-    }
-
-    /// 解析左侧色条颜色.
-    pub fn accent_color(&self) -> Option<egui::Color32> {
-        self.accent.as_deref().and_then(parse_color)
-    }
-
-    /// 左侧色条宽度. 缺省走 [DEFAULT_ACCENT_WIDTH].
-    pub fn accent_width(&self) -> f32 {
-        self.accent_width
-            .filter(|&w| w > 0.0)
-            .unwrap_or(DEFAULT_ACCENT_WIDTH)
-    }
-
     /// accent 色条相对字段内容的位置. 缺省 [`AccentPosition::Left`].
     pub fn accent_position_kind(&self) -> AccentPosition {
         self.accent_position.unwrap_or_default()
@@ -78,26 +57,6 @@ impl ConfigItem {
         self.hover_border_color.as_deref().and_then(parse_color)
     }
 
-    /// 边框宽度. <= 0 视为无边框.
-    pub fn border_width_value(&self) -> f32 {
-        self.border_width.filter(|&w| w > 0.0).unwrap_or(0.0)
-    }
-
-    /// 圆角半径 (像素). None / 负值 → 0.
-    pub fn radius_value(&self) -> f32 {
-        self.radius.filter(|&r| r >= 0.0).unwrap_or(0.0)
-    }
-
-    /// 解析 padding → [left, right, top, bottom]. 缺省全 0.
-    pub fn padding_lr_tb(&self) -> [i8; 4] {
-        self.padding.unwrap_or([0, 0, 0, 0])
-    }
-
-    /// 解析 margin → [top, bottom]. 缺省全 0.
-    pub fn margin_tb(&self) -> [i8; 2] {
-        self.margin.unwrap_or([0, 0])
-    }
-
     /// 水平对齐. 缺省 / 非法 → Left.
     pub fn align_kind(&self) -> AlignKind {
         let Some(s) = self.align.as_deref() else {
@@ -107,36 +66,6 @@ impl ConfigItem {
             "center" => AlignKind::Center,
             "right" => AlignKind::Right,
             _ => AlignKind::Left,
-        }
-    }
-
-    /// 宽度策略. 缺省 / 非法 → Fill.
-    pub fn width_strategy(&self) -> WidthStrategy {
-        let Some(s) = self.width.as_deref() else {
-            return WidthStrategy::Fill;
-        };
-        match s.trim().to_ascii_lowercase().as_str() {
-            "auto" => WidthStrategy::Auto,
-            _ => WidthStrategy::Fill,
-        }
-    }
-
-    /// preset 字符串 → PresetKind. 非法 / 缺省 → None (不应用预设).
-    pub fn preset_kind(&self) -> PresetKind {
-        let Some(s) = self.preset.as_deref() else {
-            return PresetKind::None;
-        };
-        match s.trim().to_ascii_lowercase().as_str() {
-            "card" => PresetKind::Card,
-            "flat" => PresetKind::Flat,
-            "underlined" => PresetKind::Underlined,
-            "bordered" => PresetKind::Bordered,
-            "minimal" => PresetKind::Minimal,
-            "ghost" => PresetKind::Ghost,
-            "pill" => PresetKind::Pill,
-            "outlined" => PresetKind::Outlined,
-            "accented" => PresetKind::Accented,
-            _ => PresetKind::None,
         }
     }
 
@@ -365,6 +294,8 @@ impl ConfigItem {
         }
     }
 }
+
+impl_shared_style_accessors!(ConfigItem);
 
 // =============================================================================
 // 2. 关联 enum 类型定义
