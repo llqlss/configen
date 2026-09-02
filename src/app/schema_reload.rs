@@ -20,10 +20,7 @@ impl ConfigApp {
             .get(id)
             .and_then(|s| s.schema.window.as_ref())
             .cloned();
-        self.queue_window_size_change(&target_window);
-        self.queue_window_min_size_change(&target_window);
-        self.queue_window_resizable_change(&target_window);
-        self.queue_window_always_on_top_change(&target_window);
+        self.queue_window_config_change(&target_window);
         // 2. output.path 变更:如有,unwatch 旧路径 + watch 新路径(若 policy 仍为 OnChange).
         let old_output = self
             .sessions

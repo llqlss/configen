@@ -59,10 +59,7 @@ impl ConfigApp {
             .map(|s| crate::schema::theme_is_dark_with_manifest(Some(&self.manifest), &s.schema))
             .unwrap_or(false);
         self.theme_applied = false;
-        self.queue_window_size_change(&target_window);
-        self.queue_window_min_size_change(&target_window);
-        self.queue_window_resizable_change(&target_window);
-        self.queue_window_always_on_top_change(&target_window);
+        self.queue_window_config_change(&target_window);
         self.queue_window_title_change(&self.current_window_title());
     }
 
@@ -88,10 +85,7 @@ impl ConfigApp {
                     })
                     .unwrap_or(false);
                 self.theme_applied = false;
-                self.queue_window_size_change(&target_window);
-                self.queue_window_min_size_change(&target_window);
-                self.queue_window_resizable_change(&target_window);
-                self.queue_window_always_on_top_change(&target_window);
+                self.queue_window_config_change(&target_window);
                 self.queue_window_title_change(&self.current_window_title());
             }
         }

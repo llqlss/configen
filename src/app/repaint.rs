@@ -9,10 +9,17 @@
 //! - 全局 schema mtime 轮询节流
 //!
 //! `compute_repaint_strategy` 是纯函数版本,所有参数都来自调用方,
-//! 便于单测覆盖优先级和边界分支.
+//! 便于单测覆盖优先级和边界分支.签名固定 9 参数 — tests/app_test.rs 26 处
+//! 测试用例按"单一信号来源"逐字段验证,不依赖 ConfigApp 状态.
 //!
 //! `compute_next_repaint` / `schedule_next_repaint` 是 `ConfigApp` 实例的代理,
 //! 负责从 app 状态聚合所有信号后决定下一次 `request_repaint` 时机.
+//!
+//! ⚠️ 两套优先级语义不同源:compute_repaint_strategy 检查顺序是
+//! `fixed → toast → dirty`(fixed 早返回 ZERO 胜过 toast 显示),
+//! compute_next_repaint 因为先走 per_session(dirty) → toast → fixed 聚合,
+//! 实际语义是 `dirty → toast → fixed`(dirty 早返回 ZERO 胜过 fixed 心跳).
+//! 改动任一侧优先级前必须同步另一侧 + 补全 tests/app_test.rs 覆盖.
 
 use std::time::Duration;
 
@@ -110,6 +117,9 @@ fn single_session_repaint_strategy(s: &SchemaSession) -> Option<Duration> {
 /// - 任意 session 的 dirty / debounce / schema mtime
 /// - 顶层 toast 剩余时长
 /// - 任意 session 的 repaint_interval
+///
+/// ⚠️ 优先级顺序与 [`compute_repaint_strategy`] **不一致**(见模块 doc),
+/// 改动此处前必须同步上面那个纯函数.
 pub fn compute_next_repaint(app: &ConfigApp) -> Option<Duration> {
     if !app.cjk_loader.is_done() || app.any_post_save_pending {
         return Some(FAST_POLL_INTERVAL);

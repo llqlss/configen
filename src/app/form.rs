@@ -6,7 +6,6 @@ use super::{ConfigApp, SchemaSession};
 
 impl ConfigApp {
     /// 渲染当前 active session 的中央面板内容;多 session 中,菜单只显示 active session 操作.
-    /// 渲染当前 active session 的中央面板内容.
     /// 注意:不能持有 &mut SchemaSession 横跨 ui callback,因为 callback 内需要再 &mut self.
     /// 这里用 active_session_id 先快照,callback 内重新 get_mut.
     pub(super) fn render_active_form(&mut self, ui: &mut egui::Ui) {
