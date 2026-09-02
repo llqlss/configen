@@ -42,9 +42,9 @@ pub use view::*;
 /// 给 [`ConfigItem`] / [`ConfigGroup`] 同时生成 10 个共享的样式 / preset 访问器.
 ///
 /// 两者字段名 + 语义一致(都是 `Option<String>` → 派生类型);Round 6 god file 拆分时
-/// 把原本的 `impl_color_value_getter!` macro 删了,留下 16 段手写重复(body 完全一致,
-/// 仅 `self` 类型不同).重新引入 macro 保证 body 单一来源 —— 改一处同时改两个类型,
-/// 杜绝 drift.
+/// 把原本的 `impl_color_value_getter!` macro 删了,留下 20 段手写重复(10 访问器 ×
+/// 2 struct,body 完全一致,仅 `self` 类型不同).重新引入 macro 保证 body 单一来源
+/// —— 改一处同时改两个类型,杜绝 drift.
 ///
 /// 调用点需要 `parse_color` / `DEFAULT_ACCENT_WIDTH` / `WidthStrategy` / `PresetKind`
 /// 在 scope(schema 顶层都通过 `pub use *` 暴露,自然满足).

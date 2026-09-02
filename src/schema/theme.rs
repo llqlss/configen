@@ -80,7 +80,7 @@ pub fn theme_is_dark_with_manifest(manifest: Option<&Manifest>, schema: &ConfigS
     {
         return is_dark_theme(t);
     }
-    crate::schema::theme_is_dark(schema)
+    theme_is_dark(schema)
 }
 
 /// 计算当前生效的固定重绘间隔.manifest.Some(ms) 且在合法范围 → 用之;
