@@ -98,6 +98,20 @@ impl ConfigApp {
         self.previous_always_on_top = Some(t.always_on_top);
     }
 
+    /// 4 字段合一:把 window size / min_size / resizable / always_on_top 一次性按
+    /// `target` 比对 previous_* 后入队.3 处调用源(activate / close_tab /
+    /// handle_schema_reload)原本是 4 行连调,新增 window 字段时只改这一个入口.
+    /// title 与位置命令仍单独调用 — 二者的输入形状(`&str` / preset)与其他 4 个不同.
+    pub(super) fn queue_window_config_change(
+        &mut self,
+        target: &Option<crate::schema::WindowConfig>,
+    ) {
+        self.queue_window_size_change(target);
+        self.queue_window_min_size_change(target);
+        self.queue_window_resizable_change(target);
+        self.queue_window_always_on_top_change(target);
+    }
+
     /// 启动期 preset 位置首帧应用:把 `startup_window_preset` 按 monitor_size
     /// 推导为屏幕坐标,塞进 pending_viewport_cmds,然后清空字段.
     /// 仅在 Some(preset) 时执行;None / xy(已在 main.rs NativeOptions 阶段处理过)
