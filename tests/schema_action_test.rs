@@ -313,7 +313,6 @@ confirm = true
 confirm_message = "确认重置?"
 size = 14.0
 color = "#0066CC"
-align = "left"
 pending_text = "正在重置…"
 
 [[actions.reset.commands]]
@@ -339,10 +338,6 @@ args = ["reset"]
     assert_eq!(spec.trigger, ActionTrigger::Click);
     assert_eq!(spec.item.as_deref(), Some("log_level"));
     assert_eq!(spec.button_index, Some(0));
-    assert_eq!(
-        spec.button.align_kind(),
-        configen::schema::ActionAlignKind::Left
-    );
 
     // 下标对齐:book 的按钮序与 item.actions 逐位对应.
     let listed = book.click_specs("log_level");

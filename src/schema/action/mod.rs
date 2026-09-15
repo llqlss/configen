@@ -213,6 +213,11 @@ pub struct ActionFeedback {
 }
 
 /// 按钮外观(只有 [`ActionTrigger::Click`] 用).
+///
+/// 这里**没有** `align`:按钮的水平位置是**字段级**属性
+/// ([`crate::schema::ConfigItem::actions_align`]),egui 的一行布局无法让同一字段上
+/// 的按钮各自左右分开.降级成 [`ItemAction`] 时本结构只提供 size / color /
+/// background 三项,对齐方式由所在字段决定。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct ActionButton {
     /// 按钮文字字号(pt).
@@ -224,25 +229,6 @@ pub struct ActionButton {
     /// 按钮填充色(hex / named color).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
-    /// `"left"` / `"right"`;`None` / 非法值 → 右侧(与
-    /// [`crate::schema::ConfigItem::actions_align`] 同语义).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub align: Option<String>,
-}
-
-impl ActionButton {
-    /// 解析后的强类型对齐方式.
-    pub fn align_kind(&self) -> crate::schema::ActionAlignKind {
-        match self
-            .align
-            .as_deref()
-            .map(str::trim)
-            .map(str::to_ascii_lowercase)
-        {
-            Some(ref s) if s == "left" => crate::schema::ActionAlignKind::Left,
-            _ => crate::schema::ActionAlignKind::Right,
-        }
-    }
 }
 
 /// 执行期间的全屏遮罩(只有 [`ActionTrigger::Save`] 用).
@@ -473,7 +459,6 @@ impl ActionSpec {
                 size: action.size,
                 color: action.color.clone(),
                 background: action.background.clone(),
-                align: None,
             },
             blocking: None,
             enabled: true,
