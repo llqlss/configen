@@ -951,6 +951,7 @@ fn make_minimal_state(item: configen::schema::ConfigItem) -> configen::state::Ap
         configs: vec![item],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     })
 }
@@ -1222,6 +1223,7 @@ fn render_hidden_item_does_not_panic() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -1248,6 +1250,7 @@ fn render_disabled_item_still_paints_but_blocks_interaction() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -1280,6 +1283,7 @@ fn render_with_preset_card_does_not_panic() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -1308,6 +1312,7 @@ fn render_with_accent_and_emphasis_does_not_panic() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -1342,6 +1347,7 @@ fn render_group_with_collapsible_items_does_not_panic() {
         configs: vec![],
         groups: Some(vec![group.clone()]),
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -1390,6 +1396,7 @@ fn render_non_collapsible_group_does_not_panic() {
         configs: vec![],
         groups: Some(vec![group.clone()]),
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -1427,6 +1434,7 @@ fn render_item_with_prefix_suffix_does_not_panic() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -1451,6 +1459,7 @@ fn render_item_with_description_does_not_panic() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -1475,6 +1484,7 @@ fn render_item_with_divider_above_does_not_panic() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -1499,6 +1509,7 @@ fn render_item_with_preset_pill_does_not_panic() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -1523,6 +1534,7 @@ fn render_item_with_preset_outlined_does_not_panic() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -1569,6 +1581,7 @@ fn render_item_with_emphasis_weak_uses_weak_color() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -1610,6 +1623,7 @@ fn render_item_does_not_render_label_twice() {
             configs: vec![item.clone()],
             groups: None,
             section_order: None,
+            actions: None,
             font: None,
         };
         let mut state = configen::state::AppState::from_schema(&schema);
@@ -1682,6 +1696,7 @@ fn render_item_center_auto_does_not_render_label_twice() {
             configs: vec![item.clone()],
             groups: None,
             section_order: None,
+            actions: None,
             font: None,
         };
         let mut state = configen::state::AppState::from_schema(&schema);
@@ -1744,6 +1759,7 @@ fn render_item_with_hover_paints_via_frame_not_painter_at() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -1781,6 +1797,7 @@ fn render_integer_with_range_does_not_panic() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -1807,6 +1824,7 @@ fn render_number_with_range_does_not_panic() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -1832,6 +1850,7 @@ fn render_string_with_placeholder_does_not_panic() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -1859,6 +1878,7 @@ fn render_multiline_string_with_placeholder_does_not_panic() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -1898,6 +1918,7 @@ fn render_enum_with_radio_style_does_not_panic() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -1923,6 +1944,7 @@ fn render_enum_with_segmented_style_does_not_panic() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -1948,6 +1970,7 @@ fn render_enum_with_unknown_choices_style_falls_back_to_dropdown() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -1978,6 +2001,7 @@ fn render_long_label_with_multiline_label_does_not_panic() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -2011,6 +2035,7 @@ fn render_accent_position_left_right_top_bottom_does_not_panic() {
             configs: vec![item.clone()],
             groups: None,
             section_order: None,
+            actions: None,
             font: None,
         };
         let mut state = configen::state::AppState::from_schema(&schema);
@@ -2038,6 +2063,7 @@ fn render_hover_background_does_not_panic() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -2087,6 +2113,7 @@ fn render_item_with_description_color_and_size_renders_without_panic() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -2114,6 +2141,7 @@ fn render_item_with_prefix_color_and_suffix_color_renders_without_panic() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -2139,6 +2167,7 @@ fn render_item_with_actions_align_left_renders_action_before_control() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -2172,6 +2201,7 @@ fn render_item_with_various_divider_styles_renders_without_panic() {
                     configs: vec![item.clone()],
                     groups: None,
                     section_order: None,
+                    actions: None,
                     font: None,
                 };
                 let mut state = configen::state::AppState::from_schema(&schema);
@@ -2200,6 +2230,7 @@ fn render_accented_preset_renders_without_panic() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -2238,6 +2269,7 @@ fn render_empty_group_with_empty_message_renders_message_text() {
         configs: vec![],
         groups: Some(vec![group.clone()]),
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -2261,6 +2293,7 @@ fn render_empty_group_without_empty_message_renders_nothing_when_empty() {
         configs: vec![],
         groups: Some(vec![group.clone()]),
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -2311,6 +2344,7 @@ fn render_number_with_format_does_not_panic() {
             configs: vec![item.clone()],
             groups: None,
             section_order: None,
+            actions: None,
             font: None,
         };
         let mut state = configen::state::AppState::from_schema(&schema);
@@ -2345,6 +2379,7 @@ fn render_number_without_format_does_not_show_hint() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -2377,6 +2412,7 @@ fn render_item_hidden_by_show_when_does_not_panic() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -2409,6 +2445,7 @@ fn render_item_visible_when_show_when_satisfied() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -2441,6 +2478,7 @@ fn render_item_hidden_flag_overrides_show_when() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -2502,6 +2540,7 @@ fn render_group_hidden_by_show_when_does_not_panic() {
         configs: vec![],
         groups: Some(vec![group.clone()]),
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -2543,6 +2582,7 @@ fn render_group_visible_when_show_when_satisfied() {
         configs: vec![],
         groups: Some(vec![group.clone()]),
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -2578,6 +2618,7 @@ fn render_number_widget_does_not_panic_for_all_kinds() {
                 configs: vec![item.clone()],
                 groups: None,
                 section_order: None,
+                actions: None,
                 font: None,
             };
             let mut state = configen::state::AppState::from_schema(&schema);
@@ -2607,6 +2648,7 @@ fn render_number_widget_for_number_type_works() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -2638,6 +2680,7 @@ fn render_action_with_confirm_does_not_panic() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -2665,6 +2708,7 @@ fn render_action_without_confirm_uses_immediate_queue() {
         configs: vec![item.clone()],
         groups: None,
         section_order: None,
+        actions: None,
         font: None,
     };
     let mut state = configen::state::AppState::from_schema(&schema);
@@ -2759,6 +2803,7 @@ mod resolved_view_cache_tests {
             configs: items.clone(),
             groups: None,
             section_order: None,
+            actions: None,
             font: None,
         };
         let mut state_via_lazy = configen::state::AppState::from_schema(&schema);

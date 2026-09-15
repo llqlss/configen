@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 // 内部模块 — 见各子文件.重新导出保持 `use configen::schema::XXX` 路径不变.
+pub mod action;
 pub mod config_item;
 pub mod defaults;
 pub mod font;
@@ -25,6 +26,11 @@ pub mod view;
 // 把 schema → view 的纯函数也提到 schema 顶层,保持 `crate::schema::compute_item_views` 路径不变.
 // 把样式预设 / 默认值常量提到 schema 顶层,保持 `crate::schema::DEFAULT_ACCENT_WIDTH` 等路径不变
 // — 见 defaults.rs 注释.
+// 把统一 action 抽象 (ActionSpec / ActionTrigger / ActionPolicy / ActionContext / ActionWhen)
+// 提到 schema 顶层 — 见 action/mod.rs 注释.注意 ItemAction / PostSaveConfig / ShellCommand
+// 的**类型定义仍留在本文件**(它们是稳定公开 API 且被大量 struct 字面量构造),
+// action 模块只负责把它们归一化进 ActionSpec.
+pub use action::*;
 pub use config_item::enums::*;
 pub use defaults::*;
 pub use font::*;
@@ -889,6 +895,16 @@ pub struct ConfigSchema {
     /// 见 [`PostSaveConfig`].
     #[serde(default)]
     pub post_save: Option<PostSaveConfig>,
+    /// 统一 action 注册表:`[actions.<name>]` 表解析后的产物,名字 → [`ActionSpec`].
+    ///
+    /// 三种触发时机(click / save / load)共用同一套规格。旧写法
+    /// `[post_save]` 与 `[[configs.actions]]` **不需要改**:parse 阶段会把它们
+    /// 归一化后一并登记进来(见 `parse::build_action_book`),所以运行时
+    /// **只有这一条执行路径**。
+    ///
+    /// 缺省 `None` → 旧 schema 行为逐位不变。
+    #[serde(default)]
+    pub actions: Option<ActionBook>,
     /// 固定重绘间隔(毫秒).None / 0 → 不做固定周期重绘(默认),
     /// 纯依赖输入事件和后台任务回收;正整数 → 每 N 毫秒强制唤醒一帧.
     /// 适用于:
@@ -1404,6 +1420,7 @@ pub fn default_schema() -> ConfigSchema {
             // 内置默认不走 source-order 渲染:用 legacy 3 阶段路径,既与历史
             // 行为逐位等价,又避开 25+ 个 with_* chain 重组引入的顺序歧义.
             section_order: None,
+            actions: None,
         };
 
     // 内置配置与文件配置复用同一组归一化规则,保证路径展开和边界处理一致.
@@ -1424,11 +1441,7 @@ pub fn validate_post_save(p: Option<PostSaveConfig>) -> Option<PostSaveConfig> {
     if !cfg.enabled {
         return None;
     }
-    let commands: Vec<ShellCommand> = cfg
-        .commands
-        .into_iter()
-        .filter(|c| !c.command.trim().is_empty())
-        .collect();
+    let commands: Vec<ShellCommand> = action::filter_commands(cfg.commands);
     if commands.is_empty() {
         return None;
     }
@@ -1491,11 +1504,7 @@ pub fn validate_actions(actions: Option<Vec<ItemAction>>) -> Option<Vec<ItemActi
             continue;
         }
         a.label = trimmed_label.to_string();
-        let commands: Vec<ShellCommand> = a
-            .commands
-            .into_iter()
-            .filter(|c| !c.command.trim().is_empty())
-            .collect();
+        let commands: Vec<ShellCommand> = action::filter_commands(a.commands);
         if commands.is_empty() {
             continue;
         }
@@ -3200,6 +3209,7 @@ mod resolved_view_tests {
             configs: vec![],
             groups: Some(vec![g]),
             section_order: None,
+            actions: None,
             font: None,
         };
         let views = super::view::compute_item_views(&schema);
@@ -3231,6 +3241,7 @@ mod spacing_scale_tests {
             configs: vec![],
             groups: None,
             section_order: None,
+            actions: None,
         }
     }
 
@@ -3347,6 +3358,7 @@ mod motion_tests {
             configs: vec![],
             groups: None,
             section_order: None,
+            actions: None,
         }
     }
 

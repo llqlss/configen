@@ -234,6 +234,16 @@ pub fn parse_schema_with_warnings(
             return (default_schema(), vec![warning]);
         }
     }
+    // 归一化 action 注册表,再把三种来源合并成一条执行路径:
+    //   1) `[actions.<name>]`(DSL 产物)逐条校验:越界 timeout / retry 回退默认、
+    //      空命令或空 label 的条目丢弃、parallel 与 serial 冲突修复。
+    //   2) `build_action_book` 把旧 `[[configs.actions]]` 也翻译成 ActionSpec 登记进来,
+    //      并把 DSL 里 `trigger = "click"` 的条目降级成目标字段的 ItemAction
+    //      (ui.rs 的按钮渲染因此零改动)。
+    // **必须排在两个 validate_actions 之后**:降级要按 item.actions 的最终下标对齐,
+    // 而被 validate_actions 丢弃的按钮会改变下标。
+    schema.actions = validate_action_book(schema.actions.take());
+    build_action_book(&mut schema);
     // 解析成功后,从 raw 文本扫描顶层 configs / groups 数组的相对出现顺序,
     // 渲染时按此顺序交错渲染(orphan 不再单独后置).`#[serde(skip)]` 字段,
     // 不影响序列化输出.失败 / 不可解析 → None → render 走 legacy fallback.
