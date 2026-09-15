@@ -1,0 +1,593 @@
+# =============================================================================
+# Configen Schema 示例 — 统一 Action 表画廊 (`[actions.*]`)
+# =============================================================================
+#
+# 这是 **新写法** `[actions.<name>]` 的专题画廊。旧写法 `[[configs.actions]]`
+# 与 `[post_save]` 的对照画廊在 `schema.actions-gallery.toml`;两者是同一套
+# 机制的两个别名,可以混用(本文件末尾就混用了一次,用于演示 origin 标签差异)。
+#
+# 完整字段语义看 README「统一 Action 表」章节;本文件只负责把每种能力摆出来
+# 让你复制改。
+#
+# ─────────────────── 涵盖的特性 ───────────────────
+#   * trigger = "click" / "save"            (触发时机;load 目前只解析不派发)
+#   * item + label                          (click 必填:按钮挂哪个字段 / 按钮文字)
+#   * confirm + confirm_message             (危险操作二次确认)
+#   * when (state / file_exists / env_set / all / any / not)
+#   * retry (attempts / delay_ms / backoff)
+#   * env / cwd / stdin                     (子进程环境三件套)
+#   * timeout_ms / stop_on_error / parallel (整批策略)
+#   * commands[].timeout_ms / retry / when  (单条覆盖,优先级高于整批)
+#   * commands[].serial                     (同名命令跨触发串行)
+#   * [actions.x.blocking]                  (执行期间锁界面,仅 save 触发)
+#   * 11 个占位符                           (见文件末尾的 placeholder 一节)
+#
+# ─────────────────── 与旧写法的三条差异 ───────────────────
+#   1. 一条 action 一个具名表,名字就是日志 / 错误历史里的来源标签
+#      (`action:<name>`);旧按钮的来源标签是 `action:<字段 key>.<按钮文字>`。
+#   2. 新能力(env / cwd / stdin / retry / when / parallel)只有新写法有;
+#      旧写法翻译进来时这些字段全部取默认值,因此老 schema 行为逐位不变。
+#   3. `blocking` 在新写法里是个**子表**(`[actions.x.blocking]`),存在即生效;
+#      旧写法是 `blocking = true` 加 4 个平铺的 `blocking_*` 字段。
+
+title = "统一 Action 表画廊 — Configen `[actions.*]` 参考"
+
+[output]
+format = "toml"
+path = "~/.config/configen/actions-unified.toml"
+create_parents = true
+
+[font]
+family = "PingFang SC, Helvetica Neue, sans-serif"
+default_size = 14.0
+default_color = "#222222"
+
+# =============================================================================
+# 第 1 组:click 触发 — 统一写法的最简形态
+# =============================================================================
+#
+# `trigger = "click"` 时必须同时给 `item`(按钮挂哪个字段)与 `label`(按钮文字)。
+# 除此之外的一切按钮外观字段(size / color / background / align)与旧
+# `[[configs.actions]]` 逐字相同 —— 改一行 trigger / item 就是等价的新写法。
+
+[[groups]]
+key = "click_basics"
+label = "1. click 触发"
+description = "item + label 是必填;其余按钮外观字段与旧写法逐字相同"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+# ---- 1.1 最简:一个字段一个按钮 ----
+[[groups.items]]
+key = "env_name"
+label = "环境名:"
+type = "string_enum"
+default = "dev"
+options = ["dev", "staging", "prod"]
+description = "按钮文字来自 action 的 label,不是字段的 label"
+
+[actions.switch_env]
+trigger = "click"
+item = "env_name"
+label = "切换"
+
+[[actions.switch_env.commands]]
+command = "echo switching to ${item_value}"
+shell = true
+
+# ---- 1.2 同一字段挂多个按钮 ----
+#
+# `env_name` 现在有 3 个按钮(审计 / 刷新 / 切换)。旧写法按钮先占位,DSL 按钮
+# 从后面接,同字段的 DSL 按钮之间按**表名字典序**排列 —— 顺序稳定、可复现,
+# 不依赖 TOML 里的书写顺序。
+
+[actions.refresh_env]
+trigger = "click"
+item = "env_name"
+label = "刷新"
+size = 12.0
+color = "#0066CC"
+background = "#E6F2FF"
+
+[[actions.refresh_env.commands]]
+command = "echo refresh"
+
+# ---- 1.3 confirm:破坏性操作先拦一下 ----
+[[groups.items]]
+key = "cache_dir"
+label = "缓存目录:"
+type = "string"
+default = "/tmp/configen-cache"
+description = "重置按钮带二次确认,避免误触"
+
+[actions.reset_cache]
+trigger = "click"
+item = "cache_dir"
+label = "重置"
+confirm = true
+confirm_message = "确认清空缓存目录吗?该操作不可撤销。"
+
+[[actions.reset_cache.commands]]
+command = "rm -rf ${item_value}"
+shell = true
+
+# =============================================================================
+# 第 2 组:执行条件 (`when`) — 触发那一刻的界面 / 进程状态
+# =============================================================================
+#
+# `when` 在**触发那一刻、UI 线程上**求值(不是命令跑起来时才判断),语义与字段的
+# `show_when` 对齐。不满足时整条 action 跳过,click 触发会弹一次
+# 「条件不满足,未执行: <label>」的提示。
+#
+# 顶层多个子条件是 **AND**;需要 OR 用 `any`,取反用 `not`。
+
+[[groups]]
+key = "when"
+label = "2. 执行条件"
+description = "state 与 show_when 同语法;file_exists / env_set 看进程外部状态"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+# ---- 2.1 state 子句:该开关关着时,整条 action 不跑 ----
+[[groups.items]]
+key = "deploy_allowed"
+label = "允许部署"
+type = "boolean"
+default = false
+description = "关掉它,下面的部署按钮点了会提示「条件不满足」"
+
+[[groups.items]]
+key = "deploy_target"
+label = "部署目标:"
+type = "string_enum"
+default = "local"
+options = ["local", "staging", "prod"]
+description = "必须先打开「允许部署」,按钮才真的执行"
+
+# `state` 子句的语法与字段级 show_when 完全一致(直接委托同一份求值函数)。
+[actions.deploy]
+trigger = "click"
+item = "deploy_target"
+label = "部署"
+confirm = true
+
+[actions.deploy.when]
+state = { key = "deploy_allowed", equals = true }
+
+[[actions.deploy.commands]]
+command = "echo deploy ${item_value}"
+
+# ---- 2.2 进程外部状态:文件是否存在 / 环境变量 ----
+#
+# `file_exists` / `file_missing` 的值同样过一遍占位符,所以可以写
+# `${output_path}`;相对路径按本 action 的 cwd 解释(没写 cwd 就是进程 cwd)。
+#
+# 这条 action 同时演示三种组合:
+#   * 顶层 `file_exists`  —— 与下面的 any / not 之间是 **AND**
+#   * `any`               —— 数组里任一子条件成立即可
+#   * `not`               —— 子条件取反
+
+[actions.audit]
+trigger = "click"
+item = "env_name"
+label = "审计"
+size = 12.0
+
+[actions.audit.when]
+file_exists = "${output_path}"
+any = [
+  { env_set = "CONFIGEN_AUDIT_KEY" },
+  { env_equals = { key = "CONFIGEN_ENV", value = "dev" } },
+]
+
+[actions.audit.when.not]
+env_equals = { key = "CONFIGEN_SKIP_AUDIT", value = "1" }
+
+[[actions.audit.commands]]
+command = "echo audit ${output_stem} in ${output_dir}"
+
+# =============================================================================
+# 第 3 组:子进程环境三件套 — env / cwd / stdin
+# =============================================================================
+#
+# 这三项都是**整批**生效(不属于某一条命令),值自身同样过占位符替换:
+# `cwd = "${output_dir}"` / `env.X = "${item_value}"` 都成立。
+
+[[groups]]
+key = "process_env"
+label = "3. env / cwd / stdin"
+description = "注入环境变量、指定工作目录、把内容写进子进程 stdin"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+# ---- 3.1 注入环境变量 + 换工作目录 ----
+[[groups.items]]
+key = "sync_root"
+label = "同步根目录:"
+type = "string"
+default = "~/work/config-sync"
+description = "按钮会把该路径注入子进程的 SYNC_ROOT,并在该目录下执行"
+
+[actions.sync_to]
+trigger = "click"
+item = "sync_root"
+label = "同步"
+size = 12.0
+cwd = "${item_value}"
+timeout_ms = 60000
+stop_on_error = true
+
+[actions.sync_to.env]
+SYNC_ROOT = "${item_value}"
+SYNC_SOURCE = "${output_path}"
+SYNC_TRIGGER_BY = "${action_name}"
+
+[[actions.sync_to.commands]]
+command = "echo \"$SYNC_ROOT <- $SYNC_SOURCE (by $SYNC_TRIGGER_BY)\""
+shell = true
+
+# ---- 3.2 stdin:把内容喂给子进程(写完即关闭) ----
+#
+# 典型用途:交互式脚本需要回答 y/n,或把一段**文本**直接喂给只从 stdin 读的
+# 工具(macOS 的 `pbcopy`、Linux 的 `xclip -selection clipboard`)。
+#
+# stdin 是一个字符串,值自身过占位符替换 —— 所以可以让子进程收到别的字段值,
+# 而不需要把值拼进命令行(从而避开 shell 引号转义问题)。
+
+[[groups.items]]
+key = "clipboard_note"
+label = "剪贴板内容:"
+type = "string"
+default = "来自 Configen"
+description = "按钮把该字段的当前值通过 stdin 写进 pbcopy"
+
+[actions.copy_note]
+trigger = "click"
+item = "clipboard_note"
+label = "复制"
+size = 12.0
+stdin = "${item_value}"
+
+# 直接执行模式(shell 缺省为 false):子进程从 stdin 拿到字段值,命令行里
+# 完全没有它 —— 值里带引号 / 空格 / 换行都不会破坏命令。
+[[actions.copy_note.commands]]
+command = "pbcopy"
+
+# =============================================================================
+# 第 4 组:整批策略 — timeout / stop_on_error / parallel
+# =============================================================================
+#
+#   * timeout_ms      :整批默认超时,被 `commands[].timeout_ms` 单条覆盖
+#   * stop_on_error   :某条失败后是否停止后续命令(默认 false,继续跑)
+#   * parallel        :批内并行(默认 false,顺序执行 = 历史行为)
+#
+# **parallel 与 serial 互斥**:任一条命令 `serial = true` 时 parallel 会被
+# parse 阶段强制回 false 并写一行 info 日志 —— serial 的整批 job 已经在一个
+# 专用 worker 里顺序消费,批内再并行会与「同一命令同一时刻只有一个实例」冲突。
+
+[[groups]]
+key = "batch_policy"
+label = "4. 整批策略"
+description = "顺序 / 并行 / 失败即停 / 单条覆盖"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+# ---- 4.1 顺序执行 + 失败即停 ----
+[[groups.items]]
+key = "build_profile"
+label = "构建配置:"
+type = "string_enum"
+default = "debug"
+options = ["debug", "release"]
+description = "三条命令顺序执行,任一条失败就停"
+
+[actions.build]
+trigger = "click"
+item = "build_profile"
+label = "构建"
+size = 12.0
+timeout_ms = 30000
+stop_on_error = true
+
+[[actions.build.commands]]
+command = "echo step 1: prepare ${item_value}"
+
+[[actions.build.commands]]
+command = "echo step 2: build"
+# 单条覆盖:这条只等 5s,与整批的 30s 无关。
+timeout_ms = 5000
+
+[[actions.build.commands]]
+command = "echo step 3: done"
+
+# ---- 4.2 批内并行 + 单条 when ----
+#
+# `parallel = true` 时这批命令同时在各自线程里跑(整批仍是一次 spawn,
+# `serial` 命令除外 —— 见 4.3)。
+# 单条 `when` 只跳过这一条,其余照跑。
+
+[[groups.items]]
+key = "probe_count"
+label = "探测次数:"
+type = "integer"
+default = 3
+description = "三条命令并行跑;其中一条带 when,不满足时被跳过"
+
+[actions.probe]
+trigger = "click"
+item = "probe_count"
+label = "探测"
+size = 12.0
+parallel = true
+
+[[actions.probe.commands]]
+command = "echo probe A"
+
+[[actions.probe.commands]]
+command = "echo probe B"
+
+[[actions.probe.commands]]
+command = "echo probe C (only when audit key set)"
+when = { env_set = "CONFIGEN_AUDIT_KEY" }
+
+# ---- 4.3 serial:同名命令跨触发串行 ----
+#
+# `commands[].serial = true` 时,该命令的**所有触发**(自动保存 / 手动 Apply /
+# 按钮点击)通过一个共享后台 worker 按到达顺序串行执行,保证同一时刻只有一个
+# 该命令的实例在运行。
+#
+# 适用场景:并发执行会与自身竞争的命令,典型是 `rsync` —— 快速切换配置时并发
+# 多个 rsync 会让远端拿到不一致的快照。
+#
+# 共享的 key 是 `command` **字符串**:跨 action、跨新旧写法,只要 command 一样
+# 就共享同一个 worker。
+
+[[groups.items]]
+key = "remote_host"
+label = "远端主机:"
+type = "string"
+default = "nas.local"
+description = "serial 命令的多次快速触发会排队,不会并发互踩"
+
+[actions.rsync_out]
+trigger = "click"
+item = "remote_host"
+label = "同步到远端"
+size = 12.0
+timeout_ms = 120000
+
+[[actions.rsync_out.commands]]
+command = "echo rsync -a ${output_path} ${item_value}:/backup/"
+shell = true
+serial = true                        # 该 command 字符串的所有触发共享一个串行 worker
+
+# =============================================================================
+# 第 5 组:失败重试 (`retry`)
+# =============================================================================
+#
+#   attempts  :总尝试次数(含首次)。1 = 不重试(默认);范围 [1, 10],越界回退 1
+#   delay_ms  :基准等待间隔(默认 0 = 立即重试);上限 60000,越界回退 0
+#   backoff   :none(固定,默认)/ linear(第 n 次等 delay_ms × n)
+#              / exponential(第 n 次等 delay_ms × 2^(n-1))
+#
+# 优先级:**单条 `commands[].retry` → 整批 `retry` 子表 → 不重试**。
+# 单次等待被 clamp 到 60000ms。
+
+[[groups]]
+key = "retry"
+label = "5. 失败重试"
+description = "整批默认策略 + 单条内联覆盖"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+# ---- 5.1 整批指数退避 + 单条覆盖 ----
+[[groups.items]]
+key = "endpoint"
+label = "接口地址:"
+type = "string"
+default = "https://example.invalid/health"
+description = "整批 3 次指数退避;第 2 条命令自己用固定间隔重试 5 次"
+
+[actions.ping]
+trigger = "click"
+item = "endpoint"
+label = "探测"
+size = 12.0
+
+[actions.ping.retry]
+attempts = 3
+delay_ms = 200
+backoff = "exponential"              # 200ms → 400ms
+
+[[actions.ping.commands]]
+command = "echo GET ${item_value}"   # 继承整批 retry:3 次指数退避
+
+[[actions.ping.commands]]
+command = "echo GET ${item_value}/deep"
+retry = { attempts = 5, delay_ms = 100, backoff = "linear" }   # 单条覆盖:100/200/300/400ms
+
+# =============================================================================
+# 第 6 组:save 触发 + 阻塞执行 (`blocking`)
+# =============================================================================
+#
+# `trigger = "save"` 在 output 写盘成功后执行,与旧的 `[post_save]` 等价 ——
+# 包括启动期那次同步写盘、manual 模式点 Apply / `Cmd+Enter`、File -> Open
+# 切换 output 后写入新文件,都会触发。
+#
+# **blocking 只对 save 触发有意义**:`[actions.x.blocking]` 子表存在即生效,
+# 该 action 执行期间整个界面(菜单栏 / 表单控件)被禁用并显示居中提示,直到
+# 所有命令跑完(成功或失败)才解锁。异步的 click 按钮不锁界面。
+#
+# 命令仍在后台线程执行,不卡死事件循环;blocking 只控制界面是否锁定,与
+# `commands[].serial` 正交,两者可组合。
+
+[[groups]]
+key = "save_and_block"
+label = "6. save 触发 + blocking"
+description = "改这个下拉框会自动保存,保存后同步远端并在同步期间锁住界面"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+[[groups.items]]
+key = "deploy_mode"
+label = "部署模式:"
+type = "string_enum"
+default = "manual"
+options = ["manual", "auto"]
+description = "每次改都会触发一次保存 → 一次 sync 同步"
+
+[actions.sync_after_save]
+trigger = "save"
+timeout_ms = 30000
+stop_on_error = false
+
+# 整批条件:输出文件不存在时(比如还没写过盘)不跑。
+[actions.sync_after_save.when]
+file_exists = "${output_path}"
+
+[actions.sync_after_save.blocking]
+text = "正在同步配置…"
+background = "#1E1E2E"
+color = "#CDD6F4"
+size = 18
+
+[actions.sync_after_save.env]
+SYNC_OUT = "${output_file}"
+SYNC_TITLE = "${manifest_title}"
+
+[[actions.sync_after_save.commands]]
+command = "echo sync $SYNC_OUT of $SYNC_TITLE after ${output_path}"
+shell = true
+
+# =============================================================================
+# 第 7 组:占位符全表
+# =============================================================================
+#
+# `${...}` 在**触发那一刻**替换一次。替换范围:直接执行模式(shell = false)
+# 只替换 `args`,shell 模式只替换 `command` 整串;此外 `cwd` / `env` 的值 /
+# `stdin` / `when` 里的路径与环境变量名同样会替换。
+#
+# 规则:
+#   * 大小写不敏感 —— `${OUTPUT_PATH}` 与 `${output_path}` 等价
+#   * 只认完整 `${ident}`(ident = [A-Za-z_][A-Za-z0-9_]*),所以 `${1}` /
+#     `${@}` 这类 shell 位置参数原样保留
+#   * **未识别**的 ident 原样保留(不报错、不置空),`awk '{print ${1}}'`
+#     这类合法 shell 片段不会被误伤
+#   * **已识别但没有值**的 token 替换为空串 —— 「此时确实没有值」与
+#     「名字拼错」语义不同
+#   * 单次线性扫描,替换结果里恰好的 `${...}` 不会被二次替换
+
+[[groups]]
+key = "placeholders"
+label = "7. 占位符"
+description = "11 个 token;click 触发才有 item_* 三个"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+[[groups.items]]
+key = "tag"
+label = "标签:"
+type = "string"
+default = "nightly"
+description = "下面这个按钮把 11 个 token 一次性打出来"
+
+[actions.dump_context]
+trigger = "click"
+item = "tag"
+label = "打印上下文"
+size = 12.0
+# cwd 也过占位符 —— 换成 output 所在目录。
+cwd = "${output_dir}"
+
+[[actions.dump_context.commands]]
+# shell = true → 整串替换;如果改用 shell = false,则只有 args 里的会被替换。
+command = """
+echo 'output_path  = ${output_path}'
+echo 'output_dir   = ${output_dir}'
+echo 'output_file  = ${output_file}'
+echo 'output_stem  = ${output_stem}'
+echo 'output_ext   = ${output_ext}'
+echo 'manifest_title = ${manifest_title}'
+echo 'schema_title = ${schema_title}'
+echo 'action_name  = ${action_name}'
+echo 'item_key     = ${item_key}'
+echo 'item_label   = ${item_label}'
+echo 'item_value   = ${item_value}'
+echo 'case-insensitive: ${OUTPUT_STEM}'
+echo 'unknown token kept verbatim: ${not_a_token}'
+echo 'shell positional param kept: ${1}'
+"""
+shell = true
+
+# =============================================================================
+# 第 8 组:与旧写法混用
+# =============================================================================
+#
+# 三种写法可以出现在同一份 schema 里,parse 阶段全部归一到同一本注册表,
+# 运行时只有一条执行路径 —— 因此超时 / 串行 / 阻塞语义完全一致。
+#
+# 差别只在**日志与错误历史里的来源标签**:
+#   * 旧 `[post_save]`        → `post_save`
+#   * 旧 `[[configs.actions]]` → `action:<字段 key>.<按钮文字>`
+#   * 新 `[actions.<name>]`    → `action:<name>`(click 带 item 时仍是
+#                                `action:<字段 key>.<label>`,与历史标签逐字一致)
+
+[[groups]]
+key = "mixed"
+label = "8. 新旧混用"
+description = "同一字段上,旧写法按钮排在新写法按钮之前"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+[[groups.items]]
+key = "mixed_demo"
+label = "混用演示:"
+type = "boolean"
+default = true
+description = "第一个按钮来自旧写法,第二个来自新写法"
+
+# 旧写法:按钮直接内嵌在字段上。
+[[groups.items.actions]]
+label = "旧写法按钮"
+size = 12.0
+timeout_ms = 15000
+
+[[groups.items.actions.commands]]
+command = "echo from legacy item action"
+
+# 新写法:挂在同一个字段上,自动追加在旧按钮之后。
+[actions.mixed_new]
+trigger = "click"
+item = "mixed_demo"
+label = "新写法按钮"
+size = 12.0
+timeout_ms = 15000
+
+[[actions.mixed_new.commands]]
+command = "echo from unified action"
+
+# 旧写法:保存钩子(等价于上面的 trigger = "save",来源标签固定为 post_save)。
+[post_save]
+enabled = true
+timeout_ms = 30000
+stop_on_error = true
+
+[[post_save.commands]]
+command = "echo legacy post_save ran after ${output_path}"
+shell = true

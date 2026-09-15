@@ -7,7 +7,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 > **离线优先**:本项目不发布到 crates.io 等公网包仓库,不提供线上下载链接.所有分发产物通过 [`Makefile`](./Makefile) 的 `make app-{arm64,x86_64,universal}` 一站式产出 `.app` + `.dmg`,**完全在本地构建**,ad-hoc codesign 后双击即可运行.
 
 > 第一次接触 Configen?从 [快速开始](#快速开始) 走 30 秒.
-> 已经在用,想看特定功能?跳到 [配置项](#配置项) / [`actions`](#字段命令按钮-actions) / [`post_save`](#post_save) / [全局字体配置](#全局字体配置).
+> 已经在用,想看特定功能?跳到 [配置项](#配置项) / [Action 表](#统一-action-表-actions) / [`post_save`](#post_save) / [全局字体配置](#全局字体配置).
 > 二次开发 / 维护?看 [开发指南](docs/development.md) / [架构说明](docs/architecture.md) / [决策记录](docs/decisions/).
 
 ## 目录
@@ -23,8 +23,9 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 - [配置项](#配置项) — `boolean` / `string_enum` / `integer` / `number` / `string`
 - [全局字体配置](#全局字体配置) — `font.family` 链 / `face` 精确选择
 - [UI 样式定制](#ui-样式定制) — 重点提示 / 卡片 / 色条 / 分割线
-- [字段命令按钮 (`actions`)](#字段命令按钮-actions) — 字段旁的命令按钮
-- [`post_save`](#post_save) — 保存后钩子 / 安全建议
+- [统一 Action 表 (`[actions.*]`)](#统一-action-表-actions) — 触发时机 / 条件 / 重试 / 占位符 (**新写法**)
+- [字段命令按钮 (`actions`)](#字段命令按钮-actions) — 字段旁的命令按钮(旧写法,等价于 `trigger = "click"`)
+- [`post_save`](#post_save) — 保存后钩子 / 安全建议(旧写法,等价于 `trigger = "save"`)
 - [`repaint_interval_ms`](#repaint_interval_ms) — 强制固定重绘心跳
 - [保存与交互](#保存与交互) — auto / manual 模式 / 快捷键
 - [开发](#开发) — 常用命令 / `make` 目标 / 离线打包
@@ -70,6 +71,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 - 配置项 key 支持点号路径(如 `server.host` / `network.tls.enabled`),自动产出嵌套 JSON output;启动时校验整组路径结构,冲突时回退默认 schema 并弹告警.
 - opt-in 监听 output 文件被外部修改(`output.reload_policy: "on_change"`):无本地编辑时自动同步,有本地编辑时排队待用户确认.
 - 保存成功后可在后台顺序执行多条命令.
+- **统一 Action 表**(`[actions.<name>]`):按钮点击 / 保存后 / 加载后三种触发时机共用一张表,支持执行条件(`when`)/ 失败重试 / 注入环境变量 / 指定工作目录 / 写 stdin / 批内并行 / 单条覆盖超时,11 个占位符.旧的 `[[configs.actions]]` 与 `[post_save]` 是它的别名,完全兼容.
 - post_save 失败时保留常驻 toast/错误列表和完整日志文件.
 - macOS 后台加载 CJK 字体,避免字体发现阻塞窗口创建.
 
@@ -791,7 +793,205 @@ UI 仍显示 "灰色 / 蓝色 / 绿色" 三个选项,选中后写入 output 的�
 
 **设计系统推荐先读** [`docs/style-guide.md` §6–§13](./docs/style-guide.md):设计原则 / 推荐调色板 / 字号梯度 / 间距栅格 / 暗色模式行为 / 动画原则 / 可访问性 / 快速入门 8 个最小可复制片段.
 
+## 统一 Action 表 (`[actions.*]`)
+
+> **本节是新写法.** 「点击按钮 / 保存后 / 加载后执行外部命令」三种触发时机收敛成**同一张表** `[actions.<name>]`.
+> 旧的 [`[[configs.actions]]`](#字段命令按钮-actions) 与 [`[post_save]`](#post_save) **完全兼容**,是同一套机制的别名 ——
+> 三种写法都归一到同一个注册表,运行时只有一条执行路径,因此三者的超时 / 串行 / 阻塞语义完全一致.
+
+`[actions.<name>]` 的表名(如 `sync`)是这条 action 的**稳定名字**,用作日志与错误历史里的来源标签 `action:sync`.
+
+```toml
+[actions.sync]                    # 一条名叫 sync 的 action
+trigger = "save"                  # click(默认)/ save / load
+
+timeout_ms = 30000                # 每条命令的默认超时,范围 1..=600000
+stop_on_error = false             # 失败后是否停止后续命令
+parallel = false                  # 批内并行;与 serial 命令互斥(serial 优先)
+cwd = "${output_dir}"             # 工作目录,支持占位符
+stdin = "y\n"                     # 写入子进程 stdin 的内容(写完即关闭)
+
+[actions.sync.env]                # 注入子进程的环境变量(叠加在父进程环境之上)
+TARGET = "prod"
+
+[actions.sync.when]               # 整批的执行条件,不满足则整条跳过
+file_exists = "${output_path}"
+
+[actions.sync.retry]              # 默认重试策略
+attempts = 3                      # 总尝试次数(含首次);1 = 不重试,上限 10
+delay_ms = 100                    # 基准等待间隔,上限 60000
+backoff = "exponential"           # none(默认)/ linear / exponential
+
+[actions.sync.blocking]           # 执行期间禁用整个界面(仅 save 触发)
+text = "正在同步配置…"
+
+[[actions.sync.commands]]         # 命令列表,按数组顺序执行
+command = "rsync"
+args = ["-a", "${output_path}", "nas:/backup/"]
+serial = true                     # 该命令的多次触发串行执行
+timeout_ms = 1500                 # 单条覆盖整批
+
+[[actions.sync.commands]]
+command = "echo done"
+shell = true
+```
+
+### 触发时机 (`trigger`)
+
+| 值 | 何时执行 | 必填字段 |
+|---|---|---|
+| `"click"`(默认) | 字段旁的按钮被点击 | `item`(挂在哪个字段)+ `label`(按钮文字) |
+| `"save"` | output 写盘成功后 | 无 |
+| `"load"` | schema 加载 / 会话启动后一次 | 无 |
+
+`click` 与 `save` 可以混用:同一份 schema 既挂按钮又配保存钩子时,注册表里是两条独立 action,各自带独立 origin 标签,日志和错误历史可分别追溯.
+
+> ⚠️ `trigger = "load"` 目前**只能解析与登记,不会被执行** —— 派发调用点尚未接线,`load` action 是静默 no-op.需要"启动时跑一次"请暂时用 `trigger = "save"`(启动期那次同步写盘同样会触发它,见 [触发时机](#触发时机)).
+
+### action 字段
+
+| 字段 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `trigger` | string | `"click"` | 触发时机,见上表.⚠️ **拼错是硬错误**:`trigger` / `backoff` 这类枚举字段只认字面量,写错会让**整份 schema 解析失败**并回退到内置默认 schema(弹 Parse 告警),不是静默回退 |
+| `label` | string | 无 | 展示名;`click` 必填(即按钮文字),trim 后为空则整条丢弃 |
+| `item` | string | 无 | `click` 必填:按钮挂在哪个字段的 key 上 |
+| `enabled` | boolean | `true` | `false` 时整条丢弃(与 `[post_save] enabled = false` 对齐) |
+| `confirm` | boolean | `false` | 执行前弹模态二次确认(仅 `click`) |
+| `confirm_message` | string | `确认要执行: <label> 吗?` | 确认弹窗文案;建议说明**后果**而非重复提问 |
+| `commands` | array | 必填 | 命令列表;空 `command` 的项在 parse 阶段被丢弃,全部为空则整条丢弃 |
+| `timeout_ms` | integer | `30000` | 每条命令的默认超时,范围 `1..=600000`,越界静默回退默认 |
+| `stop_on_error` | boolean | `false` | 某条失败后是否停止执行后续命令 |
+| `parallel` | boolean | `false` | 批内并行;任一条命令 `serial = true` 时本字段被强制回 `false` |
+| `cwd` | string | Configen 进程 cwd | 工作目录,支持占位符 |
+| `stdin` | string | 无 | 写入子进程 stdin 的内容(写完即关闭);`None` 时不重定向 |
+| `env` | table | `{}` | 注入的环境变量,值支持占位符 |
+| `when` | table | 无 | 执行条件,见 [执行条件](#执行条件-when) |
+| `retry` | table | 不重试 | 默认重试策略,可被单条命令覆盖 |
+| `blocking` | table | 无 | **存在即锁定界面**(仅 `save` 触发),见 [阻塞执行](#阻塞执行-blocking) |
+| `pending_text` | string | `正在执行: <label>` | 触发瞬间 toast 文案 |
+| `pending_background` | string | `#82B4E6`(浅蓝) | 触发瞬间 toast 背景色 |
+| `success_text` | string | `已完成: <label>` | 全部成功后的 toast 文案(仅 `click`) |
+| `success_background` | string | `#4FA85F`(绿色) | 全部成功后 toast 背景色(仅 `click`) |
+| `size` / `color` / `background` | number / string / string | 见 [按钮字段](#按钮字段) | 按钮外观(仅 `click`) |
+
+> 按钮的**水平位置**是字段级属性 [`actions_align`](#按钮字段),不是 action 级:egui 的一行布局没法让同一字段上的按钮各自左右分开.同一字段上 DSL 按钮之间按表名字典序排列,旧 `[[configs.actions]]` 按钮先占位.
+
+### 命令字段 (`commands[]`)
+
+命令沿用 `post_save` 的 [`ShellCommand`](#post_save),并额外接受三个可选覆盖:
+
+| 字段 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `command` | string | 必填 | 可执行文件路径,或 `shell = true` 时交给 shell 的整串 |
+| `args` | array | `[]` | 直接执行模式的参数列表;`shell = true` 时被忽略 |
+| `shell` | boolean | `false` | `true` 时整串交给 `/bin/sh -c`(Windows:`cmd /C`) |
+| `serial` | boolean | `false` | `true` 时该命令的多次触发串行执行,见 [串行执行](#串行执行serial) |
+| `timeout_ms` | integer | 继承整批 | 单条超时覆盖,优先级:**单条 → 整批 → `30000`** |
+| `when` | table | 无条件 | 单条执行条件,不满足则跳过这一条(其余照跑) |
+| `retry` | table | 继承整批 | 单条重试覆盖,优先级:**单条 → 整批 → 不重试** |
+
+### 执行条件 (`when`)
+
+`when` 描述的是**触发那一刻的界面 / 进程状态**,在 UI 线程上求值(不是命令跑起来时才判断),语义与 [`show_when`](docs/style-guide.md) 对齐.不满足时整条 action 或单条命令**跳过**,`click` 触发会弹一次 `条件不满足,未执行: <label>` 的提示.
+
+顶层多个字段之间是 **AND**;需要 OR 用 `any`,取反用 `not`:
+
+```toml
+[actions.deploy.when]
+file_exists = "${output_path}"                  # 输出文件已存在
+env_set = "DEPLOY_KEY"                          # 环境变量已设置且非空
+state = { key = "enable_deploy", equals = true } # 与 show_when 完全同语法
+env_equals = { key = "CONFIGEN_ENV", value = "prod" }
+
+[actions.deploy.when.any]                       # 任一子条件成立
+# ...
+```
+
+| 子条件 | 类型 | 说明 |
+|---|---|---|
+| `state` | table | 字段条件,语法与 `show_when` 一致 |
+| `file_exists` / `file_missing` | string | 该路径存在 / 不存在(文件或目录),支持占位符 |
+| `env_set` | string | 该环境变量存在且非空 |
+| `env_equals` | `{ key, value }` | 该环境变量精确等于指定值(不做 trim / 大小写归一) |
+| `all` / `any` / `not` | array / object | 全部成立 / 任一成立 / 取反;可嵌套 |
+
+### 重试
+
+```toml
+[actions.sync.retry]
+attempts = 3            # 总尝试次数(含首次);1 = 不重试
+delay_ms = 100          # 基准等待间隔
+backoff = "linear"      # none(固定)/ linear(第 n 次等 delay_ms × n)/ exponential(× 2^(n-1))
+```
+
+`attempts` 范围 `[1, 10]`,越界回退 `1`;`delay_ms` 上限 `60000`,越界回退 `0`(立即重试);单次等待不超过 `60000`.单条命令可以用 `retry = { attempts = 2, delay_ms = 50 }` 内联覆盖.
+
+### 串行执行 (`serial`)
+
+`commands[].serial: true` 时,该命令的所有触发(自动保存 / 手动 Apply / 按钮点击)通过共享后台 worker **按顺序串行执行**,保证同一时刻只有一个该命令的实例在运行;默认 `false`(并发执行,历史行为).适用场景是并发执行会与自身竞争的命令,例如 `rsync` 同步同一文件 —— 快速切换配置时并发多个 rsync 会让远端拿到不一致的快照.详见 [`serial` 专节](#串行执行serial).
+
+### 阻塞执行 (`blocking`)
+
+`[actions.<name>.blocking]` **存在即生效**:该 action 执行期间整个界面(菜单栏 / 表单控件)被禁用并显示居中提示,直到所有命令跑完(成功或失败)才解锁.仅 `save` 触发有此概念;异步 `click` 按钮不锁界面.
+
+```toml
+[actions.sync.blocking]
+text = "正在同步配置…"      # 缺省 "正在执行保存后命令…"
+background = "#1E1E2E"     # 缺省无背景
+color = "#CDD6F4"          # 缺省主题前景色
+size = 18                  # 缺省主题字号(px)
+```
+
+命令仍在后台线程执行(不卡死事件循环),`blocking` 只控制界面是否锁定,与 `commands[].serial` 正交,两者可组合.
+
+### 占位符
+
+`${...}` 在**触发那一刻**替换一次.替换范围:直接执行模式只替换 `args`,shell 模式只替换 `command` 整串(与 [`${output_path}`](#output_path) 的历史语义一致);此外 `cwd` / `env` 的值 / `stdin` / `when` 里的路径与环境变量名同样会替换.
+
+| 占位符 | 含义 |
+|---|---|
+| `${output_path}` | output 文件的绝对路径 |
+| `${output_dir}` | output 文件所在目录 |
+| `${output_file}` | output 文件名(带扩展名) |
+| `${output_stem}` | output 文件名(不含扩展名) |
+| `${output_ext}` | output 扩展名(带前导点,如 `.json`);无扩展名时为空串 |
+| `${manifest_title}` | manifest 顶层 `title`;缺省回退到 schema 的 `title` |
+| `${schema_title}` | schema 的 `title` |
+| `${action_name}` | 本条 action 的表名(如 `sync`) |
+| `${item_key}` | 触发字段的 key(仅 `click`) |
+| `${item_label}` | 触发字段的 label(仅 `click`) |
+| `${item_value}` | 触发字段的当前值(仅 `click`;字符串不加引号,数组 / 对象为紧凑 JSON) |
+
+规则:
+
+- **大小写不敏感**:`${OUTPUT_PATH}` 与 `${output_path}` 等价.
+- 只认完整 `${ident}`(`ident` = `[A-Za-z_][A-Za-z0-9_]*`),所以 `${1}` / `${@}` 这类 **shell 位置参数原样保留**.
+- **未识别**的 ident 原样保留(不报错、不置空),`awk '{print ${1}}'` 这类合法 shell 片段不会被误伤.
+- **已识别但没有值**的 token 替换为空串 —— "此时确实没有值"与"名字拼错"语义不同.
+- 单次线性扫描,替换结果里恰好含 `${...}` 不会被二次替换.
+
+> 用户可控内容(schema 里的字段值经 `${item_value}` 进入命令)在 shell 模式下必须自行正确引用,见 [安全建议](#安全建议).Configen 不对占位符做转义 —— 由 schema 作者控制.
+
+### 校验与丢弃规则
+
+以下情况会在 parse 阶段**静默丢弃整条 action**(只写 `info!` 日志,不弹告警,不影响同一份 schema 里的其他 action):
+
+- `enabled = false`.
+- `command` trim 后为空的命令(逐条丢弃);全部命令都被丢弃时整条丢弃.
+- `trigger = "click"` 但缺 `label`(trim 后为空).
+- `trigger = "click"` 但缺 `item`,或 `item` 指向的字段不存在.
+
+`timeout_ms` / `retry` 的越界值静默回退默认;`parallel = true` 与 `serial` 命令同时出现时 `parallel` 被强制回 `false`(以 `serial` 为准,保证"同一命令同一时刻只有一个实例").
+
+注意区分两类错误:上面这些是**宽容回退**(丢一条 / 回默认值);而**枚举字面量写错**(`trigger` 的非枚举值、`backoff` 的非枚举值)是**硬错误** —— 整份 schema 解析失败,应用回退到内置默认 schema 并在启动时弹 Parse 告警.
+
+### 错误和日志
+
+三种触发共用同一套反馈通道:失败时底部常驻红色 toast + 状态栏红点 + 错误历史窗口,每条带 `action:<name>` 来源标签.日志落在 `~/.configen/logs/post_save/`.完整说明见 [`post_save` — 错误和日志](#错误和日志).
+
 ## 字段命令按钮 (`actions`)
+
+> **别名写法**:本节描述的 `configs[].actions` 是 v0.6.0 之前的写法,等价于 [`[actions.<name>] trigger = "click"`](#统一-action-表-actions) + `item`.两种写法可以混用,行为完全一致;新 schema 建议用统一表(能多用 `env` / `cwd` / `retry` / `when` 等能力).
 
 `configs[].actions` 在每个字段控件的右侧追加可点击的命令按钮.点击按钮会先保存当前配置,然后在后台线程执行该按钮的 `commands`,失败反馈复用 `post_save` 的 toast / 状态栏红点 / 错误历史窗口.
 
@@ -878,6 +1078,8 @@ UI 仍显示 "灰色 / 蓝色 / 绿色" 三个选项,选中后写入 output 的�
 后台线程串行执行 `commands`,与 `post_save` 共用一条事件通道.失败时状态栏红点 + 错误历史窗口都标注来源;错误历史窗口每条带 `[action:product_config.upload]` 来源标签和 `Open log` 入口.错误日志写入 `~/.configen/logs/post_save/`(与 `post_save` 同目录),可通过 `Open log` 在 Finder / Explorer 中定位.
 
 ## `post_save`
+
+> **别名写法**:`[post_save]` 是 v0.6.0 之前的写法,等价于 [`[actions.<name>] trigger = "save"`](#统一-action-表-actions)(旧写法固定使用 `post_save` 这个名字,因此日志来源标签逐字保持 `post_save`).两种写法可以混用,行为完全一致.
 
 `post_save` 在 output 文件保存成功后执行外部命令.命令运行在后台线程,不会阻塞界面.命令失败不会回滚已经写入的配置文件,因此 output 始终代表用户已确认的配置状态.
 
@@ -1002,6 +1204,8 @@ UI 仍显示 "灰色 / 蓝色 / 绿色" 三个选项,选中后写入 output 的�
 
 - 直接执行模式替换 `args` 中的占位符.
 - shell 模式替换 `command` 中的占位符.
+
+> 除 `${output_path}` 外还支持 `${output_dir}` / `${output_file}` / `${output_stem}` / `${output_ext}` / `${manifest_title}` / `${schema_title}` / `${action_name}` / `${item_key}` / `${item_label}` / `${item_value}` 共 11 个占位符.完整表格与替换规则见 [占位符](#占位符).
 
 ### 触发时机
 

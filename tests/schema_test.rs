@@ -3774,6 +3774,142 @@ fn gallery_actions_gallery_toml_parses_without_warnings() {
 }
 
 #[test]
+fn gallery_actions_unified_toml_parses_without_warnings() {
+    let (schema, warnings) = parse_gallery("examples/schema.actions-unified.toml");
+    assert!(
+        warnings.is_empty(),
+        "schema.actions-unified.toml 解析应零告警,实际: {warnings:?}"
+    );
+
+    let book = schema
+        .actions
+        .as_ref()
+        .expect("统一 Action 表画廊应产出 action 注册表");
+
+    // ── 三种触发时机都应有样例(save / click;load 不在画廊里,它还没派发)──
+    assert!(
+        book.specs_for(ActionTrigger::Save).len() >= 2,
+        "应有 save 触发样例(新写法 sync_after_save + 旧写法 post_save)"
+    );
+    assert!(
+        !book.specs_for(ActionTrigger::Click).is_empty(),
+        "应有 click 触发样例"
+    );
+    // 旧写法被翻译进同一本注册表,且名字固定 `post_save`(保证 origin 逐字不变)。
+    assert!(
+        book.contains_key("post_save"),
+        "旧 [post_save] 也应登记进统一注册表"
+    );
+
+    // ── click action 必须降级成真的按钮,挂在正确的字段上 ──
+    let env_name = schema
+        .all_items()
+        .into_iter()
+        .find(|i| i.key == "env_name")
+        .expect("env_name 字段应存在");
+    let buttons = env_name
+        .actions
+        .as_ref()
+        .expect("env_name 应渲染出按钮(3 个 DSL click action)");
+    assert_eq!(buttons.len(), 3, "env_name 应有 3 个 DSL 按钮");
+    // DSL 按钮之间按 action 名字典序:audit < refresh_env < switch_env。
+    assert_eq!(
+        buttons.iter().map(|b| b.label.as_str()).collect::<Vec<_>>(),
+        vec!["审计", "刷新", "切换"],
+        "同字段 DSL 按钮按表名字典序排列"
+    );
+
+    // ── 混用组的旧写法按钮排在新写法之前 ──
+    let mixed = schema
+        .all_items()
+        .into_iter()
+        .find(|i| i.key == "mixed_demo")
+        .expect("mixed_demo 字段应存在");
+    assert_eq!(
+        mixed
+            .actions
+            .as_ref()
+            .map(|a| a.iter().map(|b| b.label.as_str()).collect::<Vec<_>>()),
+        Some(vec!["旧写法按钮", "新写法按钮"]),
+        "旧写法按钮先占位,DSL 按钮追加在后"
+    );
+
+    // ── 画廊要真的把新能力摆出来,否则文档会与示例脱节 ──
+    let sync_to = &book["sync_to"];
+    assert_eq!(
+        sync_to.policy.cwd.as_deref(),
+        Some(std::path::Path::new("${item_value}"))
+    );
+    assert_eq!(
+        sync_to.policy.env.get("SYNC_ROOT").map(String::as_str),
+        Some("${item_value}")
+    );
+    assert_eq!(sync_to.policy.timeout_ms, Some(60000));
+
+    let copy_note = &book["copy_note"];
+    assert_eq!(copy_note.policy.stdin.as_deref(), Some("${item_value}"));
+
+    let ping = &book["ping"];
+    let retry = ping.policy.retry.as_ref().expect("整批 retry 应被解析");
+    assert_eq!(retry.attempts, 3);
+    assert_eq!(retry.backoff, RetryBackoff::Exponential);
+    assert_eq!(
+        ping.commands[1].retry.as_ref().map(|r| r.attempts),
+        Some(5),
+        "单条 retry 覆盖整批"
+    );
+
+    let probe = &book["probe"];
+    assert!(probe.policy.parallel, "parallel 应被解析");
+    assert!(
+        probe.commands.iter().any(|c| c.when.is_some()),
+        "应有单条 when"
+    );
+
+    let rsync = &book["rsync_out"];
+    assert_eq!(
+        rsync.serial_key().as_deref(),
+        Some("echo rsync -a ${output_path} ${item_value}:/backup/"),
+        "serial 命令应产出 worker key"
+    );
+
+    let build = &book["build"];
+    assert!(build.policy.stop_on_error);
+    assert_eq!(
+        build.commands[1].timeout_ms,
+        Some(5000),
+        "单条 timeout 覆盖整批"
+    );
+    assert_eq!(build.commands[0].timeout_ms, Some(30000), "整批超时");
+
+    let audit = &book["audit"];
+    let when = audit.policy.when.as_ref().expect("整批 when 应被解析");
+    assert!(when.file_exists.is_some());
+    assert_eq!(when.any.as_ref().map(Vec::len), Some(2));
+    assert!(when.not.is_some());
+
+    let deploy = &book["deploy"];
+    assert!(deploy.confirm);
+    assert!(deploy.policy.when.is_some(), "state 子句");
+
+    let sync_after_save = &book["sync_after_save"];
+    assert!(
+        sync_after_save.blocking.is_some(),
+        "blocking 子表存在即生效"
+    );
+
+    // ── 画廊要覆盖占位符全表:命令里出现 CONTEXT_TOKENS 的每一个 ──
+    let dump = &book["dump_context"];
+    let dump_cmd = &dump.commands[0].shell.command;
+    for token in configen::schema::CONTEXT_TOKENS {
+        assert!(
+            dump_cmd.contains(&format!("${{{token}}}")),
+            "占位符画廊缺少 ${{{token}}}"
+        );
+    }
+}
+
+#[test]
 fn gallery_scenario_gallery_toml_parses_without_warnings() {
     // 合并了原 cli.{json,toml} + dev-server.toml.
     let (schema, warnings) = parse_gallery("examples/schema.scenario-gallery.toml");
