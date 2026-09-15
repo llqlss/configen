@@ -452,85 +452,40 @@ fn load_schema_with_warning_returns_none_warning_when_no_file() {
 // post_save:保存成功后执行的 shell 命令
 // ============================================================================
 
-use configen::io::{
-    CommandExecutor, CommandOutput, PostSaveSummary, run_post_save, run_post_save_async,
-    run_post_save_with, truncate_for_log,
+use configen::io::{CommandExecutor, PostSaveSummary, run_post_save_async, truncate_for_log};
+use configen::schema::{
+    ActionContext, ActionPlan, ActionSpec, ItemAction, PostSaveConfig, ShellCommand, WhenEnv,
 };
-use configen::schema::{ItemAction, PostSaveConfig, ShellCommand};
 use std::time::Duration;
 
-/// 记录 executor 收到的命令,可注入预制的返回 / 异常.
-#[derive(Default)]
-struct RecordingExecutor {
-    calls: RefCell<Vec<(String, Vec<String>)>>,
-    results: RefCell<Vec<Result<CommandOutput, String>>>,
+/// 把一份配置归一成执行计划 —— `plan.commands` 就是执行器最终看到的命令。
+///
+/// Round 8 之后 `run_post_save_with` 那套「注入 mock executor、再看它收到什么」
+/// 的写法已随旧同步执行路径一起删除:`ActionSpec::plan` 产出的 `ResolvedCommand`
+/// 是唯一的真相来源,直接断言它即可,不必真跑子进程。
+fn plan_of_cfg(cfg: &PostSaveConfig, output_path: &Path) -> ActionPlan {
+    let spec = ActionSpec::from_post_save(cfg).expect("配置应可归一化");
+    let ctx = ActionContext::from_output_path(Some(output_path));
+    spec.plan(&ctx, &WhenEnv::without_state())
 }
 
-impl RecordingExecutor {
-    fn push_success(&self, stdout: &str) {
-        self.results.borrow_mut().push(Ok(CommandOutput {
-            status: make_exit_status(0),
-            stdout: stdout.into(),
-            stderr: String::new(),
-        }));
-    }
-    fn push_failure(&self, code: i32, stderr: &str) {
-        self.results.borrow_mut().push(Ok(CommandOutput {
-            status: make_exit_status(code),
-            stdout: String::new(),
-            stderr: stderr.into(),
-        }));
-    }
-    fn push_error(&self, msg: &str) {
-        self.results.borrow_mut().push(Err(msg.into()));
-    }
+/// 同步跑完一份配置并等结果 —— 需要真起子进程看落盘效果的那几个测试用。
+fn run_and_wait(cfg: PostSaveConfig) -> PostSaveSummary {
+    let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
+    run_post_save_async(
+        cfg,
+        PathBuf::from("/tmp/x.json"),
+        tx,
+        "post_save".to_string(),
+        None,
+        None,
+        None,
+    );
+    rx.recv_timeout(Duration::from_secs(10))
+        .expect("应在 10s 内收到 summary")
 }
 
-impl CommandExecutor for RecordingExecutor {
-    fn run(&mut self, command: &ShellCommand, _timeout: Duration) -> anyhow::Result<CommandOutput> {
-        self.calls
-            .borrow_mut()
-            .push((command.command.clone(), command.args.clone()));
-        let next = self
-            .results
-            .borrow_mut()
-            .pop_front()
-            .expect("test must预 push 所有 executor 返回");
-        match next {
-            Ok(o) => Ok(o),
-            Err(msg) => Err(anyhow::anyhow!(msg)),
-        }
-    }
-}
-
-/// 用 cfg! 选择当前平台的"成功退出"实现
-fn make_exit_status(code: i32) -> std::process::ExitStatus {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        std::process::ExitStatus::from_raw(code)
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::ExitStatusExt;
-        std::process::ExitStatus::from_raw(code as u32)
-    }
-}
-
-/// pop_front helper(Vec 上没有 pop_front)
-trait PopFront<T> {
-    fn pop_front(&mut self) -> Option<T>;
-}
-impl<T> PopFront<T> for Vec<T> {
-    fn pop_front(&mut self) -> Option<T> {
-        if self.is_empty() {
-            None
-        } else {
-            Some(self.remove(0))
-        }
-    }
-}
-
+/// 两条 `echo hello` / `echo world` 命令的配置(只用来断言计划,不执行)。
 fn cfg_two_commands() -> PostSaveConfig {
     PostSaveConfig {
         enabled: true,
@@ -559,132 +514,90 @@ fn cfg_two_commands() -> PostSaveConfig {
 }
 
 #[test]
-fn run_post_save_disabled_runs_nothing() {
-    let mut exec = RecordingExecutor::default();
-    let cfg = PostSaveConfig {
-        enabled: false,
-        ..cfg_two_commands()
-    };
-    let r = run_post_save_with(&cfg, Path::new("/tmp/x.json"), &mut exec);
-    assert!(r.is_empty());
-    assert!(exec.calls.borrow().is_empty(), "禁用时不应调 executor");
+fn plan_preserves_command_order_and_arguments() {
+    let plan = plan_of_cfg(&cfg_two_commands(), Path::new("/tmp/x.json"));
+    assert_eq!(plan.total(), 2);
+    assert!(plan.has_runnable());
+    assert_eq!(plan.commands[0].shell.command, "echo");
+    assert_eq!(plan.commands[0].shell.args, vec!["hello"]);
+    assert_eq!(plan.commands[1].shell.command, "echo");
+    assert_eq!(plan.commands[1].shell.args, vec!["world"]);
 }
 
 #[test]
-fn run_post_save_empty_commands_runs_nothing() {
-    let mut exec = RecordingExecutor::default();
+fn plan_substitutes_output_path_in_args() {
     let cfg = PostSaveConfig {
-        enabled: true,
-        commands: vec![],
-        ..cfg_two_commands()
-    };
-    let r = run_post_save_with(&cfg, Path::new("/tmp/x.json"), &mut exec);
-    assert!(r.is_empty());
-}
-
-#[test]
-fn run_post_save_runs_all_in_order() {
-    let mut exec = RecordingExecutor::default();
-    exec.push_success("ok2");
-    exec.push_success("ok1");
-    let cfg = cfg_two_commands();
-    let r = run_post_save_with(&cfg, Path::new("/tmp/x.json"), &mut exec);
-    assert_eq!(r.len(), 2);
-    assert!(r.iter().all(|x| x.is_ok()));
-    let calls = exec.calls.borrow();
-    assert_eq!(calls[0].0, "echo");
-    assert_eq!(calls[0].1, vec!["hello"]);
-    assert_eq!(calls[1].0, "echo");
-    assert_eq!(calls[1].1, vec!["world"]);
-}
-
-#[test]
-fn run_post_save_substitutes_output_path() {
-    let mut exec = RecordingExecutor::default();
-    exec.push_success("");
-    let cfg = PostSaveConfig {
-        enabled: true,
         commands: vec![ShellCommand {
             command: "reload.sh".into(),
             args: vec!["--config".into(), "${output_path}".into()],
             shell: false,
             serial: false,
         }],
-        timeout_ms: Some(1000),
-        stop_on_error: false,
-        blocking: false,
-        blocking_text: None,
-        blocking_background: None,
-        blocking_color: None,
-        blocking_size: None,
-    };
-    let target = PathBuf::from("/tmp/some/output.json");
-    let r = run_post_save_with(&cfg, &target, &mut exec);
-    assert_eq!(r.len(), 1);
-    let calls = exec.calls.borrow();
-    assert_eq!(calls[0].1, vec!["--config", "/tmp/some/output.json"]);
-}
-
-#[test]
-fn run_post_save_stop_on_error_halts() {
-    // 顺序:
-    //   1) push_success("ok")    → results = [Ok(ok)]
-    //   2) push_failure(1, "boom") → results = [Ok(ok), Ok(boom)]
-    // pop_front 按 push 顺序弹出,所以 hello 拿到 Ok(ok)(成功),
-    // world 拿到 Ok(boom)(失败).stop_on_error=true → world 失败后 break.
-    let mut exec = RecordingExecutor::default();
-    exec.push_success("ok");
-    exec.push_failure(1, "boom");
-    let cfg = PostSaveConfig {
-        stop_on_error: true,
-        blocking: false,
-        blocking_text: None,
-        blocking_background: None,
-        blocking_color: None,
-        blocking_size: None,
         ..cfg_two_commands()
     };
-    let r = run_post_save_with(&cfg, Path::new("/tmp/x.json"), &mut exec);
-    assert_eq!(r.len(), 2, "两条都跑了,第二条失败后停止(不再跑后续)");
-    assert!(r[0].as_ref().unwrap().status.success(), "hello 成功");
-    assert!(!r[1].as_ref().unwrap().status.success(), "world 失败");
-    let calls = exec.calls.borrow();
-    assert_eq!(calls.len(), 2, "只跑了两条(没第三条)");
-    assert_eq!(calls[0].1, vec!["hello"]);
-    assert_eq!(calls[1].1, vec!["world"]);
+    let plan = plan_of_cfg(&cfg, Path::new("/tmp/some/output.json"));
+    assert_eq!(plan.total(), 1);
+    assert_eq!(
+        plan.commands[0].shell.args,
+        vec!["--config", "/tmp/some/output.json"]
+    );
 }
 
 #[test]
-fn run_post_save_no_stop_continues_after_failure() {
-    let mut exec = RecordingExecutor::default();
-    exec.push_success("ok");
-    exec.push_failure(2, "boom");
+fn disabled_or_empty_config_yields_no_spec() {
+    // 历史上 `run_post_save` 的「未启用 / 空命令 → 什么都不跑」语义,
+    // 现在收敛在 `from_post_save` 一处(它同时被保存钩子与按钮两条来源共用)。
+    assert!(
+        ActionSpec::from_post_save(&PostSaveConfig {
+            enabled: false,
+            ..cfg_two_commands()
+        })
+        .is_none()
+    );
+    assert!(
+        ActionSpec::from_post_save(&PostSaveConfig {
+            commands: vec![],
+            ..cfg_two_commands()
+        })
+        .is_none()
+    );
+}
+
+#[test]
+fn spawn_failure_is_reported_in_summary() {
+    // 真跑一条不存在的命令:spawn 失败(而非"退出码非零")必须进 errors,不能被吞掉。
     let cfg = PostSaveConfig {
-        stop_on_error: false,
-        blocking: false,
-        blocking_text: None,
-        blocking_background: None,
-        blocking_color: None,
-        blocking_size: None,
+        commands: vec![ShellCommand {
+            command: "/nonexistent/configen-no-such-binary".into(),
+            args: vec![],
+            shell: false,
+            serial: false,
+        }],
         ..cfg_two_commands()
     };
-    let r = run_post_save_with(&cfg, Path::new("/tmp/x.json"), &mut exec);
-    assert_eq!(r.len(), 2, "默认应该继续跑完所有命令");
-    let calls = exec.calls.borrow();
-    assert_eq!(calls.len(), 2);
-}
-
-#[test]
-fn run_post_save_propagates_spawn_errors() {
-    let mut exec = RecordingExecutor::default();
-    exec.push_success("");
-    exec.push_error("spawn ENOENT");
-    let cfg = cfg_two_commands();
-    let r = run_post_save_with(&cfg, Path::new("/tmp/x.json"), &mut exec);
-    assert_eq!(r.len(), 2);
-    assert!(r[0].is_ok());
-    assert!(r[1].is_err());
-    assert!(format!("{:#}", r[1].as_ref().unwrap_err()).contains("ENOENT"));
+    let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
+    run_post_save_async(
+        cfg,
+        PathBuf::from("/tmp/x.json"),
+        tx,
+        "post_save".to_string(),
+        None,
+        None,
+        None,
+    );
+    let summary = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("应收到 summary");
+    assert_eq!(summary.total, 1);
+    assert_eq!(summary.failed, 1);
+    assert!(
+        summary.errors[0].exit_code.is_none(),
+        "spawn 失败 → exit_code 为 None,实际:{:?}",
+        summary.errors[0].exit_code
+    );
+    if let Some(p) = &summary.errors[0].log_path {
+        let _ = std::fs::remove_file(p);
+    }
 }
 
 #[test]
@@ -705,49 +618,6 @@ fn truncate_for_log_long_text_truncated_with_ellipsis() {
 fn truncate_for_log_replaces_newlines() {
     let out = truncate_for_log("a\nb\rc", 10);
     assert_eq!(out, "a b c");
-}
-
-#[test]
-fn run_post_save_summary_aggregates_failures() {
-    // 这条测试用同步版 run_post_save_with 模拟 run_post_save_async 的汇总逻辑
-    let mut exec = RecordingExecutor::default();
-    exec.push_success("");
-    exec.push_error("spawn EACCES");
-    let cfg = cfg_two_commands();
-    let results = run_post_save_with(&cfg, Path::new("/tmp/x.json"), &mut exec);
-    let total = results.len();
-    let mut failed = 0;
-    let mut first_failure: Option<String> = None;
-    for (_cmd, res) in cfg.commands.iter().take(total).zip(results) {
-        match res {
-            Ok(o) if o.status.success() => {}
-            Ok(o) => {
-                failed += 1;
-                if first_failure.is_none() {
-                    first_failure = Some(format!("exit {:?}", o.status.code()));
-                }
-            }
-            Err(e) => {
-                failed += 1;
-                if first_failure.is_none() {
-                    first_failure = Some(format!("{e}"));
-                }
-            }
-        }
-    }
-    let summary = PostSaveSummary {
-        action_label: None,
-        success_text: None,
-        success_background: None,
-        origin: "post_save".to_string(),
-        total,
-        failed,
-        first_failure,
-        errors: Vec::new(), // 不在本测试中验证 errors 字段
-    };
-    assert_eq!(summary.total, 2);
-    assert_eq!(summary.failed, 1);
-    assert!(summary.first_failure.unwrap().contains("EACCES"));
 }
 
 // ============================================================================
@@ -776,93 +646,61 @@ fn shell_field_parses_true() {
 }
 
 #[test]
-fn shell_mode_passes_original_command_to_executor() {
-    // 验证 mock executor 看到的是原始 (command, args) ---- shell 包装发生在
-    // SystemCommandExecutor 内部(独立用集成测试验证).
-    let mut exec = RecordingExecutor::default();
-    exec.push_success("");
+fn shell_mode_keeps_command_string_intact() {
     let cfg = PostSaveConfig {
-        enabled: true,
         commands: vec![ShellCommand {
             command: "echo saved > /tmp/cfgtest.log".into(),
-            args: vec!["this-is-ignored".into()],
+            args: vec!["ignored-by-sh".into()],
             shell: true,
             serial: false,
         }],
-        timeout_ms: Some(2000),
-        stop_on_error: false,
-        blocking: false,
-        blocking_text: None,
-        blocking_background: None,
-        blocking_color: None,
-        blocking_size: None,
+        ..cfg_two_commands()
     };
-    let r = run_post_save_with(&cfg, Path::new("/tmp/out.json"), &mut exec);
-    assert_eq!(r.len(), 1);
-    assert!(r[0].is_ok());
-    let calls = exec.calls.borrow();
-    assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].0, "echo saved > /tmp/cfgtest.log");
+    let plan = plan_of_cfg(&cfg, Path::new("/tmp/out.json"));
     assert_eq!(
-        calls[0].1,
-        vec!["this-is-ignored"],
-        "shell 模式下 mock 仍能看到 args,但真正执行时被 sh -c 忽略"
+        plan.commands[0].shell.command,
+        "echo saved > /tmp/cfgtest.log"
+    );
+    assert!(
+        plan.commands[0].shell.shell,
+        "shell 标记要原样透传给执行器(sh -c 包装发生在那里)"
     );
 }
 
 #[test]
-fn shell_mode_substitutes_output_path_in_command_string() {
-    // ${output_path} 占位符在 shell 模式下也要工作:
-    // substitute_output_path 会把占位符替换到 command 字符串里,args 不动.
-    let mut exec = RecordingExecutor::default();
-    exec.push_success("");
+fn shell_mode_substitutes_placeholders_in_command_string() {
     let cfg = PostSaveConfig {
-        enabled: true,
         commands: vec![ShellCommand {
             command: "deploy ${output_path}".into(),
             args: vec![],
             shell: true,
             serial: false,
         }],
-        timeout_ms: Some(2000),
-        stop_on_error: false,
-        blocking: false,
-        blocking_text: None,
-        blocking_background: None,
-        blocking_color: None,
-        blocking_size: None,
+        ..cfg_two_commands()
     };
-    run_post_save_with(&cfg, Path::new("/var/tmp/cfg/x.json"), &mut exec);
-    let calls = exec.calls.borrow();
-    assert_eq!(calls[0].0, "deploy /var/tmp/cfg/x.json");
-    assert!(calls[0].1.is_empty());
+    let plan = plan_of_cfg(&cfg, Path::new("/var/tmp/cfg/x.json"));
+    assert_eq!(plan.commands[0].shell.command, "deploy /var/tmp/cfg/x.json");
+    assert!(
+        plan.commands[0].shell.args.is_empty(),
+        "shell 模式不动 args"
+    );
 }
 
 #[test]
-fn non_shell_mode_still_works() {
-    // shell=false 使用直接执行模式,参数不会经过 shell 解析.
-    let mut exec = RecordingExecutor::default();
-    exec.push_success("");
+fn non_shell_mode_keeps_command_and_args_separate() {
     let cfg = PostSaveConfig {
-        enabled: true,
         commands: vec![ShellCommand {
             command: "echo".into(),
             args: vec!["hello".into()],
             shell: false,
             serial: false,
         }],
-        timeout_ms: Some(2000),
-        stop_on_error: false,
-        blocking: false,
-        blocking_text: None,
-        blocking_background: None,
-        blocking_color: None,
-        blocking_size: None,
+        ..cfg_two_commands()
     };
-    run_post_save_with(&cfg, Path::new("/tmp/out.json"), &mut exec);
-    let calls = exec.calls.borrow();
-    assert_eq!(calls[0].0, "echo");
-    assert_eq!(calls[0].1, vec!["hello"]);
+    let plan = plan_of_cfg(&cfg, Path::new("/tmp/out.json"));
+    assert_eq!(plan.commands[0].shell.command, "echo");
+    assert_eq!(plan.commands[0].shell.args, vec!["hello"]);
+    assert!(!plan.commands[0].shell.shell);
 }
 
 #[cfg(unix)]
@@ -888,9 +726,9 @@ fn shell_mode_actually_redirects_output_to_file() {
         blocking_color: None,
         blocking_size: None,
     };
-    let r = run_post_save(&cfg, Path::new("/tmp/x.json"));
-    assert_eq!(r.len(), 1, "应跑一条命令");
-    assert!(r[0].is_ok(), "命令应成功:{:#?}", r[0].as_ref().err());
+    let summary = run_and_wait(cfg);
+    assert_eq!(summary.total, 1, "应跑一条命令");
+    assert_eq!(summary.failed, 0, "{summary:?}");
     let content = fs::read_to_string(&log).expect("shell 重定向后文件应存在");
     assert!(
         content.contains("hello-from-shell"),
@@ -921,8 +759,8 @@ fn shell_mode_supports_pipe() {
         blocking_color: None,
         blocking_size: None,
     };
-    let r = run_post_save(&cfg, Path::new("/tmp/x.json"));
-    assert!(r[0].is_ok());
+    let summary = run_and_wait(cfg);
+    assert_eq!(summary.failed, 0, "{summary:?}");
     let content = fs::read_to_string(&log).unwrap();
     // sort 应该输出 a < b < c 各占一行
     let lines: Vec<&str> = content.lines().collect();
@@ -961,7 +799,7 @@ fn shell_mode_expands_tilde() {
     unsafe {
         std::env::set_var("HOME", dir.path());
     }
-    let r = run_post_save(&cfg, Path::new("/tmp/x.json"));
+    let summary = run_and_wait(cfg);
     if let Some(v) = original_home {
         unsafe {
             std::env::set_var("HOME", v);
@@ -971,7 +809,7 @@ fn shell_mode_expands_tilde() {
             std::env::remove_var("HOME");
         }
     }
-    assert!(r[0].is_ok(), "shell 命令应成功");
+    assert_eq!(summary.failed, 0, "{summary:?}");
     assert!(log.is_file(), "文件应被 cp 到 {log:?}");
 }
 
@@ -1234,12 +1072,11 @@ fn run_post_save_async_attaches_log_path_to_errors() {
 }
 
 // ============================================================================
-// item_action_post_save + origin 字段传递
+// ItemAction 归一化 + origin 字段传递
 // ============================================================================
 
 #[test]
-fn item_action_post_save_returns_enabled_post_save_config() {
-    use configen::io::item_action_post_save;
+fn item_action_normalizes_into_runnable_spec() {
     use configen::schema::{ItemAction, ShellCommand};
     let action = ItemAction {
         label: "upload".into(),
@@ -1261,19 +1098,19 @@ fn item_action_post_save_returns_enabled_post_save_config() {
         success_text: None,
         success_background: None,
     };
-    let ps = item_action_post_save(&action);
-    // 按钮永远是启用的
-    assert!(ps.enabled);
-    assert_eq!(ps.timeout_ms, Some(15000));
-    assert!(ps.stop_on_error);
-    assert_eq!(ps.commands.len(), 1);
-    assert_eq!(ps.commands[0].command, "echo");
-    assert_eq!(ps.commands[0].args, vec!["hi"]);
+    let spec = ActionSpec::from_item_action(&action, 0);
+    // 按钮本身就是触发器 —— 归一化后必须可跑,不经过 PostSaveConfig.enabled
+    assert!(spec.is_runnable());
+    assert_eq!(spec.trigger, configen::schema::ActionTrigger::Click);
+    assert_eq!(spec.policy.timeout_ms, Some(15000));
+    assert!(spec.policy.stop_on_error);
+    assert_eq!(spec.commands.len(), 1);
+    assert_eq!(spec.commands[0].shell.command, "echo");
+    assert_eq!(spec.commands[0].shell.args, vec!["hi"]);
 }
 
 #[test]
-fn item_action_post_save_clamps_timeout_to_default_when_missing() {
-    use configen::io::item_action_post_save;
+fn item_action_timeout_falls_back_to_default_when_missing() {
     use configen::schema::{ItemAction, ShellCommand};
     let action = ItemAction {
         label: "x".into(),
@@ -1295,11 +1132,11 @@ fn item_action_post_save_clamps_timeout_to_default_when_missing() {
         success_text: None,
         success_background: None,
     };
-    let ps = item_action_post_save(&action);
-    // effective_item_action_timeout_ms 在 None 时回退到 DEFAULT,这里也应填该值
+    let spec = ActionSpec::from_item_action(&action, 0);
     assert_eq!(
-        ps.timeout_ms,
-        Some(configen::schema::DEFAULT_POST_SAVE_TIMEOUT_MS)
+        spec.default_timeout_ms(),
+        configen::schema::DEFAULT_POST_SAVE_TIMEOUT_MS,
+        "没写 timeout_ms → 回退默认"
     );
 }
 

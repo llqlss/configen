@@ -78,13 +78,20 @@ widget change
   -> auto debounce or manual Apply
   -> write_output_from_cfg
   -> clear dirty state
-  -> run_post_save_async (cfg.post_save, origin = "post_save")
+  -> SchemaSession::trigger_action(TriggerSource::Save)
+       -> ActionBook::specs_for(Save) -> ActionSpec::plan -> io::spawn_plan
 
 field action button click
   -> ConfigApp::run_action
+  -> SchemaSession::trigger_action(TriggerSource::Click)
   -> write_output_from_cfg (save-if-dirty)
-  -> run_post_save_async (item_action_post_save, origin = "action:<key>.<label>")
+  -> ActionBook::click_specs(item_key) -> ActionSpec::plan -> io::spawn_plan
 ```
+
+`SchemaSession::trigger_action` 是**唯一**的 action 派发入口:按钮点击、保存成功、
+schema 加载三种来源都走同一条「查注册表 → 冻结成 `ActionPlan` → `spawn_plan`」的
+路径,差别只在谁来调它。旧写法(`[post_save]` / `[[configs.actions]]`)在 parse 阶段
+被归一进同一本注册表,因此运行时不存在第二条路径。
 
 写盘按 schema 顺序生成新的 JSON object,因此 output 不会保留 schema 未声明的 key.保存失败时 dirty 状态保持不变,临时权限/磁盘或锁定问题恢复后可以继续重试.
 
@@ -111,9 +118,10 @@ post_save 只在 output 写入成功后启动.命令在后台线程顺序执行,
 
 ## Item Actions
 
-字段旁的命令按钮(`ConfigItem::actions`)复用 `post_save` 的执行与错误通道.差异点:
+字段旁的命令按钮(`ConfigItem::actions`)与保存钩子共用同一份执行与错误通道
+(Round 8 起两者都归一为 `ActionSpec`,只是 `trigger` 不同).差异点:
 
-- 触发时机:用户点击按钮 → `ConfigApp::run_action` 先 `do_write` 保存再后台执行.
+- 触发时机:用户点击按钮 → `SchemaSession::trigger_action(TriggerSource::Click)` 先 `do_write` 保存再后台执行.
 - 来源标签:`origin = "action:<item_key>.<label>"`,UI 用它区分 toast 与错误历史中的来源.
 - 按钮无 `enabled` 字段;点击即为启用.
 - `ItemAction::commands` 直接是 `Vec<ShellCommand>`,不需要 `enabled` / `stop_on_error` 的嵌套包装层.
@@ -121,8 +129,8 @@ post_save 只在 output 写入成功后启动.命令在后台线程顺序执行,
 
 Toast 颜色与文案传递:
 
-- `run_action` 解析 `effective_pending_*` 用于立即的浅蓝 Info toast.
-- 通过 `run_post_save_async` 把 `effective_success_*` 解析结果放进 `PostSaveSummary.success_text` / `success_background`.
+- `trigger_click` 解析 `pending_text` / `pending_background` 用于立即的浅蓝 Info toast.
+- `ActionSpec::plan` 把 `success_text` / `success_background` 的缺省值补进 `ActionPlan`,执行完成后随 `PostSaveSummary` 回到 UI.
 - `try_recv` 收到 summary 时按 origin 区分:post_save 静默,action 弹带自定义背景色的 Success toast.
 - `Toast` 结构有 `background: Option<egui::Color32>` 字段,`render_toast` 优先用它,缺省走 kind 默认色.
 

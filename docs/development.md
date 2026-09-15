@@ -142,16 +142,18 @@ post_save 同时包含进程管理/线程通信/错误展示和日志写入.修�
 - 完整 stderr / stdout 同时进入错误列表和日志文件.
 - 执行失败不得改变 output 保存成功状态.
 
-优先在 `tests/io_test.rs` 使用 mock executor 验证参数和停止策略.只有 shell 解析行为需要启动真实 shell.
+参数与停止策略优先用「断言 `ActionSpec::plan` 的产物」来验证 —— `plan.commands`
+就是执行器最终看到的命令,不必真跑子进程(`tests/io_test.rs::plan_of_cfg` 是入口).
+shell 解析行为、并发、重试等需要真实进程的语义放在 `tests/io_action_test.rs`.
 
 ### 串行 worker 模式(`serial: true`)
 
 `ShellCommand.serial: bool` (Unreleased) 把命令标记为「串行执行」:
 
-- `run_post_save_async` 检测到任意一条 `serial: true` 命令后,会按 `command`
+- `spawn_plan` 检测到任意一条 `serial: true` 命令后,会按 `command`
   字符串哈希到全局 `SERIAL_WORKERS: LazyLock<Mutex<HashMap<String, Sender>>>` 表,
   把 job 发给对应 worker 的 mpsc channel. 同一 `command` 字符串共享一个 worker.
-- `serial_worker_loop` 永久阻塞 `recv`,逐个跑 `run_post_save_blocking`.
+- `serial_worker_loop` 永久阻塞 `recv`,逐个跑 `run_plan`.
   空闲不消耗 CPU;进程退出时由 OS 回收.
 - `serial: false`(默认)仍走原始 `thread::spawn` fire-and-forget 路径,行为与
   0.5.1 完全一致.
@@ -161,8 +163,8 @@ post_save 同时包含进程管理/线程通信/错误展示和日志写入.修�
 
 修改这块时要保持的不变量:
 
-- 串行路径与并发路径的 `PostSaveSummary` 输出**必须完全一致**(复用
-  `run_post_save_blocking`,不要在两条路径上各自实现汇总逻辑).
+- 串行路径与并发路径的 `PostSaveSummary` 输出**必须完全一致**(复用 `run_plan`,
+  不要在两条路径上各自实现汇总逻辑).
 - `SERIAL_WORKERS` 是单进程全局静态,**不要**带 schema 生命周期.
 - worker key 仅用 `command` 字符串,**不要**把 `args` / `shell` 加入 key
   (语义是"同一 shell 命令的多次触发天然串行",跨 args 也要串行).

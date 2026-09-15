@@ -11,9 +11,8 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result};
 
 use crate::schema::{
-    ActionContext, ActionPlan, ActionSpec, ConfigSchema, ItemAction, PostSaveConfig,
-    ResolvedCommand, SchemaLoadWarning, ShellCommand, WhenEnv, default_schema,
-    effective_item_action_timeout_ms, effective_post_save_timeout_ms, parse_schema_with_warnings,
+    ActionContext, ActionPlan, ActionSpec, ConfigSchema, PostSaveConfig, ResolvedCommand,
+    SchemaLoadWarning, ShellCommand, WhenEnv, default_schema, parse_schema_with_warnings,
 };
 
 mod manifest;
@@ -486,79 +485,6 @@ fn buffer_snapshot(buf: &Mutex<Vec<u8>>) -> String {
     String::from_utf8_lossy(&guard).into_owned()
 }
 
-/// 执行 post_save 里的所有命令(顺序执行;任一失败按 `stop_on_error` 决定是否停止).
-/// 返回每条命令的执行结果(成功 → `Ok(CommandOutput)`;失败 → `Err`).
-///
-/// - `cfg.enabled == false` 或 `cfg.commands.is_empty()` → 直接返回空 Vec
-/// - `output_path` 用于 `${output_path}` 占位符替换;不影响文件 IO(这里不写文件)
-pub fn run_post_save(cfg: &PostSaveConfig, output_path: &Path) -> Vec<Result<CommandOutput>> {
-    run_post_save_with(cfg, output_path, &mut SystemCommandExecutor)
-}
-
-/// 同 [`run_post_save`],但允许注入自定义 executor(测试用).
-pub fn run_post_save_with(
-    cfg: &PostSaveConfig,
-    output_path: &Path,
-    exec: &mut impl CommandExecutor,
-) -> Vec<Result<CommandOutput>> {
-    if !cfg.enabled || cfg.commands.is_empty() {
-        return Vec::new();
-    }
-    let timeout = Duration::from_millis(effective_post_save_timeout_ms(cfg));
-    let mut results = Vec::with_capacity(cfg.commands.len());
-    for cmd in &cfg.commands {
-        // 把 `${...}` 占位符替换成实际值后传给 executor:
-        // - 普通模式:替换 args 数组
-        // - shell 模式:替换 command 字符串(args 被 sh -c 忽略)
-        // 统一的替换入口是 [`ActionContext::resolve_shell_command`](占位符不区分
-        // 大小写,且支持 output_dir / output_stem / output_ext 等派生 token).
-        let ctx = ActionContext::from_output_path(Some(output_path));
-        let mut resolved = ctx.resolve_shell_command(cmd);
-        // `resolved` 只在本次执行的 executor 层使用,串行执行由
-        // `run_post_save_async` 在调度入口按 `cmd.serial` 决策;此处
-        // 永远填 false,避免把"已 resolved 的副本"误判为需串行.
-        resolved.serial = false;
-        info!(
-            "post_save 执行: {} {:?}(timeout {}ms)",
-            resolved.command,
-            resolved.args,
-            timeout.as_millis()
-        );
-        match exec.run(&resolved, timeout) {
-            Ok(out) => {
-                if out.status.success() {
-                    info!(
-                        "post_save 成功: {} (exit {:?})",
-                        resolved.command,
-                        out.status.code()
-                    );
-                } else {
-                    info!(
-                        "post_save 失败: {} (exit {:?}) stderr={}",
-                        resolved.command,
-                        out.status.code(),
-                        truncate_for_log(&out.stderr, 200)
-                    );
-                }
-                let stop = !out.status.success() && cfg.stop_on_error;
-                results.push(Ok(out));
-                if stop {
-                    break;
-                }
-            }
-            Err(e) => {
-                info!("post_save 执行异常: {} 原因:{e}", resolved.command);
-                let stop = cfg.stop_on_error;
-                results.push(Err(e));
-                if stop {
-                    break;
-                }
-            }
-        }
-    }
-    results
-}
-
 /// 把 stderr / 错误字符串截短并去掉换行,便于在 toast / log 里展示.
 /// 单次遍历完成 "替换换行 + 截断 + 加 ..." 三件事.
 pub fn truncate_for_log(s: &str, max: usize) -> String {
@@ -739,28 +665,6 @@ fn format_log_body(err: &PostSaveError) -> String {
     }
     let _ = writeln!(s, "--- end ---");
     s
-}
-
-/// 在后台线程跑 post_save,把结果汇总成一个 [`PostSaveSummary`] 通过 `tx` 发回.
-///
-/// `tx` 是 `mpsc::Sender`,发送失败(UI 端 rx 已 drop)就静默忽略.
-/// 把 [`ItemAction`] 转成 [`PostSaveConfig`] 供统一的执行/错误通道复用.
-///
-/// 按钮本身就是触发器,因此强制 `enabled = true`;`timeout_ms` /
-/// `stop_on_error` 直接从 action 透传,无值时回退默认.
-pub fn item_action_post_save(action: &ItemAction) -> PostSaveConfig {
-    PostSaveConfig {
-        enabled: true,
-        commands: action.commands.clone(),
-        timeout_ms: Some(effective_item_action_timeout_ms(action)),
-        stop_on_error: action.stop_on_error,
-        // 字段按钮 action 无 blocking 概念,始终异步执行.
-        blocking: false,
-        blocking_text: None,
-        blocking_background: None,
-        blocking_color: None,
-        blocking_size: None,
-    }
 }
 
 /// 把一份执行计划丢到后台,结果通过 `tx` 发回 UI 线程.
