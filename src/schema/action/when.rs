@@ -29,11 +29,15 @@ pub type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
 /// 条件求值需要的外部状态.
 ///
 /// 打包成结构体而不是散成参数,是因为它要一路穿过
-/// `trigger` → `resolve_commands` → `evaluate_action_when` 三层。
+/// `trigger` → `plan` → `resolve_commands` → `evaluate_action_when` 三层。
 #[derive(Clone, Copy)]
 pub struct WhenEnv<'a> {
     /// 字段状态快照,供 `state = {..}` 子句使用.
-    pub state: &'a AppState,
+    ///
+    /// `None` 表示调用方拿不到 `AppState`(只出现在历史兼容壳里):
+    /// 此时带 `state = {..}` 的条件**一律不成立**,见
+    /// [`evaluate_action_when`] 的 fail-closed 说明.
+    pub state: Option<&'a AppState>,
     /// 环境变量查询(注入式,便于测试).
     pub env: EnvLookup<'a>,
     /// 相对路径的基准目录 —— 传 [`super::ActionSpec::resolve_cwd`] 的结果;
@@ -45,7 +49,16 @@ impl<'a> WhenEnv<'a> {
     /// 只带 state 的最小上下文(不查环境、无 base).
     pub fn new(state: &'a AppState) -> Self {
         Self {
-            state,
+            state: Some(state),
+            env: &system_env,
+            base: None,
+        }
+    }
+
+    /// 没有 `state` 的上下文 —— 只给拿不到 `AppState` 的历史兼容壳用。
+    pub fn without_state() -> Self {
+        Self {
+            state: None,
             env: &system_env,
             base: None,
         }
@@ -138,10 +151,13 @@ pub fn evaluate_action_when(
         return true;
     };
     // 顶层字段之间 AND;任何一条不成立立即短路.
-    if let Some(spec) = &when.state
-        && !crate::schema::evaluate_show_when(Some(spec), env_ctx.state)
-    {
-        return false;
+    if let Some(spec) = &when.state {
+        // fail closed:拿不到 AppState 时条件无法验证,宁可不执行命令,
+        // 也不要在没检查的情况下跑(兼容壳路径永远不会带 state 子句)。
+        match env_ctx.state {
+            Some(state) if crate::schema::evaluate_show_when(Some(spec), state) => {}
+            _ => return false,
+        }
     }
     for (path, expect_exists) in [
         (when.file_exists.as_deref(), true),

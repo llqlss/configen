@@ -390,6 +390,68 @@ pub struct ResolvedCommand {
     pub skipped: bool,
 }
 
+/// 一次触发的完整执行计划。
+///
+/// UI 线程构造(那一刻的 `AppState` / output 路径都在这里被读掉),然后 move 进
+/// 后台线程。执行层只认这个结构 —— 它不依赖 `ActionSpec` / `AppState`,
+/// 因此 retry / parallel / env / cwd / stdin 全部可独立单测。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActionPlan {
+    /// 日志与错误历史里的来源标签.见 [`ActionSpec::plan`] 的合成规则。
+    pub origin: String,
+    /// 注册表里的稳定名(`[actions.<name>]` 的表名)。
+    pub action_name: String,
+    /// 展示名.非 None 时执行成功会弹"已完成: <label>"。
+    pub label: Option<String>,
+    pub success_text: Option<String>,
+    pub success_background: Option<String>,
+    /// 已完成替换与 `when` 过滤的命令列表。
+    pub commands: Vec<ResolvedCommand>,
+    /// 批内并行.与 `serial_key` 同时存在时以 `serial_key` 优先。
+    pub parallel: bool,
+    pub stop_on_error: bool,
+    pub cwd: Option<PathBuf>,
+    pub env: BTreeMap<String, String>,
+    pub stdin: Option<String>,
+    /// 第一条 `serial: true` 命令的 `command` 字符串;`None` → 不走串行 worker。
+    pub serial_key: Option<String>,
+}
+
+impl ActionPlan {
+    /// 什么都不跑的空计划.
+    ///
+    /// 用在"未启用 / 命令为空时仍要回一条 summary"的场景:UI 端的
+    /// `post_save_task_pending` 只有收到 summary 才会拉回 false,少回一条
+    /// 就会让 `blocking = true` 的 session 永久锁死.
+    pub fn empty(origin: String) -> Self {
+        Self {
+            origin,
+            action_name: String::new(),
+            label: None,
+            success_text: None,
+            success_background: None,
+            commands: Vec::new(),
+            parallel: false,
+            stop_on_error: false,
+            cwd: None,
+            env: BTreeMap::new(),
+            stdin: None,
+            serial_key: None,
+        }
+    }
+
+    /// 有没有至少一条真正要跑的命令(全被 `when` 跳过 → false)。
+    /// 调用方据此决定"要不要起后台线程 / 要不要弹 pending 提示"。
+    pub fn has_runnable(&self) -> bool {
+        self.commands.iter().any(|c| !c.skipped)
+    }
+
+    /// 计划里的命令总数(含被跳过的)。
+    pub fn total(&self) -> usize {
+        self.commands.len()
+    }
+}
+
 impl ActionSpec {
     /// 旧 [`ItemAction`] → [`ActionSpec`].
     ///
@@ -562,6 +624,48 @@ impl ActionSpec {
     /// 解析后的 stdin(已替换占位符).
     pub fn resolve_stdin(&self, ctx: &ActionContext) -> Option<String> {
         self.policy.stdin.as_deref().map(|s| ctx.resolve(s))
+    }
+
+    /// 在 UI 线程把这份 spec 冻结成可执行的 [`ActionPlan`]。
+    ///
+    /// 这一步做完之后,执行层不再需要 `AppState` / `Schema` —— `when` 的求值、
+    /// 占位符替换、env / cwd / stdin 的解析全部在触发那一刻完成。
+    pub fn plan(&self, ctx: &ActionContext, env_ctx: &WhenEnv<'_>) -> ActionPlan {
+        ActionPlan {
+            origin: self.origin(),
+            action_name: self.name.clone(),
+            // 只有按钮触发会在成功时弹"已完成: <label>";保存钩子保持静默。
+            label: (self.trigger == ActionTrigger::Click)
+                .then(|| self.label.clone())
+                .flatten(),
+            success_text: self.feedback.success_text.clone(),
+            success_background: self.feedback.success_background.clone(),
+            commands: self.resolve_commands(ctx, env_ctx),
+            parallel: self.policy.parallel,
+            stop_on_error: self.policy.stop_on_error,
+            cwd: self.resolve_cwd(ctx),
+            env: self.resolve_env(ctx),
+            stdin: self.resolve_stdin(ctx),
+            serial_key: self.serial_key(),
+        }
+    }
+
+    /// 日志 / 错误历史里的来源标签。
+    ///
+    /// 保持与历史标签逐字一致,老用户的日志与错误历史不会因为这次重构而变样:
+    /// - 旧 `[post_save]` → `"post_save"`
+    /// - 字段按钮(新旧都一样)→ `"action:<item_key>.<label>"`
+    /// - 具名的新写法 → `"action:<name>"`
+    pub fn origin(&self) -> String {
+        if self.trigger == ActionTrigger::Save && self.name == "post_save" {
+            return "post_save".to_string();
+        }
+        match (self.item.as_deref(), self.label.as_deref()) {
+            (Some(key), Some(label)) if self.trigger == ActionTrigger::Click => {
+                format!("action:{key}.{label}")
+            }
+            _ => format!("action:{}", self.name),
+        }
     }
 
     /// 降级回 [`PostSaveConfig`],供历史兼容壳使用。
