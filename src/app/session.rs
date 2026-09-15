@@ -6,11 +6,14 @@ use crate::state::{AppState, UndoStack};
 
 use super::{
     ConfigSchema, DoWriteOutcome, ManifestEntry, PostSaveSummary, SaveMode, SchemaLoadWarning,
-    SchemaSession, SchemaSource, Toast, ToastKind, default_write_debounce,
-    effective_auto_save_interval_ms, expand_tilde, item_action_post_save, load_schema_for,
-    parse_color, run_post_save_async, write_output,
+    SchemaSession, SchemaSource, Toast, ToastKind, TriggerSource, default_write_debounce,
+    effective_auto_save_interval_ms, expand_tilde, load_schema_for, parse_color, write_output,
 };
-use crate::schema::{compute_group_views, compute_item_views};
+use crate::io::spawn_plan;
+use crate::schema::{
+    ActionContext, ActionPlan, ActionSpec, ActionTrigger, WhenEnv, compute_group_views,
+    compute_item_views, evaluate_action_when, trimmed_or_default,
+};
 
 impl SchemaSession {
     /// 同时清空 `state.dirty` / `Session.dirty` / `manual_pending` 三个标志。
@@ -171,27 +174,10 @@ impl SchemaSession {
     /// 通过 `write_rx` 把 [`crate::io::WriteResult`] 发回 UI 线程.
     /// 失败 / 没有 output_path 仍同步清 dirty,与原 `do_write` NoPath 行为一致.
     fn spawn_write(&mut self) {
-        let Some(path) = self.output_path.clone() else {
+        let Some((path, create_parents, format)) = self.write_context() else {
             self.clear_all_dirty();
             return;
         };
-        let create_parents = self
-            .schema
-            .output
-            .as_ref()
-            .map(|o| o.create_parents)
-            .unwrap_or(true);
-        let format = self
-            .schema
-            .output
-            .as_ref()
-            .map(|o| o.format)
-            .unwrap_or_default();
-        let post_save = self
-            .schema
-            .post_save
-            .clone()
-            .filter(|cfg| cfg.enabled && !cfg.commands.is_empty());
         let schema = self.schema.clone();
         // ROUND-4 PERF-3:state.values 现在是 Arc<HashMap>,`Arc::clone` 是
         //   原子引用计数,免去原 HashMap 深克隆.
@@ -207,7 +193,6 @@ impl SchemaSession {
             state_values,
             create_parents,
             format,
-            post_save,
             schema_epoch,
             tx,
         );
@@ -289,18 +274,11 @@ impl SchemaSession {
                 self.last_save_at = Some(mtime.unwrap_or(now));
                 self.last_save_error = None;
                 self.output_mtime = mtime;
-                if let Some(cfg) = result.post_save {
-                    run_post_save_async(
-                        cfg,
-                        result.path.clone(),
-                        self.post_save_tx.clone(),
-                        "post_save".to_string(),
-                        None,
-                        None,
-                        None,
-                    );
-                    self.post_save_task_pending = true;
-                }
+                // 统一入口:save 触发的 action(旧 `[post_save]` 与新的
+                // `[actions.x] trigger = "save"`)都由它派发。
+                let _ = self.trigger_action(TriggerSource::Save {
+                    output_path: result.path.as_path(),
+                });
                 DoWriteOutcome::Wrote(mtime.unwrap_or(now))
             }
             Err(msg) => {
@@ -312,9 +290,9 @@ impl SchemaSession {
 
     /// 立即写盘。返回 `DoWriteOutcome` 显式区分 NoPath / Wrote / Failed 三种结果。
     pub fn do_write(&mut self) -> DoWriteOutcome {
-        let Some(path) = self.output_path.clone() else {
-            // 没有 output_path 时清 dirty:之前 mark_dirty 把它置位,现在无目标可写,
-            // 与"写成功"语义不同,但 UI 不再显示"未保存"标记。
+        // 没有 output_path 时清 dirty:之前 mark_dirty 把它置位,现在无目标可写,
+        // 与"写成功"语义不同,但 UI 不再显示"未保存"标记。
+        let Some((path, create_parents, format)) = self.write_context() else {
             self.clear_all_dirty();
             return DoWriteOutcome::NoPath;
         };
@@ -322,18 +300,6 @@ impl SchemaSession {
         // create_parents 而拼一个完整 OutputConfig 再丢掉,4 次 schema.output
         // map/unwrap_or 在每帧调用时浪费)。save_mode / auto_save_interval_ms
         // / reload_policy 在构造期已固化到 schema.output,无需再次读取。
-        let create_parents = self
-            .schema
-            .output
-            .as_ref()
-            .map(|o| o.create_parents)
-            .unwrap_or(true);
-        let format = self
-            .schema
-            .output
-            .as_ref()
-            .map(|o| o.format)
-            .unwrap_or_default();
         match write_output(&path, &self.schema, &self.state, create_parents, format) {
             Ok(()) => {
                 self.clear_all_dirty();
@@ -350,21 +316,9 @@ impl SchemaSession {
                 if canonical != path {
                     self.output_path = Some(canonical);
                 }
-                if let Some(cfg) = self.schema.post_save.clone()
-                    && cfg.enabled
-                    && !cfg.commands.is_empty()
-                {
-                    run_post_save_async(
-                        cfg,
-                        path.clone(),
-                        self.post_save_tx.clone(),
-                        "post_save".to_string(),
-                        None,
-                        None,
-                        None,
-                    );
-                    self.post_save_task_pending = true;
-                }
+                let _ = self.trigger_action(TriggerSource::Save {
+                    output_path: path.as_path(),
+                });
                 DoWriteOutcome::Wrote(SystemTime::now())
             }
             Err(e) => {
@@ -377,6 +331,21 @@ impl SchemaSession {
     pub fn force_flush_now(&mut self) {
         self.last_write = Instant::now() - self.write_debounce();
         self.do_write();
+    }
+
+    /// 写盘三件套:output 路径 / 是否创建父目录 / 输出格式。
+    ///
+    /// `spawn_write` 与 `do_write` 原先各抄了一遍这段(外加同一帧里 4 次
+    /// `schema.output` 取值);`None` 表示没设 output 路径,两条路径各自决定
+    /// 怎么收尾(一个静默清 dirty,一个返回 `NoPath`)。
+    fn write_context(&self) -> Option<(PathBuf, bool, crate::schema::OutputFormat)> {
+        let path = self.output_path.clone()?;
+        let output = self.schema.output.as_ref();
+        Some((
+            path,
+            output.map(|o| o.create_parents).unwrap_or(true),
+            output.map(|o| o.format).unwrap_or_default(),
+        ))
     }
 
     /// 从磁盘重载 schema 文件.仅 caller 确认 mtime 已变才调用.
@@ -473,7 +442,49 @@ impl SchemaSession {
         crate::io::reveal_in_file_manager(path)
     }
 
-    pub fn run_action(&mut self, item_key: &str, action_idx: usize) -> Result<(), String> {
+    /// 触发一次 action。
+    ///
+    /// **全仓库唯一的 action 派发入口**:按钮点击 / 保存成功后 / (下一轮) schema
+    /// 加载后,三种来源都汇到这里。返回真正提交执行的 action 条数 —— 条件不满足或
+    /// 命令全被 `when` 跳过的整条不计入。
+    pub fn trigger_action(&mut self, source: TriggerSource<'_>) -> Result<usize, String> {
+        match source {
+            TriggerSource::Save { output_path } => {
+                let specs = self.save_specs();
+                if specs.is_empty() {
+                    return Ok(0);
+                }
+                let ctx = self.action_context(None, Some(output_path));
+                Ok(self.submit_all(specs, &ctx))
+            }
+            TriggerSource::Load => {
+                let specs: Vec<ActionSpec> = self
+                    .schema
+                    .actions
+                    .as_ref()
+                    .map(|b| {
+                        b.specs_for(ActionTrigger::Load)
+                            .into_iter()
+                            .cloned()
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if specs.is_empty() {
+                    return Ok(0);
+                }
+                let path = self.output_path.clone();
+                let ctx = self.action_context(None, path.as_deref());
+                Ok(self.submit_all(specs, &ctx))
+            }
+            TriggerSource::Click {
+                item_key,
+                action_idx,
+            } => self.trigger_click(item_key, action_idx),
+        }
+    }
+
+    /// 字段按钮点击。历史行为:先落盘未保存的修改,再跑命令。
+    fn trigger_click(&mut self, item_key: &str, action_idx: usize) -> Result<usize, String> {
         let path = self
             .output_path
             .clone()
@@ -483,50 +494,125 @@ impl SchemaSession {
         {
             return Err("写入失败".into());
         }
-        let Some(item) = self.schema.configs.iter().find(|i| i.key == item_key) else {
-            return Err(format!("未找到 item: {item_key}"));
+        // 走 all_items() 而不是 schema.configs:后者漏掉 groups[].items 里的字段,
+        // 历史上点了会报"未找到 item"。
+        let item = self
+            .schema
+            .all_items()
+            .into_iter()
+            .find(|i| i.key == item_key)
+            .cloned()
+            .ok_or_else(|| format!("未找到 item: {item_key}"))?;
+        let spec = self
+            .schema
+            .actions
+            .as_ref()
+            .and_then(|b| b.click_specs(item_key).get(action_idx).copied().cloned())
+            .ok_or_else(|| format!("未找到 action: {item_key}[{action_idx}]"))?;
+
+        let label = spec.label.clone().unwrap_or_default();
+        let ctx = self.action_context(Some(&item), Some(&path));
+        let Some(plan) = self.plan_for(&spec, &ctx) else {
+            // 条件不满足 / 全部命令被 when 跳过:给一次可见反馈,
+            // 否则用户点了按钮什么都没发生,看起来像坏了。
+            self.pending_toast = Some(Toast {
+                text: format!("条件不满足,未执行: {label}"),
+                kind: ToastKind::Info,
+                shown_at: Instant::now(),
+                persistent: false,
+                background: None,
+            });
+            return Ok(0);
         };
-        let Some(action) = item.actions.as_ref().and_then(|a| a.get(action_idx)) else {
-            return Err(format!("未找到 action: {item_key}[{action_idx}]"));
-        };
-        let label = action.label.clone();
-        let pending_text =
-            crate::schema::trimmed_or_default(action.pending_text.as_deref(), || {
-                format!("正在执行: {}", action.label)
-            });
-        let pending_bg = parse_color(&crate::schema::trimmed_or_default(
-            action.pending_background.as_deref(),
-            || crate::schema::DEFAULT_PENDING_BACKGROUND.to_string(),
-        ));
-        let success_text =
-            crate::schema::trimmed_or_default(action.success_text.as_deref(), || {
-                format!("已完成: {}", action.label)
-            });
-        let success_bg =
-            crate::schema::trimmed_or_default(action.success_background.as_deref(), || {
-                crate::schema::DEFAULT_SUCCESS_BACKGROUND.to_string()
-            });
-        let origin = format!("action:{}.{}", item_key, label);
-        let cfg = item_action_post_save(action);
-        // 立刻弹 pending toast(浅蓝 Info),"正在执行: <label>".
-        // 由 ConfigApp::run_action 包装层从 self.pending_toast 拿走.
+
+        // 立刻弹 pending toast(浅蓝 Info),"正在执行: <label>"。
+        // 由 ConfigApp::run_action 包装层从 self.pending_toast 拿走。
         self.pending_toast = Some(Toast {
-            text: pending_text,
+            text: trimmed_or_default(spec.feedback.pending_text.as_deref(), || {
+                format!("正在执行: {label}")
+            }),
             kind: ToastKind::Info,
             shown_at: Instant::now(),
             persistent: false,
-            background: pending_bg,
+            background: parse_color(&trimmed_or_default(
+                spec.feedback.pending_background.as_deref(),
+                || crate::schema::DEFAULT_PENDING_BACKGROUND.to_string(),
+            )),
         });
-        run_post_save_async(
-            cfg,
-            path,
-            self.post_save_tx.clone(),
-            origin,
-            Some(label.clone()),
-            Some(success_text),
-            Some(success_bg),
-        );
+        self.submit(plan);
+        Ok(1)
+    }
+
+    /// 当前 schema 里所有 Save 触发的 action(旧 `[post_save]` 也在其中 ——
+    /// parse 阶段已经把它归一化进注册表了)。
+    fn save_specs(&self) -> Vec<ActionSpec> {
+        self.schema
+            .actions
+            .as_ref()
+            .map(|b| {
+                b.specs_for(ActionTrigger::Save)
+                    .into_iter()
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// 构造触发上下文(那一刻的 output 路径 / 字段值 / 标题)。
+    ///
+    /// `manifest_title` 目前恒为 `None` —— 它的落点(`SchemaSession` 加字段)排在
+    /// 下一轮,届时 `${manifest_title}` 会自动回退到 schema 标题。
+    fn action_context(
+        &self,
+        item: Option<&crate::schema::ConfigItem>,
+        output_path: Option<&std::path::Path>,
+    ) -> ActionContext {
+        let ctx = ActionContext::from_output_path(output_path)
+            .with_titles(None, self.schema.title.as_deref());
+        match item {
+            Some(item) => ctx.with_item(&item.key, &item.label, self.state.get(&item.key)),
+            None => ctx,
+        }
+    }
+
+    /// 把一条 spec 冻结成计划。`None` 表示"这条不该跑"。
+    fn plan_for(&self, spec: &ActionSpec, ctx: &ActionContext) -> Option<ActionPlan> {
+        let env_ctx = WhenEnv::new(&self.state);
+        if !evaluate_action_when(spec.policy.when.as_ref(), ctx, &env_ctx) {
+            info!("action {} 的 when 不满足,跳过", spec.name);
+            return None;
+        }
+        let plan = spec.plan(ctx, &env_ctx);
+        if !plan.has_runnable() {
+            info!("action {} 没有可执行的命令(全部被 when 跳过)", spec.name);
+            return None;
+        }
+        Some(plan)
+    }
+
+    /// 把已冻结的计划交给后台。**这是 `spawn_plan` 的唯一生产调用点。**
+    fn submit(&mut self, plan: ActionPlan) {
+        spawn_plan(plan, self.post_save_tx.clone());
         self.post_save_task_pending = true;
-        Ok(())
+    }
+
+    fn submit_all(&mut self, specs: Vec<ActionSpec>, ctx: &ActionContext) -> usize {
+        let mut submitted = 0usize;
+        for spec in specs {
+            if let Some(plan) = self.plan_for(&spec, ctx) {
+                self.submit(plan);
+                submitted += 1;
+            }
+        }
+        submitted
+    }
+
+    /// 兼容壳:保留 `ConfigApp::run_action` 一直在用的签名。
+    pub fn run_action(&mut self, item_key: &str, action_idx: usize) -> Result<(), String> {
+        self.trigger_action(TriggerSource::Click {
+            item_key,
+            action_idx,
+        })
+        .map(|_| ())
     }
 }

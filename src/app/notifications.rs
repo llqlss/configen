@@ -159,18 +159,14 @@ pub fn drain_post_save_summaries(app: &mut ConfigApp) {
                     // 清 pending 并补发一条 "未知" summary 让 UI 端能解锁 blocking.
                     if s.post_save_task_pending {
                         disconnects += 1;
-                        summaries.push(PostSaveSummary {
-                            origin: "post_save".to_string(),
-                            action_label: None,
-                            success_text: None,
-                            success_background: None,
-                            total: 0,
-                            failed: 1,
-                            first_failure: Some(
-                                "post_save worker 异常断开(后台未送出结果)".to_string(),
-                            ),
-                            errors: Vec::new(),
-                        });
+                        summaries.push(PostSaveSummary::aborted(
+                            "post_save",
+                            None,
+                            None,
+                            None,
+                            0,
+                            "post_save worker 异常断开(后台未送出结果)",
+                        ));
                         s.post_save_task_pending = false;
                     }
                     break;

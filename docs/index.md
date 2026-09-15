@@ -14,11 +14,15 @@
 
 1. [README.md](../README.md) — 功能简介 / 快速开始 / schema 字段表 / **当前版本与离线打包说明**.
 2. [docs/style-guide.md](./style-guide.md) — `configs[].*` / `groups[].*` 全部样式字段速查(包含 `emphasis` / `accent` / `preset` / `divider` / `actions` 等).**设计系统入门推荐先读 §6–§13**:设计原则 / 推荐调色板 / 字号梯度 / 间距栅格 / 暗色模式 / 动画 / 可访问性 / 快速入门.
-3. [examples/](../examples/) — 复制可改的例子:
+3. **执行外部命令**:优先看 [README「统一 Action 表」](../README.md#统一-action-表-actions) ——
+   `[actions.<name>]` 是三种触发时机(click / save / load)的唯一参考文档;旧写法
+   [`[[configs.actions]]`](../README.md#字段命令按钮-actions) 与 [`[post_save]`](../README.md#post_save)
+   是它的别名,字段语义完全相同.
+4. [examples/](../examples/) — 复制可改的例子:
    - **主参考**: `schema.example.json` / `schema.example.toml`(覆盖全部字段类型 + UI 属性 + 顶层 `window` 9 字段).
    - **场景化**: `schema.scenario-gallery.toml`(CLI 工具 + 本地服务器两个场景合并).
    - **样式画廊**: `schema.style-gallery.toml` — `preset` / `accent` / `emphasis` / `divider` / `hover` 全套 + 顶层 `spacing_scale` / `motion` token.
-   - **Action 画廊**: `schema.actions-gallery.toml` — 单/多按钮 / `confirm` 二次确认 / `timeout`.
+   - **Action 画廊**: `schema.actions-gallery.toml`(旧写法:单/多按钮 / `confirm` 二次确认 / `timeout`)+ `schema.actions-unified.toml`(新写法 `[actions.*]`:条件 / 重试 / env / cwd / stdin / 阻塞 / 串行).
    - **Manifest**: `manifest.example.json` / `manifest.example.toml`.
 
 ### 我是二次开发者(改源码 / 加字段)
@@ -26,7 +30,7 @@
 想给 Configen 加新功能或修 BUG?按这个顺序看:
 
 1. [README.md](../README.md) — 了解整个项目的功能边界.
-2. [docs/architecture.md](./architecture.md) — 模块边界 / 启动数据流 / 保存流程 / post_save / Item Actions / UI 更新循环.
+2. [docs/architecture.md](./architecture.md) — 模块边界 / 启动数据流 / 保存流程 / 统一 action 派发 / UI 更新循环.
 3. [docs/development.md](./development.md) — 环境 / 验证顺序 / 修改同步要求 / **版本同步规则** / **离线打包 Makefile 流程**.
 4. [docs/decisions/](./decisions/) — 重大设计决策的 ADR,了解"为什么这样设计"而非"现在是什么样".
 
@@ -55,7 +59,8 @@
 
 ## 文档维护约定
 
-- **新增功能时**:同时更新 README.md 的"功能"列表 + 对应章节(如 `actions` / `post_save`),并在 [CHANGELOG.md](../CHANGELOG.md) 的 `[Unreleased]` 区域加一行.
+- **新增功能时**:同时更新 README.md 的"功能"列表 + 对应章节(如 `[actions.*]` / `post_save`),并在 [CHANGELOG.md](../CHANGELOG.md) 的 `[Unreleased]` 区域加一行.
+- **新增执行外部命令的能力时**:一律加在 README「[统一 Action 表](../README.md#统一-action-表-actions)」的 `[actions.*]` 上,并同步更新该节的字段表 / 占位符表;不要为旧写法 `[[configs.actions]]` / `[post_save]` 单独开字段 —— 它们只是别名,parse 之后没人再读.
 - **修改架构时**:更新 [docs/architecture.md](./architecture.md),并在 [docs/decisions/](./decisions/) 写一份 ADR 说明权衡.
 - **修改验证流程时**:更新 [docs/development.md](./development.md).
 - **新增样式字段时**:在 [docs/style-guide.md](./style-guide.md) 增加专门小节,README.md 的字段表同步更新.

@@ -5,6 +5,35 @@
 
 ## [Unreleased]
 
+### Added
+
+- **统一 Action 表 `[actions.<name>]`** — 「调用外部脚本」的三种触发时机收敛成**同一张表**,旧的 `[post_save]` 与 `[[configs.actions]]` 完全兼容,是它的别名:
+  - **`trigger`**:`"click"`(字段按钮,默认)/ `"save"`(output 写盘成功后)/ `"load"`(schema 加载后)。⚠️ `load` 目前只能解析与登记,**派发调用点尚未接线**,是静默 no-op。
+  - **执行条件 `when`**:`state`(与 `show_when` 同语法)/ `file_exists` / `file_missing` / `env_set` / `env_equals` + `all` / `any` / `not`。整批与单条命令各可写一份;在**触发那一刻、UI 线程上**求值。
+  - **失败重试 `retry`**:`attempts` / `delay_ms` / `backoff`(`none` / `linear` / `exponential`),整批默认 + 单条内联覆盖。
+  - **子进程环境**:`env`(注入环境变量)/ `cwd`(工作目录)/ `stdin`(写入子进程标准输入)。
+  - **整批策略**:`parallel`(批内并行,与 `serial` 命令互斥,serial 优先)/ `stop_on_error` / `timeout_ms`。
+  - **单条命令覆盖**:`commands[].timeout_ms` / `.retry` / `.when`,优先级均高于整批。
+  - **`blocking` 子表**:存在即生效(等价于旧的 `blocking = true` + 4 个 `blocking_*` 平铺字段),仅 `save` 触发有意义。
+  - **占位符从 1 个扩到 11 个**:原 `${output_path}` 之外新增 `${output_dir}` / `${output_file}` / `${output_stem}` / `${output_ext}` / `${manifest_title}` / `${schema_title}` / `${action_name}` / `${item_key}` / `${item_label}` / `${item_value}`。大小写不敏感;未识别的 `${ident}` 原样保留(因此 `${1}` 等 shell 位置参数不受影响);已知但无值的 token 替换为空串。解析入口收敛到 `ActionContext::resolve`(取代历史上三个只认 `${output_path}` 的私有函数)。
+  - 实现落在 `src/schema/action/`(`mod.rs` 规格与计划 / `context.rs` 占位符 / `when.rs` 条件 / `lower.rs` 归一化),执行层在 `src/io.rs`。
+- **`examples/schema.actions-unified.toml`** — 新写法专题画廊(条件 / 重试 / env / cwd / stdin / 并行 / 串行 / blocking / 占位符全表 / 新旧混用),由 `tests/schema_test.rs::gallery_actions_unified_toml_parses_without_warnings` 守护零告警解析。
+- **ADR / 文档**:README 新增「统一 Action 表」章节(字段表 + 占位符表 + 等价关系);`docs/development.md` 新增「修改 Action 执行」;`docs/style-guide.md` §29 / §35 / §36 / §37 补新旧写法对照。
+
+### Changed
+
+- **唯一 action 派发入口**:`SchemaSession::trigger_action(TriggerSource)` 取代散落的 `run_action` / `run_post_save_async(item_action_post_save, ..)` 调用点。UI 线程把那一刻的 `AppState` / output 路径冻结成 `ActionPlan`,后台执行层只认这个结构(不再依赖 `ActionSpec` / `AppState`),因此 retry / parallel / env / cwd / stdin 全部可独立单测。
+- **`ConfigSchema.actions` 成为 parse 阶段归一后的唯一注册表**:`ItemAction` 退化成纯粹的按钮渲染描述;新增执行能力一律加在 `ActionSpec` 上,不再往 `ItemAction` / `PostSaveConfig` / `ShellCommand` 加字段。
+- **`${output_path}` 的替换范围不变但实现统一**:shell 模式只替换 `command` 整串、直接执行模式只替换 `args`;`cwd` / `env` 的值 / `stdin` / `when` 里的路径与环境变量名同样过替换。
+- `docs/architecture.md` 的保存流程图改述 Round 8 之后的统一路径(原文仍在描述两条已删除的调用链)。
+
+### Refactor
+
+- **删除 Round 8 已取代的平行执行实现**(共 96 行生产代码):`io::run_post_save` / `io::run_post_save_with`(自带占位符替换 / 超时解析 / `stop_on_error` / 日志落盘的第二套实现)与 `io::item_action_post_save`(运行时把 `ItemAction` 翻译成 `PostSaveConfig` 的适配函数)。测试同步迁到活路径:断言 `ActionSpec::plan` 产出的 `plan.commands`,而不是注入 mock executor。
+- **删除零读取数据**:`WriteResult.post_save`(每次自动保存都白克隆一份 `PostSaveConfig`)、`ActionPlan.action_name`(每次触发白克隆一个 `String`)、`ActionTrigger::as_str`、`ActionButton::align`(解析了但没有任何消费者 —— 按钮水平对齐是字段级 `actions_align`,egui 一行布局没法让同字段按钮各自左右分开)、`RetryPolicy::is_enabled`、`ActionSpec::to_post_save_config`。
+- **去重**:`normalize_timeout_ms` 从两份副本收敛为 `schema::normalize_timeout_ms`;`EMPTY_ENV` 从 `LazyLock<BTreeMap>` 降为 `static`(`BTreeMap::new` 是 `const fn`)。
+- 生产代码净减 ~156 行。
+
 ### Refactor
 
 - **Round 6 review fixes — 消除 `schema/mod.rs` god file 拆分残留的重复 / 悬空结构**:

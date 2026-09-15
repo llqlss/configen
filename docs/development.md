@@ -126,32 +126,51 @@ Cargo.toml [package].version   ──► cargo 内嵌 --version 输出 + rustc �
 - 启动同步.
 - File -> Open 切换路径.
 - 写盘失败后的 dirty 保留.
-- 保存成功后的 post_save 触发.
+- 保存成功后的 action 派发(`TriggerSource::Save`,见 [修改 Action 执行](#修改-action-执行)).
 
 `write_output` 应继续按 schema 顺序构造新 object,避免使用旧 output 作为写入基础.
 
-## 修改 Post Save
+## 修改 Action 执行
 
-post_save 同时包含进程管理/线程通信/错误展示和日志写入.修改时保持以下约束:
+「调用外部脚本」只有**一条**运行时路径:
+
+```
+TriggerSource → SchemaSession::trigger_action → ActionSpec::plan() → io::spawn_plan → run_plan
+```
+
+DSL 的三种来源(`[actions.<name>]` 新写法、`[post_save]`、`[[configs.actions]]` 旧写法)
+在 parse 阶段全部归一进 `ConfigSchema.actions`(`ActionBook`),运行时**只查这本注册表** ——
+`ItemAction` 退化成纯粹的按钮渲染描述。加触发时机 = 加一个 `TriggerSource` 变体 +
+在 `trigger_action` 里派发,**不要**再写第二条调度路径。
+
+规范文档在 [README「统一 Action 表」](../README.md#统一-action-表-actions);本节只讲改动约束。
+
+执行层包含进程管理/线程通信/错误展示和日志写入.修改时保持以下约束:
 
 - UI 线程不得等待子进程.
 - 超时后必须 kill 并回收子进程.
 - shell=false 时 args 保持独立参数.
 - shell=true 时 args 被忽略.
-- `${output_path}` 在正确的执行字段中替换.
+- `${...}` 在正确的执行字段中替换(`ShellCommand::shell` 决定替换 `command` 还是 `args`).
+- 占位符解析只有 `ActionContext::resolve` 一个入口,**不要**再写按 token 名字做 `str::replace` 的私有函数.
 - 完整 stderr / stdout 同时进入错误列表和日志文件.
 - 执行失败不得改变 output 保存成功状态.
+- `[actions.<name>]` 执行成功后仍要回一条 `PostSaveSummary`(`ActionPlan::empty` 的用途)—— 少回一条会让 `blocking = true` 的 session 永久锁死.
 
-优先在 `tests/io_test.rs` 使用 mock executor 验证参数和停止策略.只有 shell 解析行为需要启动真实 shell.
+参数与停止策略优先用「断言 `ActionSpec::plan` 的产物」来验证 —— `plan.commands`
+就是执行器最终看到的命令,不必真跑子进程(`tests/io_test.rs::plan_of_cfg` 是入口).
+shell 解析行为、并发、重试等需要真实进程的语义放在 `tests/io_action_test.rs`.
+触发时机与新旧写法等价性放在 `tests/action_trigger_test.rs`;DSL 解析 / 归一化放在
+`tests/schema_action_test.rs`。
 
 ### 串行 worker 模式(`serial: true`)
 
 `ShellCommand.serial: bool` (Unreleased) 把命令标记为「串行执行」:
 
-- `run_post_save_async` 检测到任意一条 `serial: true` 命令后,会按 `command`
+- `spawn_plan` 检测到任意一条 `serial: true` 命令后,会按 `command`
   字符串哈希到全局 `SERIAL_WORKERS: LazyLock<Mutex<HashMap<String, Sender>>>` 表,
   把 job 发给对应 worker 的 mpsc channel. 同一 `command` 字符串共享一个 worker.
-- `serial_worker_loop` 永久阻塞 `recv`,逐个跑 `run_post_save_blocking`.
+- `serial_worker_loop` 永久阻塞 `recv`,逐个跑 `run_plan`.
   空闲不消耗 CPU;进程退出时由 OS 回收.
 - `serial: false`(默认)仍走原始 `thread::spawn` fire-and-forget 路径,行为与
   0.5.1 完全一致.
@@ -161,8 +180,8 @@ post_save 同时包含进程管理/线程通信/错误展示和日志写入.修�
 
 修改这块时要保持的不变量:
 
-- 串行路径与并发路径的 `PostSaveSummary` 输出**必须完全一致**(复用
-  `run_post_save_blocking`,不要在两条路径上各自实现汇总逻辑).
+- 串行路径与并发路径的 `PostSaveSummary` 输出**必须完全一致**(复用 `run_plan`,
+  不要在两条路径上各自实现汇总逻辑).
 - `SERIAL_WORKERS` 是单进程全局静态,**不要**带 schema 生命周期.
 - worker key 仅用 `command` 字符串,**不要**把 `args` / `shell` 加入 key
   (语义是"同一 shell 命令的多次触发天然串行",跨 args 也要串行).
@@ -172,13 +191,20 @@ post_save 同时包含进程管理/线程通信/错误展示和日志写入.修�
 
 ## 修改 Item Actions
 
-字段命令按钮是 `post_save` 的简化版,行为约束基本一致,但需要额外注意:
+`ItemAction` 现在只是**按钮渲染描述**:执行期一律读 `ActionSpec`.新增能力
+(env / cwd / stdin / retry / when / parallel)一律加在 `ActionSpec` 上,**不要**
+加在 `ItemAction` / `PostSaveConfig` / `ShellCommand` 上 —— 后三者只作为旧写法别名
+存在,parse 之后就没人再读它们,而且它们在测试里有上百处 struct 字面量.
+
+需要额外注意:
 
 - `ItemAction` 不含 `enabled` 字段:点击本身就是启用.校验时不要硬塞冗余开关.
 - 校验函数 `validate_actions` 静默丢弃空 label / 空 commands,保证单条按钮配置错误不影响整个 item.
 - 按钮点击通过 `egui::Memory` 临时槽传给 app 层 (`ACTION_CLICK_KEY`),不要改 `render_item` 签名.
 - 新增 origin 字段后,`PostSaveError` / `PostSaveSummary` / 日志正文都要携带来源标签.
 - toast 文案根据 origin 分支:`"post_save"` 显示为 `post_save:...`,其他显示完整 origin(例如 `action:product_config.upload:...`).
+- 按钮的**水平对齐是字段级** `actions_align`;**不要**给 `ActionSpec` 加 per-action 的 `align` ——
+  egui 的一行布局没法让同一字段上的按钮各自左右分开,加了也只会是个解析了没人读的字段.
 
 修改涉及 schema / io / ui / app 四层时,按 `tests/schema_test.rs` -> `tests/io_test.rs` -> `tests/ui_test.rs` 顺序验证.
 

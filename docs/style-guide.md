@@ -1707,6 +1707,7 @@ UI 会回到内置默认并弹告警.
 ```
 
 - `actions_align`:`"right"`(默认,与历史行为一致)/ `"left"`.非法值静默回退到 `right`.
+- 这是**字段级**属性:[统一 Action 表](../README.md#统一-action-表-actions)的 `[actions.x]` **没有** `align` 字段 —— egui 的一行布局没法让同一字段上的按钮各自左右分开,对齐永远由所在字段决定.
 
 ---
 
@@ -1959,6 +1960,24 @@ state 中各 item 的值与 group 是否显示无关,output 仍写入全部 item
 - 建议提示文本明确说明操作后果，而不只是重复询问“是否确认”。
 - 同一帧产生的多条确认请求使用独立窗口 ID，不会因 action 同名而冲突。
 
+**等价的新写法**（[统一 Action 表](../README.md#统一-action-表-actions)，v0.6.0 起）：
+
+```toml
+[actions.reset]
+trigger = "click"
+item = "log_level"                  # 按钮挂在哪个字段上
+label = "重置"
+confirm = true
+confirm_message = "确认重置全部设置吗？未保存的修改将丢失。"
+
+[[actions.reset.commands]]
+command = "./reset.sh"
+```
+
+两者可以混用（注册表是同一本）。差别只在日志 / 错误历史里的来源标签：旧写法是
+`action:<字段 key>.<按钮文字>`，新写法具名 action 是 `action:<name>`；带 `item` 的
+click action 仍沿用旧标签格式，保证老用户的日志样式不变。
+
 ---
 
 ## 36. 命令串行执行（`serial`）
@@ -1991,6 +2010,24 @@ serial = true   # 多次触发会串行执行,避免快速切换时并发 rsync 
   (跨 `post_save.commands` 与 `actions[].commands` 也算)。
 - 同一列表里其他 `serial: false` 的命令仍按 fire-and-forget 并发执行。
 - 进程退出时由 OS 回收 worker 线程,空闲时不消耗 CPU。
+
+**与 `parallel` 互斥**:[统一 Action 表](../README.md#统一-action-表-actions)的
+`[actions.x] parallel = true` 让这批命令**同时在各自线程里跑**。任一条命令
+`serial = true` 时,`parallel` 会在 parse 阶段被强制回 `false` 并写一行 info 日志 ——
+serial 的整批 job 已经在一个专用 worker 里顺序消费,批内再并行会与「同一命令
+同一时刻只有一个实例」的承诺冲突。两者同时写不报错,以 `serial` 为准。
+
+```toml
+# 新写法:具名 action,来源标签是 action:sync(而不是 post_save)
+[actions.sync]
+trigger = "save"
+timeout_ms = 120000
+
+[[actions.sync.commands]]
+command = "~/bin/sync-to-remote.sh"
+shell = true
+serial = true
+```
 
 **典型用法**:把会自动保存并远程同步的命令(写盘 → rsync)中的
 `rsync` 标记为 `serial = true`,即可彻底避免快速切换 string_enum / 多次
@@ -2044,10 +2081,33 @@ shell = true
 - 命令仍在后台线程执行,不卡死事件循环;`blocking` 只控制界面是否锁定。
 - 与 `commands[].serial` 正交,两者可组合使用(serial 保证命令之间不并发,
   blocking 保证界面等待执行完毕)。
-- 仅 `post_save` 块生效;字段按钮 `actions[]` 无 blocking 概念,始终异步执行。
+- 只有 **save 触发**有 blocking 概念;`trigger = "click"` 的按钮始终异步执行、不锁界面。
 - 居中提示的文案与样式可通过 `blocking_text` / `blocking_background` /
   `blocking_color` / `blocking_size` 自定义(背景 / 文字颜色支持 hex 或命名色,
-  字号单位为 px);全部缺省时保持默认外观,向后兼容。
+  字号单位为 px);全部缺省时保持默认外观,向后兼容.
+
+**等价的新写法**（[统一 Action 表](../README.md#统一-action-表-actions)，v0.6.0 起）：
+`blocking` 从 5 个平铺字段变成一个**子表**，子表**存在即生效**（不需要 `blocking = true`）：
+
+```toml
+[actions.sync]
+trigger = "save"
+timeout_ms = 30000
+stop_on_error = true
+
+[actions.sync.blocking]
+text = "正在同步配置…"      # 缺省 "正在执行保存后命令…"
+background = "#1E1E2E"     # 缺省无背景
+color = "#CDD6F4"          # 缺省主题前景色
+size = 18                  # 缺省主题字号(px)
+
+[[actions.sync.commands]]
+command = "~/bin/sync-to-remote.sh"
+shell = true
+```
+
+两种写法等价（parse 阶段归一成同一个 `ActionSpec.blocking`），但**新写法缺省不再是
+`blocking = false`**：只要写了 `[actions.x.blocking]` 这张表就锁界面，哪怕它是空的。
 
 ---
 

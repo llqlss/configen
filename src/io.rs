@@ -1,18 +1,18 @@
 use crate::info;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::{LazyLock, Mutex, mpsc};
+use std::sync::{Arc, LazyLock, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result};
 
 use crate::schema::{
-    ConfigSchema, ItemAction, PostSaveConfig, SchemaLoadWarning, ShellCommand, default_schema,
-    effective_item_action_timeout_ms, effective_post_save_timeout_ms, parse_schema_with_warnings,
+    ActionContext, ActionPlan, ActionSpec, ConfigSchema, PostSaveConfig, ResolvedCommand,
+    SchemaLoadWarning, ShellCommand, WhenEnv, default_schema, parse_schema_with_warnings,
 };
 
 mod manifest;
@@ -172,12 +172,25 @@ impl RevealExecutor for SystemReveal {
                 )
             }
         };
-        let status = std::process::Command::new(cmd)
-            .args(&args)
-            .status()
-            .with_context(|| format!("启动 {cmd} 失败"))?;
-        if !status.success() {
-            anyhow::bail!("{cmd} 退出码 {status:?}");
+        // 复用统一执行器而不是再裸调一次 `std::process::Command`:这样 reveal 也
+        // 拿到超时保护(`xdg-open` 在部分 Linux 桌面上会挂住不返回)与输出捕获。
+        // 这些命令都是瞬间返回的,5s 上限足够宽松。
+        let command = ShellCommand {
+            command: cmd.to_string(),
+            args,
+            shell: false,
+            serial: false,
+        };
+        let timeout = Duration::from_secs(5);
+        let out = SystemCommandExecutor.run_with(&CommandRequest {
+            command: &command,
+            timeout,
+            env: &EMPTY_ENV,
+            cwd: None,
+            stdin: None,
+        })?;
+        if !out.status.success() {
+            anyhow::bail!("{cmd} 退出码 {:?}", out.status);
         }
         Ok(())
     }
@@ -231,19 +244,75 @@ pub struct CommandOutput {
     pub stderr: String,
 }
 
+/// 一次子进程调用的完整请求.
+///
+/// `env` / `cwd` / `stdin` 放在这里而不是给 [`ShellCommand`] 加字段:后者在测试里
+/// 有 39 处 struct 字面量,加字段的代价远大于收益.
+#[derive(Debug, Clone)]
+pub struct CommandRequest<'a> {
+    pub command: &'a ShellCommand,
+    pub timeout: Duration,
+    /// 叠加在父进程环境**之上**的变量(不是整体替换).
+    pub env: &'a BTreeMap<String, String>,
+    /// 工作目录.`None` → 继承 Configen 进程 cwd.
+    pub cwd: Option<&'a Path>,
+    /// 一次性写入后关闭的 stdin.`None` → 不重定向(子进程继承父进程 stdin).
+    pub stdin: Option<&'a str>,
+}
+
+/// 空环境变量表:供 [`CommandRequest::bare`] 与 [`SystemReveal`] 复用 —
+/// 二者都不注入额外变量.`BTreeMap::new` 是 const fn,无需 `LazyLock` 包装。
+static EMPTY_ENV: BTreeMap<String, String> = BTreeMap::new();
+
+impl<'a> CommandRequest<'a> {
+    pub fn bare(command: &'a ShellCommand, timeout: Duration) -> Self {
+        Self {
+            command,
+            timeout,
+            env: &EMPTY_ENV,
+            cwd: None,
+            stdin: None,
+        }
+    }
+}
+
+/// 单条命令 stdout / stderr 的捕获上限(每个流各 8 MiB).
+/// 防止 runaway 输出把内存吃光;超出部分被丢弃,不影响退出码判定.
+const MAX_CAPTURE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// 子进程退出后等待 reader 线程收尾的宽限时长.
+/// 正常情况 pipe 随子进程退出立即 EOF,几乎不消耗;只有孙进程持有写端时才等满.
+const READER_GRACE: Duration = Duration::from_millis(200);
+
 /// 命令执行器抽象,便于测试参数/超时和失败分支而不启动真实子进程.
 pub trait CommandExecutor {
+    /// 旧签名.保留为 required method,让既有 mock(如 `RecordingExecutor`)
+    /// 一行不改就能继续编译.
     fn run(&mut self, command: &ShellCommand, timeout: Duration) -> Result<CommandOutput>;
+
+    /// 新签名:额外承载 env / cwd / stdin.
+    ///
+    /// 默认实现丢弃这三者转调 [`CommandExecutor::run`] —— mock 不必实现它,
+    /// 只有真实执行器才需要关心.
+    fn run_with(&mut self, req: &CommandRequest<'_>) -> Result<CommandOutput> {
+        self.run(req.command, req.timeout)
+    }
 }
 
 /// 默认执行器:用 `std::process::Command` 真实 fork 子进程.
 ///
-/// - stdout / stderr 都 pipe 住,方便后续读出
+/// - stdout / stderr 都 pipe 住并由**独立 reader 线程**消费(见 [`spawn_pipe_readers`])
 /// - 通过 try_wait 轮询实现 timeout(10ms poll):到时强制 kill 子进程并返回 timeout 错误
+/// - 支持注入环境变量 / 工作目录 / stdin
 pub struct SystemCommandExecutor;
 
 impl CommandExecutor for SystemCommandExecutor {
     fn run(&mut self, command: &ShellCommand, timeout: Duration) -> Result<CommandOutput> {
+        self.run_with(&CommandRequest::bare(command, timeout))
+    }
+
+    fn run_with(&mut self, req: &CommandRequest<'_>) -> Result<CommandOutput> {
+        let command = req.command;
         // shell 模式由平台 shell 解析 command 字符串,args 不参与执行.
         let mut cmd = if command.shell {
             #[cfg(windows)]
@@ -263,12 +332,36 @@ impl CommandExecutor for SystemCommandExecutor {
             c.args(&command.args);
             c
         };
+        if !req.env.is_empty() {
+            cmd.envs(req.env);
+        }
+        if let Some(dir) = req.cwd {
+            cmd.current_dir(dir);
+        }
         cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::piped());
+        if req.stdin.is_some() {
+            cmd.stdin(Stdio::piped());
+        }
 
         let mut child = cmd
             .spawn()
             .with_context(|| format!("启动 {} 失败", command.command))?;
+
+        // stdin 在**独立线程**里写:子进程还没开始读时,主线程写满 pipe 缓冲会自锁.
+        // 写端 drop 即 EOF;子进程若提前退出,写入以 EPIPE 失败,线程自然结束.
+        if let Some(text) = req.stdin
+            && let Some(mut pipe) = child.stdin.take()
+        {
+            let data = text.as_bytes().to_vec();
+            let _ = thread::Builder::new()
+                .name("configen-cmd-stdin".into())
+                .spawn(move || {
+                    let _ = pipe.write_all(&data);
+                });
+        }
+
+        let (out_buf, err_buf, done_rx, readers) = spawn_pipe_readers(&mut child);
 
         // 10ms poll:快速命令(/bin/sh -c "true")在 ~10~20ms 内拿到 exit status,
         // 慢命令(timeout 路径)在超时后最多再睡 10ms 就 kill.旧 50ms 让 fast_command_exit
@@ -278,25 +371,24 @@ impl CommandExecutor for SystemCommandExecutor {
         loop {
             match child.try_wait() {
                 Ok(Some(status)) => {
-                    let mut stdout_buf = Vec::new();
-                    let mut stderr_buf = Vec::new();
-                    if let Some(mut s) = child.stdout.take() {
-                        let _ = s.read_to_end(&mut stdout_buf);
-                    }
-                    if let Some(mut s) = child.stderr.take() {
-                        let _ = s.read_to_end(&mut stderr_buf);
-                    }
+                    // 退出码已在手,但 reader 可能还没读完 pipe 里剩下的字节,
+                    // 做一次有限宽限等待再取快照.
+                    drain_readers(&done_rx, readers);
                     return Ok(CommandOutput {
                         status,
-                        stdout: String::from_utf8_lossy(&stdout_buf).into_owned(),
-                        stderr: String::from_utf8_lossy(&stderr_buf).into_owned(),
+                        stdout: buffer_snapshot(&out_buf),
+                        stderr: buffer_snapshot(&err_buf),
                     });
                 }
                 Ok(None) => {
-                    if start.elapsed() >= timeout {
+                    if start.elapsed() >= req.timeout {
                         let _ = child.kill();
                         let _ = child.wait();
-                        anyhow::bail!("命令 {} 超时({}ms)", command.command, timeout.as_millis());
+                        anyhow::bail!(
+                            "命令 {} 超时({}ms)",
+                            command.command,
+                            req.timeout.as_millis()
+                        );
                     }
                     thread::sleep(poll);
                 }
@@ -311,106 +403,86 @@ impl CommandExecutor for SystemCommandExecutor {
     }
 }
 
-/// 替换 `${output_path}` 占位符为实际的 output 文件绝对路径字符串.
-/// - 占位符**不**区分大小写;多次出现都替换
-/// - 普通模式只对 `args` 替换;shell 模式只对 `command` 字符串替换
-///   (shell 模式下 args 被 sh 忽略,所以只替 command 才有意义)
-fn substitute_output_path_args(args: &[String], output_path: &Path) -> Vec<String> {
-    let replacement = output_path.to_string_lossy();
-    substitute_placeholder(args, &replacement)
-}
-
-fn substitute_output_path_command(command: &str, output_path: &Path) -> String {
-    command.replace("${output_path}", &output_path.to_string_lossy())
-}
-
-fn substitute_placeholder(items: &[String], replacement: &str) -> Vec<String> {
-    items
-        .iter()
-        .map(|a| a.replace("${output_path}", replacement))
-        .collect()
-}
-
-/// 执行 post_save 里的所有命令(顺序执行;任一失败按 `stop_on_error` 决定是否停止).
-/// 返回每条命令的执行结果(成功 → `Ok(CommandOutput)`;失败 → `Err`).
+/// 为子进程的 stdout / stderr 各起一个 reader 线程,写入共享缓冲.
 ///
-/// - `cfg.enabled == false` 或 `cfg.commands.is_empty()` → 直接返回空 Vec
-/// - `output_path` 用于 `${output_path}` 占位符替换;不影响文件 IO(这里不写文件)
-pub fn run_post_save(cfg: &PostSaveConfig, output_path: &Path) -> Vec<Result<CommandOutput>> {
-    run_post_save_with(cfg, output_path, &mut SystemCommandExecutor)
+/// **为什么必须有 reader 线程**:旧实现先 `try_wait`、拿到退出码后才 `read_to_end`,
+/// 子进程输出一旦写满 OS pipe 缓冲(macOS / Linux 通常 64 KiB)就会阻塞在 write 上
+/// 永不退出,`try_wait` 一直返回 `None`,最终被误判为"超时"kill 且输出全丢。
+///
+/// 返回 `(stdout 缓冲, stderr 缓冲, 完成信号, 已启动的 reader 数)`。
+///
+/// **调用方不要 join**:`sh -c "nohup x &"` 这类孙进程会继承 pipe 写端,reader 永远
+/// 读不到 EOF。只做 [`READER_GRACE`] 的有限等待,超时就取当前已收到的部分输出。
+/// [`spawn_pipe_readers`] 的返回值:stdout 缓冲、stderr 缓冲、完成信号、已启动的 reader 数。
+type PipeReaders = (
+    Arc<Mutex<Vec<u8>>>,
+    Arc<Mutex<Vec<u8>>>,
+    mpsc::Receiver<()>,
+    usize,
+);
+
+fn spawn_pipe_readers(child: &mut std::process::Child) -> PipeReaders {
+    let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let err = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    let mut started = 0usize;
+    if spawn_reader(child.stdout.take(), Arc::clone(&out), done_tx.clone()) {
+        started += 1;
+    }
+    if spawn_reader(child.stderr.take(), Arc::clone(&err), done_tx.clone()) {
+        started += 1;
+    }
+    // 只留 reader 持有发送端:全部就绪(或全部失败)后 recv 会以 Disconnected 返回,
+    // 不会永远阻塞.
+    drop(done_tx);
+    (out, err, done_rx, started)
 }
 
-/// 同 [`run_post_save`],但允许注入自定义 executor(测试用).
-pub fn run_post_save_with(
-    cfg: &PostSaveConfig,
-    output_path: &Path,
-    exec: &mut impl CommandExecutor,
-) -> Vec<Result<CommandOutput>> {
-    if !cfg.enabled || cfg.commands.is_empty() {
-        return Vec::new();
-    }
-    let timeout = Duration::from_millis(effective_post_save_timeout_ms(cfg));
-    let mut results = Vec::with_capacity(cfg.commands.len());
-    for cmd in &cfg.commands {
-        // 把 `${output_path}` 替换成实际路径后传给 executor:
-        // - 普通模式:替换 args 数组
-        // - shell 模式:替换 command 字符串(args 被 sh -c 忽略)
-        let resolved = ShellCommand {
-            command: if cmd.shell {
-                substitute_output_path_command(&cmd.command, output_path)
-            } else {
-                cmd.command.clone()
-            },
-            args: if cmd.shell {
-                cmd.args.clone()
-            } else {
-                substitute_output_path_args(&cmd.args, output_path)
-            },
-            shell: cmd.shell,
-            // `resolved` 只在本次执行的 executor 层使用,串行执行由
-            // `run_post_save_async` 在调度入口按 `cmd.serial` 决策;此处
-            // 永远填 false,避免把"已 resolved 的副本"误判为需串行.
-            serial: false,
-        };
-        info!(
-            "post_save 执行: {} {:?}(timeout {}ms)",
-            resolved.command,
-            resolved.args,
-            timeout.as_millis()
-        );
-        match exec.run(&resolved, timeout) {
-            Ok(out) => {
-                if out.status.success() {
-                    info!(
-                        "post_save 成功: {} (exit {:?})",
-                        resolved.command,
-                        out.status.code()
-                    );
-                } else {
-                    info!(
-                        "post_save 失败: {} (exit {:?}) stderr={}",
-                        resolved.command,
-                        out.status.code(),
-                        truncate_for_log(&out.stderr, 200)
-                    );
-                }
-                let stop = !out.status.success() && cfg.stop_on_error;
-                results.push(Ok(out));
-                if stop {
-                    break;
-                }
+/// 起一个读取 `pipe` 直到 EOF 的线程,把内容写进 `buf` 后回报 `done`.
+/// 返回是否真的起了线程(spawn 失败 → false,pipe 随闭包 drop 而关闭,不会挂住子进程)。
+///
+/// 泛型是为了让 stdout(`ChildStdout`)与 stderr(`ChildStderr`)走同一份实现 ——
+/// 它们是不同的类型,没法放进同一个数组。
+fn spawn_reader<R: Read + Send + 'static>(
+    pipe: Option<R>,
+    buf: Arc<Mutex<Vec<u8>>>,
+    done: mpsc::Sender<()>,
+) -> bool {
+    let Some(pipe) = pipe else { return false };
+    thread::Builder::new()
+        .name("configen-cmd-reader".into())
+        .spawn(move || {
+            // 只保留前 MAX_CAPTURE_BYTES,但**必须把剩下的读完再丢**:直接停读会让
+            // 写端在 pipe 满之后拿到 SIGPIPE,把本来成功的命令(如 `head -c 9M`)
+            // 变成 exit 141。
+            let mut limited = pipe.take(MAX_CAPTURE_BYTES);
+            let mut local = Vec::new();
+            let _ = limited.read_to_end(&mut local);
+            let mut rest = limited.into_inner();
+            let _ = std::io::copy(&mut rest, &mut std::io::sink());
+            if let Ok(mut slot) = buf.lock() {
+                *slot = local;
             }
-            Err(e) => {
-                info!("post_save 执行异常: {} 原因:{e}", resolved.command);
-                let stop = cfg.stop_on_error;
-                results.push(Err(e));
-                if stop {
-                    break;
-                }
-            }
+            let _ = done.send(());
+        })
+        .is_ok()
+}
+
+/// 有限等待 reader 线程收尾.到点就走,不阻塞、不 join.
+fn drain_readers(done_rx: &mpsc::Receiver<()>, readers: usize) {
+    let deadline = Instant::now() + READER_GRACE;
+    for _ in 0..readers {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() || done_rx.recv_timeout(left).is_err() {
+            break;
         }
     }
-    results
+}
+
+/// 取共享缓冲的当前内容(可能是不完整输出).锁被 poison 时照常取用.
+fn buffer_snapshot(buf: &Mutex<Vec<u8>>) -> String {
+    let guard = buf.lock().unwrap_or_else(|e| e.into_inner());
+    String::from_utf8_lossy(&guard).into_owned()
 }
 
 /// 把 stderr / 错误字符串截短并去掉换行,便于在 toast / log 里展示.
@@ -470,6 +542,35 @@ pub struct PostSaveSummary {
     pub first_failure: Option<String>,
     /// 每条失败命令的完整信息(用于错误历史窗口).全成功时为空 Vec.
     pub errors: Vec<PostSaveError>,
+}
+
+impl PostSaveSummary {
+    /// 兜底 summary:worker 死 / spawn 失败 / channel 断开 / panic 都走这里。
+    ///
+    /// 收敛了历史上三份手写构造(`spawn_plan` 的串行 send 失败、`run_plan` 的
+    /// catch_unwind panic、UI 端 `notifications.rs` 的 Disconnected)。
+    ///
+    /// `failed = total.max(1)`:全部命令都算失败;计划长度为 0 时至少报 1 条失败 ——
+    /// 否则 UI 看到 `failed == 0` 会当成"成功、无事发生",而这次触发其实**根本没跑**。
+    pub fn aborted(
+        origin: impl Into<String>,
+        action_label: Option<String>,
+        success_text: Option<String>,
+        success_background: Option<String>,
+        total: usize,
+        reason: impl Into<String>,
+    ) -> Self {
+        Self {
+            origin: origin.into(),
+            action_label,
+            success_text,
+            success_background,
+            total,
+            failed: total.max(1),
+            first_failure: Some(reason.into()),
+            errors: Vec::new(),
+        }
+    }
 }
 
 /// post_save 日志根目录: `$HOME/.configen/logs/post_save/`.
@@ -566,46 +667,85 @@ fn format_log_body(err: &PostSaveError) -> String {
     s
 }
 
-/// 在后台线程跑 post_save,把结果汇总成一个 [`PostSaveSummary`] 通过 `tx` 发回.
+/// 把一份执行计划丢到后台,结果通过 `tx` 发回 UI 线程.
 ///
-/// `tx` 是 `mpsc::Sender`,发送失败(UI 端 rx 已 drop)就静默忽略.
-/// 把 [`ItemAction`] 转成 [`PostSaveConfig`] 供统一的执行/错误通道复用.
-///
-/// 按钮本身就是触发器,因此强制 `enabled = true`;`timeout_ms` /
-/// `stop_on_error` 直接从 action 透传,无值时回退默认.
-pub fn item_action_post_save(action: &ItemAction) -> PostSaveConfig {
-    PostSaveConfig {
-        enabled: true,
-        commands: action.commands.clone(),
-        timeout_ms: Some(effective_item_action_timeout_ms(action)),
-        stop_on_error: action.stop_on_error,
-        // 字段按钮 action 无 blocking 概念,始终异步执行.
-        blocking: false,
-        blocking_text: None,
-        blocking_background: None,
-        blocking_color: None,
-        blocking_size: None,
-    }
-}
-
-/// 在后台线程跑一组命令,把结果汇总成一个 [`PostSaveSummary`] 通过 `tx` 发回.
-///
-/// 同时支持保存后钩子和字段命令按钮:
-/// - `origin`            :来源标签,落到 [`PostSaveSummary::origin`] 和日志,例如
-///   `"post_save"` 或 `"action:<item_key>.<label>"`.
-/// - `action_label`      :字段按钮的展示 label,只在 action 路径有值;UI 用它弹"已完成"提示.
-/// - `success_text`      :全部成功时的 toast 文案(已应用默认值);post_save 时 None.
-/// - `success_background`:全部成功时的 toast 背景色字符串(已应用默认值);post_save 时 None.
-///
-/// `tx` 是 `mpsc::Sender`,发送失败(UI 端 rx 已 drop)就静默忽略.
+/// **全仓库唯一的 action 执行入口** —— 按钮点击 / 保存钩子(以及将来的加载钩子)
+/// 全都汇到这里。旧的 [`run_post_save_async`] 只是它的兼容壳。
 ///
 /// ## 串行 worker 模式
 ///
-/// 若 `cfg.commands` 中任意一条命令的 `serial: true`,该次触发会通过
-/// [`SERIAL_WORKERS`] 表按 `command` 字符串路由到对应串行 worker,
-/// **保证同一时刻只有一个该命令的实例在运行**.
-/// 其他 `serial: false` 命令、以及 `cfg` 中没有 `serial: true` 命令的情况,
-/// 仍走原始 fire-and-forget `thread::spawn` 路径(行为与历史完全一致).
+/// 若 `plan.serial_key` 有值(计划里存在 `serial: true` 的命令),整批 job 会通过
+/// [`SERIAL_WORKERS`] 按 `command` 字符串路由到对应 worker,**保证同一时刻只有
+/// 一个该命令的实例在运行**;其余情况走 fire-and-forget `thread::spawn`。
+pub fn spawn_plan(plan: ActionPlan, tx: mpsc::Sender<PostSaveSummary>) {
+    let Some(key) = plan.serial_key.clone() else {
+        // 历史 fire-and-forget 路径:每条触发独立 spawn 一个 thread 跑一次.
+        thread::spawn(move || {
+            let summary = run_plan(plan);
+            let _ = tx.send(summary);
+        });
+        return;
+    };
+
+    // 串行 worker 路径:把 job 发到对应 worker 的 channel,worker 按顺序消费.
+    //
+    // 之前的三类 silent failure 已修,这里保持同样的防御:
+    // 1. `.expect("mutex poisoned")` 在任一锁持有者 panic 时让 *下一次* lock 直接
+    //    process abort;改用 `unwrap_or_else(|p| p.into_inner())` 恢复被 poison 的
+    //    mutex 并打 info,业务逻辑可继续.
+    // 2. `or_insert_with` 闭包内 `thread::spawn` 失败 / panic → mutex 被 poison →
+    //    落到 case 1.这里把 spawn 改为 `Builder::spawn().ok()`(显式吞掉 spawn 错,
+    //    仅在 spawn 真正成功时才插入 sender),即便失败也不会 panic 出去.
+    // 3. `sender.send(...)` 静默 return `_` 在 worker 死后导致 UI 端锁死 +
+    //    `post_save_task_pending` 永远 true;现在 send 失败时主动发一条
+    //    `failed=1` summary 给 caller 的 tx,UI 端能解锁 + 看到错误.
+    let mut workers = SERIAL_WORKERS.lock().unwrap_or_else(|p| {
+        info!("SERIAL_WORKERS mutex 被 poison, 用 into_inner 恢复");
+        p.into_inner()
+    });
+    let sender = workers.entry(key.clone()).or_insert_with(|| {
+        let (tx, rx) = mpsc::channel::<SerialJob>();
+        // spawn 失败时,tx 留在 map 里无人消费,sender.send 后续自然失败,
+        // 调用方会走"send 失败兜底"分支.worker 的 `serial_worker_loop` 不会运行.
+        let _ = std::thread::Builder::new()
+            .name(format!(
+                "configen-serial-{}",
+                truncate_for_thread_name(&key)
+            ))
+            .spawn(move || serial_worker_loop(rx));
+        tx
+    });
+    match sender.send(SerialJob { plan, tx }) {
+        Ok(()) => {}
+        Err(send_err) => {
+            // `std::sync::mpsc::SendError<T>` 会把未消费的 `SerialJob` 还给我们,
+            // 可从中解构出 `tx` 给 UI 端发一条 `failed=1` summary,从而:
+            // - 把 `post_save_task_pending` 拉回 false,blocking UI 解锁
+            // - 让错误历史窗口记录 worker 死亡事件
+            let SerialJob { plan, tx: ui_tx } = send_err.0;
+            let _ = ui_tx.send(PostSaveSummary::aborted(
+                plan.origin.clone(),
+                plan.label.clone(),
+                plan.success_text.clone(),
+                plan.success_background.clone(),
+                plan.total(),
+                format!("串行 worker '{key}' 发送失败 (worker 已死或未启动)"),
+            ));
+        }
+    }
+}
+
+/// 兼容壳:保持 0.5.x 的公开签名,内部转成 [`ActionPlan`] 后走 [`spawn_plan`]。
+///
+/// 新代码请直接用 [`spawn_plan`] —— 只有它能承载 `env` / `cwd` / `stdin` /
+/// `retry` / `when` / `parallel`(`PostSaveConfig` 里没有这些字段)。
+///
+/// `origin` / `action_label` / `success_text` / `success_background` 由调用方显式
+/// 覆盖:历史行为是 post_save 传 `None`,字段按钮传 label 与成功文案。
+///
+/// 注意:即使 `cfg` 未启用或命令为空,本函数**也会**回一条 `total = 0` 的 summary
+/// (走空计划)。UI 端只靠这条消息把 `post_save_task_pending` 拉回 false,
+/// 少回一条会让 `blocking = true` 的 session 永久锁死。
 pub fn run_post_save_async(
     cfg: PostSaveConfig,
     output_path: PathBuf,
@@ -615,98 +755,16 @@ pub fn run_post_save_async(
     success_text: Option<String>,
     success_background: Option<String>,
 ) {
-    // 找到第一条 serial: true 的命令作为该 job 的 worker key.
-    // 若有多个 serial 命令,它们仍共享这一个 worker(因为整个 cfg 共用一个 sender).
-    // 这里取的是该 cfg 内的"代表"serial 命令.
-    let serial_key = cfg
-        .commands
-        .iter()
-        .find(|c| c.serial)
-        .map(|c| c.command.clone());
-
-    if let Some(key) = serial_key {
-        // 串行 worker 路径:把 job 发到对应 worker 的 channel,worker 按顺序消费.
-        //
-        // 之前的两类 silent failure 已修:
-        // 1. `.expect("mutex poisoned")` 在任一锁持有者 panic 时让 *下一次* lock 直接
-        //    process abort;改用 `unwrap_or_else(|p| p.into_inner())` 恢复被 poison 的
-        //    mutex 并打 info,业务逻辑可继续.
-        // 2. `or_insert_with` 闭包内 `thread::spawn` 失败 / panic → mutex 被 poison →
-        //    落到 case 1.这里把 spawn 改为 `Builder::spawn().ok()`(显式吞掉 spawn 错,
-        //    仅在 spawn 真正成功时才插入 sender),即便失败也不会 panic 出去.
-        // 3. `sender.send(...)` 静默 return `_` 在 worker 死后导致 UI 端锁死 +
-        //    `post_save_task_pending` 永远 true;现在 send 失败时主动发一条
-        //    `failed=1` summary 给 caller 的 tx,UI 端能解锁 + 看到错误.
-        let mut workers = SERIAL_WORKERS.lock().unwrap_or_else(|p| {
-            info!("SERIAL_WORKERS mutex 被 poison, 用 into_inner 恢复");
-            p.into_inner()
-        });
-        let sender = workers.entry(key.clone()).or_insert_with(|| {
-            let (tx, rx) = mpsc::channel::<SerialJob>();
-            // spawn 失败时,tx 留在 map 里无人消费,sender.send 后续自然失败,
-            // 调用方会走 `send失败兜底`分支.worker 的 `serial_worker_loop` 不会运行.
-            let _ = std::thread::Builder::new()
-                .name(format!(
-                    "configen-serial-{}",
-                    truncate_for_thread_name(&key)
-                ))
-                .spawn(move || serial_worker_loop(rx));
-            tx
-        });
-        match sender.send(SerialJob {
-            cfg,
-            output_path,
-            tx,
-            origin,
-            action_label,
-            success_text,
-            success_background,
-        }) {
-            Ok(()) => {}
-            Err(send_err) => {
-                // sender.send 失败 (channel 已关闭 / worker 死 / spawn 失败导致
-                // map 里的 sender 无 worker 消费).`std::sync::mpsc::SendError<T>`
-                // 会把未消费的 `SerialJob` 还给我们,可从中解构出 `tx` 给 UI 端
-                // 发一条 `failed=1` summary,从而:
-                // - 把 `post_save_task_pending` 拉回 false,blocking UI 解锁
-                // - 让错误历史窗口记录 worker 死亡事件
-                let SerialJob {
-                    cfg: _,
-                    output_path: _,
-                    tx: ui_tx,
-                    origin,
-                    action_label,
-                    success_text,
-                    success_background,
-                } = send_err.0;
-                let err_msg = format!("串行 worker '{key}' 发送失败 (worker 已死或未启动)");
-                let _ = ui_tx.send(PostSaveSummary {
-                    origin,
-                    action_label,
-                    success_text,
-                    success_background,
-                    total: 0,
-                    failed: 1,
-                    first_failure: Some(err_msg),
-                    errors: Vec::new(),
-                });
-            }
-        }
-    } else {
-        // 历史 fire-and-forget 路径:每条触发独立 spawn 一个 thread 跑一次.
-        // 与 0.5.1 之前行为完全一致,本分支零行为差异.
-        thread::spawn(move || {
-            run_post_save_blocking(
-                cfg,
-                output_path,
-                tx,
-                origin,
-                action_label,
-                success_text,
-                success_background,
-            );
-        });
-    }
+    let ctx = ActionContext::from_output_path(Some(&output_path));
+    let mut plan = match ActionSpec::from_post_save(&cfg) {
+        Some(spec) => spec.plan(&ctx, &WhenEnv::without_state()),
+        None => ActionPlan::empty(origin.clone()),
+    };
+    plan.origin = origin;
+    plan.label = action_label;
+    plan.success_text = success_text;
+    plan.success_background = success_background;
+    spawn_plan(plan, tx);
 }
 
 /// 把任意字符串安全截短到线程名最大长度 (15 字节, Rust std::thread::Builder 要求).
@@ -724,114 +782,253 @@ fn truncate_for_thread_name(s: &str) -> String {
     out
 }
 
-/// 把一组 post_save 命令跑完,汇总成 [`PostSaveSummary`] 通过 `tx` 发回.
-/// 由 `run_post_save_async` 的并发路径与 [`serial_worker_loop`] 的串行路径共同调用,
-/// 保证两路径输出完全一致.
-fn run_post_save_blocking(
-    cfg: PostSaveConfig,
-    output_path: PathBuf,
-    tx: mpsc::Sender<PostSaveSummary>,
-    origin: String,
-    action_label: Option<String>,
-    success_text: Option<String>,
-    success_background: Option<String>,
-) {
-    // 兜底 catch_unwind:与 spawn_write_job 同理,worker panic 不再让 tx 直接 Disconnected,
-    // 而是发一条 failed=1 的 fallback summary,UI 端能继续流程与更新错误历史.
-    // 这里 cmd_total 提前缓存:Err fallback 里需要,但 catch_unwind 闭包内可能把 cfg move 走.
-    let cmd_total = cfg.commands.len();
-    let summary = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let results = run_post_save(&cfg, &output_path);
-        let total = results.len();
-        let now = SystemTime::now();
-        let mut failed = 0usize;
-        let mut first_failure: Option<String> = None;
-        let mut errors: Vec<PostSaveError> = Vec::new();
-        for (cmd, res) in cfg.commands.iter().take(total).zip(results) {
-            match res {
-                Ok(out) if out.status.success() => {}
-                Ok(out) => {
-                    failed += 1;
-                    if first_failure.is_none() {
-                        first_failure = Some(format!(
-                            "{} 退出码 {:?}{}",
-                            cmd.command,
-                            out.status.code(),
-                            if out.stderr.is_empty() {
-                                String::new()
-                            } else {
-                                format!(":{}", truncate_for_log(&out.stderr, 120))
-                            }
-                        ));
-                    }
-                    let err_info = PostSaveError {
-                        origin: origin.clone(),
-                        command: cmd.command.clone(),
-                        exit_code: out.status.code(),
-                        stderr: out.stderr,
-                        stdout: out.stdout,
-                        at: now,
-                        log_path: None,
-                    };
-                    errors.push(with_log_file(err_info));
-                }
-                Err(e) => {
-                    failed += 1;
-                    if first_failure.is_none() {
-                        first_failure = Some(format!("{} 启动失败:{e}", cmd.command));
-                    }
-                    let err_info = PostSaveError {
-                        origin: origin.clone(),
-                        command: cmd.command.clone(),
-                        exit_code: None,
-                        stderr: format!("{e}"),
-                        stdout: String::new(),
-                        at: now,
-                        log_path: None,
-                    };
-                    errors.push(with_log_file(err_info));
-                }
-            }
-        }
-        PostSaveSummary {
-            origin: origin.clone(),
-            action_label: action_label.clone(),
-            success_text: success_text.clone(),
-            success_background: success_background.clone(),
-            total,
-            failed,
-            first_failure,
-            errors,
-        }
-    })) {
+/// 跑完一整批命令,汇总成 [`PostSaveSummary`]。
+///
+/// 兜底 catch_unwind:worker panic 不再让 tx 直接 Disconnected,而是发一条
+/// `failed = total` 的 fallback summary,UI 端能继续流程与更新错误历史。
+fn run_plan(plan: ActionPlan) -> PostSaveSummary {
+    let cmd_total = plan.total();
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| execute_plan(&plan))) {
         Ok(s) => s,
-        Err(payload) => PostSaveSummary {
-            origin,
-            action_label,
-            success_text,
-            success_background,
-            total: cmd_total,
-            failed: cmd_total,
-            first_failure: Some(format!(
+        Err(payload) => PostSaveSummary::aborted(
+            plan.origin.clone(),
+            plan.label.clone(),
+            plan.success_text.clone(),
+            plan.success_background.clone(),
+            cmd_total,
+            format!(
                 "post_save worker panic: {}",
                 panic_payload_to_string(&payload)
-            )),
-            errors: Vec::new(),
-        },
+            ),
+        ),
+    }
+}
+
+/// 按计划的 `parallel` 决定并行还是顺序执行,再汇总成 summary。
+fn execute_plan(plan: &ActionPlan) -> PostSaveSummary {
+    // 并行只对"没有 serial 命令"的批次生效:serial 保证同一命令同一时刻只有一个
+    // 实例,批内再并行会破坏这个承诺。parse 阶段已经强制关闭过一次,这里是纵深防御。
+    let parallel = plan.parallel && plan.serial_key.is_none();
+    let env = &plan.env;
+    let cwd = plan.cwd.as_deref();
+    let stdin = plan.stdin.as_deref();
+    let outcomes = if parallel {
+        run_parallel(plan, env, cwd, stdin)
+    } else {
+        run_sequential(plan, env, cwd, stdin)
     };
-    let _ = tx.send(summary);
+    summarize(plan, &outcomes)
+}
+
+/// 计划里一条命令的执行结果:命令下标、执行结果、实际尝试次数(含首次)。
+type CommandOutcome = (usize, Result<CommandOutput>, u32);
+
+/// 并行分支里一个已 spawn 的任务:命令下标 + join 句柄。
+/// 下标在 spawn 之前捕获,这样即便线程 panic(join 拿不到返回值)也仍能定位到命令。
+type CommandHandle<'s> = (
+    usize,
+    std::thread::ScopedJoinHandle<'s, (Result<CommandOutput>, u32)>,
+);
+
+/// 顺序执行(默认路径,与历史行为一致)。
+///
+/// `stop_on_error` 时遇到首条失败即停止 —— 后续命令**不会**出现在结果里,
+/// 因此 summary 的 `total` 会小于计划长度(与 0.5.x 行为一致)。
+fn run_sequential(
+    plan: &ActionPlan,
+    env: &BTreeMap<String, String>,
+    cwd: Option<&Path>,
+    stdin: Option<&str>,
+) -> Vec<CommandOutcome> {
+    let mut out: Vec<CommandOutcome> = Vec::with_capacity(plan.commands.len());
+    for (idx, cmd) in plan.commands.iter().enumerate() {
+        if cmd.skipped {
+            info!(
+                "action {} 跳过命令(when 不满足): {}",
+                plan.origin, cmd.shell.command
+            );
+            continue;
+        }
+        let (res, attempts) = run_command_with_retry(cmd, env, cwd, stdin);
+        let stop = plan.stop_on_error && !is_success(&res);
+        out.push((idx, res, attempts));
+        if stop {
+            break;
+        }
+    }
+    out
+}
+
+/// 批内并行执行。
+///
+/// 并行无法有意义地中断,因此即便 `stop_on_error = true`,批内也会全部跑完
+/// (语义差异写进 `docs/style-guide.md`)。结果按**声明顺序**返回,不是完成顺序。
+fn run_parallel(
+    plan: &ActionPlan,
+    env: &BTreeMap<String, String>,
+    cwd: Option<&Path>,
+    stdin: Option<&str>,
+) -> Vec<CommandOutcome> {
+    let mut out: Vec<CommandOutcome> = thread::scope(|scope| {
+        let handles: Vec<CommandHandle<'_>> = plan
+            .commands
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| !c.skipped)
+            .map(|(idx, cmd)| {
+                (
+                    idx,
+                    scope.spawn(move || run_command_with_retry(cmd, env, cwd, stdin)),
+                )
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|(idx, h)| {
+                let (res, attempts) = h
+                    .join()
+                    .unwrap_or_else(|_| (Err(anyhow::anyhow!("命令执行线程 panic")), 1));
+                (idx, res, attempts)
+            })
+            .collect()
+    });
+    out.sort_by_key(|(idx, _, _)| *idx);
+    out
+}
+
+/// 跑一条命令,失败时按 [`RetryPolicy`] 重试。返回执行结果与实际尝试次数。
+///
+/// 超时 / spawn 失败也计入重试 —— 它们同样是"这次没成功"。
+fn run_command_with_retry(
+    cmd: &ResolvedCommand,
+    env: &BTreeMap<String, String>,
+    cwd: Option<&Path>,
+    stdin: Option<&str>,
+) -> (Result<CommandOutput>, u32) {
+    let max_attempts = cmd.retry.attempts.max(1);
+    let mut attempt: u32 = 0;
+    loop {
+        attempt += 1;
+        let out = SystemCommandExecutor.run_with(&CommandRequest {
+            command: &cmd.shell,
+            timeout: cmd.timeout,
+            env,
+            cwd,
+            stdin,
+        });
+        if is_success(&out) || attempt >= max_attempts {
+            if attempt > 1 {
+                info!(
+                    "action 命令 {} 第 {attempt} 次尝试{}",
+                    cmd.shell.command,
+                    if is_success(&out) {
+                        "成功"
+                    } else {
+                        "仍失败"
+                    }
+                );
+            }
+            return (out, attempt);
+        }
+        let delay = cmd.retry.delay_before(attempt + 1);
+        if !delay.is_zero() {
+            thread::sleep(delay);
+        }
+    }
+}
+
+fn is_success(out: &Result<CommandOutput>) -> bool {
+    matches!(out, Ok(o) if o.status.success())
+}
+
+/// 把逐条结果汇总成 [`PostSaveSummary`]。
+/// 失败信息落盘到 `~/.configen/logs/post_save/`,并保留首条失败的简短描述。
+fn summarize(plan: &ActionPlan, outcomes: &[CommandOutcome]) -> PostSaveSummary {
+    let now = SystemTime::now();
+    let mut failed = 0usize;
+    let mut first_failure: Option<String> = None;
+    let mut errors: Vec<PostSaveError> = Vec::new();
+    for (idx, res, attempts) in outcomes {
+        let command = &plan.commands[*idx].shell.command;
+        let retry_note = if *attempts > 1 {
+            format!("(重试 {} 次后)", attempts - 1)
+        } else {
+            String::new()
+        };
+        match res {
+            Ok(out) if out.status.success() => {
+                info!(
+                    "{} 成功: {command} (exit {:?})",
+                    plan.origin,
+                    out.status.code()
+                );
+            }
+            Ok(out) => {
+                failed += 1;
+                info!(
+                    "{} 失败: {command} (exit {:?}) stderr={}",
+                    plan.origin,
+                    out.status.code(),
+                    truncate_for_log(&out.stderr, 200)
+                );
+                if first_failure.is_none() {
+                    first_failure = Some(format!(
+                        "{} 退出码 {:?}{}{}",
+                        command,
+                        out.status.code(),
+                        retry_note,
+                        if out.stderr.is_empty() {
+                            String::new()
+                        } else {
+                            format!(":{}", truncate_for_log(&out.stderr, 120))
+                        }
+                    ));
+                }
+                errors.push(with_log_file(PostSaveError {
+                    origin: plan.origin.clone(),
+                    command: command.clone(),
+                    exit_code: out.status.code(),
+                    stderr: format!("{retry_note}{}", out.stderr),
+                    stdout: out.stdout.clone(),
+                    at: now,
+                    log_path: None,
+                }));
+            }
+            Err(e) => {
+                failed += 1;
+                info!("{} 执行异常: {command} 原因:{e}", plan.origin);
+                if first_failure.is_none() {
+                    first_failure = Some(format!("{command} 启动失败:{e}"));
+                }
+                errors.push(with_log_file(PostSaveError {
+                    origin: plan.origin.clone(),
+                    command: command.clone(),
+                    exit_code: None,
+                    stderr: format!("{e}"),
+                    stdout: String::new(),
+                    at: now,
+                    log_path: None,
+                }));
+            }
+        }
+    }
+    PostSaveSummary {
+        origin: plan.origin.clone(),
+        action_label: plan.label.clone(),
+        success_text: plan.success_text.clone(),
+        success_background: plan.success_background.clone(),
+        total: outcomes.len(),
+        failed,
+        first_failure,
+        errors,
+    }
 }
 
 /// 一条要交给串行 worker 处理的任务.
-/// 字段语义与 [`run_post_save_async`] 的同名参数一致.
+/// 字段语义与 [`spawn_plan`] 的同名参数一致.
 struct SerialJob {
-    cfg: PostSaveConfig,
-    output_path: PathBuf,
+    plan: ActionPlan,
     tx: mpsc::Sender<PostSaveSummary>,
-    origin: String,
-    action_label: Option<String>,
-    success_text: Option<String>,
-    success_background: Option<String>,
 }
 
 /// 全局串行 worker 表.
@@ -844,21 +1041,14 @@ struct SerialJob {
 static SERIAL_WORKERS: LazyLock<Mutex<HashMap<String, mpsc::Sender<SerialJob>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// 串行 worker 的主循环:从 channel 顺序取 job,逐个跑 [`run_post_save_blocking`].
+/// 串行 worker 的主循环:从 channel 顺序取 job,逐个跑 [`run_plan`].
 ///
 /// `recv()` 永久阻塞,无任务时不消耗 CPU;channel close(进程退出 / 静态被 drop)
 /// 时 `recv()` 返回 `Err`,循环自然退出.
 fn serial_worker_loop(rx: mpsc::Receiver<SerialJob>) {
     while let Ok(job) = rx.recv() {
-        run_post_save_blocking(
-            job.cfg,
-            job.output_path,
-            job.tx,
-            job.origin,
-            job.action_label,
-            job.success_text,
-            job.success_background,
-        );
+        let summary = run_plan(job.plan);
+        let _ = job.tx.send(summary);
     }
 }
 
@@ -875,16 +1065,17 @@ fn serial_worker_loop(rx: mpsc::Receiver<SerialJob>) {
 
 /// 后台写盘结果.UI 线程收到后:
 /// - `Ok(mtime)` → 更新 `last_write` / `last_save_at` / `output_mtime`,
-///   若 `post_save.is_some()` 再调 `run_post_save_async` 启动钩子.
+///   并由 `poll_write_results` 派发 [`crate::app::TriggerSource::Save`] 触发保存钩子.
 /// - `Err(msg)` → 写入 `last_save_error`,UI 弹保存失败 toast.
+///
+/// 这里**不再携带** post_save 配置:Round 8 起保存钩子由 UI 线程在写盘成功后
+/// 现查 schema 注册表(`TriggerSource::Save`)决定,而 spawn 时刻的那份副本
+/// 从来没被读过 —— 每次自动保存白克隆一份 `PostSaveConfig`。
 #[derive(Debug)]
 pub struct WriteResult {
     pub path: PathBuf,
     /// 写盘后读取的 mtime(成功才有值,None 表示文件已被删/权限丢失).
     pub outcome: Result<Option<SystemTime>, String>,
-    /// spawn 时捕获的 post_save 配置.UI 线程负责启动 `run_post_save_async`,
-    /// 保持与同步 do_write 相同行为("成功才跑 post_save").
-    pub post_save: Option<PostSaveConfig>,
     /// H-IO-4:spawn 时快照的 `SchemaSession::schema_epoch`.UI 端在
     /// `poll_write_results` 里与当前 `s.schema_epoch` 比对,不相等表示
     /// "spawn 写盘期间 schema 已被 reload",立即丢弃该 WriteResult —
@@ -898,10 +1089,6 @@ pub struct WriteResult {
 ///   状态对每个被写盘字段是一次 `serde_json::Value::clone`,O(总字节数).
 ///   对典型 schema(< 100 字段)< 1ms;超大 schema 仍是同步 fs::write 的代替品,显著更好.
 /// - `tx` 关闭(UI 端 rx drop)时静默忽略,后台线程仍跑完,只丢结果.
-// 8 个参数(其中 schema / state_values / tx / path / schema_epoch 是 metadata 级,
-// create_parents / format / post_save 是 spawn 上下文).clippy 限 7,但因为每个
-// 参数语义独立且不可批量抽 struct(调用方在 spawn_write 一处),加 allow.
-#[allow(clippy::too_many_arguments)]
 pub fn spawn_write_job(
     path: PathBuf,
     schema: ConfigSchema,
@@ -911,7 +1098,6 @@ pub fn spawn_write_job(
     state_values: std::sync::Arc<std::collections::HashMap<String, serde_json::Value>>,
     create_parents: bool,
     format: crate::schema::OutputFormat,
-    post_save: Option<PostSaveConfig>,
     // H-IO-4:spawn 时的 schema 版本.回写到 [`WriteResult::schema_epoch`],
     // 由 UI 端 `poll_write_results` 与当前 `SchemaSession::schema_epoch` 比对,
     // 不一致则视为"spawn 写盘期间 schema 已被 reload",丢弃该 WriteResult.
@@ -945,7 +1131,6 @@ pub fn spawn_write_job(
         let _ = tx.send(WriteResult {
             path,
             outcome,
-            post_save,
             schema_epoch,
         });
     });
@@ -1011,7 +1196,6 @@ mod write_job_tests {
             values,
             true,
             OutputFormat::Json,
-            None,
             0,
             tx,
         );
@@ -1075,7 +1259,6 @@ mod write_job_tests {
             let _ = tx.send(WriteResult {
                 path: PathBuf::from("/tmp/never_written.json"),
                 outcome,
-                post_save: None,
                 schema_epoch: 0,
             });
         });
@@ -1124,7 +1307,6 @@ mod write_job_tests {
             values,
             true,
             OutputFormat::Json,
-            None,
             0,
             tx,
         );

@@ -26,6 +26,10 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | `src/schema/manifest.rs` | `Manifest` 多 schema 注册 |
 | `src/schema/format.rs` | output 格式选择(JSON / TOML) |
 | `src/schema/show_when.rs` | 条件字段显示(`show_when` 单条件 / AND / OR) |
+| `src/schema/action/mod.rs` | 统一 action 规格:三种触发时机归一成 `ActionSpec` / `ActionPlan`,含 `[actions.*]` DSL 与校验 |
+| `src/schema/action/context.rs` | 占位符解析(`ActionContext::resolve`,11 个 token 的唯一入口) |
+| `src/schema/action/when.rs` | action 执行条件(`ActionWhen` + `evaluate_action_when`,注入式环境查询) |
+| `src/schema/action/lower.rs` | 归一化降级 pass:旧 `[post_save]` / `[[configs.actions]]` → `ActionBook`,DSL click → `ItemAction` |
 | `src/state.rs` | 运行时 values / dirty 标志和撤销 / 重做 |
 | `src/io.rs` | schema 定位 / manifest 定位 / 文件 IO 入口 |
 | `src/io/` | IO 子模块(scheduler / writer / fs events 等) |
@@ -53,6 +57,7 @@ locate_schema
   -> load_schema_with_warning
   -> parse_schema_with_warnings
   -> validate window / output / post_save / config items (含 actions)
+  -> validate_action_book + build_action_book ([actions.*] DSL 与旧写法归一)
   -> read_output
   -> AppState::from_schema_with_overrides
   -> ConfigApp
@@ -78,13 +83,24 @@ widget change
   -> auto debounce or manual Apply
   -> write_output_from_cfg
   -> clear dirty state
-  -> run_post_save_async (cfg.post_save, origin = "post_save")
+  -> SchemaSession::trigger_action(TriggerSource::Save)
+       -> ActionBook::specs_for(Save) -> ActionSpec::plan -> io::spawn_plan
 
 field action button click
   -> ConfigApp::run_action
+  -> SchemaSession::trigger_action(TriggerSource::Click)
   -> write_output_from_cfg (save-if-dirty)
-  -> run_post_save_async (item_action_post_save, origin = "action:<key>.<label>")
+  -> ActionBook::click_specs(item_key) -> ActionSpec::plan -> io::spawn_plan
 ```
+
+`SchemaSession::trigger_action` 是**唯一**的 action 派发入口:按钮点击与保存成功
+两种来源都走同一条「查注册表 → 冻结成 `ActionPlan` → `spawn_plan`」的路径,差别只在
+谁来调它。旧写法(`[post_save]` / `[[configs.actions]]`)在 parse 阶段被归一进同一本
+注册表(`ConfigSchema::actions`),因此运行时不存在第二条路径。
+
+`TriggerSource::Load` 枚举已就位、`trigger_action` 里也已有分支,但**目前没有调用点** ——
+`trigger = "load"` 的 action 会被解析并登记,却不会执行。接线时只需在会话创建 / schema
+重载完成后调一次,不要另开调度路径。
 
 写盘按 schema 顺序生成新的 JSON object,因此 output 不会保留 schema 未声明的 key.保存失败时 dirty 状态保持不变,临时权限/磁盘或锁定问题恢复后可以继续重试.
 
@@ -111,9 +127,10 @@ post_save 只在 output 写入成功后启动.命令在后台线程顺序执行,
 
 ## Item Actions
 
-字段旁的命令按钮(`ConfigItem::actions`)复用 `post_save` 的执行与错误通道.差异点:
+字段旁的命令按钮(`ConfigItem::actions`)与保存钩子共用同一份执行与错误通道
+(Round 8 起两者都归一为 `ActionSpec`,只是 `trigger` 不同).差异点:
 
-- 触发时机:用户点击按钮 → `ConfigApp::run_action` 先 `do_write` 保存再后台执行.
+- 触发时机:用户点击按钮 → `SchemaSession::trigger_action(TriggerSource::Click)` 先 `do_write` 保存再后台执行.
 - 来源标签:`origin = "action:<item_key>.<label>"`,UI 用它区分 toast 与错误历史中的来源.
 - 按钮无 `enabled` 字段;点击即为启用.
 - `ItemAction::commands` 直接是 `Vec<ShellCommand>`,不需要 `enabled` / `stop_on_error` 的嵌套包装层.
@@ -121,8 +138,8 @@ post_save 只在 output 写入成功后启动.命令在后台线程顺序执行,
 
 Toast 颜色与文案传递:
 
-- `run_action` 解析 `effective_pending_*` 用于立即的浅蓝 Info toast.
-- 通过 `run_post_save_async` 把 `effective_success_*` 解析结果放进 `PostSaveSummary.success_text` / `success_background`.
+- `trigger_click` 解析 `pending_text` / `pending_background` 用于立即的浅蓝 Info toast.
+- `ActionSpec::plan` 把 `success_text` / `success_background` 的缺省值补进 `ActionPlan`,执行完成后随 `PostSaveSummary` 回到 UI.
 - `try_recv` 收到 summary 时按 origin 区分:post_save 静默,action 弹带自定义背景色的 Success toast.
 - `Toast` 结构有 `background: Option<egui::Color32>` 字段,`render_toast` 优先用它,缺省走 kind 默认色.
 

@@ -4,13 +4,10 @@ use std::time::{Duration, Instant, SystemTime};
 use eframe::egui;
 
 use crate::fonts::FontLoader;
-use crate::io::{
-    PostSaveError, PostSaveSummary, SchemaSource, item_action_post_save, load_schema_for,
-    run_post_save_async, write_output,
-};
+use crate::io::{PostSaveError, PostSaveSummary, SchemaSource, load_schema_for, write_output};
 use crate::schema::{
-    ConfigSchema, Manifest, ManifestEntry, ManifestError, ReloadPolicy, SaveMode, SchemaId,
-    SchemaLoadWarning, effective_auto_save_interval_ms, expand_tilde, parse_color,
+    ActionTrigger, ConfigSchema, Manifest, ManifestEntry, ManifestError, ReloadPolicy, SaveMode,
+    SchemaId, SchemaLoadWarning, effective_auto_save_interval_ms, expand_tilde, parse_color,
 };
 use crate::state::{AppState, UndoStack};
 use crate::telemetry::StartupTimings;
@@ -121,6 +118,36 @@ pub struct PendingActionConfirm {
     pub message: String,
     /// 按钮 label — 弹窗标题里用,让用户知道点的是哪个按钮.
     pub action_label: String,
+}
+
+/// [`ConfigApp::blocking_overlay`] 的解析结果:居中提示要画什么.
+///
+/// 颜色 / 字号已解析成 egui 类型 —— 调用方只负责画,不再碰 schema。
+#[derive(Debug, Clone, PartialEq)]
+pub struct BlockingOverlayView {
+    pub text: String,
+    pub background: Option<egui::Color32>,
+    pub color: Option<egui::Color32>,
+    pub size: Option<f32>,
+}
+
+/// 一次 action 触发的来源。
+///
+/// [`SchemaSession::trigger_action`] 是**全仓库唯一的 action 派发入口** —— 按钮点击、
+/// 保存成功后、(下一轮的) schema 加载后,三种来源最终都走同一条
+/// 「查注册表 → 冻结成 `ActionPlan` → `spawn_plan`」的路径,差别只在"谁来调它"。
+#[derive(Debug, Clone, Copy)]
+pub enum TriggerSource<'a> {
+    /// output 写盘成功后(旧 `[post_save]` / 新 `trigger = "save"`)。
+    Save { output_path: &'a std::path::Path },
+    /// 字段旁的按钮被点击(旧 `[[configs.actions]]` / 新 `trigger = "click"`)。
+    Click {
+        item_key: &'a str,
+        action_idx: usize,
+    },
+    /// schema 加载 / 会话启动后一次(`trigger = "load"`)。
+    /// 调用点排在下一轮,枚举先就位以免 `[actions.x] trigger = "load"` 无法解析。
+    Load,
 }
 
 /// schema 5s mtime 兜底重载后台线程 → UI 线程的结果.
@@ -292,16 +319,39 @@ impl ConfigApp {
     /// post_save blocking 模式是否生效:当前 session 有未完成的后台任务且配置了 blocking.
     /// 生效期间 UI 层禁用整个界面,键盘保存快捷键也短路,直到命令完成自动解锁.
     pub fn post_save_blocking_active(&self) -> bool {
-        self.active_or_legacy_session()
-            .map(|s| {
-                s.post_save_task_pending
-                    && s.schema
-                        .post_save
-                        .as_ref()
-                        .map(|c| c.blocking)
-                        .unwrap_or(false)
-            })
-            .unwrap_or(false)
+        self.blocking_overlay().is_some()
+    }
+
+    /// 本次触发的 blocking 遮罩参数。`None` → 不阻塞。
+    ///
+    /// 一个返回值同时回答两件事:"要不要 `ui.disable()`"与"居中画什么"。
+    /// 原先这两件事散在 `post_save_blocking_active`(只查 `post_save.blocking`)
+    /// 与 `main_loop`(再解析一遍文案 / 颜色 / 字号)两处,各读一边 schema。
+    ///
+    /// 判定走统一的 action 注册表,**不再只看旧 `[post_save]`** —— 新写法
+    /// `[actions.x] trigger = "save"` 配 `[actions.x.blocking]` 现在同样生效
+    /// (parse 阶段已把旧 `PostSaveConfig.blocking` 归一成 `ActionSpec.blocking`)。
+    pub fn blocking_overlay(&self) -> Option<BlockingOverlayView> {
+        let session = self.active_or_legacy_session()?;
+        if !session.post_save_task_pending {
+            return None;
+        }
+        let spec = session
+            .schema
+            .actions
+            .as_ref()?
+            .specs_for(ActionTrigger::Save)
+            .into_iter()
+            .find(|s| s.blocking.is_some())?;
+        let overlay = spec.blocking.as_ref()?;
+        Some(BlockingOverlayView {
+            text: crate::schema::trimmed_or_default(overlay.text.as_deref(), || {
+                "正在执行保存后命令…".to_string()
+            }),
+            background: overlay.background.as_deref().and_then(parse_color),
+            color: overlay.color.as_deref().and_then(parse_color),
+            size: overlay.size,
+        })
     }
 
     /// 取第一条 manifest entry 的 schema.若都没有回退 default.用于 main.rs 取窗口尺寸.

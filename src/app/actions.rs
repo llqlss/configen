@@ -4,6 +4,25 @@ use eframe::egui;
 
 use super::{PendingActionConfirm, Toast};
 
+/// 从 egui memory 里取走一个 `(item_key, action_idx)` 队列。
+///
+/// 两段式:先只读探测有没有 pending(`get_temp` 会克隆整个 Vec,别在空路径上
+/// 付这个代价),确认非空才 `remove_temp` 取走。
+/// `ACTION_CLICK_KEY`(立即执行)与 `ACTION_CONFIRM_KEY`(等用户确认)共用这份逻辑。
+fn take_pending_pairs(ctx: &egui::Context, key: &str) -> Vec<(String, usize)> {
+    let id = egui::Id::new(key);
+    let has_pending = ctx.memory(|m| {
+        m.data
+            .get_temp::<Vec<(String, usize)>>(id)
+            .is_some_and(|v| !v.is_empty())
+    });
+    if !has_pending {
+        return Vec::new();
+    }
+    ctx.memory_mut(|m| m.data.remove_temp(id))
+        .unwrap_or_default()
+}
+
 impl ConfigApp {
     pub fn run_action(&mut self, item_key: &str, action_idx: usize) {
         // 第一阶段:跑 action,顺手取出 pending toast.不能同时持有 s mut borrow
@@ -27,21 +46,7 @@ impl ConfigApp {
     }
 
     pub fn poll_action_clicks(&mut self, ctx: &egui::Context) {
-        let id = egui::Id::new(crate::ui::ACTION_CLICK_KEY);
-        // 先看一眼是否有 pending:这里 get_temp 会克隆 Vec,但只在非空路径才付出代价.
-        let has_pending = ctx.memory(|m| {
-            m.data
-                .get_temp::<Vec<(String, usize)>>(id)
-                .is_some_and(|v| !v.is_empty())
-        });
-        if !has_pending {
-            return;
-        }
-        // remove_temp 取代之前的 remove + unwrap_or_default,省掉一次 Option 包装.
-        let pending: Vec<(String, usize)> = ctx
-            .memory_mut(|m| m.data.remove_temp(id))
-            .unwrap_or_default();
-        for (item_key, action_idx) in pending {
+        for (item_key, action_idx) in take_pending_pairs(ctx, crate::ui::ACTION_CLICK_KEY) {
             self.run_action(&item_key, action_idx);
         }
     }
@@ -51,19 +56,7 @@ impl ConfigApp {
     /// 之后由 `modals::render_action_confirm` 渲染成弹窗.
     /// 注意:只在内存里有 pending 时才触碰 state,避免每帧 Vec::new 分配.
     pub fn poll_action_confirms(&mut self, ctx: &egui::Context) {
-        let id = egui::Id::new(crate::ui::ACTION_CONFIRM_KEY);
-        let has_pending = ctx.memory(|m| {
-            m.data
-                .get_temp::<Vec<(String, usize)>>(id)
-                .is_some_and(|v| !v.is_empty())
-        });
-        if !has_pending {
-            return;
-        }
-        let pending: Vec<(String, usize)> = ctx
-            .memory_mut(|m| m.data.remove_temp(id))
-            .unwrap_or_default();
-        for (item_key, action_idx) in pending {
+        for (item_key, action_idx) in take_pending_pairs(ctx, crate::ui::ACTION_CONFIRM_KEY) {
             // 找 item + action 拿到 label / message.
             let mut message: Option<String> = None;
             let mut action_label: Option<String> = None;
