@@ -68,17 +68,6 @@ pub enum ActionTrigger {
     Load,
 }
 
-impl ActionTrigger {
-    /// DSL / 日志里用的字符串形态.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Click => "click",
-            Self::Save => "save",
-            Self::Load => "load",
-        }
-    }
-}
-
 /// 重试退避方式.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -280,7 +269,7 @@ pub struct BlockingOverlay {
 pub struct ActionSpec {
     /// 稳定名字.DSL 里是 `[actions.<name>]` 的表名;旧写法由 parse 阶段合成。
     ///
-    /// 用于日志 origin 标签(`action:<name>`)与执行历史分组,**不参与 DSL 反序列化**
+    /// 用于日志 origin 标签(`action:<name>`),**不参与 DSL 反序列化**
     /// (由 map key 注入,见 [`validate_action_book`])。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
@@ -400,8 +389,6 @@ pub struct ResolvedCommand {
 pub struct ActionPlan {
     /// 日志与错误历史里的来源标签.见 [`ActionSpec::plan`] 的合成规则。
     pub origin: String,
-    /// 注册表里的稳定名(`[actions.<name>]` 的表名)。
-    pub action_name: String,
     /// 展示名.非 None 时执行成功会弹"已完成: <label>"。
     pub label: Option<String>,
     pub success_text: Option<String>,
@@ -427,7 +414,6 @@ impl ActionPlan {
     pub fn empty(origin: String) -> Self {
         Self {
             origin,
-            action_name: String::new(),
             label: None,
             success_text: None,
             success_background: None,
@@ -634,7 +620,6 @@ impl ActionSpec {
     pub fn plan(&self, ctx: &ActionContext, env_ctx: &WhenEnv<'_>) -> ActionPlan {
         ActionPlan {
             origin: self.origin(),
-            action_name: self.name.clone(),
             // 只有按钮触发会在成功时弹"已完成: <label>";保存钩子保持静默。
             label: (self.trigger == ActionTrigger::Click)
                 .then(|| self.label.clone())

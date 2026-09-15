@@ -49,7 +49,6 @@ fn resolved(shell: ShellCommand, timeout_ms: u64) -> ResolvedCommand {
 fn plan_with(commands: Vec<ResolvedCommand>) -> ActionPlan {
     ActionPlan {
         origin: "test".into(),
-        action_name: "test".into(),
         label: None,
         success_text: None,
         success_background: None,
