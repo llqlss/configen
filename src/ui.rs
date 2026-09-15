@@ -605,16 +605,17 @@ fn build_group_frame(resolved: ItemResolvedStyle) -> Frame {
 /// 在 ui 上渲染 item 的命令按钮(items.actions).`after_control=true`(默认)
 /// 时追加在调用者右侧(控件之后),`=false` 时改在调用者左侧(控件之前)插入.
 fn render_actions(ui: &mut Ui, item: &ConfigItem, after_control: bool) {
-    let Some(actions) = &item.actions else {
+    // 空的 actions 数组与 None 同义:render_action_buttons 要求非空。
+    let Some(actions) = item.actions.as_deref().filter(|a| !a.is_empty()) else {
         return;
     };
-    if !after_control {
+    if after_control {
+        render_action_buttons(ui, item, actions);
+    } else {
         // actions_align=left:在控件渲染之前,把按钮排进当前 ui 之前留白.
         ui.horizontal(|ui| {
             render_action_buttons(ui, item, actions);
         });
-    } else {
-        render_action_buttons(ui, item, actions);
     }
 }
 

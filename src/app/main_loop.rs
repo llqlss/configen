@@ -95,42 +95,29 @@ impl eframe::App for ConfigApp {
                 .unwrap_or(true);
             // post_save blocking 模式:命令执行期间禁用整个界面(控件变灰 + 居中提示).
             // 命令完成后 post_save_task_pending 被 drain_post_save_summaries 清除 → 自动解锁.
-            let ui_blocked = self.post_save_blocking_active();
-            if ui_blocked {
+            // 文案 / 颜色 / 字号一次性解析好,这里只负责画。
+            let blocking = self.blocking_overlay();
+            if blocking.is_some() {
                 ui.disable();
             }
             if show_menu_bar {
                 menu::render_menu_bar(self, ui);
             }
             self.render_active_form(ui);
-            if ui_blocked {
-                let ps = self
-                    .active_or_legacy_session()
-                    .and_then(|s| s.schema.post_save.as_ref());
-                let blocking_text = crate::schema::trimmed_or_default(
-                    ps.and_then(|c| c.blocking_text.as_deref()),
-                    || "正在执行保存后命令…".to_string(),
-                );
-                let blocking_bg = ps
-                    .and_then(|c| c.blocking_background.as_deref())
-                    .and_then(crate::schema::parse_color);
-                let blocking_color = ps
-                    .and_then(|c| c.blocking_color.as_deref())
-                    .and_then(crate::schema::parse_color);
-                let blocking_size = ps.and_then(|c| c.blocking_size);
+            if let Some(b) = blocking {
                 egui::Area::new(egui::Id::new("post_save_blocking"))
                     .order(egui::Order::Foreground)
                     .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                     .show(ui.ctx(), |ui| {
-                        let mut text = egui::RichText::new(blocking_text).strong();
-                        if let Some(color) = blocking_color {
+                        let mut text = egui::RichText::new(b.text).strong();
+                        if let Some(color) = b.color {
                             text = text.color(color);
                         }
-                        if let Some(size) = blocking_size {
+                        if let Some(size) = b.size {
                             text = text.size(size);
                         }
                         egui::Frame::default()
-                            .fill(blocking_bg.unwrap_or(egui::Color32::TRANSPARENT))
+                            .fill(b.background.unwrap_or(egui::Color32::TRANSPARENT))
                             .inner_margin(egui::Margin::symmetric(12, 8))
                             .show(ui, |ui| {
                                 ui.label(text);

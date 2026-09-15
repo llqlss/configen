@@ -90,14 +90,14 @@ fn startup_write_fires_save_actions() {
     let session_toml = schema_with_output(
         &out,
         &format!(
-            r#"
+            r##"
 [actions.sync]
 trigger = "save"
 
 [[actions.sync.commands]]
 command = "touch '{}'"
 shell = true
-"#,
+"##,
             marker.display()
         ),
     );
@@ -117,14 +117,14 @@ fn save_trigger_runs_dsl_action() {
     let session_toml = schema_with_output(
         &out,
         &format!(
-            r#"
+            r##"
 [actions.sync]
 trigger = "save"
 
 [[actions.sync.commands]]
 command = "touch '{}'"
 shell = true
-"#,
+"##,
             marker.display()
         ),
     );
@@ -151,14 +151,14 @@ fn save_trigger_runs_legacy_post_save_with_historical_origin() {
     let session_toml = schema_with_output(
         &out,
         &format!(
-            r#"
+            r##"
 [post_save]
 enabled = true
 
 [[post_save.commands]]
 command = "touch '{}'"
 shell = true
-"#,
+"##,
             marker.display()
         ),
     );
@@ -204,7 +204,7 @@ fn save_trigger_skips_action_whose_when_is_unsatisfied() {
     let session_toml = schema_with_output(
         &out,
         &format!(
-            r#"
+            r##"
 [actions.gated]
 trigger = "save"
 when = {{ env_set = "ROUND8_DEFINITELY_UNSET_VARIABLE" }}
@@ -212,7 +212,7 @@ when = {{ env_set = "ROUND8_DEFINITELY_UNSET_VARIABLE" }}
 [[actions.gated.commands]]
 command = "touch '{}'"
 shell = true
-"#,
+"##,
             marker.display()
         ),
     );
@@ -238,7 +238,7 @@ fn save_trigger_skips_only_the_unsatisfied_command() {
     let session_toml = schema_with_output(
         &out,
         &format!(
-            r#"
+            r##"
 [actions.mixed]
 trigger = "save"
 
@@ -250,7 +250,7 @@ shell = true
 command = "touch '{skipped}'"
 shell = true
 when = {{ env_set = "ROUND8_DEFINITELY_UNSET_VARIABLE" }}
-"#,
+"##,
             ran = ran.display(),
             skipped = skipped.display()
         ),
@@ -278,7 +278,7 @@ fn save_trigger_substitutes_placeholders_in_dsl_action() {
     let session_toml = schema_with_output(
         &out,
         &format!(
-            r#"
+            r##"
 [actions.sync]
 trigger = "save"
 cwd = "${{output_dir}}"
@@ -286,7 +286,7 @@ cwd = "${{output_dir}}"
 [[actions.sync.commands]]
 command = "printf '%s' \"$PWD/${{output_file}}\" > '{captured}'"
 shell = true
-"#,
+"##,
             captured = captured.display()
         ),
     );
@@ -313,6 +313,121 @@ shell = true
 }
 
 // =============================================================================
+// blocking 遮罩
+// =============================================================================
+
+/// 建一个只带我们这份 schema 的 app(替换 `new_for_test` 默认注入的 legacy session)。
+fn app_with_schema(schema_toml: &str) -> configen::app::ConfigApp {
+    let (schema, warnings) =
+        configen::schema::parse_schema_with_warnings(schema_toml, Some(Path::new("t.toml")));
+    assert!(warnings.is_empty(), "不该回退默认 schema:{warnings:?}");
+    let mut app = configen::app::ConfigApp::new_for_test();
+    let session = app.sessions.values_mut().next().expect("默认 session");
+    session.schema = schema;
+    session.post_save_task_pending = true;
+    app
+}
+
+#[test]
+fn blocking_overlay_honors_legacy_post_save_blocking() {
+    let dir = tempdir().unwrap();
+    let out = dir.path().join("out.json");
+    let app = app_with_schema(&schema_with_output(
+        &out,
+        r##"
+[post_save]
+enabled = true
+blocking = true
+blocking_text = "旧写法阻塞中"
+blocking_background = "#112233"
+
+[[post_save.commands]]
+command = "echo"
+"##,
+    ));
+    let overlay = app.blocking_overlay().expect("旧写法 blocking 应生效");
+    assert_eq!(overlay.text, "旧写法阻塞中");
+    assert_eq!(overlay.background, configen::schema::parse_color("#112233"));
+    assert!(app.post_save_blocking_active());
+}
+
+#[test]
+fn blocking_overlay_honors_new_dsl_blocking() {
+    // 统一注册表之后,新写法配 [actions.x.blocking] 同样能锁界面 ——
+    // 旧实现只读 schema.post_save,这条会静默失效。
+    let dir = tempdir().unwrap();
+    let out = dir.path().join("out.json");
+    let app = app_with_schema(&schema_with_output(
+        &out,
+        r##"
+[actions.slow_sync]
+trigger = "save"
+
+[actions.slow_sync.blocking]
+text = "新写法阻塞中"
+size = 20.0
+
+[[actions.slow_sync.commands]]
+command = "echo"
+"##,
+    ));
+    let overlay = app.blocking_overlay().expect("新写法 blocking 应生效");
+    assert_eq!(overlay.text, "新写法阻塞中");
+    assert_eq!(overlay.size, Some(20.0));
+    assert!(overlay.background.is_none(), "没写背景色 → 透明");
+}
+
+#[test]
+fn blocking_overlay_defaults_text_and_yields_to_pending_flag() {
+    let dir = tempdir().unwrap();
+    let out = dir.path().join("out.json");
+    let mut app = app_with_schema(&schema_with_output(
+        &out,
+        r##"
+[post_save]
+enabled = true
+blocking = true
+
+[[post_save.commands]]
+command = "echo"
+"##,
+    ));
+    assert_eq!(
+        app.blocking_overlay().unwrap().text,
+        "正在执行保存后命令…",
+        "没写 blocking_text → 默认文案"
+    );
+
+    // 没有在飞任务 → 不阻塞
+    for s in app.sessions.values_mut() {
+        s.post_save_task_pending = false;
+    }
+    assert!(app.blocking_overlay().is_none());
+    assert!(!app.post_save_blocking_active());
+}
+
+#[test]
+fn blocking_overlay_absent_when_no_action_blocks() {
+    let dir = tempdir().unwrap();
+    let out = dir.path().join("out.json");
+    let app = app_with_schema(&schema_with_output(
+        &out,
+        r##"
+[actions.quiet]
+trigger = "save"
+
+[[actions.quiet.commands]]
+command = "echo"
+"##,
+    ));
+    assert!(
+        app.blocking_overlay().is_none(),
+        "没有 blocking 声明的 action 不该锁界面"
+    );
+    assert!(!app.post_save_blocking_active());
+}
+
+// =============================================================================
 // Click 触发
 // =============================================================================
 
@@ -324,7 +439,7 @@ fn click_trigger_runs_new_dsl_action_through_lowered_button() {
     let session_toml = schema_with_output(
         &out,
         &format!(
-            r#"
+            r##"
 [[configs]]
 key = "enabled"
 label = "Enabled"
@@ -340,7 +455,7 @@ success_text = "Pong"
 [[actions.ping.commands]]
 command = "touch '{}'"
 shell = true
-"#,
+"##,
             marker.display()
         ),
     );
@@ -374,7 +489,7 @@ fn click_trigger_works_for_button_inside_group_items() {
     let session_toml = schema_with_output(
         &out,
         &format!(
-            r#"
+            r##"
 [[groups]]
 key = "adv"
 label = "Advanced"
@@ -393,7 +508,7 @@ label = "GroupPing"
 [[actions.group_ping.commands]]
 command = "touch '{}'"
 shell = true
-"#,
+"##,
             marker.display()
         ),
     );
@@ -423,7 +538,7 @@ fn click_trigger_runs_legacy_item_action() {
     let session_toml = schema_with_output(
         &out,
         &format!(
-            r#"
+            r##"
 [[configs]]
 key = "k"
 label = "K"
@@ -436,7 +551,7 @@ label = "old"
 [[configs.actions.commands]]
 command = "touch '{}'"
 shell = true
-"#,
+"##,
             marker.display()
         ),
     );
@@ -455,13 +570,13 @@ fn click_trigger_with_unknown_item_reports_error() {
     let out = dir.path().join("out.json");
     let session_toml = schema_with_output(
         &out,
-        r#"
+        r##"
 [[configs]]
 key = "k"
 label = "K"
 type = "boolean"
 default = true
-"#,
+"##,
     );
     let mut session = build_session(&session_toml, dir.path());
     let err = session.run_action("nope", 0).unwrap_err();
@@ -474,7 +589,7 @@ fn click_trigger_with_out_of_range_index_reports_error() {
     let out = dir.path().join("out.json");
     let session_toml = schema_with_output(
         &out,
-        r#"
+        r##"
 [[configs]]
 key = "k"
 label = "K"
@@ -486,7 +601,7 @@ label = "only"
 
 [[configs.actions.commands]]
 command = "echo"
-"#,
+"##,
     );
     let mut session = build_session(&session_toml, dir.path());
     let err = session.run_action("k", 5).unwrap_err();
@@ -499,7 +614,7 @@ fn click_trigger_with_unsatisfied_when_shows_reason_and_submits_nothing() {
     let out = dir.path().join("out.json");
     let session_toml = schema_with_output(
         &out,
-        r#"
+        r##"
 [[configs]]
 key = "k"
 label = "K"
@@ -514,7 +629,7 @@ when = { env_set = "ROUND8_DEFINITELY_UNSET_VARIABLE" }
 
 [[actions.gated.commands]]
 command = "echo"
-"#,
+"##,
     );
     let mut session = build_session(&session_toml, dir.path());
 
@@ -537,7 +652,7 @@ fn click_trigger_writes_dirty_state_before_running() {
     let session_toml = schema_with_output(
         &out,
         &format!(
-            r#"
+            r##"
 [[configs]]
 key = "name"
 label = "Name"
@@ -552,7 +667,7 @@ label = "Snapshot"
 [[actions.snapshot.commands]]
 command = "cp '${{output_path}}' '{captured}'"
 shell = true
-"#,
+"##,
             captured = captured.display()
         ),
     );
