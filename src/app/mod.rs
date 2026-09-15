@@ -4,10 +4,7 @@ use std::time::{Duration, Instant, SystemTime};
 use eframe::egui;
 
 use crate::fonts::FontLoader;
-use crate::io::{
-    PostSaveError, PostSaveSummary, SchemaSource, item_action_post_save, load_schema_for,
-    run_post_save_async, write_output,
-};
+use crate::io::{PostSaveError, PostSaveSummary, SchemaSource, load_schema_for, write_output};
 use crate::schema::{
     ConfigSchema, Manifest, ManifestEntry, ManifestError, ReloadPolicy, SaveMode, SchemaId,
     SchemaLoadWarning, effective_auto_save_interval_ms, expand_tilde, parse_color,
@@ -121,6 +118,25 @@ pub struct PendingActionConfirm {
     pub message: String,
     /// 按钮 label — 弹窗标题里用,让用户知道点的是哪个按钮.
     pub action_label: String,
+}
+
+/// 一次 action 触发的来源。
+///
+/// [`SchemaSession::trigger_action`] 是**全仓库唯一的 action 派发入口** —— 按钮点击、
+/// 保存成功后、(下一轮的) schema 加载后,三种来源最终都走同一条
+/// 「查注册表 → 冻结成 `ActionPlan` → `spawn_plan`」的路径,差别只在"谁来调它"。
+#[derive(Debug, Clone, Copy)]
+pub enum TriggerSource<'a> {
+    /// output 写盘成功后(旧 `[post_save]` / 新 `trigger = "save"`)。
+    Save { output_path: &'a std::path::Path },
+    /// 字段旁的按钮被点击(旧 `[[configs.actions]]` / 新 `trigger = "click"`)。
+    Click {
+        item_key: &'a str,
+        action_idx: usize,
+    },
+    /// schema 加载 / 会话启动后一次(`trigger = "load"`)。
+    /// 调用点排在下一轮,枚举先就位以免 `[actions.x] trigger = "load"` 无法解析。
+    Load,
 }
 
 /// schema 5s mtime 兜底重载后台线程 → UI 线程的结果.

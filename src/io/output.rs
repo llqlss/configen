@@ -235,9 +235,7 @@ fn toml_value_to_json(v: &toml::Value) -> Option<serde_json::Value> {
 /// 应对"用户按 Apply 后立刻断电"导致的 metadata 与内容错位 — POSIX `rename(2)`
 /// 只保证文件名切换原子,不保证数据已落盘.失败仅记日志,不阻塞写盘路径.
 pub(super) fn write_atomic(path: &Path, body: &[u8]) -> Result<(), OutputWriteError> {
-    let mut tmp_os = path.as_os_str().to_owned();
-    tmp_os.push(".tmp");
-    let tmp = std::path::PathBuf::from(tmp_os);
+    let tmp = unique_tmp_path(path);
     let io_err = |source: std::io::Error| OutputWriteError::Io {
         path: path.to_path_buf(),
         source,
@@ -257,6 +255,23 @@ pub(super) fn write_atomic(path: &Path, body: &[u8]) -> Result<(), OutputWriteEr
         let _ = fs::remove_file(&tmp);
     }
     result
+}
+
+/// 每次写盘用**唯一**的临时文件名.
+///
+/// 固定用 `<path>.tmp` 会在并发写时互相踩:auto-save 的后台写盘与
+/// `SchemaSession::do_write` 的前台写盘可能同时进行,先完成的一方已经把 tmp
+/// rename 走了,另一方 `fs::rename` 直接拿到 ENOENT —— 用户看到一条莫名其妙的
+/// "写入失败",而磁盘上的配置其实是好的。带上 pid 与进程内自增序号即可隔离。
+fn unique_tmp_path(path: &Path) -> PathBuf {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut os = path.as_os_str().to_owned();
+    os.push(format!(
+        ".{}.{}.tmp",
+        std::process::id(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    PathBuf::from(os)
 }
 
 /// 对 path 指向的文件 / 目录做 `sync_all`,失败仅记 info 日志.

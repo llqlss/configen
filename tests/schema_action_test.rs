@@ -221,6 +221,7 @@ timeout_ms = 5000
 stop_on_error = true
 cwd = "${output_dir}"
 stdin = "y\n"
+success_text = "同步完成"
 
 [actions.sync.env]
 TARGET = "prod"
@@ -232,9 +233,6 @@ file_exists = "${output_path}"
 attempts = 3
 delay_ms = 100
 backoff = "exponential"
-
-[actions.sync.feedback]
-success_text = "同步完成"
 
 [actions.sync.blocking]
 text = "同步中…"
@@ -313,13 +311,9 @@ item = "log_level"
 label = "重置"
 confirm = true
 confirm_message = "确认重置?"
-
-[actions.reset.button]
 size = 14.0
 color = "#0066CC"
 align = "left"
-
-[actions.reset.feedback]
 pending_text = "正在重置…"
 
 [[actions.reset.commands]]
@@ -588,6 +582,66 @@ command = "echo"
     );
     let book = s.actions.as_ref().unwrap();
     assert_eq!(book.click_specs("inner").len(), 1);
+}
+
+#[test]
+fn dsl_click_accepts_legacy_action_keys_verbatim() {
+    // 新写法是旧 [[configs.actions]] 的**严格超集**:同一块配置只多 trigger / item
+    // 两行,其余键逐字照抄。这条性质是 DSL 设计的核心承诺,不能悄悄退化。
+    let legacy = r##"
+[[configs]]
+key = "k"
+label = "K"
+type = "boolean"
+default = true
+
+[[configs.actions]]
+label = "upload"
+size = 18.0
+color = "#0066CC"
+background = "#E6F2FF"
+timeout_ms = 15000
+stop_on_error = true
+pending_text = "上传中…"
+pending_background = "#82B4E6"
+success_text = "上传完成"
+success_background = "#4FA85F"
+confirm = true
+confirm_message = "确认上传?"
+
+[[configs.actions.commands]]
+command = "echo"
+args = ["hi"]
+"##;
+    let dsl = legacy
+        .replace(
+            "[[configs.actions]]",
+            "[actions.upload]\ntrigger = \"click\"\nitem = \"k\"",
+        )
+        .replace(
+            "[[configs.actions.commands]]",
+            "[[actions.upload.commands]]",
+        );
+
+    let legacy_schema = parse_toml(legacy);
+    let dsl_schema = parse_toml(&dsl);
+    let l = &legacy_schema.configs[0].actions.as_ref().unwrap()[0];
+    let d = &dsl_schema.configs[0].actions.as_ref().unwrap()[0];
+
+    assert_eq!(l.label, d.label);
+    assert_eq!(l.size, d.size);
+    assert_eq!(l.color, d.color);
+    assert_eq!(l.background, d.background);
+    assert_eq!(l.timeout_ms, d.timeout_ms);
+    assert_eq!(l.stop_on_error, d.stop_on_error);
+    assert_eq!(l.pending_text, d.pending_text);
+    assert_eq!(l.pending_background, d.pending_background);
+    assert_eq!(l.success_text, d.success_text);
+    assert_eq!(l.success_background, d.success_background);
+    assert_eq!(l.confirm, d.confirm);
+    assert_eq!(l.confirm_message, d.confirm_message);
+    assert_eq!(l.commands, d.commands);
+    assert_eq!(*l, *d, "两种写法必须产生逐字段相同的按钮");
 }
 
 #[test]

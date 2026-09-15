@@ -514,8 +514,6 @@ default = true
 trigger = "click"
 item = "k"
 label = "跑一下"
-
-[actions.btn.feedback]
 success_text = "跑完了"
 
 [[actions.btn.commands]]

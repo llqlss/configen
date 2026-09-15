@@ -322,10 +322,15 @@ pub struct ActionSpec {
     #[serde(flatten)]
     pub policy: ActionPolicy,
     /// 反馈文案 / 二次确认.
-    #[serde(default)]
+    ///
+    /// `#[serde(flatten)]` 让这些键**平铺在 `[actions.x]` 下**:`pending_text` /
+    /// `success_text` / `size` / `color` / `background` / `align` 的写法与旧
+    /// `[[configs.actions]]` 逐字相同,所以一块旧按钮配置改个 `trigger` / `item`
+    /// 就是等价的新写法,不需要重新分组。
+    #[serde(flatten)]
     pub feedback: ActionFeedback,
     /// 按钮外观.
-    #[serde(default)]
+    #[serde(flatten)]
     pub button: ActionButton,
     /// `Some(_)` → 本次触发期间禁用整个界面.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -638,8 +643,23 @@ impl ActionSpec {
             label: (self.trigger == ActionTrigger::Click)
                 .then(|| self.label.clone())
                 .flatten(),
-            success_text: self.feedback.success_text.clone(),
-            success_background: self.feedback.success_background.clone(),
+            // 按钮触发的成功反馈有专属默认值(文案 + 中绿底色),与通用 Save 成功的
+            // 深绿区分。缺省值必须在 schema 层补齐 —— UI 只按 summary 里拿到的值画,
+            // 拿不到就退回通用成功样式,视觉上是个回归。
+            success_text: match self.trigger {
+                ActionTrigger::Click => Some(crate::schema::trimmed_or_default(
+                    self.feedback.success_text.as_deref(),
+                    || format!("已完成: {}", self.label.clone().unwrap_or_default()),
+                )),
+                _ => self.feedback.success_text.clone(),
+            },
+            success_background: match self.trigger {
+                ActionTrigger::Click => Some(crate::schema::trimmed_or_default(
+                    self.feedback.success_background.as_deref(),
+                    || crate::schema::DEFAULT_SUCCESS_BACKGROUND.to_string(),
+                )),
+                _ => self.feedback.success_background.clone(),
+            },
             commands: self.resolve_commands(ctx, env_ctx),
             parallel: self.policy.parallel,
             stop_on_error: self.policy.stop_on_error,

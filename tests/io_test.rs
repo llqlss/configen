@@ -2347,7 +2347,14 @@ fn toml_parse_failure_keeps_original_and_removes_tmp() {
         .expect_err("非法 TOML 必须拒绝覆盖");
     assert!(matches!(err, configen::io::OutputWriteError::Parse { .. }));
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
-    assert!(!dir.path().join("broken.toml.tmp").exists());
+    // 临时文件名带 pid + 序号(并发写隔离),所以这里断言"目录里不留任何 .tmp"。
+    let leftovers: Vec<_> = fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "遗留临时文件:{leftovers:?}");
 }
 
 #[test]
