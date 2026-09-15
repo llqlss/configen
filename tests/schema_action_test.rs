@@ -696,15 +696,6 @@ fn from_post_save_preserves_timeout_and_blocking() {
     let b = spec.blocking.as_ref().expect("blocking=true → Some");
     assert_eq!(b.text.as_deref(), Some("等着"));
     assert_eq!(b.size, Some(20.0));
-
-    // 往返:降级回 PostSaveConfig 与历史 effective_* 语义一致.
-    let back = spec.to_post_save_config();
-    assert_eq!(
-        configen::schema::effective_post_save_timeout_ms(&back),
-        1234
-    );
-    assert!(back.stop_on_error);
-    assert!(back.blocking);
 }
 
 #[test]

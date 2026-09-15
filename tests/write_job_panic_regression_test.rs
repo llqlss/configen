@@ -42,7 +42,6 @@ fn spawn_write_job_panic_payload_roundtrips_through_channel_as_err() {
         let _ = tx.send(configen::io::WriteResult {
             path,
             outcome,
-            post_save: None,
             schema_epoch: 0,
         });
     });

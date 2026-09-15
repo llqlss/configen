@@ -1471,7 +1471,10 @@ fn clamp_ms(ms: Option<u64>, default: u64, max: u64) -> u64 {
 
 /// 把 `Option<u64>` 归一化:None / 0 / > max 都视作"非法",返回 `default`;
 /// 1..=max 范围原样返回.用于 validate 路径(out-of-range → 静默回退 default).
-fn normalize_timeout_ms(ms: Option<u64>, default: u64, max: u64) -> u64 {
+///
+/// `pub(crate)` 因为 `schema::action` 的 DSL 校验要复用同一份规则
+/// (超时归一化的语义只有一处定义,避免两个副本各自漂移).
+pub(crate) fn normalize_timeout_ms(ms: Option<u64>, default: u64, max: u64) -> u64 {
     match ms {
         Some(n) if (1..=max).contains(&n) => n,
         _ => default,

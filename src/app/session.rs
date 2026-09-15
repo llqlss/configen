@@ -178,11 +178,6 @@ impl SchemaSession {
             self.clear_all_dirty();
             return;
         };
-        let post_save = self
-            .schema
-            .post_save
-            .clone()
-            .filter(|cfg| cfg.enabled && !cfg.commands.is_empty());
         let schema = self.schema.clone();
         // ROUND-4 PERF-3:state.values 现在是 Arc<HashMap>,`Arc::clone` 是
         //   原子引用计数,免去原 HashMap 深克隆.
@@ -198,7 +193,6 @@ impl SchemaSession {
             state_values,
             create_parents,
             format,
-            post_save,
             schema_epoch,
             tx,
         );

@@ -39,7 +39,7 @@ use serde::{Deserialize, Serialize};
 use crate::info;
 use crate::schema::{
     DEFAULT_POST_SAVE_TIMEOUT_MS, ItemAction, MAX_POST_SAVE_TIMEOUT_MS, PostSaveConfig,
-    ShellCommand,
+    ShellCommand, normalize_timeout_ms,
 };
 
 pub use context::{ActionContext, CONTEXT_TOKENS};
@@ -120,11 +120,6 @@ impl Default for RetryPolicy {
 }
 
 impl RetryPolicy {
-    /// 是否值得重试(超过 1 次).
-    pub fn is_enabled(&self) -> bool {
-        self.attempts > 1
-    }
-
     /// 第 `attempt`(从 1 开始)次失败之后要等多久.
     pub fn delay_before(&self, next_attempt: u32) -> Duration {
         if self.delay_ms == 0 || next_attempt <= 1 {
@@ -688,25 +683,6 @@ impl ActionSpec {
         }
     }
 
-    /// 降级回 [`PostSaveConfig`],供历史兼容壳使用。
-    ///
-    /// **有损**:`env` / `cwd` / `stdin` / `retry` / `when` / `parallel` 在
-    /// `PostSaveConfig` 里没有对应字段,会被丢弃。只给"继续支持旧签名"的兼容壳用,
-    /// 新代码一律走 [`crate::io::spawn_action`]。
-    pub fn to_post_save_config(&self) -> PostSaveConfig {
-        PostSaveConfig {
-            enabled: true,
-            commands: self.commands.iter().map(|c| c.shell.clone()).collect(),
-            timeout_ms: Some(self.default_timeout_ms()),
-            stop_on_error: self.policy.stop_on_error,
-            blocking: self.blocking.is_some(),
-            blocking_text: self.blocking.as_ref().and_then(|b| b.text.clone()),
-            blocking_background: self.blocking.as_ref().and_then(|b| b.background.clone()),
-            blocking_color: self.blocking.as_ref().and_then(|b| b.color.clone()),
-            blocking_size: self.blocking.as_ref().and_then(|b| b.size),
-        }
-    }
-
     /// 整批默认超时的毫秒形态(已归一化).
     pub fn default_timeout_ms(&self) -> u64 {
         match self.policy.timeout_ms {
@@ -846,16 +822,4 @@ pub fn validate_action_book(book: Option<ActionBook>) -> Option<ActionBook> {
         out.insert(name, spec);
     }
     if out.is_empty() { None } else { Some(out) }
-}
-
-/// 把 `Option<u64>` 归一化:None / 0 / > max 都视作"非法",返回 `default`;
-/// 1..=max 范围原样返回.
-///
-/// 与 `super::normalize_timeout_ms` 同语义 —— 后者是 `schema::mod` 内的私有版本,
-/// 只能在同文件内用;本模块需要一个自己的副本。
-fn normalize_timeout_ms(ms: Option<u64>, default: u64, max: u64) -> u64 {
-    match ms {
-        Some(n) if (1..=max).contains(&n) => n,
-        _ => default,
-    }
 }
