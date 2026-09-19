@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`--validate` 补上两类此前报不出来的问题**:
+  - **group 顶层误用 item 专属字段** —— serde 静默忽略这些字段,作者写完以为生效,实际毫无作用。此前只有运行时一条 `info!` 日志,而作者多半在 CI 里跑 `--validate`,根本看不到。原扫描逻辑重构成纯函数 `schema::find_group_field_misuse`,日志与校验器共用一份实现。
+  - **actions 条目被丢弃**(空 label / 空命令)—— 按钮照常渲染,但永远不跑。
+
+### Changed
+
+- **`--validate` 的告警口径**:只报「用户写的东西被丢掉了」,不报「没写的字段被填上默认值」。`validate_output` 会把 `auto_save_interval_ms: None` 填成默认、`validate_actions` 会给每条 action 补 `timeout_ms` —— 拿「归一化前后整体是否相等」来判断,会把每个正常 schema 都报成一堆警告,而警告一旦变成噪音就等于没有。现在 output 只检测「整段被丢弃」、actions 只比对条目数,并由 `lint_stays_silent_on_a_plain_valid_schema` 锁住这条底线。
+
 ## [0.8.0] - 2026-09-20
 
 > 本节是 0.7.0 之后的一轮交互打磨(**MINOR**):字段搜索 `Cmd/Ctrl+F`、Edit 菜单的「复制当前配置」,以及一处会丢数据的修复 —— 关窗时未保存的修改此前会静默消失(manual 模式丢全部未 Apply 的编辑,auto 模式丢 debounce 窗口内的最后一笔)。新增能力均向后兼容、既有 schema 无需改动,按 SemVer「新增向后兼容特性」定为 MINOR。
