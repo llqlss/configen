@@ -10,7 +10,7 @@
 # 让你复制改。
 #
 # ─────────────────── 涵盖的特性 ───────────────────
-#   * trigger = "click" / "save"            (触发时机;load 目前只解析不派发)
+#   * trigger = "click" / "save" / "load"   (触发时机)
 #   * item + label                          (click 必填:按钮挂哪个字段 / 按钮文字)
 #   * confirm + confirm_message             (危险操作二次确认)
 #   * when (state / file_exists / env_set / all / any / not)
@@ -489,9 +489,46 @@ shell = true
 #     「名字拼错」语义不同
 #   * 单次线性扫描,替换结果里恰好的 `${...}` 不会被二次替换
 
+# ─────────────────── 7. load 触发 ───────────────────
+# schema 就位后跑一次。**启动加载**与**运行时重载**都会派发:
+#   * 启动加载 —— 有 manifest 走 from_manifest_entry,没有 manifest 走 legacy 启动
+#   * 运行时重载 —— 在外部编辑器改完 schema 文件保存,重载完成后会再跑一遍
+# 典型用途:按 schema 声明的路径建目录、拉一次远端配置、预热缓存。
+#
+# 注意:legacy 模式(没有 manifest)启动时还没有 output 路径,`${output_*}` 系列
+# 会解析成空串 —— 拿 `${output_dir}` 当 `cwd` 会变成当前目录。
+
+[[groups]]
+key = "load_hooks"
+label = "7. load 触发"
+description = "schema 就位后跑一次:启动与重载各一遍"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+[[groups.items]]
+key = "cache_dir"
+label = "缓存目录:"
+type = "string"
+default = "/tmp/configen-cache"
+description = "下面的 load action 在每次 schema 就位后确保它存在"
+
+[actions.ensure_cache_dir]
+trigger = "load"
+timeout_ms = 10000
+
+# 目录已经在了就不跑 —— 每次重载都 mkdir 一遍是白费。
+[actions.ensure_cache_dir.when]
+file_missing = "/tmp/configen-cache"
+
+[[actions.ensure_cache_dir.commands]]
+command = "mkdir -p /tmp/configen-cache"
+shell = true
+
 [[groups]]
 key = "placeholders"
-label = "7. 占位符"
+label = "8. 占位符"
 description = "11 个 token;click 触发才有 item_* 三个"
 default_open = true
 collapsible = true
@@ -548,7 +585,7 @@ shell = true
 
 [[groups]]
 key = "mixed"
-label = "8. 新旧混用"
+label = "9. 新旧混用"
 description = "同一字段上,旧写法按钮排在新写法按钮之前"
 default_open = true
 collapsible = true

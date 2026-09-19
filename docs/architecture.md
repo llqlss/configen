@@ -98,9 +98,12 @@ field action button click
 谁来调它。旧写法(`[post_save]` / `[[configs.actions]]`)在 parse 阶段被归一进同一本
 注册表(`ConfigSchema::actions`),因此运行时不存在第二条路径。
 
-`TriggerSource::Load` 枚举已就位、`trigger_action` 里也已有分支,但**目前没有调用点** ——
-`trigger = "load"` 的 action 会被解析并登记,却不会执行。接线时只需在会话创建 / schema
-重载完成后调一次,不要另开调度路径。
+`TriggerSource` 有三个变体:`Click` / `Save` / `Load`,三条都在生产路径上接线 ——
+`Click` 来自字段按钮,`Save` 来自写盘成功(`poll_write_results`),`Load` 来自 schema
+就位。`Load` 有三处调用点:启动加载(`from_manifest_entry`)、legacy 启动
+(`ConfigApp::start_in_legacy_mode`)、运行时重载(`ConfigApp::poll_schema_reload_results`),
+统一调 `SchemaSession::fire_load_actions`,免得将来再加一条加载路径时漏接。加新的触发
+时机只加 `TriggerSource` 变体,不要另开调度路径。
 
 写盘按 schema 顺序生成新的 JSON object,因此 output 不会保留 schema 未声明的 key.保存失败时 dirty 状态保持不变,临时权限/磁盘或锁定问题恢复后可以继续重试.
 
