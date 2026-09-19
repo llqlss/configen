@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-09-20
+
+> 本节是 0.5.5 之后积累的未发布内容(**MINOR**)。主体是 Round 8「统一 Action 表」—— 把「按钮点击」与「保存成功」两条调用外部命令的路径收敛成一张 `[actions.<name>]` 表,并新增 `when` 条件、`retry` 重试、`env` / `cwd` / `stdin`、`parallel`、`timeout_ms` 等一批 opt-in 能力,占位符从 1 个 `output_path` 扩到 11 个。旧写法 `[post_save]` 与 `[[configs.actions]]` 完整保留为别名,既有 schema 无需修改 —— 按 SemVer「新增向后兼容特性」定为 MINOR 而非 PATCH。另含 Round 6 / 7 的重构收尾与 `trigger = "load"` 接线。
+
 ### Added
 
 - **统一 Action 表 `[actions.<name>]`** — 「调用外部脚本」的三种触发时机收敛成**同一张表**,旧的 `[post_save]` 与 `[[configs.actions]]` 完全兼容,是它的别名:
@@ -32,10 +36,7 @@
 - **删除 Round 8 已取代的平行执行实现**(共 96 行生产代码):`io::run_post_save` / `io::run_post_save_with`(自带占位符替换 / 超时解析 / `stop_on_error` / 日志落盘的第二套实现)与 `io::item_action_post_save`(运行时把 `ItemAction` 翻译成 `PostSaveConfig` 的适配函数)。测试同步迁到活路径:断言 `ActionSpec::plan` 产出的 `plan.commands`,而不是注入 mock executor。
 - **删除零读取数据**:`WriteResult.post_save`(每次自动保存都白克隆一份 `PostSaveConfig`)、`ActionPlan.action_name`(每次触发白克隆一个 `String`)、`ActionTrigger::as_str`、`ActionButton::align`(解析了但没有任何消费者 —— 按钮水平对齐是字段级 `actions_align`,egui 一行布局没法让同字段按钮各自左右分开)、`RetryPolicy::is_enabled`、`ActionSpec::to_post_save_config`。
 - **去重**:`normalize_timeout_ms` 从两份副本收敛为 `schema::normalize_timeout_ms`;`EMPTY_ENV` 从 `LazyLock<BTreeMap>` 降为 `static`(`BTreeMap::new` 是 `const fn`)。
-- 生产代码净减 ~156 行。
-
-### Refactor
-
+- **Round 8 生产代码净减 ~156 行**。
 - **Round 6 review fixes — 消除 `schema/mod.rs` god file 拆分残留的重复 / 悬空结构**:
   - **`impl_shared_style_accessors!` macro 重新引入** (`src/schema/mod.rs`):Round 6 拆分时把原本的 `impl_color_value_getter!` macro 删了,留下 `background_color` / `border_color_value` / `accent_color` / `accent_width` / `border_width_value` / `radius_value` / `padding_lr_tb` / `margin_tb` / `width_strategy` / `preset_kind` 共 10 个访问器在 `ConfigItem` (`src/schema/config_item/enums.rs`) 与 `ConfigGroup` (`src/schema/mod.rs`) 两处手写 body 1:1 重复的 20 段代码.重新引入 macro 在两个类型上同时生成,单 body 来源,改一处自动同步,杜绝 drift.零行为差异(`cargo check` + 全套测试零回归).
   - **`src/schema/defaults.rs` 抽出 `PRESET_*` / `DEFAULT_ACCENT_WIDTH` / `DEFAULT_PRESET_RADIUS` / `DEFAULT_PRESET_BORDER_WIDTH`** 共 8 个常量:之前散落在 `src/schema/mod.rs:358-372`,把 `ConfigGroup` struct 定义与描述它的 section header (`src/schema/mod.rs:342-356`) 隔开了 20 行无关内容,正是 `5868eea` 清理的反模式(section header 描述 X 但 X 不紧接着定义).抽出后 section header 与 struct 直接相邻,常量有独立模块可审计,`schema/mod.rs` 通过 `pub use defaults::*;` 保持 `crate::schema::DEFAULT_ACCENT_WIDTH` 等顶层路径不变,下游零影响.

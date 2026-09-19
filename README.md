@@ -993,7 +993,7 @@ size = 18                  # 缺省主题字号(px)
 
 ## 字段命令按钮 (`actions`)
 
-> **别名写法**:本节描述的 `configs[].actions` 是 v0.6.0 之前的写法,等价于 [`[actions.<name>] trigger = "click"`](#统一-action-表-actions) + `item`.两种写法可以混用,行为完全一致;新 schema 建议用统一表(能多用 `env` / `cwd` / `retry` / `when` 等能力).
+> **别名写法**:本节描述的 `configs[].actions` 是 v{{VERSION}} 之前的写法,等价于 [`[actions.<name>] trigger = "click"`](#统一-action-表-actions) + `item`.两种写法可以混用,行为完全一致;新 schema 建议用统一表(能多用 `env` / `cwd` / `retry` / `when` 等能力).
 
 `configs[].actions` 在每个字段控件的右侧追加可点击的命令按钮.点击按钮会先保存当前配置,然后在后台线程执行该按钮的 `commands`,失败反馈复用 `post_save` 的 toast / 状态栏红点 / 错误历史窗口.
 
@@ -1081,7 +1081,7 @@ size = 18                  # 缺省主题字号(px)
 
 ## `post_save`
 
-> **别名写法**:`[post_save]` 是 v0.6.0 之前的写法,等价于 [`[actions.<name>] trigger = "save"`](#统一-action-表-actions)(旧写法固定使用 `post_save` 这个名字,因此日志来源标签逐字保持 `post_save`).两种写法可以混用,行为完全一致.
+> **别名写法**:`[post_save]` 是 v{{VERSION}} 之前的写法,等价于 [`[actions.<name>] trigger = "save"`](#统一-action-表-actions)(旧写法固定使用 `post_save` 这个名字,因此日志来源标签逐字保持 `post_save`).两种写法可以混用,行为完全一致.
 
 `post_save` 在 output 文件保存成功后执行外部命令.命令运行在后台线程,不会阻塞界面.命令失败不会回滚已经写入的配置文件,因此 output 始终代表用户已确认的配置状态.
 

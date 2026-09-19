@@ -318,7 +318,7 @@ default = false
 - 老版本(无 `section_order`)会把 `enable_experimental` 渲染在
   `experimental_block` group **之前**(因为顶层 `configs` 永远在 groups
   之前渲染),阅读顺序与文件顺序相反.
-- v0.6.0 起,渲染顺序与文件顺序对齐:整组在前、父开关在后,与"父→子"
+- v{{VERSION}} 起,渲染顺序与文件顺序对齐:整组在前、父开关在后,与"父→子"
   的视觉顺序一致.
 
 **TOML**:天然顺序保留(`toml` crate 的 `[[a]]` 数组 + `preserve_order`
@@ -1960,7 +1960,7 @@ state 中各 item 的值与 group 是否显示无关,output 仍写入全部 item
 - 建议提示文本明确说明操作后果，而不只是重复询问“是否确认”。
 - 同一帧产生的多条确认请求使用独立窗口 ID，不会因 action 同名而冲突。
 
-**等价的新写法**（[统一 Action 表](../README.md#统一-action-表-actions)，v0.6.0 起）：
+**等价的新写法**（[统一 Action 表](../README.md#统一-action-表-actions)，v{{VERSION}} 起）：
 
 ```toml
 [actions.reset]
@@ -2086,7 +2086,7 @@ shell = true
   `blocking_color` / `blocking_size` 自定义(背景 / 文字颜色支持 hex 或命名色,
   字号单位为 px);全部缺省时保持默认外观,向后兼容.
 
-**等价的新写法**（[统一 Action 表](../README.md#统一-action-表-actions)，v0.6.0 起）：
+**等价的新写法**（[统一 Action 表](../README.md#统一-action-表-actions)，v{{VERSION}} 起）：
 `blocking` 从 5 个平铺字段变成一个**子表**，子表**存在即生效**（不需要 `blocking = true`）：
 
 ```toml
