@@ -1,8 +1,8 @@
 use std::fs;
 
 use configen::io::{
-    SchemaSource, load_schema_for, load_schema_with_warning_from, read_output, write_output,
-    write_output_from_cfg,
+    SchemaSource, load_schema_for, load_schema_with_warning_from, read_output, render_output_json,
+    write_output, write_output_from_cfg,
 };
 use configen::schema::{
     ConfigSchema, OutputConfig, OutputFormat, SaveMode, SchemaLoadWarningKind, default_schema,
@@ -2707,4 +2707,45 @@ fn serial_false_command_still_runs_concurrently_as_before() {
         elapsed,
         max_parallel
     );
+}
+
+// ============================================================================
+// render_output_json:剪贴板复制与写盘必须共用同一份渲染
+// ============================================================================
+
+/// 复制到剪贴板的文本必须与写进文件的内容逐字一致.
+///
+/// 抽 `render_output_json` 就是为了让这两条路共用一份实现 —— 这条测试锁住它们不会
+/// 各自漂移.(在此之前只有 `write_output_json` 一个消费者,「复制配置」这个需求
+/// 本来会逼出第二份渲染代码.)
+#[test]
+fn render_output_json_matches_written_file() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("out.json");
+    let schema = parse_schema(
+        r#"{"configs":[
+            {"key":"k","label":"K","type":"boolean","default":false},
+            {"key":"server.host","label":"主机","type":"string","default":"localhost"}
+        ]}"#,
+    );
+    let mut state = AppState::from_schema(&schema);
+    state.set("k", serde_json::json!(true));
+
+    let rendered = render_output_json(&schema, &state).expect("渲染不应失败");
+    write_output(&path, &schema, &state, true, OutputFormat::Json).unwrap();
+    let written = std::fs::read_to_string(&path).unwrap();
+
+    assert_eq!(rendered, written, "剪贴板内容与文件内容必须一致");
+}
+
+/// 点号路径要展开成嵌套对象,与 output 文件的形状一致.
+#[test]
+fn render_output_json_expands_dotted_keys() {
+    let schema = parse_schema(
+        r#"{"configs":[{"key":"server.host","label":"主机","type":"string","default":"localhost"}]}"#,
+    );
+    let state = AppState::from_schema(&schema);
+    let rendered = render_output_json(&schema, &state).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+    assert_eq!(v["server"]["host"], serde_json::json!("localhost"));
 }

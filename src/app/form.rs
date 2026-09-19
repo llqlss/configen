@@ -114,6 +114,34 @@ impl ConfigApp {
             });
         }
 
+        // 搜索条(仅 Cmd/Ctrl+F 激活时显示).放在 ScrollArea 之外,滚动时不跟着走.
+        if self.search_query.is_some() {
+            let mut close_search = false;
+            ui.horizontal(|ui| {
+                ui.label("搜索:");
+                if let Some(q) = self.search_query.as_mut() {
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(q)
+                            .hint_text("字段名或 key")
+                            .desired_width(220.0),
+                    );
+                    if self.search_focus_pending {
+                        resp.request_focus();
+                        self.search_focus_pending = false;
+                    }
+                }
+                if ui.button("✕").clicked() {
+                    close_search = true;
+                }
+            });
+            if close_search {
+                self.search_query = None;
+            }
+        }
+        // 快照搜索词:下面 `s_ref` 要对 session 取 mut borrow,不能同时持有
+        // `self.search_query` 的借用.
+        let search: Option<String> = self.search_query.clone();
+
         // 配置项区:再次拿 mut borrow,在 callback 内调用 ui.
         // 直接 iter configs.items(),无需先 collect 到 Vec(原版 collect 是为绕过
         // render_item callback 持有 mut borrow 时再次 self.sessions.get_mut 的假冲突,
@@ -126,10 +154,19 @@ impl ConfigApp {
         //      出现过的 key 不再单独渲染,避免重复.
         egui::ScrollArea::vertical().show(ui, |ui| {
             let s_ref: &mut SchemaSession = self.sessions.get_mut(&id).expect("checked above");
+            // 搜索过滤:算一次命中的 key 集合,渲染时只做 contains 查询.
+            let filter = search
+                .as_deref()
+                .and_then(|q| crate::schema::SearchFilter::build(&s_ref.schema, q));
+            let item_ok = |key: &str| filter.as_ref().is_none_or(|f| f.item_ok(key));
+            let group_ok = |key: &str| filter.as_ref().is_none_or(|f| f.group_ok(key));
+            let nothing_matches = filter.as_ref().is_some_and(|f| f.is_empty());
             let total = s_ref.schema.configs.len()
                 + s_ref.schema.groups.as_ref().map(|g| g.len()).unwrap_or(0);
             if total == 0 {
                 ui.weak("暂无配置项");
+            } else if nothing_matches {
+                ui.weak("没有匹配的字段");
             } else {
                 // source-order 渲染:parse 阶段从 raw 文本扫描顶层 configs /
                 // groups 的相对出现顺序,渲染按此顺序交错.仅当 `section_order`
@@ -146,6 +183,9 @@ impl ConfigApp {
                                     info!("section_order 跳过缺失的顶层 config:key={key}");
                                     continue;
                                 };
+                                if !item_ok(&item.key) {
+                                    continue;
+                                }
                                 // 顶层 configs 中 group=Some 但 key 不在 group.items
                                 // 的项(orphan)在 source 位置渲染;同 key 已在
                                 // group.items 内的项在 parse 阶段已被 dedup,不会
@@ -173,6 +213,9 @@ impl ConfigApp {
                                     info!("section_order 跳过缺失的 group:key={key}");
                                     continue;
                                 };
+                                if !group_ok(&g.key) {
+                                    continue;
+                                }
                                 render_group(
                                     ui,
                                     &mut s_ref.state,
@@ -204,6 +247,9 @@ impl ConfigApp {
 
                     // 1) 顶层 configs 中无 group 归属的项
                     for item in s_ref.schema.configs.iter().filter(|i| i.group.is_none()) {
+                        if !item_ok(&item.key) {
+                            continue;
+                        }
                         render_item(
                             ui,
                             &mut s_ref.state,
@@ -221,6 +267,9 @@ impl ConfigApp {
                     // 2) groups(按数组顺序)
                     if let Some(groups) = s_ref.schema.groups.as_ref() {
                         for g in groups {
+                            if !group_ok(&g.key) {
+                                continue;
+                            }
                             render_group(
                                 ui,
                                 &mut s_ref.state,
@@ -245,6 +294,9 @@ impl ConfigApp {
                         .filter(|i| !grouped_keys.contains(i.key.as_str()))
                         .collect();
                     for item in orphan_grouped {
+                        if !item_ok(&item.key) {
+                            continue;
+                        }
                         // 用一个"无容器"的标记渲染(调用方不会复用 orphan 的样式,但
                         // item 自身的 preset/style 仍生效).
                         render_item(

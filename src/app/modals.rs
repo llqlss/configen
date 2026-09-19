@@ -151,13 +151,19 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
                 };
                 row(ui, &format!("{cmd} + Z"), "撤销");
                 row(ui, &format!("{cmd} + Shift + Z"), "重做");
+                row(ui, &format!("{cmd} + Shift + R"), "重置全部为默认");
+                if app.is_manual_mode() {
+                    row(
+                        ui,
+                        &format!("{cmd} + S"),
+                        "应用未保存的修改(等同 Apply 按钮)",
+                    );
+                }
+                row(ui, "?", "打开 / 关闭本帮助");
+                row(ui, &format!("{cmd} + F"), "搜索字段(再按一次回到搜索框)");
                 row(ui, "Esc", "关闭此弹窗(或 schema / manifest 加载告警弹窗)");
                 ui.add_space(4.0);
                 row(ui, "右键控件", "重置该字段为默认");
-                row(ui, &format!("{cmd} + Shift + R"), "重置全部为默认");
-                if app.is_manual_mode() {
-                    row(ui, "Apply ", "应用未保存的修改");
-                }
                 row(
                     ui,
                     "File → Open",
@@ -368,6 +374,61 @@ pub fn render_remove_schema_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
         if i < app.pending_schema_removals.len() {
             app.pending_schema_removals.remove(i);
         }
+    }
+}
+
+/// 关窗确认:有未保存的修改时,关闭前问一次.
+///
+/// 走到这里说明 auto 模式的尾巴已经由 `ConfigApp::handle_close_request` 同步落盘了;
+/// 剩下的是 manual 模式没 Apply 的修改,或最近一次写盘失败留下的数据 —— 都不能
+/// 替用户决定丢不丢.
+pub fn render_close_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
+    if !app.pending_close_confirm {
+        return;
+    }
+    let count = app
+        .sessions
+        .values()
+        .filter(|s| s.has_unsaved_changes() || s.last_save_error.is_some())
+        .count();
+    let manual = app.is_manual_mode();
+
+    let mut discard = false;
+    let mut cancel = false;
+    egui::Window::new("有未保存的修改")
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.vertical(|ui| {
+                ui.add_space(8.0);
+                ui.label(format!(
+                    "{count} 个配置文件还有未保存的修改,直接关闭会丢掉它们."
+                ));
+                if manual {
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new("当前是 manual 模式,点 Apply 才会写盘.").weak());
+                }
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui.button("返回").clicked() {
+                        cancel = true;
+                    }
+                    if ui.button("丢弃并退出").clicked() {
+                        discard = true;
+                    }
+                });
+            });
+        });
+
+    if discard {
+        app.pending_close_confirm = false;
+        // 置位后 handle_close_request 会直接放行 —— 否则我们刚发出的 Close 命令
+        // 会在下一帧又被自己取消掉.
+        app.close_confirmed = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    } else if cancel {
+        app.pending_close_confirm = false;
     }
 }
 
