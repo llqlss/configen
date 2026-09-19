@@ -42,13 +42,14 @@ pub fn write_output_from_cfg(
     write_output(&cfg.path, schema, state, cfg.create_parents, cfg.format)
 }
 
-/// JSON 输出 — 历史行为:从 state 全量重建 JSON object,缩进 2 空格.
-/// 不读取已有文件;不保留注释(用户手写注释会被此次写盘覆盖).
-fn write_output_json(
-    path: &Path,
-    schema: &ConfigSchema,
-    state: &AppState,
-) -> Result<(), OutputWriteError> {
+/// 把当前 state 渲染成 output JSON 文本(不写盘).
+///
+/// 与写盘拆开是为了让「复制当前配置到剪贴板」复用同一段渲染 —— 否则贴出来的
+/// 结构与文件里那份会各写一套,迟早对不上.
+///
+/// 错误用 `String` 而非 [`OutputWriteError`]:后者要求带文件路径,而渲染阶段还没有
+/// 路径,调用方拿到 detail 后自己补.
+pub fn render_output_json(schema: &ConfigSchema, state: &AppState) -> Result<String, String> {
     // 预分配与 schema 等大的容量,避免 Map 在 insert 时多次 rehash.
     // key 中的 '.' 表示 JSON 层级分隔符:server.host → {server:{host:...}}.
     let pairs = state.ordered_pairs(schema);
@@ -61,15 +62,25 @@ fn write_output_json(
         }
         crate::schema::insert_at_path(&mut obj, &segments, v.clone());
     }
+    let mut body = serde_json::to_string_pretty(&serde_json::Value::Object(obj))
+        .map_err(|e| format!("序列化 output JSON 失败: {e}"))?;
     // JSON 末尾追加换行,与历史行为一致(原 write_output_json 含一个 `\n` 附加).
-    let mut body = serde_json::to_vec_pretty(&serde_json::Value::Object(obj)).map_err(|e| {
-        OutputWriteError::Parse {
-            path: path.to_path_buf(),
-            detail: format!("序列化 output JSON 失败: {e}"),
-        }
+    body.push('\n');
+    Ok(body)
+}
+
+/// JSON 输出 — 历史行为:从 state 全量重建 JSON object,缩进 2 空格.
+/// 不读取已有文件;不保留注释(用户手写注释会被此次写盘覆盖).
+fn write_output_json(
+    path: &Path,
+    schema: &ConfigSchema,
+    state: &AppState,
+) -> Result<(), OutputWriteError> {
+    let body = render_output_json(schema, state).map_err(|detail| OutputWriteError::Parse {
+        path: path.to_path_buf(),
+        detail,
     })?;
-    body.push(b'\n');
-    write_atomic(path, &body)
+    write_atomic(path, body.as_bytes())
 }
 
 /// output 文件写盘错误.Phase 2 引入 TOML 写盘后统一返回.

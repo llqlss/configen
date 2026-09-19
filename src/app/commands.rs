@@ -49,6 +49,26 @@ impl ConfigApp {
         }
         false
     }
+    /// 把当前激活 session 的配置复制成 JSON 到剪贴板.
+    ///
+    /// 走 output 的渲染逻辑而不是扁平 state —— 贴出来要和文件里那份结构一致,
+    /// 用户报问题、跟别人对比配置时才能直接用.
+    ///
+    /// 固定 JSON,不跟随 `output.format`:TOML 用户想贴给别人的通常也是 JSON.
+    pub fn copy_config_json(&mut self, ctx: &eframe::egui::Context) {
+        let rendered = match self.active_or_legacy_session() {
+            Some(s) => crate::io::render_output_json(&s.schema, &s.state),
+            None => Err("没有打开的 schema".to_string()),
+        };
+        match rendered {
+            Ok(text) => {
+                ctx.copy_text(text);
+                notifications::show_toast(self, "已复制当前配置到剪贴板", ToastKind::Success);
+            }
+            Err(detail) => notifications::show_toast_error(self, detail),
+        }
+    }
+
     pub fn write_debounce(&self) -> Duration {
         self.active_or_legacy_session()
             .map(|s| s.write_debounce())

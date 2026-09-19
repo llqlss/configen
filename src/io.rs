@@ -25,7 +25,9 @@ pub use manifest::{
     load_manifest_with_warning, locate_legacy_schema, locate_legacy_schema_from,
     manifest_paths_from, save_manifest,
 };
-pub use output::{OutputWriteError, read_output, write_output, write_output_from_cfg};
+pub use output::{
+    OutputWriteError, read_output, render_output_json, write_output, write_output_from_cfg,
+};
 
 /// 值得弹窗打断用户的 parse 期告警种类.
 ///

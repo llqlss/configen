@@ -76,6 +76,10 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 ui.close();
             }
             ui.separator();
+            if ui.button("复制当前配置 (JSON)").clicked() {
+                app.copy_config_json(ui.ctx());
+                ui.close();
+            }
             if ui.button("重置全部为默认").clicked() {
                 if let Some(s) = app.active_or_legacy_session_mut() {
                     s.state.reset(&s.schema);
