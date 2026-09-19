@@ -208,7 +208,7 @@ impl ConfigApp {
         session.schema_load_warning = schema_load_warning;
         // legacy 启动同样要跑 `trigger = "load"`:这条路不经过
         // `from_manifest_entry`,漏接的话用户有没有 manifest 会拿到两种行为。
-        // legacy 模式启动期不写盘,所以这里没有 flush 需要错开。
+        // 启动期首次写盘在本函数末尾,晚于此处 —— load action 先跑、首次写盘后跑。
         session.fire_load_actions();
         timings.state_init = t_state_start.elapsed();
         let t_struct_start = Instant::now();
@@ -267,6 +267,7 @@ impl ConfigApp {
             .as_ref()
             .and_then(|w| w.position);
         // first_flush:legacy + auto 模式 + output 已配置 → 启动期立即写盘.
+        // 内置 schema 不会走到这里:它的 `dirty_at_start` 是 false,见 `new_with_state`.
         let t_flush_start = Instant::now();
         if let Some(s) = app.sessions.get_mut(LEGACY_SCHEMA_ID)
             && s.dirty

@@ -1076,14 +1076,17 @@ pub fn default_schema() -> ConfigSchema {
                 x: None,
                 y: None,
             }),
-            output: Some(OutputConfig {
+            // 经 `validate_output` 而非直接构造:它内部做 `expand_tilde`.
+            // 直接构造会让 `~/.config/...` 保持字面量,而 `io::write_output` 的
+            // `create_dir_all` 不认 `~`,会在进程 cwd 下建出一个字面 `~` 目录.
+            output: validate_output(Some(OutputConfig {
                 path: PathBuf::from("~/.config/configen/example-output.json"),
                 create_parents: true,
                 save_mode: SaveMode::Auto,
                 auto_save_interval_ms: Some(200),
                 reload_policy: ReloadPolicy::None,
                 format: OutputFormat::Json,
-            }),
+            })),
             theme: Some("light".to_string()),
             font: None,
             ui: None,
