@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-09-20
+
+> 本节主题是「分发给别人之前补上的四项缺口」(**MINOR**):CLI 旗标与 `--validate` 只校验模式、找不到 schema 时的明确告知、`?` 帮助快捷键、`pattern` 真正生效。另含一处行为反转 —— 「找不到 schema」从静默回退改为弹窗 + 常驻提示。全部为新增能力或既有 bug 修复,既有 schema 无需任何改动,按 SemVer「新增向后兼容特性」定为 MINOR。
+
 ### Added
 
 - **CLI 旗标 `--schema` / `--manifest` / `--output`** — 此前 `main.rs` 只认 `args[1]` 的 `-v` / `-h`,其余参数一律 `exit(2)`,指定 schema 只能靠环境变量:Windows 快捷方式、多套配置并存、脚本启动都很别扭。实现在新增的 `src/cli.rs`(`parse_args` 是纯函数,不读环境、不做 IO)。
