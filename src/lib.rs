@@ -1,4 +1,5 @@
 pub mod app;
+pub mod cli;
 pub mod fonts;
 pub mod info;
 pub mod io;

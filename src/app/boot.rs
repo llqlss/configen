@@ -2,9 +2,12 @@ use super::{
     AppState, ConfigApp, IndexMap, IndexSet, LEGACY_SCHEMA_ID, SchemaSession, SchemaSource,
     UndoStack, default_write_debounce,
 };
+use crate::cli::StartupOptions;
 use crate::fonts::FontLoader;
 use crate::info;
-use crate::io::{PostSaveSummary, load_manifest_with_warning, load_schema_with_warning};
+use crate::io::{
+    PostSaveSummary, load_manifest_from, load_manifest_with_warning, load_schema_with_warning,
+};
 use crate::schema::{
     Manifest, ManifestError, compute_group_views, compute_item_views, theme_is_dark,
 };
@@ -19,6 +22,18 @@ impl ConfigApp {
     /// 2. manifest 不存在 → legacy 模式:沿用老的 4 级回退查找 schema.json.
     /// 3. manifest 损坏 → legacy 模式 + 弹告警(让用户修复后再次启动).
     pub fn new() -> Self {
+        Self::new_with(StartupOptions::default())
+    }
+
+    /// 带启动选项的构造入口(CLI 旗标走这里).
+    ///
+    /// `--schema` / `--output` 会**强制 legacy 单 schema 模式**:显式旗标必须权威,
+    /// 否则 cwd 里存在 manifest.json 时 `--schema` 会被静默盖掉,用户看到的是
+    /// 「我传了参数却没生效」.
+    ///
+    /// 注意这与 `CONFIGEN_SCHEMA` 环境变量的语义不同 —— 后者保留旧的「不强制」
+    /// 行为以零回归,只在没有 manifest 时才生效.
+    pub fn new_with(opts: StartupOptions) -> Self {
         let t_total_start = Instant::now();
         let mut timings = StartupTimings::default();
 
@@ -26,7 +41,17 @@ impl ConfigApp {
         // 耗时主要来自磁盘 IO + JSON 解析,5kB schema 通常 < 5ms 但首次冷启动可达 50ms+.
         // 必须先拿到 manifest 才能确定用户字体配置(`manifest.font` 或首个 schema.font).
         let t_schema_start = Instant::now();
-        let (manifest_opt, manifest_warning, loaded_path) = load_manifest_with_warning();
+        let force_legacy = opts.schema.is_some() || opts.output.is_some();
+        let (manifest_opt, manifest_warning, loaded_path) = if force_legacy {
+            (None, None, None)
+        } else {
+            match opts.manifest.as_ref() {
+                // 显式 manifest:直接用它,不做 4 级发现.
+                // `load_manifest_from` 内部会 expand_tilde,所以 `--manifest ~/x.json` 可用.
+                Some(p) => load_manifest_from(std::slice::from_ref(p)),
+                None => load_manifest_with_warning(),
+            }
+        };
         if let Some(w) = &manifest_warning {
             info!("[启动告警] manifest: {}", w.short());
         }
@@ -51,7 +76,7 @@ impl ConfigApp {
             let loaded = loaded_path.expect("manifest 加载成功时必有路径");
             Self::start_with_manifest(manifest, manifest_warning, loaded, cjk_loader, &mut timings)
         } else {
-            Self::start_in_legacy_mode(manifest_warning, cjk_loader, &mut timings)
+            Self::start_in_legacy_mode(manifest_warning, cjk_loader, &mut timings, &opts)
         };
         // legacy 模式下首 schema 在 start_in_legacy_mode 内部加载,
         // 如果还没解析到 user_font(manifest 不存在 + legacy),这里补一次.
@@ -190,10 +215,23 @@ impl ConfigApp {
         manifest_warning: Option<ManifestError>,
         cjk_loader: FontLoader,
         timings: &mut StartupTimings,
+        opts: &StartupOptions,
     ) -> Self {
         // state_init 涵盖 schema 应用 → AppState → theme 判断 / mtime 检查 / channel 创建.
         let t_state_start = Instant::now();
-        let (schema, source, schema_load_warning) = load_schema_with_warning();
+        let (mut schema, source, schema_load_warning) = match opts.schema.as_ref() {
+            // 显式路径用 `load_schema_for`,不走 4 级回退.
+            //
+            // 不能用 `load_schema_with_warning_from(Some(p), ..)`:那个入口把显式路径
+            // 当成 env override 的一种,找不到时会继续回退 cwd / exe / home ——
+            // 对环境变量是向后兼容,对显式 CLI 旗标是错的(用户打错路径却启动成功,
+            // 于是又一次「我在编辑什么?」).
+            Some(p) => crate::io::load_schema_for(p),
+            None => load_schema_with_warning(),
+        };
+        if let Some(out) = opts.output.as_ref() {
+            crate::cli::apply_output_override(&mut schema, out);
+        }
         // legacy 模式:self.manifest 是 Manifest::empty() (theme/title/repaint 均为 None),
         // 等价于 helper 不干预,这里直接走 schema 即可.
         let dark_theme = theme_is_dark(&schema);
