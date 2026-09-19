@@ -93,19 +93,48 @@ cargo run
 
 ### Schema 找不到 / 解析失败时的行为
 
-Configen 把"找不到 schema"和"找到但读不出来"区别对待,UI 上能直观看到:
+Configen 把「找不到 schema」和「找到但读不出来」区别对待,UI 上能直观看到:
 
-- **4 个位置全部没有 `schema.json`** — 启动走静默回退,使用内置默认 schema(里面带 5 个示例配置项),不弹任何告警.
+- **4 个位置全部没有 `schema.json` / `schema.toml`** — 弹出告警说明「未找到 schema 文件」并列出查找过的目录;关掉弹窗后,面板顶部仍有常驻警示条.程序用内置示例 schema 继续运行(里面带 5 个示例配置项),但**启动时不会写盘** —— 内置示例没有「你的输出路径」可写.
 - **找到 `schema.json` 但读盘失败(权限/IO)** — 状态栏右上的告警弹窗列出错误详情,程序用内置默认配置继续运行,用户修复后下次启动即可恢复.
 - **读出来了但 JSON 解析失败 / 关键字段缺失** — 同上弹告警,程序用内置默认配置继续运行.非法项会被静默丢弃,合法项继续加载.
 
 无论哪种情况,程序都不会因为 schema 问题拒绝启动.
 
+> 「找不到」为什么要弹告警:拿到分发包的人第一次启动时,看到的是一个功能完好的界面.
+> 不提示的话他会以为自己编辑的就是自己的配置,而实际上改的是一个内置示例,也不知道
+> 该把 `schema.json` 放到哪去.
+
+### 命令行选项
+
+| 选项 | 作用 |
+|---|---|
+| `-v` / `--version` | 打印版本号后退出 |
+| `-h` / `--help` | 打印帮助后退出 |
+| `--schema <路径>` | 指定 schema 文件(JSON / TOML) |
+| `--manifest <路径>` | 指定 manifest 文件 |
+| `--output <路径>` | 覆盖 schema 里写的 output 路径,格式由扩展名决定 |
+| `--validate <路径>` | 只校验 schema,不开窗口 |
+
+`--validate` 的退出码:`0` 通过 / `1` schema 非法 / `2` 读不到文件.适合放进 CI:
+
+```bash
+configen --validate my-schema.json || exit 1
+```
+
+它会报出运行时**会静默丢掉或改掉**的东西 —— 非法配置项、路径冲突、被归一化的
+`window` / `output` / `post_save`,以及写错的正则.这些在 GUI 里不会打扰你.
+
+**`--schema` / `--output` 会强制走 legacy 单 schema 模式并忽略 manifest** —— 显式旗标
+必须权威,否则工作目录里存在 `manifest.json` 时 `--schema` 会被静默忽略.`CONFIGEN_SCHEMA`
+环境变量没有这个强制语义(manifest 仍然优先),这是为向后兼容保留的差异.
+
 ### 环境变量
 
 | 变量 | 作用 |
 |---|---|
-| `CONFIGEN_SCHEMA` | 指定 schema 文件路径(legacy 单 schema 模式专用) |
+| `CONFIGEN_SCHEMA` | 指定 schema 文件路径(manifest 不存在时生效) |
+| `CONFIGEN_MANIFEST` | 指定 manifest 文件路径(最高优先级) |
 | `CONFIGEN_QUIET=1` | 隐藏启动诊断日志 |
 
 ## 多 Schema 管理（manifest 模式）
@@ -542,7 +571,17 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 | 范围与格式(number / integer / string) ||||
 | `min` / `max` / `step` | number / number / number | 否 | 数字字段 clamp 范围 + 步长 |
 | `placeholder` | string | 否 | string 字段灰色 hint_text(聚焦时消失) |
-| `pattern` | string | 否 | string 字段格式提示(显示在 description 旁) |
+| `pattern` | string | 否 | string 字段的正则校验(**子串匹配**);不匹配时字段下方标红,只提示、不阻断保存 |
+
+`pattern` 是一个正则,加载时编译一次.有几点要注意:
+
+- **匹配是子串匹配**,与 `Regex::is_match` 一致.要整串匹配请自己写 `^...$` ——
+  否则 `\d+` 会放过 `a1b`.
+- **不匹配不阻断保存**:项目对非法值的统一契约是「提示但不阻断」(`min`/`max` 只夹紧、
+  `theme` 非法回退浅色、`window` 非法回退默认).想阻止落盘请在 action 里自己加校验脚本.
+- 正则本身写错(如 `((`)会让**该配置项被丢弃**并记入日志,与 `min`/`max` 非法的处理
+  一致;`--validate` 能直接报出来.
+- 提示文本显示为 `正则: <pattern>`,与 `description` 一起出现在字段下方.
 
 鼠标悬停 label 会显示字段 key(或自定义 `tooltip`).字段值不同于 default 时,右键控件可选择"重置为默认".
 
@@ -1285,7 +1324,9 @@ egui 默认只在收到输入事件时才重绘.但有些 UI(状态栏时钟、�
 | `Cmd/Ctrl+Z` | 撤销 |
 | `Cmd/Ctrl+Shift+Z` | 重做 |
 | `Cmd/Ctrl+Shift+R` | 全部重置为默认 |
-| `Cmd/Ctrl+Enter` | manual 模式立即 Apply |
+| `Cmd/Ctrl+S` | manual 模式立即 Apply |
+| `Cmd/Ctrl+Enter` | manual 模式立即 Apply(旧写法,仍支持) |
+| `?` | 打开 / 关闭帮助(焦点在输入框里时不触发,以免打问号弹出帮助) |
 | `ESC` | 关闭最上层错误 / 帮助窗口 |
 
 每个字段最多保留 50 步撤销记录.每一步只保存发生变化的字段,因此内存开销不会随 schema 字段总数成倍增长.
