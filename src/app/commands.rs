@@ -14,6 +14,41 @@ impl ConfigApp {
             .map(|s| s.is_manual_mode())
             .unwrap_or(false)
     }
+
+    /// 窗口关闭请求的处理.
+    ///
+    /// 返回 `true` = 已取消本次关闭(需要用户先确认,确认框见
+    /// `modals::render_close_confirm`).
+    ///
+    /// auto 模式的未保存修改直接同步落盘 —— 它们本来就该写,只是 debounce 还没到,
+    /// 不是用户的选择.manual 模式的未应用修改不能替用户决定,退回确认框.
+    ///
+    /// 已知边界:同步写盘会走 `do_write` 的完整路径,因此也会触发一次 `save` 触发的
+    /// action(外部脚本).而关窗意味着进程即将退出,那个后台脚本不一定跑得完.
+    /// 没在这里特殊处理 —— 「写盘就触发 save action」是一致语义,为关窗开例外反而
+    /// 更难解释.
+    pub fn handle_close_request(&mut self) -> bool {
+        if self.close_confirmed {
+            return false;
+        }
+        // auto 模式:把 debounce 还没到的那点尾巴补上.
+        for s in self.sessions.values_mut() {
+            if s.dirty && !s.is_manual_mode() && s.output_path.is_some() {
+                s.force_flush_now();
+            }
+        }
+        // 仍未落盘的一律拦下来.`last_save_error` 遗留也算 —— 那表示最近一次写盘失败,
+        // 数据只在内存里.
+        let unsaved = self
+            .sessions
+            .values()
+            .any(|s| s.has_unsaved_changes() || s.last_save_error.is_some());
+        if unsaved {
+            self.pending_close_confirm = true;
+            return true;
+        }
+        false
+    }
     pub fn write_debounce(&self) -> Duration {
         self.active_or_legacy_session()
             .map(|s| s.write_debounce())

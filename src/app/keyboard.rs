@@ -26,7 +26,11 @@ pub(crate) fn should_toggle_help(
 pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
     // Esc 关闭最上层临时 UI.
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-        if app.show_post_save_errors_window {
+        // 关窗确认框放最前:它是用户点关闭那一下才出现的,比其余模态都"新",
+        // 而且 Esc 在这里的语义最明确 —— 取消退出.
+        if app.pending_close_confirm {
+            app.pending_close_confirm = false;
+        } else if app.show_post_save_errors_window {
             app.show_post_save_errors_window = false;
         } else if let Some(t) = &app.toast {
             if t.persistent {

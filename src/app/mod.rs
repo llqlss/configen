@@ -219,6 +219,13 @@ pub struct ConfigApp {
     pub post_save_errors: std::collections::VecDeque<PostSaveError>,
     /// 错误历史窗口是否打开
     pub show_post_save_errors_window: bool,
+    /// 关窗确认框是否开着.有「未应用的修改」时,关闭请求先退到这里.
+    pub pending_close_confirm: bool,
+    /// 用户已在关窗确认框里选了「丢弃并退出」.
+    ///
+    /// 必须与 `pending_close_confirm` 分开:否则发出 `ViewportCommand::Close` 之后,
+    /// 下一帧的 `close_requested` 会重新触发检查、又把这次关闭取消掉.
+    pub close_confirmed: bool,
     /// 任意 session 有尚未消化完的后台任务在飞.
     pub any_post_save_pending: bool,
     /// 上一次要求 eframe 设置过的窗口尺寸(初始窗口由 main.rs 给,这里视为 None 不发命令).

@@ -33,6 +33,13 @@ impl eframe::App for ConfigApp {
         // 注意要在 viewport cmd 消费之后,因为 startup_window_preset 走自己的入队路径.
         self.apply_startup_window_position(ui.ctx());
 
+        // 关窗请求:auto 模式的未保存修改先同步落盘,manual 模式的未应用修改退回确认框.
+        // 放在渲染循环之前,确认框才来得及在同一帧画出来.
+        if ui.ctx().input(|i| i.viewport().close_requested()) && self.handle_close_request() {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+
         keyboard::handle_keyboard_input(self, ui.ctx());
         self.apply_theme(ui.ctx());
         // 消化 spawn 在后台的写盘 / schema reload 结果(同步极快,只做 try_recv).
@@ -145,6 +152,10 @@ impl eframe::App for ConfigApp {
         // ROUND-3a UX-1:从 manifest 移除 schema 时的脏数据二次确认
         if !self.pending_schema_removals.is_empty() {
             modals::render_remove_schema_confirm(self, ui.ctx());
+        }
+        // 关窗时的未保存修改二次确认
+        if self.pending_close_confirm {
+            modals::render_close_confirm(self, ui.ctx());
         }
 
         // schema 加载告警弹窗(任意 session 失败 → 弹一次)
