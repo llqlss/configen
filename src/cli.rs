@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use crate::io::ConfigenFormat;
 use crate::schema::{
     ConfigItem, ConfigSchema, OutputConfig, OutputFormat, ReloadPolicy, SaveMode,
-    validate_config_paths, validate_item, validate_output, validate_post_save,
+    validate_action_book, validate_actions, validate_config_paths, validate_item, validate_output,
     validate_repaint_interval, validate_window,
 };
 
@@ -219,34 +219,81 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
         }
     }
 
-    // 归一化差异:validate_* 家族对非法值是静默修正的,这里用「修正结果 ≠ 原值」
-    // 把被悄悄改掉的地方报成 warning —— 不必新写任何校验逻辑.
-    if let Some(w) = schema.window
-        && validate_window(Some(w)) != w
-    {
+    // ---- 归一化差异检测 ----
+    //
+    // 口径:**只报「用户写的东西被丢掉了」,不报「没写的字段被填上默认值」**.
+    //
+    // 后者用「归一化前后整体是否相等」来判断会全军覆没:`validate_output` 会把
+    // `auto_save_interval_ms: None` 填成默认、`validate_actions` 会给每条 action
+    // 补 `timeout_ms`……于是每个正常 schema 都报一堆警告.警告一旦变成噪音,
+    // 作者就会彻底无视它,那比不报更糟.
+
+    // output.path 为空 → 整段 output 被忽略.这是真的失效,报 error.
+    if schema.output.is_some() && validate_output(schema.output.clone()).is_none() {
         report
-            .warnings
-            .push("window 有非法值,运行时会回退默认".to_string());
+            .errors
+            .push("output.path 为空,整段 output 配置会被忽略".to_string());
     }
-    if validate_output(schema.output.clone()) != schema.output {
-        report
-            .warnings
-            .push("output 有非法值,运行时会回退默认".to_string());
-    }
-    if validate_post_save(schema.post_save.clone()) != schema.post_save {
-        report
-            .warnings
-            .push("post_save 有非法值,运行时会回退默认".to_string());
-    }
+
+    // repaint_interval_ms 越界 → 被禁用.只有越界才会变,整体比较无假阳性.
     if validate_repaint_interval(schema.repaint_interval_ms) != schema.repaint_interval_ms {
         report
             .warnings
             .push("repaint_interval_ms 越界,运行时会禁用固定重绘".to_string());
     }
+
+    // window 的字段都是具体值(没有需要填充的 Option),越界才会被 clamp 回默认.
+    if let Some(w) = schema.window
+        && validate_window(Some(w)) != w
+    {
+        report
+            .warnings
+            .push("window 有越界值,运行时会回退默认".to_string());
+    }
+
+    // actions 表:只比对**条目数** —— 条目被丢弃(空 label / 空命令)是真问题,
+    // timeout 兜底填默认不是.
+    if let Some(book) = &schema.actions {
+        let after = validate_action_book(schema.actions.clone())
+            .map(|b| b.0.len())
+            .unwrap_or(0);
+        if after < book.0.len() {
+            report.warnings.push(format!(
+                "actions 表里有 {} 条被丢弃(空 label / 空命令)",
+                book.0.len() - after
+            ));
+        }
+    }
+    for item in &schema.configs {
+        let before = item.actions.as_ref().map(|a| a.len()).unwrap_or(0);
+        if before == 0 {
+            continue;
+        }
+        let after = validate_actions(item.actions.clone())
+            .map(|a| a.len())
+            .unwrap_or(0);
+        if after < before {
+            report.warnings.push(format!(
+                "配置项 {:?} 有 {} 条 action 被丢弃(空 label / 空命令)",
+                item.key,
+                before - after
+            ));
+        }
+    }
     if let Some(o) = &schema.output
         && let Some(msg) = crate::schema::output_format_path_warning(o)
     {
         report.warnings.push(msg);
+    }
+
+    // group 顶层误用 item 专属字段:serde 会静默忽略这些字段,作者写完以为生效,
+    // 实际完全没有作用.运行时只打 info! 日志,这里报给作者.
+    for m in crate::schema::find_group_field_misuse(raw, crate::io::detect_format(path)) {
+        report.warnings.push(format!(
+            "分组 {:?} 顶层用了只对字段生效的 {} —— 对 group 无效,请移到 items[] 内",
+            m.group_key,
+            m.fields.join(", ")
+        ));
     }
 
     report
