@@ -143,8 +143,15 @@ pub fn parse_schema_with_warnings(
         }
     };
     // 解析成功后再扫一遍 raw:group 顶层出现 item 专属字段时,发 info! 警告.
-    // 软警告不进 SchemaLoadWarning(后者会触发回退默认 schema,过重).
-    warn_group_field_misuse(raw, source_path, format);
+    // 软警告不进 SchemaLoadWarning(后者会触发回退默认 schema,过重);
+    // `--validate` 走 find_group_field_misuse 直接报给作者.
+    for m in find_group_field_misuse(raw, format) {
+        info!(
+            "schema group 顶层误用 item 专属字段: group={:?} (index {}) 字段={:?} (path={:?}); \
+             这些字段只对 ConfigItem 生效,对 group 无效,请移到 items[] 内",
+            m.group_key, m.index, m.fields, source_path
+        );
+    }
     schema.window = Some(validate_window(schema.window));
     schema.output = validate_output(schema.output);
     let mut output_format_warning = schema.output.as_ref().and_then(output_format_path_warning);
@@ -275,34 +282,49 @@ pub fn deduplicate_keys(schema: &mut ConfigSchema) {
     schema.configs.retain(|item| seen.insert(item.key.clone()));
 }
 
-/// 软警告 pass:`[[groups]]` 顶层出现 item 专属字段时,`info!` 输出警告.
+/// `[[groups]]` 顶层误用 item 专属字段的一处.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupFieldMisuse {
+    /// group 在数组中的下标(key 可能重复,带上更容易定位).
+    pub index: usize,
+    pub group_key: String,
+    /// 误用字段名(全都是只对 `ConfigItem` 生效的那些).
+    pub fields: Vec<String>,
+}
+
+/// 扫描 raw,列出 `[[groups]]` 顶层误用 item 专属字段的地方.
 ///
-/// serde 默认会静默忽略 group 不识别的字段;不警告的话,schema 作者写出
-/// `show_when = { ... }` 后以为生效(历史上 group 上确实被忽略),排错成本高.
-/// 解析失败(raw 不合法)直接返回;不做兜底.
-fn warn_group_field_misuse(
+/// serde 默认会静默忽略 group 不识别的字段 —— 作者写出 `show_when = { ... }` 后
+/// 以为生效,实际毫无作用,排错成本很高.这件事有两个消费者:运行时打 `info!` 日志、
+/// `--validate` 报给作者(他可能只在 CI 里看得到),所以实现只有这一处.
+///
+/// 解析失败(raw 不合法)/ 没有 groups 时返回空 vec.
+pub fn find_group_field_misuse(
     raw: &str,
-    source_path: Option<&Path>,
     format: crate::io::ConfigenFormat,
-) {
+) -> Vec<GroupFieldMisuse> {
     let misuse: std::collections::HashSet<&'static str> =
         GROUP_MISUSE_FIELDS.iter().copied().collect();
+    let mut out: Vec<GroupFieldMisuse> = Vec::new();
 
-    let emit = |group_idx: usize, group_key: &str, bad: &[&str]| {
-        info!(
-            "schema group 顶层误用 item 专属字段: group={:?} (index {}) 字段={:?} \
-             (path={:?}); 这些字段只对 ConfigItem 生效,对 group 无效,请移到 items[] 内",
-            group_key, group_idx, bad, source_path
-        );
-    };
+    let emit =
+        |out: &mut Vec<GroupFieldMisuse>, group_idx: usize, group_key: &str, bad: &[&str]| {
+            if !bad.is_empty() {
+                out.push(GroupFieldMisuse {
+                    index: group_idx,
+                    group_key: group_key.to_string(),
+                    fields: bad.iter().map(|s| (*s).to_string()).collect(),
+                });
+            }
+        };
 
     match format {
         crate::io::ConfigenFormat::Json => {
             let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else {
-                return;
+                return out;
             };
             let Some(arr) = value.get("groups").and_then(|v| v.as_array()) else {
-                return;
+                return out;
             };
             for (idx, g_val) in arr.iter().enumerate() {
                 let Some(obj) = g_val.as_object() else {
@@ -316,17 +338,15 @@ fn warn_group_field_misuse(
                     .keys()
                     .filter_map(|k| misuse.get(k.as_str()).copied())
                     .collect();
-                if !bad.is_empty() {
-                    emit(idx, group_key, &bad);
-                }
+                emit(&mut out, idx, group_key, &bad);
             }
         }
         crate::io::ConfigenFormat::Toml => {
             let Ok(value) = toml::from_str::<toml::Value>(raw) else {
-                return;
+                return out;
             };
             let Some(arr) = value.get("groups").and_then(|v| v.as_array()) else {
-                return;
+                return out;
             };
             for (idx, g_val) in arr.iter().enumerate() {
                 let Some(obj) = g_val.as_table() else {
@@ -340,12 +360,11 @@ fn warn_group_field_misuse(
                     .keys()
                     .filter_map(|k| misuse.get(k.as_str()).copied())
                     .collect();
-                if !bad.is_empty() {
-                    emit(idx, group_key, &bad);
-                }
+                emit(&mut out, idx, group_key, &bad);
             }
         }
     }
+    out
 }
 
 /// 中间表示:raw 扫描阶段记录"raw 中第 N 次出现的 [[configs]] / [[groups]]",

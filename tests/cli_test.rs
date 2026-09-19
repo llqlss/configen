@@ -118,6 +118,28 @@ fn valid_schema_has_no_errors() {
     assert!(r.warnings.is_empty(), "{:?}", r.warnings);
 }
 
+/// 一份"什么都没写错"的普通 schema 不能产生**任何** warning.
+///
+/// 这条是给归一化差异检测划的底线:那些 `validate_*` 会把没写的 Option 字段填上
+/// 默认值(如 `output.auto_save_interval_ms`、`item.actions[].timeout_ms`),拿
+/// 「归一化前后整体是否相等」来判断,会把每个正常字段都报成警告 —— 警告一旦变成
+/// 噪音,作者就会彻底无视它,比不报更糟.
+#[test]
+fn lint_stays_silent_on_a_plain_valid_schema() {
+    let r = lint(
+        r#"{"window":{"width":800,"height":600,"resizable":true},
+            "output":{"path":"out.json"},
+            "configs":[{"key":"a","label":"A","type":"boolean","default":true,
+              "actions":[{"label":"跑一下","commands":[{"command":"echo"}]}]}]}"#,
+    );
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert!(
+        r.warnings.is_empty(),
+        "合法 schema 不该有 warning:{:?}",
+        r.warnings
+    );
+}
+
 #[test]
 fn broken_json_is_an_error() {
     let r = lint("{ not json");
@@ -206,6 +228,49 @@ fn toml_schema_is_linted_too() {
     let raw = "\n[[configs]]\nkey = \"a\"\nlabel = \"A\"\ntype = \"boolean\"\ndefault = true\n";
     let r = lint_schema(raw, Path::new("s.toml"));
     assert!(r.errors.is_empty(), "{:?}", r.errors);
+}
+
+/// group 顶层误用 item 专属字段:serde 静默忽略,作者写完以为生效.
+#[test]
+fn lint_reports_group_field_misuse() {
+    let r = lint(
+        r#"{"groups":[{"key":"g","label":"G","default":true,
+            "items":[{"key":"a","label":"A","type":"boolean","default":true}]}]}"#,
+    );
+    assert!(
+        r.warnings.iter().any(|w| w.contains("items[]")),
+        "要告诉作者字段该放哪:{:?}",
+        r.warnings
+    );
+}
+
+/// actions 里空 label / 空命令的条目会被静默丢弃 —— 界面照常渲染,但那个按钮永不生效.
+#[test]
+fn lint_reports_normalized_actions() {
+    let r = lint(
+        r#"{"configs":[{"key":"a","label":"A","type":"boolean","default":true,
+            "actions":[{"label":"","commands":[{"command":"echo"}]}]}]}"#,
+    );
+    assert!(r.errors.is_empty(), "schema 本身是合法的:{:?}", r.errors);
+    assert!(
+        r.warnings.iter().any(|w| w.contains("action")),
+        "{:?}",
+        r.warnings
+    );
+}
+
+/// 对照组:合法的 actions 不该被误报 —— 否则这个警告会变成噪音,作者干脆无视.
+#[test]
+fn lint_does_not_flag_valid_actions() {
+    let r = lint(
+        r#"{"configs":[{"key":"a","label":"A","type":"boolean","default":true,
+            "actions":[{"label":"跑一下","commands":[{"command":"echo"}]}]}]}"#,
+    );
+    assert!(
+        !r.warnings.iter().any(|w| w.contains("action")),
+        "合法 actions 被误报:{:?}",
+        r.warnings
+    );
 }
 
 // ---------------------------------------------------------------------------
