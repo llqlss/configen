@@ -433,7 +433,7 @@ fn load_schema_with_warning_returns_none_warning_for_valid_json() {
 }
 
 #[test]
-fn load_schema_with_warning_returns_none_warning_when_no_file() {
+fn load_schema_with_warning_reports_not_found_kind_when_no_file() {
     // 全部位置都指向空临时目录:env 指向不存在的文件,cwd/home 都是空目录.
     let home_dir = tempdir().unwrap();
     let work_dir = tempdir().unwrap();
@@ -444,8 +444,19 @@ fn load_schema_with_warning_returns_none_warning_when_no_file() {
         Some(home_dir.path().to_path_buf()),
     );
     assert!(matches!(source, SchemaSource::Builtin));
-    // 没找到文件时不弹窗(首次运行的正常路径,不打扰用户)
-    assert!(warning.is_none());
+    // 这条行为被有意反转(旧行为:静默回退内置 schema,不弹窗).
+    //
+    // 旧注释的理由是「首次运行的正常路径,不打扰用户」—— 那个前提是使用者就是
+    // 开发者本人,他知道自己在干什么.分发给别人之后前提就不成立了:对方看到一个
+    // 功能完好的界面,无从知道自己在编辑内置示例、更不知道改动会写到哪去.
+    // 现在必须产生 NotFound,由弹窗 + 面板常驻警示条两处告知.
+    let warning = warning.expect("找不到 schema 必须产生告警");
+    assert_eq!(warning.kind, SchemaLoadWarningKind::NotFound);
+    assert!(
+        warning.detail.contains("均未找到"),
+        "detail 要说清是「没找到文件」而不是「读失败」,实际:{:?}",
+        warning.detail
+    );
 }
 
 // ============================================================================

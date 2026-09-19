@@ -1,4 +1,5 @@
 use crate::info;
+use crate::io::SchemaSource;
 use crate::schema::{DividerKind, SectionKind};
 use crate::ui::{render_group, render_horizontal_separator, render_item};
 
@@ -70,6 +71,26 @@ impl ConfigApp {
             )
         };
 
+        // 内置 schema 常驻提示. 弹窗关掉之后用户又会回到"不知道自己在编辑什么"的状态,
+        // 所以这里要有一处不依赖弹窗的常驻指示.
+        //
+        // 故意不受 `ui.hide_schema_path` 控制:那个开关是 schema 作者用来隐藏自己路径的,
+        // 不该被用来隐藏"当前根本没加载到 schema" —— 后者是运行环境的问题,不是排版偏好.
+        if self
+            .sessions
+            .get(&id)
+            .is_some_and(|s| matches!(s.source, SchemaSource::Builtin))
+        {
+            let warn = if ui.visuals().dark_mode {
+                egui::Color32::from_rgb(255, 190, 90)
+            } else {
+                egui::Color32::from_rgb(175, 95, 0)
+            };
+            ui.colored_label(
+                warn,
+                "⚠ 未加载 schema 文件 —— 下面是内置示例,改动不会写进你的配置",
+            );
+        }
         if !hide_schema_path {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(source_label).weak());

@@ -2,6 +2,8 @@
 
 use eframe::egui;
 
+use crate::schema::SchemaLoadWarningKind;
+
 use super::ConfigApp;
 
 /// 告警 / 错误弹窗的标题颜色:深色模式浅红,浅色模式深红.
@@ -10,6 +12,36 @@ fn err_color(ui: &egui::Ui) -> egui::Color32 {
         egui::Color32::from_rgb(255, 150, 150)
     } else {
         egui::Color32::from_rgb(180, 30, 30)
+    }
+}
+
+/// 告警种类 → 弹窗标题.纯函数,便于单测锁住每个 kind 都有专属标题.
+pub(crate) fn warning_title(kind: SchemaLoadWarningKind) -> &'static str {
+    match kind {
+        SchemaLoadWarningKind::Parse => "schema 解析失败",
+        SchemaLoadWarningKind::Read => "schema 读取失败",
+        SchemaLoadWarningKind::PathConflict => "schema 配置路径冲突",
+        SchemaLoadWarningKind::FormatPathMismatch => "output 格式与扩展名不一致",
+        SchemaLoadWarningKind::NotFound => "未找到 schema 文件",
+    }
+}
+
+/// 告警种类 → 弹窗底部行动指引.
+///
+/// `NotFound` 必须单独成文:其余几种都是"文件读到了但有问题",说"修复文件"成立;
+/// 而 `NotFound` 根本没有文件可修,照搬会给出一个用户做不到的指引.
+fn warning_footer(kind: SchemaLoadWarningKind) -> &'static str {
+    match kind {
+        SchemaLoadWarningKind::Parse
+        | SchemaLoadWarningKind::Read
+        | SchemaLoadWarningKind::PathConflict
+        | SchemaLoadWarningKind::FormatPathMismatch => {
+            "已使用内置默认 schema 继续运行.\n修复文件后,可通过 File → 重载 schema 重试."
+        }
+        SchemaLoadWarningKind::NotFound => {
+            "当前显示的是内置示例 schema,不是你的配置文件.\n\
+             在上面列出的任一目录放一个 schema.json 后重启."
+        }
     }
 }
 
@@ -31,12 +63,7 @@ pub fn render_schema_warning(app: &mut ConfigApp, ctx: &egui::Context) {
     let Some(warning) = s.schema_load_warning.as_ref() else {
         return;
     };
-    let title = match warning.kind {
-        crate::schema::SchemaLoadWarningKind::Parse => "schema 解析失败",
-        crate::schema::SchemaLoadWarningKind::Read => "schema 读取失败",
-        crate::schema::SchemaLoadWarningKind::PathConflict => "schema 配置路径冲突",
-        crate::schema::SchemaLoadWarningKind::FormatPathMismatch => "output 格式与扩展名不一致",
-    };
+    let title = warning_title(warning.kind);
     let detail = warning.detail.clone();
     let path_display = warning.path.as_ref().map(|p| p.display().to_string());
     let mut dismiss = false;
@@ -53,12 +80,7 @@ pub fn render_schema_warning(app: &mut ConfigApp, ctx: &egui::Context) {
                     ui.label(egui::RichText::new(p).weak());
                 }
                 ui.add_space(6.0);
-                ui.label(
-                    egui::RichText::new(
-                        "已使用内置默认 schema 继续运行.\n修复文件后,可通过 File → 重载 schema 重试.",
-                    )
-                    .weak(),
-                );
+                ui.label(egui::RichText::new(warning_footer(warning.kind)).weak());
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if ui.button("OK").clicked() {
@@ -345,6 +367,51 @@ pub fn render_remove_schema_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     for i in cancelled.into_iter().rev() {
         if i < app.pending_schema_removals.len() {
             app.pending_schema_removals.remove(i);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// NotFound 的指引不能说「修复文件」—— 那时根本没有文件可修,
+    /// 照搬其余种类的文案会给出一个用户做不到的指引.
+    #[test]
+    fn not_found_footer_does_not_ask_user_to_fix_a_file() {
+        let footer = warning_footer(SchemaLoadWarningKind::NotFound);
+        assert!(
+            !footer.contains("修复文件"),
+            "NotFound 没有文件可修,文案必须换一套,实际:{footer}"
+        );
+    }
+
+    /// 其余种类的告警都是「文件读到了但有问题」,指引要保留重载入口.
+    #[test]
+    fn broken_file_footers_still_point_at_reload() {
+        for kind in [
+            SchemaLoadWarningKind::Parse,
+            SchemaLoadWarningKind::Read,
+            SchemaLoadWarningKind::PathConflict,
+            SchemaLoadWarningKind::FormatPathMismatch,
+        ] {
+            assert!(
+                warning_footer(kind).contains("重载 schema"),
+                "{kind:?} 的指引丢了重载入口"
+            );
+        }
+    }
+
+    #[test]
+    fn every_kind_has_a_title() {
+        for kind in [
+            SchemaLoadWarningKind::Parse,
+            SchemaLoadWarningKind::Read,
+            SchemaLoadWarningKind::PathConflict,
+            SchemaLoadWarningKind::FormatPathMismatch,
+            SchemaLoadWarningKind::NotFound,
+        ] {
+            assert!(!warning_title(kind).is_empty());
         }
     }
 }

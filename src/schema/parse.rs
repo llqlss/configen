@@ -82,7 +82,12 @@ pub enum SchemaLoadWarningKind {
     PathConflict,
     /// output.format 与 output.path 扩展名不一致,仅提示不阻止运行.
     FormatPathMismatch,
-    // NotFound 也属于告警的一种,但 io 层选择不弹窗(首次运行正常路径)
+    /// 4 级查找全部落空,当前在用内置示例 schema 运行.
+    ///
+    /// 只在 legacy 路径产生(manifest 模式总是拿着具体路径),见
+    /// `io::load_schema_from_located`. 必须弹窗:拿到分发包的人看到的是一个功能完好的
+    /// 界面,不提示的话他会以为自己编辑的就是自己的配置.
+    NotFound,
 }
 
 /// 从原始 JSON 解析为 ConfigSchema,自动丢弃非法项.
