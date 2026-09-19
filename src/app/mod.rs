@@ -226,6 +226,10 @@ pub struct ConfigApp {
     /// 必须与 `pending_close_confirm` 分开:否则发出 `ViewportCommand::Close` 之后,
     /// 下一帧的 `close_requested` 会重新触发检查、又把这次关闭取消掉.
     pub close_confirmed: bool,
+    /// 字段搜索词.`None` = 搜索没激活(不画搜索条,也不过滤任何项).
+    pub search_query: Option<String>,
+    /// 搜索条本帧刚打开,需要抢一次键盘焦点.
+    pub search_focus_pending: bool,
     /// 任意 session 有尚未消化完的后台任务在飞.
     pub any_post_save_pending: bool,
     /// 上一次要求 eframe 设置过的窗口尺寸(初始窗口由 main.rs 给,这里视为 None 不发命令).

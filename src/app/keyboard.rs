@@ -49,6 +49,10 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
             }
         } else if app.show_help {
             app.show_help = false;
+        } else if app.search_query.is_some() {
+            // 注意:输入框有焦点时,第一下 Esc 会被 egui 的 TextEdit 吃掉(失焦),
+            // 第二下才走到这里.这是 egui 的既有行为,不额外处理.
+            app.search_query = None;
         }
     }
 
@@ -66,6 +70,7 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
         save_pressed,
         legacy_apply_pressed,
         help_pressed,
+        search_pressed,
         modifiers,
     ) = ctx.input(|i| {
         let ctrl = i.modifiers.contains(cmd_or_ctrl);
@@ -78,6 +83,8 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
             ctrl && i.key_pressed(egui::Key::Enter) && !i.modifiers.shift,
             // `?` 开 / 关帮助.焦点判定不在这里 —— InputState 拿不到焦点信息.
             i.key_pressed(egui::Key::Questionmark),
+            // Cmd/Ctrl+F 开搜索框.已开着就重新聚焦(用户可能刚在字段里点过).
+            ctrl && i.key_pressed(egui::Key::F) && !i.modifiers.shift,
             i.modifiers,
         )
     });
@@ -87,6 +94,12 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
     // 的焦点状态.
     if should_toggle_help(help_pressed, ctx.text_edit_focused(), &modifiers) {
         app.show_help = !app.show_help;
+    }
+    if search_pressed {
+        // 已开着就只重新聚焦 —— 用户按 Cmd/Ctrl+F 通常是想回到搜索框继续输入,
+        // 而不是关掉它.
+        app.search_query.get_or_insert_with(String::new);
+        app.search_focus_pending = true;
     }
     if (save_pressed || legacy_apply_pressed) && app.is_manual_mode() {
         // post_save blocking 模式下界面已禁用,忽略保存快捷键,避免并发触发第二个写盘.

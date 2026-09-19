@@ -160,6 +160,7 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
                     );
                 }
                 row(ui, "?", "打开 / 关闭本帮助");
+                row(ui, &format!("{cmd} + F"), "搜索字段(再按一次回到搜索框)");
                 row(ui, "Esc", "关闭此弹窗(或 schema / manifest 加载告警弹窗)");
                 ui.add_space(4.0);
                 row(ui, "右键控件", "重置该字段为默认");
