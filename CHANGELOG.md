@@ -8,7 +8,7 @@
 ### Added
 
 - **统一 Action 表 `[actions.<name>]`** — 「调用外部脚本」的三种触发时机收敛成**同一张表**,旧的 `[post_save]` 与 `[[configs.actions]]` 完全兼容,是它的别名:
-  - **`trigger`**:`"click"`(字段按钮,默认)/ `"save"`(output 写盘成功后)/ `"load"`(schema 加载后)。⚠️ `load` 目前只能解析与登记,**派发调用点尚未接线**,是静默 no-op。
+  - **`trigger`**:`"click"`(字段按钮,默认)/ `"save"`(output 写盘成功后)/ `"load"`(schema 就位后一次)。
   - **执行条件 `when`**:`state`(与 `show_when` 同语法)/ `file_exists` / `file_missing` / `env_set` / `env_equals` + `all` / `any` / `not`。整批与单条命令各可写一份;在**触发那一刻、UI 线程上**求值。
   - **失败重试 `retry`**:`attempts` / `delay_ms` / `backoff`(`none` / `linear` / `exponential`),整批默认 + 单条内联覆盖。
   - **子进程环境**:`env`(注入环境变量)/ `cwd`(工作目录)/ `stdin`(写入子进程标准输入)。
@@ -40,6 +40,12 @@
   - **`impl_shared_style_accessors!` macro 重新引入** (`src/schema/mod.rs`):Round 6 拆分时把原本的 `impl_color_value_getter!` macro 删了,留下 `background_color` / `border_color_value` / `accent_color` / `accent_width` / `border_width_value` / `radius_value` / `padding_lr_tb` / `margin_tb` / `width_strategy` / `preset_kind` 共 10 个访问器在 `ConfigItem` (`src/schema/config_item/enums.rs`) 与 `ConfigGroup` (`src/schema/mod.rs`) 两处手写 body 1:1 重复的 20 段代码.重新引入 macro 在两个类型上同时生成,单 body 来源,改一处自动同步,杜绝 drift.零行为差异(`cargo check` + 全套测试零回归).
   - **`src/schema/defaults.rs` 抽出 `PRESET_*` / `DEFAULT_ACCENT_WIDTH` / `DEFAULT_PRESET_RADIUS` / `DEFAULT_PRESET_BORDER_WIDTH`** 共 8 个常量:之前散落在 `src/schema/mod.rs:358-372`,把 `ConfigGroup` struct 定义与描述它的 section header (`src/schema/mod.rs:342-356`) 隔开了 20 行无关内容,正是 `5868eea` 清理的反模式(section header 描述 X 但 X 不紧接着定义).抽出后 section header 与 struct 直接相邻,常量有独立模块可审计,`schema/mod.rs` 通过 `pub use defaults::*;` 保持 `crate::schema::DEFAULT_ACCENT_WIDTH` 等顶层路径不变,下游零影响.
   - **合并 `theme_is_dark_inline` 到 `theme_is_dark`** (`src/schema/theme.rs`):之前 `theme_is_dark` (在 `view.rs`) 与 `theme_is_dark_inline` (在 `theme.rs`) body 完全相同,后者仅被 `theme_is_dark_with_manifest` 内部调用,docstring 方向不同但行为相同,深色白名单扩展时容易只改一处.统一调用 `crate::schema::theme_is_dark`,删除冗余副本,module doc 注释同步更新.零行为差异.
+
+### Fixed
+
+- **`trigger = "load"` 接线** — 此前 `TriggerSource::Load` 有分支无调用点,写 `trigger = "load"` 是完全静默的 no-op(不报错、不执行、日志里也没有痕迹)。现在三处 schema 就位路径都派发:`from_manifest_entry`(启动加载)、`ConfigApp::start_in_legacy_mode`(legacy 启动)、`poll_schema_reload_results`(外部改动触发的运行时重载),统一走新增的 `SchemaSession::fire_load_actions`——集中成一个落点,是为了避免将来再加一条加载路径时又漏接。
+  - ⚠️ **升级后行为会变**:之前写了 `trigger = "load"` 但一直没生效的 action,从这个版本起会真的执行。若那份 schema 里挂的是有副作用的命令(写文件 / 调外部程序),升级前请先确认它的内容仍然是你想要的。
+- **修掉 `tests/action_trigger_test.rs::build_session` 的启动竞态**(对照实测约 10~17% 概率失败,与本次 load 改动无关,是既有的) — 它只等**写盘落地**(`settle_startup_write` 盯 `write_in_progress`),但 save action 是在 `poll_write_results` 把 `write_in_progress` 翻 false **之后**才 spawn 的;于是 helper 返回时启动期那次 action 仍在后台跑,与测试自己触发的那一次并发写同一个输出文件。`recv` 拿到先完成那次的 summary 后立刻读文件,而另一次刚执行完 shell 的 `>` 截断、尚未写入 → 读到空内容。改为显式等到 `post_save_task_pending` 归位再返回(抽取方法见 `tests/action_trigger_test.rs:35`)。
 
 ## [0.5.5] - 2026-08-31
 

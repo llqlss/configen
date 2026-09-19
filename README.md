@@ -846,7 +846,9 @@ shell = true
 
 `click` 与 `save` 可以混用:同一份 schema 既挂按钮又配保存钩子时,注册表里是两条独立 action,各自带独立 origin 标签,日志和错误历史可分别追溯.
 
-> ⚠️ `trigger = "load"` 目前**只能解析与登记,不会被执行** —— 派发调用点尚未接线,`load` action 是静默 no-op.需要"启动时跑一次"请暂时用 `trigger = "save"`(启动期那次同步写盘同样会触发它,见 [触发时机](#触发时机)).
+`trigger = "load"` 在 schema 就位后跑一次:启动加载(有 manifest 与 legacy 两条路径)和
+外部改动触发的 schema 重载,各派发一遍.输出路径此刻可能尚未确定(legacy 模式无 `output` 段),
+`${output_*}` 系列占位符解析为空串而不是报错.
 
 ### action 字段
 

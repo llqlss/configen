@@ -112,6 +112,10 @@ impl SchemaSession {
         };
         let mut session = Self::new_with_state(schema, source, output_path, state);
         session.schema_load_warning = warn.clone();
+        // schema 已就位 → 派发 `trigger = "load"` 的 action。放在自动 flush 之前:
+        // 初始化类动作(建目录 / 同步文件)应当先跑,免得 debounce 后的首次写盘
+        // 落在尚未准备好的目标上。
+        session.fire_load_actions();
         // 同 startup:trigger 一个 flush(自动模式)
         if session.output_path.is_some() && !session.is_manual_mode() {
             session.flush_if_dirty();
@@ -605,6 +609,19 @@ impl SchemaSession {
             }
         }
         submitted
+    }
+
+    /// schema 就位后派发 `trigger = "load"` 的 action。
+    ///
+    /// **三条路径共用**:启动加载(`from_manifest_entry`)、legacy 启动
+    /// (`ConfigApp::start_in_legacy_mode`)、运行时重载
+    /// (`ConfigApp::poll_schema_reload_results`)。集中成一个方法是为了让
+    /// "每次 schema 换代都要跑一遍 load 动作"这个约定只有一个落点 ——
+    /// 之前它根本不存在,三条路径一条都没接,`trigger = "load"` 是静默 no-op。
+    pub fn fire_load_actions(&mut self) {
+        // 与 Save / Click 一样吃 `when` 与占位符:output_path 尚未确定时
+        // (legacy 模式无 output)`${output_*}` 系列解析为空串,不报错。
+        let _ = self.trigger_action(TriggerSource::Load);
     }
 
     /// 兼容壳:保留 `ConfigApp::run_action` 一直在用的签名。

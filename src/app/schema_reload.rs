@@ -190,6 +190,9 @@ impl ConfigApp {
                         //   + 解析 preset.显式 refresh_views 让新字段立刻用上预设样式.
                         s.refresh_views();
                         s.mark_dirty();
+                        // schema 已换代 → 派发 `trigger = "load"`.与启动加载走同一条
+                        // 入口,所以外部编辑器改完 schema 重载后,初始化动作会重跑一遍。
+                        s.fire_load_actions();
                     }
                     if had_unsaved_edits {
                         notifications::show_toast_error(
