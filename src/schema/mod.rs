@@ -15,6 +15,7 @@ pub mod manifest;
 pub mod motion;
 pub mod output;
 pub mod parse;
+pub mod pattern;
 pub mod show_when;
 pub mod spacing;
 pub mod style;
@@ -39,6 +40,7 @@ pub use manifest::*;
 pub use motion::*;
 pub use output::*;
 pub use parse::*;
+pub use pattern::*;
 pub use show_when::*;
 pub use style::*;
 pub use theme::*;
@@ -2798,14 +2800,14 @@ mod validation_extension_tests {
         let mut item = ConfigItem::new("k", "K", ConfigType::String, json!(""));
         item.description = Some("邮箱地址".into());
         item.pattern = Some(r"^.+@.+$".into());
-        assert_eq!(item.full_hint().as_deref(), Some("邮箱地址\n格式: ^.+@.+$"));
+        assert_eq!(item.full_hint().as_deref(), Some("邮箱地址\n正则: ^.+@.+$"));
     }
 
     #[test]
     fn full_hint_returns_only_pattern_when_no_description() {
         let mut item = ConfigItem::new("k", "K", ConfigType::String, json!(""));
         item.pattern = Some(r"^\d+$".into());
-        assert_eq!(item.full_hint().as_deref(), Some("格式: ^\\d+$"));
+        assert_eq!(item.full_hint().as_deref(), Some("正则: ^\\d+$"));
     }
 
     #[test]

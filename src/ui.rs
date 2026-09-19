@@ -233,6 +233,7 @@ pub fn render_item(
             }
             // 控件下方 description(若设置).放 frame 内让背景色覆盖到 description 行.
             render_description(ui, item);
+            render_pattern_error(ui, item, state);
         });
     }
 
@@ -968,6 +969,38 @@ fn render_format_hint(
 /// 自动合并 description + pattern(`full_hint()`),多行用换行符自动换行.
 /// 颜色 / 字号可由 [ConfigItem::description_color] / [ConfigItem::description_size_value] 控制,
 /// 缺省沿用之前的行为(`.weak().small()`,即主题弱化色 + small 字号).
+/// pattern 不匹配时的红字提示,画在 description 下方.
+///
+/// **只提示、不阻断写盘**.项目对非法值的统一契约是「静默回退 / 不阻断」:min/max
+/// 只夹紧、theme 非法回退浅色、window 非法回退默认.单独给 pattern 开一个「阻止保存」
+/// 的口子会让行为不一致;更糟的是 auto 模式下用户会被卡在「读得进来、写不出去」
+/// 的状态里,而错因只是某个字段的正则.
+///
+/// 若将来要做保存前拦截,正确做法是加一个显式的策略字段(如
+/// `pattern_enforcement = "warn" | "block"`),而不是在这里静默改语义.
+fn render_pattern_error(ui: &mut Ui, item: &ConfigItem, state: &AppState) {
+    let Some(pattern) = item
+        .pattern
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return;
+    };
+    let Some(value) = state.get(&item.key).and_then(|v| v.as_str()) else {
+        return;
+    };
+    let Some(msg) = crate::schema::pattern_match_error(pattern, value) else {
+        return;
+    };
+    ui.add_space(2.0);
+    ui.label(
+        RichText::new(msg)
+            .color(ui.visuals().error_fg_color)
+            .small(),
+    );
+}
+
 fn render_description(ui: &mut Ui, item: &ConfigItem) {
     let Some(hint) = item.full_hint() else {
         return;

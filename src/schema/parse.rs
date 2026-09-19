@@ -253,6 +253,9 @@ pub fn parse_schema_with_warnings(
     // 渲染时按此顺序交错渲染(orphan 不再单独后置).`#[serde(skip)]` 字段,
     // 不影响序列化输出.失败 / 不可解析 → None → render 走 legacy fallback.
     schema.section_order = compute_section_order(&schema, raw, format);
+    // 把每个非空 pattern 编译一次,省掉首次渲染时现编.
+    // 纯优化:编译走 schema::pattern 的惰性 memo,不预热结果也一样.
+    warm_pattern_cache(&schema);
     let warnings = output_format_warning
         .take()
         .map(|detail| SchemaLoadWarning {

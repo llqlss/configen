@@ -178,7 +178,10 @@ impl ConfigItem {
     }
 
     /// 返回 `description` 与 `pattern` 提示拼接后的完整辅助说明.
-    /// 若两个都设置 → `<description>\n格式: <pattern>`;否则按情况拼接.
+    /// 若两个都设置 → `<description>\n正则: <pattern>`;否则按情况拼接.
+    ///
+    /// 措辞用「正则」而非「格式」:pattern 是**子串匹配**的正则,写成「格式」容易被
+    /// 理解成整串格式,而用户输入 `xxsk-abcyy` 其实是通过的.
     pub fn full_hint(&self) -> Option<String> {
         let desc = self
             .description
@@ -191,9 +194,9 @@ impl ConfigItem {
             .map(str::trim)
             .filter(|s| !s.is_empty());
         match (desc, pattern) {
-            (Some(d), Some(p)) => Some(format!("{d}\n格式: {p}")),
+            (Some(d), Some(p)) => Some(format!("{d}\n正则: {p}")),
             (Some(d), None) => Some(d.to_string()),
-            (None, Some(p)) => Some(format!("格式: {p}")),
+            (None, Some(p)) => Some(format!("正则: {p}")),
             (None, None) => None,
         }
     }
