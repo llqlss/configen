@@ -1,0 +1,269 @@
+//! CLI 纯函数层测试:参数解析 + schema 校验.
+//!
+//! 进程级(真实退出码)的测试在 `cli_e2e_test.rs`.
+
+use std::path::Path;
+
+use configen::cli::{CliCommand, LintReport, StartupOptions, lint_schema, parse_args};
+use tempfile::tempdir;
+
+fn args(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| s.to_string()).collect()
+}
+
+// ---------------------------------------------------------------------------
+// parse_args
+// ---------------------------------------------------------------------------
+
+#[test]
+fn no_args_runs_gui_with_default_options() {
+    assert_eq!(
+        parse_args(&[]).unwrap(),
+        CliCommand::Run(StartupOptions::default())
+    );
+}
+
+#[test]
+fn version_and_help_flags() {
+    assert_eq!(
+        parse_args(&args(&["-v"])).unwrap(),
+        CliCommand::PrintVersion
+    );
+    assert_eq!(
+        parse_args(&args(&["--version"])).unwrap(),
+        CliCommand::PrintVersion
+    );
+    assert_eq!(parse_args(&args(&["-h"])).unwrap(), CliCommand::PrintHelp);
+    assert_eq!(
+        parse_args(&args(&["--help"])).unwrap(),
+        CliCommand::PrintHelp
+    );
+}
+
+/// `--help` 与其他旗标同给时帮助优先(与多数 CLI 一致).
+#[test]
+fn help_wins_over_other_flags() {
+    assert_eq!(
+        parse_args(&args(&["--schema", "x.json", "--help"])).unwrap(),
+        CliCommand::PrintHelp
+    );
+}
+
+#[test]
+fn path_flags_fill_startup_options() {
+    assert_eq!(
+        parse_args(&args(&["--schema", "a.json", "--output", "b.toml"])).unwrap(),
+        CliCommand::Run(StartupOptions {
+            schema: Some("a.json".into()),
+            manifest: None,
+            output: Some("b.toml".into()),
+        })
+    );
+}
+
+#[test]
+fn flag_order_does_not_matter() {
+    let a = parse_args(&args(&["--schema", "a.json", "--output", "b.json"])).unwrap();
+    let b = parse_args(&args(&["--output", "b.json", "--schema", "a.json"])).unwrap();
+    assert_eq!(a, b);
+}
+
+#[test]
+fn missing_flag_value_is_an_error() {
+    let err = parse_args(&args(&["--schema"])).unwrap_err();
+    assert!(err.contains("--schema"), "错误信息要点明是哪个旗标:{err}");
+}
+
+#[test]
+fn unknown_flag_is_an_error() {
+    let err = parse_args(&args(&["--bogus"])).unwrap_err();
+    assert!(err.contains("--bogus"), "{err}");
+}
+
+#[test]
+fn conflicting_flags_are_rejected() {
+    assert!(parse_args(&args(&["--schema", "a", "--manifest", "b"])).is_err());
+    assert!(parse_args(&args(&["--manifest", "m", "--output", "o"])).is_err());
+}
+
+#[test]
+fn validate_carries_its_own_path() {
+    assert_eq!(
+        parse_args(&args(&["--validate", "s.json"])).unwrap(),
+        CliCommand::Validate {
+            schema: "s.json".into()
+        }
+    );
+}
+
+#[test]
+fn validate_rejects_gui_only_flags() {
+    assert!(parse_args(&args(&["--validate", "s.json", "--schema", "x"])).is_err());
+    assert!(parse_args(&args(&["--validate", "s.json", "--manifest", "m"])).is_err());
+    assert!(parse_args(&args(&["--validate", "s.json", "--output", "o"])).is_err());
+}
+
+// ---------------------------------------------------------------------------
+// lint_schema
+// ---------------------------------------------------------------------------
+
+fn lint(raw: &str) -> LintReport {
+    lint_schema(raw, Path::new("s.json"))
+}
+
+#[test]
+fn valid_schema_has_no_errors() {
+    let r = lint(r#"{"configs":[{"key":"a","label":"A","type":"boolean","default":true}]}"#);
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+}
+
+#[test]
+fn broken_json_is_an_error() {
+    let r = lint("{ not json");
+    assert_eq!(r.errors.len(), 1);
+    assert!(r.errors[0].contains("解析失败"), "{:?}", r.errors);
+}
+
+/// 这一条是 `lint_schema` 存在的理由.
+///
+/// `parse_schema_with_warnings` 会把非法 item 静默 `retain` 掉、且不产生 warning ——
+/// 那条路径服务于「让程序跑起来」。于是校验器必须自己再跑一遍 `validate_item`,
+/// 否则 schema 作者永远不知道自己的字段被丢了。
+///
+/// 测试先把「静默丢弃」这个前提断言出来,再断言 linter 报得出来 —— 这样如果将来
+/// parse 的行为变了(开始报 warning),这条测试会立刻提醒校验器可以简化。
+#[test]
+fn invalid_item_is_reported_even_though_parse_silently_drops_it() {
+    let raw = r#"{"configs":[
+        {"key":"ok","label":"A","type":"boolean","default":true},
+        {"key":"bad","label":"B","type":"string_enum","default":"x","options":[]}
+    ]}"#;
+    let (parsed, warnings) = configen::schema::parse_schema_with_warnings(raw, None);
+    assert_eq!(parsed.configs.len(), 1, "前提:非法项被静默丢弃");
+    assert!(warnings.is_empty(), "前提:丢弃不进 warnings");
+
+    let r = lint(raw);
+    assert!(r.errors.iter().any(|e| e.contains("bad")), "{:?}", r.errors);
+}
+
+#[test]
+fn invalid_item_inside_group_is_reported() {
+    let r = lint(
+        r#"{"groups":[{"key":"g","label":"G","items":[
+            {"key":"bad","label":"B","type":"string_enum","default":"x","options":[]}
+        ]}]}"#,
+    );
+    assert!(r.errors.iter().any(|e| e.contains("bad")), "{:?}", r.errors);
+}
+
+#[test]
+fn duplicate_key_is_a_path_conflict() {
+    let r = lint(
+        r#"{"configs":[
+            {"key":"a","label":"A","type":"boolean","default":true},
+            {"key":"a","label":"A2","type":"boolean","default":false}
+        ]}"#,
+    );
+    assert!(
+        r.errors.iter().any(|e| e.contains("配置路径冲突")),
+        "{:?}",
+        r.errors
+    );
+}
+
+/// 归一化差异要报出来:运行时会把越界值静默改掉,用户不会知道.
+#[test]
+fn out_of_range_window_is_a_warning() {
+    let r = lint(
+        r#"{"window":{"width":10},
+            "configs":[{"key":"a","label":"A","type":"boolean","default":true}]}"#,
+    );
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert!(
+        r.warnings.iter().any(|w| w.contains("window")),
+        "{:?}",
+        r.warnings
+    );
+}
+
+#[test]
+fn format_path_mismatch_is_a_warning() {
+    let r = lint(
+        r#"{"output":{"path":"out.json","format":"toml"},
+            "configs":[{"key":"a","label":"A","type":"boolean","default":true}]}"#,
+    );
+    assert!(
+        r.warnings.iter().any(|w| w.contains("扩展名")),
+        "{:?}",
+        r.warnings
+    );
+}
+
+/// TOML 走同一套校验(按扩展名分派).
+#[test]
+fn toml_schema_is_linted_too() {
+    let raw = "\n[[configs]]\nkey = \"a\"\nlabel = \"A\"\ntype = \"boolean\"\ndefault = true\n";
+    let r = lint_schema(raw, Path::new("s.toml"));
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+}
+
+// ---------------------------------------------------------------------------
+// apply_output_override
+// ---------------------------------------------------------------------------
+
+const ONE_BOOL: &str = r#"{"configs":[{"key":"k","label":"K","type":"boolean","default":true}]}"#;
+
+#[test]
+fn output_override_rewrites_path_and_format() {
+    let mut schema = configen::schema::parse_schema(
+        r#"{"output":{"path":"a.json","format":"json"},
+            "configs":[{"key":"k","label":"K","type":"boolean","default":true}]}"#,
+    );
+    configen::cli::apply_output_override(&mut schema, Path::new("/tmp/out.toml"));
+    let o = schema.output.expect("output 应被写入");
+    assert!(
+        o.path.to_string_lossy().ends_with("out.toml"),
+        "{:?}",
+        o.path
+    );
+    // 格式必须跟着扩展名走,否则 `--output a.toml` 会写出 JSON 内容.
+    assert_eq!(o.format, configen::schema::OutputFormat::Toml);
+    // 其余字段保留.
+    assert_eq!(o.save_mode, configen::schema::SaveMode::Auto);
+}
+
+/// schema 里根本没有 output 段时也要能覆盖 —— 否则 `--output` 对简洁 schema 无效.
+#[test]
+fn output_override_works_without_existing_output_section() {
+    let mut schema = configen::schema::parse_schema(ONE_BOOL);
+    assert!(schema.output.is_none(), "前提:schema 没写 output");
+    configen::cli::apply_output_override(&mut schema, Path::new("/tmp/x.json"));
+    assert!(schema.output.is_some());
+}
+
+// ---------------------------------------------------------------------------
+// 启动接线
+// ---------------------------------------------------------------------------
+
+/// `--schema` 必须强制 legacy 单 schema 模式.
+///
+/// 这是甲-2 的核心语义:显式旗标必须权威,否则 cwd 里存在 manifest.json 时
+/// `--schema` 会被静默盖掉,用户看到的是「我传了参数却没生效」.
+#[test]
+fn explicit_schema_flag_forces_legacy_mode() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("s.json");
+    std::fs::write(&path, ONE_BOOL).unwrap();
+
+    let app = configen::app::ConfigApp::new_with(configen::cli::StartupOptions {
+        schema: Some(path.clone()),
+        ..Default::default()
+    });
+    assert!(app.legacy_mode, "--schema 必须强制 legacy 模式");
+    let s = app.sessions.values().next().expect("必有 session");
+    assert!(
+        matches!(&s.source, configen::io::SchemaSource::File(p) if *p == path),
+        "session 的 source 应指向 --schema 给的文件"
+    );
+}

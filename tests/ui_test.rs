@@ -1857,7 +1857,7 @@ fn render_string_with_placeholder_does_not_panic() {
     let mut undo = configen::state::UndoStack::new();
     render_one_frame(&item, &mut state, &mut undo);
     // full_hint 同时展示 description 和 pattern
-    assert!(item.full_hint().unwrap().contains("格式:"));
+    assert!(item.full_hint().unwrap().contains("正则:"));
 }
 
 #[test]

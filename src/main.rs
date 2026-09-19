@@ -1,4 +1,5 @@
 use configen::app::ConfigApp;
+use configen::cli::{CliCommand, expand_option_paths, parse_args, run_validate};
 use configen::info::{NAME, VERSION};
 use configen::schema::{effective_title, validate_window};
 
@@ -8,8 +9,13 @@ fn print_help() {
     println!("用法: {NAME} [选项]");
     println!();
     println!("选项:");
-    println!("  -v, --version    显示版本号");
-    println!("  -h, --help       显示本帮助");
+    println!("  -v, --version        显示版本号");
+    println!("  -h, --help           显示本帮助");
+    println!("      --schema <路径>   指定 schema 文件(JSON / TOML)");
+    println!("      --manifest <路径> 指定 manifest 文件");
+    println!("      --output <路径>   覆盖 schema 里写的 output 路径");
+    println!("      --validate <路径> 只校验 schema、不开窗口");
+    println!("                        退出码:0 通过 / 1 schema 非法 / 2 读不到文件");
     println!();
     println!("环境变量:");
     println!("  CONFIGEN_SCHEMA    指定 schema.json 路径");
@@ -21,6 +27,7 @@ fn print_help() {
     println!("  2. 当前目录的 schema.json");
     println!("  3. 可执行文件同目录的 schema.json");
     println!("  4. ~/configen/schema.json");
+    println!("  全部落空 → 使用内置示例 schema,并在启动时弹出提示.");
     println!();
     println!("manifest.json 按相同的 4 级顺序查找(CONFIGEN_MANIFEST 优先):");
     println!("  1. $CONFIGEN_MANIFEST");
@@ -29,29 +36,43 @@ fn print_help() {
     println!("  4. ~/configen/manifest.json");
     println!("  未找到 → 走 legacy 单 schema 模式,不创建空 manifest.");
     println!();
+    println!("注意:--schema / --output 强制走 legacy 单 schema 模式并忽略 manifest;");
+    println!("      CONFIGEN_SCHEMA 没有这个强制语义(manifest 仍然优先),保持向后兼容.");
+    println!();
     println!("快捷键: ? (在应用内打开帮助)");
 }
 
 fn main() -> eframe::Result<()> {
-    let args: Vec<String> = std::env::args().collect();
-    if args.len() > 1 {
-        match args[1].as_str() {
-            "-v" | "--version" => {
-                println!("{NAME} {VERSION}");
-                return Ok(());
-            }
-            "-h" | "--help" => {
-                print_help();
-                return Ok(());
-            }
-            other => {
-                eprintln!("未知选项: {other}");
-                std::process::exit(2);
-            }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let opts = match parse_args(&args) {
+        Ok(CliCommand::Run(opts)) => expand_option_paths(opts),
+        Ok(CliCommand::PrintVersion) => {
+            println!("{NAME} {VERSION}");
+            return Ok(());
+        }
+        Ok(CliCommand::PrintHelp) => {
+            print_help();
+            return Ok(());
+        }
+        Ok(CliCommand::Validate { schema }) => std::process::exit(run_validate(&schema)),
+        Err(e) => {
+            eprintln!("{e}");
+            eprintln!("用 --help 查看用法");
+            std::process::exit(2);
+        }
+    };
+    // 显式指定的文件在启动 eframe 之前先校验存在性.
+    // 否则路径打错会静默回退到内置示例 schema —— 用户又一次不知道自己在编辑什么.
+    for (flag, path) in [("--schema", &opts.schema), ("--manifest", &opts.manifest)] {
+        if let Some(p) = path
+            && !p.is_file()
+        {
+            eprintln!("{flag} 指定的文件不存在: {}", p.display());
+            std::process::exit(2);
         }
     }
 
-    let app = ConfigApp::new();
+    let app = ConfigApp::new_with(opts);
     // 兼容 legacy 模式:必有 active;多 session 模式可能为空(空 manifest).
     let schema_for_size = app.first_schema_or_default();
     let size = validate_window(schema_for_size.window);

@@ -12,7 +12,8 @@ use anyhow::{Context, Result};
 
 use crate::schema::{
     ActionContext, ActionPlan, ActionSpec, ConfigSchema, PostSaveConfig, ResolvedCommand,
-    SchemaLoadWarning, ShellCommand, WhenEnv, default_schema, parse_schema_with_warnings,
+    SchemaLoadWarning, SchemaLoadWarningKind, ShellCommand, WhenEnv, default_schema,
+    parse_schema_with_warnings,
 };
 
 mod manifest;
@@ -26,16 +27,28 @@ pub use manifest::{
 };
 pub use output::{OutputWriteError, read_output, write_output, write_output_from_cfg};
 
+/// 值得弹窗打断用户的 parse 期告警种类.
+///
+/// 两条 schema 加载路径共用 —— 之前 `load_schema_for` 认三类、
+/// `load_schema_from_located` 只认两类(漏了 `FormatPathMismatch`),属历史漂移,已统一.
+///
+/// `Read` 不在此列:它由本模块在读取失败时直接构造返回,不经过 warnings 过滤.
+/// `NotFound` 只在 legacy 4 级查找全落空时产生,manifest 路径总拿着具体路径,不会命中.
+const SURFACED_WARNING_KINDS: [SchemaLoadWarningKind; 4] = [
+    SchemaLoadWarningKind::Parse,
+    SchemaLoadWarningKind::PathConflict,
+    SchemaLoadWarningKind::FormatPathMismatch,
+    SchemaLoadWarningKind::NotFound,
+];
+
 /// 加载指定路径的 schema.manifest 模式专用.
 pub fn load_schema_for(path: &Path) -> (ConfigSchema, SchemaSource, Option<SchemaLoadWarning>) {
     match fs::read_to_string(path) {
         Ok(raw) => {
             let (schema, warnings) = parse_schema_with_warnings(&raw, Some(path));
-            let warning = warnings.into_iter().find(|w| {
-                w.kind == crate::schema::SchemaLoadWarningKind::Parse
-                    || w.kind == crate::schema::SchemaLoadWarningKind::PathConflict
-                    || w.kind == crate::schema::SchemaLoadWarningKind::FormatPathMismatch
-            });
+            let warning = warnings
+                .into_iter()
+                .find(|w| SURFACED_WARNING_KINDS.contains(&w.kind));
             (schema, SchemaSource::File(path.to_path_buf()), warning)
         }
         Err(e) => {
@@ -81,37 +94,61 @@ fn load_schema_from_located(
     path_opt: Option<PathBuf>,
     tried: &[PathBuf],
 ) -> (ConfigSchema, SchemaSource, Option<SchemaLoadWarning>) {
-    if let Some(path) = path_opt {
-        match fs::read_to_string(&path) {
-            Ok(raw) => {
-                let (schema, warnings) = parse_schema_with_warnings(&raw, Some(&path));
-                // 单项非法不会阻止其余配置工作,因此只弹出整体解析失败告警.
-                let warning = warnings.into_iter().find(|w| {
-                    w.kind == crate::schema::SchemaLoadWarningKind::Parse
-                        || w.kind == crate::schema::SchemaLoadWarningKind::PathConflict
-                });
-                return (schema, SchemaSource::File(path), warning);
-            }
-            Err(e) => {
-                info!("读取 {} 失败: {e},使用内置默认", path.display());
-                return (
-                    default_schema(),
-                    SchemaSource::Builtin,
-                    Some(SchemaLoadWarning {
-                        kind: crate::schema::SchemaLoadWarningKind::Read,
-                        path: Some(path),
-                        detail: format!("{e}"),
-                    }),
-                );
-            }
-        }
-    } else {
+    let Some(path) = path_opt else {
+        // 4 级查找全落空. 这不是"读失败",但同样必须告知用户:他看到的界面功能完好,
+        // 不提示的话会以为自己编辑的就是自己的配置 —— 拿到分发包的人尤其如此.
         info!(
             "未找到 schema.json(已尝试 {} 个位置),使用内置默认",
             tried.len()
         );
+        // 去重成"实际查找过的目录"再展示:每个目录对应 json / toml 两个候选路径,
+        // 直接列路径会让弹窗里出现成对的重复项.
+        let dirs: Vec<String> = tried
+            .iter()
+            .filter_map(|p| p.parent())
+            .map(|d| d.display().to_string())
+            .fold(Vec::new(), |mut acc, d| {
+                if !acc.contains(&d) {
+                    acc.push(d);
+                }
+                acc
+            });
+        return (
+            default_schema(),
+            SchemaSource::Builtin,
+            Some(SchemaLoadWarning {
+                kind: SchemaLoadWarningKind::NotFound,
+                path: None,
+                detail: format!(
+                    "已查找 {} 个位置,均未找到 schema.json / schema.toml:\n  {}",
+                    dirs.len(),
+                    dirs.join("\n  ")
+                ),
+            }),
+        );
+    };
+    match fs::read_to_string(&path) {
+        Ok(raw) => {
+            let (schema, warnings) = parse_schema_with_warnings(&raw, Some(&path));
+            // 单项非法不会阻止其余配置工作,因此只弹出整体解析失败告警.
+            let warning = warnings
+                .into_iter()
+                .find(|w| SURFACED_WARNING_KINDS.contains(&w.kind));
+            (schema, SchemaSource::File(path), warning)
+        }
+        Err(e) => {
+            info!("读取 {} 失败: {e},使用内置默认", path.display());
+            (
+                default_schema(),
+                SchemaSource::Builtin,
+                Some(SchemaLoadWarning {
+                    kind: SchemaLoadWarningKind::Read,
+                    path: Some(path),
+                    detail: format!("{e}"),
+                }),
+            )
+        }
     }
-    (default_schema(), SchemaSource::Builtin, None)
 }
 
 /// 按 4 级回退加载 schema,全部失败时使用默认 schema.

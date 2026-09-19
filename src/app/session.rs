@@ -34,11 +34,18 @@ impl SchemaSession {
         output_path: Option<PathBuf>,
         state: AppState,
     ) -> Self {
-        let dirty_at_start = schema
-            .output
-            .as_ref()
-            .map(|o| matches!(o.save_mode, SaveMode::Auto))
-            .unwrap_or(false);
+        // 启动期就标记 dirty 的用意:auto 模式下立刻把 default 值落到 output 文件,
+        // 让用户第一次运行就有一个初始文件可看.
+        //
+        // 内置 schema 例外 —— 那时没有"用户的 output 路径"可写,启动即写盘只会让用户
+        // 什么都没做就在磁盘上多出一个文件. 必须在这里拦:启动期那次 first_flush 之外,
+        // `flush_if_dirty` 还会在首帧之后按 debounce 自动写盘,而它只看 dirty、不看来源.
+        let dirty_at_start = !matches!(source, SchemaSource::Builtin)
+            && schema
+                .output
+                .as_ref()
+                .map(|o| matches!(o.save_mode, SaveMode::Auto))
+                .unwrap_or(false);
         let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
         // 提前算 schema_mtime,因为 source 马上要被 move
         let schema_mtime = match &source {

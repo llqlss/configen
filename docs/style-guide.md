@@ -1229,18 +1229,21 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 }
 ```
 
-- 当前实现:作为辅助说明显示在 description 旁(`格式: <pattern>`),
-  让用户知道合法格式.
-- egui 不支持实时 regex 校验,且为避免引入正则引擎依赖,**当前不做强制匹配**;
-  想严格校验可以扩展引入 `regex-lite` 依赖.
+- 现在会**真正编译并校验**:`正则: <pattern>` 作为常驻提示显示在 description 旁,
+  字段值不匹配时额外多一行红字.
+- 匹配是**子串匹配**(同 `Regex::is_match`),要整串匹配请自己写 `^...$`.
+- **不阻断保存** —— 与 `min`/`max` 只夹紧、`theme` 非法回退浅色同属「提示但不阻断」
+  的契约.想阻止落盘请在 action 里自己加校验脚本.
+- 正则本身非法会让**该配置项被丢弃**(与 `min > max` 等的处理一致),`--validate`
+  可以提前发现.
 
 ### 11.4 `description` + `pattern` 拼接
 
 `render_description` 调用 `ConfigItem::full_hint()` 把两个字段合并:
 
-- 都有:`<description>\n格式: <pattern>`
+- 都有:`<description>\n正则: <pattern>`
 - 仅 description:返回 description
-- 仅 pattern:返回 `格式: <pattern>`
+- 仅 pattern:返回 `正则: <pattern>`
 - 都缺省:不渲染
 
 ---

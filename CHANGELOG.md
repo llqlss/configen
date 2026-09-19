@@ -5,6 +5,29 @@
 
 ## [Unreleased]
 
+### Added
+
+- **CLI 旗标 `--schema` / `--manifest` / `--output`** — 此前 `main.rs` 只认 `args[1]` 的 `-v` / `-h`,其余参数一律 `exit(2)`,指定 schema 只能靠环境变量:Windows 快捷方式、多套配置并存、脚本启动都很别扭。实现在新增的 `src/cli.rs`(`parse_args` 是纯函数,不读环境、不做 IO)。
+  - **显式旗标强制 legacy 单 schema 模式**:`--schema` / `--output` 会忽略 manifest —— 否则工作目录里存在 `manifest.json` 时 `--schema` 会被静默盖掉,用户看到的是「我传了参数却没生效」。`CONFIGEN_SCHEMA` 环境变量保留旧的「不强制」语义以向后兼容,help 里写明了两者差异。
+  - 显式路径走 `load_schema_for` 而非 `load_schema_with_warning_from(Some(p), ..)` —— 后者把显式路径当成 env override 的一种,找不到时会继续回退 cwd / exe / home。配套地,`main` 在启动 `eframe` 之前先校验 `--schema` / `--manifest` 的文件存在性。
+- **`--validate <路径>` 只校验模式** — 不开窗口,退出码 `0` 通过 / `1` schema 非法 / `2` 读不到文件,可放进 CI。它报的是运行时**会静默丢掉或改掉**的东西:非法配置项、路径冲突、被归一化的 `window` / `output` / `post_save`、写错的正则 —— 这些在 GUI 里都不会打扰你。**没有**复用 `parse_schema_with_warnings` 的 warnings:那条路径服务于「让程序跑起来」,会把非法 item 静默 `retain` 掉、把归一化差异全部吞掉。
+- **`?` 帮助快捷键** — `main.rs` 的 `print_help()` 里一直写着「快捷键: ?」,但 `keyboard.rs` 从未实现过,帮助此前只能从菜单 View → 帮助打开。焦点在文本输入框时不触发(用户在 string 字段里打问号是常事);排除 `Cmd/Ctrl+?` 以免吃掉 macOS 系统级帮助快捷键。
+- **找不到 schema 时明确告知**(`SchemaLoadWarningKind::NotFound`)— 弹窗说明「未找到 schema 文件」并列出查找过的目录;关掉弹窗后面板顶部仍有常驻警示条,它不受 `ui.hide_schema_path` 控制(schema 作者不该用那个开关隐藏「根本没加载到 schema」)。
+- **`pattern` 真正生效** — 加载期编译正则(进程级 memo,同一 pattern 只编一次),字段值不匹配时在字段下方标红;正则本身写错则按「单项非法」契约丢弃该配置项。新增依赖 `regex`。
+
+### Fixed
+
+- **内置示例 schema 的 output 路径未展开 `~`** — `default_schema()` 直接构造 `OutputConfig`、不经过 `validate_output`,于是 `~/.config/...` 保持字面量;而 `io::write_output` 的 `create_dir_all` 不认 `~`,会在**进程当前目录**下建出一个字面 `~` 目录。现在内置 schema 也过 `validate_output`,与用户 schema 走同一条规范化路径。
+- **内置示例 schema 启动即写盘** — `new_with_state` 在 auto 模式下把 session 标成 dirty,而内置 schema 正是 auto,于是用户双击启动、什么都没改,磁盘上就多出一个 output 文件。现在 `dirty_at_start` 对 `SchemaSource::Builtin` 恒为 false。**只抑制启动期是不行的**:`flush_if_dirty` 只看 dirty、不看来源,首帧之后照样会写,所以拦在 `dirty_at_start`。
+- **`boot.rs` 里一条与代码相反的注释** — 「legacy 模式启动期不写盘」写于 `first_flush` 出现之前,之后没人更新。
+
+### Changed
+
+- **「找不到 schema」的行为反转**:从静默回退改成弹窗 + 常驻提示。旧行为注释里的理由(「首次运行的正常路径,不打扰用户」)前提是使用者就是开发者本人;分发给别人之后这个前提不成立 —— 对方看到一个功能完好的界面,却不知道自己编辑的是内置示例、也不知道 `schema.json` 该放哪。`tests/io_test.rs::load_schema_with_warning_returns_none_warning_when_no_file` 断言的正是被反转的旧契约,已改写并注明理由。
+- **`pattern` 的提示措辞**:`格式: <pattern>` → `正则: <pattern>`。pattern 是**子串匹配**,写成「格式」容易被理解成整串格式,而用户输入 `xxsk-abcyy` 其实会通过。
+- **两条 schema 加载路径的告警过滤条件统一**:`load_schema_for` 认三类、`load_schema_from_located` 只认两类(漏了 `FormatPathMismatch`),属历史漂移,抽成 `SURFACED_WARNING_KINDS` 常量。
+- `--output` 覆盖 `schema.output` 而非事后塞 `session.output_path`:后者三个消费点(`output_path` / `format` / `create_parents`)都是从 `schema.output` 派生的,改一处三处自动一致。
+
 ## [0.6.0] - 2026-09-20
 
 > 本节是 0.5.5 之后积累的未发布内容(**MINOR**)。主体是 Round 8「统一 Action 表」—— 把「按钮点击」与「保存成功」两条调用外部命令的路径收敛成一张 `[actions.<name>]` 表,并新增 `when` 条件、`retry` 重试、`env` / `cwd` / `stdin`、`parallel`、`timeout_ms` 等一批 opt-in 能力,占位符从 1 个 `output_path` 扩到 11 个。旧写法 `[post_save]` 与 `[[configs.actions]]` 完整保留为别名,既有 schema 无需修改 —— 按 SemVer「新增向后兼容特性」定为 MINOR 而非 PATCH。另含 Round 6 / 7 的重构收尾与 `trigger = "load"` 接线。

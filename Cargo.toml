@@ -40,6 +40,9 @@ toml = { version = "1.1", features = ["preserve_order"] }
 # TOML 写盘走 toml_edit 的 DocumentMut,保留用户注释/空白/顺序(schema-managed 范围外不动).
 toml_edit = "0.25"
 notify = "8"
+# pattern 字段的正则校验(此前只检查非空,是个名不副实的字段).
+# 每个 pattern 只编译一次,见 schema/pattern.rs 的进程级 memo.
+regex = "1"
 
 [dev-dependencies]
 tempfile = "3.27"

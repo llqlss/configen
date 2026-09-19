@@ -241,16 +241,22 @@ pub fn validate_item(item: &ConfigItem) -> Result<(), ValidationError> {
             return Err(ValidationError::InvalidStep { step });
         }
     }
-    // pattern 校验:为避免引入正则引擎依赖,我们仅检查"trim 后非空"的格式合法性.
-    // 真正的 regex 编译错误会推迟到运行时(用户在 TextEdit 中输入时不会强制匹配,
-    // 但 description 旁会显示"格式: <pattern>"作为提示).
-    // 想严格校验可以扩展引入 regex-lite 依赖;目前保持依赖最小.
-    if let Some(p) = item.pattern.as_deref()
-        && p.trim().is_empty()
-    {
-        return Err(ValidationError::InvalidPattern {
-            detail: "pattern 不能为空字符串".to_string(),
-        });
+    // pattern 校验:真正编译一次,非法正则直接拒绝该 item.
+    //
+    // 与 min/max/step 同级,走「单项非法 → 丢弃该配置项 + info 日志」的既有契约,
+    // 不阻断整份 schema.
+    //
+    // 编译结果缓存在 `schema::pattern` 的进程级 memo 上,同一 pattern 只编一次.
+    // 注意编译的是**原始**字符串而非 trim 过的 —— 正则里的空格是有意义的.
+    if let Some(p) = item.pattern.as_deref() {
+        if p.trim().is_empty() {
+            return Err(ValidationError::InvalidPattern {
+                detail: "pattern 不能为空字符串".to_string(),
+            });
+        }
+        if let Err(detail) = crate::schema::compile_pattern(p) {
+            return Err(ValidationError::InvalidPattern { detail });
+        }
     }
     Ok(())
 }

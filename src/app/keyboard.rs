@@ -7,6 +7,21 @@ use crate::state;
 
 use super::{ConfigApp, ToastKind};
 
+/// 是否应切换帮助面板.
+///
+/// 抽成纯函数是为了让"焦点在文本框时不触发"这条规则可单测 —— 用户在 string 字段里
+/// 打问号是常事,误弹出帮助会比不弹更烦人.
+///
+/// `?` 本身需要 Shift 才能打出,所以不能要求 `!shift`;但要排除 Cmd/Ctrl 组合
+/// (macOS 上 Cmd+? 是系统级帮助快捷键,不该被这里吃掉).
+pub(crate) fn should_toggle_help(
+    pressed: bool,
+    text_edit_focused: bool,
+    modifiers: &egui::Modifiers,
+) -> bool {
+    pressed && !text_edit_focused && !modifiers.command && !modifiers.ctrl
+}
+
 /// 每帧 poll 一次所有快捷键,触发对应动作.
 pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
     // Esc 关闭最上层临时 UI.
@@ -38,20 +53,37 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
     } else {
         egui::Modifiers::CTRL
     };
-    // 一次性读出所有快捷键状态,4 次 ctx.input() 合并为 1 次,
+    // 一次性读出所有快捷键状态,多次 ctx.input() 合并为 1 次,
     // 避免每帧多次穿过 input 状态机的 rwlock.
-    let (undo_pressed, redo_pressed, reset_all_pressed, save_pressed, legacy_apply_pressed) = ctx
-        .input(|i| {
-            let ctrl = i.modifiers.contains(cmd_or_ctrl);
-            (
-                ctrl && i.key_pressed(egui::Key::Z) && !i.modifiers.shift,
-                ctrl && i.key_pressed(egui::Key::Z) && i.modifiers.shift,
-                ctrl && i.key_pressed(egui::Key::R) && i.modifiers.shift,
-                // Apply 触发:Cmd/Ctrl+S(主路径)或 Cmd/Ctrl+Enter(legacy).
-                ctrl && i.key_pressed(egui::Key::S) && !i.modifiers.shift,
-                ctrl && i.key_pressed(egui::Key::Enter) && !i.modifiers.shift,
-            )
-        });
+    let (
+        undo_pressed,
+        redo_pressed,
+        reset_all_pressed,
+        save_pressed,
+        legacy_apply_pressed,
+        help_pressed,
+        modifiers,
+    ) = ctx.input(|i| {
+        let ctrl = i.modifiers.contains(cmd_or_ctrl);
+        (
+            ctrl && i.key_pressed(egui::Key::Z) && !i.modifiers.shift,
+            ctrl && i.key_pressed(egui::Key::Z) && i.modifiers.shift,
+            ctrl && i.key_pressed(egui::Key::R) && i.modifiers.shift,
+            // Apply 触发:Cmd/Ctrl+S(主路径)或 Cmd/Ctrl+Enter(legacy).
+            ctrl && i.key_pressed(egui::Key::S) && !i.modifiers.shift,
+            ctrl && i.key_pressed(egui::Key::Enter) && !i.modifiers.shift,
+            // `?` 开 / 关帮助.焦点判定不在这里 —— InputState 拿不到焦点信息.
+            i.key_pressed(egui::Key::Questionmark),
+            i.modifiers,
+        )
+    });
+    // 焦点判定用 `text_edit_focused()` 而非 `egui_wants_keyboard_input()`:后者把
+    // "焦点在按钮上"也一并排除,会导致用户在按钮上按 `?` 毫无反应.
+    // 它读的是上一帧的焦点,而本函数在当帧控件之前调用,所以拿到的正是"按 `?` 那一刻"
+    // 的焦点状态.
+    if should_toggle_help(help_pressed, ctx.text_edit_focused(), &modifiers) {
+        app.show_help = !app.show_help;
+    }
     if (save_pressed || legacy_apply_pressed) && app.is_manual_mode() {
         // post_save blocking 模式下界面已禁用,忽略保存快捷键,避免并发触发第二个写盘.
         if !app.post_save_blocking_active() {
@@ -83,5 +115,42 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
         s.state.apply_undo_entry(next);
         s.mark_dirty();
         notifications::show_toast(app, "重做", ToastKind::Info);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mods(command: bool, ctrl: bool) -> egui::Modifiers {
+        egui::Modifiers {
+            command,
+            ctrl,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn help_toggles_on_plain_question_mark() {
+        assert!(should_toggle_help(true, false, &mods(false, false)));
+    }
+
+    /// 焦点在文本框里时不能触发 —— 用户在 string 字段里打问号是常事,
+    /// 误弹帮助比不弹更烦人.
+    #[test]
+    fn help_does_not_toggle_while_typing() {
+        assert!(!should_toggle_help(true, true, &mods(false, false)));
+    }
+
+    /// Cmd+? / Ctrl+? 是系统级帮助快捷键,不该被这里吃掉.
+    #[test]
+    fn help_does_not_steal_command_question_mark() {
+        assert!(!should_toggle_help(true, false, &mods(true, false)));
+        assert!(!should_toggle_help(true, false, &mods(false, true)));
+    }
+
+    #[test]
+    fn help_does_not_toggle_without_the_key() {
+        assert!(!should_toggle_help(false, false, &mods(false, false)));
     }
 }
