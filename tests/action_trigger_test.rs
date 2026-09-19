@@ -32,6 +32,13 @@ fn settle_startup_write(session: &mut SchemaSession) {
 /// 结束前把**启动期那次写盘**消化干净:它同样是一次真实的 save 触发,会跑一遍
 /// save action。测试想验证的是"我手动触发的那一次",所以先把它的痕迹排空
 /// (启动期确实会触发 save action 这件事由 `startup_write_fires_save_actions` 单测锁定)。
+///
+/// `settle_startup_write` 只保证**写盘落地**,不保证 save action 跑完 ——
+/// `poll_write_results` 先翻 `write_in_progress`,之后才 spawn save action。
+/// 若在这里直接返回,启动期那次 action 仍在后台跑,会与测试自己触发的那一次
+/// 并发写同一个输出文件:`recv` 拿到先完成那次的 summary 后立刻读文件,而另一
+/// 次刚执行完 shell 的 `>` 截断、尚未写入 → 读到空内容。约 10~17% 概率复现。
+/// 因此必须显式等到 `post_save_task_pending` 归位。
 fn build_session(schema_toml: &str, dir: &Path) -> SchemaSession {
     let schema_path = dir.join("schema.toml");
     fs::write(&schema_path, schema_toml).unwrap();
@@ -43,8 +50,17 @@ fn build_session(schema_toml: &str, dir: &Path) -> SchemaSession {
     };
     let (mut session, _warn) = SchemaSession::from_manifest_entry(&entry);
     settle_startup_write(&mut session);
+    // 每条 save action 完成时送一条 summary;`post_save_task_pending` 只有收到
+    // summary 才会被拉回 false(生产中由 `drain_post_save_summaries` 做)。
+    while session.post_save_task_pending {
+        session
+            .post_save_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("启动期 save action 未在 10s 内完成");
+        session.post_save_task_pending = false;
+    }
+    // 收尾 drain:消掉等待期间可能多送来的 summary(一条 action 一个 shell 命令)。
     while session.post_save_rx.try_recv().is_ok() {}
-    session.post_save_task_pending = false;
     session
 }
 
@@ -310,6 +326,85 @@ shell = true
         got.starts_with(&*want_dir.to_string_lossy()),
         "占位符 output_dir 应解析到输出目录;实际 {got} 期望前缀 {want_dir:?}"
     );
+}
+
+// =============================================================================
+// Load 触发
+// =============================================================================
+
+#[test]
+fn startup_load_fires_load_trigger_actions() {
+    // `trigger = "load"` 在 schema 就位后跑一次。
+    // 这条 schema 只有 load action、没有 save action,所以启动期那次写盘不会产生
+    // summary —— 收到的必定来自 load 触发。
+    let dir = tempdir().unwrap();
+    let out = dir.path().join("out.json");
+    let marker = dir.path().join("onload.txt");
+    let session_toml = schema_with_output(
+        &out,
+        &format!(
+            r##"
+[actions.onload]
+trigger = "load"
+
+[[actions.onload.commands]]
+command = "touch '{}'"
+shell = true
+"##,
+            marker.display()
+        ),
+    );
+    let session = build_session_raw(&session_toml, dir.path());
+
+    let summary = recv(&session);
+    assert_eq!(summary.origin, "action:onload");
+    assert_eq!(summary.failed, 0, "{summary:?}");
+    assert!(marker.exists(), "schema 加载后应触发 load action");
+}
+
+#[test]
+fn schema_reload_fires_load_trigger_actions() {
+    // 运行时重载同样要跑 `trigger = "load"`:只接启动那一路的话,用户改完
+    // schema 文件触发重载后,初始化动作不会重新执行。
+    let dir = tempdir().unwrap();
+    let out = dir.path().join("out.json");
+    let marker = dir.path().join("reloaded.txt");
+    let session_toml = schema_with_output(
+        &out,
+        &format!(
+            r##"
+[actions.onload]
+trigger = "load"
+
+[[actions.onload.commands]]
+command = "touch '{}'"
+shell = true
+"##,
+            marker.display()
+        ),
+    );
+    let (schema, warnings) =
+        configen::schema::parse_schema_with_warnings(&session_toml, Some(Path::new("t.toml")));
+    assert!(warnings.is_empty(), "不该回退默认 schema:{warnings:?}");
+
+    let mut app = configen::app::ConfigApp::new_for_test();
+    let id = app.sessions.keys().next().expect("默认 session").clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.schema_reload_rxs.insert(id.clone(), rx);
+    tx.send(configen::app::SchemaReloadResult {
+        id: id.clone(),
+        path: dir.path().join("schema.toml"),
+        outcome: Ok(schema),
+    })
+    .expect("投递重载结果");
+
+    app.poll_schema_reload_results();
+
+    let session = app.sessions.get(&id).expect("session 仍在");
+    let summary = recv(session);
+    assert_eq!(summary.origin, "action:onload");
+    assert_eq!(summary.failed, 0, "{summary:?}");
+    assert!(marker.exists(), "schema 重载后应触发 load action");
 }
 
 // =============================================================================

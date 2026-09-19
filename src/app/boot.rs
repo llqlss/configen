@@ -206,6 +206,10 @@ impl ConfigApp {
         let state = AppState::from_schema(&schema);
         let mut session = SchemaSession::new_with_state(schema, source, output_path, state);
         session.schema_load_warning = schema_load_warning;
+        // legacy 启动同样要跑 `trigger = "load"`:这条路不经过
+        // `from_manifest_entry`,漏接的话用户有没有 manifest 会拿到两种行为。
+        // legacy 模式启动期不写盘,所以这里没有 flush 需要错开。
+        session.fire_load_actions();
         timings.state_init = t_state_start.elapsed();
         let t_struct_start = Instant::now();
         let mut sessions = IndexMap::new();
