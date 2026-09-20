@@ -1098,7 +1098,7 @@ fn hex_of(c: egui::Color32) -> String {
 /// 漏的(`lint_manifest` 里那两条注释),`font` 是同一批的第三个,当时没跟上.
 fn push_font_warnings(out: &mut Vec<String>, where_: &str, font: &crate::schema::FontConfig) {
     if let Some(raw) = font.default_color.as_deref() {
-        push_color_warnings(out, where_, "default_color", raw, true, None);
+        push_color_warnings(out, where_, "default_color", raw, true, TextBase::Panel);
     }
 
     // `font.path` 指不到文件时 `fonts::load_user_font` 只打一行 `info!` 就回落 ——
@@ -1120,29 +1120,35 @@ fn push_font_warnings(out: &mut Vec<String>, where_: &str, font: &crate::schema:
     }
 }
 
+/// 这段文字**画在什么底色上**.光有颜色不够 —— 告警里那句「在 X 上几乎看不见」
+/// 得指对地方.
+///
+/// 三个来源按优先级往下找:字段自己的 `background` > preset 自带的背景 > 面板.
+/// 只认后者的后果实测过两回:先是 `background = "#1E1E2E"` + `color = "#CDD6F4"`
+/// 被判成"与面板只有 1.4:1"(实际 12:1,作者按提示把字改暗才是真的看不见了);
+/// 再是 `preset = "accented"`(底 `#FFFAEC`)那种,指着面板说话,作者改面板,
+/// 卡片上的字一点没动.
+#[derive(Clone, Copy)]
+enum TextBase {
+    /// 没有自定义底色 —— 就是面板(要分两个主题各查一遍).
+    Panel,
+    /// 字段自己的 `background`.
+    Field(egui::Color32),
+    /// preset 自带的背景,附上 preset 名好让告警指得准.
+    Preset(&'static str, egui::Color32),
+}
+
 /// 一个颜色值查一遍:解析得了吗?在某个主题下看得见吗?
 ///
 /// `where_` 是给人看的位置描述(已经拼好的 `配置项 "x" 的` / `font 的`).
-///
-/// `on` 是这段文字**实际画在什么底色上**:同一个配置项写了 `background` 时就是它,
-/// 否则是面板.少了这个参数就会出现下面这种误报 ——
-///
-/// ```toml
-/// background = "#1E1E2E"   # 深色卡片
-/// color      = "#CDD6F4"   # 卡片上的浅字,对 #1E1E2E 是 12:1,清清楚楚
-/// ```
-///
-/// 校验器拿 `#CDD6F4` 去比**浅色面板** `#F8F8F8` 得 1.4:1,于是报"几乎看不见"。
-/// 而作者按提示把字改暗,卡片上的字反倒是真的看不见了 —— 一条会误导人的检查比没有
-/// 检查更糟.底色是**两处**假定出来的(写了 `background` 是一处,没写是另一处),
-/// 只认后者就是这里出错的根源.
+/// `on` 见 [`TextBase`].
 fn push_color_warnings(
     out: &mut Vec<String>,
     where_: &str,
     field: &str,
     raw_value: &str,
     as_text: bool,
-    on: Option<egui::Color32>,
+    on: TextBase,
 ) {
     let Some(rgba) = crate::schema::parse_color_rgba(raw_value) else {
         out.push(format!(
@@ -1155,13 +1161,20 @@ fn push_color_warnings(
     // 有自定义底色时只跟它比一次,不分主题 —— 那是个具体颜色,与系统深浅色无关.
     // 装饰字段(`as_text = false`)不走这条:`background` 是不是跟面板同色,仍然是
     // 相对面板才说得清.
-    if as_text && let Some(bg) = on {
+    if as_text
+        && let Some((at, bg)) = match on {
+            TextBase::Field(bg) => Some((format!("在它自己的 background {}", hex_of(bg)), bg)),
+            TextBase::Preset(name, bg) => {
+                Some((format!("在 preset {name:?} 自带的背景 {}", hex_of(bg)), bg))
+            }
+            TextBase::Panel => None,
+        }
+    {
         let ratio = contrast_ratio(c, bg);
         if ratio < MIN_TEXT_CONTRAST {
             out.push(format!(
-                "{where_}{field} = {raw_value:?} 在这个配置项的 background {} 上几乎看不见 —— \
-                 对比度只有 {ratio:.1}:1(下限 {MIN_TEXT_CONTRAST:.1})",
-                hex_of(bg)
+                "{where_}{field} = {raw_value:?} {at} 上几乎看不见 —— \
+                 对比度只有 {ratio:.1}:1(下限 {MIN_TEXT_CONTRAST:.1})"
             ));
         }
         return;
@@ -1270,7 +1283,7 @@ fn color_warnings(schema: &crate::schema::ConfigSchema) -> Vec<String> {
         let where_ = format!("action {name:?} 的 ");
         for (field, raw) in action_spec_colors(spec) {
             if let Some(raw) = raw {
-                push_color_warnings(&mut out, &where_, field, raw, false, None);
+                push_color_warnings(&mut out, &where_, field, raw, false, TextBase::Panel);
             }
         }
         // 按钮上的字画在按钮自己的底上;`blocking` 遮罩层上的字画在它自己的底上.
@@ -1300,15 +1313,29 @@ fn color_warnings(schema: &crate::schema::ConfigSchema) -> Vec<String> {
         // 这个字段上的文字(label / description / prefix / suffix)**画在它自己的
         // `background` 上**,不是面板上 —— 见 `push_color_warnings` 的 `on`.
         //
-        // 只认**不透明**的 background:`#RRGGBBAA` 半透明时最终颜色取决于它叠在
-        // 什么上,拿那个值本身当底算出来的对比度是错的.宁可退回面板(旧行为),
-        // 也不要凭一个算不准的数报一句假警告.
-        let on = item
-            .background
-            .as_deref()
-            .and_then(crate::schema::parse_color_rgba)
-            .filter(|rgba| rgba[3] == 255)
-            .map(|rgba| egui::Color32::from_rgb(rgba[0], rgba[1], rgba[2]));
+        // 底有**三个**来源,按优先级往下找:字段级 `background` > preset 自带的
+        // 背景 > 面板.漏掉中间那个就会出现这种告警:`preset = "accented"`(底是
+        // `#FFFAEC`)配 `color = "#FFFAEC"`,被判成「与面板底色 #F8F8F8 的对比度
+        // 只有 1.0:1」—— 结论碰巧对,理由完全错;而换个主题那条理由连结论都保不住.
+        //
+        // 只认**不透明**的字段级 `background`:`#RRGGBBAA` 半透明时最终颜色取决于
+        // 它叠在什么上,拿那个值本身当底算出来的对比度是错的.注意这里**不能**写
+        // 成 `filter(...).or(preset_bg)` —— 半透明的字段级背景已经把 preset 的底
+        // 盖掉了,那时该退回的是面板,不是 preset.
+        let on = if item.background.is_some() {
+            item.background
+                .as_deref()
+                .and_then(crate::schema::parse_color_rgba)
+                .filter(|rgba| rgba[3] == 255)
+                .map(|rgba| TextBase::Field(egui::Color32::from_rgb(rgba[0], rgba[1], rgba[2])))
+                .unwrap_or(TextBase::Panel)
+        } else {
+            // preset 自带的背景是硬编码的不透明色(目前只有 `accented` 有).
+            match crate::schema::ItemResolvedStyle::from_preset(item.preset_kind()).background {
+                Some(bg) => TextBase::Preset(item.preset_kind().as_str(), bg),
+                None => TextBase::Panel,
+            }
+        };
         for (get, name, as_text) in COLOR_FIELDS {
             if let Some(raw) = get(item) {
                 push_color_warnings(&mut out, &where_, name, raw, *as_text, on);
@@ -1319,7 +1346,7 @@ fn color_warnings(schema: &crate::schema::ConfigSchema) -> Vec<String> {
             let btn = format!("{where_}按钮 {:?} 的 ", action.label);
             for (field, raw) in item_action_colors(action) {
                 if let Some(raw) = raw {
-                    push_color_warnings(&mut out, &btn, field, raw, false, None);
+                    push_color_warnings(&mut out, &btn, field, raw, false, TextBase::Panel);
                 }
             }
             if let (Some(fg), Some(bg)) = (action.color.as_deref(), action.background.as_deref()) {

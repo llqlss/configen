@@ -2722,6 +2722,39 @@ fn lint_flags_action_text_that_equals_its_own_background() {
     );
 }
 
+/// preset 自带的背景也算一种"文字的底",而且告警要**指着它**说话.
+///
+/// `preset = "accented"` 会带一块硬编码的浅橙底 `#FFFAEC`,而它不在字段级的
+/// `background` 里 —— 只看后者时,告警会指着面板说「与面板底色 #F8F8F8 的对比度
+/// 只有 1.0:1」。结论碰巧对,理由完全错:作者按提示去改面板,卡片上的字一点没动.
+#[test]
+fn lint_measures_text_against_a_preset_supplied_background() {
+    let r = lint(&schema_with_item(
+        "boolean",
+        r##","preset":"accented","color":"#FFFAEC""##,
+    ));
+    assert!(
+        r.warnings.iter().any(|w| w.contains("color")
+            && w.contains(r#"preset "accented""#)
+            && w.contains("#FFFAEC")),
+        "preset 自带的背景没被当成文字的底:{:?}",
+        r.warnings
+    );
+
+    // 对照组:卡片上写深色字 —— 对 `#FFFAEC` 是 15:1,不该报.
+    let ok = lint(&schema_with_item(
+        "boolean",
+        r##","preset":"accented","color":"#1B1B1B""##,
+    ));
+    assert!(
+        !ok.warnings
+            .iter()
+            .any(|w| w.contains("color") && w.contains("几乎看不见")),
+        "浅橙卡片上的深色字被误报:{:?}",
+        ok.warnings
+    );
+}
+
 /// 按钮上的颜色也要查 —— 新写法 `[actions.x]` 与旧写法 `[[configs.actions]]` 各查各的.
 ///
 /// 两条来源是两份独立的数据(`schema.actions` 那本注册表要等 `build_action_book`
