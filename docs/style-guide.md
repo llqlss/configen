@@ -52,6 +52,7 @@
 - [35. Action 二次确认(`confirm`)](#35-action-二次确认confirm) — 防止误点危险操作
 - [36. 命令串行执行(`serial`)](#36-命令串行执行serial) — 避免并发 rsync 等命令自相竞争
 - [37. 命令阻塞执行(`blocking`)](#37-命令阻塞执行blocking) — 命令执行期间禁用整个界面
+- [39. 布尔字段控件类型(`bool_widget`)](#39-布尔字段控件类型bool_widget) — checkbox / switch
 - [附录 A:渲染性能 — `ItemResolvedView` 缓存(内部)](#附录-a渲染性能--itemresolvedview-缓存内部) — 内部优化
 
 ---
@@ -1194,6 +1195,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 | `actions_align` | 否 | `"right"` | `"left"` / `"right"` |
 | **`format`**(v0.0.12 新增) | 否 | `"raw"` | `"raw"` / `"hex"` / `"bytes"` / `"si_bytes"` / `"duration_seconds"` / `"duration_ms"` / `"percentage"` / `"seconds"` |
 | **`number_widget`**(v0.0.14 新增) | 否 | `"drag"` | `"drag"` / `"slider"` / `"stepper"` |
+| **`bool_widget`**({{VERSION}} 新增) | 否 | `"checkbox"` | `"checkbox"` / `"switch"`(别名 `"toggle"`) |
 | `tooltip` | 否 | `"key: <key>"` | string(空串关闭) |
 | `disabled` | 否 | `false` | bool |
 | `hidden` | 否 | `false` | bool |
@@ -2235,6 +2237,7 @@ shell = true
 `string`、`monospace` 仅 `string` / `string_list`、`path_kind` / `path_filter` 仅
 `path` / `string_list`、`option_values` 仅 `string_enum`、`options` 仅 `string_enum` /
 `multi_enum` / `combo`、`format` / `number_widget` 仅 `number` / `integer`、
+`bool_widget` 仅 `boolean`、
 `choices_style` 仅 `string_enum` / `multi_enum`),以及 `path_kind` 值无法识别、
 `path_filter` 用在目录选择器上。
 
@@ -2242,3 +2245,43 @@ shell = true
 `theme` / `spacing_scale` / `output.reload_policy`)拼错时一律回退缺省值,界面上完全
 看不出来 —— 所以 `--validate` 会把每个写错的字段点名、说明回退成什么、并列出合法值.
 覆盖范围见 README 的「`--validate` 会报什么」清单,不在本文件里再抄一份.
+
+---
+
+## 39. 布尔字段控件类型(`bool_widget`)
+
+> 新增于 {{VERSION}}.
+
+之前 `boolean` 只能渲染成 Checkbox.现在可以换成 iOS 风格的滑动开关.
+
+### 39.1 两种取值
+
+| 值 | 行为 | 适用 |
+|---|---|---|
+| `checkbox`(默认) | egui 的 Checkbox(历史行为) | 成组并列的开关项;纵向空间紧张时更省地方 |
+| `switch`(别名 `toggle`) | iOS 风格滑动开关,点击切换、圆点滑动过渡 | `enabled` / `auto_save` 这类"整个功能开不开"的总闸 |
+
+两种控件落盘的都是同一个 JSON bool,**只改外观**.开关的圆点在左侧时表示关、
+在右侧时表示开,隔着一列也能一眼分辨 —— 一列 Checkbox 得逐行去数勾没勾.
+
+### 39.2 示例
+
+```json
+{
+  "key": "auto_save",
+  "label": "自动保存",
+  "type": "boolean",
+  "default": true,
+  "bool_widget": "switch"
+}
+```
+
+### 39.3 行为细节
+
+- 圆点的滑动时长走 egui 的 `Style::animation_time`,也就是本 schema 的
+  `motion.transition_ms`(见 §11);不写 `transition_ms` 时沿用 egui 内置的 0.2 s.
+- 开状态的配色取自主题的 `selection` 色,与已勾选的 Checkbox 同源 ——
+  换主题(`dark` / `light` / `night`)时两处一起变,不需要单独配.
+- `disabled` / `show_when` / 右键"重置为默认" / 修改标记 `*` 与 Checkbox 完全一致:
+  它们是 `render_item` 那一层的能力,与用哪个控件无关.
+- 非法值(未知字符串)静默回退到 `checkbox`.

@@ -490,7 +490,7 @@ fn struct_pub_fields(src: &str, name: &str) -> (Vec<String>, Vec<String>) {
 
 /// 配置项 / 分组自己的键名拼错 —— serde 默默忽略,界面上什么都看不出来.
 ///
-/// 这是作者最容易碰上的那一类:字段多(`ConfigItem` 六十个键),而且要写好几遍.
+/// 这是作者最容易碰上的那一类:字段多(`ConfigItem` 61 个键),而且要写好几遍.
 /// 别处都有兜底(`--validate` 报值不认识、报写在错类型上),唯独**键名本身**拼错
 /// 谁都不说话:那一项照常渲染,只是少了你写的东西.
 ///
@@ -1358,6 +1358,11 @@ fn lint_reports_number_and_enum_widget_fields_on_wrong_types() {
             &["boolean", "string", "number"],
             &["string_enum", "multi_enum"],
         ),
+        (
+            r#""bool_widget":"switch""#,
+            &["string", "number", "string_enum", "string_list"],
+            &["boolean"],
+        ),
     ];
     for (fragment, wrong_types, good_types) in cases {
         let field = fragment
@@ -1542,7 +1547,8 @@ fn lint_reports_every_unknown_string_enum_value() {
         r#"{"configs":[{"key":"a","label":"A","type":"string","default":"",
             "preset":"crad","emphasis":"strogn","align":"cntre","actions_align":"mid",
             "width":"aut","divider_style":"dash","choices_style":"radios",
-            "number_widget":"slidr","format":"byte","path_kind":"directoryr"}]}"#,
+            "number_widget":"slidr","format":"byte","path_kind":"directoryr",
+            "bool_widget":"swtich"}]}"#,
     );
     assert!(r.errors.is_empty(), "schema 本身合法:{:?}", r.errors);
     for field in [
@@ -1556,6 +1562,7 @@ fn lint_reports_every_unknown_string_enum_value() {
         "number_widget",
         "format",
         "path_kind",
+        "bool_widget",
     ] {
         assert!(
             r.warnings
@@ -1605,6 +1612,7 @@ fn lint_is_silent_for_every_documented_enum_value() {
             "string_enum",
         ),
         ("number_widget", &["drag", "slider", "stepper"], "number"),
+        ("bool_widget", &["checkbox", "switch"], "boolean"),
         (
             "format",
             &[
@@ -1653,6 +1661,7 @@ fn enum_values_named_in_the_warning_are_actually_accepted() {
         ("divider_style", "dash", "string"),
         ("choices_style", "radios", "string_enum"),
         ("number_widget", "slidr", "number"),
+        ("bool_widget", "swtich", "boolean"),
         ("format", "byte", "number"),
         ("path_kind", "directoryr", "path"),
     ];
@@ -1702,6 +1711,7 @@ fn lint_accepts_the_spelling_of_the_default_value() {
         ("divider_style", "solid"),
         ("choices_style", "dropdown"),
         ("number_widget", "drag"),
+        ("bool_widget", "checkbox"),
         ("format", "raw"),
         ("path_kind", "file"),
     ] {

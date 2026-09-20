@@ -63,6 +63,7 @@ impl ConfigItem {
             step: None,
             format: None,
             number_widget: None,
+            bool_widget: None,
             show_when: None,
             placeholder: None,
             pattern: None,
@@ -201,6 +202,11 @@ impl ConfigItem {
     /// 设置数字字段控件类型 (slider/stepper/drag).
     pub fn with_number_widget(mut self, value: impl Into<String>) -> Self {
         self.number_widget = Some(value.into());
+        self
+    }
+    /// 设置布尔字段控件类型 (checkbox/switch).
+    pub fn with_bool_widget(mut self, value: impl Into<String>) -> Self {
+        self.bool_widget = Some(value.into());
         self
     }
     /// 设置输入占位符.

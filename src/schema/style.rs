@@ -5,7 +5,7 @@
 //! - 所有派生 enum (`PresetKind` / `Emphasis` / `AlignKind` 等) 见 mod.rs.
 
 use super::{
-    AccentPosition, ActionAlignKind, AlignKind, ChoicesStyle, ConfigGroup, ConfigItem,
+    AccentPosition, ActionAlignKind, AlignKind, BoolWidget, ChoicesStyle, ConfigGroup, ConfigItem,
     DEFAULT_PRESET_BORDER_WIDTH, DEFAULT_PRESET_RADIUS, DividerStyleKind, EasingKind, Emphasis,
     NumberFormat, NumberWidget, PresetKind, WidthStrategy,
 };
@@ -307,6 +307,7 @@ pub struct ItemResolvedView {
     pub actions_align: ActionAlignKind,
     pub choices_style: ChoicesStyle,
     pub number_widget: NumberWidget,
+    pub bool_widget: BoolWidget,
     pub format: NumberFormat,
     pub divider_style: DividerStyleKind,
     // ---- 工作区级 token(由 ConfigSchema 顶层传入,影响未显式 padding/margin 的项) ----
@@ -390,6 +391,7 @@ impl ItemResolvedView {
             actions_align: item.actions_align_kind(),
             choices_style: item.choices_style_kind(),
             number_widget: item.number_widget_kind(),
+            bool_widget: item.bool_widget_kind(),
             format: item.format_kind(),
             divider_style: item.divider_style_kind(),
             spacing_scale,

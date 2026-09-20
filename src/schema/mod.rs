@@ -360,6 +360,18 @@ pub struct ConfigItem {
     pub format: Option<String>,
     #[serde(default)]
     pub number_widget: Option<String>,
+    /// `type: "boolean"` 专用:勾选框还是开关.
+    ///
+    /// - `None` 或 `"checkbox"` → egui 的 Checkbox(历史行为,默认)
+    /// - `"switch"`(别名 `"toggle"`)→ iOS 风格的滑动开关
+    ///
+    /// 两者落盘的都是 JSON bool,**只改外观**。开关更贵在"开关状态一眼可辨",
+    /// 适合 `enabled` / `auto_save` 这类"整个功能开不开"的总闸,
+    /// 而勾选框在一列同类选项里更省纵向空间。
+    ///
+    /// 非法值静默回退 `checkbox`,由 `--validate` 报出来.
+    #[serde(default)]
+    pub bool_widget: Option<String>,
     #[serde(default)]
     pub placeholder: Option<String>,
     #[serde(default)]
@@ -3318,6 +3330,7 @@ mod resolved_view_tests {
         assert_eq!(v.actions_align, item.actions_align_kind());
         assert_eq!(v.choices_style, item.choices_style_kind());
         assert_eq!(v.number_widget, item.number_widget_kind());
+        assert_eq!(v.bool_widget, item.bool_widget_kind());
         assert_eq!(v.format, item.format_kind());
         assert_eq!(v.divider_style, item.divider_style_kind());
         assert_eq!(v.accent_color, item.accent_color());

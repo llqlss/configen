@@ -12,6 +12,7 @@
 #
 # ConfigItem / ConfigGroup 视觉字段(每个 group 演示一个主题)
 #   * 9 种 preset            : card / flat / underlined / bordered / minimal / ghost / pill / outlined / accented
+#   * 2 种 bool_widget       : checkbox / switch
 #   * 4 种 accent_position   : left / right / top / bottom
 #   * 3 种 emphasis          : normal / strong / weak
 #   * 5 种 divider_style     : solid / dashed / thick / double / dotted
@@ -709,7 +710,65 @@ step = 1
 number_widget = "stepper"
 
 # =============================================================================
-# 第 13 组:边框画在哪几条边 —— 由 preset 决定
+# 第 13 组:bool_widget 2 种控件
+# =============================================================================
+#
+# `bool_widget` 决定 boolean 的外观.非法字符串 fallback 为 "checkbox".
+#   * checkbox — 默认;成组并列时更省纵向空间
+#   * switch   — iOS 风格滑动开关;圆点在左=关、在右=开,一列扫过去就能看出哪些是开的
+#
+# 两者落盘的都是同一个 JSON bool,只改外观.开状态的配色取自主题的 selection 色,
+# 与已勾选的 checkbox 同源;滑动时长跟 motion.transition_ms 走.
+
+[[groups]]
+key = "bool_widgets"
+label = "bool_widget 2 种"
+description = "checkbox(default) / switch"
+default_open = true
+collapsible = true
+preset = "minimal"
+margin = [4, 4]
+
+[[groups.items]]
+key = "switch.checkbox_on"
+label = "checkbox(开)"
+type = "boolean"
+default = true
+bool_widget = "checkbox"
+
+[[groups.items]]
+key = "switch.checkbox_off"
+label = "checkbox(关)"
+type = "boolean"
+default = false
+bool_widget = "checkbox"
+
+[[groups.items]]
+key = "switch.on"
+label = "switch(开)"
+type = "boolean"
+default = true
+bool_widget = "switch"
+description = "toggle 是它的别名"
+
+[[groups.items]]
+key = "switch.off"
+label = "switch(关)"
+type = "boolean"
+default = false
+bool_widget = "toggle"
+
+[[groups.items]]
+key = "switch.disabled"
+label = "switch(灰显)"
+type = "boolean"
+default = true
+bool_widget = "switch"
+disabled = true
+description = "disabled 与用哪个控件无关,由 render_item 那一层负责"
+
+# =============================================================================
+# 第 14 组:边框画在哪几条边 —— 由 preset 决定
 # =============================================================================
 #
 # **没有 `border_sides` 这个字段**.这一组原先在三个 item 上各写了一遍
@@ -762,7 +821,7 @@ background = "#F0F0F0"
 description = "无边框;只剩 background 作为视觉提示."
 
 # =============================================================================
-# 第 14 组:placeholder / pattern / tooltip 装饰
+# 第 15 组:placeholder / pattern / tooltip 装饰
 # =============================================================================
 #
 # placeholder:空值时显示的灰色提示文字(egui TextEdit::hint_text).
@@ -816,7 +875,7 @@ placeholder = "echo hello"
 tooltip = "直接传给 shell 的 /bin/sh -c"
 
 # =============================================================================
-# 第 15 组:disabled / hidden / multiline_label
+# 第 16 组:disabled / hidden / multiline_label
 # =============================================================================
 #
 #   * disabled       — 渲染灰态,用户不能交互但仍可见;常用于"先决条件未满足"或
