@@ -48,6 +48,20 @@
 
 ### Fixed
 
+- **`--validate` 的覆盖面与它自己文档里写的不一致**。`lint_schema` 的文档注释开头
+  就写着它要覆盖「window / output / post_save 静默归一化」—— 提了 `post_save`,
+  而代码里只有 window 和 output。于是一份 `"post_save": {"enabled": true,
+  "commands": []}` 会被运行时**整段丢掉**(用户在界面上看不到任何保存后行为),
+  而 `--validate` 报 OK、退出码 0。
+
+  现在补上。`enabled: false`(明确的"关掉")和 `timeout_ms` 的兜底填默认(属于
+  "没写的字段被填上默认值")不报 —— 本文件的口径是只报「用户写的东西被丢掉了」。
+
+  同一批还查掉两处同类盲区:**分组里被丢掉的 action 按钮**和**越界 default**,
+  原先都只有顶层那一份循环在报。这次没有再逐条补第三个循环,而是把所有逐项检查
+  收进一条 `all_items_with_scope`(它自带"所属分组")—— 这类"一件事在顶层和分组
+  各写一遍"的结构会持续产出同样的漏报,收掉之后"两层都覆盖"是结构性的。
+
 - **把字段放进 `groups[].items` 会改变它的 `default`**。越界 default 的归一化
   (`default=100` 配 `min=0,max=10` → 静默 clamp 成 10)只写在顶层 `configs` 的循环里,
   group.items 那边只调了 `validate_actions`。于是**同一份字段定义,放顶层是 10、

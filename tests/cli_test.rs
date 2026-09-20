@@ -211,6 +211,76 @@ fn out_of_range_default_is_reported_at_both_levels() {
     assert!(grp.warnings[0].contains("clamp"), "{:?}", grp.warnings);
 }
 
+/// 被丢弃的 action 同样要**两层都查**。`lint_schema` 里原先另有一个只跑
+/// `schema.configs` 的循环,分组里丢掉的按钮永远不报 —— 和越界 default 是同一个漏法,
+/// 现在两者共用一条 `all_items_with_scope` 循环.
+#[test]
+fn dropped_actions_are_reported_at_both_levels() {
+    let item = r#"{"key":"a","label":"A","type":"boolean","default":true,
+        "actions":[{"label":"","commands":[{"command":"echo"}]},
+                   {"label":"好的","commands":[{"command":"echo"}]}]}"#;
+
+    let top = lint(&format!(r#"{{"configs":[{item}]}}"#));
+    assert_eq!(top.warnings.len(), 1, "{:?}", top.warnings);
+    assert!(
+        top.warnings[0].contains("action 被丢弃"),
+        "{:?}",
+        top.warnings
+    );
+
+    let grp = lint(&format!(
+        r#"{{"groups":[{{"key":"g","label":"G","items":[{item}]}}]}}"#
+    ));
+    assert_eq!(
+        grp.warnings.len(),
+        1,
+        "分组里丢掉的 action 漏报了:{:?}",
+        grp.warnings
+    );
+    assert!(
+        grp.warnings[0].contains("action 被丢弃"),
+        "{:?}",
+        grp.warnings
+    );
+}
+
+/// `post_save` 整段被丢掉要报.这条一直在盲区里,而文档注释开头就写着它要覆盖
+/// 「window / output / post_save 静默归一化」—— 提了 post_save,代码里却没有.
+#[test]
+fn post_save_dropped_entirely_is_reported() {
+    let r = lint(
+        r#"{"post_save":{"enabled":true,"commands":[]},
+            "configs":[{"key":"a","label":"A","type":"boolean","default":true}]}"#,
+    );
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
+    assert!(r.warnings[0].contains("post_save"), "{:?}", r.warnings);
+}
+
+/// `enabled: false` 是明确的"关掉",不是丢失 —— 报了就是噪音.
+#[test]
+fn post_save_disabled_is_not_reported() {
+    let r = lint(
+        r#"{"post_save":{"enabled":false,"commands":[{"command":"echo hi"}]},
+            "configs":[{"key":"a","label":"A","type":"boolean","default":true}]}"#,
+    );
+    assert!(
+        r.warnings.is_empty(),
+        "关掉 post_save 不该有告警:{:?}",
+        r.warnings
+    );
+}
+
+/// 一份正常的 post_save 不能有告警(兜底填 timeout 不算"被丢掉").
+#[test]
+fn valid_post_save_is_silent() {
+    let r = lint(
+        r#"{"post_save":{"enabled":true,"commands":[{"command":"echo hi"}]},
+            "configs":[{"key":"a","label":"A","type":"boolean","default":true}]}"#,
+    );
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+}
+
 /// 这一条是 `lint_schema` 存在的理由.
 ///
 /// `parse_schema_with_warnings` 会把非法 item 静默 `retain` 掉、且不产生 warning ——

@@ -13,9 +13,9 @@ use std::path::{Path, PathBuf};
 
 use crate::io::ConfigenFormat;
 use crate::schema::{
-    ConfigItem, ConfigSchema, ConfigType, OutputConfig, OutputFormat, ReloadPolicy, SaveMode,
-    validate_action_book, validate_actions, validate_config_paths, validate_item, validate_output,
-    validate_repaint_interval, validate_window,
+    ConfigItem, ConfigSchema, ConfigType, OutputConfig, OutputFormat, PostSaveConfig, ReloadPolicy,
+    SaveMode, validate_action_book, validate_actions, validate_config_paths, validate_item,
+    validate_output, validate_post_save, validate_repaint_interval, validate_window,
 };
 
 /// GUI 启动选项,对应 `ConfigApp::new_with`.
@@ -137,22 +137,104 @@ pub fn apply_output_override(schema: &mut ConfigSchema, out: &Path) {
     schema.output = Some(cfg);
 }
 
+/// 遍历**所有**配置项,并带上它所属的分组(顶层项为 `None`).
+///
+/// 存在的理由不是省几行,而是让「顶层 + `groups[].items` 两层都覆盖」变成结构性的:
+/// 逐项检查一件件各写各的循环时,漏掉一层是静默的 —— clamp 和 action 丢弃都这么漏过,
+/// 表现都是"同一份字段定义放进分组就换了个行为,而校验器一声不吭".
+fn all_items_with_scope(
+    schema: &ConfigSchema,
+) -> impl Iterator<Item = (&ConfigItem, Option<&str>)> {
+    schema.configs.iter().map(|item| (item, None)).chain(
+        schema
+            .groups
+            .iter()
+            .flatten()
+            .flat_map(|g| g.items.iter().map(move |item| (item, Some(g.key.as_str())))),
+    )
+}
+
+/// 报错/告警的定位前缀,与 [`all_items_with_scope`] 的分组信息配套.
+fn scoped_label(group: Option<&str>, key: &str, detail: &str) -> String {
+    match group {
+        Some(g) => format!("分组 {g:?} 的配置项 {key:?}:{detail}"),
+        None => format!("配置项 {key:?}:{detail}"),
+    }
+}
+
 /// 越界 `default` 会被 `parse::normalize_item` 就地 clamp 到 `[min, max]` ——
 /// 作者写进文件的值不作数.两处是同一件事的两个视角:**那边执行,这边告诉作者**.
 ///
 /// 归 warning 不归 error:值被改了而不是被丢了,与 `repaint_interval_ms` /
-/// `window` 的越界同一档.顶层与 group.items 都要查 —— 曾经只有顶层走归一化,
-/// 同一份字段定义放进分组就不 clamp 了.
+/// `window` 的越界同一档.
 fn clamped_default_warning(item: &ConfigItem, group: Option<&str>) -> Option<String> {
     let corrected = item.clamped_default()?;
-    let scope = match group {
-        Some(g) => format!("分组 {g:?} 的配置项 {:?}", item.key),
-        None => format!("配置项 {:?}", item.key),
-    };
-    Some(format!(
-        "{scope} 的 default {} 越界,运行时会 clamp 成 {corrected}",
-        item.default
+    Some(scoped_label(
+        group,
+        &item.key,
+        &format!(
+            "default {} 越界,运行时会 clamp 成 {corrected}",
+            item.default
+        ),
     ))
+}
+
+/// 空 label / 空命令的 action 会被 `validate_actions` 就地丢弃 —— 按钮在界面上凭空
+/// 少一个,不说的话作者只会以为是自己看漏了.
+fn dropped_actions_warning(item: &ConfigItem, group: Option<&str>) -> Option<String> {
+    let before = item.actions.as_ref()?.len();
+    if before == 0 {
+        return None;
+    }
+    let after = validate_actions(item.actions.clone())
+        .map(|a| a.len())
+        .unwrap_or(0);
+    (after < before).then(|| {
+        scoped_label(
+            group,
+            &item.key,
+            &format!("有 {} 条 action 被丢弃(空 label / 空命令)", before - after),
+        )
+    })
+}
+
+/// `post_save` 是**整段**被丢掉的:`validate_post_save` 在命令被过滤空之后返回
+/// `None`,用户写了 `enabled: true` 却看不到任何保存后行为,也没有任何提示.
+///
+/// 这条一直在 `lint_schema` 的盲区里 —— 而它的文档注释开头就写着它要覆盖
+/// 「window / output / post_save 静默归一化」,提了 `post_save`,但代码里只有
+/// window 和 output.文档承诺与实际覆盖面对不上时,**要么补代码要么删承诺**,
+/// 这里选补代码.
+///
+/// `enabled: false` 不报:那是明确的"关掉",不是丢失.`timeout_ms` 的兜底填默认
+/// 也不报 —— 本文件的口径是只报「用户写的东西被丢掉了」.
+fn post_save_warnings(p: &PostSaveConfig) -> Vec<String> {
+    if !p.enabled {
+        return Vec::new();
+    }
+    let Some(after) = validate_post_save(Some(p.clone())) else {
+        return vec![format!(
+            "post_save 已开启但 {} 条命令全部无效(空 command),整段会被忽略",
+            p.commands.len()
+        )];
+    };
+    let mut out = Vec::new();
+    if after.commands.len() < p.commands.len() {
+        out.push(format!(
+            "post_save 有 {} 条命令被丢弃(空 command)",
+            p.commands.len() - after.commands.len()
+        ));
+    }
+    // Some(v) 越界才算丢:None → 默认值属于"没写的字段被填上默认值",不报.
+    if let Some(v) = p.timeout_ms
+        && !(1..=crate::schema::MAX_POST_SAVE_TIMEOUT_MS).contains(&v)
+    {
+        out.push(format!(
+            "post_save.timeout_ms = {v} 越界,运行时会回退默认 {}",
+            crate::schema::DEFAULT_POST_SAVE_TIMEOUT_MS
+        ));
+    }
+    out
 }
 
 /// `--validate` 的报告.`errors` 非空 → 退出码 1.
@@ -168,9 +250,13 @@ pub struct LintReport {
 /// 于是把单项非法的 item 直接 `retain` 丢弃、把 window / output / post_save 静默
 /// 归一化 —— 这些都不进 warnings.对一个校验器来说,那恰恰是最该报出来的东西.
 ///
-/// 覆盖面要跟 `parse_schema_with_warnings` 的校验清单保持同步.`actions` 的归一化
-/// (空 label / 空 commands 丢弃、timeout clamp)暂未纳入 —— 那是良性修正,
-/// 且 DSL 侧另有 `validate_action_book` 把关.
+/// 覆盖面要跟 `parse_schema_with_warnings` 的归一化清单**逐条**对齐.这份注释本身
+/// 就漏过一次:它写着覆盖 post_save,而代码里根本没有 —— 文档承诺和实际覆盖面
+/// 对不上时,读者会以为某条已被检查,比不写还糟.改动任一侧时请同步这一句.
+///
+/// 目前**有意不报**的只剩两类,都是"没写的字段被填上默认值"而非"写了的被丢掉":
+/// command 级 `timeout_ms` 的兜底(DSL 侧另有 `validate_action_book` 把关),
+/// 以及 `post_save.enabled = false`(那是明确的"关掉").
 pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
     let mut report = LintReport::default();
 
@@ -186,27 +272,23 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
         }
     };
 
-    for item in &schema.configs {
+    // 逐项检查统一走这一条循环.**不要再写第二个只跑 `schema.configs` 的循环** ——
+    // 历史上 clamp 和 action 丢弃各自只跑了顶层,同一份字段定义放进 `groups[].items`
+    // 就换了个行为,而校验器一声不吭.收成一个迭代器之后,"两层都覆盖"是结构性的.
+    for (item, group) in all_items_with_scope(&schema) {
         if let Err(e) = validate_item(item) {
-            report.errors.push(format!("配置项 {:?}:{e}", item.key));
+            report
+                .errors
+                .push(scoped_label(group, &item.key, &e.to_string()));
         }
-        if let Some(w) = clamped_default_warning(item, None) {
+        if let Some(w) = clamped_default_warning(item, group) {
+            report.warnings.push(w);
+        }
+        if let Some(w) = dropped_actions_warning(item, group) {
             report.warnings.push(w);
         }
     }
     if let Some(groups) = &schema.groups {
-        for g in groups {
-            for item in &g.items {
-                if let Err(e) = validate_item(item) {
-                    report
-                        .errors
-                        .push(format!("分组 {:?} 的配置项 {:?}:{e}", g.key, item.key));
-                }
-                if let Some(w) = clamped_default_warning(item, Some(&g.key)) {
-                    report.warnings.push(w);
-                }
-            }
-        }
         // 分组 key 重复.运行时会把它改名成 `key-2` 保住内容(见
         // `parse_schema_with_warnings`),所以这里**不是**「东西被丢了」—— 但文件从此
         // 与运行时对不上:作者写的两个 key 有一个不作数,而他没法从界面上看出来.
@@ -330,21 +412,10 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
             ));
         }
     }
-    for item in &schema.configs {
-        let before = item.actions.as_ref().map(|a| a.len()).unwrap_or(0);
-        if before == 0 {
-            continue;
-        }
-        let after = validate_actions(item.actions.clone())
-            .map(|a| a.len())
-            .unwrap_or(0);
-        if after < before {
-            report.warnings.push(format!(
-                "配置项 {:?} 有 {} 条 action 被丢弃(空 label / 空命令)",
-                item.key,
-                before - after
-            ));
-        }
+    // 逐项 action 丢弃的检查已并入上面的 `all_items_with_scope` 循环 —— 原先这里
+    // 另有一个只跑 `schema.configs` 的循环,分组里被丢掉的 action 因此永远不报.
+    if let Some(p) = &schema.post_save {
+        report.warnings.extend(post_save_warnings(p));
     }
     if let Some(o) = &schema.output
         && let Some(msg) = crate::schema::output_format_path_warning(o)
