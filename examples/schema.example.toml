@@ -586,6 +586,24 @@ path_filter = "json,toml"     # 对话框里只列这两种
 description = "path_kind=save_file 允许选不存在的文件;path_filter 限定可选扩展名."
 text_width = 480.0
 
+# ---- 2.19 features :multi_enum 多选 -----------------------------------------
+# 演示 type = "multi_enum":一行 toggle 标签,值为字符串数组.
+#   * options        :候选表(必填,非空且无重复) —— 与 string_enum 同一份语义
+#   * choices_style  :"radio" → 纵向 checkbox 列表(选项多、标签长时更合适)
+#                     其余 / 缺省 → 横向 toggle 标签
+#   * 不支持 option_values:落盘是数组,再逐项映射成 scalar 读回时还要反查,
+#     收益不抵复杂度;写了会被 --validate 报出来.
+# 落盘数组的顺序恒与 options 一致,而不是点击顺序 —— 否则同一组选择在不同人
+# 手里会写出不同顺序的数组,git diff 看着像改了配置.
+[[configs]]
+key = "features"
+label = "启用功能"
+type = "multi_enum"
+default = ["editor", "preview"]
+options = ["editor", "search", "preview", "sync"]
+description = "点标签多选;落盘是数组,顺序恒与 options 一致."
+divider = "above"
+
 # =============================================================================
 # 3. 顶层 groups[]
 # =============================================================================

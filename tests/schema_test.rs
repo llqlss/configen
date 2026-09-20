@@ -7,7 +7,7 @@ fn default_schema_is_valid() {
     // 新样式字段(prefix/suffix color/size、description color/size、
     // divider_style/color/width、actions_align、accented preset).
     let s = default_schema();
-    assert_eq!(s.configs.len(), 19);
+    assert_eq!(s.configs.len(), 20);
     for item in &s.configs {
         assert!(validate_item(item).is_ok(), "项 {:?} 校验失败", item.key);
     }
@@ -4489,4 +4489,90 @@ fn secret_does_not_change_the_stored_value() {
         .with_secret(true);
     assert_eq!(item.effective_default_value(), serde_json::json!("sk-abc"));
     assert!(validate_item(&item).is_ok());
+}
+
+// =============================================================================
+// type: "multi_enum" 多选枚举
+// =============================================================================
+
+fn multi_enum_raw(default: &str) -> String {
+    format!(
+        r#"{{"configs":[{{"key":"features","label":"启用功能","type":"multi_enum",
+           "options":["editor","search","preview"],"default":{default}}}]}}"#
+    )
+}
+
+#[test]
+fn multi_enum_parses_and_validates() {
+    let s = parse_schema(&multi_enum_raw(r#"["editor","preview"]"#));
+    assert_eq!(s.configs.len(), 1);
+    assert_eq!(s.configs[0].r#type, ConfigType::MultiEnum);
+    assert_eq!(
+        s.configs[0].effective_default_value(),
+        serde_json::json!(["editor", "preview"])
+    );
+}
+
+#[test]
+fn multi_enum_accepts_empty_selection() {
+    // 全不选是合法状态 —— 不能用"空数组"来表示"没配".
+    let s = parse_schema(&multi_enum_raw("[]"));
+    assert_eq!(s.configs.len(), 1);
+    assert_eq!(
+        s.configs[0].effective_default_value(),
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn multi_enum_rejects_non_array_default() {
+    for bad in [r#""editor""#, "1", "true", "null", r#"{"a":1}"#] {
+        let s = parse_schema(&multi_enum_raw(bad));
+        assert!(s.configs.is_empty(), "default={bad} 不是数组,该项应被丢弃");
+    }
+}
+
+#[test]
+fn multi_enum_rejects_element_outside_options() {
+    let s = parse_schema(&multi_enum_raw(r#"["editor","nope"]"#));
+    assert!(s.configs.is_empty(), "不在 options 里的元素应让整项被丢弃");
+}
+
+#[test]
+fn multi_enum_rejects_non_string_element() {
+    let s = parse_schema(&multi_enum_raw(r#"["editor",42]"#));
+    assert!(s.configs.is_empty());
+}
+
+#[test]
+fn multi_enum_rejects_duplicate_selection() {
+    let s = parse_schema(&multi_enum_raw(r#"["editor","editor"]"#));
+    assert!(
+        s.configs.is_empty(),
+        "重复项在勾选框里表达不了,应直接判非法"
+    );
+}
+
+#[test]
+fn multi_enum_requires_options() {
+    let raw = r#"{"configs":[{"key":"k","label":"K","type":"multi_enum","default":[]}]}"#;
+    assert!(parse_schema(raw).configs.is_empty());
+}
+
+#[test]
+fn multi_enum_rejects_duplicate_options() {
+    let raw = r#"{"configs":[{"key":"k","label":"K","type":"multi_enum",
+        "options":["a","a"],"default":[]}]}"#;
+    assert!(parse_schema(raw).configs.is_empty());
+}
+
+#[test]
+fn multi_enum_value_from_output_must_be_known_labels() {
+    use configen::schema::value_matches_item_type;
+    let item = ConfigItem::new("k", "K", ConfigType::MultiEnum, serde_json::json!([]))
+        .with_options(vec!["a".into(), "b".into()]);
+    assert!(value_matches_item_type(&serde_json::json!(["a"]), &item));
+    assert!(value_matches_item_type(&serde_json::json!([]), &item));
+    assert!(!value_matches_item_type(&serde_json::json!(["c"]), &item));
+    assert!(!value_matches_item_type(&serde_json::json!("a"), &item));
 }

@@ -301,6 +301,15 @@
       "path_filter": "json,toml",
       "description": "path_kind=save_file 允许选不存在的文件;path_filter 限定可选扩展名.",
       "text_width": 480.0
+    },
+    {
+      "key": "features",
+      "label": "启用功能",
+      "type": "multi_enum",
+      "default": ["editor", "preview"],
+      "options": ["editor", "search", "preview", "sync"],
+      "description": "点标签多选;落盘是数组,顺序恒与 options 一致.",
+      "divider": "above"
     }
   ],
   "groups": [

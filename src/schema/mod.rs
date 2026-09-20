@@ -143,6 +143,9 @@ pub enum ConfigType {
     /// 文件 / 目录路径.`default` 是字符串,落盘原样保留(不展开 `~`、不转绝对路径).
     /// `path_kind` 决定「浏览…」按钮打开哪种原生对话框.
     Path,
+    /// 多选枚举.`default` 是字符串数组,每个元素必须在 `options` 中且不重复;
+    /// 落盘为字符串数组,顺序恒与 `options` 一致(而不是点击顺序).
+    MultiEnum,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -1363,6 +1366,21 @@ pub fn default_schema() -> ConfigSchema {
             .with_path_filter("json,toml")
             .with_description("path_kind=save_file 允许选不存在的文件;path_filter 限定可选扩展名.")
             .with_text_width(480.0),
+            // 演示 multi_enum 控件:横向 toggle 标签,值为数组.
+            ConfigItem::new(
+                "features",
+                "启用功能",
+                ConfigType::MultiEnum,
+                serde_json::json!(["editor", "preview"]),
+            )
+            .with_options(vec![
+                "editor".into(),
+                "search".into(),
+                "preview".into(),
+                "sync".into(),
+            ])
+            .with_description("点标签多选;落盘是数组,顺序恒与 options 一致.")
+            .with_divider(crate::schema::DividerKind::Above),
         ],
             groups: Some(vec![
                 ConfigGroup::new(

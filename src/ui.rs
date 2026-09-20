@@ -367,6 +367,9 @@ fn render_item_body(
             render_color(ui, state, undo_stack, item, label_color_fallback, Some(v))
         }
         ConfigType::Path => render_path(ui, state, undo_stack, item, label_color_fallback, Some(v)),
+        ConfigType::MultiEnum => {
+            render_multi_enum(ui, state, undo_stack, item, label_color_fallback, Some(v))
+        }
     }
 
     if !actions_align_left {
@@ -1614,6 +1617,82 @@ const BROWSE_BUTTON_WIDTH: f32 = 96.0;
 /// 下限 80px:窄窗口里宁可让整行溢出(用户能拉宽窗口),也不要把文本框压成一条线.
 fn text_width_before_button(available: f32, button_w: f32, item_spacing: f32) -> f32 {
     (available - button_w - item_spacing).max(80.0)
+}
+
+/// `type: "multi_enum"` 的渲染:单选多选组.
+///
+/// 落盘值恒按 `options` 顺序排列,而不是点击顺序 —— 否则同一组选择在不同人手里
+/// 会写出不同的数组,`git diff` 看着像改了配置,其实只是勾选次序不同.
+///
+/// `choices_style = "radio"` → 纵向 checkbox 列表(适合选项多、标签长);
+/// 其余 → 横向 toggle 标签(适合 <= 5 个短选项).
+fn render_multi_enum(
+    ui: &mut Ui,
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    item: &ConfigItem,
+    label_color_fallback: Option<egui::Color32>,
+    view: Option<&crate::schema::ItemResolvedView>,
+) {
+    let options = item.options.clone().unwrap_or_default();
+    let mut chosen: std::collections::HashSet<String> = state
+        .get(&item.key)
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let before = chosen.clone();
+
+    labelled_with_key(ui, item, label_color_fallback, view);
+
+    let style = view
+        .map(|v| v.choices_style)
+        .unwrap_or_else(|| item.choices_style_kind());
+    let resp = match style {
+        crate::schema::ChoicesStyle::Radio => {
+            ui.vertical(|ui| {
+                for opt in &options {
+                    let mut on = chosen.contains(opt);
+                    if ui.checkbox(&mut on, opt).changed() {
+                        if on {
+                            chosen.insert(opt.clone());
+                        } else {
+                            chosen.remove(opt);
+                        }
+                    }
+                }
+            })
+            .response
+        }
+        _ => {
+            ui.horizontal_wrapped(|ui| {
+                for opt in &options {
+                    let on = chosen.contains(opt);
+                    if ui.selectable_label(on, opt).clicked() {
+                        if on {
+                            chosen.remove(opt);
+                        } else {
+                            chosen.insert(opt.clone());
+                        }
+                    }
+                }
+            })
+            .response
+        }
+    };
+
+    if chosen != before {
+        let ordered: Vec<Value> = options
+            .iter()
+            .filter(|o| chosen.contains(*o))
+            .map(|o| Value::String(o.clone()))
+            .collect();
+        state.set_with_undo(undo_stack, &item.key, Value::Array(ordered));
+    }
+    attach_reset_menu(&resp, state, undo_stack, item);
 }
 
 /// 把一个配置项 key 追加进 [`PATH_PICK_KEY`] 队列.

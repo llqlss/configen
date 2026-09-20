@@ -376,6 +376,13 @@ const TYPE_GATED_FIELDS: &[TypeGatedField] = &[
     (|i| i.secret.is_some(), "secret", ConfigType::String),
     (|i| i.path_kind.is_some(), "path_kind", ConfigType::Path),
     (|i| i.path_filter.is_some(), "path_filter", ConfigType::Path),
+    // option_values 需要把 label 映射成任意 scalar,而 multi_enum 落盘的是数组,
+    // 读回时还得反查 —— 不支持,写在 multi_enum 上会被这条拦下来.
+    (
+        |i| i.option_values.is_some(),
+        "option_values",
+        ConfigType::StringEnum,
+    ),
 ];
 
 /// [`ConfigType`] 在 schema 里写的字面量(与 `#[serde(rename_all = "snake_case")]` 一致).
@@ -388,5 +395,6 @@ fn type_name(ty: ConfigType) -> &'static str {
         ConfigType::String => "string",
         ConfigType::Color => "color",
         ConfigType::Path => "path",
+        ConfigType::MultiEnum => "multi_enum",
     }
 }

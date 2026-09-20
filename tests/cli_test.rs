@@ -464,3 +464,18 @@ fn lint_does_not_flag_secret_on_string_item() {
         r.warnings
     );
 }
+
+/// multi_enum 不支持 option_values —— 落盘是数组,再把每项映射成 scalar 读回时
+/// 还得反查,收益不抵复杂度.写了要报出来,别让它静默失效.
+#[test]
+fn lint_reports_option_values_on_multi_enum() {
+    let r = lint(
+        r#"{"configs":[{"key":"k","label":"K","type":"multi_enum","options":["a"],
+            "default":[],"option_values":{"a":1}}]}"#,
+    );
+    assert!(
+        r.warnings.iter().any(|w| w.contains("option_values")),
+        "{:?}",
+        r.warnings
+    );
+}

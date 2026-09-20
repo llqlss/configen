@@ -130,6 +130,7 @@ configen --validate my-schema.json || exit 1
 - **group 顶层用了只对字段生效的字段** —— serde 静默忽略,写了等于没写.
 - **`alpha` 写在非 `color` 类型上** —— 只有 `color` 的渲染路径会读它,其余类型上写了等于没写.
 - **`secret` 写在非 `string` 类型上** —— 同上,掩码只对单行 string 输入框有意义.
+- **`option_values` 写在非 `string_enum` 类型上** —— 只有 `string_enum` 会读它.
 - **`path_kind` / `path_filter` 写在非 `path` 类型上,或 `path_kind` 是无法识别的值** ——
   前者写了等于没写,后者会静默回退 `file`;`path_filter` 用在目录选择器上同样不生效.
 - **actions 条目被丢弃**(空 label / 空命令)—— 按钮照常渲染,但永远不跑.
@@ -610,6 +611,7 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 | `string` | string | TextEdit | 可配置宽度和多行行数 |
 | `color` | string | 色块按钮 + hex 输入框 | 必须是可解析的颜色(见下) |
 | `path` | string | 文本框 + 「选择…」按钮 | 无(任何字符串都是合法路径) |
+| `multi_enum` | string array | toggle 标签 / checkbox 列表 | `options` 必填;每个元素须在 `options` 中且不重复 |
 
 单个配置项的字段类型/范围/enum 等非法 → 丢弃该项,其他合法项继续加载.
 但点号路径层面的冲突(完整路径重复、叶子与对象冲突、空路径段)会直接判整个 schema 非法,回退内置默认并弹告警;详见上文「路径冲突校验」.
@@ -713,6 +715,38 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 要真保密(比如存进钥匙串),请用 action 把值交给外部命令处理,别指望这个开关。
 
 `secret` 写在非 `string` 类型上不会生效,`--validate` 会告警。
+
+### 多选枚举 (`type: "multi_enum"`)
+
+`default` 是字符串数组,`options` 是候选表(与 `string_enum` 同一份语义):
+
+```json
+{
+  "key": "features",
+  "label": "启用功能",
+  "type": "multi_enum",
+  "default": ["editor", "preview"],
+  "options": ["editor", "search", "preview", "sync"]
+}
+```
+
+`choices_style` 控制版式:`"radio"` → 纵向 checkbox 列表(选项多、标签长时更合适);
+其余值或缺省 → 横向 toggle 标签行(选项多时自动换行)。
+
+两条值得注意的约定:
+
+- **落盘数组的顺序恒与 `options` 一致**,而不是点击顺序。否则同一组选择在不同人手里
+  会写出顺序不同的数组,`git diff` 看着像改了配置,其实只是勾选次序不同。
+- **存量值不会被顺手重排**。手写进去的 `["preview", "editor"]` 在界面上照常显示为
+  两个都选中,只有你**真的再点一次**才会被规范化成 `options` 顺序 —— 与「不擅自改写
+  用户没碰过的字段」是同一条原则。
+
+`options` 里没有的元素、重复元素、非字符串元素都会让该配置项被丢弃,`--validate` 会
+直接报出来。空数组是合法状态(表示一个都不选)。
+
+> `multi_enum` **不支持** `option_values`:落盘是数组,再逐项映射成 scalar、读回时
+> 还得反查,收益不抵复杂度。写在 `multi_enum` 上会被 `--validate` 报出来
+> (同理,`option_values` 用在 `string_enum` 以外的类型上现在也会告警)。
 
 ### 字号和颜色
 

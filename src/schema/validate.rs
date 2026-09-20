@@ -47,6 +47,8 @@ pub enum ValidationError {
         "type: \"color\" 的 default {value} 不是合法颜色(可用 #RGB / #RRGGBB / #RRGGBBAA 或颜色名)"
     )]
     InvalidColorDefault { value: String },
+    #[error("multi_enum 的 default 含重复项 {value:?}(勾选框只有开 / 关两态,表达不了重复)")]
+    DuplicateSelection { value: String },
 }
 
 /// 配置路径结构冲突(整个 schema 加载失败,不是单项丢弃).
@@ -217,6 +219,7 @@ pub fn validate_item(item: &ConfigItem) -> Result<(), ValidationError> {
     }
     match item.r#type {
         ConfigType::StringEnum => validate_string_enum(item),
+        ConfigType::MultiEnum => validate_multi_enum(item),
         // color 单独报错:`TypeMismatch { ty: Color }` 的文案是
         // "期望的值类型不对",对着一串写错的 hex 等于没说.
         ConfigType::Color => {
@@ -286,26 +289,18 @@ pub fn validate_item(item: &ConfigItem) -> Result<(), ValidationError> {
 /// 校验 string_enum 类型项:必填 options,非空,不重复,default ∈ options.
 /// 若声明了 option_values,还要求其 keys 与 options 严格相等(消除 drift).
 fn validate_string_enum(item: &ConfigItem) -> Result<(), ValidationError> {
-    let opts = item
-        .options
-        .as_ref()
-        .filter(|o| !o.is_empty())
-        .ok_or(ValidationError::MissingOrEmptyOptions)?;
+    let opts = non_empty_unique_options(item)?;
     if !item.default.is_string() {
         return Err(ValidationError::TypeMismatch { ty: item.r#type });
-    }
-    // HashSet<&str> 而非 &String:借用字符串内容,无需把 String 包装成 &String.
-    let unique: std::collections::HashSet<&str> = opts.iter().map(String::as_str).collect();
-    if unique.len() != opts.len() {
-        return Err(ValidationError::DuplicateOptions);
     }
     // option_values 若声明,keys 必须与 options 严格相等.
     // 用 set 相等(而非各自 ⊃/⊂)同时拦截"额外 key"与"缺失 key"两类 drift.
     if let Some(map) = &item.option_values {
         let key_set: std::collections::HashSet<&str> = map.keys().map(String::as_str).collect();
+        let unique: std::collections::HashSet<&str> = opts.iter().map(String::as_str).collect();
         if key_set != unique {
             return Err(ValidationError::OptionValuesKeyMismatch {
-                options: opts.clone(),
+                options: opts.to_vec(),
                 keys: map.keys().cloned().collect(),
             });
         }
@@ -316,10 +311,55 @@ fn validate_string_enum(item: &ConfigItem) -> Result<(), ValidationError> {
     {
         return Err(ValidationError::DefaultNotInOptions {
             default: item.default.as_str().unwrap_or("").to_string(),
-            options: opts.clone(),
+            options: opts.to_vec(),
         });
     }
     Ok(())
+}
+
+/// 多选枚举:`default` 是字符串数组,每个元素都得在 `options` 里且互不重复.
+///
+/// 不支持 `option_values` —— 那需要把每个选中项映射成任意 scalar,而落盘值是
+/// 数组,读回时还得反查,收益不抵复杂度.写在 multi_enum 上会被 `--validate` 报出来.
+fn validate_multi_enum(item: &ConfigItem) -> Result<(), ValidationError> {
+    let opts = non_empty_unique_options(item)?;
+    let Some(values) = item.default.as_array() else {
+        return Err(ValidationError::TypeMismatch { ty: item.r#type });
+    };
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for v in values {
+        let Some(s) = v.as_str() else {
+            return Err(ValidationError::TypeMismatch { ty: item.r#type });
+        };
+        if !opts.iter().any(|o| o == s) {
+            return Err(ValidationError::DefaultNotInOptions {
+                default: s.to_string(),
+                options: opts.to_vec(),
+            });
+        }
+        if !seen.insert(s) {
+            return Err(ValidationError::DuplicateSelection {
+                value: s.to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// `options` 必须非空且无重复;返回它供调用方继续比对.
+/// `string_enum` / `multi_enum` 共用 —— 两者对候选表的要求完全一样.
+fn non_empty_unique_options(item: &ConfigItem) -> Result<&[String], ValidationError> {
+    let opts = item
+        .options
+        .as_deref()
+        .filter(|o| !o.is_empty())
+        .ok_or(ValidationError::MissingOrEmptyOptions)?;
+    // HashSet<&str> 而非 &String:借用字符串内容,无需把 String 包装成 &String.
+    let unique: std::collections::HashSet<&str> = opts.iter().map(String::as_str).collect();
+    if unique.len() != opts.len() {
+        return Err(ValidationError::DuplicateOptions);
+    }
+    Ok(opts)
 }
 
 /// 校验某个 value 是否与 item 的 type 兼容(type + options).
@@ -364,6 +404,12 @@ fn matches_type(value: &serde_json::Value, ty: ConfigType, options: Option<&[Str
         // path 对内容不做约束:任何字符串(含空串 / `~` 开头 / 相对路径)都是合法路径.
         // 是否存在由 action 的 `file_exists` 条件去管,不是 schema 的职责.
         (ConfigType::Path, String(_)) => true,
+        // multi_enum 的值是字符串数组,且每个元素都得是候选之一.
+        // 用于启动时从 output 文件读回存量值:不在候选里的元素会让整项回退 default.
+        (ConfigType::MultiEnum, Array(items)) => items.iter().all(|v| {
+            v.as_str()
+                .is_some_and(|s| options.is_some_and(|o| o.iter().any(|x| x == s)))
+        }),
         _ => false,
     }
 }

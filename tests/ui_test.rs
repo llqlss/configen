@@ -3047,6 +3047,30 @@ fn text_span(out: &egui::FullOutput, needle: &str) -> Option<(f32, f32)> {
     found
 }
 
+/// 找出画布上包含 `needle` 的文字块,返回它的矩形。
+fn text_rect(out: &egui::FullOutput, needle: &str) -> Option<egui::Rect> {
+    fn walk(shape: &egui::Shape, needle: &str, found: &mut Option<egui::Rect>) {
+        match shape {
+            egui::Shape::Text(t) => {
+                if t.galley.text().contains(needle) {
+                    *found = Some(egui::Rect::from_min_size(t.pos, t.galley.size()));
+                }
+            }
+            egui::Shape::Vec(v) => {
+                for s in v {
+                    walk(s, needle, found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut found = None;
+    for cs in &out.shapes {
+        walk(&cs.shape, needle, &mut found);
+    }
+    found
+}
+
 /// 「选择…」按钮与路径文本框必须都真的画在行内,且互不重叠。
 ///
 /// 这条锁的是一个实际踩过的坑:TextEdit 的 `desired_width` 只受 `available_width`
@@ -3127,5 +3151,91 @@ fn render_secret_hides_the_plaintext() {
     assert!(
         text_span(&out, "显示").is_some(),
         "应该有「显示」按钮,否则用户没法临时核对内容"
+    );
+}
+
+// =============================================================================
+// type: "multi_enum" 多选枚举
+// =============================================================================
+
+fn make_multi_item(style: Option<&str>) -> configen::schema::ConfigItem {
+    let item = ConfigItem::new(
+        "features",
+        "启用功能",
+        ConfigType::MultiEnum,
+        json!(["preview"]),
+    )
+    .with_options(vec!["editor".into(), "search".into(), "preview".into()]);
+    match style {
+        Some(s) => item.with_choices_style(s),
+        None => item,
+    }
+}
+
+#[test]
+fn render_multi_enum_does_not_dirty_state_on_pure_display() {
+    for style in [None, Some("segmented"), Some("radio")] {
+        let item = make_multi_item(style);
+        let (state, _ctx) = render_item_twice(&item);
+        assert!(!state.is_dirty(), "style={style:?} 只渲染不该标脏");
+        assert_eq!(state.get("features"), Some(&json!(["preview"])));
+    }
+}
+
+/// 存量值顺序与 options 不同时,纯展示**不得**顺手重排 ——
+/// 否则打开一次程序就把 output 改了一遍,而这些值本来就是等价的.
+#[test]
+fn render_multi_enum_does_not_reorder_a_hand_written_value() {
+    let item = make_multi_item(None);
+    let mut state = make_minimal_state(item.clone());
+    state.set("features", json!(["preview", "editor"])); // 逆序
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+    });
+    assert_eq!(state.get("features"), Some(&json!(["preview", "editor"])));
+}
+
+/// 点一下未选中的标签,把它加进选择.
+#[test]
+fn clicking_a_multi_enum_chip_adds_it() {
+    let item = make_multi_item(None);
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+
+    // 第一帧:画出控件,拿到 "editor" 标签的位置.
+    let first = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        },
+        |ui| configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None),
+    );
+    let chip = text_rect(&first, "editor").expect("标签 editor 必须画出来");
+    let at = chip.center();
+
+    // 第二帧:把指针移到那个位置并按下 + 抬起.
+    let click = |pressed: bool| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let _ = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![egui::Event::PointerMoved(at), click(true), click(false)],
+            ..Default::default()
+        },
+        |ui| configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None),
+    );
+
+    assert_eq!(
+        state.get("features"),
+        Some(&json!(["editor", "preview"])),
+        "点一下该把 editor 加进来,且按 options 顺序排列"
     );
 }
