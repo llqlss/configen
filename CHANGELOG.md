@@ -67,6 +67,18 @@
   写在非 `boolean` 的类型上、或值拼错(`"swtich"`)都会被 `--validate` 点名,
   与 `number_widget` / `choices_style` 同一套门控。
 
+- **`--validate` 开始查 manifest 上的工作区级覆盖**。`manifest.theme` 与
+  `manifest.repaint_interval_ms` 会**盖住每个 schema 自己的同名设置**,于是同一个
+  错写在这两个位置的后果不一样 —— 写进 schema 只影响那一份,写进 manifest 影响全部,
+  而改哪一份 schema 都没用。而校验器此前只查 schema 那一侧。
+
+  - `theme` 走的是"认不得就当浅色"的白名单匹配(`is_dark_theme` 是个 `THEMES` 查表),
+    所以 `theme = "Dark"` 这种大小写错**既不报错也不生效**:作者以为切了深色,看到的
+    是浅色,而且所有 schema 自己的 `theme` 都被它盖掉了。schema 侧的同一个坑一直在查
+    (README 里专门记了一条),manifest 侧没人管。
+  - 越界的 `repaint_interval_ms` 是**整条禁用**固定重绘,不是夹到边界 ——
+    写 `0` 想表达"别总重绘"和写一个过大的值,拿到的是同一种结果:没有心跳。
+
 - **`--validate` 开始查条件表达式里的 key 存不存在**。`show_when` 与动作的 `when.state`
   都靠"state 里那个 key 等于某个值"来决定显示 / 执行,而运行时把**取不到值的 key**
   当成 JSON `null` 去比(`show_when.rs` 里那句 `unwrap_or_else(|| c.equals.is_null())`)——
