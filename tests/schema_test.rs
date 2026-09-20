@@ -2786,6 +2786,20 @@ fn accent_preset_kind_round_trip() {
     assert_eq!(p.as_str(), "accented");
 }
 
+/// `"none"` 是 [`PresetKind::None`] 的字符串写法,也就是"没设预设".
+///
+/// `cli` 的字符串枚举校验把它列进「缺省值自己的写法」那一列(写 `preset: "none"`
+/// 不算写错),而那一列是写死的字面量 —— 这条把它钉回 `as_str`,免得哪天改了写法,
+/// 校验器开始把合法配置报成错的.
+#[test]
+fn preset_none_spelling_is_none() {
+    use configen::schema::{ConfigItem, ConfigType, PresetKind};
+    assert_eq!(PresetKind::None.as_str(), "none");
+    let item =
+        ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true)).with_preset("none");
+    assert_eq!(item.preset_kind(), PresetKind::None);
+}
+
 #[test]
 fn accent_preset_resolves_background_padding_margin() {
     let item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true))

@@ -65,11 +65,20 @@ pub fn effective_title_with_manifest(manifest: Option<&Manifest>, schema: &Confi
     effective_title(schema).to_string()
 }
 
+/// 认得的主题名,以及它是不是深色.**唯一一份清单**:「哪个名字算深色」与「有哪些
+/// 名字」都从这里读,`--validate` 的拼写检查也从这里读 —— 分头写就会分头漏.
+pub const THEMES: &[(&str, bool)] = &[("light", false), ("dark", true), ("night", true)];
+
 /// 判断主题字符串是否代表深色主题.
-/// 白名单:`"dark"`、`"night"`.其余字符串一律浅色(向后兼容未知值).
+/// 白名单见 [`THEMES`].其余字符串一律浅色(向后兼容未知值).
 /// 与 manifest 优先级无关 —— 仅负责单值解析,优先级由 `theme_is_dark_with_manifest` 处理.
+///
+/// **逐字符比较,不 trim、不转小写** —— 这是全项目唯一一个不归一的字符串枚举
+/// (其余十来个都先 `trim().to_ascii_lowercase()`),所以 `theme: "Dark"` 落在浅色上.
+/// 这里不去"顺手改成不敏感":行为变更会让现存配置换个主题,只该由用户决定;
+/// 但**不能继续不吭声** —— `--validate` 会把这种写法报出来,见 `cli::lint_schema`.
 pub(crate) fn is_dark_theme(theme: &str) -> bool {
-    matches!(theme, "dark" | "night")
+    THEMES.iter().any(|(name, dark)| *dark && *name == theme)
 }
 
 /// 计算当前生效的主题(深 / 浅).manifest 字段 `Some(t)` → 按 [`is_dark_theme`] 解析;

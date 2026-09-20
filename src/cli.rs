@@ -13,11 +13,15 @@ use std::path::{Path, PathBuf};
 
 use crate::io::ConfigenFormat;
 use crate::schema::{
-    ConfigItem, ConfigSchema, ConfigType, DEFAULT_POST_SAVE_TIMEOUT_MS, MAX_AUTO_SAVE_INTERVAL_MS,
-    MAX_POST_SAVE_TIMEOUT_MS, OutputConfig, OutputFormat, PostSaveConfig, ReloadPolicy, SaveMode,
+    ActionAlignKind, AlignKind, ChoicesStyle, ConfigItem, ConfigSchema, ConfigType,
+    DEFAULT_POST_SAVE_TIMEOUT_MS, DividerStyleKind, Emphasis, MAX_AUTO_SAVE_INTERVAL_MS,
+    MAX_POST_SAVE_TIMEOUT_MS, NumberFormat, NumberWidget, OutputConfig, OutputFormat, PathKind,
+    PostSaveConfig, PresetKind, ReloadPolicy, SaveMode, THEMES, WidthStrategy,
     validate_action_book, validate_actions, validate_config_paths, validate_item, validate_output,
     validate_post_save, validate_repaint_interval, validate_window,
 };
+// `spacing` 没有 `pub use` 到 schema 顶层(其余子模块都有),所以只能走全路径.
+use crate::schema::spacing::SpacingScale;
 
 /// GUI 启动选项,对应 `ConfigApp::new_with`.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -230,6 +234,207 @@ fn action_timeout_warning(item: &ConfigItem, group: Option<&str>) -> Option<Stri
     ))
 }
 
+/// 一行 = 一个字符串枚举字段.字段名直接取自 schema 的 key,好让作者能拿它去搜.
+#[derive(Clone, Copy)]
+struct EnumRow<'a> {
+    name: &'a str,
+    raw: Option<&'a str>,
+    /// 访问器是否回退到了缺省值 —— 判据,取自访问器自身.
+    fell_back: bool,
+    /// 缺省值自己的写法(含别名),回退到它不算写错.
+    absent: &'a [&'a str],
+    /// 提示文案里列出的合法值.
+    legal: &'a [&'a str],
+    /// 回退成什么.这句话必须与运行时一致,否则提示会说反.
+    fallback: &'a str,
+}
+
+/// 判定这一行要不要报;文案交给 [`unparsed_value_warning`].
+fn row_warning(row: &EnumRow<'_>) -> Option<String> {
+    let raw = row.raw?;
+    let s = raw.trim();
+    // 空串与「没写」同义(访问器也这么当),不该报.
+    if s.is_empty() || !row.fell_back {
+        return None;
+    }
+    if row.absent.iter().any(|a| a.eq_ignore_ascii_case(s)) {
+        return None;
+    }
+    Some(unparsed_value_warning(
+        row.name,
+        raw,
+        row.legal,
+        row.fallback,
+    ))
+}
+
+/// `preset` 与 `width` 在**配置项和分组上都能写**(`impl_shared_style_accessors!` 把
+/// 同名访问器同时挂在两个类型上),这两行因此只在这里建一次、两边共用 ——
+/// 同一件事写两份,迟早只有一份被改.
+///
+/// 分组没有 `emphasis` / `align` 那八个字段:它们写在 `[[groups]]` 顶层属于误用,
+/// 另有 `find_group_field_misuse` 报(见 `GROUP_MISUSE_FIELDS`).
+fn shared_style_rows<'a>(
+    preset: Option<&'a str>,
+    preset_kind: PresetKind,
+    width: Option<&'a str>,
+    width_strategy: WidthStrategy,
+    preset_names: &'a [&'a str],
+) -> [EnumRow<'a>; 2] {
+    [
+        EnumRow {
+            name: "preset",
+            raw: preset,
+            fell_back: preset_kind == PresetKind::None,
+            // 字面量而不是 `PresetKind::None.as_str()`:那是个 fn,借出来的临时数组
+            // 活不过这个返回值.写法本身由 `preset_none_spelling_is_none` 钉住.
+            absent: &["none"],
+            legal: preset_names,
+            fallback: "不应用任何预设",
+        },
+        EnumRow {
+            name: "width",
+            raw: width,
+            fell_back: width_strategy == WidthStrategy::Fill,
+            absent: &["fill"],
+            legal: &["fill", "auto"],
+            fallback: "按 fill 处理",
+        },
+    ]
+}
+
+/// 写错的字符串枚举值会被对应的 `*_kind()` **静默**当成缺省值 —— 界面照常打开,
+/// 只是长得跟作者想的不一样,而他以为写下的那句生效了.
+///
+/// 每一行问的都是同一件事:解析器认这个字符串吗.判据**不是**把 `match` 重抄一遍,
+/// 而是看访问器的返回值 —— 回退到缺省值了就说明它没认.这样新增一个别名(比如
+/// `dir` / `combobox` / `save`)不会让校验器开始误报,校验器也不需要跟着改.
+///
+/// 于是唯一必须写死的列是 `absent`:「缺省值自己的写法」.`emphasis: "normal"` 明明
+/// 合法,但它和写错的结果一模一样,不列出来就会被报成错的 —— 这一列写错的代价是
+/// **误报**,所以它有专门的测试逐个串验证"这些值确实回退到缺省".
+///
+/// `legal` 只进提示文案,**不参与判定**:这份清单漏了新值,最坏情况是提示少列一个,
+/// 绝不会把合法值报成错的.
+fn unknown_enum_value_warnings(
+    item: &ConfigItem,
+    group: Option<&str>,
+    preset_names: &[&str],
+) -> Vec<String> {
+    let mut rows = shared_style_rows(
+        item.preset.as_deref(),
+        item.preset_kind(),
+        item.width.as_deref(),
+        item.width_strategy(),
+        preset_names,
+    )
+    .to_vec();
+    rows.extend([
+        EnumRow {
+            name: "emphasis",
+            raw: item.emphasis.as_deref(),
+            fell_back: item.emphasis_kind() == Emphasis::Normal,
+            absent: &["normal"],
+            legal: &["normal", "strong", "weak"],
+            fallback: "按 normal 处理",
+        },
+        EnumRow {
+            name: "align",
+            raw: item.align.as_deref(),
+            fell_back: item.align_kind() == AlignKind::Left,
+            absent: &["left"],
+            legal: &["left", "center", "right"],
+            fallback: "按 left 处理",
+        },
+        EnumRow {
+            name: "actions_align",
+            raw: item.actions_align.as_deref(),
+            fell_back: item.actions_align_kind() == ActionAlignKind::Right,
+            absent: &["right"],
+            legal: &["left", "right"],
+            fallback: "按 right 处理",
+        },
+        EnumRow {
+            name: "divider_style",
+            raw: item.divider_style.as_deref(),
+            fell_back: item.divider_style_kind() == DividerStyleKind::Solid,
+            absent: &["solid"],
+            legal: &["solid", "dashed", "thick", "double", "dotted"],
+            fallback: "按 solid 处理",
+        },
+        EnumRow {
+            name: "choices_style",
+            raw: item.choices_style.as_deref(),
+            fell_back: item.choices_style_kind() == ChoicesStyle::Dropdown,
+            absent: &["dropdown"],
+            legal: &["dropdown", "radio", "segmented"],
+            fallback: "按 dropdown 处理",
+        },
+        EnumRow {
+            name: "number_widget",
+            raw: item.number_widget.as_deref(),
+            fell_back: item.number_widget_kind() == NumberWidget::Drag,
+            absent: &["drag"],
+            legal: &["drag", "slider", "stepper"],
+            fallback: "按 drag 处理",
+        },
+        EnumRow {
+            name: "format",
+            raw: item.format.as_deref(),
+            fell_back: item.format_kind() == NumberFormat::Raw,
+            absent: &["raw"],
+            legal: &[
+                "raw",
+                "hex",
+                "bytes",
+                "si_bytes",
+                "duration_seconds",
+                "duration_ms",
+                "percentage",
+                "seconds",
+            ],
+            fallback: "按 raw(原样)处理",
+        },
+        EnumRow {
+            name: "path_kind",
+            raw: item.path_kind.as_deref(),
+            fell_back: item.path_kind_value() == PathKind::File,
+            absent: &["file"],
+            legal: &["file", "directory", "save_file"],
+            fallback: "按 file 处理",
+        },
+    ]);
+    rows.iter()
+        .filter_map(|r| row_warning(r).map(|d| scoped_label(group, &item.key, &d)))
+        .collect()
+}
+
+/// 分组自己也能写 `preset` / `width`,写错一样静默回退 —— 上面那张表只走配置项,
+/// 这一层要在外面补.两行都来自 [`shared_style_rows`],说法与配置项逐字一致.
+fn group_style_warnings(g: &crate::schema::ConfigGroup, preset_names: &[&str]) -> Vec<String> {
+    shared_style_rows(
+        g.preset.as_deref(),
+        g.preset_kind(),
+        g.width.as_deref(),
+        g.width_strategy(),
+        preset_names,
+    )
+    .iter()
+    .filter_map(|r| row_warning(r).map(|d| format!("分组 {:?}:{d}", g.key)))
+    .collect()
+}
+
+/// 「你写的这个字符串我没认,实际会…….」—— 项目级 / 字段级 / 输出策略几处共用同一句
+/// 话,免得同一个意思被写成四种措辞(其中一种迟早会说反).
+///
+/// 判定不在这里:调用方已经确认这串没被认下来,这里只负责说清楚.
+fn unparsed_value_warning(name: &str, raw: &str, known: &[&str], fallback: &str) -> String {
+    format!(
+        "{name} = {raw:?} 不是已知值,会{fallback};合法值: {}",
+        known.join(" / ")
+    )
+}
+
 /// `post_save` 是**整段**被丢掉的:`validate_post_save` 在命令被过滤空之后返回
 /// `None`,用户写了 `enabled: true` 却看不到任何保存后行为,也没有任何提示.
 ///
@@ -307,6 +512,10 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
     // 逐项检查统一走这一条循环.**不要再写第二个只跑 `schema.configs` 的循环** ——
     // 历史上 clamp 和 action 丢弃各自只跑了顶层,同一份字段定义放进 `groups[].items`
     // 就换了个行为,而校验器一声不吭.收成一个迭代器之后,"两层都覆盖"是结构性的.
+    //
+    // 分组**自己**的字段(只有 `preset` / `width` 两个共享样式字段)在这条循环外,
+    // 因为 `all_items_with_scope` 迭代的是配置项 —— 见下面的 `group_style_warnings`.
+    let preset_names: Vec<&str> = PresetKind::ALL.iter().map(|k| k.as_str()).collect();
     for (item, group) in all_items_with_scope(&schema) {
         if let Err(e) = validate_item(item) {
             report
@@ -322,6 +531,14 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
         if let Some(w) = action_timeout_warning(item, group) {
             report.warnings.push(w);
         }
+        report
+            .warnings
+            .extend(unknown_enum_value_warnings(item, group, &preset_names));
+    }
+    for g in schema.groups.iter().flatten() {
+        report
+            .warnings
+            .extend(group_style_warnings(g, &preset_names));
     }
     if let Some(groups) = &schema.groups {
         // 分组 key 重复.运行时会把它改名成 `key-2` 保住内容(见
@@ -414,6 +631,41 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
         report
             .warnings
             .push("repaint_interval_ms 越界,运行时会禁用固定重绘".to_string());
+    }
+
+    // schema 顶层那两个字符串枚举.字段本身是 `Option<String>`(原文还在),所以直接查;
+    // `output.reload_policy` 连原文都没了,只能回 raw 文本上扫(见下面的 scanner 区).
+    //
+    // 这里**不** trim / 转小写:`theme` 是全项目唯一逐字符比较的字符串字段
+    // (见 `schema::theme::is_dark_theme`),归一之后再查就会把 `"Dark"` 放过去,
+    // 而那正是运行时认不得、界面照浅色显示的那个写法.
+    if let Some(raw) = schema.theme.as_deref() {
+        // 空串与「没写」同义(都落浅色),不该报 —— trim 只用在这里,不参与上面的比较.
+        if !raw.trim().is_empty() && !THEMES.iter().any(|(name, _)| name == &raw) {
+            let known: Vec<&str> = THEMES.iter().map(|(name, _)| *name).collect();
+            report.warnings.push(unparsed_value_warning(
+                "theme",
+                raw,
+                &known,
+                "按浅色主题显示(主题名逐字符比较,大小写不符也算未知)",
+            ));
+        }
+    }
+    // 判据同样取自访问器(回退到缺省 `Md` = 没认这个串),合法值清单只进文案:
+    // 这份清单漏了新值最多是提示少列一个,不会把合法值报成错的.
+    if let Some(raw) = schema.spacing_scale.as_deref() {
+        let s = raw.trim();
+        if !s.is_empty()
+            && !s.eq_ignore_ascii_case("md")
+            && schema.spacing_scale_kind() == SpacingScale::Md
+        {
+            report.warnings.push(unparsed_value_warning(
+                "spacing_scale",
+                raw,
+                &["xs", "sm", "md", "lg", "xl"],
+                "按默认间距 md 处理",
+            ));
+        }
     }
 
     // window 的越界值会被 clamp 回默认 —— 但要**逐字段**比对,不能整体 `!=`.
@@ -525,6 +777,16 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
             crate::schema::WindowPositionPreset::ALL.join(" / ")
         ));
     }
+    // 同样是 raw 扫描(`ReloadPolicy` 的 `Deserialize` 会把原文吃掉).宽容照旧 ——
+    // 这条只让作者知道"你写的那个串我没认",不回退成硬错误.
+    if let Some(bad) = crate::schema::find_unknown_reload_policy(raw, fmt) {
+        report.warnings.push(unparsed_value_warning(
+            "output.reload_policy",
+            &bad,
+            ReloadPolicy::NAMES,
+            "按 none 处理(不监听 output 文件被外部修改)",
+        ));
+    }
 
     // 「只对某些 type 生效」的字段:写在别的类型上 serde 照样收下,渲染路径却
     // 永远读不到 —— 作者写完以为生效,实际什么都没发生.加新控件时往
@@ -542,20 +804,11 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
         }
     }
 
-    // path_kind 的值本身也要查:写错会静默回退 file,打开对话框才发现选的是文件.
-    // string_list 的每一行也走同一个按钮,所以一并纳入.
+    // path_kind 的**值**本身由 `unknown_enum_value_warnings` 统一查(那张表里有一行),
+    // 这里只管 path_kind 生效之后的组合:string_list 的每一行也走同一个按钮,所以一并纳入.
     for item in schema.all_items() {
         if !matches!(item.r#type, ConfigType::Path | ConfigType::StringList) {
             continue;
-        }
-        if let Some(raw) = item.path_kind.as_deref()
-            && !raw.trim().eq_ignore_ascii_case("file")
-            && item.path_kind_value() == crate::schema::PathKind::File
-        {
-            report.warnings.push(format!(
-                "配置项 {:?} 的 path_kind = {raw:?} 不是已知值(file / directory / save_file)—— 已回退 file",
-                item.key
-            ));
         }
         if item.path_filter.is_some()
             && item.path_kind_value() == crate::schema::PathKind::Directory

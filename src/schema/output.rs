@@ -39,6 +39,15 @@ pub enum ReloadPolicy {
     OnChange,
 }
 
+impl ReloadPolicy {
+    /// 认得的写法(与序列化写出的字符串同一份).`--validate` 拿它区分"写错"和"写对",
+    /// 扫描见 `schema::parse::find_unknown_reload_policy`.
+    ///
+    /// 反序列化本身是宽容的(认不得照样回退 `None`,不阻塞启动),这份清单**不**
+    /// 参与解析 —— 它只用来告诉作者他写的那个串不在里面.
+    pub const NAMES: &'static [&'static str] = &["none", "on_change"];
+}
+
 impl serde::Serialize for ReloadPolicy {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(match self {

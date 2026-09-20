@@ -173,6 +173,15 @@ pub fn parse_schema_with_warnings(
             WindowPositionPreset::ALL.join(" / ")
         );
     }
+    // 同上,`output.reload_policy` 是同一个成因的另一个字段:自定义 `Deserialize`
+    // 把认不得的串静默当成 none,作者以为开了监听.
+    if let Some(bad) = find_unknown_reload_policy(raw, format) {
+        info!(
+            "schema 的 output.reload_policy={bad:?} 不是已知值 (path={source_path:?}); \
+             会当成 none(不监听 output 文件变化),合法值: {}",
+            ReloadPolicy::NAMES.join(" / ")
+        );
+    }
     schema.window = Some(validate_window(schema.window));
     schema.output = validate_output(schema.output);
     let mut output_format_warning = schema.output.as_ref().and_then(output_format_path_warning);
@@ -453,20 +462,63 @@ pub fn find_unknown_window_position(
     raw: &str,
     format: crate::io::ConfigenFormat,
 ) -> Option<String> {
-    let s = match format {
+    let s = raw_string_at(raw, format, &["window", "position"])?;
+    // `ALL` 里同时列了 `center` 与 `centre` 两个写法,所以英美拼写不会被误报.
+    (!WindowPositionPreset::ALL.contains(&s.as_str())).then_some(s)
+}
+
+/// `output.reload_policy` 写了不认识的字符串时,把**原文**捞回来.
+///
+/// 与 [`find_unknown_window_position`] 同一个成因,但丢得更彻底:那个字段的
+/// `Deserialize` 是**故意宽容**的(`ReloadPolicy` 自己实现了 `Deserialize`,认不出
+/// 就回退 `None` —— 出错的配置不该阻塞启动),连"写错过"的痕迹都不留.
+///
+/// 宽容的代价落在作者身上:`reload_policy: "onchange"`(漏了下划线)会静静地什么都不
+/// 监听,而 README 只说"未知字符串一律视作 `none`",作者读到的是"合法",不是"你写错了".
+/// `--validate` 报一句就够 —— 回退本身仍然照旧,不阻塞启动这条设计不变.
+pub fn find_unknown_reload_policy(raw: &str, format: crate::io::ConfigenFormat) -> Option<String> {
+    let s = raw_string_at(raw, format, &["output", "reload_policy"])?;
+    // trim 只用来判断"是不是空串",**不能**拿 trim 后的串去比对:`ReloadPolicy` 的
+    // 解析是逐字符相等,`"on_change "` 多一个空格运行时照样落 `none` —— 校验器要是
+    // 替它 trim 一下,那个写法就永远不会被报出来.
+    //
+    // 空串例外:它落到的结果与字段缺失一模一样,报出来只是噪音.非空的错串照报不误.
+    if s.trim().is_empty() || ReloadPolicy::NAMES.contains(&s.as_str()) {
+        return None;
+    }
+    Some(s)
+}
+
+/// 从**原始文本**里取一个嵌套的字符串字段.
+///
+/// 存在的理由只有一个:这些字段在反序列化时就把字符串本身丢掉了 ——
+/// `window.position` 把"写错"和"没写"合并成同一个 `None`,`output.reload_policy`
+/// 由自定义 `Deserialize` 直接吞掉.拿到类型之后已经分不出这两种情况,只能回文本上看.
+///
+/// 解析失败 / 路径上任何一段缺失 / 那一段不是字符串 → `None`(没写或写成了别的类型,
+/// 都归别的检查管).
+fn raw_string_at(raw: &str, format: crate::io::ConfigenFormat, path: &[&str]) -> Option<String> {
+    // 两个格式各走各的:`toml::Value -> serde_json::Value` 转一道能省掉下面三行,
+    // 但 `nan` / `inf` 这类值转不过去 —— 一失败整条扫描就**静默**失效,而那正是
+    // 本函数要防的那种失败.
+    match format {
         crate::io::ConfigenFormat::Json => {
             let v = serde_json::from_str::<serde_json::Value>(raw).ok()?;
-            let s = v.get("window")?.get("position")?.as_str()?;
-            s.to_owned()
+            let mut cur = &v;
+            for seg in path {
+                cur = cur.get(seg)?;
+            }
+            Some(cur.as_str()?.to_owned())
         }
         crate::io::ConfigenFormat::Toml => {
             let v = toml::from_str::<toml::Value>(raw).ok()?;
-            let s = v.get("window")?.get("position")?.as_str()?;
-            s.to_owned()
+            let mut cur = &v;
+            for seg in path {
+                cur = cur.get(seg)?;
+            }
+            Some(cur.as_str()?.to_owned())
         }
-    };
-    // `ALL` 里同时列了 `center` 与 `centre` 两个写法,所以英美拼写不会被误报.
-    (!WindowPositionPreset::ALL.contains(&s.as_str())).then_some(s)
+    }
 }
 
 /// 中间表示:raw 扫描阶段记录"raw 中第 N 次出现的 [[configs]] / [[groups]]",
@@ -709,6 +761,75 @@ mod tests {
             find_unknown_window_position("{ not json", crate::io::ConfigenFormat::Json),
             None
         );
+    }
+
+    /// `output.reload_policy` 是同一个成因的另一个字段,而且丢得更彻底:自定义
+    /// `Deserialize` 把认不得的串直接吞成 `None`(宽容是**有意**的),"写错"在类型上
+    /// 根本不存在.大小写不匹配也算写错 —— 这个字段逐字符比较,不做 trim / 小写归一.
+    #[test]
+    fn unknown_reload_policy_is_reported_from_raw() {
+        let json = |p: &str| format!(r#"{{"output":{{"path":"out.json","reload_policy":"{p}"}}}}"#);
+        let toml = |p: &str| format!("[output]\npath = \"out.json\"\nreload_policy = \"{p}\"\n");
+
+        for bad in ["onchange", "on-change", "ON_CHANGE", "on_change "] {
+            assert_eq!(
+                find_unknown_reload_policy(&json(bad), crate::io::ConfigenFormat::Json).as_deref(),
+                Some(bad),
+                "JSON 里 {bad:?} 应当被判为不认识"
+            );
+            assert_eq!(
+                find_unknown_reload_policy(&toml(bad), crate::io::ConfigenFormat::Toml).as_deref(),
+                Some(bad),
+                "TOML 里 {bad:?} 应当被判为不认识"
+            );
+        }
+        for good in ReloadPolicy::NAMES {
+            assert_eq!(
+                find_unknown_reload_policy(&json(good), crate::io::ConfigenFormat::Json),
+                None,
+                "{good:?} 是合法值,不该被报出来"
+            );
+            assert_eq!(
+                find_unknown_reload_policy(&toml(good), crate::io::ConfigenFormat::Toml),
+                None,
+                "{good:?} 是合法值,不该被报出来"
+            );
+        }
+        // 「没写」的几种形式都不能误报,`null` 在内.空串也按"没写"处理 —— 它落到的
+        // 结果与字段缺失完全一样(`null` 与 `""` 都走 `unwrap_or_default`).
+        for raw in [
+            r#"{"output":{"path":"out.json","reload_policy":""}}"#,
+            r#"{"output":{"path":"out.json"}}"#,
+            r#"{"output":{"path":"out.json","reload_policy":null}}"#,
+            r#"{"output":null}"#,
+            r#"{"configs":[]}"#,
+        ] {
+            assert_eq!(
+                find_unknown_reload_policy(raw, crate::io::ConfigenFormat::Json),
+                None,
+                "{raw} 不该被报出来"
+            );
+        }
+        assert_eq!(
+            find_unknown_reload_policy("{ not json", crate::io::ConfigenFormat::Json),
+            None
+        );
+    }
+
+    /// [`ReloadPolicy::NAMES`] 是给报错用的清单,**必须与 serde 两侧都对得上**:
+    /// 上面那条测试只能验"清单里的串不被告警",验不了清单本身写对没有 —— 把
+    /// `"on_change"` 写成 `"onchange"`,它照样静默通过.
+    #[test]
+    fn reload_policy_names_round_trip_through_serde() {
+        for name in ReloadPolicy::NAMES {
+            let quoted = format!("\"{name}\"");
+            let parsed: ReloadPolicy = serde_json::from_str(&quoted).expect("应当能解析");
+            assert_eq!(
+                serde_json::to_string(&parsed).expect("应当能序列化"),
+                quoted,
+                "{name:?} 解析出来不是它自己 —— 清单与 Deserialize / Serialize 对不上"
+            );
+        }
     }
 
     /// 两个 group 用同一个 `key` 时,后一个要被**改名**保住,而不是连 items 一起消失.

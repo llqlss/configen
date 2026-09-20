@@ -135,8 +135,15 @@ configen --validate my-schema.json || exit 1
 - **`options` 写在非 `string_enum` / `multi_enum` / `combo` 的类型上** ——
   只有这三条渲染路径会读它(`combo` 只当作输入建议,不做约束).给 `boolean` 配一组
   「是 / 否」候选是常见误解,界面照样渲染成勾选框.
-- **`path_kind` / `path_filter` 写在既非 `path` 也非 `string_list` 的类型上,或 `path_kind` 是无法识别的值** ——
-  前者写了等于没写,后者会静默回退 `file`;`path_filter` 用在目录选择器上同样不生效.
+- **`path_kind` / `path_filter` 写在既非 `path` 也非 `string_list` 的类型上** ——
+  写了等于没写;`path_filter` 用在目录选择器上同样不生效.
+- **字符串枚举写了不认识的值** —— `preset` / `emphasis` / `align` / `actions_align` /
+  `width` / `divider_style` / `choices_style` / `number_widget` / `format` /
+  `path_kind` / `theme` / `spacing_scale` / `output.reload_policy` 共用一套
+  「认不得就用缺省值」的解析器:界面照常打开,只是长得跟你想的不一样.`--validate`
+  逐个报出来并列出合法值(分组自己也能写 `preset` / `width`,一并会报).两处写法值得
+  单记:`theme` 逐字符比较(写 `"Dark"` 不算 `dark`,会按浅色走),`output.reload_policy`
+  更是认不得就当 `none` —— 监听没生效,而你在界面上找不到任何痕迹.
 - **`monospace` 写在既非 `string` 也非 `string_list` 的类型上** —— 只有这两个类型会读它.
 - **actions 条目被丢弃**(空 label / 空命令)—— 按钮照常渲染,但永远不跑.
 - **越界的 `window` / `repaint_interval_ms`** —— 会被静默回退默认.`window` 的会逐字段

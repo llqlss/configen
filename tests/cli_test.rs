@@ -884,6 +884,390 @@ fn lint_reports_unknown_path_kind_on_string_list() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// 字符串枚举写错 = 静默回退缺省值(与 `window.position` 同一个成因)
+//
+// 这十来个字段共用一套"认不得就用缺省值"的解析器,后果也一样:界面照常打开,
+// 只是长得跟作者想的不一样 —— 而作者以为自己写的那句生效了.所以逐个都要报.
+// ---------------------------------------------------------------------------
+
+/// 造一份只含一个配置项的最小 schema;`extra` 是塞进该项的额外字段(自带前导逗号).
+///
+/// 表驱动测试得按 type 补齐必需字段:`string_enum` 少了 `options` 直接解析失败,
+/// 那时测试就变成在测解析错误,而不是在测它想测的那条检查.
+fn schema_with_item(ty: &str, extra: &str) -> String {
+    let required = match ty {
+        "string_enum" => r#""options":["a","b"],"default":"a""#,
+        "number" => r#""default":0"#,
+        _ => r#""default":"""#,
+    };
+    // 拼接而不是 `format!`:这段 JSON 里的花括号要写成 `{{` / `}}`,多一个少一个
+    // 编译期才发现,读的人也算不清哪个 `}` 是哪个.
+    let mut raw = String::from(r#"{"configs":[{"key":"a","label":"A","type":""#);
+    raw.push_str(ty);
+    raw.push_str(r#"","#);
+    raw.push_str(required);
+    raw.push_str(extra);
+    raw.push_str("}]}");
+    raw
+}
+
+/// 写错的字符串枚举值必须逐个报出来.
+///
+/// 判据用 `"字段名 = "` 而不是 `contains(字段名)`:同一个字段名会出现在别的告警里
+/// (`path_kind` 就被「只对 path 生效」那条提到),那样的断言会在漏报时照样通过.
+#[test]
+fn lint_reports_every_unknown_string_enum_value() {
+    let r = lint(
+        r#"{"configs":[{"key":"a","label":"A","type":"string","default":"",
+            "preset":"crad","emphasis":"strogn","align":"cntre","actions_align":"mid",
+            "width":"aut","divider_style":"dash","choices_style":"radios",
+            "number_widget":"slidr","format":"byte","path_kind":"directoryr"}]}"#,
+    );
+    assert!(r.errors.is_empty(), "schema 本身合法:{:?}", r.errors);
+    for field in [
+        "preset",
+        "emphasis",
+        "align",
+        "actions_align",
+        "width",
+        "divider_style",
+        "choices_style",
+        "number_widget",
+        "format",
+        "path_kind",
+    ] {
+        assert!(
+            r.warnings
+                .iter()
+                .any(|w| w.contains(&format!("{field} = "))),
+            "{field} 写错却没报:{:?}",
+            r.warnings
+        );
+    }
+}
+
+/// 对照组:提示文案里列出的每个合法值都必须零告警.
+///
+/// 这条同时钉住两张表的一致性 —— 报「写错」的判据取自访问器,而文案里的清单是手写的;
+/// 手写的清单要是列了个访问器认不得的值,提示就等于在教人写错.
+#[test]
+fn lint_is_silent_for_every_documented_enum_value() {
+    // (字段, 合法值清单, 该字段生效的 type)
+    let cases: &[(&str, &[&str], &str)] = &[
+        (
+            "preset",
+            &[
+                "card",
+                "flat",
+                "underlined",
+                "bordered",
+                "minimal",
+                "ghost",
+                "pill",
+                "outlined",
+                "accented",
+            ],
+            "string",
+        ),
+        ("emphasis", &["normal", "strong", "weak"], "string"),
+        ("align", &["left", "center", "right"], "string"),
+        ("actions_align", &["left", "right"], "string"),
+        ("width", &["fill", "auto"], "string"),
+        (
+            "divider_style",
+            &["solid", "dashed", "thick", "double", "dotted"],
+            "string",
+        ),
+        (
+            "choices_style",
+            &["dropdown", "radio", "segmented"],
+            "string_enum",
+        ),
+        ("number_widget", &["drag", "slider", "stepper"], "number"),
+        (
+            "format",
+            &[
+                "raw",
+                "hex",
+                "bytes",
+                "si_bytes",
+                "duration_seconds",
+                "duration_ms",
+                "percentage",
+                "seconds",
+            ],
+            "number",
+        ),
+        ("path_kind", &["file", "directory", "save_file"], "path"),
+    ];
+    for (field, values, ty) in cases {
+        for v in *values {
+            let r = lint(&schema_with_item(ty, &format!(r#","{field}":"{v}""#)));
+            assert!(r.errors.is_empty(), "{field}={v}: {:?}", r.errors);
+            assert!(
+                !r.warnings
+                    .iter()
+                    .any(|w| w.contains(&format!("{field} = "))),
+                "{field}=\"{v}\" 是合法值却被报成写错:{:?}",
+                r.warnings
+            );
+        }
+    }
+}
+
+/// 提示文案里承诺"合法值: …"的那串,必须真的合法.
+///
+/// 这条**不抄任何清单**:它从上一条告警自己的输出里把清单抠出来,再逐个喂回 `lint`.
+/// 抄一份清单来对只能证明"清单 vs 抄件"一致,而两张表会各漏各的 —— 文案里多列一个
+/// 访问器其实不认的值,等于当场教作者写错,而作者没有任何办法知道.
+#[test]
+fn enum_values_named_in_the_warning_are_actually_accepted() {
+    // (字段, 写错的值, 该字段生效的 type)
+    let cases: &[(&str, &str, &str)] = &[
+        ("preset", "crad", "string"),
+        ("emphasis", "strogn", "string"),
+        ("align", "cntre", "string"),
+        ("actions_align", "mid", "string"),
+        ("width", "aut", "string"),
+        ("divider_style", "dash", "string"),
+        ("choices_style", "radios", "string_enum"),
+        ("number_widget", "slidr", "number"),
+        ("format", "byte", "number"),
+        ("path_kind", "directoryr", "path"),
+    ];
+    for (field, bogus, ty) in cases {
+        let r = lint(&schema_with_item(ty, &format!(r#","{field}":"{bogus}""#)));
+        let msg = r
+            .warnings
+            .iter()
+            .find(|w| w.contains(&format!("{field} = ")))
+            .unwrap_or_else(|| panic!("{field}=\"{bogus}\" 没报:{:?}", r.warnings));
+        let listed: Vec<&str> = msg
+            .split("合法值: ")
+            .nth(1)
+            .unwrap_or_else(|| panic!("{field} 的告警没给出合法值:{msg}"))
+            .split(" / ")
+            .map(str::trim)
+            .collect();
+        assert!(
+            listed.len() >= 2,
+            "{field} 的合法值清单可疑({msg}),分隔符一改这条测试就会静默失去意义"
+        );
+        for v in listed {
+            let r = lint(&schema_with_item(ty, &format!(r#","{field}":"{v}""#)));
+            assert!(
+                !r.warnings
+                    .iter()
+                    .any(|w| w.contains(&format!("{field} = "))),
+                "{field}=\"{v}\" 被文案列为合法值,实际却被报成写错 —— 文案在教人写错:{msg}"
+            );
+        }
+    }
+}
+
+/// 缺省值自己的写法不算写错.
+///
+/// 它们的结果和"写错"**一模一样**,只能靠实现里 `absent` 那一列豁免 —— 那一列写错
+/// 的代价是误报,所以单独钉一遍:`emphasis: "normal"` 跟写 `"strogn"` 落到同一个
+/// `Emphasis::Normal`,要是没豁免,合法配置会被报成错的.
+#[test]
+fn lint_accepts_the_spelling_of_the_default_value() {
+    for (field, value) in [
+        ("preset", "none"),
+        ("emphasis", "normal"),
+        ("align", "left"),
+        ("actions_align", "right"),
+        ("width", "fill"),
+        ("divider_style", "solid"),
+        ("choices_style", "dropdown"),
+        ("number_widget", "drag"),
+        ("format", "raw"),
+        ("path_kind", "file"),
+    ] {
+        // 空串同理:访问器把空串当"没写",不该报.
+        for v in [value, ""] {
+            let r = lint(&schema_with_item("string", &format!(r#","{field}":"{v}""#)));
+            assert!(
+                !r.warnings
+                    .iter()
+                    .any(|w| w.contains(&format!("{field} = "))),
+                "{field}=\"{v}\" 与缺省同义却被报:{:?}",
+                r.warnings
+            );
+        }
+    }
+}
+
+/// 分组里的配置项同样要查 —— "顶层报、放进 groups[].items 就换了个行为且一声不吭"
+/// 是本文件里反复出现的那种漏法.
+#[test]
+fn lint_reports_unknown_enum_values_inside_groups_too() {
+    let r = lint(
+        r#"{"groups":[{"key":"g","label":"G","items":[
+            {"key":"a","label":"A","type":"string","default":"","preset":"crad"}]}]}"#,
+    );
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert!(
+        r.warnings
+            .iter()
+            .any(|w| w.contains("preset = ") && w.contains("\"g\"") && w.contains("\"a\"")),
+        "分组项要连分组一起定位:{:?}",
+        r.warnings
+    );
+}
+
+/// **分组自己**也能写 `preset` / `width`(与配置项共用同一批样式访问器),写错一样
+/// 静默回退.这两行在实现里与配置项共用同一份定义,这里连着一起验 ——
+/// 漏掉分组那一层是"同一份字段换个位置就没人查"的第三种形态.
+#[test]
+fn lint_reports_unknown_style_values_on_the_group_itself() {
+    let r = lint(
+        r#"{"groups":[{"key":"g","label":"G","preset":"crad","width":"aut","items":[
+            {"key":"a","label":"A","type":"string","default":""}]}]}"#,
+    );
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    for field in ["preset", "width"] {
+        assert!(
+            r.warnings
+                .iter()
+                .any(|w| w.contains(&format!("{field} = ")) && w.contains("分组 \"g\"")),
+            "分组自己的 {field} 写错没报:{:?}",
+            r.warnings
+        );
+    }
+    // 对照组:分组上的合法写法不该被误报 —— 两种都验:与缺省不同的值(`card` / `auto`),
+    // 以及缺省值自己的写法(`none` / `fill`).后者在分组这一层没有任何别的测试盖到,
+    // 而"缺省值的写法"正是最容易误报的那一列.
+    for (preset, width) in [("card", "auto"), ("none", "fill")] {
+        let ok = lint(&format!(
+            r#"{{"groups":[{{"key":"g","label":"G","preset":"{preset}","width":"{width}","items":[
+                {{"key":"a","label":"A","type":"string","default":""}}]}}]}}"#
+        ));
+        for field in ["preset", "width"] {
+            assert!(
+                !ok.warnings
+                    .iter()
+                    .any(|w| w.contains(&format!("{field} = "))),
+                "分组上合法的 {field}=\"{preset}\"/\"{width}\" 被误报:{:?}",
+                ok.warnings
+            );
+        }
+    }
+}
+
+/// `theme` 落在浅色上时不吭声 —— 而且它是全项目唯一逐字符比较的字符串字段,
+/// 所以 `"Dark"` / `"NIGHT"` 这两种"明明写对了"的写法同样要报(行为不变,只是说出来).
+#[test]
+fn lint_reports_unknown_theme_including_case_mismatch() {
+    for bad in ["drak", "Dark", "NIGHT", " night"] {
+        let r = lint(&format!(
+            r#"{{"theme":"{bad}","configs":[{{"key":"a","label":"A","type":"boolean","default":true}}]}}"#
+        ));
+        assert!(r.errors.is_empty(), "{bad}: {:?}", r.errors);
+        assert!(
+            r.warnings.iter().any(|w| w.contains("theme = ")),
+            "theme={bad:?} 会被当成浅色却没报:{:?}",
+            r.warnings
+        );
+    }
+    for good in ["light", "dark", "night"] {
+        let r = lint(&format!(
+            r#"{{"theme":"{good}","configs":[{{"key":"a","label":"A","type":"boolean","default":true}}]}}"#
+        ));
+        assert!(
+            !r.warnings.iter().any(|w| w.contains("theme = ")),
+            "合法 theme={good} 被误报:{:?}",
+            r.warnings
+        );
+    }
+}
+
+/// `spacing_scale` 写错 → 间距回到缺省,界面上只是"松紧不对",看不出是配置写错了.
+#[test]
+fn lint_reports_unknown_spacing_scale() {
+    let bad = lint(
+        r#"{"spacing_scale":"lgg","configs":[{"key":"a","label":"A","type":"boolean","default":true}]}"#,
+    );
+    assert!(
+        bad.warnings.iter().any(|w| w.contains("spacing_scale = ")),
+        "{:?}",
+        bad.warnings
+    );
+    for good in ["xs", "sm", "md", "lg", "xl", "MD"] {
+        let r = lint(&format!(
+            r#"{{"spacing_scale":"{good}","configs":[{{"key":"a","label":"A","type":"boolean","default":true}}]}}"#
+        ));
+        assert!(
+            !r.warnings.iter().any(|w| w.contains("spacing_scale = ")),
+            "合法 spacing_scale={good} 被误报:{:?}",
+            r.warnings
+        );
+    }
+}
+
+/// `output.reload_policy` 写错 → 什么都不监听,而 README 只说"未知字符串视作 none",
+/// 作者读到的是"合法"而不是"你写错了".它与 `window.position` 一样只能在 raw 文本上扫
+/// (自定义 `Deserialize` 把原文吃掉了),所以两种格式都要覆盖.
+#[test]
+fn lint_reports_unknown_reload_policy_in_both_formats() {
+    let json = lint(
+        r#"{"output":{"path":"out.json","reload_policy":"onchange"},
+            "configs":[{"key":"a","label":"A","type":"boolean","default":true}]}"#,
+    );
+    assert!(
+        json.warnings.iter().any(|w| w.contains("reload_policy = ")),
+        "{:?}",
+        json.warnings
+    );
+
+    let toml_raw = r#"
+[output]
+path = "out.json"
+reload_policy = "onchange"
+
+[[configs]]
+key = "a"
+label = "A"
+type = "boolean"
+default = true
+"#;
+    let toml_report = lint_schema(toml_raw, Path::new("s.toml"));
+    assert!(
+        toml_report
+            .warnings
+            .iter()
+            .any(|w| w.contains("reload_policy = ")),
+        "TOML 同样要报:{:?}",
+        toml_report.warnings
+    );
+
+    for good in ["none", "on_change"] {
+        let r = lint(&format!(
+            r#"{{"output":{{"path":"out.json","reload_policy":"{good}"}},
+                "configs":[{{"key":"a","label":"A","type":"boolean","default":true}}]}}"#
+        ));
+        assert!(
+            !r.warnings.iter().any(|w| w.contains("reload_policy = ")),
+            "合法 reload_policy={good} 被误报:{:?}",
+            r.warnings
+        );
+    }
+    // 没写这个字段时不该报.
+    let absent = lint(
+        r#"{"output":{"path":"out.json"},
+            "configs":[{"key":"a","label":"A","type":"boolean","default":true}]}"#,
+    );
+    assert!(
+        !absent
+            .warnings
+            .iter()
+            .any(|w| w.contains("reload_policy = ")),
+        "{:?}",
+        absent.warnings
+    );
+}
+
 /// `examples/` 下的每份 schema 都必须零告警通过 `--validate`.
 ///
 /// 这是覆盖面最广的一条:示例文件用到了全部 11 种字段类型和几乎所有修饰字段,
