@@ -417,12 +417,12 @@ multiline_label = true         # label 自动换行
 #   * description_*       :description 的独立颜色 + 字号
 [[configs]]
 key = "experimental.cache_size_mb"
-label = "缓存大小(MB)"
+label = "缓存大小"
 type = "integer"
-default = 64
-min = 32
-max = 1024
-step = 32
+default = 67108864                             # 64 MiB;bytes 格式据此显示成 "64 MB"
+min = 33554432                                 # 32 MiB
+max = 1073741824                               # 1 GiB
+step = 33554432                                # 32 MiB
 prefix = "[实验]"                              # label 前的装饰文字
 prefix_color = "#E69500"                       # prefix 文字颜色
 prefix_size = 11.0                             # prefix 字号
@@ -437,7 +437,7 @@ divider_style = "solid"                        # 分隔线样式:实线
 divider_width = 1.0                            # 分隔线像素宽度
 divider_color = "#E0E0E0"                      # 分隔线颜色
 preset = "pill"                                # 胶囊形 preset
-format = "bytes"                               # 二进制字节数 → "64 KB" 等
+format = "bytes"                               # 二进制字节数 → "64 MB" / "1.5 GB" 等
 
 # ---- 2.12 experimental.timeout_ms :stepper + duration_ms + show_when -----------
 # 演示:number_widget=stepper([-] 数字 [+] 按钮)+ duration_ms 格式 +

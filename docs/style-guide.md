@@ -149,9 +149,9 @@
 ```json
 {
   "key": "experimental.cache_size_mb",
-  "label": "缓存大小(MB)",
+  "label": "缓存大小",
   "type": "integer",
-  "default": 64,
+  "default": 67108864,
   "align": "right",
   "width": "fill"
 }
@@ -389,7 +389,7 @@ feature),多个 `[[groups]]` 块合并到同一个 `groups` 数组,内顺序仍�
       "collapsible": false,
       "preset": "minimal",
       "items": [
-        {"key": "experimental.cache_size_mb", "label": "缓存大小(MB)", "type": "integer", "default": 64}
+        {"key": "experimental.cache_size_mb", "label": "缓存大小", "type": "integer", "default": 67108864}
       ]
     }
   ]
@@ -1037,9 +1037,9 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 ```json
 {
   "key": "experimental.cache_size_mb",
-  "label": "缓存大小(MB)",
+  "label": "缓存大小",
   "type": "integer",
-  "default": 64,
+  "default": 67108864,
   "description": "较大的缓存能减少 I/O,但会占用更多内存;建议 32-256 MB."
 }
 ```
@@ -1071,9 +1071,9 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 ```json
 {
   "key": "experimental.cache_size_mb",
-  "label": "缓存大小(MB)",
+  "label": "缓存大小",
   "type": "integer",
-  "default": 64,
+  "default": 67108864,
   "divider": "above"
 }
 ```

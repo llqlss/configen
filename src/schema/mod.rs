@@ -1282,9 +1282,9 @@ pub fn default_schema() -> ConfigSchema {
             // 演示新能力:prefix/suffix/description/divider/pill preset
             ConfigItem::new(
                 "experimental.cache_size_mb",
-                "缓存大小(MB)",
+                "缓存大小",
                 ConfigType::Integer,
-                serde_json::json!(64),
+                serde_json::json!(67108864),
             )
             .with_prefix("[实验]")
             .with_suffix("(重启生效)")
@@ -1568,9 +1568,9 @@ pub fn default_schema() -> ConfigSchema {
                     vec![
                         ConfigItem::new(
                             "experimental.cache_size_mb",
-                            "缓存大小(MB)",
+                            "缓存大小",
                             ConfigType::Integer,
-                            serde_json::json!(64),
+                            serde_json::json!(67108864),
                         )
                         .with_align("left"),
                     ],
