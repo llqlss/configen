@@ -42,7 +42,22 @@ pub fn compile_pattern(pattern: &str) -> Result<(), String> {
 ///
 /// **匹配语义是「子串匹配」**,与 `Regex::is_match` 一致 —— 要整串匹配请自己在
 /// pattern 里写 `^...$`.这条语义必须写进 README:它是 schema 作者最容易踩的坑.
+///
+/// **空值不校验**(直接返回 `None`).空串在几乎所有正则下都不匹配 —— 不管作者写的是
+/// `^sk-\w+$` 还是 `\d+` —— 于是"pattern 只作提示"的字段只要默认值写 `""`,一打开
+/// 应用就在它下面挂一条红字「与格式不符」,而用户什么都还没做.那不是格式错,那是
+/// "还没填";作者写 pattern 的本意是提示**填了之后**该长什么样.
+///
+/// 本仓库自己的 `examples/schema.example.toml` 就踩了这个:`api_token` 是
+/// `default = ""` + `pattern = "^sk-[A-Za-z0-9_-]+$"`,那个 `sk-xxxx...` 是
+/// `placeholder` —— 打开示例第一屏就有一条红色报错.
+///
+/// 真需要"必填"的话应该加 `required` 字段,而不是让 pattern 兼职:后者会让每个
+/// 可选字段在填之前都显示成错误.
 pub fn pattern_match_error(pattern: &str, value: &str) -> Option<String> {
+    if value.is_empty() {
+        return None;
+    }
     with_compiled(pattern, |c| match c {
         Ok(re) if re.is_match(value) => None,
         Ok(_) => Some(format!("与格式不符:{pattern}")),
@@ -91,6 +106,22 @@ mod tests {
     #[test]
     fn non_matching_value_is_reported() {
         assert!(pattern_match_error(r"^[a-z]+$", "AB1").is_some());
+    }
+
+    /// 空值不算「格式不符」:字段还没填,不是填错了.
+    ///
+    /// 四种 pattern 各钉一件事:锚定的 / 不锚定的(子串语义下空串照样不匹配)、
+    /// `^$`(空值本来就匹配,用来防止有人把这条豁免误实现成"匹配才算过")、
+    /// 以及连编译都过不了的 —— 后者走的是"空值直接返回 None",连正则都不碰,
+    /// 所以一条 `(` 也能安全通过(它该由 `--validate` 在作者那一侧报出来).
+    #[test]
+    fn empty_value_is_not_an_error() {
+        for pattern in [r"^[a-z]+$", r"[a-z]", r"^$", "("] {
+            assert!(
+                pattern_match_error(pattern, "").is_none(),
+                "{pattern:?} 对空值不该报错 —— 空是还没填,不是填错了"
+            );
+        }
     }
 
     /// 语义写死:**子串匹配**,不是整串匹配.
