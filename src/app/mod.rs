@@ -421,7 +421,7 @@ mod boot;
 mod commands;
 pub mod copy_config;
 mod form;
-mod keyboard;
+pub mod keyboard;
 mod main_loop;
 mod manifest_ops;
 mod menu;

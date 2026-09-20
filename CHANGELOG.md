@@ -7,6 +7,16 @@
 
 ### Fixed
 
+- **焦点在输入框里时,`Cmd/Ctrl+Z` 会同时触发两套撤销,导致历史错位**。egui 的 `TextEdit`
+  自带一个 undoer 并监听 `Cmd/Ctrl+Z`(`text_edit/builder.rs:1147`),configen 自己也有一个
+  全局撤销栈;两边都只读 `InputState`(谁都不消费事件),同一个按键被处理两次。实测症状:
+  焦点在字段里连按两次 `Cmd+Z`,第二次文本框内容没动,但**全局撤销栈被白白消耗一步** ——
+  全局那一步应用后又被 `TextEdit` 的 undoer 改回原样,净效果为零,历史却少了一条。
+
+  现在全局撤销/重做在焦点位于文本编辑器时让位,与 `?` 帮助、`Cmd+C` 走同一条规矩。
+  代价是焦点在字段里时 `Cmd+Z` 只撤销该字段内的输入,要跨字段撤销得先点出输入框 ——
+  这是 egui 应用的标准行为,也是唯一不会让两套历史错位的选择。
+
 - **顶层字段的 `disabled` 一直被忽略**。`disabled` 只在 group 内那条渲染路径
   (`ui.rs` 的 `render_group_items`)被检查,而顶层 `configs[]` 走的是 `app/form.rs`
   的另外三处 `render_item` 调用 —— 那里没人看这个标志。schema 作者给顶层字段写

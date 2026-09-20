@@ -22,6 +22,24 @@ pub(crate) fn should_toggle_help(
     pressed && !text_edit_focused && !modifiers.command && !modifiers.ctrl
 }
 
+/// 是否该由 app 层执行撤销/重做.
+///
+/// **焦点在输入框里时必须让位**:egui 的 `TextEdit` 自己带一个 undoer,并且同样
+/// 监听 `Cmd/Ctrl+Z`(`text_edit/builder.rs:1147` 处理 `Key::Z` + COMMAND)。
+/// 两套历史各退一步,一次按键的效果就不确定了 —— 实测第二次按键会出现「文本框没动,
+/// 但全局撤销栈被白白消耗一步」:全局栈里的那一步撤销被应用到了 state,而 TextEdit
+/// 的 undoer 同时把它改回原样,净效果是零,历史却少了一条。
+///
+/// 与 `?` 帮助、`Cmd+C` 走同一条规矩:焦点在字段里时,该键属于字段。
+pub fn should_apply_global_undo(pressed: bool, text_edit_focused: bool, can_undo: bool) -> bool {
+    pressed && !text_edit_focused && can_undo
+}
+
+/// 重做同理,见 [`should_apply_global_undo`].
+pub fn should_apply_global_redo(pressed: bool, text_edit_focused: bool, can_redo: bool) -> bool {
+    pressed && !text_edit_focused && can_redo
+}
+
 /// 每帧 poll 一次所有快捷键,触发对应动作.
 pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
     // Esc 关闭最上层临时 UI.
@@ -119,7 +137,8 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
         }
         notifications::show_toast(app, "已重置全部为默认", ToastKind::Info);
     }
-    if undo_pressed
+    let text_edit_focused = ctx.text_edit_focused();
+    if should_apply_global_undo(undo_pressed, text_edit_focused, true)
         && let Some(s) = app.active_or_legacy_session_mut()
         && s.undo_stack.can_undo()
         && let Some(prev) = s.undo_stack.undo(&s.state)
@@ -128,7 +147,7 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
         s.mark_dirty();
         notifications::show_toast(app, "撤销", ToastKind::Info);
     }
-    if redo_pressed
+    if should_apply_global_redo(redo_pressed, text_edit_focused, true)
         && let Some(s) = app.active_or_legacy_session_mut()
         && s.undo_stack.can_redo()
         && let Some(next) = s.undo_stack.redo(&s.state)
@@ -173,5 +192,34 @@ mod tests {
     #[test]
     fn help_does_not_toggle_without_the_key() {
         assert!(!should_toggle_help(false, false, &mods(false, false)));
+    }
+
+    // ---- 撤销/重做的焦点让位 ----
+
+    #[test]
+    fn global_undo_applies_when_no_text_editor_has_focus() {
+        assert!(should_apply_global_undo(true, false, true));
+    }
+
+    /// 焦点在输入框里时,`Cmd/Ctrl+Z` 属于 TextEdit 自己的 undoer.
+    ///
+    /// 两边同时执行会让「一次按键」的效果变成「全局栈退一步 + 字段退一步」,
+    /// 实测第二次按键时文本框不动、全局历史却少一条.
+    #[test]
+    fn global_undo_yields_to_a_focused_text_editor() {
+        assert!(!should_apply_global_undo(true, true, true));
+    }
+
+    #[test]
+    fn global_undo_needs_both_the_key_and_something_to_undo() {
+        assert!(!should_apply_global_undo(false, false, true));
+        assert!(!should_apply_global_undo(true, false, false));
+    }
+
+    #[test]
+    fn global_redo_yields_to_a_focused_text_editor() {
+        assert!(should_apply_global_redo(true, false, true));
+        assert!(!should_apply_global_redo(true, true, true));
+        assert!(!should_apply_global_redo(true, false, false));
     }
 }

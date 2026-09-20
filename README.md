@@ -1662,8 +1662,8 @@ egui 默认只在收到输入事件时才重绘.但有些 UI(状态栏时钟、�
 
 | 快捷键 | 动作 |
 |---|---|
-| `Cmd/Ctrl+Z` | 撤销 |
-| `Cmd/Ctrl+Shift+Z` | 重做 |
+| `Cmd/Ctrl+Z` | 撤销(焦点在输入框里时,撤销该输入框内的输入) |
+| `Cmd/Ctrl+Shift+Z` | 重做(同上) |
 | `Cmd/Ctrl+Shift+R` | 全部重置为默认 |
 | `Cmd/Ctrl+S` | manual 模式立即 Apply |
 | `Cmd/Ctrl+Enter` | manual 模式立即 Apply(旧写法,仍支持) |
