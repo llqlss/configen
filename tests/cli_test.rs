@@ -1588,7 +1588,14 @@ fn schema_with_item(ty: &str, extra: &str) -> String {
         "multi_enum" => r#""options":["a","b"],"default":[]"#,
         "string_list" => r#""default":[]"#,
         "number" => r#""default":0"#,
+        "integer" => r#""default":0"#,
         "boolean" => r#""default":true"#,
+        // `date` 的 `default` 必须是真实存在的 YYYY-MM-DD,空串会被判非法 ——
+        // 少了这一条,拿 date 当"不适用的类型"的用例测到的是 default 非法,
+        // 而不是它想测的那条门控(实测踩过).`color` / `key_value` 同理.
+        "date" => r#""default":"2024-01-01""#,
+        "color" => r##""default":"#FFFFFF""##,
+        "key_value" => r#""default":{}"#,
         _ => r#""default":"""#,
     };
     // 拼接而不是 `format!`:这段 JSON 里的花括号要写成 `{{` / `}}`,多一个少一个
@@ -2048,4 +2055,194 @@ fn example_schema_paths() -> Vec<std::path::PathBuf> {
         .collect();
     paths.sort();
     paths
+}
+
+// ---------------------------------------------------------------------------
+// 类型门控表的完整性
+// ---------------------------------------------------------------------------
+
+/// **对每一种 `type` 都生效**的 `ConfigItem` 键.
+///
+/// 它们不在 `TYPE_GATED_FIELDS` 里,因为它们由 `render_item_enabled` 在**类型分发之前**
+/// 统一处理(`tooltip` / `disabled` / `preset` / `padding` / `accent` / label 装饰…),
+/// 或者由 `render_item_body` 的公共外层处理 —— 与 `type` 是什么无关.
+///
+/// **这张表是给守卫用的,不是文档**:它的唯一作用是让「新加了一个 ConfigItem 字段」
+/// 这件事**必须被分类一次**.不分类的话测试会红,而红了之后人只有两条路可走 ——
+/// 要么承认它该进 `TYPE_GATED_FIELDS`(只对某些类型生效),要么承认它对所有类型生效
+/// 并写在这里.两条路都要动脑,而这正是缺的那一步:
+///
+/// 实测漏过两次.第一次是 `bool_widget` 落地时忘了进门控表;第二次是 `min` / `max` /
+/// `step` / `multiline_rows` / `text_width` / `placeholder` 六个字段从来没进过表 ——
+/// 作者给 `{"type":"string","min":1,"max":9}` 写上限,`--validate` 一个字都不说,
+/// 而那个输入框一个字符都不拦.
+/// 这类漏法没有任何机制会报出来,清单本身也不该由人记着去补.
+const UNIVERSAL_ITEM_FIELDS: &[&str] = &[
+    "accent",
+    "accent_position",
+    "accent_width",
+    "actions",
+    "actions_align",
+    "align",
+    "background",
+    "border_color",
+    "border_width",
+    "color",
+    "default",
+    "description",
+    "description_color",
+    "description_size",
+    "disabled",
+    "disabled_tooltip",
+    "divider",
+    "divider_color",
+    "divider_style",
+    "divider_width",
+    "emphasis",
+    "group",
+    "hidden",
+    "hover_background",
+    "hover_border_color",
+    "key",
+    "label",
+    "margin",
+    "multiline_label",
+    "padding",
+    "pattern",
+    "prefix",
+    "prefix_color",
+    "prefix_size",
+    "preset",
+    "radius",
+    "show_when",
+    "size",
+    "suffix",
+    "suffix_color",
+    "suffix_size",
+    "tooltip",
+    "type",
+    "width",
+];
+
+/// 每个 `ConfigItem` 键都必须被分类:要么「只对某些 type 生效」(门控表),要么
+/// 「对所有 type 都生效」(上面那张表).两处都不在 = 有人加了字段没做这个决定.
+#[test]
+fn every_config_item_key_is_classified_as_gated_or_universal() {
+    let all: Vec<String> = configen::schema::config_item_keys().into_iter().collect();
+    assert!(
+        all.len() > 40,
+        "只拿到 {} 个键 —— 字段集合取不到了,这条守卫已经失效",
+        all.len()
+    );
+    let gated = configen::cli::type_gated_field_names();
+    assert!(!gated.is_empty(), "门控表是空的,守卫已失效");
+    assert!(
+        !UNIVERSAL_ITEM_FIELDS.is_empty(),
+        "通用清单是空的,守卫已失效"
+    );
+
+    for k in &all {
+        let in_gated = gated.contains(&k.as_str());
+        let in_universal = UNIVERSAL_ITEM_FIELDS.contains(&k.as_str());
+        assert!(
+            in_gated ^ in_universal,
+            "`{k}` {} —— 每个字段必须恰好属于一类:只对某些 type 生效(进 \
+             `TYPE_GATED_FIELDS`),或对所有 type 都生效(进 `UNIVERSAL_ITEM_FIELDS`).\
+             两处都不在说明加字段时没做这个决定;两处都在说明表写重了.",
+            match (in_gated, in_universal) {
+                (false, false) => "两处都不在",
+                (true, true) => "两处都在",
+                _ => unreachable!(),
+            }
+        );
+    }
+    // 反向:表里不能有 ConfigItem 已经没有的键(改名 / 删字段留下的化石).
+    for k in gated.iter().chain(UNIVERSAL_ITEM_FIELDS.iter()) {
+        assert!(
+            all.iter().any(|a| a == k),
+            "`{k}` 写在分类表里,但 `ConfigItem` 已经没有这个键了 —— 表没跟着改"
+        );
+    }
+}
+
+/// 新补进门控表的六个字段:写在不适用的类型上必须报出来.
+///
+/// 每一条都是「作者写了,以为生效了,实际渲染路径根本不读」.修之前 `--validate`
+/// 对这六种写法一个字都不说.
+#[test]
+fn lint_reports_the_newly_gated_fields_on_wrong_types() {
+    // (字段片段, 不生效的 type)
+    let cases: &[(&str, &[&str])] = &[
+        (r#""min":1"#, &["string", "boolean", "string_enum", "date"]),
+        (r#""max":9"#, &["string", "boolean", "multi_enum", "date"]),
+        (r#""step":2"#, &["string", "boolean", "color", "date"]),
+        (
+            r#""multiline_rows":3"#,
+            &["boolean", "integer", "path", "date"],
+        ),
+        (
+            r#""text_width":100.0"#,
+            &["boolean", "integer", "number", "date", "string_enum"],
+        ),
+        (
+            r#""placeholder":"提示""#,
+            &["boolean", "integer", "number", "color", "date"],
+        ),
+    ];
+    for (fragment, wrong_types) in cases {
+        let field = fragment
+            .trim_start_matches('"')
+            .split('"')
+            .next()
+            .expect("片段以引号开头");
+        for ty in *wrong_types {
+            let r = lint(&schema_with_item(ty, &format!(",{fragment}")));
+            assert!(r.errors.is_empty(), "{field} on {ty}: {:?}", r.errors);
+            assert!(
+                r.warnings
+                    .iter()
+                    .any(|w| w.contains(&format!("写了 {field}"))),
+                "{field} 写在 {ty} 上等于没写,却没人说:{:?}",
+                r.warnings
+            );
+        }
+    }
+}
+
+/// 对照组:同一个字段写在**它真正生效**的类型上不能报.
+///
+/// 判据取自渲染路径里实际读它的那几处(见 `TYPE_GATED_FIELDS` 每一条上面的注释),
+/// 所以 `text_width` 在 `color` / `combo` 上合法这件事也在里面 —— README 的
+/// `text_width` 小表只列了四个类型,少列了这两个,不能照着它写门控.
+#[test]
+fn lint_is_silent_for_gated_fields_on_their_own_types() {
+    let cases: &[(&str, &[&str])] = &[
+        (r#""min":1,"max":9,"step":1"#, &["number", "integer"]),
+        (r#""multiline_rows":3"#, &["string"]),
+        (
+            r#""text_width":100.0"#,
+            &[
+                "string",
+                "color",
+                "path",
+                "string_list",
+                "combo",
+                "key_value",
+            ],
+        ),
+        (
+            r#""placeholder":"提示""#,
+            &["string", "path", "string_list", "combo", "key_value"],
+        ),
+    ];
+    for (fragment, good_types) in cases {
+        for ty in *good_types {
+            let r = lint(&schema_with_item(ty, &format!(",{fragment}")));
+            assert!(
+                !r.warnings.iter().any(|w| w.contains("写了 ")),
+                "{fragment} 在 {ty} 上本来就生效,被误报:{:?}",
+                r.warnings
+            );
+        }
+    }
 }
