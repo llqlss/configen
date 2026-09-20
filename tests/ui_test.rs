@@ -4172,3 +4172,111 @@ fn is_at_default_handles_option_values_mapping() {
     state.set("color", json!(4));
     assert!(!is_at_default(&state, &item));
 }
+
+// =============================================================================
+// 「只看已修改」筛选
+// =============================================================================
+
+fn schema_with(
+    items: Vec<configen::schema::ConfigItem>,
+    groups: Option<Vec<configen::schema::ConfigGroup>>,
+) -> configen::schema::ConfigSchema {
+    configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        spacing_scale: None,
+        motion: None,
+        configs: items,
+        groups,
+        section_order: None,
+        actions: None,
+        font: None,
+    }
+}
+
+#[test]
+fn modified_keys_only_reports_fields_that_differ_from_default() {
+    use configen::ui::modified_keys;
+    let schema = schema_with(
+        vec![
+            ConfigItem::new("a", "A", ConfigType::Integer, json!(1)),
+            ConfigItem::new("b", "B", ConfigType::Integer, json!(2)),
+        ],
+        None,
+    );
+    let mut state = AppState::from_schema(&schema);
+    let (fields, groups) = modified_keys(&schema, &state);
+    assert!(fields.is_empty(), "全都没改时不该有命中");
+    assert!(groups.is_empty());
+
+    state.set("b", json!(99));
+    let (fields, _) = modified_keys(&schema, &state);
+    assert_eq!(fields.iter().copied().collect::<Vec<_>>(), vec!["b"]);
+}
+
+#[test]
+fn modified_keys_covers_orphan_items_outside_any_group() {
+    use configen::ui::modified_keys;
+    // 「顶层 configs 里 group = Some(...),但 key 不在任何 group.items 中」的孤儿项.
+    // 这类项最容易被漏掉:只遍历 configs 时它没被 group 认领,只遍历 groups[].items
+    // 时它压根不在里面.漏掉的后果是它即使被改过也永远不显示 —— 字段凭空消失.
+    let orphan = ConfigItem::new("orphan", "孤儿", ConfigType::Integer, json!(1)).with_group("g");
+    let group = configen::schema::ConfigGroup::new(
+        "g",
+        "组",
+        vec![ConfigItem::new(
+            "inner",
+            "组内",
+            ConfigType::Integer,
+            json!(1),
+        )],
+    );
+    let schema = schema_with(vec![orphan], Some(vec![group]));
+
+    let mut state = AppState::from_schema(&schema);
+    state.set("orphan", json!(42));
+
+    let (fields, groups) = modified_keys(&schema, &state);
+    assert!(
+        fields.contains("orphan"),
+        "孤儿项被改过却不在命中集合里:{fields:?}"
+    );
+    assert!(
+        !groups.contains("g"),
+        "组内字段没改,组不该被算成命中:{groups:?}"
+    );
+}
+
+#[test]
+fn modified_keys_marks_a_group_when_any_of_its_items_changed() {
+    use configen::ui::modified_keys;
+    let schema = schema_with(
+        vec![],
+        Some(vec![
+            configen::schema::ConfigGroup::new(
+                "g1",
+                "组一",
+                vec![ConfigItem::new("i1", "I1", ConfigType::Integer, json!(1))],
+            ),
+            configen::schema::ConfigGroup::new(
+                "g2",
+                "组二",
+                vec![ConfigItem::new("i2", "I2", ConfigType::Integer, json!(1))],
+            ),
+        ]),
+    );
+    let mut state = AppState::from_schema(&schema);
+    state.set("i2", json!(7));
+
+    let (fields, groups) = modified_keys(&schema, &state);
+    assert!(fields.contains("i2") && !fields.contains("i1"));
+    assert!(
+        groups.contains("g2") && !groups.contains("g1"),
+        "只有 g2 里有改动:{groups:?}"
+    );
+}

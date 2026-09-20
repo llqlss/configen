@@ -1149,6 +1149,35 @@ pub fn render_post_divider(ui: &mut Ui, item: &ConfigItem) {
 /// 在 response 上挂"重置为默认"右键菜单.
 /// 仅在当前值与 default 不同时显示,并使用独立 popup id,
 /// 避免与 ComboBox 的 popup 共享 egui 内存槽.
+/// 「只看已修改」的判定集合:返回 `(值不等于 default 的字段 key, 含这类字段的组 key)`.
+///
+/// 字段一侧走 [`ConfigSchema::all_items`],与渲染路径同一份遍历/去重逻辑 ——
+/// 自己再 chain 一遍 `configs + groups[].items` 的话,迟早和渲染看到的集合对不上
+/// (比如漏掉顶层 `configs` 里 `group = Some(_)` 但不在任何 `group.items` 中的孤儿项).
+pub fn modified_keys<'a>(
+    schema: &'a crate::schema::ConfigSchema,
+    state: &AppState,
+) -> (
+    std::collections::HashSet<&'a str>,
+    std::collections::HashSet<&'a str>,
+) {
+    let fields = schema
+        .all_items()
+        .into_iter()
+        .filter(|i| !is_at_default(state, i))
+        .map(|i| i.key.as_str())
+        .collect();
+    let group_keys = schema
+        .groups
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .filter(|g| g.items.iter().any(|i| !is_at_default(state, i)))
+        .map(|g| g.key.as_str())
+        .collect();
+    (fields, group_keys)
+}
+
 /// 该字段的当前值是否等于 schema 里的 `default`.
 ///
 /// [`attach_reset_menu`](右键「重置为默认」)与 label 上的 `*` 标记共用这一份判断 ——

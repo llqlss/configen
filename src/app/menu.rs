@@ -91,6 +91,18 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
             }
         });
         ui.menu_button("View", |ui| {
+            // 勾选态而不是普通按钮:这是「当前是否在过滤」的开关,用户需要一眼看出状态.
+            if ui
+                .checkbox(&mut app.only_modified, "只看已修改字段")
+                .changed()
+            {
+                // 打开过滤时必须把过滤条一并显示出来 —— 它是关掉这个过滤的唯一入口,
+                // 字段凭空消失而界面上没有任何提示是最糟的状态.
+                if app.only_modified && app.search_query.is_none() {
+                    app.search_query = Some(String::new());
+                }
+                ui.close();
+            }
             if ui.button("帮助").clicked() {
                 app.show_help = !app.show_help;
                 ui.close();

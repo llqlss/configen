@@ -230,6 +230,11 @@ pub struct ConfigApp {
     pub search_query: Option<String>,
     /// 搜索条本帧刚打开,需要抢一次键盘焦点.
     pub search_focus_pending: bool,
+    /// 只显示值不等于 `default` 的字段(以及含此类字段的整组).
+    ///
+    /// 与 `search_query` 是**并列**的两个过滤条件,可同时生效.
+    /// 打开时一定会画出过滤条 —— 字段凭空消失而界面上没有任何提示是最糟的状态.
+    pub only_modified: bool,
     /// 任意 session 有尚未消化完的后台任务在飞.
     pub any_post_save_pending: bool,
     /// 上一次要求 eframe 设置过的窗口尺寸(初始窗口由 main.rs 给,这里视为 None 不发命令).
