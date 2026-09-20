@@ -102,7 +102,18 @@ pub fn render_toast(app: &mut ConfigApp, ctx: &egui::Context) {
     } else {
         TOAST_FADE_OUT_SECS
     };
-    let opacity = ctx.animate_bool_with_time(egui::Id::new("configen_toast_fade"), visible, secs);
+    // `motion.easing` 也要喂进来 —— 和字段 hover、侧边栏选中行一样,这也是
+    // configen 自己插值的动画,而 `animate_bool_with_time` 内部是**线性**的.
+    // 不写 `easing` 时是 `Linear`,与加这段之前逐帧一致,零回归.
+    let easing = app
+        .active_or_legacy_session()
+        .map(|s| s.schema.motion_config().easing_kind())
+        .unwrap_or(crate::schema::EasingKind::Linear);
+    let opacity = easing.apply(ctx.animate_bool_with_time(
+        egui::Id::new("configen_toast_fade"),
+        visible,
+        secs,
+    ));
     if opacity <= 0.0 {
         return;
     }
