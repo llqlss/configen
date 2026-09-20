@@ -178,6 +178,10 @@ impl eframe::App for ConfigApp {
             modals::render_manifest_warning(self, ui.ctx());
         }
 
+        if self.show_lint_window {
+            modals::render_lint_window(self, ui.ctx());
+        }
+
         if self.show_post_save_errors_window {
             notifications::render_post_save_errors_window(self, ui.ctx());
         }

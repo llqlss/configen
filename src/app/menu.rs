@@ -35,6 +35,13 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 app.reload_active_schema();
                 ui.close();
             }
+            ui.separator();
+            // 与「重载 schema」放一起:两条都是"把当前这份文件交给程序看一眼"——
+            // 一条看它能不能解析,一条看它有没有会让运行时静默改掉/丢掉的东西.
+            if ui.button("检查 schema…").clicked() {
+                super::modals::open_lint_window(app);
+                ui.close();
+            }
         });
         ui.menu_button("Edit", |ui| {
             if manual_mode {

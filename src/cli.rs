@@ -485,7 +485,7 @@ fn post_save_warnings(p: &PostSaveConfig) -> Vec<String> {
 }
 
 /// `--validate` 的报告.`errors` 非空 → 退出码 1.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct LintReport {
     pub errors: Vec<String>,
     pub warnings: Vec<String>,
