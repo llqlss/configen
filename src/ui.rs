@@ -1756,8 +1756,10 @@ fn render_string_list(
     // 列表本身声明了 path_kind → 每一行都是路径,行尾长出「选择…」按钮.
     let browse = item.path_kind.is_some();
     let kind = item.path_kind_value();
+    let total = rows.len();
     let mut remove_at: Option<usize> = None;
     let mut add_row = false;
+    let mut move_row: Option<(usize, i32)> = None;
 
     // 整块必须包在一个 `ui.vertical` 里:`render_item` 的 body 是 **left_to_right**
     // 布局(为了 [label][控件] 同行),直接在它下面连排多个兄弟控件会顺着同一行
@@ -1775,7 +1777,8 @@ fn render_string_list(
                                 BROWSE_BUTTON_WIDTH + ui.spacing().item_spacing.x
                             } else {
                                 0.0
-                            } + REMOVE_BUTTON_WIDTH;
+                            } + 2.0 * (MOVE_BUTTON_WIDTH + ui.spacing().item_spacing.x)
+                                + REMOVE_BUTTON_WIDTH;
                             let tw = match item.text_width {
                                 Some(w) => w,
                                 None => text_width_before_button(
@@ -1801,6 +1804,28 @@ fn render_string_list(
                                     push_path_pick(ui, &item.key, Some(i));
                                 }
                             }
+                            // 上下移动:顺序对 search_roots 这类字段是有意义的,
+                            // 没有它用户只能删了重加.首行禁用「上移」、末行禁用「下移」,
+                            // 比"点了没反应"更清楚.
+                            let h = ui.spacing().interact_size.y;
+                            if ui
+                                .add_enabled(
+                                    i > 0,
+                                    egui::Button::new("↑").min_size(egui::vec2(MOVE_BUTTON_WIDTH, h)),
+                                )
+                                .clicked()
+                            {
+                                move_row = Some((i, -1));
+                            }
+                            if ui
+                                .add_enabled(
+                                    i + 1 < total,
+                                    egui::Button::new("↓").min_size(egui::vec2(MOVE_BUTTON_WIDTH, h)),
+                                )
+                                .clicked()
+                            {
+                                move_row = Some((i, 1));
+                            }
                             let btn = egui::Button::new("删除");
                             if ui
                                 .add_sized([REMOVE_BUTTON_WIDTH, ui.spacing().interact_size.y], btn)
@@ -1825,6 +1850,15 @@ fn render_string_list(
     if let Some(i) = remove_at {
         rows.remove(i);
     }
+    // `checked_add_signed` 而不是 `(i as i32 + delta) as usize`:后者在 i=0 且
+    // delta=-1 时会绕成 usize::MAX 直接 panic 掉 UI 线程.按钮的 add_enabled
+    // 已经挡住了这种情况,这里再挡一次,免得以后有人改按钮时把守卫拆掉.
+    if let Some((i, delta)) = move_row
+        && let Some(j) = i.checked_add_signed(delta as isize)
+        && j < rows.len()
+    {
+        rows.swap(i, j);
+    }
     if add_row {
         rows.push(String::new());
     }
@@ -1840,6 +1874,9 @@ fn render_string_list(
 
 /// 列表行尾「删除」按钮的固定宽度(像素).两个汉字 + 边距.
 const REMOVE_BUTTON_WIDTH: f32 = 56.0;
+
+/// 列表行尾「↑」/「↓」按钮的固定宽度(像素).单字符 + 边距.
+const MOVE_BUTTON_WIDTH: f32 = 28.0;
 
 /// 键值对编辑期间暂存在 egui 临时内存里的状态.
 ///

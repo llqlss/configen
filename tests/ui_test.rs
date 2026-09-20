@@ -3746,3 +3746,106 @@ fn clearing_a_key_does_not_corrupt_state() {
         "空键的中间态绝不能写进 state"
     );
 }
+
+// ---- string_list 的上下排序 ----
+
+fn make_ordered_list_item() -> configen::schema::ConfigItem {
+    ConfigItem::new(
+        "roots",
+        "搜索顺序",
+        ConfigType::StringList,
+        json!(["first", "second", "third"]),
+    )
+}
+
+/// 点第二行的「↑」,把它换到第一位.
+#[test]
+fn string_list_up_button_swaps_with_the_row_above() {
+    let item = make_ordered_list_item();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+
+    let first = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    // 三个「↑」按钮里 y 居中那个 = 第二行.
+    let ups = text_rects(&first, "↑");
+    assert_eq!(ups.len(), 3, "每行应有一个「↑」按钮");
+    let second = ups
+        .iter()
+        .find(|r| {
+            let others: Vec<f32> = ups.iter().map(|x| x.center().y).collect();
+            let y = r.center().y;
+            let min = others.iter().cloned().fold(f32::MAX, f32::min);
+            let max = others.iter().cloned().fold(f32::MIN, f32::max);
+            y > min && y < max
+        })
+        .copied()
+        .expect("应能定位到中间那一行");
+    click_at(&ctx, &mut state, &mut stack, &item, screen(), second.center());
+
+    assert_eq!(
+        state.get("roots"),
+        Some(&json!(["second", "first", "third"])),
+        "上移应只与相邻行交换,其余行不动"
+    );
+}
+
+/// 点第一行的「↓」,把它换到第二位.
+#[test]
+fn string_list_down_button_swaps_with_the_row_below() {
+    let item = make_ordered_list_item();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+
+    let first = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let downs = text_rects(&first, "↓");
+    let top = downs
+        .iter()
+        .min_by(|a, b| a.center().y.total_cmp(&b.center().y))
+        .copied()
+        .expect("至少一个");
+    click_at(&ctx, &mut state, &mut stack, &item, screen(), top.center());
+
+    assert_eq!(
+        state.get("roots"),
+        Some(&json!(["second", "first", "third"])),
+        "下移应只与相邻行交换"
+    );
+}
+
+/// 首行的「↑」是禁用态:点了不该有任何变化.
+#[test]
+fn string_list_first_row_up_button_is_disabled() {
+    let item = make_ordered_list_item();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+
+    let first = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let ups = text_rects(&first, "↑");
+    let top = ups
+        .iter()
+        .min_by(|a, b| a.center().y.total_cmp(&b.center().y))
+        .copied()
+        .expect("至少一个");
+    click_at(&ctx, &mut state, &mut stack, &item, screen(), top.center());
+
+    assert_eq!(
+        state.get("roots"),
+        Some(&json!(["first", "second", "third"])),
+        "首行上移应当无效(按钮是禁用态),而不是把首行挪到末尾"
+    );
+}
+
+/// 纯展示时,上下按钮不该把 state 标脏.
+#[test]
+fn string_list_move_buttons_do_not_dirty_state_on_display() {
+    let item = make_ordered_list_item();
+    let (state, _ctx) = render_item_twice(&item);
+    assert!(!state.is_dirty());
+    assert_eq!(
+        state.get("roots"),
+        Some(&json!(["first", "second", "third"]))
+    );
+}
