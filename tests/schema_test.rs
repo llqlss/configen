@@ -7,7 +7,7 @@ fn default_schema_is_valid() {
     // 新样式字段(prefix/suffix color/size、description color/size、
     // divider_style/color/width、actions_align、accented preset).
     let s = default_schema();
-    assert_eq!(s.configs.len(), 24);
+    assert_eq!(s.configs.len(), 25);
     for item in &s.configs {
         assert!(validate_item(item).is_ok(), "项 {:?} 校验失败", item.key);
     }
@@ -4792,4 +4792,76 @@ fn combo_value_from_output_accepts_any_string() {
         "combo 的自由输入不该被候选表挡回去"
     );
     assert!(!value_matches_item_type(&serde_json::json!(42), &item));
+}
+
+// =============================================================================
+// type: "date" 日期
+// =============================================================================
+
+#[test]
+fn date_accepts_an_iso_default() {
+    let raw = r#"{"configs":[{"key":"d","label":"到期日","type":"date","default":"2027-12-31"}]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.configs.len(), 1);
+    assert_eq!(s.configs[0].r#type, ConfigType::Date);
+    assert_eq!(
+        s.configs[0].effective_default_value(),
+        serde_json::json!("2027-12-31")
+    );
+}
+
+#[test]
+fn date_rejects_a_default_that_is_not_a_real_date() {
+    // 「写了等于没写」的反面:写了但解析不出来,整个控件就渲染不出东西.
+    // 这类 default 直接丢项 + 报错,而不是让它带着非法值进渲染层.
+    for bad in ["2027-02-30", "2027/12/31", "今天", "2027-1-1"] {
+        let raw = format!(
+            r#"{{"configs":[{{"key":"d","label":"D","type":"date","default":"{bad}"}}]}}"#
+        );
+        let s = parse_schema(&raw);
+        assert!(s.configs.is_empty(), "{bad:?} 不该被接受");
+    }
+}
+
+#[test]
+fn date_rejects_non_string_default() {
+    for bad in ["42", "true", "null", r#"["2027-01-01"]"#] {
+        let raw = format!(
+            r#"{{"configs":[{{"key":"d","label":"D","type":"date","default":{bad}}}]}}"#
+        );
+        let s = parse_schema(&raw);
+        assert!(s.configs.is_empty(), "{bad} 不该被接受");
+    }
+}
+
+#[test]
+fn date_value_from_output_must_parse_not_just_be_a_string() {
+    // 读回存量值时,「是个字符串」不够 —— DatePickerButton 渲染不出垃圾日期.
+    // 这条决定垃圾值会让整项回退 default,而不是进 state 把界面搞坏.
+    let raw = r#"{"configs":[{"key":"d","label":"D","type":"date","default":"2027-01-01"}]}"#;
+    let s = parse_schema(raw);
+    let item = &s.configs[0];
+    assert!(value_matches_item_type(
+        &serde_json::json!("2030-06-15"),
+        item
+    ));
+    assert!(!value_matches_item_type(
+        &serde_json::json!("2030-02-30"),
+        item
+    ));
+    assert!(!value_matches_item_type(&serde_json::json!("下周一"), item));
+    assert!(!value_matches_item_type(&serde_json::json!(20270101), item));
+}
+
+#[test]
+fn example_schemas_date_item_is_present() {
+    // 三份示例必须同步:default_schema / example.json / example.toml.
+    let s = default_schema();
+    let item = s
+        .configs
+        .iter()
+        .find(|i| i.r#type == ConfigType::Date)
+        .expect("default_schema 该有一个 date 演示项");
+    assert_eq!(item.key, "license_expires_at");
+    assert!(validate_item(item).is_ok());
 }

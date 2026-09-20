@@ -392,6 +392,9 @@ fn render_item_body(
         ConfigType::Combo => {
             render_combo(ui, state, undo_stack, item, label_color_fallback, Some(v))
         }
+        ConfigType::Date => {
+            render_date(ui, state, undo_stack, item, label_color_fallback, Some(v))
+        }
     }
 
     if !actions_align_left {
@@ -2036,6 +2039,69 @@ fn render_combo(
 
 /// 「候选」下拉按钮的固定宽度(像素).
 const MENU_BUTTON_WIDTH: f32 = 56.0;
+
+/// `type: "date"` 的渲染.
+///
+/// 用 `egui_extras::DatePickerButton` —— 它与 egui 同属 `emilk/egui` workspace,
+/// 是一方件,年 / 月下拉、日历网格、周末高亮、键盘操作都由它提供.自己画一套日历
+/// 网格是重复造轮子,并且闰年 / 月长 / 周首日这些边界最容易写错.
+///
+/// 值以 `YYYY-MM-DD` 字符串进 state、落盘,只在渲染这一层转成 `jiff::civil::Date`.
+/// schema 与 output 都是给人读的文本,存字符串比存序列化后的结构体自解释得多.
+fn render_date(
+    ui: &mut Ui,
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    item: &ConfigItem,
+    label_color_fallback: Option<egui::Color32>,
+    view: Option<&crate::schema::ItemResolvedView>,
+) {
+    let stored = state
+        .get(&item.key)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    labelled_with_key(ui, state, item, label_color_fallback, view);
+
+    let resp = ui
+        .horizontal(|ui| {
+            // state 里的值理论上一定能解析(加载期 matches_type 已经拦过),
+            // 但渲染层不假设:解析不出来退回 default,再不行用今天 ——
+            // 宁可显示一个可用的日期,也不要让控件渲染不出来.
+            let mut date = crate::schema::parse_date(&stored)
+                .or_else(|| item.default.as_str().and_then(crate::schema::parse_date))
+                .unwrap_or_else(today);
+            let resp = ui.add(
+                egui_extras::DatePickerButton::new(&mut date)
+                    // 每个字段一个 id:不加的话多个日期字段会共享同一份展开状态.
+                    .id_salt(item.key.as_str())
+                    // 关掉日历 emoji 图标:字体缺该字形时会画成豆腐块,而 headless
+                    // 测试看不出来(galley 里仍是原文、宽度也非零).同一条理由见
+                    // `labelled_with_key` 里用 ASCII `*` 而不是 `●`.
+                    .show_icon(false),
+            );
+            if resp.changed() {
+                state.set_with_undo(
+                    undo_stack,
+                    &item.key,
+                    Value::String(crate::schema::format_date(date)),
+                );
+            }
+            resp
+        })
+        .inner;
+    attach_reset_menu(&resp, state, undo_stack, item);
+}
+
+/// 今天(系统时区).
+///
+/// `TimeZone::system()` 在取不到系统时区时回退 UTC 而不是报错,`Timestamp::now()`
+/// 同理 —— 这个函数只在 state 与 `default` 都解析不出来时兜底,不该成为新的失败点.
+fn today() -> jiff::civil::Date {
+    jiff::Timestamp::now()
+        .to_zoned(jiff::tz::TimeZone::system())
+        .date()
+}
 
 /// 键值对编辑期间暂存在 egui 临时内存里的状态.
 ///

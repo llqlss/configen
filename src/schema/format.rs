@@ -359,6 +359,30 @@ fn parse_hex_bytes(hex: &str, with_alpha: bool) -> Option<[u8; 4]> {
     }
 }
 
+/// 解析 `YYYY-MM-DD` 形式的日期.
+///
+/// **严格匹配**:不接受 `2027/01/01`、`27-1-1`、带时间的 `2027-01-01T00:00`,
+/// 也不接受 jiff 的「友好格式」(`Jan 1, 2027`)。schema 里写的格式就是 output 里
+/// 写的格式 —— 放宽解析会让 `default` 与实际落盘值长得不一样。
+///
+/// 日期的合法性(闰年、月长)由 jiff 判定,不自己算:`2027-02-30` 会被拒绝。
+pub fn parse_date(s: &str) -> Option<jiff::civil::Date> {
+    let s = s.trim();
+    let d = jiff::civil::Date::strptime("%Y-%m-%d", s).ok()?;
+    // jiff 的 `%Y` 是**变宽**的:`"27-12-31"` 会解析成公元 27 年,而写回去是
+    // `"0027-12-31"`。值与格式都跟 schema 里写的不一样 —— 那等于「打开程序就
+    // 改了配置文件」,本项目最忌讳的一类问题。
+    //
+    // 与其逐条枚举要拒绝的写法(斜杠 / 两位年 / 不补零 / 带时间 …),不如要求
+    // **往返逐字相等**:解析结果重新格式化必须与输入完全相同。一条判据覆盖全部。
+    (format_date(d) == s).then_some(d)
+}
+
+/// 把日期格式化为 `YYYY-MM-DD`.与 [`parse_date`] 互逆.
+pub fn format_date(d: jiff::civil::Date) -> String {
+    d.to_string()
+}
+
 /// 解析颜色字符串为 egui::Color32.
 /// - hex "#RRGGBB" / "#RGB" / 不带 # 的 hex
 /// - named: red / green / blue / yellow / orange / purple / gray / black / white
@@ -399,6 +423,64 @@ pub fn format_color_hex(rgba: [u8; 4], alpha: bool) -> String {
         format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
     } else {
         format!("#{r:02X}{g:02X}{b:02X}")
+    }
+}
+
+#[cfg(test)]
+mod parse_date_tests {
+    use super::{format_date, parse_date};
+
+    #[test]
+    fn format_and_parse_round_trip() {
+        // 落盘格式必须与 schema 里写的格式逐字一致,否则「打开程序就改了配置文件」.
+        for s in ["2027-12-31", "2000-01-01", "2024-02-29", "1970-01-01"] {
+            let d = parse_date(s).unwrap_or_else(|| panic!("{s} 应该能解析"));
+            assert_eq!(format_date(d), s, "{s} 往返后变了样");
+        }
+    }
+
+    #[test]
+    fn leading_trailing_whitespace_is_tolerated() {
+        // TOML / 手写 schema 里前后带空格很常见,这类空白不该让整项被丢弃.
+        assert_eq!(parse_date("  2027-12-31 ").map(format_date).as_deref(), Some("2027-12-31"));
+    }
+
+    #[test]
+    fn only_the_iso_dash_format_is_accepted() {
+        // 放宽解析会让 schema 里的写法和 output 里的落地格式长得不一样,
+        // 所以这里**故意**只认一种.逐条钉住,免得日后有人「顺手兼容一下」.
+        for s in [
+            "2027/12/31",       // 斜杠
+            "27-12-31",         // 两位年
+            "2027-1-1",         // 不补零
+            "20271231",         // 无分隔
+            "2027-12-31T00:00", // 带时间
+            "2027-12-31 00:00", // 带时间(空格)
+            "Dec 31, 2027",     // 友好格式
+            "2027-12",          // 只有年月
+            "",
+            "   ",
+            "今天",
+        ] {
+            assert!(parse_date(s).is_none(), "{s:?} 不该被接受");
+        }
+    }
+
+    #[test]
+    fn impossible_calendar_dates_are_rejected() {
+        // 合法性交给 jiff 判定,不自己算月长 —— 这正是选现成日期库而不是手写日历的理由.
+        for s in [
+            "2027-02-29", // 平年没有 2/29
+            "2027-02-30",
+            "2027-04-31", // 4 月只有 30 天
+            "2027-13-01", // 没有 13 月
+            "2027-00-10", // 没有 0 月
+            "2027-01-00", // 没有 0 日
+        ] {
+            assert!(parse_date(s).is_none(), "{s:?} 不是真实存在的日期");
+        }
+        // 闰年的 2/29 必须放行 —— 上面那条不能靠「一律拒绝 2/29」蒙混过去.
+        assert!(parse_date("2024-02-29").is_some());
     }
 }
 

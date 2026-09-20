@@ -49,6 +49,8 @@ pub enum ValidationError {
     InvalidColorDefault { value: String },
     #[error("multi_enum 的 default 含重复项 {value:?}(勾选框只有开 / 关两态,表达不了重复)")]
     DuplicateSelection { value: String },
+    #[error("type: \"date\" 的 default {value} 不是合法日期(需要 YYYY-MM-DD,且该日期真实存在)")]
+    InvalidDateDefault { value: String },
 }
 
 /// 配置路径结构冲突(整个 schema 加载失败,不是单项丢弃).
@@ -229,6 +231,18 @@ pub fn validate_item(item: &ConfigItem) -> Result<(), ValidationError> {
                 .is_some_and(|s| crate::schema::format::parse_color_rgba(s).is_some());
             if !ok {
                 return Err(ValidationError::InvalidColorDefault {
+                    value: item.default.to_string(),
+                });
+            }
+            Ok(())
+        }
+        ConfigType::Date => {
+            let ok = item
+                .default
+                .as_str()
+                .is_some_and(|s| crate::schema::parse_date(s).is_some());
+            if !ok {
+                return Err(ValidationError::InvalidDateDefault {
                     value: item.default.to_string(),
                 });
             }
@@ -421,6 +435,10 @@ fn matches_type(value: &serde_json::Value, ty: ConfigType, options: Option<&[Str
         // combo 的值是自由字符串,不校验是否在 options 里 —— 那正是它与
         // string_enum 的区别.存量值只要是个字符串就接受.
         (ConfigType::Combo, String(_)) => true,
+        // date 的值必须是能解析出来的 `YYYY-MM-DD` —— 不只是「一个字符串」.
+        // 这条决定从 output 文件读回存量值时,垃圾日期会让整项回退 default,
+        // 而不是把一个 DatePickerButton 渲染不出来的值塞进 state.
+        (ConfigType::Date, String(s)) => crate::schema::parse_date(s).is_some(),
         _ => false,
     }
 }

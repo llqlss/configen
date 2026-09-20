@@ -1113,7 +1113,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 |---|---|---|---|
 | `key` | 是 | — | string(非空) |
 | `label` | 是 | — | string |
-| `type` | 是 | — | `boolean` / `string_enum` / `number` / `integer` / `string` / `color` / `path` / `multi_enum` / `string_list`(见 [§ 38](#38-新增字段类型0100)) |
+| `type` | 是 | — | `boolean` / `string_enum` / `number` / `integer` / `string` / `color` / `path` / `multi_enum` / `string_list` / `key_value` / `combo` / `date`(见 [§ 38](#38-新增字段类型0100)) |
 | `default` | 是 | — | JSON 值(匹配 type) |
 | `options` | `string_enum` / `multi_enum` 必填 | `null` | string array(非空且无重复);`string_list` **不需要** |
 | `option_values` | 否 | `null` | `string_enum` 可选:label → value 的 inline table;keys 须与 `options` 严格相等;value 可为任意 JSON scalar(number/string/bool/null)。**只对 `string_enum` 生效**,写在别的类型上会被 `--validate` 报出来 |
@@ -2168,9 +2168,9 @@ shell = true
 
 ## 38. 新增字段类型(0.10.0)
 
-0.10.0 起把字段类型从 5 种扩到 11 种。完整说明(含取舍理由与坑)在
-[README 的「配置项 → 字段类型」](../README.md#字段类型),这里只给速查表 ——
-**同一份内容写两遍就是漂移的开始**,细节以 README 为准。
+0.10.0 起把字段类型从 5 种扩到 11 种,{{VERSION}} 加入 `date` 到 12 种。完整说明
+(含取舍理由与坑)在 [README 的「配置项 → 字段类型」](../README.md#字段类型),
+这里只给速查表 —— **同一份内容写两遍就是漂移的开始**,细节以 README 为准。
 
 | `type` | `default` | 控件 | 关键字段 |
 |---|---|---|---|
@@ -2181,6 +2181,7 @@ shell = true
 | `string_list` | string array | 每行一个输入框 + ↑ / ↓ / 删除,底部添加 | 不需要 `options`;`text_width` 控行宽 |
 | `key_value` | JSON object | 每行一对 `[键] = [值]` + 删除 / 添加 | 键与值都须是字符串;键非空且唯一 |
 | `combo` | string | 文本框 + 「候选」下拉 | `options` 只是建议,不校验;无 `options` 时退化成长文本框 |
+| `date` | string(`YYYY-MM-DD`) | 日期按钮 + 日历弹窗 | 无附加字段;严格解析 + 真实日历校验,详见 README |
 
 另有 `string` 上的 `secret: true`:渲染成掩码输入框 + 「显示 / 隐藏」切换。
 **只防肩窥,不保密** —— 落盘仍是明文。

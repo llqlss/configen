@@ -3451,6 +3451,67 @@ fn integer_slider_shows_a_whole_number() {
     );
 }
 
+/// 一帧里所有填充矩形的 rect(色条 / 边框这类非文字图形)。
+fn painted_rects(out: &egui::FullOutput) -> Vec<egui::Rect> {
+    fn walk(shape: &egui::Shape, found: &mut Vec<egui::Rect>) {
+        match shape {
+            egui::Shape::Rect(r) => found.push(r.rect),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for cs in &out.shapes {
+        walk(&cs.shape, &mut found);
+    }
+    found
+}
+
+/// `accent_position: "top"` 与 `"bottom"` 的横条必须左端对齐、宽度一致。
+///
+/// 这两条走的是同一个 [`render_accent_bar`],但调用时机不同:top 在 body 行
+/// **之前**画、bottom 在**之后**画,而横条宽度取的是 `ui.available_width()`。
+/// 只要 body 那行把父 ui 的 `min_rect` 撑宽了,后画的那条就会跟着变长 ——
+/// 和 [key_value 溢出连累后续行] 是同一类失效模式,所以单独钉一条测试。
+#[test]
+fn accent_top_and_bottom_bars_have_the_same_left_edge() {
+    use configen::schema::AccentPosition;
+    let mut bars = Vec::new();
+    for (pos, kind) in [
+        ("top", AccentPosition::Top),
+        ("bottom", AccentPosition::Bottom),
+    ] {
+        let item = ConfigItem::new("flag", "开关", ConfigType::Boolean, json!(false))
+            .with_accent("#4A90E2")
+            .with_accent_width(2.0)
+            .with_accent_position(kind);
+        let mut state = make_minimal_state(item.clone());
+        let mut stack = configen::state::UndoStack::new();
+        let ctx = egui::Context::default();
+        let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+        // 横条:高度 = accent_width,宽度远大于高度.
+        let bar = painted_rects(&out)
+            .into_iter()
+            .find(|r| (r.height() - 2.0).abs() < 0.6 && r.width() > 100.0)
+            .unwrap_or_else(|| panic!("{pos}: 没找到横向色条"));
+        bars.push((pos, bar));
+    }
+    let (pa, a) = bars[0];
+    let (pb, b) = bars[1];
+    assert!(
+        (a.left() - b.left()).abs() < 0.5,
+        "{pa} 色条左端 {:.1} 与 {pb} 的 {:.1} 不对齐",
+        a.left(),
+        b.left()
+    );
+    assert!(
+        (a.width() - b.width()).abs() < 0.5,
+        "{pa} 色条宽 {:.1} 与 {pb} 的 {:.1} 不一致",
+        a.width(),
+        b.width()
+    );
+}
+
 /// 竖排渲染多个 item,模拟真实表单(和 form.rs 里 ScrollArea 内做的事一样)。
 fn run_items_frame(
     ctx: &egui::Context,
@@ -4453,4 +4514,78 @@ fn modified_keys_marks_a_group_when_any_of_its_items_changed() {
         groups.contains("g2") && !groups.contains("g1"),
         "只有 g2 里有改动:{groups:?}"
     );
+}
+
+// =============================================================================
+// type: "date" 日期
+// =============================================================================
+
+fn make_date_item() -> configen::schema::ConfigItem {
+    ConfigItem::new("expires", "到期日", ConfigType::Date, json!("2027-12-31"))
+}
+
+#[test]
+fn render_date_does_not_dirty_state_on_pure_display() {
+    // 日期控件是「有状态」的那种最容易出事的类型:它内部持有 jiff 的 Date,
+    // 一不留神就会在纯展示时把值写回去.这条钉住它.
+    let item = make_date_item();
+    let (state, _ctx) = render_item_twice(&item);
+    assert!(!state.is_dirty(), "只渲染不改值,不该把 state 标脏");
+    assert_eq!(state.get("expires"), Some(&json!("2027-12-31")));
+}
+
+#[test]
+fn date_paints_the_stored_value_inside_the_screen() {
+    let item = make_date_item();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert_painted_inside_screen(&out, screen(), &["到期日", "2027-12-31"], "date");
+}
+
+#[test]
+fn date_renders_as_an_iso_string_not_a_locale_format() {
+    // 落盘格式必须与 schema 里写的逐字一致.egui_extras 的 DatePickerButton 默认
+    // format 就是 `%Y-%m-%d`,这条把「默认值被改掉」变成测试能抓的失败.
+    let item = make_date_item();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let texts = painted_texts(&out);
+    assert!(
+        texts.iter().any(|t| t.contains("2027-12-31")),
+        "该按 ISO 格式显示:{texts:?}"
+    );
+    assert!(
+        !texts.iter().any(|t| t.contains("2027/12/31")),
+        "不该显示成本地化格式:{texts:?}"
+    );
+}
+
+#[test]
+fn date_falls_back_to_default_when_the_stored_value_is_unparseable() {
+    // 加载期 matches_type 已经拦过垃圾值,但渲染层不假设上游 —— 宁可显示 default,
+    // 也不要让 DatePickerButton 拿到它渲染不出来的东西.
+    let item = make_date_item();
+    let mut state = make_minimal_state(item.clone());
+    state.set(&item.key, json!("下周一"));
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert_painted_inside_screen(&out, screen(), &["2027-12-31"], "date 回退到 default");
+}
+
+#[test]
+fn date_reports_nothing_to_undo_on_pure_display() {
+    // 与「不标脏」互补:确认它没有偷偷往撤销栈里塞东西.
+    // 否则用户按一次 Ctrl+Z 会发现「撤销了个什么都没变的操作」.
+    let item = make_date_item();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let _ = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let _ = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert!(!apply_undo(&mut state, &mut stack), "纯展示不该产生可撤销项");
 }

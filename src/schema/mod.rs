@@ -155,6 +155,12 @@ pub enum ConfigType {
     /// 可编辑下拉:文本框 + 候选列表.`options` 可以是任意字符串(不做候选校验),
     /// 用户也能输入不在候选里的值 —— 与 `string_enum` 的区别正在于此.
     Combo,
+    /// 日期.`default` 是 `YYYY-MM-DD` 字符串,落盘原样保留同一格式.
+    /// 渲染走 `egui_extras::DatePickerButton`(年 / 月下拉 + 日历网格).
+    ///
+    /// 存字符串而不是某种日期对象:schema 与 output 都是给人读的文本,
+    /// `"2027-01-01"` 比一个序列化后的结构体自解释得多,`git diff` 也干净.
+    Date,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -1445,6 +1451,14 @@ pub fn default_schema() -> ConfigSchema {
             ])
             .with_description("候选只是建议:可以下拉挑,也可以直接敲一个不在列表里的时区.")
             .with_placeholder("America/New_York"),
+            // 演示 date 控件:点开是年 / 月下拉 + 日历网格.
+            ConfigItem::new(
+                "license_expires_at",
+                "许可证到期日",
+                ConfigType::Date,
+                serde_json::json!("2027-12-31"),
+            )
+            .with_description("落盘为 YYYY-MM-DD;合法日期由日历判定,写不出 2 月 30 日."),
         ],
             groups: Some(vec![
                 ConfigGroup::new(
