@@ -177,21 +177,9 @@ pub fn parse_schema_with_warnings(
         }
     });
     // 归一化每个保留 item 的 actions(空 label / 空 commands 静默丢弃,timeout clamp 到默认)
+    // 与越界的 default.顶层与 group.items 走**同一个函数** —— 见 `normalize_item` 的注释.
     for item in &mut schema.configs {
-        item.actions = validate_actions(item.actions.take());
-        // 数字字段 default 越界时静默 clamp 到 [min, max] 范围内,
-        // 避免渲染期 DragValue 一直显示越界值.
-        if let Some(corrected) = item.clamped_default() {
-            info!(
-                "默认 schema 中 default 越界: key={} {} → {}",
-                item.key, item.default, corrected
-            );
-            if matches!(item.r#type, ConfigType::Integer) {
-                item.default = serde_json::json!(corrected as i64);
-            } else {
-                item.default = serde_json::json!(corrected);
-            }
-        }
+        normalize_item(item);
     }
     // 路径结构校验:任何冲突都让整个 schema 加载失败,回到内置默认并弹告警.
     // 单项非法已经在上面 retain 阶段丢弃,这里只看整体结构.
@@ -244,7 +232,7 @@ pub fn parse_schema_with_warnings(
                 }
             });
             for item in g.items.iter_mut() {
-                item.actions = validate_actions(item.actions.take());
+                normalize_item(item);
             }
         }
         // 收集 group 内所有 key,与顶层 configs 一起做路径冲突校验.
@@ -327,6 +315,29 @@ fn group_key_warning(
         path: source_path.map(|p| p.to_path_buf()),
         detail,
     })
+}
+
+/// 就地归一化一个配置项:`actions` 与越界的 `default`.
+///
+/// **顶层 `configs` 与 `group.items` 必须都走这里.** 原先 group 那边只做了
+/// `validate_actions`,漏了 `clamped_default`,于是**同一份字段定义,放顶层还是放进
+/// 分组会得到两个不同的 default**:`{"default":100,"min":0,"max":10}` 在顶层被 clamp
+/// 成 10,在分组里原样留着 100 —— 而 clamp 的注释写得很清楚,它就是用来
+/// 「避免渲染期 DragValue 一直显示越界值」的,于是分组里那条恰恰一直显示越界值.
+/// 把字段挪进分组本来不该改变任何行为.
+fn normalize_item(item: &mut ConfigItem) {
+    item.actions = validate_actions(item.actions.take());
+    if let Some(corrected) = item.clamped_default() {
+        info!(
+            "schema 中 default 越界: key={} {} → {}",
+            item.key, item.default, corrected
+        );
+        if matches!(item.r#type, ConfigType::Integer) {
+            item.default = serde_json::json!(corrected as i64);
+        } else {
+            item.default = serde_json::json!(corrected);
+        }
+    }
 }
 
 /// `[[groups]]` 顶层误用 item 专属字段的一处.
@@ -656,6 +667,28 @@ mod tests {
         // 去重后仍然两两不同,这是 `compute_group_views` 那张 HashMap 的前提.
         let unique: std::collections::HashSet<&str> = keys.iter().copied().collect();
         assert_eq!(unique.len(), keys.len());
+    }
+
+    /// 同一份字段定义,放顶层与放进分组要得到**一样**的 default.
+    ///
+    /// 回归的是「归一化只跑顶层」:group 那边原先只调 `validate_actions`,漏了
+    /// `clamped_default`,于是 `default=100, max=10` 在顶层被 clamp 成 10、在分组里
+    /// 原样留 100 —— 把字段挪进分组本来不该改变任何行为.
+    #[test]
+    fn out_of_range_default_clamps_the_same_inside_groups() {
+        let item = r#"{"key":"n","label":"N","type":"integer","default":100,"min":0,"max":10}"#;
+        let top = parse_schema(&format!(r#"{{"configs":[{item}]}}"#));
+        let grp = parse_schema(&format!(
+            r#"{{"groups":[{{"key":"g","label":"G","items":[{item}]}}]}}"#
+        ));
+        assert_eq!(top.configs[0].default, serde_json::json!(10));
+        assert_eq!(
+            grp.groups.as_ref().unwrap()[0].items[0].default,
+            serde_json::json!(10),
+            "分组里的越界 default 没被 clamp —— DragValue 会一直显示越界值"
+        );
+        // 两边通过 `all_items()` 看到的值也必须一致(那是 state 的唯一来源).
+        assert_eq!(top.all_items()[0].default, grp.all_items()[0].default);
     }
 
     /// 只有一个重复项时不该凭空多出告警 —— 告警会弹窗打断用户.

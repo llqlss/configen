@@ -137,6 +137,24 @@ pub fn apply_output_override(schema: &mut ConfigSchema, out: &Path) {
     schema.output = Some(cfg);
 }
 
+/// 越界 `default` 会被 `parse::normalize_item` 就地 clamp 到 `[min, max]` ——
+/// 作者写进文件的值不作数.两处是同一件事的两个视角:**那边执行,这边告诉作者**.
+///
+/// 归 warning 不归 error:值被改了而不是被丢了,与 `repaint_interval_ms` /
+/// `window` 的越界同一档.顶层与 group.items 都要查 —— 曾经只有顶层走归一化,
+/// 同一份字段定义放进分组就不 clamp 了.
+fn clamped_default_warning(item: &ConfigItem, group: Option<&str>) -> Option<String> {
+    let corrected = item.clamped_default()?;
+    let scope = match group {
+        Some(g) => format!("分组 {g:?} 的配置项 {:?}", item.key),
+        None => format!("配置项 {:?}", item.key),
+    };
+    Some(format!(
+        "{scope} 的 default {} 越界,运行时会 clamp 成 {corrected}",
+        item.default
+    ))
+}
+
 /// `--validate` 的报告.`errors` 非空 → 退出码 1.
 #[derive(Debug, Default, PartialEq)]
 pub struct LintReport {
@@ -172,6 +190,9 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
         if let Err(e) = validate_item(item) {
             report.errors.push(format!("配置项 {:?}:{e}", item.key));
         }
+        if let Some(w) = clamped_default_warning(item, None) {
+            report.warnings.push(w);
+        }
     }
     if let Some(groups) = &schema.groups {
         for g in groups {
@@ -180,6 +201,9 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
                     report
                         .errors
                         .push(format!("分组 {:?} 的配置项 {:?}:{e}", g.key, item.key));
+                }
+                if let Some(w) = clamped_default_warning(item, Some(&g.key)) {
+                    report.warnings.push(w);
                 }
             }
         }

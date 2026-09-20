@@ -187,6 +187,30 @@ fn duplicate_group_key_reported_once_per_key() {
     assert_eq!(r.errors.len(), 1, "{:?}", r.errors);
 }
 
+/// 越界 `default` 会被运行时就地 clamp —— 作者写进文件的值不作数,校验器要说.
+///
+/// **顶层与 group.items 都要查**:归一化曾经只跑顶层,同一份字段定义放进分组就不
+/// clamp 了,分组里那条会一直显示越界值.校验器不能跟着只查一半.
+#[test]
+fn out_of_range_default_is_reported_at_both_levels() {
+    let item = r#"{"key":"n","label":"N","type":"integer","default":100,"min":0,"max":10}"#;
+
+    let top = lint(&format!(r#"{{"configs":[{item}]}}"#));
+    assert_eq!(top.warnings.len(), 1, "{:?}", top.warnings);
+    assert!(top.warnings[0].contains("clamp"), "{:?}", top.warnings);
+
+    let grp = lint(&format!(
+        r#"{{"groups":[{{"key":"g","label":"G","items":[{item}]}}]}}"#
+    ));
+    assert_eq!(
+        grp.warnings.len(),
+        1,
+        "分组里的越界 default 漏报了:{:?}",
+        grp.warnings
+    );
+    assert!(grp.warnings[0].contains("clamp"), "{:?}", grp.warnings);
+}
+
 /// 这一条是 `lint_schema` 存在的理由.
 ///
 /// `parse_schema_with_warnings` 会把非法 item 静默 `retain` 掉、且不产生 warning ——

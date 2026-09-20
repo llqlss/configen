@@ -48,6 +48,23 @@
 
 ### Fixed
 
+- **把字段放进 `groups[].items` 会改变它的 `default`**。越界 default 的归一化
+  (`default=100` 配 `min=0,max=10` → 静默 clamp 成 10)只写在顶层 `configs` 的循环里,
+  group.items 那边只调了 `validate_actions`。于是**同一份字段定义,放顶层是 10、
+  放进分组是 100** —— 而 clamp 的注释写得很清楚,它就是用来「避免渲染期 DragValue
+  一直显示越界值」的,分组里那条恰恰一直显示越界值,直到用户手动拖一下才被拉回范围。
+
+  两处改走同一个 `normalize_item`。顺带一提,这类"同一件事在两个地方各写一遍"的
+  结构,通常就是下一个同类缺陷的住处。
+
+- **`configen --validate` 对上面这种越界 default 完全没意见**。`lint_schema` 的注释
+  写着「覆盖面要跟 `parse_schema_with_warnings` 的校验清单保持同步」,但 clamp
+  一直在清单外 —— 文件里写着 `default: 100`,校验器报 OK 退出 0,界面上显示 10。
+  现在顶层和分组两层都报(DragValue 会显示越界值这件事,只有作者能修)。
+
+  归 warning 不归 error:值是被改了而不是被丢了,与 `repaint_interval_ms` / `window`
+  的越界同一档。
+
 - **`window.x` / `window.y` 完全失效 —— 写了等于没写**。这两个字段从 ADR-0005 落地
   起就写着"仅在 `position` 为 `null` 时生效",但那个前提**永远不成立**:
   `WindowConfig` 结构体上挂着 `#[serde(default)]`,缺字段时取的是
