@@ -1694,6 +1694,38 @@ fn schema_with_path_conflict_triggers_warning_and_default_schema() {
     assert_eq!(schema.configs.len(), default_schema().configs.len());
 }
 
+/// 分组 key 重复的告警必须真的送到 UI,而不是停在 `parse_schema_with_warnings` 的返回值里.
+///
+/// 这里拦的是 `io::SURFACED_WARNING_KINDS` 那道白名单 `.find` —— 漏登记一个 kind,
+/// 解析层测试照样全绿,用户却什么都看不到(告警种类是**静默**失效的).
+#[test]
+fn duplicate_group_key_warning_survives_the_surfaced_filter() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("dup.json");
+    fs::write(
+        &path,
+        r#"{"configs":[],"groups":[
+            {"key":"net","label":"网络","items":[
+              {"key":"net.host","label":"主机","type":"string","default":"a"}]},
+            {"key":"net","label":"端口","items":[
+              {"key":"net.port","label":"端口","type":"integer","default":80}]}
+        ]}"#,
+    )
+    .unwrap();
+    let (schema, _source, warning) = load_schema_for(&path);
+    let w = warning.expect("分组重名应弹窗 —— 否则作者永远不知道自己写重了");
+    assert_eq!(w.kind, SchemaLoadWarningKind::DuplicateGroupKey);
+    assert!(
+        w.detail.contains("net-2"),
+        "告警要说清新名字,实际:{}",
+        w.detail
+    );
+    // schema 照常生效,不回落内置默认 —— 这是它与 PathConflict 的关键差别,
+    // 弹窗文案也因此不能写「已使用内置默认 schema 继续运行」.
+    assert_eq!(schema.groups.as_ref().unwrap().len(), 2);
+    assert_eq!(schema.configs.len(), 0);
+}
+
 // =============================================================================
 // TOML 输出 (Phase 2 · toml_edit preserve-on-rewrite)
 // =============================================================================

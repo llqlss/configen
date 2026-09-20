@@ -463,6 +463,18 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
 > **多 session 模式**(manifest 注册了多个 schema)下,`window` 同时控制切换行为:在侧栏或顶部 tab 切到对应 schema 后,应用窗口会自动 resize 到该尺寸.手动拖拽窗口边界不会触发回弹.
 >
 > **`resizable=false` 时的细节**:egui 0.35 中 `ViewportCommand::Resizable(false)` 只控制"用户拖拽边缘缩放",OS 自带的最大化按钮、最小化按钮、菜单栏拉伸行为由系统决定,不在本字段控制范围内.
+>
+> **预设位置与屏幕坐标怎么选**:二选一,`position` 优先.
+>
+> - 只写 `position`(或不写)→ 按预设摆放;启动期要等第一帧拿到显示器尺寸才发位置命令.
+> - 只写 `x` / `y` → 直接按屏幕坐标摆放,`NativeOptions` 阶段就发,不需要等.
+> - 两个都写 → 以 `position` 为准,`x` / `y` 被忽略.`configen --validate` 会提示这一点.
+>
+> ```json
+> { "window": { "width": 720, "height": 560, "x": 120, "y": 120 } }
+> ```
+>
+> 上面这份会把窗口摆在离屏幕左上角 (120, 120) 处.注意**不要**顺手写上 `"position": "center"` —— 那会让 `x` / `y` 失效.
 
 ### 运行时窗口 API(ConfigApp)
 

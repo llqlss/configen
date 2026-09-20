@@ -485,14 +485,20 @@ pub fn validate_window(w: Option<WindowConfig>) -> WindowConfig {
             MIN_MIN_HEIGHT
         };
     // position 优先级高于 x/y. 同时给出 → 忽略 x/y.
-    // c.position == None + 给了 x/y → 坐标模式(保留 x/y).
-    // c.position == None + 没给 x/y → 默认 Center.
+    // c.position == None + x/y **都给全** → 坐标模式(保留 x/y).
+    // c.position == None + 只给了半边 / 都没给 → 默认 Center.
     // c.position == None 但字符串非法(serde 已归一为 None)→ 同上,默认 Center.
+    //
+    // 「半边」也算没给:坐标模式要求成对,`x` 单给无法推出 y.原先的判定是
+    // `x.is_some() || y.is_some()`,会产出 `position: None, x: Some(_), y: None`
+    // 这种**没有任何消费者能用**的中间态 —— `main.rs` 要求 `(Some, Some)` 才发
+    // `with_position`,preset 路径又要求 `position` 是 `Some`,两边都不接,
+    // 窗口位置于是完全听凭系统,而 README 写着的缺省是 center.
     let x = sanitize_xy(c.x);
     let y = sanitize_xy(c.y);
     let (position, x, y) = if let Some(p) = c.position {
         (Some(p), None, None)
-    } else if x.is_some() || y.is_some() {
+    } else if x.is_some() && y.is_some() {
         (None, x, y)
     } else {
         (Some(WindowPositionPreset::Center), None, None)

@@ -22,6 +22,7 @@ pub(crate) fn warning_title(kind: SchemaLoadWarningKind) -> &'static str {
         SchemaLoadWarningKind::Read => "schema 读取失败",
         SchemaLoadWarningKind::PathConflict => "schema 配置路径冲突",
         SchemaLoadWarningKind::FormatPathMismatch => "output 格式与扩展名不一致",
+        SchemaLoadWarningKind::DuplicateGroupKey => "schema 分组 key 重复",
         SchemaLoadWarningKind::NotFound => "未找到 schema 文件",
     }
 }
@@ -30,6 +31,11 @@ pub(crate) fn warning_title(kind: SchemaLoadWarningKind) -> &'static str {
 ///
 /// `NotFound` 必须单独成文:其余几种都是"文件读到了但有问题",说"修复文件"成立;
 /// 而 `NotFound` 根本没有文件可修,照搬会给出一个用户做不到的指引.
+///
+/// `DuplicateGroupKey` 同理,而且是**同一个坑的第二遍**:它属于"文件读到了、也修正了"
+/// —— 说"已使用内置默认 schema 继续运行"会把用户引去查一个根本不存在的问题.分组
+/// 改名只发生在内存里(schema 是只读的,不像 manifest 会写回),所以这条提示每次启动
+/// 都会出现,直到作者把 schema 改对.
 fn warning_footer(kind: SchemaLoadWarningKind) -> &'static str {
     match kind {
         SchemaLoadWarningKind::Parse
@@ -37,6 +43,10 @@ fn warning_footer(kind: SchemaLoadWarningKind) -> &'static str {
         | SchemaLoadWarningKind::PathConflict
         | SchemaLoadWarningKind::FormatPathMismatch => {
             "已使用内置默认 schema 继续运行.\n修复文件后,可通过 File → 重载 schema 重试."
+        }
+        SchemaLoadWarningKind::DuplicateGroupKey => {
+            "重复的分组已自动改名,内容照常加载 —— 界面上的字段一个都不少.\n\
+             建议改掉 schema 里重复的 group key,否则每次启动都会看到这条提示."
         }
         SchemaLoadWarningKind::NotFound => {
             "当前显示的是内置示例 schema,不是你的配置文件.\n\
@@ -478,6 +488,22 @@ mod tests {
         }
     }
 
+    /// `DuplicateGroupKey` 是「同一个坑的第二遍」:它也是加载**成功之后**的修正告警,
+    /// 说「已使用内置默认 schema 继续运行」会把用户引去查一个根本不存在的问题
+    /// —— 和 `NotFound` 那次一模一样.
+    #[test]
+    fn duplicate_group_key_footer_does_not_claim_a_fallback() {
+        let footer = warning_footer(SchemaLoadWarningKind::DuplicateGroupKey);
+        assert!(
+            !footer.contains("内置默认"),
+            "分组重名不改用内置 schema,文案照搬会误导,实际:{footer}"
+        );
+        assert!(
+            footer.contains("改名"),
+            "文案得说清处置方式(自动改名),实际:{footer}"
+        );
+    }
+
     #[test]
     fn every_kind_has_a_title() {
         for kind in [
@@ -485,6 +511,7 @@ mod tests {
             SchemaLoadWarningKind::Read,
             SchemaLoadWarningKind::PathConflict,
             SchemaLoadWarningKind::FormatPathMismatch,
+            SchemaLoadWarningKind::DuplicateGroupKey,
             SchemaLoadWarningKind::NotFound,
         ] {
             assert!(!warning_title(kind).is_empty());

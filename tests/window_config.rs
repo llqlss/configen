@@ -289,9 +289,56 @@ fn serde_missing_fields_fall_back_to_defaults() {
     assert_eq!(parsed.min_height, 150.0);
     assert!(parsed.resizable);
     assert!(!parsed.always_on_top);
-    assert_eq!(parsed.position, Some(WindowPositionPreset::Center));
+    // **反序列化阶段必须是 `None`**,不是 `Some(Center)`.
+    //
+    // 这里曾经断言 `Some(Center)` —— 那正是 `window.x` / `window.y` 彻底失效的原因:
+    // `WindowConfig` 结构体上挂着 `#[serde(default)]`,缺字段时取的是
+    // `WindowConfig::default()`(position = Some(Center)),而 `validate_window` 里
+    // position 优先于坐标,于是**只要不写 position,x / y 就永远被丢掉** —— 写了等于
+    // 没写。给 `position` 单独挂一个字段级 `#[serde(default)]`(取 `Option::default`)
+    // 才区分得开「没写」和「写了 center」。
+    assert_eq!(parsed.position, None);
     assert_eq!(parsed.x, None);
     assert_eq!(parsed.y, None);
+    // 真正的 Center 兜底发生在 `validate_window`,那里才区分得开有没有坐标.
+    assert_eq!(
+        validate_window(Some(parsed)).position,
+        Some(WindowPositionPreset::Center)
+    );
+}
+
+/// 不写 `position` 而写了 `x` / `y` 时,坐标必须活下来 —— 这是 `window.x` / `window.y`
+/// 唯一能生效的路径.
+#[test]
+fn serde_xy_without_position_survives_validate() {
+    let parsed: WindowConfig =
+        serde_json::from_str(r#"{"width":720,"height":560,"x":120,"y":340}"#).unwrap();
+    let v = validate_window(Some(parsed));
+    assert_eq!(v.x, Some(120.0), "坐标被 position 的缺省值吃掉了");
+    assert_eq!(v.y, Some(340.0));
+    assert_eq!(
+        v.position, None,
+        "坐标模式下不该有 preset,否则 main.rs 走另一条分支"
+    );
+}
+
+/// 只给半边坐标 → 整个坐标模式作废,回退 center.
+///
+/// 不能产出 `position: None, x: Some(_), y: None` 这种中间态:`main.rs` 要
+/// `(Some, Some)` 才发 `with_position`,preset 路径又要求 `position` 是 `Some`,
+/// 两边都不接,窗口位置就成了「听凭系统」—— 而 README 写的缺省是 center.
+#[test]
+fn lone_coordinate_falls_back_to_center() {
+    for json in [
+        r#"{"width":720,"height":560,"x":120}"#,
+        r#"{"width":720,"height":560,"y":340}"#,
+    ] {
+        let parsed: WindowConfig = serde_json::from_str(json).unwrap();
+        let v = validate_window(Some(parsed));
+        assert_eq!(v.x, None, "半边坐标不该留下:{json}");
+        assert_eq!(v.y, None, "半边坐标不该留下:{json}");
+        assert_eq!(v.position, Some(WindowPositionPreset::Center), "{json}");
+    }
 }
 
 #[test]

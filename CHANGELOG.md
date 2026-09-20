@@ -48,6 +48,51 @@
 
 ### Fixed
 
+- **`window.x` / `window.y` 完全失效 —— 写了等于没写**。这两个字段从 ADR-0005 落地
+  起就写着"仅在 `position` 为 `null` 时生效",但那个前提**永远不成立**:
+  `WindowConfig` 结构体上挂着 `#[serde(default)]`,缺字段时取的是
+  `WindowConfig::default()`(其中 `position = Some(Center)`),而 `validate_window`
+  里 position 优先于坐标 —— 于是**只要不写 `position`,`x` / `y` 当场被丢掉**。
+  真要在 schema 里用坐标,反而得先显式写一句 `"position": null` 才谈得上"不写
+  position",没人猜得到。
+
+  现在给 `position` 单独挂一个字段级 `#[serde(default)]`(取 `Option::default`,
+  也就是 `None`),把"没写"和"写了 center"区分开。Center 兜底仍由
+  `validate_window` 负责,只是挪到了它该在的位置。测试那边有一条
+  `serde_missing_fields_fall_back_to_defaults` 原本断言的就是 `Some(Center)` ——
+  它把 bug 钉成了契约,已按正确语义改写。
+
+  顺带收口"只给半边坐标":原先只写 `x = 100` 会产出
+  `position: None, x: Some(100), y: None` 这种**没有任何消费者能用**的中间态 ——
+  `main.rs` 要 `(Some, Some)` 才发 `with_position`,preset 路径又要求 `position`
+  是 `Some`,两边都不接,窗口位置彻底听凭系统,而文档写的缺省是 center。现在坐标
+  模式要求成对,缺一半就整段回退 center。
+
+  一并修掉 `configen --validate` 在这上面的错报:只要写了 `x` / `y` 就必报
+  「window 有越界值,运行时会回退默认」,而坐标本身完全合法 —— 那句文案会把用户
+  引去查一个不存在的越界。现在按**逐字段**比对判越界,坐标相关的两种写法冲突
+  (position + x/y、只给半边)各给各的准确文案。
+
+- **两个分组用了同一个 `key` 时,后一个连同它的全部字段被静默丢弃**。解析期是
+  `groups.retain(|g| seen.insert(g.key.clone()))` —— 整组消失,而且**不产生任何
+  告警**(只有一行写进日志文件的 `info!`,用户在界面上什么都看不到)。复制一个
+  group 改 label 和 items 却忘了改 key 是很容易踩的,代价是界面上凭空少一整块
+  字段且无迹可寻;`--validate` 当时也报 OK、退出码 0,CI 里同样发现不了。
+
+  现在改成**改名保住内容**(`net` → `net-2`,与 manifest 重复 id 用的是同一个
+  `unique_suffixed` 函数,不是照抄一份),并弹窗告知改了哪个。改名不会打断引用:
+  顶层 items 的 `group` 字段按 `.find(|g| g.key == *key)` 解析,命中的仍是重名组
+  里的第一个(与原先丢弃时一致);组内 items 嵌在 group 里,不靠 key 引用。
+
+  这类告警属于「加载**成功之后**的修正」,所以弹窗文案**不能**沿用其余几种的
+  「已使用内置默认 schema 继续运行」—— schema 照常生效,一个字段都没少,那句话会
+  把用户引去查一个不存在的问题(和 0.15.0 里 manifest 重复 id 那次是同一个坑)。
+  另外,分组改名只发生在内存里(schema 是只读的,不像 manifest 会写回),所以这条
+  提示每次启动都会出现,直到作者把 schema 改对。
+
+  **`--validate` 现在把分组 key 重复判为 error(退出码 1)**,这可能影响已有的
+  CI 门禁 —— 但那份 schema 本来就是错的,只是以前没人告诉作者。
+
 - **label 相同的两个分组会共用一份折叠状态**。egui 的 `CollapsingHeader::new(text)`
   是**从标题文本**算出 Id 的(它自己的文档就写着 "you need to provide a unique id
   source with `Self::id_salt`"),而 `render_group` 一直没给 `id_salt`。于是手写

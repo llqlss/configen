@@ -36,10 +36,11 @@ pub use output::{
 ///
 /// `Read` 不在此列:它由本模块在读取失败时直接构造返回,不经过 warnings 过滤.
 /// `NotFound` 只在 legacy 4 级查找全落空时产生,manifest 路径总拿着具体路径,不会命中.
-const SURFACED_WARNING_KINDS: [SchemaLoadWarningKind; 4] = [
+const SURFACED_WARNING_KINDS: [SchemaLoadWarningKind; 5] = [
     SchemaLoadWarningKind::Parse,
     SchemaLoadWarningKind::PathConflict,
     SchemaLoadWarningKind::FormatPathMismatch,
+    SchemaLoadWarningKind::DuplicateGroupKey,
     SchemaLoadWarningKind::NotFound,
 ];
 

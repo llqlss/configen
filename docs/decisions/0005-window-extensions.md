@@ -4,6 +4,24 @@
 
 Accepted (2026-08-18).
 
+> **修订(v{{VERSION}})**:`x` / `y` 的**坐标模式此前从未真正生效过**,现已在实现侧
+> 修好(见下文「字段表」的 `position` 行,那里记的是**当时**的设计意图,保留不改).
+>
+> 原因不在本 ADR 的决策,而在落地细节:结构体级的 `#[serde(default)]` 让缺省的
+> `position` 取到 `Some(Center)`,而这里定的优先级是「position 优先于坐标」——两条
+> 合起来,`position == None` 这个坐标模式的**前提条件永远不成立**.想用坐标反倒得
+> 显式写一句 `"position": null` 才谈得上"不写 position",没人猜得到.
+>
+> 修法是给 `position` 单独挂一个字段级 `#[serde(default)]`(取 `Option::default`),
+> 把「没写」和「写了 center」区分开.本 ADR 定的优先级与字段默认值**全部不变**,
+> 变的只是"没写"在反序列化阶段怎么表示.
+>
+> 另外补了一条当时没定的:**坐标要成对**.只写 `x` 推不出 `y`,原先会产出
+> `position: None, x: Some(_), y: None` 这种没有任何消费者能用的中间态
+> (`main.rs` 要 `(Some, Some)` 才发 `with_position`,preset 路径又要求 `position`
+> 是 `Some`),窗口位置于是听凭系统 —— 而字段表写的缺省是 `center`.现在缺一半就
+> 整段回退 `center`,`configen --validate` 也会提示.
+
 ## 背景
 
 Configen 启动期只支持 `window.width` / `window.height` 两个字段.用户长期提出

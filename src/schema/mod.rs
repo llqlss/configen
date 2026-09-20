@@ -719,7 +719,13 @@ pub struct WindowConfig {
     /// 与 `x` / `y` 同时给出时,按需求以本字段为准,`x` / `y` 被忽略.
     /// 字符串不识别 → serde 静默归一为 `None`,由 [`crate::schema::validate_window`]
     /// 在既无 preset 又无坐标时回退 [`WindowPositionPreset::Center`].
-    #[serde(deserialize_with = "deserialize_position_opt")]
+    ///
+    /// **字段级 `default` 不能省**(`#[serde(default)]` 标记在结构体上,缺字段时取的是
+    /// [`WindowConfig::default`] 而不是 `Option::default`)—— 少了它,不写 `position`
+    /// 的 schema 会拿到 `Some(Center)`,而 [`crate::schema::validate_window`] 里
+    /// position 优先于坐标,于是 `x` / `y` **永远进不了坐标模式**:写了等于没写,
+    /// 作者还只看到一句莫名其妙的「window 有越界值」.
+    #[serde(default, deserialize_with = "deserialize_position_opt")]
     pub position: Option<WindowPositionPreset>,
     /// 启动期窗口左上角 X 坐标(像素,屏幕坐标).负数或非有限值视为非法,自动改为 `None`.
     /// 仅在 `position` 为 `None` 时生效.

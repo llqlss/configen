@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use configen::cli::{CliCommand, LintReport, StartupOptions, lint_schema, parse_args};
+use configen::schema::parse_schema_with_warnings;
 use tempfile::tempdir;
 
 fn args(list: &[&str]) -> Vec<String> {
@@ -147,6 +148,45 @@ fn broken_json_is_an_error() {
     assert!(r.errors[0].contains("解析失败"), "{:?}", r.errors);
 }
 
+/// 分组 key 重复:运行时能自愈(改名保住内容),校验器**不能**跟着放过.
+///
+/// 这条和 `invalid_item_is_reported_even_though_parse_silently_drops_it` 是同一个
+/// 套路但方向相反:那次是 parse 丢东西而 linter 要报,这次是 parse 自己修好了
+/// 而 linter 仍要报 —— 因为「文件里写的东西不作数」这件事只有作者能修,运行时
+/// 悄悄换个名字只会让文件与界面永远对不上.
+#[test]
+fn lint_reports_duplicate_group_key_even_though_parse_repairs_it() {
+    let raw = r#"{"groups":[
+        {"key":"net","label":"网络","items":[
+          {"key":"net.host","label":"主机","type":"string","default":"a"}]},
+        {"key":"net","label":"端口","items":[
+          {"key":"net.port","label":"端口","type":"integer","default":80}]}]}"#;
+    // 前提:运行时不丢内容,只改名 —— 免得将来 parse 改成硬失败后这条测试失去意义.
+    let (schema, _) = parse_schema_with_warnings(raw, None);
+    assert_eq!(
+        schema.groups.as_ref().unwrap().len(),
+        2,
+        "parse 应当改名而不是丢弃"
+    );
+    assert!(schema.all_items().iter().any(|i| i.key == "net.port"));
+
+    let r = lint(raw);
+    assert_eq!(r.errors.len(), 1, "{:?}", r.errors);
+    assert!(r.errors[0].contains("分组 key 重复"), "{:?}", r.errors);
+    assert!(r.errors[0].contains("net"), "{:?}", r.errors);
+}
+
+/// 三个同 key 的组只报一条,别把同一个 key 刷三遍 —— 重复的报错同样会变噪音.
+#[test]
+fn duplicate_group_key_reported_once_per_key() {
+    let raw = r#"{"groups":[
+        {"key":"a","label":"A1","items":[]},
+        {"key":"a","label":"A2","items":[]},
+        {"key":"a","label":"A3","items":[]}]}"#;
+    let r = lint(raw);
+    assert_eq!(r.errors.len(), 1, "{:?}", r.errors);
+}
+
 /// 这一条是 `lint_schema` 存在的理由.
 ///
 /// `parse_schema_with_warnings` 会把非法 item 静默 `retain` 掉、且不产生 warning ——
@@ -192,6 +232,47 @@ fn duplicate_key_is_a_path_conflict() {
         "{:?}",
         r.errors
     );
+}
+
+/// 合法的屏幕坐标**不能**报「有越界值」—— 那会把用户引去查一个不存在的越界.
+///
+/// 历史:`window.x` / `window.y` 曾经完全失效(结构体上的 `#[serde(default)]` 把缺省的
+/// `position` 填成 `Some(Center)`,而 `validate_window` 里 position 优先于坐标),
+/// 于是**只要写了 x/y 就必报**这条越界警告,而坐标本身完全合法.
+#[test]
+fn valid_window_coordinates_are_not_reported_as_out_of_range() {
+    let r = lint(
+        r#"{"window":{"width":800,"height":600,"x":120,"y":340},
+            "configs":[{"key":"a","label":"A","type":"boolean","default":true}]}"#,
+    );
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert!(
+        r.warnings.is_empty(),
+        "坐标合法就不该有告警:{:?}",
+        r.warnings
+    );
+}
+
+/// 同时给 `position` 和 `x` / `y` 时坐标会被丢掉,得说一声 —— 而且文案不能是
+/// 「有越界值」(坐标没问题,那是写法冲突).
+#[test]
+fn position_and_coordinates_together_warn_about_the_coordinates() {
+    let r = lint(r#"{"window":{"width":800,"height":600,"position":"center","x":5,"y":5}}"#);
+    assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
+    assert!(r.warnings[0].contains("x/y"), "{:?}", r.warnings);
+    assert!(
+        !r.warnings[0].contains("越界"),
+        "坐标没越界,文案别这么说:{:?}",
+        r.warnings
+    );
+}
+
+/// 只给一个坐标:整个坐标模式作废(缺的那一半推不出来),位置回退 center.
+#[test]
+fn lone_window_coordinate_warns_that_it_takes_two() {
+    let r = lint(r#"{"window":{"width":800,"height":600,"x":120}}"#);
+    assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
+    assert!(r.warnings[0].contains("成对"), "{:?}", r.warnings);
 }
 
 /// 归一化差异要报出来:运行时会把越界值静默改掉,用户不会知道.

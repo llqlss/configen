@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -143,17 +143,9 @@ impl Manifest {
 
     /// 去重 id:同 id 已存在时追加 "-2" / "-3" …
     pub fn unique_id(&self, base: &str) -> SchemaId {
-        if !self.schemas.iter().any(|e| e.id == base) {
-            return base.to_string();
-        }
-        let mut i = 2usize;
-        loop {
-            let cand = format!("{base}-{i}");
-            if !self.schemas.iter().any(|e| e.id == cand) {
-                return cand;
-            }
-            i += 1;
-        }
+        let mut taken: std::collections::HashSet<SchemaId> =
+            self.schemas.iter().map(|e| e.id.clone()).collect();
+        unique_suffixed(base, &mut taken)
     }
 
     /// 把重复 id 的**后续**条目改名成 `id-2` / `id-3` …,返回 `(原名, 新名)` 列表(按出现顺序).
@@ -161,27 +153,41 @@ impl Manifest {
     /// session 是按 id 索引的,而侧栏会列出 manifest 里**每一条** entry —— 两个条目同 id
     /// 时,后一条永远打不开(点它命中第一个 session),两行还会一起高亮.
     /// 手写 manifest 复制粘贴时很容易撞上,所以加载期直接修掉并告警.
-    /// 编号规则与 UI 里 `+` 新增走的 [`Self::unique_id`] 一致.
+    /// 编号规则与 UI 里 `+` 新增走的 [`Self::unique_id`] 同源(都是 [`unique_suffixed`]).
     pub fn dedupe_ids(&mut self) -> Vec<(SchemaId, SchemaId)> {
-        let mut taken: IndexSet<SchemaId> = IndexSet::new();
+        let mut taken: std::collections::HashSet<SchemaId> = std::collections::HashSet::new();
         let mut renames = Vec::new();
         for e in &mut self.schemas {
-            if taken.insert(e.id.clone()) {
-                continue;
+            let fresh = unique_suffixed(&e.id, &mut taken);
+            if fresh != e.id {
+                let old = std::mem::replace(&mut e.id, fresh.clone());
+                renames.push((old, fresh));
             }
-            let base = e.id.clone();
-            let mut i = 2usize;
-            let fresh = loop {
-                let cand = format!("{base}-{i}");
-                if taken.insert(cand.clone()) {
-                    break cand;
-                }
-                i += 1;
-            };
-            renames.push((base, fresh.clone()));
-            e.id = fresh;
         }
         renames
+    }
+}
+
+/// 在「已被占用的名字」集合里给 `base` 找一个空位:没被占就原样返回,否则
+/// `base-2` / `base-3` …;找到的那个会**立刻占住**(写进 `taken`).
+///
+/// 抽成自由函数是因为它有三个调用点(manifest 的 `+` 新增、manifest 去重、schema 的
+/// 分组 key 去重),而编号规则必须一致.分散成三份拷贝的话,哪天改了一处就会出现
+/// 「同一个名字,两条路径给出两个后缀」—— 这种漂移只在真撞名时才暴露.
+pub(crate) fn unique_suffixed(
+    base: &str,
+    taken: &mut std::collections::HashSet<SchemaId>,
+) -> SchemaId {
+    if taken.insert(base.to_string()) {
+        return base.to_string();
+    }
+    let mut i = 2usize;
+    loop {
+        let cand = format!("{base}-{i}");
+        if taken.insert(cand.clone()) {
+            return cand;
+        }
+        i += 1;
     }
 }
 

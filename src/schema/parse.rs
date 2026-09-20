@@ -1,7 +1,11 @@
 //! Schema 解析与去重:
 //! - [`parse_schema`] / [`parse_schema_with_warnings`] 把 raw JSON / TOML 转为 [`ConfigSchema`].
 //! - [`SchemaLoadWarning`] / [`SchemaLoadWarningKind`] 是解析过程中的告警(UI 弹窗用).
-//! - [`deduplicate_keys`] 在解析后清理跨 group.items / 顶层 configs 重复的 key.
+//!
+//! 去重都在 [`parse_schema_with_warnings`] 里就地做:顶层 / group 内重复的配置路径走
+//! [`validate_config_paths`] 判为**整体非法**(回退内置默认),重复的 group key 则是
+//! **改名保住内容**并告警.两种处置不同是有意的:`key` 是唯一标识,而 group 的 `key`
+//! 只是个内部索引,作者写重了不该让他的字段消失.
 
 use std::path::PathBuf;
 
@@ -62,8 +66,10 @@ const GROUP_MISUSE_FIELDS: &[&str] = &[
 
 /// Schema 加载/解析过程中的告警(用于 UI 弹窗).
 ///
-/// 目前 UI 只在启动时弹"Parse"(整体 JSON 解析失败)这一类;
-/// 单项丢弃的走 log,不打扰用户.
+/// 哪些种类会真的弹窗由 `io::SURFACED_WARNING_KINDS` 决定,不在这里逐个列举 ——
+/// 原先这句写的是「目前 UI 只在启动时弹 Parse 这一类」,后来长到六种,注释没跟上.
+/// 唯一不变的一条:**单项丢弃的走 log,不打扰用户**(告警是给「整份 schema 的处境变了」
+/// 用的,不是给「某一行被丢了」用的).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchemaLoadWarning {
     pub kind: SchemaLoadWarningKind,
@@ -82,6 +88,12 @@ pub enum SchemaLoadWarningKind {
     PathConflict,
     /// output.format 与 output.path 扩展名不一致,仅提示不阻止运行.
     FormatPathMismatch,
+    /// 有多个 group 用了同一个 `key`,后出现的已被改名成 `key-2` / `key-3` …
+    ///
+    /// 和 `FormatPathMismatch` 一样属于**加载成功之后**的修正告警:schema 照常生效,
+    /// 只是改名了.这类必须弹窗 —— 被改名的那个 group 在文件里看着好好的,不提示的话
+    /// 作者永远不知道自己写重了.
+    DuplicateGroupKey,
     /// 4 级查找全部落空,当前在用内置示例 schema 运行.
     ///
     /// 只在 legacy 路径产生(manifest 模式总是拿着具体路径),见
@@ -194,14 +206,32 @@ pub fn parse_schema_with_warnings(
         return (default_schema(), vec![warning]);
     }
     // 归一化 + 校验 groups:
-    //   1) group.key 唯一
+    //   1) group.key 去重(改名,不丢内容)
     //   2) items 各自走 validate_item + actions 归一化
     //   3) group 内 items 与顶层 configs 整体走 validate_config_paths(防止 group.items
     //      和顶层 configs 在路径上冲突)
+    let mut group_key_renames: Vec<(String, String)> = Vec::new();
     if let Some(groups) = schema.groups.as_mut() {
-        let mut seen_group_keys: std::collections::HashSet<String> =
+        // 重命名而非丢弃.原先这里是 `groups.retain(seen.insert(g.key))` ——
+        // 后一整个 group 连同它的 items 直接消失,而且**不产生任何告警**(只有一行
+        // 写进日志文件的 info!,用户看不到).手抄一个 group 改 label / items 却忘了
+        // 改 key 是很容易踩的,代价是界面上凭空少一整块字段且无迹可寻.
+        //
+        // 改名规则走 [`crate::schema::manifest::unique_suffixed`],和 manifest 的
+        // `dedupe_ids` 是同一个函数,不是"照着抄了一份".
+        //
+        // 重命名不会打断引用:顶层 items 的 `group` 字段按 `.find(|g| g.key == *key)`
+        // 解析,命中的仍是重名组里的**第一个**(与原先丢弃时一致),组内 items 是嵌在
+        // group 里的、不靠 key 引用.
+        let mut taken: std::collections::HashSet<crate::schema::SchemaId> =
             std::collections::HashSet::new();
-        groups.retain(|g| seen_group_keys.insert(g.key.clone()));
+        for g in groups.iter_mut() {
+            let fresh = crate::schema::manifest::unique_suffixed(&g.key, &mut taken);
+            if fresh != g.key {
+                let old = std::mem::replace(&mut g.key, fresh.clone());
+                group_key_renames.push((old, fresh));
+            }
+        }
         for g in groups.iter_mut() {
             g.items.retain(|item| match validate_item(item) {
                 Ok(()) => true,
@@ -263,23 +293,40 @@ pub fn parse_schema_with_warnings(
     // 把每个非空 pattern 编译一次,省掉首次渲染时现编.
     // 纯优化:编译走 schema::pattern 的惰性 memo,不预热结果也一样.
     warm_pattern_cache(&schema);
-    let warnings = output_format_warning
-        .take()
-        .map(|detail| SchemaLoadWarning {
+    // 告警只弹一条(见 `io::SURFACED_WARNING_KINDS` 的 `.find`),所以这里按**严重度**
+    // 排序:`DuplicateGroupKey` 排前面 —— 格式与扩展名不一致只是提示,而分组重名意味着
+    // 文件里有一处结构性错误,更该先看到.
+    let mut warnings: Vec<SchemaLoadWarning> = group_key_warning(&group_key_renames, source_path)
+        .into_iter()
+        .collect();
+    if let Some(detail) = output_format_warning.take() {
+        warnings.push(SchemaLoadWarning {
             kind: SchemaLoadWarningKind::FormatPathMismatch,
             path: source_path.map(|p| p.to_path_buf()),
             detail,
-        })
-        .into_iter()
-        .collect();
+        });
+    }
     (schema, warnings)
 }
 
-/// 校验 key 唯一性
-pub fn deduplicate_keys(schema: &mut ConfigSchema) {
-    use std::collections::HashSet;
-    let mut seen: HashSet<String> = HashSet::new();
-    schema.configs.retain(|item| seen.insert(item.key.clone()));
+/// 把重复 group key 的改名记录拼成一条告警.没有改名时返回 `None`.
+fn group_key_warning(
+    renames: &[(String, String)],
+    source_path: Option<&Path>,
+) -> Option<SchemaLoadWarning> {
+    if renames.is_empty() {
+        return None;
+    }
+    let detail = renames
+        .iter()
+        .map(|(old, new)| format!("{old} → {new}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    Some(SchemaLoadWarning {
+        kind: SchemaLoadWarningKind::DuplicateGroupKey,
+        path: source_path.map(|p| p.to_path_buf()),
+        detail,
+    })
 }
 
 /// `[[groups]]` 顶层误用 item 专属字段的一处.
@@ -538,6 +585,93 @@ fn scan_toml_root_array_of_tables(raw: &str) -> Vec<RawSectionMarker> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 两个 group 用同一个 `key` 时,后一个要被**改名**保住,而不是连 items 一起消失.
+    ///
+    /// 回归的是 `groups.retain(|g| seen.insert(g.key))` 那个写法:它会静默吞掉整个
+    /// group —— 界面上凭空少一整块字段,而且没有任何告警,用户无从查起.
+    #[test]
+    fn duplicate_group_key_is_renamed_not_dropped() {
+        let raw = r#"{
+          "title": "T",
+          "groups": [
+            {"key":"net","label":"网络","items":[
+              {"key":"net.host","label":"主机","type":"string","default":"a"}]},
+            {"key":"net","label":"端口设置","items":[
+              {"key":"net.port","label":"端口","type":"integer","default":80}]}
+          ]
+        }"#;
+        let (schema, warnings) = parse_schema_with_warnings(raw, None);
+        let groups = schema.groups.as_ref().expect("groups 应保留");
+        assert_eq!(groups.len(), 2, "第二组不能被丢掉");
+        assert_eq!(
+            groups.iter().map(|g| g.key.as_str()).collect::<Vec<_>>(),
+            vec!["net", "net-2"]
+        );
+        // label 不动 —— 改名只是为了内部 Id / 索引不撞车,不该改用户看得见的东西.
+        assert_eq!(groups[1].label, "端口设置");
+        // 第二组的字段必须真的能到渲染层:`all_items` 是 state / 校验的唯一入口.
+        let keys: Vec<&str> = schema.all_items().iter().map(|i| i.key.as_str()).collect();
+        assert!(keys.contains(&"net.host"), "实际:{keys:?}");
+        assert!(
+            keys.contains(&"net.port"),
+            "被丢的组字段又丢了,实际:{keys:?}"
+        );
+
+        let w = warnings
+            .iter()
+            .find(|w| w.kind == SchemaLoadWarningKind::DuplicateGroupKey)
+            .expect("必须告警:不提示的话作者永远不知道自己写重了");
+        assert!(
+            w.detail.contains("net"),
+            "告警要说清改了哪个,实际:{}",
+            w.detail
+        );
+    }
+
+    /// 改名要避开**已被占用的**名字,不能撞出第二个同名组.
+    #[test]
+    fn duplicate_group_key_numbering_avoids_taken_names() {
+        let raw = r#"{
+          "title": "T",
+          "groups": [
+            {"key":"a","label":"A1","items":[]},
+            {"key":"a","label":"A2","items":[]},
+            {"key":"a-2","label":"A3","items":[]}
+          ]
+        }"#;
+        let (schema, _) = parse_schema_with_warnings(raw, None);
+        let keys: Vec<&str> = schema
+            .groups
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|g| g.key.as_str())
+            .collect();
+        assert_eq!(
+            keys,
+            vec!["a", "a-2", "a-2-2"],
+            "第三组原本就叫 a-2,得继续往后让"
+        );
+        // 去重后仍然两两不同,这是 `compute_group_views` 那张 HashMap 的前提.
+        let unique: std::collections::HashSet<&str> = keys.iter().copied().collect();
+        assert_eq!(unique.len(), keys.len());
+    }
+
+    /// 只有一个重复项时不该凭空多出告警 —— 告警会弹窗打断用户.
+    #[test]
+    fn no_duplicate_group_key_means_no_warning() {
+        let raw = r#"{"title":"T","groups":[
+            {"key":"a","label":"A","items":[]},
+            {"key":"b","label":"B","items":[]}]}"#;
+        let (_, warnings) = parse_schema_with_warnings(raw, None);
+        assert!(
+            !warnings
+                .iter()
+                .any(|w| w.kind == SchemaLoadWarningKind::DuplicateGroupKey),
+            "实际:{warnings:?}"
+        );
+    }
 
     #[test]
     fn compute_section_order_preserves_toml_array_of_tables_order() {

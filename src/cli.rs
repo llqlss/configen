@@ -183,6 +183,23 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
                 }
             }
         }
+        // 分组 key 重复.运行时会把它改名成 `key-2` 保住内容(见
+        // `parse_schema_with_warnings`),所以这里**不是**「东西被丢了」—— 但文件从此
+        // 与运行时对不上:作者写的两个 key 有一个不作数,而他没法从界面上看出来.
+        // 判 error 而不是 warning,理由就是这条:CI 放过它,作者就永远不知道.
+        let mut seen_group_keys: HashSet<&str> = HashSet::new();
+        let mut dup: Vec<&str> = Vec::new();
+        for g in groups {
+            if !seen_group_keys.insert(g.key.as_str()) && !dup.contains(&g.key.as_str()) {
+                dup.push(g.key.as_str());
+            }
+        }
+        if !dup.is_empty() {
+            report.errors.push(format!(
+                "分组 key 重复:{} —— 运行时会把后出现的改名为 key-2,与文件不再一致",
+                dup.join(", ")
+            ));
+        }
     }
 
     // 路径冲突.收集方式必须与 `parse_schema_with_warnings` 一致,否则同一份 schema
@@ -242,13 +259,38 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
             .push("repaint_interval_ms 越界,运行时会禁用固定重绘".to_string());
     }
 
-    // window 的字段都是具体值(没有需要填充的 Option),越界才会被 clamp 回默认.
-    if let Some(w) = schema.window
-        && validate_window(Some(w)) != w
-    {
-        report
-            .warnings
-            .push("window 有越界值,运行时会回退默认".to_string());
+    // window 的越界值会被 clamp 回默认 —— 但要**逐字段**比对,不能整体 `!=`.
+    // 整体比较会把「没写的 `position` 被填成 Center」也算成问题(见下),那是
+    // 「没写的字段被填上默认值」,按本文件的口径不报.
+    if let Some(w) = schema.window {
+        let v = validate_window(Some(w));
+        // 下面两种都不是「越界」,是**写法冲突**,得用各自准确的文案报;
+        // 混进几何比对里会让它们顶着「有越界值」的错文案多报一遍 —— 坐标本身完全合法.
+        let xy_ignored = w.position.is_some() && (w.x.is_some() || w.y.is_some());
+        let xy_half = w.position.is_none() && (w.x.is_some() != w.y.is_some());
+        if v.width != w.width
+            || v.height != w.height
+            || v.min_width != w.min_width
+            || v.min_height != w.min_height
+            || (!xy_ignored && !xy_half && (v.x != w.x || v.y != w.y))
+        {
+            report
+                .warnings
+                .push("window 有越界值,运行时会回退默认".to_string());
+        }
+        // 同时给了 position 和 x / y:按文档以 position 为准,**x / y 会被丢掉** ——
+        // 这属于「用户写的东西不作数」,得说一声.
+        if xy_ignored {
+            report.warnings.push(
+                "window 同时给了 position 和 x/y —— 以 position 为准,x/y 会被忽略".to_string(),
+            );
+        }
+        // 只给了一个坐标:坐标模式要求成对(缺的那一半推不出来),位置会回退 center.
+        if xy_half {
+            report.warnings.push(
+                "window 的 x / y 要成对给 —— 只给一个会被整个忽略,位置回退 center".to_string(),
+            );
+        }
     }
 
     // actions 表:只比对**条目数** —— 条目被丢弃(空 label / 空命令)是真问题,
