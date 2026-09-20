@@ -191,6 +191,12 @@ configen --validate my-schema.json || exit 1
   `text_width` 只在 `string` / `color` / `path` / `string_list` / `combo` / `key_value`
   六条路径被读,`placeholder` 只在其中五条(没有 `color` —— hex 框不挂 hint).
 - **actions 条目被丢弃**(空 label / 空命令)—— 按钮照常渲染,但永远不跑.
+- **`show_when` / 动作 `when` 指向不存在的 key** —— 取不到值的 key 会被当成 JSON `null`
+  去比,于是 `equals = true` 这类子句**永远不成立**:字段永远不显示、整个分组永远不显示、
+  按钮点了命令永远不跑.而界面上没有任何痕迹能说明为什么 —— 作者只能对着 schema 反复读.
+  四处挂载点都查:字段的 `show_when`、分组的 `show_when`、动作整批的 `when.state`、
+  以及**每条命令自己的 `when.state`**(后者漏掉的话,表现是"点了按钮只跑了一条,
+  另外几条不吭声").同一个错 key 只报一次(复合条件里复制粘贴很常见).
 - **越界的 `window` / `repaint_interval_ms`** —— 会被静默回退默认.`window` 的会逐字段
   点名是哪个、改成了什么.
 - **越界的 `output.auto_save_interval_ms`** —— 走的是"重置为默认"而不是"夹到上限":

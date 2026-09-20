@@ -985,6 +985,9 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
     // 颜色:解析不了 / 在另一个主题下与面板糊在一起.
     report.warnings.extend(color_warnings(&schema));
 
+    // 条件表达式指向了不存在的 key —— 那条子句永远不成立,而界面上什么都看不出来.
+    report.warnings.extend(show_when_target_warnings(&schema));
+
     report
 }
 
@@ -1182,6 +1185,132 @@ fn color_warnings(schema: &crate::schema::ConfigSchema) -> Vec<String> {
             }
         }
     }
+    out
+}
+
+/// 一条 `show_when` 表达式里出现的全部 key(复合形态摊平,顺序即书写顺序).
+fn show_when_keys<'a>(spec: &'a crate::schema::ShowWhenSpec, out: &mut Vec<&'a str>) {
+    use crate::schema::{ShowWhenCompound, ShowWhenSpec};
+    match spec {
+        ShowWhenSpec::Single(c) => out.push(&c.key),
+        ShowWhenSpec::Compound(ShowWhenCompound::All { all }) => {
+            out.extend(all.iter().map(|c| c.key.as_str()));
+        }
+        ShowWhenSpec::Compound(ShowWhenCompound::Any { any }) => {
+            out.extend(any.iter().map(|c| c.key.as_str()));
+        }
+    }
+}
+
+/// 一条表达式里的每个 key 都必须在 schema 里存在,否则报出来.
+///
+/// `consequence` 说明这条子句永远不成立时**用户会看到什么** —— 三种挂载点后果不同,
+/// 合成一句"条件不生效"读者体会不到严重程度.
+fn check_show_when_targets(
+    out: &mut Vec<String>,
+    known: &HashSet<&str>,
+    where_: &str,
+    field: &str,
+    spec: Option<&crate::schema::ShowWhenSpec>,
+    consequence: &str,
+) {
+    let Some(spec) = spec else { return };
+    let mut keys = Vec::new();
+    show_when_keys(spec, &mut keys);
+    let mut reported: Vec<&str> = Vec::new();
+    for key in keys {
+        if known.contains(key) || reported.contains(&key) {
+            continue;
+        }
+        reported.push(key);
+        out.push(format!(
+            "{where_} 的 {field} 引用了不存在的 key {key:?} —— 取不到值的 key 会当成 \
+             null 去比,这条子句永远不成立,{consequence}"
+        ));
+    }
+}
+
+/// 取一条 `ActionWhen` 里的 `state` 子句.
+///
+/// 只有它引用 schema key —— 同一个结构上另外几种子句(`file_exists` / `file_missing`
+/// / `env_set` / `env_equals`)引用的是文件系统与环境变量,没有 key 可查.
+fn action_when_state(
+    when: Option<&crate::schema::ActionWhen>,
+) -> Option<&crate::schema::ShowWhenSpec> {
+    when.and_then(|w| w.state.as_ref())
+}
+
+/// `show_when` / 动作 `when.state` 指向了一个 schema 里**不存在**的 key.
+///
+/// 运行时把"key 不存在"当成 JSON `null` 来比([`crate::schema::show_when`] 里那条
+/// `unwrap_or_else`),于是 `equals = true` / `equals = "prod"` 这类子句**永远不成立**
+/// —— 字段永远不显示、按钮永远不出现、动作永远不执行,而在此之前 `--validate`
+/// 一个字都不说.
+///
+/// 这与种子大小写拼错、颜色值拼错是同一类问题:作者以为生效了,实际静默按"没有值"
+/// 处理.区别是后果更隐蔽 —— 拼错 key 不会报错,只会**少一个字段**,而少的那一个
+/// 往往正是他没盯着看的那一个.作者只能对着 schema 反复读,读不出来.
+///
+/// 可以拿 state 的 key 集合当准绳:state 由 [`crate::state::AppState::from_schema`]
+/// 建立,而读盘那条路(`io::read_output`)也要传 schema —— 两处都只产出 schema 里
+/// 声明的 key,不存在"盘上有、schema 没有"的合法引用.
+fn show_when_target_warnings(schema: &crate::schema::ConfigSchema) -> Vec<String> {
+    let items = schema.all_items();
+    let known: HashSet<&str> = items.iter().map(|i| i.key.as_str()).collect();
+    let mut out = Vec::new();
+
+    for item in &items {
+        let where_ = format!("配置项 {:?}", item.key);
+        check_show_when_targets(
+            &mut out,
+            &known,
+            &where_,
+            "show_when",
+            item.show_when.as_ref(),
+            "该字段将永远不显示",
+        );
+    }
+
+    for group in schema.groups.iter().flatten() {
+        check_show_when_targets(
+            &mut out,
+            &known,
+            &format!("分组 {:?}", group.key),
+            "show_when",
+            group.show_when.as_ref(),
+            "整个分组将永远不显示",
+        );
+    }
+
+    // 名字同样取 map key:`spec.name` 要等 `validate_action_book` 回填,这里还是空的.
+    //
+    // 两处 `when` 都要查:整批一个(`policy.when`),每条命令一个(`command.when`).
+    // 后者漏掉的话,恰好是"按钮点了、能跑的那几条跑了、不跑的那条不吭声"——
+    // 用户看到的是命令少跑了一条,而没有任何地方说得出为什么.
+    for (name, spec) in schema.actions.iter().flat_map(|b| b.0.iter()) {
+        let where_ = format!("动作 {name:?}");
+        // `policy` 是 `#[serde(flatten)]` 进来的 —— DSL 里写的是 `[actions.x.when]`,
+        // 不在 `[actions.x.policy.when]` 下面.告警按用户**写文件时**会用的路径写.
+        check_show_when_targets(
+            &mut out,
+            &known,
+            &where_,
+            "when.state",
+            action_when_state(spec.policy.when.as_ref()),
+            "整批命令永远不会执行",
+        );
+        for (n, cmd) in spec.commands.iter().enumerate() {
+            check_show_when_targets(
+                &mut out,
+                &known,
+                &format!("{where_} 的第 {} 条命令", n + 1),
+                "when.state",
+                action_when_state(cmd.when.as_ref()),
+                "这条命令永远不会执行(同批其余命令照常)",
+            );
+        }
+    }
+
     out
 }
 

@@ -1961,6 +1961,11 @@ UI 会回到内置默认并弹告警.
 - 比较用 `serde_json::Value::eq`:**严格匹配**,不做隐式转换.
 - `state` 中不存在的 key 视为 JSON `Null`;只有当 `equals` 也是 `null` 时匹配.
 
+  > **拼错 key 不会有任何提示,只会少一个字段** —— `equals = true` 的 `show_when`
+  > 指向一个不存在的 key 时,那个字段**永远不显示**,而界面上看不出为什么.
+  > `configen --validate` 会把这类 key 逐个点名(字段 / 分组 / 动作的 `when.state` /
+  > 每条命令的 `when.state` 四处都查).写 schema 时带上它,尤其是复制粘贴改 key 之后.
+
 ### 33.5 Group 级别的 `show_when`
 
 `ConfigGroup` 也支持 `show_when` / `hidden`,**与 `ConfigItem` 完全同义**:

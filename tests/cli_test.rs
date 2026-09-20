@@ -2476,3 +2476,113 @@ shell = true
         legacy.warnings
     );
 }
+
+/// `show_when` 指向一个 schema 里不存在的 key —— 那条子句永远不成立,**字段永远不显示**.
+///
+/// 运行时把"取不到值"当成 JSON `null` 去比(`show_when.rs` 里那句
+/// `unwrap_or_else(|| c.equals.is_null())`),`equals = true` 于是恒为 false.
+/// 在此之前 `--validate` 一个字都不说:作者拼错一个 key,界面上就凭空少一个字段,
+/// 没有任何地方能告诉他为什么.
+#[test]
+fn lint_flags_show_when_pointing_at_a_missing_key() {
+    let r = lint(&format!(
+        r#"{{"configs":[{},{}]}}"#,
+        r#"{"key":"a","label":"A","type":"boolean","default":false}"#,
+        r#"{"key":"b","label":"B","type":"string","default":"x","show_when":{"key":"nope","equals":true}}"#,
+    ));
+    assert!(
+        r.warnings.iter().any(|w| w.contains("配置项 \"b\"")
+            && w.contains("\"nope\"")
+            && w.contains("永远不显示")),
+        "拼错的 show_when key 没被点名:{:?}",
+        r.warnings
+    );
+
+    // 复合形态(all / any)里的子句同样要查,而且**同一个错 key 只报一次** ——
+    // `all` 里写两遍 `typo1` 是常见的复制粘贴,报两遍只是噪音.
+    let r = lint(&format!(
+        r#"{{"configs":[{},{}]}}"#,
+        r#"{"key":"a","label":"A","type":"boolean","default":false}"#,
+        r#"{"key":"b","label":"B","type":"string","default":"x",
+            "show_when":{"all":[{"key":"a","equals":true},{"key":"typo1","equals":1},{"key":"typo1","equals":2}]}}"#,
+    ));
+    assert_eq!(
+        r.warnings.iter().filter(|w| w.contains("typo1")).count(),
+        1,
+        "同一个错 key 报了多次:{:?}",
+        r.warnings
+    );
+
+    // 分组也有自己的 `show_when`,后果是整组消失.
+    let r = lint(
+        r#"{"configs":[],"groups":[{"key":"g","label":"G",
+             "show_when":{"any":[{"key":"oops","equals":1}]},
+             "items":[{"key":"a","label":"A","type":"string","default":"x"}]}]}"#,
+    );
+    assert!(
+        r.warnings
+            .iter()
+            .any(|w| w.contains("分组 \"g\"") && w.contains("整个分组将永远不显示")),
+        "分组 show_when 的错 key 没被点名:{:?}",
+        r.warnings
+    );
+}
+
+/// 对照组:引用**真实存在**的 key 不能报 —— 少了这条,一条"永远报"的检查也是绿的.
+#[test]
+fn lint_is_silent_for_show_when_that_resolves() {
+    let r = lint(&format!(
+        r#"{{"configs":[{},{}]}}"#,
+        r#"{"key":"a","label":"A","type":"boolean","default":false}"#,
+        r#"{"key":"b","label":"B","type":"string","default":"x","show_when":{"key":"a","equals":true}}"#,
+    ));
+    assert!(
+        !r.warnings.iter().any(|w| w.contains("不存在的 key")),
+        "合法引用被误报:{:?}",
+        r.warnings
+    );
+}
+
+/// 动作上的 `when` 有两处,漏一处就只剩"命令少跑了一条"而没人说得清为什么.
+///
+/// DSL 里 `policy` 是 `#[serde(flatten)]` 进来的 —— 用户写的是 `[actions.x.when]`
+/// 与 `[[actions.x.commands]]` 的 `when`,不是 `[actions.x.policy.when]`.
+#[test]
+fn lint_flags_action_when_pointing_at_a_missing_key() {
+    let with_action = |extra: &str| {
+        lint(&format!(
+            r#"{{"configs":[{{"key":"a","label":"A","type":"string","default":"x"}}],
+                 "actions":{{"run":{{"trigger":"click","item":"a","label":"运行","commands":[{{"command":"echo"}}]{extra}}}}}}}"#
+        ))
+    };
+
+    let r = with_action(r#","when":{"state":{"key":"nope","equals":true}}"#);
+    assert!(
+        r.warnings
+            .iter()
+            .any(|w| w.contains("动作 \"run\"") && w.contains("整批命令永远不会执行")),
+        "整批 when 的错 key 没被点名:{:?}",
+        r.warnings
+    );
+
+    // 第二条命令上的 when 错 —— 用户看到的是"点了按钮只跑了一条",无从归因.
+    let r = lint(
+        r#"{"configs":[{"key":"a","label":"A","type":"string","default":"x"}],
+            "actions":{"run":{"trigger":"click","item":"a","label":"运行","commands":[
+              {"command":"echo","when":{"state":{"key":"a","equals":"y"}}},
+              {"command":"ls","when":{"state":{"key":"badkey","equals":"y"}}}]}}}"#,
+    );
+    assert!(
+        r.warnings
+            .iter()
+            .any(|w| w.contains("第 2 条命令") && w.contains("\"badkey\"")),
+        "命令级 when 的错 key 没被点名:{:?}",
+        r.warnings
+    );
+    // 第 1 条是合法引用,不该跟着一起报.
+    assert!(
+        !r.warnings.iter().any(|w| w.contains("第 1 条命令")),
+        "合法的第 1 条被误报:{:?}",
+        r.warnings
+    );
+}
