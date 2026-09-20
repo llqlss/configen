@@ -5,6 +5,41 @@
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-09-20
+
+> 本节是**首次真实窗口视觉验收**的产物(**MINOR**)。此前所有验证都是 headless 几何断言,这一轮把 app 真的跑起来截图看,立刻发现两个测试完全没覆盖的显示缺陷。既有 schema 无需任何改动。
+
+### Fixed
+
+- **`type: "key_value"` 的行恒定溢出屏幕右边缘,并连累排在它后面的每一行** —— 真实窗口里 `key_value` / `combo` / `secret` 三个控件的行尾按钮都被窗口右边缘裁掉,而**单独渲染 `combo` / `secret` 却是完全正常的**,说明问题不在它们自己身上。
+
+  打印每行的 `available_width` 才看清:
+
+  ```
+  key=p_file    avail=1084.0  max_x=1092.0
+  key=kv_env    avail=1084.0  max_x=1092.0
+  key=cb_shell  avail=1114.7  max_x=1122.7   ← +30.7
+  key=s_token   avail=1114.7  max_x=1122.7   ← +30.7
+  ```
+
+  `key_value` 的行尾宽度只扣了「删除」按钮,漏了「=」的宽度;而 4 个兄弟控件之间有 3 个 `item_spacing`,也只扣了 2 个。于是整行恒定溢出 23px,**溢出的控件把父 ui 的 `max_rect` 撑宽,排在它后面的每一行跟着一起溢出** —— 一个控件少扣几像素,连累整张表单。同一行内的第二行也因此拿到了更宽的 `available_width`,表现为「环境变量」两行的 `=` 列错位。
+
+  修复方式是把「扣掉固定宽度兄弟」的记账收成一个 `flexible_width()`,并且**不再手写间距个数**,由控件总数推导(n 个兄弟之间有 n-1 个间距)—— 手写个数正是这次出错的地方。这段记账原先分散手写过 5 份,错了 3 份。「=」改用 `add_sized` 钉死宽度,不再依赖字体自然宽度。
+
+- **`type: "integer"` 的 `number_widget: "slider"` 显示 `8.0` 而不是 `8`** —— 同一份 schema 里 DragValue 和 stepper 都正确显示整数(`3` / `8080`),只有 slider 退化成了小数。声明为整数的字段显示小数,用户会怀疑自己是不是配错了类型。
+
+  根因是 `render_slider_widget` 固定收 `&mut f64`,egui 拿不到整数信息。egui 的 `Slider::new` 内部本来就写了 `if Num::INTEGRAL { slf.integer() }`,而 `.integer()` = `fixed_decimals(0).smallest_positive(1.0).step_by(1.0)` —— `fixed_decimals(0)` 正是「不要小数位」的开关。改成泛型后顺带删掉了两处冗余:手写的 `else if Integer { step_by(1.0) }` 特判,以及 `render_integer` 里 f64 ↔ i64 的来回转换。
+
+### 测试
+
+- **`painted_bounds()` —— 断言所有绘制图形的包围盒,而不只是文字。** 这是 0.12.0 测试全绿却在实际界面里明显被裁的原因:按钮背景比文字宽,溢出时先出界的是背景,文字还留在屏内,`assert_painted_inside_screen` 只查文字所以漏判。
+- **`a_wide_row_does_not_widen_the_rows_below_it` —— 在「多个 item 竖排」的组合里测。** 把每个控件单独渲染时它们都是好的,级联只有在组合里才暴露得出来。这条测试是本次 bug 的唯一有效回归防线。
+- 两条新测试都验证过「退回修复即变红」(行宽:恒定溢出 48px;slider:失败信息为 `["并发度", "", "8.0", ""]`)。
+
+### 文档
+
+- `flexible_width()` 的文档注释记下了这个失效模式:egui 不换行、不 panic、不警告,只是把溢出的控件画到 `max_rect` 之外,并且会**连累同一容器里后面的每一行**。
+
 ## [0.12.0] - 2026-09-20
 
 > 本节是长表单的可读性与可发现性打磨(**MINOR**):值不等于 `default` 的字段在 label 上加标记,并新增「只看已修改」过滤。既有 schema 无需任何改动。
