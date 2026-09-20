@@ -2606,6 +2606,61 @@ fn lint_only_flags_decoration_colors_identical_to_the_panel() {
     }
 }
 
+/// 文字**画在自己那块 `background` 上**时,对比度就得跟那块底算,不是跟面板算.
+///
+/// 修之前:`background = "#1E1E2E"` + `color = "#CDD6F4"`(深色卡片配浅字,实测
+/// 12:1,清清楚楚)在浅色主题下会被报成"与面板底色 #F8F8F8 的对比度只有 1.4:1"
+/// —— 作者照着提示把字改暗,卡片上的字才是真的看不见了.
+///
+/// 这条同时钉住两边:误报必须消失,而**真的撞色**(文字和它自己的底同色)必须还在.
+#[test]
+fn lint_measures_text_against_its_own_background_when_there_is_one() {
+    // 反例:深色卡片 + 浅字,两个主题下都该一声不吭.
+    let ok = lint(&schema_with_item(
+        "string",
+        r##","color":"#CDD6F4","description_color":"#CDD6F4","background":"#1E1E2E""##,
+    ));
+    assert!(
+        !ok.warnings
+            .iter()
+            .any(|w| w.contains("color") && w.contains("几乎看不见")),
+        "深色卡片上的浅字被按面板底色误报了:{:?}",
+        ok.warnings
+    );
+
+    // 正例:文字和它自己的底同色 → 必须点名,而且要指出是 background 而不是面板.
+    let bad = lint(&schema_with_item(
+        "string",
+        r##","color":"#1E1E2E","background":"#1E1E2E""##,
+    ));
+    assert!(
+        bad.warnings.iter().any(|w| w.contains("color")
+            && w.contains("几乎看不见")
+            && w.contains("background #1E1E2E")),
+        "文字撞上自己的底色却没被点名:{:?}",
+        bad.warnings
+    );
+}
+
+/// 半透明的 `background` 退回按面板算 —— 算不准就别报.
+///
+/// `#RRGGBBAA` 的半透明底最终是什么颜色取决于它叠在什么上,拿那个值本身当底算出来
+/// 的对比度是错的.宁可漏报也不能凭一个错的数报假警告.
+#[test]
+fn lint_falls_back_to_the_panel_for_a_translucent_background() {
+    let r = lint(&schema_with_item(
+        "string",
+        r##","color":"#CDD6F4","background":"#1E1E2E80""##,
+    ));
+    assert!(
+        r.warnings
+            .iter()
+            .any(|w| w.contains("color") && w.contains("面板底色")),
+        "半透明底本该退回旧的按面板算,却没报:{:?}",
+        r.warnings
+    );
+}
+
 /// 按钮上的颜色也要查 —— 新写法 `[actions.x]` 与旧写法 `[[configs.actions]]` 各查各的.
 ///
 /// 两条来源是两份独立的数据(`schema.actions` 那本注册表要等 `build_action_book`
