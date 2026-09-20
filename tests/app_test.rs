@@ -667,3 +667,39 @@ fn poll_action_confirms_uses_default_message_and_drops_stale_request() {
         "确认要执行: 部署 吗?"
     );
 }
+
+/// schema 后台重载在飞的时候必须短轮询 —— 与 `post_save_task_pending` 同一档。
+///
+/// 重载跑在后台线程里(见 `schema_reload::check_schema_reload_all_sessions`),
+/// 结果靠每帧 poll 回收。少了这个信号,下一次醒来只可能是「用户碰了键鼠」
+/// 或 5 秒的 mtime 心跳 —— 期间界面停在旧内容上,而状态栏本来要显示的
+/// "重载 schema…" spinner 也转不起来(它每帧都要被重画)。
+#[test]
+fn schema_reload_in_flight_triggers_short_poll() {
+    use configen::app::SchemaSession;
+    use configen::app::repaint::{FAST_POLL_INTERVAL, single_session_repaint_strategy};
+    use configen::io::SchemaSource;
+    use configen::state::AppState;
+
+    let build = || {
+        let schema = configen::schema::default_schema();
+        let state = AppState::from_schema(&schema);
+        SchemaSession::new_with_state(schema, SchemaSource::Builtin, None, state)
+    };
+
+    // 对照组:没有在飞的任务时,这个 session 不该拖住重绘(否则应用永远不会 idle).
+    let idle = build();
+    assert_eq!(
+        single_session_repaint_strategy(&idle),
+        None,
+        "空闲 session 不该要求唤醒"
+    );
+
+    let mut reloading = build();
+    reloading.schema_reload_in_progress = true;
+    assert_eq!(
+        single_session_repaint_strategy(&reloading),
+        Some(FAST_POLL_INTERVAL),
+        "重载在飞却没要求短轮询:结果要等到下一次输入事件才收得到"
+    );
+}

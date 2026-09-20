@@ -4060,6 +4060,85 @@ fn key_value_does_not_reorder_a_hand_written_object() {
     assert_eq!(state.get("env"), Some(&json!({"ZZZ": "1", "AAA": "2"})));
 }
 
+/// 键的落盘顺序就是行顺序 —— 所以断言必须**看序列化结果**,不能只比 `Value`.
+///
+/// `serde_json` 开了 `preserve_order`,`Value::Object` 底层是 `IndexMap`,它的
+/// `PartialEq` **不比较顺序** —— 拿 `json!({"LANG":..,"PATH":..})` 去比,交换过的
+/// 对象和没交换的判等,测试会假绿.写盘走的是序列化,顺序在那里才是真的.
+fn serialized_rows(state: &configen::state::AppState, key: &str) -> String {
+    serde_json::to_string(state.get(key).unwrap_or(&json!(null))).expect("序列化失败")
+}
+
+/// 点第一行的「↓」,让它和第二行交换 —— `key_value` 此前**没有任何排序手段**,
+/// 挪一个键只能删了重加,值还得重新敲一遍.
+#[test]
+fn key_value_down_button_swaps_with_the_row_below() {
+    let item = make_kv_item();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+
+    assert_eq!(
+        serialized_rows(&state, "env"),
+        r#"{"PATH":"/usr/bin","LANG":"zh_CN.UTF-8"}"#,
+        "初始顺序应为声明序"
+    );
+
+    let first = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let downs = text_rects(&first, "↓");
+    assert_eq!(downs.len(), 2, "两行应各有一个「↓」按钮");
+    let top = downs
+        .iter()
+        .min_by(|a, b| a.center().y.total_cmp(&b.center().y))
+        .copied()
+        .expect("至少一个");
+    click_at(&ctx, &mut state, &mut stack, &item, screen(), top.center());
+
+    assert_eq!(
+        serialized_rows(&state, "env"),
+        r#"{"LANG":"zh_CN.UTF-8","PATH":"/usr/bin"}"#,
+        "下移应只与相邻行交换,键序跟着换"
+    );
+}
+
+/// 首行的「↑」是禁用态:点了不该把首行绕到末尾(那是 `usize` 下溢的经典表现).
+#[test]
+fn key_value_first_row_up_button_is_disabled() {
+    let item = make_kv_item();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+
+    let first = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let ups = text_rects(&first, "↑");
+    assert_eq!(ups.len(), 2, "两行应各有一个「↑」按钮");
+    let top = ups
+        .iter()
+        .min_by(|a, b| a.center().y.total_cmp(&b.center().y))
+        .copied()
+        .expect("至少一个");
+    click_at(&ctx, &mut state, &mut stack, &item, screen(), top.center());
+
+    assert_eq!(
+        serialized_rows(&state, "env"),
+        r#"{"PATH":"/usr/bin","LANG":"zh_CN.UTF-8"}"#,
+        "首行上移应当无效(按钮是禁用态),而不是把首行挪到末尾"
+    );
+    assert!(!state.is_dirty(), "禁用的按钮被点一下不该把 state 标脏");
+}
+
+/// 纯展示时,上下按钮不该把 state 标脏(`key_value` 走的是缓冲提交那条路).
+#[test]
+fn key_value_move_buttons_do_not_dirty_state_on_display() {
+    let item = make_kv_item();
+    let (state, _ctx) = render_item_twice(&item);
+    assert!(!state.is_dirty());
+    assert_eq!(
+        serialized_rows(&state, "env"),
+        r#"{"PATH":"/usr/bin","LANG":"zh_CN.UTF-8"}"#
+    );
+}
+
 /// 在键输入框里打字:整批仍然合法 → 立刻提交,且不丢别的行.
 ///
 /// 这条锁的是缓冲设计的核心:如果每敲一下都要求整批合法才提交、而中间态

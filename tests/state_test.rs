@@ -923,3 +923,64 @@ fn do_write_preserves_values_when_clearing_dirty() {
     // do_write 不应清 values,只清 dirty 三态
     assert_eq!(session.state.get("flag"), Some(&serde_json::json!(true)));
 }
+
+/// 值的"没变"判定必须**保序** —— 否则纯重排会被判成没变,写了等于没写。
+///
+/// `serde_json` 开了 `preserve_order`,`Value::Object` 底层是 `IndexMap`,它的
+/// `PartialEq` 不看顺序.`set_with_undo` 原来直接拿 `Value` 比,于是
+/// `key_value` / `string_list` 上按一次「↑」/「↓」算出来的对象与原对象相等,
+/// 当场 early-return:界面上的行换了位,state 没换,盘上更没换.
+///
+/// 这条不能用"写进去再读出来"来测 —— `Value` 的相等本来就看不出顺序,
+/// 断言必须落在**序列化结果**上,那才是真正落盘的东西.
+#[test]
+fn reordering_object_keys_is_not_treated_as_unchanged() {
+    let mut state = AppState::from_values(HashMap::new());
+    let mut stack = configen::state::UndoStack::new();
+
+    let before = json!({"PATH": "/usr/bin", "LANG": "zh_CN.UTF-8"});
+    state.set_with_undo(&mut stack, "env", before);
+    let depth_after_first = stack.undo_len();
+
+    // 只把两个键对调 —— `Value` 层面判等,序列化层面不等.
+    state.set_with_undo(
+        &mut stack,
+        "env",
+        json!({"LANG": "zh_CN.UTF-8", "PATH": "/usr/bin"}),
+    );
+
+    assert_eq!(
+        serde_json::to_string(state.get("env").unwrap()).unwrap(),
+        r#"{"LANG":"zh_CN.UTF-8","PATH":"/usr/bin"}"#,
+        "重排必须真的写进 state,而且顺序要按新来的"
+    );
+    assert!(
+        state.is_dirty(),
+        "重排是内容变化,必须标脏(否则自动保存不会启动)"
+    );
+    assert!(
+        stack.undo_len() > depth_after_first,
+        "重排要能被撤销 —— 撤销栈里得有这一步"
+    );
+}
+
+/// 对照组:值真的没变时,依然不能写、不能记撤销、不能标脏.
+///
+/// 上面那条如果实现成"永远认为变了",撤销栈每帧都会长一条,`Cmd+Z` 要按几百下
+/// 才退得回去 —— 所以必须有一条钉住短路仍然生效.
+#[test]
+fn an_actually_equal_value_still_short_circuits() {
+    let mut state = AppState::from_values(HashMap::new());
+    let mut stack = configen::state::UndoStack::new();
+
+    let v = json!({"PATH": "/usr/bin", "LANG": "zh_CN.UTF-8"});
+    state.set_with_undo(&mut stack, "env", v.clone());
+    let depth = stack.undo_len();
+    state.clear_dirty();
+
+    // 同样顺序、同样内容 —— 应当完全短路.
+    state.set_with_undo(&mut stack, "env", v);
+
+    assert_eq!(stack.undo_len(), depth, "值没变就不该新增撤销记录");
+    assert!(!state.is_dirty(), "值没变就不该标脏");
+}
