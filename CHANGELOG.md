@@ -5,6 +5,30 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **示例里 5 处 action 按钮的 `background` 与浅色主题面板色撞车,按钮完全隐形**。egui 0.35
+  的 `Visuals::light()` 里 `panel_fill` 是 `gray(248)`(即 `#F8F8F8`),而
+  `widgets.inactive.bg_stroke` 是空 stroke —— 浅色主题下的按钮**没有描边**。两者相乘:
+  `background` 取面板色时按钮整个融进背景,只剩一行灰字浮在那里,点得到但看不出是个按钮。
+  `schema.actions-gallery.toml` 的「重置为默认」最典型 —— 它的描述写着「灰底轻量按钮」,
+  渲染出来却什么都没有。涉及 `actions-gallery`(3 处)、`schema.example.{toml,json}`(1 处,
+  两份孪生文件),统一改成 `#F0F0F0`(该文件里「debug」按钮已在用的灰)。
+- `schema.style-gallery.toml` 的 `border.none` 项同一根因:描述是「无边框;只剩 background
+  作为视觉提示」,而那个 background 正是面板色 —— 三项 `border_sides` 对照里它成了唯一隐形项。
+- 新增回归测试 `example_action_backgrounds_are_not_panel_colored`:遍历 `examples/` 全部
+  schema,走真实解析路径取出每个 action 的 `background`,断言不等于浅色主题面板色。
+  这类问题 GUI 不报错、`--validate` 也查不出,只能在这一层拦。故意**只覆盖 action 按钮** ——
+  卡片项即使底色等于面板色还有边框兜底,不是硬缺陷。
+
+### Added
+
+- **`--validate` 新增 `options` 写错类型的告警**。`options` 只被三条渲染路径消费
+  (`string_enum` 的候选表、`multi_enum` 的勾选组、`combo` 的输入建议),写在别的 type 上
+  serde 照样收下,但没有任何代码会读它 —— 给 `boolean` 配一组「是 / 否」候选是常见误解,
+  界面照常渲染成勾选框。与 `option_values` 同属「静默失效」,此前只有后者有告警。
+  实现是往 `cli.rs` 的 `TYPE_GATED_FIELDS` 加一行,不新增循环。
+
 ## [0.14.0] - 2026-09-20
 
 > 本节新增 `date` 字段类型(**MINOR**)。既有 schema 无需任何改动。

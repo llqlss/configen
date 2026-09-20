@@ -519,7 +519,7 @@ divider_color = "#E69500"
 label = "reset"
 size = 12.0
 color = "#888888"
-background = "#F8F8F8"
+background = "#F0F0F0"
 confirm = true                                              # 点击时弹"确认执行"弹窗
 confirm_message = "确认重置高级输出格式吗?此操作会立即执行重置命令."
 

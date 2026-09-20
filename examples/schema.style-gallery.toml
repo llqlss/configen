@@ -755,7 +755,7 @@ key = "border.none"
 label = "None — 无边框"
 type = "boolean"
 default = false
-background = "#F8F8F8"
+background = "#F0F0F0"
 border_sides = "none"
 description = "无边框;只剩 background 作为视觉提示."
 
