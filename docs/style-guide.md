@@ -773,29 +773,37 @@ egui 0.35 支持 `ThemePreference::System`,configen **当前未使用**——切
 
 `motion` 是 **工作区级 struct**,提供 hover / focus / transition 三个时长槽位与一个缓动函数.
 
-> **版本提示(v0.5.0)**:v0.2.0 阶段仅消费 `hover_ms` + `easing`,`focus_ms` 与 `transition_ms` 仅写不消费.从 v0.5.0 起,`hover_ms` 已经经过 **`MotionConfig::hover_ms_seconds()` 桥接**(毫秒 → 秒),确保喂给 `animate_bool_with_time` 的单位与 egui 期望一致.其它两个槽位仍为 schema 可写但渲染层不读的"占位字段",消费路径在后续 minor 版本中补齐.
+> **版本提示(v0.5.0)**:v0.2.0 阶段仅消费 `hover_ms` + `easing`,`focus_ms` 与 `transition_ms` 仅写不消费.从 v0.5.0 起,`hover_ms` 已经经过 **`MotionConfig::hover_ms_seconds()` 桥接**(毫秒 → 秒),确保喂给 `animate_bool_with_time` 的单位与 egui 期望一致.
+>
+> **更新(v{{VERSION}})**:`transition_ms` 已落地 —— 映射到 egui 的 `Style::animation_time`,管 group 折叠 / 侧边栏与面板收放 / 滚动条与浮层淡入.`focus_ms` 仍**仅读不消费**(见 §11.6).
 
 ### 11.1 字段定义
 
 | 子字段 | 含义 | 缺省 |
 |---|---|---|
 | `hover_ms` | hover 状态过渡时长 | 0 ms(瞬切) |
-| `focus_ms` | 焦点环过渡时长 | 0 ms(瞬切)**v0.5.0 仅读不消费**(同 §11.6) |
-| `transition_ms` | 容器展开 / 折叠 / 主题切换 | 0 ms(瞬切)**v0.5.0 仅读不消费** |
+| `focus_ms` | 焦点环过渡时长 | 0 ms(瞬切)**尚未消费**(见 §11.6) |
+| `transition_ms` | 容器展开 / 折叠 / 主题切换 | **不覆盖 egui 内置的 0.2 s**(见下) |
 | `easing` | 缓动函数 | `linear` |
 
-> **§11.1 字段消费范围(v0.5.0)**
-> - **真生效**:`hover_ms` + `easing` —— 仅作用于 `hover_background` / `hover_border_color` 的颜色插值.内部通过 [`MotionConfig::hover_ms_seconds()`](../src/schema/motion.rs) 把毫秒转成 `f64` 秒喂给 egui.
-> - **schema 可写,但渲染层不读**:`focus_ms`、`transition_ms`.字段保留是为了后续版本加焦点环与 group 折叠动画时不用改 schema.
+> **§11.1 字段消费范围**
+> - **真生效**:`hover_ms` + `easing` —— 仅作用于 `hover_background` / `hover_border_color` 的颜色插值.内部通过 [`MotionConfig::hover_ms_seconds()`](../src/schema/motion.rs) 把毫秒转成 `f32` 秒喂给 egui.
+> - **真生效**:`transition_ms` —— 写进 ctx 全局 `Style::animation_time`.egui 只在这四处读它:`CollapsingHeader` 展开折叠、`Panel` 收放、`ScrollArea` 滚动条淡入、`Area`(菜单 / 提示)淡入 —— 恰好全是容器.
+> - **schema 可写,但渲染层不读**:`focus_ms`.
+>
+> **`transition_ms` 的缺省不是 0,而是「不动」**:egui 内置 `animation_time` 是 0.2 s,只要没写 `transition_ms` 就原样保留.把「没写」当成 0 会让所有老 schema 的折叠动画从「有」变「无」,那是可见回归.想要瞬切请**显式**写 `"transition_ms": 0`.
+>
+> **`easing` 不作用于 `transition_ms`**:这条走的是 egui 内置路径(`CollapsingHeader` 用 `animate_bool_responsive`,固定 `cubic_out`),configen 没有注入自定义缓动的口子.`easing` 目前只作用于 `hover_ms`.
+
 
 ### 11.2 推荐值
 
 | 角色 | 推荐 ms |
 |---|---|
 | hover 颜色过渡 | 100-500 ms |
-| 焦点环过渡 | 80 ms **(v0.5.0 不生效,仅作 v0.6.x 预填)** |
-| 容器展开 / 折叠 | 200 ms **(v0.5.0 不生效,仅作 v0.6.x 预填)** |
-| 全局主题切换 | 250 ms **(v0.5.0 不生效,仅作 v0.6.x 预填)** |
+| 焦点环过渡 | 80 ms **(尚未消费,仅作预填)** |
+| 容器展开 / 折叠 | 200 ms |
+| 全局主题切换 | 250 ms |
 
 缓动建议:`ease_out`(开始快,结尾慢)用于 hover;`ease_in_out`(对称)用于展开 / 折叠;`cubic`(平滑 step)用于精细反馈.
 
@@ -842,7 +850,13 @@ egui 0.35 支持 `ThemePreference::System`,configen **当前未使用**——切
 
 ### 11.6 限制
 
-v0.5.0 阶段 `motion.focus_ms` 与 `motion.transition_ms` **仅写不消费**——schema 可以写但渲染层不读.文档承诺它们未来用于焦点环(group 折叠 / 主题切换动画留给 v0.6.x).零配置的 hover 行为不受影响:`hover_ms = 0` 时 `animate_bool_with_time` 瞬切,与历史行为一致.
+`motion.focus_ms` **仅写不消费**——schema 可以写但渲染层不读:egui 没有可插拔的焦点过渡(焦点环走 `Visuals::selection`,是瞬切),configen 也没有自己的焦点环实现.字段保留是为了后续版本补上时不用改 schema.
+
+`transition_ms` 已消费(§11.1),但有两条边界:
+1. 它落在 **ctx 全局 style** 上,所以是**按 active tab** 生效的 —— 切到另一个 schema 会换成那个 schema 的值.多 tab 下这是唯一合理的语义(全局 style 只能有一个值).
+2. **不经过 `easing`** —— 走 egui 内置的 `animate_bool_responsive`,固定 `cubic_out`.
+
+零配置的 hover 行为不受影响:`hover_ms = 0` 时 `animate_bool_with_time` 瞬切,与历史行为一致;不写 `transition_ms` 时 egui 的 0.2 s 原样保留.
 
 显式启用 hover 动画的两个**必备**条件(否则 motion 字段零开销):
 1. `motion.hover_ms > 0`(否则 `animate_bool_with_time` 走瞬切路径)

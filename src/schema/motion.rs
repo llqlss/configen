@@ -5,9 +5,18 @@
 //!
 //! 设计哲学(参见 `docs/style-guide.md` §11):
 //! - 仅在 `ConfigSchema` 顶层暴露,与 `spacing_scale` 同级.
-//! - 缺省全部 None → 瞬切(0 ms),与历史行为完全一致.
+//! - 缺省全部 None → 不改变既有观感(见下条,`transition_ms` 的"缺省"不是 0).
 //! - 不引入新依赖 — egui 0.35 自带 `AnimationManager` 足够.
-//! - `transition_ms` 字段先暴露,group 折叠 / 主题切换动画留待后续 PR.
+//!
+//! 三个时长的消费侧各不相同,别把它们当成同一个旋钮:
+//! - `hover_ms` —— configen 自己实现的字段级 hover 颜色 lerp(`src/ui.rs`).
+//! - `transition_ms` —— 映射到 egui 的 `Style::animation_time`,管**容器**:group
+//!   折叠、侧边栏/面板收放、滚动条与浮层淡入.egui 只在这四处读这个值,恰好全是容器.
+//! - `focus_ms` —— 见 [`MotionConfig::focus_ms`].
+//!
+//! `transition_ms` 缺省是 `None` 而**不是** 0:egui 内置值是 0.2 s,抹成 0 会让
+//! 所有老 schema 的折叠动画从「有」变「无」.详见
+//! [`MotionConfig::transition_ms_seconds`].
 
 use serde::{Deserialize, Serialize};
 
@@ -20,12 +29,14 @@ pub struct MotionConfig {
     #[serde(default)]
     pub hover_ms: Option<u32>,
     /// 焦点环 / 选中态过渡时长(毫秒).语义同 `hover_ms`.
-    /// v0.2.0 仅 hover 消费;`focus_ms` 留作后续 PR(v0.3.x).
+    /// **尚未消费** —— egui 没有可插拔的焦点过渡(焦点环走 `Visuals::selection`,
+    /// 是瞬切),`focus_ms` 目前只在 `MotionConfig` 内部被读写.见 §11.6.
     #[serde(default)]
     pub focus_ms: Option<u32>,
-    /// 容器展开 / 折叠 / 主题切换时长(毫秒).v0.2.0 **仅读不消费** —
-    /// 字段先暴露,后续 PR 单独落地消费侧(egui `CollapsingHeader` /
-    /// `set_visuals` 路径).
+    /// 容器展开 / 折叠 / 主题切换时长(毫秒).
+    /// 映射到 egui `Style::animation_time`:group 折叠、侧边栏/面板收放、滚动条与
+    /// 浮层淡入.`None` → 不动这个值(沿用 egui 内置 0.2 s);`Some(0)` → 瞬切.
+    /// 走 [`Self::transition_ms_seconds`] 做 ms→s 桥接.
     #[serde(default)]
     pub transition_ms: Option<u32>,
     /// 缓动函数.大小写不敏感,非法字符串 → `Linear`.
@@ -102,6 +113,18 @@ impl MotionConfig {
     /// `focus_ms` 的归一化值.
     pub fn focus_ms_value(&self) -> u32 {
         self.focus_ms.unwrap_or(0)
+    }
+
+    /// `transition_ms` 转秒,供 egui `Style::animation_time` 消费.
+    ///
+    /// 返回 `Option` 而不是 `f32`,是因为「没写」与「写了 0」语义不同:
+    /// - `None` → 调用方**不要动** `animation_time`,沿用 egui 内置的 0.2 s.
+    ///   折叠动画 / 滚动条淡入 / 浮层淡入都挂在这个值上,抹成 0 会让整个界面
+    ///   从「有过渡」变成「瞬切」—— 那是所有老 schema 的可见回归.
+    /// - `Some(0)` → 显式要求瞬切,调用方设 0.0.
+    /// - `Some(N)` → `N / 1000` 秒(单位桥接同 [`Self::hover_ms_seconds`]).
+    pub fn transition_ms_seconds(&self) -> Option<f32> {
+        self.transition_ms.map(|ms| ms as f32 / 1000.0)
     }
 
     /// 解析后的 [`EasingKind`].`easing` 字段为 `None` / 非法值时回退 [`EasingKind::Linear`].
@@ -304,6 +327,48 @@ mod tests {
             }
             .hover_ms_seconds(),
             1.0
+        );
+    }
+
+    /// `transition_ms` 的 ms→s 桥接,以及**「没写」与「写了 0」必须区分开**.
+    ///
+    /// 前者要原样保留 egui 内置的 `Style::animation_time`(0.2 s),后者才设 0.
+    /// 合二为一(比如都返回 0.0)会让所有老 schema 的折叠动画从「有」变「无」——
+    /// 这条就是那个回归的守卫.
+    #[test]
+    fn transition_ms_seconds_distinguishes_absent_from_zero() {
+        assert_eq!(MotionConfig::default().transition_ms_seconds(), None);
+        assert_eq!(
+            MotionConfig {
+                transition_ms: None,
+                ..MotionConfig::default()
+            }
+            .transition_ms_seconds(),
+            None
+        );
+        assert_eq!(
+            MotionConfig {
+                transition_ms: Some(0),
+                ..MotionConfig::default()
+            }
+            .transition_ms_seconds(),
+            Some(0.0)
+        );
+        assert_eq!(
+            MotionConfig {
+                transition_ms: Some(250),
+                ..MotionConfig::default()
+            }
+            .transition_ms_seconds(),
+            Some(0.25)
+        );
+        assert_eq!(
+            MotionConfig {
+                transition_ms: Some(1000),
+                ..MotionConfig::default()
+            }
+            .transition_ms_seconds(),
+            Some(1.0)
         );
     }
 }

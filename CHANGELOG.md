@@ -5,6 +5,29 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`motion.transition_ms` 真正生效了**。这个字段从 v0.2.0 起就在 schema 里,
+  README / `style-guide.md` / `architecture.md` / ADR-0003 四处文档都列着它 ——
+  但渲染层**从来没读过**,写了等于没写。现在它接到 egui 的 `Style::animation_time`:
+  group 折叠、侧边栏与面板收放、滚动条淡入、菜单/提示浮层淡入全部按它走。
+
+  egui 0.35 里 `animation_time` 只有这四个消费点(`collapsing_header` / `panel` /
+  `scroll_area` / `area`),**全是容器** —— 正好对上文档承诺的「容器展开 / 折叠 /
+  主题切换时长」。
+
+  **「没写」不等于「写了 0」**。egui 内置值是 0.2 s,老 schema 一直吃的是这个值;
+  若把 `None` 当成 0,所有既有配置的折叠动画会集体从「有」变「无」。所以
+  `MotionConfig::transition_ms_seconds()` 返回 `Option<f32>`:`None` 时**原样保留**
+  egui 内置值,想瞬切得**显式**写 `"transition_ms": 0`。
+
+  两条边界:①它落在 ctx 全局 style 上,所以按 **active tab** 生效(多 tab 下全局
+  style 只能有一个值);②**不经过 `easing`** —— 走 egui 内置的
+  `animate_bool_responsive`,固定 `cubic_out`,`easing` 目前只管 `hover_ms`。
+
+  仍未落地的是 `focus_ms`(egui 没有可插拔的焦点过渡,焦点环走 `Visuals::selection`,
+  本身瞬切),文档里已如实标注。
+
 ### Fixed
 
 - **切换 tab 时会沿用上一个 tab 的滚动位置**。中央配置项区的 `ScrollArea` 没有

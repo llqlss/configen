@@ -187,15 +187,19 @@ macOS 直接读取 `/System/Library/Fonts/STHeiti Medium.ttc` 的简体中文 fa
 
 ### Motion 单位桥接(v0.5.0)
 
-`motion.hover_ms` 在 schema 层是**毫秒**(`u32`),egui `animate_bool_with_time` 第三个参数单位是**秒**(`f64`).v0.2.0 直接把毫秒当秒喂,导致 hover 动画在视觉上从 0→1 被压缩到几乎瞬切.
+`motion.hover_ms` 在 schema 层是**毫秒**(`u32`),egui `animate_bool_with_time` 第三个参数单位是**秒**(`f32`).v0.2.0 直接把毫秒当秒喂,导致 hover 动画在视觉上从 0→1 被压缩到几乎瞬切.
 
 v0.5.0 修复路径:
 
-1. [`src/schema/motion.rs`](../src/schema/motion.rs) 暴露 `MotionConfig::hover_ms_seconds() -> f64` 单一入口,内部做 `hover_ms as f64 / 1000.0`.
+1. [`src/schema/motion.rs`](../src/schema/motion.rs) 暴露 `MotionConfig::hover_ms_seconds() -> f32` 单一入口,内部做 `hover_ms as f32 / 1000.0`.
 2. [`src/ui.rs`](../src/ui.rs) 调用处改用 `hover_ms_seconds()` 而不是直接拿 `hover_ms`.
 3. 配套单元测试 `hover_ms_seconds_converts_ms_to_seconds_for_egui` 钉死 ms→s 桥接,任何人改回旧 API 都会被这条测试抓住.
 
-`motion.focus_ms` / `motion.transition_ms` 当前仍为 schema 可写但渲染层不读的占位字段,消费路径留给后续 minor 版本.
+`motion.transition_ms` 走同一条桥接思路,但签名是 `transition_ms_seconds() -> Option<f32>` —— **多一层 `Option` 是因为「没写」与「写了 0」必须区分**:前者要保持 egui 内置的 `Style::animation_time`(0.2 s),后者才设 0.合二为一会让所有老 schema 的 group 折叠动画从「有」变「无」.
+
+消费侧落在 [`src/app/mod.rs`](../src/app/mod.rs) 的 `apply_theme`(与 `set_visuals` 同一处,同样受 `theme_applied` 幂等开关控制,因此切 tab / schema reload 后会自动重跑).egui 0.35 里 `animation_time` 只有四个消费点 —— `collapsing_header.rs` / `panel.rs` / `scroll_area.rs` / `area.rs`,全是容器,正好对上「容器展开 / 折叠」的语义.
+
+`motion.focus_ms` 仍是 schema 可写但渲染层不读的占位字段 —— egui 没有可插拔的焦点过渡(焦点环走 `Visuals::selection`,瞬切),消费路径留给后续 minor 版本.
 
 ## 测试边界
 

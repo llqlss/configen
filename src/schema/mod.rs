@@ -991,9 +991,10 @@ pub struct ConfigSchema {
     #[serde(default)]
     pub spacing_scale: Option<String>,
     /// 工作区级动画 token.见 [`crate::schema::motion::MotionConfig`].
-    /// 4 个字段全部 `Option` + `#[serde(default)]`,缺省 / 全部 None → 0 ms(瞬切,历史行为).
-    /// v0.2.0 仅 `hover_ms` + `easing` 消费(hover 背景色 / 边框色 lerp);
-    /// `focus_ms` / `transition_ms` 留作后续 PR.
+    /// 4 个字段全部 `Option` + `#[serde(default)]`.
+    /// 消费侧三档:`hover_ms` + `easing` 走字段级颜色 lerp(`src/ui.rs`);
+    /// `transition_ms` 写进 ctx 全局 `Style::animation_time`(`ConfigApp::apply_theme`),
+    /// **缺省不覆盖 egui 内置的 0.2 s**;`focus_ms` 尚未消费.
     /// 详见 `docs/style-guide.md` §11.
     #[serde(default)]
     pub motion: Option<MotionConfig>,

@@ -412,6 +412,21 @@ impl ConfigApp {
         } else {
             ctx.set_visuals(egui::Visuals::light());
         }
+        // motion.transition_ms → egui `Style::animation_time`.这是 configen 里唯一
+        // 一个「工作区级、且必须写进 ctx 全局 style」的 motion 槽位 —— egui 只在四处
+        // 读它(collapsing_header / panel / scroll_area / area),全是**容器**:
+        // group 折叠、侧边栏与面板收放、滚动条淡入、菜单/提示浮层淡入.
+        // 换句话说这条就是文档里说的「容器展开 / 折叠 / 主题切换时长」.
+        //
+        // 字段级 hover 那条路(`hover_ms`)走 `ItemResolvedView`,与这里互不影响.
+        //
+        // 没写 transition_ms 时**保持 egui 内置的 0.2 s**,不抹成 0:老 schema 不会
+        // 因为这次改动突然失去折叠动画.详见 `MotionConfig::transition_ms_seconds`.
+        let transition = self
+            .active_or_legacy_session()
+            .and_then(|s| s.schema.motion_config().transition_ms_seconds())
+            .unwrap_or_else(|| egui::Style::default().animation_time);
+        ctx.all_styles_mut(|style| style.animation_time = transition);
         self.theme_applied = true;
     }
 }
@@ -436,3 +451,117 @@ mod tab_bar;
 mod tabs;
 mod viewport;
 mod watcher_dispatch;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::{MotionConfig, parse_schema};
+    use crate::state::AppState;
+
+    /// 只有一个 boolean 字段的 schema —— 本模块的测试只看 `motion`,不看渲染.
+    fn schema_with_transition(transition_ms: Option<u32>) -> crate::schema::ConfigSchema {
+        let motion = transition_ms.map(|ms| MotionConfig::default().with_transition_ms(ms));
+        let mut schema = parse_schema(
+            r#"{"configs":[{"key":"k","label":"K","type":"boolean","default":false}]}"#,
+        );
+        schema.motion = motion;
+        schema
+    }
+
+    fn install_session(app: &mut ConfigApp, id: &str, transition_ms: Option<u32>) {
+        let schema = schema_with_transition(transition_ms);
+        let state = AppState::from_schema(&schema);
+        app.sessions.insert(
+            id.to_string(),
+            SchemaSession::new_with_state(schema, crate::io::SchemaSource::Builtin, None, state),
+        );
+        app.open_tabs.insert(id.to_string());
+    }
+
+    /// `motion.transition_ms` 必须真的落到 `Style::animation_time` 上.
+    ///
+    /// 这条字段从 v0.2.0 起就在 schema 里、文档里也写着,但渲染层**从没读过** ——
+    /// 写了等于没写.这个测试是它「不再是个哑字段」的证据.
+    #[test]
+    fn transition_ms_lands_on_style_animation_time() {
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        install_session(&mut app, LEGACY_SCHEMA_ID, Some(250));
+        app.active = Some(LEGACY_SCHEMA_ID.to_string());
+        app.theme_applied = false;
+
+        app.apply_theme(&ctx);
+
+        assert_eq!(
+            ctx.global_style().animation_time,
+            0.25,
+            "transition_ms = 250 应换算成 0.25 s"
+        );
+    }
+
+    /// **回归守卫**:没写 `transition_ms` 时必须保持 egui 内置值.
+    ///
+    /// egui 自带 0.2 s,group 折叠 / 滚动条淡入 / 侧边栏收放都挂在它上面.若把
+    /// 「没写」当成 0,所有老 schema 的折叠动画会从「有」变「无」—— 那是可见回归.
+    #[test]
+    fn absent_transition_ms_keeps_egui_builtin() {
+        let ctx = egui::Context::default();
+        let builtin = egui::Style::default().animation_time;
+        let mut app = ConfigApp::new_for_test();
+        install_session(&mut app, LEGACY_SCHEMA_ID, None);
+        app.active = Some(LEGACY_SCHEMA_ID.to_string());
+        app.theme_applied = false;
+
+        app.apply_theme(&ctx);
+
+        assert_eq!(
+            ctx.global_style().animation_time,
+            builtin,
+            "没写 transition_ms 时不该动 egui 的内置动画时长"
+        );
+    }
+
+    /// `Some(0)` 是**显式**要求瞬切,与「没写」不是一回事.
+    #[test]
+    fn transition_ms_zero_means_instant() {
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        install_session(&mut app, LEGACY_SCHEMA_ID, Some(0));
+        app.active = Some(LEGACY_SCHEMA_ID.to_string());
+        app.theme_applied = false;
+
+        app.apply_theme(&ctx);
+
+        assert_eq!(ctx.global_style().animation_time, 0.0);
+    }
+
+    /// 切 tab 要跟着换 —— 否则 A 的动画时长会一直管着 B.
+    ///
+    /// 复用现成的机制:切 tab(`activate` / `close_tab`)会把 `theme_applied` 置回
+    /// false,下一帧 `apply_theme` 重跑.这里直接照着那个前提测.
+    #[test]
+    fn animation_time_follows_the_active_tab() {
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        // 必须关掉 legacy:`active_or_legacy_session` 在 legacy 模式下恒返回
+        // LEGACY_SCHEMA_ID 那个 session,`self.active` 会被无视.
+        app.legacy_mode = false;
+        install_session(&mut app, LEGACY_SCHEMA_ID, Some(100));
+        install_session(&mut app, "other", None);
+        app.active = Some(LEGACY_SCHEMA_ID.to_string());
+        app.theme_applied = false;
+        app.apply_theme(&ctx);
+        assert_eq!(ctx.global_style().animation_time, 0.1);
+
+        // 切到没写 transition_ms 的 "other".
+        app.active = Some("other".to_string());
+        app.theme_applied = false;
+        app.apply_theme(&ctx);
+
+        assert_eq!(
+            ctx.global_style().animation_time,
+            egui::Style::default().animation_time,
+            "切到没配置的 tab 后应回到 egui 内置值,而不是留着上一个 tab 的 0.1"
+        );
+    }
+}
