@@ -341,6 +341,89 @@ fn lint_manifest_reports_workspace_overrides_that_do_nothing() {
     }
 }
 
+/// manifest 上的 `font` 是**工作区级覆盖** —— 写了它,`schema.font` 连读都不读
+/// (见 `Manifest::font` 的文档).所以 schema 侧查的东西这边一条都不能少.
+///
+/// 这条测试刻意用**与 schema 侧相同的输入**,断言两边给出相同的判据:以前 `font`
+/// 只在 schema 侧查过,写进 manifest 就完全没人管 —— 而它影响的恰恰是全部.
+#[test]
+fn lint_manifest_checks_font_like_the_schema_side_does() {
+    let body = "version = 1\n{extra}\n[[schemas]]\nid = \"a\"\nname = \"A\"\npath = \"./a.json\"\n";
+    let m = |extra: &str| lint_file(&body.replace("{extra}", extra), Path::new("m.toml"));
+
+    // 深色面板 #1B1B1B 上 #333333 只有 1.4:1 —— schema 侧会报,这边不能沉默.
+    let r = m("[font]\ndefault_color = \"#333333\"");
+    assert!(
+        r.warnings
+            .iter()
+            .any(|w| w.contains("default_color") && w.contains("对比度")),
+        "manifest 的 font.default_color 没被查:{:?}",
+        r.warnings
+    );
+
+    // 绝对路径指不到文件:运行时只打一行 `info!` 就回落,界面上一句话不说.
+    let r = m("[font]\npath = \"/nonexistent-configen-test/nope.ttf\"");
+    assert!(
+        r.warnings
+            .iter()
+            .any(|w| w.contains("path") && w.contains("指不到文件")),
+        "manifest 的 font.path 没被查:{:?}",
+        r.warnings
+    );
+
+    // 两个主题下都够看的中间色不能误报.
+    let r = m("[font]\ndefault_color = \"#808080\"");
+    assert!(
+        !r.warnings
+            .iter()
+            .any(|w| w.contains("default_color") || w.contains("指不到文件")),
+        "合法的 manifest font 被误报:{:?}",
+        r.warnings
+    );
+}
+
+/// `font.path` 指不到文件时,`fonts::load_user_font` 只打一行 `info!` 就回落 ——
+/// 屏幕上没有任何提示.用户看到的是"配了字体但没变样",接着会去怀疑别的东西.
+#[test]
+fn lint_reports_font_path_that_points_at_nothing() {
+    let schema_with = |path: &str| {
+        format!(
+            "[font]\npath = {path:?}\n\n[[configs]]\nkey = \"a\"\nlabel = \"A\"\n\
+             type = \"string\"\ndefault = \"x\"\n"
+        )
+    };
+
+    let r = lint_toml(&schema_with("/nonexistent-configen-test/nope.ttf"));
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert!(
+        r.warnings
+            .iter()
+            .any(|w| w.contains("path") && w.contains("指不到文件")),
+        "指不到文件的 font.path 没被点名:{:?}",
+        r.warnings
+    );
+
+    // 真的存在的绝对路径不能误报.用测试二进制自己的路径 —— 它一定在,
+    // 而且这里只看 `is_file()`,不要求它真是字体文件.
+    let me = std::env::current_exe().expect("测试二进制路径");
+    let r = lint_toml(&schema_with(&me.to_string_lossy()));
+    assert!(
+        !r.warnings.iter().any(|w| w.contains("指不到文件")),
+        "存在的字体路径被误报:{:?}",
+        r.warnings
+    );
+
+    // **相对路径有意不查**:它按进程 cwd 解析(`std::fs::read` 的语义),而
+    // `--validate` 未必从用户启动 app 的那个目录跑.查了就是误报,而一条会误报的
+    // 检查很快会被人忽略.`FontConfig::path` 的文档本来就写着"绝对路径".
+    let r = lint_toml(&schema_with("fonts/definitely-nope.ttf"));
+    assert!(
+        !r.warnings.iter().any(|w| w.contains("指不到文件")),
+        "相对路径被误报 —— 这条检查宁可不查也不能误报:{:?}",
+        r.warnings
+    );
+}
+
 /// 随仓库发出去的两份 manifest 示例,过 `--validate` 要**一点声音都没有**.
 ///
 /// 这条是上一组的反向:`lint_manifest` 的每一条检查都有可能误报,而示例是仓库里

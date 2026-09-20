@@ -561,10 +561,14 @@ pub fn lint_manifest(raw: &str, path: &Path) -> LintReport {
         ));
     }
 
-    // 工作区级覆盖层的两个值:manifest 上的 `theme` / `repaint_interval_ms` 会**盖住**
-    // 每个 schema 自己的同名设置.于是同一个错写在这两个位置的后果不一样 ——
+    // 工作区级覆盖层:manifest 上的 `theme` / `repaint_interval_ms` / `font` 会**盖住**
+    // 每个 schema 自己的同名设置.于是同一个错写在这些位置的后果不一样 ——
     // 写进 schema 只影响那一份,写进 manifest 影响全部.而此前 `--validate` 只查
     // schema 那一侧,manifest 这侧一个字都不说.
+    //
+    // 三个一起查,别只补其中一两个:`theme` 和 `repaint_interval_ms` 是分两轮补上的,
+    // 补完第二处时 `font` 又漏了 —— 覆盖层就这么几个字段,列全了就不会再漏.
+    // (`ui` 也是覆盖层,但它的字段全是 `bool`,没有"写错了"这一档可查.)
     if let Some(theme) = manifest.theme.as_deref() {
         let known: Vec<&str> = THEMES.iter().map(|(name, _)| *name).collect();
         if !known.contains(&theme) {
@@ -581,6 +585,9 @@ pub fn lint_manifest(raw: &str, path: &Path) -> LintReport {
              自己的 repaint_interval_ms"
                 .to_string(),
         );
+    }
+    if let Some(font) = manifest.font.as_ref() {
+        push_font_warnings(&mut report.warnings, "font 的 ", font);
     }
 
     // 条目上多写的键(`icon` 这种早年被删掉的字段).报 `schemas[N].key` —— 第几条
@@ -1082,6 +1089,37 @@ fn hex_of(c: egui::Color32) -> String {
     format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b())
 }
 
+/// `font` 段的检查.**schema 侧与 manifest 侧共用同一份**.
+///
+/// 为什么必须共用:manifest 上的 `font` 是**工作区级覆盖** —— `Some(_)` 时
+/// `load_user_font` 直接拿它,`schema.font` 连读都不读(见 `Manifest::font` 的文档).
+/// 于是同一个错写在这两处的后果差得很远:写进 schema 只毁那一份,写进 manifest
+/// 毁全部.两侧各查各的,迟早会漏掉一侧 —— `theme` / `repaint_interval_ms` 就是这么
+/// 漏的(`lint_manifest` 里那两条注释),`font` 是同一批的第三个,当时没跟上.
+fn push_font_warnings(out: &mut Vec<String>, where_: &str, font: &crate::schema::FontConfig) {
+    if let Some(raw) = font.default_color.as_deref() {
+        push_color_warnings(out, where_, "default_color", raw, true);
+    }
+
+    // `font.path` 指不到文件时 `fonts::load_user_font` 只打一行 `info!` 就回落 ——
+    // 屏幕上一个字不说.用户看到的是"配了字体但没变样",接着会去怀疑别的东西.
+    //
+    // **只查绝对路径**.相对路径按进程 cwd 解析(`std::fs::read` 的语义),而 `--validate`
+    // 未必从用户启动 app 的那个目录跑 —— 查了就是误报,而一条会误报的检查很快就会被
+    // 人忽略.`FontConfig::path` 的文档本来就写着"绝对路径",所以这个取舍不误伤正常用法.
+    if let Some(p) = font.path.as_deref() {
+        let expanded = crate::schema::expand_tilde(p);
+        if expanded.is_absolute() && !expanded.is_file() {
+            out.push(format!(
+                "{where_}path = {:?} 指不到文件 —— 字体回落到 family 或 CJK,界面上不会有\
+                 任何提示(相对路径不做这项检查:它按启动时的目录解析,--validate 的目录\
+                 未必一致)",
+                p.display().to_string()
+            ));
+        }
+    }
+}
+
 /// 一个颜色值查一遍:解析得了吗?在某个主题下看得见吗?
 ///
 /// `where_` 是给人看的位置描述(已经拼好的 `配置项 "x" 的` / `font 的`).
@@ -1161,10 +1199,8 @@ fn item_action_colors(action: &crate::schema::ItemAction) -> [(&'static str, Opt
 fn color_warnings(schema: &crate::schema::ConfigSchema) -> Vec<String> {
     let mut out = Vec::new();
 
-    if let Some(font) = schema.font.as_ref()
-        && let Some(raw) = font.default_color.as_deref()
-    {
-        push_color_warnings(&mut out, "font 的 ", "default_color", raw, true);
+    if let Some(font) = schema.font.as_ref() {
+        push_font_warnings(&mut out, "font 的 ", font);
     }
 
     // DSL 写法:名字取 **map key** 而不是 `spec.name` —— 后者由 `validate_action_book`

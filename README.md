@@ -170,6 +170,10 @@ configen --validate my-schema.json || exit 1
   `divider_color = "#E0E0E0"` 配浅色面板正是画细分隔线的手法,拿文字的尺子量它只会
   满屏假警告;它们只在**跟面板一模一样**时报一句(那个颜色等于没写).
   按钮上的颜色(`[actions.x]` 与旧写法 `[[configs.actions]]` 两条路各查各的)同理.
+- **`font.path` 指不到文件** —— 运行时 `load_user_font` 只打一行日志就回落到
+  family / CJK,屏幕上没有任何提示,用户看到的是"配了字体但没变样".
+  **只查绝对路径**:相对路径按进程当前目录解析,而 `--validate` 未必从你启动应用的
+  那个目录跑 —— 查了就是误报,而会误报的检查很快会被忽略.
 - **`secret` 写在非 `string` 类型上** —— 同上,掩码只对单行 string 输入框有意义.
 - **`option_values` 写在非 `string_enum` 类型上** —— 只有 `string_enum` 会读它.
 - **`options` 写在非 `string_enum` / `multi_enum` / `combo` 的类型上** ——
@@ -337,11 +341,21 @@ configen --validate ~/configen/manifest.toml || exit 1
   解析这件事,光看文件内容是看不出来的.
 - **`version` 不是当前格式版本** → error(启动时会拒绝整个 manifest).
 - **重复 `id`** → warning(启动时后出现的那个会被改名).
-- **`theme` / `repaint_interval_ms` 写了个不生效的值** → warning.这两个是**工作区级
-  覆盖**,会盖住每个 schema 自己的同名设置 —— 同一个错写在这两个位置的后果不一样:
-  写进 schema 只影响那一份,写进 manifest 影响全部,而改哪一份 schema 都没用.
-  `theme` 走"认不得就当浅色"的白名单匹配,`theme = "Dark"` 这种大小写错既不报错
-  也不生效;越界的 `repaint_interval_ms` 是**整条禁用**固定重绘(不是夹到边界).
+- **工作区级覆盖层写了不生效的值** → warning.覆盖层就三个:`theme` /
+  `repaint_interval_ms` / `font`,它们会盖住每个 schema 自己的同名设置 —— 同一个错
+  写在这里和写在 schema 里的后果不一样:写进 schema 只影响那一份,写进 manifest
+  影响全部,而改哪一份 schema 都没用.
+  - `theme` 走"认不得就当浅色"的白名单匹配,`theme = "Dark"` 这种大小写错既不报错
+    也不生效.
+  - 越界的 `repaint_interval_ms` 是**整条禁用**固定重绘(不是夹到边界).
+  - `font` 与 schema 侧同一份判据:`default_color` 在两个主题的面板底色上都要够看,
+    `path` 指不到文件要报(见上一条).
+- **`font.default_color` 在某个主题下几乎看不见** → warning.两个主题的面板底色都查,
+  因为主题可能来自另一份文件 —— 按浅色面板挑的 `#222222` 在深色面板 `#1B1B1B` 上
+  只有 1.1:1.
+- **`font.path` 指不到文件** → warning.运行时 `load_user_font` 只打一行日志就回落,
+  屏幕上没有任何提示,用户看到的是"配了字体但没变样".**只查绝对路径** —— 相对路径
+  按进程当前目录解析,而 `--validate` 未必从你启动应用的目录跑.
 
 ### 启动查找顺序
 
