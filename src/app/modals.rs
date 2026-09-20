@@ -94,13 +94,27 @@ pub fn render_schema_warning(app: &mut ConfigApp, ctx: &egui::Context) {
     }
 }
 
-/// 渲染 manifest 加载告警(版本不匹配 / 解析失败).
+/// 渲染 manifest 加载告警(版本不匹配 / 解析失败 / 重复 id 改名).
 pub fn render_manifest_warning(app: &mut ConfigApp, ctx: &egui::Context) {
     let Some(w) = app.manifest_warning.as_ref() else {
         return;
     };
-    let title = "manifest 加载失败";
+    // 致命 = 启动会回退到 legacy 单 schema 模式.重复 id 是加载成功之后的修正告警,
+    // manifest 照常生效 —— 拿"加载失败 / 已回退"的文案套上去会把用户引去查一个
+    // 根本不存在的问题.
+    let fatal = w.is_fatal();
+    let title = if fatal {
+        "manifest 加载失败"
+    } else {
+        "manifest 已自动修正"
+    };
     let detail = w.short();
+    let hint = if fatal {
+        "manifest 损坏或不兼容.已回退到单 schema 模式(查找 schema.json)."
+    } else {
+        "重复的 id 已改名以免两个条目互相遮蔽,其余内容照常加载.\
+         改名结果会在下次写回 manifest 时落盘."
+    };
     let mut dismiss = false;
     egui::Window::new(title)
         .collapsible(false)
@@ -109,14 +123,14 @@ pub fn render_manifest_warning(app: &mut ConfigApp, ctx: &egui::Context) {
         .show(ctx, |ui| {
             ui.vertical(|ui| {
                 ui.add_space(8.0);
-                ui.label(egui::RichText::new(&detail).color(err_color(ui)));
+                let color = if fatal {
+                    err_color(ui)
+                } else {
+                    ui.visuals().warn_fg_color
+                };
+                ui.label(egui::RichText::new(&detail).color(color));
                 ui.add_space(6.0);
-                ui.label(
-                    egui::RichText::new(
-                        "manifest 损坏或不兼容.已回退到单 schema 模式(查找 schema.json).",
-                    )
-                    .weak(),
-                );
+                ui.label(egui::RichText::new(hint).weak());
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if ui.button("OK").clicked() {

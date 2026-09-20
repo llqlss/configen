@@ -149,6 +149,8 @@ pub fn manifest_paths_from(
 /// 加载 manifest:返回 `(Option<Manifest>, Option<ManifestError>, Option<PathBuf>)`.
 /// - `(None, None, None)`:未找到 manifest 文件 → 启动走 legacy(不创建空 manifest).
 /// - `(Some(m), None, Some(path))`:成功,path 为实际加载的文件路径(供写入侧使用).
+/// - `(Some(m), Some(err), Some(path))`:**加载成功但已修正**(目前只有重复 id 改名)
+///   → 照常走 manifest 模式 + 弹非致命告警.调用方用 [`ManifestError::is_fatal`] 区分.
 /// - `(None, Some(err), _)`:找到但解析失败或版本不匹配 → 启动走 legacy + 弹告警.
 pub fn load_manifest_with_warning() -> (Option<Manifest>, Option<ManifestError>, Option<PathBuf>) {
     load_manifest_from(&default_manifest_paths())
@@ -184,7 +186,7 @@ pub fn load_manifest_from(
             ConfigenFormat::Json => serde_json::from_str(&raw).map_err(|e| e.to_string()),
             ConfigenFormat::Toml => toml::from_str::<Manifest>(&raw).map_err(|e| e.to_string()),
         };
-        let m: Manifest = match parsed {
+        let mut m: Manifest = match parsed {
             Ok(m) => m,
             Err(detail) => {
                 return (None, Some(ManifestError::Parse { path, detail }), None);
@@ -201,7 +203,18 @@ pub fn load_manifest_from(
                 None,
             );
         }
-        return (Some(m), None, Some(path));
+        // 重复 id:非致命,照常加载,但把后出现的改名并告警.
+        // 不改名的话这些条目在侧栏里列得出来却点不开(见 `Manifest::dedupe_ids`).
+        let renames = m.dedupe_ids();
+        let warn = renames
+            .first()
+            .map(|(id, renamed_to)| ManifestError::DuplicateId {
+                path: path.clone(),
+                id: id.clone(),
+                renamed_to: renamed_to.clone(),
+                extra: renames.len() - 1,
+            });
+        return (Some(m), warn, Some(path));
     }
     (None, None, None)
 }

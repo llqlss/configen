@@ -226,10 +226,53 @@ fn load_manifest_with_warning_detects_version_mismatch() {
     );
 }
 
+#[test]
+fn duplicate_ids_are_renamed_with_a_warning() {
+    let dir = tempdir().unwrap();
+    let fake_home = dir.path().join("fake-home");
+    std::fs::create_dir_all(&fake_home).unwrap();
+    let configen_dir = fake_home.join("configen");
+    fs::create_dir_all(&configen_dir).unwrap();
+    // 两个 entry 共用一个 id. session 是按 id 索引的,而侧栏照列全部 entry ——
+    // 于是第二行永远打不开:点它命中第一个 session,两行还会一起高亮.
+    fs::write(
+        configen_dir.join("manifest.json"),
+        r#"{"version":1,"schemas":[
+            {"id":"alpha","name":"Alpha","path":"/a.json"},
+            {"id":"alpha","name":"Beta","path":"/b.json"},
+            {"id":"alpha","name":"Gamma","path":"/c.json"}
+        ]}"#,
+    )
+    .unwrap();
+
+    let paths = manifest_paths_from(
+        None,
+        Some(dir.path().to_path_buf()),
+        None,
+        Some(fake_home.clone()),
+    );
+    let (m, warn, _) = load_manifest_from(&paths);
+
+    let m = m.expect("重复 id 只影响那两个条目,不该拒绝整个 manifest");
+    assert_eq!(m.schemas[0].id, "alpha");
+    assert_eq!(m.schemas[1].id, "alpha-2");
+    assert_eq!(
+        m.schemas[2].id, "alpha-3",
+        "第三个应继续往后编,不与 alpha-2 撞"
+    );
+    // 只动 id,不动用户写的 name / path.
+    assert_eq!(m.schemas[1].name, "Beta");
+    assert_eq!(m.schemas[1].path, std::path::PathBuf::from("/b.json"));
+
+    let short = warn.expect("改了用户写下的 id 就必须告警,不能静默").short();
+    assert!(short.contains("重复"), "警告应说明原因: {short}");
+    assert!(short.contains("alpha-2"), "警告应报出改成了什么: {short}");
+    assert!(short.contains("2"), "警告应报出还有几处: {short}");
+}
+
 // -----------------------------------------------------------------------------
 // default_schema 仍然可用(legacy 兜底)
 // -----------------------------------------------------------------------------
-
 #[test]
 fn default_schema_still_loads() {
     let d = default_schema();

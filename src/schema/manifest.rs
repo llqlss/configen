@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -155,6 +155,34 @@ impl Manifest {
             i += 1;
         }
     }
+
+    /// 把重复 id 的**后续**条目改名成 `id-2` / `id-3` …,返回 `(原名, 新名)` 列表(按出现顺序).
+    ///
+    /// session 是按 id 索引的,而侧栏会列出 manifest 里**每一条** entry —— 两个条目同 id
+    /// 时,后一条永远打不开(点它命中第一个 session),两行还会一起高亮.
+    /// 手写 manifest 复制粘贴时很容易撞上,所以加载期直接修掉并告警.
+    /// 编号规则与 UI 里 `+` 新增走的 [`Self::unique_id`] 一致.
+    pub fn dedupe_ids(&mut self) -> Vec<(SchemaId, SchemaId)> {
+        let mut taken: IndexSet<SchemaId> = IndexSet::new();
+        let mut renames = Vec::new();
+        for e in &mut self.schemas {
+            if taken.insert(e.id.clone()) {
+                continue;
+            }
+            let base = e.id.clone();
+            let mut i = 2usize;
+            let fresh = loop {
+                let cand = format!("{base}-{i}");
+                if taken.insert(cand.clone()) {
+                    break cand;
+                }
+                i += 1;
+            };
+            renames.push((base, fresh.clone()));
+            e.id = fresh;
+        }
+        renames
+    }
 }
 
 /// id 仅允许 `[A-Za-z0-9_-]`,把空格和路径分隔符替换成 `-`,去掉首尾 `-_`.
@@ -201,6 +229,15 @@ pub enum ManifestError {
     Parse { path: PathBuf, detail: String },
     #[error("manifest ({path}) IO 失败:{detail}")]
     Io { path: PathBuf, detail: String },
+    /// 非致命:加载成功,但重复 id 被 [`Manifest::dedupe_ids`] 改名了.
+    /// `extra` 是除 `id` 之外还有多少处同类改名.
+    #[error("manifest ({path}) 里 id \"{id}\" 重复,已重命名为 \"{renamed_to}\"")]
+    DuplicateId {
+        path: PathBuf,
+        id: SchemaId,
+        renamed_to: SchemaId,
+        extra: usize,
+    },
 }
 
 impl ManifestError {
@@ -210,7 +247,15 @@ impl ManifestError {
             ManifestError::VersionMismatch { path, .. } => path,
             ManifestError::Parse { path, .. } => path,
             ManifestError::Io { path, .. } => path,
+            ManifestError::DuplicateId { path, .. } => path,
         }
+    }
+
+    /// 是否让启动回退到 legacy 单 schema 模式.
+    /// [`ManifestError::DuplicateId`] 是**加载成功之后**的修正告警,manifest 照常生效,
+    /// UI 不能拿"加载失败 / 已回退"的文案套它.
+    pub fn is_fatal(&self) -> bool {
+        !matches!(self, ManifestError::DuplicateId { .. })
     }
 
     /// 给 UI 用的简短描述(<= 1 行).
@@ -227,6 +272,19 @@ impl ManifestError {
             }
             ManifestError::Io { detail, .. } => {
                 format!("manifest ({p}) IO 失败:{detail}")
+            }
+            ManifestError::DuplicateId {
+                id,
+                renamed_to,
+                extra,
+                ..
+            } => {
+                let more = if *extra == 0 {
+                    String::new()
+                } else {
+                    format!(",另有 {extra} 处")
+                };
+                format!("manifest ({p}) 里 id \"{id}\" 重复,已重命名为 \"{renamed_to}\"{more}")
             }
         }
     }

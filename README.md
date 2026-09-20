@@ -190,6 +190,18 @@ configen --validate my-schema.json || exit 1
 | `theme` | `"light"` / `"dark"` / `"night"` | (无) | 全局 UI 主题,所有 session 共用.深色白名单为 `"dark"` / `"night"`,其他字符串一律浅色.优先级高于 schema.theme |
 | `repaint_interval_ms` | `u64` | (无) | 全局固定重绘心跳(毫秒),所有 session 共用.优先级高于 schema.repaint_interval_ms |
 
+#### `schemas[]` 条目字段
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | `string` | 稳定标识,tab / session 的键.**与文件路径解耦** —— 移动 schema 文件只需改 `path`.软件内 `+` 新增时自动生成(`<名称清洗后>-<路径哈希前 8 位>`,重名追加 `-2`);手写时**原样使用**,不做字符清洗 |
+| `name` | `string` | 侧边栏与 tab 的显示名 |
+| `path` | `string` | schema 文件路径.`~` 会展开;**相对路径按 manifest 所在目录解析**,与启动时的 CWD 无关 |
+
+> **重复 `id`**:加载时会把后出现的重命名成 `id-2` / `id-3` … 并弹窗告知.
+> 不改名的话侧边栏两个条目都列得出来,但后一个永远打不开 —— session 按 `id` 索引,
+> 点击只会命中最先出现的那个,两行还会一起高亮.改名结果在下次写回 manifest 时落盘.
+
 #### `lock_edits` — 锁定 manifest 编辑
 
 把 `"lock_edits": true` 加到 manifest 顶层会让 Configen 在软件内隐藏所有会**修改 manifest 文件本身**的入口:

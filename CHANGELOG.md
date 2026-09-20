@@ -22,6 +22,21 @@
 
 ### Fixed
 
+- **manifest 里重复的 `id` 会让后面的条目永远打不开**。session 是按 `id` 索引的,
+  而侧边栏会列出 manifest 里**每一条** entry —— 于是两个条目共用一个 `id` 时:
+
+  - 两行都能看到、都显示为选中(session 与高亮都按 `id` 认)
+  - 点后一行只会命中最先出现的那个 session,拿到的是另一份 schema 的内容
+
+  手写 manifest 复制粘贴一个条目改内容时很容易撞上,而且全程没有任何提示。现在加载期
+  会把后出现的重命名成 `id-2` / `id-3` …,编号规则与 UI 里 `+` 新增走的 `unique_id`
+  一致,并弹窗告知改了哪个、还剩几处;`name` / `path` 一律不动。改名结果在下次写回
+  manifest 时落盘。
+
+  顺带把 manifest 告警弹窗按致命与否分档:原先无论哪种都写死「manifest 加载失败 /
+  已回退到单 schema 模式」,套在重复 `id` 上会把用户引去查一个根本不存在的问题
+  —— 这种告警下 manifest 其实照常生效。新增 `ManifestError::is_fatal()` 区分。
+
 - **manifest 里的相对 schema 路径按进程 CWD 解析,而不是 manifest 所在目录**。
   `manifest.example.toml` 的注释写着「`./` 表示 examples/ 目录」,但实现只对
   `entry.path` 做了 `~` 展开,相对路径原样交给 `load_schema_for`,于是落到启动时的

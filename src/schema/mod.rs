@@ -2198,6 +2198,59 @@ mod manifest_tests {
     }
 
     #[test]
+    fn duplicate_id_warning_is_not_fatal_but_others_are() {
+        let dup = ManifestError::DuplicateId {
+            path: PathBuf::from("/m.json"),
+            id: "a".into(),
+            renamed_to: "a-2".into(),
+            extra: 0,
+        };
+        // 加载成功,manifest 照常生效 —— UI 弹窗据此选文案,不能报"已回退到单 schema 模式".
+        assert!(!dup.is_fatal());
+        for fatal in [
+            ManifestError::VersionMismatch {
+                found: 9,
+                expected: MANIFEST_VERSION,
+                path: PathBuf::from("/m.json"),
+            },
+            ManifestError::Parse {
+                path: PathBuf::from("/m.json"),
+                detail: "x".into(),
+            },
+            ManifestError::Io {
+                path: PathBuf::from("/m.json"),
+                detail: "x".into(),
+            },
+        ] {
+            assert!(fatal.is_fatal(), "{fatal:?} 应判为致命");
+        }
+        assert!(dup.short().contains("a-2"), "{}", dup.short());
+    }
+
+    #[test]
+    fn dedupe_ids_is_idempotent() {
+        let mut m = Manifest {
+            schemas: vec![
+                ManifestEntry {
+                    id: "x".into(),
+                    name: "A".into(),
+                    path: PathBuf::from("/a.json"),
+                },
+                ManifestEntry {
+                    id: "x".into(),
+                    name: "B".into(),
+                    path: PathBuf::from("/b.json"),
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(m.dedupe_ids(), vec![("x".into(), "x-2".into())]);
+        // 第二次跑没有重复可改,也不该再追加序号.
+        assert!(m.dedupe_ids().is_empty());
+        assert_eq!(m.schemas[1].id, "x-2");
+    }
+
+    #[test]
     fn manifest_ignores_the_removed_icon_field() {
         // `icon` 字段曾是只声明不实现的空壳(没有任何 UI 代码读它),已删除.
         // 老用户的 manifest 里可能还留着这一行,反序列化必须照常成功 ——
