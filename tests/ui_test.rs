@@ -3849,3 +3849,126 @@ fn string_list_move_buttons_do_not_dirty_state_on_display() {
         Some(&json!(["first", "second", "third"]))
     );
 }
+
+// =============================================================================
+// 跨控件:撤销 / 重做 与「缓冲型控件」的一致性
+// =============================================================================
+//
+// key_value / string_list 把编辑中的内容放在 egui 临时内存里(见 render_key_value
+// 的说明).这类缓冲最容易在「state 被外部改掉」时失效 —— 撤销之后界面还显示着
+// 撤销前的内容,用户看到的东西和他即将保存的东西不一致.这组测试锁的就是这条.
+
+/// 模拟用户按 Cmd+Z:把撤销栈顶的值写回 state(与 app 的 undo 命令同形).
+fn apply_undo(state: &mut AppState, stack: &mut configen::state::UndoStack) -> bool {
+    match stack.undo(state) {
+        Some(e) => {
+            state.set(&e.key, e.old_value);
+            true
+        }
+        None => false,
+    }
+}
+
+#[test]
+fn key_value_undo_restores_state_and_the_visible_rows() {
+    let item = make_kv_item();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let original = json!({"PATH": "/usr/bin", "LANG": "zh_CN.UTF-8"});
+
+    // 聚焦键输入框并打一个字符 → 提交 + 入撤销栈.
+    let first = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let path = text_rect(&first, "PATH").expect("PATH 行必须画出来");
+    click_at(&ctx, &mut state, &mut stack, &item, screen(), path.center());
+    let _ = run_frame(
+        &ctx,
+        &mut state,
+        &mut stack,
+        &item,
+        egui::RawInput {
+            screen_rect: Some(screen()),
+            events: vec![egui::Event::Text("X".into())],
+            ..Default::default()
+        },
+    );
+    assert_ne!(state.get("env"), Some(&original), "前提:编辑确实改了 state");
+    assert_eq!(stack.undo_len(), 1, "前提:编辑入了一次撤销栈");
+
+    assert!(apply_undo(&mut state, &mut stack), "应能撤销");
+    assert_eq!(state.get("env"), Some(&original));
+
+    // 关键:再渲染一帧,画面上必须也是撤销后的内容 ——
+    // 缓冲型控件最容易在这里失效(界面还挂着撤销前的文本).
+    let after = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert!(
+        text_rect(&after, "PATH").is_some() && text_rect(&after, "LANG").is_some(),
+        "撤销后画面应重新显示原始两个键"
+    );
+    let leftover = ["PATHX", "PAXTH", "APXTH"]
+        .into_iter()
+        .find(|t| text_rect(&after, t).is_some());
+    assert!(
+        leftover.is_none(),
+        "撤销后画面不该还挂着编辑时的键({leftover:?})"
+    );
+}
+
+/// 再点一次撤销按钮式的往返:改 → 撤销 → 改 → 再撤销,缓冲不能卡住.
+#[test]
+fn key_value_survives_repeated_edit_undo_cycles() {
+    let item = make_kv_item();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let original = json!({"PATH": "/usr/bin", "LANG": "zh_CN.UTF-8"});
+
+    let first = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let path = text_rect(&first, "PATH").expect("PATH 行必须画出来");
+    click_at(&ctx, &mut state, &mut stack, &item, screen(), path.center());
+
+    for ch in ["X", "Y"] {
+        let _ = run_frame(
+            &ctx,
+            &mut state,
+            &mut stack,
+            &item,
+            egui::RawInput {
+                screen_rect: Some(screen()),
+                events: vec![egui::Event::Text(ch.into())],
+                ..Default::default()
+            },
+        );
+        assert!(apply_undo(&mut state, &mut stack), "每一轮都应能撤销");
+        assert_eq!(state.get("env"), Some(&original), "第 {ch} 轮撤销后应回到原值");
+        // 再渲染一帧,确认缓冲已经跟 state 对齐(不然下一轮会基于脏缓冲继续).
+        let _ = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    }
+}
+
+#[test]
+fn string_list_resyncs_after_an_external_state_change() {
+    let item = make_ordered_list_item();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+
+    // 先删掉第一行(入撤销栈).
+    let first = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let buttons = text_rects(&first, "删除");
+    let top = buttons
+        .iter()
+        .min_by(|a, b| a.center().y.total_cmp(&b.center().y))
+        .copied()
+        .unwrap();
+    click_at(&ctx, &mut state, &mut stack, &item, screen(), top.center());
+    assert_eq!(state.get("roots"), Some(&json!(["second", "third"])));
+
+    // 外部把 state 换掉(等价于撤销 / 重载),界面必须跟过去.
+    state.set("roots", json!(["first", "second", "third"]));
+    let after = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert!(
+        text_rect(&after, "first").is_some(),
+        "state 被外部改回后,画面应重新出现 first"
+    );
+}
