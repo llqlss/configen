@@ -897,29 +897,39 @@ fn labelled_with_key(
 
 /// 渲染 `number_widget = slider` 的 egui 横向 slider.
 /// 需要 `min` + `max` 都设置;否则回退到 DragValue 不报错.
-fn render_slider_widget(ui: &mut Ui, value: &mut f64, item: &ConfigItem) -> egui::Response {
-    if let (Some(min), Some(max)) = (item.range_min(), item.range_max()) {
-        let mut slider = egui::Slider::new(value, min..=max);
-        if let Some(step) = item.range_step() {
-            slider = slider.step_by(step);
-        } else if matches!(item.r#type, ConfigType::Integer) {
-            // 整数类型且没指定 step → 默认 1.0 步进.
-            slider = slider.step_by(1.0);
-        }
-        ui.add(slider)
-    } else {
+/// 渲染 `number_widget = slider` 的横向 slider.
+///
+/// 泛型传值而不是固定 f64:`egui::Slider::new` 内部有 `if Num::INTEGRAL { .integer() }`,
+/// 传 `&mut i64` 才会走整数路径(`fixed_decimals(0)`),否则 `integer` 字段会显示成
+/// `8.0` —— 一个声明为整数的字段显示小数,用户会怀疑自己配错了类型.
+/// 走整数路径后 `step_by(1.0)` 也由 egui 自动设好,不必在这里特判.
+///
+/// 需要 `min` + `max` 都设置;否则回退到 DragValue 不报错.
+fn render_slider_widget<Num: egui::emath::Numeric>(
+    ui: &mut Ui,
+    value: &mut Num,
+    item: &ConfigItem,
+) -> egui::Response {
+    let (Some(min), Some(max)) = (item.range_min(), item.range_max()) else {
         // 没配 min/max:回退到 drag(无法渲染 slider).
         let mut dv = DragValue::new(value);
         if let Some(min) = item.range_min() {
-            dv = dv.range(min..=item.range_max().unwrap_or(f64::INFINITY));
+            dv = dv.range(
+                Num::from_f64(min)..=Num::from_f64(item.range_max().unwrap_or(f64::INFINITY)),
+            );
         } else if let Some(max) = item.range_max() {
-            dv = dv.range(f64::NEG_INFINITY..=max);
+            dv = dv.range(Num::from_f64(f64::NEG_INFINITY)..=Num::from_f64(max));
         }
         if let Some(step) = item.range_step() {
             dv = dv.speed(step);
         }
-        ui.add(dv)
+        return ui.add(dv);
+    };
+    let mut slider = egui::Slider::new(value, Num::from_f64(min)..=Num::from_f64(max));
+    if let Some(step) = item.range_step() {
+        slider = slider.step_by(step);
     }
+    ui.add(slider)
 }
 
 /// 渲染 `number_widget = stepper` 的三段 `[-] 数字 [+]` 控件.
@@ -1412,15 +1422,12 @@ fn render_integer(
             attach_reset_menu(&resp, state, undo_stack, item);
         }
         NumberWidget::Slider => {
-            // Slider 用 f64 工作;最终落回 i64.
-            let mut f = i as f64;
-            let resp = render_slider_widget(ui, &mut f, item);
-            let new_i = f as i64;
+            // 直接传 &mut i64:egui 会走整数路径,显示 `8` 而不是 `8.0`.
+            let resp = render_slider_widget(ui, &mut i, item);
             if resp.changed() {
-                state.set_with_undo(undo_stack, &item.key, serde_json::json!(new_i));
+                state.set_with_undo(undo_stack, &item.key, serde_json::json!(i));
             }
             attach_reset_menu(&resp, state, undo_stack, item);
-            i = new_i;
         }
         NumberWidget::Stepper => {
             let mut f = i as f64;

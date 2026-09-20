@@ -3409,6 +3409,48 @@ fn assert_painted_inside_screen(
     }
 }
 
+/// 一帧里画出来的所有文字(未经排版裁剪,就是 galley 原文)。
+fn painted_texts(out: &egui::FullOutput) -> Vec<String> {
+    fn walk(shape: &egui::Shape, found: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(t) => found.push(t.galley.text().to_string()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for cs in &out.shapes {
+        walk(&cs.shape, &mut found);
+    }
+    found
+}
+
+/// `integer` 字段的 slider 不能把值显示成 `8.0`。
+///
+/// 声明为整数的字段显示小数,用户会怀疑自己是不是配错了类型。egui 的
+/// `Slider::new` 内部有 `if Num::INTEGRAL { .integer() }`,而 `.integer()` 会设
+/// `fixed_decimals(0)` —— 传 `&mut i64` 才有这个效果,传 `&mut f64` 就退化成小数。
+#[test]
+fn integer_slider_shows_a_whole_number() {
+    let item = ConfigItem::new("workers", "并发度", ConfigType::Integer, json!(8))
+        .with_min(1.0)
+        .with_max(32.0)
+        .with_number_widget("slider");
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let texts = painted_texts(&out);
+    assert!(
+        !texts.iter().any(|t| t.contains("8.0")),
+        "整数字段显示了小数:{texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.contains('8')),
+        "slider 旁该显示当前值 8:{texts:?}"
+    );
+}
+
 /// 竖排渲染多个 item,模拟真实表单(和 form.rs 里 ScrollArea 内做的事一样)。
 fn run_items_frame(
     ctx: &egui::Context,
@@ -3475,8 +3517,7 @@ fn a_wide_row_does_not_widen_the_rows_below_it() {
     );
 }
 
-/// 一帧里所有已绘制图形的合并包围盒。
-///
+/// 一帧里所有已绘制图形的合并包围盒。///
 /// 与 [`text_rect`] 的关键区别:文字在屏内**不代表控件在屏内**。按钮背景比文字宽,
 /// 溢出时先出界的是背景,文字还留在屏内 —— 只查文字会漏判。
 fn painted_bounds(out: &egui::FullOutput) -> Option<egui::Rect> {
