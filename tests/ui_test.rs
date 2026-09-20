@@ -4073,3 +4073,102 @@ fn combo_keeps_a_free_form_value_untouched() {
         "不在候选里的值必须原样保留 —— 这是 combo 与 string_enum 的核心区别"
     );
 }
+
+// =============================================================================
+// 「已修改」标记
+// =============================================================================
+
+fn marker_item() -> configen::schema::ConfigItem {
+    ConfigItem::new("level", "日志级别", ConfigType::Integer, json!(3))
+}
+
+/// 值等于 default → label 上不该有星号.
+#[test]
+fn unmodified_field_has_no_marker() {
+    let item = marker_item();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert!(text_rect(&out, "日志级别").is_some(), "label 要画出来");
+    assert!(
+        text_rect(&out, "日志级别 *").is_none(),
+        "值等于 default 时不该有已修改标记"
+    );
+}
+
+/// 值不等于 default → label 末尾追加 `*`.
+#[test]
+fn modified_field_gets_a_marker() {
+    let item = marker_item();
+    let mut state = make_minimal_state(item.clone());
+    state.set("level", json!(7));
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert!(
+        text_rect(&out, "日志级别 *").is_some(),
+        "改过值之后 label 应带星号"
+    );
+}
+
+/// 标记跟着 state 走:改一把再复位,星号要消失.
+#[test]
+fn marker_disappears_after_reset_to_default() {
+    let item = marker_item();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+
+    state.set("level", json!(7));
+    let modified = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert!(text_rect(&modified, "日志级别 *").is_some());
+
+    state.set("level", json!(3));
+    let restored = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert!(
+        text_rect(&restored, "日志级别 *").is_none(),
+        "复位到 default 后星号应消失"
+    );
+}
+
+/// 标记与右键「重置为默认」必须同进同出 —— 标了星号却点不出重置是最糟的组合.
+#[test]
+fn marker_agrees_with_is_at_default() {
+    use configen::ui::is_at_default;
+    let item = marker_item();
+    let mut state = make_minimal_state(item.clone());
+    assert!(is_at_default(&state, &item));
+    state.set("level", json!(7));
+    assert!(!is_at_default(&state, &item));
+}
+
+/// `option_values` 场景:存的 value 是 mapped scalar 而 default 是 label,
+/// 两者类型不同,不能直接 `==` —— 这条锁住反查逻辑.
+#[test]
+fn is_at_default_handles_option_values_mapping() {
+    use configen::ui::is_at_default;
+    let item = ConfigItem::new("color", "颜色", ConfigType::StringEnum, json!("灰色"))
+        .with_options(vec!["灰色".into(), "蓝色".into()])
+        .with_option_values(
+            [
+                ("灰色".to_string(), json!(1)),
+                ("蓝色".to_string(), json!(4)),
+            ]
+            .into_iter()
+            .collect(),
+        );
+    let mut state = make_minimal_state(item.clone());
+    assert_eq!(
+        state.get("color"),
+        Some(&json!(1)),
+        "state 里存的是 mapped scalar"
+    );
+    assert!(
+        is_at_default(&state, &item),
+        "mapped scalar 1 对应 label 灰色 = default,应判定为未修改"
+    );
+
+    state.set("color", json!(4));
+    assert!(!is_at_default(&state, &item));
+}
