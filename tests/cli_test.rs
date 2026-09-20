@@ -2802,8 +2802,34 @@ fn lint_warnings_carry_the_line_number_of_the_item() {
     );
 }
 
-/// 查不到行号的 key **不许**编一个出来.
+/// **分组**自己那三个颜色字段写错也要报出来.
 ///
+/// 对外承诺的是「所有颜色字段都查」,而 `[[groups]]` 的 `background` / `border_color` /
+/// `accent` 是**容器级**的:写错的话整个组的边框、底色、色条一起静默消失
+/// (`merge_group` 里解析失败即 `None`,那一段就不画),作者以为生效了.
+///
+/// 漏掉的原因是上面那张 `COLOR_FIELDS` 表的签名收 `&ConfigItem` —— group 套不进去,
+/// 于是它一直不在射程内.实测过:同一串 `notacolor` 写在 item 上会报、写在 group 上
+/// 一声不吭.
+#[test]
+fn lint_reports_bad_group_colors() {
+    let r = lint_toml(
+        "[[groups]]\nkey = \"g\"\nlabel = \"G\"\nbackground = \"notacolor\"\n\
+         border_color = \"#12345\"\naccent = \"#GGGGGG\"\nitems = [\n  \
+         { key = \"a\", label = \"A\", type = \"string\", default = \"\" },\n]\n",
+    );
+    for field in ["background", "border_color", "accent"] {
+        assert!(
+            r.warnings.iter().any(|w| w.contains(r#"分组 "g""#)
+                && w.contains(field)
+                && w.contains("不是合法颜色")),
+            "分组上的坏 {field} 没被报出来:{:?}",
+            r.warnings
+        );
+    }
+}
+
+/// 查不到行号的 key **不许**编一个出来.///
 /// 一条挂着不存在行号的告警比没有行号更糟 —— 作者会照着它翻到一行无关的内容,
 /// 然后开始怀疑整个校验器.
 #[test]

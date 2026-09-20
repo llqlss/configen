@@ -1497,6 +1497,29 @@ fn color_warnings(schema: &crate::schema::ConfigSchema) -> Vec<String> {
             }
         }
     }
+
+    // 分组自己也有三个颜色字段,而且是**容器级**的:写错的话整个组的边框 / 底色 / 色条
+    // 一起静默消失(`merge_group` 里解析失败即 `None`,那一段就不画).
+    //
+    // 这三项一直没查,而 `--validate` 对外承诺的是「所有颜色字段都查」。漏掉的原因是
+    // 上面那张 `COLOR_FIELDS` 表签名收 `&ConfigItem`,group 套不进去 —— 上一轮补
+    // `preset` / `width` 的 group 检查时(`group_style_warnings`)也没跟上颜色.
+    //
+    // 三个都按**装饰**查(不是文字):它们画在面板上,低对比是合法手法,只在"跟面板
+    // 一模一样"时才提一句.组里没有标题色字段,所以底就是面板,不存在 item 那边
+    // 「字段 background > preset 背景 > 面板」的三级查找.
+    for group in schema.groups.iter().flatten() {
+        let where_ = format!("分组 {:?} 的 ", group.key);
+        for (raw, field) in [
+            (group.background.as_deref(), "background"),
+            (group.border_color.as_deref(), "border_color"),
+            (group.accent.as_deref(), "accent"),
+        ] {
+            if let Some(raw) = raw {
+                push_color_warnings(&mut out, &where_, field, raw, false, TextBase::Panel);
+            }
+        }
+    }
     out
 }
 
