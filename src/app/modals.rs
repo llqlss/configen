@@ -563,3 +563,170 @@ mod tests {
         );
     }
 }
+
+// =============================================================================
+// 「检查 schema」窗口
+// =============================================================================
+
+/// 跑一次 schema 检查,把结果摊在窗口里.
+///
+/// `--validate` 那一整套检查此前只活在命令行里:作者在界面上改 schema、保存、看界面
+/// 长得对不对,而「有个字段名拼错了」「这个颜色在深色主题下看不见」这类话他一句都
+/// 看不到 —— 得另开一个终端跑 `configen --validate`.这里复用的就是同一个入口
+/// ([`crate::cli::lint_file`]),所以两边给的结论逐字相同,连刚加的行号也一样.
+pub fn open_lint_window(app: &mut ConfigApp) {
+    let source = app
+        .active_or_legacy_session()
+        .map(|s| s.source.clone())
+        .unwrap_or(crate::io::SchemaSource::Builtin);
+    let (label, report) = match source {
+        crate::io::SchemaSource::File(path) => {
+            let label = path.display().to_string();
+            match std::fs::read_to_string(&path) {
+                Ok(raw) => (label, Some(crate::cli::lint_file(&raw, &path))),
+                // 读不到就说读不到.给一份空报告会显示成"没有发现问题" —— 那是在
+                // 替一次**根本没跑成**的检查背书.
+                Err(e) => (
+                    label,
+                    Some(crate::cli::LintReport {
+                        errors: vec![format!("读不到文件:{e}")],
+                        warnings: Vec::new(),
+                    }),
+                ),
+            }
+        }
+        crate::io::SchemaSource::Builtin => (
+            "内置 schema(没有源文件)".to_string(),
+            // `None` 而不是空报告:没有可检查的对象,与"查了没问题"不是一回事.
+            None,
+        ),
+    };
+    app.lint_snapshot = Some((label, report));
+    app.show_lint_window = true;
+}
+
+/// 渲染「检查 schema」窗口.没打开时是 no-op.
+pub fn render_lint_window(app: &mut ConfigApp, ctx: &egui::Context) {
+    if !app.show_lint_window {
+        return;
+    }
+    let Some((label, report)) = app.lint_snapshot.clone() else {
+        app.show_lint_window = false;
+        return;
+    };
+    let mut open = true;
+    egui::Window::new("检查 schema")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(780.0)
+        .default_height(460.0)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .open(&mut open)
+        .show(ctx, |ui| {
+            ui.weak(&label);
+            ui.separator();
+            let Some(report) = report else {
+                ui.weak("内置 schema 没有源文件 —— 没有可检查的东西");
+                return;
+            };
+            if report.errors.is_empty() && report.warnings.is_empty() {
+                ui.label("没有发现问题");
+                return;
+            }
+            let err = err_color(ui);
+            ui.weak(format!(
+                "{} 项错误 / {} 项警告 —— 与 `configen --validate` 是同一套检查",
+                report.errors.len(),
+                report.warnings.len()
+            ));
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    // 错误在前、警告在后:报告自己已经按文件里的位置排好序了
+                    // (见 `cli::sort_by_line`),这里不再重排.
+                    for e in &report.errors {
+                        ui.colored_label(err, format!("错误:{e}"));
+                    }
+                    for w in &report.warnings {
+                        ui.label(format!("警告:{w}"));
+                    }
+                });
+        });
+    app.show_lint_window = open;
+}
+
+#[cfg(test)]
+mod lint_window_tests {
+    use super::*;
+    use crate::app::{AppState, SchemaSession};
+    use crate::io::SchemaSource;
+    use tempfile::tempdir;
+
+    fn app_with(source: SchemaSource) -> ConfigApp {
+        let mut app = ConfigApp::new_for_test();
+        let schema = crate::schema::parse_schema(r#"{"configs":[]}"#);
+        let state = AppState::from_schema(&schema);
+        app.sessions.insert(
+            "s".to_string(),
+            SchemaSession::new_with_state(schema, source, None, state),
+        );
+        app.open_tabs.insert("s".to_string());
+        app.active = Some("s".to_string());
+        // 不关掉 legacy 的话 `active_or_legacy_session` 恒返回 LEGACY_SCHEMA_ID 那个
+        // session,上面那句 `active` 会被无视 —— 检查跑的根本不是这一份.
+        app.legacy_mode = false;
+        app
+    }
+
+    /// 有文件就真的读它、真的跑检查 —— 报告的条数与命令行一致.
+    #[test]
+    fn opening_the_window_lints_the_file_on_disk() {
+        let dir = tempdir().unwrap();
+        let p = dir.path().join("s.toml");
+        std::fs::write(
+            &p,
+            "[[configs]]\nkey = \"a\"\nlabel = \"A\"\ntype = \"string\"\ndefault = \"\"\ncolor = \"nope\"\n",
+        )
+        .unwrap();
+
+        let mut app = app_with(SchemaSource::File(p.clone()));
+        open_lint_window(&mut app);
+
+        assert!(app.show_lint_window);
+        let (label, report) = app.lint_snapshot.clone().expect("该有快照");
+        assert_eq!(label, p.display().to_string());
+        let report = report.expect("有文件就该有报告");
+        assert!(
+            report.warnings.iter().any(|w| w.contains("不是合法颜色")),
+            "没有把文件里的坏颜色报出来:{:?}",
+            report.warnings
+        );
+    }
+
+    /// 读不到文件要显示"读不到",不是一份空报告.
+    ///
+    /// 空报告在窗口里显示成「没有发现问题」—— 那是在替一次**根本没跑成**的检查背书.
+    #[test]
+    fn a_file_that_cannot_be_read_is_an_error_not_a_clean_bill() {
+        let dir = tempdir().unwrap();
+        let mut app = app_with(SchemaSource::File(dir.path().join("nope.toml")));
+        open_lint_window(&mut app);
+
+        let (_, report) = app.lint_snapshot.clone().unwrap();
+        let report = report.unwrap();
+        assert!(
+            report.errors.iter().any(|e| e.contains("读不到文件")),
+            "读不到文件却没报错:{:?}",
+            report.errors
+        );
+    }
+
+    /// 内置 schema 没有源文件 —— 报告是 `None`,与「查了,没问题」分得开.
+    #[test]
+    fn a_builtin_schema_has_nothing_to_check() {
+        let mut app = app_with(SchemaSource::Builtin);
+        open_lint_window(&mut app);
+        let (_, report) = app.lint_snapshot.clone().unwrap();
+        assert!(report.is_none(), "内置 schema 不该编一份空报告出来");
+    }
+}

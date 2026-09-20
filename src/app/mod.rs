@@ -219,6 +219,15 @@ pub struct ConfigApp {
     pub post_save_errors: std::collections::VecDeque<PostSaveError>,
     /// 错误历史窗口是否打开
     pub show_post_save_errors_window: bool,
+    /// 「检查 schema」窗口是否打开(File 菜单里那一项).
+    pub show_lint_window: bool,
+    /// 那一次检查的**快照**:`(被检查的文件, 报告)`.
+    ///
+    /// 存快照而不是每帧重跑:每帧读一遍文件 + 跑一遍全部检查是白费,而且结果会在
+    /// 作者改文件时自己变 —— 那样看不出这条结论是"什么时候得出的".
+    /// 报告是 `Option`:内置 schema 是从字符串编出来的,没有源文件可查 ——
+    /// 那时是 `None`,与"查了,没问题"是**两回事**,渲染时要分得开.
+    pub lint_snapshot: Option<(String, Option<crate::cli::LintReport>)>,
     /// 「生成结果预览」窗口是否打开
     pub show_preview: bool,
     /// 关窗确认框是否开着.有「未应用的修改」时,关闭请求先退到这里.
