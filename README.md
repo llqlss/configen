@@ -132,6 +132,9 @@ configen --validate my-schema.json || exit 1
 - **`alpha` 写在非 `color` 类型上** —— 只有 `color` 的渲染路径会读它,其余类型上写了等于没写.
 - **`secret` 写在非 `string` 类型上** —— 同上,掩码只对单行 string 输入框有意义.
 - **`option_values` 写在非 `string_enum` 类型上** —— 只有 `string_enum` 会读它.
+- **`options` 写在非 `string_enum` / `multi_enum` / `combo` 的类型上** ——
+  只有这三条渲染路径会读它(`combo` 只当作输入建议,不做约束).给 `boolean` 配一组
+  「是 / 否」候选是常见误解,界面照样渲染成勾选框.
 - **`path_kind` / `path_filter` 写在既非 `path` 也非 `string_list` 的类型上,或 `path_kind` 是无法识别的值** ——
   前者写了等于没写,后者会静默回退 `file`;`path_filter` 用在目录选择器上同样不生效.
 - **`monospace` 写在既非 `string` 也非 `string_list` 的类型上** —— 只有这两个类型会读它.
@@ -568,7 +571,7 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 | `label` | string | 是 | UI 显示名称 |
 | `type` | string | 是 | 控件类型 |
 | `default` | JSON value | 是 | 默认值,类型必须匹配 `type` |
-| `options` | string array | `string_enum` / `multi_enum` 必填 | 枚举候选项;`combo` 用它当**建议**(不校验),`string_list` / `key_value` 不需要 |
+| `options` | string array | `string_enum` / `multi_enum` 必填 | 枚举候选项;`combo` 用它当**建议**(不校验),`string_list` / `key_value` 不需要。写在其余类型上会被 `--validate` 报出来 |
 | `option_values` | JSON object | 否 | `string_enum` 可选:label → 落盘值的映射表,keys 须与 `options` 严格相等;value 可为任意 JSON scalar。**只对 `string_enum` 生效** |
 | `size` / `color` | number / string | 否 | label 和控件字号 / 颜色 |
 | `text_width` / `multiline_rows` | number / integer | 否 | 编辑器宽度 / 多行行数(含义随类型变化,见下) |
@@ -933,8 +936,7 @@ $ echo $?
 ```
 
 `date` 用不上 `options` / `option_values` —— 日历本身就是候选集合,再叠一层枚举
-没有意义。写在它上面 `--validate` 会告警并忽略(`options` 在非枚举类型上一直是
-静默忽略的,`option_values` 则有专门告警)。
+没有意义。写在它上面 `--validate` 都会告警并忽略。
 
 ### 字号和颜色
 

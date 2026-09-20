@@ -399,6 +399,19 @@ const TYPE_GATED_FIELDS: &[TypeGatedField] = &[
         "option_values",
         &[ConfigType::StringEnum],
     ),
+    // options 是候选表,由三条渲染路径消费:string_enum 的 segmented / 下拉、
+    // multi_enum 的勾选组、combo 的建议列表(自由文本,不强制)。
+    // 写在别的 type 上没有任何代码会读它 —— 作者以为「给 boolean 配个是/否」,
+    // 实际渲染的还是勾选框。
+    (
+        |i| i.options.is_some(),
+        "options",
+        &[
+            ConfigType::StringEnum,
+            ConfigType::MultiEnum,
+            ConfigType::Combo,
+        ],
+    ),
 ];
 
 /// [`ConfigType`] 在 schema 里写的字面量(与 `#[serde(rename_all = "snake_case")]` 一致).

@@ -1115,7 +1115,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 | `label` | 是 | — | string |
 | `type` | 是 | — | `boolean` / `string_enum` / `number` / `integer` / `string` / `color` / `path` / `multi_enum` / `string_list` / `key_value` / `combo` / `date`(见 [§ 38](#38-新增字段类型0100)) |
 | `default` | 是 | — | JSON 值(匹配 type) |
-| `options` | `string_enum` / `multi_enum` 必填 | `null` | string array(非空且无重复);`string_list` **不需要** |
+| `options` | `string_enum` / `multi_enum` 必填 | `null` | string array(非空且无重复);`combo` 用它当**建议**(不校验);`string_list` **不需要**。写在其余类型上会被 `--validate` 报出来 |
 | `option_values` | 否 | `null` | `string_enum` 可选:label → value 的 inline table;keys 须与 `options` 严格相等;value 可为任意 JSON scalar(number/string/bool/null)。**只对 `string_enum` 生效**,写在别的类型上会被 `--validate` 报出来 |
 | `size` | 否 | `null` | number(pt) |
 | `color` | 否 | `null` | hex / named color |
@@ -2191,5 +2191,5 @@ shell = true
 
 `--validate` 会报出这些字段写在错误类型上的情况(`alpha` 仅 `color`、`secret` 仅
 `string`、`monospace` 仅 `string` / `string_list`、`path_kind` / `path_filter` 仅
-`path` / `string_list`、`option_values` 仅 `string_enum`),以及 `path_kind` 值无法
-识别、`path_filter` 用在目录选择器上。
+`path` / `string_list`、`option_values` 仅 `string_enum`、`options` 仅 `string_enum` /
+`multi_enum` / `combo`),以及 `path_kind` 值无法识别、`path_filter` 用在目录选择器上。

@@ -480,6 +480,52 @@ fn lint_reports_option_values_on_multi_enum() {
     );
 }
 
+/// `options` 只被 string_enum / multi_enum / combo 三条渲染路径读取.
+///
+/// 写在其它的 type 上 serde 照样收下,但没有任何代码会读它 —— 作者写完以为
+/// 候选表生效了(比如给 boolean 配「是 / 否」两个候选),界面却照常渲染成勾选框.
+/// 与 `option_values` 同属「静默失效」,必须报出来.
+#[test]
+fn lint_reports_options_on_non_enum_type() {
+    let r = lint(
+        r#"{"configs":[{"key":"a","label":"A","type":"boolean","default":true,
+            "options":["是","否"]}]}"#,
+    );
+    assert!(
+        r.warnings.iter().any(|w| w.contains("options")),
+        "{:?}",
+        r.warnings
+    );
+}
+
+/// 对照组:string_enum / multi_enum / combo 三种类型上的 options 都是正常用法.
+/// combo 的 options 只是建议而非约束 —— 但它确实会被渲染成候选下拉,不是失效字段.
+#[test]
+fn lint_does_not_flag_options_on_enum_types() {
+    let cases = [
+        (
+            "string_enum",
+            r#""options":["a","b"],"default":"a""#.to_string(),
+        ),
+        (
+            "multi_enum",
+            r#""options":["a","b"],"default":["a"]"#.to_string(),
+        ),
+        ("combo", r#""options":["a","b"],"default":"""#.to_string()),
+    ];
+    for (ty, fields) in cases {
+        let r = lint(&format!(
+            r#"{{"configs":[{{"key":"a","label":"A","type":"{ty}",{fields}}}]}}"#
+        ));
+        assert!(r.errors.is_empty(), "{ty}: {:?}", r.errors);
+        assert!(
+            !r.warnings.iter().any(|w| w.contains("写了 options")),
+            "{ty} 上合法的 options 被误报:{:?}",
+            r.warnings
+        );
+    }
+}
+
 /// monospace 只被 string / string_list 的渲染路径读取.
 #[test]
 fn lint_reports_monospace_on_wrong_type() {
@@ -550,19 +596,7 @@ fn lint_reports_unknown_path_kind_on_string_list() {
 #[test]
 fn every_example_schema_passes_validate_cleanly() {
     let mut checked = 0;
-    let dir = std::path::Path::new("examples");
-    let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
-        .expect("examples/ 目录必须存在")
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            // manifest 不是 schema;只挑 schema* 开头的文件.
-            p.extension().is_some_and(|e| e == "toml" || e == "json") && name.starts_with("schema")
-        })
-        .collect();
-    paths.sort();
-
-    for path in paths {
+    for path in example_schema_paths() {
         let raw = std::fs::read_to_string(&path)
             .unwrap_or_else(|e| panic!("读取 {} 失败:{e}", path.display()));
         let r = lint_schema(&raw, &path);
@@ -572,4 +606,68 @@ fn every_example_schema_passes_validate_cleanly() {
         checked += 1;
     }
     assert!(checked >= 5, "只检查到 {checked} 份示例,目录遍历可能失效了");
+}
+
+/// 示例里的 action 按钮不能把 `background` 设成浅色主题的面板色.
+///
+/// egui 0.35 浅色主题 `Visuals::light()` 里 `panel_fill` 是 `gray(248)`,而
+/// `widgets.inactive.bg_stroke` 是空 stroke —— 浅色主题下的按钮**没有描边**。
+/// 两者相乘的结果:`background` 取面板色时按钮整个融进背景,只剩一行灰字浮在那里,
+/// 点得到但看不出是个按钮。
+///
+/// `actions-gallery` 的「重置为默认」就这么隐形过,而它的描述还写着「灰底轻量按钮」
+/// —— 描述与渲染对不上。示例是别人照着抄的模板,这种「照抄就得到隐形按钮」的取值
+/// 必须在这一层拦住(GUI 里不报错、`--validate` 也查不出,只能靠这条)。
+#[test]
+fn example_action_backgrounds_are_not_panel_colored() {
+    // egui Visuals::light().panel_fill == Color32::from_gray(248).
+    const PANEL: [u8; 3] = [248, 248, 248];
+    let mut checked = 0;
+    for path in example_schema_paths() {
+        let raw = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("读取 {} 失败:{e}", path.display()));
+        // 走真实的解析路径:拿到的是运行时会渲染的那份 action,而不是原始文本。
+        let (schema, _) = configen::schema::parse_schema_with_warnings(&raw, Some(&path));
+        for item in schema.all_items() {
+            for action in item.actions.as_deref().unwrap_or_default() {
+                let Some(raw_bg) = action.background.as_deref() else {
+                    continue;
+                };
+                let Some(rgba) = configen::schema::format::parse_color_rgba(raw_bg) else {
+                    continue;
+                };
+                assert_ne!(
+                    rgba[..3],
+                    PANEL,
+                    "{} 的配置项 {:?} 上按钮 {:?} 的 background = {raw_bg:?} 正是浅色主题的面板色,\
+                     按钮没有描边 → 完全隐形.换一个能看出边界的灰(如 #F0F0F0)",
+                    path.display(),
+                    item.key,
+                    action.label
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(
+        checked >= 5,
+        "只检查到 {checked} 个带 background 的按钮,示例里本应更多 —— 解析路径可能失效了"
+    );
+}
+
+/// `examples/` 下所有 schema 文件(不含 manifest),按路径排序.
+///
+/// 遍历目录而不是写死清单:新增示例文件会自动纳入,不会漏。
+fn example_schema_paths() -> Vec<std::path::PathBuf> {
+    let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir("examples")
+        .expect("examples/ 目录必须存在")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            // manifest 不是 schema;只挑 schema* 开头的文件.
+            p.extension().is_some_and(|e| e == "toml" || e == "json") && name.starts_with("schema")
+        })
+        .collect();
+    paths.sort();
+    paths
 }
