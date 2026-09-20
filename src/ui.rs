@@ -1780,7 +1780,8 @@ fn render_string_list(
                                 BROWSE_BUTTON_WIDTH + ui.spacing().item_spacing.x
                             } else {
                                 0.0
-                            } + 2.0 * (MOVE_BUTTON_WIDTH + ui.spacing().item_spacing.x)
+                            } + 2.0
+                                * (MOVE_BUTTON_WIDTH + ui.spacing().item_spacing.x)
                                 + REMOVE_BUTTON_WIDTH;
                             let tw = match item.text_width {
                                 Some(w) => w,
@@ -1814,7 +1815,8 @@ fn render_string_list(
                             if ui
                                 .add_enabled(
                                     i > 0,
-                                    egui::Button::new("↑").min_size(egui::vec2(MOVE_BUTTON_WIDTH, h)),
+                                    egui::Button::new("↑")
+                                        .min_size(egui::vec2(MOVE_BUTTON_WIDTH, h)),
                                 )
                                 .clicked()
                             {
@@ -1823,7 +1825,8 @@ fn render_string_list(
                             if ui
                                 .add_enabled(
                                     i + 1 < total,
-                                    egui::Button::new("↓").min_size(egui::vec2(MOVE_BUTTON_WIDTH, h)),
+                                    egui::Button::new("↓")
+                                        .min_size(egui::vec2(MOVE_BUTTON_WIDTH, h)),
                                 )
                                 .clicked()
                             {
@@ -2009,11 +2012,7 @@ fn render_key_value(
                     let key_w = item.text_width.unwrap_or(rest * KEY_SHARE);
                     let val_w = (rest - key_w).max(60.0);
 
-                    ui.add(
-                        TextEdit::singleline(k)
-                            .desired_width(key_w)
-                            .hint_text("键"),
-                    );
+                    ui.add(TextEdit::singleline(k).desired_width(key_w).hint_text("键"));
                     ui.label("=");
                     let mut te = TextEdit::singleline(v)
                         .desired_width(val_w)

@@ -372,11 +372,7 @@ pub fn run_validate(path: &Path) -> i32 {
 
 /// 见 [`lint_schema`]:`(该字段是否被写了, 字段名, 该字段生效的 type)`.
 /// 所有者可以是多个:比如 `path_kind` 既服务于单值 `path`,也服务于 `string_list` 的每一行.
-type TypeGatedField = (
-    fn(&ConfigItem) -> bool,
-    &'static str,
-    &'static [ConfigType],
-);
+type TypeGatedField = (fn(&ConfigItem) -> bool, &'static str, &'static [ConfigType]);
 
 const TYPE_GATED_FIELDS: &[TypeGatedField] = &[
     (|i| i.alpha.is_some(), "alpha", &[ConfigType::Color]),

@@ -4654,12 +4654,15 @@ fn string_list_value_from_output_must_be_string_array() {
 
 #[test]
 fn monospace_defaults_to_false_and_roundtrips() {
-    let raw = r#"{"configs":[{"key":"k","label":"K","type":"string","default":"","monospace":true}]}"#;
+    let raw =
+        r#"{"configs":[{"key":"k","label":"K","type":"string","default":"","monospace":true}]}"#;
     let schema = parse_schema(raw);
     assert!(schema.configs[0].monospace_enabled());
-    assert!(!parse_schema(r#"{"configs":[{"key":"k","label":"K","type":"string","default":""}]}"#)
-        .configs[0]
-        .monospace_enabled());
+    assert!(
+        !parse_schema(r#"{"configs":[{"key":"k","label":"K","type":"string","default":""}]}"#)
+            .configs[0]
+            .monospace_enabled()
+    );
 
     let json = serde_json::to_string(&schema.configs[0]).expect("serialize");
     let back: ConfigItem = serde_json::from_str(&json).expect("deserialize");
@@ -4705,10 +4708,7 @@ fn key_value_parses_and_keeps_key_order() {
 #[test]
 fn key_value_accepts_empty_object_and_empty_values() {
     assert_eq!(parse_schema(&key_value_raw("{}")).configs.len(), 1);
-    assert_eq!(
-        parse_schema(&key_value_raw(r#"{"A":""}"#)).configs.len(),
-        1
-    );
+    assert_eq!(parse_schema(&key_value_raw(r#"{"A":""}"#)).configs.len(), 1);
 }
 
 #[test]
@@ -4732,9 +4732,15 @@ fn key_value_rejects_non_object_and_non_string_values() {
 fn key_value_value_from_output_must_be_string_map() {
     use configen::schema::value_matches_item_type;
     let item = ConfigItem::new("k", "K", ConfigType::KeyValue, serde_json::json!({}));
-    assert!(value_matches_item_type(&serde_json::json!({"a": "1"}), &item));
+    assert!(value_matches_item_type(
+        &serde_json::json!({"a": "1"}),
+        &item
+    ));
     assert!(value_matches_item_type(&serde_json::json!({}), &item));
-    assert!(!value_matches_item_type(&serde_json::json!({"a": 1}), &item));
+    assert!(!value_matches_item_type(
+        &serde_json::json!({"a": 1}),
+        &item
+    ));
     assert!(!value_matches_item_type(&serde_json::json!(["a"]), &item));
 }
 
@@ -4769,9 +4775,8 @@ fn combo_works_without_any_suggestions() {
 #[test]
 fn combo_rejects_non_string_default() {
     for bad in ["1", "true", "[]", "{}", "null"] {
-        let raw = format!(
-            r#"{{"configs":[{{"key":"k","label":"K","type":"combo","default":{bad}}}]}}"#
-        );
+        let raw =
+            format!(r#"{{"configs":[{{"key":"k","label":"K","type":"combo","default":{bad}}}]}}"#);
         assert!(parse_schema(&raw).configs.is_empty(), "default={bad}");
     }
 }

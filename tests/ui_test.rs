@@ -3517,13 +3517,8 @@ fn string_list_without_path_kind_has_no_browse_button() {
 #[test]
 fn monospace_string_renders_without_changing_state() {
     for multiline in [false, true] {
-        let mut item = ConfigItem::new(
-            "tmpl",
-            "模板",
-            ConfigType::String,
-            json!("{\"a\": 1}"),
-        )
-        .with_monospace(true);
+        let mut item = ConfigItem::new("tmpl", "模板", ConfigType::String, json!("{\"a\": 1}"))
+            .with_monospace(true);
         if multiline {
             item = item.with_multiline_rows(4);
         }
@@ -3781,7 +3776,14 @@ fn string_list_up_button_swaps_with_the_row_above() {
         })
         .copied()
         .expect("应能定位到中间那一行");
-    click_at(&ctx, &mut state, &mut stack, &item, screen(), second.center());
+    click_at(
+        &ctx,
+        &mut state,
+        &mut stack,
+        &item,
+        screen(),
+        second.center(),
+    );
 
     assert_eq!(
         state.get("roots"),
@@ -3940,7 +3942,11 @@ fn key_value_survives_repeated_edit_undo_cycles() {
             },
         );
         assert!(apply_undo(&mut state, &mut stack), "每一轮都应能撤销");
-        assert_eq!(state.get("env"), Some(&original), "第 {ch} 轮撤销后应回到原值");
+        assert_eq!(
+            state.get("env"),
+            Some(&original),
+            "第 {ch} 轮撤销后应回到原值"
+        );
         // 再渲染一帧,确认缓冲已经跟 state 对齐(不然下一轮会基于脏缓冲继续).
         let _ = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
     }
@@ -3984,7 +3990,11 @@ fn make_combo_item() -> configen::schema::ConfigItem {
         ConfigType::Combo,
         json!("Asia/Shanghai"),
     )
-    .with_options(vec!["UTC".into(), "Asia/Tokyo".into(), "Europe/Berlin".into()])
+    .with_options(vec![
+        "UTC".into(),
+        "Asia/Tokyo".into(),
+        "Europe/Berlin".into(),
+    ])
 }
 
 #[test]
@@ -4002,12 +4012,7 @@ fn combo_paints_text_field_and_menu_button_inside_screen() {
     let mut stack = configen::state::UndoStack::new();
     let ctx = egui::Context::default();
     let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
-    assert_painted_inside_screen(
-        &out,
-        screen(),
-        &["时区", "Asia/Shanghai", "候选"],
-        "combo",
-    );
+    assert_painted_inside_screen(&out, screen(), &["时区", "Asia/Shanghai", "候选"], "combo");
 }
 
 /// 没有候选的 combo 退化成普通文本框:不该画出「候选」按钮.

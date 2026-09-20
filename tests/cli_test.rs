@@ -539,21 +539,37 @@ fn lint_reports_unknown_path_kind_on_string_list() {
     );
 }
 
-/// 厨房水槽示例必须零告警通过 `--validate`.
+/// `examples/` 下的每份 schema 都必须零告警通过 `--validate`.
 ///
-/// 这是覆盖面最广的一条:`examples/schema.example.{json,toml}` 用到了全部 11 种
-/// 字段类型和几乎所有修饰字段。任何一处「只对某类型生效的字段写错类型」
-/// (alpha / secret / monospace / path_kind / option_values)都会在这里炸出来 ——
-/// 而这类问题在 GUI 里完全看不出来。
+/// 这是覆盖面最广的一条:示例文件用到了全部 11 种字段类型和几乎所有修饰字段,
+/// 是别人照着抄的模板。任何一处「只对某类型生效的字段写错类型」都会在这里炸出来
+/// —— 而这类问题在 GUI 里完全看不出来(比如 alpha 写在 boolean 上,界面照常渲染,
+/// 只是那个 alpha 永远不生效)。
+///
+/// 遍历目录而不是写死清单:新增示例文件会自动纳入,不会漏。
 #[test]
-fn kitchen_sink_examples_pass_validate_cleanly() {
-    for path in [
-        "examples/schema.example.json",
-        "examples/schema.example.toml",
-    ] {
-        let raw = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("读取 {path} 失败:{e}"));
-        let r = lint_schema(&raw, Path::new(path));
-        assert!(r.errors.is_empty(), "{path} 有 error:{:?}", r.errors);
-        assert!(r.warnings.is_empty(), "{path} 有 warning:{:?}", r.warnings);
+fn every_example_schema_passes_validate_cleanly() {
+    let mut checked = 0;
+    let dir = std::path::Path::new("examples");
+    let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+        .expect("examples/ 目录必须存在")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            // manifest 不是 schema;只挑 schema* 开头的文件.
+            p.extension().is_some_and(|e| e == "toml" || e == "json") && name.starts_with("schema")
+        })
+        .collect();
+    paths.sort();
+
+    for path in paths {
+        let raw = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("读取 {} 失败:{e}", path.display()));
+        let r = lint_schema(&raw, &path);
+        let name = path.display();
+        assert!(r.errors.is_empty(), "{name} 有 error:{:?}", r.errors);
+        assert!(r.warnings.is_empty(), "{name} 有 warning:{:?}", r.warnings);
+        checked += 1;
     }
+    assert!(checked >= 5, "只检查到 {checked} 份示例,目录遍历可能失效了");
 }
