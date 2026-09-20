@@ -112,6 +112,162 @@ fn lint(raw: &str) -> LintReport {
     lint_schema(raw, Path::new("s.json"))
 }
 
+/// 同一份内容走 TOML 分派(格式由扩展名决定).
+fn lint_toml(raw: &str) -> LintReport {
+    lint_schema(raw, Path::new("s.toml"))
+}
+
+/// 「解析成功」不等于「这是 schema」.
+///
+/// `ConfigSchema` 每个字段都带 `#[serde(default)]`,于是**空文件 / 别人的 TOML /
+/// manifest / 顶层键全拼错的文档全都能解析成功**,然后下面每一条字段级检查都不触发 ——
+/// `--validate` 对着一个自己完全没看懂的文件说 `OK`,退出码 0.修之前实测这几类全是
+/// `OK`,包括空的 schema 文件(编辑器清空过 / 写了一半崩掉),那种情况下作者会以为
+/// 校验通过 = 文件没错.
+///
+/// 判据不是"列一份合法键清单来比" —— 那份清单本身就会过期(而且一定会抄错:
+/// `section_order` 是 `pub` 字段却是 `#[serde(skip)]` 的解析产物,照着字段列表抄
+/// 就会把它当合法键).键名是从 `ConfigSchema` 自己序列化出来的结果现取的.
+#[test]
+fn lint_rejects_documents_that_are_not_schemas() {
+    // (文件名, 内容)
+    let cases: &[(&str, &str, &str)] = &[
+        ("empty.toml", "", "没有任何顶层键"),
+        ("blank.toml", "\n\n# 只剩注释\n", "没有任何顶层键"),
+        ("empty.json", "{}", "没有任何顶层键"),
+        ("other.toml", "[foo]\nbar = 1\n", "一个都不会被读取"),
+        ("other.json", r#"{"foo": 1, "bar": 2}"#, "一个都不会被读取"),
+        ("typo.toml", "[widnow]\nwidth = 900\n", "widnow"),
+        ("typo.json", r#"{"widnow": {"width": 900}}"#, "widnow"),
+    ];
+    for (name, raw, expect) in cases {
+        let r = if name.ends_with(".toml") {
+            lint_toml(raw)
+        } else {
+            lint(raw)
+        };
+        assert!(
+            r.errors.iter().any(|e| e.contains(expect)),
+            "{name} 没看懂却不说:errors={:?} warnings={:?}",
+            r.errors,
+            r.warnings
+        );
+    }
+}
+
+/// 拿 manifest 去 `--validate` 是一句没有意义的命令 —— 现在会明说,而不是回答"通过".
+///
+/// `~/configen/manifest.toml` 就是这种文件:`--validate` 打到它身上,修之前输出
+/// `OK` + 退出码 0,而校验器实际上一个字段都没看懂(manifest 的顶层键
+/// `schemas` / `version` / `lock_edits` 一个都不在 `ConfigSchema` 里).
+#[test]
+fn lint_rejects_a_manifest_passed_as_a_schema() {
+    let toml = "version = 1\nlock_edits = false\n[[schemas]]\nid = \"a\"\nname = \"A\"\npath = \"./nope.json\"\n";
+    let json = r#"{"version":1,"schemas":[{"id":"a","name":"A","path":"./nope.json"}]}"#;
+    for (name, r) in [
+        ("manifest.toml", lint_toml(toml)),
+        ("manifest.json", lint(json)),
+    ] {
+        assert!(
+            r.errors.iter().any(|e| e.contains("manifest")),
+            "{name} 是 manifest,`--validate` 该直说:errors={:?}",
+            r.errors
+        );
+    }
+
+    // 对照组:`title` / `repaint_interval_ms` / `theme` 这些**两边都有**的键不能算数,
+    // 否则每份普通 schema 都会被误判成 manifest.
+    let shared = lint_toml("title = \"T\"\nrepaint_interval_ms = 500\ntheme = \"dark\"\n");
+    assert!(
+        shared.errors.is_empty(),
+        "顶层键都是 schema 自己的,被当成 manifest 了:{:?}",
+        shared.errors
+    );
+}
+
+/// 顶层键拼错一部分 → 报 warning,**但后面的检查照跑**(文件其余部分还是好的).
+///
+/// 与空文件 / 整块拼错的区别是刻意的:那两种"文件根本不是 schema",就地结束;
+/// 这种是"schema 里有一块没生效",和字符串枚举写错、字段写在错类型上同类 ——
+/// 都是 warning,退出码仍是 0.
+#[test]
+fn lint_warns_about_unknown_top_level_keys_without_giving_up() {
+    let r = lint_toml(
+        "[widnow]\nwidth = 900\n\n[[configs]]\nkey = \"a\"\nlabel = \"A\"\ntype = \"string\"\ndefault = \"x\"\nalign = \"centre\"\n",
+    );
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert!(
+        r.warnings.iter().any(|w| w.contains("widnow")),
+        "拼错的顶层键没人报:{:?}",
+        r.warnings
+    );
+    // 关键的一半:**文件其余部分的检查没有被这次提前返回吃掉**.
+    assert!(
+        r.warnings.iter().any(|w| w.contains("align")),
+        "报完顶层键就不管别的了,item 里的错值漏了:{:?}",
+        r.warnings
+    );
+}
+
+/// `section_order` 是解析产物(`#[serde(skip)]`),schema 作者写了也不生效.
+///
+/// 这条钉的是"键名清单从序列化结果现取"这个选择:`section_order` 确实是
+/// `ConfigSchema` 的 `pub` 字段,照字段列表手抄清单的话它会变成"合法键",
+/// 而实际上写了等于没写 —— 手抄清单在这里会**正好抄错**.
+#[test]
+fn section_order_is_not_an_authorable_key() {
+    let unknown = configen::schema::unknown_top_level_keys(
+        "section_order = [\"x\"]\n",
+        configen::io::ConfigenFormat::Toml,
+    );
+    assert_eq!(
+        unknown,
+        vec!["section_order".to_string()],
+        "`section_order` 是 `#[serde(skip)]` 的解析产物,不该被当成作者能写的键"
+    );
+}
+
+/// 反向:示例文件里用到的顶层键必须**一个都不算未知**.
+///
+/// 上面几条都是"该报的要报",这条是"不该报的不能报" —— 键名清单是从 struct
+/// 现取的,一旦序列化结果和反序列化接受的键名对不上(比如哪天给某个字段加了
+/// `skip_serializing_if`),普通 schema 会成片地变成"未知键",而那种误报比漏报
+/// 更容易被当成噪音忽略掉.
+#[test]
+fn known_top_level_keys_cover_every_key_the_examples_use() {
+    use configen::io::ConfigenFormat;
+    let mut checked: Vec<String> = Vec::new();
+    for path in example_schema_paths() {
+        let raw = std::fs::read_to_string(&path).expect("示例文件读得到");
+        let format = if path.extension().is_some_and(|e| e == "toml") {
+            ConfigenFormat::Toml
+        } else {
+            ConfigenFormat::Json
+        };
+        let keys = configen::schema::top_level_keys(&raw, format);
+        assert!(
+            !keys.is_empty(),
+            "{} 一个顶层键都没扫到 —— 扫描本身失效了",
+            path.display()
+        );
+        let unknown = configen::schema::unknown_top_level_keys(&raw, format);
+        assert!(
+            unknown.is_empty(),
+            "{} 里的顶层键 {unknown:?} 被判成未知,但示例文件是通过校验的",
+            path.display()
+        );
+        checked.extend(keys);
+    }
+    // 示例覆盖到的顶层键总数:太少说明这条守卫在空转.
+    checked.sort();
+    checked.dedup();
+    assert!(
+        checked.len() >= 10,
+        "示例只覆盖了 {} 个顶层键,这条守卫覆盖面太窄:{checked:?}",
+        checked.len()
+    );
+}
+
 #[test]
 fn valid_schema_has_no_errors() {
     let r = lint(r#"{"configs":[{"key":"a","label":"A","type":"boolean","default":true}]}"#);

@@ -117,7 +117,8 @@ Configen 把「找不到 schema」和「找到但读不出来」区别对待,UI 
 | `--output <路径>` | 覆盖 schema 里写的 output 路径,格式由扩展名决定 |
 | `--validate <路径>` | 只校验 schema,不开窗口 |
 
-`--validate` 的退出码:`0` 通过 / `1` schema 非法 / `2` 读不到文件.适合放进 CI:
+`--validate` 的退出码:`0` 通过 / `1` schema 非法(含「这根本不是 schema」)/ `2` 读不到文件.
+适合放进 CI:
 
 ```bash
 configen --validate my-schema.json || exit 1
@@ -125,6 +126,15 @@ configen --validate my-schema.json || exit 1
 
 它会报出运行时**会静默丢掉或改掉**的东西 —— 这些在 GUI 里都不会打扰你:
 
+- **传进来的文件根本不是 schema** —— 空文件(编辑器清空过 / 写了一半崩掉)、写着
+  别的工具配置的 TOML、`~/configen/manifest.toml` 这类 manifest,它们**全都能
+  「解析成功」**(`ConfigSchema` 每个字段都带 `#[serde(default)]`),然后一条检查都不
+  触发.修之前这几类一律报 `OK` + 退出码 0,其中空文件最危险:CI 一路绿灯,而 GUI 里
+  打开的是一份空表单.现在会直说「没有任何顶层键」/「这是 manifest 不是 schema」.
+- **顶层键拼错** —— `[widnow]` 这种:serde 对认不得的键默默忽略,整块都不生效.
+  只拼错一部分报 warning(退出码仍 0,文件其余部分照常校验);整份文件一个能识别的
+  键都没有则报 error.`section_order` 是解析产物、不进入 schema 文本,写了同样会被点名.
+<!-- -->
 - **非法配置项** —— 加载时被直接丢弃,合法项继续加载,界面上看不出少了什么.
 - **配置路径冲突** —— 整个 schema 会回退内置默认.
 - **写错的正则**(`pattern`)—— 该配置项被丢弃.

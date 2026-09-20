@@ -164,6 +164,16 @@ pub fn parse_schema_with_warnings(
             m.group_key, m.index, m.fields, source_path
         );
     }
+    // 同一类软警告的第三种:顶层键 schema **读都不会读**(`[widnow]` 这种整块拼错,
+    // 或写了 `section_order` 这种解析产物).serde 对未知键默默忽略,解析照样成功,
+    // 于是作者写的整块都不生效,而屏幕上什么都不会说.
+    let unknown_keys = unknown_top_level_keys(raw, format);
+    if !unknown_keys.is_empty() {
+        info!(
+            "schema 顶层键 {unknown_keys:?} 不会被读取 (path={source_path:?}); \
+             拼错的话这一整块都不生效"
+        );
+    }
     // 同一类软警告:`window.position` 写了不认识的字符串.同样是"解析成功但用户写的
     // 东西没生效",同样只打日志,`--validate` 走同一个扫描函数报给作者.
     if let Some(bad) = find_unknown_window_position(raw, format) {
@@ -487,6 +497,76 @@ pub fn find_unknown_reload_policy(raw: &str, format: crate::io::ConfigenFormat) 
         return None;
     }
     Some(s)
+}
+
+/// `ConfigSchema` **会读**的顶层键名.
+///
+/// 从 `ConfigSchema` 自己序列化出来的键现取,**不手抄一份**:手抄的那份一定会抄错 ——
+/// `section_order` 明明是 `ConfigSchema` 的一个 `pub` 字段,却是 `#[serde(skip)]` 的
+/// 解析产物(schema 作者写了也不生效),照着字段列表抄就会把它当成合法键放过去.
+/// 而序列化出来的键集合与反序列化接受的键集合是同一份 derive 产出的,天然一致.
+fn schema_top_level_keys() -> std::collections::BTreeSet<String> {
+    let v = serde_json::to_value(ConfigSchema::default())
+        .expect("ConfigSchema::default() 必须能序列化 —— 序列化坏了,这条检查也没意义了");
+    v.as_object()
+        .expect("ConfigSchema 序列化成 JSON object")
+        .keys()
+        .cloned()
+        .collect()
+}
+
+/// `Manifest` 读、而 `ConfigSchema` 不读的顶层键名(判"这是不是 manifest"用).
+pub fn manifest_only_top_level_keys() -> std::collections::BTreeSet<String> {
+    let v = serde_json::to_value(Manifest::default()).expect("Manifest::default() 必须能序列化");
+    let schema = schema_top_level_keys();
+    v.as_object()
+        .expect("Manifest 序列化成 JSON object")
+        .keys()
+        .filter(|k| !schema.contains(*k))
+        .cloned()
+        .collect()
+}
+
+/// 文档顶层的键名(按首次出现顺序).文档不是 map / 扫不动 → 空.
+pub fn top_level_keys(raw: &str, format: crate::io::ConfigenFormat) -> Vec<String> {
+    match format {
+        crate::io::ConfigenFormat::Json => serde_json::from_str::<serde_json::Value>(raw)
+            .ok()
+            .and_then(|v| v.as_object().map(|o| o.keys().cloned().collect()))
+            .unwrap_or_default(),
+        crate::io::ConfigenFormat::Toml => toml::from_str::<toml::Value>(raw)
+            .ok()
+            .and_then(|v| v.as_table().map(|t| t.keys().cloned().collect()))
+            .unwrap_or_default(),
+    }
+}
+
+/// 文档顶层写下、而 schema **读都不会读**的键.
+///
+/// 存在的理由:`ConfigSchema` 每个字段都是 `#[serde(default)]`,于是**空文件、
+/// 别人的 TOML、manifest、顶层键全拼错的文档全都能解析成功**,然后一条检查都不触发.
+/// serde 不认识某个键时不会说话,只有把文档的键和 schema 认得的键摆在一起才看得出来.
+///
+/// **只到顶层这一层**.item / group / window 内部的键拼错(`"lable"`)不在这里管 ——
+/// 那要逐层知道每个结构的字段集合,是另一件事.
+pub fn unknown_top_level_keys(raw: &str, format: crate::io::ConfigenFormat) -> Vec<String> {
+    let known = schema_top_level_keys();
+    top_level_keys(raw, format)
+        .into_iter()
+        .filter(|k| !known.contains(k))
+        .collect()
+}
+
+/// 这份文档更像 manifest 还是更像 schema.
+///
+/// 判据是"**出现了 `Manifest` 读而 `ConfigSchema` 不读的键**"(`version` /
+/// `schemas` / `lock_edits`)—— 两边共享的 `title` / `theme` 之流不算数,只写了个
+/// `title` 的 manifest 会被当成 schema,这是可接受的:那种文件两边读出来都不报错.
+pub fn looks_like_manifest(raw: &str, format: crate::io::ConfigenFormat) -> bool {
+    let only_manifest = manifest_only_top_level_keys();
+    top_level_keys(raw, format)
+        .iter()
+        .any(|k| only_manifest.contains(k))
 }
 
 /// 从**原始文本**里取一个嵌套的字符串字段.

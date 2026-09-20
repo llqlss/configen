@@ -61,6 +61,34 @@
 
 ### Fixed
 
+- **`--validate` 对着一个自己完全没看懂的文件说 `OK`**:`ConfigSchema` 每个字段都带
+  `#[serde(default)]`,于是**空文件、别人的 TOML、manifest、顶层键全拼错的文档全都
+  能「解析成功」**,然后下面每一条字段级检查都不触发 —— 校验器输出 `OK  <路径>`、
+  退出码 0.实测(修前):
+
+  ```
+  $ configen --validate ~/configen/manifest.toml   # 一个 schema 字段都没有
+  OK  /Users/example/configen/manifest.toml            # exit 0
+  $ configen --validate /tmp/empty.toml            # 空文件
+  OK  /tmp/empty.toml                              # exit 0
+  ```
+
+  对 CI 来说这是最坏的一种绿灯:流水线里那句 `configen --validate s.json || exit 1`
+  永远不会拦下任何东西 —— 包括 schema 被清空成 0 字节的那种.
+
+  现在开头的闸门分三种处置:**空文件 / 整份文件一个能识别的键都没有 → error(退出码 1)**,
+  「这是 manifest 不是 schema」也直说(那份文件该用 `--manifest` 启动检查);
+  **只拼错一部分 → warning(退出码仍 0,文件其余部分照常校验)** —— 那种属于「schema 里
+  有一块没生效」,与字符串枚举写错同类,不该让整份文件判死.
+
+  合法键清单**从 `ConfigSchema` 自己序列化出来的键名现取**,不手抄:手抄一定会抄错 ——
+  `section_order` 明明白白是 `ConfigSchema` 的 `pub` 字段,却是 `#[serde(skip)]` 的解析
+  产物(作者写了也不生效),照着字段列表抄就会把它当成合法键放过去.现取之后这一条
+  顺带被管住了:写 `section_order = [...]` 会被点名.
+
+  同一类软警告在解析路径上也补了一条 `info!`(与 `window.position` / `reload_policy`
+  那两条并列):GUI 不跑 `--validate`,日志是它那边唯一的痕迹.
+
 - **post_save 日志目录只增不减,攒了 4228 份**:每条失败命令都会往
   `~/.configen/logs/post_save/` 写一份完整 stderr/stdout,而失败是**会反复发生**的
   (断网、凭据过期、目标主机没起来)—— 一次自动保存就能写一份.README 原先写着
@@ -490,6 +518,19 @@
   (`as_str` / `motion_config` / `path_filter_exts`),还漏掉两个宏生成的
   (`preset_kind` / `width_strategy`)—— 补一张例外表加一张补充表,就是把这轮要消灭的
   "同一份事实写两份"原样搬进测试里,还得跟着改名走.字段级继续靠逐个字段的行为测试兜.
+
+- **`tests/cli_test.rs`**:「这文件到底是不是 schema」那一组五条 ——
+  空 / 只剩注释 / `{}` / 别人的 TOML / 别人的 JSON / 顶层键全拼错(TOML + JSON 各一份)
+  都必须报 error;manifest(TOML + JSON)要点名"这是 manifest",同时用
+  `title` + `theme` + `repaint_interval_ms` 做对照组(这些键 manifest 和 schema 都有,
+  不能算数,否则每份普通 schema 都会被误判);部分拼错报 warning **且后面的检查照跑**
+  (同一条测试里放一个 `align = "centre"`,少了任何一半都变红);`section_order` 写了
+  要被点名;示例文件里用到的顶层键必须**一个都不算未知**(反向守卫:清单从 struct 现取,
+  哪天序列化结果和反序列化接受的键名对不上,普通 schema 会成片变成"未知键").
+
+  六处变异验证:去掉空文件提前返回 / 去掉 manifest 识别 / 全未知也不报 error /
+  报完顶层键就收工 / 已知键里塞进 `section_order` / 已知键里漏掉 `output`,
+  对应那条各自变红.
 
 ### Removed
 

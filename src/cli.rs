@@ -494,10 +494,14 @@ pub struct LintReport {
 /// 目前**有意不报**的只剩两类,都是"没写的字段被填上默认值"而非"写了的被丢掉":
 /// command 级 `timeout_ms` 的兜底(DSL 侧另有 `validate_action_book` 把关),
 /// 以及 `post_save.enabled = false`(那是明确的"关掉").
+///
+/// 开头那道「这文件到底是不是 schema」的闸门是后加的,理由见那里:解析成功 ≠ 看懂了,
+/// 而下面每一条检查都只在**看懂了**的前提下才有意义.
 pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
     let mut report = LintReport::default();
 
-    let parsed: Result<ConfigSchema, String> = match crate::io::detect_format(path) {
+    let format = crate::io::detect_format(path);
+    let parsed: Result<ConfigSchema, String> = match format {
         ConfigenFormat::Toml => toml::from_str(raw).map_err(|e| e.to_string()),
         ConfigenFormat::Json => serde_json::from_str(raw).map_err(|e| e.to_string()),
     };
@@ -508,6 +512,48 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
             return report;
         }
     };
+
+    // 「解析成功」≠「这是 schema」.`ConfigSchema` 每个字段都有 `#[serde(default)]`,
+    // 于是**空文件 / 别人的 TOML / manifest / 顶层键全拼错的文档全都能解析成功**,
+    // 然后下面每一条检查都不触发 —— 校验器对着一个自己完全没看懂的文件说 OK.
+    // 实测这几种在修之前全是 `OK` + 退出码 0,其中 manifest 就是 `~/configen/` 下
+    // 那个文件:`--validate manifest.toml` 是一句没有意义的命令,而它回答"通过".
+    //
+    // 前两种情况在这里**就地结束**:文件都不是 schema 了,后面那些字段级检查报什么
+    // 都是噪音.
+    let keys = crate::schema::top_level_keys(raw, format);
+    if keys.is_empty() {
+        report
+            .errors
+            .push("文件里没有任何顶层键 —— 空文件不是 schema".to_string());
+        return report;
+    }
+    if crate::schema::looks_like_manifest(raw, format) {
+        report.errors.push(format!(
+            "这是 manifest 不是 schema(出现了 {});\
+             `--validate` 校验的是 schema 文件,manifest 请改用 `--manifest` 启动检查",
+            crate::schema::manifest_only_top_level_keys()
+                .iter()
+                .filter(|k| keys.contains(k))
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" / ")
+        ));
+        return report;
+    }
+    let unknown_keys = crate::schema::unknown_top_level_keys(raw, format);
+    if !unknown_keys.is_empty() {
+        if unknown_keys.len() == keys.len() {
+            report.errors.push(format!(
+                "顶层键 {unknown_keys:?} 一个都不会被读取 —— 这看着不像 Configen schema\
+                 (传错文件了?还是整块拼错了?)"
+            ));
+            return report;
+        }
+        report.warnings.push(format!(
+            "顶层键 {unknown_keys:?} 不会被读取 —— 拼错的话这一整块都不生效"
+        ));
+    }
 
     // 逐项检查统一走这一条循环.**不要再写第二个只跑 `schema.configs` 的循环** ——
     // 历史上 clamp 和 action 丢弃各自只跑了顶层,同一份字段定义放进 `groups[].items`
