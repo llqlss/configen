@@ -15,10 +15,11 @@ use crate::io::ConfigenFormat;
 use crate::schema::{
     ActionAlignKind, AlignKind, BoolWidget, ChoicesStyle, ConfigItem, ConfigSchema, ConfigType,
     DEFAULT_POST_SAVE_TIMEOUT_MS, DividerStyleKind, Emphasis, MANIFEST_VERSION,
-    MAX_AUTO_SAVE_INTERVAL_MS, MAX_POST_SAVE_TIMEOUT_MS, Manifest, NumberFormat, NumberWidget,
-    OutputConfig, OutputFormat, PathKind, PostSaveConfig, PresetKind, ReloadPolicy, SaveMode,
-    THEMES, WidthStrategy, validate_action_book, validate_actions, validate_config_paths,
-    validate_item, validate_output, validate_post_save, validate_repaint_interval, validate_window,
+    MAX_AUTO_SAVE_INTERVAL_MS, MAX_POST_SAVE_TIMEOUT_MS, MIN_TEXT_CONTRAST, Manifest, NumberFormat,
+    NumberWidget, OutputConfig, OutputFormat, PathKind, PostSaveConfig, PresetKind, ReloadPolicy,
+    SaveMode, THEMES, WidthStrategy, contrast_ratio, validate_action_book, validate_actions,
+    validate_config_paths, validate_item, validate_output, validate_post_save,
+    validate_repaint_interval, validate_window,
 };
 // `spacing` 没有 `pub use` 到 schema 顶层(其余子模块都有),所以只能走全路径.
 use crate::schema::spacing::SpacingScale;
@@ -1067,28 +1068,6 @@ pub fn color_field_names() -> Vec<&'static str> {
 /// 去卡会把 egui 自己 `weak_text_color` 那种正常配色也报出来 —— 一条总会误报的
 /// 检查等于没有检查。3 刚好把"和背景糊在一起"这档挑出来:实测 egui 深色主题的
 /// `text_color`(#8C8C8C)对面板 #1B1B1B 是 5.3:1,而示例里那个 #333333 是 1.4:1.
-const MIN_TEXT_CONTRAST: f32 = 3.0;
-
-/// WCAG 相对亮度.
-fn relative_luminance(c: egui::Color32) -> f32 {
-    fn channel(v: u8) -> f32 {
-        let v = v as f32 / 255.0;
-        if v <= 0.03928 {
-            v / 12.92
-        } else {
-            ((v + 0.055) / 1.055).powf(2.4)
-        }
-    }
-    0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
-}
-
-/// WCAG 对比度,1.0(同色)~ 21.0(纯黑对纯白).
-fn contrast_ratio(a: egui::Color32, b: egui::Color32) -> f32 {
-    let (la, lb) = (relative_luminance(a), relative_luminance(b));
-    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
-    (hi + 0.05) / (lo + 0.05)
-}
-
 /// 主题名 → 它的面板底色.两个主题都查,是因为 **manifest 顶层的 `theme` 会覆盖
 /// schema 自己的 `theme`**(见 `ConfigSchema::theme` 的文档)—— 作者按浅色挑的颜色,
 /// 用户一个全局深色主题就能让它整片看不见.
