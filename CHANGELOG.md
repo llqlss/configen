@@ -5,6 +5,40 @@
 
 ## [Unreleased]
 
+> 本节新增 `date` 字段类型(**MINOR**)。既有 schema 无需任何改动。
+
+### Added
+
+- **`type: "date"` —— 日期字段,日历弹窗选择**。此前要填日期只能用 `string` 手敲,敲成什么格式全凭自觉;现在落盘恒为 ISO `YYYY-MM-DD`,不随系统区域设置变:
+
+  ```json
+  { "key": "license_expires_at", "label": "许可证到期日",
+    "type": "date", "default": "2027-12-31" }
+  ```
+
+  控件用 `egui_extras` 的 `DatePickerButton`(年 / 月 / 日三个下拉 + 六档翻页 + 周数列 + 周末标红),不是手写的日历网格 —— 见下文「为什么用 egui_extras」。
+
+- **解析两道关:格式 + 真实日历**。格式关用的是「往返逐字相等」判据,而不是「能解析就算」。这不是洁癖:`27-12-31` 用宽容解析会被读成**公元 27 年**,然后原样写回成 `0027-12-31` —— 打开一下程序就把用户的配置文件改了。往返判据让这类输入直接判非法。日历关拦 `2027-02-30` / `2027-13-01` 这类格式对但不存在的日期。
+
+- `src/schema/format.rs` 新增 `parse_date` / `format_date`;`ValidationError::InvalidDateDefault` 与 `matches_type` / `validate_item` 的 `Date` 分支;`cli.rs` 的 `type_name` 分支;`default_schema` 与两个示例 schema 各加一条 `license_expires_at`。
+
+- 新增依赖:`egui_extras`(只开 `datepicker` feature)与 `jiff`。
+
+### 为什么用 egui_extras 而不是手写
+
+我一开始 grep 了本地的 `egui-0.35.0/src/`,没找到日期控件,于是断定 egui 没有,开始手写日历网格。**这个结论是错的,而且错得很有代表性**:官方 demo 在独立的 `egui_demo_lib` crate 里,本地 Cargo 缓存根本没有它,所以「本地 grep 不到」推导不出「上游没有」。查 egui 的 UI 选型应当先看官方 demo 仓库,再退回 registry 源码。
+
+### 测试
+
+- `parse_date_tests` 4 条:往返相等、容忍首尾空白、只认 `YYYY-MM-DD`(拒 `2027/12/31` / `20271231` / `2027-1-5`)、拒不存在的日期。其中「往返相等」这条是测试**自己发现**的 —— 最初只写「能解析就算」,测试里 `27-12-31` 被接受并写成 `0027-12-31`,才暴露出宽容解析的写回危害。
+- `schema_test` 5 条:`default` 必须是合法日期、拒非字符串 `default`、存量值必须**能解析**而不只是「是字符串」、示例 schema 里 `date` 项存在且 JSON / TOML 等价。
+- `ui_test` 5 条:纯展示不弄脏 state、存值画在屏内、渲染成 ISO 而不是区域格式、存值不可解析时回退 `default`、纯展示不产生可撤销操作。
+
+### 文档
+
+- README 新增「日期控件」小节:两道关的对照表、回退规则、`--validate` 的真实报错样例、以及「存量值非法时在**加载期**就被替换成 `default`,auto 模式下这次替换会落盘」。
+- `docs/style-guide.md` §38 速查表加 `date` 行;§18 的 `type` 取值表补全为 12 种(此前漏了 `key_value` / `combo`)。
+
 ## [0.13.0] - 2026-09-20
 
 > 本节是**首次真实窗口视觉验收**的产物(**MINOR**)。此前所有验证都是 headless 几何断言,这一轮把 app 真的跑起来截图看,立刻发现两个测试完全没覆盖的显示缺陷。既有 schema 无需任何改动。

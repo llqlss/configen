@@ -20,7 +20,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 - [Schema 示例](#schema-示例) — 复制可改的最小例子
 - [顶层字段](#顶层字段) — `title` / `window` / `output` / `theme` / `ui` 等
 - [配置项 key 的点号路径(嵌套 JSON)](#配置项-key-的点号路径嵌套-json) — `server.host` → 嵌套对象
-- [配置项](#配置项) — 11 种字段类型:基本类型 / `color` / `path` / `multi_enum` / `string_list` / `key_value` / `combo`
+- [配置项](#配置项) — 12 种字段类型:基本类型 / `color` / `path` / `multi_enum` / `string_list` / `key_value` / `combo` / `date`
 - [全局字体配置](#全局字体配置) — `font.family` 链 / `face` 精确选择
 - [UI 样式定制](#ui-样式定制) — 重点提示 / 卡片 / 色条 / 分割线
 - [统一 Action 表 (`[actions.*]`)](#统一-action-表-actions) — 触发时机 / 条件 / 重试 / 占位符 (**新写法**)
@@ -58,7 +58,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 
 ## 功能
 
-- 支持 11 种字段类型:`boolean` / `string_enum` / `integer` / `number` / `string` / `color` / `path` / `multi_enum` / `string_list` / `key_value` / `combo`,外加 `secret` 掩码输入与 `monospace` 等宽显示.
+- 支持 12 种字段类型:`boolean` / `string_enum` / `integer` / `number` / `string` / `color` / `path` / `multi_enum` / `string_list` / `key_value` / `combo` / `date`,外加 `secret` 掩码输入与 `monospace` 等宽显示.
 - 支持 auto 实时保存和 manual 手动 Apply 两种保存模式.
 - 支持撤销 / 重做/单字段重置和全部重置.
 - 支持亮色 / 暗色主题/自定义窗口尺寸/字段字号和字段颜色.
@@ -648,6 +648,7 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 | `string_list` | string array | 每行一个输入框 + 删除 / 添加 | 无(元素不受约束,空列表与空条目都合法) |
 | `key_value` | JSON object | 每行一对 `[键] = [值]` + 删除 / 添加 | 键与值都必须是字符串;键不能为空或重复 |
 | `combo` | string | 文本框 + 「候选」下拉 | 无;`options` 只是建议,不做校验 |
+| `date` | string | 日期按钮 + 日历弹窗 | 必须是 `YYYY-MM-DD` 且是真实存在的日期(见下) |
 
 单个配置项的字段类型/范围/enum 等非法 → 丢弃该项,其他合法项继续加载.
 但点号路径层面的冲突(完整路径重复、叶子与对象冲突、空路径段)会直接判整个 schema 非法,回退内置默认并弹告警;详见上文「路径冲突校验」.
@@ -873,6 +874,67 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 > `multi_enum` **不支持** `option_values`:落盘是数组,再逐项映射成 scalar、读回时
 > 还得反查,收益不抵复杂度。写在 `multi_enum` 上会被 `--validate` 报出来
 > (同理,`option_values` 用在 `string_enum` 以外的类型上现在也会告警)。
+
+### 日期控件 (`type: "date"`)
+
+左侧是一个日期按钮(显示当前值),点击展开日历:年 / 月 / 日三个下拉、六档翻页
+(`<<<` `<<` `<` `>` `>>` `>>>`)、周数列、周末标红,底部 Cancel / Save:
+
+```json
+{
+  "key": "license_expires_at",
+  "label": "许可证到期日",
+  "type": "date",
+  "default": "2027-12-31"
+}
+```
+
+落盘恒为 ISO `YYYY-MM-DD` 字符串,**不随系统区域设置变**(不会因为你把系统切成
+美式就写成 `12/31/2027`):
+
+```json
+{ "license_expires_at": "2027-12-31" }
+```
+
+**解析是严格的**,过两道关:
+
+| 关 | 接受 | 拒绝 |
+|---|---|---|
+| 格式 | 恰好 `YYYY-MM-DD` | `2027/12/31`、`20271231`、`27-12-31`、`2027-1-5` |
+| 日历 | `2027-12-31`、`2028-02-29` | `2027-02-30`、`2027-13-01`、`2027-00-10` |
+
+第一关用的是「往返逐字相等」判据,而不是「能解析就算」——这不是洁癖:`27-12-31`
+用宽容解析会被读成**公元 27 年**,然后原样写回成 `0027-12-31`,也就是打开一下
+程序就把用户的配置文件改了。往返判据让这类输入直接判非法,宁可不认。
+
+**存量值不是合法日期时**,在**加载期**就被丢掉,该项回退到 `default` —— 和其他
+所有类型走的是同一条路径(`state::from_schema_with_overrides` 用
+`value_matches_item_type` 逐项过滤),所以 state 里永远不会存着一个非法日期:
+
+```
+输出文件里的值            控件显示
+"2027-12-31"      →    2027-12-31(原值)
+"2027/12/31"      →    default
+"2027-02-30"      →    default
+42(数字)          →    default
+```
+
+auto 模式下这次回退会**落盘**:打开程序就等于把非法值修正成了 `default`。想先
+确认再改,用 `--validate` 或手动模式。
+
+`--validate` 只校验 schema 定义(`default` 必须是合法日期),**不读 output**:
+
+```
+$ configen --validate s.json
+error: 配置项 "license_expires_at":type: "date" 的 default "2027/12/31" 不是合法日期(需要 YYYY-MM-DD,且该日期真实存在)
+s.json 校验失败:1 项错误
+$ echo $?
+1
+```
+
+`date` 用不上 `options` / `option_values` —— 日历本身就是候选集合,再叠一层枚举
+没有意义。写在它上面 `--validate` 会告警并忽略(`options` 在非枚举类型上一直是
+静默忽略的,`option_values` 则有专门告警)。
 
 ### 字号和颜色
 

@@ -666,6 +666,20 @@ options = ["UTC", "Asia/Shanghai", "Asia/Tokyo", "Europe/Berlin"]
 description = "候选只是建议:可以下拉挑,也可以直接敲一个不在列表里的时区."
 placeholder = "America/New_York"
 
+# ---- 2.24 license_expires_at :date 日期选择 ------------------------------------
+# 演示 type = "date":点开是年 / 月下拉 + 日历网格(egui_extras::DatePickerButton).
+#   * default 与落盘值都是 "YYYY-MM-DD" 字符串,不是序列化后的日期对象 ——
+#     schema 与 output 都是给人读的文本,字符串自解释,git diff 也干净
+#   * 解析**严格**:只认 YYYY-MM-DD。`2027/01/01`、`27-1-1`、带时间的都不接受,
+#     免得 schema 里写的格式和 output 里落的格式长得不一样
+#   * 日期合法性由日历判定:`2027-02-30` 会被 --validate 拒绝
+[[configs]]
+key = "license_expires_at"
+label = "许可证到期日"
+type = "date"
+default = "2027-12-31"
+description = "落盘为 YYYY-MM-DD;合法日期由日历判定,写不出 2 月 30 日."
+
 # =============================================================================
 # 3. 顶层 groups[]
 # =============================================================================

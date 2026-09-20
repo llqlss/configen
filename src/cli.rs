@@ -415,5 +415,6 @@ fn type_name(ty: ConfigType) -> &'static str {
         ConfigType::StringList => "string_list",
         ConfigType::KeyValue => "key_value",
         ConfigType::Combo => "combo",
+        ConfigType::Date => "date",
     }
 }

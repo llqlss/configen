@@ -17,6 +17,15 @@ authors = ["llq <llq@abc.com>"]
 [dependencies]
 eframe = "0.35"
 egui = "0.35"
+# egui 的一方姊妹 crate(与 egui 同属 emilk/egui workspace).
+# 只开 datepicker:`type: "date"` 用官方 DatePickerButton,而不是自己糊一个日历网格.
+# 该 feature 会带进 jiff —— 代价换来的是一方维护的年/月下拉、周末高亮与键盘支持.
+egui_extras = { version = "0.35", default-features = false, features = ["datepicker"] }
+# 日期类型.虽然 egui_extras 的 datepicker 会把它带进来,但 `schema::parse_date` 的
+# 返回值就是 `jiff::civil::Date`,它出现在我们的公开 API 里 —— 这种依赖必须显式声明,
+# 否则 egui_extras 哪天换掉 jiff,我们就断在一个自己没写过的依赖上.
+# tz-system:`today()` 要按系统时区取当天(取不到时 jiff 自己回退 UTC,不报错).
+jiff = { version = "0.2", features = ["std", "tz-system"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.150", features = ["preserve_order"] }
 rfd = "0.17"
