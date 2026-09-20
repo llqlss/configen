@@ -543,6 +543,32 @@ description = "本字段用 preset=\"accented\" 一行快速获得「浅色卡�
 divider_style = "thick"      # 上方分隔线:粗实线
 divider_color = "#E69500"
 
+# ---- 2.16 theme.accent :color 控件 ------------------------------------------
+# 演示 type = "color":左侧色块按钮(点击展开完整取色器)+ 右侧 hex 输入框,
+# 两者写同一个值.输入框接受 #RRGGBB / #RGB / 颜色名,失焦后规范化成 #RRGGBB.
+#   * text_width :hex 输入框宽度(像素);不写则用控件默认值
+[[configs]]
+key = "theme.accent"
+label = "主题强调色"
+type = "color"
+default = "#4A90E2"
+description = "点色块展开取色器,也可以直接在右边粘贴 #RRGGBB."
+text_width = 90.0
+
+# ---- 2.17 theme.overlay :color 控件 + alpha --------------------------------
+# alpha = true → 取色器多一个透明度滑块,落盘值写成 #RRGGBBAA(8 位).
+# 不写 alpha(或写 false)→ 只编辑 RGB,落盘恒为 6 位,不会因用户拖过滑块就变形状.
+#   注意:egui 的取色器内部按预乘 alpha 存储,alpha 接近 0 时 RGB 精度会损失;
+#         需要"颜色随机透明度"又要 RGB 稳定时,拆成两个字段更稳妥.
+[[configs]]
+key = "theme.overlay"
+label = "遮罩色(含透明度)"
+type = "color"
+default = "#00000080"
+alpha = true
+description = "alpha = true → 取色器带透明度滑块,落盘写成 #RRGGBBAA."
+text_width = 100.0
+
 # =============================================================================
 # 3. 顶层 groups[]
 # =============================================================================

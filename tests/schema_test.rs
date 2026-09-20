@@ -7,7 +7,7 @@ fn default_schema_is_valid() {
     // 新样式字段(prefix/suffix color/size、description color/size、
     // divider_style/color/width、actions_align、accented preset).
     let s = default_schema();
-    assert_eq!(s.configs.len(), 16);
+    assert_eq!(s.configs.len(), 18);
     for item in &s.configs {
         assert!(validate_item(item).is_ok(), "项 {:?} 校验失败", item.key);
     }
@@ -188,6 +188,7 @@ fn reject_number_with_string_default() {
         placeholder: None,
         pattern: None,
         choices_style: None,
+        alpha: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -249,6 +250,7 @@ fn accept_number_finite() {
         placeholder: None,
         pattern: None,
         choices_style: None,
+        alpha: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -431,6 +433,7 @@ fn empty_key_returns_empty_key_error() {
         placeholder: None,
         pattern: None,
         choices_style: None,
+        alpha: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -493,6 +496,7 @@ fn type_mismatch_returns_error() {
         placeholder: None,
         pattern: None,
         choices_style: None,
+        alpha: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -558,6 +562,7 @@ fn string_enum_missing_options_errors() {
         placeholder: None,
         pattern: None,
         choices_style: None,
+        alpha: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -623,6 +628,7 @@ fn string_enum_duplicate_options_errors() {
         placeholder: None,
         pattern: None,
         choices_style: None,
+        alpha: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -685,6 +691,7 @@ fn string_enum_default_not_in_options_errors() {
         placeholder: None,
         pattern: None,
         choices_style: None,
+        alpha: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -933,6 +940,7 @@ fn boolean_default_false_is_distinct_from_missing() {
         placeholder: None,
         pattern: None,
         choices_style: None,
+        alpha: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -4258,4 +4266,89 @@ fn section_order_empty_returns_none() {
     let raw = r#"{"title": "Empty"}"#;
     let (schema, _warn) = parse_schema_with_warnings(raw, None);
     assert!(schema.section_order.is_none());
+}
+
+// =============================================================================
+// type: "color" 控件
+// =============================================================================
+
+fn parse_color_item(extra: &str) -> ConfigItem {
+    let raw = format!(
+        r##"{{"configs":[{{"key":"accent","label":"强调色","type":"color","default":"#4A90E2"{extra}}}]}}"##
+    );
+    parse_schema(&raw).configs.remove(0)
+}
+
+#[test]
+fn color_item_is_parsed_with_alpha_off_by_default() {
+    let item = parse_color_item("");
+    assert_eq!(item.r#type, ConfigType::Color);
+    assert!(
+        !item.color_alpha_enabled(),
+        "未写 alpha 时必须是 false —— 否则存量 schema 的落盘值会从 6 位变 8 位"
+    );
+}
+
+#[test]
+fn color_item_reads_alpha_flag() {
+    assert!(parse_color_item(r#","alpha":true"#).color_alpha_enabled());
+    assert!(!parse_color_item(r#","alpha":false"#).color_alpha_enabled());
+}
+
+#[test]
+fn color_default_is_preserved_verbatim_not_normalized() {
+    // default 原样进 state:只有用户真的动了控件才落盘规范化值.
+    // 加载期改写会让"打开一次程序,output 就被重写一遍".
+    let named_raw = r##"{"configs":[
+        {"key":"accent","label":"强调色","type":"color","default":"red"}
+    ]}"##;
+    let named = &parse_schema(named_raw).configs[0];
+    assert_eq!(
+        named.effective_default_value(),
+        serde_json::json!("red"),
+        "颜色名不该在加载期被改写成 #DC5050"
+    );
+}
+
+#[test]
+fn color_default_accepts_hex_and_named_forms() {
+    for good in ["#4A90E2", "abc", "#abc", "red", "#4A90E280"] {
+        let item = ConfigItem::new("k", "K", ConfigType::Color, serde_json::json!(good));
+        assert!(validate_item(&item).is_ok(), "{good} 是合法颜色,不该被拒");
+    }
+}
+
+#[test]
+fn color_default_rejects_unparseable_value() {
+    for bad in ["#4A90E", "紫红色", "", "not-a-color"] {
+        let item = ConfigItem::new("k", "K", ConfigType::Color, serde_json::json!(bad));
+        assert_eq!(
+            validate_item(&item),
+            Err(ValidationError::InvalidColorDefault {
+                value: serde_json::json!(bad).to_string()
+            }),
+            "{bad} 不是合法颜色,必须报 InvalidColorDefault"
+        );
+    }
+}
+
+#[test]
+fn color_default_rejects_non_string() {
+    // default 写成数字时必须报错:render_color 只读 as_str,数字会静默退化成黑色.
+    let item = ConfigItem::new("k", "K", ConfigType::Color, serde_json::json!(255));
+    assert!(matches!(
+        validate_item(&item),
+        Err(ValidationError::InvalidColorDefault { .. })
+    ));
+}
+
+#[test]
+fn color_item_survives_schema_roundtrip() {
+    // alpha 字段必须能序列化回去,否则 --validate / manifest 往返会丢配置.
+    let item =
+        ConfigItem::new("k", "K", ConfigType::Color, serde_json::json!("#4A90E2")).with_alpha(true);
+    let json = serde_json::to_string(&item).expect("serialize");
+    let back: ConfigItem = serde_json::from_str(&json).expect("deserialize");
+    assert!(back.color_alpha_enabled());
+    assert_eq!(back.r#type, ConfigType::Color);
 }

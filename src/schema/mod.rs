@@ -137,6 +137,9 @@ pub enum ConfigType {
     Number,
     Integer,
     String,
+    /// 颜色值.`default` 是颜色字符串(hex 或颜色名),落盘为规范化后的 `#RRGGBB`.
+    /// 设 `alpha = true` 后落盘为 `#RRGGBBAA`.
+    Color,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -331,6 +334,13 @@ pub struct ConfigItem {
     pub pattern: Option<String>,
     #[serde(default)]
     pub choices_style: Option<String>,
+    /// `type: "color"` 专用:是否让取色器显示 alpha 滑块,并把落盘值写成
+    /// `#RRGGBBAA`.缺省 `false` → 只编辑 RGB,落盘 `#RRGGBB`.
+    ///
+    /// 落盘位数由本字段决定,而不是"看用户有没有动过 alpha" —— 否则同一个
+    /// schema 会写出两种形状的值,下游解析要同时兼容.
+    #[serde(default)]
+    pub alpha: Option<bool>,
     #[serde(default)]
     pub multiline_label: bool,
 
@@ -1303,6 +1313,25 @@ pub fn default_schema() -> ConfigSchema {
             )
             .with_divider_style("thick")
             .with_divider_color("#E69500"),
+            // 演示 color 控件:色块按钮 + hex 输入框共写一个值.
+            ConfigItem::new(
+                "theme.accent",
+                "主题强调色",
+                ConfigType::Color,
+                serde_json::json!("#4A90E2"),
+            )
+            .with_description("点色块展开取色器,也可以直接在右边粘贴 #RRGGBB.")
+            .with_text_width(90.0),
+            // 演示 alpha = true:取色器多一个透明度滑块,落盘值多两位.
+            ConfigItem::new(
+                "theme.overlay",
+                "遮罩色(含透明度)",
+                ConfigType::Color,
+                serde_json::json!("#00000080"),
+            )
+            .with_alpha(true)
+            .with_description("alpha = true → 取色器带透明度滑块,落盘写成 #RRGGBBAA.")
+            .with_text_width(100.0),
         ],
             groups: Some(vec![
                 ConfigGroup::new(

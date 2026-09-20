@@ -524,6 +524,7 @@ fn text_width_negative_is_rejected() {
         placeholder: None,
         pattern: None,
         choices_style: None,
+        alpha: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -639,6 +640,7 @@ fn multiline_rows_implicitly_enables_multiline() {
         placeholder: None,
         pattern: None,
         choices_style: None,
+        alpha: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -706,6 +708,7 @@ fn multiline_rows_none_means_singleline() {
         placeholder: None,
         pattern: None,
         choices_style: None,
+        alpha: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -2884,4 +2887,79 @@ mod resolved_view_cache_tests {
             "ItemResolvedView::for_item 比分散调用慢太多 — cached_ns={cached_ns}, baseline_ns={baseline_ns}"
         );
     }
+}
+
+// =============================================================================
+// type: "color" 控件
+// =============================================================================
+
+fn make_color_item(default: &str, alpha: bool) -> configen::schema::ConfigItem {
+    let item = ConfigItem::new("accent", "强调色", ConfigType::Color, json!(default));
+    if alpha { item.with_alpha(true) } else { item }
+}
+
+fn render_item_twice(item: &configen::schema::ConfigItem) -> (AppState, egui::Context) {
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    ctx.set_fonts(egui::FontDefinitions::empty());
+    for _ in 0..2 {
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            configen::ui::render_item(ui, &mut state, &mut stack, item, None, None);
+        });
+    }
+    (state, ctx)
+}
+
+#[test]
+fn render_color_does_not_dirty_state_on_pure_display() {
+    // 开一次程序就白写一次盘,是 color 控件最容易犯的错:
+    // 色块控件与文本框共写一个值,任一方每帧把对方的结果判成"变了"就会死循环.
+    let item = make_color_item("#4A90E2", false);
+    let (state, _ctx) = render_item_twice(&item);
+    assert!(!state.is_dirty(), "只渲染不改值,不该把 state 标脏");
+    assert_eq!(state.get("accent"), Some(&json!("#4A90E2")));
+}
+
+#[test]
+fn render_color_keeps_named_default_verbatim() {
+    // "red" 显示成 #DC5050,但没有交互就不得改写存量值 ——
+    // 否则用户 schema 里的 `default: "red"` 会在打开后被悄悄换成 hex.
+    let item = make_color_item("red", false);
+    let (state, _ctx) = render_item_twice(&item);
+    assert!(!state.is_dirty());
+    assert_eq!(state.get("accent"), Some(&json!("red")));
+}
+
+#[test]
+fn render_color_with_alpha_off_normalizes_eight_digit_default_once() {
+    // alpha 关掉 + 存量是 8 位 hex:首帧归一化掉 alpha 是预期行为,
+    // 但必须**只写一次** —— 第二帧就该稳定,否则是每帧重写.
+    let item = make_color_item("#4A90E280", false);
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    ctx.set_fonts(egui::FontDefinitions::empty());
+
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+    });
+    let after_first = state.get("accent").cloned();
+
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+    });
+    assert_eq!(
+        state.get("accent").cloned(),
+        after_first,
+        "第二帧不该再改值(否则每帧都在写盘)"
+    );
+}
+
+#[test]
+fn render_color_with_alpha_keeps_eight_digit_value_untouched() {
+    let item = make_color_item("#4A90E280", true);
+    let (state, _ctx) = render_item_twice(&item);
+    assert!(!state.is_dirty(), "alpha 开启时 8 位值是稳定态,不该被改写");
+    assert_eq!(state.get("accent"), Some(&json!("#4A90E280")));
 }

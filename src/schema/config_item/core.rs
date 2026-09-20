@@ -66,6 +66,7 @@ impl ConfigItem {
             placeholder: None,
             pattern: None,
             choices_style: None,
+            alpha: None,
             multiline_label: false,
             description_color: None,
             description_size: None,
@@ -210,6 +211,11 @@ impl ConfigItem {
     /// 设置 string_enum 控件样式 (radio/segmented/dropdown).
     pub fn with_choices_style(mut self, value: impl Into<String>) -> Self {
         self.choices_style = Some(value.into());
+        self
+    }
+    /// 设置 `type: "color"` 是否启用 alpha 通道(落盘 `#RRGGBBAA`).
+    pub fn with_alpha(mut self, value: bool) -> Self {
+        self.alpha = Some(value);
         self
     }
 

@@ -128,6 +128,7 @@ configen --validate my-schema.json || exit 1
 - **配置路径冲突** —— 整个 schema 会回退内置默认.
 - **写错的正则**(`pattern`)—— 该配置项被丢弃.
 - **group 顶层用了只对字段生效的字段** —— serde 静默忽略,写了等于没写.
+- **`alpha` 写在非 `color` 类型上** —— 只有 `color` 的渲染路径会读它,其余类型上写了等于没写.
 - **actions 条目被丢弃**(空 label / 空命令)—— 按钮照常渲染,但永远不跑.
 - **越界的 `window` / `repaint_interval_ms`** —— 会被静默回退默认.
 
@@ -603,9 +604,57 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 | `integer` | integer | DragValue | 必须可表示为 i64 |
 | `number` | finite number | DragValue | 不接受 NaN / Infinity |
 | `string` | string | TextEdit | 可配置宽度和多行行数 |
+| `color` | string | 色块按钮 + hex 输入框 | 必须是可解析的颜色(见下) |
 
 单个配置项的字段类型/范围/enum 等非法 → 丢弃该项,其他合法项继续加载.
 但点号路径层面的冲突(完整路径重复、叶子与对象冲突、空路径段)会直接判整个 schema 非法,回退内置默认并弹告警;详见上文「路径冲突校验」.
+
+### 颜色控件 (`type: "color"`)
+
+左侧是色块按钮(点击展开完整取色器),右侧是 hex 输入框 —— 两者写同一个值:
+
+```json
+{
+  "key": "theme.accent",
+  "label": "主题强调色",
+  "type": "color",
+  "default": "#4A90E2"
+}
+```
+
+`default` 接受与样式字段的 `color` 相同的写法:`#RRGGBB` / `#RGB` / 不带 `#` 的 hex,以及
+`red` / `green` / `blue` / `yellow` / `orange` / `purple` / `gray` / `black` / `white`.
+写法不合法 → 该项被丢弃,`--validate` 会直接报出来.
+
+**落盘值与编辑值的关系**:
+
+- 打开程序不会改写存量值。`default: "red"` 就一直落盘 `"red"`,
+  只有用户真的动了控件才写成规范化后的 `"#DC5050"`。
+  这与 TOML 的「schema-managed 范围外不动」是同一条原则。
+- hex 输入框接受 `#abc` 这类简写,失焦后显示规范化成 `#AABBCC`,
+  让用户看到真正会落盘的字面量。
+
+**透明度 `alpha`**:默认 `false`,只编辑 RGB,落盘恒为 6 位 `#RRGGBB`。
+设 `true` 后取色器多一个透明度滑块,落盘为 8 位 `#RRGGBBAA`:
+
+```json
+{
+  "key": "theme.overlay",
+  "label": "遮罩色",
+  "type": "color",
+  "default": "#00000080",
+  "alpha": true
+}
+```
+
+位数由 `alpha` 决定,而不是「看用户有没有拖过滑块」—— 否则同一个 schema 会写出两种形状的值,
+下游解析要同时兼容。
+
+> **注意**:egui 的取色器内部按预乘 alpha 存储,alpha 接近 0 时 u8 精度不足以还原 RGB
+> (例如 `#4990C801` 往返后会变成 `#0000FF01`)。需要「颜色固定 + 透明度可变」时,
+> 拆成两个字段比放在一个 8 位 hex 里更稳妥。
+
+`alpha` 写在非 `color` 类型上不会生效,`--validate` 会告警。
 
 ### 字号和颜色
 

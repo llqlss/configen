@@ -43,6 +43,10 @@ pub enum ValidationError {
     InvalidStep { step: f64 },
     #[error("pattern 不是合法正则表达式:{detail}")]
     InvalidPattern { detail: String },
+    #[error(
+        "type: \"color\" 的 default {value} 不是合法颜色(可用 #RGB / #RRGGBB / #RRGGBBAA 或颜色名)"
+    )]
+    InvalidColorDefault { value: String },
 }
 
 /// 配置路径结构冲突(整个 schema 加载失败,不是单项丢弃).
@@ -213,6 +217,20 @@ pub fn validate_item(item: &ConfigItem) -> Result<(), ValidationError> {
     }
     match item.r#type {
         ConfigType::StringEnum => validate_string_enum(item),
+        // color 单独报错:`TypeMismatch { ty: Color }` 的文案是
+        // "期望的值类型不对",对着一串写错的 hex 等于没说.
+        ConfigType::Color => {
+            let ok = item
+                .default
+                .as_str()
+                .is_some_and(|s| crate::schema::format::parse_color_rgba(s).is_some());
+            if !ok {
+                return Err(ValidationError::InvalidColorDefault {
+                    value: item.default.to_string(),
+                });
+            }
+            Ok(())
+        }
         ConfigType::Boolean | ConfigType::Number | ConfigType::Integer | ConfigType::String => {
             if !matches_type(&item.default, item.r#type, item.options.as_deref()) {
                 return Err(ValidationError::TypeMismatch { ty: item.r#type });
@@ -336,6 +354,9 @@ fn matches_type(value: &serde_json::Value, ty: ConfigType, options: Option<&[Str
             .as_i64()
             .or_else(|| n.as_u64().and_then(|u| i64::try_from(u).ok()))
             .is_some(),
+        // color 的 default 是颜色字符串,必须真能解析出颜色 ——
+        // 否则控件会静默显示成兜底色,用户以为 schema 生效了.
+        (ConfigType::Color, String(s)) => crate::schema::format::parse_color_rgba(s).is_some(),
         _ => false,
     }
 }

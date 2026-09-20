@@ -272,6 +272,23 @@
       "description": "本字段用 preset=\"accented\" 一行快速获得「浅色卡片 + 左侧重点色条」效果.",
       "divider_style": "thick",
       "divider_color": "#E69500"
+    },
+    {
+      "key": "theme.accent",
+      "label": "主题强调色",
+      "type": "color",
+      "default": "#4A90E2",
+      "description": "点色块展开取色器,也可以直接在右边粘贴 #RRGGBB.",
+      "text_width": 90.0
+    },
+    {
+      "key": "theme.overlay",
+      "label": "遮罩色(含透明度)",
+      "type": "color",
+      "default": "#00000080",
+      "alpha": true,
+      "description": "alpha = true → 取色器带透明度滑块,落盘写成 #RRGGBBAA.",
+      "text_width": 100.0
     }
   ],
   "groups": [

@@ -87,6 +87,13 @@ impl ConfigItem {
         }
     }
 
+    /// `type: "color"` 是否启用 alpha 通道. 缺省 / `None` → false.
+    ///
+    /// 决定两件事:取色器是否显示 alpha 滑块、落盘写 `#RRGGBB` 还是 `#RRGGBBAA`.
+    pub fn color_alpha_enabled(&self) -> bool {
+        self.alpha.unwrap_or(false)
+    }
+
     /// 暴露 `option_values` 字段供外部模块读取;缺省返回 None.
     pub fn option_values_map(
         &self,

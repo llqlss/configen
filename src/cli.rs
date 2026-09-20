@@ -296,6 +296,17 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
         ));
     }
 
+    // `alpha` 只被 `type: "color"` 的渲染路径读取.写在别的类型上 serde 照样收下,
+    // 于是作者以为开了透明度,实际什么都没发生.
+    for item in schema.all_items() {
+        if item.alpha.is_some() && item.r#type != crate::schema::ConfigType::Color {
+            report.warnings.push(format!(
+                "配置项 {:?} 写了 alpha,但它只对 type: \"color\" 生效 —— 会被忽略",
+                item.key
+            ));
+        }
+    }
+
     report
 }
 

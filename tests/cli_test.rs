@@ -332,3 +332,44 @@ fn explicit_schema_flag_forces_legacy_mode() {
         "session 的 source 应指向 --schema 给的文件"
     );
 }
+
+/// `alpha` 只被 `type: "color"` 的渲染路径读取.写在 boolean 上 serde 照样收下,
+/// 于是作者以为开了透明度,实际什么都没发生 —— 正是 `--validate` 该报的那一类.
+#[test]
+fn lint_reports_alpha_on_non_color_item() {
+    let r = lint(
+        r##"{"configs":[{"key":"a","label":"A","type":"boolean","default":true,"alpha":true}]}"##,
+    );
+    assert!(r.errors.is_empty(), "schema 本身是合法的:{:?}", r.errors);
+    assert!(
+        r.warnings.iter().any(|w| w.contains("alpha")),
+        "写了却不生效的 alpha 要报出来:{:?}",
+        r.warnings
+    );
+}
+
+/// 对照组:color 类型上的 alpha 是正常用法,不该被误报.
+#[test]
+fn lint_does_not_flag_alpha_on_color_item() {
+    let r = lint(
+        r##"{"configs":[{"key":"a","label":"A","type":"color","default":"#00000080","alpha":true}]}"##,
+    );
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert!(
+        !r.warnings.iter().any(|w| w.contains("alpha")),
+        "color 上合法的 alpha 被误报:{:?}",
+        r.warnings
+    );
+}
+
+/// 非法颜色 default 必须让 `--validate` 退出码非 0 ——
+/// 否则作者在 CI 里看不到,只能等打开 GUI 才发现控件显示的是兜底色.
+#[test]
+fn lint_reports_invalid_color_default_as_error() {
+    let r = lint(r##"{"configs":[{"key":"a","label":"A","type":"color","default":"#4A90E"}]}"##);
+    assert!(
+        r.errors.iter().any(|e| e.contains("color")),
+        "{:?}",
+        r.errors
+    );
+}

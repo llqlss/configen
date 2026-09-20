@@ -5,8 +5,8 @@ use egui::{
 use serde_json::Value;
 
 use crate::schema::{
-    AlignKind, ConfigGroup, ConfigItem, ConfigType, ItemResolvedStyle, WidthStrategy, parse_color,
-    resolve_group_style,
+    AlignKind, ConfigGroup, ConfigItem, ConfigType, ItemResolvedStyle, WidthStrategy,
+    format_color_hex, parse_color, parse_color_rgba, resolve_group_style,
 };
 use crate::state::{AppState, UndoStack};
 
@@ -356,6 +356,9 @@ fn render_item_body(
         }
         ConfigType::String => {
             render_string(ui, state, undo_stack, item, label_color_fallback, Some(v))
+        }
+        ConfigType::Color => {
+            render_color(ui, state, undo_stack, item, label_color_fallback, Some(v))
         }
     }
 
@@ -1383,6 +1386,93 @@ fn render_string(
         state.set_with_undo(undo_stack, &item.key, Value::String(s));
     }
     attach_reset_menu(&resp, state, undo_stack, item);
+}
+
+/// `type: "color"` 的渲染:色块按钮(点击展开完整取色器) + hex 文本框.
+///
+/// 两个控件写同一个值,所以每条渲染路径都必须先把当前值归一化再做变更检测,
+/// 否则会互相把对方刚写的值判成"变了".
+fn render_color(
+    ui: &mut Ui,
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    item: &ConfigItem,
+    label_color_fallback: Option<egui::Color32>,
+    view: Option<&crate::schema::ItemResolvedView>,
+) {
+    let alpha = item.color_alpha_enabled();
+    let stored = state
+        .get(&item.key)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| item.default.as_str().unwrap_or("").to_string());
+    let mut rgba = parse_color_rgba(&stored).unwrap_or([0, 0, 0, 255]);
+    // 归一化:`alpha = false` 的字段就算存量值是 8 位 hex,也按不透明比较.
+    // 否则首帧 `rgba != before` 恒为真,开一次程序就白写一次盘.
+    if !alpha {
+        rgba[3] = 255;
+    }
+    let before = rgba;
+
+    labelled_with_key(ui, item, label_color_fallback, view);
+
+    // 文本缓冲放 egui 临时内存:用户敲 `#4A9` 这种半截 hex 时解析必然失败,
+    // 若每帧都从 state 重算,输入框会被重置回旧值,一个字都敲不进去.
+    let buf_id = ui.id().with(("configen_color_text", item.key.as_str()));
+    let mut buf: String = ui.data_mut(|d| {
+        d.get_temp_mut_or_insert_with(buf_id, || format_color_hex(rgba, alpha))
+            .clone()
+    });
+    let prev_buf = buf.clone();
+
+    ui.horizontal(|ui| {
+        // 只在 `changed()` 时读回取色器的值.
+        //
+        // Color32 内部是**预乘 alpha**,低 alpha 下 u8 精度不足以还原 RGB
+        // (实测 `[73,90,200,1]` 往返成 `[0,0,255,1]`).无条件读回会让
+        // "打开一次程序"就把用户的半透明颜色改掉,而用户什么都没碰.
+        let swatch_resp = if alpha {
+            let mut c = egui::Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);
+            let resp = ui.color_edit_button_srgba(&mut c);
+            if resp.changed() {
+                rgba = c.to_srgba_unmultiplied();
+            }
+            resp
+        } else {
+            let mut rgb = [rgba[0], rgba[1], rgba[2]];
+            let resp = ui.color_edit_button_srgb(&mut rgb);
+            if resp.changed() {
+                rgba[0] = rgb[0];
+                rgba[1] = rgb[1];
+                rgba[2] = rgb[2];
+            }
+            resp
+        };
+        attach_reset_menu(&swatch_resp, state, undo_stack, item);
+
+        // 8 位 hex 才需要 ~88px;关掉 alpha 时 6 位就够,窄一点不挤走后面的 actions 按钮.
+        let desired_width = item.text_width.unwrap_or(if alpha { 88.0 } else { 68.0 });
+        let text_resp = ui.add(TextEdit::singleline(&mut buf).desired_width(desired_width));
+        if buf != prev_buf
+            && let Some(parsed) = parse_color_rgba(&buf)
+        {
+            rgba = parsed;
+        }
+        // 失焦后把缓冲规范化(`#abc` → `#AABBCC`),让用户看到真正会落盘的字面量.
+        if !text_resp.has_focus() {
+            buf = format_color_hex(rgba, alpha);
+        }
+        attach_reset_menu(&text_resp, state, undo_stack, item);
+    });
+
+    ui.data_mut(|d| d.insert_temp(buf_id, buf));
+    if rgba != before {
+        state.set_with_undo(
+            undo_stack,
+            &item.key,
+            Value::String(format_color_hex(rgba, alpha)),
+        );
+    }
 }
 
 #[cfg(test)]
