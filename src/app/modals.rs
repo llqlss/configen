@@ -645,10 +645,10 @@ pub fn render_lint_window(app: &mut ConfigApp, ctx: &egui::Context) {
                     // 错误在前、警告在后:报告自己已经按文件里的位置排好序了
                     // (见 `cli::sort_by_line`),这里不再重排.
                     for e in &report.errors {
-                        ui.colored_label(err, format!("错误:{e}"));
+                        ui.colored_label(err, format!("错误: {e}"));
                     }
                     for w in &report.warnings {
-                        ui.label(format!("警告:{w}"));
+                        ui.label(format!("警告: {w}"));
                     }
                 });
         });
