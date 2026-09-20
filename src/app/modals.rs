@@ -543,14 +543,7 @@ mod tests {
     fn the_schema_warning_window_paints_all_three_parts() {
         use crate::app::test_support::{paint_two_frames, shows};
 
-        let mut app = lint_window_tests::app_with(crate::io::SchemaSource::Builtin);
-        let target = app.sessions.get_mut("s").expect("上面刚插进去的");
-        target.schema_load_warning = Some(crate::schema::SchemaLoadWarning {
-            kind: SchemaLoadWarningKind::NotFound,
-            path: None,
-            detail: "三个候选目录里都没有 schema.json".to_string(),
-        });
-
+        let mut app = schema_warning_app();
         let (texts, _) = paint_two_frames(|ctx| render_schema_warning(&mut app, ctx));
 
         assert!(
@@ -564,6 +557,74 @@ mod tests {
         assert!(
             shows(&texts, "在上面列出的任一目录放一个 schema.json"),
             "底部指引没画出来 —— 用户不知道下一步做什么:{texts:?}"
+        );
+    }
+
+    /// 弹窗里挂着 `NotFound` 告警的 app.
+    fn schema_warning_app() -> ConfigApp {
+        let mut app = lint_window_tests::app_with(crate::io::SchemaSource::Builtin);
+        let target = app.sessions.get_mut("s").expect("上面刚插进去的");
+        target.schema_load_warning = Some(crate::schema::SchemaLoadWarning {
+            kind: SchemaLoadWarningKind::NotFound,
+            path: None,
+            detail: "三个候选目录里都没有 schema.json".to_string(),
+        });
+        app
+    }
+
+    /// 点 OK 之后告警**真的被清掉**,下次启动不再弹.
+    ///
+    /// `dismiss` 那条支路是"弹窗能不能关掉"的全部实现:按钮画出来、点了没反应的话,
+    /// 这个弹窗会一直压在界面上挡住所有操作 —— 而纯文本断言完全看不出来(OK 那两个字
+    /// 照样画着).
+    ///
+    /// 点击注入走的是 `tests/ui_test.rs` 里那套:`PointerMoved` + 按下 + 抬起,
+    /// 三件事在同一帧里.坐标从**上一帧画出来的 OK 文字外接矩形**取,不写死 ——
+    /// 窗口宽度随文案变,写死的坐标下文案一改就点到别处去了.
+    #[test]
+    fn clicking_ok_dismisses_the_schema_warning() {
+        use crate::app::test_support::{center_of_label, rendered_text_rects};
+
+        let ctx = egui::Context::default();
+        let mut app = schema_warning_app();
+        let input = |t: f64, events: Vec<egui::Event>| egui::RawInput {
+            time: Some(t),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1200.0, 900.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let paint = |app: &mut ConfigApp, ui: &mut egui::Ui| render_schema_warning(app, ui.ctx());
+
+        // 两帧:第一帧量尺寸,第二帧才把内容摆进去.
+        let _ = ctx.run_ui(input(1.0, vec![]), |ui| paint(&mut app, ui));
+        let out = ctx.run_ui(input(1.1, vec![]), |ui| paint(&mut app, ui));
+        let at = center_of_label(&rendered_text_rects(&out.shapes), "OK")
+            .expect("上一帧里没找到 OK 按钮 —— 没法点它");
+
+        let btn = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let _ = ctx.run_ui(
+            input(
+                1.2,
+                vec![egui::Event::PointerMoved(at), btn(true), btn(false)],
+            ),
+            |ui| paint(&mut app, ui),
+        );
+
+        assert!(
+            app.sessions
+                .get("s")
+                .expect("session 还在")
+                .schema_load_warning
+                .is_none(),
+            "点了 OK 告警没被清掉 —— 这个弹窗关不掉了"
         );
     }
 

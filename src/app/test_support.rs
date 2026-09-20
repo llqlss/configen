@@ -55,6 +55,41 @@ pub(crate) fn top_of(tops: &[(String, f32)], needle: &str) -> Option<f32> {
         .reduce(f32::min)
 }
 
+/// 把一次渲染产出的所有文本连同**外接矩形**抽出来.
+///
+/// 要往某个控件上注入点击时,光知道文字内容不够 —— 得知道它的坐标.
+/// [`rendered_text_tops`] 只给 y,横向位置拿不到.
+///
+/// 递归方式必须与 [`rendered_texts`] 一致,理由见文件头.
+pub(crate) fn rendered_text_rects(
+    shapes: &[egui::epaint::ClippedShape],
+) -> Vec<(String, egui::Rect)> {
+    fn collect(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+        match shape {
+            egui::Shape::Text(t) => out.push((
+                t.galley.text().to_owned(),
+                egui::Rect::from_min_size(t.pos, t.galley.size()),
+            )),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    shapes.iter().for_each(|c| collect(&c.shape, &mut out));
+    out
+}
+
+/// 文字等于 `label` 的那个控件的中心点 —— 想点它,点这儿.没有则 `None`.
+///
+/// 用**全等**而不是子串:按子串找 "OK",第一个命中的可能是 "OK 但……" 之类的邻行,
+/// 点下去位置就错了.按钮标签是短而确定的,全等更稳.
+pub(crate) fn center_of_label(rects: &[(String, egui::Rect)], label: &str) -> Option<egui::Pos2> {
+    rects
+        .iter()
+        .find(|(t, _)| t == label)
+        .map(|(_, r)| r.center())
+}
+
 /// 画布尺寸.取一个够大的值,免得窗口被屏幕边缘裁到 —— 裁过之后量出来的外框是假的.
 const CANVAS: [f32; 2] = [1200.0, 900.0];
 
