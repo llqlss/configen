@@ -23,7 +23,6 @@
     "style": "normal",
     "weight": 400,
     "default_size": 14.0,
-    "default_color": "#333333",
     "face": "Regular"
   },
   "ui": {
@@ -115,7 +114,7 @@
       "label": "最大连接数",
       "type": "integer",
       "default": 100,
-      "color": "green",
+      "color": "#228B22",
       "emphasis": "weak",
       "preset": "minimal",
       "align": "right",
@@ -128,7 +127,7 @@
       "label": "超时(秒)",
       "type": "number",
       "default": 30.5,
-      "color": "orange",
+      "color": "#C86E00",
       "format": "duration_seconds",
       "description": "number 字段 + duration_seconds 格式;UI 旁显示 \"30s\" 这种人类可读 hint."
     },
@@ -182,13 +181,13 @@
       "max": 1073741824,
       "step": 33554432,
       "prefix": "[实验]",
-      "prefix_color": "#E69500",
+      "prefix_color": "#B87400",
       "prefix_size": 11.0,
       "suffix": "(重启生效)",
       "suffix_color": "#888888",
       "suffix_size": 11.0,
       "description": "较大的缓存能减少 I/O,但会占用更多内存;建议 32-256 MB.",
-      "description_color": "#336699",
+      "description_color": "#4A7FB5",
       "description_size": 11.0,
       "divider": "above",
       "divider_style": "solid",
@@ -218,13 +217,13 @@
       "label": "跳过缓存(实验)",
       "type": "boolean",
       "default": false,
-      "accent": "#E69500",
+      "accent": "#B87400",
       "accent_position": "top",
       "accent_width": 2.0,
       "preset": "card",
       "background": "#FFFFFF",
       "hover_background": "#FFF4E0",
-      "hover_border_color": "#E69500",
+      "hover_border_color": "#B87400",
       "border_width": 1.0,
       "border_color": "#E0E0E0",
       "description": "鼠标悬停时整个字段从白色变为暖黄色,边框同步切换为强调色;色条在顶部,色条宽度 2px."
@@ -236,18 +235,18 @@
       "default": "json",
       "options": ["json", "yaml", "toml", "msgpack"],
       "prefix": "[!]",
-      "prefix_color": "#E69500",
+      "prefix_color": "#B87400",
       "prefix_size": 11.0,
       "suffix": "(实验)",
       "suffix_color": "#888888",
       "suffix_size": 11.0,
       "description": "切换后下次保存生效.可在 description / prefix / suffix 上独立设置颜色和字号.",
-      "description_color": "#336699",
+      "description_color": "#4A7FB5",
       "description_size": 11.0,
       "actions_align": "left",
       "divider_style": "dashed",
       "divider_width": 1.0,
-      "divider_color": "#E69500",
+      "divider_color": "#B87400",
       "actions": [
         {
           "label": "reset",
@@ -271,10 +270,10 @@
       "type": "boolean",
       "default": true,
       "preset": "accented",
-      "accent": "#E69500",
+      "accent": "#B87400",
       "description": "本字段用 preset=\"accented\" 一行快速获得「浅色卡片 + 左侧重点色条」效果.",
       "divider_style": "thick",
-      "divider_color": "#E69500"
+      "divider_color": "#B87400"
     },
     {
       "key": "theme.accent",
@@ -383,7 +382,7 @@
           "label": "服务器端口",
           "type": "integer",
           "default": 8080,
-          "accent": "#E69500"
+          "accent": "#B87400"
         }
       ]
     },

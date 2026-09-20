@@ -116,14 +116,18 @@ reload_policy = "on_change"  # 监听外部修改 → UI 弹"output 被外部修
 #   * style         : "normal" / "italic" / "oblique"
 #   * weight        : CSS font-weight 数字 (100-900),常规正文用 400
 #   * default_size  : 默认字号(pt);可在 ConfigItem 上用 size 单独覆盖
-#   * default_color : 默认文字色;ConfigItem.color / accent 单独覆盖
+#   * default_color : 默认文字色;ConfigItem.color / accent 单独覆盖.
+#                     **故意不写** —— 原因见本节末尾的说明.
 #   * face          : 一些平台 (Linux fontconfig) 需要的额外 hint;macOS / Windows 可忽略
 [font]
 family = "PingFang SC, Helvetica Neue, Helvetica, Arial, sans-serif"
 style = "normal"
 weight = 400
 default_size = 14.0
-default_color = "#333333"
+# 这里原先写死了 default_color = "#333333".那是按浅色面板挑的:一旦用户在自己的
+# manifest 里写 theme = "dark",这个 #333333 对深色面板 #1B1B1B 只有 1.4:1 的
+# 对比度,整份配置的文字会糊成一片(manifest 顶层的 theme 优先于本文件的 theme).
+# 不写就跟着主题走,两个主题下都读得清.真要写死文字色,请同时钉死 theme.
 face = "Regular"
 
 # UI 配置项:按需隐藏某些默认控件(给高级用户做极简面板).
@@ -330,7 +334,7 @@ key = "max_connections"
 label = "最大连接数"
 type = "integer"
 default = 100
-color = "green"
+color = "#228B22"
 emphasis = "weak"   # 字号系数 0.92(强调"次要"信息)
 preset = "minimal"  # 无背景 / 无边框,仅文字(适合次要参数)
 align = "right"     # 整行右对齐(仪表盘 / 数值列常用)
@@ -347,7 +351,7 @@ key = "timeout_secs"
 label = "超时(秒)"
 type = "number"
 default = 30.5
-color = "orange"
+color = "#C86E00"
 format = "duration_seconds"  # 秒数视为时长 → "30s" / "1m30s" 形式
 description = "number 字段 + duration_seconds 格式;UI 旁显示 \"30s\" 这种人类可读 hint."
 
@@ -427,13 +431,13 @@ min = 33554432                                 # 32 MiB
 max = 1073741824                               # 1 GiB
 step = 33554432                                # 32 MiB
 prefix = "[实验]"                              # label 前的装饰文字
-prefix_color = "#E69500"                       # prefix 文字颜色
+prefix_color = "#B87400"                       # prefix 文字颜色
 prefix_size = 11.0                             # prefix 字号
 suffix = "(重启生效)"                          # label 后的装饰文字
 suffix_color = "#888888"                       # suffix 文字颜色
 suffix_size = 11.0                             # suffix 字号
 description = "较大的缓存能减少 I/O,但会占用更多内存;建议 32-256 MB."
-description_color = "#336699"                  # description 文字颜色
+description_color = "#4A7FB5"                  # description 文字颜色
 description_size = 11.0                        # description 字号
 divider = "above"                              # 字段上方画分隔线
 divider_style = "solid"                        # 分隔线样式:实线
@@ -476,13 +480,13 @@ key = "experimental.bypass_cache"
 label = "跳过缓存(实验)"
 type = "boolean"
 default = false
-accent = "#E69500"                   # 色条颜色
+accent = "#B87400"                   # 色条颜色
 accent_position = "top"              # 色条位置:顶部(非默认的左侧)
 accent_width = 2.0                   # 色条像素宽度(顶部窄一些更协调)
 preset = "card"                      # 卡片样式
 background = "#FFFFFF"               # 静态背景
 hover_background = "#FFF4E0"         # 悬停背景(暖黄)
-hover_border_color = "#E69500"       # 悬停边框色(与 accent 同色)
+hover_border_color = "#B87400"       # 悬停边框色(与 accent 同色)
 border_width = 1.0                   # 静态边框像素宽度
 border_color = "#E0E0E0"             # 静态边框色
 description = "鼠标悬停时整个字段从白色变为暖黄色,边框同步切换为强调色;色条在顶部,色条宽度 2px."
@@ -504,18 +508,18 @@ type = "string_enum"
 default = "json"
 options = ["json", "yaml", "toml", "msgpack"]  # 候选值(此处 4 个,segmented 控件容纳得下)
 prefix = "[!]"
-prefix_color = "#E69500"
+prefix_color = "#B87400"
 prefix_size = 11.0
 suffix = "(实验)"
 suffix_color = "#888888"
 suffix_size = 11.0
 description = "切换后下次保存生效.可在 description / prefix / suffix 上独立设置颜色和字号."
-description_color = "#336699"
+description_color = "#4A7FB5"
 description_size = 11.0
 actions_align = "left"        # 按钮放在字段左侧(默认右侧)
 divider_style = "dashed"      # 上方分隔线:虚线
 divider_width = 1.0
-divider_color = "#E69500"
+divider_color = "#B87400"
 
 # actions 数组(可多个按钮).此处演示:reset 命令 + confirm 二次确认.
 [[configs.actions]]
@@ -543,10 +547,10 @@ label = "重点字段示例(accented preset)"
 type = "boolean"
 default = true
 preset = "accented"          # 一行式"卡片 + 左侧色条"
-accent = "#E69500"           # 色条颜色
+accent = "#B87400"           # 色条颜色
 description = "本字段用 preset=\"accented\" 一行快速获得「浅色卡片 + 左侧重点色条」效果."
 divider_style = "thick"      # 上方分隔线:粗实线
-divider_color = "#E69500"
+divider_color = "#B87400"
 
 # ---- 2.16 theme.accent :color 控件 ------------------------------------------
 # 演示 type = "color":左侧色块按钮(点击展开完整取色器)+ 右侧 hex 输入框,
@@ -751,7 +755,7 @@ key = "server.port"
 label = "服务器端口"
 type = "integer"
 default = 8080
-accent = "#E69500"        # 左侧色条强调"端口"是高频改动项
+accent = "#B87400"        # 左侧色条强调"端口"是高频改动项
 
 # ---- 3.2 tls :TLS 安全选项 --------------------------------------------------
 # 演示:default_open = false(初始折叠)+ 红色 accent(标识"安全敏感")+

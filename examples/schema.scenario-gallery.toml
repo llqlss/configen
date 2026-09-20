@@ -72,7 +72,6 @@ reload_policy = "on_change"
 [font]
 family = "PingFang SC, Helvetica Neue, sans-serif"
 default_size = 14.0
-default_color = "#222222"
 
 [ui]
 hide_menu_bar = true
@@ -311,7 +310,7 @@ default = 8080
 min = 1
 max = 65535
 step = 1
-accent = "#E69500"
+accent = "#B87400"
 description = "常用开发端口:3000 / 5173 / 8080 / 8000."
 
 [[groups.items]]

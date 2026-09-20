@@ -56,12 +56,14 @@ path = "~/.config/configen/style-gallery.json"
 create_parents = true
 
 [font]
-# 5 个字段全部演示,涵盖 workspace 级字体覆盖的所有维度:
+# 7 个字段全部演示,涵盖 workspace 级字体覆盖的所有维度:
 #   * family        — 字体回退链(逗号分隔).某些平台没有 PingFang SC 时回退到 Helvetica Neue.
 #   * style         — normal / italic / oblique(底层走 egui TextStyle).
 #   * weight        — 100..=900,直接映射到 OpenType 字重表.700 = Bold,300 = Light.
 #   * default_size  — 默认字号(单位 pt).覆盖 egui 默认的 14.0.
 #   * default_color — 默认前景色;CSS-style 颜色字符串,hex/rgb/named 都可.
+#                     **演示"不写"**:写死一个按浅色面板挑的值(比如 #222222),
+#                     用户把 manifest 换成深色主题后文字会糊在面板上.不写 = 跟主题走.
 #   * face          — 部分字体(Tatsu / Cormorant 等)用 face 名选择 OpenType 子面
 #                    (例:"Bold Italic").缺省 "Regular".
 #   * path          — 本地 .ttf / .otf 路径.显式指定时绕开系统字体回退链,
@@ -70,7 +72,6 @@ family = "PingFang SC, Helvetica Neue, sans-serif"
 style = "normal"
 weight = 700
 default_size = 14.0
-default_color = "#222222"
 face = "Bold Italic"
 path = "/System/Library/Fonts/Supplemental/Verdana.ttf"
 
@@ -138,7 +139,7 @@ label = "accented"
 type = "boolean"
 default = true
 preset = "accented"
-accent = "#E69500"
+accent = "#B87400"
 
 [[groups.items]]
 key = "preset.pill"
@@ -281,7 +282,7 @@ type = "boolean"
 default = false
 divider = "above"
 divider_style = "thick"
-divider_color = "#E69500"
+divider_color = "#B87400"
 
 [[groups.items]]
 key = "divider.double"
@@ -336,7 +337,7 @@ background = "#FFFFFF"
 border_color = "#E0E0E0"
 border_width = 1.0
 hover_background = "#FFF4E0"
-hover_border_color = "#E69500"
+hover_border_color = "#B87400"
 
 [[groups.items]]
 key = "hover.strong"
@@ -344,7 +345,7 @@ label = "强烈 hover 反馈"
 type = "boolean"
 default = false
 preset = "card"
-background = "#F8F8F8"
+background = "#F0F0F0"  # 不要写成 #F8F8F8 —— 那正是浅色主题的面板底色,卡片会看不出来
 hover_background = "#FFE4B5"
 hover_border_color = "#FF8C00"
 border_width = 1.0
@@ -398,7 +399,7 @@ label = "实验性功能"
 type = "boolean"
 default = false
 description = "蓝色小字描述;视觉上明显弱于 label."
-description_color = "#336699"
+description_color = "#4A7FB5"
 description_size = 11.0
 
 [[groups.items]]
@@ -407,7 +408,7 @@ label = "全独立配色"
 type = "string"
 default = ""
 prefix = "[!]"
-prefix_color = "#E69500"
+prefix_color = "#B87400"
 prefix_size = 11.0
 suffix = "(实验)"
 suffix_color = "#888888"

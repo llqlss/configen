@@ -982,7 +982,207 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
         }
     }
 
+    // 颜色:解析不了 / 在另一个主题下与面板糊在一起.
+    report.warnings.extend(color_warnings(&schema));
+
     report
+}
+
+/// 会被 `parse_color_rgba` 解析的字段:(取值, 字段名, 是否当**文字**用).
+///
+/// 两条检查的力度不一样,分界线就是 `as_text`:
+///
+/// - **文字**要能读,门口槛(见 [`MIN_TEXT_CONTRAST`]);
+/// - **装饰**(色条/边框/分隔线/背景)可以是刻意的低对比 —— `divider_color = "#E0E0E0"`
+///   配浅色面板正是画细线的手法,拿文字的尺子去量它只会满屏假警告。这里只在
+///   **跟面板一模一样**时报一句:那个颜色等于没写。
+type ColorField = (
+    fn(&crate::schema::ConfigItem) -> Option<&str>,
+    &'static str,
+    bool,
+);
+const COLOR_FIELDS: &[ColorField] = &[
+    (|i| i.color.as_deref(), "color", true),
+    (
+        |i| i.description_color.as_deref(),
+        "description_color",
+        true,
+    ),
+    (|i| i.prefix_color.as_deref(), "prefix_color", true),
+    (|i| i.suffix_color.as_deref(), "suffix_color", true),
+    (|i| i.accent.as_deref(), "accent", false),
+    (|i| i.background.as_deref(), "background", false),
+    (|i| i.hover_background.as_deref(), "hover_background", false),
+    (|i| i.border_color.as_deref(), "border_color", false),
+    (
+        |i| i.hover_border_color.as_deref(),
+        "hover_border_color",
+        false,
+    ),
+    (|i| i.divider_color.as_deref(), "divider_color", false),
+];
+
+/// [`COLOR_FIELDS`] 里所有字段名.给"新增 `*color` 字段没归类"那条守卫用.
+pub fn color_field_names() -> Vec<&'static str> {
+    COLOR_FIELDS.iter().map(|(_, name, _)| *name).collect()
+}
+
+/// 文字的对比度门槛:WCAG 对大号文字与非文字 UI 组件要求的 3:1.
+///
+/// 不取正文标准的 4.5:configen 是工具界面,label 字号小、配色留白也大,按 4.5
+/// 去卡会把 egui 自己 `weak_text_color` 那种正常配色也报出来 —— 一条总会误报的
+/// 检查等于没有检查。3 刚好把"和背景糊在一起"这档挑出来:实测 egui 深色主题的
+/// `text_color`(#8C8C8C)对面板 #1B1B1B 是 5.3:1,而示例里那个 #333333 是 1.4:1.
+const MIN_TEXT_CONTRAST: f32 = 3.0;
+
+/// WCAG 相对亮度.
+fn relative_luminance(c: egui::Color32) -> f32 {
+    fn channel(v: u8) -> f32 {
+        let v = v as f32 / 255.0;
+        if v <= 0.03928 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
+}
+
+/// WCAG 对比度,1.0(同色)~ 21.0(纯黑对纯白).
+fn contrast_ratio(a: egui::Color32, b: egui::Color32) -> f32 {
+    let (la, lb) = (relative_luminance(a), relative_luminance(b));
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// 主题名 → 它的面板底色.两个主题都查,是因为 **manifest 顶层的 `theme` 会覆盖
+/// schema 自己的 `theme`**(见 `ConfigSchema::theme` 的文档)—— 作者按浅色挑的颜色,
+/// 用户一个全局深色主题就能让它整片看不见.
+fn theme_panels() -> [(&'static str, egui::Color32); 2] {
+    [
+        ("浅色", egui::Visuals::light().panel_fill),
+        ("深色", egui::Visuals::dark().panel_fill),
+    ]
+}
+
+fn hex_of(c: egui::Color32) -> String {
+    format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b())
+}
+
+/// 一个颜色值查一遍:解析得了吗?在某个主题下看得见吗?
+///
+/// `where_` 是给人看的位置描述(已经拼好的 `配置项 "x" 的` / `font 的`).
+fn push_color_warnings(
+    out: &mut Vec<String>,
+    where_: &str,
+    field: &str,
+    raw_value: &str,
+    as_text: bool,
+) {
+    let Some(rgba) = crate::schema::parse_color_rgba(raw_value) else {
+        out.push(format!(
+            "{where_}{field} = {raw_value:?} 不是合法颜色 —— 会被忽略,按缺省处理"
+        ));
+        return;
+    };
+    let c = egui::Color32::from_rgb(rgba[0], rgba[1], rgba[2]);
+    for (theme, panel) in theme_panels() {
+        let ratio = contrast_ratio(c, panel);
+        if as_text {
+            if ratio < MIN_TEXT_CONTRAST {
+                out.push(format!(
+                    "{where_}{field} = {raw_value:?} 在{theme}主题下几乎看不见 —— \
+                     与面板底色 {} 的对比度只有 {ratio:.1}:1(下限 {MIN_TEXT_CONTRAST:.1})",
+                    hex_of(panel)
+                ));
+            }
+        } else if ratio <= 1.0 {
+            out.push(format!(
+                "{where_}{field} = {raw_value:?} 和{theme}主题的面板底色 {} 一模一样 —— \
+                 这个颜色不会显示出来",
+                hex_of(panel)
+            ));
+        }
+    }
+}
+
+/// `[actions.x]` 上的颜色.全是装饰或装饰性文字,统一走"只查解析不了 + 跟面板同色".
+fn action_spec_colors(
+    action: &crate::schema::action::ActionSpec,
+) -> [(&'static str, Option<&str>); 5] {
+    [
+        ("color", action.button.color.as_deref()),
+        ("background", action.button.background.as_deref()),
+        (
+            "success_background",
+            action.feedback.success_background.as_deref(),
+        ),
+        (
+            "blocking.color",
+            action.blocking.as_ref().and_then(|b| b.color.as_deref()),
+        ),
+        (
+            "blocking.background",
+            action
+                .blocking
+                .as_ref()
+                .and_then(|b| b.background.as_deref()),
+        ),
+    ]
+}
+
+/// 旧写法 `[[configs.actions]]` 上的颜色.字段名与 [`action_spec_colors`] 有一段
+/// 重叠但结构完全不同,不能合成一个 —— 合并要靠 `build_action_book`,而它会把
+/// `schema.actions` **移走**([[`crate::schema::action::build_action_book`]] 里那句
+/// `take()`),校验器只是读文件,不该付那个代价.
+fn item_action_colors(action: &crate::schema::ItemAction) -> [(&'static str, Option<&str>); 4] {
+    [
+        ("color", action.color.as_deref()),
+        ("background", action.background.as_deref()),
+        ("pending_background", action.pending_background.as_deref()),
+        ("success_background", action.success_background.as_deref()),
+    ]
+}
+
+/// 颜色相关的全部告警.
+fn color_warnings(schema: &crate::schema::ConfigSchema) -> Vec<String> {
+    let mut out = Vec::new();
+
+    if let Some(font) = schema.font.as_ref()
+        && let Some(raw) = font.default_color.as_deref()
+    {
+        push_color_warnings(&mut out, "font 的 ", "default_color", raw, true);
+    }
+
+    // DSL 写法:名字取 **map key** 而不是 `spec.name` —— 后者由 `validate_action_book`
+    // 在启动时回填,校验阶段还是空的,写进告警里就是 `action "" 的`.
+    for (name, spec) in schema.actions.iter().flat_map(|b| b.0.iter()) {
+        let where_ = format!("action {name:?} 的 ");
+        for (field, raw) in action_spec_colors(spec) {
+            if let Some(raw) = raw {
+                push_color_warnings(&mut out, &where_, field, raw, false);
+            }
+        }
+    }
+
+    for item in schema.all_items() {
+        let where_ = format!("配置项 {:?} 的 ", item.key);
+        for (get, name, as_text) in COLOR_FIELDS {
+            if let Some(raw) = get(item) {
+                push_color_warnings(&mut out, &where_, name, raw, *as_text);
+            }
+        }
+        // 旧写法:字段上挂的 `actions`.与上面那本注册表是**两个来源**,各查各的.
+        for action in item.actions.as_deref().unwrap_or_default() {
+            let btn = format!("{where_}按钮 {:?} 的 ", action.label);
+            for (field, raw) in item_action_colors(action) {
+                if let Some(raw) = raw {
+                    push_color_warnings(&mut out, &btn, field, raw, false);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// `--validate` 的 IO 层:读文件 → lint → 诊断打到 stderr.
