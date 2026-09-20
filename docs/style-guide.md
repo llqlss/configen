@@ -797,12 +797,12 @@ egui 0.35 支持 `ThemePreference::System`,configen **当前未使用**——切
 |---|---|---|
 | `hover_ms` | hover 状态过渡时长 | 0 ms(瞬切) |
 | `focus_ms` | 选中态过渡时长(侧边栏选中行高亮) | 0 ms(瞬切) |
-| `transition_ms` | 容器展开 / 折叠 / 主题切换 | **不覆盖 egui 内置的 0.2 s**(见下) |
+| `transition_ms` | 容器展开 / 折叠 / 主题切换 / 条件字段显隐 | **不覆盖 egui 内置的 0.2 s**(见下) |
 | `easing` | 缓动函数 | `linear` |
 
 > **§11.1 字段消费范围**
 > - **`hover_ms` + `easing`**:字段级 hover 颜色插值(`hover_background` / `hover_border_color`).内部通过 [`MotionConfig::hover_ms_seconds()`](../src/schema/motion.rs) 把毫秒转成 `f32` 秒喂给 egui.
-> - **`transition_ms`**:写进 ctx 全局 `Style::animation_time`.egui 只在这四处读它:`CollapsingHeader` 展开折叠、`Panel` 收放、`ScrollArea` 滚动条淡入、`Area`(菜单 / 提示)淡入 —— 恰好全是容器.
+> - **`transition_ms`**:写进 ctx 全局 `Style::animation_time`.egui 自己在四处读它:`CollapsingHeader` 展开折叠、`Panel` 收放、`ScrollArea` 滚动条淡入、`Area`(菜单 / 提示)淡入.此外 configen 也读同一份值 —— `show_when` 字段显隐的高度补间走 `Context::animate_bool_responsive`,拿的就是这个 `animation_time`(见 [§33](#33-条件字段显示show_when)).
 > - **`focus_ms`**:侧边栏选中行高亮在 0 ms ↔ N ms 之间的插值.只作用于这一处.
 >
 > **`transition_ms` 的缺省不是 0,而是「不动」**:egui 内置 `animation_time` 是 0.2 s,只要没写 `transition_ms` 就原样保留.把「没写」当成 0 会让所有老 schema 的折叠动画从「有」变「无」,那是可见回归.想要瞬切请**显式**写 `"transition_ms": 0`.
@@ -1864,6 +1864,10 @@ UI 会回到内置默认并弹告警.
 > 新增于 v0.0.13.
 
 有些字段只在其它字段被设置为特定值时才相关(例如 `cache_size_mb` 只在 `enable_cache` 为 true 时才显示).`show_when` 让 schema 作者声明这种依赖,字段会在条件不满足时整段消失(不占布局空间),条件再次满足时再出现.
+
+**显隐本身是补间的**:条件翻转时字段的高度在 `motion.transition_ms`(缺省 0.2 s)内长出来 / 收回去,同时淡入淡出,而不是让下面所有字段瞬间跳一格.这不只是好看 —— 瞬跳意味着条件字段出现的那一瞬间,它下面每一项都凭空下移一整行,而用户的鼠标还停在原来的坐标上,正要点的那一项已经被换成了别的.
+
+写 `"motion": { "transition_ms": 0 }` 就回到瞬切(与折叠动画同一个开关).
 
 ### 33.1 取值与语法
 
