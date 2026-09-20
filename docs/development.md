@@ -263,6 +263,25 @@ egui 是 immediate mode UI,每帧都会重新执行渲染代码.注释应解释�
 
 所有可关闭的临时窗口应支持标题栏 `X` 和 `ESC`.persistent toast 不自动过期,避免用户错过错误.
 
+**弹窗高度要跟着内容走,别写 `default_height`.** `egui::Window` 默认是可缩放的(即使
+没写 `.resizable(true)`),而它的 `Resize` 对可缩放窗口取
+
+```
+size[高] = desired_size[高] = 默认高度.max(内容高度)
+```
+
+这个 `desired_size` 还会跨帧留存在 `Memory` 里.于是 `default_height(N)` 的实际效果是
+"**永远至少 N 点高**" —— 只有两行内容也是一块 N 点高的空板.`Window::new` 自带的
+`resize.default_size` 是 `[340, 420]`,所以连不写尺寸的窗口也有这个下限.
+
+要按内容收缩就**只设上限**(`.max_height(..)`),并且把里面 `ScrollArea` 的
+`auto_shrink` 高度那项写成 `true` —— 写成 `false` 会让滚动区撑满可用高度,把
+"不设默认高度"整个抵消掉,两处必须一起改(踩过两次:「检查 schema」和「错误历史」).
+
+写回归测试时注意:**走提前 `return` 的空内容不算数**.那两个窗口在"报告为空 / 没有错误"
+时都不经过 `ScrollArea`,而起作用的就是它 —— 拿空内容测,改不改都是绿的.用一条真实
+条目测,并断言窗口外框高度(内容的包围盒里没有那块空白,量它永远量不出来).
+
 ## 修改样式系统
 
 新增顶层样式字段(如 `spacing_scale` / `motion`)时,按以下 5 步走:

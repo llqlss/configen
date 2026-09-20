@@ -271,7 +271,15 @@ pub fn render_post_save_errors_window(app: &mut ConfigApp, ctx: &egui::Context) 
         .collapsible(false)
         .resizable(true)
         .default_width(720.0)
-        .default_height(420.0)
+        // **高度只设上限,不设默认值**.
+        //
+        // `Window` 的 `Resize` 对可缩放的窗口取 `desired_size = 默认高度.max(内容高度)`,
+        // 而且这个值会跨帧留存 —— 所以 `default_height(420)` 的效果是"永远至少 420 点高",
+        // 哪怕只有一条 `(暂无错误)`.宽度不受影响:它取的是内容的宽度,这正是我们想要的.
+        //
+        // 同一处写法的另一个实例是「检查 schema」窗口(见 `app::modals`),那边有渲染
+        // 测试盯着高度;这里补了一条同形的.
+        .max_height(520.0)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .open(&mut open)
         .show(ctx, |ui| {
@@ -287,7 +295,10 @@ pub fn render_post_save_errors_window(app: &mut ConfigApp, ctx: &egui::Context) 
                 return;
             }
             egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
+                // 高度自适应(第二项 `true`):配合上面的 `max_height`,几条错误时窗口
+                // 贴着内容,多了才撑到上限并滚动.写成 `false` 会让它撑满可用高度,把
+                // 上面那句"不设默认高度"整个抵消掉 —— 两处必须一起改.
+                .auto_shrink([false, true])
                 .show(ui, |ui| {
                     for (i, err) in app.post_save_errors.iter().rev().enumerate() {
                         let num = total - i;
@@ -440,6 +451,105 @@ mod tests {
         assert!(
             paint(&ctx, &mut app, t + dt) > 0,
             "淡出途中推的新 toast 被打断了 —— 它不该继承上一条的淡出进度"
+        );
+    }
+
+    /// 跑两帧画一次「错误历史」,返回(画出来的文字, 窗口外框).
+    ///
+    /// 两帧是必须的:`Window` 第一帧只量尺寸、第二帧才把内容摆进去.
+    /// 返回**外框**是因为"窗口比内容高出一截"只有外框量得出来 —— 内容的包围盒里
+    /// 没有那块空白.
+    fn paint_history(
+        errors: impl IntoIterator<Item = crate::io::PostSaveError>,
+    ) -> (Vec<String>, Option<egui::Rect>) {
+        use crate::app::test_support::rendered_texts;
+
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        app.post_save_errors = errors.into_iter().collect();
+        app.show_post_save_errors_window = true;
+        let input = |t: f64| egui::RawInput {
+            time: Some(t),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1200.0, 900.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input(1.0), |ui| {
+            render_post_save_errors_window(&mut app, ui.ctx())
+        });
+        let out = ctx.run_ui(input(1.1), |ui| {
+            render_post_save_errors_window(&mut app, ui.ctx())
+        });
+        // 窗口 id 由标题派生,而标题里带着条数 —— 所以不自己拼 id,直接问"屏幕正中
+        // 这块归哪个窗口".
+        let rect = ctx
+            .layer_id_at(egui::pos2(600.0, 450.0))
+            .and_then(|l| ctx.memory(|m| m.area_rect(l.id)));
+        (rendered_texts(&out.shapes), rect)
+    }
+
+    fn err_at(command: &str) -> crate::io::PostSaveError {
+        crate::io::PostSaveError {
+            origin: "post_save".to_string(),
+            command: command.to_string(),
+            exit_code: Some(1),
+            stderr: String::new(),
+            stdout: String::new(),
+            at: std::time::SystemTime::UNIX_EPOCH,
+            log_path: None,
+        }
+    }
+
+    /// 错误历史窗口真的把条目画出来.
+    ///
+    /// 这个窗口此前**一条渲染测试都没有** —— `main_loop` 里那句调用漏掉、或者某条
+    /// 内容的画法写错,都没有任何无头手段能发现.
+    #[test]
+    fn the_error_history_window_paints_its_entries() {
+        use crate::app::test_support::shows;
+
+        let (texts, _) = paint_history(vec![err_at("make fmt"), err_at("make test")]);
+        assert!(shows(&texts, "make fmt"), "第一条没画出来:{texts:?}");
+        assert!(shows(&texts, "make test"), "第二条没画出来:{texts:?}");
+        assert!(
+            shows(&texts, "共 2 条"),
+            "标题里没带上条数 —— 窗口标题是关掉重开后唯一的条数来源:{texts:?}"
+        );
+
+        let (empty, _) = paint_history(Vec::new());
+        assert!(shows(&empty, "暂无错误"), "{empty:?}");
+    }
+
+    /// 只有一两条时,窗口要贴着内容,别留一大片空白.
+    ///
+    /// `Window` 的 `Resize` 对可缩放窗口取 `desired_size = 默认高度.max(内容高度)`
+    /// 且跨帧留存 —— 原来写死的 `default_height(420)` 于是成了"永远至少 420 点高",
+    /// 配一行错误就是一块空板.
+    ///
+    /// 用**一条**错误,不能用空历史:空那条在 `total == 0` 处就 `return` 了,压根不
+    /// 经过 ScrollArea,而撑高的正是 ScrollArea —— 拿空的那份测,改不改都是绿的
+    /// (实测踩到过,和「检查 schema」窗口是同一个坑).
+    #[test]
+    fn a_short_error_history_does_not_leave_a_tall_empty_window() {
+        let (_, short) = paint_history([err_at("make fmt")]);
+        let (_, long) = paint_history((0..20).map(|i| err_at(&format!("cmd{i}"))));
+
+        let short = short
+            .expect("屏幕正中探不到窗口 —— 窗口是不是不再居中锚定了?")
+            .height();
+        let long = long
+            .expect("屏幕正中探不到窗口 —— 窗口是不是不再居中锚定了?")
+            .height();
+
+        assert!(
+            short < 200.0,
+            "只有一条错误,窗口却高 {short} 点 —— 底下全是空白(原来高 420 点)"
+        );
+        assert!(
+            short < long,
+            "窗口高度没跟着内容走:一条 {short} 点,20 条 {long} 点"
         );
     }
 }
