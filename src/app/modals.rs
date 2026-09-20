@@ -755,8 +755,8 @@ mod lint_window_tests {
                 )),
                 ..Default::default()
             };
-            let mut out = ctx.run_ui(input(1.0), |ui| render_lint_window(&mut app, ui.ctx()));
-            out = ctx.run_ui(input(1.1), |ui| render_lint_window(&mut app, ui.ctx()));
+            let _ = ctx.run_ui(input(1.0), |ui| render_lint_window(&mut app, ui.ctx()));
+            let out = ctx.run_ui(input(1.1), |ui| render_lint_window(&mut app, ui.ctx()));
             rendered_texts(&out.shapes)
         }
 
