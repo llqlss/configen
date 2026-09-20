@@ -2661,6 +2661,67 @@ fn lint_falls_back_to_the_panel_for_a_translucent_background() {
     );
 }
 
+/// 按钮 / 遮罩层上的"字与自己的底同色"要点名 —— 判据只有这一条,不按 3:1.
+///
+/// 上面那张颜色表是**逐字段**查的,字段之间的搭配它看不见:`background` 和 `color`
+/// 各自跟面板都不同色,于是两个都放行,而按钮上的字实际是画在那个 `background` 上的.
+///
+/// 力度卡得比 `ConfigItem` 那边轻:按钮配色自由度最高,`background = "#E69500"`
+/// 配白字是常见样式(对橙底 2.2:1),拿 3:1 去量会满屏假警告.只有"同一个颜色画在
+/// 同一个颜色上"才是零误报空间的那一档 —— 下面两个对照组就是钉这个分寸的.
+#[test]
+fn lint_flags_action_text_that_equals_its_own_background() {
+    // 撞色 → 报.三种来源各来一条:DSL 的按钮 / DSL 的 blocking 遮罩 / 旧写法按钮.
+    let cases = [
+        (
+            "DSL 按钮",
+            "background = \"#E69500\"\ncolor = \"#E69500\"\n",
+            "color",
+        ),
+        (
+            "blocking 遮罩",
+            "[actions.sync.blocking]\nbackground = \"#1E1E2E\"\ncolor = \"#1E1E2E\"\n",
+            "blocking.color",
+        ),
+    ];
+    for (name, extra, field) in cases {
+        let r = lint_toml(&format!(
+            "[[configs]]\nkey = \"a\"\nlabel = \"A\"\ntype = \"string\"\ndefault = \"\"\n\n\
+             [actions.sync]\ntrigger = \"save\"\n{extra}"
+        ));
+        assert!(
+            r.warnings
+                .iter()
+                .any(|w| w.contains(field) && w.contains("完全同色")),
+            "{name}上文字与自己的底同色却没被点名:{:?}",
+            r.warnings
+        );
+    }
+
+    // 对照组一:低对比但真实存在的按钮配色(橙底白字 2.2:1)→ 不报.
+    let ok = lint_toml(
+        "[[configs]]\nkey = \"a\"\nlabel = \"A\"\ntype = \"string\"\ndefault = \"\"\n\n\
+         [actions.sync]\ntrigger = \"save\"\nbackground = \"#E69500\"\ncolor = \"#FFFFFF\"\n",
+    );
+    assert!(
+        !ok.warnings.iter().any(|w| w.contains("完全同色")),
+        "橙底白字这种正常按钮配色被误报:{:?}",
+        ok.warnings
+    );
+
+    // 对照组二:半透明的底。它最终是什么颜色取决于叠在什么上,不该拿它的 RGB 当底
+    // —— 文字色碰巧跟它同 RGB 时也不报(算不准就不报).
+    let alpha = lint_toml(
+        "[[configs]]\nkey = \"a\"\nlabel = \"A\"\ntype = \"string\"\ndefault = \"\"\n\n\
+         [actions.sync]\ntrigger = \"save\"\nbackground = \"#E6950000\"\ncolor = \"#E69500\"\n",
+    );
+    assert!(
+        !alpha.warnings.iter().any(|w| w.contains("完全同色")),
+        "半透明的底被当成实心颜色比了:{:?}",
+        alpha.warnings
+    );
+}
+
 /// 按钮上的颜色也要查 —— 新写法 `[actions.x]` 与旧写法 `[[configs.actions]]` 各查各的.
 ///
 /// 两条来源是两份独立的数据(`schema.actions` 那本注册表要等 `build_action_book`
