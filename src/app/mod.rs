@@ -237,13 +237,16 @@ pub struct ConfigApp {
     pub only_modified: bool,
     /// 一次性的「全部展开 / 全部折叠」请求:`Some(true)` 展开,`Some(false)` 折叠.
     ///
-    /// 菜单写入,渲染层读一帧后**必须清空**(`main_loop` 在 `render_active_form`
-    /// 之后清)—— 不清的话下一帧会把用户手动折叠的分组又弹开.
+    /// 菜单写入,`render_active_form` **开头**就 `take()` 掉(不是渲染完再清)——
+    /// 那样三条提前 return 的分支也各自消费掉它,不会漏到下一帧去把用户手动折叠的
+    /// 分组又弹开,也不需要 `main_loop` 那边再配一句清理.
     ///
     /// 只影响**本帧真的被渲染出来的**分组:被搜索/「只看已修改」过滤掉的、以及
     /// 非 active tab 的分组都不在其列.这是有意为之 —— 一次点击不该改动用户看不见
     /// 的东西.代价是分组多时"全部展开"看起来只展开了一部分,所以菜单项在
     /// 过滤条开着时不做特殊提示,靠用户自己看.
+    ///
+    /// 过滤条件变化时,`form.rs` 也会用它下发一次展开(见 `filter_snapshot`).
     pub force_groups_open: Option<bool>,
     /// 上一次为它下发过「命中所在分组强制展开」的过滤条件快照:
     /// `(search_query, only_modified)`.
