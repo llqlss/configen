@@ -524,4 +524,58 @@ mod tests {
             "窗口高度没跟着内容走:一条 {short} 点,20 条 {long} 点"
         );
     }
+
+    /// 点「清空」真的把错误清掉,而不是只画了个按钮.
+    ///
+    /// 这是一条**破坏性**动作,而且是这个窗口里唯一改数据的入口:按钮画出来、点了没
+    /// 反应的话,用户会以为清掉了 —— 下次保存再看,"早就清掉的"错误还在那儿,`
+    /// 越看越奇怪.按文字断言完全看不出来(「清空」两个字照样画着).
+    ///
+    /// 点击注入见 `tests/ui_test.rs`;坐标从上一帧画出来的按钮文字外接矩形取.
+    #[test]
+    fn clicking_clear_wipes_the_error_history() {
+        use crate::app::test_support::{center_of_label, rendered_text_rects};
+
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        app.post_save_errors = [err_at("make fmt")].into_iter().collect();
+        app.show_post_save_errors_window = true;
+        let input = |t: f64, events: Vec<egui::Event>| egui::RawInput {
+            time: Some(t),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1200.0, 900.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let paint =
+            |app: &mut ConfigApp, ui: &mut egui::Ui| render_post_save_errors_window(app, ui.ctx());
+
+        // 两帧:第一帧量尺寸,第二帧才把内容摆进去.
+        let _ = ctx.run_ui(input(1.0, vec![]), |ui| paint(&mut app, ui));
+        let out = ctx.run_ui(input(1.1, vec![]), |ui| paint(&mut app, ui));
+        let at = center_of_label(&rendered_text_rects(&out.shapes), "清空")
+            .expect("上一帧里没找到「清空」按钮 —— 没法点它");
+
+        let btn = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let _ = ctx.run_ui(
+            input(
+                1.2,
+                vec![egui::Event::PointerMoved(at), btn(true), btn(false)],
+            ),
+            |ui| paint(&mut app, ui),
+        );
+
+        assert!(
+            app.post_save_errors.is_empty(),
+            "点了「清空」错误还在:{} 条",
+            app.post_save_errors.len()
+        );
+    }
 }
