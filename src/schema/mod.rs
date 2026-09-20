@@ -319,8 +319,12 @@ pub struct ConfigItem {
     ///   None → 不渲染.空字符串也按 None 处理.
     #[serde(default)]
     pub description: Option<String>,
-    /// label 前缀文本.常用于 `[!]` / `[实验]` / `🔒` 等视觉标记.
+    /// label 前缀文本.常用于 `[!]` / `[实验]` / `[必填]` 等视觉标记.
     /// 与 label 之间留 1 个空格(若 prefix 不为空).None → 无前缀.
+    ///
+    /// **别拿 emoji 当标记**:configen 的字体链(egui 内置字体 + 系统 CJK)不含 emoji
+    /// 字形,`🔒` 这类字符会渲染成空心方框.ASCII 与中文标点安全;已验证可用的符号
+    /// 见 `fonts::tests::ui_icon_glyphs_exist`.
     #[serde(default)]
     pub prefix: Option<String>,
     /// label 后缀文本.常用于 `(只读)` / `(重启生效)` 等状态提示.
