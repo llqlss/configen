@@ -67,6 +67,27 @@
   写在非 `boolean` 的类型上、或值拼错(`"swtich"`)都会被 `--validate` 点名,
   与 `number_widget` / `choices_style` 同一套门控。
 
+- **`--validate` 开始查条件表达式里的 key 存不存在**。`show_when` 与动作的 `when.state`
+  都靠"state 里那个 key 等于某个值"来决定显示 / 执行,而运行时把**取不到值的 key**
+  当成 JSON `null` 去比(`show_when.rs` 里那句 `unwrap_or_else(|| c.equals.is_null())`)——
+  于是拼错一个 key,`equals = true` 这条子句**永远不成立**:
+
+  - 字段的 `show_when` → 字段永远不显示;
+  - 分组的 `show_when` → 整个分组永远不显示;
+  - 动作的 `when.state` → 按钮点了命令永远不跑;
+  - 命令自己的 `when.state` → 那一条不跑,同批其余照常。
+
+  四种后果都是"界面上凭空少一块",而在此之前 `--validate` **一个字都不说**:作者只能
+  对着 schema 反复读,读不出来 —— 少的那一个往往正是他没盯着看的那个.
+
+  四处挂载点都查,包括**每条命令自己的 `when.state`**(漏掉它的话,症状会伪装成
+  "命令只跑了一条",比整批不跑更难归因)。复合形态(`all` / `any`)摊平后逐条查,
+  同一个错 key 只报一次 —— 复制粘贴写两遍是常事,报两遍只是噪音。
+
+  可以拿 state 的 key 集合当准绳:state 由 `AppState::from_schema` 建立,读盘那条路
+  (`io::read_output`)也要传 schema —— 两处都只产出 schema 里声明的 key,不存在
+  "盘上有、schema 里没有"的合法引用。
+
 - **`--validate` 开始查颜色**。此前它对颜色**一个字都不说** —— 实测把三个乱写的值
   一起喂进去(`"color":"#GGGGGG"` / `"description_color":"notacolor"` /
   `"border_color":"#12345"`)拿到的仍是 `OK` + 退出码 0,而这三处在界面上全都
