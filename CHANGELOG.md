@@ -30,6 +30,22 @@
 
 ### Fixed
 
+- **`[[groups]]` 顶层误用 item 专属字段时,有 8 个字段的误用不会被报出来**。
+  `--validate` 那条检查靠的是一份**手写常量**,注释写着「`ConfigItem` 增删字段时
+  同步维护」—— 而它漏了 `alpha` / `bool_widget` / `disabled_tooltip` / `monospace` /
+  `option_values` / `path_filter` / `path_kind` / `secret`。作者把 `secret = true`
+  写在 `[[groups]]` 顶层,serde 静默忽略:界面照常打开、掩码没生效、`--validate`
+  一个字都不说。这类「加了新字段忘了往清单里补一条」的漏法没有任何机制会报出来。
+
+  清单本身就是两个 struct 字段集合的**差**,所以改成现算:
+  `group_misuse_fields()` = `config_item_keys()` − `config_group_keys()`。
+  `hidden` / `show_when` 天然不在里面(`ConfigGroup` 自己有这两个字段),比原来那句
+  「注意:…故不在此列表」的注释可靠 —— 注释会跟代码脱节,差集不会。
+
+  测试也改成不抄清单:逐个喂 `group_misuse_fields()` 自己算出来的键,以后 `ConfigItem`
+  加字段自动跟着覆盖;另有一条对照组钉住 `hidden` / `show_when` / `preset` 这些
+  group 自己的字段不被误报。
+
 - **搜索命中落在折叠的分组里时什么都不显示 —— 看起来跟「没搜到」一模一样**。
   过滤的粒度是「顶层字段 + 整组」:组内任一字段命中就让整组照常渲染。但分组若正
   处于折叠态,命中的那条**根本不会被画出来**,用户看到的是一片折叠的组标题;而

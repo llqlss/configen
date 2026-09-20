@@ -273,7 +273,8 @@ fn row_warning(row: &EnumRow<'_>) -> Option<String> {
 /// 同一件事写两份,迟早只有一份被改.
 ///
 /// 分组没有 `emphasis` / `align` 那八个字段:它们写在 `[[groups]]` 顶层属于误用,
-/// 另有 `find_group_field_misuse` 报(见 `GROUP_MISUSE_FIELDS`).
+/// 另有 `find_group_field_misuse` 报(清单由 `group_misuse_fields()` 从两个 struct
+/// 的字段集合现算).
 fn shared_style_rows<'a>(
     preset: Option<&'a str>,
     preset_kind: PresetKind,
