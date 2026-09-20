@@ -505,7 +505,14 @@ pub fn find_unknown_reload_policy(raw: &str, format: crate::io::ConfigenFormat) 
 /// `section_order` 明明是 `ConfigSchema` 的一个 `pub` 字段,却是 `#[serde(skip)]` 的
 /// 解析产物(schema 作者写了也不生效),照着字段列表抄就会把它当成合法键放过去.
 /// 而序列化出来的键集合与反序列化接受的键集合是同一份 derive 产出的,天然一致.
-fn schema_top_level_keys() -> std::collections::BTreeSet<String> {
+///
+/// **前提:struct 上不能有 `skip_serializing_if`** —— 带了它的字段不出现在序列化结果里,
+/// 而反序列化照样接受,于是"现取"出来的集合会比 serde 真正接受的少一个,写了那个字段
+/// 的人反而被报成未知键.`ConfigItem` 正是如此(`option_values` 带这个属性,实测不在
+/// 序列化结果里),所以 **item 级的键名没有走这条路** —— `unknown_top_level_keys` 也就
+/// 只到顶层这一层.`tests/cli_test.rs` 里有一条守卫钉住这个前提(它拿源码里的
+/// `pub` 字段减 `#[serde(skip)]` 对着现取的集合比,加了 `skip_serializing_if` 立刻变红).
+pub fn schema_top_level_keys() -> std::collections::BTreeSet<String> {
     let v = serde_json::to_value(ConfigSchema::default())
         .expect("ConfigSchema::default() 必须能序列化 —— 序列化坏了,这条检查也没意义了");
     v.as_object()

@@ -577,6 +577,24 @@
   键名从 struct 现取.三处变异(删 `hide_tab_bar` 行 / 删 `font` 行 / 加一行不存在的键)
   各自变红,前两处正是这次修掉的原文.
 
+- **`tests/cli_test.rs`**:`derived_key_sets_cover_every_deserializable_field`
+  —— 「键名从序列化结果现取」这个手法的安全网.现取的键集合必须等于「struct 的 `pub`
+  字段 − `#[serde(skip)]` 的字段」,四个 struct 各查一遍(源码扫描,不抄清单).
+
+  它是被一个**真实的坑**逼出来的:`ConfigItem` 的 `option_values`(README 里
+  `string_enum` 一节的正式字段)带着 `skip_serializing_if = "Option::is_none"`,
+  实测 `to_value(ConfigItem::default())` 出来的 59 个键里**没有它** —— 也就是说,
+  把"现取键名"这套照搬到 item 级,写 `option_values` 的人会被报"未知键",而那是
+  最难排查的一种误报(文件没错,错的是校验器的清单).所以 item 级至今只到顶层,
+  理由写进了 `schema_top_level_keys` 的文档注释.
+
+  **这条守卫的第一版是错的,靠变异测试才发现**:判断 `#[serde(skip)]` 时写的是
+  `contains("skip")`,而 `skip_serializing_if` 里也有 "skip" —— 于是它把这两种属性
+  当成了同一回事,而它们的后果正好相反(前者是真不读,后者会让字段从现取的集合里
+  消失).改成按逗号切分、逐项比 `== "skip"` 之后,三处变异(ConfigSchema / Manifest
+  的 `title` 各加一个 `skip_serializing_if`、`section_order` 去掉 `#[serde(skip)]`)
+  才都变红.
+
 ### Removed
 
 - **三个从来没人调用的 `pub fn`**。它们都不是"留给将来的 API",而是**文档注释描述了一个

@@ -350,6 +350,130 @@ fn section_order_is_not_an_authorable_key() {
     );
 }
 
+/// 「键名从序列化结果现取」有个前提:**struct 上不能有 `skip_serializing_if`**.
+///
+/// 带了它的字段不会出现在序列化结果里,而反序列化**照样接受** —— 于是"现取"出来的
+/// 键集合比 serde 真正接受的少一个,写了那个字段的人会被报"未知键".这是最难排查的
+/// 一种误报:文件没错,错的是校验器的清单;而且它专挑用高级字段的人报.
+///
+/// **不是假想**:`ConfigItem` 就有这种字段 —— `option_values`(README 里
+/// `string_enum` 一节的正式字段)带着 `skip_serializing_if = "Option::is_none"`,
+/// 实测 `to_value(ConfigItem::default())` 的 59 个键里没有它.所以 item 级的键名
+/// 至今没有走这条路(`unknown_top_level_keys` 的文档注释里写着"只到顶层这一层").
+///
+/// 这条守卫把前提钉住:现取的键集合必须等于「struct 的 `pub` 字段 − `#[serde(skip)]`
+/// 的字段」.给任何字段加上 `skip_serializing_if` 都会立刻变红 —— 那时要么换一种取法,
+/// 要么把那个字段也排除掉,不能让它悄声漏掉.
+#[test]
+fn derived_key_sets_cover_every_deserializable_field() {
+    // (文件, struct 名, 现取的键集合)
+    let cases: Vec<(&str, &str, Vec<String>)> = vec![
+        (
+            include_str!("../src/schema/mod.rs"),
+            "ConfigSchema",
+            configen::schema::schema_top_level_keys()
+                .into_iter()
+                .collect(),
+        ),
+        (
+            include_str!("../src/schema/manifest.rs"),
+            "Manifest",
+            configen::schema::manifest_top_level_keys()
+                .into_iter()
+                .collect(),
+        ),
+        (
+            include_str!("../src/schema/manifest.rs"),
+            "ManifestEntry",
+            configen::schema::manifest_entry_keys()
+                .into_iter()
+                .collect(),
+        ),
+        (
+            include_str!("../src/schema/output.rs"),
+            "UiConfig",
+            serde_json::to_value(configen::schema::UiConfig::default())
+                .expect("UiConfig 必须能序列化")
+                .as_object()
+                .expect("UiConfig 序列化成 JSON object")
+                .keys()
+                .cloned()
+                .collect(),
+        ),
+    ];
+
+    for (src, name, derived) in cases {
+        let (all, skipped) = struct_pub_fields(src, name);
+        let accepted: Vec<String> = all
+            .iter()
+            .filter(|f| !skipped.contains(f))
+            .cloned()
+            .collect();
+        assert!(
+            accepted.len() >= 3,
+            "{name} 只扫到 {} 个字段 —— 源码扫描失效了",
+            accepted.len()
+        );
+        for k in &accepted {
+            assert!(
+                derived.contains(k),
+                "{name}:`{k}` 是 serde 会读的字段,却没进现取的键集合 —— \
+                 写了它的人会被误报成未知键(是不是给它加了 `skip_serializing_if`?)"
+            );
+        }
+        for k in &derived {
+            assert!(
+                accepted.contains(k),
+                "{name}:现取的键集合里有 `{k}`,但源码里找不到这个 pub 字段 —— \
+                 这条检查从此会漏报/误报"
+            );
+        }
+    }
+}
+
+/// 从源码里抠出 `pub struct <name>` 的 `pub` 字段名,以及带 `#[serde(skip)]` 的那些.
+///
+/// 只认这个仓库里实际用的两种写法:字段行是 `    pub <名字>: …`,`#[serde(skip)]`
+/// 单独一行写在字段前面.**拿源码本身当事实源**,免得在测试里再抄一份会过期的清单.
+fn struct_pub_fields(src: &str, name: &str) -> (Vec<String>, Vec<String>) {
+    let head = format!("pub struct {name} {{");
+    let body = src
+        .split(&head)
+        .nth(1)
+        .unwrap_or_else(|| panic!("源码里找不到 `{head}` —— struct 改名了,这条守卫已经失效"))
+        .split("\n}")
+        .next()
+        .expect("struct 体以行首 `}` 结束");
+    let mut all = Vec::new();
+    let mut skipped = Vec::new();
+    let mut pending_skip = false;
+    for line in body.lines() {
+        let t = line.trim();
+        if let Some(attrs) = t.strip_prefix("#[serde(") {
+            // 逐项比,不是 `contains("skip")` —— `skip_serializing_if` 里也有 "skip",
+            // 拿子串判会把它当成 `#[serde(skip)]`,而这两者的后果正好相反:
+            // 前者会让字段从"现取的键集合"里消失(于是误报),后者才是真不读.
+            pending_skip |= attrs
+                .split(',')
+                .any(|a| a.trim().trim_end_matches(")]") == "skip");
+            continue;
+        }
+        if let Some(rest) = t.strip_prefix("pub ")
+            && let Some((field, _)) = rest.split_once(':')
+        {
+            all.push(field.to_owned());
+            if pending_skip {
+                skipped.push(field.to_owned());
+            }
+        }
+        // 属性与字段一一对应:读到下一行非属性内容就清掉挂起状态.
+        if !t.starts_with("///") && !t.starts_with("#[") {
+            pending_skip = false;
+        }
+    }
+    (all, skipped)
+}
+
 /// 反向:示例文件里用到的顶层键必须**一个都不算未知**.
 ///
 /// 上面几条都是"该报的要报",这条是"不该报的不能报" —— 键名清单是从 struct
