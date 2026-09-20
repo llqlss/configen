@@ -1048,6 +1048,25 @@ fn file_menu_no_longer_renders_add_schema_button() {
     );
 }
 
+/// View 菜单里的「全部展开 / 折叠」必须真的挂到 `force_groups_open` 上.
+///
+/// 这两项只在菜单弹窗展开时才被 egui 渲染,headless 测不到(同 tooltip:弹窗由独立
+/// `Area` 绘制,既不在 `FullOutput.shapes` 也不在 accesskit 树里),而本机 macOS 的
+/// 辅助功能权限挡住了点击注入,所以也没法靠截图验收.退而求其次:钉住"菜单项存在,
+/// 且写的是那个字段";行为本身由 `src/app/form.rs` 的
+/// `expand_all_and_collapse_all_take_effect_for_exactly_one_frame` 覆盖.
+#[test]
+fn view_menu_requests_expand_and_collapse_all() {
+    assert!(
+        MENU_SOURCE.contains("app.force_groups_open = Some(true)"),
+        "View 菜单缺少「展开全部分组」"
+    );
+    assert!(
+        MENU_SOURCE.contains("app.force_groups_open = Some(false)"),
+        "View 菜单缺少「折叠全部分组」"
+    );
+}
+
 // ============================================================================
 // ui 配置块:schema.example.json 必须演示新字段 + 5 字段命名约定
 // ============================================================================
@@ -1410,6 +1429,8 @@ fn render_group_with_collapsible_items_does_not_panic() {
             &std::collections::HashMap::new(),
             None,
             None,
+            // 「全部展开 / 折叠」的一次性请求:这里不驱动,交给 egui 按 default_open 决定.
+            None,
         );
     });
 }
@@ -1458,6 +1479,8 @@ fn render_non_collapsible_group_does_not_panic() {
             &group,
             &std::collections::HashMap::new(),
             None,
+            None,
+            // 「全部展开 / 折叠」的一次性请求:这里不驱动,交给 egui 按 default_open 决定.
             None,
         );
     });
@@ -2295,7 +2318,7 @@ fn render_group_one_frame(
     ctx.set_fonts(egui::FontDefinitions::empty());
     let item_views = std::collections::HashMap::new();
     let _ = ctx.run_ui(Default::default(), |ui| {
-        configen::ui::render_group(ui, state, undo, group, &item_views, None, None);
+        configen::ui::render_group(ui, state, undo, group, &item_views, None, None, None);
     });
 }
 
@@ -2553,7 +2576,7 @@ fn render_one_group_frame(
     let item_views: std::collections::HashMap<String, configen::schema::ItemResolvedView> =
         std::collections::HashMap::new();
     let _ = ctx.run_ui(Default::default(), |ui| {
-        configen::ui::render_group(ui, state, undo, group, &item_views, None, None);
+        configen::ui::render_group(ui, state, undo, group, &item_views, None, None, None);
     });
 }
 

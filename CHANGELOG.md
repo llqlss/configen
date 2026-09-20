@@ -7,6 +7,14 @@
 
 ### Added
 
+- **View 菜单新增「展开全部分组 / 折叠全部分组」**。分组多的时候不必逐个点开。
+  走 egui 的 `CollapsingHeader::open(Some(bool))`,做成**一次性命令**:
+  `render_active_form` 开头就 `take()` 掉,只影响当帧渲染,不会在下一帧把用户手动
+  折叠的分组又弹开(那三条提前 return 的分支也各自消费掉它,所以不需要在别处再配一句清理)。
+
+  只开合当前**看得见**的分组 —— 被搜索/「只看已修改」过滤掉的、以及非 active tab 的
+  分组都不受影响。一次点击不该改动用户看不见的东西。
+
 - **`motion.transition_ms` 真正生效了**。这个字段从 v0.2.0 起就在 schema 里,
   README / `style-guide.md` / `architecture.md` / ADR-0003 四处文档都列着它 ——
   但渲染层**从来没读过**,写了等于没写。现在它接到 egui 的 `Style::animation_time`:
@@ -39,6 +47,18 @@
   tab 重写成自绘,收益不值得。这条边界写进了 §11.6,免得读者以为它管所有选中态。
 
 ### Fixed
+
+- **label 相同的两个分组会共用一份折叠状态**。egui 的 `CollapsingHeader::new(text)`
+  是**从标题文本**算出 Id 的(它自己的文档就写着 "you need to provide a unique id
+  source with `Self::id_salt`"),而 `render_group` 一直没给 `id_salt`。于是手写
+  schema 里出现两个同名分组时:
+
+  - 折叠其中一个,另一个跟着动;
+  - 后一组的 `default_open` 会被前一组**覆盖** —— 写了 `"default_open": false`
+    的那组照样是展开的。
+
+  改用 schema 里必然唯一的 `group.key` 作盐。分组名重复本身没什么问题(`key` 才是
+  标识),所以修的是 Id,不是加一条"分组不能重名"的校验。
 
 - **切换 tab 时会沿用上一个 tab 的滚动位置**。中央配置项区的 `ScrollArea` 没有
   指定 `id_salt`,于是用了 egui 的缺省盐 —— 那是个常量,**只由父 `Ui` 决定**,而

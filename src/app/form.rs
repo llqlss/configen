@@ -10,6 +10,11 @@ impl ConfigApp {
     /// 注意:不能持有 &mut SchemaSession 横跨 ui callback,因为 callback 内需要再 &mut self.
     /// 这里用 active_session_id 先快照,callback 内重新 get_mut.
     pub(super) fn render_active_form(&mut self, ui: &mut egui::Ui) {
+        // 「全部展开 / 全部折叠」是一次性命令,**在这里 take 掉**而不是渲染完再清:
+        // - 三条提前 return 的分支也各自消费掉它,不会漏到下一帧(下一帧才生效的
+        //   话,会把用户手动折叠的分组又弹开);
+        // - 不需要 main_loop 那边再配一句清理,放这儿是自洽的.
+        let force_open: Option<bool> = self.force_groups_open.take();
         let active_id = self.active.clone();
         let Some(id) = active_id else {
             ui.vertical_centered(|ui| {
@@ -265,6 +270,7 @@ impl ConfigApp {
                                         &s_ref.item_views,
                                         self.label_color_fallback,
                                         s_ref.group_views.get(&g.key),
+                                        force_open,
                                     );
                                 }
                             }
@@ -319,6 +325,7 @@ impl ConfigApp {
                                     &s_ref.item_views,
                                     self.label_color_fallback,
                                     s_ref.group_views.get(&g.key),
+                                    force_open,
                                 );
                             }
                         }
@@ -440,6 +447,149 @@ mod tests {
             app.render_active_form(ui);
         });
         ids.expect("run_ui 必跑闭包")
+    }
+
+    /// 把这一帧真正画出来的文本全捞出来.
+    ///
+    /// 分组展开后会多出组内字段的 label 与取值,折叠时只剩组标题 —— 这是从外部能
+    /// 观察到的最直接的开合证据.比去猜 `CollapsingHeader` 内部那个由「标题文本 +
+    /// 父 Ui」双重哈希出来的 Id 靠谱得多.
+    fn rendered_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+        fn collect(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        shapes.iter().for_each(|c| collect(&c.shape, &mut out));
+        out
+    }
+
+    /// 一个可折叠分组(3 个组内字段)+ 1 个顶层字段.
+    ///
+    /// `transition_ms = 0` 是为了让展开/折叠**同帧生效**:默认 0.2 s 的过渡会让刚展开
+    /// 的分组只画出一条高度近 0 的缝,egui 随后按裁剪矩形把里面的文字全跳过,统计出来
+    /// 的文本数不变,断言就失去意义.
+    fn schema_with_collapsible_group() -> crate::schema::ConfigSchema {
+        crate::schema::parse_schema(
+            r#"{
+                "motion": { "transition_ms": 0 },
+                "configs": [
+                    {"key":"top","label":"顶层字段","type":"string","default":""}
+                ],
+                "groups": [{
+                    "key":"g","label":"分组","collapsible":true,"default_open":false,
+                    "items":[
+                        {"key":"a","label":"组内甲","type":"string","default":""},
+                        {"key":"b","label":"组内乙","type":"string","default":""},
+                        {"key":"c","label":"组内丙","type":"string","default":""}
+                    ]
+                }]
+            }"#,
+        )
+    }
+
+    /// 把给定 schema 装进 legacy session.调用方负责在渲染前跑一次 `apply_theme`,
+    /// 让 schema 里的 `transition_ms: 0` 真的落到 ctx 上(否则 0.2 s 的过渡会让刚展开的
+    /// 分组只画出一条高度近 0 的缝,里面的文字被裁剪掉,断言失去意义).
+    fn app_with_schema(schema: crate::schema::ConfigSchema) -> ConfigApp {
+        let mut app = ConfigApp::new_for_test();
+        let state = AppState::from_schema(&schema);
+        app.sessions.insert(
+            LEGACY_SCHEMA_ID.to_string(),
+            SchemaSession::new_with_state(schema, SchemaSource::Builtin, None, state),
+        );
+        app.active = Some(LEGACY_SCHEMA_ID.to_string());
+        app.theme_applied = false;
+        app
+    }
+
+    fn render_and_collect(app: &mut ConfigApp, ctx: &egui::Context) -> Vec<String> {
+        let out = ctx.run_ui(input(), |ui| {
+            app.render_active_form(ui);
+        });
+        rendered_texts(&out.shapes)
+    }
+
+    /// 某段文字这一帧有没有被画出来.
+    fn shows(texts: &[String], needle: &str) -> bool {
+        texts.iter().any(|t| t.contains(needle))
+    }
+
+    /// 两个 label 相同、key 不同的分组**不能共用折叠状态**.
+    ///
+    /// `CollapsingHeader::new(text)` 的 Id 是从**标题文本**算出来的(egui 自己的文档就
+    /// 提醒过要显式给 `id_salt`),而 configen 的 `render_group` 一直没给.后果是手写
+    /// schema 里出现两个同名分组时,折叠一个另一个跟着动 —— 而且第二组的 `default_open`
+    /// 会被第一组覆盖.
+    #[test]
+    fn groups_with_the_same_label_do_not_share_fold_state() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_schema(crate::schema::parse_schema(
+            r#"{
+                "motion": { "transition_ms": 0 },
+                "groups": [
+                    {"key":"g1","label":"重名分组","collapsible":true,"default_open":true,
+                     "items":[{"key":"a1","label":"甲组字段","type":"string","default":""}]},
+                    {"key":"g2","label":"重名分组","collapsible":true,"default_open":false,
+                     "items":[{"key":"b1","label":"乙组字段","type":"string","default":""}]}
+                ]
+            }"#,
+        ));
+        app.apply_theme(&ctx);
+
+        let texts = render_and_collect(&mut app, &ctx);
+        assert!(
+            shows(&texts, "甲组字段"),
+            "default_open = true 的那一组应展开"
+        );
+        assert!(
+            !shows(&texts, "乙组字段"),
+            "同名的另一组 `default_open = false`,不该被第一组的状态带成展开"
+        );
+    }
+
+    /// **回归主线**:View 菜单的「全部展开 / 折叠」必须真的开合所有当前渲染的分组,
+    /// 而且只生效**一帧** —— 命令残留会把用户下一帧手动折叠的分组又弹开.
+    #[test]
+    fn expand_all_and_collapse_all_take_effect_for_exactly_one_frame() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_schema(schema_with_collapsible_group());
+        app.apply_theme(&ctx);
+
+        let collapsed = render_and_collect(&mut app, &ctx);
+        assert!(shows(&collapsed, "分组"), "组标题任何状态下都该可见");
+        assert!(
+            !shows(&collapsed, "组内甲"),
+            "default_open = false,首帧不该画出组内字段"
+        );
+
+        // 展开全部
+        app.force_groups_open = Some(true);
+        let expanded = render_and_collect(&mut app, &ctx);
+        assert!(shows(&expanded, "组内甲"), "展开全部后组内字段应可见");
+        assert!(shows(&expanded, "组内丙"), "组内所有字段都该展开");
+        assert!(
+            app.force_groups_open.is_none(),
+            "一次性命令必须在渲染那一帧被 take 掉,不能留到下一帧"
+        );
+
+        // 命令已消费:再渲染一帧,egui 自己维护的展开状态要保持住.
+        assert!(
+            shows(&render_and_collect(&mut app, &ctx), "组内甲"),
+            "命令消费掉之后分组应保持展开,不该自己弹回去"
+        );
+
+        // 折叠全部
+        app.force_groups_open = Some(false);
+        let recollapsed = render_and_collect(&mut app, &ctx);
+        assert!(
+            !shows(&recollapsed, "组内甲"),
+            "折叠全部后组内字段应重新隐藏"
+        );
+        assert!(shows(&recollapsed, "分组"), "组标题仍应在");
     }
 
     fn offset_of(ctx: &egui::Context, id: egui::Id) -> f32 {

@@ -235,6 +235,16 @@ pub struct ConfigApp {
     /// 与 `search_query` 是**并列**的两个过滤条件,可同时生效.
     /// 打开时一定会画出过滤条 —— 字段凭空消失而界面上没有任何提示是最糟的状态.
     pub only_modified: bool,
+    /// 一次性的「全部展开 / 全部折叠」请求:`Some(true)` 展开,`Some(false)` 折叠.
+    ///
+    /// 菜单写入,渲染层读一帧后**必须清空**(`main_loop` 在 `render_active_form`
+    /// 之后清)—— 不清的话下一帧会把用户手动折叠的分组又弹开.
+    ///
+    /// 只影响**本帧真的被渲染出来的**分组:被搜索/「只看已修改」过滤掉的、以及
+    /// 非 active tab 的分组都不在其列.这是有意为之 —— 一次点击不该改动用户看不见
+    /// 的东西.代价是分组多时"全部展开"看起来只展开了一部分,所以菜单项在
+    /// 过滤条开着时不做特殊提示,靠用户自己看.
+    pub force_groups_open: Option<bool>,
     /// 任意 session 有尚未消化完的后台任务在飞.
     pub any_post_save_pending: bool,
     /// 上一次要求 eframe 设置过的窗口尺寸(初始窗口由 main.rs 给,这里视为 None 不发命令).

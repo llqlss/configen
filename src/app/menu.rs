@@ -103,6 +103,15 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 }
                 ui.close();
             }
+            if ui.button("展开全部分组").clicked() {
+                app.force_groups_open = Some(true);
+                ui.close();
+            }
+            if ui.button("折叠全部分组").clicked() {
+                app.force_groups_open = Some(false);
+                ui.close();
+            }
+            ui.separator();
             if ui.button("帮助").clicked() {
                 app.show_help = !app.show_help;
                 ui.close();

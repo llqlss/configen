@@ -476,6 +476,12 @@ fn layout_for_align(align: AlignKind) -> Layout {
 /// group 容器自身走 [`build_group_frame`] 的样式;items 内部走 [`render_item`].
 /// `view` 是 [`ConfigGroup`] 的预解析结果(`accent_color` + preset 合并后的样式),
 /// None 时按 group 实时解析.
+///
+/// `force_open` 是「全部展开 / 全部折叠」菜单的一次性请求(`Some(true)` 展开,
+/// `Some(false)` 折叠).`None` 时折叠状态完全由 egui 按用户点击维护.
+/// 注意它只对**本帧真的渲染出来**的分组生效 —— 被过滤掉的、非 active tab 的分组
+/// 根本走不到这里.
+#[allow(clippy::too_many_arguments)] // 与 render_group_items 同:参数都是渲染所需的只读切片,拆成结构体反而更绕
 pub fn render_group(
     ui: &mut Ui,
     state: &mut AppState,
@@ -484,6 +490,7 @@ pub fn render_group(
     item_views: &std::collections::HashMap<String, crate::schema::ItemResolvedView>,
     label_color_fallback: Option<egui::Color32>,
     view: Option<&crate::schema::ItemResolvedView>,
+    force_open: Option<bool>,
 ) {
     // 可见性短路:hidden / show_when 不满足时整组跳过,
     // 与 ConfigItem::is_visible -> render_item 的语义对称.
@@ -529,7 +536,14 @@ pub fn render_group(
         };
         if group.collapsible {
             egui::CollapsingHeader::new(header_text)
+                // 必须给 id_salt.`CollapsingHeader::new(text)` 的 Id 是从**标题文本**
+                // 算出来的(egui 自己的文档就写着 "you need to provide a unique id
+                // source with `Self::id_salt`").两个 name 相同的分组会因此共用一份
+                // 折叠状态:折叠其中一个,另一个跟着动;而且后一组的 `default_open`
+                // 会被前一组覆盖.改用 schema 里必然唯一的 `key`.
+                .id_salt(&group.key)
                 .default_open(group.default_open)
+                .open(force_open)
                 .show(ui, |ui| {
                     if let Some(desc) = group.description.as_deref() {
                         ui.weak(desc);
