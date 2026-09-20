@@ -654,6 +654,14 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
         ));
     }
 
+    // 配置项 / 分组自己的键名(比顶层更常拼错:字段多,而且要写好几遍).
+    // 一律 warning:认不得的键被丢掉,但那一项本身照常渲染.
+    for (at, key) in crate::schema::unknown_item_and_group_keys(raw, format) {
+        report
+            .warnings
+            .push(format!("{at}.{key} 不会被读取 —— 没有这个字段名"));
+    }
+
     // 逐项检查统一走这一条循环.**不要再写第二个只跑 `schema.configs` 的循环** ——
     // 历史上 clamp 和 action 丢弃各自只跑了顶层,同一份字段定义放进 `groups[].items`
     // 就换了个行为,而校验器一声不吭.收成一个迭代器之后,"两层都覆盖"是结构性的.

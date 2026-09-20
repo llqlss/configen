@@ -376,6 +376,16 @@ fn derived_key_sets_cover_every_deserializable_field() {
                 .collect(),
         ),
         (
+            include_str!("../src/schema/mod.rs"),
+            "ConfigItem",
+            configen::schema::config_item_keys().into_iter().collect(),
+        ),
+        (
+            include_str!("../src/schema/mod.rs"),
+            "ConfigGroup",
+            configen::schema::config_group_keys().into_iter().collect(),
+        ),
+        (
             include_str!("../src/schema/manifest.rs"),
             "Manifest",
             configen::schema::manifest_top_level_keys()
@@ -435,6 +445,9 @@ fn derived_key_sets_cover_every_deserializable_field() {
 ///
 /// 只认这个仓库里实际用的两种写法:字段行是 `    pub <名字>: …`,`#[serde(skip)]`
 /// 单独一行写在字段前面.**拿源码本身当事实源**,免得在测试里再抄一份会过期的清单.
+///
+/// 字段名按 serde 看到的那个报:`pub r#type` 是 Rust 关键字转义,serde 眼里就叫
+/// `type`(`ConfigItem` 的 `type` 字段正是这么写的),不剥掉 `r#` 会对不上.
 fn struct_pub_fields(src: &str, name: &str) -> (Vec<String>, Vec<String>) {
     let head = format!("pub struct {name} {{");
     let body = src
@@ -461,9 +474,10 @@ fn struct_pub_fields(src: &str, name: &str) -> (Vec<String>, Vec<String>) {
         if let Some(rest) = t.strip_prefix("pub ")
             && let Some((field, _)) = rest.split_once(':')
         {
-            all.push(field.to_owned());
+            let field = field.trim().trim_start_matches("r#").to_owned();
+            all.push(field.clone());
             if pending_skip {
-                skipped.push(field.to_owned());
+                skipped.push(field);
             }
         }
         // 属性与字段一一对应:读到下一行非属性内容就清掉挂起状态.
@@ -472,6 +486,96 @@ fn struct_pub_fields(src: &str, name: &str) -> (Vec<String>, Vec<String>) {
         }
     }
     (all, skipped)
+}
+
+/// 配置项 / 分组自己的键名拼错 —— serde 默默忽略,界面上什么都看不出来.
+///
+/// 这是作者最容易碰上的那一类:字段多(`ConfigItem` 六十个键),而且要写好几遍.
+/// 别处都有兜底(`--validate` 报值不认识、报写在错类型上),唯独**键名本身**拼错
+/// 谁都不说话:那一项照常渲染,只是少了你写的东西.
+///
+/// 位置标签带上条目自己的 `key` —— 让人去数第 4 个 `[[configs]]` 是没道理的.
+#[test]
+fn lint_reports_unknown_item_and_group_keys() {
+    let toml = "\
+[[configs]]
+key = \"a\"
+label = \"A\"
+type = \"string\"
+default = \"x\"
+lable = \"typo\"
+
+[[groups]]
+key = \"g\"
+label = \"G\"
+collapsible = true
+colapsible = false
+
+[[groups.items]]
+key = \"b\"
+label = \"B\"
+type = \"boolean\"
+default = true
+defualt = false
+";
+    let r = lint_toml(toml);
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    for expect in [
+        r#"configs[0] ("a").lable"#,
+        r#"groups[0] ("g").colapsible"#,
+        r#"groups[0].items[0] ("b").defualt"#,
+    ] {
+        assert!(
+            r.warnings.iter().any(|w| w.contains(expect)),
+            "没报出 {expect}:{:?}",
+            r.warnings
+        );
+    }
+
+    // `key` 是空串时位置标签退化成就只有下标(那个条目本来也会被校验丢掉,
+    // 但位置得指得回文件里的那一行).
+    let json = r#"{"configs":[{"key":"a","label":"A","type":"string","default":"x"}],
+                   "groups":[{"key":"g","label":"G","items":[{"key":"","label":"B","type":"boolean","default":true,"defualt":false}]}]}"#;
+    let r = lint(json);
+    assert!(
+        r.warnings
+            .iter()
+            .any(|w| w.contains("groups[0].items[0].defualt")),
+        "key 为空时该退回下标位置:{:?}",
+        r.warnings
+    );
+}
+
+/// 对照组:写对了的 item / group 一个 warning 都不能有.
+///
+/// 尤其是 **`option_values`** —— 它是 `ConfigItem` 里唯一带 `skip_serializing_if`
+/// 的字段(序列化结果里没有它),键名清单要是直接拿序列化结果当准,这个**正式字段**
+/// 会被报成未知键,而用它的都是 `string_enum` 的高级用法.
+#[test]
+fn lint_is_silent_about_known_item_and_group_keys() {
+    let toml = "\
+[[configs]]
+key = \"a\"
+label = \"A\"
+type = \"string_enum\"
+default = \"x\"
+options = [\"x\", \"y\"]
+option_values = { x = 1, y = 2 }
+
+[[groups]]
+key = \"g\"
+label = \"G\"
+collapsible = true
+default_open = true
+
+[[groups.items]]
+key = \"b\"
+label = \"B\"
+type = \"boolean\"
+default = true
+";
+    let r = lint_toml(toml);
+    assert!(r.warnings.is_empty(), "写对了的键被误报:{:?}", r.warnings);
 }
 
 /// 反向:示例文件里用到的顶层键必须**一个都不算未知**.

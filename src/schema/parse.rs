@@ -174,6 +174,11 @@ pub fn parse_schema_with_warnings(
              拼错的话这一整块都不生效"
         );
     }
+    // 再深一层:配置项 / 分组自己的键.这是作者最容易拼错的地方(`lable` / `defualt`),
+    // 而 serde 对认不得的键一律默默忽略 —— 界面照常渲染,只是那一项少了你写的东西.
+    for (at, key) in unknown_item_and_group_keys(raw, format) {
+        info!("schema 的 {at}.{key} 不会被读取 (path={source_path:?}); 这个字段名不被识别");
+    }
     // 同一类软警告:`window.position` 写了不认识的字符串.同样是"解析成功但用户写的
     // 东西没生效",同样只打日志,`--validate` 走同一个扫描函数报给作者.
     if let Some(bad) = find_unknown_window_position(raw, format) {
@@ -508,18 +513,46 @@ pub fn find_unknown_reload_policy(raw: &str, format: crate::io::ConfigenFormat) 
 ///
 /// **前提:struct 上不能有 `skip_serializing_if`** —— 带了它的字段不出现在序列化结果里,
 /// 而反序列化照样接受,于是"现取"出来的集合会比 serde 真正接受的少一个,写了那个字段
-/// 的人反而被报成未知键.`ConfigItem` 正是如此(`option_values` 带这个属性,实测不在
-/// 序列化结果里),所以 **item 级的键名没有走这条路** —— `unknown_top_level_keys` 也就
-/// 只到顶层这一层.`tests/cli_test.rs` 里有一条守卫钉住这个前提(它拿源码里的
+/// 的人反而被报成未知键.`ConfigItem` 正是如此(`option_values`),所以那边另走
+/// [`config_item_keys`];`tests/cli_test.rs` 里有一条守卫钉住这个前提(它拿源码里的
 /// `pub` 字段减 `#[serde(skip)]` 对着现取的集合比,加了 `skip_serializing_if` 立刻变红).
 pub fn schema_top_level_keys() -> std::collections::BTreeSet<String> {
-    let v = serde_json::to_value(ConfigSchema::default())
-        .expect("ConfigSchema::default() 必须能序列化 —— 序列化坏了,这条检查也没意义了");
-    v.as_object()
-        .expect("ConfigSchema 序列化成 JSON object")
+    serialized_keys(ConfigSchema::default())
+}
+
+/// 一个值序列化成 JSON object 之后的键名集合.
+///
+/// 这几处"现取键名"共用的一步.存在理由见 [`schema_top_level_keys`]:字段列表的
+/// 第二份拷贝迟早会过期,而 derive 出来的序列化键就是反序列化接受的那些(有
+/// `skip_serializing_if` 时例外,调用方负责补回来并写明理由).
+fn serialized_keys<T: serde::Serialize>(value: T) -> std::collections::BTreeSet<String> {
+    serde_json::to_value(value)
+        .expect("这些 struct 都是纯数据,必须能序列化成 JSON")
+        .as_object()
+        .expect("这些 struct 都序列化成 JSON object")
         .keys()
         .cloned()
         .collect()
+}
+
+/// `ConfigItem` **会读**的键名.
+///
+/// 比 [`serialized_keys`] 多一个:`option_values` 带 `skip_serializing_if`(它默认是
+/// `None`,而 TOML 表达不了 `None`,所以序列化时必须跳过),但 serde **照样会读它** ——
+/// 它是 README 里 `string_enum` 一节的正式字段.直接拿序列化结果当"合法键"的话,
+/// 写这个字段的人会被报成未知键.
+///
+/// 补的这一个由守卫钉住:`tests/cli_test.rs` 要求现取的集合等于
+/// 「`pub` 字段 − `#[serde(skip)]`」 —— 少补一个、或将来又多一个同类字段,都会变红.
+pub fn config_item_keys() -> std::collections::BTreeSet<String> {
+    let mut keys = serialized_keys(ConfigItem::default());
+    keys.insert("option_values".to_string());
+    keys
+}
+
+/// `ConfigGroup` **会读**的键名(现取;这个 struct 没有 `skip_serializing_if`,无需补偿).
+pub fn config_group_keys() -> std::collections::BTreeSet<String> {
+    serialized_keys(ConfigGroup::default())
 }
 
 /// `Manifest` 读、而 `ConfigSchema` 不读的顶层键名(判"这是不是 manifest"用).
@@ -533,12 +566,7 @@ pub fn manifest_only_top_level_keys() -> std::collections::BTreeSet<String> {
 
 /// `Manifest` **会读**的顶层键名(现取,理由同 [`schema_top_level_keys`]).
 pub fn manifest_top_level_keys() -> std::collections::BTreeSet<String> {
-    let v = serde_json::to_value(Manifest::default()).expect("Manifest::default() 必须能序列化");
-    v.as_object()
-        .expect("Manifest 序列化成 JSON object")
-        .keys()
-        .cloned()
-        .collect()
+    serialized_keys(Manifest::default())
 }
 
 /// `ManifestEntry` **会读**的键名.
@@ -547,17 +575,11 @@ pub fn manifest_top_level_keys() -> std::collections::BTreeSet<String> {
 /// 空壳再序列化 —— 造的是**键名**,不是一个能用的 manifest 条目.与 schema 那边
 /// 同一个理由:手抄一份键名清单迟早会跟 struct 对不上.
 pub fn manifest_entry_keys() -> std::collections::BTreeSet<String> {
-    let entry = ManifestEntry {
+    serialized_keys(ManifestEntry {
         id: String::new(),
         name: String::new(),
         path: std::path::PathBuf::new(),
-    };
-    let v = serde_json::to_value(entry).expect("ManifestEntry 必须能序列化");
-    v.as_object()
-        .expect("ManifestEntry 序列化成 JSON object")
-        .keys()
-        .cloned()
-        .collect()
+    })
 }
 
 /// 文档里 manifest 条目上写了、而 `ManifestEntry` 读都不会读的键:`(第几条, 键名)`.
@@ -603,6 +625,137 @@ pub fn unknown_manifest_entry_keys(
         .collect()
 }
 
+/// 文档里配置项 / 分组上写了、而 `ConfigItem` / `ConfigGroup` 读都不会读的键.
+///
+/// 返回 `(位置, 键名)`.位置带上条目自己的 `key`(如果写了),形如
+/// `configs[3] ("server_host")` —— 让人去数第 4 个 `[[configs]]` 是没道理的,
+/// 分组里还多一层下标.
+///
+/// 这是作者最容易碰上的那一类:字段名拼错(`lable` / `defualt`)在别处都有兜底
+/// (`--validate` 报类型不对、报值不认识),唯独**键名本身**拼错了谁都不说话 ——
+/// serde 对认不得的键一律默默忽略,界面照常渲染,只是那一项少了你写的东西.
+pub fn unknown_item_and_group_keys(
+    raw: &str,
+    format: crate::io::ConfigenFormat,
+) -> Vec<(String, String)> {
+    // (位置, 键名, 是不是配置项)
+    let scopes: Vec<(String, Vec<String>, bool)> = match format {
+        crate::io::ConfigenFormat::Json => json_scopes(raw),
+        crate::io::ConfigenFormat::Toml => toml_scopes(raw),
+    };
+
+    let item_keys = config_item_keys();
+    let group_keys = config_group_keys();
+    scopes
+        .into_iter()
+        .flat_map(|(at, keys, is_item)| {
+            let known = if is_item { &item_keys } else { &group_keys };
+            keys.into_iter()
+                .filter(|k| !known.contains(k))
+                .map(move |k| (at.clone(), k))
+        })
+        .collect()
+}
+
+/// `[{位置} ({key})]`.
+///
+/// `key` 在 `ConfigItem` / `ConfigGroup` 上都是**必填**的(没有 `#[serde(default)]`),
+/// 所以解析得过去的文档里它一定在 —— 唯一会退化成"只报下标"的情况是空串,而那种条目
+/// 本来就会被校验丢掉.退化的意义在于:报出来的位置仍能指回文件里的那一行.
+fn at(prefix: &str, key: &str) -> String {
+    if key.is_empty() {
+        return prefix.to_owned();
+    }
+    format!("{prefix} ({key:?})")
+}
+
+/// JSON 侧的两层遍历.
+///
+/// 与 TOML 侧各写一遍(而不是抽一层"格式无关的 Value")是有意的:两边的差别不是
+/// 改个方法名就完事,`serde_json::Value` 和 `toml::Value` 之间还隔着 `nan` / `inf`
+/// 这类转不过去的值 —— 抽出来的那层一旦在哪一边静默失效,整条扫描就没了声音,
+/// 而那正是这条检查要防的失败(见 `raw_string_at` 里的同类注释).
+/// 条目自己的 `key`(两个 struct 上都是必填;类型不对时当空串,只影响位置标签).
+fn key_of_json(t: &serde_json::Map<String, serde_json::Value>) -> &str {
+    t.get("key").and_then(|k| k.as_str()).unwrap_or("")
+}
+
+/// 见 [`key_of_json`].
+fn key_of_toml(t: &toml::map::Map<String, toml::Value>) -> &str {
+    t.get("key").and_then(|k| k.as_str()).unwrap_or("")
+}
+
+fn json_scopes(raw: &str) -> Vec<(String, Vec<String>, bool)> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let configs = v.get("configs").and_then(|c| c.as_array());
+    for (i, e) in configs.into_iter().flatten().enumerate() {
+        let Some(t) = e.as_object() else { continue };
+        out.push((
+            at(&format!("configs[{i}]"), key_of_json(t)),
+            t.keys().cloned().collect(),
+            true,
+        ));
+    }
+    let groups = v.get("groups").and_then(|g| g.as_array());
+    for (i, g) in groups.into_iter().flatten().enumerate() {
+        let Some(t) = g.as_object() else { continue };
+        out.push((
+            at(&format!("groups[{i}]"), key_of_json(t)),
+            t.keys().cloned().collect(),
+            false,
+        ));
+        let items = t.get("items").and_then(|x| x.as_array());
+        for (j, it) in items.into_iter().flatten().enumerate() {
+            let Some(u) = it.as_object() else { continue };
+            out.push((
+                at(&format!("groups[{i}].items[{j}]"), key_of_json(u)),
+                u.keys().cloned().collect(),
+                true,
+            ));
+        }
+    }
+    out
+}
+
+/// TOML 侧的两层遍历(与 [`json_scopes`] 逐句对应).
+fn toml_scopes(raw: &str) -> Vec<(String, Vec<String>, bool)> {
+    let Ok(v) = toml::from_str::<toml::Value>(raw) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let configs = v.get("configs").and_then(|c| c.as_array());
+    for (i, e) in configs.into_iter().flatten().enumerate() {
+        let Some(t) = e.as_table() else { continue };
+        out.push((
+            at(&format!("configs[{i}]"), key_of_toml(t)),
+            t.keys().cloned().collect(),
+            true,
+        ));
+    }
+    let groups = v.get("groups").and_then(|g| g.as_array());
+    for (i, g) in groups.into_iter().flatten().enumerate() {
+        let Some(t) = g.as_table() else { continue };
+        out.push((
+            at(&format!("groups[{i}]"), key_of_toml(t)),
+            t.keys().cloned().collect(),
+            false,
+        ));
+        let items = t.get("items").and_then(|x| x.as_array());
+        for (j, it) in items.into_iter().flatten().enumerate() {
+            let Some(u) = it.as_table() else { continue };
+            out.push((
+                at(&format!("groups[{i}].items[{j}]"), key_of_toml(u)),
+                u.keys().cloned().collect(),
+                true,
+            ));
+        }
+    }
+    out
+}
+
 /// 文档顶层的键名(按首次出现顺序).文档不是 map / 扫不动 → 空.
 pub fn top_level_keys(raw: &str, format: crate::io::ConfigenFormat) -> Vec<String> {
     match format {
@@ -623,8 +776,9 @@ pub fn top_level_keys(raw: &str, format: crate::io::ConfigenFormat) -> Vec<Strin
 /// 别人的 TOML、manifest、顶层键全拼错的文档全都能解析成功**,然后一条检查都不触发.
 /// serde 不认识某个键时不会说话,只有把文档的键和 schema 认得的键摆在一起才看得出来.
 ///
-/// **只到顶层这一层**.item / group / window 内部的键拼错(`"lable"`)不在这里管 ——
-/// 那要逐层知道每个结构的字段集合,是另一件事.
+/// **只管顶层这一层**.配置项 / 分组自己的键走 [`unknown_item_and_group_keys`];
+/// 再往下的窗口 / output / post_save 段内的键还没管(那要逐个 struct 取键集,
+/// 而且每加一处就多一处要跟着 `skip_serializing_if` 走神的地方).
 pub fn unknown_top_level_keys(raw: &str, format: crate::io::ConfigenFormat) -> Vec<String> {
     let known = schema_top_level_keys();
     top_level_keys(raw, format)

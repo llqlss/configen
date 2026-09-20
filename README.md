@@ -134,6 +134,11 @@ configen --validate my-schema.json || exit 1
 - **顶层键拼错** —— `[widnow]` 这种:serde 对认不得的键默默忽略,整块都不生效.
   只拼错一部分报 warning(退出码仍 0,文件其余部分照常校验);整份文件一个能识别的
   键都没有则报 error.`section_order` 是解析产物、不进入 schema 文本,写了同样会被点名.
+- **配置项 / 分组自己的键名拼错** —— `"lable"` / `"defualt"` 这种.这是最容易碰上的
+  一类(`ConfigItem` 六十个键,一份 schema 里要写好几遍),也比顶层键更难自查:那一项
+  照常渲染,只是少了你写的东西.报出来的位置带着条目自己的 `key`,例如
+  `configs[3] ("server_host").lable 不会被读取`;分组里的会带上两层下标
+  (`groups[1].items[2] ("…")`).
 - **manifest 的同类问题** —— `--validate` 传的是哪一份文件**由内容决定**:顶层出现
   `version` / `schemas` / `lock_edits` 就当 manifest 校验,检查项见下面「多 Schema
   管理」一节末尾.

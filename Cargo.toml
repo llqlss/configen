@@ -95,6 +95,9 @@ tempfile = "3.27"
 [profile.dev]
 opt-level = 0
 incremental = false
+# release / release-dev **不用**写这一行:非 dev 的 profile,cargo 的 incremental
+# 默认就是 false(实测 release-dev 的 rustc 命令行里 `-C incremental=` 出现 0 次)。
+# 写在这里免得后来人以为这是漏配的。
 
 [profile.release]
 # 分发构建优先减小体积.

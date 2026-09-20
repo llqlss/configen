@@ -76,6 +76,30 @@
   它的选中态(`Style::interact_selectable`)是瞬切且没有注入口子 —— 想动画就得把整个
   tab 重写成自绘,收益不值得。这条边界写进了 §11.6,免得读者以为它管所有选中态。
 
+- **`--validate` 现在点名配置项 / 分组自己的键名拼错**。`ConfigItem` 六十个键,一份
+  schema 里要写好几遍,`lable` / `defualt` 这种拼错是作者最容易碰上的那一类。而 serde
+  对认不得的键一律默默忽略:那一项照常渲染,只是少了你写的东西,在 GUI 里完全看不出来
+  —— 别处都有兜底(`--validate` 报值不认识、报字段写在错类型上),唯独**键名本身**
+  拼错谁都不说话。
+
+  位置标签带上条目自己的 `key` —— 让人去数第 4 个 `[[configs]]` 是没道理的:
+
+  ```
+  warning: configs[0] ("server_host").lable 不会被读取 —— 没有这个字段名
+  warning: groups[0] ("g1").colapsible 不会被读取 —— 没有这个字段名
+  warning: groups[0].items[0] ("b").defualt 不会被读取 —— 没有这个字段名
+  ```
+
+  一律 warning(退出码仍 0):丢掉的是那个键,不是那个条目。
+
+  合法键名同样**从 struct 现取**,不手抄第二份。`ConfigItem` 的 `option_values` 要
+  单独补回来 —— 它带 `skip_serializing_if`(默认 `None`,TOML 表达不了),序列化结果
+  里没有它,而 serde 照样会读(README `string_enum` 一节的正式字段),拿序列化结果
+  当准会把用它的高级用法整片误报。补得对不对由守卫钉住:「现取的集合 == `pub` 字段
+  − `#[serde(skip)]`」,少补一个立刻变红。
+
+  再往下的窗口 / output / post_save 段内的键仍未扫。
+
 ### Fixed
 
 - **`--validate` 对着一个自己完全没看懂的文件说 `OK`**:`ConfigSchema` 每个字段都带
