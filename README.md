@@ -61,6 +61,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 - 支持 12 种字段类型:`boolean` / `string_enum` / `integer` / `number` / `string` / `color` / `path` / `multi_enum` / `string_list` / `key_value` / `combo` / `date`,外加 `secret` 掩码输入与 `monospace` 等宽显示.
 - 支持 auto 实时保存和 manual 手动 Apply 两种保存模式.
 - 支持撤销 / 重做/单字段重置和全部重置.
+- **生成结果预览**（Edit 菜单):不存盘就能看到当前配置**会写成什么** —— 目标文件路径 + 语法高亮的正文,与真正落盘的字节完全一致(两条路复用同一个渲染函数).渲染失败(TOML 拒绝 `null` 等)会在窗口里当场报出来,而不是等某次自动保存才炸.
 - 支持亮色 / 暗色主题/自定义窗口尺寸/字段字号和字段颜色.
 - 支持单行 / 多行文本/自适应宽度和固定宽度.
 - UI 样式完全可定制:`emphasis`(strong/weak)+ `accent`(左侧色条)+ `background` / `border_color` / `border_width` / `radius` / `padding` / `margin` + `preset`(9 种:card / flat / underlined / bordered / minimal / ghost / pill / outlined / accented)+ `align` + `width` + `tooltip` + `disabled` + `hidden`.详见 [`docs/style-guide.md`](docs/style-guide.md).
@@ -1804,7 +1805,7 @@ egui 默认只在收到输入事件时才重绘.但有些 UI(状态栏时钟、�
 | `Cmd/Ctrl+C` | 焦点不在输入框里时,复制当前配置 (JSON);焦点在输入框里时,复制选中文字 |
 | `?` | 打开 / 关闭帮助(焦点在输入框里时不触发,以免打问号弹出帮助) |
 | `Cmd/Ctrl+Plus` / `+Minus` / `+0` | 放大 / 缩小 / 重置界面缩放(也见 View 菜单) |
-| `ESC` | 关闭最上层错误 / 帮助窗口 |
+| `ESC` | 关闭最上层错误 / 帮助 / 预览窗口 |
 
 Edit 菜单里还有**「复制当前配置 (JSON)」**:把当前生效的配置按 output 文件的结构
 复制到剪贴板 —— 报问题、跟别人对比配置时可以直接用,不必去翻 output 文件.
@@ -1815,6 +1816,38 @@ Edit 菜单里还有**「复制当前配置 (JSON)」**:把当前生效的配置
 > 这个快捷键和字段里的复制走的是**同一条系统链路**:macOS / Windows 把 `Cmd/Ctrl+C`
 > 交给应用时,egui 收到的是一个 `Copy` 事件而不是 `C` 键击.输入框自己能处理时由它处理,
 > 处理不了(没有焦点)才轮到「复制整份配置」.
+
+### 生成结果预览
+
+Edit 菜单里的**「预览生成结果」**打开一个浮动窗口,显示当前配置**会写成什么** ——
+不用先存盘.
+
+为什么需要它:schema 驱动的编辑器里,用户改的是表单,落盘的是另一份东西 ——
+点号 key(`server.port`)被摊成嵌套结构、`option_values` 把 label 映射回 value、
+枚举按 `options` 顺序重排。改完想确认"我改的到底写成了什么",此前只有先存盘再跳出
+app 用别的工具打开这一条路,而 TOML 输出是 read-modify-write,存盘本身就不一定
+可逆。
+
+窗口里给出三样东西:
+
+- **写到哪个文件** —— `output.path` 的绝对路径。只给正文不给落点,用户没法对着它
+  核对盘上那份。"(未指定 output 路径)"表示这份 schema 没有 `output` 段。
+- **正文** —— 带语法高亮的 JSON / TOML,**与真正落盘的字节逐字节相同**。两条路径
+  复用同一个渲染函数(`io::render_output`);一个会说谎的预览比没有预览更糟。
+- **复制**按钮 —— 等同「复制当前配置」,但复制的是**当前格式**(TOML 的话就是 TOML)。
+
+字段有未保存的修改时,正文上方会多一行「(含未保存的修改)」—— 显示的是当前表单的
+值,不是盘上那份。
+
+**渲染失败在这里就说**。TOML 没有 `null` 这个值,异构数组也写不出去 —— 这类问题
+原本要等到某次自动保存才炸,窗口会红字写「这份配置写不出去:」+ 具体原因。
+
+没有 `output` 段的 schema 也能开,按 JSON 展示当前值,并说明不会写到任何文件。
+
+> **与盘上文件的差异**:TOML 输出是 read-modify-write,预览会把目标文件里**用户
+> 手写的部分**一并带上(文件头注释、schema 不管的表),所以看到的就是写下去之后
+> 文件的样子。注意被 schema 管理的字段**上方**的用户注释不在此列 —— 重写该字段时
+> `toml_edit` 会连同它一起换掉,直接保存也一样丢。
 
 ### 界面缩放
 

@@ -23,6 +23,24 @@ pub(super) fn write_output_toml(
     schema: &ConfigSchema,
     state: &AppState,
 ) -> Result<(), OutputWriteError> {
+    let body = render_output_toml(Some(path), schema, state)?;
+    write_atomic(path, body.as_bytes())
+}
+
+/// 渲染 TOML output 文本,**不写盘**.
+///
+/// 与 [`write_output_toml`] 拆开是为了让预览面板复用同一段渲染 ——
+/// 预览若是另写一套,它和真正落盘的内容迟早对不上,而一个会说谎的预览比没有预览更糟
+/// (用户会照着它去核对字段名)。
+///
+/// `path = None` 表示"目标文件还不存在",按空文档渲染.有路径时**会读**那个文件:
+/// TOML 输出是 read-modify-write(保留用户手写注释),"将会写成什么"本来就取决于
+/// 盘上现在是什么.只读,不改文件。
+pub(super) fn render_output_toml(
+    path: Option<&Path>,
+    schema: &ConfigSchema,
+    state: &AppState,
+) -> Result<String, OutputWriteError> {
     // 1. 预检:null / heterogeneous array 拒绝 + 定位首个非法 key.
     //    在动盘前完成,任一非法 → 直接返回,原文件不动.
     let entries: Vec<TomlOutputEntry<'_>> = state
@@ -41,18 +59,19 @@ pub(super) fn write_output_toml(
     }
 
     // 2. cold / warm doc:冷启动空 doc;热路径 parse 已有文件保留注释/空白/顺序.
-    let mut doc: DocumentMut = if path.is_file() {
-        let raw = fs::read_to_string(path).map_err(|e| OutputWriteError::Io {
-            path: path.to_path_buf(),
-            source: e,
-        })?;
-        raw.parse::<DocumentMut>()
-            .map_err(|e| OutputWriteError::Parse {
+    let mut doc: DocumentMut = match path.filter(|p| p.is_file()) {
+        Some(path) => {
+            let raw = fs::read_to_string(path).map_err(|e| OutputWriteError::Io {
                 path: path.to_path_buf(),
-                detail: e.to_string(),
-            })?
-    } else {
-        DocumentMut::new()
+                source: e,
+            })?;
+            raw.parse::<DocumentMut>()
+                .map_err(|e| OutputWriteError::Parse {
+                    path: path.to_path_buf(),
+                    detail: e.to_string(),
+                })?
+        }
+        None => DocumentMut::new(),
     };
 
     // 3. schema footprint 计算 + 范围内 stale leaves 清理(JSON-equivalent overwrite).
@@ -70,9 +89,8 @@ pub(super) fn write_output_toml(
         set_dotted_path(&mut doc, &entry.segments, item);
     }
 
-    // 5. 写盘.与历史 JSON 路径一样不强制末换行(toml_edit::to_string 自带).
-    let body = doc.to_string();
-    write_atomic(path, body.as_bytes())
+    // 5. 返回文本.与历史 JSON 路径一样不强制末换行(toml_edit::to_string 自带).
+    Ok(doc.to_string())
 }
 
 /// 给定 schema,collect 出"schema 管理的 dotted path 集合":

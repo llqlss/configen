@@ -67,6 +67,8 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
             }
         } else if app.show_help {
             app.show_help = false;
+        } else if app.show_preview {
+            app.show_preview = false;
         } else if app.search_query.is_some() {
             // 注意:输入框有焦点时,第一下 Esc 会被 egui 的 TextEdit 吃掉(失焦),
             // 第二下才走到这里.这是 egui 的既有行为,不额外处理.

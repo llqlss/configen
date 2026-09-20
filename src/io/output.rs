@@ -7,7 +7,7 @@ use crate::info;
 use crate::schema::{ConfigSchema, OutputConfig, OutputFormat};
 use crate::state::AppState;
 
-use super::toml_output::write_output_toml;
+use super::toml_output::{render_output_toml, write_output_toml};
 use thiserror::Error;
 
 /// 写入 output 文件.
@@ -67,6 +67,27 @@ pub fn render_output_json(schema: &ConfigSchema, state: &AppState) -> Result<Str
     // JSON 末尾追加换行,与历史行为一致(原 write_output_json 含一个 `\n` 附加).
     body.push('\n');
     Ok(body)
+}
+
+/// 把当前 state 渲染成 output 文本(不写盘),格式由 `format` 决定.
+///
+/// 两条路各自复用**写盘那条路**用的渲染函数,所以预览 / 复制出来的东西与真正落盘的
+/// 内容逐字节相同 —— 一个会说谎的预览比没有预览更糟:用户会照着它去核对字段名。
+///
+/// `path` 只用于 TOML 那条路(它是 read-modify-write,得知道去读哪个文件);
+/// 纯展示时传 `None` 即可,那时按"目标文件还不存在"渲染。
+pub fn render_output(
+    path: Option<&Path>,
+    schema: &ConfigSchema,
+    state: &AppState,
+    format: OutputFormat,
+) -> Result<String, String> {
+    match format {
+        OutputFormat::Json => render_output_json(schema, state),
+        // `path = None` 的语义是"目标文件还不存在":TOML 那条路会读到空文档,
+        // 渲染出没有用户注释 / 自定义表的版本 —— 正是新建文件时会写下的内容。
+        OutputFormat::Toml => render_output_toml(path, schema, state).map_err(|e| e.to_string()),
+    }
 }
 
 /// JSON 输出 — 历史行为:从 state 全量重建 JSON object,缩进 2 空格.

@@ -3,7 +3,8 @@ use std::time::Instant;
 use eframe::egui;
 
 use super::{
-    ConfigApp, keyboard, menu, modals, notifications, repaint, sidebar, status_bar, tab_bar,
+    ConfigApp, keyboard, menu, modals, notifications, preview, repaint, sidebar, status_bar,
+    tab_bar,
 };
 
 impl eframe::App for ConfigApp {
@@ -150,6 +151,10 @@ impl eframe::App for ConfigApp {
 
         if self.show_help {
             modals::render_help(self, ui.ctx());
+        }
+        // 生成结果预览.与帮助窗口同档:不阻塞操作,用户会想边看边改.
+        if self.show_preview {
+            preview::render_preview(self, ui.ctx());
         }
         // action confirm 弹窗(危险 action 二次确认)
         if !self.pending_action_confirms.is_empty() {
