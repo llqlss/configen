@@ -18,8 +18,9 @@ pub fn current_value(state: &AppState, item: &ConfigItem) -> Value {
 /// 在两个 [`egui::Color32`] 之间做线性插值(线性 RGB).
 /// `t ∈ [0, 1]`:`t = 0` → `from`,`t = 1` → `to`.
 /// egui 0.35 没有内置 `Color32::lerp`,用 4 行手写替代,避免引第三方库.
-/// 用于 `motion.hover_ms > 0` 时 hover 背景色 / 边框色的平滑过渡.
-fn lerp_color32(from: egui::Color32, to: egui::Color32, t: f32) -> egui::Color32 {
+/// 用于 `motion.hover_ms > 0` 时 hover 背景色 / 边框色的平滑过渡,
+/// 以及 `motion.focus_ms > 0` 时侧边栏选中行的高亮过渡(`src/app/sidebar.rs`).
+pub(crate) fn lerp_color32(from: egui::Color32, to: egui::Color32, t: f32) -> egui::Color32 {
     let t = t.clamp(0.0, 1.0);
     let r = (from.r() as f32 + (to.r() as f32 - from.r() as f32) * t) as u8;
     let g = (from.g() as f32 + (to.g() as f32 - from.g() as f32) * t) as u8;

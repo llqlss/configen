@@ -10,9 +10,10 @@
 //!
 //! 三个时长的消费侧各不相同,别把它们当成同一个旋钮:
 //! - `hover_ms` —— configen 自己实现的字段级 hover 颜色 lerp(`src/ui.rs`).
+//! - `focus_ms` —— 侧边栏选中行的高亮过渡(`src/app/sidebar.rs`),同样是 configen
+//!   自己画的.egui 内置的 `selectable_label` 选中态是瞬切的,tab 条那处没有注入口子.
 //! - `transition_ms` —— 映射到 egui 的 `Style::animation_time`,管**容器**:group
 //!   折叠、侧边栏/面板收放、滚动条与浮层淡入.egui 只在这四处读这个值,恰好全是容器.
-//! - `focus_ms` —— 见 [`MotionConfig::focus_ms`].
 //!
 //! `transition_ms` 缺省是 `None` 而**不是** 0:egui 内置值是 0.2 s,抹成 0 会让
 //! 所有老 schema 的折叠动画从「有」变「无」.详见
@@ -29,8 +30,10 @@ pub struct MotionConfig {
     #[serde(default)]
     pub hover_ms: Option<u32>,
     /// 焦点环 / 选中态过渡时长(毫秒).语义同 `hover_ms`.
-    /// **尚未消费** —— egui 没有可插拔的焦点过渡(焦点环走 `Visuals::selection`,
-    /// 是瞬切),`focus_ms` 目前只在 `MotionConfig` 内部被读写.见 §11.6.
+    /// 作用于**侧边栏选中行的高亮** —— configen 自己绘制的那一处,
+    /// 所以能拿到 0→1 的中间态做插值(`src/app/sidebar.rs`).
+    /// 缺省 0 ms(瞬切),这也正是该字段此前从未被消费时的观感,零回归.
+    /// 走 [`Self::focus_ms_seconds`] 做 ms→s 桥接.
     #[serde(default)]
     pub focus_ms: Option<u32>,
     /// 容器展开 / 折叠 / 主题切换时长(毫秒).
@@ -113,6 +116,15 @@ impl MotionConfig {
     /// `focus_ms` 的归一化值.
     pub fn focus_ms_value(&self) -> u32 {
         self.focus_ms.unwrap_or(0)
+    }
+
+    /// `focus_ms` 转秒(供 egui `animate_bool_with_time` 消费).
+    ///
+    /// 与 [`Self::transition_ms_seconds`] 不同,这里**不需要** `Option`:
+    /// `focus_ms` 此前从未被任何渲染代码消费过,所以「缺省瞬切」不是回归,而正是
+    /// 既有观感 —— 直接返回 0.0 即可.单位桥接同 [`Self::hover_ms_seconds`].
+    pub fn focus_ms_seconds(&self) -> f32 {
+        self.focus_ms_value() as f32 / 1000.0
     }
 
     /// `transition_ms` 转秒,供 egui `Style::animation_time` 消费.
@@ -327,6 +339,38 @@ mod tests {
             }
             .hover_ms_seconds(),
             1.0
+        );
+    }
+
+    /// `focus_ms` 的 ms→s 桥接.**缺省是 0.0(瞬切),不是 `Option`** —— 这个字段
+    /// 此前从未被任何渲染代码消费过,所以「缺省瞬切」就是既有观感,不存在需要保留的
+    /// egui 内置值(那是 `transition_ms` 独有的情况).
+    #[test]
+    fn focus_ms_seconds_defaults_to_instant() {
+        assert_eq!(MotionConfig::default().focus_ms_seconds(), 0.0);
+        assert_eq!(
+            MotionConfig {
+                focus_ms: None,
+                ..MotionConfig::default()
+            }
+            .focus_ms_seconds(),
+            0.0
+        );
+        assert_eq!(
+            MotionConfig {
+                focus_ms: Some(0),
+                ..MotionConfig::default()
+            }
+            .focus_ms_seconds(),
+            0.0
+        );
+        assert_eq!(
+            MotionConfig {
+                focus_ms: Some(80),
+                ..MotionConfig::default()
+            }
+            .focus_ms_seconds(),
+            0.08
         );
     }
 

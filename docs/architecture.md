@@ -199,7 +199,9 @@ v0.5.0 修复路径:
 
 消费侧落在 [`src/app/mod.rs`](../src/app/mod.rs) 的 `apply_theme`(与 `set_visuals` 同一处,同样受 `theme_applied` 幂等开关控制,因此切 tab / schema reload 后会自动重跑).egui 0.35 里 `animation_time` 只有四个消费点 —— `collapsing_header.rs` / `panel.rs` / `scroll_area.rs` / `area.rs`,全是容器,正好对上「容器展开 / 折叠」的语义.
 
-`motion.focus_ms` 仍是 schema 可写但渲染层不读的占位字段 —— egui 没有可插拔的焦点过渡(焦点环走 `Visuals::selection`,瞬切),消费路径留给后续 minor 版本.
+`motion.focus_ms` 走同一条「configen 自己实现过渡」的路,但落点在 [`src/app/sidebar.rs`](../src/app/sidebar.rs) 的 `selected_row_fill`:侧边栏选中行高亮是 configen 自己 `rect_filled` 画的,所以能拿到 0→1 的中间态做 `lerp_color32`(那个 helper 与 `hover_ms` 共用,见 [`src/ui.rs`](../src/ui.rs)).`focus_ms_seconds()` 返回 `f32` 而不是 `Option` —— 这个字段此前从未被消费过,缺省瞬切就是既有观感,没有需要保留的外部值.
+
+顶部 tab 条那处用 egui 内置的 `selectable_label`,它的选中态(`Style::interact_selectable`)是瞬切且无注入口子,所以不受 `focus_ms` 影响.这与 `transition_ms` 拿不到自定义缓动是同一类边界.
 
 ## 测试边界
 

@@ -25,8 +25,18 @@
   style 只能有一个值);②**不经过 `easing`** —— 走 egui 内置的
   `animate_bool_responsive`,固定 `cubic_out`,`easing` 目前只管 `hover_ms`。
 
-  仍未落地的是 `focus_ms`(egui 没有可插拔的焦点过渡,焦点环走 `Visuals::selection`,
-  本身瞬切),文档里已如实标注。
+- **`motion.focus_ms` 真正生效了**。和 `transition_ms` 一样,这个字段从 v0.2.0 起
+  就在 schema 与四处文档里,但渲染层从没读过。现在它作用于**侧边栏选中行的高亮** ——
+  那是 configen 自己 `rect_filled` 画的一处,所以能拿到 0→1 的中间态做插值。
+
+  与 `transition_ms` 的关键差别:`focus_ms_seconds()` 直接返回 `f32`,**不需要
+  `Option`**。`transition_ms` 之所以要区分「没写」与「写了 0」,是因为 egui 内置的
+  0.2 s 是老 schema 一直在吃的值;而 `focus_ms` 此前从未被消费过,「缺省瞬切」本身
+  就是既有观感,不存在需要保留的外部值。
+
+  **只覆盖侧边栏,不覆盖顶部 tab 条**:tab 条用的是 egui 内置 `selectable_label`,
+  它的选中态(`Style::interact_selectable`)是瞬切且没有注入口子 —— 想动画就得把整个
+  tab 重写成自绘,收益不值得。这条边界写进了 §11.6,免得读者以为它管所有选中态。
 
 ### Fixed
 

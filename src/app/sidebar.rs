@@ -39,9 +39,18 @@ pub fn render_sidebar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 .map(|e| (e.id.clone(), e.name.clone(), e.path.clone()))
                 .collect();
 
+            // motion.focus_ms 是**工作区级**的「选中态过渡时长」.侧边栏里所有行共用
+            // 一份 —— 高亮的是"哪个 schema 当前激活",那是工作区级的单选,只能有一个值.
+            // 取 active session 的 schema:跟 `transition_ms` 在 `apply_theme` 里按
+            // active session 取是同一个口径(见 docs/style-guide.md §11.6).
+            let focus_secs = app
+                .active_or_legacy_session()
+                .map(|s| s.schema.motion_config().focus_ms_seconds())
+                .unwrap_or(0.0);
+
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for (id, name, path) in ids {
-                    render_entry(app, ui, &id, &name, &path);
+                    render_entry(app, ui, &id, &name, &path, focus_secs);
                 }
             });
         });
@@ -92,12 +101,40 @@ fn render_sidebar_text(
     );
 }
 
+/// 选中行背景色.
+///
+/// `focus_secs = 0`(没配 `motion.focus_ms`)时进度直接取 0 / 1 —— **瞬切**,
+/// 与这个字段此前从未被消费时的观感完全一致,零回归.
+/// `focus_secs > 0` 时交给 egui 的 `animate_bool_with_time` 在 N 秒内插值.
+///
+/// 注意 egui `AnimationManager::animate_bool` 的首次调用是**快路径**:某个 id 第一次
+/// 出现时直接返回终值,不做过渡.所以启动时已经激活的那一行不会「淡入」,这是想要的.
+fn selected_row_fill(ui: &egui::Ui, id: &str, active: bool, focus_secs: f32) -> egui::Color32 {
+    let progress = if focus_secs > 0.0 {
+        ui.ctx().animate_bool_with_time(
+            ui.make_persistent_id(("configen_sidebar_selected", id)),
+            active,
+            focus_secs,
+        )
+    } else if active {
+        1.0
+    } else {
+        0.0
+    };
+    crate::ui::lerp_color32(
+        egui::Color32::TRANSPARENT,
+        ui.visuals().selection.bg_fill,
+        progress,
+    )
+}
+
 fn render_entry(
     app: &mut ConfigApp,
     ui: &mut egui::Ui,
     id: &str,
     name: &str,
     path: &std::path::Path,
+    focus_secs: f32,
 ) {
     let active = app.active.as_deref() == Some(id);
     let dirty = app
@@ -118,8 +155,13 @@ fn render_entry(
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), row_height), sense);
 
-    let bg = if active {
-        ui.visuals().selection.bg_fill
+    // 选中 / 悬停 / 无 三态.
+    //
+    // 淡出期间(active 已 false 但进度还没到 0)继续走高亮那条分支,而不是立刻跳到
+    // 悬停色 —— 否则刚被取消选中的那一行在鼠标恰好在它上面时会「啪」地跳色.
+    let selected_fill = selected_row_fill(ui, id, active, focus_secs);
+    let bg = if active || selected_fill != egui::Color32::TRANSPARENT {
+        selected_fill
     } else if response.hovered() {
         ui.visuals().widgets.hovered.bg_fill
     } else {
@@ -183,8 +225,85 @@ fn render_entry(
 
 #[cfg(test)]
 mod tests {
-    use super::{SIDEBAR_ROW_HEIGHT, render_sidebar_text, sidebar_content_rect};
+    use super::{SIDEBAR_ROW_HEIGHT, render_sidebar_text, selected_row_fill, sidebar_content_rect};
     use egui::{Rect, pos2, vec2};
+
+    /// 跑一帧,返回这一行被涂成什么颜色.`t` 显式给,动画进度才可复现.
+    fn fill_at(ctx: &egui::Context, t: f64, active: bool, focus_secs: f32) -> egui::Color32 {
+        let mut fill = egui::Color32::TRANSPARENT;
+        let _ = ctx.run_ui(
+            egui::RawInput {
+                time: Some(t),
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(320.0, 200.0))),
+                ..Default::default()
+            },
+            |ui| {
+                fill = selected_row_fill(ui, "row", active, focus_secs);
+            },
+        );
+        fill
+    }
+
+    fn full_fill(ctx: &egui::Context) -> egui::Color32 {
+        let mut full = egui::Color32::TRANSPARENT;
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            full = ui.visuals().selection.bg_fill;
+        });
+        full
+    }
+
+    /// 没配 `motion.focus_ms` 时**瞬切** —— 这就是该字段此前从未被消费时的观感,
+    /// 零回归.选中立刻满色,取消立刻透明,中间不出现任何过渡色.
+    #[test]
+    fn focus_ms_zero_snaps_the_selection_highlight() {
+        let ctx = egui::Context::default();
+        let full = full_fill(&ctx);
+
+        assert_eq!(fill_at(&ctx, 1.0, true, 0.0), full);
+        assert_eq!(fill_at(&ctx, 2.0, false, 0.0), egui::Color32::TRANSPARENT);
+        assert_eq!(fill_at(&ctx, 3.0, true, 0.0), full);
+    }
+
+    /// 配了 `motion.focus_ms` 时取消选中要**淡出**,不是瞬切.
+    ///
+    /// egui 的 `AnimationManager::animate_bool` 首次见到某个 id 会走快路径直接返回
+    /// 终值,所以先让这个 id 以「选中」状态出场,再取消,才看得到中间态.
+    #[test]
+    fn focus_ms_animates_the_selection_highlight_out() {
+        let ctx = egui::Context::default();
+        let full = full_fill(&ctx);
+        let secs = 0.25;
+        let dt = 1.0 / 60.0;
+
+        // 时间从一个正数起步:`InputState::stable_dt` 是 `time - 上一帧 time`,若第一帧
+        // 把时间往回拨(比如从 0 开始,而 ctx 已经跑过帧),dt 会变成负数,
+        // `AnimationManager` 拿到的 elapsed 就成了 0,动画看起来"不动".
+        let mut t = 10.0;
+
+        // 第 1 帧:该 id 首次出现,快路径 → 满色(启动时已激活的那行不淡入).
+        assert_eq!(fill_at(&ctx, t, true, secs), full);
+
+        // 第 2 帧起取消选中:进度按 1/60 s 递减,应当停在中间态.
+        t += dt;
+        let mid = fill_at(&ctx, t, false, secs);
+        assert_ne!(mid, full, "取消选中的第一帧不该还是满色");
+        assert_ne!(
+            mid,
+            egui::Color32::TRANSPARENT,
+            "取消选中的第一帧也不该已经透明 —— 说明根本没做过渡"
+        );
+
+        // 走完 0.25 s 后回到透明.
+        for _ in 0..20 {
+            t += dt;
+            let _ = fill_at(&ctx, t, false, secs);
+        }
+        assert_eq!(
+            fill_at(&ctx, t + dt, false, secs),
+            egui::Color32::TRANSPARENT,
+            "过渡走完后应停在透明"
+        );
+    }
 
     #[test]
     fn sidebar_content_rect_stays_inside_row_with_horizontal_padding() {

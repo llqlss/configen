@@ -4,16 +4,18 @@
 
 Accepted (2026-08-17).
 
-> **修订(v{{VERSION}})**:`transition_ms` 的消费侧已落地 —— 映射到 egui
-> `Style::animation_time`(`ConfigApp::apply_theme`).下文「v0.2.0 仅读不消费」与
+> **修订(v{{VERSION}})**:`transition_ms` 与 `focus_ms` 的消费侧都已落地 —— 前者映射到
+> egui `Style::animation_time`(`ConfigApp::apply_theme`),后者作用于侧边栏选中行
+> 高亮(`sidebar::selected_row_fill`).下文「v0.2.0 仅读不消费」与
 > 「为什么 `motion.transition_ms` v0.2.0 不消费?」都是**当时**的记录,保留不改,
 > 它们解释的是 v0.2.0 为什么先只暴露字段.
 >
-> 落地时补了一条当时没考虑到的约束:**「没写」不能等同于「写了 0」**.
+> 落地时补了一条当时没考虑到的约束:**`transition_ms` 的「没写」不能等同于「写了 0」**.
 > egui 内置 `animation_time` 是 0.2 s,老 schema 一直吃的是这个值;若把 `None`
 > 解释成 0,所有既有配置的折叠动画会集体从「有」变「无」.所以
 > `transition_ms_seconds()` 返回 `Option<f32>`,`None` 时不动这个值.
-> `focus_ms` 仍未消费(egui 没有可插拔的焦点过渡).详见 `docs/style-guide.md` §11.
+> `focus_ms` 没有这个包袱(此前从未被消费),`focus_ms_seconds()` 直接返回 `f32`.
+> 详见 `docs/style-guide.md` §11.
 
 ## 背景
 
