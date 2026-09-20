@@ -5,6 +5,31 @@ use serde_json::Value;
 
 use crate::schema::{ConfigSchema, validate_item};
 
+/// 值是否真的没变 —— **保序**地比,用于"值没变就别写/别记撤销"那类短路.
+///
+/// 不能直接用 `Value` 的 `PartialEq`:`serde_json` 开了 `preserve_order`,
+/// `Value::Object` 底层是 `IndexMap`,而它的 `PartialEq` **不比较顺序**.
+/// 于是"只把两个键对调"的新值和旧值判等 —— 配置编辑器里按一次「↑」/「↓」
+/// (见 `ui::render_key_value` / `render_string_list`)就会撞上:重排算出来的
+/// 对象和原对象相等,`set_with_undo` 当场 early-return,界面动了、盘上没动。
+///
+/// `IndexMap::iter()` 按插入序产出,所以 `zip` 比较就是保序比较;两边长度先比,
+/// 长度不等时不用走 `zip`.仍是短路比较:第一处不同立刻返回,不会把整个对象走完。
+fn unchanged(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .zip(y.iter())
+                    .all(|((kx, vx), (ky, vy))| kx == ky && unchanged(vx, vy))
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y.iter()).all(|(vx, vy)| unchanged(vx, vy))
+        }
+        _ => a == b,
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct AppState {
     /// schema 中每个合法 key 对应当前值;顺序由 schema 决定
@@ -123,7 +148,9 @@ impl AppState {
     ) {
         let key = key.into();
         let prev = self.values.get(&key).cloned();
-        if prev.as_ref() == Some(&value) {
+        if let Some(prev) = &prev
+            && unchanged(prev, &value)
+        {
             return;
         }
         if let Some(prev) = prev {
@@ -138,7 +165,9 @@ impl AppState {
     /// 应用单字段 undo/redo 记录.值发生变化时同步标记 dirty.
     pub fn apply_undo_entry(&mut self, entry: UndoEntry) {
         let current = self.values.get(&entry.key);
-        if current != Some(&entry.old_value) {
+        // 同 `set_with_undo`:撤销一次"只有键序变了"的编辑也得算变化,
+        // 否则值回去了、dirty 没置上,写盘调度不会启动.
+        if !current.is_some_and(|c| unchanged(c, &entry.old_value)) {
             self.dirty = true;
         }
         // ROUND-4 PERF-3:Arc::make_mut 替换原 `self.values.insert`,single owner

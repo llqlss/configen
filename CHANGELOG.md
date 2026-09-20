@@ -66,6 +66,21 @@
   浅色面板上是 1.6~2.5:1,会如实报出来。没有去改那张色表 —— 它是 app 自己的 API,
   改它会静默改掉所有已有用户的配色;让校验器说话是更小的动作。
 
+- **`key_value` 支持上下移动**。这是它此前**完全没有**的能力:`string_list` 早就有
+  ↑ / ↓,键值对却一个都没有 —— 而键序会原样落盘(见 `type: "key_value"` 一节),
+  想挪一个键只能删了重加,值还得重新敲一遍。首行的「↑」、末行的「↓」是禁用态,
+  与 `string_list` 一致。
+
+- **状态栏显示 schema 重载进度**。schema 的热重载跑在后台线程里
+  (`schema_reload::check_schema_reload_all_sessions`),结果靠每帧 poll 回收 ——
+  但 `schema_reload_in_progress` 这个标志**只被写入、没有任何 UI 读它**:用户在外部
+  编辑器存了 schema,界面上要等一两秒才悄悄换掉,期间没有任何迹象说明"正在重载"。
+
+  同一个标志也接进了重绘调度(`single_session_repaint_strategy`),与
+  `post_save_task_pending` 同一档走 100ms 短轮询。少了这一步,下一次醒来只可能是
+  「用户碰了键鼠」或 5 秒的 mtime 心跳 —— 那期间 spinner 也转不起来,它每帧都要被
+  重画才动得了。
+
 ### Changed
 
 - **`show_when` 的显隐改成了高度补间 + 淡入淡出,不再瞬跳**。
@@ -96,6 +111,25 @@
   一次 id 推导 + 一次 animation_manager 查表都省掉了。
 
 ### Fixed
+
+- **只把键序改一下(按「↑」/「↓」),值写不进 state、也写不到盘上**。
+  `AppState::set_with_undo` 里那句"值没变就别写"的短路,直接拿 `Value` 比 ——
+  而 `serde_json` 开了 `preserve_order`,`Value::Object` 底层是 `IndexMap`,
+  它的 `PartialEq` **不比较顺序**。于是"把两行对调"算出来的对象和原对象判等,
+  当场 early-return:界面上的行换了位,`state.values` 没换,盘上更没换。
+
+  这不是本轮引入的 —— 只是此前没有任何控件能**只**改顺序:`string_list` 的元素是
+  数组(`Vec` 的 `PartialEq` 保序),碰不到;`key_value` 此前没有排序能力,碰不到;
+  其它写路径改的都是值本身。坑一直埋着,等人踩。
+
+  修法是在 `state.rs` 里收一个保序的比较 `unchanged()`:`IndexMap::iter()` 按插入序
+  产出,`zip` 比就是保序比;长度先比、第一处不同立刻返回,仍然短路。
+  `set_with_undo` 与 `apply_undo_entry` 两处都换过来 —— 后者漏了的话,撤销一次
+  "只有键序变了"的编辑会值回去了、`dirty` 没置上,写盘调度不启动。
+
+  两条测试一正一反钉住:重排必须真的写进去(断言落在**序列化结果**上 ——
+  `Value` 的相等本来就看不出顺序,拿对象比对象是假绿),而值真没变时短路必须仍然
+  生效(否则撤销栈每帧长一条,`Cmd+Z` 要按几百下才退得回去)。
 
 - **`pattern` 对空值也报「与格式不符」—— 打开 schema 第一屏就是一条红字**。
   空串在几乎所有正则下都不匹配(不管作者写的是 `^sk-\w+$` 还是 `\d+`),于是

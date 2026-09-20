@@ -3,6 +3,7 @@
 //! 所有"多久之后需要醒一次"的信号都在这里汇总:
 //! - CJK 字体后台加载是否就绪
 //! - 任意 session 的 post_save 后台任务是否 in-flight
+//! - 任意 session 的 schema 后台重载是否 in-flight
 //! - 顶层 toast 剩余有效时长
 //! - 任意 session 的 dirty / debounce / schema mtime
 //! - 顶层 fixed interval(manifest.repaint_interval_ms > schema.repaint_interval_ms)
@@ -97,9 +98,20 @@ pub fn compute_repaint_strategy(
 
 /// 单 session 的 repaint 策略:`None` 表示该 session 当前无待办,可暂时 idle.
 /// 多 session 模式下,调用方遍历所有 session 取 min.
-fn single_session_repaint_strategy(s: &SchemaSession) -> Option<Duration> {
+///
+/// `#[doc(hidden)] pub` 与 [`compute_repaint_strategy`] 同理:这个函数是 per-session
+/// 信号的收口处,单测要直接喂一个 session 进去,不必搭一整个 `ConfigApp`.
+#[doc(hidden)]
+pub fn single_session_repaint_strategy(s: &SchemaSession) -> Option<Duration> {
     let mut next: Option<Duration> = None;
     if s.post_save_task_pending {
+        consider_min(&mut next, FAST_POLL_INTERVAL);
+    }
+    // schema 重载也是后台线程(见 `schema_reload::check_schema_reload_all_sessions`),
+    // 与 post_save 同一档:任务在飞就得短轮询,否则结果要等到下一次输入事件
+    // 或 `SCHEMA_CHECK_INTERVAL` 那一觉醒来才被 poll 到 —— 用户会看到界面停在
+    // 旧内容上不动.状态栏那个 spinner 同理,它也得每帧被重画才转得起来.
+    if s.schema_reload_in_progress {
         consider_min(&mut next, FAST_POLL_INTERVAL);
     }
     if s.dirty && s.last_write.elapsed() < s.write_debounce() {

@@ -2415,9 +2415,12 @@ fn today() -> jiff::civil::Date {
 #[derive(Clone)]
 struct KeyValueEdit {
     rows: Vec<(String, String)>,
-    /// 上次与 state 对齐时的值.用来区分"用户正在编辑"和"state 被外部改了"
-    /// (撤销 / 重置 / schema 重载)—— 后者要覆盖缓冲,前者不能.
-    seen: Value,
+    /// 上次与 state 对齐时的**行**(不是 `Value`).用来区分"用户正在编辑"和
+    /// "state 被外部改了"(撤销 / 重置 / schema 重载)—— 后者要覆盖缓冲,前者不能.
+    ///
+    /// 存行而不是存 `Value`:`IndexMap` 的 `PartialEq` 不看顺序,存 `Value` 的话
+    /// 一次只改顺序的外部变更(撤销一次重排)会被判成"没变",缓冲不跟着回退.
+    seen: Vec<(String, String)>,
 }
 
 /// `type: "key_value"` 的渲染:一行一对 `[键] = [值] [删除]`,底部「+ 添加一项」.
@@ -2430,18 +2433,23 @@ fn render_key_value(
     view: Option<&crate::schema::ItemResolvedView>,
 ) {
     let stored = state.get(&item.key).cloned().unwrap_or(Value::Null);
+    // 缓冲与 state 的比较**必须是保序的**.`Value::Object` 底层是 `IndexMap`
+    // (serde_json 开了 `preserve_order`),它的 `PartialEq` **不比较顺序** ——
+    // 拿对象比对象,"把两行的键对调"得到的对象和原来的判等,于是重排既不会被
+    // 提交、外部改了顺序也同步不过来.摊成有序的行来比,顺序才是真的.
+    let stored_rows = rows_from_object(&stored);
     let buf_id = egui::Id::new(("configen_kv_edit", item.key.as_str()));
     let mut edit: KeyValueEdit = ui.data_mut(|d| {
         d.get_temp_mut_or_insert_with(buf_id, || KeyValueEdit {
-            rows: rows_from_object(&stored),
-            seen: stored.clone(),
+            rows: stored_rows.clone(),
+            seen: stored_rows.clone(),
         })
         .clone()
     });
     // state 被外部改过(撤销 / 重置 / 重载)→ 以 state 为准,覆盖缓冲.
-    if edit.seen != stored {
-        edit.rows = rows_from_object(&stored);
-        edit.seen = stored.clone();
+    if edit.seen != stored_rows {
+        edit.rows = stored_rows.clone();
+        edit.seen = stored_rows.clone();
     }
 
     labelled_with_key(ui, state, item, label_color_fallback, view);
@@ -2449,6 +2457,8 @@ fn render_key_value(
     let placeholder = item.placeholder.as_deref().map(str::to_string);
     let mut remove_at: Option<usize> = None;
     let mut add_row = false;
+    let mut move_row: Option<(usize, i32)> = None;
+    let total = edit.rows.len();
 
     // 同 string_list:整块包在一个 vertical 里.`render_item` 的 body 是
     // left_to_right,连排兄弟控件会流出屏幕被裁掉.
@@ -2458,12 +2468,17 @@ fn render_key_value(
                 ui.horizontal(|ui| {
                     let gap = ui.spacing().item_spacing.x;
                     let h = ui.spacing().interact_size.y;
-                    // 本行共 4 个兄弟控件:键框 / 「=」/ 值框 / 删除按钮.
+                    // 本行共 6 个兄弟控件:键框 / 「=」/ 值框 / ↑ / ↓ / 删除按钮.
                     // 「=」和按钮都是固定宽度,必须一起从行宽里扣掉,否则整行恒定
                     // 溢出并把父 ui 的 max_rect 撑宽,连累后面的行.详见 [`flexible_width`].
                     let rest = flexible_width(
                         ui.available_width(),
-                        &[EQ_WIDTH, REMOVE_BUTTON_WIDTH],
+                        &[
+                            EQ_WIDTH,
+                            MOVE_BUTTON_WIDTH,
+                            MOVE_BUTTON_WIDTH,
+                            REMOVE_BUTTON_WIDTH,
+                        ],
                         2,
                         gap,
                     );
@@ -2480,6 +2495,29 @@ fn render_key_value(
                     te = apply_monospace(te, item);
                     ui.add(te);
 
+                    // 上下移动:键的落盘顺序**就是**用户看到的顺序(见
+                    // `rows_survive_a_round_trip_in_declaration_order`),挪一个键原本
+                    // 只能删了重加 —— 值还得重新敲一遍.首行禁用「上移」、末行禁用
+                    // 「下移」,与 `string_list` 一致.
+                    if ui
+                        .add_enabled(
+                            i > 0,
+                            egui::Button::new("↑").min_size(egui::vec2(MOVE_BUTTON_WIDTH, h)),
+                        )
+                        .clicked()
+                    {
+                        move_row = Some((i, -1));
+                    }
+                    if ui
+                        .add_enabled(
+                            i + 1 < total,
+                            egui::Button::new("↓").min_size(egui::vec2(MOVE_BUTTON_WIDTH, h)),
+                        )
+                        .clicked()
+                    {
+                        move_row = Some((i, 1));
+                    }
+
                     let btn = egui::Button::new("删除");
                     if ui.add_sized([REMOVE_BUTTON_WIDTH, h], btn).clicked() {
                         remove_at = Some(i);
@@ -2495,6 +2533,14 @@ fn render_key_value(
     if let Some(i) = remove_at {
         edit.rows.remove(i);
     }
+    // 同 `render_string_list`:用 `checked_add_signed` 而不是 `(i as i32 + delta) as usize`,
+    // 后者在 delta=-1 且 i=0 时绕成 usize::MAX 直接 panic 掉 UI 线程.
+    if let Some((i, delta)) = move_row
+        && let Some(j) = i.checked_add_signed(delta as isize)
+        && j < edit.rows.len()
+    {
+        edit.rows.swap(i, j);
+    }
     if add_row {
         edit.rows.push((String::new(), String::new()));
     }
@@ -2503,11 +2549,12 @@ fn render_key_value(
     // 强行提交会让中间态覆盖掉别的行.
     match key_value_problem(&edit.rows) {
         None => {
-            let value = object_from_rows(&edit.rows);
-            if value != stored {
-                state.set_with_undo(undo_stack, &item.key, value.clone());
+            // 比**行**而不是比对象:见上面 `stored_rows` 那段 —— 对象相等不看顺序,
+            // 只按顺序换一下就提交不了.
+            if edit.rows != stored_rows {
+                state.set_with_undo(undo_stack, &item.key, object_from_rows(&edit.rows));
             }
-            edit.seen = value;
+            edit.seen = edit.rows.clone();
         }
         Some(msg) => {
             ui.colored_label(ui.visuals().error_fg_color, msg);
@@ -2670,9 +2717,19 @@ mod trailing_button_width_tests {
     /// 恒定溢出 23px 的原因(4 个控件之间是 3 个间距,当时只扣了 2 个).
     #[test]
     fn gap_count_is_derived_from_the_sibling_count() {
-        // key_value:键框 + 值框(2 个弹性)+「=」+ 删除按钮(2 个固定)= 4 个控件.
-        let kv = flexible_width(1000.0, &[EQ_WIDTH, REMOVE_BUTTON_WIDTH], 2, 8.0);
-        assert_eq!(kv, 1000.0 - 16.0 - 56.0 - 3.0 * 8.0);
+        // key_value:键框 + 值框(2 个弹性)+「=」+ ↑ + ↓ + 删除按钮(4 个固定)= 6 个控件.
+        let kv = flexible_width(
+            1000.0,
+            &[
+                EQ_WIDTH,
+                super::MOVE_BUTTON_WIDTH,
+                super::MOVE_BUTTON_WIDTH,
+                REMOVE_BUTTON_WIDTH,
+            ],
+            2,
+            8.0,
+        );
+        assert_eq!(kv, 1000.0 - 16.0 - 28.0 - 28.0 - 56.0 - 5.0 * 8.0);
     }
 
     #[test]

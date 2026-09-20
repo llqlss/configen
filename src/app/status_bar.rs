@@ -24,6 +24,7 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
             pending,
             output_set,
             status,
+            s.schema_reload_in_progress,
         )
     });
 
@@ -56,8 +57,17 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                     pending,
                     output_set,
                     (status_text, status_color),
+                    reloading,
                 )) = snapshot
                 {
+                    // schema 重载在后台线程里跑(大 schema 要读盘 + 解析).此前这个
+                    // 状态只被写入、没有任何 UI 消费 —— 用户在外部编辑器存了 schema,
+                    // 界面上要等一两秒才悄悄换掉,期间没有任何迹象说明"正在重载".
+                    if reloading {
+                        ui.spinner();
+                        ui.label(egui::RichText::new("重载 schema…").weak());
+                        ui.separator();
+                    }
                     let mode_text = if is_manual {
                         "mode: manual".to_string()
                     } else {
