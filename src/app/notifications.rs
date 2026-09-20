@@ -455,39 +455,15 @@ mod tests {
     }
 
     /// 跑两帧画一次「错误历史」,返回(画出来的文字, 窗口外框).
-    ///
-    /// 两帧是必须的:`Window` 第一帧只量尺寸、第二帧才把内容摆进去.
-    /// 返回**外框**是因为"窗口比内容高出一截"只有外框量得出来 —— 内容的包围盒里
-    /// 没有那块空白.
     fn paint_history(
         errors: impl IntoIterator<Item = crate::io::PostSaveError>,
     ) -> (Vec<String>, Option<egui::Rect>) {
-        use crate::app::test_support::rendered_texts;
+        use crate::app::test_support::paint_two_frames;
 
-        let ctx = egui::Context::default();
         let mut app = ConfigApp::new_for_test();
         app.post_save_errors = errors.into_iter().collect();
         app.show_post_save_errors_window = true;
-        let input = |t: f64| egui::RawInput {
-            time: Some(t),
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::pos2(0.0, 0.0),
-                egui::vec2(1200.0, 900.0),
-            )),
-            ..Default::default()
-        };
-        let _ = ctx.run_ui(input(1.0), |ui| {
-            render_post_save_errors_window(&mut app, ui.ctx())
-        });
-        let out = ctx.run_ui(input(1.1), |ui| {
-            render_post_save_errors_window(&mut app, ui.ctx())
-        });
-        // 窗口 id 由标题派生,而标题里带着条数 —— 所以不自己拼 id,直接问"屏幕正中
-        // 这块归哪个窗口".
-        let rect = ctx
-            .layer_id_at(egui::pos2(600.0, 450.0))
-            .and_then(|l| ctx.memory(|m| m.area_rect(l.id)));
-        (rendered_texts(&out.shapes), rect)
+        paint_two_frames(|ctx| render_post_save_errors_window(&mut app, ctx))
     }
 
     fn err_at(command: &str) -> crate::io::PostSaveError {
@@ -536,12 +512,8 @@ mod tests {
         let (_, short) = paint_history([err_at("make fmt")]);
         let (_, long) = paint_history((0..20).map(|i| err_at(&format!("cmd{i}"))));
 
-        let short = short
-            .expect("屏幕正中探不到窗口 —— 窗口是不是不再居中锚定了?")
-            .height();
-        let long = long
-            .expect("屏幕正中探不到窗口 —— 窗口是不是不再居中锚定了?")
-            .height();
+        let short = crate::app::test_support::window_height_of(short, "「错误历史」");
+        let long = crate::app::test_support::window_height_of(long, "「错误历史」");
 
         assert!(
             short < 200.0,

@@ -737,44 +737,17 @@ mod lint_window_tests {
         assert!(report.is_none(), "内置 schema 不该编一份空报告出来");
     }
 
-    /// 跑**两帧**画一次「检查 schema」,返回(画出来的文字, 窗口外框).
-    ///
-    /// 两帧是必须的:`Window` 第一帧只量尺寸、第二帧才把内容摆进去(`RawInput::default()`
-    /// 的画布是空的,窗口会被裁没 —— 实测那一帧一个文字 shape 都没有).
-    ///
-    /// 返回**外框**是因为"窗口比内容高出一截"这种毛病只有外框量得出来:内容的包围盒
-    /// 里根本没有那块空白.
+    /// 跑两帧画一次「检查 schema」,返回(画出来的文字, 窗口外框).
     fn paint_report(
         snapshot: Option<(String, Option<crate::cli::LintReport>)>,
         show: bool,
     ) -> (Vec<String>, Option<egui::Rect>) {
-        use crate::app::test_support::rendered_texts;
+        use crate::app::test_support::paint_two_frames;
 
-        let ctx = egui::Context::default();
         let mut app = ConfigApp::new_for_test();
         app.lint_snapshot = snapshot;
         app.show_lint_window = show;
-        // 给一块画布,否则窗口会被裁没.
-        let input = |t: f64| egui::RawInput {
-            time: Some(t),
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::pos2(0.0, 0.0),
-                egui::vec2(1200.0, 900.0),
-            )),
-            ..Default::default()
-        };
-        let _ = ctx.run_ui(input(1.0), |ui| render_lint_window(&mut app, ui.ctx()));
-        let out = ctx.run_ui(input(1.1), |ui| render_lint_window(&mut app, ui.ctx()));
-        // 窗口的 id 不自己拼.`Window::new(title)` 内部的 `Area::new(Id::new(title.text()))`
-        // 看着像 `Id::new("检查 schema")`,实际不是 —— `Atoms::text()` 返回的是
-        // `Option<&str>`,id 其实是 `Id::new(Some("检查 schema"))`.拼成前者查出来
-        // 恒是 `None`(实测过).`layer_id_at` 是公开 API,而且问的正是这里要问的那句话:
-        // "屏幕正中这一块归哪个窗口".
-        let center = egui::pos2(600.0, 450.0); // 上面那块 1200×900 画布的正中
-        let rect = ctx
-            .layer_id_at(center)
-            .and_then(|l| ctx.memory(|m| m.area_rect(l.id)));
-        (rendered_texts(&out.shapes), rect)
+        paint_two_frames(|ctx| render_lint_window(&mut app, ctx))
     }
 
     /// 报告短的时候窗口跟着内容收缩,别留一大片空白.
@@ -804,12 +777,8 @@ mod lint_window_tests {
         let (_, short) = paint_report(report(1, 1), true);
         // 30 条警告:内容比上限高,用来验"高度确实跟着内容走",而不是换个固定值.
         let (_, long) = paint_report(report(0, 30), true);
-        let short = short
-            .expect("屏幕正中探不到窗口 —— 窗口是不是不再居中锚定了?")
-            .height();
-        let long = long
-            .expect("屏幕正中探不到窗口 —— 窗口是不是不再居中锚定了?")
-            .height();
+        let short = crate::app::test_support::window_height_of(short, "「检查 schema」");
+        let long = crate::app::test_support::window_height_of(long, "「检查 schema」");
 
         assert!(
             short < 200.0,

@@ -54,3 +54,49 @@ pub(crate) fn top_of(tops: &[(String, f32)], needle: &str) -> Option<f32> {
         .map(|(_, y)| *y)
         .reduce(f32::min)
 }
+
+/// 画布尺寸.取一个够大的值,免得窗口被屏幕边缘裁到 —— 裁过之后量出来的外框是假的.
+const CANVAS: [f32; 2] = [1200.0, 900.0];
+
+/// 在一张 [`CANVAS`] 画布上跑**两帧** `paint`,返回(画出来的文字, 屏幕正中那个窗口的外框).
+///
+/// **两帧是必须的**:`egui::Window` 第一帧只量尺寸、第二帧才把内容摆进去.一帧就断言,
+/// 量到的是一块空画布 —— 这类断言于是变成永远成立的空话(踩过).
+///
+/// **量外框而不是内容的包围盒**:「窗口比内容高出一截」是窗口特有的毛病,留白正好在
+/// 内容包围盒之外,量内容永远量不出来.
+///
+/// 外框是 `Option`:正中那块如果压根不是窗口(比如窗口没打开),就是 `None` ——
+/// 断言里 `.expect(...)` 一句比对着一个假的 `0.0` 去比大小可靠得多.
+///
+/// `paint` 只在正中的窗口**居中锚定**时量得到.项目的弹窗都 `.anchor(CENTER_CENTER)`,
+/// 改了锚点的窗口用不了这个.
+pub(crate) fn paint_two_frames(
+    mut paint: impl FnMut(&egui::Context),
+) -> (Vec<String>, Option<egui::Rect>) {
+    let input = |t: f64| egui::RawInput {
+        time: Some(t),
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(CANVAS[0], CANVAS[1]),
+        )),
+        ..Default::default()
+    };
+    let ctx = egui::Context::default();
+    let _ = ctx.run_ui(input(1.0), |ui| paint(ui.ctx()));
+    let out = ctx.run_ui(input(1.1), |ui| paint(ui.ctx()));
+    // 窗口的 id 不自己拼.`Window::new(title)` 内部的 `Area::new(Id::new(title.text()))`
+    // 看着像 `Id::new("标题")`,实际不是 —— `Atoms::text()` 返回的是 `Option<&str>`,
+    // id 其实是 `Id::new(Some("标题"))`;而且标题带动态内容(如条数)时还会变.
+    // `layer_id_at` 是公开 API,问的也正是这里要问的那句话:"正中这一块归哪个窗口".
+    let rect = ctx
+        .layer_id_at(egui::pos2(CANVAS[0] / 2.0, CANVAS[1] / 2.0))
+        .and_then(|l| ctx.memory(|m| m.area_rect(l.id)));
+    (rendered_texts(&out.shapes), rect)
+}
+
+/// [`paint_two_frames`] 量到的外框高度,探不到窗口就带着 `what` 报出来.
+pub(crate) fn window_height_of(rect: Option<egui::Rect>, what: &str) -> f32 {
+    rect.unwrap_or_else(|| panic!("屏幕正中探不到{what}的窗口 —— 它是不是不再居中锚定了?"))
+        .height()
+}
