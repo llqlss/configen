@@ -380,6 +380,21 @@ impl SchemaSession {
     }
 
     /// 从磁盘重载 schema 文件.仅 caller 确认 mtime 已变才调用.
+    ///
+    /// **必须与自动重载路径(`app::schema_reload`)做同样多的事** —— 两处漏掉任何一步,
+    /// 症状都是"改了 schema 重载后一部分东西不跟着变",而且不重启就恢复不了:
+    ///
+    /// - `refresh_views`:渲染读的是预计算缓存 `item_views` / `group_views`,里面连
+    ///   `egui::Frame` 都提前建好了.不重建的话 label / 类型 / 默认值会变(那些直接读
+    ///   `schema`),而**颜色、边框、圆角、padding、accent、字号全是旧 schema 的样子**.
+    /// - `schema_epoch`:H-IO-4 靠它丢弃飞行中的 `WriteResult`(见 `poll_write_results`),
+    ///   不 bump 的话手动重载期间落盘的还是旧 schema 的结果.
+    /// - `fire_load_actions`:`trigger = "load"` 的语义是「每次 schema 换代跑一遍」,
+    ///   手动重载也是一次换代.
+    ///
+    /// 之前这里只做了 `retain_for_schema` / `schema_mtime` / `mark_dirty`,而下面
+    /// `refresh_views` 的文档恰好反着写「正常路径走 `reload_schema_from_disk` …… 都不需要
+    /// 显式调用」—— 文档替漏掉的分支背了书,所以一直没人发现.
     pub fn reload_schema_from_disk(&mut self) -> Result<(), String> {
         let path = match &self.source {
             SchemaSource::File(p) => p.clone(),
@@ -391,9 +406,12 @@ impl SchemaSession {
         // 退化为 default_schema().详见 plan/schema-json-toml-bug.
         let new_schema = crate::schema::parse_schema_with_warnings(&raw, Some(&path)).0;
         self.schema = new_schema;
+        self.schema_epoch = self.schema_epoch.wrapping_add(1);
         self.state.retain_for_schema(&self.schema);
         self.schema_mtime = crate::io::read_mtime(&path);
+        self.refresh_views();
         self.mark_dirty();
+        self.fire_load_actions();
         Ok(())
     }
 

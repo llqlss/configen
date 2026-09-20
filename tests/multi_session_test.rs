@@ -1191,6 +1191,74 @@ fn legacy_mode_activate_emits_no_viewport_command() {
     assert_eq!(app.previous_window_size, None);
 }
 
+/// 手动重载 schema,**样式缓存也要跟着换**.
+///
+/// 渲染读的是预计算缓存 `item_views` / `group_views`,里面连 `egui::Frame` 都提前建好了.
+/// 不重建的话 label / 类型 / 默认值会变(那些直接读 `schema`),而颜色、边框、圆角、
+/// padding、accent、字号**全是旧 schema 的样子** —— 而且不重启就恢复不了。
+///
+/// 曾经就是这样:自动重载路径(`app::schema_reload`)调了 `refresh_views()`,手动这条路
+/// 没调,而 `refresh_views` 的文档恰好反着写「正常路径……都不需要显式调用」,于是
+/// 一直没人发现。
+#[test]
+fn manual_reload_rebuilds_the_style_view_cache() {
+    use std::fs;
+
+    let dir = tempdir().unwrap();
+    let schema_path = dir.path().join("schema.json");
+    let json = |accent: &str| {
+        format!(
+            r#"{{"configs":[
+                {{"key":"x","label":"X","type":"string","default":"","accent":"{accent}"}}
+            ]}}"#
+        )
+    };
+    fs::write(&schema_path, json("#FF0000")).unwrap();
+
+    let mut app = ConfigApp::new_for_test();
+    app.legacy_mode = false;
+    app.manifest = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![ManifestEntry {
+            id: "style-me".into(),
+            name: "Style Me".into(),
+            path: schema_path.clone(),
+        }],
+        lock_edits: false,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
+        font: None,
+        ui: None,
+    };
+    app.ensure_session("style-me").unwrap();
+    app.open_tabs.clear();
+    app.sessions.shift_remove("legacy");
+    app.active = Some("style-me".into());
+
+    let red = eframe::egui::Color32::from_rgb(0xFF, 0x00, 0x00);
+    assert_eq!(
+        app.sessions["style-me"].item_views["x"].accent_color,
+        Some(red),
+        "前提就不成立:初次加载时缓存里的 accent 就不是 schema 里那个"
+    );
+
+    // 盘上改成绿色 → 手动重载
+    fs::write(&schema_path, json("#00FF00")).unwrap();
+    app.sessions
+        .get_mut("style-me")
+        .unwrap()
+        .reload_schema_from_disk()
+        .expect("reload ok");
+
+    let green = eframe::egui::Color32::from_rgb(0x00, 0xFF, 0x00);
+    assert_eq!(
+        app.sessions["style-me"].item_views["x"].accent_color,
+        Some(green),
+        "重载后样式缓存还是旧的 —— 界面上的颜色/边框/圆角全都不会变,只能重启"
+    );
+}
+
 #[test]
 fn reload_schema_from_disk_queues_command_if_size_changed() {
     use configen::schema::WindowConfig;
