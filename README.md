@@ -1212,7 +1212,7 @@ size = 18                  # 缺省主题字号(px)
 
 > 点击按钮触发的"先保存"会顺带执行 `post_save`(若启用),所以一次点击可能同时跑出"保存后钩子"和"按钮命令"两组后台任务.二者各自带独立 origin 标签,日志和错误历史可分别追溯.
 
-按钮结构和 [`ShellCommand`](#post_save) 共享同一种 `commands` 语法,因此 `${output_path}` 占位符和 shell 模式都适用.按钮适用于所有字段类型(`boolean` / `string_enum` / `number` / `integer` / `string`).
+按钮结构和 [`ShellCommand`](#post_save) 共享同一种 `commands` 语法,因此 `${output_path}` 占位符和 shell 模式都适用.按钮适用于所有字段类型(含 `color` / `path` / `multi_enum` / `string_list`).
 
 ```json
 {

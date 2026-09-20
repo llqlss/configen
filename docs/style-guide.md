@@ -1113,10 +1113,10 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 |---|---|---|---|
 | `key` | 是 | — | string(非空) |
 | `label` | 是 | — | string |
-| `type` | 是 | — | `boolean` / `string_enum` / `number` / `integer` / `string` |
+| `type` | 是 | — | `boolean` / `string_enum` / `number` / `integer` / `string` / `color` / `path` / `multi_enum` / `string_list`(见 [§ 38](#38-新增字段类型0100)) |
 | `default` | 是 | — | JSON 值(匹配 type) |
-| `options` | `string_enum` 必填 | `null` | string array(非空且无重复) |
-| `option_values` | 否 | `null` | `string_enum` 可选:label → value 的 inline table;keys 须与 `options` 严格相等;value 可为任意 JSON scalar(number/string/bool/null) |
+| `options` | `string_enum` / `multi_enum` 必填 | `null` | string array(非空且无重复);`string_list` **不需要** |
+| `option_values` | 否 | `null` | `string_enum` 可选:label → value 的 inline table;keys 须与 `options` 严格相等;value 可为任意 JSON scalar(number/string/bool/null)。**只对 `string_enum` 生效**,写在别的类型上会被 `--validate` 报出来 |
 | `size` | 否 | `null` | number(pt) |
 | `color` | 否 | `null` | hex / named color |
 | `text_width` | 否 | `null` | number(像素) |
@@ -1376,6 +1376,9 @@ UI 会回到内置默认并弹告警.
 | `"dropdown"` (默认) | ComboBox 下拉框 | 选项 >= 5 个,或节省纵向空间 |
 | `"radio"` | RadioButton 单选按钮组 | 选项 <= 4 个,需要全展示 |
 | `"segmented"` | SelectableLabel 分段按钮 | 选项 2-5 个,视觉强调 |
+
+`multi_enum` 也用这个字段,但只区分两种版式:`"radio"` → 纵向 checkbox 列表,
+其余值(含缺省)→ 横向 toggle 标签行。
 
 ```json
 {
@@ -2160,3 +2163,25 @@ shell = true
 - `schema::resolved_view_tests`(6 个)覆盖 view 字段语义.
 - `ui_test::resolved_view_cache_tests`(2 个)覆盖 lazy 与 cache 两条
   路径产生相同的 UI 行为.
+
+---
+
+## 38. 新增字段类型(0.10.0)
+
+0.10.0 把字段类型从 5 种扩到 9 种。完整说明(含取舍理由与坑)在
+[README 的「配置项 → 字段类型」](../README.md#字段类型),这里只给速查表 ——
+**同一份内容写两遍就是漂移的开始**,细节以 README 为准。
+
+| `type` | `default` | 控件 | 关键字段 |
+|---|---|---|---|
+| `color` | string(`#RRGGBB` / `#RGB` / 颜色名) | 色块按钮(点开取色器)+ hex 输入框 | `alpha = true` → 落盘 `#RRGGBBAA` |
+| `path` | string | 文本框 + 系统原生「选择…」按钮 | `path_kind` = `file` / `directory` / `save_file`;`path_filter` 限定扩展名 |
+| `multi_enum` | string array | toggle 标签行 / checkbox 列表 | `options` 必填;落盘顺序恒与 `options` 一致 |
+| `string_list` | string array | 每行一个输入框 + 删除 / 添加 | 不需要 `options`;`text_width` 控行宽 |
+
+另有 `string` 上的 `secret: true`:渲染成掩码输入框 + 「显示 / 隐藏」切换。
+**只防肩窥,不保密** —— 落盘仍是明文。
+
+`--validate` 会报出这五类字段写在错误类型上的情况(`alpha` 仅 `color`、
+`secret` 仅 `string`、`path_kind` / `path_filter` 仅 `path`、`option_values` 仅
+`string_enum`),以及 `path_kind` 值无法识别、`path_filter` 用在目录选择器上。

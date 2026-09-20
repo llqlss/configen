@@ -148,6 +148,11 @@ Toast 颜色与文案传递:
 
 按钮点击通过 `egui::Memory` 临时槽传给 app 层(避免改 `render_item` 签名).每帧 `poll_action_clicks` 取出并清空,保证一次点击只触发一次.
 
+`type: "path"` 的「选择…」按钮走同一套机制(`PATH_PICK_KEY` → `poll_path_picks`):`render_item`
+拿不到 session,而 rfd 的对话框是阻塞的 —— 放在渲染路径里会把一帧拉长到用户关掉对话框为止.
+队列里只放 item key,对话框种类与扩展名过滤由 app 层从 schema 反查,避免同一份信息编码两遍.
+两个队列共用泛型 `take_pending<T>`。
+
 ## UI 更新循环
 
 每帧按以下顺序处理:
