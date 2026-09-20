@@ -1036,6 +1036,71 @@ fn toml_schema_is_linted_too() {
     assert!(r.errors.is_empty(), "{:?}", r.errors);
 }
 
+/// `[[groups]]` 顶层写**任何一个** item 专属字段都要报出来.
+///
+/// 这条是**被漏报逼出来的**.原先那份清单是手写常量,注释写着「`ConfigItem` 增删字段时
+/// 同步维护」—— 实测漏了 8 个:`alpha` / `bool_widget` / `disabled_tooltip` /
+/// `monospace` / `option_values` / `path_filter` / `path_kind` / `secret`.作者把
+/// `secret = true` 写在组上,界面照常打开、掩码没生效、`--validate` 一个字都不说.
+///
+/// 判据**不抄清单**:逐个喂 `group_misuse_fields()` 自己算出来的键.以后 `ConfigItem`
+/// 加了新字段,只要它不在 `ConfigGroup` 上,这条测试自动跟着覆盖 —— 不需要有人记得
+/// 回来补一行(那正是原来漏掉 8 个的原因).
+///
+/// 值一律给字符串:测的是"键被认出来",不是值的类型.`ConfigGroup` 不认识的键 serde
+/// 一律忽略,所以类型给错也不影响整份 schema 解析成功.
+#[test]
+fn lint_reports_every_item_only_field_on_a_group() {
+    let keys = configen::schema::group_misuse_fields();
+    assert!(
+        !keys.is_empty(),
+        "推导出的误用清单是空的 —— 两个 struct 的字段集合有一个取不到,这条守卫已经失效"
+    );
+    let mut keys: Vec<&String> = keys.iter().collect();
+    keys.sort();
+    for k in keys {
+        let r = lint(&format!(
+            r#"{{"groups":[{{"key":"g","label":"G","{k}":"x",
+                "items":[{{"key":"a","label":"A","type":"string","default":""}}]}}]}}"#
+        ));
+        assert!(r.errors.is_empty(), "{k}: schema 本身合法:{:?}", r.errors);
+        assert!(
+            r.warnings
+                .iter()
+                .any(|w| w.contains("items[]") && w.contains(k.as_str())),
+            "`{k}` 写在 [[groups]] 顶层等于没写,却没人说:{:?}",
+            r.warnings
+        );
+    }
+}
+
+/// 对照组:`ConfigGroup` **自己有**的字段写在组上不能报.
+///
+/// `hidden` / `show_when` 是这一对的经典:两个类型都有,写在组上完全合法.差集推导
+/// 天然把它们排除在外 —— 这条钉住"天然"这两个字,免得以后有人往推导里加过滤条件时
+/// 顺手把它们捞进来.
+#[test]
+fn lint_does_not_flag_group_own_fields() {
+    for k in ["hidden", "show_when", "preset", "accent", "width", "margin"] {
+        let value = match k {
+            "hidden" => "true".to_string(),
+            "show_when" => r#"{"key":"a","equals":""}"#.to_string(),
+            "accent" => r##""#3B82F6""##.to_string(),
+            "margin" => "[1,1]".to_string(),
+            _ => r#""fill""#.to_string(),
+        };
+        let r = lint(&format!(
+            r#"{{"groups":[{{"key":"g","label":"G","{k}":{value},
+                "items":[{{"key":"a","label":"A","type":"string","default":""}}]}}]}}"#
+        ));
+        assert!(
+            !r.warnings.iter().any(|w| w.contains("items[]")),
+            "`{k}` 本来就对 group 生效,被误报成误用:{:?}",
+            r.warnings
+        );
+    }
+}
+
 /// group 顶层误用 item 专属字段:serde 静默忽略,作者写完以为生效.
 #[test]
 fn lint_reports_group_field_misuse() {

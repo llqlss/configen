@@ -12,58 +12,6 @@ use std::path::PathBuf;
 #[allow(unused_imports)]
 use super::*; // parse 流程需要 schema 内的多个 helper (default_schema / validate_*)
 
-/// `ConfigGroup` 不识别但 `ConfigItem` 识别的字段.出现在 `[[groups]]` 顶层时
-/// 视为误用,解析阶段发 `info!` 警告.`ConfigItem` 增删字段时同步维护此列表.
-///
-/// 注意:`hidden` / `show_when` 也对 group 生效,不算误用 — 故不在此列表.
-const GROUP_MISUSE_FIELDS: &[&str] = &[
-    // widget / 控件类型
-    "type",
-    "default",
-    "options",
-    "format",
-    "number_widget",
-    "choices_style",
-    // 验证
-    "min",
-    "max",
-    "step",
-    "pattern",
-    "placeholder",
-    // 布局
-    "divider",
-    "divider_style",
-    "divider_width",
-    "divider_color",
-    // 交互
-    "tooltip",
-    "disabled",
-    "multiline_label",
-    "multiline_rows",
-    // label 装饰
-    "prefix",
-    "prefix_color",
-    "prefix_size",
-    "suffix",
-    "suffix_color",
-    "suffix_size",
-    "description_color",
-    "description_size",
-    "align",
-    "text_width",
-    // 引用 — group 不需要
-    "group",
-    // actions / emphasis — item 专属
-    "actions",
-    "actions_align",
-    "emphasis",
-    "hover_background",
-    "hover_border_color",
-    "size",
-    "color",
-    "accent_position",
-];
-
 /// Schema 加载/解析过程中的告警(用于 UI 弹窗).
 ///
 /// 哪些种类会真的弹窗由 `io::SURFACED_WARNING_KINDS` 决定,不在这里逐个列举 ——
@@ -383,6 +331,25 @@ pub struct GroupFieldMisuse {
     pub fields: Vec<String>,
 }
 
+/// `[[groups]]` 顶层写了 item 专属字段时,该字段就是**误用**(serde 静默忽略).
+///
+/// **从两个 struct 的字段集合现算,不手抄.**
+///
+/// 原先是一份手写常量,注释写着「`ConfigItem` 增删字段时同步维护此列表」——
+/// 实测它漏了 8 个:`alpha` / `bool_widget` / `disabled_tooltip` / `monospace` /
+/// `option_values` / `path_filter` / `path_kind` / `secret`.作者把 `secret = true`
+/// 写在 `[[groups]]` 顶层,界面照常打开、掩码没生效,而 `--validate` 一个字都不说.
+/// 这类「加了新字段忘了往清单里补一条」的漏法**没有任何机制会报出来**,而清单本身
+/// 就是两个字段集合的差 —— 那就现算.
+///
+/// `hidden` / `show_when` 天然不在里面:`ConfigGroup` 自己有这两个字段,差集里没有它们.
+/// 这一条比手写清单里那句注释更可靠 —— 注释会跟代码脱节,差集不会.
+pub fn group_misuse_fields() -> std::collections::HashSet<String> {
+    let item = config_item_keys();
+    let group = config_group_keys();
+    item.difference(&group).cloned().collect()
+}
+
 /// 扫描 raw,列出 `[[groups]]` 顶层误用 item 专属字段的地方.
 ///
 /// serde 默认会静默忽略 group 不识别的字段 —— 作者写出 `show_when = { ... }` 后
@@ -394,17 +361,16 @@ pub fn find_group_field_misuse(
     raw: &str,
     format: crate::io::ConfigenFormat,
 ) -> Vec<GroupFieldMisuse> {
-    let misuse: std::collections::HashSet<&'static str> =
-        GROUP_MISUSE_FIELDS.iter().copied().collect();
+    let misuse: std::collections::HashSet<String> = group_misuse_fields();
     let mut out: Vec<GroupFieldMisuse> = Vec::new();
 
     let emit =
-        |out: &mut Vec<GroupFieldMisuse>, group_idx: usize, group_key: &str, bad: &[&str]| {
+        |out: &mut Vec<GroupFieldMisuse>, group_idx: usize, group_key: &str, bad: &[String]| {
             if !bad.is_empty() {
                 out.push(GroupFieldMisuse {
                     index: group_idx,
                     group_key: group_key.to_string(),
-                    fields: bad.iter().map(|s| (*s).to_string()).collect(),
+                    fields: bad.to_vec(),
                 });
             }
         };
@@ -425,9 +391,9 @@ pub fn find_group_field_misuse(
                     .get("key")
                     .and_then(|v| v.as_str())
                     .unwrap_or("<unknown>");
-                let bad: Vec<&str> = obj
+                let bad: Vec<String> = obj
                     .keys()
-                    .filter_map(|k| misuse.get(k.as_str()).copied())
+                    .filter_map(|k| misuse.get(k.as_str()).cloned())
                     .collect();
                 emit(&mut out, idx, group_key, &bad);
             }
@@ -447,9 +413,9 @@ pub fn find_group_field_misuse(
                     .get("key")
                     .and_then(|v| v.as_str())
                     .unwrap_or("<unknown>");
-                let bad: Vec<&str> = obj
+                let bad: Vec<String> = obj
                     .keys()
-                    .filter_map(|k| misuse.get(k.as_str()).copied())
+                    .filter_map(|k| misuse.get(k.as_str()).cloned())
                     .collect();
                 emit(&mut out, idx, group_key, &bad);
             }

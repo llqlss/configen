@@ -146,7 +146,10 @@ configen --validate my-schema.json || exit 1
 - **非法配置项** —— 加载时被直接丢弃,合法项继续加载,界面上看不出少了什么.
 - **配置路径冲突** —— 整个 schema 会回退内置默认.
 - **写错的正则**(`pattern`)—— 该配置项被丢弃.
-- **group 顶层用了只对字段生效的字段** —— serde 静默忽略,写了等于没写.
+- **group 顶层用了只对字段生效的字段** —— serde 静默忽略,写了等于没写。清单是
+  `ConfigItem` 的键减去 `ConfigGroup` 的键**现算**的(两个 struct 都序列化一遍取差集),
+  不是手抄的 —— 手抄那版实测漏了 8 个(`alpha` / `bool_widget` / `disabled_tooltip` /
+  `monospace` / `option_values` / `path_filter` / `path_kind` / `secret`)。
 - **`alpha` 写在非 `color` 类型上** —— 只有 `color` 的渲染路径会读它,其余类型上写了等于没写.
 - **`secret` 写在非 `string` 类型上** —— 同上,掩码只对单行 string 输入框有意义.
 - **`option_values` 写在非 `string_enum` 类型上** —— 只有 `string_enum` 会读它.
