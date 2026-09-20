@@ -43,6 +43,10 @@ impl ConfigApp {
     /// 「复制当前配置 (JSON)」是同一个动作、同一句 toast 反馈.
     pub fn handle_clipboard_events(&mut self, ctx: &egui::Context) {
         let copy_event = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy)));
+        crate::info!(
+            "[剪贴板追踪] copy_event={copy_event} text_edit_focused={}",
+            ctx.text_edit_focused()
+        );
         if should_copy_config(copy_event, ctx.text_edit_focused()) {
             self.copy_config_json(ctx);
         }

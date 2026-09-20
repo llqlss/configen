@@ -142,6 +142,145 @@ fn same_copy_event_is_visible_to_both_text_edit_and_app() {
 }
 
 // =============================================================================
+// 字段内复制(egui 原生路径,我们只负责不干预)
+// =============================================================================
+
+fn screen() -> egui::Rect {
+    egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0))
+}
+
+fn raw_input(events: Vec<Event>) -> egui::RawInput {
+    egui::RawInput {
+        screen_rect: Some(screen()),
+        events,
+        ..Default::default()
+    }
+}
+
+fn pointer_button(at: egui::Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    }
+}
+
+/// 用 `render_item` 画一个 string 字段,返回文本 galley 的屏幕矩形.
+///
+/// 走真实渲染路径而不是裸 `TextEdit`,这样测的是用户实际面对的那个控件.
+/// **必须用与后续帧同一个 `screen_rect`** —— 否则量出来的坐标属于另一个视口,
+/// 拿去点击会落在控件外面(踩过一次:默认 RawInput 是无限视口).
+fn string_field_rect(text: &str) -> egui::Rect {
+    use configen::schema::parse_schema;
+    use configen::state::{AppState, UndoStack};
+
+    let schema = parse_schema(&format!(
+        r#"{{"configs":[{{"key":"greeting","label":"问候","type":"string","default":{text:?}}}]}}"#
+    ));
+    let item = schema
+        .all_items()
+        .into_iter()
+        .next()
+        .expect("至少一个配置项")
+        .clone();
+    let mut state = AppState::from_schema(&schema);
+    let mut stack = UndoStack::new();
+    let ctx = egui::Context::default();
+
+    let out = ctx.run_ui(raw_input(vec![]), |ui| {
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+    });
+
+    fn find(shape: &egui::Shape, needle: &str, found: &mut Option<egui::Rect>) {
+        match shape {
+            egui::Shape::Text(t) if t.galley.text().contains(needle) => {
+                *found = Some(egui::Rect::from_min_size(t.pos, t.galley.size()));
+            }
+            egui::Shape::Vec(v) => {
+                for s in v {
+                    find(s, needle, found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut rect = None;
+    for cs in &out.shapes {
+        find(&cs.shape, text, &mut rect);
+    }
+    rect.expect("字段文本必须被画出来")
+}
+
+/// 焦点在 TextEdit 上时,`Event::Copy` 必须**真的**把选中文本写进剪贴板.
+///
+/// 这条测的是「我们没动的那一半」:egui 原生链路本身是通的.
+/// 前面几条只证明了「我们不干预」,不证明「干预之外确实有效果」——
+/// 若 egui 哪天不再处理 `Event::Copy`,那几条仍会绿,这条会红.
+#[test]
+fn drag_selection_then_copy_writes_selection_to_clipboard() {
+    use configen::schema::parse_schema;
+    use configen::state::{AppState, UndoStack};
+
+    let value = "hello world foo";
+    let schema = parse_schema(&format!(
+        r#"{{"configs":[{{"key":"greeting","label":"问候","type":"string","default":{value:?}}}]}}"#
+    ));
+    let item = schema.all_items().into_iter().next().unwrap().clone();
+    let mut state = AppState::from_schema(&schema);
+    let mut stack = UndoStack::new();
+
+    let ctx = egui::Context::default();
+    let rect = string_field_rect(value);
+    let y = rect.center().y;
+
+    // 帧 0:空帧,让本 context 先落一帧(与 render_item_twice 的既有惯例一致)
+    let _ = ctx.run_ui(raw_input(vec![]), |ui| {
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+    });
+
+    // 帧 1:按下(此时指针已在框内)
+    let press_at = egui::pos2(rect.left() + 1.0, y);
+    let _ = ctx.run_ui(
+        raw_input(vec![
+            Event::PointerMoved(press_at),
+            pointer_button(press_at, true),
+        ]),
+        |ui| {
+            configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+        },
+    );
+
+    // 帧 2:拖到 "hello" 之后
+    let drag_to = egui::pos2(rect.left() + 45.0, y);
+    let _ = ctx.run_ui(raw_input(vec![Event::PointerMoved(drag_to)]), |ui| {
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+    });
+
+    // 帧 3:抬起完成选区 + 注入 Cmd+C 等价事件
+    let out = ctx.run_ui(
+        raw_input(vec![pointer_button(drag_to, false), Event::Copy]),
+        |ui| {
+            configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+        },
+    );
+
+    let copies = copy_texts(&out.platform_output.commands);
+    assert!(
+        !copies.is_empty(),
+        "选中文本后按 Cmd+C 必须产出写系统剪贴板的命令 —— 这是 egui 原生链,\
+         我们没动它;若这里为空,说明上游行为变了,需要重新审视整个方案"
+    );
+    // 不写死选中了几个字(那取决于字体度量):断言它是原文的**真前缀**,
+    // 既能证明「选区非空且来自这个字段」,又不会因字体变化而脆断.
+    assert!(
+        !copies[0].is_empty() && value.starts_with(&copies[0]) && copies[0] != value,
+        "复制出去的应是该字段里被选中的那一段(原文的真前缀);实际 = {:?}",
+        copies[0]
+    );
+}
+
+// =============================================================================
 // 纯函数:焦点 / 事件判定
 // =============================================================================
 
