@@ -560,6 +560,28 @@ pub fn lint_manifest(raw: &str, path: &Path) -> LintReport {
         ));
     }
 
+    // 工作区级覆盖层的两个值:manifest 上的 `theme` / `repaint_interval_ms` 会**盖住**
+    // 每个 schema 自己的同名设置.于是同一个错写在这两个位置的后果不一样 ——
+    // 写进 schema 只影响那一份,写进 manifest 影响全部.而此前 `--validate` 只查
+    // schema 那一侧,manifest 这侧一个字都不说.
+    if let Some(theme) = manifest.theme.as_deref() {
+        let known: Vec<&str> = THEMES.iter().map(|(name, _)| *name).collect();
+        if !known.contains(&theme) {
+            report.warnings.push(format!(
+                "theme = {theme:?} 不是已知主题({})—— 认不得的值一律按浅色走,\
+                 写 \"Dark\" 这种大小写不对的等于没写,而且它会盖住所有 schema 自己的 theme",
+                known.join(" / ")
+            ));
+        }
+    }
+    if validate_repaint_interval(manifest.repaint_interval_ms) != manifest.repaint_interval_ms {
+        report.warnings.push(
+            "repaint_interval_ms 越界,运行时会禁用固定重绘 —— 而且它会盖住所有 schema \
+             自己的 repaint_interval_ms"
+                .to_string(),
+        );
+    }
+
     // 条目上多写的键(`icon` 这种早年被删掉的字段).报 `schemas[N].key` —— 第几条
     // 是 raw 里的下标,与用户数 manifest 的顺序一致.
     for (i, key) in crate::schema::unknown_manifest_entry_keys(raw, format) {

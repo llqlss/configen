@@ -289,6 +289,58 @@ fn lint_manifest_reports_version_mismatch_and_duplicate_ids() {
     );
 }
 
+/// manifest 上的 `theme` / `repaint_interval_ms` 会**盖住**每个 schema 自己的同名设置 ——
+/// 同一个错写在这两个位置后果不一样,而 `--validate` 此前只查 schema 那一侧.
+///
+/// `theme` 走的是"认不得就当浅色"(`is_dark_theme` 是个白名单匹配),所以
+/// `theme = "Dark"` 这种大小写错**既不报错也不生效**:作者以为切了深色,看到的是浅色,
+/// 而所有 schema 自己的 `theme` 都被它盖掉了,改哪一份都没用.
+#[test]
+fn lint_manifest_reports_workspace_overrides_that_do_nothing() {
+    let body = "version = 1\n{extra}\n[[schemas]]\nid = \"a\"\nname = \"A\"\npath = \"./a.json\"\n";
+    let m = |extra: &str| lint_file(&body.replace("{extra}", extra), Path::new("m.toml"));
+
+    // 大小写不对:运行时按浅色走,而且盖住所有 schema 的 theme.
+    let r = m("theme = \"Dark\"");
+    assert!(
+        r.warnings
+            .iter()
+            .any(|w| w.contains("theme = \"Dark\"") && w.contains("盖住")),
+        "大小写错的 manifest theme 没被点名:{:?}",
+        r.warnings
+    );
+    // 三个合法值不能误报.
+    for ok in ["light", "dark", "night"] {
+        let r = m(&format!("theme = \"{ok}\""));
+        assert!(
+            !r.warnings.iter().any(|w| w.contains("theme =")),
+            "合法主题 {ok} 被误报:{:?}",
+            r.warnings
+        );
+    }
+
+    // 越界的 repaint 会被静默禁用固定重绘(不是夹到边界,是整条关掉).
+    for bad in [0u64, 99_999_999] {
+        let r = m(&format!("repaint_interval_ms = {bad}"));
+        assert!(
+            r.warnings
+                .iter()
+                .any(|w| w.contains("repaint_interval_ms 越界") && w.contains("盖住")),
+            "manifest 的 repaint_interval_ms = {bad} 越界却没被点名:{:?}",
+            r.warnings
+        );
+    }
+    // 边界内的不能误报 —— 1 和 3600000 都是合法端值.
+    for ok in [1u64, 3_600_000] {
+        let r = m(&format!("repaint_interval_ms = {ok}"));
+        assert!(
+            !r.warnings.iter().any(|w| w.contains("越界")),
+            "边界内的 repaint_interval_ms = {ok} 被误报:{:?}",
+            r.warnings
+        );
+    }
+}
+
 /// 随仓库发出去的两份 manifest 示例,过 `--validate` 要**一点声音都没有**.
 ///
 /// 这条是上一组的反向:`lint_manifest` 的每一条检查都有可能误报,而示例是仓库里

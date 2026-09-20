@@ -305,6 +305,10 @@ configen --validate my-schema.json || exit 1
 - `font` — 工作区级字体配置,结构与 schema 的 `font` 相同
 - `ui` — 工作区级 UI 显隐开关,结构与 schema 的 `ui` 相同
 
+> 上面两条"认不到就回落"的规则意味着**拼错等于没写**,而且盖住所有 schema 自己的值 ——
+> `theme = "Dark"` 不报错、不生效、还让所有 schema 的 `theme` 一起作废.
+> `configen --validate` 会把这两个字段点名(见「用 `--validate` 检查 manifest」).
+
 后三个(`theme` / `font` / `ui`)**整段接管**:manifest 里写了就以它为准,各 session
 的 schema 里写的那一段被整段忽略 —— 不是逐字段合并.
 
@@ -327,6 +331,11 @@ configen --validate ~/configen/manifest.toml || exit 1
   解析这件事,光看文件内容是看不出来的.
 - **`version` 不是当前格式版本** → error(启动时会拒绝整个 manifest).
 - **重复 `id`** → warning(启动时后出现的那个会被改名).
+- **`theme` / `repaint_interval_ms` 写了个不生效的值** → warning.这两个是**工作区级
+  覆盖**,会盖住每个 schema 自己的同名设置 —— 同一个错写在这两个位置的后果不一样:
+  写进 schema 只影响那一份,写进 manifest 影响全部,而改哪一份 schema 都没用.
+  `theme` 走"认不得就当浅色"的白名单匹配,`theme = "Dark"` 这种大小写错既不报错
+  也不生效;越界的 `repaint_interval_ms` 是**整条禁用**固定重绘(不是夹到边界).
 
 ### 启动查找顺序
 
