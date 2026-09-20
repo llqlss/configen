@@ -101,10 +101,121 @@ fn render_item_enabled(
     label_color_fallback: Option<egui::Color32>,
     view: Option<&crate::schema::ItemResolvedView>,
 ) {
-    if !item.is_visible(state) {
-        // 与 hidden 类似,只是 show_when 不满足.不画、不占空间,但 state 中值保留.
+    let visible = item.is_visible(state);
+    if item.show_when.is_none() {
+        // 没有 show_when → 可见性在运行期不会变(`hidden` 是 schema 静态属性,
+        // `is_visible` 对它恒为 false),没有"翻转"可补间。不进动画那一套:
+        // 每帧每项省掉一次 id 推导 + 一次 animation_manager 查表 —— 大 schema
+        // 下这是每帧上千次的固定开销。
+        if visible {
+            render_item_row(ui, state, undo_stack, item, label_color_fallback, view);
+        }
         return;
     }
+    // 补间时长不在这里读 `motion.transition_ms`:它早被 `app::apply_theme` 写进
+    // `Style::animation_time`(见 `app/mod.rs` 那段注释),`animate_bool_responsive`
+    // 自己就认这个值。写成 0 时它退化成二值(实现里 `animation_time = 0` 会让
+    // 除法得 inf → 直接取目标值),整条补间路径自然变回"要么全画要么不画",
+    // 不需要再加一个分支去特判。
+    //
+    // 首次见到这个 id 时 egui 直接把当前值初始化成**目标值**(animation_manager
+    // `animate_bool` 的 `None` 分支返回 `end`),所以打开应用不会看到所有
+    // show_when 字段一起"长出来"。
+    let anim_id = ui
+        .id()
+        .with(("configen_item_visibility", item.key.as_str()));
+    let t = ui.ctx().animate_bool_responsive(anim_id, visible);
+    if t <= 0.0 {
+        // 与改动前一致:不画、不占空间,state 中的值保留。
+        return;
+    }
+    let height_id = anim_id.with("h");
+
+    // 完全显示 —— **不需要**高度,直接画,顺手把自然高度记下来备用。
+    //
+    // 缓存只在这一支和下面的过渡支里写。一开始只在这一支写是不够的:字段**第一次
+    // 显示**时缓存必然是空的(它此前一直是 t = 0,从没画过),于是整个淡入过程都落进
+    // "没有缓存"的兜底分支,高度从头到尾都是满的 —— 动画等于没有。实测就是这么错的。
+    if t >= 1.0 {
+        let h = render_item_row(ui, state, undo_stack, item, label_color_fallback, view);
+        ui.ctx().data_mut(|d| d.insert_temp(height_id, h));
+        return;
+    }
+
+    // ---- 过渡途中 ----
+    let Some(full_h) = ui.ctx().data(|d| d.get_temp::<f32>(height_id)) else {
+        // 第一次显示它,还没有可补间的高度。**先量一帧不占空间**:用与
+        // `width: auto` 那条路同一套 `sizing_pass + invisible`,画一遍但既不落屏
+        // 也不参与交互,只为拿到自然高度。
+        //
+        // 这一帧不 advance 游标,所以字段晚 16 ms 出现;而少了它,第一次显示就只能
+        // 整行弹出来 —— "先量一帧"是这两者里唯一能同时保住"有动画"和"不跳"的做法。
+        // `transition_ms = 0` 时 t 直接从 0 到 1,走的是上面那一支,量都不用量。
+        let mut probe = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(ui.available_rect_before_wrap())
+                .sizing_pass()
+                .invisible(),
+        );
+        let h = render_item_row(
+            &mut probe,
+            state,
+            undo_stack,
+            item,
+            label_color_fallback,
+            view,
+        );
+        ui.ctx().data_mut(|d| d.insert_temp(height_id, h));
+        return;
+    };
+    let shown = (full_h * t).round().max(0.0);
+    let slot = ui.cursor();
+    // 内容按**自然高度**画,再把绘制裁到 `shown` —— 而不是压缩内容:
+    // 压缩会让每行的 TextEdit / 按钮在过场中变形。
+    //
+    // 用 `new_child` 而不是 `scope_builder`:`new_child` 给子 ui 一个**独立的
+    // Placer**(egui ui.rs:263 `Placer::new(...)`),子 ui 长多高都不会回写到父 ui;
+    // `scope_builder` 会把子 ui 的 min_rect 并回父 ui,那就得反过来把父 ui 的游标
+    // 改小 —— 而 `force_set_min_rect` 是 `pub(crate)`,够不着。这里改成
+    // "自己画、自己 advance",父 ui 只为这一行让出 `shown` 这么多。
+    let mut child = ui.new_child(egui::UiBuilder::new());
+    {
+        let mut clip = child.clip_rect();
+        clip.max.y = clip.max.y.min(slot.top() + shown);
+        child.set_clip_rect(clip);
+        // 高度补间路上顺带淡入淡出。少了它,过场中那一行是"被刀切掉一半"的样子
+        // ——文字从中间断掉、输入框只剩上边缘,看着像画坏了而不是"正在出现"。
+        child.multiply_opacity(t);
+    }
+    let h = render_item_row(
+        &mut child,
+        state,
+        undo_stack,
+        item,
+        label_color_fallback,
+        view,
+    );
+    // 过场中内容自己也可能变高变矮(比如它内部还有别的 show_when),顺手更新缓存,
+    // 免得下一次过场用的还是旧高度。
+    ui.ctx().data_mut(|d| d.insert_temp(height_id, h));
+    ui.advance_cursor_after_rect(egui::Rect::from_min_size(
+        slot.min,
+        egui::vec2(slot.width(), shown),
+    ));
+}
+
+/// 画一行字段并返回它的自然高度(含 `margin` 撑开的外边距)。
+///
+/// 返回值只给 [`render_item_enabled`] 的高度补间用 —— 淡出的那一帧内容已经被
+/// 裁掉,只能靠上一帧完整渲染时记下的高度。
+fn render_item_row(
+    ui: &mut Ui,
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    item: &ConfigItem,
+    label_color_fallback: Option<egui::Color32>,
+    view: Option<&crate::schema::ItemResolvedView>,
+) -> f32 {
     // view: 由 SchemaSession 提供的预解析结果(preset 合并 + 所有 *_kind() + parse_color),
     // 跳过每帧每项的字符串解析与颜色解析.None 时按 item 实时计算,保持向后兼容.
     let owned_view;
@@ -370,6 +481,7 @@ fn render_item_enabled(
     // divider=Below 在此处无法画(下一项还没渲染);交给 app/mod.rs 渲染循环
     // 在两次 render_item 调用之间插入 line_separator().
     let _ = frame_response;
+    content_rect.height()
 }
 
 /// 渲染 item 的"主体":actions 按钮 + 类型对应控件 + 反向 actions.

@@ -26,3 +26,31 @@ pub(crate) fn rendered_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<Strin
 pub(crate) fn shows(texts: &[String], needle: &str) -> bool {
     texts.iter().any(|t| t.contains(needle))
 }
+
+/// 把一次渲染产出的所有文本连同**顶边 y 坐标**抽出来.
+///
+/// 布局类断言(某一行被前一行的高度推到了哪)只能靠坐标,光有文字不够 ——
+/// 高度补间做错时,文字一个不少地画出来,只是挤在一起或者被裁掉一截,
+/// [`rendered_texts`] 对这种错误完全无感.
+///
+/// 递归方式必须与 [`rendered_texts`] 一致,理由见文件头.
+pub(crate) fn rendered_text_tops(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, f32)> {
+    fn collect(shape: &egui::Shape, out: &mut Vec<(String, f32)>) {
+        match shape {
+            egui::Shape::Text(t) => out.push((t.galley.text().to_owned(), t.pos.y)),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    shapes.iter().for_each(|c| collect(&c.shape, &mut out));
+    out
+}
+
+/// `needle` 出现的那些文本里最靠上的那个顶边 y.没有则 `None`.
+pub(crate) fn top_of(tops: &[(String, f32)], needle: &str) -> Option<f32> {
+    tops.iter()
+        .filter(|(t, _)| t.contains(needle))
+        .map(|(_, y)| *y)
+        .reduce(f32::min)
+}

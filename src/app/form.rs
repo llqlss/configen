@@ -784,6 +784,114 @@ mod tests {
         );
     }
 
+    /// 一行 text shape 的顶边 y,按子串匹配(取最靠上的那个).
+    fn y_of(shapes: &[egui::epaint::ClippedShape], needle: &str) -> f32 {
+        crate::app::test_support::top_of(
+            &crate::app::test_support::rendered_text_tops(shapes),
+            needle,
+        )
+        .unwrap_or_else(|| panic!("这一帧没画出 {needle:?}"))
+    }
+
+    fn render_tops(app: &mut ConfigApp, ctx: &egui::Context) -> Vec<egui::epaint::ClippedShape> {
+        ctx.run_ui(input(), |ui| {
+            app.render_active_form(ui);
+        })
+        .shapes
+    }
+
+    /// 一个 `show_when` 控制的字段 + 它后面的一行.
+    ///
+    /// `transition_ms` 显式给 —— 缺省时 `apply_theme` 会保持 egui 内置的 0.2 s,
+    /// 测试里显式写出来才能把"补间时长"这件事钉死在断言里.
+    fn schema_with_conditional_row(transition_ms: u32) -> crate::schema::ConfigSchema {
+        crate::schema::parse_schema(&format!(
+            r#"{{
+                "motion": {{ "transition_ms": {transition_ms} }},
+                "configs": [
+                    {{"key":"toggle","label":"开关","type":"boolean","default":false}},
+                    {{"key":"guarded","label":"受控字段","type":"string","default":"",
+                      "show_when": {{ "key":"toggle", "equals": true }}}},
+                    {{"key":"tail","label":"尾巴","type":"string","default":""}}
+                ]
+            }}"#
+        ))
+    }
+
+    /// **回归主线**:`show_when` 翻转时,被它顶下去的字段**补间**过去,不是瞬跳.
+    ///
+    /// 瞬跳的问题不在难看,在**危险**:条件字段出现的那一瞬间,它下面所有字段
+    /// 凭空下移一整行,而用户的鼠标还停在原来的坐标上 —— 正要点的那一项已经被
+    /// 换成了别的.补间给了眼睛(和手)一个跟得上的过程.
+    #[test]
+    fn toggling_show_when_animates_the_height() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_schema(schema_with_conditional_row(200));
+        app.apply_theme(&ctx);
+
+        // 条件不满足:受控字段不画,尾巴停在最上面.
+        let hidden_y = y_of(&render_tops(&mut app, &ctx), "尾巴");
+
+        // 条件满足.
+        app.sessions
+            .get_mut(LEGACY_SCHEMA_ID)
+            .expect("session")
+            .state
+            .set("toggle", serde_json::json!(true));
+        // 第 1 帧是"量高度"的那一帧:它此前从没被完整画过,没有可补间的高度,
+        // 只能先不占空间地量一次(见 `render_item_enabled`)。
+        let measuring_y = y_of(&render_tops(&mut app, &ctx), "尾巴");
+        assert_eq!(
+            measuring_y, hidden_y,
+            "量高度那一帧不该占空间,否则第一次显示还是硬跳"
+        );
+        // 第 2 帧起才有高度可补间,t 还远不到 1 —— 尾巴**不该**直接跳到最终位置。
+        let mid_y = y_of(&render_tops(&mut app, &ctx), "尾巴");
+
+        // 跑到补间结束(0.2 s,测试里 dt 恒为 1/60).
+        let mut full_y = mid_y;
+        for _ in 0..20 {
+            full_y = y_of(&render_tops(&mut app, &ctx), "尾巴");
+        }
+
+        assert!(
+            full_y > hidden_y + 1.0,
+            "受控字段显示后应当把尾巴顶下去(hidden={hidden_y}, full={full_y})"
+        );
+        assert!(
+            mid_y > hidden_y && mid_y < full_y,
+            "尾巴在补间途中就该走了一部分,却直接到了 {mid_y}(起点 {hidden_y},终点 {full_y})—— \
+             这说明高度是瞬跳的,没有补间"
+        );
+    }
+
+    /// 对照组:`transition_ms = 0` 时回到"要么全画要么不占空间"的老行为.
+    ///
+    /// 这是 `motion.transition_ms` 的既有语义(`= 0` 即瞬切),补间不能把它吃掉:
+    /// 老 schema 写 0 就是为了让开合不生动画,show_when 的显隐同样得听它的.
+    #[test]
+    fn transition_ms_zero_keeps_show_when_instant() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_schema(schema_with_conditional_row(0));
+        app.apply_theme(&ctx);
+
+        let hidden_y = y_of(&render_tops(&mut app, &ctx), "尾巴");
+        app.sessions
+            .get_mut(LEGACY_SCHEMA_ID)
+            .expect("session")
+            .state
+            .set("toggle", serde_json::json!(true));
+        let after_y = y_of(&render_tops(&mut app, &ctx), "尾巴");
+
+        // 直接到位,中间没有"走了一半"的那一帧.
+        assert!(
+            after_y > hidden_y + 1.0,
+            "transition_ms = 0 时该一帧到位(hidden={hidden_y}, after={after_y})"
+        );
+        let again_y = y_of(&render_tops(&mut app, &ctx), "尾巴");
+        assert_eq!(after_y, again_y, "transition_ms = 0 时不该有任何中间态");
+    }
+
     fn offset_of(ctx: &egui::Context, id: egui::Id) -> f32 {
         ScrollState::load(ctx, id)
             .unwrap_or_else(|| panic!("{id:?} 上没有滚动状态"))

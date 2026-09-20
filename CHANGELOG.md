@@ -28,6 +28,35 @@
   写在非 `boolean` 的类型上、或值拼错(`"swtich"`)都会被 `--validate` 点名,
   与 `number_widget` / `choices_style` 同一套门控。
 
+### Changed
+
+- **`show_when` 的显隐改成了高度补间 + 淡入淡出,不再瞬跳**。
+  条件翻转时字段的高度在 `motion.transition_ms`(缺省仍是 egui 内置的 0.2 s)
+  内长出来 / 收回去。
+
+  这不是纯装饰。瞬跳意味着条件字段出现的那一瞬间,它下面**每一项都凭空下移
+  一整行**,而用户的鼠标还停在原来的坐标上 —— 正要点的那一项已经被换成了别的。
+  补间给眼睛和手一个跟得上的过程。写 `"motion": { "transition_ms": 0 }` 即
+  回到瞬切,与折叠动画同一个开关。
+
+  实现要点两个,都是踩过才知道的:
+
+  - **高度缓存不能只在"完全显示"时写**。第一版只在 `t >= 1` 那一支记自然
+    高度,而字段**第一次显示**时缓存必然是空的(它此前一直是 `t = 0`,从没画过),
+    于是整个淡入过程都落进"没有缓存就画满"的兜底分支,高度从头到尾都是满的 ——
+    动画等于没有。改成:第一次显示那一帧先做一次**不占空间的量高**
+    (`sizing_pass + invisible`,与 `width: auto` 那条路同一套),16 ms 后才有
+    高度可补间。少这一帧看不出来,少了它第一次展开就是硬跳。
+  - **裁剪用 `new_child` 而不是 `scope_builder`**。`new_child` 给子 ui 一个独立的
+    Placer,子 ui 长多高都不回写到父 ui;`scope_builder` 会把子 ui 的 `min_rect`
+    并回父 ui,那就得反过来把父 ui 的游标改小 —— 而 `force_set_min_rect` 是
+    `pub(crate)`,够不着(egui 自己的 `CollapsingHeader` 能用,是因为它在
+    crate 内部)。改成"自己画、自己 `advance_cursor_after_rect`",父 ui 只为这
+    一行让出补间后的高度。
+
+  没有 `show_when` 的字段完全不走这条路:可见性对它们是静态的,每帧每项连
+  一次 id 推导 + 一次 animation_manager 查表都省掉了。
+
 ### Fixed
 
 - **`[[groups]]` 顶层误用 item 专属字段时,有 8 个字段的误用不会被报出来**。
