@@ -179,6 +179,10 @@ impl ConfigApp {
             search_focus_pending: false,
             only_modified: false,
             force_groups_open: None,
+            // 初值必须是"已经与当前过滤条件一致"的那个值,不能靠 `None` 表示"还没见过":
+            // 那样首帧会被判成"条件变了",一进应用就把所有 `default_open = false`
+            // 的分组弹开.
+            filter_snapshot: (None, false),
             any_post_save_pending: false,
             previous_window_size: None,
             previous_min_size: None,
@@ -292,6 +296,10 @@ impl ConfigApp {
             search_focus_pending: false,
             only_modified: false,
             force_groups_open: None,
+            // 初值必须是"已经与当前过滤条件一致"的那个值,不能靠 `None` 表示"还没见过":
+            // 那样首帧会被判成"条件变了",一进应用就把所有 `default_open = false`
+            // 的分组弹开.
+            filter_snapshot: (None, false),
             any_post_save_pending: false,
             previous_window_size: None,
             previous_min_size: None,
@@ -403,6 +411,10 @@ impl ConfigApp {
             search_focus_pending: false,
             only_modified: false,
             force_groups_open: None,
+            // 初值必须是"已经与当前过滤条件一致"的那个值,不能靠 `None` 表示"还没见过":
+            // 那样首帧会被判成"条件变了",一进应用就把所有 `default_open = false`
+            // 的分组弹开.
+            filter_snapshot: (None, false),
             any_post_save_pending: false,
             previous_window_size: None,
             previous_min_size: None,

@@ -245,6 +245,12 @@ pub struct ConfigApp {
     /// 的东西.代价是分组多时"全部展开"看起来只展开了一部分,所以菜单项在
     /// 过滤条开着时不做特殊提示,靠用户自己看.
     pub force_groups_open: Option<bool>,
+    /// 上一次为它下发过「命中所在分组强制展开」的过滤条件快照:
+    /// `(search_query, only_modified)`.
+    ///
+    /// 见 `form.rs` 里下发那一处的注释.要点:**只在过滤条件变化时下发一次**,
+    /// 不是每帧都下发 —— 每帧下发的话用户在搜索期间根本折叠不了分组.
+    pub filter_snapshot: (Option<String>, bool),
     /// 任意 session 有尚未消化完的后台任务在飞.
     pub any_post_save_pending: bool,
     /// 上一次要求 eframe 设置过的窗口尺寸(初始窗口由 main.rs 给,这里视为 None 不发命令).
