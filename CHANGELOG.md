@@ -5,6 +5,22 @@
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-09-21
+
+> 本节新增 `--validate` 的 manifest 校验与配置项 / 分组键名点名、View 菜单的缩放
+> 与「展开 / 折叠全部分组」、以及 `motion.transition_ms` / `motion.focus_ms` 从
+> 「文档里有、渲染层从没读过」变成真正生效(**MINOR**)。另修掉 30 处缺陷(含
+> `groups[].items` 被 `--validate` 整段漏掉、字段放进 `groups` 会改变 `default`、
+> 分组 `key` 重名吞字段、`window.x` / `y` 写了不生效、待删 schema 的确认弹窗
+> 「取消」失效、`post_save` 日志目录只增不减)。
+>
+> 既有 schema 无需任何改动。`transition_ms` / `focus_ms` 缺省时**原样保留** egui
+> 内置值,老配置观感不变 —— 想瞬切得显式写 `0`。
+>
+> 一处行为变化值得单独说:`--validate` 的阈值变了。空文件 / 整份文件一个能识别的键
+> 都没有,从「静默 `OK`」改成 **error(退出码 1)**;只拼错一部分仍是 warning(退出码 0)。
+> CI 里那句 `configen --validate s.json || exit 1` 从此真的会拦下东西。
+
 ### Added
 
 - **`--validate` 现在也校验 manifest**。传进去的是 schema 还是 manifest **由文件内容
