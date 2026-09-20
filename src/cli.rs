@@ -374,15 +374,34 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
         // 混进几何比对里会让它们顶着「有越界值」的错文案多报一遍 —— 坐标本身完全合法.
         let xy_ignored = w.position.is_some() && (w.x.is_some() || w.y.is_some());
         let xy_half = w.position.is_none() && (w.x.is_some() != w.y.is_some());
-        if v.width != w.width
-            || v.height != w.height
-            || v.min_width != w.min_width
-            || v.min_height != w.min_height
-            || (!xy_ignored && !xy_half && (v.x != w.x || v.y != w.y))
-        {
-            report
-                .warnings
-                .push("window 有越界值,运行时会回退默认".to_string());
+        // 逐字段点名**变了哪些**以及改成了什么 —— 笼统一句「有越界值」在 window 有
+        // 8 个字段时等于没说:作者知道有东西被改了,但不知道是哪个.
+        let show = |v: Option<f32>| v.map_or_else(|| "未设置".to_string(), |f| f.to_string());
+        let mut fixed: Vec<String> = Vec::new();
+        for (name, from, to) in [
+            ("width", w.width, v.width),
+            ("height", w.height, v.height),
+            ("min_width", w.min_width, v.min_width),
+            ("min_height", w.min_height, v.min_height),
+        ] {
+            if from != to {
+                fixed.push(format!("{name}: {from} → {to}"));
+            }
+        }
+        // 坐标只在**没有**被上面那两条写法冲突接管时才比,否则会把"压根没生效的
+        // x / y"再按几何报一遍.
+        if !xy_ignored && !xy_half {
+            for (name, from, to) in [("x", w.x, v.x), ("y", w.y, v.y)] {
+                if from != to {
+                    fixed.push(format!("{name}: {} → {}", show(from), show(to)));
+                }
+            }
+        }
+        if !fixed.is_empty() {
+            report.warnings.push(format!(
+                "window 有越界值,运行时会回退默认 —— {}",
+                fixed.join("; ")
+            ));
         }
         // 同时给了 position 和 x / y:按文档以 position 为准,**x / y 会被丢掉** ——
         // 这属于「用户写的东西不作数」,得说一声.
@@ -425,11 +444,34 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
 
     // group 顶层误用 item 专属字段:serde 会静默忽略这些字段,作者写完以为生效,
     // 实际完全没有作用.运行时只打 info! 日志,这里报给作者.
-    for m in crate::schema::find_group_field_misuse(raw, crate::io::detect_format(path)) {
+    let fmt = crate::io::detect_format(path);
+    for m in crate::schema::find_group_field_misuse(raw, fmt) {
         report.warnings.push(format!(
             "分组 {:?} 顶层用了只对字段生效的 {} —— 对 group 无效,请移到 items[] 内",
             m.group_key,
             m.fields.join(", ")
+        ));
+    }
+
+    // `window.position` 写了不认识的字符串:反序列化把它当成"没写"(两者都是 `None`),
+    // 于是这一句被静默忽略.运行时只打 info!,这里报给作者.
+    //
+    // 后果得说准:`position` 落空**不等于**回退 center —— 要是 `x` / `y` 也在,
+    // 落空反而激活了坐标模式,与 README 那句「以 position 为准,`x`/`y` 被忽略」
+    // 正好相反.所以按 schema 里 x / y 的实际写法分三种说法.
+    if let Some(bad) = crate::schema::find_unknown_window_position(raw, fmt) {
+        let tail = match schema.window.as_ref() {
+            Some(w) if w.x.is_some() && w.y.is_some() => {
+                "位置会改用你写的 x / y 坐标,position 反而是被忽略的那个"
+            }
+            Some(w) if w.x.is_some() || w.y.is_some() => {
+                "x / y 只给了一个(坐标要成对),位置会回退 center"
+            }
+            _ => "位置会回退 center",
+        };
+        report.warnings.push(format!(
+            "window.position = {bad:?} 不是已知值,这一句会被忽略 —— {tail}.合法值: {}",
+            crate::schema::WindowPositionPreset::ALL.join(" / ")
         ));
     }
 

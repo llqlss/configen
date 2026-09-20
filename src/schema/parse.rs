@@ -164,6 +164,15 @@ pub fn parse_schema_with_warnings(
             m.group_key, m.index, m.fields, source_path
         );
     }
+    // 同一类软警告:`window.position` 写了不认识的字符串.同样是"解析成功但用户写的
+    // 东西没生效",同样只打日志,`--validate` 走同一个扫描函数报给作者.
+    if let Some(bad) = find_unknown_window_position(raw, format) {
+        info!(
+            "schema 的 window.position={bad:?} 不是已知预设位置 (path={source_path:?}); \
+             这一句会被忽略,合法值: {}",
+            WindowPositionPreset::ALL.join(" / ")
+        );
+    }
     schema.window = Some(validate_window(schema.window));
     schema.output = validate_output(schema.output);
     let mut output_format_warning = schema.output.as_ref().and_then(output_format_path_warning);
@@ -425,6 +434,41 @@ pub fn find_group_field_misuse(
     out
 }
 
+/// `window.position` 写了不认识的字符串时,把**原文**捞回来.
+///
+/// 这个字段的反序列化走 [`WindowPositionPreset::from_str_compat`],认不出就返回
+/// `None` —— 于是「写错了」和「压根没写」在类型上长得**一模一样**。两条后果:
+///
+/// - 作者写成 `"top_right"`(带下划线,而合法值是 `topright`)时窗口默默居中;要是
+///   同时还写了 `x` / `y`,`position: None` 反倒**激活了坐标模式**,实际效果与
+///   README 承诺的「以 position 为准,`x`/`y` 被忽略」正好相反.
+/// - `--validate` 说 OK —— 它拿到的 `WindowConfig` 里 `position` 就是 `None`.
+///
+/// 所以只能在 raw 文本上扫:解析后的类型已经分不出这两种情况了.同一件事有两个
+/// 消费者(运行时 `info!` 日志、`--validate` 报给作者 —— 他可能只在 CI 里看得到),
+/// 实现只有这一处.
+///
+/// 返回第一个不认识的原文;解析失败 / 没写 / 写的是合法值(含 `centre` 别名)时返回 `None`.
+pub fn find_unknown_window_position(
+    raw: &str,
+    format: crate::io::ConfigenFormat,
+) -> Option<String> {
+    let s = match format {
+        crate::io::ConfigenFormat::Json => {
+            let v = serde_json::from_str::<serde_json::Value>(raw).ok()?;
+            let s = v.get("window")?.get("position")?.as_str()?;
+            s.to_owned()
+        }
+        crate::io::ConfigenFormat::Toml => {
+            let v = toml::from_str::<toml::Value>(raw).ok()?;
+            let s = v.get("window")?.get("position")?.as_str()?;
+            s.to_owned()
+        }
+    };
+    // `ALL` 里同时列了 `center` 与 `centre` 两个写法,所以英美拼写不会被误报.
+    (!WindowPositionPreset::ALL.contains(&s.as_str())).then_some(s)
+}
+
 /// 中间表示:raw 扫描阶段记录"raw 中第 N 次出现的 [[configs]] / [[groups]]",
 /// 再用索引从已 parse 的 schema 里查 key.这避免了依赖 `toml::Value` 的容器
 /// 顺序(`toml::Value::Table` 把同 key 的多个 [[xxx]] 合并,丢失后续插入位置).
@@ -596,6 +640,76 @@ fn scan_toml_root_array_of_tables(raw: &str) -> Vec<RawSectionMarker> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 不认识的 `position` 串必须**原文**捞得回来.
+    ///
+    /// 这件事只有 raw 文本做得到:`WindowConfig::position` 是
+    /// `Option<WindowPositionPreset>`,写错了和没写都是 `None`,解析之后分不出来 ——
+    /// 所以 `--validate` 拿到 schema 也没法报,只能看原始字符串.
+    #[test]
+    fn unknown_window_position_is_reported_from_raw() {
+        let json = |pos: &str| {
+            format!(
+                r#"{{"configs":[{{"key":"a","label":"A","type":"boolean","default":true}}],
+                    "window":{{"position":"{pos}"}}}}"#
+            )
+        };
+        let toml = |pos: &str| {
+            format!(
+                "[[configs]]\nkey = \"a\"\nlabel = \"A\"\ntype = \"boolean\"\ndefault = true\n\
+                 [window]\nposition = \"{pos}\"\n"
+            )
+        };
+
+        for bad in ["top_right", "top-left", "northwest", "TopLeft", ""] {
+            assert_eq!(
+                find_unknown_window_position(&json(bad), crate::io::ConfigenFormat::Json)
+                    .as_deref(),
+                Some(bad),
+                "JSON 里 {bad:?} 应当被判为不认识"
+            );
+            assert_eq!(
+                find_unknown_window_position(&toml(bad), crate::io::ConfigenFormat::Toml)
+                    .as_deref(),
+                Some(bad),
+                "TOML 里 {bad:?} 应当被判为不认识"
+            );
+        }
+
+        // 合法值:9 个预设 + `centre` 别名,大小写敏感(全小写是 ADR-0005 定的风格).
+        for good in WindowPositionPreset::ALL {
+            assert_eq!(
+                find_unknown_window_position(&json(good), crate::io::ConfigenFormat::Json),
+                None,
+                "{good:?} 是合法值,不该被报出来"
+            );
+        }
+
+        // 「没写」的几种形式都不能误报 —— `null` 是合法写法(显式要坐标模式).
+        assert_eq!(
+            find_unknown_window_position(
+                r#"{"configs":[],"window":{"position":null}}"#,
+                crate::io::ConfigenFormat::Json
+            ),
+            None
+        );
+        assert_eq!(
+            find_unknown_window_position(
+                r#"{"configs":[],"window":{"width":800}}"#,
+                crate::io::ConfigenFormat::Json
+            ),
+            None
+        );
+        assert_eq!(
+            find_unknown_window_position(r#"{"configs":[]}"#, crate::io::ConfigenFormat::Json),
+            None
+        );
+        // raw 本身不合法时交给上层报 Parse,这里不能抢着说话.
+        assert_eq!(
+            find_unknown_window_position("{ not json", crate::io::ConfigenFormat::Json),
+            None
+        );
+    }
 
     /// 两个 group 用同一个 `key` 时,后一个要被**改名**保住,而不是连 items 一起消失.
     ///

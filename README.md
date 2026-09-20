@@ -63,7 +63,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 - 支持撤销 / 重做/单字段重置和全部重置.
 - 支持亮色 / 暗色主题/自定义窗口尺寸/字段字号和字段颜色.
 - 支持单行 / 多行文本/自适应宽度和固定宽度.
-- UI 样式完全可定制:`emphasis`(strong/weak)+ `accent`(左侧色条)+ `background` / `border_color` / `border_width` / `radius` / `padding` / `margin` + `preset`(card / flat / underlined / bordered / minimal)+ `align` + `width` + `tooltip` + `disabled` + `hidden`.详见 [`docs/style-guide.md`](docs/style-guide.md).
+- UI 样式完全可定制:`emphasis`(strong/weak)+ `accent`(左侧色条)+ `background` / `border_color` / `border_width` / `radius` / `padding` / `margin` + `preset`(9 种:card / flat / underlined / bordered / minimal / ghost / pill / outlined / accented)+ `align` + `width` + `tooltip` + `disabled` + `hidden`.详见 [`docs/style-guide.md`](docs/style-guide.md).
 - **设计系统 token**:一行开启整套间距 / 动画风格.
   - `spacing_scale`(`xs` / `sm` / `md` / `lg` / `xl`,工作区级)
   - `motion`(`hover_ms` / `focus_ms` / `transition_ms` + `easing`,工作区级).
@@ -456,7 +456,7 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
 | `min_height` | number | `150` | 用户拖拽时允许的最小高度.范围 `[150, height]`,越界 → 默认 150 |
 | `resizable` | boolean | `true` | 用户能否通过拖拽窗口边缘/角改变大小.`false` 时窗口固定为初始尺寸;最大化按钮由 OS 决定 |
 | `always_on_top` | boolean | `false` | 窗口是否始终置顶.启动期生效;运行时通过 `ConfigApp::set_window_always_on_top` 切换 |
-| `position` | string \| null | `"center"` | 预设位置字符串(`topleft` / `left` / `bottomleft` / `top` / `center` / `centre` / `bottom` / `topright` / `right` / `bottomright`),不识别静默回退 `center`.与 `x` / `y` 同时给出时以本字段为准,`x` / `y` 被忽略 |
+| `position` | string \| null | `"center"` | 预设位置字符串(`topleft` / `left` / `bottomleft` / `top` / `center` / `centre` / `bottom` / `topright` / `right` / `bottomright`),**全小写无分隔** —— 写成 `top_right` 这类不报错,但也不生效.不认识的串会被整句忽略:`--validate` 会列出来运行时只打日志.与 `x` / `y` 同时给出时以本字段为准,`x` / `y` 被忽略 |
 | `x` | number \| null | `null` | 启动期窗口左上角 X 屏幕坐标(像素).负数或非有限值视为非法,自动改为 `null`.仅在 `position` 为 `null` 时生效 |
 | `y` | number \| null | `null` | 启动期窗口左上角 Y 屏幕坐标(像素).同 `x` |
 
@@ -468,7 +468,9 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
 >
 > - 只写 `position`(或不写)→ 按预设摆放;启动期要等第一帧拿到显示器尺寸才发位置命令.
 > - 只写 `x` / `y` → 直接按屏幕坐标摆放,`NativeOptions` 阶段就发,不需要等.
-> - 两个都写 → 以 `position` 为准,`x` / `y` 被忽略.`configen --validate` 会提示这一点.
+> - 两个都写 → 以 `position` 为准,`x` / `y` 被忽略.`configen --validate` 会提示这一点
+>   ——**前提是 `position` 写对了**:串要是不认识,`position` 会被当成没写,反倒轮到
+>   `x` / `y` 生效,`--validate` 报的是这一条.
 >
 > ```json
 > { "window": { "width": 720, "height": 560, "x": 120, "y": 120 } }
@@ -485,7 +487,7 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 | `set_window_min_size(&mut self, w: f32, h: f32)` | 设置最小尺寸;非法值(负数 / 非有限)静默忽略 |
 | `set_window_resizable(&mut self, resizable: bool)` | 切换用户拖拽缩放权限 |
 | `set_window_always_on_top(&mut self, on_top: bool)` | 切换置顶;egui 0.35 通过 `ViewportCommand::WindowLevel(AlwaysOnTop/Normal)` 实现 |
-| `set_window_position(&mut self, pos: WindowPositionUpdate)` | 移动窗口.`MonitorDefault` / `Coords(x, y)` / `Preset(p)` 三种形式,详见 [`docs/decisions/0005-window-extensions.md`](docs/decisions/0005-window-extensions.md) |
+| `set_window_position(&mut self, pos: WindowPositionUpdate)` | 移动窗口.`MonitorDefault` / `Coords(x, y)` / `Preset(p)` 三种形式,详见 [`docs/decisions/0004-window-extensions.md`](docs/decisions/0004-window-extensions.md) |
 
 本 PR 不在 UI 上提供切换按钮 — 调用入口仅为 Rust API;后续 PR 会在 View 菜单或状态栏加入交互入口.
 

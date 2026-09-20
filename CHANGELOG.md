@@ -223,9 +223,65 @@
   两份文件摆在一起就是为了让人对照 TOML ↔ JSON 的写法,一旦不等价,照着对照学的
   人先被坑。现已补齐 JSON 侧的 `ui` 块,并把「完全等价」这句话从纯承诺变成**机器校的**。
 
+- **`window.position` 写错时一声不吭,而且提示会说反**。字段反序列化走
+  `WindowPositionPreset::from_str_compat`,认不出的串返回 `None` —— 于是「写错了」和
+  「压根没写」在类型上**长得一模一样**,`--validate` 拿到的 `WindowConfig` 里
+  `position` 就是 `None`,自然报不出问题.
+
+  两个后果:作者写 `"top_right"`(合法值是 `topright`)时窗口默默居中;要是同时还写了
+  `x` / `y`,`position: None` 反倒**激活了坐标模式** —— `--validate` 这时报的是
+  「以 position 为准,`x`/`y` 会被忽略」,与实际发生的**正好相反**.
+
+  新增 `schema::find_unknown_window_position`:只能在 raw 文本上扫,因为解析后的类型
+  已经分不出这两种情况.同一件事两个消费者(启动期 `info!`、`--validate` 报出原文 +
+  合法值清单),实现只有一处 —— 和 `find_group_field_misuse` 同款.ADR-0004 里
+  「`WindowPositionPreset::ALL` …本 PR 暂不消费,后续可以加 `info!` 提示」那句 TODO
+  至此兑现.
+
+- **`--validate` 的 `window` 越界告警不说是哪个字段**。原来只有一句
+  「window 有越界值,运行时会回退默认」—— `window` 有 8 个字段,等于没说:作者知道
+  有东西被改了,但不知道是哪个、改成了什么.现在逐字段点名并给出新值,例如
+  `width: 10 → 560; min_height: 9999 → 150; x: -5 → 未设置`.
+
+- **`examples/schema.example.toml` 的注释把 `position` 取值写错了 4 个**。注释里写的是
+  `top_left` / `bottom_left` / `top_right` / `bottom_right`(带下划线),而解析器只认
+  无缝的 `topleft` / `bottomleft` / `topright` / `bottomright` —— 而**紧挨着的下一行**
+  `position = "topright"` 用的就是对的写法.照着注释抄的人拿到的是静默居中.
+
+- **README 里两处关于 `position` 的说法不准**:字段表写「不识别静默回退 `center`」,
+  漏掉了"若 `x`/`y` 也在则改用坐标"这一半;「预设位置与屏幕坐标怎么选」标题下写
+  「两个都写 → 以 `position` 为准」,没说这只在 `position` 写对时成立.
+
+- **README 功能列表里 `preset` 只列了 5 个**(card / flat / underlined / bordered /
+  minimal),漏掉 ghost / pill / outlined / accented —— 和样式手册那四处是同一批漏的.
+
+- **ADR 编号从 `0003` 直接跳到 `0005`**。目录里从来没有 `0004`,`git log --all
+  --diff-filter=A -- 'docs/decisions/0004*'` 也查不到它存在过 —— 写标题时数错了.
+  索引自己的写作约定却写着「NNNN 四位自增」,而缺号对读者只有一个含义:**我是不是
+  少了个文件?** 已把 `0005-window-extensions.md` 改为 `0004-window-extensions.md`,
+  同步索引 / README / `src/schema/mod.rs` / CHANGELOG 四处引用.
+
+- **`docs/decisions/README.md` 里示范相对路径写法的那句,自己的链接是死的**:
+  `[ADR 0001](./0001-...)` 里那个 `...` 从写下那天起就指不到任何文件.换成真实的
+  文件名 —— 讲链接规范的例句自己 404,比没有例句更糟.
+
+- **`CHANGELOG.md` 里四处指不到东西的链接**。`0.5.0` 那节的三份「新增示例」
+  (`spacing-demo` / `motion-demo` / `window-features`)在 `b2d3e60` 把 `examples/`
+  从 18 份精简到 7 份时已经并入别处 —— 那次提交同步了 README / style-guide /
+  development / CHANGELOG 的 `[Unreleased]` 段,唯独没回头看历史版本段.现已去掉死链,
+  并注明各自并到了哪里.
+
+> **为什么这条线索值得连着修几轮**:这些缺陷全是同一个形状 —— **同一份事实写在两处,
+> 改的时候只改了一处**.`preset` 的数量写了六遍(5 / 7 / 8 / 9 各一处)、
+> `window.position` 的取值注释和它下面那行代码打架、ADR 编号是章节位置的第二份拷贝、
+> 文档链接是文件路径的第二份拷贝.每一次都没有任何机制会报出来,因为两边各自都"合法".
+>
+> 所以修法统一是:**只留一个事实源,其余位置要么现算、要么只检查"有没有"**,并用
+> 七条守卫把这件事钉住(见下).
+
 ### 测试
 
-- **`tests/docs_sync_test.rs`**:四条守卫,把文档里那些"第二份拷贝"钉到唯一事实源上。
+- **`tests/docs_sync_test.rs`**:七条守卫,把文档里那些"第二份拷贝"钉到唯一事实源上。
 
   - `preset_table_matches_the_code` —— §2.6 的表对着 `ItemResolvedStyle::from_preset`:
 
@@ -247,9 +303,26 @@
     解析成同一个 `Manifest`,且各自引用的 schema 文件都真的在。`path` 两条分别查,
     因为"两份都指错同一个文件"正是整体比对盖不住的方向.
 
-  四条都做了变异验证:`ghost` 的 padding 改成 `[3, 4, 3, 4]` / 从 §2.6 删掉 `accented`
+  - `preset_counts_in_user_docs_match_the_code` —— 面向用户的文档里,凡提到 `preset`
+    的行,行上的数量必须等于 `PresetKind::ALL.len()`。与其逐个盯住那六处报数的地方,
+    不如把所有"报数"一次管住。判据刻意定得粗:想在一句话里提"其中三种"会被误伤,
+    那时请改写成不带数字的说法 —— **不给这条开后门,开了后门错的那几处也会溜走**。
+    `CHANGELOG.md` 不在扫描范围内:它记的是每个版本当时的样子,改它等于篡改历史。
+
+  - `adr_numbers_are_contiguous_and_indexed` —— 编号从 `0001` 连续排下来,且每份都在
+    索引里。缺号的害处不在"不好看":ADR 靠编号被引用,看到 `0003` 后面跳到 `0005`,
+    读者只会想「我是不是少个文件?」,而这个疑问没有任何地方能解答。
+
+  - `local_doc_links_resolve` —— 所有 `.md` 里的本地相对链接都要指得到东西。
+    这条**上线当天就抓到了一个我漏掉的**:把 ADR 0005 改名成 0004 之后,CHANGELOG 里
+    还有一处指向旧文件名的链接 —— 我先前的 `grep -rn '0005' docs/ README.md src/`
+    根本没扫 CHANGELOG。手工查漏和机器查漏的差距,就体现在这一次。
+
+  七条都做了变异验证:`ghost` 的 padding 改成 `[3, 4, 3, 4]` / 从 §2.6 删掉 `accented`
   行 / `### 16.1` 改回 `### 8.1` / 同章内造一个重号 / 画廊里删掉 `preset = "pill"` /
-  JSON 侧删掉 `ui` 块 / 两份都指向一个不存在的 schema,七次改动各自让对应那条变红。
+  JSON 侧删掉 `ui` 块 / 两份都指向不存在的 schema / README 的 `preset` 数量改回 5 种 /
+  §9.4 标题改回 8 种 / 把一个 ADR 改成 `0006` 造出缺号 / CHANGELOG 链接改指
+  `0009-…`,十一次改动各自让对应那条变红。
 
 ## [0.15.0] - 2026-09-20
 
@@ -1004,8 +1077,9 @@
   [ADR 0003](docs/decisions/0003-spacing-scale-and-motion.md).
 - **新增 `src/schema/spacing.rs` 子模块**:`SpacingScale` enum + `as_px` / `padding` /
   `margin` helpers,与 `src/schema/font.rs` 同构(独立文件便于将来扩展).
-- **新增示例**: [examples/schema.spacing-demo.toml](examples/schema.spacing-demo.toml)
+- **新增示例**: `examples/schema.spacing-demo.toml`
   + 配套 JSON 版,演示「整套 xl 间距 + 字段显式覆盖」组合.
+  (该文件后来并入 [`examples/schema.style-gallery.toml`](examples/schema.style-gallery.toml))
 - **新增 14 个测试**:`schema::spacing_scale_tests` 8 个 (5 取值 / 大小写 / 缺省 /
   非法 / trim / TOML roundtrip / compute_views 透传 / 缺省零 padding) +
   `resolved_view_tests` 3 个 (Lg 注入 12 px / 显式覆盖 / 旧 API 零回归) +
@@ -1023,8 +1097,9 @@
   - 100% 向后兼容 — 老 schema 零感知.
 - **新增 `src/schema/motion.rs` 子模块**:`MotionConfig` struct + `EasingKind` enum
   (Copy) + `apply(t)` 缓动函数实现,无外部依赖.
-- **新增示例**: [examples/schema.motion-demo.toml](examples/schema.motion-demo.toml)
+- **新增示例**: `examples/schema.motion-demo.toml`
   + 配套 JSON 版,演示「hover 120 ms ease_out」组合 + 4 类 hover 场景.
+  (该文件后来并入 [`examples/schema.style-gallery.toml`](examples/schema.style-gallery.toml))
 - **新增 21 个 motion 单元测试**:`schema::motion_tests` 10 个 (TOML roundtrip /
   部分字段 / 缺省值 / easing 5 取值识别 / 大小写 / trim / 非法回退 /
   has_hover_animation / motion_config getter) + `motion.rs` 内部 `#[cfg(test)] mod`
@@ -1353,9 +1428,11 @@ schema 加载/重载时**一次性**算好并缓存到 `SchemaSession.item_views
 - **schema 重载时同步**: `handle_schema_reload` / `activate` / `close_tab` fallback
   在 `queue_window_size_change` 之后追加 3 个 `queue_window_*_change` 调用,把
   4 个 viewport 状态全部同步过去.
-- **新增示例**: [examples/schema.window-features.example.json](examples/schema.window-features.example.json)
+- **新增示例**: `examples/schema.window-features.example.json`
   + 配套 TOML 版,演示 `resizable=false + always_on_top=true + position=topright`
   + `min 480x360` 的组合.
+  (该文件后来并入 [`examples/schema.example.json`](examples/schema.example.json) /
+  [`examples/schema.example.toml`](examples/schema.example.toml) 的顶层 `window` 段)
 - **新增 22 个 `window_config_tests`**:覆盖默认值 / 9 个 preset + `centre` 别名 /
   未知字符串归一为 None 后 validate 回退 Center / position-vs-coords 优先级 /
   负数 / NaN / Inf 坐标静默改为 None / min 越界 / 全字段 serde round-trip /
@@ -1363,7 +1440,7 @@ schema 加载/重载时**一次性**算好并缓存到 `SchemaSession.item_views
 - **新增 8 个 `window_runtime_api_tests`**:覆盖 4 个运行时 set_* 方法的 viewport
   命令生成 + 非法输入静默忽略 + `Preset` 推迟 + `MonitorDefault` 不发命令.
 
-详见 [ADR 0005](docs/decisions/0005-window-extensions.md) 与 [README §`window`](README.md#window).
+详见 [ADR 0004](docs/decisions/0004-window-extensions.md) 与 [README §`window`](README.md#window).
 
 ## [0.0.8] - 2026-07-30
 

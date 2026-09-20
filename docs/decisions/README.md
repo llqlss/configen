@@ -16,7 +16,7 @@
 | [0001](./0001-schema-dotted-path-keys.md) | Schema key 支持点号路径产生嵌套 JSON output | Accepted | 2026-07-23 |
 | [0002](./0002-toml-preserve-on-rewrite.md) | TOML output 走 preserve-on-rewrite 而非全量重建 | Accepted | 2026-08-04 |
 | [0003](./0003-spacing-scale-and-motion.md) | 顶层样式 token 字段 `spacing_scale` / `motion` | Accepted | 2026-08-17 |
-| [0005](./0005-window-extensions.md) | `window` 顶层扩展(最小尺寸 / 可缩放 / 置顶 / 启动位置) | Accepted | 2026-08-18 |
+| [0004](./0004-window-extensions.md) | `window` 顶层扩展(最小尺寸 / 可缩放 / 置顶 / 启动位置) | Accepted | 2026-08-18 |
 
 ## 写作约定
 
@@ -24,4 +24,4 @@
 - 状态:Proposed / Accepted / Deprecated / Superseded.
 - 每份 ADR 不超过 200 行;长背景/数据放附件或链接到 PR.
 - ADR 一旦 Accepted 不可修改(只能写新 ADR 引用旧的).
-- 引用其他 ADR 时使用相对路径(`[ADR 0001](./0001-...)`).
+- 引用其他 ADR 时使用相对路径(`[ADR 0001](./0001-schema-dotted-path-keys.md)`).

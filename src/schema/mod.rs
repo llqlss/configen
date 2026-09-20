@@ -698,7 +698,7 @@ impl_shared_style_accessors!(ConfigGroup);
 /// 启动期窗口设置:`width`/`height` 控制初始尺寸,其余 6 个字段控制行为与位置.
 ///
 /// 字段缺失或非法时由 [`crate::schema::validate_window`] 静默回退默认值.
-/// 详见 `docs/decisions/0005-window-extensions.md`.
+/// 详见 `docs/decisions/0004-window-extensions.md`.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct WindowConfig {

@@ -369,6 +369,57 @@ fn lone_window_coordinate_warns_that_it_takes_two() {
     assert!(r.warnings[0].contains("成对"), "{:?}", r.warnings);
 }
 
+/// `position` 写成不认识的串时,这一句会被**静默忽略** —— 必须报出来.
+///
+/// 这个字段只有 raw 文本救得回来:`WindowConfig::position` 是
+/// `Option<WindowPositionPreset>`,认不出的串和"压根没写"都是 `None`,解析完就分不出来了.
+/// 示例文件自己的注释一度写着 `top_right`(合法值是 `topright`),照着抄的人不会得到
+/// 任何反馈 —— `--validate` 说 OK,窗口默默居中.
+#[test]
+fn unknown_window_position_string_is_reported() {
+    let r = lint(r#"{"window":{"position":"top_right"}}"#);
+    assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
+    assert!(r.warnings[0].contains("top_right"), "{:?}", r.warnings);
+    // 还得把合法值列出来,否则作者仍要回去翻文档.
+    assert!(r.warnings[0].contains("topright"), "{:?}", r.warnings);
+}
+
+/// 不认识的 `position` + 成对的 `x` / `y`:实际是按坐标走 —— 文案**不能说反**.
+///
+/// 这是最容易写错的一条:`position` 落空后是 `None`,而 `None` 恰恰**激活**坐标模式,
+/// 与「以 position 为准,`x`/`y` 被忽略」正好相反.
+#[test]
+fn unknown_position_with_coordinates_says_coordinates_win() {
+    let r = lint(r#"{"window":{"position":"northwest","x":120,"y":340}}"#);
+    assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
+    assert!(r.warnings[0].contains("x / y"), "{:?}", r.warnings);
+    assert!(
+        !r.warnings[0].contains("以 position 为准"),
+        "文案说反了:{:?}",
+        r.warnings
+    );
+}
+
+/// 合法值(含 `centre` 别名)不能误报.
+#[test]
+fn known_window_position_strings_are_silent() {
+    for p in ["topleft", "centre", "bottomright"] {
+        let r = lint(&format!(r#"{{"window":{{"position":"{p}"}}}}"#));
+        assert!(r.warnings.is_empty(), "{p} 是合法值:{:?}", r.warnings);
+    }
+}
+
+/// 越界告警要点名是哪个字段、改成了什么 —— `window` 有 8 个字段,只说「有越界值」
+/// 等于没说:作者知道有东西被改了,但不知道是哪个.
+#[test]
+fn out_of_range_window_names_the_fields_and_new_values() {
+    let r = lint(r#"{"window":{"width":10,"min_height":9999}}"#);
+    assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
+    let w = &r.warnings[0];
+    assert!(w.contains("width: 10 → 560"), "{w}");
+    assert!(w.contains("min_height: 9999 → 150"), "{w}");
+}
+
 /// 归一化差异要报出来:运行时会把越界值静默改掉,用户不会知道.
 #[test]
 fn out_of_range_window_is_a_warning() {
