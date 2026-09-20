@@ -7,6 +7,10 @@
 
 ### Fixed
 
+- **每帧一条的 `[剪贴板追踪]` 日志**。上一轮排查 headless 剪贴板测试时加的追踪打印
+  忘了摘:`handle_clipboard_events` 每帧都无条件 `info!` 一条,60fps 下就是每秒 60 条,
+  还附带每帧一次字符串格式化。功能本身有 7 个测试兜底,不靠日志回放。
+
 - **焦点在输入框里时,`Cmd/Ctrl+Z` 会同时触发两套撤销,导致历史错位**。egui 的 `TextEdit`
   自带一个 undoer 并监听 `Cmd/Ctrl+Z`(`text_edit/builder.rs:1147`),configen 自己也有一个
   全局撤销栈;两边都只读 `InputState`(谁都不消费事件),同一个按键被处理两次。实测症状:
