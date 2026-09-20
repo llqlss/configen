@@ -3409,6 +3409,180 @@ fn assert_painted_inside_screen(
     }
 }
 
+/// 一帧里画出来的所有文字(未经排版裁剪,就是 galley 原文)。
+fn painted_texts(out: &egui::FullOutput) -> Vec<String> {
+    fn walk(shape: &egui::Shape, found: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(t) => found.push(t.galley.text().to_string()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for cs in &out.shapes {
+        walk(&cs.shape, &mut found);
+    }
+    found
+}
+
+/// `integer` 字段的 slider 不能把值显示成 `8.0`。
+///
+/// 声明为整数的字段显示小数,用户会怀疑自己是不是配错了类型。egui 的
+/// `Slider::new` 内部有 `if Num::INTEGRAL { .integer() }`,而 `.integer()` 会设
+/// `fixed_decimals(0)` —— 传 `&mut i64` 才有这个效果,传 `&mut f64` 就退化成小数。
+#[test]
+fn integer_slider_shows_a_whole_number() {
+    let item = ConfigItem::new("workers", "并发度", ConfigType::Integer, json!(8))
+        .with_min(1.0)
+        .with_max(32.0)
+        .with_number_widget("slider");
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let texts = painted_texts(&out);
+    assert!(
+        !texts.iter().any(|t| t.contains("8.0")),
+        "整数字段显示了小数:{texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.contains('8')),
+        "slider 旁该显示当前值 8:{texts:?}"
+    );
+}
+
+/// 竖排渲染多个 item,模拟真实表单(和 form.rs 里 ScrollArea 内做的事一样)。
+fn run_items_frame(
+    ctx: &egui::Context,
+    state: &mut AppState,
+    stack: &mut configen::state::UndoStack,
+    items: &[ConfigItem],
+    input: egui::RawInput,
+) -> egui::FullOutput {
+    ctx.run_ui(input, |ui| {
+        for item in items {
+            configen::ui::render_item(ui, state, stack, item, None, None);
+        }
+    })
+}
+
+/// 一行溢出会**连累排在它后面的每一行** —— 溢出的控件把父 ui 的 `max_rect` 撑宽,
+/// 后续行拿到的 `available_width` 跟着变大,于是也溢出。
+///
+/// 所以必须在「多个 item 竖排」的组合里测:把每个控件单独渲染时它们都是好的,
+/// 0.12.0 的 `key_value` 就是这样把 `combo` / `secret` 一起拖下水的 —— 单独渲染
+/// 那两个控件完全正常,一放进真实表单就被窗口右边缘裁掉。
+#[test]
+fn a_wide_row_does_not_widen_the_rows_below_it() {
+    // key_value 放第一个:它后面的每一行都可能被它撑出来的宽度带偏。
+    let items = vec![
+        make_kv_item(),
+        make_combo_item(),
+        ConfigItem::new("token", "令牌", ConfigType::String, json!("s3cret")).with_secret(true),
+        make_path_item(None),
+        make_list_item(),
+    ];
+    let mut failures = Vec::new();
+    for width in [640.0_f32, 800.0, 1100.0] {
+        let scr = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.0));
+        let mut state = make_minimal_state(items[0].clone());
+        for item in &items[1..] {
+            state.set(&item.key, item.default.clone());
+        }
+        let mut stack = configen::state::UndoStack::new();
+        let ctx = egui::Context::default();
+        let out = run_items_frame(
+            &ctx,
+            &mut state,
+            &mut stack,
+            &items,
+            egui::RawInput {
+                screen_rect: Some(scr),
+                ..Default::default()
+            },
+        );
+        let b = painted_bounds(&out).expect("至少画了点东西");
+        if b.right() > scr.right() + 1.0 {
+            failures.push(format!(
+                "  {width:.0}px 宽:右边界 {:.1},溢出 {:.1}px",
+                b.right(),
+                b.right() - scr.right()
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "行内控件画到了屏幕右边缘之外(会被裁掉,用户点不到):\n{}",
+        failures.join("\n")
+    );
+}
+
+/// 一帧里所有已绘制图形的合并包围盒。///
+/// 与 [`text_rect`] 的关键区别:文字在屏内**不代表控件在屏内**。按钮背景比文字宽,
+/// 溢出时先出界的是背景,文字还留在屏内 —— 只查文字会漏判。
+fn painted_bounds(out: &egui::FullOutput) -> Option<egui::Rect> {
+    out.shapes
+        .iter()
+        .map(|cs| cs.shape.visual_bounding_rect())
+        .reduce(|a, b| a.union(b))
+        .filter(|r| r.is_finite())
+}
+
+/// 行尾按钮必须整个画在屏幕内。
+///
+/// 这是 [`assert_painted_inside_screen`] 的加强版。加这条是因为在真实窗口里截图
+/// 发现 `combo` / `key_value` / `secret` 三个控件的行尾按钮被右边缘裁掉,而当时
+/// 的测试全绿 —— 它们只断言了文字,没断言按钮背景。
+///
+/// 溢出根源是一类重复算术:每个控件的「先扣掉行尾按钮宽度再给 TextEdit」都是
+/// 手写的,要自己数 item_spacing 的个数、自己估按钮实际宽度。数错了 egui 不换行
+/// 也不报错,只是把按钮画到 `clip_rect` 之外。
+#[test]
+fn trailing_buttons_stay_inside_the_screen() {
+    let cases: Vec<(&str, ConfigItem)> = vec![
+        ("path", make_path_item(None)),
+        ("combo", make_combo_item()),
+        ("key_value", make_kv_item()),
+        ("string_list", make_list_item()),
+        ("secret", {
+            ConfigItem::new("token", "令牌", ConfigType::String, json!("s3cret")).with_secret(true)
+        }),
+    ];
+    // 多个宽度都试:溢出量跟可用宽度有关,只测一个宽度会漏掉只在窄/宽窗口出现的情况.
+    let mut failures = Vec::new();
+    for width in [640.0_f32, 800.0, 1100.0] {
+        let scr = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.0));
+        for (what, item) in &cases {
+            let mut state = make_minimal_state(item.clone());
+            let mut stack = configen::state::UndoStack::new();
+            let ctx = egui::Context::default();
+            let out = run_frame(
+                &ctx,
+                &mut state,
+                &mut stack,
+                item,
+                egui::RawInput {
+                    screen_rect: Some(scr),
+                    ..Default::default()
+                },
+            );
+            let b = painted_bounds(&out).unwrap_or_else(|| panic!("{what}: 什么都没画出来"));
+            if b.right() > scr.right() + 1.0 {
+                failures.push(format!(
+                    "  {what} @ {width:.0}px: 右边界 {:.1} 溢出 {:.1}px",
+                    b.right(),
+                    b.right() - scr.right()
+                ));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "行尾按钮被画到屏幕外(用户点不到):\n{}",
+        failures.join("\n")
+    );
+}
+
 #[test]
 fn multi_enum_radio_style_paints_every_option_inside_screen() {
     let item = make_multi_item(Some("radio"));
