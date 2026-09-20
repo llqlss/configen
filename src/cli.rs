@@ -8,7 +8,7 @@
 //! 如果 cwd 里存在 manifest.json 就能静默盖掉 `--schema`,用户看到的是「我传了参数
 //! 却没生效」,这类坑最难排查.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::io::ConfigenFormat;
@@ -1027,7 +1027,126 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
     // 条件表达式指向了不存在的 key —— 那条子句永远不成立,而界面上什么都看不出来.
     report.warnings.extend(show_when_target_warnings(&schema));
 
+    // 全部检查都跑完了,最后统一给告警里的 `配置项 "foo"` / `分组 "foo"` 补上行号.
+    // **放在出口而不是逐个检查点**是刻意的:检查点有几十处,给每处都传一遍行号既要
+    // 改几十个签名,以后新加的检查也一定会忘.在出口改写,新的检查自动带上.
+    annotate_with_lines(&mut report, &item_lines(raw, format));
+
     report
+}
+
+/// TOML 里每个 `key = "..."` 的**值** → 它所在的行号(从 1 起).
+///
+/// 认的是**值**而不是路径:配置项与分组都用 `key = "..."` 标身份,而一层层跟着
+/// `configs` / `groups[].items` 去走要多写一份"schema 长什么样"的知识 —— 那份知识
+/// 会过期.重名时取**先**出现的那个.
+///
+/// JSON 那边没有 span,返回空表:告警保持原样,这个功能安静地退化掉,不报错.
+fn item_lines(raw: &str, format: ConfigenFormat) -> HashMap<String, usize> {
+    use toml_edit::{Item, Table, Value};
+
+    /// 把一个"值 → 行号"装进表里.`key = "foo"` 里的 `foo` 就是我们要找的.
+    fn take(name: &str, value: &Value, raw: &str, out: &mut HashMap<String, usize>) {
+        if name != "key" {
+            return;
+        }
+        if let Value::String(s) = value
+            && let Some(span) = s.span()
+        {
+            // span 是**字节**偏移,而且只覆盖带引号的字面量;数它前面有几个换行即可.
+            let line = raw[..span.start].bytes().filter(|b| *b == b'\n').count() + 1;
+            out.entry(s.value().clone()).or_insert(line);
+        }
+    }
+
+    fn walk_table(t: &Table, raw: &str, out: &mut HashMap<String, usize>) {
+        for (k, item) in t.iter() {
+            if let Item::Value(v) = item {
+                take(k, v, raw, out);
+            }
+            walk_item(item, raw, out);
+        }
+    }
+
+    fn walk_item(item: &Item, raw: &str, out: &mut HashMap<String, usize>) {
+        match item {
+            Item::Table(t) => walk_table(t, raw, out),
+            Item::ArrayOfTables(a) => a.iter().for_each(|t| walk_table(t, raw, out)),
+            // 行内表也要走:`configs = [{ key = "foo", ... }]` 是合法 TOML,而那种
+            // 写法下 `key` 藏在一个 `Value` 里 —— 两层都要:`Array` 是
+            // `items = [{...}]`,直接 `InlineTable` 是 `items = { key = ... }`.
+            Item::Value(Value::Array(a)) => {
+                for v in a.iter() {
+                    if let Value::InlineTable(t) = v {
+                        for (k, v) in t.iter() {
+                            take(k, v, raw, out);
+                        }
+                    }
+                }
+            }
+            Item::Value(Value::InlineTable(t)) => {
+                for (k, v) in t.iter() {
+                    take(k, v, raw, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if format != ConfigenFormat::Toml {
+        return HashMap::new();
+    }
+    // **必须走 `Document`(不可变)而不是 `DocumentMut`**:后者是给"改文档"用的,
+    // 里面的值**不带 span**(实测 `Value::span()` 一律 `None`),照着它写的行号会
+    // 一条都拿不到 —— 而且不会报错,只是这个功能安静地什么都不做.
+    let Ok(doc) = raw.parse::<toml_edit::Document<String>>() else {
+        return HashMap::new();
+    };
+    let mut out = HashMap::new();
+    walk_table(doc.as_table(), raw, &mut out);
+    out
+}
+
+/// 把告警里的 `配置项 "foo"` / `分组 "foo"` 改写成 `配置项 "foo"(第 3 行)`.
+///
+/// 作者拿到「配置项 "foo" 的 color 不是合法颜色」之后,还得自己 grep 找 `foo` 在哪 ——
+/// 长 schema 里这是实打实的一步;而 `foo` 在某个分组的 `items` 底下时更麻烦,得先知道
+/// 是哪个分组.
+///
+/// 只认真实存在的表项名,查不到就原样留着:一条挂着**不存在**的行号的告警比没有行号
+/// 更糟 —— 作者会照着它翻到一行无关的内容,然后开始怀疑校验器.
+fn annotate_with_lines(report: &mut LintReport, lines: &HashMap<String, usize>) {
+    if lines.is_empty() {
+        return;
+    }
+    let fix = |msg: &str| -> String {
+        let mut out = String::with_capacity(msg.len() + 16);
+        let mut rest = msg;
+        while let Some((at, prefix)) = ["配置项 \"", "分组 \""]
+            .iter()
+            .filter_map(|p| rest.find(p).map(|i| (i, *p)))
+            .min_by_key(|(i, _)| *i)
+        {
+            out.push_str(&rest[..at + prefix.len()]);
+            let after = &rest[at + prefix.len()..];
+            let Some(end) = after.find('"') else {
+                out.push_str(after);
+                return out;
+            };
+            // 名字连**收尾的那个引号**一起写出去,行号落在引号外面:
+            // `配置项 "beta"(第 12 行) 的 color`,不是 `配置项 "beta(第 12 行)"`.
+            out.push_str(&after[..=end]);
+            if let Some(n) = lines.get(&after[..end]) {
+                out.push_str(&format!("(第 {n} 行)"));
+            }
+            rest = &after[end + 1..];
+        }
+        out.push_str(rest);
+        out
+    };
+    for msg in report.errors.iter_mut().chain(report.warnings.iter_mut()) {
+        *msg = fix(msg);
+    }
 }
 
 /// 会被 `parse_color_rgba` 解析的字段:(取值, 字段名, 是否当**文字**用).

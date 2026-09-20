@@ -2755,6 +2755,75 @@ fn lint_measures_text_against_a_preset_supplied_background() {
     );
 }
 
+/// 告警里那句 `配置项 "foo"` 要带上行号 —— 作者拿到它就不用自己 grep 了.
+///
+/// 长 schema 里 `foo` 可能在几百行之外;而它躺在某个分组的 `items` 底下时更麻烦,
+/// 得先知道是哪个分组.`toml_edit` 的每个值都带字节 span,行号是现成的.
+#[test]
+fn lint_warnings_carry_the_line_number_of_the_item() {
+    let r = lint_toml(
+        "theme = \"light\"\n\n[[configs]]\nkey = \"alpha\"\nlabel = \"A\"\ntype = \"string\"\n\
+         default = \"\"\n\n[[configs]]\nkey = \"beta\"\nlabel = \"B\"\ntype = \"string\"\n\
+         default = \"\"\ncolor = \"notacolor\"\n",
+    );
+    assert!(
+        r.warnings
+            .iter()
+            .any(|w| w.contains(r#"配置项 "beta"(第 10 行)"#)),
+        "告警没带上配置项的行号(应为第 10 行):{:?}",
+        r.warnings
+    );
+
+    // 行内表写法(`items = [{ key = ... }]`)也要 —— 那里 `key` 藏在一个 `Value`
+    // 里而不是 `Item`,遍历时最容易漏掉这一支.
+    let inline = lint_toml(
+        "[[groups]]\nkey = \"grp\"\nlabel = \"G\"\nitems = [\n  \
+         { key = \"gamma\", label = \"C\", type = \"string\", default = \"\", color = \"nope\" },\n]\n",
+    );
+    assert!(
+        inline
+            .warnings
+            .iter()
+            .any(|w| w.contains(r#"配置项 "gamma"(第 5 行)"#)),
+        "行内表里的配置项没带上行号:{:?}",
+        inline.warnings
+    );
+
+    // JSON 没有 span —— 退回不带行号,而不是报错或给个假行号.
+    let json = lint(
+        r#"{"configs":[{"key":"x","label":"X","type":"string","default":"","color":"nope"}]}"#,
+    );
+    assert!(
+        json.warnings
+            .iter()
+            .any(|w| w.contains(r#"配置项 "x" 的"#) && w.contains("不是合法颜色")),
+        "JSON 该退回不带行号的原样输出:{:?}",
+        json.warnings
+    );
+}
+
+/// 查不到行号的 key **不许**编一个出来.
+///
+/// 一条挂着不存在行号的告警比没有行号更糟 —— 作者会照着它翻到一行无关的内容,
+/// 然后开始怀疑整个校验器.
+#[test]
+fn lint_never_invents_a_line_number_it_does_not_have() {
+    // `show_when` 指向不存在的 key:那句话里的 key 本来就不在文件里,没有行号可言.
+    let r = lint_toml(
+        "[[configs]]\nkey = \"a\"\nlabel = \"A\"\ntype = \"boolean\"\ndefault = false\n\
+         show_when = \"nope == true\"\n",
+    );
+    let ghost: Vec<&String> = r
+        .warnings
+        .iter()
+        .filter(|w| w.contains("nope") && w.contains("行)"))
+        .collect();
+    assert!(
+        ghost.is_empty(),
+        "给一个文件里不存在的 key 编了行号:{ghost:?}"
+    );
+}
+
 /// 按钮上的颜色也要查 —— 新写法 `[actions.x]` 与旧写法 `[[configs.actions]]` 各查各的.
 ///
 /// 两条来源是两份独立的数据(`schema.actions` 那本注册表要等 `build_action_book`
