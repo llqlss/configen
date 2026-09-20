@@ -114,9 +114,13 @@ impl ConfigApp {
             });
         }
 
-        // 搜索条(仅 Cmd/Ctrl+F 激活时显示).放在 ScrollArea 之外,滚动时不跟着走.
+        // 过滤条(搜索 + 只看已修改).放在 ScrollArea 之外,滚动时不跟着走.
+        //
+        // "只看已修改" 是这条上的第二个条件,不是独立的开关:两者都会让字段凭空
+        // 消失,而界面上没有任何提示是最糟的状态,所以必须共用同一条可见的过滤条,
+        // 也共用同一个 ✕ 一起关掉.
         if self.search_query.is_some() {
-            let mut close_search = false;
+            let mut close_all = false;
             ui.horizontal(|ui| {
                 ui.label("搜索:");
                 if let Some(q) = self.search_query.as_mut() {
@@ -130,17 +134,21 @@ impl ConfigApp {
                         self.search_focus_pending = false;
                     }
                 }
+                ui.checkbox(&mut self.only_modified, "只看已修改");
                 if ui.button("✕").clicked() {
-                    close_search = true;
+                    close_all = true;
                 }
             });
-            if close_search {
+            if close_all {
+                // 两个条件一起关:只关搜索的话,「只看已修改」会留在开着的状态
+                // 而控制它的复选框已经随过滤条一起消失了.
                 self.search_query = None;
+                self.only_modified = false;
             }
         }
-        // 快照搜索词:下面 `s_ref` 要对 session 取 mut borrow,不能同时持有
-        // `self.search_query` 的借用.
+        // 快照:下面 `s_ref` 要对 session 取 mut borrow,不能同时持有 `self` 的借用.
         let search: Option<String> = self.search_query.clone();
+        let only_modified: bool = self.only_modified;
 
         // 配置项区:再次拿 mut borrow,在 callback 内调用 ui.
         // 直接 iter configs.items(),无需先 collect 到 Vec(原版 collect 是为绕过
@@ -158,15 +166,32 @@ impl ConfigApp {
             let filter = search
                 .as_deref()
                 .and_then(|q| crate::schema::SearchFilter::build(&s_ref.schema, q));
-            let item_ok = |key: &str| filter.as_ref().is_none_or(|f| f.item_ok(key));
-            let group_ok = |key: &str| filter.as_ref().is_none_or(|f| f.group_ok(key));
-            let nothing_matches = filter.as_ref().is_some_and(|f| f.is_empty());
+            // 「只看已修改」的命中集合(判定与遍历范围的取舍见 modified_keys 的文档).
+            let (modified, modified_groups) = if only_modified {
+                crate::ui::modified_keys(&s_ref.schema, &s_ref.state)
+            } else {
+                Default::default()
+            };
+            let item_ok = |key: &str| {
+                filter.as_ref().is_none_or(|f| f.item_ok(key))
+                    && (!only_modified || modified.contains(key))
+            };
+            let group_ok = |key: &str| {
+                filter.as_ref().is_none_or(|f| f.group_ok(key))
+                    && (!only_modified || modified_groups.contains(key))
+            };
+            let nothing_matches = filter.as_ref().is_some_and(|f| f.is_empty())
+                || (only_modified && modified.is_empty() && modified_groups.is_empty());
             let total = s_ref.schema.configs.len()
                 + s_ref.schema.groups.as_ref().map(|g| g.len()).unwrap_or(0);
             if total == 0 {
                 ui.weak("暂无配置项");
             } else if nothing_matches {
-                ui.weak("没有匹配的字段");
+                ui.weak(if only_modified {
+                    "没有已修改的字段"
+                } else {
+                    "没有匹配的字段"
+                });
             } else {
                 // source-order 渲染:parse 阶段从 raw 文本扫描顶层 configs /
                 // groups 的相对出现顺序,渲染按此顺序交错.仅当 `section_order`

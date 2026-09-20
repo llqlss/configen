@@ -52,7 +52,11 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
         } else if app.search_query.is_some() {
             // 注意:输入框有焦点时,第一下 Esc 会被 egui 的 TextEdit 吃掉(失焦),
             // 第二下才走到这里.这是 egui 的既有行为,不额外处理.
+            //
+            // 「只看已修改」必须一起清掉:过滤条是控制它的唯一入口,Esc 收掉过滤条
+            // 却留着这个开关,字段就会凭空消失而用户找不到恢复的地方.
             app.search_query = None;
+            app.only_modified = false;
         }
     }
 

@@ -776,8 +776,14 @@ pub fn apply_size_to_style(style: &mut egui::Style, sz: f32) {
 /// `has_prefix` / `has_suffix` / `prefix_color` / `suffix_color`,本函数跳过
 /// 每帧每项的 `as_deref + trim + parse_color` 链. None 时按 item 实时解析,
 /// 保持向后兼容.
+/// 画字段的 label(含 prefix / suffix 与 emphasis).
+///
+/// 值不等于 `default` 时在末尾追加一个 `*` —— 长表单里"我改过哪些"是最常问的
+/// 问题,而右键「重置为默认」此前完全藏在右键里,没有任何视觉线索指向它.
+/// 标记与重置菜单共用 [`is_at_default`],不会出现"标了星号却点不出重置".
 fn labelled_with_key(
     ui: &mut Ui,
+    state: &AppState,
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
     view: Option<&crate::schema::ItemResolvedView>,
@@ -809,12 +815,24 @@ fn labelled_with_key(
     let suffix_size = explicit_size_for_text(item.suffix_size_value());
 
     // 把 label 文字准备好(颜色 + emphasis 处理),调用方自己决定 ui.label vs Label::wrap.
+    // 星号用 ASCII 而不是 ●/•:后者依赖字体里有没有该字形,缺了会画成豆腐块,
+    // 而 headless 测试看不出来(galley 仍是原文,宽度也非零).
+    let modified = !is_at_default(state, item);
     let build_label_text = || -> egui::RichText {
-        let mut text = egui::RichText::new(&item.label);
+        let raw = if modified {
+            format!("{} *", item.label)
+        } else {
+            item.label.clone()
+        };
+        let mut text = egui::RichText::new(raw);
         if let Some(c) = label_color {
             text = text.color(c);
         } else if matches!(item.emphasis_kind(), crate::schema::Emphasis::Weak) {
             text = text.weak();
+        }
+        if modified && label_color.is_none() {
+            // 没设 label 色时让星号醒目一点;设了就用用户自己的颜色.
+            text = text.strong();
         }
         text
     };
@@ -866,7 +884,13 @@ fn labelled_with_key(
         }
     };
 
-    if let Some(tip) = item.tooltip_text() {
+    let tip = match (item.tooltip_text(), modified) {
+        (Some(t), true) => Some(format!("{t}\n(已修改:右键可重置为默认)")),
+        (Some(t), false) => Some(t),
+        (None, true) => Some("已修改:右键可重置为默认".to_string()),
+        (None, false) => None,
+    };
+    if let Some(tip) = tip {
         label_response.on_hover_text(tip);
     }
 }
@@ -1125,27 +1149,64 @@ pub fn render_post_divider(ui: &mut Ui, item: &ConfigItem) {
 /// 在 response 上挂"重置为默认"右键菜单.
 /// 仅在当前值与 default 不同时显示,并使用独立 popup id,
 /// 避免与 ComboBox 的 popup 共享 egui 内存槽.
+/// 「只看已修改」的判定集合:返回 `(值不等于 default 的字段 key, 含这类字段的组 key)`.
+///
+/// 字段一侧走 [`ConfigSchema::all_items`],与渲染路径同一份遍历/去重逻辑 ——
+/// 自己再 chain 一遍 `configs + groups[].items` 的话,迟早和渲染看到的集合对不上
+/// (比如漏掉顶层 `configs` 里 `group = Some(_)` 但不在任何 `group.items` 中的孤儿项).
+pub fn modified_keys<'a>(
+    schema: &'a crate::schema::ConfigSchema,
+    state: &AppState,
+) -> (
+    std::collections::HashSet<&'a str>,
+    std::collections::HashSet<&'a str>,
+) {
+    let fields = schema
+        .all_items()
+        .into_iter()
+        .filter(|i| !is_at_default(state, i))
+        .map(|i| i.key.as_str())
+        .collect();
+    let group_keys = schema
+        .groups
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .filter(|g| g.items.iter().any(|i| !is_at_default(state, i)))
+        .map(|g| g.key.as_str())
+        .collect();
+    (fields, group_keys)
+}
+
+/// 该字段的当前值是否等于 schema 里的 `default`.
+///
+/// [`attach_reset_menu`](右键「重置为默认」)与 label 上的 `*` 标记共用这一份判断 ——
+/// 两处各写一份的话,迟早会出现"标了 `*` 却没有重置菜单"这种自相矛盾的界面.
+///
+/// `option_values` 存在时,stored value 是 mapped scalar(数字 / 布尔 / ...),
+/// 而 `item.default` 仍是 label 字符串;两者类型不同,不能直接 `==`,
+/// 要反查 stored value 的 label 与 default label 对比.
+pub fn is_at_default(state: &AppState, item: &ConfigItem) -> bool {
+    if item.option_values.is_some() {
+        return state
+            .get(&item.key)
+            .and_then(|v| item.resolve_label_for_value(v))
+            .as_deref()
+            == item.default.as_str();
+    }
+    state
+        .get(&item.key)
+        .map(|v| v == &item.default)
+        .unwrap_or(false)
+}
+
 fn attach_reset_menu(
     resp: &Response,
     state: &mut AppState,
     undo_stack: &mut UndoStack,
     item: &ConfigItem,
 ) {
-    // option_values 存在时,stored value 是 mapped scalar (数字/布尔/...),
-    // item.default 仍是 label 字符串;两者类型不同不能直接 == 比较.
-    // 反查 stored value 的 label 再与 default label 对比,语义一致.
-    let is_default = if item.option_values.is_some() {
-        let stored_label = state
-            .get(&item.key)
-            .and_then(|v| item.resolve_label_for_value(v));
-        stored_label.as_deref() == item.default.as_str()
-    } else {
-        state
-            .get(&item.key)
-            .map(|v| v == &item.default)
-            .unwrap_or(false)
-    };
-    if is_default {
+    if is_at_default(state, item) {
         return;
     }
     // 独立 salt 保证右键菜单和下拉列表可同时正确管理开关状态.
@@ -1174,7 +1235,7 @@ fn render_bool(
         .unwrap_or(false);
     // label 在左,checkbox 在右,与其他类型保持一致
     // (Checkbox widget 自带的 label 画在勾选框右侧,破坏布局对齐)
-    labelled_with_key(ui, item, label_color_fallback, view);
+    labelled_with_key(ui, state, item, label_color_fallback, view);
     let resp = ui.checkbox(&mut b, "");
     if resp.changed() {
         state.set_with_undo(undo_stack, &item.key, Value::Bool(b));
@@ -1209,7 +1270,7 @@ fn render_enum(
     };
     let mut cur = prev.clone();
 
-    labelled_with_key(ui, item, label_color_fallback, view);
+    labelled_with_key(ui, state, item, label_color_fallback, view);
 
     let style = view
         .map(|v| v.choices_style)
@@ -1277,7 +1338,7 @@ fn render_number(
 ) {
     let prev = state.get(&item.key).and_then(Value::as_f64).unwrap_or(0.0);
     let mut f = prev;
-    labelled_with_key(ui, item, label_color_fallback, view);
+    labelled_with_key(ui, state, item, label_color_fallback, view);
     use crate::schema::NumberWidget;
     let widget = view
         .map(|v| v.number_widget)
@@ -1328,7 +1389,7 @@ fn render_integer(
 ) {
     let prev = state.get(&item.key).and_then(Value::as_i64).unwrap_or(0);
     let mut i = prev;
-    labelled_with_key(ui, item, label_color_fallback, view);
+    labelled_with_key(ui, state, item, label_color_fallback, view);
     use crate::schema::NumberWidget;
     let widget = view
         .map(|v| v.number_widget)
@@ -1388,7 +1449,7 @@ fn render_string(
         .unwrap_or("")
         .to_string();
     let prev = s.clone();
-    labelled_with_key(ui, item, label_color_fallback, view);
+    labelled_with_key(ui, state, item, label_color_fallback, view);
     // 左侧 label 已说明字段含义,因此 TextEdit 不重复显示 placeholder.
     // text_width:
     //   - None(缺省)→ f32::INFINITY(占满行内剩余空间,响应式跟随窗口宽度).
@@ -1508,7 +1569,7 @@ fn render_color(
     }
     let before = rgba;
 
-    labelled_with_key(ui, item, label_color_fallback, view);
+    labelled_with_key(ui, state, item, label_color_fallback, view);
 
     // 文本缓冲放 egui 临时内存:用户敲 `#4A9` 这种半截 hex 时解析必然失败,
     // 若每帧都从 state 重算,输入框会被重置回旧值,一个字都敲不进去.
@@ -1588,7 +1649,7 @@ fn render_path(
         .unwrap_or("")
         .to_string();
     let prev = s.clone();
-    labelled_with_key(ui, item, label_color_fallback, view);
+    labelled_with_key(ui, state, item, label_color_fallback, view);
 
     let kind = item.path_kind_value();
     let hint_text = item.placeholder.as_deref().map(str::to_string);
@@ -1677,7 +1738,7 @@ fn render_multi_enum(
         .unwrap_or_default();
     let before = chosen.clone();
 
-    labelled_with_key(ui, item, label_color_fallback, view);
+    labelled_with_key(ui, state, item, label_color_fallback, view);
 
     let style = view
         .map(|v| v.choices_style)
@@ -1753,7 +1814,7 @@ fn render_string_list(
         .unwrap_or_default();
     let before = rows.clone();
 
-    labelled_with_key(ui, item, label_color_fallback, view);
+    labelled_with_key(ui, state, item, label_color_fallback, view);
 
     let hint_text = item.placeholder.as_deref().map(str::to_string);
     // 列表本身声明了 path_kind → 每一行都是路径,行尾长出「选择…」按钮.
@@ -1903,7 +1964,7 @@ fn render_combo(
         .unwrap_or("")
         .to_string();
     let prev = s.clone();
-    labelled_with_key(ui, item, label_color_fallback, view);
+    labelled_with_key(ui, state, item, label_color_fallback, view);
 
     let options = item.options.clone().unwrap_or_default();
     let hint_text = item.placeholder.as_deref().map(str::to_string);
@@ -1994,7 +2055,7 @@ fn render_key_value(
         edit.seen = stored.clone();
     }
 
-    labelled_with_key(ui, item, label_color_fallback, view);
+    labelled_with_key(ui, state, item, label_color_fallback, view);
 
     let placeholder = item.placeholder.as_deref().map(str::to_string);
     let mut remove_at: Option<usize> = None;
