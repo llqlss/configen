@@ -567,10 +567,10 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 | `label` | string | 是 | UI 显示名称 |
 | `type` | string | 是 | 控件类型 |
 | `default` | JSON value | 是 | 默认值,类型必须匹配 `type` |
-| `options` | string array | `string_enum` 必填 | 枚举候选项,必须非空且无重复 |
-| `option_values` | JSON object | 否 | `string_enum` 可选:label → 落盘值的映射表,keys 须与 `options` 严格相等;value 可为任意 JSON scalar |
+| `options` | string array | `string_enum` / `multi_enum` 必填 | 枚举候选项,必须非空且无重复;`string_list` / `key_value` 不需要 |
+| `option_values` | JSON object | 否 | `string_enum` 可选:label → 落盘值的映射表,keys 须与 `options` 严格相等;value 可为任意 JSON scalar。**只对 `string_enum` 生效** |
 | `size` / `color` | number / string | 否 | label 和控件字号 / 颜色 |
-| `text_width` / `multiline_rows` | number / integer | 否 | string 编辑器宽度 / 多行行数 |
+| `text_width` / `multiline_rows` | number / integer | 否 | 编辑器宽度 / 多行行数(含义随类型变化,见下) |
 | `actions` | array | 否 | 字段旁的命令按钮列表,适用所有字段类型 |
 | 样式定制(详细见 [`docs/style-guide.md`](docs/style-guide.md)) ||||
 | `emphasis` / `accent` / `accent_width` | string / string / number | 否 | label 强调(`strong`/`normal`/`weak`)/ 左侧色条 + 宽度 |
@@ -583,12 +583,21 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 | `tooltip` | string | 否 | 自定义 hover 文本(空串关闭) |
 | `disabled` / `hidden` | bool / bool | 否 | 控件灰显 / 不渲染 |
 | `group` | string | 否 | 引用顶层 `groups[]` 的归属 |
-| 范围与格式(number / integer / string) ||||
+| 范围 / 提示 / 校验 ||||
 | `min` / `max` / `step` | number / number / number | 否 | 数字字段 clamp 范围 + 步长 |
 | `placeholder` | string | 否 | string 字段灰色 hint_text(聚焦时消失) |
 | `secret` | bool | 否 | `string` 字段渲染成掩码输入框 + 「显示 / 隐藏」切换(见下) |
 | `monospace` | bool | 否 | `string` / `string_list` 用等宽字体渲染(代码、路径、正则) |
 | `pattern` | string | 否 | string 字段的正则校验(**子串匹配**);不匹配时字段下方标红,只提示、不阻断保存 |
+
+`text_width` 的含义随类型变化,都是像素:
+
+| 类型 | `text_width` 作用 |
+|---|---|
+| `string` | 输入框宽度;缺省 `f32::INFINITY`(占满行内剩余空间) |
+| `path` | 文本框宽度,右侧还要给「选择…」按钮留位置;缺省自动扣掉按钮宽度 |
+| `string_list` | **每一行**输入框的宽度;声明了 `path_kind` 时同样要扣掉行尾按钮 |
+| `key_value` | **键**输入框的宽度,剩下的给值;缺省按键值 38 : 62 分 |
 
 `pattern` 是一个正则,加载时编译一次.有几点要注意:
 

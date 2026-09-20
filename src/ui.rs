@@ -338,6 +338,14 @@ pub fn render_item(
 
 /// 渲染 item 的"主体":actions 按钮 + 类型对应控件 + 反向 actions.
 /// 抽出来让 [`render_item`] 不用在 4 个 accent_pos 分支里重复粘贴同一段 match.
+///
+/// ⚠️ **传进来的 `ui` 是 left_to_right 布局**(这样才能把 `[label][控件]` 排在同一行).
+/// 因此一个控件必须是**单个子 ui** —— `ui.horizontal(...)` / `ui.vertical(...)` /
+/// 单个 widget。**连排多个兄弟控件会顺着同一行流出屏幕**:egui 不换行,只是把
+/// `max_rect` 之外的东西按 `clip_rect` 裁掉,既不 panic 也不警告,用户就是看不见。
+///
+/// `render_string_list` / `render_key_value` 都为此把整块包在一个 `ui.vertical` 里;
+/// `tests/ui_test.rs` 的 `assert_painted_inside_screen` 是这类失败的回归网。
 fn render_item_body(
     ui: &mut Ui,
     state: &mut AppState,

@@ -108,14 +108,51 @@ Cargo.toml [package].version   ──► cargo 内嵌 --version 输出 + rustc �
 
 增加或调整 schema 字段时,同步检查:
 
-1. `src/schema.rs` 的 serde 结构和校验.
-2. `schema.example.json` 的完整示例.
+1. `src/schema/mod.rs` 的 serde 结构和 `src/schema/validate.rs` 的校验.
+2. `examples/schema.example.json` **与** `examples/schema.example.toml` 的完整示例.
 3. `README.md` 的字段表和示例.
-4. `src/schema.rs` 中的内置默认 schema,如果字段影响默认界面.
+4. `src/schema/mod.rs` 的 `default_schema()`,如果字段影响默认界面.
 5. `tests/schema_test.rs` 的合法 / 非法输入覆盖.
-6. `src/app/mod.rs` / `src/ui.rs` 的运行时行为.
+6. `src/app/` / `src/ui.rs` 的运行时行为.
 
 内置默认 schema 和示例 schema 的 title/window/output/theme/ui 以及核心 configs 由测试约束为一致.
+
+## 新增一个字段类型
+
+0.10.0 那一轮连加了 5 次,流程固定成下面 10 步.顺序无所谓,但**漏掉任何一步
+`make ci` 都会红** —— 这正是把它写下来的理由:不靠记忆.
+
+1. **枚举**:`src/schema/mod.rs` 的 `ConfigType` 加变体(serde 自动 snake_case)。
+2. **类型校验**:`src/schema/validate.rs`
+   - `validate_item` 的 `match` 加分支。有专属规则就写 `validate_xxx`(如
+     `validate_multi_enum`),否则并入通用分支。
+   - `matches_type` 加 `(ConfigType::X, <期望的 JSON 形状>)`。这条决定「从 output
+     文件读回存量值时,类型不匹配就回退 `default`」,漏了会让脏数据进 state。
+3. **专属字段**(若有):`ConfigItem` 加 `Option<...>` + `#[serde(default)]`;
+   `config_item/core.rs` 的 `new()` 初始化 + `with_xxx()`;
+   `config_item/enums.rs` 加 `xxx_enabled()` / `xxx_kind()` 访问器。
+4. **渲染**:`src/ui.rs` 的 `render_item_body` 加 `match` 分支 + `render_xxx`。
+   ⚠️ **body 的 ui 是 left_to_right 布局** —— 一个控件必须是**单个子 ui**
+   (`ui.horizontal` / `ui.vertical` / 单个 widget)。连排多个兄弟控件会顺着同一行
+   流出屏幕,egui 只按 `clip_rect` 裁掉,不 panic 也不警告。见 `render_string_list`
+   的注释与 `tests/ui_test.rs` 的 `assert_painted_inside_screen`。
+5. **`--validate`**:若该字段「只对某些类型生效」,往 `src/cli.rs` 的
+   `TYPE_GATED_FIELDS` 加一行。凡是 serde 收得下、渲染路径却读不到的字段都要加 ——
+   这类「写了等于没写」正是 `--validate` 存在的理由。
+6. **`type_name`**:`src/cli.rs` 的 `type_name` 加分支(漏了编译不过,会提醒)。
+7. **三份示例必须同步**:`default_schema()`(`src/schema/mod.rs`)、
+   `examples/schema.example.json`、`examples/schema.example.toml`。
+   由 `default_schema_configs_match_example` 强制逐项一致;
+   `tests/schema_test.rs` 里 `default_schema_is_valid` 的项数也要跟着改。
+8. **测试**:schema 层(合法 + 各类非法 default)、纯函数(free function 抽出来测)、
+   UI 层至少一条 `assert_painted_inside_screen`。能注入指针 / 键盘事件走真实交互更好,
+   见 `clicking_a_multi_enum_chip_adds_it` 与 `typing_into_a_key_field_*`。
+9. **文档**:`README.md` 的字段类型表 + 专门小节;`docs/style-guide.md` §38 速查表。
+   **细节只写 README,别处指向它** —— 同一份内容写两处就是漂移的开始。
+10. **CHANGELOG**:`[Unreleased]` 的 `Added` 加一条。
+
+> 实际漏得最多的是第 7 步(三份示例不同步,`default_schema_configs_match_example`
+> 会当场抓住)和第 5 步(新增字段忘了进门控表,只有人肉 review 能抓)。
 
 ## 修改保存逻辑
 
