@@ -442,7 +442,10 @@ mod parse_date_tests {
     #[test]
     fn leading_trailing_whitespace_is_tolerated() {
         // TOML / 手写 schema 里前后带空格很常见,这类空白不该让整项被丢弃.
-        assert_eq!(parse_date("  2027-12-31 ").map(format_date).as_deref(), Some("2027-12-31"));
+        assert_eq!(
+            parse_date("  2027-12-31 ").map(format_date).as_deref(),
+            Some("2027-12-31")
+        );
     }
 
     #[test]

@@ -4815,9 +4815,8 @@ fn date_rejects_a_default_that_is_not_a_real_date() {
     // 「写了等于没写」的反面:写了但解析不出来,整个控件就渲染不出东西.
     // 这类 default 直接丢项 + 报错,而不是让它带着非法值进渲染层.
     for bad in ["2027-02-30", "2027/12/31", "今天", "2027-1-1"] {
-        let raw = format!(
-            r#"{{"configs":[{{"key":"d","label":"D","type":"date","default":"{bad}"}}]}}"#
-        );
+        let raw =
+            format!(r#"{{"configs":[{{"key":"d","label":"D","type":"date","default":"{bad}"}}]}}"#);
         let s = parse_schema(&raw);
         assert!(s.configs.is_empty(), "{bad:?} 不该被接受");
     }
@@ -4826,9 +4825,8 @@ fn date_rejects_a_default_that_is_not_a_real_date() {
 #[test]
 fn date_rejects_non_string_default() {
     for bad in ["42", "true", "null", r#"["2027-01-01"]"#] {
-        let raw = format!(
-            r#"{{"configs":[{{"key":"d","label":"D","type":"date","default":{bad}}}]}}"#
-        );
+        let raw =
+            format!(r#"{{"configs":[{{"key":"d","label":"D","type":"date","default":{bad}}}]}}"#);
         let s = parse_schema(&raw);
         assert!(s.configs.is_empty(), "{bad} 不该被接受");
     }

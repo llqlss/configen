@@ -4587,5 +4587,8 @@ fn date_reports_nothing_to_undo_on_pure_display() {
     let ctx = egui::Context::default();
     let _ = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
     let _ = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
-    assert!(!apply_undo(&mut state, &mut stack), "纯展示不该产生可撤销项");
+    assert!(
+        !apply_undo(&mut state, &mut stack),
+        "纯展示不该产生可撤销项"
+    );
 }

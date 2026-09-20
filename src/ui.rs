@@ -392,9 +392,7 @@ fn render_item_body(
         ConfigType::Combo => {
             render_combo(ui, state, undo_stack, item, label_color_fallback, Some(v))
         }
-        ConfigType::Date => {
-            render_date(ui, state, undo_stack, item, label_color_fallback, Some(v))
-        }
+        ConfigType::Date => render_date(ui, state, undo_stack, item, label_color_fallback, Some(v)),
     }
 
     if !actions_align_left {
