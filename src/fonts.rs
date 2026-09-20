@@ -1267,6 +1267,46 @@ mod tests {
         );
     }
 
+    /// UI 里当图标用的符号必须有字形.
+    ///
+    /// 缺字形时 egui 画的是一个**豆腐块方框**,用户看到的是「这里有个坏掉的控件」,
+    /// 而不是「点这里关闭」—— 上一轮日期字段的 `📆` 就是这么发现的(egui 内置字体
+    /// 和系统 CJK 都没有).这条把当前用到的图标字符一次钉住,以后再加图标就有
+    /// 回归保护,不用等截图才发现.
+    #[test]
+    fn ui_icon_glyphs_exist() {
+        let ctx = Context::default();
+        ctx.set_fonts(build_font_definitions(None));
+        ctx.begin_pass(eframe::egui::RawInput {
+            screen_rect: Some(eframe::egui::Rect::from_min_size(
+                Default::default(),
+                eframe::egui::vec2(800.0, 600.0),
+            )),
+            ..Default::default()
+        });
+
+        let font_id = FontId::new(14.0, FontFamily::Proportional);
+        let missing: Vec<String> = [
+            ("×", "过滤条的关闭按钮"),
+            ("▼", "日期字段的可点提示"),
+            ("↑", "string_list 的上移按钮"),
+            ("↓", "string_list 的下移按钮"),
+            ("↻", "「Reload from disk」按钮"),
+            ("○", "状态栏的未保存标记"),
+            ("●", "侧栏的已修改标记"),
+            ("⌘", "菜单里的快捷键前缀"),
+            ("※", "「未加载 schema 文件」警告"),
+        ]
+        .into_iter()
+        .filter(|(chr, _)| !ctx.fonts_mut(|f| f.has_glyphs(&font_id, chr)))
+        .map(|(chr, what)| format!("{chr} ({what})"))
+        .collect();
+        assert!(
+            missing.is_empty(),
+            "这些图标字符在字体链里没有字形,画出来是豆腐块: {missing:?}"
+        );
+    }
+
     /// 字体定义构建不依赖 egui Context.
     #[test]
     fn build_font_definitions_is_pure() {

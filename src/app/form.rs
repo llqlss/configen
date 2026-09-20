@@ -88,7 +88,9 @@ impl ConfigApp {
             };
             ui.colored_label(
                 warn,
-                "⚠ 未加载 schema 文件 —— 下面是内置示例,改动不会写进你的配置",
+                // 用 `※` 而不是 `⚠`(U+26A0):后者在 configen 的字体链里没有字形,
+                // 画出来是豆腐块.`fonts::tests::ui_icon_glyphs_exist` 钉住这一点.
+                "※ 未加载 schema 文件 —— 下面是内置示例,改动不会写进你的配置",
             );
         }
         if !hide_schema_path {
@@ -118,7 +120,7 @@ impl ConfigApp {
         //
         // "只看已修改" 是这条上的第二个条件,不是独立的开关:两者都会让字段凭空
         // 消失,而界面上没有任何提示是最糟的状态,所以必须共用同一条可见的过滤条,
-        // 也共用同一个 ✕ 一起关掉.
+        // 也共用同一个 × 一起关掉.
         if self.search_query.is_some() {
             let mut close_all = false;
             ui.horizontal(|ui| {
@@ -135,7 +137,10 @@ impl ConfigApp {
                     }
                 }
                 ui.checkbox(&mut self.only_modified, "只看已修改");
-                if ui.button("✕").clicked() {
+                // 用 `×`(U+00D7,Latin-1)而不是 `✕`(U+2715):后者在 configen 的
+                // 字体链里**没有字形**,画出来是豆腐块方框 —— 看起来像"有个控件坏了"
+                // 而不是"点这里关闭".`fonts::tests::ui_icon_glyphs_exist` 钉住这一点.
+                if ui.button("×").clicked() {
                     close_all = true;
                 }
             });

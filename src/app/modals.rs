@@ -182,7 +182,7 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
                         "侧边栏",
                         "点 schema 切换;侧栏 + 按钮 / 右键添加新 schema",
                     );
-                    row(ui, "顶部 tab", "点切换激活;✕ 关闭");
+                    row(ui, "顶部 tab", "点切换激活;× 关闭");
                 }
                 ui.add_space(4.0);
                 ui.label(
