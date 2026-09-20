@@ -692,7 +692,7 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 | `placeholder` | string | 否 | 灰色 hint_text(聚焦时消失)。**只对 `string` / `path` / `string_list` / `combo` / `key_value` 生效**(这五种类型才有输入框) |
 | `secret` | bool | 否 | `string` 字段渲染成掩码输入框 + 「显示 / 隐藏」切换(见下) |
 | `monospace` | bool | 否 | `string` / `string_list` 用等宽字体渲染(代码、路径、正则) |
-| `pattern` | string | 否 | string 字段的正则校验(**子串匹配**);不匹配时字段下方标红,只提示、不阻断保存 |
+| `pattern` | string | 否 | string 字段的正则校验(**子串匹配**,要整串匹配请自己写 `^...$`)。不匹配时字段下方标红,**只提示、不阻断保存**;值为**空串时不校验** —— 空是"还没填",不是"填错了" |
 
 `text_width` 的含义随类型变化,都是像素:
 

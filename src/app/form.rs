@@ -892,6 +892,48 @@ mod tests {
         assert_eq!(after_y, again_y, "transition_ms = 0 时不该有任何中间态");
     }
 
+    /// **回归主线**:带 `pattern` 的空字段不该一打开就挂红字.
+    ///
+    /// 空串在几乎所有正则下都不匹配 —— 于是「pattern 只作提示」的字段只要默认值
+    /// 写 `""`,打开应用第一屏就能看见「与格式不符」,而用户什么都还没做.
+    /// 本仓库自己的 `examples/schema.example.toml` 就是这么个状态(`api_token`),
+    /// 用户照抄示例就照抄了这条假报错.
+    ///
+    /// 断言的是**渲染出来的红字**,不是 `pattern_match_error` 的返回值:这条 bug
+    /// 的全部危害都在"用户看得见"上,只测函数等于绕开了它真正出错的地方.
+    #[test]
+    fn a_pattern_field_with_an_empty_value_shows_no_error() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_schema(crate::schema::parse_schema(
+            r#"{
+                "configs": [{
+                    "key":"token","label":"令牌","type":"string","default":"",
+                    "placeholder":"sk-xxxxxxxx","pattern":"^sk-[A-Za-z0-9_-]+$"
+                }]
+            }"#,
+        ));
+        app.apply_theme(&ctx);
+
+        let texts = render_and_collect(&mut app, &ctx);
+        assert!(shows(&texts, "令牌"), "前提:字段本身要画出来");
+        assert!(
+            !shows(&texts, "与格式不符"),
+            "空字段一打开就报格式错 —— 用户还没输入任何东西"
+        );
+
+        // 对照组:真填了不合规的值,红字必须照常出现(别把校验整个关掉).
+        app.sessions
+            .get_mut(LEGACY_SCHEMA_ID)
+            .expect("session")
+            .state
+            .set("token", serde_json::json!("乱填的"));
+        let texts = render_and_collect(&mut app, &ctx);
+        assert!(
+            shows(&texts, "与格式不符"),
+            "填了不合规的值却不再提示 —— 这条豁免被写成「永远不报」了"
+        );
+    }
+
     fn offset_of(ctx: &egui::Context, id: egui::Id) -> f32 {
         ScrollState::load(ctx, id)
             .unwrap_or_else(|| panic!("{id:?} 上没有滚动状态"))
