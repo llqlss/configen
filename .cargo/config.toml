@@ -1,6 +1,10 @@
 # 项目级 Cargo 工具链配置.
 # sccache 统一缓存 build/check/test 和 bundle 的 rustc 结果.
 # 安装命令: `brew install sccache`.
+#
+# 配套:Cargo.toml 的 `[profile.dev] incremental = false` —— 增量编译不关掉的话,
+# 上面这个 sccache 会被判 non-cacheable 而完全空转,且会往 target/debug/deps/ 漏
+# `.rcgu.o`.原因与实测数字写在那边.
 [build]
 rustc-wrapper = "sccache"
 

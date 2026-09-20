@@ -1810,7 +1810,7 @@ Edit 菜单里还有**「复制当前配置 (JSON)」**:把当前生效的配置
 | 运行应用 | `cargo run` |
 | 解析 schema,不启动 GUI | `cargo run -- schema.example.json`(parse_only 已移除,改用启动应用验证) |
 | 格式化 | `cargo fmt` |
-| 单线程运行测试 | `cargo test -- --test-threads=1` |
+| 运行测试 | `cargo test` |
 | 完整开发检查 | `make dev` |
 | 构建并打开单架构 app | `make run-$(uname -m)` |
 | 查看全部 Makefile 目标 | `make help` |

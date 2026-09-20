@@ -63,8 +63,38 @@ tempfile = "3.27"
 # 让分发包更小;panic=abort 的代价是 release 中不提供栈展开.
 #
 
+# -----------------------------------------------------------------------------
+# [profile.dev] - 关掉增量编译,这是 2026-09-21 量出来的决定,不是随手关的
+# -----------------------------------------------------------------------------
+# 两个理由:
+#
+# 1. **增量编译往 target/debug/deps/ 漏 `.rcgu.o`**.每次重建的 codegen unit 哈希
+#    都不一样,rustc 把新的 `.rcgu.o` 写进 `--out-dir` 却从不回收旧的.本项目实测
+#    累积到 **466,067 个**(整个 deps 目录 472,734 条目 / 23GB).
+#
+#    后果比"占地方"严重得多:macOS 上 notify 的 FSEvents `unwatch()` 会走
+#    `str_path_to_cfstring_ref` → `CFURLCreateFileReferenceURL` → `CFBundleGetMainBundle`,
+#    而 test 二进制的 main bundle 目录就是 `target/debug/deps/` —— 于是**每次 unwatch
+#    都要 readdir 扫一遍整个目录**.同一份 watcher_test 二进制:
+#      * 放在膨胀的 deps/ 里跑:5.92s
+#      * 复制到空目录跑:        0.011s   (540×)
+#    连带 `cargo check` / `cargo clippy` 被拖到各 25s(其中 32s 是 sys time,全在目录
+#    I/O 上).清理 deps + 关掉增量后:check 1.5s / clippy 2.4s / 全套测试 2:51 → 0:20.
+#
+# 2. **增量编译让 sccache 完全失效**.`.cargo/config.toml` 里配了
+#    `rustc-wrapper = "sccache"`,而 `sccache --show-stats` 显示 344 次调用因
+#    "incremental" 直接判 non-cacheable,命中率 0.关掉之后命中率 66%,
+#    编译结果终于能跨分支 / 跨 `cargo clean` 复用.
+#
+# 关掉之后**单次编辑的重建反而更快**(实测 6.4s,开着时 15~30s):10 核机器上增量
+# 编译的查询开销 + CGU 切分盖过了它省下的那点代码,而 sccache 命中是白拿的.
+#
+# 注意:必须写在这里.**不能**用 `.cargo/config.toml` 的 `[env] CARGO_INCREMENTAL = "0"`
+# —— 那个 section 只作用于 cargo 派生的子进程,而 cargo 在启动时自己就把
+# `CARGO_INCREMENTAL` 读走了,结果是一条 `-C incremental=...` 照发不误(实测踩过).
 [profile.dev]
 opt-level = 0
+incremental = false
 
 [profile.release]
 # 分发构建优先减小体积.

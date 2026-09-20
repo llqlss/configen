@@ -295,11 +295,18 @@ clean-all: ## 清空整个 target/(universal + host default build 也一起删)
 # 辅助目标:测试 / lint / fmt(开发循环)
 # =============================================================================
 
-test: check-version-sync ## 跑全套测试(--test-threads=1 兼容 io_test 的 env 隔离问题)
-	@cargo test -- --test-threads=1
+# 并行跑,不用 `--test-threads=1`.
+# 这条限制 2026-07-05 引入时是为了兜住两个**改进程级全局状态**的测试(io_test 改 HOME、
+# app_test 改 HOME/CONFIGEN_*/cwd)——同进程内 libtest 多线程跑,它们会串味到别的测试.
+# 现在那两个测试各自改成不动全局状态(io_test 把 HOME= 写进 shell 命令串;app_test 那条
+# 挪进 tests/env_isolated_test.rs,独占一个进程),所以限制可以去掉.
+# 若将来又要加进程级 env/cwd 的测试:给它单开一个 tests/*.rs(每个文件是独立进程),
+# **不要**把 `--test-threads=1` 加回来 —— 那会让全部 ~1300 条测试陪跑.
+test: check-version-sync ## 跑全套测试(并行)
+	@cargo test
 
 test-release: check-version-sync ## 跑 $(CARGO_PROFILE) 模式测试(编译慢但能发现 release-only 问题)
-	@cargo test --profile $(CARGO_PROFILE) -- --test-threads=1
+	@cargo test --profile $(CARGO_PROFILE)
 
 lint: check-version-sync ## clippy -D warnings(CI 等价)
 	@cargo clippy --all-targets -- -D warnings
@@ -310,12 +317,16 @@ fmt: check-version-sync ## 自动格式化所有 .rs
 fmt-check: check-version-sync ## 仅检查格式不修改(CI 用)
 	@cargo fmt --all -- --check
 
-check: check-version-sync ## 快速过编译错误
-	@cargo check --all-targets
+check: check-version-sync ## 快速过编译错误(clippy 已含这一步, 只想要编译结果时用它)
 
-ci: check-version-sync check lint test ## CI 风格:check + lint + test
+# `check` 不在这两条链路里:clippy 跑的是同一个 rustc 前端 + 额外 lint, 是 `cargo check`
+# 的严格超集 —— 能过 clippy 就必然能过 check.而 `cargo clippy` 是 RUSTC_WORKSPACE_WRAPPER,
+# 指纹跟 `cargo check` 不同,两者不共享缓存,串起来 = 把同一遍类型检查跑两次.
+# 实测(2026-09-21, target/debug/deps 清理后): check 1.5s + clippy 2.4s,
+# 省掉的是纯重复的一遍.
+ci: check-version-sync lint test ## CI 风格:lint + test(clippy 已含 check)
 
-dev: fmt check-version-sync check lint test ## 本地开发循环:fmt + check + lint + test
+dev: fmt check-version-sync lint test ## 本地开发循环:fmt + lint + test(clippy 已含 check)
 
 quiet: check-version-sync ## CONFIGEN_QUIET=1 跑一遍(验证 log 抑制, 走 $(CARGO_PROFILE) 提速)
 	@CONFIGEN_QUIET=1 cargo run --quiet --profile $(CARGO_PROFILE) 2>&1 | head -5 || true

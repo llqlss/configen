@@ -781,12 +781,16 @@ fn shell_mode_supports_pipe() {
 #[cfg(unix)]
 #[test]
 fn shell_mode_expands_tilde() {
-    // shell 模式下 ~ 由 sh 展开(HOME=/tmp 时 → /tmp)
+    // shell 模式下 ~ / $HOME 由子 shell 自己解析.这里把 HOME 写在**命令串**里,
+    // 只影响这一条命令 spawn 出来的 sh,不碰进程级 env —— 同一个测试二进制里其他
+    // 测试是并发跑的,改 `std::env::set_var("HOME", ...)` 会串味到它们(2026-09-21
+    // 去掉 `--test-threads=1` 时改的,原先正是这一处把全仓测试按成单线程).
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("tilde.log");
-    // 先 cd 到 tempdir,然后用绝对路径写到 HOME(dir 临时 HOME 下)
     let cmd = format!(
-        "echo tilde-works > \"$HOME/tilde_target.log\" && cp \"$HOME/tilde_target.log\" {}",
+        "export HOME='{}'; echo tilde-works > \"$HOME/tilde_target.log\" \
+         && cp \"$HOME/tilde_target.log\" {}",
+        dir.path().display(),
         log.display()
     );
     let cfg = PostSaveConfig {
@@ -805,21 +809,7 @@ fn shell_mode_expands_tilde() {
         blocking_color: None,
         blocking_size: None,
     };
-    // 设 HOME=tempdir 让 $HOME 落在 tempdir 下
-    let original_home = std::env::var("HOME").ok();
-    unsafe {
-        std::env::set_var("HOME", dir.path());
-    }
     let summary = run_and_wait(cfg);
-    if let Some(v) = original_home {
-        unsafe {
-            std::env::set_var("HOME", v);
-        }
-    } else {
-        unsafe {
-            std::env::remove_var("HOME");
-        }
-    }
     assert_eq!(summary.failed, 0, "{summary:?}");
     assert!(log.is_file(), "文件应被 cp 到 {log:?}");
 }

@@ -52,14 +52,14 @@ cargo check
 # Clippy
 cargo clippy --all-targets -- -D warnings
 
-# 测试
-cargo test -- --test-threads=1
+# 测试(并行)
+cargo test
 
 # 运行
 cargo run
 ```
 
-`make dev` 顺序执行 fmt / check / lint 和 test.`make help` 可查看构建与打包目标.
+`make dev` 顺序执行 fmt / lint 和 test(clippy 已含 `cargo check`,不重复跑).`make help` 可查看构建与打包目标.
 
 ## 离线打包(Makefile)
 
@@ -83,7 +83,7 @@ cargo run
 # 1. 同步版本号(改 VERSION 后必做)
 make check-version-sync
 
-# 2. 跑全套 CI 等价验证(fmt + check + lint + test)
+# 2. 跑全套 CI 等价验证(fmt + lint + test)
 make ci
 
 # 3. 产出 universal .app + .dmg(双架构一站式,推荐发布产物)
@@ -286,9 +286,11 @@ cargo fmt --check
 源码注释修改通常不需要 release 构建.涉及行为时按以下顺序验证:
 
 ```bash
-cargo check
-cargo test -- --test-threads=1
+cargo test
 cargo clippy --all-targets -- -D warnings
 ```
+
+(clippy 跑的是同一个 rustc 前端 + 额外 lint,是 `cargo check` 的严格超集,
+能过 clippy 就必然能过 check,所以不必再单独跑一遍 `cargo check`.)
 
 只有准备分发包时才运行 release 或 universal 打包目标.
