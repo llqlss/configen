@@ -291,8 +291,48 @@ fn build_session(schema_json: &str, dir: &std::path::Path) -> configen::app::Sch
         path: schema_path,
         icon: None,
     };
-    let (session, _warn) = configen::app::SchemaSession::from_manifest_entry(&entry);
+    let (session, _warn) = configen::app::SchemaSession::from_manifest_entry(&entry, None);
     session
+}
+
+/// manifest 里的相对路径要按 **manifest 所在目录** 解析,不是进程的 CWD.
+///
+/// 示例注释承诺的正是前者(`./` 表示 examples/ 目录),但实现只做 `expand_tilde`,
+/// 相对路径于是落在 CWD 上 —— 用户按示例写 manifest、再从别处启动
+/// (`CONFIGEN_MANIFEST=/abs/manifest.toml` 而 CWD 在 `$HOME`)时,`./a.toml`
+/// 会去找 `$HOME/a.toml`,读失败后静默回退到内置示例 schema.
+#[test]
+fn relative_schema_path_resolves_against_manifest_dir() {
+    let dir = tempdir().unwrap();
+    fs::write(
+        dir.path().join("rel.json"),
+        r#"{"title":"相对路径测试","configs":[]}"#,
+    )
+    .unwrap();
+    let entry = ManifestEntry {
+        id: "rel".into(),
+        name: "rel".into(),
+        path: std::path::PathBuf::from("./rel.json"),
+        icon: None,
+    };
+
+    // 没有基准目录就无从解析相对路径 —— 只能按 CWD 找,读不到就回退内置示例.
+    let (no_base, _) = configen::app::SchemaSession::from_manifest_entry(&entry, None);
+    assert_ne!(
+        no_base.schema.title.as_deref(),
+        Some("相对路径测试"),
+        "前提:仓库根目录不该有 rel.json,否则这条断言测不出东西"
+    );
+
+    // 给了 manifest 所在目录 → 相对路径该在这里落地.
+    let (session, warn) =
+        configen::app::SchemaSession::from_manifest_entry(&entry, Some(dir.path()));
+    assert_eq!(
+        session.schema.title.as_deref(),
+        Some("相对路径测试"),
+        "相对路径该按 manifest 所在目录解析"
+    );
+    assert!(warn.is_none(), "正常读到就不该有加载告警:{warn:?}");
 }
 
 #[test]
@@ -391,7 +431,7 @@ fn run_action_failing_command_does_not_set_success_toast() {
         path: schema_path,
         icon: None,
     };
-    let (mut session, _warn) = configen::app::SchemaSession::from_manifest_entry(&entry);
+    let (mut session, _warn) = configen::app::SchemaSession::from_manifest_entry(&entry, None);
 
     session.run_action("enabled", 0).unwrap();
     // pending 仍然弹
@@ -428,12 +468,15 @@ fn configapp_run_action_drains_pending_toast_into_self_toast() {
     );
     fs::write(&schema_path, &json).unwrap();
 
-    let (session, _warn) = SchemaSession::from_manifest_entry(&ManifestEntry {
-        id: "test".into(),
-        name: "test".into(),
-        path: schema_path,
-        icon: None,
-    });
+    let (session, _warn) = SchemaSession::from_manifest_entry(
+        &ManifestEntry {
+            id: "test".into(),
+            name: "test".into(),
+            path: schema_path,
+            icon: None,
+        },
+        None,
+    );
     let _ = AppState::from_schema; // 保持 import 用到
 
     let mut app = ConfigApp::new_for_test();

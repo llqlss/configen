@@ -7,6 +7,23 @@
 
 ### Fixed
 
+- **manifest 里的相对 schema 路径按进程 CWD 解析,而不是 manifest 所在目录**。
+  `manifest.example.toml` 的注释写着「`./` 表示 examples/ 目录」,但实现只对
+  `entry.path` 做了 `~` 展开,相对路径原样交给 `load_schema_for`,于是落到启动时的
+  CWD 上。
+
+  后果不是「报错」而是**静默走错**:`CONFIGEN_MANIFEST=~/proj/manifest.toml configen`
+  从 `$HOME` 启动时,`path = "./a.toml"` 会去找 `$HOME/a.toml`;读不到就按 4 级回退
+  拿到**内置示例 schema**,用户以为在编辑自己的配置,实际在编辑内置示例 —— 而内置
+  schema 自带 output 路径,首次写盘会把内置示例的内容写到那个文件上。
+
+  现在 `SchemaSession::from_manifest_entry` 接受 manifest 所在目录,相对路径按它解析;
+  legacy 启动、manifest 启动、点侧栏新开 tab 三条路径都传了基准目录。绝对路径与
+  `~/` 开头的行为不变。
+
+  发现方式:搭了个多 schema 的临时工作区做视觉验收,从仓库目录启动时日志直接报
+  「读取 ./a.toml 失败」,而在 manifest 目录内启动一切正常 —— 两边一对比就定位了。
+
 - **`scenario-gallery` 里两个整数字段的 `format` 与 label 对不上**。都配了
   `format = "percentage"`,但 label 说的是数量:
 

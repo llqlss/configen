@@ -140,7 +140,11 @@ impl ConfigApp {
         let mut active = None;
         if let Some(first_entry) = manifest.schemas.first() {
             let id = first_entry.id.clone();
-            let (session, _warn) = SchemaSession::from_manifest_entry(first_entry);
+            let (session, _warn) = SchemaSession::from_manifest_entry(
+                first_entry,
+                // 相对路径按 manifest 所在目录解析,见 `SchemaSession::from_manifest_entry`.
+                loaded_path.parent(),
+            );
             sessions.insert(id.clone(), session);
             open_tabs.insert(id.clone());
             active = Some(id);

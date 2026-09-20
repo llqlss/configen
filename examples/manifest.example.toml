@@ -44,7 +44,7 @@ id = "configen-example"
 name = "Configen 示例(主参考 · JSON)"
 path = "./schema.example.json"
 
-# ─── 新增:场景化 / 画廊示例(全部 .toml,./ 表示 examples/ 目录) ───
+# ─── 新增:场景化 / 画廊示例(全部 .toml,./ 相对本文件所在目录,即 examples/) ───
 
 [[schemas]]
 id = "configen-style-gallery"

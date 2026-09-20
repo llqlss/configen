@@ -31,7 +31,12 @@ impl ConfigApp {
             .find(|e| e.id == id)
             .cloned()
             .ok_or_else(|| format!("manifest 不存在 entry: {id}"))?;
-        let (session, _warn) = SchemaSession::from_manifest_entry(&entry);
+        let (session, _warn) = SchemaSession::from_manifest_entry(
+            &entry,
+            self.manifest_loaded_path
+                .as_deref()
+                .and_then(|p| p.parent()),
+        );
         self.sessions.insert(id.to_string(), session);
         self.register_session_watchers(id);
         Ok(())

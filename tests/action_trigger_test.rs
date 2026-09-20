@@ -48,7 +48,7 @@ fn build_session(schema_toml: &str, dir: &Path) -> SchemaSession {
         path: schema_path,
         icon: None,
     };
-    let (mut session, _warn) = SchemaSession::from_manifest_entry(&entry);
+    let (mut session, _warn) = SchemaSession::from_manifest_entry(&entry, None);
     settle_startup_write(&mut session);
     // 每条 save action 完成时送一条 summary;`post_save_task_pending` 只有收到
     // summary 才会被拉回 false(生产中由 `drain_post_save_summaries` 做)。
@@ -74,7 +74,7 @@ fn build_session_raw(schema_toml: &str, dir: &Path) -> SchemaSession {
         path: schema_path,
         icon: None,
     };
-    let (mut session, _warn) = SchemaSession::from_manifest_entry(&entry);
+    let (mut session, _warn) = SchemaSession::from_manifest_entry(&entry, None);
     settle_startup_write(&mut session);
     session
 }

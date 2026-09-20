@@ -83,8 +83,23 @@ impl SchemaSession {
         }
     }
 
-    pub fn from_manifest_entry(entry: &ManifestEntry) -> (Self, Option<SchemaLoadWarning>) {
+    /// `base_dir`:`entry.path` 为相对路径时的基准目录,调用方传 **manifest 所在目录**;
+    /// `None` → 保持历史行为,相对路径按进程 CWD 解析.
+    ///
+    /// 为什么需要它:manifest 和它的 schema 通常放在一起,而 CWD 是用户**启动**
+    /// configen 的地方,两者无关.示例里写 `path = "./schema.json"`,用户再从别处
+    /// (`CONFIGEN_MANIFEST=/abs/manifest.toml`,CWD 是 `$HOME`)启动时,按 CWD 解析会
+    /// 去找 `$HOME/schema.json` —— 读失败后静默回退到内置示例 schema,用户还以为
+    /// 在编辑自己的配置.
+    pub fn from_manifest_entry(
+        entry: &ManifestEntry,
+        base_dir: Option<&std::path::Path>,
+    ) -> (Self, Option<SchemaLoadWarning>) {
         let path = expand_tilde(&entry.path);
+        let path = match base_dir {
+            Some(dir) if path.is_relative() => dir.join(path),
+            _ => path,
+        };
         let (schema, source, warn) = load_schema_for(&path);
         // ROUND-3a BUG-4:canonicalize 让后续 watcher event 匹配能命中.
         //   启动时 output.path 一般已存在 → canonicalize 成功;若文件尚不存在
