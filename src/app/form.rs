@@ -166,6 +166,9 @@ impl ConfigApp {
             let filter = search
                 .as_deref()
                 .and_then(|q| crate::schema::SearchFilter::build(&s_ref.schema, q));
+            // 命中集合交给渲染层标 label(见 `ui::set_search_hits`).
+            // 每帧重设一次:没有搜索时传 None,把上一帧的命中清掉.
+            crate::ui::set_search_hits(ui.ctx(), filter.as_ref());
             // 「只看已修改」的命中集合(判定与遍历范围的取舍见 modified_keys 的文档).
             let (modified, modified_groups) = if only_modified {
                 crate::ui::modified_keys(&s_ref.schema, &s_ref.state)
@@ -173,7 +176,7 @@ impl ConfigApp {
                 Default::default()
             };
             let item_ok = |key: &str| {
-                filter.as_ref().is_none_or(|f| f.item_ok(key))
+                filter.as_ref().is_none_or(|f| f.item_hit(key))
                     && (!only_modified || modified.contains(key))
             };
             let group_ok = |key: &str| {

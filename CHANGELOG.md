@@ -60,6 +60,24 @@
   `Cmd/Ctrl+C` 确实产出写系统剪贴板的命令**(后者走真实指针拖选,证明 egui 那条原生
   链本身是通的 —— 只测「我们不干预」是不够的,那样 egui 哪天坏了测试也不会响)。
 
+- **搜索命中的字段带下划线**。过滤粒度是「字段 + 整组」:组内任一字段命中就整组照常
+  渲染(取舍见 `schema/search.rs` 的模块文档)。代价是搜 `端口` 会把整个网络组画出来,
+  `主机地址` 和 `端口号` 长得一模一样,用户看不出是哪个命中的。现在命中的那条 label
+  带下划线,同组没命中的保持干净。
+
+  实现用 egui 的 `Response::highlight()`(官方 highlighting demo 的同一机制)。它对
+  非交互 label 的效果**只有下划线** —— 文字颜色走 `visuals.text_color()`,与 hovered
+  无关,不会变色。另外它写的是 next-pass 状态,下划线下一帧才出现;渲染循环每帧重新
+  调一次,所以稳态下一直亮着。
+
+  命中集合经 `Context` 传递而不是加函数参数:这个信息要穿过 `render_group` →
+  `render_group_items` → `render_item` → `labelled_with_key` 四层,而那几层已经有
+  6~7 个参数,只为一条下划线再加一个是噪声。egui 自己的 `Context::highlight_widget`
+  同样是把状态挂进 pass-local 存储.
+
+  与 tooltip 不同,这个效果在 headless 测试里**可测**:下划线是 `TextShape` 的一部分
+  (`TextShape.underline`),不需要靠肉眼看截图。
+
 ## [0.14.1] - 2026-09-20
 
 > 本节修复示例文件里 5 处「底色撞面板色 → 按钮隐形」,并补上 `options` 写错类型的

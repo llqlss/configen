@@ -5,7 +5,10 @@
 //!
 //! **过滤粒度是「字段 + 整组」**:组内任一字段命中就让整组照常渲染,不做组内
 //! 逐项过滤.理由是那一层要改 `render_group` 的签名(它已经有 7 个参数),而收益
-//! 只是少看几行 —— 用户至少已经知道「是哪个组里的字段」,扫一眼的成本不高.
+//! 只是少看几行.
+//!
+//! 代价是「整组都画出来」之后分不清是哪个字段命中的,所以 [`SearchFilter::hits`]
+//! 把组内命中的 key 也记下来,渲染层据此给命中的 label 加下划线.
 
 use std::collections::HashSet;
 
@@ -43,13 +46,15 @@ pub fn group_matches_query(group: &ConfigGroup, query: &str) -> bool {
 /// 由 [`SearchFilter::build`] 算一次,渲染循环里只做 `contains` —— 否则每个判断点
 /// 都要重新做一遍 lowercase 比较,而 legacy 渲染路径上判断点有五六处.
 ///
-/// **`items` 只收顶层 `configs`**:group 内的字段不做逐项过滤(命中就整组渲染),
-/// 所以它们不需要出现在这个集合里.
+/// **`hits` 收所有命中的字段**:顶层 `configs` 与各组内字段都在里面.两处用途问的
+/// 是同一个事实「这个字段自己命中了吗」,只是拿它做的事不同 ——
+/// 顶层字段命中才渲染,组内字段因为整组一起渲染,得靠这个集合反过来把命中的那条
+/// label 标出来(见 `ui::set_search_hits`).
 ///
 /// 存 owned `String` 而非 `&str`:后者借用 schema,会和渲染时的 `&mut state` 借用纠缠.
 #[derive(Debug)]
 pub struct SearchFilter {
-    items: HashSet<String>,
+    hits: HashSet<String>,
     groups: HashSet<String>,
 }
 
@@ -60,17 +65,23 @@ impl SearchFilter {
         if q.is_empty() {
             return None;
         }
-        Some(Self {
-            items: schema
-                .configs
+        let groups = schema.groups.as_deref().unwrap_or(&[]);
+        let mut hits: HashSet<String> = schema
+            .configs
+            .iter()
+            .filter(|i| item_hits(i, &q))
+            .map(|i| i.key.clone())
+            .collect();
+        hits.extend(
+            groups
                 .iter()
+                .flat_map(|g| g.items.iter())
                 .filter(|i| item_hits(i, &q))
-                .map(|i| i.key.clone())
-                .collect(),
-            groups: schema
-                .groups
-                .as_deref()
-                .unwrap_or(&[])
+                .map(|i| i.key.clone()),
+        );
+        Some(Self {
+            hits,
+            groups: groups
                 .iter()
                 .filter(|g| group_hits(g, &q))
                 .map(|g| g.key.clone())
@@ -78,17 +89,25 @@ impl SearchFilter {
         })
     }
 
-    pub fn item_ok(&self, key: &str) -> bool {
-        self.items.contains(key)
+    /// 这个字段自己是否命中查询词 —— 与它所在组是否保留无关.
+    ///
+    /// 顶层字段:命中才该渲染.组内字段:整组渲染后据此高亮命中的那条.
+    pub fn item_hit(&self, key: &str) -> bool {
+        self.hits.contains(key)
     }
 
     pub fn group_ok(&self, key: &str) -> bool {
         self.groups.contains(key)
     }
 
+    /// 命中的字段 key,给渲染层标 label 用.
+    pub fn hit_keys(&self) -> impl Iterator<Item = &String> {
+        self.hits.iter()
+    }
+
     /// 一个都没命中 —— UI 据此显示「没有匹配的字段」.
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty() && self.groups.is_empty()
+        self.hits.is_empty() && self.groups.is_empty()
     }
 }
 
@@ -193,7 +212,7 @@ mod tests {
     fn filter_keeps_matching_items_and_their_groups() {
         let s = schema_with_groups();
         let f = SearchFilter::build(&s, "端口").expect("非空查询应产生过滤");
-        assert!(!f.item_ok("theme"), "没命中的顶层字段要排除");
+        assert!(!f.item_hit("theme"), "没命中的顶层字段要排除");
         assert!(f.group_ok("net"), "组内有字段命中 → 整组保留");
         assert!(!f.group_ok("log"));
         assert!(!f.is_empty(), "有组命中就不算空");
@@ -203,8 +222,18 @@ mod tests {
     fn filter_matches_top_level_item_by_label() {
         let s = schema_with_groups();
         let f = SearchFilter::build(&s, "主题").unwrap();
-        assert!(f.item_ok("theme"));
+        assert!(f.item_hit("theme"));
         assert!(!f.is_empty());
+    }
+
+    /// 组内命中的字段要逐个记下来 —— 组保留之后 UI 靠这个给命中的 label
+    /// 加下划线,否则用户只看到「这一组里有东西」,看不出是哪个字段.
+    #[test]
+    fn filter_records_which_group_item_matched() {
+        let s = schema_with_groups();
+        let f = SearchFilter::build(&s, "端口").unwrap();
+        assert!(f.item_hit("port"), "组内命中的字段要记录");
+        assert!(!f.item_hit("host"), "同组没命中的字段不该被标记");
     }
 
     #[test]

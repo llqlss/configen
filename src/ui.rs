@@ -801,6 +801,36 @@ pub fn apply_size_to_style(style: &mut egui::Style, sz: f32) {
 /// 值不等于 `default` 时在末尾追加一个 `*` —— 长表单里"我改过哪些"是最常问的
 /// 问题,而右键「重置为默认」此前完全藏在右键里,没有任何视觉线索指向它.
 /// 标记与重置菜单共用 [`is_at_default`],不会出现"标了星号却点不出重置".
+/// 本帧搜索命中集合在 egui memory 里的 key.见 [`set_search_hits`].
+const SEARCH_HITS_KEY: &str = "configen_search_hits";
+
+/// 告诉渲染层这帧哪些字段命中了搜索词(`None` = 没在过滤).**每帧渲染前重设一次**,
+/// 不清就等于上一帧的命中一直亮着.
+///
+/// 走 memory 而不是加函数参数:命中信息要从 `form.rs` 穿过 `render_group` →
+/// `render_group_items` → `render_item` → `labelled_with_key` 四层,而那几层已经有
+/// 6~7 个参数 —— 只为给 label 加条下划线就再加一个,签名的噪声比收益大.
+/// egui 自己的 `Context::highlight_widget` 也是这么跨层传的(pass-local 状态).
+///
+/// 存 `Arc<HashSet>` 而不是 `HashSet`:读的那端每个字段都要问一次,存值会每字段
+/// clone 一遍整个集合,套一层 `Arc` 后读方只付一次原子自增.
+pub fn set_search_hits(ctx: &egui::Context, filter: Option<&crate::schema::SearchFilter>) {
+    let hits: std::sync::Arc<std::collections::HashSet<String>> = std::sync::Arc::new(
+        filter
+            .map(|f| f.hit_keys().cloned().collect())
+            .unwrap_or_default(),
+    );
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(SEARCH_HITS_KEY), hits));
+}
+
+/// 这个字段是否命中了本帧的搜索词.见 [`set_search_hits`].
+fn search_hit(ui: &Ui, item: &ConfigItem) -> bool {
+    type Hits = std::sync::Arc<std::collections::HashSet<String>>;
+    ui.ctx()
+        .data(|d| d.get_temp::<Hits>(egui::Id::new(SEARCH_HITS_KEY)))
+        .is_some_and(|hits| hits.contains(&item.key))
+}
+
 fn labelled_with_key(
     ui: &mut Ui,
     state: &AppState,
@@ -857,7 +887,7 @@ fn labelled_with_key(
         text
     };
 
-    let label_response: egui::Response = if has_prefix || has_suffix {
+    let mut label_response: egui::Response = if has_prefix || has_suffix {
         // 三段拼接:prefix / label / suffix,各段独立颜色/字号.
         // 用 ui.allocate_ui + 子 ui 直接操作避免嵌套闭包与外层 ui 的借用冲突.
         ui.horizontal(|ui| {
@@ -903,6 +933,18 @@ fn labelled_with_key(
             ui.label(text)
         }
     };
+
+    // 搜索命中 → 给 label 加下划线.
+    //
+    // `Response::highlight()` 对非交互 label 的效果**只有下划线**
+    // (`label.rs` 里 `let underline = if response.has_focus() || response.highlighted()`;
+    // 文字颜色走的是 `visuals.text_color()`,与 hovered 无关,不会变).
+    //
+    // 它写的是 next-pass 状态,本帧这条 label 早就画完了 —— 下划线下一帧才出现.
+    // 渲染循环每帧都重新调一次,所以稳态下一直亮着.
+    if search_hit(ui, item) {
+        label_response = label_response.highlight();
+    }
 
     let tip = match (item.tooltip_text(), modified) {
         (Some(t), true) => Some(format!("{t}\n(已修改:右键可重置为默认)")),

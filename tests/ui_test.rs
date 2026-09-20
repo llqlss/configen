@@ -3428,6 +3428,83 @@ fn painted_texts(out: &egui::FullOutput) -> Vec<String> {
     found
 }
 
+/// 含指定文字的那条 galley 是否带了装饰线。
+///
+/// `Response::highlight()` 作用在 `Label` 上就是这个效果(`label.rs`:
+/// `let underline = if response.has_focus() || response.highlighted()`),
+/// 而不是改文字颜色 —— 非交互 label 的颜色走 `visuals.text_color()`,
+/// 与 hovered 无关,只有下划线吃 `highlighted` 这个 flag.
+fn label_is_underlined(out: &egui::FullOutput, needle: &str) -> bool {
+    fn walk(shape: &egui::Shape, needle: &str, found: &mut bool) {
+        match shape {
+            egui::Shape::Text(t) => {
+                if t.galley.text().contains(needle) && t.underline != egui::Stroke::NONE {
+                    *found = true;
+                }
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, needle, found)),
+            _ => {}
+        }
+    }
+    let mut found = false;
+    for cs in &out.shapes {
+        walk(&cs.shape, needle, &mut found);
+    }
+    found
+}
+
+/// 搜索命中的字段,label 要带下划线.
+///
+/// 缺口背景:`SearchFilter` 的过滤粒度是「字段 + 整组」—— 组内任一字段命中就整组
+/// 照常渲染.于是搜 `port` 会把整个 `net` 组画出来,`host` 和 `port` 长得一模一样,
+/// 用户看不出是哪个命中的.
+///
+/// **要跑两帧**:`Response::highlight()` 写的是 `highlight_next_pass`
+/// (`context.rs`:`pass_state_mut(|fs| fs.highlight_next_pass.insert(id))`,而
+/// `read_response` 读的是 `prev_pass_state`),本帧的 label 早就画完了,下划线
+/// 下一帧才出现.真实渲染循环每帧都重新调一次,所以稳态下一直是亮的.
+#[test]
+fn search_hit_underlines_the_matching_label() {
+    let item = ConfigItem::new("host", "主机", ConfigType::String, json!("a.example.com"));
+    let schema = schema_with(vec![item.clone()], None);
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+
+    // 对照组:搜索词命中不了这个字段 → 两帧后仍不该有下划线.
+    let miss = configen::schema::SearchFilter::build(&schema, "端口").expect("该建出过滤");
+    configen::ui::set_search_hits(&ctx, Some(&miss));
+    let _ = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let miss_out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert!(
+        !label_is_underlined(&miss_out, "主机"),
+        "没命中的字段不该带下划线"
+    );
+
+    let hit = configen::schema::SearchFilter::build(&schema, "主机").expect("该建出过滤");
+    configen::ui::set_search_hits(&ctx, Some(&hit));
+    let _ = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let hit_out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert!(
+        label_is_underlined(&hit_out, "主机"),
+        "命中字段的 label 该带下划线"
+    );
+}
+
+/// 没在搜索时不能留下下划线 —— 集合是每帧重设的,不清就等于永远命中.
+#[test]
+fn no_search_leaves_labels_plain() {
+    let item = ConfigItem::new("host", "主机", ConfigType::String, json!("a.example.com"));
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+
+    configen::ui::set_search_hits(&ctx, None);
+    let _ = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert!(!label_is_underlined(&out, "主机"));
+}
+
 /// `integer` 字段的 slider 不能把值显示成 `8.0`。
 ///
 /// 声明为整数的字段显示小数,用户会怀疑自己是不是配错了类型。egui 的
