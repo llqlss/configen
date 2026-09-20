@@ -26,7 +26,8 @@ pub use manifest::{
     manifest_paths_from, save_manifest,
 };
 pub use output::{
-    OutputWriteError, read_output, render_output_json, write_output, write_output_from_cfg,
+    OutputWriteError, read_output, render_output, render_output_json, write_output,
+    write_output_from_cfg,
 };
 
 /// 值得弹窗打断用户的 parse 期告警种类.

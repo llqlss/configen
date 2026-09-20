@@ -2903,3 +2903,119 @@ fn render_output_json_expands_dotted_keys() {
     let v: serde_json::Value = serde_json::from_str(&rendered).unwrap();
     assert_eq!(v["server"]["host"], serde_json::json!("localhost"));
 }
+
+// ---------------------------------------------------------------------------
+// render_output —— 预览面板用的那条路
+// ---------------------------------------------------------------------------
+
+/// 预览渲染出来的东西必须和**真正落盘的字节**完全一致.
+///
+/// 这是预览面板全部的信用所在:用户会照着它核对字段名、点号 key 摊平后的层级、
+/// `option_values` 的映射结果.渲染若另写一套,它迟早与写盘漂移,而一个会说谎的
+/// 预览比没有预览更糟 —— 没有预览时用户至少知道自己没看到.
+///
+/// 所以这里不逐字抄期望值,而是「先真写一次,再拿渲染结果与之逐字节比」:
+/// 期望值从写盘那条路现取,漂移必然被抓.
+#[test]
+fn render_output_matches_what_write_output_puts_on_disk() {
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"server.host","label":"Host","type":"string","default":"127.0.0.1"},
+        {"key":"server.port","label":"Port","type":"integer","default":8080},
+        {"key":"debug","label":"Debug","type":"boolean","default":false}
+    ]}"#,
+    );
+
+    for (name, format) in [
+        ("out.json", OutputFormat::Json),
+        ("out.toml", OutputFormat::Toml),
+    ] {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join(name);
+        let mut state = AppState::from_schema(&schema);
+        state.set("server.port", serde_json::json!(9090));
+
+        // 先埋一份"用户在盘上已有的东西"再写:没有这一步,读不读已有文件渲染出来的
+        // 字节是一样的,这条测试就抓不到"预览忽略了盘上那份"这一类漂移.
+        if format == OutputFormat::Toml {
+            fs::write(
+                &path,
+                "# 用户手写的文件头\n\n[custom]\n# 自定义表里的注释\nkeep = 1\n",
+            )
+            .unwrap();
+        }
+        write_output(&path, &schema, &state, true, format).expect("写盘应成功");
+        let on_disk = fs::read_to_string(&path).unwrap();
+        let rendered =
+            configen::io::render_output(Some(&path), &schema, &state, format).expect("渲染应成功");
+        assert_eq!(
+            rendered, on_disk,
+            "{name}:预览渲染与实际落盘不一致 —— 预览面板显示的东西会骗人"
+        );
+    }
+}
+
+/// TOML 是 read-modify-write:预览必须把**用户手写的注释**也带上.
+///
+/// 这是最容易漂移的一处 —— 只序列化当前 state 的实现(比如直接 `toml::to_string`)
+/// 会扔掉已有文件里的东西,而盘上那份是带着的.用 JSON 那份做对照验不出来,所以单独钉.
+///
+/// 注意注释的两种位置**命运不同**(实测):文件头注释与 schema 不管的自定义表里的
+/// 注释会保留;而挂在**被改写的那一行**上面的注释会丢 —— `toml_edit` 的
+/// `Table::insert` 换掉整个 Item,连它的 decor 一起换.后者是写盘那条路自己的行为
+/// (不是预览的),预览只需如实跟随.
+#[test]
+fn render_output_toml_keeps_user_comments_like_the_real_writer() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("keep.toml");
+    // 文件头注释 + 一个 schema 不管的自定义表 —— 两者写盘后都该留着.
+    fs::write(
+        &path,
+        "# 这行注释不能被写没\n\n[custom]\n# 自定义表里的注释\nx = 1\n\n[server]\nport = 1\n",
+    )
+    .unwrap();
+
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"host","label":"Host","type":"string","default":"0.0.0.0"},
+        {"key":"server.port","label":"Port","type":"integer","default":8080}
+    ]}"#,
+    );
+    let state = AppState::from_schema(&schema);
+
+    let rendered =
+        configen::io::render_output(Some(&path), &schema, &state, OutputFormat::Toml).unwrap();
+    for keep in ["这行注释不能被写没", "# 自定义表里的注释"] {
+        assert!(
+            rendered.contains(keep),
+            "预览没带上「{keep}」,而盘上那份会带:\n{rendered}"
+        );
+    }
+    assert!(rendered.contains("x = 1"), "自定义表应留着:\n{rendered}");
+
+    // 再真写一次,两者仍逐字节相同 —— 这才是"预览不说谎"的判据.
+    write_output(&path, &schema, &state, true, OutputFormat::Toml).unwrap();
+    let on_disk = fs::read_to_string(&path).unwrap();
+    assert_eq!(rendered, on_disk, "预览与落盘不一致");
+}
+
+/// 预览**只读**:渲染 TOML 时会去读目标文件,但不能顺手把它改了.
+#[test]
+fn render_output_does_not_touch_the_target_file() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("untouched.toml");
+    let original = "# 用户的东西\nhost = \"1.1.1.1\"\n";
+    fs::write(&path, original).unwrap();
+
+    let schema = parse_schema(
+        r#"{"configs":[{"key":"host","label":"Host","type":"string","default":"0.0.0.0"}]}"#,
+    );
+    let state = AppState::from_schema(&schema);
+    let _ = configen::io::render_output(Some(&path), &schema, &state, OutputFormat::Toml);
+
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        original,
+        "看一眼预览就把用户的文件改了"
+    );
+}

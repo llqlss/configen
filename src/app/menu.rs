@@ -76,6 +76,17 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 ui.close();
             }
             ui.separator();
+            // 与下面那条同源:一个把生成结果拿走,一个把生成结果看一眼.
+            // 都放在 Edit 而不是 View —— View 管的是"表单怎么显示",这两条管的是"会写出什么".
+            let preview_label = if app.show_preview {
+                "关闭生成结果预览"
+            } else {
+                "预览生成结果"
+            };
+            if ui.button(preview_label).clicked() {
+                app.show_preview = !app.show_preview;
+                ui.close();
+            }
             if ui.button("复制当前配置 (JSON)").clicked() {
                 app.copy_config_json(ui.ctx());
                 ui.close();

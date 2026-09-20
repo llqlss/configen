@@ -219,6 +219,8 @@ pub struct ConfigApp {
     pub post_save_errors: std::collections::VecDeque<PostSaveError>,
     /// 错误历史窗口是否打开
     pub show_post_save_errors_window: bool,
+    /// 「生成结果预览」窗口是否打开
+    pub show_preview: bool,
     /// 关窗确认框是否开着.有「未应用的修改」时,关闭请求先退到这里.
     pub pending_close_confirm: bool,
     /// 用户已在关窗确认框里选了「丢弃并退出」.
@@ -461,6 +463,7 @@ mod manifest_ops;
 mod menu;
 mod modals;
 pub mod notifications;
+mod preview;
 pub mod repaint;
 mod schema_reload;
 mod session;
