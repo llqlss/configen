@@ -193,6 +193,11 @@ impl ConfigApp {
                 // 看不出来;而把 `take()` 挪到这儿会破坏开头注释里那条保证 ——
                 // 提前 return 的分支也要消费掉命令,否则它会漏到下一帧去弹开分组.
                 self.force_groups_open = Some(true);
+                // 只展开还不够:命中埋在展开后的一长串字段里时,用户仍然得自己往下翻.
+                // 交付点是 `ui::render_item_enabled`,**它自己要求那一刻字段确实命中**
+                // (`search_hit`)才消费 —— 所以这里不必再判一次"有没有查询词":
+                // 「只看已修改」下发的那次会一直没人认领,下一帧照样什么都不做.
+                crate::ui::arm_scroll_to_first_hit(ui.ctx());
             }
         }
 
@@ -692,6 +697,90 @@ mod tests {
         assert!(
             !shows(&after, "组内甲"),
             "搜索期间手动折叠的分组被下一帧又弹开了 —— 过滤条件并没有变"
+        );
+    }
+
+    /// 「命中埋在长分组深处」的 schema:分组默认折叠,组内 60 个字段,查询词
+    /// 只命中**最后一个**.
+    ///
+    /// 60 × 单行高度远超测试视口(400×300,见 [`input`]),命中的那条一定在视野
+    /// 之外 —— 不滚的话展开跟没展开一样,用户还是得自己往下翻.
+    /// `transition_ms = 0` 同 [`schema_with_collapsible_group`]:让展开同帧到位,
+    /// 否则要多等几帧才轮到"字段第一次被画出来".
+    fn schema_with_tall_group() -> crate::schema::ConfigSchema {
+        let items: Vec<String> = (0..60)
+            .map(|i| format!(r#"{{"key":"a{i}","label":"组内 {i}","type":"string","default":""}}"#))
+            .collect();
+        crate::schema::parse_schema(&format!(
+            r#"{{
+                "motion": {{ "transition_ms": 0 }},
+                "configs": [{{"key":"top","label":"顶层字段","type":"string","default":""}}],
+                "groups": [{{
+                    "key":"g","label":"长分组","collapsible":true,"default_open":false,
+                    "items":[{}]
+                }}]
+            }}"#,
+            items.join(",")
+        ))
+    }
+
+    /// **回归主线**:命中的字段在分组深处时,光展开还不够 —— 得把视野滚过去.
+    ///
+    /// 修之前:搜索把命中的分组展开了,但视图还停在组标题上方.命中的字段确实
+    /// 画出来了(所以 `shows` 那类断言全绿),只是在屏幕外 —— 用户看到的是一屏
+    /// 与查询词无关的组内字段,和"没搜到"仍然难分辨.搜索的**全部意义**就是
+    /// 免去"自己找",展开却不滚动等于只做了一半.
+    #[test]
+    fn searching_scrolls_the_first_hit_into_view() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_schema(schema_with_tall_group());
+        app.apply_theme(&ctx);
+        let (a_id, _, _) = run_frame(&mut app, &ctx);
+        assert_eq!(offset_of(&ctx, a_id), 0.0, "前提:起始停在顶部");
+
+        app.search_query = Some("组内 59".to_string());
+        // 第 1 帧只记快照 + 下发;第 2 帧分组才被 `force_groups_open` 展开,命中的
+        // 字段那一刻才第一次被画出来,滚动标记也在那一帧交付.之后 egui 按自己的
+        // 时长(默认 0.1~0.3 s)把偏移补间过去,所以要跑到它到位为止 ——
+        // 40 帧 ≈ 0.66 s(测试里 `predicted_dt` 恒为 1/60),足够走完最长的那档.
+        for _ in 0..40 {
+            run_frame(&mut app, &ctx);
+        }
+        let offset = offset_of(&ctx, a_id);
+        assert!(
+            offset > 500.0,
+            "命中的字段在第 60 行,视野却几乎没动(offset={offset}) —— 展开与滚动只做了一半"
+        );
+    }
+
+    /// 对照组:滚动标记是**一次性**的,不是每帧重申.
+    ///
+    /// 每帧重申实现更短,但那样用户在搜索期间根本滚不动 —— 手一松就被拽回命中
+    /// 那条.这条和 [`a_manual_collapse_during_a_search_sticks`] 是同一个约束的
+    /// 两面:展开状态归用户,滚动位置同样归用户.
+    #[test]
+    fn a_manual_scroll_during_a_search_sticks() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_schema(schema_with_tall_group());
+        app.apply_theme(&ctx);
+        let (a_id, _, _) = run_frame(&mut app, &ctx);
+
+        app.search_query = Some("组内 59".to_string());
+        for _ in 0..40 {
+            run_frame(&mut app, &ctx);
+        }
+        assert!(offset_of(&ctx, a_id) > 500.0, "前提:搜索确实把视野滚下去了");
+
+        // 用户自己滚回顶部.
+        let mut st = ScrollState::load(&ctx, a_id).expect("有滚动状态");
+        st.offset.y = 0.0;
+        st.store(&ctx, a_id);
+
+        run_frame(&mut app, &ctx);
+        assert_eq!(
+            offset_of(&ctx, a_id),
+            0.0,
+            "过滤条件没变,却把用户手动滚开的视野又拽了回去"
         );
     }
 
