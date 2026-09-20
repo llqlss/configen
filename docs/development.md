@@ -282,6 +282,37 @@ size[高] = desired_size[高] = 默认高度.max(内容高度)
 时都不经过 `ScrollArea`,而起作用的就是它 —— 拿空内容测,改不改都是绿的.用一条真实
 条目测,并断言窗口外框高度(内容的包围盒里没有那块空白,量它永远量不出来).
 
+## 无头验弹窗:两个现成手法
+
+弹窗要点击才出现,而这台机器上 macOS 辅助功能权限挡住了 CGEvent 注入 —— 但**无头测试
+里注入事件是通的**.这两件事容易混为一谈,所以记下来.
+
+**量窗口的外框 / 画面上的文字**用 `test_support::paint_two_frames`:
+
+```rust
+let (texts, rect) = paint_two_frames(|ctx| render_xxx_window(&mut app, ctx));
+```
+
+它跑**两帧**(`Window` 第一帧只量尺寸,一帧几乎什么都量不到),把文字交给
+`rendered_texts` / `shows`,外框用 `window_height_of(rect, "窗口名")` 换算成高度.
+要求窗口**居中锚定** —— 探针问的是"屏幕正中这块归哪个窗口",改了锚点就探不到了.
+
+**点某个按钮**用同一套事件注入(见 `tests/ui_test.rs` 的 `click_at`),关键是坐标不要
+写死:
+
+```rust
+let (_, _) = /* 先跑两帧 */;
+let at = center_of_label(&rendered_text_rects(&out.shapes), "清空").expect("没找到按钮");
+let btn = |pressed| egui::Event::PointerButton { pos: at, /* Primary */ pressed, .. };
+// PointerMoved + 按下 + 抬起,三件事在同一帧里
+```
+
+座位从**上一帧画出来的按钮文字外接矩形**取 —— 窗口宽度随文案变,写死的坐标下文案
+一改就点到别处去了,而那种失败表现为"测试红了但代码没改",很难查.
+
+该断言**状态变了**,不是"按钮画出来了":按钮画着、点了没反应,是这类代码最典型的
+坏法,而按文字断言完全看不出来(标签照样画着).
+
 ## 修改样式系统
 
 新增顶层样式字段(如 `spacing_scale` / `motion`)时,按以下 5 步走:
