@@ -5,6 +5,37 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-09-20
+
+> 本节继续扩字段类型(**MINOR**):新增 `key_value` / `combo`,并补上 `monospace` 与 `string_list` 的排序、路径选择。既有 schema 无需任何改动。
+
+### Added
+
+- **`type: "key_value"` 键值对** —— 一行一对 `[键] = [值] [删除]`,底部「+ 添加一项」。`default` 是 JSON 对象,键与值都必须是字符串。
+  - **编辑期间整批不合法时不提交**:内容留在输入框里,下方标红说明哪里不对。这条是必须的 —— 每敲一下都提交的话,把键从 `A` 改成 `B` 的中途(键被清空)会覆盖掉别的行。
+  - 缓冲里同时记一份「上次与 state 对齐的值」,用来区分「用户正在编辑」和「state 被外部改了」(撤销 / 重置 / schema 重载):后者覆盖缓冲,前者不覆盖。
+- **`type: "combo"` 可编辑下拉** —— 文本框 + 「候选」下拉。**候选只是建议**:`default` 可以不在 `options` 里,用户也能自己敲。没有 `options` 时退化成普通文本框,而不是像 `string_enum` 那样丢掉整项。一句话分工:要「只能选这些」用 `string_enum`,要「推荐这些但允许自己写」用 `combo`。
+- **`monospace: true`** —— 让 `string`(单行 / 多行)与 `string_list` 的每一行用等宽字体。只改字体,不改内容与落盘格式。
+- **`string_list` 上的 `path_kind` / `path_filter`** —— 表示「这个列表每一项都是路径」,每一行尾部多出一个「选择…」按钮,对话框实现与 `type: "path"` 完全共用。
+- **`string_list` 的上下排序** —— 行尾「↑」「↓」交换相邻行(首行的「↑」、末行的「↓」是禁用态),不使用拖拽状态机。
+
+### Changed
+
+- 路径选择队列从 `Vec<String>` 泛化为 `Vec<(String, Option<usize>)>`:行下标只有 `string_list` 会填。取值逻辑抽成 `path_pick_seed`,行下标越界时**丢弃这次请求而不是夹紧** —— 点击与处理之间列表可能已被改短,夹紧会改错行。
+- `--validate` 的类型门控表改成每个字段可归属多个类型(`path_kind` 既服务单值 `path` 也服务 `string_list`),并补上 `monospace`;`path_kind` 的值校验也从「仅 `type=path`」扩展到 `string_list`。
+
+### Fixed
+
+- **`string_list` 的「+ 添加一项」按钮不出现在界面上** —— `render_item` 的 body 是 left_to_right 布局(为了 `[label][控件]` 同行),在它下面连排多个兄弟控件会顺着同一行流出屏幕,egui 只是按 `clip_rect` 裁掉,不 panic 也不警告。现在整块包在一个 `ui.vertical` 里。
+- **`path` 控件的按钮会被挤出可视区域** —— `TextEdit` 的 `desired_width` 只受 `available_width` 截断,不会为后面还没排的按钮留位置;先排文本会把按钮推到 `max_rect` 之外,先用 `right_to_left` 把按钮推到行尾又会反过来把文本框挤没。现在统一显式扣掉按钮宽度。
+- `string_list` 的相邻行交换用 `checked_add_signed` 做边界检查而不是 `as usize` —— 后者在 `i=0` 且 `delta=-1` 时会绕成 `usize::MAX` 直接 panic 掉 UI 线程。
+
+### 测试
+
+- 新增 `assert_painted_inside_screen`:断言控件各部分真的被画出来且在屏幕内。上面两个 Fixed 都属于「不报错的失败」,普通状态断言抓不到。
+- 新增「缓冲型控件 + 撤销」一致性测试:`key_value` / `string_list` 的编辑缓冲在 state 被外部改动后必须同步,否则撤销后界面还挂着撤销前的内容。已验证把 `resync` 那几行注释掉后测试立刻失败。
+- 关键交互走两帧真实输入(注入指针 / 键盘事件),而不是只测状态机:`clicking_a_multi_enum_chip_adds_it` / `typing_into_a_key_field_*` / `combo_menu_pick_replaces_the_value` / `string_list_{up,down}_button_*`。
+
 ## [0.10.0] - 2026-09-20
 
 > 本节把字段类型从 5 种扩到 9 种(**MINOR**):新增 `color` / `path` / `multi_enum` / `string_list` 四种控件,外加 `string` 上的 `secret` 掩码输入。全部为新增能力,既有 schema 无需任何改动 —— 按 SemVer「新增向后兼容特性」定为 MINOR。
