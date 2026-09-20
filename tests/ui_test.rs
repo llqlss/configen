@@ -4744,3 +4744,28 @@ fn top_level_enabled_item_can_still_be_toggled() {
         "未锁定的控件应当能被点动 —— 否则上一条测试是点歪了导致的假绿"
     );
 }
+
+// =============================================================================
+// date 字段的可点提示
+// =============================================================================
+
+/// `type: "date"` 的按钮必须带一个「可以点开」的标记.
+///
+/// 背景:`DatePickerButton` 的日历 emoji 被我们关掉了(`show_icon(false)`)——
+/// 实测 `📆` 在 configen 的字体链里**没有字形**(内置字体与系统 CJK 都没有),
+/// 留着会画成豆腐块.但去掉之后按钮只剩一行灰底日期,与只读文本几乎无异,
+/// 用户看不出它能点.改用 `▼`:实测该字形存在,且与 `combo` / `string_enum`
+/// 的「可展开」语义一致.
+#[test]
+fn date_field_shows_a_clickable_marker() {
+    let item = make_date_item();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert!(
+        painted_texts(&out).iter().any(|t| t.contains('▼')),
+        "日期按钮必须带可点提示 ▼,否则用户看不出它能点开日历;实际画出的文字 = {:?}",
+        painted_texts(&out)
+    );
+}

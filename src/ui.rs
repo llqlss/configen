@@ -2109,6 +2109,19 @@ fn render_date(
                     Value::String(crate::schema::format_date(date)),
                 );
             }
+            // 可点提示.`DatePickerButton` 的日历 emoji 用不了 —— 实测 `📆` 在
+            // configen 的字体链里没有字形(内置字体与系统 CJK 都没有),开了会画成
+            // 豆腐块,所以那边留着 `show_icon(false)`.但去掉之后按钮只剩一行浅灰底
+            // 日期,与只读文本几乎无异.`▼` 实测有字形,且与 combo / string_enum 的
+            // 「可展开」语义一致.
+            let marker_size = ui
+                .style()
+                .text_styles
+                .get(&egui::TextStyle::Body)
+                .map_or(13.0, |f| f.size)
+                * 0.8;
+            let marker_color = ui.visuals().weak_text_color();
+            ui.label(RichText::new('▼').size(marker_size).color(marker_color));
             resp
         })
         .inner;

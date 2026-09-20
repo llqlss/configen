@@ -17,6 +17,15 @@
   代价是焦点在字段里时 `Cmd+Z` 只撤销该字段内的输入,要跨字段撤销得先点出输入框 ——
   这是 egui 应用的标准行为,也是唯一不会让两套历史错位的选择。
 
+- **日期字段看起来像只读文本,看不出能点开日历**。`DatePickerButton` 的日历 emoji
+  (`show_icon(true)`)被关掉了 —— 实测 `📆` 在 configen 的字体链里**没有字形**
+  (egui 内置字体与系统 CJK 都没有),开着会画成豆腐块。但去掉之后按钮只剩一行浅灰底
+  日期,与只读文本几乎无异。现在补一个 `▼` 提示:实测该字形存在(系统 CJK 有),
+  且与 `combo` / `string_enum` 的「可展开」语义一致。
+
+  查字体覆盖用的是 `FontsImpl::has_glyphs` 直接问渲染时的字体链,而不是肉眼猜 ——
+  headless 测试看不出豆腐块(galley 里仍是原文、宽度也非零),这个结论必须靠查字形表。
+
 - **顶层字段的 `disabled` 一直被忽略**。`disabled` 只在 group 内那条渲染路径
   (`ui.rs` 的 `render_group_items`)被检查,而顶层 `configs[]` 走的是 `app/form.rs`
   的另外三处 `render_item` 调用 —— 那里没人看这个标志。schema 作者给顶层字段写
