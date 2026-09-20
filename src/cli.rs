@@ -1085,7 +1085,69 @@ const TYPE_GATED_FIELDS: &[TypeGatedField] = &[
         "choices_style",
         &[ConfigType::StringEnum, ConfigType::MultiEnum],
     ),
+    // `min` / `max` / `step` 只被 `render_number` / `render_integer` 读(以及它们调用的
+    // slider / stepper helper)。写在 `string` 上作者以为限了长度,实际输入框一个字符
+    // 都不拦 —— 实测 `--validate` 对 `{"type":"string","min":1,"max":9}` 一个字不说。
+    (
+        |i| i.range_min().is_some(),
+        "min",
+        &[ConfigType::Number, ConfigType::Integer],
+    ),
+    (
+        |i| i.range_max().is_some(),
+        "max",
+        &[ConfigType::Number, ConfigType::Integer],
+    ),
+    (
+        |i| i.range_step().is_some(),
+        "step",
+        &[ConfigType::Number, ConfigType::Integer],
+    ),
+    // `multiline_rows` 只在 `render_string` 的**多行分支**里被读
+    // (`effective_multiline_rows` 的全部消费点就这一处)。写在 boolean 上等于没写。
+    (
+        |i| i.multiline_rows.is_some(),
+        "multiline_rows",
+        &[ConfigType::String],
+    ),
+    // `text_width` 有六个消费点:string / color(hex 输入框)/ path / string_list(每行)
+    // / combo / key_value(键那一列)。其余类型没有"输入框宽度"这个概念 —— 写在
+    // boolean 或 date 上不报的话,作者会以为宽度生效了。
+    (
+        |i| i.text_width.is_some(),
+        "text_width",
+        &[
+            ConfigType::String,
+            ConfigType::Color,
+            ConfigType::Path,
+            ConfigType::StringList,
+            ConfigType::Combo,
+            ConfigType::KeyValue,
+        ],
+    ),
+    // `placeholder` 同理,五个消费点:string / path / string_list / combo / key_value,
+    // 都是"把 hint_text 传给某个输入框"。数字框、勾选框、日期按钮都没有 hint 这个概念。
+    (
+        |i| i.placeholder.is_some(),
+        "placeholder",
+        &[
+            ConfigType::String,
+            ConfigType::Path,
+            ConfigType::StringList,
+            ConfigType::Combo,
+            ConfigType::KeyValue,
+        ],
+    ),
 ];
+
+/// [`TYPE_GATED_FIELDS`] 里那些字段的名字.
+///
+/// 给守卫测试用:`tests/cli_test.rs` 要求每个 `ConfigItem` 键要么在这张表里、要么在
+/// 测试自己那张「对**所有**类型都生效」的清单里 —— 新加字段时必须做个决定.
+/// 名字从表里现取,不另抄一份.
+pub fn type_gated_field_names() -> Vec<&'static str> {
+    TYPE_GATED_FIELDS.iter().map(|(_, name, _)| *name).collect()
+}
 
 /// [`ConfigType`] 在 schema 里写的字面量(与 `#[serde(rename_all = "snake_case")]` 一致).
 fn type_name(ty: ConfigType) -> &'static str {

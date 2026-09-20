@@ -65,6 +65,25 @@
   (输入框本身、`Cmd/Ctrl+F` 开条、菜单里勾「只看已修改」),挂在其中一条上就会有
   两条漏网。
 
+- **`--validate` 的类型门控漏了 6 个字段 —— 写在读不到它的类型上一个字都不说**。
+  那张表原本有 11 条门控(`alpha` / `secret` / `monospace` / `path_kind` /
+  `path_filter` / `option_values` / `options` / `format` / `number_widget` /
+  `bool_widget` / `choices_style` …),`min` / `max` / `step` / `multiline_rows` /
+  `text_width` / `placeholder` 却一直不在里面。
+
+  实测最坑的是长度限制:`{"type":"string","min":1,"max":9}` —— 作者以为限了长度,
+  实际输入框一个字符都不拦,`--validate` 也一个字不说。`min` / `max` / `step` 只被
+  `render_number` / `render_integer` 及其 slider / stepper helper 读;同理
+  `multiline_rows` 只被 `render_string` 的多行分支读,`text_width` 只在有输入框的
+  六条路径(string / color / path / string_list / combo / key_value)读,`placeholder`
+  只在其中五条(hex 框不挂 hint)。
+
+  根因与上面那条 group 误用清单同源:**一份要人工同步的清单,加字段时没有机制
+  提醒你补一条**。这里补的是双向守卫 —— `type_gated_field_names()` 导出名单,
+  测试拿它减 `ConfigItem` 的全部键,剩下的必须逐个出现在 `UNIVERSAL_ITEM_FIELDS`
+  (「所有类型都读」的 44 个)里。以后 `ConfigItem` 加字段,不归类就红,两条路
+  (门控 / 通用)必须选一条。
+
 ## [0.16.0] - 2026-09-21
 
 > 本节新增 `--validate` 的 manifest 校验与配置项 / 分组键名点名、View 菜单的缩放

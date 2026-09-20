@@ -171,6 +171,12 @@ configen --validate my-schema.json || exit 1
   前者只被数字/整数的渲染路径读,后者只被两个枚举控件的渲染路径读,`bool_widget` 只被
   布尔控件的渲染路径读.给 `string` 配 `"number_widget": "slider"` 之类是常见误解:
   界面照原样渲染,而作者以为生效了.
+- **`min` / `max` / `step` 写在非 `number` / `integer` 的类型上,`multiline_rows` 写在非
+  `string` 的类型上,`text_width` / `placeholder` 写在"没有输入框"的类型上** ——
+  这一组只被对应控件的渲染路径读.实测最坑的是 `{"type":"string","min":1,"max":9}`:
+  作者以为限了长度,实际 `--validate` 一个字不说、输入框一个字符都不拦.
+  `text_width` 只在 `string` / `color` / `path` / `string_list` / `combo` / `key_value`
+  六条路径被读,`placeholder` 只在其中五条(没有 `color` —— hex 框不挂 hint).
 - **actions 条目被丢弃**(空 label / 空命令)—— 按钮照常渲染,但永远不跑.
 - **越界的 `window` / `repaint_interval_ms`** —— 会被静默回退默认.`window` 的会逐字段
   点名是哪个、改成了什么.
@@ -667,7 +673,7 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 | `options` | string array | `string_enum` / `multi_enum` 必填 | 枚举候选项;`combo` 用它当**建议**(不校验),`string_list` / `key_value` 不需要。写在其余类型上会被 `--validate` 报出来 |
 | `option_values` | JSON object | 否 | `string_enum` 可选:label → 落盘值的映射表,keys 须与 `options` 严格相等;value 可为任意 JSON scalar。**只对 `string_enum` 生效** |
 | `size` / `color` | number / string | 否 | label 和控件字号 / 颜色 |
-| `text_width` / `multiline_rows` | number / integer | 否 | 编辑器宽度 / 多行行数(含义随类型变化,见下) |
+| `text_width` / `multiline_rows` | number / integer | 否 | 编辑器宽度 / 多行行数(含义随类型变化,见下)。`text_width` 只对有输入框的六种类型生效,`multiline_rows` 只对 `string` 的多行分支生效 |
 | `actions` | array | 否 | 字段旁的命令按钮列表,适用所有字段类型 |
 | 样式定制(详细见 [`docs/style-guide.md`](docs/style-guide.md)) ||||
 | `emphasis` / `accent` / `accent_width` | string / string / number | 否 | label 强调(`strong`/`normal`/`weak`)/ 左侧色条 + 宽度 |
@@ -682,8 +688,8 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 | `disabled_tooltip` | string | 否 | 灰显时 hover 显示的说明;缺省「此字段已锁定,不可编辑」,空串关闭 |
 | `group` | string | 否 | 引用顶层 `groups[]` 的归属 |
 | 范围 / 提示 / 校验 ||||
-| `min` / `max` / `step` | number / number / number | 否 | 数字字段 clamp 范围 + 步长 |
-| `placeholder` | string | 否 | string 字段灰色 hint_text(聚焦时消失) |
+| `min` / `max` / `step` | number / number / number | 否 | clamp 范围 + 步长。**只对 `number` / `integer` 生效** —— 给 `string` 配 `min` 不会限长度,输入框一个字符都不拦 |
+| `placeholder` | string | 否 | 灰色 hint_text(聚焦时消失)。**只对 `string` / `path` / `string_list` / `combo` / `key_value` 生效**(这五种类型才有输入框) |
 | `secret` | bool | 否 | `string` 字段渲染成掩码输入框 + 「显示 / 隐藏」切换(见下) |
 | `monospace` | bool | 否 | `string` / `string_list` 用等宽字体渲染(代码、路径、正则) |
 | `pattern` | string | 否 | string 字段的正则校验(**子串匹配**);不匹配时字段下方标红,只提示、不阻断保存 |
