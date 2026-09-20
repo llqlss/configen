@@ -22,6 +22,7 @@ use configen::io::load_manifest_from;
 use configen::schema::{ItemResolvedStyle, PresetKind};
 
 const STYLE_GUIDE: &str = include_str!("../docs/style-guide.md");
+const README: &str = include_str!("../README.md");
 const GALLERY: &str = include_str!("../examples/schema.style-gallery.toml");
 
 /// 除 `CHANGELOG.md` 外,所有面向用户的文档.版本号同步由 `make check-version-sync`
@@ -137,6 +138,86 @@ fn error_history_limit_in_docs_matches_the_code() {
 
 fn examples_dir() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("examples")
+}
+
+/// README 里三张「字段表」必须与 struct 对得上,两个方向都查.
+///
+/// 这三张表都是 struct 的**第二份拷贝**:`Manifest` 的顶层字段、`ManifestEntry` 的
+/// 条目字段、`UiConfig` 的字段.实测三张各漏一条 —— manifest 顶层少了 `font` / `ui`
+/// (工作区级覆盖从三个变成五个,而标题/正文/计数都还写着"这三个字段"),`ui` 少了
+/// `hide_tab_bar`(紧接着那句"5 个字段独立判断"跟着一起错).字段在代码里都好好的,
+/// 只有照着 README 写的人会扑空.
+///
+/// 判据与 §2.6 preset 表那条同源:**键名从 struct 现取**,不在这里抄第二遍.
+#[test]
+fn readme_field_tables_match_the_structs() {
+    let section = |start: &str, end: &str| -> String {
+        README
+            .split(start)
+            .nth(1)
+            .unwrap_or_else(|| panic!("README 里找不到 `{start}` —— 标题改名了,这条守卫已经失效"))
+            .split(end)
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    // `| \`字段\` | 类型 | …` 的第一列.表头(`| 字段 |`)与分隔行都不以 `| \`` 开头.
+    let table_keys = |body: &str| -> Vec<String> {
+        body.lines()
+            .filter_map(|l| l.strip_prefix("| `"))
+            .filter_map(|rest| rest.split('`').next())
+            .map(str::to_owned)
+            .collect()
+    };
+
+    let ui_keys: Vec<String> = serde_json::to_value(configen::schema::UiConfig::default())
+        .expect("UiConfig 必须能序列化")
+        .as_object()
+        .expect("UiConfig 序列化成 JSON object")
+        .keys()
+        .cloned()
+        .collect();
+
+    let cases: Vec<(&str, Vec<String>, Vec<String>)> = vec![
+        (
+            "manifest 顶层字段",
+            table_keys(&section("#### 顶层字段", "\n#### ")),
+            configen::schema::manifest_top_level_keys()
+                .into_iter()
+                .collect(),
+        ),
+        (
+            "manifest 条目字段",
+            table_keys(&section("#### `schemas[]` 条目字段", "\n#### ")),
+            configen::schema::manifest_entry_keys()
+                .into_iter()
+                .collect(),
+        ),
+        (
+            "ui 字段",
+            table_keys(&section("### `ui`", "\n### ")),
+            ui_keys,
+        ),
+    ];
+
+    for (label, documented, actual) in cases {
+        assert!(
+            !documented.is_empty(),
+            "{label} 一张表都没扫到 —— 表格排版变了,这条守卫已经失效"
+        );
+        for k in &actual {
+            assert!(
+                documented.contains(k),
+                "{label}:README 表里没有 `{k}` —— struct 有而文档没有,照着读的人会以为它不存在"
+            );
+        }
+        for k in &documented {
+            assert!(
+                actual.contains(k),
+                "{label}:README 列了 `{k}`,但 struct 里没有 —— 写上去也不生效"
+            );
+        }
+    }
 }
 
 /// 两份 manifest 示例必须解析成同一个 `Manifest`,并且它们引用的 schema 都得在.

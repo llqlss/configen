@@ -517,13 +517,82 @@ fn schema_top_level_keys() -> std::collections::BTreeSet<String> {
 
 /// `Manifest` 读、而 `ConfigSchema` 不读的顶层键名(判"这是不是 manifest"用).
 pub fn manifest_only_top_level_keys() -> std::collections::BTreeSet<String> {
-    let v = serde_json::to_value(Manifest::default()).expect("Manifest::default() 必须能序列化");
     let schema = schema_top_level_keys();
+    manifest_top_level_keys()
+        .into_iter()
+        .filter(|k| !schema.contains(k))
+        .collect()
+}
+
+/// `Manifest` **会读**的顶层键名(现取,理由同 [`schema_top_level_keys`]).
+pub fn manifest_top_level_keys() -> std::collections::BTreeSet<String> {
+    let v = serde_json::to_value(Manifest::default()).expect("Manifest::default() 必须能序列化");
     v.as_object()
         .expect("Manifest 序列化成 JSON object")
         .keys()
-        .filter(|k| !schema.contains(*k))
         .cloned()
+        .collect()
+}
+
+/// `ManifestEntry` **会读**的键名.
+///
+/// `ManifestEntry` 没实现 `Default`(`id` / `name` / `path` 都必填),所以这里造一个
+/// 空壳再序列化 —— 造的是**键名**,不是一个能用的 manifest 条目.与 schema 那边
+/// 同一个理由:手抄一份键名清单迟早会跟 struct 对不上.
+pub fn manifest_entry_keys() -> std::collections::BTreeSet<String> {
+    let entry = ManifestEntry {
+        id: String::new(),
+        name: String::new(),
+        path: std::path::PathBuf::new(),
+    };
+    let v = serde_json::to_value(entry).expect("ManifestEntry 必须能序列化");
+    v.as_object()
+        .expect("ManifestEntry 序列化成 JSON object")
+        .keys()
+        .cloned()
+        .collect()
+}
+
+/// 文档里 manifest 条目上写了、而 `ManifestEntry` 读都不会读的键:`(第几条, 键名)`.
+///
+/// `ManifestEntry` 同样没有 `deny_unknown_fields`,所以条目上多写一个键
+/// (`icon` 这种早年被删掉的字段)会被 serde 默默丢掉 —— manifest 照常加载,
+/// 界面上那一项少了个图标,谁也不会想到是 schema 文件里的哪一行没生效.
+pub fn unknown_manifest_entry_keys(
+    raw: &str,
+    format: crate::io::ConfigenFormat,
+) -> Vec<(usize, String)> {
+    let known = manifest_entry_keys();
+    let entries: Vec<Vec<String>> = match format {
+        crate::io::ConfigenFormat::Json => serde_json::from_str::<serde_json::Value>(raw)
+            .ok()
+            .and_then(|v| {
+                v.get("schemas").and_then(|s| s.as_array()).map(|arr| {
+                    arr.iter()
+                        .filter_map(|e| e.as_object().map(|o| o.keys().cloned().collect()))
+                        .collect()
+                })
+            })
+            .unwrap_or_default(),
+        crate::io::ConfigenFormat::Toml => toml::from_str::<toml::Value>(raw)
+            .ok()
+            .and_then(|v| {
+                v.get("schemas").and_then(|s| s.as_array()).map(|arr| {
+                    arr.iter()
+                        .filter_map(|e| e.as_table().map(|t| t.keys().cloned().collect()))
+                        .collect()
+                })
+            })
+            .unwrap_or_default(),
+    };
+    entries
+        .into_iter()
+        .enumerate()
+        .flat_map(|(i, keys)| {
+            keys.into_iter()
+                .filter(|k| !known.contains(k))
+                .map(move |k| (i, k))
+        })
         .collect()
 }
 
@@ -551,6 +620,19 @@ pub fn top_level_keys(raw: &str, format: crate::io::ConfigenFormat) -> Vec<Strin
 /// 那要逐层知道每个结构的字段集合,是另一件事.
 pub fn unknown_top_level_keys(raw: &str, format: crate::io::ConfigenFormat) -> Vec<String> {
     let known = schema_top_level_keys();
+    top_level_keys(raw, format)
+        .into_iter()
+        .filter(|k| !known.contains(k))
+        .collect()
+}
+
+/// 文档顶层写下、而 manifest **读都不会读**的键(判据与 [`unknown_top_level_keys`]
+/// 同源,只是把"schema 认得的键"换成"manifest 认得的键").
+pub fn unknown_manifest_top_level_keys(
+    raw: &str,
+    format: crate::io::ConfigenFormat,
+) -> Vec<String> {
+    let known = manifest_top_level_keys();
     top_level_keys(raw, format)
         .into_iter()
         .filter(|k| !known.contains(k))

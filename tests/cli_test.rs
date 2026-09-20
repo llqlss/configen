@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use configen::cli::{CliCommand, LintReport, StartupOptions, lint_schema, parse_args};
+use configen::cli::{CliCommand, LintReport, StartupOptions, lint_file, lint_schema, parse_args};
 use configen::schema::parse_schema_with_warnings;
 use tempfile::tempdir;
 
@@ -155,13 +155,14 @@ fn lint_rejects_documents_that_are_not_schemas() {
     }
 }
 
-/// 拿 manifest 去 `--validate` 是一句没有意义的命令 —— 现在会明说,而不是回答"通过".
+/// 走 `lint_file` 的 manifest 由 manifest 校验器接走;**必须绕过它直接调
+/// `lint_schema` 时**,manifest 会落到"顶层键一个都不会被读取"上 —— 那句话对这种情况
+/// 同样成立(schema 确实一个键都没读懂),所以那里不再单独写一条"这不是 schema".
 ///
-/// `~/configen/manifest.toml` 就是这种文件:`--validate` 打到它身上,修之前输出
-/// `OK` + 退出码 0,而校验器实际上一个字段都没看懂(manifest 的顶层键
-/// `schemas` / `version` / `lock_edits` 一个都不在 `ConfigSchema` 里).
+/// `~/configen/manifest.toml` 就是这种文件:修之前 `--validate` 打到它身上输出
+/// `OK` + 退出码 0,而校验器实际上一个字段都没看懂.
 #[test]
-fn lint_rejects_a_manifest_passed_as_a_schema() {
+fn lint_schema_called_directly_refuses_a_manifest() {
     let toml = "version = 1\nlock_edits = false\n[[schemas]]\nid = \"a\"\nname = \"A\"\npath = \"./nope.json\"\n";
     let json = r#"{"version":1,"schemas":[{"id":"a","name":"A","path":"./nope.json"}]}"#;
     for (name, r) in [
@@ -169,8 +170,8 @@ fn lint_rejects_a_manifest_passed_as_a_schema() {
         ("manifest.json", lint(json)),
     ] {
         assert!(
-            r.errors.iter().any(|e| e.contains("manifest")),
-            "{name} 是 manifest,`--validate` 该直说:errors={:?}",
+            r.errors.iter().any(|e| e.contains("一个都不会被读取")),
+            "{name} 的顶层键 schema 一个都不读,该报出来:errors={:?}",
             r.errors
         );
     }
@@ -183,6 +184,128 @@ fn lint_rejects_a_manifest_passed_as_a_schema() {
         "顶层键都是 schema 自己的,被当成 manifest 了:{:?}",
         shared.errors
     );
+    assert!(
+        !configen::schema::looks_like_manifest(
+            "title = \"T\"\n",
+            configen::io::ConfigenFormat::Toml
+        ),
+        "只写了个两边都有的 `title` 就被判成 manifest"
+    );
+}
+
+/// `--validate` 认**文件内容**,不认旗标:manifest 走 manifest 的检查.
+///
+/// 这条同时钉住相对路径的解析基准:`path = "./s.json"` 是相对 **manifest 所在目录**
+/// 而不是进程 CWD —— 判错的后果是干净的 manifest 被报成"指不到文件".
+#[test]
+fn lint_file_routes_manifests_to_the_manifest_linter() {
+    let dir = tempdir().unwrap();
+    let dir_path = dir.path();
+    std::fs::write(dir_path.join("s.json"), r#"{"configs":[]}"#).unwrap();
+    let manifest_path = dir_path.join("m.json");
+    std::fs::write(
+        &manifest_path,
+        r#"{"version":1,"schemas":[{"id":"a","name":"A","path":"./s.json"}]}"#,
+    )
+    .unwrap();
+
+    let raw = std::fs::read_to_string(&manifest_path).unwrap();
+    let r = lint_file(&raw, &manifest_path);
+    assert!(
+        r.errors.is_empty() && r.warnings.is_empty(),
+        "干净的 manifest 不该报任何东西:{:?} {:?}",
+        r.errors,
+        r.warnings
+    );
+
+    // 同一份内容走 schema 校验器 → 顶层键一个都不认识.两个入口的分工是结构性的.
+    assert!(!lint_schema(&raw, &manifest_path).errors.is_empty());
+}
+
+/// 条目上写了 `ManifestEntry` 没有的键 → serde 默默丢掉,谁也不会发现.
+///
+/// `icon` 是早年被删掉的字段,而它至今留在老 manifest 里(`~/configen/manifest.toml`
+/// 实测就有一份:第三个条目上写着 `icon = "./icons/toggle.svg"`).manifest 照常加载,
+/// 只是那一项少个图标 —— 出问题时没人会往 manifest 上想.
+#[test]
+fn lint_manifest_reports_entry_keys_nobody_reads() {
+    let toml = "version = 1\n[[schemas]]\nid = \"a\"\nname = \"A\"\npath = \"./a.json\"\nicon = \"./i.svg\"\n";
+    let r = lint_file(toml, Path::new("m.toml"));
+    assert!(
+        r.warnings.iter().any(|w| w.contains("schemas[0].icon")),
+        "条目上的 `icon` 没人读,该点名是第几个条目:{:?}",
+        r.warnings
+    );
+
+    // JSON 侧同一条;顺带钉住"第几条"报的是 raw 里的下标.
+    let json = r#"{"version":1,"schemas":[{"id":"a","name":"A","path":"./a.json"},{"id":"b","name":"B","path":"./b.json","icno":"typo"}]}"#;
+    let r = lint_file(json, Path::new("m.json"));
+    assert!(
+        r.warnings.iter().any(|w| w.contains("schemas[1].icno")),
+        "{:?}",
+        r.warnings
+    );
+}
+
+/// `path` 指不到文件 —— 只有校验器能在开窗口之前说,而且它报得出**解析后**的路径.
+#[test]
+fn lint_manifest_reports_a_path_that_points_at_nothing() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("m.toml");
+    let raw = "version = 1\n[[schemas]]\nid = \"gone\"\nname = \"Gone\"\npath = \"./nope.json\"\n";
+    let r = lint_file(raw, &path);
+    assert!(
+        r.errors
+            .iter()
+            .any(|e| e.contains("gone") && e.contains("nope.json")),
+        "指不到的 path 该报出条目 id 和路径:{:?}",
+        r.errors
+    );
+    assert!(
+        r.errors
+            .iter()
+            .any(|e| e.contains(&dir.path().display().to_string())),
+        "报的该是解析后的绝对路径(相对路径按 manifest 所在目录解析):{:?}",
+        r.errors
+    );
+}
+
+/// 版本不符与重复 id —— 两个都在运行时被处理(拒绝 / 改名),但作者拿不到汇总.
+#[test]
+fn lint_manifest_reports_version_mismatch_and_duplicate_ids() {
+    let r = lint_file(
+        "version = 99\n\n[[schemas]]\nid = \"a\"\nname = \"A\"\npath = \"./a.json\"\n\n[[schemas]]\nid = \"a\"\nname = \"A2\"\npath = \"./a.json\"\n",
+        Path::new("m.toml"),
+    );
+    assert!(
+        r.errors.iter().any(|e| e.contains("version = 99")),
+        "版本不符会让整个 manifest 被拒,该报 error:{:?}",
+        r.errors
+    );
+    assert!(
+        r.warnings.iter().any(|w| w.contains("id = \"a\"")),
+        "重复 id 会被改名,该报出来:{:?}",
+        r.warnings
+    );
+}
+
+/// 随仓库发出去的两份 manifest 示例,过 `--validate` 要**一点声音都没有**.
+///
+/// 这条是上一组的反向:`lint_manifest` 的每一条检查都有可能误报,而示例是仓库里
+/// 唯一一份"确定正确"的 manifest —— 它们开始冒警告,就说明判据抄错了.
+#[test]
+fn shipped_manifest_examples_pass_validate_cleanly() {
+    for name in ["manifest.example.toml", "manifest.example.json"] {
+        let path = Path::new("examples").join(name);
+        let raw = std::fs::read_to_string(&path).expect("示例文件读得到");
+        let r = lint_file(&raw, &path);
+        assert!(
+            r.errors.is_empty() && r.warnings.is_empty(),
+            "{name} 报出了东西:{:?} {:?}",
+            r.errors,
+            r.warnings
+        );
+    }
 }
 
 /// 顶层键拼错一部分 → 报 warning,**但后面的检查照跑**(文件其余部分还是好的).

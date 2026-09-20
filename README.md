@@ -127,13 +127,16 @@ configen --validate my-schema.json || exit 1
 它会报出运行时**会静默丢掉或改掉**的东西 —— 这些在 GUI 里都不会打扰你:
 
 - **传进来的文件根本不是 schema** —— 空文件(编辑器清空过 / 写了一半崩掉)、写着
-  别的工具配置的 TOML、`~/configen/manifest.toml` 这类 manifest,它们**全都能
-  「解析成功」**(`ConfigSchema` 每个字段都带 `#[serde(default)]`),然后一条检查都不
-  触发.修之前这几类一律报 `OK` + 退出码 0,其中空文件最危险:CI 一路绿灯,而 GUI 里
-  打开的是一份空表单.现在会直说「没有任何顶层键」/「这是 manifest 不是 schema」.
+  别的工具配置的 TOML,它们**全都能「解析成功」**(`ConfigSchema` 每个字段都带
+  `#[serde(default)]`),然后一条检查都不触发.修之前这几类一律报 `OK` + 退出码 0,
+  其中空文件最危险:CI 一路绿灯,而 GUI 里打开的是一份空表单.现在会直说
+  「没有任何顶层键」.
 - **顶层键拼错** —— `[widnow]` 这种:serde 对认不得的键默默忽略,整块都不生效.
   只拼错一部分报 warning(退出码仍 0,文件其余部分照常校验);整份文件一个能识别的
   键都没有则报 error.`section_order` 是解析产物、不进入 schema 文本,写了同样会被点名.
+- **manifest 的同类问题** —— `--validate` 传的是哪一份文件**由内容决定**:顶层出现
+  `version` / `schemas` / `lock_edits` 就当 manifest 校验,检查项见下面「多 Schema
+  管理」一节末尾.
 <!-- -->
 - **非法配置项** —— 加载时被直接丢弃,合法项继续加载,界面上看不出少了什么.
 - **配置路径冲突** —— 整个 schema 会回退内置默认.
@@ -214,6 +217,8 @@ configen --validate my-schema.json || exit 1
 | `title` | `string` | (无) | 工作区标题,所有 session 共用.优先级高于 schema.title,见下文 |
 | `theme` | `"light"` / `"dark"` / `"night"` | (无) | 全局 UI 主题,所有 session 共用.深色白名单为 `"dark"` / `"night"`,其他字符串一律浅色.优先级高于 schema.theme |
 | `repaint_interval_ms` | `u64` | (无) | 全局固定重绘心跳(毫秒),所有 session 共用.优先级高于 schema.repaint_interval_ms |
+| `font` | `object` | (无) | 工作区级字体覆盖,结构与 schema 的 `font` 相同(见「全局字体配置」一节).优先级高于 schema.font |
+| `ui` | `object` | (无) | 工作区级 UI 显隐覆盖,结构与 schema 的 `ui` 相同(见「`ui`」一节).优先级高于 schema.ui |
 
 #### `schemas[]` 条目字段
 
@@ -247,9 +252,9 @@ configen --validate my-schema.json || exit 1
 
 适用场景:运维同学把 manifest 作为"金科玉律"通过 Git / Ansible 推送到多台机器,普通用户不应该能从 UI 改坏它.默认 `false` → 老用户行为完全不变.
 
-#### `title` / `theme` / `repaint_interval_ms` — 工作区全局覆盖
+#### `title` / `theme` / `repaint_interval_ms` / `font` / `ui` — 工作区全局覆盖
 
-这三个字段在 manifest 顶层写出后,**所有**注册到 manifest 的 schema session 都共享同一份值,不需要每个 schema.json 重复写.优先级:**manifest > schema > default**.
+这五个字段在 manifest 顶层写出后,**所有**注册到 manifest 的 schema session 都共享同一份值,不需要每个 schema.json 重复写.优先级:**manifest > schema > default**.
 
 ```json
 {
@@ -263,8 +268,31 @@ configen --validate my-schema.json || exit 1
 - `title` — 所有 session 的窗口标题统一使用此值(`trim` 空串视为未设,自动回退)
 - `theme` — `"light"` 或 `"dark"` 或 `"night"`(深色白名单),认不到的关键字视作 `"light"`
 - `repaint_interval_ms` — 固定重绘心跳(毫秒),适合状态栏显示时钟 / 动画 / 轮询外部文件.范围 `[1, 3600000]`,越界值静默忽略
+- `font` — 工作区级字体配置,结构与 schema 的 `font` 相同
+- `ui` — 工作区级 UI 显隐开关,结构与 schema 的 `ui` 相同
+
+后三个(`theme` / `font` / `ui`)**整段接管**:manifest 里写了就以它为准,各 session
+的 schema 里写的那一段被整段忽略 —— 不是逐字段合并.
 
 没有 manifest 时(legacy 单 schema 模式),依然从单 schema 顶层 `title` / `theme` / `repaint_interval_ms` 字段读取 — 行为字节级一致,不破坏老用户.
+
+#### 用 `--validate` 检查 manifest
+
+```bash
+configen --validate ~/configen/manifest.toml || exit 1
+```
+
+`--validate` 传的是 schema 还是 manifest **由文件内容决定**(顶层出现 `version` /
+`schemas` / `lock_edits` 就当 manifest).检查项:
+
+- **顶层或条目上写了不存在的键** → warning.`ManifestEntry` 同样没有
+  `deny_unknown_fields`,写错的键被 serde 默默丢掉:早年被删掉的 `icon` 至今留在老
+  manifest 里,加载一切正常,只是那一项少个图标.报的是 `schemas[N].icon` 这种坐标.
+- **`path` 指不到文件** → error.运行时那一项会退回内置示例 schema 并弹窗,而
+  `--validate` 能提前说,并且**报出解析后的绝对路径** —— 相对路径按 manifest 所在目录
+  解析这件事,光看文件内容是看不出来的.
+- **`version` 不是当前格式版本** → error(启动时会拒绝整个 manifest).
+- **重复 `id`** → warning(启动时后出现的那个会被改名).
 
 ### 启动查找顺序
 
@@ -448,10 +476,15 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
 | `hide_output_path` | boolean | `false` | 隐藏中央面板顶部的 `output: <path>` 路径行 |
 | `hide_show_in_finder_button` | boolean | `false` | 隐藏中央面板顶部的 "Show in Finder" 按钮 |
 | `hide_menu_bar` | boolean | `false` | 隐藏整个顶部菜单栏(File / Edit / View).**快捷键仍然可用**(`Cmd+Z` 撤销、`Cmd+Shift+R` 重置全部、`Esc` 关闭弹窗等) |
+| `hide_tab_bar` | boolean | `false` | 隐藏顶部 tab 标签栏(仅 manifest 多 session 模式有效;legacy 模式本来就不渲染 tab bar) |
 
-5 个字段独立判断,可任意组合.典型用法:
+6 个字段独立判断,可任意组合.典型用法:
 - 制作"普通用户"版 schema:把 `hide_open_button` / `hide_schema_path` / `hide_output_path` / `hide_show_in_finder_button` 设为 `true`,只留表单 + 状态栏;
 - 制作"只读终端"版 schema:再加 `hide_menu_bar = true`,用户只能通过键盘和弹窗交互.
+
+同样的 `ui` 也可以写在 **manifest 顶层**,一次覆盖所有 session —— 优先级
+**manifest > schema**;冲突时整个 `ui` 段由 manifest 那份接管,不做逐字段合并(每个
+session 的 schema 里写的 `ui` 整段被忽略).见「多 Schema 管理」一节.
 
 ### `window`
 

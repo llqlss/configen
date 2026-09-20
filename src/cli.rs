@@ -14,11 +14,11 @@ use std::path::{Path, PathBuf};
 use crate::io::ConfigenFormat;
 use crate::schema::{
     ActionAlignKind, AlignKind, ChoicesStyle, ConfigItem, ConfigSchema, ConfigType,
-    DEFAULT_POST_SAVE_TIMEOUT_MS, DividerStyleKind, Emphasis, MAX_AUTO_SAVE_INTERVAL_MS,
-    MAX_POST_SAVE_TIMEOUT_MS, NumberFormat, NumberWidget, OutputConfig, OutputFormat, PathKind,
-    PostSaveConfig, PresetKind, ReloadPolicy, SaveMode, THEMES, WidthStrategy,
-    validate_action_book, validate_actions, validate_config_paths, validate_item, validate_output,
-    validate_post_save, validate_repaint_interval, validate_window,
+    DEFAULT_POST_SAVE_TIMEOUT_MS, DividerStyleKind, Emphasis, MANIFEST_VERSION,
+    MAX_AUTO_SAVE_INTERVAL_MS, MAX_POST_SAVE_TIMEOUT_MS, Manifest, NumberFormat, NumberWidget,
+    OutputConfig, OutputFormat, PathKind, PostSaveConfig, PresetKind, ReloadPolicy, SaveMode,
+    THEMES, WidthStrategy, validate_action_book, validate_actions, validate_config_paths,
+    validate_item, validate_output, validate_post_save, validate_repaint_interval, validate_window,
 };
 // `spacing` 没有 `pub use` 到 schema 顶层(其余子模块都有),所以只能走全路径.
 use crate::schema::spacing::SpacingScale;
@@ -481,6 +481,114 @@ pub struct LintReport {
     pub warnings: Vec<String>,
 }
 
+/// `--validate` 认文件类型,不认旗标:manifest 走 [`lint_manifest`],其余走 [`lint_schema`].
+///
+/// 判据与运行时**同一份**(`looks_like_manifest`):文件里出现 `Manifest` 读而
+/// `ConfigSchema` 不读的键(`version` / `schemas` / `lock_edits`)就当 manifest.
+/// 合成一个入口是有意的 —— `--validate` 的语义是"检查这个文件",用户手里拿的是哪一份
+/// 文件他自己清楚,没必要为此再记一个旗标.
+pub fn lint_file(raw: &str, path: &Path) -> LintReport {
+    if crate::schema::looks_like_manifest(raw, crate::io::detect_format(path)) {
+        lint_manifest(raw, path)
+    } else {
+        lint_schema(raw, path)
+    }
+}
+
+/// 校验一份 manifest 文本.**纯函数**:只读 `raw`,`path` 仅用于判格式与解析相对路径.
+///
+/// 与 schema 那边同一套道理,只是换了个文件类型:`Manifest` 的字段都带
+/// `#[serde(default)]`,`ManifestEntry` 也没有 `deny_unknown_fields`,所以**写错的键会被
+/// serde 默默丢掉**.早年被删掉的 `icon` 至今留在老 manifest 里(实测 `~/configen/manifest.toml`
+/// 就有一份)—— 加载一切正常,只是那一项少个图标,谁也不会往 manifest 上想.
+///
+/// 另一类只有这里查得了:`path` 指不到文件.运行时那条路是"这个 tab 打不开内容,
+/// 回退内置默认 schema 并弹窗",用户看得见 —— 但 `--validate` 能在他开窗口之前就说,
+/// 而且**它知道 manifest 在哪**,能把相对路径解析后的绝对路径一并打出来:相对路径按
+/// manifest 所在目录解析这件事,光看文件内容是看不出来的.
+pub fn lint_manifest(raw: &str, path: &Path) -> LintReport {
+    let mut report = LintReport::default();
+    let format = crate::io::detect_format(path);
+    let parsed: Result<Manifest, String> = match format {
+        ConfigenFormat::Toml => toml::from_str(raw).map_err(|e| e.to_string()),
+        ConfigenFormat::Json => serde_json::from_str(raw).map_err(|e| e.to_string()),
+    };
+    let manifest = match parsed {
+        Ok(m) => m,
+        Err(detail) => {
+            report.errors.push(format!("解析失败:{detail}"));
+            return report;
+        }
+    };
+
+    // 与 `lint_schema` 同款闸门:解析成功 ≠ 看懂了.`Manifest` 的字段全有默认值,
+    // 空文件 / 别人的 TOML 一样能"解析成功"。
+    let keys = crate::schema::top_level_keys(raw, format);
+    if keys.is_empty() {
+        report
+            .errors
+            .push("文件里没有任何顶层键 —— 空文件不是 manifest".to_string());
+        return report;
+    }
+    let unknown = crate::schema::unknown_manifest_top_level_keys(raw, format);
+    if !unknown.is_empty() {
+        if unknown.len() == keys.len() {
+            report.errors.push(format!(
+                "顶层键 {unknown:?} 一个都不会被读取 —— 这看着不像 manifest\
+                 (传错文件了?还是整块拼错了?)"
+            ));
+            return report;
+        }
+        report.warnings.push(format!(
+            "顶层键 {unknown:?} 不会被读取 —— 拼错的话这一整块都不生效"
+        ));
+    }
+
+    if manifest.version != MANIFEST_VERSION {
+        report.errors.push(format!(
+            "version = {} 不是当前格式版本 {};照这样写启动时会拒绝整个 manifest,回退单 schema 模式",
+            manifest.version, MANIFEST_VERSION
+        ));
+    }
+
+    // 条目上多写的键(`icon` 这种早年被删掉的字段).报 `schemas[N].key` —— 第几条
+    // 是 raw 里的下标,与用户数 manifest 的顺序一致.
+    for (i, key) in crate::schema::unknown_manifest_entry_keys(raw, format) {
+        report.warnings.push(format!(
+            "schemas[{i}].{key} 不会被读取 —— 这一项上没有这个字段"
+        ));
+    }
+
+    let mut seen: Vec<&str> = Vec::new();
+    for e in &manifest.schemas {
+        if seen.contains(&e.id.as_str()) {
+            report.warnings.push(format!(
+                "schemas 里有两个 id = {:?} —— 启动时后出现的那个会被改名(id 是 session 的键,不能重)",
+                e.id
+            ));
+        }
+        seen.push(&e.id);
+    }
+
+    let base = path.parent();
+    for e in &manifest.schemas {
+        let p = crate::schema::expand_tilde(&e.path);
+        let p = match base {
+            Some(dir) if p.is_relative() => dir.join(&p),
+            _ => p,
+        };
+        if !p.is_file() {
+            report.errors.push(format!(
+                "schemas[{}].path 指不到文件:{} —— 那一项会退回内置示例 schema",
+                e.id,
+                p.display()
+            ));
+        }
+    }
+
+    report
+}
+
 /// 解析 + 校验一份 schema 文本.纯函数,不碰文件系统.
 ///
 /// **为什么不直接用 `parse_schema_with_warnings`**:那条路径面向「让程序跑起来」,
@@ -516,11 +624,14 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
     // 「解析成功」≠「这是 schema」.`ConfigSchema` 每个字段都有 `#[serde(default)]`,
     // 于是**空文件 / 别人的 TOML / manifest / 顶层键全拼错的文档全都能解析成功**,
     // 然后下面每一条检查都不触发 —— 校验器对着一个自己完全没看懂的文件说 OK.
-    // 实测这几种在修之前全是 `OK` + 退出码 0,其中 manifest 就是 `~/configen/` 下
-    // 那个文件:`--validate manifest.toml` 是一句没有意义的命令,而它回答"通过".
+    // 实测这几种在修之前全是 `OK` + 退出码 0.
     //
     // 前两种情况在这里**就地结束**:文件都不是 schema 了,后面那些字段级检查报什么
     // 都是噪音.
+    //
+    // manifest 在 [`lint_file`] 那一层就被分走了 —— 那条命令能校验 manifest,不必
+    // 在这里只说一句"这不是 schema".绕过 `lint_file` 直接拿 manifest 调本函数时,
+    // 它会落到下面「顶层键一个都不会被读取」那条错误上,那句话对这种情况同样成立.
     let keys = crate::schema::top_level_keys(raw, format);
     if keys.is_empty() {
         report
@@ -528,19 +639,7 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
             .push("文件里没有任何顶层键 —— 空文件不是 schema".to_string());
         return report;
     }
-    if crate::schema::looks_like_manifest(raw, format) {
-        report.errors.push(format!(
-            "这是 manifest 不是 schema(出现了 {});\
-             `--validate` 校验的是 schema 文件,manifest 请改用 `--manifest` 启动检查",
-            crate::schema::manifest_only_top_level_keys()
-                .iter()
-                .filter(|k| keys.contains(k))
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(" / ")
-        ));
-        return report;
-    }
+
     let unknown_keys = crate::schema::unknown_top_level_keys(raw, format);
     if !unknown_keys.is_empty() {
         if unknown_keys.len() == keys.len() {
@@ -871,7 +970,7 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
 
 /// `--validate` 的 IO 层:读文件 → lint → 诊断打到 stderr.
 ///
-/// 退出码:0 通过 / 1 schema 非法 / 2 文件读不到.
+/// 退出码:0 通过 / 1 文件非法 / 2 文件读不到.
 /// (用法错误的 2 由 `main` 在 `parse_args` 失败时返回,与这里同码但语义不同 ——
 /// 两者都是「没法校验」,调用方只需判非 0.)
 pub fn run_validate(path: &Path) -> i32 {
@@ -884,7 +983,8 @@ pub fn run_validate(path: &Path) -> i32 {
             return 2;
         }
     };
-    let report = lint_schema(&raw, &path);
+    // schema 还是 manifest 由**内容**决定,与启动时的判据同源.
+    let report = lint_file(&raw, &path);
     for w in &report.warnings {
         eprintln!("warning: {w}");
     }

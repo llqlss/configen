@@ -14,8 +14,9 @@ fn print_help() {
     println!("      --schema <路径>   指定 schema 文件(JSON / TOML)");
     println!("      --manifest <路径> 指定 manifest 文件");
     println!("      --output <路径>   覆盖 schema 里写的 output 路径");
-    println!("      --validate <路径> 只校验 schema、不开窗口");
-    println!("                        退出码:0 通过 / 1 schema 非法 / 2 读不到文件");
+    println!("      --validate <路径> 只校验 schema / manifest 文件、不开窗口");
+    println!("                        传的是哪种由文件内容决定");
+    println!("                        退出码:0 通过 / 1 文件非法 / 2 读不到文件");
     println!();
     println!("环境变量:");
     println!("  CONFIGEN_SCHEMA    指定 schema.json 路径");

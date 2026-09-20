@@ -7,6 +7,23 @@
 
 ### Added
 
+- **`--validate` 现在也校验 manifest**。传进去的是 schema 还是 manifest **由文件内容
+  决定**(顶层出现 `version` / `schemas` / `lock_edits` 就当 manifest)—— 一个人的
+  两个配置文件共用一个入口,不必再记第二个旗标。上一版那句「这是 manifest 不是 schema」
+  说得没错,但它等于什么也没检查。
+
+  检查项:`ManifestEntry` 上写了没有的键(早年被删掉的 `icon` 至今留在老 manifest 里,
+  serde 默默丢掉,加载一切正常只是少个图标)、`path` 指不到文件(报**解析后的绝对
+  路径** —— 相对路径按 manifest 所在目录解析这件事,光看文件内容看不出来)、
+  `version` 不是当前格式版本、重复 `id`。
+
+  键名清单同样从 struct 现取(`Manifest::default()` 序列化 = 顶层键,`ManifestEntry`
+  空壳序列化 = 条目键),不手抄。
+
+  实测拿它扫 `~/configen/manifest.toml`,立刻报出两条:**第三个条目的 `icon` 没人读**、
+  **`schemas[schema_upload-…].path` 指不到文件**(那份 schema 已经不在磁盘上,那一项
+  会退回内置示例 schema)。
+
 - **View 菜单新增「放大 / 缩小 / 重置缩放」**。界面缩放一直是 egui 自带的
   (`Options::zoom_with_keyboard` 默认开着,`Cmd/Ctrl` + `+` / `-` / `0` 按下去就有
   反应)—— 但界面上**没有任何地方写着这件事**,小屏或视力受限的用户无从发现。
@@ -76,10 +93,10 @@
   对 CI 来说这是最坏的一种绿灯:流水线里那句 `configen --validate s.json || exit 1`
   永远不会拦下任何东西 —— 包括 schema 被清空成 0 字节的那种.
 
-  现在开头的闸门分三种处置:**空文件 / 整份文件一个能识别的键都没有 → error(退出码 1)**,
-  「这是 manifest 不是 schema」也直说(那份文件该用 `--manifest` 启动检查);
+  现在开头的闸门分三种处置:**空文件 / 整份文件一个能识别的键都没有 → error(退出码 1)**;
   **只拼错一部分 → warning(退出码仍 0,文件其余部分照常校验)** —— 那种属于「schema 里
-  有一块没生效」,与字符串枚举写错同类,不该让整份文件判死.
+  有一块没生效」,与字符串枚举写错同类,不该让整份文件判死.传进来的若是 manifest,
+  由 `--validate` 直接按 manifest 校验(见 `### Added`).
 
   合法键清单**从 `ConfigSchema` 自己序列化出来的键名现取**,不手抄:手抄一定会抄错 ——
   `section_order` 明明白白是 `ConfigSchema` 的 `pub` 字段,却是 `#[serde(skip)]` 的解析
@@ -88,6 +105,18 @@
 
   同一类软警告在解析路径上也补了一条 `info!`(与 `window.position` / `reload_policy`
   那两条并列):GUI 不跑 `--validate`,日志是它那边唯一的痕迹.
+
+- **README 的 manifest / `ui` 字段表各漏了一条**:`Manifest` 顶层的工作区级覆盖从三个
+  变成五个(`font` / `ui` 是后加的),而 README 里那句"这五个字段"当时还写着"这三个",
+  小节标题、正文和字段表三处一起停在三个;`ui` 表少了 `hide_tab_bar`,紧接着那句
+  "5 个字段独立判断"也跟着一起错。字段在代码里都好好的,只有照着 README 写的人会扑空
+  —— 包括那位自己 manifest 里写着 `[ui] hide_tab_bar` 的人。
+
+  新增的守卫 `readme_field_tables_match_the_structs` 把三张表一次管住(manifest 顶层 /
+  manifest 条目 / `ui`),**两个方向都查**:struct 有而表里没有(读者以为它不存在)、
+  表里有而 struct 没有(照着写不生效)。键名从 struct 现取,不在测试里抄第二遍 ——
+  与 §2.6 preset 表那条同源。三处变异(删 `hide_tab_bar` 行 / 删 `font` 行 /
+  加一行不存在的键)各自变红,前两处正是这次修掉的原文。
 
 - **post_save 日志目录只增不减,攒了 4228 份**:每条失败命令都会往
   `~/.configen/logs/post_save/` 写一份完整 stderr/stdout,而失败是**会反复发生**的
@@ -528,9 +557,25 @@
   要被点名;示例文件里用到的顶层键必须**一个都不算未知**(反向守卫:清单从 struct 现取,
   哪天序列化结果和反序列化接受的键名对不上,普通 schema 会成片变成"未知键").
 
-  六处变异验证:去掉空文件提前返回 / 去掉 manifest 识别 / 全未知也不报 error /
-  报完顶层键就收工 / 已知键里塞进 `section_order` / 已知键里漏掉 `output`,
+  五处变异验证:去掉空文件提前返回 / 全未知也不报 error / 报完顶层键就收工 /
+  已知键里塞进 `section_order` / 已知键里漏掉 `output`,对应那条各自变红.
+  (原先还有一处"去掉 manifest 识别"—— 那一段已经换成 `lint_file` 分派,见下.)
+
+- **`tests/cli_test.rs`**:manifest 那一组六条 —— `lint_schema` 被直接喂 manifest 时
+  落到"顶层键一个都不会被读取"上(不再单独写"这不是 schema",两句话说的是同一件事);
+  `lint_file` 按内容分派(干净的 manifest 零告警,同时钉住相对路径按 **manifest 所在
+  目录**解析);条目上的 `icon` / `icno` 被点名到 `schemas[N].键`;`path` 指不到文件;
+  `version` 不符与重复 `id`;随仓库发的两份 manifest 示例零告警(反向守卫:判据抄错的
+  话,最先炸的就是这两份"确定正确"的文件).
+
+  七处变异验证:去掉条目未知键检查 / 去掉 path 存在性检查 / 去掉版本检查 / 去掉重复 id
+  检查 / `lint_file` 全走 schema / 相对路径改成按 CWD 解析 / 条目键清单抄成 schema 的,
   对应那条各自变红.
+
+- **`tests/docs_sync_test.rs`** 新增 `readme_field_tables_match_the_structs` ——
+  README 的三张字段表(manifest 顶层 / manifest 条目 / `ui`)与 struct 双向比对,
+  键名从 struct 现取.三处变异(删 `hide_tab_bar` 行 / 删 `font` 行 / 加一行不存在的键)
+  各自变红,前两处正是这次修掉的原文.
 
 ### Removed
 
