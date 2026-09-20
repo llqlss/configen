@@ -1225,6 +1225,37 @@ fn item_action_colors(action: &crate::schema::ItemAction) -> [(&'static str, Opt
     ]
 }
 
+/// 一段文字和它**自己的**底色完全同色时点名.没有底色就无事可做.
+///
+/// 判据故意比 `ConfigItem` 那条轻:那边按 3:1 卡(`on` 参数),这边只卡"一模一样".
+/// 按钮与遮罩层是配色自由度最高的地方 —— `background = "#E69500"` 配白字是常见样式,
+/// 对橙底只有 2.2:1,拿 3:1 去量会满屏假警告.而"同一个颜色画在同一个颜色上"没有
+/// 任何设计理由,报出来零误报空间.
+///
+/// 半透明的底不参与:它最终是什么颜色取决于叠在什么上,不该拿它的 RGB 当底.
+fn push_same_color_warning(
+    out: &mut Vec<String>,
+    where_: &str,
+    text_field: &str,
+    text_raw: &str,
+    bg_field: &str,
+    bg_raw: &str,
+) {
+    let (Some(t), Some(b)) = (
+        crate::schema::parse_color_rgba(text_raw),
+        crate::schema::parse_color_rgba(bg_raw),
+    ) else {
+        // 解析不了的那一半已经有"不是合法颜色"那条告警了,这里不重复报.
+        return;
+    };
+    if b[3] == 255 && t[..3] == b[..3] {
+        out.push(format!(
+            "{where_}{text_field} = {text_raw:?} 与它自己的 {bg_field} = {bg_raw:?} 完全同色 —— \
+             这段文字不会显示出来"
+        ));
+    }
+}
+
 /// 颜色相关的全部告警.
 fn color_warnings(schema: &crate::schema::ConfigSchema) -> Vec<String> {
     let mut out = Vec::new();
@@ -1241,6 +1272,26 @@ fn color_warnings(schema: &crate::schema::ConfigSchema) -> Vec<String> {
             if let Some(raw) = raw {
                 push_color_warnings(&mut out, &where_, field, raw, false, None);
             }
+        }
+        // 按钮上的字画在按钮自己的底上;`blocking` 遮罩层上的字画在它自己的底上.
+        // 两对都得配起来看 —— 上面那张表是逐字段查的,字段之间的搭配它看不见.
+        if let (Some(fg), Some(bg)) = (
+            spec.button.color.as_deref(),
+            spec.button.background.as_deref(),
+        ) {
+            push_same_color_warning(&mut out, &where_, "color", fg, "background", bg);
+        }
+        if let Some(b) = spec.blocking.as_ref()
+            && let (Some(fg), Some(bg)) = (b.color.as_deref(), b.background.as_deref())
+        {
+            push_same_color_warning(
+                &mut out,
+                &where_,
+                "blocking.color",
+                fg,
+                "blocking.background",
+                bg,
+            );
         }
     }
 
@@ -1270,6 +1321,9 @@ fn color_warnings(schema: &crate::schema::ConfigSchema) -> Vec<String> {
                 if let Some(raw) = raw {
                     push_color_warnings(&mut out, &btn, field, raw, false, None);
                 }
+            }
+            if let (Some(fg), Some(bg)) = (action.color.as_deref(), action.background.as_deref()) {
+                push_same_color_warning(&mut out, &btn, "color", fg, "background", bg);
             }
         }
     }
