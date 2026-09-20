@@ -200,7 +200,10 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
                     "放大 / 缩小 / 重置界面缩放",
                 );
                 row(ui, "View → 只看已修改字段", "只留下值不等于 default 的字段");
-                row(ui, "Esc", "关闭此弹窗(或 schema / manifest 加载告警弹窗)");
+                // 预览与「复制配置」是同一件事的"看一眼"与"拿走",都从菜单进 ——
+                // 帮助弹窗是这些**没有快捷键的入口**唯一的说明面.
+                row(ui, "Edit → 预览生成结果", "不存盘就看这份配置会写成什么");
+                row(ui, "Esc", "关闭最上层弹窗(帮助 / 告警 / 生成结果预览)");
                 ui.add_space(4.0);
                 row(ui, "右键控件", "重置该字段为默认");
                 row(
@@ -532,6 +535,9 @@ mod tests {
     /// `Cmd+C` 是 v0.15.0 的头条功能,落地时漏了进这张表;缩放是 egui 自带、界面上
     /// 直到现在才有入口.这两条都属于"功能在、但没人告诉用户"的缺陷,而帮助弹窗是
     /// 快捷键唯一的说明面.
+    ///
+    /// **这是抽查,不是清单核对** —— "漏列一行"是没法机械检出的(没有哪份数据能告诉你
+    /// 该有几行).这里只钉住历史上真漏过的那几项,再加新行时同步补一条断言.
     #[test]
     fn help_window_lists_copy_and_zoom_shortcuts() {
         let ctx = egui::Context::default();
@@ -551,5 +557,9 @@ mod tests {
             "帮助里没有 Cmd+C:\n{joined}"
         );
         assert!(joined.contains("重置界面缩放"), "帮助里没有缩放:\n{joined}");
+        assert!(
+            joined.contains("预览生成结果"),
+            "帮助里没有生成结果预览 —— 菜单项没有快捷键,不列等于无从发现:\n{joined}"
+        );
     }
 }
