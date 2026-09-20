@@ -289,6 +289,16 @@ fn render_item_enabled(
     let content_rect = frame_response.rect;
     let is_hovered = frame_response.hovered();
 
+    // 搜索命中就把它滚进视野.渲染是自上而下的,所以**第一个走到这儿的命中**就是
+    // 文档里的第一条命中 —— 不用先在 form.rs 里按 section_order 算一遍"谁是第一",
+    // 也就不会出现两处顺序各算各的、算岔了滚到第二条上去.
+    //
+    // 顺序不能反:`search_hit` 只是读,`take_scroll_to_hit` 有副作用(取到即清),
+    // 先 take 的话,第一个**没命中**的字段就把标记吃掉了,后面真命中的反而滚不动.
+    if search_hit(ui, item) && take_scroll_to_hit(ui) {
+        frame_response.scroll_to_me(Some(egui::Align::Center));
+    }
+
     // ---- hover 进度(0 = 未 hover,1 = hover),由 motion.hover_ms + easing 决定
     // 是否走动画过渡.hover_ms = 0 时 animate_bool_with_time 瞬切(target 即进度),
     // 行为与历史完全一致(零回归).hover_ms > 0 时按 easing 缓动.
@@ -844,6 +854,34 @@ fn search_hit(ui: &Ui, item: &ConfigItem) -> bool {
     ui.ctx()
         .data(|d| d.get_temp::<Hits>(egui::Id::new(SEARCH_HITS_KEY)))
         .is_some_and(|hits| hits.contains(&item.key))
+}
+
+/// 「滚到第一条搜索命中」的待办标记在 egui memory 里的 key.见 [`arm_scroll_to_first_hit`].
+const SCROLL_TO_HIT_KEY: &str = "configen_scroll_to_first_hit";
+
+/// 让渲染层在下一次画到搜索命中时,把它滚进视野.**只在过滤条件变化的那一次调用**.
+///
+/// 走 memory 的理由与 [`set_search_hits`] 相同:滚动只能在**画完那一行、拿到它的
+/// `Response`** 之后下发,而那时离 `form.rs` 已经隔着 `render_group` →
+/// `render_group_items` 两层签名了.
+///
+/// **标记会留到被消费掉为止,不是一帧就失效**:命中的分组要等下一帧才被
+/// `force_groups_open` 展开(见 `app::form` 的注释),那一帧命中的字段才第一次
+/// 被画出来.只活一帧的话,「展开」和「滚动」永远差一步 —— 组展开了,视野还停在
+/// 组标题上方,用户照样得自己往下找.
+pub fn arm_scroll_to_first_hit(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(SCROLL_TO_HIT_KEY), true));
+}
+
+/// 取走滚动标记(取到即清).一次下发只滚一次 —— 否则用户搜索期间手动滚开,
+/// 下一帧又被拽回去.
+fn take_scroll_to_hit(ui: &Ui) -> bool {
+    let id = egui::Id::new(SCROLL_TO_HIT_KEY);
+    if !ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
+        return false;
+    }
+    ui.ctx().data_mut(|d| d.remove_temp::<bool>(id));
+    true
 }
 
 fn labelled_with_key(
