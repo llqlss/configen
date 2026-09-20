@@ -436,6 +436,19 @@
   development / CHANGELOG 的 `[Unreleased]` 段,唯独没回头看历史版本段.现已去掉死链,
   并注明各自并到了哪里.
 
+- **样式画廊第 13 组整组建在一个不存在的字段上**。三个 item 各写了一行
+  `border_sides = "all" / "bottom" / "none"`,而 `ConfigItem` 根本没有这个键 ——
+  serde 对认不得的键一律默默丢掉,三项全部退回 `preset = "card"` 的默认(四边都画),
+  渲染出来一模一样。组标题却写着「border_sides 3 种边框策略:All / Bottom / None」,
+  照抄的人只会以为是自己没看出差别。
+
+  它压根不是输入,是 `preset` **解析出来的结果**(`ItemResolvedStyle::border_sides`)。
+  改成用 preset 表达:card(四边)/ underlined(只画底边)/ flat(不画),并写明
+  `border_color` / `border_width` 仍可覆盖,但「画在哪几条边」由 preset 决定。
+
+  是同一轮新加的 item/group 键名检查回头扫仓库自己的示例时点出来的(见 `### Added`)。
+  示例是别人照着抄的模板,这种「照抄就白写」的字段必须在这一层拦住。
+
 > **为什么这条线索值得连着修几轮**:这些缺陷全是同一个形状 —— **同一份事实写在两处,
 > 改的时候只改了一处**.`preset` 的数量写了六遍(5 / 7 / 8 / 9 各一处)、
 > `window.position` 的取值注释和它下面那行代码打架、ADR 编号是章节位置的第二份拷贝、

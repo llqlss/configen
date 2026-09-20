@@ -709,21 +709,26 @@ step = 1
 number_widget = "stepper"
 
 # =============================================================================
-# 第 13 组:border_sides 3 种边框策略
+# 第 13 组:边框画在哪几条边 —— 由 preset 决定
 # =============================================================================
 #
-# `border_sides` 决定 1px 边框画在哪些边.配合 border_color / border_width 使用.
-#   * All   — 默认;四边都画
-#   * Bottom — 只画底边(常见于"分隔行"模式,模拟 list divider)
-#   * None  — 无边框(只有 background,适合纯背景提示)
+# **没有 `border_sides` 这个字段**.这一组原先在三个 item 上各写了一遍
+# `border_sides = "all" / "bottom" / "none"`,而 `ConfigItem` 里根本没有这个键 ——
+# serde 默默丢掉,三项渲染出来一模一样(`preset = "card"` 全画四边),照抄的人
+# 只会以为是自己没看出差别.
 #
-# 注意:`preset = "card"` 等内置 preset 已经预设了 border_sides = All;
-# 在 preset 之上覆盖 border_sides 可让"卡片"变成"下边线分隔条".
+# 它是 `preset` **解析出来的结果**(`ItemResolvedStyle::border_sides`),作者能选的
+# 是 preset:
+#   * card / bordered / outlined — 四边都画
+#   * underlined                — 只画底边(模拟 list divider)
+#   * flat / minimal / ghost / pill — 不画边框
+#
+# `border_color` / `border_width` 仍可照常覆盖;能不能覆盖"画在哪几条边",看 preset.
 
 [[groups]]
 key = "border_sides"
-label = "border_sides 3 种"
-description = "All / Bottom / None"
+label = "边框策略(由 preset 决定)"
+description = "四边 / 只画底边 / 不画"
 default_open = true
 collapsible = true
 preset = "minimal"
@@ -731,32 +736,29 @@ margin = [4, 4]
 
 [[groups.items]]
 key = "border.all"
-label = "All — 四边都画(默认)"
+label = "四边都画 — preset = \"card\""
 type = "boolean"
 default = true
 preset = "card"
-border_sides = "all"
 border_color = "#C8DCEC"
 border_width = 1.0
 
 [[groups.items]]
 key = "border.bottom"
-label = "Bottom — 只画底边"
+label = "只画底边 — preset = \"underlined\""
 type = "boolean"
 default = false
-preset = "card"
-border_sides = "bottom"
+preset = "underlined"
 border_color = "#E0E0E0"
-border_width = 1.0
 description = "模拟 list divider:多个字段堆叠时只画底边分隔."
 
 [[groups.items]]
 key = "border.none"
-label = "None — 无边框"
+label = "无边框 — preset = \"flat\""
 type = "boolean"
 default = false
+preset = "flat"
 background = "#F0F0F0"
-border_sides = "none"
 description = "无边框;只剩 background 作为视觉提示."
 
 # =============================================================================
