@@ -140,6 +140,12 @@ configen --validate my-schema.json || exit 1
   照常渲染,只是少了你写的东西.报出来的位置带着条目自己的 `key`,例如
   `configs[3] ("server_host").lable 不会被读取`;分组里的会带上两层下标
   (`groups[1].items[2] ("…")`).
+- **顶层表段内部的键名拼错** —— `[font]` / `[window]` / `[output]` / `[ui]` /
+  `[post_save]` / `[motion]` 六个段里写了各段 struct 没有的键(实测 `[font]` 里写
+  `faimly = "X"` 修之前拿到的是 `OK` + 退出码 0).报出来的位置就是用户在文件里看到的
+  那一行:`[font] 里的 faimly 不会被读取`.键集是**从 struct 自己现取的**,不是手抄
+  一份会过期的清单 —— `skip_serializing_if` 会让现取漏掉字段,那条由一条守卫测试
+  逐字段核对钉住.
 - **manifest 的同类问题** —— `--validate` 传的是哪一份文件**由内容决定**:顶层出现
   `version` / `schemas` / `lock_edits` 就当 manifest 校验,检查项见下面「多 Schema
   管理」一节末尾.

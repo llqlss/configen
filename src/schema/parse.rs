@@ -127,6 +127,11 @@ pub fn parse_schema_with_warnings(
     for (at, key) in unknown_item_and_group_keys(raw, format) {
         info!("schema 的 {at}.{key} 不会被读取 (path={source_path:?}); 这个字段名不被识别");
     }
+    // 再往下一层:`[font]` / `[window]` 这些**表段内部**的键名.与上一条同类,
+    // 只是坐标不同 —— 这一段此前是明确没管的(见 `unknown_top_level_keys` 的文档).
+    for (at, key) in unknown_section_keys(raw, format) {
+        info!("schema 的 {at} 里的 {key} 不会被读取 (path={source_path:?}); 这个字段名不被识别");
+    }
     // 同一类软警告:`window.position` 写了不认识的字符串.同样是"解析成功但用户写的
     // 东西没生效",同样只打日志,`--validate` 走同一个扫描函数报给作者.
     if let Some(bad) = find_unknown_window_position(raw, format) {
@@ -521,6 +526,92 @@ pub fn config_group_keys() -> std::collections::BTreeSet<String> {
     serialized_keys(ConfigGroup::default())
 }
 
+/// 一个 struct 的键名集合,从**全默认实例**上现取 —— `seed` 是构造那个实例的 JSON.
+///
+/// 不要求 `T: Default`:走的是"反序列化一个几乎空的 object",前提是字段都带
+/// `#[serde(default)]`.`OutputConfig` 的 `path` 是必填,所以它要一个 seed 把必填项
+/// 填上 —— 填什么**值**不影响键名,只要类型对.
+///
+/// **构造不出来就返回空集**,不 panic:这段代码在启动路径上(`parse_schema_with_warnings`
+/// 也会调).真有谁给这些 struct 加了个新的必填字段,该有的是测试变红 ——
+/// `tests/cli_test.rs` 的 `schema_section_keys_covers_every_table_section` 钉住这一点,
+/// 而不是用户开不了程序.
+fn default_instance_keys<T: serde::de::DeserializeOwned + serde::Serialize>(
+    seed: serde_json::Value,
+) -> std::collections::BTreeSet<String> {
+    serde_json::from_value::<T>(seed)
+        .map(serialized_keys)
+        .unwrap_or_default()
+}
+
+/// 顶层**表段**的键名清单:`(段名, 该段 struct 会读的键)`.
+///
+/// 键集全部现取,理由同 [`schema_top_level_keys`] —— 手抄的清单迟早跟 struct 对不上.
+/// 这几个 struct 同时挂在 `tests/cli_test.rs` 的
+/// `derived_key_sets_cover_every_deserializable_field` 上,谁给它们加了
+/// `skip_serializing_if`(现取会漏掉那个字段,写它的人反被报成未知键)会当场变红.
+///
+/// 不收 `actions`(键名是作者自取的,没有"已知集合"可言)与 `section_order`
+/// (解析产物,不是作者写的字段 —— 见 [`schema_top_level_keys`]).
+pub fn schema_section_keys() -> Vec<(&'static str, std::collections::BTreeSet<String>)> {
+    use serde_json::json;
+    vec![
+        ("window", default_instance_keys::<WindowConfig>(json!({}))),
+        // `path` 是必填(其余字段都有 `#[serde(default)]`),seed 里必须给它一个.
+        (
+            "output",
+            default_instance_keys::<OutputConfig>(json!({"path": ""})),
+        ),
+        ("font", default_instance_keys::<FontConfig>(json!({}))),
+        ("ui", default_instance_keys::<UiConfig>(json!({}))),
+        (
+            "post_save",
+            default_instance_keys::<PostSaveConfig>(json!({})),
+        ),
+        ("motion", default_instance_keys::<MotionConfig>(json!({}))),
+    ]
+}
+
+/// 顶层某个表段里写着、而对应的 struct **读都不会读**的键.
+///
+/// 与 [`unknown_top_level_keys`] 同一套道理,只是往里走了一层:`ConfigSchema` 自己的
+/// 字段全带 `#[serde(default)]`,这些子 struct 也没有 `deny_unknown_fields` ——
+/// 段里拼错一个键照样解析成功、照样启动,只是那一行等于没写.实测 `[font]` 里写
+/// `faimly = "X"` 拿到的仍是 `OK` + 退出码 0,而"键名拼错"按
+/// [`unknown_item_and_group_keys`] 的说法恰恰是作者最容易碰上的那一类.
+///
+/// 返回 `(位置, 键名)`,位置形如 `[font]` —— 与 `unknown_item_and_group_keys`
+/// 那套坐标不同(那边带条目自己的 key),因为这里就是一层平表.
+///
+/// **只到这一层**.再往下的表(`[window]` / `[motion]` 内部没有子表;
+/// `[post_save]` 的 commands 是数组不是表)不再递归:数组元素要另一套坐标,
+/// 而那几个 struct 是内部翻译用的,不是作者手写的面.
+pub fn unknown_section_keys(raw: &str, format: crate::io::ConfigenFormat) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (section, known) in schema_section_keys() {
+        for key in table_keys_at(raw, format, section) {
+            if !known.contains(&key) {
+                out.push((format!("[{section}]"), key));
+            }
+        }
+    }
+    out
+}
+
+/// 文档顶层 `section` 那一层的键名.该段不存在 / 不是表 / 整个文档解析不了 → 空.
+fn table_keys_at(raw: &str, format: crate::io::ConfigenFormat, section: &str) -> Vec<String> {
+    match format {
+        crate::io::ConfigenFormat::Json => serde_json::from_str::<serde_json::Value>(raw)
+            .ok()
+            .and_then(|v| Some(v.get(section)?.as_object()?.keys().cloned().collect()))
+            .unwrap_or_default(),
+        crate::io::ConfigenFormat::Toml => toml::from_str::<toml::Value>(raw)
+            .ok()
+            .and_then(|v| Some(v.get(section)?.as_table()?.keys().cloned().collect()))
+            .unwrap_or_default(),
+    }
+}
+
 /// `Manifest` 读、而 `ConfigSchema` 不读的顶层键名(判"这是不是 manifest"用).
 pub fn manifest_only_top_level_keys() -> std::collections::BTreeSet<String> {
     let schema = schema_top_level_keys();
@@ -742,9 +833,12 @@ pub fn top_level_keys(raw: &str, format: crate::io::ConfigenFormat) -> Vec<Strin
 /// 别人的 TOML、manifest、顶层键全拼错的文档全都能解析成功**,然后一条检查都不触发.
 /// serde 不认识某个键时不会说话,只有把文档的键和 schema 认得的键摆在一起才看得出来.
 ///
-/// **只管顶层这一层**.配置项 / 分组自己的键走 [`unknown_item_and_group_keys`];
-/// 再往下的窗口 / output / post_save 段内的键还没管(那要逐个 struct 取键集,
-/// 而且每加一处就多一处要跟着 `skip_serializing_if` 走神的地方).
+/// **只管顶层这一层**.往里三层的键各有各的收口:配置项 / 分组走
+/// [`unknown_item_and_group_keys`],顶层那六个**表段**(`[font]` / `[window]` /
+/// `[output]` / `[ui]` / `[post_save]` / `[motion]`)走 [`unknown_section_keys`].
+/// 那段"表段的键还没管"的说明在这里挂了很久,后来补上了 —— 每条未知键的扫描都
+/// 必须在**两层都覆盖**上,漏一层是静默的(`groups[].items` 就漏过一次,见
+/// `all_items_with_scope` 的说明).
 pub fn unknown_top_level_keys(raw: &str, format: crate::io::ConfigenFormat) -> Vec<String> {
     let known = schema_top_level_keys();
     top_level_keys(raw, format)

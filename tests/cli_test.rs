@@ -463,6 +463,36 @@ fn derived_key_sets_cover_every_deserializable_field() {
                 .collect(),
         ),
     ];
+    // 六个顶层**表段**的 struct 走同一份清单:它们的键集由 `schema_section_keys` 现取,
+    // 而现取的那个前提(不能有 `skip_serializing_if`)在这里被逐字段核对.
+    let sources = [
+        ("../src/schema/mod.rs", "WindowConfig"),
+        ("../src/schema/mod.rs", "PostSaveConfig"),
+        ("../src/schema/output.rs", "OutputConfig"),
+        ("../src/schema/output.rs", "UiConfig"),
+        ("../src/schema/font.rs", "FontConfig"),
+        ("../src/schema/motion.rs", "MotionConfig"),
+    ];
+    let cases = cases
+        .into_iter()
+        .chain(sources.into_iter().map(|(file, name)| {
+            let section = TABLE_SECTIONS
+                .iter()
+                .find(|(ty, _)| *ty == name)
+                .map(|(_, s)| *s)
+                .unwrap_or_else(|| panic!("`{name}` 没进 TABLE_SECTIONS"));
+            (
+                match file {
+                    "../src/schema/mod.rs" => include_str!("../src/schema/mod.rs"),
+                    "../src/schema/output.rs" => include_str!("../src/schema/output.rs"),
+                    "../src/schema/font.rs" => include_str!("../src/schema/font.rs"),
+                    "../src/schema/motion.rs" => include_str!("../src/schema/motion.rs"),
+                    other => panic!("`{other}` 不在这个 match 里"),
+                },
+                name,
+                section_keys(section),
+            )
+        }));
 
     for (src, name, derived) in cases {
         let (all, skipped) = struct_pub_fields(src, name);
@@ -491,6 +521,40 @@ fn derived_key_sets_cover_every_deserializable_field() {
             );
         }
     }
+}
+
+/// 顶层表段:`(struct 名, 段名)`.段名是它在 schema 文件里写成 `[xxx]` 的那个.
+///
+/// 不推导(`WindowConfig` → `window` 那种)—— 六行写清楚比一条转换规则好读,
+/// 而对应关系一旦错,下面 `section_keys` 的 panic 会当场说清是哪一对.
+const TABLE_SECTIONS: &[(&str, &str)] = &[
+    ("WindowConfig", "window"),
+    ("PostSaveConfig", "post_save"),
+    ("OutputConfig", "output"),
+    ("UiConfig", "ui"),
+    ("FontConfig", "font"),
+    ("MotionConfig", "motion"),
+];
+
+/// 顶层表段的键集,从 [`configen::schema::schema_section_keys`] 里按段名取.
+fn section_keys(section: &str) -> Vec<String> {
+    let sections = configen::schema::schema_section_keys();
+    let (_, keys) = sections
+        .iter()
+        .find(|(name, _)| *name == section)
+        .unwrap_or_else(|| {
+            panic!(
+                "`[{section}]` 不在 schema_section_keys 里 —— \
+                 要么这一段不再被检查,要么段名改了、两份清单已经脱节"
+            )
+        });
+    assert!(
+        !keys.is_empty(),
+        "`[{section}]` 的键集是空的 —— 十有八九是它的 struct 多了个必填字段、\
+         反序列化不出来了(见 `default_instance_keys` 的 seed);\
+         空集会让这一段的所有键名检查静默失效"
+    );
+    keys.iter().cloned().collect()
 }
 
 /// 从源码里抠出 `pub struct <name>` 的 `pub` 字段名,以及带 `#[serde(skip)]` 的那些.
@@ -2636,5 +2700,140 @@ fn lint_flags_action_when_pointing_at_a_missing_key() {
         !r.warnings.iter().any(|w| w.contains("第 1 条命令")),
         "合法的第 1 条被误报:{:?}",
         r.warnings
+    );
+}
+
+/// 顶层**表段内部**的键名拼错,此前谁都不说话 —— `unknown_top_level_keys` 的文档
+/// 里明写着"只管顶层这一层",再往下的窗口 / output / font 段没管.
+///
+/// 与条目键名是同一类问题:`ConfigSchema` 的子 struct 也没有 `deny_unknown_fields`,
+/// 段里写 `[font] faimly = "X"` 照样解析成功、照样启动,只是那一行等于没写.
+/// 实测修之前拿到的是 `OK` + 退出码 0.
+#[test]
+fn lint_reports_unknown_keys_inside_a_table_section() {
+    // (段名, 拼错的键, 一个该段**真的**有的键, TOML 写法, JSON 里要补的必填项)
+    //
+    // 最后一个字段是给 `output` 留的:它的 `path` **必填**,不填整份 schema 解析不过,
+    // 校验器在第一道闸门就返回了 —— 那样测到的是"文件不是 schema",不是"键名拼错了".
+    let cases: &[(&str, &str, &str, &str, &str)] = &[
+        ("font", "faimly", "family", r#"family = "Helvetica""#, ""),
+        ("window", "widht", "width", "width = 900", ""),
+        (
+            "output",
+            "pth",
+            "path",
+            r#"path = "/tmp/x.json""#,
+            r#","path":"/tmp/x.json""#,
+        ),
+        (
+            "ui",
+            "hide_menu_ba",
+            "hide_menu_bar",
+            "hide_menu_bar = true",
+            "",
+        ),
+        ("post_save", "commnads", "commands", "enabled = false", ""),
+        ("motion", "hover_msec", "hover_ms", "hover_ms = 100", ""),
+    ];
+    for (section, typo, good, good_line, json_required) in cases {
+        // 拼错的要报,报出段名(用户在文件里看到的就是 `[xxx]` 这一行).
+        let raw = format!(
+            "[{section}]\n{typo} = 1\n{good_line}\n\n[[configs]]\nkey = \"a\"\nlabel = \"A\"\ntype = \"string\"\ndefault = \"x\"\n"
+        );
+        let r = lint_toml(&raw);
+        assert!(
+            r.warnings
+                .iter()
+                .any(|w| w.contains(&format!("[{section}]")) && w.contains(typo)),
+            "[{section}] 里的 `{typo}` 没人读,却没被点名:{:?}",
+            r.warnings
+        );
+        // 同一段里**真的存在**的那个键不能跟着报 —— 否则用户看到的是"整段都是错的".
+        assert!(
+            !r.warnings.iter().any(|w| w.contains(&format!(" {good} "))),
+            "[{section}] 里的 `{good}` 是该段的正式字段,被误报:{:?}",
+            r.warnings
+        );
+
+        // JSON 侧同一条:两边各写一遍遍历,漏一边是静默的.
+        let json = format!(
+            r#"{{"{section}":{{"{typo}":1{json_required}}}, "configs":[{{"key":"a","label":"A","type":"string","default":"x"}}]}}"#
+        );
+        let r = lint(&json);
+        assert!(
+            r.warnings
+                .iter()
+                .any(|w| w.contains(&format!("[{section}]")) && w.contains(typo)),
+            "{section}.{typo}(JSON)没被点名:{:?}",
+            r.warnings
+        );
+    }
+}
+
+/// 对照:六个表段把**自己全部字段**写满时,一条警告都不该有.
+///
+/// 少了这条,一份"键集取错了"的实现(比如现取时漏了某个字段、或 seed 填错导致
+/// 整段键集为空)看起来也是绿的 —— 它会把每个正常字段都报成未知键,而上面那些
+/// 用例照样通过.
+#[test]
+fn lint_is_silent_for_every_field_of_every_table_section() {
+    let raw = "\
+[font]
+family = \"Helvetica\"
+style = \"italic\"
+weight = 700
+path = \"/tmp/f.ttf\"
+default_size = 14.0
+default_color = \"#7A7A7A\"
+face = \"Bold\"
+
+[window]
+width = 900
+height = 600
+min_width = 400
+min_height = 300
+resizable = true
+always_on_top = false
+position = \"center\"
+x = 10
+y = 20
+
+[output]
+path = \"/tmp/out.json\"
+create_parents = true
+save_mode = \"manual\"
+auto_save_interval_ms = 500
+reload_policy = \"none\"
+format = \"json\"
+
+[ui]
+hide_menu_bar = false
+hide_open_button = false
+hide_show_in_finder_button = false
+
+[post_save]
+enabled = false
+stop_on_error = true
+
+[motion]
+hover_ms = 100
+transition_ms = 200
+easing = \"ease_out\"
+
+[[configs]]
+key = \"a\"
+label = \"A\"
+type = \"string\"
+default = \"x\"
+";
+    let r = lint_toml(raw);
+    let noise: Vec<&String> = r
+        .warnings
+        .iter()
+        .filter(|w| w.contains("不会被读取"))
+        .collect();
+    assert!(
+        noise.is_empty(),
+        "把六个表段的字段写满却报了未知键 —— 键集取错了:{noise:?}"
     );
 }

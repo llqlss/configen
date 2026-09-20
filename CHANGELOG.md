@@ -67,6 +67,28 @@
   写在非 `boolean` 的类型上、或值拼错(`"swtich"`)都会被 `--validate` 点名,
   与 `number_widget` / `choices_style` 同一套门控。
 
+- **`--validate` 开始查顶层表段内部的键名**。`[font]` / `[window]` / `[output]` /
+  `[ui]` / `[post_save]` / `[motion]` 六个段里写了各段 struct 没有的键,此前
+  **谁都不说话** —— 实测 `[font]` 里写 `faimly = "X"` 拿到的是 `OK` + 退出码 0。
+  而 `unknown_top_level_keys` 的文档注释里一直写着"再往下的窗口 / output /
+  post_save 段内的键还没管",这个缺口挂了很久。
+
+  这几段 struct 都没有 `deny_unknown_fields`,`ConfigSchema` 自己的字段又全带
+  `#[serde(default)]`,于是拼错一个键照样解析成功、照样启动,只是那一行等于没写 ——
+  与条目键名(`lable` / `defualt`)是同一类问题,只是坐标不同(那边带条目自己的
+  `key`,这边就是 `[font]` 这一行)。
+
+  键集**从 struct 自己现取**,不手抄:`serde_json::from_value::<T>(json!({}))` 反序列化
+  出一个全默认实例,再序列化回去取键名。两个不显然的地方:
+
+  - `OutputConfig` 的 `path` 是**必填**,空 object 反序列化不出来 —— 它要一个 seed
+    把必填项填上。seed 哪天失效了(又加一个必填字段),`default_instance_keys` 返回
+    **空集**而不是 panic:这段代码在启动路径上,该有的是测试变红,不是用户开不了程序。
+  - `skip_serializing_if` 会让"现取"漏掉字段,而反序列化照样接受 —— 写了那个字段的人
+    反被报成未知键,这是最难受的一种误报。已有的守卫测试
+    `derived_key_sets_cover_every_deserializable_field` 把六个 struct 一并挂上,
+    逐字段核对,加了 `skip_serializing_if` 立刻变红(已用 `MotionConfig` 试过)。
+
 - **`--validate` 开始查 manifest 上的工作区级覆盖**。`manifest.theme` 与
   `manifest.repaint_interval_ms` 会**盖住每个 schema 自己的同名设置**,于是同一个
   错写在这两个位置的后果不一样 —— 写进 schema 只影响那一份,写进 manifest 影响全部,

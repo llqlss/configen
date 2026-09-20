@@ -693,6 +693,15 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
             .push(format!("{at}.{key} 不会被读取 —— 没有这个字段名"));
     }
 
+    // `[font]` / `[window]` 这些**表段内部**的键名.与上一条同一类问题,只是坐标
+    // 不同 —— 此前这里是个明确的缺口(见 `unknown_top_level_keys` 的文档),
+    // 实测 `[font]` 里写 `faimly = "X"` 拿到的还是 `OK` + 退出码 0.
+    for (at, key) in crate::schema::unknown_section_keys(raw, format) {
+        report
+            .warnings
+            .push(format!("{at} 里的 {key} 不会被读取 —— 没有这个字段名"));
+    }
+
     // 逐项检查统一走这一条循环.**不要再写第二个只跑 `schema.configs` 的循环** ——
     // 历史上 clamp 和 action 丢弃各自只跑了顶层,同一份字段定义放进 `groups[].items`
     // 就换了个行为,而校验器一声不吭.收成一个迭代器之后,"两层都覆盖"是结构性的.
