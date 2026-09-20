@@ -459,6 +459,9 @@ mod sidebar;
 mod status_bar;
 mod tab_bar;
 mod tabs;
+/// 单元测试专用工具,不进产物.
+#[cfg(test)]
+mod test_support;
 mod viewport;
 mod watcher_dispatch;
 
@@ -488,8 +491,34 @@ mod tests {
         app.open_tabs.insert(id.to_string());
     }
 
-    /// `motion.transition_ms` 必须真的落到 `Style::animation_time` 上.
+    /// 界面缩放不该被 `apply_theme` 吃掉.
     ///
+    /// View 菜单现在把缩放摆到了明面上(`zoom_menu_buttons`),键盘路径 `Cmd/Ctrl` +
+    /// `+` / `-` / `0` 是 egui 自带的.这两条都要求缩放值能活过主题刷新 ——
+    /// `apply_theme` 用 `all_styles_mut` 改 `animation_time`,最容易顺手把别的
+    /// ctx 级状态也一起重置了.
+    #[test]
+    fn apply_theme_does_not_reset_zoom() {
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        install_session(&mut app, LEGACY_SCHEMA_ID, Some(250));
+        app.active = Some(LEGACY_SCHEMA_ID.to_string());
+        app.theme_applied = false;
+
+        egui::gui_zoom::zoom_in(&ctx);
+        // `set_zoom_factor` 是下一帧才落到 `zoom_factor` 上的(egui 的语义),
+        // 所以要先推一帧再读.
+        let _ = ctx.run_ui(egui::RawInput::default(), |_| {});
+        let zoomed = ctx.zoom_factor();
+        assert!(zoomed > 1.0, "前提:缩放确实生效了,实际 {zoomed}");
+
+        app.theme_applied = false;
+        app.apply_theme(&ctx);
+        let _ = ctx.run_ui(egui::RawInput::default(), |_| {});
+        assert_eq!(ctx.zoom_factor(), zoomed, "apply_theme 不该动界面缩放");
+    }
+
+    /// `motion.transition_ms` 必须真的落到 `Style::animation_time` 上.    ///
     /// 这条字段从 v0.2.0 起就在 schema 里、文档里也写着,但渲染层**从没读过** ——
     /// 写了等于没写.这个测试是它「不再是个哑字段」的证据.
     #[test]

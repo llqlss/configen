@@ -90,32 +90,115 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 ui.close();
             }
         });
-        ui.menu_button("View", |ui| {
-            // 勾选态而不是普通按钮:这是「当前是否在过滤」的开关,用户需要一眼看出状态.
-            if ui
-                .checkbox(&mut app.only_modified, "只看已修改字段")
-                .changed()
-            {
-                // 打开过滤时必须把过滤条一并显示出来 —— 它是关掉这个过滤的唯一入口,
-                // 字段凭空消失而界面上没有任何提示是最糟的状态.
-                if app.only_modified && app.search_query.is_none() {
-                    app.search_query = Some(String::new());
-                }
-                ui.close();
-            }
-            if ui.button("展开全部分组").clicked() {
-                app.force_groups_open = Some(true);
-                ui.close();
-            }
-            if ui.button("折叠全部分组").clicked() {
-                app.force_groups_open = Some(false);
-                ui.close();
-            }
-            ui.separator();
-            if ui.button("帮助").clicked() {
-                app.show_help = !app.show_help;
-                ui.close();
-            }
-        });
+        ui.menu_button("View", |ui| view_menu_contents(app, ui));
     });
+}
+
+/// View 子菜单的内容.
+///
+/// 从 `menu_button` 的闭包里抽出来,是为了让它**可被渲染测试直接调用** ——
+/// 菜单内容要点击才展开,而点击注入在这台机器上被辅助功能权限挡住(macOS),
+/// 内联在闭包里就等于这部分没有任何无头验证的手段.
+fn view_menu_contents(app: &mut ConfigApp, ui: &mut egui::Ui) {
+    // 勾选态而不是普通按钮:这是「当前是否在过滤」的开关,用户需要一眼看出状态.
+    if ui
+        .checkbox(&mut app.only_modified, "只看已修改字段")
+        .changed()
+    {
+        // 打开过滤时必须把过滤条一并显示出来 —— 它是关掉这个过滤的唯一入口,
+        // 字段凭空消失而界面上没有任何提示是最糟的状态.
+        if app.only_modified && app.search_query.is_none() {
+            app.search_query = Some(String::new());
+        }
+        ui.close();
+    }
+    if ui.button("展开全部分组").clicked() {
+        app.force_groups_open = Some(true);
+        ui.close();
+    }
+    if ui.button("折叠全部分组").clicked() {
+        app.force_groups_open = Some(false);
+        ui.close();
+    }
+    ui.separator();
+    zoom_menu_buttons(ui);
+    ui.separator();
+    if ui.button("帮助").clicked() {
+        app.show_help = !app.show_help;
+        ui.close();
+    }
+}
+
+/// View 菜单里的缩放三项.
+///
+/// 键盘路径(`Cmd/Ctrl` + `+` / `-` / `0`)是 egui 自带的,`Options::zoom_with_keyboard`
+/// 默认就开着 —— 也就是说这个能力**一直存在,只是界面上没有任何入口**,小屏或视力
+/// 受限的用户无从发现.
+///
+/// 动作直接调 [`egui::gui_zoom::zoom_in`] / [`egui::gui_zoom::zoom_out`],不自己写
+/// `zoom_factor + 0.1`:增量、钳制范围(0.2~5.0)、保留一位小数这些规则 egui 里只有
+/// 一份实现,自己抄一遍就会出现「菜单点两下 ≠ 键盘按两下」这种只在边界上暴露的漂移.
+///
+/// 快捷键提示从 [`egui::gui_zoom::kb_shortcuts`] 取,同样是"显示的就是实际绑定的那个".
+/// `zoom_with_keyboard` 若被关掉,提示就不再画 —— 标着一个按了没反应的快捷键比不标更糟.
+fn zoom_menu_buttons(ui: &mut egui::Ui) {
+    use egui::gui_zoom::{kb_shortcuts, zoom_in, zoom_out};
+    let ctx = ui.ctx().clone();
+    let show_shortcut = ctx.options(|o| o.zoom_with_keyboard);
+    let button = |ui: &mut egui::Ui, label: &str, sc: &egui::KeyboardShortcut| {
+        let btn = egui::Button::new(label);
+        let btn = if show_shortcut {
+            btn.shortcut_text(ctx.format_shortcut(sc))
+        } else {
+            btn
+        };
+        ui.add(btn).clicked()
+    };
+    if button(ui, "放大", &kb_shortcuts::ZOOM_IN) {
+        zoom_in(&ctx);
+        ui.close();
+    }
+    if button(ui, "缩小", &kb_shortcuts::ZOOM_OUT) {
+        zoom_out(&ctx);
+        ui.close();
+    }
+    if button(ui, "重置缩放", &kb_shortcuts::ZOOM_RESET) {
+        ctx.set_zoom_factor(1.0);
+        ui.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::test_support::rendered_texts;
+
+    /// View 子菜单里那几项**真的画出来了**.
+    ///
+    /// 菜单内容要点击才展开,而点击注入被 macOS 辅助功能权限挡住,所以这部分只能靠
+    /// 直接渲染子菜单内容来验 —— 这正是把 `view_menu_contents` 从闭包里抽出来的原因.
+    /// 抽出来之前,"菜单项名字写错 / 某项根本没 add" 这类问题是没有任何无头手段能发现的.
+    #[test]
+    fn view_menu_contents_render_their_labels() {
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            view_menu_contents(&mut app, ui);
+        });
+        let joined = rendered_texts(&out.shapes).join("\n");
+        for label in [
+            "只看已修改字段",
+            "展开全部分组",
+            "折叠全部分组",
+            "放大",
+            "缩小",
+            "重置缩放",
+            "帮助",
+        ] {
+            assert!(
+                joined.contains(label),
+                "View 菜单里没有「{label}」:\n{joined}"
+            );
+        }
+    }
 }

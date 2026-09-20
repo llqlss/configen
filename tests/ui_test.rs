@@ -1040,6 +1040,11 @@ fn render_item_with_actions_does_not_break_state() {
 
 const MENU_SOURCE: &str = include_str!("../src/app/menu.rs");
 
+/// 帮助弹窗的源码.它是快捷键对外**唯一**的说明面,所以"列没列"这件事值得钉住 ——
+/// 无头渲染测得出那张窗口里的文字,但弹窗要 `show_help=true` 才渲染,而列漏了
+/// 某一行恰恰是最容易发生、也最难被截图验收发现的.
+const HELP_SOURCE: &str = include_str!("../src/app/modals.rs");
+
 #[test]
 fn file_menu_no_longer_renders_add_schema_button() {
     assert!(
@@ -1064,6 +1069,48 @@ fn view_menu_requests_expand_and_collapse_all() {
     assert!(
         MENU_SOURCE.contains("app.force_groups_open = Some(false)"),
         "View 菜单缺少「折叠全部分组」"
+    );
+}
+
+/// View 菜单要给出缩放入口.
+///
+/// 缩放能力一直是 egui 自带的(`Options::zoom_with_keyboard` 默认开),`Cmd/Ctrl` +
+/// `+` / `-` / `0` 按下去就有反应 —— 但界面上没有任何地方写着这件事,小屏或视力受限的
+/// 用户无从发现.菜单项是那个"写在明面上"的入口.
+///
+/// 同样钉不住点击(辅助功能权限),所以钉住"用的是 egui 自己的缩放函数"这一条 ——
+/// 那正是不会出现「菜单点两下 ≠ 键盘按两下」的原因.
+#[test]
+fn view_menu_exposes_zoom() {
+    for needle in [
+        "zoom_in(&ctx)",
+        "zoom_out(&ctx)",
+        "set_zoom_factor(1.0)",
+        "kb_shortcuts::ZOOM_IN",
+    ] {
+        assert!(
+            MENU_SOURCE.contains(needle),
+            "View 菜单的缩放项缺少 {needle}"
+        );
+    }
+    assert!(
+        MENU_SOURCE.contains("zoom_with_keyboard"),
+        "快捷键提示要先看 zoom_with_keyboard —— 标一个按了没反应的快捷键比不标更糟"
+    );
+}
+
+/// 帮助弹窗是快捷键**唯一**的发现入口,列在那里才叫"有这个功能".
+///
+/// 回归的是 `Cmd+C` 复制整份配置:v0.15.0 的头条功能,落地时忘了进这张表.
+#[test]
+fn help_lists_copy_shortcut_and_zoom() {
+    assert!(
+        HELP_SOURCE.contains("\"复制整份配置为 JSON"),
+        "帮助里没有 Cmd+C —— 它是 v0.15.0 的头条功能,不列等于没做"
+    );
+    assert!(
+        HELP_SOURCE.contains("放大 / 缩小 / 重置界面缩放"),
+        "帮助里没有缩放快捷键 —— 键盘路径不走菜单就无从发现"
     );
 }
 

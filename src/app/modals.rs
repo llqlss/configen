@@ -185,6 +185,20 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
                 }
                 row(ui, "?", "打开 / 关闭本帮助");
                 row(ui, &format!("{cmd} + F"), "搜索字段(再按一次回到搜索框)");
+                // `Cmd+C` 是 v0.15.0 的头条功能,但一直没进这张表 —— 帮助弹窗是快捷键
+                // 唯一的发现入口,不列等于没做.焦点在字段里时该键归字段(走系统复制).
+                row(
+                    ui,
+                    &format!("{cmd} + C"),
+                    "复制整份配置为 JSON(焦点不在字段里时)",
+                );
+                // 缩放由 egui 自带(`Options::zoom_with_keyboard` 默认开),configen 侧
+                // 只有 View 菜单那三个按钮.列出来是因为键盘路径不走菜单就无从发现.
+                row(
+                    ui,
+                    &format!("{cmd} + + / - / 0"),
+                    "放大 / 缩小 / 重置界面缩放",
+                );
                 row(ui, "View → 只看已修改字段", "只留下值不等于 default 的字段");
                 row(ui, "Esc", "关闭此弹窗(或 schema / manifest 加载告警弹窗)");
                 ui.add_space(4.0);
@@ -460,6 +474,7 @@ pub fn render_close_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_support::rendered_texts;
 
     /// NotFound 的指引不能说「修复文件」—— 那时根本没有文件可修,
     /// 照搬其余种类的文案会给出一个用户做不到的指引.
@@ -516,5 +531,31 @@ mod tests {
         ] {
             assert!(!warning_title(kind).is_empty());
         }
+    }
+
+    /// 帮助弹窗里那几行快捷键**真的渲染出来了** —— 比在源码里 `contains` 强一层.
+    ///
+    /// `Cmd+C` 是 v0.15.0 的头条功能,落地时漏了进这张表;缩放是 egui 自带、界面上
+    /// 直到现在才有入口.这两条都属于"功能在、但没人告诉用户"的缺陷,而帮助弹窗是
+    /// 快捷键唯一的说明面.
+    #[test]
+    fn help_window_lists_copy_and_zoom_shortcuts() {
+        let ctx = egui::Context::default();
+        let mut app = crate::app::ConfigApp::new_for_test();
+        app.show_help = true;
+        // 推两帧再收:`egui::Window` 是 Area,首帧还在定位 / 定尺寸,画不出东西.
+        let _ = ctx.run_ui(egui::RawInput::default(), |_ui| {
+            render_help(&mut app, &ctx);
+        });
+        let out = ctx.run_ui(egui::RawInput::default(), |_ui| {
+            render_help(&mut app, &ctx);
+        });
+        let texts = rendered_texts(&out.shapes);
+        let joined = texts.join("\n");
+        assert!(
+            joined.contains("复制整份配置"),
+            "帮助里没有 Cmd+C:\n{joined}"
+        );
+        assert!(joined.contains("重置界面缩放"), "帮助里没有缩放:\n{joined}");
     }
 }

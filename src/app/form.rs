@@ -379,6 +379,7 @@ impl ConfigApp {
 mod tests {
     use super::*;
     use crate::app::LEGACY_SCHEMA_ID;
+    use crate::app::test_support::{rendered_texts, shows};
     use crate::state::AppState;
     use egui::scroll_area::State as ScrollState;
     use egui::{IdSalt, Rect, pos2, vec2};
@@ -454,19 +455,6 @@ mod tests {
     /// 分组展开后会多出组内字段的 label 与取值,折叠时只剩组标题 —— 这是从外部能
     /// 观察到的最直接的开合证据.比去猜 `CollapsingHeader` 内部那个由「标题文本 +
     /// 父 Ui」双重哈希出来的 Id 靠谱得多.
-    fn rendered_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
-        fn collect(shape: &egui::Shape, out: &mut Vec<String>) {
-            match shape {
-                egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
-                egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
-                _ => {}
-            }
-        }
-        let mut out = Vec::new();
-        shapes.iter().for_each(|c| collect(&c.shape, &mut out));
-        out
-    }
-
     /// 一个可折叠分组(3 个组内字段)+ 1 个顶层字段.
     ///
     /// `transition_ms = 0` 是为了让展开/折叠**同帧生效**:默认 0.2 s 的过渡会让刚展开
@@ -514,10 +502,6 @@ mod tests {
     }
 
     /// 某段文字这一帧有没有被画出来.
-    fn shows(texts: &[String], needle: &str) -> bool {
-        texts.iter().any(|t| t.contains(needle))
-    }
-
     /// 两个 label 相同、key 不同的分组**不能共用折叠状态**.
     ///
     /// `CollapsingHeader::new(text)` 的 Id 是从**标题文本**算出来的(egui 自己的文档就
