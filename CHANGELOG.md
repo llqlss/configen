@@ -61,6 +61,50 @@
 
 ### Fixed
 
+- **post_save 日志目录只增不减,攒了 4228 份**:每条失败命令都会往
+  `~/.configen/logs/post_save/` 写一份完整 stderr/stdout,而失败是**会反复发生**的
+  (断网、凭据过期、目标主机没起来)—— 一次自动保存就能写一份.README 原先写着
+  「无自动清理/轮转;长期使用可手动 `rm -rf …`」,把清理责任推给用户,而用户不会知道
+  有这个东西存在.实测那台机器上 4228 份里,绝大多数是 `exit` / `false` / `echo` 打头
+  的测试命令产物.
+
+  现在每写一份日志就按 mtime 把目录压回最新 200 份(`POST_SAVE_LOG_LIMIT`),清理动作
+  写进日志.只碰本模块写出的文件(名字形如 `<unix秒>_<清洗过的命令>.log`),同目录下
+  别的东西一律不动 —— 那是别人放的.**不按文件名排序**:时间戳是秒级的,同一秒里会有
+  多份,只能看 mtime.删除失败只记日志,不让清理把"日志已经写好了"变成失败.
+
+  取 200 而不是与内存里错误历史同量级:内存里的 50 条是本次会话的,磁盘上留更多是为了
+  「上次启动那次失败」还能翻出来对照.
+
+  顺带修两处**写错的数字**:README 与 `architecture.md` 都写「错误列表最多 20 条」,
+  而 `POST_SAVE_ERROR_LIMIT` 从引入那天起(`1c3d60e`)就是 50 —— 没有哪个版本是 20.
+
+- **测试往用户真实的 `~/.configen/logs/post_save/` 里写日志**:`io_test` 里两条用例
+  直接调 `with_log_file`,写进用户家目录再自己删掉.除了污染,它还埋了个雷 —— 文件名是
+  `<unix秒>_<清洗过的命令>.log`,同一秒里跑到的同名命令指向同一个文件,先跑完的那个
+  把文件删了,后跑的那个 `read_to_string` 就扑空(全量 `cargo test` 时偶发红过一次,
+  单独重跑 15 次都过).
+
+  路径改成显式参数:`with_log_file_in(dir, err)`,`with_log_file` 退化成"取
+  [`log_dir`] 再调它".两条用例改用 `tempdir()`.
+
+- **`format` / `number_widget` / `choices_style` 写在错类型上等于没写,校验器不说话**:
+  `format` 与 `number_widget` 只被 `render_number` / `render_integer` 读,`choices_style`
+  只被 `render_enum`(string_enum)与 `render_multi_enum` 读 —— 一共六处,写在别的类型上
+  没有任何代码会看它.给 `string` 配 `"number_widget": "slider"` 是很自然的误解,而界面
+  照原样渲染.
+
+  这和上面那批"字符串值写错"是同一类漏法的两个来源:那批是"值认不得",这批是"字段根本
+  不属于这个控件".`TYPE_GATED_FIELDS` 早就存在(注释还写着「加新控件时往这里加一行,
+  而不是再加一个循环」),只是收录的都是"多个渲染路径共享一个字段"那一种来源,这三条
+  来源不同,就没被想起来.
+
+  没跟着加的两个候选,记在这里免得下次又想起:`min` / `max` / `step` 对非数值类型是
+  "渲染上不生效",但 `min > max` 照样让该配置项被丢弃(`validate_item` 不看类型),报
+  "会被忽略"就是错的;`pattern` 对所有**值是字符串**的类型都生效(string / string_enum /
+  combo / path / date),而"值是字符串"不是 `ConfigType` 能表达的集合.两条都得先有更准
+  的判据才谈得上报.
+
 - **字符串枚举写错时静默回退缺省值,`--validate` 一个字都不说**:`preset` 写成
   `"crad"`、`format` 写成 `"byte"`、`output.reload_policy` 写成 `"onchange"` —— 全都
   照常启动,只是长得 / 跑得跟你想的不一样.
@@ -344,6 +388,22 @@
 > 七条守卫把这件事钉住(见下).
 
 ### 测试
+
+- **`tests/io_test.rs`**:日志保留策略五条 —— 指定目录写日志(不再碰用户家目录)、目录
+  不存在时现建、按 mtime 留最新且不碰别人的文件、没超上限时一份不删、目录不存在时
+  返回 0 而不是报错;另加一条走完整路径的 `writing_a_log_enforces_the_retention_limit`
+  (先铺满上限再写一份,断言总数被压回上限且刚写的那份还在).
+  变异验证:关掉清理调用 / 改成按文件名排序 / 不再过滤"是不是本模块的文件",各自变红;
+  把"低于上限直接返回"那个短路去掉是**等价改动**(后面的 `skip(keep)` 本来就不会删),
+  不算漏网.
+
+- **`tests/docs_sync_test.rs`** 新增 `error_history_limit_in_docs_matches_the_code`
+  —— 提到错误列表 / 失败命令的行,行上的数字必须等于 `POST_SAVE_ERROR_LIMIT`.
+  变异验证:把 README 与 `architecture.md` 各自改回 20,两次都变红.
+
+- **`tests/cli_test.rs`**:`lint_reports_number_and_enum_widget_fields_on_wrong_types`
+  —— 三个字段各自对着"不生效的 type"逐个要报、对着"生效的 type"逐个不能报.
+  变异验证:三行分别改坏(把 `number` 从生效清单里去掉 / 整行不再匹配),对应断言变红.
 
 - **`tests/cli_test.rs` + `src/schema/parse.rs`**:字符串枚举那一类十一条 —— 写错的
   逐个都要报、文案里列的每个合法值都要零告警、缺省值自己的写法不算写错、分组内的

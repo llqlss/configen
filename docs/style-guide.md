@@ -2234,7 +2234,9 @@ shell = true
 `--validate` 会报出这些字段写在错误类型上的情况(`alpha` 仅 `color`、`secret` 仅
 `string`、`monospace` 仅 `string` / `string_list`、`path_kind` / `path_filter` 仅
 `path` / `string_list`、`option_values` 仅 `string_enum`、`options` 仅 `string_enum` /
-`multi_enum` / `combo`),以及 `path_kind` 值无法识别、`path_filter` 用在目录选择器上。
+`multi_enum` / `combo`、`format` / `number_widget` 仅 `number` / `integer`、
+`choices_style` 仅 `string_enum` / `multi_enum`),以及 `path_kind` 值无法识别、
+`path_filter` 用在目录选择器上。
 
 **值写错**是另一类:字符串枚举(本文件里那些「非法值静默 → 缺省」的字段,以及
 `theme` / `spacing_scale` / `output.reload_policy`)拼错时一律回退缺省值,界面上完全

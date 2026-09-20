@@ -97,6 +97,44 @@ fn preset_counts_in_user_docs_match_the_code() {
     );
 }
 
+/// 错误历史的条数上限同样只该有一个数.
+///
+/// 逮到的两处都写着「20 条」,而 `POST_SAVE_ERROR_LIMIT` 从引入那天起就是 50 ——
+/// 数字是凭印象写的,没有任何东西会报出来.判据与 `preset` 那条同源:行里提到错误
+/// 列表 / 失败命令,行上的数字就必须等于代码里的值.
+///
+/// 行首的有序列表编号(`3. ` / `10. `)先剥掉再取数 —— 否则 README 那条会被自己的
+/// 序号绊倒.
+#[test]
+fn error_history_limit_in_docs_matches_the_code() {
+    let limit = configen::app::notifications::POST_SAVE_ERROR_LIMIT;
+    let mut problems: Vec<String> = Vec::new();
+    for (name, text) in USER_DOCS {
+        for (i, line) in text.lines().enumerate() {
+            if !(line.contains("失败命令") || line.contains("错误列表")) {
+                continue;
+            }
+            // 行首形态的 `NN. ` 才算有序列表编号;正文里的「见 3. 那节」不该被切.
+            let body = match line.find(". ") {
+                Some(pos) if line[..pos].trim().chars().all(|c| c.is_ascii_digit()) => &line[pos..],
+                _ => line,
+            };
+            for tok in body.split(|c: char| !c.is_ascii_digit()) {
+                if let Ok(n) = tok.parse::<usize>()
+                    && n != limit
+                {
+                    problems.push(format!("{name}:{} 说 {n},{limit} 才对 —— {line}", i + 1));
+                }
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "文档里的错误历史上限与代码对不上:\n  {}",
+        problems.join("\n  ")
+    );
+}
+
 fn examples_dir() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("examples")
 }

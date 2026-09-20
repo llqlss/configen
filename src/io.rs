@@ -606,6 +606,60 @@ impl PostSaveSummary {
     }
 }
 
+/// 日志目录保留的最大文件数(按 mtime 留最新的).超出的在每次写日志后删掉.
+///
+/// 为什么需要有这个:每条失败命令都会留一份完整 stderr/stdout,而失败是**会反复发生**
+/// 的(网断了、凭据过期了、目标主机没起来),一次自动保存就能写一份.没有上限时这个目录
+/// 只增不减 —— 实测一台机器上攒了 4228 份.文档原先写着「无自动清理/轮转,长期使用可手动
+/// `rm -rf`」,把清理责任推给用户,而用户不会知道有这个东西存在.
+///
+/// 取 200 而不是与内存里错误历史同量级(50):内存里的 50 条是本次会话的,磁盘上留更多
+/// 是为了"上次启动那次失败"还能翻出来对照.
+pub const POST_SAVE_LOG_LIMIT: usize = 200;
+
+/// 按 mtime 保留最新 `keep` 份日志,返回删除份数.
+///
+/// 只碰**本模块写出的**文件(名字形如 `<unix秒>_<清洗过的命令>.log`),同目录下别的东西
+/// 一律不动 —— 那是别人放的,不归这个函数管.删除失败只记日志:清理是附带动作,
+/// 不能让它把"日志已经写好了"这件事变成失败.
+pub fn prune_post_save_logs(dir: &Path, keep: usize) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut ours: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter(|e| is_post_save_log_name(&e.file_name().to_string_lossy()))
+        .filter_map(|e| {
+            let modified = e.metadata().and_then(|m| m.modified()).ok()?;
+            Some((modified, e.path()))
+        })
+        .collect();
+    if ours.len() <= keep {
+        return 0;
+    }
+    // 新的在前;并列时(同一毫秒写的)按路径定序,免得每次跑出来的赢家不一样.
+    ours.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    let mut removed = 0;
+    for (_, path) in ours.into_iter().skip(keep) {
+        match fs::remove_file(&path) {
+            Ok(()) => removed += 1,
+            Err(e) => info!("post_save 旧日志删除失败 {}: {e}", path.display()),
+        }
+    }
+    removed
+}
+
+/// 是不是本模块写出的日志名:`<unix 秒>_<清洗过的命令>.log`.
+fn is_post_save_log_name(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".log") else {
+        return false;
+    };
+    let Some((secs, cmd)) = stem.split_once('_') else {
+        return false;
+    };
+    !cmd.is_empty() && secs.len() >= 9 && secs.chars().all(|c| c.is_ascii_digit())
+}
+
 /// post_save 日志根目录: `$HOME/.configen/logs/post_save/`.
 /// 统一位置便于跨平台定位和文档说明.
 pub fn log_dir() -> Option<PathBuf> {
@@ -624,11 +678,20 @@ pub fn log_dir() -> Option<PathBuf> {
 /// - 文件末尾一行 `--- end ---` 方便 grep
 ///
 /// 日志文件可由错误列表直接定位,便于使用系统文本工具查看完整输出.
-pub fn with_log_file(mut err: PostSaveError) -> PostSaveError {
-    let Some(dir) = log_dir() else {
-        return err;
-    };
-    if let Err(e) = fs::create_dir_all(&dir) {
+///
+/// 目录由 [`log_dir`] 决定;写成独立参数的 [`with_log_file_in`] 是为了让测试能指到
+/// 临时目录 —— 这条路径原先在测试里直接写进用户真实的 `~/.configen/logs/post_save/`,
+/// 一边污染它一边让"同一秒 + 同一命令"的两个测试互相删对方的文件.
+pub fn with_log_file(err: PostSaveError) -> PostSaveError {
+    match log_dir() {
+        Some(dir) => with_log_file_in(&dir, err),
+        None => err,
+    }
+}
+
+/// [`with_log_file`] 的显式目录版本(测试与将来的自定义日志目录用).
+pub fn with_log_file_in(dir: &Path, mut err: PostSaveError) -> PostSaveError {
+    if let Err(e) = fs::create_dir_all(dir) {
         info!("post_save 日志目录创建失败 {}: {e}", dir.display());
         return err;
     }
@@ -655,6 +718,14 @@ pub fn with_log_file(mut err: PostSaveError) -> PostSaveError {
     if let Err(e) = fs::write(&path, &body) {
         info!("post_save 日志写入失败 {}: {e}", path.display());
         return err;
+    }
+    // 写完再清理,顺序不能反:先清的话,这次要写的文件还没落地,腾出来的位置白费.
+    let removed = prune_post_save_logs(dir, POST_SAVE_LOG_LIMIT);
+    if removed > 0 {
+        info!(
+            "post_save 日志目录超过 {POST_SAVE_LOG_LIMIT} 份,已按 mtime 删除最旧的 {removed} 份 ({})",
+            dir.display()
+        );
     }
     err.log_path = Some(path);
     err

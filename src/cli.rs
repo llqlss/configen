@@ -895,6 +895,26 @@ const TYPE_GATED_FIELDS: &[TypeGatedField] = &[
             ConfigType::Combo,
         ],
     ),
+    // `format` / `number_widget` 只被 `render_number` / `render_integer` 读
+    // (ui.rs 各两处,再无别处引用,见 `ConfigItem::format_kind` 的消费点)。
+    // 写在 string 上,作者以为能按 hex / bytes 显示,实际还是原样数字。
+    (
+        |i| i.format.is_some(),
+        "format",
+        &[ConfigType::Number, ConfigType::Integer],
+    ),
+    (
+        |i| i.number_widget.is_some(),
+        "number_widget",
+        &[ConfigType::Number, ConfigType::Integer],
+    ),
+    // `choices_style` 只被 `render_enum`(string_enum)与 `render_multi_enum` 读。
+    // 写在 number 上不报的话,作者会以为 `"radio"` 生效了,而拿到的是数字框。
+    (
+        |i| i.choices_style.is_some(),
+        "choices_style",
+        &[ConfigType::StringEnum, ConfigType::MultiEnum],
+    ),
 ];
 
 /// [`ConfigType`] 在 schema 里写的字面量(与 `#[serde(rename_all = "snake_case")]` 一致).

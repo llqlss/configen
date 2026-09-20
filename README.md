@@ -145,6 +145,10 @@ configen --validate my-schema.json || exit 1
   单记:`theme` 逐字符比较(写 `"Dark"` 不算 `dark`,会按浅色走),`output.reload_policy`
   更是认不得就当 `none` —— 监听没生效,而你在界面上找不到任何痕迹.
 - **`monospace` 写在既非 `string` 也非 `string_list` 的类型上** —— 只有这两个类型会读它.
+- **`format` / `number_widget` 写在非 `number` / `integer` 的类型上,`choices_style` 写在
+  非 `string_enum` / `multi_enum` 的类型上** —— 前者只被数字/整数的渲染路径读,后者只被
+  两个枚举控件的渲染路径读.给 `string` 配 `"number_widget": "slider"` 之类是常见误解:
+  界面照原样渲染,而作者以为生效了.
 - **actions 条目被丢弃**(空 label / 空命令)—— 按钮照常渲染,但永远不跑.
 - **越界的 `window` / `repaint_interval_ms`** —— 会被静默回退默认.`window` 的会逐字段
   点名是哪个、改成了什么.
@@ -1647,7 +1651,7 @@ post_save 在以下写盘成功后触发:
 
 1. 界面底部显示常驻红色 toast,窄窗口会自动换行.
 2. 状态栏右侧显示红色错误入口和累计数量.
-3. 点击错误入口可查看最近 20 条失败命令的完整 stderr / stdout.
+3. 点击错误入口可查看最近 50 条失败命令的完整 stderr / stdout.
 4. 点击 `Open log` 可在文件管理器中定位对应日志.
 5. toast 和错误窗口都支持 `X` 或 `ESC` 关闭.
 
@@ -1660,7 +1664,10 @@ post_save 在以下写盘成功后触发:
 
 每个日志包含时间/command/退出码/stderr 和 stdout.如果进程无法启动或超时,退出码显示为空并在 stderr 中记录原因.
 
-> 日志文件无自动清理/轮转;长期使用可手动 `rm -rf ~/.configen/logs/post_save/*.log` 清理历史.
+> **保留最新 200 份**,每写一份日志就按修改时间清掉更旧的 —— 失败是会反复发生的(断网、
+> 凭据过期、目标主机没起来),一次自动保存就能写一份.只删这个程序自己写出的文件
+> (`<unix秒>_<命令>.log`),同目录下别的东西不动.清理动作会写进日志.
+> 想全清仍然可以 `rm -rf ~/.configen/logs/post_save/*.log`.
 > Windows 上路径分隔符与上述示例一致,日志大小按 stderr / stdout 实际长度累加.
 
 ### 安全建议

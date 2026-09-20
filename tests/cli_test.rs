@@ -825,6 +825,63 @@ fn lint_does_not_flag_options_on_enum_types() {
     }
 }
 
+/// `format` / `number_widget` 只被 `render_number` / `render_integer` 读,
+/// `choices_style` 只被 `render_enum` / `render_multi_enum` 读 —— 一共就这六处,
+/// 写在别的类型上没有任何代码会看它.
+///
+/// 这三条原先不在 `TYPE_GATED_FIELDS` 里:`options` / `alpha` 那一批是"同一个字段
+/// 被多条渲染路径共享",而它们是"字段只属于某几个控件" —— 同一种漏法换了个来源.
+/// 实测确认过:写在错类型上 `--validate` 一个字都不说,界面也如实按缺省渲染.
+#[test]
+fn lint_reports_number_and_enum_widget_fields_on_wrong_types() {
+    // (字段片段, 不生效的 type, 生效的 type)
+    let cases: &[(&str, &[&str], &[&str])] = &[
+        (
+            r#""format":"hex""#,
+            &["boolean", "string", "string_enum", "string_list"],
+            &["number", "integer"],
+        ),
+        (
+            r#""number_widget":"slider""#,
+            &["boolean", "string", "string_enum", "multi_enum"],
+            &["number", "integer"],
+        ),
+        (
+            r#""choices_style":"radio""#,
+            &["boolean", "string", "number"],
+            &["string_enum", "multi_enum"],
+        ),
+    ];
+    for (fragment, wrong_types, good_types) in cases {
+        let field = fragment
+            .trim_start_matches('"')
+            .split('"')
+            .next()
+            .expect("片段以引号开头");
+        for ty in *wrong_types {
+            let r = lint(&schema_with_item(ty, &format!(",{fragment}")));
+            assert!(r.errors.is_empty(), "{field} on {ty}: {:?}", r.errors);
+            assert!(
+                r.warnings
+                    .iter()
+                    .any(|w| w.contains(&format!("写了 {field}"))),
+                "{field} 写在 {ty} 上等于没写,却没人说:{:?}",
+                r.warnings
+            );
+        }
+        for ty in *good_types {
+            let r = lint(&schema_with_item(ty, &format!(",{fragment}")));
+            assert!(
+                !r.warnings
+                    .iter()
+                    .any(|w| w.contains(&format!("写了 {field}"))),
+                "{field} 在 {ty} 上本来就生效,被误报:{:?}",
+                r.warnings
+            );
+        }
+    }
+}
+
 /// monospace 只被 string / string_list 的渲染路径读取.
 #[test]
 fn lint_reports_monospace_on_wrong_type() {
@@ -898,7 +955,10 @@ fn lint_reports_unknown_path_kind_on_string_list() {
 fn schema_with_item(ty: &str, extra: &str) -> String {
     let required = match ty {
         "string_enum" => r#""options":["a","b"],"default":"a""#,
+        "multi_enum" => r#""options":["a","b"],"default":[]"#,
+        "string_list" => r#""default":[]"#,
         "number" => r#""default":0"#,
+        "boolean" => r#""default":true"#,
         _ => r#""default":"""#,
     };
     // 拼接而不是 `format!`:这段 JSON 里的花括号要写成 `{{` / `}}`,多一个少一个

@@ -971,13 +971,20 @@ fn run_post_save_async_success_has_empty_errors() {
 }
 
 // ============================================================================
-// post_save 日志落盘:with_log_file + log_dir
+// post_save 日志落盘:with_log_file_in + prune_post_save_logs
 // ============================================================================
 
+/// 日志写到**指定目录**,不碰用户的 `~/.configen/logs/post_save/`.
+///
+/// 这两条原先调 `with_log_file`,于是每次跑测试都往用户真实日志目录里写文件、再删掉它
+/// —— 一边污染用户的家目录,一边埋了个雷:文件名是 `<unix秒>_<清洗过的命令>.log`,
+/// 同一秒里跑到的同名命令会指向同一个文件,先跑完的那个把文件删了,后跑的那个
+/// `read_to_string` 就扑空(全量 `cargo test` 时偶发红过一次).
 #[cfg(unix)]
 #[test]
 fn with_log_file_writes_log_and_returns_path() {
-    use configen::io::{PostSaveError, log_dir, with_log_file};
+    use configen::io::{PostSaveError, with_log_file_in};
+    let dir = tempdir().unwrap();
     let err = PostSaveError {
         origin: "post_save".to_string(),
         command: "echo something-bad > /nonexistent 1>&2; exit 7".into(),
@@ -987,14 +994,13 @@ fn with_log_file_writes_log_and_returns_path() {
         at: std::time::SystemTime::now(),
         log_path: None,
     };
-    let with_log = with_log_file(err);
+    let with_log = with_log_file_in(dir.path(), err);
     let path = with_log.log_path.expect("应写出日志路径");
 
-    // 路径在 log_dir 下
-    let dir = log_dir().expect("应能拿 log_dir");
+    // 路径在给定目录下
     assert!(
-        path.starts_with(&dir),
-        "log 应在 log_dir 下, 实际: {path:?}"
+        path.starts_with(dir.path()),
+        "log 应在指定目录下, 实际: {path:?}"
     );
     // 文件存在
     let body = std::fs::read_to_string(&path).expect("log 文件应可读");
@@ -1007,15 +1013,33 @@ fn with_log_file_writes_log_and_returns_path() {
     );
     assert!(body.contains("before the fail"), "应包含 stdout 内容");
     assert!(body.contains("--- end ---"), "应以 --- end --- 结尾");
+}
 
-    // 清理
-    let _ = std::fs::remove_file(&path);
+/// 目录不存在时会现建 —— 首次失败的那台机器上 `~/.configen` 可能还没有.
+#[cfg(unix)]
+#[test]
+fn with_log_file_creates_missing_dir() {
+    use configen::io::{PostSaveError, with_log_file_in};
+    let root = tempdir().unwrap();
+    let nested = root.path().join("a").join("b");
+    let err = PostSaveError {
+        origin: "post_save".to_string(),
+        command: "true".into(),
+        exit_code: Some(1),
+        stderr: String::new(),
+        stdout: String::new(),
+        at: std::time::SystemTime::now(),
+        log_path: None,
+    };
+    let with_log = with_log_file_in(&nested, err);
+    assert!(with_log.log_path.is_some(), "嵌套目录应被现建出来");
 }
 
 #[cfg(unix)]
 #[test]
 fn with_log_file_handles_spawn_error() {
-    use configen::io::{PostSaveError, with_log_file};
+    use configen::io::{PostSaveError, with_log_file_in};
+    let dir = tempdir().unwrap();
     let err = PostSaveError {
         origin: "post_save".to_string(),
         command: "/nonexistent/path/script.sh".into(),
@@ -1025,14 +1049,122 @@ fn with_log_file_handles_spawn_error() {
         at: std::time::SystemTime::now(),
         log_path: None,
     };
-    let with_log = with_log_file(err);
+    let with_log = with_log_file_in(dir.path(), err);
     let path = with_log.log_path.expect("也应能写日志");
     let body = std::fs::read_to_string(&path).unwrap();
     assert!(body.contains("exit_code: spawn_err"));
     assert!(body.contains("No such file or directory"));
     assert!(body.contains("--- stdout (0) ---"));
     assert!(body.contains("(empty)"), "空 stdout 应标注 (empty)");
-    let _ = std::fs::remove_file(&path);
+}
+
+/// 超过上限时按 mtime 留最新,别的东西一律不动.
+///
+/// 上限本身是 `POST_SAVE_LOG_LIMIT`(200),这里用 `prune_post_save_logs` 直接给一个小
+/// 的 keep —— 为了验策略去写 200 个文件,既慢又掩盖了"策略是什么".
+#[test]
+fn prune_keeps_newest_and_leaves_foreign_files_alone() {
+    use configen::io::prune_post_save_logs;
+    let dir = tempdir().unwrap();
+    let base = std::time::SystemTime::now();
+
+    // 5 份本模块写出的日志,mtime 依次递增(文件名故意与 mtime 反序:排序必须看 mtime,
+    // 不能图省事按文件名排 —— 秒级时间戳在同一秒内会有多份).
+    for i in 0..5u64 {
+        let name = format!("{}_cmd{i}.log", 1_700_000_000 + (4 - i));
+        let path = dir.path().join(name);
+        fs::write(&path, "x").unwrap();
+        let t = base - std::time::Duration::from_secs(100 - i);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+    // 别人的文件:名字不合本模块的格式,再老也不能删.
+    let foreign = dir.path().join("notes.txt");
+    fs::write(&foreign, "keep me").unwrap();
+    let no_secs = dir.path().join("backup.log");
+    fs::write(&no_secs, "keep me too").unwrap();
+
+    let removed = prune_post_save_logs(dir.path(), 2);
+    assert_eq!(removed, 3, "5 份留 2 份,应删 3 份");
+
+    let mut left: Vec<String> = fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    assert_eq!(
+        left,
+        vec![
+            "1700000000_cmd4.log".to_string(),
+            "1700000001_cmd3.log".to_string(),
+            "backup.log".to_string(),
+            "notes.txt".to_string(),
+        ],
+        "留下的应是最新的两份(mtime 最大的),外加两份不属于本模块的文件"
+    );
+}
+
+/// 没超过上限时一份都不删.
+#[test]
+fn prune_is_a_noop_below_the_limit() {
+    use configen::io::prune_post_save_logs;
+    let dir = tempdir().unwrap();
+    for i in 0..3 {
+        fs::write(dir.path().join(format!("170000000{i}_cmd.log")), "x").unwrap();
+    }
+    assert_eq!(prune_post_save_logs(dir.path(), 10), 0);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+}
+
+/// 目录不存在时返回 0 而不是报错 —— 清理是附带动作,不能拖垮写日志.
+#[test]
+fn prune_tolerates_missing_dir() {
+    use configen::io::prune_post_save_logs;
+    let dir = tempdir().unwrap();
+    let missing = dir.path().join("nope");
+    assert_eq!(prune_post_save_logs(&missing, 1), 0);
+}
+
+/// 写日志时**真的**会执行保留策略.
+///
+/// 上面几条测的是那个纯函数;策略写对了但没接上去,和不写是一样的 —— 这一条走
+/// `with_log_file_in` 的完整路径,把"写了一年"压缩成一轮循环.
+#[cfg(unix)]
+#[test]
+fn writing_a_log_enforces_the_retention_limit() {
+    use configen::io::{POST_SAVE_LOG_LIMIT, PostSaveError, with_log_file_in};
+    let dir = tempdir().unwrap();
+    for i in 0..POST_SAVE_LOG_LIMIT {
+        fs::write(dir.path().join(format!("1700{i:06}_cmd.log")), "x").unwrap();
+    }
+    assert_eq!(
+        fs::read_dir(dir.path()).unwrap().count(),
+        POST_SAVE_LOG_LIMIT
+    );
+
+    let err = PostSaveError {
+        origin: "post_save".to_string(),
+        command: "true".into(),
+        exit_code: Some(1),
+        stderr: String::new(),
+        stdout: String::new(),
+        at: std::time::SystemTime::now(),
+        log_path: None,
+    };
+    let out = with_log_file_in(dir.path(), err);
+    let path = out.log_path.expect("应写出日志");
+
+    assert_eq!(
+        fs::read_dir(dir.path()).unwrap().count(),
+        POST_SAVE_LOG_LIMIT,
+        "写完应把总数压回上限"
+    );
+    assert!(path.exists(), "刚写的那一份不能被清理顺手删掉");
 }
 
 #[cfg(unix)]
