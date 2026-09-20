@@ -211,9 +211,21 @@
     **从来没存在过**(`git log --diff-filter=D` 查无删除记录),这句从 §5.6 写下那天
     起就是空的。已删掉这句 —— 与其为一句没人看的括注补一份四百行 JSON,不如把话说准。
 
+- **`examples/manifest.example.toml` 还在文档化 `icon` 字段**。`ManifestEntry::icon`
+  在 0.15.0 已被删除(那个字段从落地第一天起就没有任何生产代码读它),文件名、
+  路径、注释三处都清过了,唯独这份示例顶部的字段清单漏了一行 —— 读者照着它写
+  `icon = "./tab.svg"`,解析器会当未知字段静默忽略,什么都不会发生。
+
+- **两份 manifest 示例号称「完全等价」,实际已经不等价**。`manifest.example.toml`
+  加了 `[ui]` 块(6 个开关)之后,JSON 版没有跟上 —— 于是两者解析出的 `Manifest`
+  一个 `ui: Some(...)`、一个 `ui: None`。
+
+  两份文件摆在一起就是为了让人对照 TOML ↔ JSON 的写法,一旦不等价,照着对照学的
+  人先被坑。现已补齐 JSON 侧的 `ui` 块,并把「完全等价」这句话从纯承诺变成**机器校的**。
+
 ### 测试
 
-- **`tests/docs_sync_test.rs`**:三条守卫,把文档里那些"第二份拷贝"钉到唯一事实源上。
+- **`tests/docs_sync_test.rs`**:四条守卫,把文档里那些"第二份拷贝"钉到唯一事实源上。
 
   - `preset_table_matches_the_code` —— §2.6 的表对着 `ItemResolvedStyle::from_preset`:
 
@@ -231,9 +243,13 @@
     **画廊文件**验,而不是对着那句话验:文字写没写对是审校的事,文件里有没有才是读者
     照着敲时会不会扑空的事。
 
-  三条都做了变异验证:`ghost` 的 padding 改成 `[3, 4, 3, 4]` / 从 §2.6 删掉 `accented`
-  行 / `### 16.1` 改回 `### 8.1` / 同章内造一个重号 / 画廊里删掉 `preset = "pill"`,
-  五次改动各自让对应那条变红。
+  - `manifest_examples_are_equivalent_and_point_at_real_files` —— 两份 manifest 示例
+    解析成同一个 `Manifest`,且各自引用的 schema 文件都真的在。`path` 两条分别查,
+    因为"两份都指错同一个文件"正是整体比对盖不住的方向.
+
+  四条都做了变异验证:`ghost` 的 padding 改成 `[3, 4, 3, 4]` / 从 §2.6 删掉 `accented`
+  行 / `### 16.1` 改回 `### 8.1` / 同章内造一个重号 / 画廊里删掉 `preset = "pill"` /
+  JSON 侧删掉 `ui` 块 / 两份都指向一个不存在的 schema,七次改动各自让对应那条变红。
 
 ## [0.15.0] - 2026-09-20
 

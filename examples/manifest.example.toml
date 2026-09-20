@@ -1,4 +1,6 @@
-# manifest 写成 TOML 的范例.与 manifest.example.json 完全等价.
+# manifest 写成 TOML 的范例.与 manifest.example.json 完全等价
+# (`tests/docs_sync_test.rs` 的 `manifest_examples_are_equivalent_and_point_at_real_files`
+#  会把两份文件都解析成 `Manifest` 再逐个字段比对,顺带确认引用的 schema 都在).
 #
 # 与 JSON 版相比,TOML 可以:
 #   - 加注释解释每个 schema entry 的用途
@@ -19,7 +21,6 @@
 #   * id                  — 稳定唯一 ID;schema 重命名 / 移动后仍能识别同一 entry
 #   * name                — UI 显示名
 #   * path                — schema 文件绝对 / ~ 展开路径;支持 .json / .toml
-#   * icon                — 可选;tab 上的图标文件路径
 #
 # ─────────────────── 工作区级覆盖(可选) ───────────────────
 #

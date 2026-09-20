@@ -6,15 +6,63 @@
 //! - `preset` 清单 —— `accented` 落地时解析 match 和 `as_str` 跟上了,§2.6 的表没有.
 //! - `preset` 参数 —— §17 逐列抄了一遍 §2.6,`ghost` 改参数后 §17 一直是旧的.
 //! - 子标题编号 —— 章节重排后正文挪对了,`### N.M` 里的 `N` 没挪,9 处错位且重号.
+//! - 随仓库发出去的示例 —— manifest 示例顶部还列着早已删除的 `icon`,两份「完全等价」
+//!   的 manifest 在一边加了 `[ui]` 之后就不等价了.
 //!
 //! 所以这里的写法统一是:**只留一个事实源,其余位置要么现算、要么只检查"有没有"**.
 //! 把期望值在测试里再抄一遍,只是把同一个毛病搬进测试里 —— 守卫本身从此也成了一份
 //! 会过期的副本.
 
+use std::path::Path;
+
+use configen::io::load_manifest_from;
 use configen::schema::{ItemResolvedStyle, PresetKind};
 
 const STYLE_GUIDE: &str = include_str!("../docs/style-guide.md");
 const GALLERY: &str = include_str!("../examples/schema.style-gallery.toml");
+
+fn examples_dir() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("examples")
+}
+
+/// 两份 manifest 示例必须解析成同一个 `Manifest`,并且它们引用的 schema 都得在.
+///
+/// `examples/manifest.example.toml` 开头写着「与 manifest.example.json 完全等价」——
+/// 这句话在 JSON 版还没有 `ui` 块的时候就成立了,加了 `[ui]` 之后就不成立,
+/// 而没有任何东西会报出来(两边各自都合法,只是不再是一回事).两份示例摆在一起
+/// 就是为了让人对照 TOML ↔ JSON 的写法,一旦不等价,照着对照学的人先被坑.
+///
+/// 顺带钉住 `path`:示例里全是 `./schema.xxx.toml`,改个例子文件名就会让 manifest
+/// 指空 —— 那种情况下程序照常启动,只是 tab 少一个,谁也不觉得是自己的错.
+#[test]
+fn manifest_examples_are_equivalent_and_point_at_real_files() {
+    let load = |name: &str| {
+        let (m, warn, _) = load_manifest_from(&[examples_dir().join(name)]);
+        assert!(warn.is_none(), "{name} 加载时有告警:{warn:?}");
+        m.unwrap_or_else(|| panic!("{name} 读不出来"))
+    };
+
+    let json = load("manifest.example.json");
+    let toml = load("manifest.example.toml");
+    assert_eq!(
+        json, toml,
+        "两份 manifest 示例不再等价 —— 要么补齐差异,要么改掉 toml 开头那句「完全等价」"
+    );
+
+    // 两份都要查:`path` 相等这件事由上面的 `assert_eq!` 保证,但那是**两边一起**
+    // 写错时才不管用的方向 —— 所以各自再对着文件系统验一遍.
+    for (label, m) in [("json", &json), ("toml", &toml)] {
+        for entry in &m.schemas {
+            let p = examples_dir().join(&entry.path);
+            assert!(
+                p.is_file(),
+                "{label} manifest 示例里的 `{}` 指向 {} ,该文件不存在",
+                entry.id,
+                p.display()
+            );
+        }
+    }
+}
 
 /// 子标题编号必须跟它所在的章节对上,且全文不重号.
 ///

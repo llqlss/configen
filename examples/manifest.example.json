@@ -26,6 +26,14 @@
     }
   ],
   "lock_edits": false,
+  "ui": {
+    "hide_open_button": false,
+    "hide_schema_path": false,
+    "hide_output_path": false,
+    "hide_show_in_finder_button": false,
+    "hide_menu_bar": false,
+    "hide_tab_bar": false
+  },
   "font": {
     "family": "PingFang SC, Helvetica Neue, Helvetica, Arial, sans-serif",
     "style": "normal",
