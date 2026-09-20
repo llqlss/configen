@@ -61,6 +61,24 @@
 
 ### Fixed
 
+- **二次确认弹窗里的「取消」在多条待删共存时会失效**：点取消关不掉弹窗,下一帧原样
+  回来,点几次都一样。
+
+  弹窗对每条待删 schema 各弹一个,渲染前先 `snapshot` 一遍并**记下下标**;用户裁决完
+  统一 apply —— 先处理确认,再处理取消。问题出在确认那一步:
+  `confirm_remove_schema_from_manifest` 会把自己那条从 `pending_schema_removals` 里
+  `retain` 掉,**队列随之缩短**,先前记下的下标就全错位了。
+
+  队列是 `[alpha, beta]` 时确认 `alpha`、取消 `beta`:取消算出的下标是 1,而队列此时
+  只剩 `[beta]`,长度 1 —— `if i < len` 判定为假,**什么都没删**。反过来的顺序(取消
+  靠前、确认靠后)碰巧是对的,所以只在"确认了靠前那条"时才现形。
+
+  修法是按 id 删。这个函数本来就写好了 —— `cancel_remove_schema_from_manifest` 做的
+  正是 `retain(|p| p != id)`,对下标错位天然免疫 —— 只是**从来没有人调用过它**,弹窗
+  里另写了一份按下标删的。顺带把「先确认再取消」这段抽成
+  `ConfigApp::apply_remove_decisions`,让它能被真正驱动:`render_*` 拿不到 egui 上下文
+  就没法在测试里点按钮,而这段顺序恰恰是出过问题的地方。
+
 - **帮助弹窗里没有 `Cmd/Ctrl+C`**。它是 v0.15.0 的头条功能(「焦点不在任何字段里时
   按 `Cmd+C` 复制整份配置」),README 的快捷键表里也有,唯独漏了帮助弹窗 —— 而帮助
   弹窗是快捷键**唯一**的发现入口,不列等于没做。同一次把缩放快捷键也补了进去。
@@ -323,6 +341,29 @@
   JSON 侧删掉 `ui` 块 / 两份都指向不存在的 schema / README 的 `preset` 数量改回 5 种 /
   §9.4 标题改回 8 种 / 把一个 ADR 改成 `0006` 造出缺号 / CHANGELOG 链接改指
   `0009-…`,十一次改动各自让对应那条变红。
+
+- **`tests/multi_session_test.rs`**:`cancelling_one_removal_while_confirming_another_still_dequeues`
+  —— 见下面的取消 bug.按**快照下标**删除的那版写法在队列缩短后会算错,这条测试把
+  两种顺序(确认靠前 / 取消靠前)都钉住。
+
+### Removed
+
+- **三个从来没人调用的 `pub fn`**。它们都不是"留给将来的 API",而是**文档注释描述了一个
+  并不存在的调用方**:
+
+  - `OutputWriteError::is_unsupported_type` —— 注释写「供调用方和测试稳定分类」,
+    但调用方和测试一个都没有(变体本身在 `toml_output.rs` 里被构造 9 次,用得很足,
+    只有这个判定函数没人用)。
+  - `io::load_schema` —— 注释写「该便捷接口忽略 UI 告警信息」,而忽略告警的调用方不存在.
+  - `app::notifications::show_toast_with_bg` —— 带自定义背景色的 toast.背景色那条路
+    实际走的是 `SchemaSession::pending_toast.background`,这个包装没人经过.
+
+  删掉而非保留,理由和 0.15.0 删 `ManifestEntry::icon` 一样:没人读的 `pub` 面在 lib crate
+  里**连编译器都不会提醒**,只会一直挂在那儿,还带着一句看起来像回事的说明.它们各自
+  只有 3~4 行,真需要时加回来比留着便宜.
+
+  > 如果仓库外的嵌入方在用这三个函数,这里先说明一下:本仓不发布,判断依据只有仓内
+  > 调用点.要恢复的话,三个函数体都还在 git 历史里.
 
 ## [0.15.0] - 2026-09-20
 

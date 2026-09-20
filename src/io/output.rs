@@ -110,11 +110,6 @@ impl OutputWriteError {
         }
     }
 
-    /// 是否为 TOML 类型不支持错误，供调用方和测试稳定分类。
-    pub fn is_unsupported_type(&self) -> bool {
-        matches!(self, Self::UnsupportedType { .. })
-    }
-
     /// 给 UI 用的简短描述(<= 1 行).
     pub fn short(&self) -> String {
         match self {

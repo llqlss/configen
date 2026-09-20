@@ -154,13 +154,6 @@ fn load_schema_from_located(
     }
 }
 
-/// 按 4 级回退加载 schema,全部失败时使用默认 schema.
-/// 该便捷接口忽略 UI 告警信息.
-pub fn load_schema() -> (ConfigSchema, SchemaSource) {
-    let (s, src, _warn) = load_schema_with_warning();
-    (s, src)
-}
-
 #[derive(Debug, Clone)]
 pub enum SchemaSource {
     File(PathBuf),

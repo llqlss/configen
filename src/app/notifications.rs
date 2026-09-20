@@ -51,16 +51,6 @@ pub fn show_toast(app: &mut ConfigApp, text: impl Into<String>, kind: ToastKind)
     app.toast = Some(build_toast(text, kind, false, None));
 }
 
-/// 推一条带自定义背景色的 toast(覆盖默认 kind 配色).同样遵守 persistent 规则.
-pub fn show_toast_with_bg(
-    app: &mut ConfigApp,
-    text: impl Into<String>,
-    kind: ToastKind,
-    background: Option<egui::Color32>,
-) {
-    app.toast = Some(build_toast(text, kind, false, background));
-}
-
 /// 推一条红色错误 toast(persistent=true,需用户主动关闭).
 /// 与普通 toast 不同:**总是替换**当前 toast,即便之前是另一个错误
 /// (LRU 替换,确保最新错误能及时被看到).

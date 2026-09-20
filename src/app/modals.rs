@@ -344,11 +344,10 @@ pub fn render_remove_schema_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
         return;
     }
     // 提前 snapshot:每条 id 渲染时需要决定 confirm/cancel,统一最后 apply.
-    let snapshot: Vec<(usize, String, String)> = app
+    let snapshot: Vec<(String, String)> = app
         .pending_schema_removals
         .iter()
-        .enumerate()
-        .map(|(i, id)| {
+        .map(|id| {
             let name = app
                 .manifest
                 .schemas
@@ -356,12 +355,12 @@ pub fn render_remove_schema_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
                 .find(|e| &e.id == id)
                 .map(|e| e.name.clone())
                 .unwrap_or_else(|| id.clone());
-            (i, id.clone(), name)
+            (id.clone(), name)
         })
         .collect();
     let mut confirmed: Vec<String> = Vec::new();
-    let mut cancelled: Vec<usize> = Vec::new();
-    for (i, id, name) in snapshot {
+    let mut cancelled: Vec<String> = Vec::new();
+    for (id, name) in snapshot {
         let window_title = format!("确认从 manifest 移除: {name}");
         let mut open = true;
         egui::Window::new(window_title)
@@ -394,26 +393,21 @@ pub fn render_remove_schema_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
                             confirmed.push(id.clone());
                         }
                         if ui.button("取消").clicked() {
-                            cancelled.push(i);
+                            cancelled.push(id.clone());
                         }
                     });
                 });
             });
         if !open {
-            cancelled.push(i);
+            cancelled.push(id.clone());
         }
     }
-    // 先处理确认(真正写盘),再处理取消.中间不再迭代 Vec 避免 shift 错位.
-    for id in confirmed {
-        app.confirm_remove_schema_from_manifest(&id);
-    }
-    cancelled.sort_unstable();
+    // 先处理确认(真正写盘),再处理取消 —— 一律**按 id**,理由见
+    // [`ConfigApp::apply_remove_decisions`]:`confirm_*` 会让队列变短,弹窗快照里
+    // 的下标届时已经错位,`[A, B]` 里确认 A、取消 B 就会什么都删不掉.
+    cancelled.sort();
     cancelled.dedup();
-    for i in cancelled.into_iter().rev() {
-        if i < app.pending_schema_removals.len() {
-            app.pending_schema_removals.remove(i);
-        }
-    }
+    app.apply_remove_decisions(&confirmed, &cancelled);
 }
 
 /// 关窗确认:有未保存的修改时,关闭前问一次.

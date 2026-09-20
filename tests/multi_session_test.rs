@@ -595,6 +595,84 @@ fn remove_schema_from_manifest_locked_does_not_modify_state() {
     assert_eq!(t.kind, ToastKind::Error);
 }
 
+/// 二次确认弹窗里「确认一条 + 取消另一条」:取消必须真的生效.
+///
+/// 回归的是**按弹窗快照下标**取消的写法:`confirm_*` 会把自己那条从
+/// `pending_schema_removals` 里 retain 掉,队列随之缩短,先前记下的下标就全错位了 ——
+/// 队列 `[alpha, beta]` 里确认 `alpha`、取消 `beta`,取消算出的下标在缩短后的队列上
+/// 已经越界,于是**什么都没删**.表现是:点"取消"关不掉弹窗,下一帧原样回来,
+/// 点几次都一样.
+///
+/// 两个条目的顺序很关键:确认**靠前**的那条才会让靠后的下标失效.反过来的顺序
+/// (取消靠前、确认靠后)在原写法下碰巧是对的 —— 所以只测一种顺序会漏掉它.
+#[test]
+fn cancelling_one_removal_while_confirming_another_still_dequeues() {
+    use configen::app::ConfigApp;
+
+    let mut app = ConfigApp::new_for_test();
+    app.legacy_mode = false;
+    app.manifest = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![
+            ManifestEntry {
+                id: "alpha".into(),
+                name: "Alpha".into(),
+                path: std::path::PathBuf::from("/some/alpha.json"),
+            },
+            ManifestEntry {
+                id: "beta".into(),
+                name: "Beta".into(),
+                path: std::path::PathBuf::from("/some/beta.json"),
+            },
+        ],
+        lock_edits: false,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
+        font: None,
+        ui: None,
+    };
+    app.pending_schema_removals = vec!["alpha".into(), "beta".into()];
+
+    // 用户在 alpha 的弹窗点"确认移除",在 beta 的弹窗点"取消".
+    app.apply_remove_decisions(&["alpha".to_string()], &["beta".to_string()]);
+
+    assert!(
+        app.pending_schema_removals.is_empty(),
+        "确认 alpha 后取消 beta,beta 也该出队,否则弹窗下一帧又回来:{:?}",
+        app.pending_schema_removals
+    );
+    let left: Vec<&str> = app.manifest.schemas.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(left, vec!["beta"], "只有 alpha 该被移除");
+
+    // 反过来的顺序:取消靠前、确认靠后.原写法下碰巧是对的,一并钉住.
+    let mut app2 = ConfigApp::new_for_test();
+    app2.legacy_mode = false;
+    app2.manifest = app.manifest.clone();
+    app2.manifest.schemas.insert(
+        0,
+        ManifestEntry {
+            id: "alpha".into(),
+            name: "Alpha".into(),
+            path: std::path::PathBuf::from("/some/alpha.json"),
+        },
+    );
+    app2.pending_schema_removals = vec!["alpha".into(), "beta".into()];
+    app2.apply_remove_decisions(&["beta".to_string()], &["alpha".to_string()]);
+    assert!(
+        app2.pending_schema_removals.is_empty(),
+        "{:?}",
+        app2.pending_schema_removals
+    );
+    let left2: Vec<&str> = app2
+        .manifest
+        .schemas
+        .iter()
+        .map(|e| e.id.as_str())
+        .collect();
+    assert_eq!(left2, vec!["alpha"], "只有 beta 该被移除");
+}
+
 #[test]
 fn remove_schema_from_manifest_unlocked_removes_entry() {
     use configen::app::ConfigApp;

@@ -155,6 +155,24 @@ impl ConfigApp {
         self.pending_schema_removals.retain(|p| p != id);
     }
 
+    /// 把二次确认弹窗的裁决落下去:**先确认(真正写盘),再取消**.
+    ///
+    /// 抽成方法是为了让它能被真正驱动 —— `render_*` 拿不到 egui 上下文就没法在测试里
+    /// 点按钮,而这段顺序恰恰是出过问题的地方:**必须按 id,不能按弹窗快照里的下标**.
+    ///
+    /// 原因在 [`Self::confirm_remove_schema_from_manifest`] 会把自己那条 retain 掉,
+    /// 队列随之缩短,先前记下的下标就全错位了:队列是 `[A, B]` 时确认 A、取消 B,
+    /// 取消那条算出的下标已经越界(剩下只有 `[B]`),于是**什么都没删** —— 弹窗下一帧
+    /// 原样回来,点几次取消都关不掉.
+    pub fn apply_remove_decisions(&mut self, confirmed: &[String], cancelled: &[String]) {
+        for id in confirmed {
+            self.confirm_remove_schema_from_manifest(id);
+        }
+        for id in cancelled {
+            self.cancel_remove_schema_from_manifest(id);
+        }
+    }
+
     /// 实际执行 schema 移除:close_tab → retain → save_manifest → toast.
     /// `remove_schema_from_manifest` 与 `confirm_remove_schema_from_manifest` 共用.
     fn do_remove_schema_from_manifest(&mut self, id: &str) {
