@@ -2168,7 +2168,7 @@ shell = true
 
 ## 38. 新增字段类型(0.10.0)
 
-0.10.0 把字段类型从 5 种扩到 10 种。完整说明(含取舍理由与坑)在
+0.10.0 起把字段类型从 5 种扩到 11 种。完整说明(含取舍理由与坑)在
 [README 的「配置项 → 字段类型」](../README.md#字段类型),这里只给速查表 ——
 **同一份内容写两遍就是漂移的开始**,细节以 README 为准。
 
@@ -2180,6 +2180,7 @@ shell = true
 | `multi_enum` | string array | toggle 标签行 / checkbox 列表 | `options` 必填;落盘顺序恒与 `options` 一致 |
 | `string_list` | string array | 每行一个输入框 + ↑ / ↓ / 删除,底部添加 | 不需要 `options`;`text_width` 控行宽 |
 | `key_value` | JSON object | 每行一对 `[键] = [值]` + 删除 / 添加 | 键与值都须是字符串;键非空且唯一 |
+| `combo` | string | 文本框 + 「候选」下拉 | `options` 只是建议,不校验;无 `options` 时退化成长文本框 |
 
 另有 `string` 上的 `secret: true`:渲染成掩码输入框 + 「显示 / 隐藏」切换。
 **只防肩窥,不保密** —— 落盘仍是明文。

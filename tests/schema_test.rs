@@ -7,7 +7,7 @@ fn default_schema_is_valid() {
     // 新样式字段(prefix/suffix color/size、description color/size、
     // divider_style/color/width、actions_align、accented preset).
     let s = default_schema();
-    assert_eq!(s.configs.len(), 23);
+    assert_eq!(s.configs.len(), 24);
     for item in &s.configs {
         assert!(validate_item(item).is_ok(), "项 {:?} 校验失败", item.key);
     }
@@ -4736,4 +4736,55 @@ fn key_value_value_from_output_must_be_string_map() {
     assert!(value_matches_item_type(&serde_json::json!({}), &item));
     assert!(!value_matches_item_type(&serde_json::json!({"a": 1}), &item));
     assert!(!value_matches_item_type(&serde_json::json!(["a"]), &item));
+}
+
+// =============================================================================
+// type: "combo" 可编辑下拉
+// =============================================================================
+
+#[test]
+fn combo_accepts_a_default_outside_the_suggestions() {
+    // 候选只是建议 —— default 不在 options 里是正常用法,不是错误.
+    let raw = r#"{"configs":[{"key":"tz","label":"时区","type":"combo",
+        "options":["UTC","Asia/Shanghai"],"default":"Europe/Berlin"}]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.configs.len(), 1);
+    assert_eq!(s.configs[0].r#type, ConfigType::Combo);
+    assert_eq!(
+        s.configs[0].effective_default_value(),
+        serde_json::json!("Europe/Berlin")
+    );
+}
+
+#[test]
+fn combo_works_without_any_suggestions() {
+    // 没有候选时退化成普通文本框,而不是把整项丢掉 —— 与 string_enum 不同,
+    // 后者没有 options 就根本渲染不出来.
+    let raw = r#"{"configs":[{"key":"k","label":"K","type":"combo","default":"x"}]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.configs.len(), 1);
+    assert!(s.configs[0].options.is_none());
+}
+
+#[test]
+fn combo_rejects_non_string_default() {
+    for bad in ["1", "true", "[]", "{}", "null"] {
+        let raw = format!(
+            r#"{{"configs":[{{"key":"k","label":"K","type":"combo","default":{bad}}}]}}"#
+        );
+        assert!(parse_schema(&raw).configs.is_empty(), "default={bad}");
+    }
+}
+
+#[test]
+fn combo_value_from_output_accepts_any_string() {
+    use configen::schema::value_matches_item_type;
+    let item = ConfigItem::new("k", "K", ConfigType::Combo, serde_json::json!(""))
+        .with_options(vec!["a".into(), "b".into()]);
+    assert!(value_matches_item_type(&serde_json::json!("a"), &item));
+    assert!(
+        value_matches_item_type(&serde_json::json!("不在候选里也行"), &item),
+        "combo 的自由输入不该被候选表挡回去"
+    );
+    assert!(!value_matches_item_type(&serde_json::json!(42), &item));
 }

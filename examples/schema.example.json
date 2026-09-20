@@ -339,6 +339,15 @@
       "default": {"LANG": "zh_CN.UTF-8", "TZ": "Asia/Shanghai"},
       "description": "一行一对;键不能为空、不能重复,值可以先留空.",
       "placeholder": "/usr/local/bin"
+    },
+    {
+      "key": "timezone",
+      "label": "时区",
+      "type": "combo",
+      "default": "Asia/Shanghai",
+      "options": ["UTC", "Asia/Shanghai", "Asia/Tokyo", "Europe/Berlin"],
+      "description": "候选只是建议:可以下拉挑,也可以直接敲一个不在列表里的时区.",
+      "placeholder": "America/New_York"
     }
   ],
   "groups": [

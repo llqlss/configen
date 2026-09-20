@@ -389,6 +389,9 @@ fn render_item_body(
         ConfigType::KeyValue => {
             render_key_value(ui, state, undo_stack, item, label_color_fallback, Some(v))
         }
+        ConfigType::Combo => {
+            render_combo(ui, state, undo_stack, item, label_color_fallback, Some(v))
+        }
     }
 
     if !actions_align_left {
@@ -1877,6 +1880,79 @@ const REMOVE_BUTTON_WIDTH: f32 = 56.0;
 
 /// 列表行尾「↑」/「↓」按钮的固定宽度(像素).单字符 + 边距.
 const MOVE_BUTTON_WIDTH: f32 = 28.0;
+
+/// `type: "combo"` 的渲染:文本框 + 右侧候选下拉.
+///
+/// 与 `string_enum` 的区别:**候选只是建议**.用户可以把候选全忽略、自己敲一个,
+/// 也可以从下拉里挑一个填进去.所以 `options` 里没有的值不会被拒绝,也不会让
+/// 配置项在加载时被丢弃.
+fn render_combo(
+    ui: &mut Ui,
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    item: &ConfigItem,
+    label_color_fallback: Option<egui::Color32>,
+    view: Option<&crate::schema::ItemResolvedView>,
+) {
+    let mut s = state
+        .get(&item.key)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let prev = s.clone();
+    labelled_with_key(ui, item, label_color_fallback, view);
+
+    let options = item.options.clone().unwrap_or_default();
+    let hint_text = item.placeholder.as_deref().map(str::to_string);
+
+    let resp = ui
+        .horizontal(|ui| {
+            // 同 path / string_list:先扣掉右侧按钮的宽度再给 TextEdit,
+            // 否则按钮会被排到行外(egui 不换行,只是画在 max_rect 之外).
+            let trailing = if options.is_empty() {
+                0.0
+            } else {
+                MENU_BUTTON_WIDTH + ui.spacing().item_spacing.x
+            };
+            let tw = match item.text_width {
+                Some(w) => w,
+                None => text_width_before_button(
+                    ui.available_width(),
+                    trailing,
+                    ui.spacing().item_spacing.x,
+                ),
+            };
+            let mut te = TextEdit::singleline(&mut s).desired_width(tw);
+            if let Some(h) = hint_text.clone() {
+                te = te.hint_text(h);
+            }
+            let text_resp = ui.add(apply_monospace(te, item));
+
+            if !options.is_empty() {
+                // 用带选中标记的下拉:让用户一眼看出当前值是不是某个候选.
+                ui.menu_button("候选", |ui| {
+                    ui.set_min_width(160.0);
+                    for opt in &options {
+                        let picked = *opt == s;
+                        if ui.selectable_label(picked, opt).clicked() {
+                            s = opt.clone();
+                            ui.close();
+                        }
+                    }
+                });
+            }
+            text_resp
+        })
+        .inner;
+
+    if s != prev {
+        state.set_with_undo(undo_stack, &item.key, Value::String(s));
+    }
+    attach_reset_menu(&resp, state, undo_stack, item);
+}
+
+/// 「候选」下拉按钮的固定宽度(像素).
+const MENU_BUTTON_WIDTH: f32 = 56.0;
 
 /// 键值对编辑期间暂存在 egui 临时内存里的状态.
 ///

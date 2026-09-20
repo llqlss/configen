@@ -20,7 +20,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 - [Schema 示例](#schema-示例) — 复制可改的最小例子
 - [顶层字段](#顶层字段) — `title` / `window` / `output` / `theme` / `ui` 等
 - [配置项 key 的点号路径(嵌套 JSON)](#配置项-key-的点号路径嵌套-json) — `server.host` → 嵌套对象
-- [配置项](#配置项) — 10 种字段类型:基本类型 / `color` / `path` / `multi_enum` / `string_list` / `key_value`
+- [配置项](#配置项) — 11 种字段类型:基本类型 / `color` / `path` / `multi_enum` / `string_list` / `key_value` / `combo`
 - [全局字体配置](#全局字体配置) — `font.family` 链 / `face` 精确选择
 - [UI 样式定制](#ui-样式定制) — 重点提示 / 卡片 / 色条 / 分割线
 - [统一 Action 表 (`[actions.*]`)](#统一-action-表-actions) — 触发时机 / 条件 / 重试 / 占位符 (**新写法**)
@@ -57,7 +57,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 
 ## 功能
 
-- 支持 10 种字段类型:`boolean` / `string_enum` / `integer` / `number` / `string` / `color` / `path` / `multi_enum` / `string_list` / `key_value`,外加 `string` 上的 `secret` 掩码输入与 `monospace` 等宽显示.
+- 支持 11 种字段类型:`boolean` / `string_enum` / `integer` / `number` / `string` / `color` / `path` / `multi_enum` / `string_list` / `key_value` / `combo`,外加 `secret` 掩码输入与 `monospace` 等宽显示.
 - 支持 auto 实时保存和 manual 手动 Apply 两种保存模式.
 - 支持撤销 / 重做/单字段重置和全部重置.
 - 支持亮色 / 暗色主题/自定义窗口尺寸/字段字号和字段颜色.
@@ -567,7 +567,7 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 | `label` | string | 是 | UI 显示名称 |
 | `type` | string | 是 | 控件类型 |
 | `default` | JSON value | 是 | 默认值,类型必须匹配 `type` |
-| `options` | string array | `string_enum` / `multi_enum` 必填 | 枚举候选项,必须非空且无重复;`string_list` / `key_value` 不需要 |
+| `options` | string array | `string_enum` / `multi_enum` 必填 | 枚举候选项;`combo` 用它当**建议**(不校验),`string_list` / `key_value` 不需要 |
 | `option_values` | JSON object | 否 | `string_enum` 可选:label → 落盘值的映射表,keys 须与 `options` 严格相等;value 可为任意 JSON scalar。**只对 `string_enum` 生效** |
 | `size` / `color` | number / string | 否 | label 和控件字号 / 颜色 |
 | `text_width` / `multiline_rows` | number / integer | 否 | 编辑器宽度 / 多行行数(含义随类型变化,见下) |
@@ -625,6 +625,7 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 | `multi_enum` | string array | toggle 标签 / checkbox 列表 | `options` 必填;每个元素须在 `options` 中且不重复 |
 | `string_list` | string array | 每行一个输入框 + 删除 / 添加 | 无(元素不受约束,空列表与空条目都合法) |
 | `key_value` | JSON object | 每行一对 `[键] = [值]` + 删除 / 添加 | 键与值都必须是字符串;键不能为空或重复 |
+| `combo` | string | 文本框 + 「候选」下拉 | 无;`options` 只是建议,不做校验 |
 
 单个配置项的字段类型/范围/enum 等非法 → 丢弃该项,其他合法项继续加载.
 但点号路径层面的冲突(完整路径重复、叶子与对象冲突、空路径段)会直接判整个 schema 非法,回退内置默认并弹告警;详见上文「路径冲突校验」.
@@ -817,6 +818,35 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 - **编辑期间整批不合法时不提交**:内容留在输入框里,下方标红说明哪里不对。这条是必须的 ——
   每敲一下都提交的话,把键从 `A` 改成 `B` 的中途(键被清空)会覆盖掉别的行。
 - 键序即你写的顺序(`serde_json` 开了 `preserve_order`),纯展示不会顺手排序。
+
+### 可编辑下拉 (`type: "combo"`)
+
+文本框 + 右侧「候选」下拉。**候选只是建议** —— 可以下拉挑一个,也可以直接敲一个
+不在列表里的值:
+
+```json
+{
+  "key": "timezone",
+  "label": "时区",
+  "type": "combo",
+  "default": "Asia/Shanghai",
+  "options": ["UTC", "Asia/Shanghai", "Asia/Tokyo", "Europe/Berlin"]
+}
+```
+
+与 `string_enum` 的区别就在这一点上:
+
+| | `string_enum` | `combo` |
+|---|---|---|
+| 值的来源 | 只能是 `options` | 候选 + 自由输入 |
+| `default` 不在 `options` 里 | **配置项被丢弃** | 正常接受 |
+| 没有 `options` | **配置项被丢弃**(根本渲染不出来) | 退化成普通文本框 |
+| 从 output 读回的存量值 | 必须是候选之一,否则回退 default | 任何字符串都接受 |
+
+所以要「只能选这些」用 `string_enum`,要「推荐这些但允许自己写」用 `combo`。
+
+不支持 `option_values`:自由输入的值没有 label → value 的映射可言,写在 `combo` 上
+会被 `--validate` 报出来。
 
 > `multi_enum` **不支持** `option_values`:落盘是数组,再逐项映射成 scalar、读回时
 > 还得反查,收益不抵复杂度。写在 `multi_enum` 上会被 `--validate` 报出来

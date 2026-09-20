@@ -240,7 +240,8 @@ pub fn validate_item(item: &ConfigItem) -> Result<(), ValidationError> {
         | ConfigType::String
         | ConfigType::Path
         | ConfigType::StringList
-        | ConfigType::KeyValue => {
+        | ConfigType::KeyValue
+        | ConfigType::Combo => {
             if !matches_type(&item.default, item.r#type, item.options.as_deref()) {
                 return Err(ValidationError::TypeMismatch { ty: item.r#type });
             }
@@ -417,6 +418,9 @@ fn matches_type(value: &serde_json::Value, ty: ConfigType, options: Option<&[Str
         (ConfigType::StringList, Array(items)) => items.iter().all(|v| v.is_string()),
         // key_value 要求键与值都是字符串 —— 空串放行的理由同 string_list.
         (ConfigType::KeyValue, Object(map)) => map.values().all(|v| v.is_string()),
+        // combo 的值是自由字符串,不校验是否在 options 里 —— 那正是它与
+        // string_enum 的区别.存量值只要是个字符串就接受.
+        (ConfigType::Combo, String(_)) => true,
         _ => false,
     }
 }

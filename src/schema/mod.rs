@@ -152,6 +152,9 @@ pub enum ConfigType {
     /// 字符串键值对.`default` 是 JSON 对象,键与值都必须是字符串;
     /// 落盘顺序即用户看到的顺序(serde_json 开了 `preserve_order`).
     KeyValue,
+    /// 可编辑下拉:文本框 + 候选列表.`options` 可以是任意字符串(不做候选校验),
+    /// 用户也能输入不在候选里的值 —— 与 `string_enum` 的区别正在于此.
+    Combo,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -1427,6 +1430,21 @@ pub fn default_schema() -> ConfigSchema {
             )
             .with_description("一行一对;键不能为空、不能重复,值可以先留空.")
             .with_placeholder("/usr/local/bin"),
+            // 演示 combo 控件:候选只是建议,也可以自己敲一个.
+            ConfigItem::new(
+                "timezone",
+                "时区",
+                ConfigType::Combo,
+                serde_json::json!("Asia/Shanghai"),
+            )
+            .with_options(vec![
+                "UTC".into(),
+                "Asia/Shanghai".into(),
+                "Asia/Tokyo".into(),
+                "Europe/Berlin".into(),
+            ])
+            .with_description("候选只是建议:可以下拉挑,也可以直接敲一个不在列表里的时区.")
+            .with_placeholder("America/New_York"),
         ],
             groups: Some(vec![
                 ConfigGroup::new(

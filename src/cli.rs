@@ -418,5 +418,6 @@ fn type_name(ty: ConfigType) -> &'static str {
         ConfigType::MultiEnum => "multi_enum",
         ConfigType::StringList => "string_list",
         ConfigType::KeyValue => "key_value",
+        ConfigType::Combo => "combo",
     }
 }

@@ -3972,3 +3972,99 @@ fn string_list_resyncs_after_an_external_state_change() {
         "state 被外部改回后,画面应重新出现 first"
     );
 }
+
+// =============================================================================
+// type: "combo" 可编辑下拉
+// =============================================================================
+
+fn make_combo_item() -> configen::schema::ConfigItem {
+    ConfigItem::new(
+        "timezone",
+        "时区",
+        ConfigType::Combo,
+        json!("Asia/Shanghai"),
+    )
+    .with_options(vec!["UTC".into(), "Asia/Tokyo".into(), "Europe/Berlin".into()])
+}
+
+#[test]
+fn render_combo_does_not_dirty_state_on_pure_display() {
+    let item = make_combo_item();
+    let (state, _ctx) = render_item_twice(&item);
+    assert!(!state.is_dirty());
+    assert_eq!(state.get("timezone"), Some(&json!("Asia/Shanghai")));
+}
+
+#[test]
+fn combo_paints_text_field_and_menu_button_inside_screen() {
+    let item = make_combo_item();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert_painted_inside_screen(
+        &out,
+        screen(),
+        &["时区", "Asia/Shanghai", "候选"],
+        "combo",
+    );
+}
+
+/// 没有候选的 combo 退化成普通文本框:不该画出「候选」按钮.
+#[test]
+fn combo_without_options_has_no_menu_button() {
+    let item = ConfigItem::new("k", "K", ConfigType::Combo, json!("自由输入"));
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert!(
+        text_rects(&out, "候选").is_empty(),
+        "没有候选就不该有下拉按钮"
+    );
+    assert_painted_inside_screen(&out, screen(), &["自由输入"], "combo 无候选");
+}
+
+/// 打开下拉并选一个候选 → 值被替换.
+#[test]
+fn combo_menu_pick_replaces_the_value() {
+    let item = make_combo_item();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+
+    // 第 1 帧:画出控件,定位「候选」按钮并点它.
+    let first = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let btn = text_rect(&first, "候选").expect("「候选」按钮必须画出来");
+    click_at(&ctx, &mut state, &mut stack, &item, screen(), btn.center());
+
+    // 第 2 帧:菜单已展开,点其中的 "Asia/Tokyo".
+    let second = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let opt = text_rect(&second, "Asia/Tokyo").expect("菜单展开后应能看到候选");
+    click_at(&ctx, &mut state, &mut stack, &item, screen(), opt.center());
+
+    assert_eq!(
+        state.get("timezone"),
+        Some(&json!("Asia/Tokyo")),
+        "从下拉里选中的候选该写进 state"
+    );
+}
+
+/// 自由输入保留:候选之外的值不会被改掉.
+#[test]
+fn combo_keeps_a_free_form_value_untouched() {
+    let item = ConfigItem::new(
+        "timezone",
+        "时区",
+        ConfigType::Combo,
+        json!("America/New_York"),
+    )
+    .with_options(vec!["UTC".into(), "Asia/Tokyo".into()]);
+    let (state, _ctx) = render_item_twice(&item);
+    assert!(!state.is_dirty());
+    assert_eq!(
+        state.get("timezone"),
+        Some(&json!("America/New_York")),
+        "不在候选里的值必须原样保留 —— 这是 combo 与 string_enum 的核心区别"
+    );
+}
