@@ -149,6 +149,9 @@ pub enum ConfigType {
     /// 字符串列表.`default` 是字符串数组,元素不受任何候选表约束;
     /// 落盘顺序即用户看到的顺序(只支持增删,不支持拖动排序).
     StringList,
+    /// 字符串键值对.`default` 是 JSON 对象,键与值都必须是字符串;
+    /// 落盘顺序即用户看到的顺序(serde_json 开了 `preserve_order`).
+    KeyValue,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -1415,6 +1418,15 @@ pub fn default_schema() -> ConfigSchema {
             .with_text_width(320.0)
             .with_description("path_kind = directory → 每行都能开目录选择器;monospace 让路径按字符对齐.")
             .with_divider(crate::schema::DividerKind::Above),
+            // 演示 key_value 控件:一行一对键值.
+            ConfigItem::new(
+                "extra_env",
+                "额外环境变量",
+                ConfigType::KeyValue,
+                serde_json::json!({"LANG": "zh_CN.UTF-8", "TZ": "Asia/Shanghai"}),
+            )
+            .with_description("一行一对;键不能为空、不能重复,值可以先留空.")
+            .with_placeholder("/usr/local/bin"),
         ],
             groups: Some(vec![
                 ConfigGroup::new(

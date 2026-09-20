@@ -331,6 +331,14 @@
       "text_width": 320.0,
       "description": "path_kind = directory → 每行都能开目录选择器;monospace 让路径按字符对齐.",
       "divider": "above"
+    },
+    {
+      "key": "extra_env",
+      "label": "额外环境变量",
+      "type": "key_value",
+      "default": {"LANG": "zh_CN.UTF-8", "TZ": "Asia/Shanghai"},
+      "description": "一行一对;键不能为空、不能重复,值可以先留空.",
+      "placeholder": "/usr/local/bin"
     }
   ],
   "groups": [

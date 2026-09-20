@@ -378,6 +378,9 @@ fn render_item_body(
         ConfigType::StringList => {
             render_string_list(ui, state, undo_stack, item, label_color_fallback, Some(v))
         }
+        ConfigType::KeyValue => {
+            render_key_value(ui, state, undo_stack, item, label_color_fallback, Some(v))
+        }
     }
 
     if !actions_align_left {
@@ -1830,6 +1833,151 @@ fn render_string_list(
 /// 列表行尾「删除」按钮的固定宽度(像素).两个汉字 + 边距.
 const REMOVE_BUTTON_WIDTH: f32 = 56.0;
 
+/// 键值对编辑期间暂存在 egui 临时内存里的状态.
+///
+/// 为什么需要缓冲:用户把键从 `a` 改成 `b` 的中途会经过空串,而"空键"和"重复键"
+/// 在 JSON 对象里都表达不了.如果每敲一下都往 state 里塞,中间态会丢行 ——
+/// 所以**只在整批合法时才提交**,不合法时把编辑中的内容留在缓冲里并给出提示.
+#[derive(Clone)]
+struct KeyValueEdit {
+    rows: Vec<(String, String)>,
+    /// 上次与 state 对齐时的值.用来区分"用户正在编辑"和"state 被外部改了"
+    /// (撤销 / 重置 / schema 重载)—— 后者要覆盖缓冲,前者不能.
+    seen: Value,
+}
+
+/// `type: "key_value"` 的渲染:一行一对 `[键] = [值] [删除]`,底部「+ 添加一项」.
+fn render_key_value(
+    ui: &mut Ui,
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    item: &ConfigItem,
+    label_color_fallback: Option<egui::Color32>,
+    view: Option<&crate::schema::ItemResolvedView>,
+) {
+    let stored = state.get(&item.key).cloned().unwrap_or(Value::Null);
+    let buf_id = egui::Id::new(("configen_kv_edit", item.key.as_str()));
+    let mut edit: KeyValueEdit = ui.data_mut(|d| {
+        d.get_temp_mut_or_insert_with(buf_id, || KeyValueEdit {
+            rows: rows_from_object(&stored),
+            seen: stored.clone(),
+        })
+        .clone()
+    });
+    // state 被外部改过(撤销 / 重置 / 重载)→ 以 state 为准,覆盖缓冲.
+    if edit.seen != stored {
+        edit.rows = rows_from_object(&stored);
+        edit.seen = stored.clone();
+    }
+
+    labelled_with_key(ui, item, label_color_fallback, view);
+
+    let placeholder = item.placeholder.as_deref().map(str::to_string);
+    let mut remove_at: Option<usize> = None;
+    let mut add_row = false;
+
+    // 同 string_list:整块包在一个 vertical 里.`render_item` 的 body 是
+    // left_to_right,连排兄弟控件会流出屏幕被裁掉.
+    ui.vertical(|ui| {
+        for (i, (k, v)) in edit.rows.iter_mut().enumerate() {
+            ui.push_id(i, |ui| {
+                ui.horizontal(|ui| {
+                    let avail = ui.available_width();
+                    let gap = ui.spacing().item_spacing.x;
+                    let rest = (avail - REMOVE_BUTTON_WIDTH - 2.0 * gap).max(120.0);
+                    let key_w = item.text_width.unwrap_or(rest * KEY_SHARE);
+                    let val_w = (rest - key_w).max(60.0);
+
+                    ui.add(
+                        TextEdit::singleline(k)
+                            .desired_width(key_w)
+                            .hint_text("键"),
+                    );
+                    ui.label("=");
+                    let mut te = TextEdit::singleline(v)
+                        .desired_width(val_w)
+                        .hint_text(placeholder.clone().unwrap_or_default());
+                    te = apply_monospace(te, item);
+                    ui.add(te);
+
+                    let btn = egui::Button::new("删除");
+                    if ui
+                        .add_sized([REMOVE_BUTTON_WIDTH, ui.spacing().interact_size.y], btn)
+                        .clicked()
+                    {
+                        remove_at = Some(i);
+                    }
+                });
+            });
+        }
+        if ui.button("+ 添加一项").clicked() {
+            add_row = true;
+        }
+    });
+
+    if let Some(i) = remove_at {
+        edit.rows.remove(i);
+    }
+    if add_row {
+        edit.rows.push((String::new(), String::new()));
+    }
+
+    // 只有整批合法才提交.不合法时留在缓冲里,并告诉用户哪里不对 ——
+    // 强行提交会让中间态覆盖掉别的行.
+    match key_value_problem(&edit.rows) {
+        None => {
+            let value = object_from_rows(&edit.rows);
+            if value != stored {
+                state.set_with_undo(undo_stack, &item.key, value.clone());
+            }
+            edit.seen = value;
+        }
+        Some(msg) => {
+            ui.colored_label(ui.visuals().error_fg_color, msg);
+        }
+    }
+    ui.data_mut(|d| d.insert_temp(buf_id, edit));
+}
+
+/// 键输入框占「去掉删除按钮后的宽度」的比例.剩下给值 ——
+/// 配置里的键通常比值短(env 名 / header 名 / 标签名),但也不能太窄.
+const KEY_SHARE: f32 = 0.38;
+
+/// 把 state 里的对象摊成有序行;非对象 / 非字符串值一律按空串处理.
+fn rows_from_object(value: &Value) -> Vec<(String, String)> {
+    value
+        .as_object()
+        .map(|m| {
+            m.iter()
+                .map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 把有序行组装回 JSON 对象.调用方须先用 [`key_value_problem`] 确认整批合法.
+fn object_from_rows(rows: &[(String, String)]) -> Value {
+    let mut map = serde_json::Map::new();
+    for (k, v) in rows {
+        map.insert(k.clone(), Value::String(v.clone()));
+    }
+    Value::Object(map)
+}
+
+/// 整批行是否可提交.`Some(说明)` 表示不可提交,并给出面向用户的原因.
+fn key_value_problem(rows: &[(String, String)]) -> Option<String> {
+    if rows.iter().any(|(k, _)| k.trim().is_empty()) {
+        return Some("键不能为空".to_string());
+    }
+    let mut seen = std::collections::HashSet::new();
+    for (k, _) in rows {
+        if !seen.insert(k) {
+            return Some(format!("键 {k:?} 重复了"));
+        }
+    }
+    None
+}
+
 /// 把一个路径选择请求追加进 [`PATH_PICK_KEY`] 队列.
 fn push_path_pick(ui: &Ui, item_key: &str, row: Option<usize>) {
     let id = egui::Id::new(PATH_PICK_KEY);
@@ -1838,6 +1986,74 @@ fn push_path_pick(ui: &Ui, item_key: &str, row: Option<usize>) {
     ui.ctx().memory_mut(|m| {
         m.data.insert_temp(id, pending);
     });
+}
+
+#[cfg(test)]
+mod key_value_tests {
+    use super::{key_value_problem, object_from_rows, rows_from_object};
+    use serde_json::json;
+
+    #[test]
+    fn rows_survive_a_round_trip_in_declaration_order() {
+        // serde_json 开了 preserve_order,顺序必须原样保留 ——
+        // 否则用户每次打开程序,output 里的键序都会变.
+        let v = json!({"z": "1", "a": "2", "m": "3"});
+        let rows = rows_from_object(&v);
+        assert_eq!(
+            rows,
+            vec![
+                ("z".to_string(), "1".to_string()),
+                ("a".to_string(), "2".to_string()),
+                ("m".to_string(), "3".to_string()),
+            ]
+        );
+        assert_eq!(object_from_rows(&rows), v);
+    }
+
+    #[test]
+    fn non_object_or_non_string_values_degrade_to_empty_rows() {
+        assert!(rows_from_object(&json!(null)).is_empty());
+        assert!(rows_from_object(&json!([1, 2])).is_empty());
+        // 值不是字符串时按空串处理,而不是丢弃整行 —— 行还在,用户能改.
+        assert_eq!(
+            rows_from_object(&json!({"a": 1})),
+            vec![("a".to_string(), String::new())]
+        );
+    }
+
+    #[test]
+    fn empty_key_blocks_commit() {
+        assert_eq!(
+            key_value_problem(&[("a".into(), "1".into()), (String::new(), "2".into())]),
+            Some("键不能为空".to_string())
+        );
+        // 只有空白的键同样不算数.
+        assert!(key_value_problem(&[("  ".into(), "1".into())]).is_some());
+    }
+
+    #[test]
+    fn duplicate_key_blocks_commit_and_names_the_offender() {
+        let msg = key_value_problem(&[
+            ("a".into(), "1".into()),
+            ("b".into(), "2".into()),
+            ("a".into(), "3".into()),
+        ])
+        .expect("重复键必须被拦下");
+        assert!(msg.contains("\"a\""), "提示要点出是哪个键重复:{msg}");
+    }
+
+    #[test]
+    fn empty_list_is_committable() {
+        // 全删光是合法状态,对应空对象 —— 不能把"空"当成"没配".
+        assert_eq!(key_value_problem(&[]), None);
+        assert_eq!(object_from_rows(&[]), json!({}));
+    }
+
+    #[test]
+    fn empty_value_is_committable() {
+        // 值可以先留空(用户先写键再写值),只有键有非空/唯一约束.
+        assert_eq!(key_value_problem(&[("a".into(), String::new())]), None);
+    }
 }
 
 #[cfg(test)]

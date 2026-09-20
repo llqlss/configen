@@ -7,7 +7,7 @@ fn default_schema_is_valid() {
     // 新样式字段(prefix/suffix color/size、description color/size、
     // divider_style/color/width、actions_align、accented preset).
     let s = default_schema();
-    assert_eq!(s.configs.len(), 22);
+    assert_eq!(s.configs.len(), 23);
     for item in &s.configs {
         assert!(validate_item(item).is_ok(), "项 {:?} 校验失败", item.key);
     }
@@ -4678,4 +4678,62 @@ fn string_list_accepts_path_kind_independently_of_type_path() {
         configen::schema::PathKind::Directory
     );
     assert_eq!(s.configs[0].r#type, ConfigType::StringList);
+}
+
+// =============================================================================
+// type: "key_value" 键值对
+// =============================================================================
+
+fn key_value_raw(default: &str) -> String {
+    format!(
+        r#"{{"configs":[{{"key":"env","label":"环境变量","type":"key_value","default":{default}}}]}}"#
+    )
+}
+
+#[test]
+fn key_value_parses_and_keeps_key_order() {
+    let s = parse_schema(&key_value_raw(r#"{"ZED":"1","ALPHA":"2"}"#));
+    assert_eq!(s.configs.len(), 1);
+    assert_eq!(s.configs[0].r#type, ConfigType::KeyValue);
+    assert_eq!(
+        s.configs[0].effective_default_value(),
+        serde_json::json!({"ZED": "1", "ALPHA": "2"}),
+        "键序是用户写的顺序,不能在加载期被排序"
+    );
+}
+
+#[test]
+fn key_value_accepts_empty_object_and_empty_values() {
+    assert_eq!(parse_schema(&key_value_raw("{}")).configs.len(), 1);
+    assert_eq!(
+        parse_schema(&key_value_raw(r#"{"A":""}"#)).configs.len(),
+        1
+    );
+}
+
+#[test]
+fn key_value_rejects_non_object_and_non_string_values() {
+    for bad in [
+        r#""a""#,
+        "42",
+        r#"[["a","b"]]"#,
+        r#"{"A":1}"#,
+        r#"{"A":null}"#,
+        r#"{"A":{"b":"c"}}"#,
+    ] {
+        assert!(
+            parse_schema(&key_value_raw(bad)).configs.is_empty(),
+            "default={bad} 应让该项被丢弃"
+        );
+    }
+}
+
+#[test]
+fn key_value_value_from_output_must_be_string_map() {
+    use configen::schema::value_matches_item_type;
+    let item = ConfigItem::new("k", "K", ConfigType::KeyValue, serde_json::json!({}));
+    assert!(value_matches_item_type(&serde_json::json!({"a": "1"}), &item));
+    assert!(value_matches_item_type(&serde_json::json!({}), &item));
+    assert!(!value_matches_item_type(&serde_json::json!({"a": 1}), &item));
+    assert!(!value_matches_item_type(&serde_json::json!(["a"]), &item));
 }

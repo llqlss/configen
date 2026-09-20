@@ -3553,3 +3553,196 @@ fn monospace_string_list_still_paints_rows_inside_screen() {
         "monospace string_list",
     );
 }
+
+// =============================================================================
+// type: "key_value" 键值对
+// =============================================================================
+
+fn make_kv_item() -> configen::schema::ConfigItem {
+    ConfigItem::new(
+        "env",
+        "环境变量",
+        ConfigType::KeyValue,
+        json!({"PATH": "/usr/bin", "LANG": "zh_CN.UTF-8"}),
+    )
+}
+
+#[test]
+fn render_key_value_does_not_dirty_state_on_pure_display() {
+    let item = make_kv_item();
+    let (state, _ctx) = render_item_twice(&item);
+    assert!(!state.is_dirty(), "只渲染不改值,不该把 state 标脏");
+    assert_eq!(
+        state.get("env"),
+        Some(&json!({"PATH": "/usr/bin", "LANG": "zh_CN.UTF-8"}))
+    );
+}
+
+#[test]
+fn key_value_paints_rows_and_add_button_inside_screen() {
+    let item = make_kv_item();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert_painted_inside_screen(
+        &out,
+        screen(),
+        &["PATH", "/usr/bin", "LANG", "zh_CN.UTF-8", "+ 添加一项"],
+        "key_value",
+    );
+}
+
+#[test]
+fn key_value_add_button_appends_an_empty_pair() {
+    let item = make_kv_item();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+
+    let first = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let add = text_rect(&first, "+ 添加一项").expect("添加按钮必须画出来");
+    click_at(&ctx, &mut state, &mut stack, &item, screen(), add.center());
+
+    // 新行的键是空的 → 整批不合法 → 不提交.这是有意的:提交会把用户正在
+    // 输入的那一行以空键写进 output.所以这里断言的是"state 没被改坏".
+    assert_eq!(
+        state.get("env"),
+        Some(&json!({"PATH": "/usr/bin", "LANG": "zh_CN.UTF-8"})),
+        "空键的行不该被写进 state"
+    );
+}
+
+#[test]
+fn key_value_delete_button_removes_only_that_row() {
+    let item = make_kv_item();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+
+    let first = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let buttons = text_rects(&first, "删除");
+    assert_eq!(buttons.len(), 2, "两行应各有一个「删除」按钮");
+    let top = buttons
+        .iter()
+        .min_by(|a, b| a.center().y.total_cmp(&b.center().y))
+        .copied()
+        .expect("至少一个");
+    click_at(&ctx, &mut state, &mut stack, &item, screen(), top.center());
+
+    assert_eq!(
+        state.get("env"),
+        Some(&json!({"LANG": "zh_CN.UTF-8"})),
+        "删掉第一行后只剩 LANG"
+    );
+}
+
+#[test]
+fn key_value_does_not_reorder_a_hand_written_object() {
+    // 键序是用户写的顺序;纯展示不该顺手排序.
+    let item = ConfigItem::new(
+        "env",
+        "环境变量",
+        ConfigType::KeyValue,
+        json!({"ZZZ": "1", "AAA": "2"}),
+    );
+    let (state, _ctx) = render_item_twice(&item);
+    assert!(!state.is_dirty());
+    assert_eq!(state.get("env"), Some(&json!({"ZZZ": "1", "AAA": "2"})));
+}
+
+/// 在键输入框里打字:整批仍然合法 → 立刻提交,且不丢别的行.
+///
+/// 这条锁的是缓冲设计的核心:如果每敲一下都要求整批合法才提交、而中间态
+/// (比如把键删空)又把缓冲重置回 state,用户就没法把一个键从 A 改成 B ——
+/// 打到一半的内容会被抹掉.
+#[test]
+fn typing_into_a_key_field_commits_and_keeps_other_rows() {
+    let item = make_kv_item();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+
+    // 第 1 帧:画出控件,定位 "PATH" 文本 → 点它聚焦对应的输入框.
+    let first = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let path = text_rect(&first, "PATH").expect("PATH 行必须画出来");
+    click_at(&ctx, &mut state, &mut stack, &item, screen(), path.center());
+
+    // 第 2 帧:聚焦后输入一个字符.
+    let _ = run_frame(
+        &ctx,
+        &mut state,
+        &mut stack,
+        &item,
+        egui::RawInput {
+            screen_rect: Some(screen()),
+            events: vec![egui::Event::Text("X".into())],
+            ..Default::default()
+        },
+    );
+
+    // 落点由点击位置决定(光标可能在中键),所以不断言完整键名,
+    // 只断言真正的不变量:没丢行、字符落到了键上、另一行完好.
+    let obj = state
+        .get("env")
+        .and_then(|v| v.as_object())
+        .expect("state 里应该还是一个对象")
+        .clone();
+    assert_eq!(obj.len(), 2, "打字不该让任何一行消失:{obj:?}");
+    assert_eq!(obj.get("LANG"), Some(&json!("zh_CN.UTF-8")));
+    assert!(
+        obj.keys().any(|k| k.contains('X')),
+        "输入的字符该落到键上:{obj:?}"
+    );
+    assert!(
+        obj.values().any(|v| v == &json!("/usr/bin")),
+        "被编辑那一行的值该原样保留:{obj:?}"
+    );
+}
+
+/// 把键删空的中途:整批不合法 → 不提交,但 state 必须保持原样(不能被写坏).
+#[test]
+fn clearing_a_key_does_not_corrupt_state() {
+    let item = make_kv_item();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+
+    let first = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let path = text_rect(&first, "PATH").expect("PATH 行必须画出来");
+    click_at(&ctx, &mut state, &mut stack, &item, screen(), path.center());
+
+    // 选中全部 + 删除,把键清空.
+    let _ = run_frame(
+        &ctx,
+        &mut state,
+        &mut stack,
+        &item,
+        egui::RawInput {
+            screen_rect: Some(screen()),
+            events: vec![
+                egui::Event::Key {
+                    key: egui::Key::A,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::COMMAND,
+                },
+                egui::Event::Key {
+                    key: egui::Key::Backspace,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Default::default(),
+                },
+            ],
+            ..Default::default()
+        },
+    );
+
+    assert_eq!(
+        state.get("env"),
+        Some(&json!({"PATH": "/usr/bin", "LANG": "zh_CN.UTF-8"})),
+        "空键的中间态绝不能写进 state"
+    );
+}

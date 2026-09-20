@@ -637,6 +637,21 @@ text_width = 320.0
 description = "path_kind = directory → 每行都能开目录选择器;monospace 让路径按字符对齐."
 divider = "above"
 
+# ---- 2.22 extra_env :key_value 键值对 ----------------------------------------
+# 演示 type = "key_value":一行一对 `[键] = [值] [删除]`,底部「+ 添加一项」.
+#   * default 必须是 JSON 对象,且键与值都是字符串
+#   * 键不能为空、不能重复(对象里表达不了重复);值可以先留空
+#   * 编辑期间整批不合法时不提交,只把内容留在缓冲里并提示哪里不对 ——
+#     强行提交会让"把键从 A 改成 B"的中间态覆盖掉别的行
+#   * 键序即用户写的顺序(serde_json 开了 preserve_order)
+[[configs]]
+key = "extra_env"
+label = "额外环境变量"
+type = "key_value"
+default = { LANG = "zh_CN.UTF-8", TZ = "Asia/Shanghai" }
+description = "一行一对;键不能为空、不能重复,值可以先留空."
+placeholder = "/usr/local/bin"
+
 # =============================================================================
 # 3. 顶层 groups[]
 # =============================================================================
