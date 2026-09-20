@@ -65,7 +65,7 @@ BUNDLE_BUILD       := $(shell date -u +%Y%m%d.%H%M%S)
         repack-arm64 repack-x86_64 repack-universal \
         clean-arm64 clean-x86_64 clean-all \
         check-version-sync \
-        test test-release lint fmt fmt-check check ci dev quiet
+        test test-release lint fmt fmt-check check ci dev quiet doctor
 
 help: ## 列出所有目标
 	@echo "用法: make <target>"
@@ -330,6 +330,71 @@ dev: fmt check-version-sync lint test ## 本地开发循环:fmt + lint + test(cl
 
 quiet: check-version-sync ## CONFIGEN_QUIET=1 跑一遍(验证 log 抑制, 走 $(CARGO_PROFILE) 提速)
 	@CONFIGEN_QUIET=1 cargo run --quiet --profile $(CARGO_PROFILE) 2>&1 | head -5 || true
+
+# =============================================================================
+# doctor —— 环境体检
+# -----------------------------------------------------------------------------
+# 起因是 2026-09-21 那次「make dev 莫名 11 分钟」.真凶不是代码,也不是测试写法,
+# 而是 target/debug/deps/ 里累积的 466,067 个 `.rcgu.o`(增量编译漏出来的).
+#
+# 它不只是占地方 —— macOS 的 `CFBundleGetMainBundle` 会在**每次 notify unwatch**
+# 时 readdir 扫一遍 main bundle 目录,而 test 二进制的那个目录就是 target/debug/deps/.
+# 结果是 47 万条目下,一条本该 0.01s 的测试要跑 5.9s,`cargo check` 也要 25s
+# (其中 32s 是 sys time,全在目录 I/O).而且**退化是超线性的**,不能按条目数线性外推.
+#
+# 那条线索当时查了很久.所以这里放个便宜的探测器:命令「莫名变慢」时先跑
+# `make doctor`,几秒内排除掉环境因素,不必从头再查一遍.
+#
+# 阈值可用 `make doctor DEPS_WARN_THRESHOLD=20000` 覆盖(健康态在万以内).
+# =============================================================================
+DEPS_WARN_THRESHOLD ?= 50000
+
+doctor: ## 体检: 命令"莫名变慢"时先跑它(deps 膨胀 / 增量编译被打开 / 磁盘)
+	@echo "=== configen doctor ==="
+	@echo ""
+	@echo "-- target/*/deps 条目数(阈值 $(DEPS_WARN_THRESHOLD))--"
+	@bad=0; \
+	for d in target/debug/deps \
+	         target/release-dev/deps \
+	         target/release/deps \
+	         target/aarch64-apple-darwin/release-dev/deps \
+	         target/x86_64-apple-darwin/release-dev/deps; do \
+	  [ -d "$$d" ] || continue; \
+	  n=$$(ls -f "$$d" | wc -l | tr -d ' '); \
+	  r=$$(ls -f "$$d" | grep -c 'rcgu\.o$$' || true); \
+	  if [ "$$n" -gt $(DEPS_WARN_THRESHOLD) ]; then \
+	    printf "  \033[31m✗\033[0m %-46s %8s 条目 (.rcgu.o %s)\n" "$$d" "$$n" "$$r"; \
+	    bad=1; \
+	  else \
+	    printf "  \033[32m✓\033[0m %-46s %8s 条目 (.rcgu.o %s)\n" "$$d" "$$n" "$$r"; \
+	  fi; \
+	done; \
+	if [ "$$bad" -eq 1 ]; then \
+	  echo ""; \
+	  echo "  超阈值.膨胀几乎总是增量编译往 deps/ 漏 .rcgu.o 造成的 ——"; \
+	  echo "  先确认下面「增量编译」一节是 ✓,再清掉积压(不用全量重建):"; \
+	  echo "      find <上面标 ✗ 的目录> -maxdepth 1 -name '*.rcgu.o' -delete"; \
+	  echo "  清完立刻见效,下次构建会自己补上缺的东西."; \
+	fi
+	@echo ""
+	@echo "-- 增量编译 (泄漏的源头) --"
+	@if [ -n "$$CARGO_INCREMENTAL" ]; then \
+	  printf "  \033[31m✗\033[0m CARGO_INCREMENTAL=%s 已导出\n" "$$CARGO_INCREMENTAL"; \
+	  echo "    它**覆盖** Cargo.toml 的 profile 设置,增量会被重新打开."; \
+	  echo "    2026-09-21 实测(sccache 0.16.0)这一次构建直接失败并报"; \
+	  echo "      sccache: incremental compilation is prohibited: Unset CARGO_INCREMENTAL"; \
+	  echo "    —— 但**别指望它一定拦得住**:历史上 sccache 在配好的情况下增量照样"; \
+	  echo "    跑过.唯一可靠做法是 unset 掉这个变量."; \
+	elif grep -qE '^[[:space:]]*incremental[[:space:]]*=[[:space:]]*false' Cargo.toml; then \
+	  echo "  ✓ Cargo.toml [profile.dev] incremental = false,且环境变量未覆盖"; \
+	else \
+	  printf "  \033[31m✗\033[0m Cargo.toml 里找不到 [profile.dev] incremental = false\n"; \
+	  echo "    泄漏会从这里重新开始,见 Cargo.toml 里那段注释"; \
+	fi
+	@echo ""
+	@echo "-- 磁盘 / 体积 --"
+	@df -h / | awk 'NR==2 {printf "  \033[32m✓\033[0m 可用 %s / %s (已用 %s)\n", $$4, $$2, $$5}'
+	@printf "  ✓ target/ 共 %s\n" "$$(du -sh target 2>/dev/null | cut -f1)"
 
 # ---- 版本号一致性校验 ------------------------------------------------------
 # release 前必跑:确保 VERSION 文件与 Cargo.toml [package].version 完全一致,

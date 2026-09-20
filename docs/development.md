@@ -61,6 +61,16 @@ cargo run
 
 `make dev` 顺序执行 fmt / lint 和 test(clippy 已含 `cargo check`,不重复跑).`make help` 可查看构建与打包目标.
 
+### 命令「莫名变慢」时先跑 `make doctor`
+
+`make dev` 慢下来时,**先排除环境因素再怀疑代码**。2026-09-21 那次 `make dev` 涨到
+11 分钟,真凶不是代码也不是测试写法,而是 `target/debug/deps/` 里累积的 46 万个
+`.rcgu.o`(增量编译漏出来的):macOS 的 `CFBundleGetMainBundle` 会在每次 notify
+`unwatch` 时 `readdir` 扫一遍整个目录,47 万条目下一条本该 0.01s 的测试要跑 5.9s。
+
+`make doctor` 几秒内报出每个 `target/*/deps` 的条目数、增量编译是否被打开、磁盘余量;
+超阈值时直接给出清理命令。阈值可用 `make doctor DEPS_WARN_THRESHOLD=20000` 覆盖。
+
 ## 离线打包(Makefile)
 
 本项目不联网发布,**所有分发产物通过 [`Makefile`](../Makefile) 在本地构建**.`make app-{arch}` 一站式产 `.app`(自写 `scripts/write_info_plist.py`)+ `.dmg`(`hdiutil` 拖拽安装器)+ ad-hoc codesign.
