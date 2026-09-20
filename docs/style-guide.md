@@ -807,21 +807,21 @@ egui 0.35 支持 `ThemePreference::System`,configen **当前未使用**——切
 |---|---|---|
 | `hover_ms` | hover 状态过渡时长 | 0 ms(瞬切) |
 | `focus_ms` | 选中态过渡时长(侧边栏选中行高亮) | 0 ms(瞬切) |
-| `transition_ms` | 容器展开 / 折叠 / 主题切换 / 条件字段显隐 | **不覆盖 egui 内置的 0.2 s**(见下) |
+| `transition_ms` | 容器展开 / 折叠 / 主题切换 / 条件字段显隐 / switch 滑动 | **不覆盖 egui 内置的 0.2 s**(见下) |
 | `easing` | 缓动函数 | `linear` |
 
 > **§11.1 字段消费范围**
 > - **`hover_ms` + `easing`**:字段级 hover 颜色插值(`hover_background` / `hover_border_color`).内部通过 [`MotionConfig::hover_ms_seconds()`](../src/schema/motion.rs) 把毫秒转成 `f32` 秒喂给 egui.
-> - **`transition_ms`**:写进 ctx 全局 `Style::animation_time`.egui 自己在四处读它:`CollapsingHeader` 展开折叠、`Panel` 收放、`ScrollArea` 滚动条淡入、`Area`(菜单 / 提示)淡入.此外 configen 也读同一份值 —— `show_when` 字段显隐的高度补间走 `Context::animate_bool_responsive`,拿的就是这个 `animation_time`(见 [§33](#33-条件字段显示show_when)).
+> - **`transition_ms`**:写进 ctx 全局 `Style::animation_time`.egui 自己在四处读它:`CollapsingHeader` 展开折叠、`Panel` 收放、`ScrollArea` 滚动条淡入、`Area`(菜单 / 提示)淡入.此外 configen 也读同一份值:`show_when` 字段显隐的高度补间(见 [§33](#33-条件字段显示show_when))与 switch 开关圆点的滑动,两处都走 `Context::animate_bool_responsive`,拿的就是这个 `animation_time`. 所以 `transition_ms` 同时是两个**交互反馈**的时长,与 `hover_ms` / `focus_ms` 的分工在这里是重叠的 —— 那两处只有时长能注入(缓动写死 `cubic_out`).
 > - **`focus_ms`**:侧边栏选中行高亮在 0 ms ↔ N ms 之间的插值.只作用于这一处.
 >
 > **`transition_ms` 的缺省不是 0,而是「不动」**:egui 内置 `animation_time` 是 0.2 s,只要没写 `transition_ms` 就原样保留.把「没写」当成 0 会让所有老 schema 的折叠动画从「有」变「无」,那是可见回归.想要瞬切请**显式**写 `"transition_ms": 0`.
 >
 > `focus_ms` 不需要这层区分:它此前从未被消费过,缺省瞬切**就是**既有观感.
 >
-> **`easing` 作用于 `hover_ms` 与 `focus_ms`,不作用于 `transition_ms`**:egui 的 `animate_bool_with_time` 内部是**线性**插值,不做缓动.前两处 configen 都是拿到进度后自己套一遍 `easing`,所以喂得进去;`transition_ms` 那条走 egui 内置路径(`CollapsingHeader` 用 `animate_bool_responsive`,固定 `cubic_out`),没有注入自定义缓动的口子.
+> **`easing` 作用于 `hover_ms` / `focus_ms` / toast 淡入淡出,不作用于 `transition_ms`**:egui 的 `animate_bool_with_time` 内部是**线性**插值,不做缓动.这三处 configen 都是拿到进度后自己套一遍 `easing`,所以喂得进去;`transition_ms` 那条走 egui 内置路径(`CollapsingHeader` 用 `animate_bool_responsive`,固定 `cubic_out`),没有注入自定义缓动的口子.
 >
-> 注意「自己套一遍」这件事**必须两处都做**:只补 `hover_ms` 那一处时,`easing = "cubic"` 下字段的 hover 是 cubic、侧边栏选中行的淡出却是线性的 —— 同一个配置项在两处观感不同,而单看任何一处都像是正常的.
+> 注意「自己套一遍」这件事**必须三处都做**:只补 `hover_ms` 那一处时,`easing = "cubic"` 下字段的 hover 是 cubic、侧边栏选中行与 toast 的淡出却是线性的 —— 同一个配置项在三处观感不同,而单看任何一处都像是正常的. 这个坑踩过两次(侧边栏一次、toast 一次).
 
 
 

@@ -177,6 +177,26 @@
 
 ### Changed
 
+- **`transition_ms` 的说明文档写错了它的作用范围 —— 它不止管容器**。
+
+  原文(`motion.rs` 模块文档):「映射到 egui 的 `Style::animation_time`,管**容器**:
+  group 折叠、侧边栏/面板收放、滚动条与浮层淡入.egui 只在这四处读这个值,恰好全是
+  容器.」
+
+  后半句可证伪:egui 的 `animate_bool_responsive` 读的就是同一个 `animation_time`,
+  而 configen 自己在这两处调了它 —— `show_when` 字段的显隐补间、switch 开关圆点的
+  滑动(都在 `src/ui.rs`)。**这两个都是交互反馈,不是容器**。于是 `transition_ms`
+  与 `hover_ms` / `focus_ms` 的分工在这里是重叠的,而原文档把这件事整个盖住了:
+  作者设 `transition_ms = 600` 想把折叠放慢,开关的滑动会一起变成 600 ms。
+
+  行为不变,只把范围说清楚,并写明为什么这是刻意的取舍(那两处走 egui 公开 API,
+  缓动写死 `cubic_out` 只有时长能注入;绕开它就得自己挑一个默认时长,与「没写时
+  保持内置 0.2 s」那条零回归约束冲突)。
+
+  `docs/style-guide.md` §11 原已写对前半段(`show_when` 那处),这轮补上 switch;
+  同一节里 `easing` 的覆盖范围还停在两处,一并改成三处(字段 hover / 侧边栏选中行 /
+  toast 淡入淡出),并把"这个坑踩过两次"写进去。
+
 - **`show_when` 的显隐改成了高度补间 + 淡入淡出,不再瞬跳**。
   条件翻转时字段的高度在 `motion.transition_ms`(缺省仍是 egui 内置的 0.2 s)
   内长出来 / 收回去。
