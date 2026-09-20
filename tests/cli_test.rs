@@ -538,3 +538,22 @@ fn lint_reports_unknown_path_kind_on_string_list() {
         r.warnings
     );
 }
+
+/// 厨房水槽示例必须零告警通过 `--validate`.
+///
+/// 这是覆盖面最广的一条:`examples/schema.example.{json,toml}` 用到了全部 11 种
+/// 字段类型和几乎所有修饰字段。任何一处「只对某类型生效的字段写错类型」
+/// (alpha / secret / monospace / path_kind / option_values)都会在这里炸出来 ——
+/// 而这类问题在 GUI 里完全看不出来。
+#[test]
+fn kitchen_sink_examples_pass_validate_cleanly() {
+    for path in [
+        "examples/schema.example.json",
+        "examples/schema.example.toml",
+    ] {
+        let raw = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("读取 {path} 失败:{e}"));
+        let r = lint_schema(&raw, Path::new(path));
+        assert!(r.errors.is_empty(), "{path} 有 error:{:?}", r.errors);
+        assert!(r.warnings.is_empty(), "{path} 有 warning:{:?}", r.warnings);
+    }
+}
