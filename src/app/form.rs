@@ -160,6 +160,42 @@ impl ConfigApp {
         let search: Option<String> = self.search_query.clone();
         let only_modified: bool = self.only_modified;
 
+        // 过滤条件一变,就把「命中所在的分组」强制展开.
+        //
+        // 不这么做的话搜索会**静默地少给结果**:组内任一字段命中就让整组照常渲染,
+        // 但分组若正处于折叠态,命中的那条根本不画出来 —— 用户看到的是一片折叠的组
+        // 标题,和「没有匹配的字段」在观感上没区别,而那句文案恰恰在暗示"真的一个都
+        // 没命中".搜索正是用来找"不知道在哪"的字段的,这时候把命中藏起来是配置工具
+        // 最不该有的行为.
+        //
+        // **只在过滤条件变化的那一次下发**,不是每帧都下发:每帧下发的话用户在搜索
+        // 期间根本折叠不了分组(下一帧又被弹开).下发一次之后折叠状态照旧归用户.
+        // 语义与 View 菜单的「展开全部分组」一致 —— 展开会**保持**,搜索关掉时不会
+        // 自己收回去;想收回去用「折叠全部分组」.
+        //
+        // 比快照而不是挂在输入框的 `changed()` 上:`search_query` 有三条改写路径
+        // (输入框本身、`Cmd/Ctrl+F` 开条、菜单里勾「只看已修改」),挂在其中一条上
+        // 就会有两条漏网.
+        let prev_query = self.filter_snapshot.0.as_deref();
+        if prev_query != self.search_query.as_deref()
+            || self.filter_snapshot.1 != self.only_modified
+        {
+            self.filter_snapshot = (self.search_query.clone(), self.only_modified);
+            // 空的查询词不过滤任何东西(`SearchFilter::build` 对它返回 `None`),
+            // 这时强制展开等于把用户手动折叠的分组全弹开 —— 只在真的会过滤时下发.
+            let filtering = self
+                .search_query
+                .as_deref()
+                .is_some_and(|q| !q.trim().is_empty())
+                || self.only_modified;
+            if filtering {
+                // **下一帧生效**:函数开头那句 `take()` 已经跑过了.差一帧(≈16 ms)
+                // 看不出来;而把 `take()` 挪到这儿会破坏开头注释里那条保证 ——
+                // 提前 return 的分支也要消费掉命令,否则它会漏到下一帧去弹开分组.
+                self.force_groups_open = Some(true);
+            }
+        }
+
         // 配置项区:再次拿 mut borrow,在 callback 内调用 ui.
         // 直接 iter configs.items(),无需先 collect 到 Vec(原版 collect 是为绕过
         // render_item callback 持有 mut borrow 时再次 self.sessions.get_mut 的假冲突,
@@ -574,6 +610,89 @@ mod tests {
             "折叠全部后组内字段应重新隐藏"
         );
         assert!(shows(&recollapsed, "分组"), "组标题仍应在");
+    }
+
+    /// **回归主线**:搜索命中的字段落在**折叠**的分组里时,必须让用户看见.
+    ///
+    /// 修之前:组内任一字段命中就让整组照常渲染,但分组若正折叠着,命中的那条根本
+    /// 不画出来 —— 用户看到的是一片折叠的组标题,和「没有匹配的字段」在观感上没
+    /// 区别,而那句文案恰恰在暗示"真的一个都没命中".搜索正是用来找"不知道在哪"的
+    /// 字段的,这时候把命中藏起来是配置工具最不该有的行为.
+    #[test]
+    fn searching_expands_groups_that_contain_hits() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_schema(schema_with_collapsible_group());
+        app.apply_theme(&ctx);
+
+        let first = render_and_collect(&mut app, &ctx);
+        assert!(shows(&first, "分组"), "前提:组标题任何状态下都可见");
+        assert!(
+            !shows(&first, "组内甲"),
+            "前提:该组 `default_open = false`,首帧是折叠的"
+        );
+
+        app.search_query = Some("组内乙".to_string());
+        // 第一帧只是把"条件变了"记进快照并下发命令;命令在**下一帧**才被 take 掉
+        // (开头那句 `take()` 已经跑过了,见 `render_active_form` 的注释).
+        let _ = render_and_collect(&mut app, &ctx);
+        let after = render_and_collect(&mut app, &ctx);
+        // 断言的是**同组另一条**字段,不是查询词本身:搜索框会把查询词原文画出来,
+        // `rendered_texts` 连它一起收 —— 断言 `shows("组内乙")` 永远为真,
+        // 一开始就是这么写错的(实测:把实现删掉测试照样绿).
+        // 组内任一字段命中就让整组照常渲染,所以「组内甲」出现 = 整个组真的展开了.
+        assert!(
+            shows(&after, "组内甲"),
+            "搜索命中的字段被折叠的分组藏起来了 —— 用户会以为没搜到"
+        );
+    }
+
+    /// 对照组:`Cmd/Ctrl+F` 只是打开搜索条,不该把用户折叠的分组全弹开.
+    ///
+    /// 空查询词不过滤任何东西(`SearchFilter::build` 对它返回 `None`),这时下发
+    /// 强制展开等于凭空改动用户看不见的布局.
+    #[test]
+    fn opening_the_search_bar_does_not_expand_collapsed_groups() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_schema(schema_with_collapsible_group());
+        app.apply_theme(&ctx);
+
+        // `Cmd/Ctrl+F` 的写法就是塞一个空串(见 app::keyboard).
+        app.search_query = Some(String::new());
+        let _ = render_and_collect(&mut app, &ctx);
+        let after = render_and_collect(&mut app, &ctx);
+        assert!(
+            !shows(&after, "组内甲"),
+            "空的搜索词什么都没过滤,不该把折叠的分组弹开"
+        );
+    }
+
+    /// 搜索期间用户手动折叠了某个组,下一帧不能被又弹开.
+    ///
+    /// 这条钉的是"**只在过滤条件变化时下发一次**"这个约束:改成每帧下发实现更短,
+    /// 但那样用户在搜索期间根本折叠不了分组 —— 折叠动作下一帧就被撤销.
+    #[test]
+    fn a_manual_collapse_during_a_search_sticks() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_schema(schema_with_collapsible_group());
+        app.apply_theme(&ctx);
+
+        app.search_query = Some("组内".to_string());
+        let _ = render_and_collect(&mut app, &ctx);
+        assert!(
+            shows(&render_and_collect(&mut app, &ctx), "组内甲"),
+            "前提:搜索已经把该组展开"
+        );
+
+        // 用户点折叠 —— 等价于菜单那条一次性命令.
+        app.force_groups_open = Some(false);
+        let _ = render_and_collect(&mut app, &ctx);
+        // 查询词没变,再渲染两帧都不该把它弹回来.
+        let _ = render_and_collect(&mut app, &ctx);
+        let after = render_and_collect(&mut app, &ctx);
+        assert!(
+            !shows(&after, "组内甲"),
+            "搜索期间手动折叠的分组被下一帧又弹开了 —— 过滤条件并没有变"
+        );
     }
 
     fn offset_of(ctx: &egui::Context, id: egui::Id) -> f32 {
