@@ -604,6 +604,21 @@ options = ["editor", "search", "preview", "sync"]
 description = "点标签多选;落盘是数组,顺序恒与 options 一致."
 divider = "above"
 
+# ---- 2.20 allowed_hosts :string_list 字符串列表 -------------------------------
+# 演示 type = "string_list":一行一条,行尾「删除」,底部「+ 添加一项」.
+#   * 不需要 options:列表元素不受候选表约束
+#   * 空列表、空条目都合法(新建一行还没输入时就是空串)
+#   * 落盘顺序即用户看到的顺序;只支持增删,不支持拖动排序
+#   * text_width 控制每行输入框宽度;placeholder 是每行的灰色占位提示
+[[configs]]
+key = "allowed_hosts"
+label = "允许的主机"
+type = "string_list"
+default = ["localhost", "127.0.0.1"]
+text_width = 360.0
+description = "一行一条,行尾「删除」,底部「+ 添加一项」;落盘是字符串数组."
+placeholder = "example.com"
+
 # =============================================================================
 # 3. 顶层 groups[]
 # =============================================================================

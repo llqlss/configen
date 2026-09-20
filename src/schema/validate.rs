@@ -238,7 +238,8 @@ pub fn validate_item(item: &ConfigItem) -> Result<(), ValidationError> {
         | ConfigType::Number
         | ConfigType::Integer
         | ConfigType::String
-        | ConfigType::Path => {
+        | ConfigType::Path
+        | ConfigType::StringList => {
             if !matches_type(&item.default, item.r#type, item.options.as_deref()) {
                 return Err(ValidationError::TypeMismatch { ty: item.r#type });
             }
@@ -410,6 +411,9 @@ fn matches_type(value: &serde_json::Value, ty: ConfigType, options: Option<&[Str
             v.as_str()
                 .is_some_and(|s| options.is_some_and(|o| o.iter().any(|x| x == s)))
         }),
+        // string_list 只要求元素都是字符串 —— 内容不受约束,空串也放行
+        // (用户新建一行还没来得及输入时就是空串).
+        (ConfigType::StringList, Array(items)) => items.iter().all(|v| v.is_string()),
         _ => false,
     }
 }

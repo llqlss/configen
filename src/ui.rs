@@ -370,6 +370,9 @@ fn render_item_body(
         ConfigType::MultiEnum => {
             render_multi_enum(ui, state, undo_stack, item, label_color_fallback, Some(v))
         }
+        ConfigType::StringList => {
+            render_string_list(ui, state, undo_stack, item, label_color_fallback, Some(v))
+        }
     }
 
     if !actions_align_left {
@@ -1694,6 +1697,102 @@ fn render_multi_enum(
     }
     attach_reset_menu(&resp, state, undo_stack, item);
 }
+
+/// `type: "string_list"` 的渲染:一行一个条目,行尾「删除」,底部「添加一项」.
+///
+/// 增删都**不在遍历中直接改 vector** —— 遍历时改长度会让下标错位,而且同一个
+/// 循环里既读又写同一份 `rows` 借不过借用检查.先记下来,循环后统一提交.
+///
+/// 行的 egui id 按**下标**分配(`push_id(i)`):删掉中间一行时,后面各行的输入焦点
+/// 会随之平移.对配置里常见的短列表(几行到几十行)这是可接受的取舍;要做"删除后
+/// 焦点不跳"得给每行配稳定的 uuid,而 schema 里并没有这样的 id 可用.
+fn render_string_list(
+    ui: &mut Ui,
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    item: &ConfigItem,
+    label_color_fallback: Option<egui::Color32>,
+    view: Option<&crate::schema::ItemResolvedView>,
+) {
+    let mut rows: Vec<String> = state
+        .get(&item.key)
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .map(|v| v.as_str().unwrap_or("").to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    let before = rows.clone();
+
+    labelled_with_key(ui, item, label_color_fallback, view);
+
+    let hint_text = item.placeholder.as_deref().map(str::to_string);
+    let mut remove_at: Option<usize> = None;
+    let mut add_row = false;
+
+    // 整块必须包在一个 `ui.vertical` 里:`render_item` 的 body 是 **left_to_right**
+    // 布局(为了 [label][控件] 同行),直接在它下面连排多个兄弟控件会顺着同一行
+    // 流到屏幕外 —— 不报错,只是被 clip_rect 裁掉,用户看不见。
+    let resp = ui
+        .vertical(|ui| {
+            let mut last: Option<Response> = None;
+            for (i, row) in rows.iter_mut().enumerate() {
+                let r = ui
+                    .push_id(i, |ui| {
+                        ui.horizontal(|ui| {
+                            let tw = match item.text_width {
+                                Some(w) => w,
+                                None => text_width_before_button(
+                                    ui.available_width(),
+                                    REMOVE_BUTTON_WIDTH,
+                                    ui.spacing().item_spacing.x,
+                                ),
+                            };
+                            let mut te = TextEdit::singleline(row).desired_width(tw);
+                            if let Some(h) = hint_text.clone() {
+                                te = te.hint_text(h);
+                            }
+                            let text_resp = ui.add(te);
+                            let btn = egui::Button::new("删除");
+                            if ui
+                                .add_sized([REMOVE_BUTTON_WIDTH, ui.spacing().interact_size.y], btn)
+                                .clicked()
+                            {
+                                remove_at = Some(i);
+                            }
+                            text_resp
+                        })
+                        .inner
+                    })
+                    .inner;
+                last = Some(r);
+            }
+            if ui.button("+ 添加一项").clicked() {
+                add_row = true;
+            }
+            last
+        })
+        .inner;
+
+    if let Some(i) = remove_at {
+        rows.remove(i);
+    }
+    if add_row {
+        rows.push(String::new());
+    }
+    if rows != before {
+        let value = Value::Array(rows.into_iter().map(Value::String).collect());
+        state.set_with_undo(undo_stack, &item.key, value);
+    }
+    // 右键菜单挂在最后一行上 —— 每行都挂会让它们抢同一个 popup id.
+    if let Some(r) = resp {
+        attach_reset_menu(&r, state, undo_stack, item);
+    }
+}
+
+/// 列表行尾「删除」按钮的固定宽度(像素).两个汉字 + 边距.
+const REMOVE_BUTTON_WIDTH: f32 = 56.0;
 
 /// 把一个配置项 key 追加进 [`PATH_PICK_KEY`] 队列.
 fn push_path_pick(ui: &Ui, item_key: &str) {

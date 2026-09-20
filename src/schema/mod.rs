@@ -146,6 +146,9 @@ pub enum ConfigType {
     /// 多选枚举.`default` 是字符串数组,每个元素必须在 `options` 中且不重复;
     /// 落盘为字符串数组,顺序恒与 `options` 一致(而不是点击顺序).
     MultiEnum,
+    /// 字符串列表.`default` 是字符串数组,元素不受任何候选表约束;
+    /// 落盘顺序即用户看到的顺序(只支持增删,不支持拖动排序).
+    StringList,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -1381,6 +1384,16 @@ pub fn default_schema() -> ConfigSchema {
             ])
             .with_description("点标签多选;落盘是数组,顺序恒与 options 一致.")
             .with_divider(crate::schema::DividerKind::Above),
+            // 演示 string_list 控件:一行一条,可增删.
+            ConfigItem::new(
+                "allowed_hosts",
+                "允许的主机",
+                ConfigType::StringList,
+                serde_json::json!(["localhost", "127.0.0.1"]),
+            )
+            .with_text_width(360.0)
+            .with_description("一行一条,行尾「删除」,底部「+ 添加一项」;落盘是字符串数组.")
+            .with_placeholder("example.com"),
         ],
             groups: Some(vec![
                 ConfigGroup::new(

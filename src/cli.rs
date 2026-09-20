@@ -396,5 +396,6 @@ fn type_name(ty: ConfigType) -> &'static str {
         ConfigType::Color => "color",
         ConfigType::Path => "path",
         ConfigType::MultiEnum => "multi_enum",
+        ConfigType::StringList => "string_list",
     }
 }

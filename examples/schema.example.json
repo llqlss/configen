@@ -310,6 +310,15 @@
       "options": ["editor", "search", "preview", "sync"],
       "description": "点标签多选;落盘是数组,顺序恒与 options 一致.",
       "divider": "above"
+    },
+    {
+      "key": "allowed_hosts",
+      "label": "允许的主机",
+      "type": "string_list",
+      "default": ["localhost", "127.0.0.1"],
+      "text_width": 360.0,
+      "description": "一行一条,行尾「删除」,底部「+ 添加一项」;落盘是字符串数组.",
+      "placeholder": "example.com"
     }
   ],
   "groups": [

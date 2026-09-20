@@ -20,7 +20,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 - [Schema 示例](#schema-示例) — 复制可改的最小例子
 - [顶层字段](#顶层字段) — `title` / `window` / `output` / `theme` / `ui` 等
 - [配置项 key 的点号路径(嵌套 JSON)](#配置项-key-的点号路径嵌套-json) — `server.host` → 嵌套对象
-- [配置项](#配置项) — `boolean` / `string_enum` / `integer` / `number` / `string`
+- [配置项](#配置项) — 9 种字段类型:基本类型 / `color` / `path` / `multi_enum` / `string_list`
 - [全局字体配置](#全局字体配置) — `font.family` 链 / `face` 精确选择
 - [UI 样式定制](#ui-样式定制) — 重点提示 / 卡片 / 色条 / 分割线
 - [统一 Action 表 (`[actions.*]`)](#统一-action-表-actions) — 触发时机 / 条件 / 重试 / 占位符 (**新写法**)
@@ -57,7 +57,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 
 ## 功能
 
-- 支持 `boolean` / `string_enum` / `integer` / `number` / `string` 五种字段类型.
+- 支持 9 种字段类型:`boolean` / `string_enum` / `integer` / `number` / `string` / `color` / `path` / `multi_enum` / `string_list`,外加 `string` 上的 `secret` 掩码输入.
 - 支持 auto 实时保存和 manual 手动 Apply 两种保存模式.
 - 支持撤销 / 重做/单字段重置和全部重置.
 - 支持亮色 / 暗色主题/自定义窗口尺寸/字段字号和字段颜色.
@@ -612,6 +612,7 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 | `color` | string | 色块按钮 + hex 输入框 | 必须是可解析的颜色(见下) |
 | `path` | string | 文本框 + 「选择…」按钮 | 无(任何字符串都是合法路径) |
 | `multi_enum` | string array | toggle 标签 / checkbox 列表 | `options` 必填;每个元素须在 `options` 中且不重复 |
+| `string_list` | string array | 每行一个输入框 + 删除 / 添加 | 无(元素不受约束,空列表与空条目都合法) |
 
 单个配置项的字段类型/范围/enum 等非法 → 丢弃该项,其他合法项继续加载.
 但点号路径层面的冲突(完整路径重复、叶子与对象冲突、空路径段)会直接判整个 schema 非法,回退内置默认并弹告警;详见上文「路径冲突校验」.
@@ -743,6 +744,29 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 
 `options` 里没有的元素、重复元素、非字符串元素都会让该配置项被丢弃,`--validate` 会
 直接报出来。空数组是合法状态(表示一个都不选)。
+
+### 字符串列表 (`type: "string_list"`)
+
+一行一条,行尾「删除」,底部「+ 添加一项」:
+
+```json
+{
+  "key": "allowed_hosts",
+  "label": "允许的主机",
+  "type": "string_list",
+  "default": ["localhost", "127.0.0.1"],
+  "text_width": 360.0,
+  "placeholder": "example.com"
+}
+```
+
+- **不需要 `options`** —— 列表元素不受候选表约束(这是它与 `multi_enum` 的关键区别:
+  多选是"从候选里挑几个",列表是"随便写几条")。
+- 空列表、空条目都合法:新建一行还没来得及输入时就是空串,强行过滤会把用户正在
+  敲的那一行删掉。
+- 落盘顺序即用户看到的顺序。**只支持增删,不支持拖动排序** —— 排序要引入拖拽状态
+  机,而配置里真正需要固定次序的列表很少。
+- `text_width` 控制每行输入框宽度;`placeholder` 是每行的灰色占位提示。
 
 > `multi_enum` **不支持** `option_values`:落盘是数组,再逐项映射成 scalar、读回时
 > 还得反查,收益不抵复杂度。写在 `multi_enum` 上会被 `--validate` 报出来

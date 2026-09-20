@@ -7,7 +7,7 @@ fn default_schema_is_valid() {
     // 新样式字段(prefix/suffix color/size、description color/size、
     // divider_style/color/width、actions_align、accented preset).
     let s = default_schema();
-    assert_eq!(s.configs.len(), 20);
+    assert_eq!(s.configs.len(), 21);
     for item in &s.configs {
         assert!(validate_item(item).is_ok(), "项 {:?} 校验失败", item.key);
     }
@@ -4575,4 +4575,67 @@ fn multi_enum_value_from_output_must_be_known_labels() {
     assert!(value_matches_item_type(&serde_json::json!([]), &item));
     assert!(!value_matches_item_type(&serde_json::json!(["c"]), &item));
     assert!(!value_matches_item_type(&serde_json::json!("a"), &item));
+}
+
+// =============================================================================
+// type: "string_list" 字符串列表
+// =============================================================================
+
+fn string_list_raw(default: &str) -> String {
+    format!(
+        r#"{{"configs":[{{"key":"hosts","label":"白名单","type":"string_list","default":{default}}}]}}"#
+    )
+}
+
+#[test]
+fn string_list_parses_and_keeps_order() {
+    let s = parse_schema(&string_list_raw(r#"["b.example.com","a.example.com"]"#));
+    assert_eq!(s.configs.len(), 1);
+    assert_eq!(s.configs[0].r#type, ConfigType::StringList);
+    assert_eq!(
+        s.configs[0].effective_default_value(),
+        serde_json::json!(["b.example.com", "a.example.com"]),
+        "列表顺序是用户的选择,不能在加载期被排序"
+    );
+}
+
+#[test]
+fn string_list_accepts_empty_list_and_empty_entries() {
+    // 空列表 + 空条目都合法:用户点「添加一项」后还没来得及输入就是空串.
+    assert_eq!(parse_schema(&string_list_raw("[]")).configs.len(), 1);
+    assert_eq!(
+        parse_schema(&string_list_raw(r#"["","x"]"#)).configs.len(),
+        1
+    );
+}
+
+#[test]
+fn string_list_rejects_non_array_default_and_non_string_items() {
+    for bad in [r#""a""#, "42", r#"["a",1]"#, r#"[["a"]]"#, r#"[{"a":1}]"#] {
+        assert!(
+            parse_schema(&string_list_raw(bad)).configs.is_empty(),
+            "default={bad} 应让该项被丢弃"
+        );
+    }
+}
+
+#[test]
+fn string_list_does_not_need_options() {
+    // 与 string_enum / multi_enum 不同:列表元素不受候选表约束.
+    let s = parse_schema(&string_list_raw(r#"["anything"]"#));
+    assert!(s.configs[0].options.is_none());
+    assert!(validate_item(&s.configs[0]).is_ok());
+}
+
+#[test]
+fn string_list_value_from_output_must_be_string_array() {
+    use configen::schema::value_matches_item_type;
+    let item = ConfigItem::new("k", "K", ConfigType::StringList, serde_json::json!([]));
+    assert!(value_matches_item_type(
+        &serde_json::json!(["a", "b"]),
+        &item
+    ));
+    assert!(value_matches_item_type(&serde_json::json!([]), &item));
+    assert!(!value_matches_item_type(&serde_json::json!("a"), &item));
+    assert!(!value_matches_item_type(&serde_json::json!([1]), &item));
 }
