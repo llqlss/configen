@@ -530,6 +530,82 @@ mod tests {
         }
     }
 
+    /// schema 告警弹窗真的把标题/正文/指引三段都画出来.
+    ///
+    /// 上面几条测的是 [`warning_title`] / [`warning_footer`] 这两个**纯函数** ——
+    /// 它们对了,只说明文案写对了;`render_schema_warning` 里少 `ui.label` 一句、
+    /// 或者整个函数没接到 `main_loop` 上,屏幕上照样什么都没有,而纯函数测试全绿.
+    ///
+    /// 这条是用户最容易撞上的那种失败:schema 写坏了,启动后该看到一句"错在哪/
+    /// 怎么办",结果静悄悄用内置 schema 跑起来了 —— 他改的是自己的文件,看到的却是
+    /// 示例配置,越改越糊涂.
+    #[test]
+    fn the_schema_warning_window_paints_all_three_parts() {
+        use crate::app::test_support::{paint_two_frames, shows};
+
+        let mut app = lint_window_tests::app_with(crate::io::SchemaSource::Builtin);
+        let target = app.sessions.get_mut("s").expect("上面刚插进去的");
+        target.schema_load_warning = Some(crate::schema::SchemaLoadWarning {
+            kind: SchemaLoadWarningKind::NotFound,
+            path: None,
+            detail: "三个候选目录里都没有 schema.json".to_string(),
+        });
+
+        let (texts, _) = paint_two_frames(|ctx| render_schema_warning(&mut app, ctx));
+
+        assert!(
+            shows(&texts, warning_title(SchemaLoadWarningKind::NotFound)),
+            "标题没画出来:{texts:?}"
+        );
+        assert!(
+            shows(&texts, "三个候选目录里都没有 schema.json"),
+            "detail 没画出来 —— 用户看不到具体错在哪:{texts:?}"
+        );
+        assert!(
+            shows(&texts, "在上面列出的任一目录放一个 schema.json"),
+            "底部指引没画出来 —— 用户不知道下一步做什么:{texts:?}"
+        );
+    }
+
+    /// manifest 告警弹窗**按致命与否选标题**.
+    ///
+    /// `DuplicateId` 是"加载成功之后的修正",manifest 照常生效.这个三元表达式翻错,
+    /// 一个只是被自动改了 id 的用户会看到「manifest 加载失败 / 已回退到单 schema 模式」
+    /// —— 那会把他引去查一个根本不存在的问题(代码注释里记着这个坑踩过第二遍).
+    /// 两边都要断言,只断言一边的话把三元反过来仍然绿.
+    #[test]
+    fn the_manifest_warning_window_picks_its_title_by_fatality() {
+        use crate::app::test_support::{paint_two_frames, shows};
+
+        let paint = |w: crate::schema::ManifestError| {
+            let mut app = ConfigApp::new_for_test();
+            app.manifest_warning = Some(w);
+            paint_two_frames(|ctx| render_manifest_warning(&mut app, ctx)).0
+        };
+
+        let fatal = paint(crate::schema::ManifestError::Parse {
+            path: std::path::PathBuf::from("/tmp/manifest.toml"),
+            detail: "expected `=`".to_string(),
+        });
+        assert!(shows(&fatal, "manifest 加载失败"), "{fatal:?}");
+        assert!(
+            shows(&fatal, "已回退到单 schema 模式"),
+            "fatal 的告警不说清已经回退,用户会以为改的那份还在生效:{fatal:?}"
+        );
+
+        let benign = paint(crate::schema::ManifestError::DuplicateId {
+            path: std::path::PathBuf::from("/tmp/manifest.toml"),
+            id: "a".to_string(),
+            renamed_to: "a-2".to_string(),
+            extra: 0,
+        });
+        assert!(shows(&benign, "manifest 已自动修正"), "{benign:?}");
+        assert!(
+            !shows(&benign, "加载失败") && !shows(&benign, "已回退"),
+            "重复 id 只是改了名,manifest 照常生效 —— 说成加载失败是误导:{benign:?}"
+        );
+    }
+
     /// 帮助弹窗里那几行快捷键**真的渲染出来了** —— 比在源码里 `contains` 强一层.
     ///
     /// `Cmd+C` 是 v0.15.0 的头条功能,落地时漏了进这张表;缩放是 egui 自带、界面上
@@ -669,7 +745,7 @@ mod lint_window_tests {
     use crate::io::SchemaSource;
     use tempfile::tempdir;
 
-    fn app_with(source: SchemaSource) -> ConfigApp {
+    pub(super) fn app_with(source: SchemaSource) -> ConfigApp {
         let mut app = ConfigApp::new_for_test();
         let schema = crate::schema::parse_schema(r#"{"configs":[]}"#);
         let state = AppState::from_schema(&schema);
