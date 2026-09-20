@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-09-20
+
+> 本节新增 `Cmd/Ctrl+C` 复制整份配置、搜索命中字段的下划线提示、`disabled_tooltip`
+> 锁定说明(**MINOR**)。另修掉 10 处缺陷(含 manifest 重复 `id`、相对 schema 路径
+> 按 CWD 解析、顶层 `disabled` 静默失效),并移除从未被任何生产代码读取的
+> `ManifestEntry::icon` 字段。既有 schema 无需任何改动。
+
 ### Removed
 
 - **`ManifestEntry::icon` 字段**。它从 manifest 功能落地的第一天(2026-07-17)就在,
