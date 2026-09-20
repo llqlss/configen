@@ -5,6 +5,24 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **切换 tab 时会沿用上一个 tab 的滚动位置**。中央配置项区的 `ScrollArea` 没有
+  指定 `id_salt`,于是用了 egui 的缺省盐 —— 那是个常量,**只由父 `Ui` 决定**,而
+  中央面板对所有 tab 恰好是同一个父 `Ui`。结果所有 tab 共用一个滚动偏移槽:从长
+  schema 滚到一半切到隔壁,隔壁也停在半截;在那个 tab 里滚一下,再切回来原来的
+  位置又没了。
+
+  现在按 session id 分盐(`("configen_form_scroll", session_id)`),语义从「所有
+  tab 共用一个偏移」变成「每个 tab 记住自己的位置」:新 tab 从顶部开始,切回去
+  恢复原位。单 schema(legacy)模式行为不变 —— 只有一个 session,本来就无从串台。
+
+  顺带记一笔 egui 0.35 的坑,写测试时踩到了:`ScrollArea` 拿到盐后**先**包一层
+  `IdSalt::new`,而 `Id::with` 内部**又**包一层,是**双层哈希**。所以
+  `ui.make_persistent_id("scroll_area")` 与真正「无盐 `ScrollArea`」的 Id
+  **不相等**,差的就是外面那层。测试里的 `form_scroll_id` 就是照抄这个包裹,
+  注释写明了原因。
+
 ## [0.15.0] - 2026-09-20
 
 > 本节新增 `Cmd/Ctrl+C` 复制整份配置、搜索命中字段的下划线提示、`disabled_tooltip`
