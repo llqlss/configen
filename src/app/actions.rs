@@ -96,7 +96,7 @@ impl ConfigApp {
     /// 在这里(而不是 `render_path`)弹窗有两个原因:`render_item` 拿不到 session,
     /// 以及 rfd 的对话框是阻塞的 —— 放在渲染路径里会把一帧拉长到用户关闭对话框为止.
     pub fn poll_path_picks(&mut self, ctx: &egui::Context) {
-        for item_key in take_pending::<String>(ctx, crate::ui::PATH_PICK_KEY) {
+        for (item_key, row) in take_pending::<crate::ui::PathPick>(ctx, crate::ui::PATH_PICK_KEY) {
             for session in self.sessions.values_mut() {
                 let Some(item) = session
                     .schema
@@ -108,23 +108,43 @@ impl ConfigApp {
                 };
                 let kind = item.path_kind_value();
                 let exts = item.path_filter_exts();
-                let current = session
-                    .state
-                    .get(&item_key)
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
+                let stored = session.state.get(&item_key).cloned().unwrap_or_default();
+                let Some(current) = path_pick_seed(&stored, row) else {
+                    // 行下标越界(列表在点击与处理之间被改过)—— 静默丢弃.
+                    break;
+                };
                 let Some(picked) = pick_path(kind, &exts, &current) else {
                     // 用户点了取消 —— 不动 state,不留撤销栈条目.
                     break;
                 };
-                let value = serde_json::Value::String(picked.to_string_lossy().into_owned());
+                let picked = picked.to_string_lossy().into_owned();
+                let value = match row {
+                    None => serde_json::Value::String(picked),
+                    Some(i) => {
+                        // 只动第 i 行,其余行原样保留.
+                        let mut rows: Vec<serde_json::Value> = stored
+                            .as_array()
+                            .map(|a| a.iter().map(|v| v.as_str().unwrap_or("").into()).collect())
+                            .unwrap_or_default();
+                        rows[i] = serde_json::Value::String(picked);
+                        serde_json::Value::Array(rows)
+                    }
+                };
                 session
                     .state
                     .set_with_undo(&mut session.undo_stack, &item_key, value);
                 break;
             }
         }
+    }
+}
+
+/// 取对话框的起始值:列表行取该行字符串,单值字段取整个值.
+/// 行下标越界 / 目标不是数组 / 元素不是字符串 → `None`(调用方丢弃这次请求).
+fn path_pick_seed(stored: &serde_json::Value, row: Option<usize>) -> Option<String> {
+    match row {
+        None => Some(stored.as_str().unwrap_or("").to_string()),
+        Some(i) => stored.as_array()?.get(i)?.as_str().map(str::to_string),
     }
 }
 
@@ -156,5 +176,43 @@ fn pick_path(
             }
             dlg.save_file()
         }
+    }
+}
+
+#[cfg(test)]
+mod path_pick_seed_tests {
+    use super::path_pick_seed;
+    use serde_json::json;
+
+    #[test]
+    fn single_value_field_uses_the_whole_string() {
+        assert_eq!(
+            path_pick_seed(&json!("/etc/hosts"), None),
+            Some("/etc/hosts".into())
+        );
+        // 非字符串(理论上不该出现)退化成空串,而不是丢弃 —— 对话框仍可打开.
+        assert_eq!(path_pick_seed(&json!(42), None), Some(String::new()));
+        assert_eq!(path_pick_seed(&json!(null), None), Some(String::new()));
+    }
+
+    #[test]
+    fn list_row_uses_the_selected_row() {
+        let v = json!(["/a", "/b", "/c"]);
+        assert_eq!(path_pick_seed(&v, Some(0)), Some("/a".into()));
+        assert_eq!(path_pick_seed(&v, Some(2)), Some("/c".into()));
+    }
+
+    #[test]
+    fn out_of_range_row_is_dropped_rather_than_clamped() {
+        // 点击与处理之间列表被改短了 —— 宁可丢弃这次请求,也不要改错行.
+        let v = json!(["/a"]);
+        assert_eq!(path_pick_seed(&v, Some(1)), None);
+        assert_eq!(path_pick_seed(&v, Some(99)), None);
+    }
+
+    #[test]
+    fn row_on_a_non_array_value_is_dropped() {
+        assert_eq!(path_pick_seed(&json!("/a"), Some(0)), None);
+        assert_eq!(path_pick_seed(&json!([1, 2]), Some(0)), None);
     }
 }

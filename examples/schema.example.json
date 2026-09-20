@@ -152,6 +152,7 @@
       "default": "",
       "text_width": 640.0,
       "multiline_rows": 8,
+      "monospace": true,
       "preset": "underlined"
     },
     {
@@ -319,6 +320,17 @@
       "text_width": 360.0,
       "description": "一行一条,行尾「删除」,底部「+ 添加一项」;落盘是字符串数组.",
       "placeholder": "example.com"
+    },
+    {
+      "key": "search_roots",
+      "label": "搜索根目录",
+      "type": "string_list",
+      "default": ["~/projects", "~/work"],
+      "path_kind": "directory",
+      "monospace": true,
+      "text_width": 320.0,
+      "description": "path_kind = directory → 每行都能开目录选择器;monospace 让路径按字符对齐.",
+      "divider": "above"
     }
   ],
   "groups": [

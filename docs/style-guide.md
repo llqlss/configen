@@ -2176,12 +2176,17 @@ shell = true
 |---|---|---|---|
 | `color` | string(`#RRGGBB` / `#RGB` / 颜色名) | 色块按钮(点开取色器)+ hex 输入框 | `alpha = true` → 落盘 `#RRGGBBAA` |
 | `path` | string | 文本框 + 系统原生「选择…」按钮 | `path_kind` = `file` / `directory` / `save_file`;`path_filter` 限定扩展名 |
+| `path` 的**行级形态** | — | 同上,但用在 `string_list` 上 | 在 `string_list` 上写 `path_kind`,每行尾部各长出一个「选择…」按钮 |
 | `multi_enum` | string array | toggle 标签行 / checkbox 列表 | `options` 必填;落盘顺序恒与 `options` 一致 |
 | `string_list` | string array | 每行一个输入框 + 删除 / 添加 | 不需要 `options`;`text_width` 控行宽 |
 
 另有 `string` 上的 `secret: true`:渲染成掩码输入框 + 「显示 / 隐藏」切换。
 **只防肩窥,不保密** —— 落盘仍是明文。
 
-`--validate` 会报出这五类字段写在错误类型上的情况(`alpha` 仅 `color`、
-`secret` 仅 `string`、`path_kind` / `path_filter` 仅 `path`、`option_values` 仅
-`string_enum`),以及 `path_kind` 值无法识别、`path_filter` 用在目录选择器上。
+另有 `monospace: true`:让 `string` / `string_list` 用等宽字体渲染(代码、路径、正则
+这类「按字符对齐才有用」的内容)。只改字体,不改内容与落盘格式。
+
+`--validate` 会报出这些字段写在错误类型上的情况(`alpha` 仅 `color`、`secret` 仅
+`string`、`monospace` 仅 `string` / `string_list`、`path_kind` / `path_filter` 仅
+`path` / `string_list`、`option_values` 仅 `string_enum`),以及 `path_kind` 值无法
+识别、`path_filter` 用在目录选择器上。

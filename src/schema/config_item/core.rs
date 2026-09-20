@@ -70,6 +70,7 @@ impl ConfigItem {
             path_kind: None,
             path_filter: None,
             secret: None,
+            monospace: None,
             multiline_label: false,
             description_color: None,
             description_size: None,
@@ -234,6 +235,11 @@ impl ConfigItem {
     /// 设置 `type: "string"` 是否渲染成掩码(密码)输入框.
     pub fn with_secret(mut self, value: bool) -> Self {
         self.secret = Some(value);
+        self
+    }
+    /// 设置文本框是否用等宽字体(`string` / `string_list`).
+    pub fn with_monospace(mut self, value: bool) -> Self {
+        self.monospace = Some(value);
         self
     }
 

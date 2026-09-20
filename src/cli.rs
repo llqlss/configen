@@ -300,20 +300,22 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
     // 永远读不到 —— 作者写完以为生效,实际什么都没发生.加新控件时往
     // [`TYPE_GATED_FIELDS`] 里加一行,而不是再加一个循环.
     for item in schema.all_items() {
-        for (is_set, field, owner) in TYPE_GATED_FIELDS {
-            if is_set(item) && item.r#type != *owner {
+        for (is_set, field, owners) in TYPE_GATED_FIELDS {
+            if is_set(item) && !owners.contains(&item.r#type) {
+                let names: Vec<&str> = owners.iter().map(|t| type_name(*t)).collect();
                 report.warnings.push(format!(
                     "配置项 {:?} 写了 {field},但它只对 type: \"{}\" 生效 —— 会被忽略",
                     item.key,
-                    type_name(*owner)
+                    names.join("\" / \"")
                 ));
             }
         }
     }
 
     // path_kind 的值本身也要查:写错会静默回退 file,打开对话框才发现选的是文件.
+    // string_list 的每一行也走同一个按钮,所以一并纳入.
     for item in schema.all_items() {
-        if item.r#type != ConfigType::Path {
+        if !matches!(item.r#type, ConfigType::Path | ConfigType::StringList) {
             continue;
         }
         if let Some(raw) = item.path_kind.as_deref()
@@ -368,20 +370,38 @@ pub fn run_validate(path: &Path) -> i32 {
     1
 }
 
-/// 见 [`lint_schema`]:`(该字段是否被写了, 字段名, 该字段归属的 type)`.
-type TypeGatedField = (fn(&ConfigItem) -> bool, &'static str, ConfigType);
+/// 见 [`lint_schema`]:`(该字段是否被写了, 字段名, 该字段生效的 type)`.
+/// 所有者可以是多个:比如 `path_kind` 既服务于单值 `path`,也服务于 `string_list` 的每一行.
+type TypeGatedField = (
+    fn(&ConfigItem) -> bool,
+    &'static str,
+    &'static [ConfigType],
+);
 
 const TYPE_GATED_FIELDS: &[TypeGatedField] = &[
-    (|i| i.alpha.is_some(), "alpha", ConfigType::Color),
-    (|i| i.secret.is_some(), "secret", ConfigType::String),
-    (|i| i.path_kind.is_some(), "path_kind", ConfigType::Path),
-    (|i| i.path_filter.is_some(), "path_filter", ConfigType::Path),
+    (|i| i.alpha.is_some(), "alpha", &[ConfigType::Color]),
+    (|i| i.secret.is_some(), "secret", &[ConfigType::String]),
+    (
+        |i| i.monospace.is_some(),
+        "monospace",
+        &[ConfigType::String, ConfigType::StringList],
+    ),
+    (
+        |i| i.path_kind.is_some(),
+        "path_kind",
+        &[ConfigType::Path, ConfigType::StringList],
+    ),
+    (
+        |i| i.path_filter.is_some(),
+        "path_filter",
+        &[ConfigType::Path, ConfigType::StringList],
+    ),
     // option_values 需要把 label 映射成任意 scalar,而 multi_enum 落盘的是数组,
     // 读回时还得反查 —— 不支持,写在 multi_enum 上会被这条拦下来.
     (
         |i| i.option_values.is_some(),
         "option_values",
-        ConfigType::StringEnum,
+        &[ConfigType::StringEnum],
     ),
 ];
 

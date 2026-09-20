@@ -479,3 +479,62 @@ fn lint_reports_option_values_on_multi_enum() {
         r.warnings
     );
 }
+
+/// monospace 只被 string / string_list 的渲染路径读取.
+#[test]
+fn lint_reports_monospace_on_wrong_type() {
+    let r = lint(
+        r#"{"configs":[{"key":"a","label":"A","type":"boolean","default":true,"monospace":true}]}"#,
+    );
+    assert!(
+        r.warnings.iter().any(|w| w.contains("monospace")),
+        "{:?}",
+        r.warnings
+    );
+}
+
+/// 对照组:string 与 string_list 上的 monospace 都是正常用法.
+#[test]
+fn lint_does_not_flag_monospace_on_string_types() {
+    for ty in ["string", "string_list"] {
+        let default = if ty == "string" { "\"\"" } else { "[]" };
+        let r = lint(&format!(
+            r#"{{"configs":[{{"key":"a","label":"A","type":"{ty}","default":{default},"monospace":true}}]}}"#
+        ));
+        assert!(r.errors.is_empty(), "{ty}: {:?}", r.errors);
+        assert!(
+            !r.warnings.iter().any(|w| w.contains("monospace")),
+            "{ty} 上合法的 monospace 被误报:{:?}",
+            r.warnings
+        );
+    }
+}
+
+/// string_list 上的 path_kind / path_filter 是正常用法,不该被当成误用.
+#[test]
+fn lint_does_not_flag_path_fields_on_string_list() {
+    let r = lint(
+        r#"{"configs":[{"key":"a","label":"A","type":"string_list","default":[],
+            "path_kind":"file","path_filter":"json"}]}"#,
+    );
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert!(
+        !r.warnings.iter().any(|w| w.contains("path_")),
+        "{:?}",
+        r.warnings
+    );
+}
+
+/// string_list 上的 path_kind 值写错同样要报 —— 每一行都开对话框,写错影响更大.
+#[test]
+fn lint_reports_unknown_path_kind_on_string_list() {
+    let r = lint(
+        r#"{"configs":[{"key":"a","label":"A","type":"string_list","default":[],
+            "path_kind":"folderz"}]}"#,
+    );
+    assert!(
+        r.warnings.iter().any(|w| w.contains("path_kind")),
+        "{:?}",
+        r.warnings
+    );
+}

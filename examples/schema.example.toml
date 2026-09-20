@@ -375,7 +375,8 @@ label = "自定义模板"
 type = "string"
 default = ""
 text_width = 640.0
-multiline_rows = 8       # 多行文本框,8 行高
+multiline_rows = 8
+monospace = true               # 模板是代码类内容,等宽字体更好读       # 多行文本框,8 行高
 preset = "underlined"    # 透明背景 + 底边线
 
 # ---- 2.9 deprecated_legacy_flag :hidden 状态 ----------------------------------
@@ -618,6 +619,23 @@ default = ["localhost", "127.0.0.1"]
 text_width = 360.0
 description = "一行一条,行尾「删除」,底部「+ 添加一项」;落盘是字符串数组."
 placeholder = "example.com"
+
+# ---- 2.21 search_roots :string_list + path_kind(每行都是路径) -----------------
+# string_list 也能声明 path_kind —— 表示"这个列表里的每一项都是路径",
+# 每一行尾部会多出一个「选择…」按钮,复用与 type = "path" 同一个系统对话框.
+#   * path_kind  :file / directory / save_file
+#   * monospace  :让路径按字符对齐(路径这种内容等宽才好读)
+#   * 单值字段的 text_width 在这里是"每一行输入框的宽度"
+[[configs]]
+key = "search_roots"
+label = "搜索根目录"
+type = "string_list"
+default = ["~/projects", "~/work"]
+path_kind = "directory"
+monospace = true
+text_width = 320.0
+description = "path_kind = directory → 每行都能开目录选择器;monospace 让路径按字符对齐."
+divider = "above"
 
 # =============================================================================
 # 3. 顶层 groups[]

@@ -350,12 +350,14 @@ pub struct ConfigItem {
     /// schema 会写出两种形状的值,下游解析要同时兼容.
     #[serde(default)]
     pub alpha: Option<bool>,
-    /// `type: "path"` 专用:「浏览…」按钮打开哪种原生对话框.
-    /// `"file"`(默认)/ `"directory"` / `"save_file"`.
+    /// 「浏览…」按钮打开哪种原生对话框:`"file"`(默认)/ `"directory"` / `"save_file"`.
     /// 非法值静默回退 `file`,由 `--validate` 报出来.
+    ///
+    /// 适用于 `type: "path"`(整个字段一个路径)与 `type: "string_list"`
+    /// (列表的每一行都是路径,行尾同样长出「选择…」按钮).
     #[serde(default)]
     pub path_kind: Option<String>,
-    /// `type: "path"` 专用:文件对话框的扩展名过滤,逗号分隔(如 `"json,toml"`).
+    /// 文件对话框的扩展名过滤,逗号分隔(如 `"json,toml"`).
     /// 仅对 `file` / `save_file` 有意义;目录对话框忽略.
     #[serde(default)]
     pub path_filter: Option<String>,
@@ -365,6 +367,12 @@ pub struct ConfigItem {
     /// 不是保密 —— 要真保密请用 action 把值写进钥匙串.
     #[serde(default)]
     pub secret: Option<bool>,
+    /// 用等宽字体渲染文本框内容.适用于 `string`(单行 / 多行)与 `string_list` 的每一行.
+    ///
+    /// 只改字体,不改内容与落盘格式 —— 给 JSON 片段、正则、路径这类"按字符对齐才有用"
+    /// 的字段用.
+    #[serde(default)]
+    pub monospace: Option<bool>,
     #[serde(default)]
     pub multiline_label: bool,
 
@@ -1228,6 +1236,7 @@ pub fn default_schema() -> ConfigSchema {
             )
             .with_text_width(640.0)
             .with_multiline_rows(8)
+            .with_monospace(true)
             .with_preset("underlined"),
             ConfigItem::new(
                 "deprecated_legacy_flag",
@@ -1394,6 +1403,18 @@ pub fn default_schema() -> ConfigSchema {
             .with_text_width(360.0)
             .with_description("一行一条,行尾「删除」,底部「+ 添加一项」;落盘是字符串数组.")
             .with_placeholder("example.com"),
+            // 演示 string_list + path_kind:每一行都是路径,行尾多一个「选择目录…」.
+            ConfigItem::new(
+                "search_roots",
+                "搜索根目录",
+                ConfigType::StringList,
+                serde_json::json!(["~/projects", "~/work"]),
+            )
+            .with_path_kind("directory")
+            .with_monospace(true)
+            .with_text_width(320.0)
+            .with_description("path_kind = directory → 每行都能开目录选择器;monospace 让路径按字符对齐.")
+            .with_divider(crate::schema::DividerKind::Above),
         ],
             groups: Some(vec![
                 ConfigGroup::new(

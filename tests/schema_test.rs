@@ -7,7 +7,7 @@ fn default_schema_is_valid() {
     // 新样式字段(prefix/suffix color/size、description color/size、
     // divider_style/color/width、actions_align、accented preset).
     let s = default_schema();
-    assert_eq!(s.configs.len(), 21);
+    assert_eq!(s.configs.len(), 22);
     for item in &s.configs {
         assert!(validate_item(item).is_ok(), "项 {:?} 校验失败", item.key);
     }
@@ -192,6 +192,7 @@ fn reject_number_with_string_default() {
         path_kind: None,
         path_filter: None,
         secret: None,
+        monospace: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -257,6 +258,7 @@ fn accept_number_finite() {
         path_kind: None,
         path_filter: None,
         secret: None,
+        monospace: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -443,6 +445,7 @@ fn empty_key_returns_empty_key_error() {
         path_kind: None,
         path_filter: None,
         secret: None,
+        monospace: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -509,6 +512,7 @@ fn type_mismatch_returns_error() {
         path_kind: None,
         path_filter: None,
         secret: None,
+        monospace: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -578,6 +582,7 @@ fn string_enum_missing_options_errors() {
         path_kind: None,
         path_filter: None,
         secret: None,
+        monospace: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -647,6 +652,7 @@ fn string_enum_duplicate_options_errors() {
         path_kind: None,
         path_filter: None,
         secret: None,
+        monospace: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -713,6 +719,7 @@ fn string_enum_default_not_in_options_errors() {
         path_kind: None,
         path_filter: None,
         secret: None,
+        monospace: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -965,6 +972,7 @@ fn boolean_default_false_is_distinct_from_missing() {
         path_kind: None,
         path_filter: None,
         secret: None,
+        monospace: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -4638,4 +4646,36 @@ fn string_list_value_from_output_must_be_string_array() {
     assert!(value_matches_item_type(&serde_json::json!([]), &item));
     assert!(!value_matches_item_type(&serde_json::json!("a"), &item));
     assert!(!value_matches_item_type(&serde_json::json!([1]), &item));
+}
+
+// =============================================================================
+// monospace 与 string_list 上的 path 选择
+// =============================================================================
+
+#[test]
+fn monospace_defaults_to_false_and_roundtrips() {
+    let raw = r#"{"configs":[{"key":"k","label":"K","type":"string","default":"","monospace":true}]}"#;
+    let schema = parse_schema(raw);
+    assert!(schema.configs[0].monospace_enabled());
+    assert!(!parse_schema(r#"{"configs":[{"key":"k","label":"K","type":"string","default":""}]}"#)
+        .configs[0]
+        .monospace_enabled());
+
+    let json = serde_json::to_string(&schema.configs[0]).expect("serialize");
+    let back: ConfigItem = serde_json::from_str(&json).expect("deserialize");
+    assert!(back.monospace_enabled());
+}
+
+#[test]
+fn string_list_accepts_path_kind_independently_of_type_path() {
+    // path_kind 在 string_list 上表示"每一行都是路径",不需要 type 改成 path.
+    let raw = r#"{"configs":[{"key":"k","label":"K","type":"string_list",
+        "default":["/a"],"path_kind":"directory"}]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(s.configs.len(), 1);
+    assert_eq!(
+        s.configs[0].path_kind_value(),
+        configen::schema::PathKind::Directory
+    );
+    assert_eq!(s.configs[0].r#type, ConfigType::StringList);
 }

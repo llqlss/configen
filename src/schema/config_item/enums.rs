@@ -123,6 +123,11 @@ impl ConfigItem {
         self.secret.unwrap_or(false)
     }
 
+    /// 文本框是否用等宽字体. 缺省 / `None` → false.
+    pub fn monospace_enabled(&self) -> bool {
+        self.monospace.unwrap_or(false)
+    }
+
     /// 暴露 `option_values` 字段供外部模块读取;缺省返回 None.
     pub fn option_values_map(
         &self,

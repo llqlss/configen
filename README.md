@@ -131,8 +131,9 @@ configen --validate my-schema.json || exit 1
 - **`alpha` 写在非 `color` 类型上** —— 只有 `color` 的渲染路径会读它,其余类型上写了等于没写.
 - **`secret` 写在非 `string` 类型上** —— 同上,掩码只对单行 string 输入框有意义.
 - **`option_values` 写在非 `string_enum` 类型上** —— 只有 `string_enum` 会读它.
-- **`path_kind` / `path_filter` 写在非 `path` 类型上,或 `path_kind` 是无法识别的值** ——
+- **`path_kind` / `path_filter` 写在既非 `path` 也非 `string_list` 的类型上,或 `path_kind` 是无法识别的值** ——
   前者写了等于没写,后者会静默回退 `file`;`path_filter` 用在目录选择器上同样不生效.
+- **`monospace` 写在既非 `string` 也非 `string_list` 的类型上** —— 只有这两个类型会读它.
 - **actions 条目被丢弃**(空 label / 空命令)—— 按钮照常渲染,但永远不跑.
 - **越界的 `window` / `repaint_interval_ms`** —— 会被静默回退默认.
 
@@ -586,6 +587,7 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 | `min` / `max` / `step` | number / number / number | 否 | 数字字段 clamp 范围 + 步长 |
 | `placeholder` | string | 否 | string 字段灰色 hint_text(聚焦时消失) |
 | `secret` | bool | 否 | `string` 字段渲染成掩码输入框 + 「显示 / 隐藏」切换(见下) |
+| `monospace` | bool | 否 | `string` / `string_list` 用等宽字体渲染(代码、路径、正则) |
 | `pattern` | string | 否 | string 字段的正则校验(**子串匹配**);不匹配时字段下方标红,只提示、不阻断保存 |
 
 `pattern` 是一个正则,加载时编译一次.有几点要注意:
@@ -682,6 +684,21 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 | `path_kind` | `"file"`(默认,选一个已存在的文件)/ `"directory"`(选目录)/ `"save_file"`(选保存位置,允许不存在,带覆盖确认) |
 | `path_filter` | 文件对话框的扩展名过滤,逗号分隔(如 `"json,toml"`);目录选择器忽略它 |
 
+这两个字段也适用于 `string_list` —— 表示「这个列表里每一项都是路径」,每一行尾部会
+多出一个「选择…」按钮,复用同一个对话框实现:
+
+```json
+{
+  "key": "search_roots",
+  "label": "搜索根目录",
+  "type": "string_list",
+  "default": ["~/projects", "~/work"],
+  "path_kind": "directory",
+  "monospace": true
+}
+```
+
+
 两个字段的别名:`path_kind` 还接受 `dir` / `folder`(`directory`)与 `save`(`save_file`),
 大小写不敏感。写到无法识别的值会静默回退 `file`,`--validate` 会告警。
 
@@ -767,6 +784,8 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 - 落盘顺序即用户看到的顺序。**只支持增删,不支持拖动排序** —— 排序要引入拖拽状态
   机,而配置里真正需要固定次序的列表很少。
 - `text_width` 控制每行输入框宽度;`placeholder` 是每行的灰色占位提示。
+- 声明 `path_kind` 后每行都是路径,行尾出现「选择…」按钮;`monospace: true` 让
+  路径按字符对齐(路径这种内容等宽才好读)。两者可独立使用。
 
 > `multi_enum` **不支持** `option_values`:落盘是数组,再逐项映射成 scalar、读回时
 > 还得反查,收益不抵复杂度。写在 `multi_enum` 上会被 `--validate` 报出来

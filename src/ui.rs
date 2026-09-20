@@ -38,11 +38,16 @@ pub const ACTION_CLICK_KEY: &str = "configen_action_clicks";
 /// 同样的 (item_key, action_idx) 格式,但走"先弹确认框,确认后才执行"路径.
 pub const ACTION_CONFIRM_KEY: &str = "configen_action_confirms";
 
-/// `type: "path"` 的「浏览…」按钮被点击时写入的待处理队列,元素是配置项 key.
+/// 「选择…」按钮被点击时写入的待处理队列,元素是 [`PathPick`].
 ///
 /// 对话框种类(`file` / `directory` / `save_file`)与扩展名过滤由 app 层从 schema
 /// 反查,队列里不重复编码这份信息 —— 少了它就不会出现"队列里的种类与 schema 不一致".
 pub const PATH_PICK_KEY: &str = "configen_path_picks";
+
+/// 一次路径选择请求:`(配置项 key, 行下标)`.
+///
+/// 行下标只有 `type: "string_list"` 会填(表示"改第几行"),其余字段恒为 `None`.
+pub type PathPick = (String, Option<usize>);
 
 // ============================================================================
 // 渲染入口
@@ -1399,7 +1404,7 @@ fn render_string(
         if let Some(h) = hint_text {
             te = te.hint_text(h);
         }
-        ui.add(te)
+        ui.add(apply_monospace(te, item))
     } else if masked {
         render_masked_singleline(ui, &mut s, item, desired_width, hint_text)
     } else {
@@ -1407,7 +1412,7 @@ fn render_string(
         if let Some(h) = hint_text {
             te = te.hint_text(h);
         }
-        ui.add(te)
+        ui.add(apply_monospace(te, item))
     };
     if s != prev {
         state.set_with_undo(undo_stack, &item.key, Value::String(s));
@@ -1453,6 +1458,15 @@ fn render_masked_singleline(
 
 /// 「显示 / 隐藏」按钮的固定宽度(像素).两个汉字 + 边距.
 const REVEAL_BUTTON_WIDTH: f32 = 60.0;
+
+/// `monospace = true` 时把 TextEdit 切到等宽字体.
+fn apply_monospace<'a>(te: TextEdit<'a>, item: &ConfigItem) -> TextEdit<'a> {
+    if item.monospace_enabled() {
+        te.font(egui::TextStyle::Monospace)
+    } else {
+        te
+    }
+}
 
 /// `type: "color"` 的渲染:色块按钮(点击展开完整取色器) + hex 文本框.
 ///
@@ -1593,7 +1607,7 @@ fn render_path(
                 .add_sized([btn_w, ui.spacing().interact_size.y], btn)
                 .clicked()
             {
-                push_path_pick(ui, &item.key);
+                push_path_pick(ui, &item.key, None);
             }
             text_resp
         })
@@ -1728,6 +1742,9 @@ fn render_string_list(
     labelled_with_key(ui, item, label_color_fallback, view);
 
     let hint_text = item.placeholder.as_deref().map(str::to_string);
+    // 列表本身声明了 path_kind → 每一行都是路径,行尾长出「选择…」按钮.
+    let browse = item.path_kind.is_some();
+    let kind = item.path_kind_value();
     let mut remove_at: Option<usize> = None;
     let mut add_row = false;
 
@@ -1741,11 +1758,18 @@ fn render_string_list(
                 let r = ui
                     .push_id(i, |ui| {
                         ui.horizontal(|ui| {
+                            // 行尾按钮的总宽度要先从行宽里扣掉,否则它们会被排到行外
+                            // (egui 不换行,只是画在 max_rect 之外,用户点不到).
+                            let trailing = if browse {
+                                BROWSE_BUTTON_WIDTH + ui.spacing().item_spacing.x
+                            } else {
+                                0.0
+                            } + REMOVE_BUTTON_WIDTH;
                             let tw = match item.text_width {
                                 Some(w) => w,
                                 None => text_width_before_button(
                                     ui.available_width(),
-                                    REMOVE_BUTTON_WIDTH,
+                                    trailing,
                                     ui.spacing().item_spacing.x,
                                 ),
                             };
@@ -1753,7 +1777,19 @@ fn render_string_list(
                             if let Some(h) = hint_text.clone() {
                                 te = te.hint_text(h);
                             }
-                            let text_resp = ui.add(te);
+                            let text_resp = ui.add(apply_monospace(te, item));
+                            if browse {
+                                let btn = egui::Button::new(kind.button_label());
+                                if ui
+                                    .add_sized(
+                                        [BROWSE_BUTTON_WIDTH, ui.spacing().interact_size.y],
+                                        btn,
+                                    )
+                                    .clicked()
+                                {
+                                    push_path_pick(ui, &item.key, Some(i));
+                                }
+                            }
                             let btn = egui::Button::new("删除");
                             if ui
                                 .add_sized([REMOVE_BUTTON_WIDTH, ui.spacing().interact_size.y], btn)
@@ -1794,11 +1830,11 @@ fn render_string_list(
 /// 列表行尾「删除」按钮的固定宽度(像素).两个汉字 + 边距.
 const REMOVE_BUTTON_WIDTH: f32 = 56.0;
 
-/// 把一个配置项 key 追加进 [`PATH_PICK_KEY`] 队列.
-fn push_path_pick(ui: &Ui, item_key: &str) {
+/// 把一个路径选择请求追加进 [`PATH_PICK_KEY`] 队列.
+fn push_path_pick(ui: &Ui, item_key: &str, row: Option<usize>) {
     let id = egui::Id::new(PATH_PICK_KEY);
-    let mut pending: Vec<String> = ui.ctx().memory(|m| m.data.get_temp(id).unwrap_or_default());
-    pending.push(item_key.to_string());
+    let mut pending: Vec<PathPick> = ui.ctx().memory(|m| m.data.get_temp(id).unwrap_or_default());
+    pending.push((item_key.to_string(), row));
     ui.ctx().memory_mut(|m| {
         m.data.insert_temp(id, pending);
     });

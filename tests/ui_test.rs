@@ -528,6 +528,7 @@ fn text_width_negative_is_rejected() {
         path_kind: None,
         path_filter: None,
         secret: None,
+        monospace: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -647,6 +648,7 @@ fn multiline_rows_implicitly_enables_multiline() {
         path_kind: None,
         path_filter: None,
         secret: None,
+        monospace: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -718,6 +720,7 @@ fn multiline_rows_none_means_singleline() {
         path_kind: None,
         path_filter: None,
         secret: None,
+        monospace: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -3474,4 +3477,79 @@ fn color_and_path_controls_paint_their_widgets_inside_screen() {
         let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
         assert_painted_inside_screen(&out, screen(), &texts, item.key.as_str());
     }
+}
+
+/// string_list 声明了 path_kind → 每一行都要长出「选择…」按钮.
+#[test]
+fn string_list_with_path_kind_paints_a_browse_button_per_row() {
+    let item = ConfigItem::new(
+        "roots",
+        "搜索目录",
+        ConfigType::StringList,
+        json!(["/a", "/b"]),
+    )
+    .with_path_kind("directory");
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+
+    let browse = text_rects(&out, "选择目录…");
+    assert_eq!(browse.len(), 2, "两行应各有一个「选择目录…」按钮");
+    assert_painted_inside_screen(&out, screen(), &["/a", "/b", "删除"], "string_list + path");
+}
+
+/// 没声明 path_kind 的 string_list 不该出现「选择…」按钮.
+#[test]
+fn string_list_without_path_kind_has_no_browse_button() {
+    let item = make_list_item();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert!(
+        text_rects(&out, "选择文件…").is_empty() && text_rects(&out, "选择目录…").is_empty(),
+        "没声明 path_kind 的列表不该有浏览按钮"
+    );
+}
+
+/// monospace 只换字体,不改值、不标脏、不影响可见性.
+#[test]
+fn monospace_string_renders_without_changing_state() {
+    for multiline in [false, true] {
+        let mut item = ConfigItem::new(
+            "tmpl",
+            "模板",
+            ConfigType::String,
+            json!("{\"a\": 1}"),
+        )
+        .with_monospace(true);
+        if multiline {
+            item = item.with_multiline_rows(4);
+        }
+        let (state, _ctx) = render_item_twice(&item);
+        assert!(!state.is_dirty(), "multiline={multiline}");
+        assert_eq!(state.get("tmpl"), Some(&json!("{\"a\": 1}")));
+    }
+}
+
+#[test]
+fn monospace_string_list_still_paints_rows_inside_screen() {
+    let item = ConfigItem::new(
+        "globs",
+        "忽略规则",
+        ConfigType::StringList,
+        json!(["target/**", "*.tmp"]),
+    )
+    .with_monospace(true);
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert_painted_inside_screen(
+        &out,
+        screen(),
+        &["target/**", "*.tmp", "+ 添加一项"],
+        "monospace string_list",
+    );
 }
