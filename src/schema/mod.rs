@@ -2184,7 +2184,6 @@ mod manifest_tests {
                 id: "configen2".into(),
                 name: "Configen2 主配置".into(),
                 path: PathBuf::from("~/Library/Application Support/Configen/schema.json"),
-                icon: None,
             }],
             lock_edits: false,
             title: None,
@@ -2199,15 +2198,13 @@ mod manifest_tests {
     }
 
     #[test]
-    fn manifest_serde_omits_none_icon() {
-        let raw = serde_json::to_string(&ManifestEntry {
-            id: "x".into(),
-            name: "X".into(),
-            path: PathBuf::from("/x.json"),
-            icon: None,
-        })
-        .unwrap();
-        assert!(!raw.contains("icon"), "None icon 必须 omit: {raw}");
+    fn manifest_ignores_the_removed_icon_field() {
+        // `icon` 字段曾是只声明不实现的空壳(没有任何 UI 代码读它),已删除.
+        // 老用户的 manifest 里可能还留着这一行,反序列化必须照常成功 ——
+        // 结构化字段的删除是**读兼容**的,只要没有 deny_unknown_fields.
+        let raw = r#"{"schemas":[{"id":"x","name":"X","path":"/x.json","icon":"./i.svg"}]}"#;
+        let m: Manifest = serde_json::from_str(raw).expect("带 icon 的老 manifest 必须能读");
+        assert_eq!(m.schemas[0].id, "x");
     }
 
     #[test]
@@ -2257,7 +2254,6 @@ mod manifest_tests {
                 id: "configen".into(),
                 name: "Configen".into(),
                 path: PathBuf::from("/a.json"),
-                icon: None,
             }],
             lock_edits: false,
             title: None,
@@ -2275,7 +2271,6 @@ mod manifest_tests {
                     id: "configen-2".into(),
                     name: "Configen 2".into(),
                     path: PathBuf::from("/b.json"),
-                    icon: None,
                 },
             ],
             lock_edits: false,
@@ -2297,19 +2292,16 @@ mod manifest_tests {
                     id: "a".into(),
                     name: "A".into(),
                     path: PathBuf::from("/a.json"),
-                    icon: None,
                 },
                 ManifestEntry {
                     id: "b".into(),
                     name: "B".into(),
                     path: PathBuf::from("/b.json"),
-                    icon: None,
                 },
                 ManifestEntry {
                     id: "c".into(),
                     name: "C".into(),
                     path: PathBuf::from("/c.json"),
-                    icon: None,
                 },
             ],
             lock_edits: false,

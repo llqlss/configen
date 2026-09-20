@@ -3603,7 +3603,6 @@ fn example_manifest_toml_and_json_equivalent() {
     for (t_e, j_e) in t.schemas.iter().zip(j.schemas.iter()) {
         assert_eq!(t_e.name, j_e.name);
         assert_eq!(t_e.path, j_e.path);
-        assert_eq!(t_e.icon, j_e.icon);
     }
 }
 

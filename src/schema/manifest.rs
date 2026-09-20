@@ -27,10 +27,8 @@ pub struct ManifestEntry {
     /// 侧边栏 / tab 显示名.
     pub name: String,
     /// 实际 schema.json 的绝对或相对路径(读取时按需展开 ~ ).
+    /// 相对路径按 **manifest 所在目录**解析,见 `SchemaSession::from_manifest_entry`.
     pub path: PathBuf,
-    /// 可选图标路径(相对或绝对),None → 用默认图标.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub icon: Option<PathBuf>,
 }
 
 /// 多 schema 注册表.

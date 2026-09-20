@@ -5,6 +5,21 @@
 
 ## [Unreleased]
 
+### Removed
+
+- **`ManifestEntry::icon` 字段**。它从 manifest 功能落地的第一天(2026-07-17)就在,
+  被反序列化、被序列化、被 round-trip 测试比对 —— 但**没有任何一行生产代码读它**,
+  侧边栏从来没有渲染过图标。示例里写的 `icon = "./icons/actions.svg"` 指向的
+  `examples/icons/` 目录更是从来不存在。
+
+  删掉而不是补实现,是因为渲染它要给 `egui_extras` 开 `svg` / `image` feature,
+  把 `resvg` + `image` 整条依赖链拉进来 —— 为一个侧边栏图标付这个代价,和
+  Cargo.toml 里「只保留影响依赖选择的必要说明」的取向相反。
+
+  读取兼容:`ManifestEntry` 没有 `deny_unknown_fields`,老 manifest 里残留的
+  `"icon": ...` 行照常解析,只是下次写回时不再输出。`manifest_ignores_the_removed_icon_field`
+  钉住这一点。
+
 ### Fixed
 
 - **manifest 里的相对 schema 路径按进程 CWD 解析,而不是 manifest 所在目录**。

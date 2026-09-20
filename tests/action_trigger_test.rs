@@ -46,7 +46,6 @@ fn build_session(schema_toml: &str, dir: &Path) -> SchemaSession {
         id: "test".into(),
         name: "test".into(),
         path: schema_path,
-        icon: None,
     };
     let (mut session, _warn) = SchemaSession::from_manifest_entry(&entry, None);
     settle_startup_write(&mut session);
@@ -72,7 +71,6 @@ fn build_session_raw(schema_toml: &str, dir: &Path) -> SchemaSession {
         id: "test".into(),
         name: "test".into(),
         path: schema_path,
-        icon: None,
     };
     let (mut session, _warn) = SchemaSession::from_manifest_entry(&entry, None);
     settle_startup_write(&mut session);

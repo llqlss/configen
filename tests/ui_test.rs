@@ -1179,14 +1179,43 @@ fn manifest_example_demonstrates_workspace_overrides() {
     );
 }
 
-/// ManifestEntry 上的可选 `icon` 字段必须出现在 example(给至少一个 entry),
-/// 防止后续维护者把字段从 example 拿掉后新人不知道可写.
+/// 示例 manifest 里每个 `schemas[]` entry 用到的键,必须是 `ManifestEntry` 真实存在的字段.
+///
+/// 取代原先的 `manifest_example_demonstrates_icon_field`.那个测试只断言
+/// `contains("\"icon\"")`,于是它同时保证了「示例里有这一行」和「这一行永远没人读」:
+/// `icon` 从 2026-07-17 随 manifest 落地起就没有任何生产代码消费,示例里写的
+/// `./icons/actions.svg` 连 `examples/icons/` 目录都不存在.字段已删除.
+///
+/// 换成泛化的守卫:合法键集合由 `ManifestEntry` **自己序列化**得到,不维护第二份字段清单.
+/// 字段删了示例就必须跟着删(本例);字段加了示例才允许写.
+/// 注意必须读**原始 JSON** 的键 —— `ManifestEntry` 没有 deny_unknown_fields,
+/// 反序列化会把未知字段吞掉,读 round-trip 后的对象永远是合法键.
 #[test]
-fn manifest_example_demonstrates_icon_field() {
-    assert!(
-        MANIFEST_EXAMPLE_SOURCE.contains("\"icon\""),
-        "manifest.example.json 至少一个 schemas[] 必须演示 icon 字段(防止示例回潮)"
-    );
+fn manifest_example_only_uses_real_entry_fields() {
+    let sample = configen::schema::ManifestEntry {
+        id: "sample".into(),
+        name: "Sample".into(),
+        path: std::path::PathBuf::from("/sample.json"),
+    };
+    let known: std::collections::BTreeSet<String> = serde_json::to_value(&sample)
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
+
+    let raw: serde_json::Value = serde_json::from_str(MANIFEST_EXAMPLE_SOURCE).unwrap();
+    for entry in raw["schemas"].as_array().unwrap() {
+        let keys: std::collections::BTreeSet<String> =
+            entry.as_object().unwrap().keys().cloned().collect();
+        let unknown: Vec<&String> = keys.difference(&known).collect();
+        assert!(
+            unknown.is_empty(),
+            "manifest.example.json 的 entry 用了不存在的字段 {unknown:?} —— \
+             写了也不会生效,应从示例里删掉"
+        );
+    }
 }
 
 // =============================================================================

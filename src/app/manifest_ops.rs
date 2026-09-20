@@ -81,7 +81,6 @@ impl ConfigApp {
             id: id.clone(),
             name: name.clone(),
             path: abs.clone(),
-            icon: None,
         };
         self.manifest.schemas.push(entry);
         self.manifest.version = crate::schema::MANIFEST_VERSION;

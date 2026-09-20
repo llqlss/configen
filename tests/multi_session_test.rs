@@ -99,13 +99,11 @@ fn manifest_roundtrip_preserves_entries() {
                 id: "alpha".into(),
                 name: "Alpha".into(),
                 path: std::path::PathBuf::from("/some/alpha.json"),
-                icon: None,
             },
             ManifestEntry {
                 id: "beta".into(),
                 name: "Beta".into(),
                 path: std::path::PathBuf::from("/some/beta.json"),
-                icon: Some(std::path::PathBuf::from("/icons/beta.png")),
             },
         ],
         lock_edits: false,
@@ -122,9 +120,11 @@ fn manifest_roundtrip_preserves_entries() {
     let back: Manifest = serde_json::from_str(&raw).unwrap();
     assert_eq!(back.schemas.len(), 2);
     assert_eq!(back.schemas[0].id, "alpha");
+    assert_eq!(back.schemas[1].id, "beta");
+    assert_eq!(back.schemas[1].name, "Beta");
     assert_eq!(
-        back.schemas[1].icon.as_deref(),
-        Some(std::path::Path::new("/icons/beta.png"))
+        back.schemas[1].path,
+        std::path::PathBuf::from("/some/beta.json")
     );
 }
 
@@ -289,7 +289,6 @@ fn build_session(schema_json: &str, dir: &std::path::Path) -> configen::app::Sch
         id: "test".into(),
         name: "test".into(),
         path: schema_path,
-        icon: None,
     };
     let (session, _warn) = configen::app::SchemaSession::from_manifest_entry(&entry, None);
     session
@@ -313,7 +312,6 @@ fn relative_schema_path_resolves_against_manifest_dir() {
         id: "rel".into(),
         name: "rel".into(),
         path: std::path::PathBuf::from("./rel.json"),
-        icon: None,
     };
 
     // 没有基准目录就无从解析相对路径 —— 只能按 CWD 找,读不到就回退内置示例.
@@ -429,7 +427,6 @@ fn run_action_failing_command_does_not_set_success_toast() {
         id: "test".into(),
         name: "test".into(),
         path: schema_path,
-        icon: None,
     };
     let (mut session, _warn) = configen::app::SchemaSession::from_manifest_entry(&entry, None);
 
@@ -473,7 +470,6 @@ fn configapp_run_action_drains_pending_toast_into_self_toast() {
             id: "test".into(),
             name: "test".into(),
             path: schema_path,
-            icon: None,
         },
         None,
     );
@@ -529,13 +525,11 @@ fn remove_schema_from_manifest_locked_does_not_modify_state() {
                 id: "alpha".into(),
                 name: "Alpha".into(),
                 path: std::path::PathBuf::from("/some/alpha.json"),
-                icon: None,
             },
             ManifestEntry {
                 id: "beta".into(),
                 name: "Beta".into(),
                 path: std::path::PathBuf::from("/some/beta.json"),
-                icon: None,
             },
         ],
         lock_edits: true,
@@ -571,13 +565,11 @@ fn remove_schema_from_manifest_unlocked_removes_entry() {
                 id: "alpha".into(),
                 name: "Alpha".into(),
                 path: std::path::PathBuf::from("/some/alpha.json"),
-                icon: None,
             },
             ManifestEntry {
                 id: "beta".into(),
                 name: "Beta".into(),
                 path: std::path::PathBuf::from("/some/beta.json"),
-                icon: None,
             },
         ],
         lock_edits: false,
@@ -614,7 +606,6 @@ fn add_schema_via_dialog_locked_does_not_modify_manifest() {
             id: "alpha".into(),
             name: "Alpha".into(),
             path: std::path::PathBuf::from("/some/alpha.json"),
-            icon: None,
         }],
         lock_edits: true,
         title: None,
@@ -829,7 +820,6 @@ fn manifest_lock_edits_persists_through_disk_roundtrip() {
             id: "x".into(),
             name: "X".into(),
             path: std::path::PathBuf::from("/x.json"),
-            icon: None,
         }],
         lock_edits: true,
         title: None,
@@ -889,13 +879,11 @@ fn make_manifest_with_two_schemas() -> Manifest {
                 id: "tiny".into(),
                 name: "Tiny".into(),
                 path: std::path::PathBuf::from("/tmp/tiny.json"),
-                icon: None,
             },
             ManifestEntry {
                 id: "wide".into(),
                 name: "Wide".into(),
                 path: std::path::PathBuf::from("/tmp/wide.json"),
-                icon: None,
             },
         ],
         lock_edits: false,
@@ -1103,7 +1091,6 @@ fn reload_schema_from_disk_queues_command_if_size_changed() {
             id: "reload-me".into(),
             name: "Reload Me".into(),
             path: schema_path.clone(),
-            icon: None,
         }],
         lock_edits: false,
         title: None,

@@ -55,7 +55,6 @@ path = "./schema.style-gallery.toml"
 id = "configen-actions-gallery"
 name = "Configen 示例 · Action 按钮画廊"
 path = "./schema.actions-gallery.toml"
-icon = "./icons/actions.svg"
 
 [[schemas]]
 id = "configen-scenario-gallery"
