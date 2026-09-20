@@ -1031,6 +1031,8 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
     // **放在出口而不是逐个检查点**是刻意的:检查点有几十处,给每处都传一遍行号既要
     // 改几十个签名,以后新加的检查也一定会忘.在出口改写,新的检查自动带上.
     annotate_with_lines(&mut report, &item_lines(raw, format));
+    // 补完行号才排得了序 —— 顺序取自刚写进去的那个 N.
+    sort_by_line(&mut report);
 
     report
 }
@@ -1147,6 +1149,28 @@ fn annotate_with_lines(report: &mut LintReport, lines: &HashMap<String, usize>) 
     for msg in report.errors.iter_mut().chain(report.warnings.iter_mut()) {
         *msg = fix(msg);
     }
+}
+
+/// 一条消息里那个 `(第 N 行)` 的 N.
+fn line_of(msg: &str) -> Option<usize> {
+    let at = msg.find("(第 ")?;
+    let rest = &msg[at + "(第 ".len()..];
+    let end = rest.find(' ')?;
+    rest[..end].parse().ok()
+}
+
+/// 把带行号的告警按行号排好 —— 作者从上往下顺着文件改一遍就完事了.
+///
+/// 此前顺序是**检查的执行顺序**,与文件里的顺序无关:先报第 40 行那条 clamp,再报
+/// 第 3 行那个坏颜色,最后又回到第 25 行.作者得在文件里来回跳.
+///
+/// 没有行号的(JSON / 顶层键 / `show_when` 指向虚拟 key 的)一律排**最后**并保持
+/// 它们原本的相对顺序 —— 那些说不清在哪,插进中间只会打乱阅读.用的是稳定排序,
+/// 同类之间不乱.
+fn sort_by_line(report: &mut LintReport) {
+    let key = |m: &String| line_of(m).unwrap_or(usize::MAX);
+    report.errors.sort_by_key(key);
+    report.warnings.sort_by_key(key);
 }
 
 /// 会被 `parse_color_rgba` 解析的字段:(取值, 字段名, 是否当**文字**用).

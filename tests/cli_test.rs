@@ -2809,18 +2809,84 @@ fn lint_warnings_carry_the_line_number_of_the_item() {
 #[test]
 fn lint_never_invents_a_line_number_it_does_not_have() {
     // `show_when` 指向不存在的 key:那句话里的 key 本来就不在文件里,没有行号可言.
+    // (`show_when` 是 inline table 而不是一个字符串 —— 写成 `"nope == true"` 会
+    // **解析失败**,整份 report 只剩一条"解析失败"错误,这条测试就成了空转的.)
     let r = lint_toml(
         "[[configs]]\nkey = \"a\"\nlabel = \"A\"\ntype = \"boolean\"\ndefault = false\n\
-         show_when = \"nope == true\"\n",
+         show_when = { key = \"nope\", equals = true }\n",
+    );
+    let hit: Vec<&String> = r
+        .warnings
+        .iter()
+        .filter(|w| w.contains("show_when") && w.contains("不存在的 key"))
+        .collect();
+    assert!(
+        !hit.is_empty(),
+        "这条用例该报出 show_when 指向不存在的 key:{:?}",
+        r.warnings
     );
     let ghost: Vec<&String> = r
         .warnings
         .iter()
-        .filter(|w| w.contains("nope") && w.contains("行)"))
+        // 判据要**贴着**那个 key:同一条消息里 `配置项 "a"(第 2 行)` 是 `a` 的行号
+        // 而 `a` 确实在文件里 —— 只查"含 nope 又含 行)"会把这条正常告警算进来.
+        .filter(|w| w.contains("\"nope\"(第"))
         .collect();
     assert!(
         ghost.is_empty(),
         "给一个文件里不存在的 key 编了行号:{ghost:?}"
+    );
+}
+
+/// 告警按**文件里的顺序**排,不是按检查的执行顺序.
+///
+/// 检查是一件件跑的:clamp 那条在 `all_items_with_scope` 循环里,颜色那条在整条
+/// 循环**之后** —— 于是文件里靠前的一项的颜色问题会排在靠后一项的 clamp 问题**后面**,
+/// 作者得在文件里来回跳.
+#[test]
+fn lint_warnings_are_sorted_by_position_in_the_file() {
+    fn line_of(msg: &str) -> Option<usize> {
+        let at = msg.find("(第 ")?;
+        let rest = &msg[at + "(第 ".len()..];
+        rest[..rest.find(' ')?].parse().ok()
+    }
+
+    // 故意让执行顺序与文件顺序**相反**:`a_first` 的颜色问题最后才跑到,
+    // `z_last` 的 clamp 问题在循环里就先报了.
+    let r = lint_toml(
+        "[[configs]]\nkey = \"a_first\"\nlabel = \"A\"\ntype = \"string\"\ndefault = \"\"\n\
+         color = \"nope\"\n\n[[configs]]\nkey = \"z_last\"\nlabel = \"Z\"\ntype = \"number\"\n\
+         default = 999\nmin = 0\nmax = 10\n",
+    );
+    let lines: Vec<usize> = r.warnings.iter().filter_map(|w| line_of(w)).collect();
+    assert!(
+        lines.len() >= 2,
+        "这个用例该产出至少两条带行号的告警:{:?}",
+        r.warnings
+    );
+    assert!(
+        lines.windows(2).all(|w| w[0] <= w[1]),
+        "告警没按文件里的位置排:{lines:?}(期望 2 -> 9,原顺序是 9 -> 2)"
+    );
+
+    // 没有行号的排在最后,不插到中间去 —— 那些说不清在哪.
+    //
+    // 顶层未知键那条检查**跑在最前面**(它一上来就报),而它没有 `配置项 "X"` 前缀
+    // 也就没有行号 —— 排序后它该被挪到末尾,而不是留在开头.
+    let mixed = lint_toml(
+        "ghost_top = 1\n[[configs]]\nkey = \"a\"\nlabel = \"A\"\ntype = \"string\"\n\
+         default = \"\"\ncolor = \"nope\"\n",
+    );
+    assert!(
+        mixed.warnings.iter().any(|w| w.contains("ghost_top")),
+        "顶层未知键那条没报:{:?}",
+        mixed.warnings
+    );
+    let tail = mixed.warnings.last().expect("该有告警");
+    assert!(
+        line_of(tail).is_none(),
+        "说不清位置的那条没排在最后:{:?}",
+        mixed.warnings
     );
 }
 
