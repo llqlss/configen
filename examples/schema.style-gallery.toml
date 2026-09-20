@@ -11,7 +11,7 @@
 #   * motion = { hover_ms = 120, easing = "ease_out" } : hover 平滑过渡
 #
 # ConfigItem / ConfigGroup 视觉字段(每个 group 演示一个主题)
-#   * 7 种 preset            : card / flat / underlined / bordered / minimal / ghost / accented
+#   * 9 种 preset            : card / flat / underlined / bordered / minimal / ghost / pill / outlined / accented
 #   * 4 种 accent_position   : left / right / top / bottom
 #   * 3 种 emphasis          : normal / strong / weak
 #   * 5 种 divider_style     : solid / dashed / thick / double / dotted

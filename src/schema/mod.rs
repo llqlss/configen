@@ -2875,21 +2875,45 @@ mod style_extension_tests {
         assert_eq!(back.description.as_deref(), Some("这是一个说明"));
     }
 
+    /// 每个预设的字符串都要能双向对上.
+    ///
+    /// 清单从 [`PresetKind::ALL`] 派生,不再在本测试里另抄一份 —— 之前抄的那份漏了
+    /// `accented`(它是后加的),而漏掉的表现只是"少测一个",不会红.
     #[test]
     fn preset_string_roundtrip_through_known_values() {
-        for (s, expected) in [
-            ("card", PresetKind::Card),
-            ("flat", PresetKind::Flat),
-            ("underlined", PresetKind::Underlined),
-            ("bordered", PresetKind::Bordered),
-            ("minimal", PresetKind::Minimal),
-            ("ghost", PresetKind::Ghost),
-            ("pill", PresetKind::Pill),
-            ("outlined", PresetKind::Outlined),
-        ] {
+        for &expected in PresetKind::ALL {
+            let s = expected.as_str();
             let item = ConfigItem::new("k", "K", ConfigType::Boolean, json!(true)).with_preset(s);
-            assert_eq!(item.preset_kind(), expected, "preset={}", s);
+            assert_eq!(item.preset_kind(), expected, "preset={s}");
             assert_eq!(expected.as_str(), s, "preset as_str mismatch");
+        }
+        // 反过来的方向:解析出来的字符串必须都在 ALL 里 —— 上面那条循环是**从 ALL 出发**
+        // 的,`ALL` 自己漏了一项它只会少测一个,不会报错,而 `ALL` 正是本轮所有守卫的
+        // 承重假设.
+        //
+        // 这份 9 个字符串是**故意抄的第三份**:Rust 稳定版没有 `variant_count`,想穷尽
+        // 一个 enum 就必然要有人手写一份清单,编译器替不了.抄在这里的价值是能逮住
+        // 「加了变体、改了 `as_str` 和解析 match、忘了 `ALL`」这一种漏法;代价是它自己
+        // 也会过期 —— 只是过期后表现为"少测一个新变体",而漏项本身由 `PresetKind::ALL`
+        // 定义处的注释兜着.
+        for item in [
+            "card",
+            "flat",
+            "underlined",
+            "bordered",
+            "minimal",
+            "ghost",
+            "pill",
+            "outlined",
+            "accented",
+        ] {
+            let parsed = ConfigItem::new("k", "K", ConfigType::Boolean, json!(true))
+                .with_preset(item)
+                .preset_kind();
+            assert!(
+                PresetKind::ALL.contains(&parsed),
+                "{item} 能解析成 {parsed:?},但它不在 PresetKind::ALL 里"
+            );
         }
     }
 

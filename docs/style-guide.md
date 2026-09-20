@@ -187,15 +187,28 @@
 }
 ```
 
-支持 5 个预设,大小写不敏感:
+支持 9 个预设,大小写不敏感(`padding` 列按 `[left, right, top, bottom]`、`margin` 列按
+`[top, bottom]`,与 §2.2 同序):
 
 | preset | background | border | radius | padding | margin |
 |---|---|---|---|---|---|
 | `"card"` | 主题 widget_bg | 1px 灰 | 4 | [12, 8, 12, 8] | [4, 4] |
-| `"flat"` | 透明 | 无 | 0 | [8, 4, 8, 4] | [0, 0] |
-| `"underlined"` | 透明 | 1px 底边线 | 0 | [0, 0, 4, 0] | [2, 6] |
-| `"bordered"` | 透明 | 1px 灰 | 4 | [8, 4, 8, 4] | [2, 2] |
-| `"minimal"` | 透明 | 无 | 0 | [0, 0, 0, 0] | [2, 2] |
+| `"flat"` | 透明 | 无 | 0 | [6, 4, 6, 4] | [2, 2] |
+| `"underlined"` | 透明 | 1px 底边线 | 0 | [2, 0, 6, 0] | [4, 6] |
+| `"bordered"` | 透明 | 1px 灰 | 0 | [8, 4, 8, 4] | [2, 2] |
+| `"minimal"` | 透明 | 无 | 0 | [0, 0, 0, 0] | [1, 1] |
+| `"ghost"` | 透明 | 无 | 0 | [2, 4, 2, 4] | [0, 0] |
+| `"pill"` | 透明 | 无 | 12 | [12, 8, 12, 8] | [4, 4] |
+| `"outlined"` | 透明 | 2px 灰 | 4 | [10, 6, 10, 6] | [2, 2] |
+| `"accented"` | 浅橙 `#FFFAEC` | 无 | 4 | [12, 8, 12, 8] | [6, 6] |
+
+`ghost` 悬停时的背景由 UI 层自动注入主题的 `hovered.bg_fill`;`accented` 的左侧色条由
+细粒度 `accent` 提供(默认 `#E69500`),写法见 [§31](#31-新-presetaccented).
+
+> 这张表是 `ItemResolvedStyle::from_preset` 的镜像,数字对不上时以代码为准.
+> `tests/docs_sync_test.rs` 的 `preset_table_matches_the_code` 会盯住「新增预设没进
+> 这张表」和「表里有代码不认识的名字」,但盯不住数字 —— 改预设参数时请顺手核对这张表.
+> 因此**别在别处再抄一遍这张表**:§17 曾经逐列抄过,`ghost` 改了参数之后就只剩它还是旧的.
 
 **字段级细粒度属性覆盖 preset 的同名属性**,所以推荐写法:
 
@@ -452,12 +465,12 @@ feature),多个 `[[groups]]` 块合并到同一个 `groups` 数组,内顺序仍�
 
 ### 5.6 视觉画廊
 
-完整样式参考见 [`examples/schema.style-gallery.toml`](../examples/schema.style-gallery.toml)
-(配套 JSON 版).画廊覆盖:
+完整样式参考见 [`examples/schema.style-gallery.toml`](../examples/schema.style-gallery.toml).
+画廊覆盖:
 
-- 7 种 `preset`:`card` / `flat` / `underlined` / `bordered` / `minimal` / `ghost` / `accented`
+- 9 种 `preset`:`card` / `flat` / `underlined` / `bordered` / `minimal` / `ghost` / `pill` / `outlined` / `accented`
 - 4 种 `accent_position`:`left` / `right` / `top` / `bottom`
-- 3 种 `emphasis` / 3 种 `divider_style`
+- 3 种 `emphasis` / 5 种 `divider_style`
 - 完整 `actions`(单按钮 / `confirm` 二次确认 / 多按钮 / `actions_align` / shell 模式)
 - `hover_background` / `hover_border_color` 状态视觉
 - `description` / `prefix` / `suffix` 独立颜色 + 字号
@@ -1055,7 +1068,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 
 ## 16. 字段装饰(`description` / `prefix` / `suffix` / `divider`)
 
-### 8.1 `description` — 控件下方的辅助说明
+### 16.1 `description` — 控件下方的辅助说明
 
 ```json
 {
@@ -1071,7 +1084,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 - 空字符串等同 `None`(不渲染).
 - 控件被 `disabled` 时 description 一同灰显.
 
-### 8.2 `prefix` / `suffix` — label 前后装饰
+### 16.2 `prefix` / `suffix` — label 前后装饰
 
 ```json
 {
@@ -1089,7 +1102,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 - 只 trim 后非空的 prefix/suffix 会被拼接;纯空白视为未设置.
 - 渲染时 `composed_label()` 输出 `"prefix label suffix"` 的拼接结果.
 
-### 8.3 `divider` — 行间分隔线
+### 16.3 `divider` — 行间分隔线
 
 ```json
 {
@@ -1120,11 +1133,16 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 
 在原有 `card` / `flat` / `underlined` / `bordered` / `minimal` 基础上新增三种:
 
-| preset | background | border | radius | padding | margin | 适用场景 |
-|---|---|---|---|---|---|---|
-| `"ghost"` | 透明 | 无 | 0 | [0, 0, 0, 0] | [1, 1] | 提示行 / 占位项 |
-| `"pill"` | 透明 | 无 | 12 | [12, 8, 12, 8] | [4, 4] | 开关 / 单选按钮 |
-| `"outlined"` | 透明 | 2px 灰 | 4 | [10, 6, 10, 6] | [2, 2] | 厚重边框强调 |
+| preset | 适用场景 |
+|---|---|
+| `"ghost"` | 提示行 / 占位项 |
+| `"pill"` | 开关 / 单选按钮 |
+| `"outlined"` | 厚重边框强调 |
+
+**背景 / 边框 / 圆角 / padding / margin 的具体数值见 [§2.6](#26-快速预设preset)** ——
+这里只列各自适合用在哪.这张表原先逐列抄了一遍 §2.6 的数字,`ghost` 后来在 preset
+视觉优化里从 `[0, 0, 0, 0]` / `[1, 1]` 改成了 `[2, 4, 2, 4]` / `[0, 0]`,§2.6 改了、
+这里没改 —— 同一组数字写两份,就一定会有一份是旧的.
 
 完整字段级覆盖仍然有效.
 
@@ -1203,7 +1221,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 
 ## 19. 范围与格式验证(`min` / `max` / `step` / `placeholder` / `pattern`)
 
-### 11.1 `min` / `max` / `step` — 数字字段范围
+### 19.1 `min` / `max` / `step` — 数字字段范围
 
 ```json
 {
@@ -1223,7 +1241,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 - 启动时若 `default` 越界,自动 clamp 到 `[min, max]`,并在日志中记录(用户无感).
 - 渲染时 `DragValue` 用 `range(min..=max)` + `speed(step)`,用户输入被限制.
 
-### 11.2 `placeholder` — string 字段占位提示
+### 19.2 `placeholder` — string 字段占位提示
 
 ```json
 {
@@ -1239,7 +1257,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 - 多行 string 也支持(`multiline_rows > 0` 时).
 - 空字符串等同未设置(不显示).
 
-### 11.3 `pattern` — string 字段格式提示
+### 19.3 `pattern` — string 字段格式提示
 
 ```json
 {
@@ -1260,7 +1278,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 - 正则本身非法会让**该配置项被丢弃**(与 `min > max` 等的处理一致),`--validate`
   可以提前发现.
 
-### 11.4 `description` + `pattern` 拼接
+### 19.4 `description` + `pattern` 拼接
 
 `render_description` 调用 `ConfigItem::full_hint()` 把两个字段合并:
 
@@ -1365,7 +1383,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 
 ## 21. 性能与调试
 
-### 13.1 性能注意事项
+### 21.1 性能注意事项
 
 - `padding` / `margin` 是 `i8`,范围 -128..127.负数会被 egui 解释为"与父容器重叠",
   可能让滚动条行为异常 — 一般建议非负.
@@ -1374,14 +1392,14 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 - `description` 太长(> 200 字符)会被自动换行,但不会换性能.
   推荐每字段 description 在 1-2 行内.
 
-### 13.2 调试技巧
+### 21.2 调试技巧
 
 - 启动日志看 "丢弃非法配置项" 列表 → 找到非法字段 key.
 - UI 状态栏点告警图标 → 看 schema 加载警告.
 - `parse_schema_with_warnings(raw, None)` 返回 `(schema, warnings)`,直接传入测试用 raw 字符串验证.
 - `cargo test schema::style_tests` / `schema::style_extension_tests` / `schema::validation_extension_tests` 各有 50+ 个测试,可作为行为参考.
 
-### 13.3 schema 热重载
+### 21.3 schema 热重载
 
 修改 `schema.json` 后,Configen 会自动重新加载(5s 内),无需重启.若修改导致 schema 非法,
 UI 会回到内置默认并弹告警.
@@ -1390,7 +1408,7 @@ UI 会回到内置默认并弹告警.
 
 ## 22. 控件样式选择(`choices_style`)
 
-### 14.1 string_enum 三种控件样式
+### 22.1 string_enum 三种控件样式
 
 `choices_style` 字段决定 string_enum 的渲染方式:
 
@@ -1418,14 +1436,14 @@ UI 会回到内置默认并弹告警.
 - 非法字符串(未在表中)静默回退 `"dropdown"`.
 - 三种样式都支持右键"重置为默认"菜单.
 
-### 14.2 选择建议
+### 22.2 选择建议
 
 - 选项数 = 1: 没必要 enum,改用 boolean
 - 选项数 2-4: `radio` 或 `segmented` 全展示更直观
 - 选项数 5-10: `dropdown` 节省空间
 - 选项数 > 10: `dropdown` 是唯一合理选择
 
-### 14.3 选项映射(`option_values`)
+### 22.3 选项映射(`option_values`)
 
 `string_enum` 默认把 UI 标签直接写入 output.当 label 是人可读文本(如 "灰色")但下游消费者需要
 机器可读值(如数字 1)时,用 `option_values` 建立 label → value 的映射:
@@ -1494,7 +1512,7 @@ UI 会回到内置默认并弹告警.
 
 所有新字段都是 `#[serde(default)]`,所以**老 schema 完全不动,继续按原行为渲染**.当前 Configen 在样式系统上的累计能力(以 [`VERSION`](../VERSION) 为准):
 
-- 字段级:`emphasis` / `accent` / `accent_position` / `preset`(8 种)/ `background` / `border_color` / `hover_background` / `hover_border_color` / `padding` / `margin` / `divider_style` 等详见 §1 字段速查表。
+- 字段级:`emphasis` / `accent` / `accent_position` / `preset`(9 种)/ `background` / `border_color` / `hover_background` / `hover_border_color` / `padding` / `margin` / `divider_style` 等详见 §1 字段速查表。
 - 工作区级:`spacing_scale`(xs/sm/md/lg/xl)+ `motion`(hover_ms + easing + focus_ms + transition_ms).
 - 字段级增强:`description` / `prefix` / `suffix` 独立配色与字号、`show_when` 条件显示、`format` 数值显示格式、`number_widget` 拖拽控件切换、`confirm` 按钮二次确认.
 - 分组:`groups[]` 折叠卡片 + `empty_message` 占位提示.
@@ -1634,7 +1652,7 @@ UI 会回到内置默认并弹告警.
 
 之前 `prefix` / `suffix` / `description` 只是固定文本,颜色与字号全跟 label.现在可以把它们的视觉权重完全独立出来.
 
-### 19.1 `description_color` / `description_size`
+### 27.1 `description_color` / `description_size`
 
 ```json
 {
@@ -1652,7 +1670,7 @@ UI 会回到内置默认并弹告警.
 - `description_color`:`hex` / `named color`.设色后会**丢掉**默认的 `.weak()` 自动弱化;若想保留弱化色但只想调字号,只设 `description_size` 也行.
 - `description_size`:`pt` 数字.缺省 → 沿用主题 `Small` 字号.
 
-### 19.2 `prefix_color` / `prefix_size` / `suffix_color` / `suffix_size`
+### 27.2 `prefix_color` / `prefix_size` / `suffix_color` / `suffix_size`
 
 ```json
 {
@@ -1681,7 +1699,7 @@ UI 会回到内置默认并弹告警.
 
 之前 `divider` 只能控制"画在哪 + 主题默认样式".现在可以单独选样式 + 颜色 + 宽度.
 
-### 20.1 `divider_style`
+### 28.1 `divider_style`
 
 `string` 取值:
 
@@ -1695,7 +1713,7 @@ UI 会回到内置默认并弹告警.
 
 非法值静默回退到 `solid`.
 
-### 20.2 `divider_width` / `divider_color`
+### 28.2 `divider_width` / `divider_color`
 
 ```json
 {
@@ -1769,7 +1787,8 @@ UI 会回到内置默认并弹告警.
 
 > 新增于 v0.0.11.
 
-`accented` = 浅橙卡片 + 圆角 4 + 宽 padding(12/8/12/8) + 大 margin(6/6).语义对齐 "重点提示"——视觉上一次就被人注意到.
+`accented` = 浅橙卡片 + 圆角 + 较宽的内外边距.语义对齐 "重点提示"——视觉上一次就被人注意到.
+具体数值(底色 hex / 圆角 / padding / margin)同样见 [§2.6](#26-快速预设preset),此处不再抄一遍.
 
 ```json
 {
@@ -1794,7 +1813,7 @@ UI 会回到内置默认并弹告警.
 
 之前 `number` / `integer` 只能按原值拖动.现在可以指定 `format` 让 UI 在 DragValue 后面追加人类可读 hint(灰色小字),输出文件**仍然是原值**(不影响 `output.json`).
 
-### 24.1 取值与示例
+### 32.1 取值与示例
 
 ```json
 {
@@ -1819,14 +1838,14 @@ UI 会回到内置默认并弹告警.
 | `"percentage"` | `50%` | 0-100 的百分比值 |
 | `"seconds"` | `1:30:45` | 整数秒格式化"时分秒" |
 
-### 24.2 设计要点
+### 32.2 设计要点
 
 - hint 是**独立 Label**,不响应交互,不抢焦点,不影响 DragValue 的拖动 / 编辑行为.
 - `format` 改变**只**显示,不改变保存到 output 的值.
 - `percentage` 下,DragValue 的滑块步长是 `0.1`(单位 1%);`duration_*` 等无步长强制.
 - 非法值静默回退到 `"raw"`.
 
-### 24.3 智能精度
+### 32.3 智能精度
 
 字节类自动按数量级切分 + 智能精度:
 - `< 1024` → `B`,整数 → 0 位小数,浮点 2 位
@@ -1844,7 +1863,7 @@ UI 会回到内置默认并弹告警.
 
 有些字段只在其它字段被设置为特定值时才相关(例如 `cache_size_mb` 只在 `enable_cache` 为 true 时才显示).`show_when` 让 schema 作者声明这种依赖,字段会在条件不满足时整段消失(不占布局空间),条件再次满足时再出现.
 
-### 25.1 取值与语法
+### 33.1 取值与语法
 
 字段值是单条件 `ShowWhenClause` 或复合 `ShowWhenCompound`:
 
@@ -1869,24 +1888,24 @@ UI 会回到内置默认并弹告警.
 }
 ```
 
-### 25.2 与 `hidden` 的关系
+### 33.2 与 `hidden` 的关系
 
 - `hidden = true` 永远不渲染(无论 `show_when` 是什么)
 - `hidden = false` + `show_when` None → 永远显示
 - `hidden = false` + `show_when = {满足}` → 显示
 - `hidden = false` + `show_when = {不满足}` → 不显示
 
-### 25.3 状态保留
+### 33.3 状态保留
 
 即使字段因为 `show_when` 不满足而被隐藏,**state 中该 key 的值仍保留**;切换可见性时不会被重置.这是有意的 — 用户在父开关变化期间保留子选择.
 
-### 25.4 比较规则
+### 33.4 比较规则
 
 - `equals` 支持任意 JSON 值(`bool` / `number` / `string` / `null` / `array` / `object`).
 - 比较用 `serde_json::Value::eq`:**严格匹配**,不做隐式转换.
 - `state` 中不存在的 key 视为 JSON `Null`;只有当 `equals` 也是 `null` 时匹配.
 
-### 25.5 Group 级别的 `show_when`
+### 33.5 Group 级别的 `show_when`
 
 `ConfigGroup` 也支持 `show_when` / `hidden`,**与 `ConfigItem` 完全同义**:
 
@@ -1919,7 +1938,7 @@ state 中各 item 的值与 group 是否显示无关,output 仍写入全部 item
 
 之前 `number` / `integer` 只能渲染成 DragValue 数字框 + 拖动.现在可以切换三种控件类型,针对不同场景选最合适的.
 
-### 26.1 三种取值
+### 34.1 三种取值
 
 | 值 | 行为 | 适用 |
 |---|---|---|
@@ -1927,7 +1946,7 @@ state 中各 item 的值与 group 是否显示无关,output 仍写入全部 item
 | `slider` | 横向 slider 滑块 | 范围明确,值在 min/max 之间(音量、亮度等) |
 | `stepper` | `[-] 数字 [+]` 三段 stepper 按钮 | 触屏 / 键盘场景 / 步长固定的离散值 |
 
-### 26.2 示例
+### 34.2 示例
 
 ```json
 {
@@ -1954,7 +1973,7 @@ state 中各 item 的值与 group 是否显示无关,output 仍写入全部 item
 }
 ```
 
-### 26.3 行为细节
+### 34.3 行为细节
 
 - `slider` **要求** `min` + `max` 都设置;否则静默回退到 `drag` 并保留 range 信息.
 - `slider` 整数类型默认 `step_by(1.0)`;float 类型走用户指定的 `step` 或默认连续.

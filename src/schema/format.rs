@@ -173,6 +173,24 @@ pub enum PresetKind {
 }
 
 impl PresetKind {
+    /// 全部预设(**不含 [`Self::None`]** —— 那不是预设,是"没设").
+    ///
+    /// 新增预设时**只改这一处清单**:字符串往返测试与文档守卫都从它派生.
+    /// 在这之前,「有哪些预设」这件事被抄了至少四份(解析 match、`as_str`、
+    /// 往返测试的表、style-guide 的表格),`accented` 落地时前两份跟上了、
+    /// 后两份没有 —— 于是文档里同时写着「支持 5 个」「7 种」「8 种」「9 种」.
+    pub const ALL: &'static [PresetKind] = &[
+        Self::Card,
+        Self::Flat,
+        Self::Underlined,
+        Self::Bordered,
+        Self::Minimal,
+        Self::Ghost,
+        Self::Pill,
+        Self::Outlined,
+        Self::Accented,
+    ];
+
     /// 与 [`ConfigItem::preset_kind`] 对照:已知预设字符串(小写).
     pub fn as_str(&self) -> &'static str {
         match self {
