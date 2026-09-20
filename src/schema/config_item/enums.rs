@@ -87,6 +87,42 @@ impl ConfigItem {
         }
     }
 
+    /// `type: "color"` 是否启用 alpha 通道. 缺省 / `None` → false.
+    ///
+    /// 决定两件事:取色器是否显示 alpha 滑块、落盘写 `#RRGGBB` 还是 `#RRGGBBAA`.
+    pub fn color_alpha_enabled(&self) -> bool {
+        self.alpha.unwrap_or(false)
+    }
+
+    /// `path_kind` 字段 → [`PathKind`]. 缺省 / 非法 → [`PathKind::File`].
+    pub fn path_kind_value(&self) -> PathKind {
+        let Some(s) = self.path_kind.as_deref() else {
+            return PathKind::File;
+        };
+        match s.trim().to_ascii_lowercase().as_str() {
+            "directory" | "dir" | "folder" => PathKind::Directory,
+            "save_file" | "save" | "savefile" => PathKind::SaveFile,
+            _ => PathKind::File,
+        }
+    }
+
+    /// `path_filter` 字段拆成扩展名列表(已 trim、去空项、去前导 `.`).
+    /// 空 / 缺省 → 空列表,调用方跳过 `add_filter`.
+    pub fn path_filter_exts(&self) -> Vec<String> {
+        self.path_filter
+            .as_deref()
+            .unwrap_or("")
+            .split(',')
+            .map(|s| s.trim().trim_start_matches('.').to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
+
+    /// `type: "string"` 是否渲染成掩码输入框. 缺省 / `None` → false.
+    pub fn secret_enabled(&self) -> bool {
+        self.secret.unwrap_or(false)
+    }
+
     /// 暴露 `option_values` 字段供外部模块读取;缺省返回 None.
     pub fn option_values_map(
         &self,
@@ -470,6 +506,29 @@ impl NumberWidget {
             Self::Drag => "drag",
             Self::Slider => "slider",
             Self::Stepper => "stepper",
+        }
+    }
+}
+
+/// `type: "path"` 的「浏览…」按钮打开哪种原生对话框.
+/// 见 [`ConfigItem::path_kind_value`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PathKind {
+    /// 选一个已存在的文件(默认).
+    #[default]
+    File,
+    /// 选一个目录.
+    Directory,
+    /// 选一个保存位置(允许不存在,带覆盖确认).
+    SaveFile,
+}
+
+impl PathKind {
+    /// 显示在「浏览…」按钮上的图标.用文字而不是 emoji,避免字体缺失时出现豆腐块.
+    pub fn button_label(&self) -> &'static str {
+        match self {
+            Self::File | Self::SaveFile => "选择文件…",
+            Self::Directory => "选择目录…",
         }
     }
 }

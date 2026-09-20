@@ -7,7 +7,7 @@ fn default_schema_is_valid() {
     // 新样式字段(prefix/suffix color/size、description color/size、
     // divider_style/color/width、actions_align、accented preset).
     let s = default_schema();
-    assert_eq!(s.configs.len(), 16);
+    assert_eq!(s.configs.len(), 21);
     for item in &s.configs {
         assert!(validate_item(item).is_ok(), "项 {:?} 校验失败", item.key);
     }
@@ -188,6 +188,10 @@ fn reject_number_with_string_default() {
         placeholder: None,
         pattern: None,
         choices_style: None,
+        alpha: None,
+        path_kind: None,
+        path_filter: None,
+        secret: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -249,6 +253,10 @@ fn accept_number_finite() {
         placeholder: None,
         pattern: None,
         choices_style: None,
+        alpha: None,
+        path_kind: None,
+        path_filter: None,
+        secret: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -431,6 +439,10 @@ fn empty_key_returns_empty_key_error() {
         placeholder: None,
         pattern: None,
         choices_style: None,
+        alpha: None,
+        path_kind: None,
+        path_filter: None,
+        secret: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -493,6 +505,10 @@ fn type_mismatch_returns_error() {
         placeholder: None,
         pattern: None,
         choices_style: None,
+        alpha: None,
+        path_kind: None,
+        path_filter: None,
+        secret: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -558,6 +574,10 @@ fn string_enum_missing_options_errors() {
         placeholder: None,
         pattern: None,
         choices_style: None,
+        alpha: None,
+        path_kind: None,
+        path_filter: None,
+        secret: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -623,6 +643,10 @@ fn string_enum_duplicate_options_errors() {
         placeholder: None,
         pattern: None,
         choices_style: None,
+        alpha: None,
+        path_kind: None,
+        path_filter: None,
+        secret: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -685,6 +709,10 @@ fn string_enum_default_not_in_options_errors() {
         placeholder: None,
         pattern: None,
         choices_style: None,
+        alpha: None,
+        path_kind: None,
+        path_filter: None,
+        secret: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -933,6 +961,10 @@ fn boolean_default_false_is_distinct_from_missing() {
         placeholder: None,
         pattern: None,
         choices_style: None,
+        alpha: None,
+        path_kind: None,
+        path_filter: None,
+        secret: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -4258,4 +4290,352 @@ fn section_order_empty_returns_none() {
     let raw = r#"{"title": "Empty"}"#;
     let (schema, _warn) = parse_schema_with_warnings(raw, None);
     assert!(schema.section_order.is_none());
+}
+
+// =============================================================================
+// type: "color" 控件
+// =============================================================================
+
+fn parse_color_item(extra: &str) -> ConfigItem {
+    let raw = format!(
+        r##"{{"configs":[{{"key":"accent","label":"强调色","type":"color","default":"#4A90E2"{extra}}}]}}"##
+    );
+    parse_schema(&raw).configs.remove(0)
+}
+
+#[test]
+fn color_item_is_parsed_with_alpha_off_by_default() {
+    let item = parse_color_item("");
+    assert_eq!(item.r#type, ConfigType::Color);
+    assert!(
+        !item.color_alpha_enabled(),
+        "未写 alpha 时必须是 false —— 否则存量 schema 的落盘值会从 6 位变 8 位"
+    );
+}
+
+#[test]
+fn color_item_reads_alpha_flag() {
+    assert!(parse_color_item(r#","alpha":true"#).color_alpha_enabled());
+    assert!(!parse_color_item(r#","alpha":false"#).color_alpha_enabled());
+}
+
+#[test]
+fn color_default_is_preserved_verbatim_not_normalized() {
+    // default 原样进 state:只有用户真的动了控件才落盘规范化值.
+    // 加载期改写会让"打开一次程序,output 就被重写一遍".
+    let named_raw = r##"{"configs":[
+        {"key":"accent","label":"强调色","type":"color","default":"red"}
+    ]}"##;
+    let named = &parse_schema(named_raw).configs[0];
+    assert_eq!(
+        named.effective_default_value(),
+        serde_json::json!("red"),
+        "颜色名不该在加载期被改写成 #DC5050"
+    );
+}
+
+#[test]
+fn color_default_accepts_hex_and_named_forms() {
+    for good in ["#4A90E2", "abc", "#abc", "red", "#4A90E280"] {
+        let item = ConfigItem::new("k", "K", ConfigType::Color, serde_json::json!(good));
+        assert!(validate_item(&item).is_ok(), "{good} 是合法颜色,不该被拒");
+    }
+}
+
+#[test]
+fn color_default_rejects_unparseable_value() {
+    for bad in ["#4A90E", "紫红色", "", "not-a-color"] {
+        let item = ConfigItem::new("k", "K", ConfigType::Color, serde_json::json!(bad));
+        assert_eq!(
+            validate_item(&item),
+            Err(ValidationError::InvalidColorDefault {
+                value: serde_json::json!(bad).to_string()
+            }),
+            "{bad} 不是合法颜色,必须报 InvalidColorDefault"
+        );
+    }
+}
+
+#[test]
+fn color_default_rejects_non_string() {
+    // default 写成数字时必须报错:render_color 只读 as_str,数字会静默退化成黑色.
+    let item = ConfigItem::new("k", "K", ConfigType::Color, serde_json::json!(255));
+    assert!(matches!(
+        validate_item(&item),
+        Err(ValidationError::InvalidColorDefault { .. })
+    ));
+}
+
+#[test]
+fn color_item_survives_schema_roundtrip() {
+    // alpha 字段必须能序列化回去,否则 --validate / manifest 往返会丢配置.
+    let item =
+        ConfigItem::new("k", "K", ConfigType::Color, serde_json::json!("#4A90E2")).with_alpha(true);
+    let json = serde_json::to_string(&item).expect("serialize");
+    let back: ConfigItem = serde_json::from_str(&json).expect("deserialize");
+    assert!(back.color_alpha_enabled());
+    assert_eq!(back.r#type, ConfigType::Color);
+}
+
+// =============================================================================
+// type: "path" 控件
+// =============================================================================
+
+#[test]
+fn path_kind_defaults_to_file() {
+    let item = ConfigItem::new("p", "P", ConfigType::Path, serde_json::json!(""));
+    assert_eq!(item.path_kind_value(), configen::schema::PathKind::File);
+}
+
+#[test]
+fn path_kind_accepts_documented_spellings_and_aliases() {
+    use configen::schema::PathKind;
+    for (raw, want) in [
+        ("file", PathKind::File),
+        ("FILE", PathKind::File),
+        ("directory", PathKind::Directory),
+        ("dir", PathKind::Directory),
+        ("folder", PathKind::Directory),
+        ("save_file", PathKind::SaveFile),
+        ("save", PathKind::SaveFile),
+        // 非法值静默回退 file,而不是丢字段 —— 与其它 *_kind 的宽容策略一致.
+        ("nonsense", PathKind::File),
+    ] {
+        let item =
+            ConfigItem::new("p", "P", ConfigType::Path, serde_json::json!("")).with_path_kind(raw);
+        assert_eq!(item.path_kind_value(), want, "path_kind={raw:?}");
+    }
+}
+
+#[test]
+fn path_filter_splits_trims_and_strips_dots() {
+    let item = ConfigItem::new("p", "P", ConfigType::Path, serde_json::json!(""))
+        .with_path_filter(" .json , toml,, .PNG ");
+    assert_eq!(item.path_filter_exts(), vec!["json", "toml", "png"]);
+}
+
+#[test]
+fn path_filter_empty_yields_no_extensions() {
+    let bare = ConfigItem::new("p", "P", ConfigType::Path, serde_json::json!(""));
+    assert!(bare.path_filter_exts().is_empty());
+    assert!(bare.with_path_filter("  ").path_filter_exts().is_empty());
+}
+
+#[test]
+fn path_default_must_be_a_string() {
+    let ok = ConfigItem::new("p", "P", ConfigType::Path, serde_json::json!("~/a.json"));
+    assert!(validate_item(&ok).is_ok());
+
+    // 空串也是合法路径:field 的"有没有填"由 pattern/action 去管,不是 schema 的职责.
+    assert!(
+        validate_item(&ConfigItem::new(
+            "p",
+            "P",
+            ConfigType::Path,
+            serde_json::json!("")
+        ))
+        .is_ok()
+    );
+
+    let bad = ConfigItem::new("p", "P", ConfigType::Path, serde_json::json!(42));
+    assert!(matches!(
+        validate_item(&bad),
+        Err(ValidationError::TypeMismatch { .. })
+    ));
+}
+
+#[test]
+fn path_item_survives_schema_roundtrip() {
+    let item = ConfigItem::new("p", "P", ConfigType::Path, serde_json::json!("~/a.json"))
+        .with_path_kind("directory")
+        .with_path_filter("json,toml");
+    let json = serde_json::to_string(&item).expect("serialize");
+    let back: ConfigItem = serde_json::from_str(&json).expect("deserialize");
+    assert_eq!(back.r#type, ConfigType::Path);
+    assert_eq!(
+        back.path_kind_value(),
+        configen::schema::PathKind::Directory
+    );
+    assert_eq!(back.path_filter_exts(), vec!["json", "toml"]);
+}
+
+// =============================================================================
+// secret(掩码输入)
+// =============================================================================
+
+#[test]
+fn secret_defaults_to_false() {
+    let item = ConfigItem::new("k", "K", ConfigType::String, serde_json::json!(""));
+    assert!(!item.secret_enabled());
+    assert!(item.clone().with_secret(true).secret_enabled());
+    assert!(!item.with_secret(false).secret_enabled());
+}
+
+#[test]
+fn secret_survives_schema_roundtrip() {
+    let raw = r#"{"configs":[{"key":"k","label":"K","type":"string","default":"","secret":true}]}"#;
+    let schema = parse_schema(raw);
+    assert!(schema.configs[0].secret_enabled());
+
+    let json = serde_json::to_string(&schema.configs[0]).expect("serialize");
+    let back: ConfigItem = serde_json::from_str(&json).expect("deserialize");
+    assert!(back.secret_enabled(), "secret 必须在序列化往返中保留");
+}
+
+#[test]
+fn secret_does_not_change_the_stored_value() {
+    // secret 只影响显示.落盘仍是明文 —— 它防肩窥,不保密.
+    let item = ConfigItem::new("k", "K", ConfigType::String, serde_json::json!("sk-abc"))
+        .with_secret(true);
+    assert_eq!(item.effective_default_value(), serde_json::json!("sk-abc"));
+    assert!(validate_item(&item).is_ok());
+}
+
+// =============================================================================
+// type: "multi_enum" 多选枚举
+// =============================================================================
+
+fn multi_enum_raw(default: &str) -> String {
+    format!(
+        r#"{{"configs":[{{"key":"features","label":"启用功能","type":"multi_enum",
+           "options":["editor","search","preview"],"default":{default}}}]}}"#
+    )
+}
+
+#[test]
+fn multi_enum_parses_and_validates() {
+    let s = parse_schema(&multi_enum_raw(r#"["editor","preview"]"#));
+    assert_eq!(s.configs.len(), 1);
+    assert_eq!(s.configs[0].r#type, ConfigType::MultiEnum);
+    assert_eq!(
+        s.configs[0].effective_default_value(),
+        serde_json::json!(["editor", "preview"])
+    );
+}
+
+#[test]
+fn multi_enum_accepts_empty_selection() {
+    // 全不选是合法状态 —— 不能用"空数组"来表示"没配".
+    let s = parse_schema(&multi_enum_raw("[]"));
+    assert_eq!(s.configs.len(), 1);
+    assert_eq!(
+        s.configs[0].effective_default_value(),
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn multi_enum_rejects_non_array_default() {
+    for bad in [r#""editor""#, "1", "true", "null", r#"{"a":1}"#] {
+        let s = parse_schema(&multi_enum_raw(bad));
+        assert!(s.configs.is_empty(), "default={bad} 不是数组,该项应被丢弃");
+    }
+}
+
+#[test]
+fn multi_enum_rejects_element_outside_options() {
+    let s = parse_schema(&multi_enum_raw(r#"["editor","nope"]"#));
+    assert!(s.configs.is_empty(), "不在 options 里的元素应让整项被丢弃");
+}
+
+#[test]
+fn multi_enum_rejects_non_string_element() {
+    let s = parse_schema(&multi_enum_raw(r#"["editor",42]"#));
+    assert!(s.configs.is_empty());
+}
+
+#[test]
+fn multi_enum_rejects_duplicate_selection() {
+    let s = parse_schema(&multi_enum_raw(r#"["editor","editor"]"#));
+    assert!(
+        s.configs.is_empty(),
+        "重复项在勾选框里表达不了,应直接判非法"
+    );
+}
+
+#[test]
+fn multi_enum_requires_options() {
+    let raw = r#"{"configs":[{"key":"k","label":"K","type":"multi_enum","default":[]}]}"#;
+    assert!(parse_schema(raw).configs.is_empty());
+}
+
+#[test]
+fn multi_enum_rejects_duplicate_options() {
+    let raw = r#"{"configs":[{"key":"k","label":"K","type":"multi_enum",
+        "options":["a","a"],"default":[]}]}"#;
+    assert!(parse_schema(raw).configs.is_empty());
+}
+
+#[test]
+fn multi_enum_value_from_output_must_be_known_labels() {
+    use configen::schema::value_matches_item_type;
+    let item = ConfigItem::new("k", "K", ConfigType::MultiEnum, serde_json::json!([]))
+        .with_options(vec!["a".into(), "b".into()]);
+    assert!(value_matches_item_type(&serde_json::json!(["a"]), &item));
+    assert!(value_matches_item_type(&serde_json::json!([]), &item));
+    assert!(!value_matches_item_type(&serde_json::json!(["c"]), &item));
+    assert!(!value_matches_item_type(&serde_json::json!("a"), &item));
+}
+
+// =============================================================================
+// type: "string_list" 字符串列表
+// =============================================================================
+
+fn string_list_raw(default: &str) -> String {
+    format!(
+        r#"{{"configs":[{{"key":"hosts","label":"白名单","type":"string_list","default":{default}}}]}}"#
+    )
+}
+
+#[test]
+fn string_list_parses_and_keeps_order() {
+    let s = parse_schema(&string_list_raw(r#"["b.example.com","a.example.com"]"#));
+    assert_eq!(s.configs.len(), 1);
+    assert_eq!(s.configs[0].r#type, ConfigType::StringList);
+    assert_eq!(
+        s.configs[0].effective_default_value(),
+        serde_json::json!(["b.example.com", "a.example.com"]),
+        "列表顺序是用户的选择,不能在加载期被排序"
+    );
+}
+
+#[test]
+fn string_list_accepts_empty_list_and_empty_entries() {
+    // 空列表 + 空条目都合法:用户点「添加一项」后还没来得及输入就是空串.
+    assert_eq!(parse_schema(&string_list_raw("[]")).configs.len(), 1);
+    assert_eq!(
+        parse_schema(&string_list_raw(r#"["","x"]"#)).configs.len(),
+        1
+    );
+}
+
+#[test]
+fn string_list_rejects_non_array_default_and_non_string_items() {
+    for bad in [r#""a""#, "42", r#"["a",1]"#, r#"[["a"]]"#, r#"[{"a":1}]"#] {
+        assert!(
+            parse_schema(&string_list_raw(bad)).configs.is_empty(),
+            "default={bad} 应让该项被丢弃"
+        );
+    }
+}
+
+#[test]
+fn string_list_does_not_need_options() {
+    // 与 string_enum / multi_enum 不同:列表元素不受候选表约束.
+    let s = parse_schema(&string_list_raw(r#"["anything"]"#));
+    assert!(s.configs[0].options.is_none());
+    assert!(validate_item(&s.configs[0]).is_ok());
+}
+
+#[test]
+fn string_list_value_from_output_must_be_string_array() {
+    use configen::schema::value_matches_item_type;
+    let item = ConfigItem::new("k", "K", ConfigType::StringList, serde_json::json!([]));
+    assert!(value_matches_item_type(
+        &serde_json::json!(["a", "b"]),
+        &item
+    ));
+    assert!(value_matches_item_type(&serde_json::json!([]), &item));
+    assert!(!value_matches_item_type(&serde_json::json!("a"), &item));
+    assert!(!value_matches_item_type(&serde_json::json!([1]), &item));
 }

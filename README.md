@@ -20,7 +20,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 - [Schema 示例](#schema-示例) — 复制可改的最小例子
 - [顶层字段](#顶层字段) — `title` / `window` / `output` / `theme` / `ui` 等
 - [配置项 key 的点号路径(嵌套 JSON)](#配置项-key-的点号路径嵌套-json) — `server.host` → 嵌套对象
-- [配置项](#配置项) — `boolean` / `string_enum` / `integer` / `number` / `string`
+- [配置项](#配置项) — 9 种字段类型:基本类型 / `color` / `path` / `multi_enum` / `string_list`
 - [全局字体配置](#全局字体配置) — `font.family` 链 / `face` 精确选择
 - [UI 样式定制](#ui-样式定制) — 重点提示 / 卡片 / 色条 / 分割线
 - [统一 Action 表 (`[actions.*]`)](#统一-action-表-actions) — 触发时机 / 条件 / 重试 / 占位符 (**新写法**)
@@ -57,7 +57,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 
 ## 功能
 
-- 支持 `boolean` / `string_enum` / `integer` / `number` / `string` 五种字段类型.
+- 支持 9 种字段类型:`boolean` / `string_enum` / `integer` / `number` / `string` / `color` / `path` / `multi_enum` / `string_list`,外加 `string` 上的 `secret` 掩码输入.
 - 支持 auto 实时保存和 manual 手动 Apply 两种保存模式.
 - 支持撤销 / 重做/单字段重置和全部重置.
 - 支持亮色 / 暗色主题/自定义窗口尺寸/字段字号和字段颜色.
@@ -128,6 +128,11 @@ configen --validate my-schema.json || exit 1
 - **配置路径冲突** —— 整个 schema 会回退内置默认.
 - **写错的正则**(`pattern`)—— 该配置项被丢弃.
 - **group 顶层用了只对字段生效的字段** —— serde 静默忽略,写了等于没写.
+- **`alpha` 写在非 `color` 类型上** —— 只有 `color` 的渲染路径会读它,其余类型上写了等于没写.
+- **`secret` 写在非 `string` 类型上** —— 同上,掩码只对单行 string 输入框有意义.
+- **`option_values` 写在非 `string_enum` 类型上** —— 只有 `string_enum` 会读它.
+- **`path_kind` / `path_filter` 写在非 `path` 类型上,或 `path_kind` 是无法识别的值** ——
+  前者写了等于没写,后者会静默回退 `file`;`path_filter` 用在目录选择器上同样不生效.
 - **actions 条目被丢弃**(空 label / 空命令)—— 按钮照常渲染,但永远不跑.
 - **越界的 `window` / `repaint_interval_ms`** —— 会被静默回退默认.
 
@@ -580,6 +585,7 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 | 范围与格式(number / integer / string) ||||
 | `min` / `max` / `step` | number / number / number | 否 | 数字字段 clamp 范围 + 步长 |
 | `placeholder` | string | 否 | string 字段灰色 hint_text(聚焦时消失) |
+| `secret` | bool | 否 | `string` 字段渲染成掩码输入框 + 「显示 / 隐藏」切换(见下) |
 | `pattern` | string | 否 | string 字段的正则校验(**子串匹配**);不匹配时字段下方标红,只提示、不阻断保存 |
 
 `pattern` 是一个正则,加载时编译一次.有几点要注意:
@@ -603,9 +609,168 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 | `integer` | integer | DragValue | 必须可表示为 i64 |
 | `number` | finite number | DragValue | 不接受 NaN / Infinity |
 | `string` | string | TextEdit | 可配置宽度和多行行数 |
+| `color` | string | 色块按钮 + hex 输入框 | 必须是可解析的颜色(见下) |
+| `path` | string | 文本框 + 「选择…」按钮 | 无(任何字符串都是合法路径) |
+| `multi_enum` | string array | toggle 标签 / checkbox 列表 | `options` 必填;每个元素须在 `options` 中且不重复 |
+| `string_list` | string array | 每行一个输入框 + 删除 / 添加 | 无(元素不受约束,空列表与空条目都合法) |
 
 单个配置项的字段类型/范围/enum 等非法 → 丢弃该项,其他合法项继续加载.
 但点号路径层面的冲突(完整路径重复、叶子与对象冲突、空路径段)会直接判整个 schema 非法,回退内置默认并弹告警;详见上文「路径冲突校验」.
+
+### 颜色控件 (`type: "color"`)
+
+左侧是色块按钮(点击展开完整取色器),右侧是 hex 输入框 —— 两者写同一个值:
+
+```json
+{
+  "key": "theme.accent",
+  "label": "主题强调色",
+  "type": "color",
+  "default": "#4A90E2"
+}
+```
+
+`default` 接受与样式字段的 `color` 相同的写法:`#RRGGBB` / `#RGB` / 不带 `#` 的 hex,以及
+`red` / `green` / `blue` / `yellow` / `orange` / `purple` / `gray` / `black` / `white`.
+写法不合法 → 该项被丢弃,`--validate` 会直接报出来.
+
+**落盘值与编辑值的关系**:
+
+- 打开程序不会改写存量值。`default: "red"` 就一直落盘 `"red"`,
+  只有用户真的动了控件才写成规范化后的 `"#DC5050"`。
+  这与 TOML 的「schema-managed 范围外不动」是同一条原则。
+- hex 输入框接受 `#abc` 这类简写,失焦后显示规范化成 `#AABBCC`,
+  让用户看到真正会落盘的字面量。
+
+**透明度 `alpha`**:默认 `false`,只编辑 RGB,落盘恒为 6 位 `#RRGGBB`。
+设 `true` 后取色器多一个透明度滑块,落盘为 8 位 `#RRGGBBAA`:
+
+```json
+{
+  "key": "theme.overlay",
+  "label": "遮罩色",
+  "type": "color",
+  "default": "#00000080",
+  "alpha": true
+}
+```
+
+位数由 `alpha` 决定,而不是「看用户有没有拖过滑块」—— 否则同一个 schema 会写出两种形状的值,
+下游解析要同时兼容。
+
+> **注意**:egui 的取色器内部按预乘 alpha 存储,alpha 接近 0 时 u8 精度不足以还原 RGB
+> (例如 `#4990C801` 往返后会变成 `#0000FF01`)。需要「颜色固定 + 透明度可变」时,
+> 拆成两个字段比放在一个 8 位 hex 里更稳妥。
+
+`alpha` 写在非 `color` 类型上不会生效,`--validate` 会告警。
+
+### 路径控件 (`type: "path"`)
+
+文本框 + 右侧「选择文件…」/「选择目录…」按钮,后者打开系统原生对话框:
+
+```json
+{
+  "key": "network.tls.cert_path",
+  "label": "证书路径",
+  "type": "path",
+  "default": "~/.config/configen/cert.pem"
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `path_kind` | `"file"`(默认,选一个已存在的文件)/ `"directory"`(选目录)/ `"save_file"`(选保存位置,允许不存在,带覆盖确认) |
+| `path_filter` | 文件对话框的扩展名过滤,逗号分隔(如 `"json,toml"`);目录选择器忽略它 |
+
+两个字段的别名:`path_kind` 还接受 `dir` / `folder`(`directory`)与 `save`(`save_file`),
+大小写不敏感。写到无法识别的值会静默回退 `file`,`--validate` 会告警。
+
+**落盘值原样保留你写的内容** —— 不展开 `~`、不转绝对路径。对话框选中的路径则是系统给出的
+绝对路径,直接写入。这条与 TOML 的「schema-managed 范围外不动」是同一条原则:
+工具不该擅自改写用户没碰过的字段。
+
+`type: "path"` 不校验路径是否存在 —— 「必填」「必须存在」这类约束用 `pattern`
+或 action 的 `file_exists` 条件表达,不是 schema 的职责。
+
+> 对话框在 UI 线程上**阻塞**执行(与「打开输出文件」同一个机制)。
+> 如果连续点多个「选择…」,对话框会依次弹出。
+
+### 掩码输入 (`secret`)
+
+`string` 字段可以加 `secret: true`,渲染成密码框,右侧配一个「显示 / 隐藏」切换:
+
+```json
+{
+  "key": "api_token",
+  "label": "API Token",
+  "type": "string",
+  "default": "",
+  "secret": true,
+  "placeholder": "sk-xxxxxxxxxxxxxxxx"
+}
+```
+
+**它只防肩窥,不保密**:落盘仍是明文,与不加 `secret` 时完全一样。
+「显示」状态不入 state、不落盘 —— 它是这一屏的观看姿势,不是配置内容,关掉程序即忘。
+
+要真保密(比如存进钥匙串),请用 action 把值交给外部命令处理,别指望这个开关。
+
+`secret` 写在非 `string` 类型上不会生效,`--validate` 会告警。
+
+### 多选枚举 (`type: "multi_enum"`)
+
+`default` 是字符串数组,`options` 是候选表(与 `string_enum` 同一份语义):
+
+```json
+{
+  "key": "features",
+  "label": "启用功能",
+  "type": "multi_enum",
+  "default": ["editor", "preview"],
+  "options": ["editor", "search", "preview", "sync"]
+}
+```
+
+`choices_style` 控制版式:`"radio"` → 纵向 checkbox 列表(选项多、标签长时更合适);
+其余值或缺省 → 横向 toggle 标签行(选项多时自动换行)。
+
+两条值得注意的约定:
+
+- **落盘数组的顺序恒与 `options` 一致**,而不是点击顺序。否则同一组选择在不同人手里
+  会写出顺序不同的数组,`git diff` 看着像改了配置,其实只是勾选次序不同。
+- **存量值不会被顺手重排**。手写进去的 `["preview", "editor"]` 在界面上照常显示为
+  两个都选中,只有你**真的再点一次**才会被规范化成 `options` 顺序 —— 与「不擅自改写
+  用户没碰过的字段」是同一条原则。
+
+`options` 里没有的元素、重复元素、非字符串元素都会让该配置项被丢弃,`--validate` 会
+直接报出来。空数组是合法状态(表示一个都不选)。
+
+### 字符串列表 (`type: "string_list"`)
+
+一行一条,行尾「删除」,底部「+ 添加一项」:
+
+```json
+{
+  "key": "allowed_hosts",
+  "label": "允许的主机",
+  "type": "string_list",
+  "default": ["localhost", "127.0.0.1"],
+  "text_width": 360.0,
+  "placeholder": "example.com"
+}
+```
+
+- **不需要 `options`** —— 列表元素不受候选表约束(这是它与 `multi_enum` 的关键区别:
+  多选是"从候选里挑几个",列表是"随便写几条")。
+- 空列表、空条目都合法:新建一行还没来得及输入时就是空串,强行过滤会把用户正在
+  敲的那一行删掉。
+- 落盘顺序即用户看到的顺序。**只支持增删,不支持拖动排序** —— 排序要引入拖拽状态
+  机,而配置里真正需要固定次序的列表很少。
+- `text_width` 控制每行输入框宽度;`placeholder` 是每行的灰色占位提示。
+
+> `multi_enum` **不支持** `option_values`:落盘是数组,再逐项映射成 scalar、读回时
+> 还得反查,收益不抵复杂度。写在 `multi_enum` 上会被 `--validate` 报出来
+> (同理,`option_values` 用在 `string_enum` 以外的类型上现在也会告警)。
 
 ### 字号和颜色
 

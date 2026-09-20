@@ -362,6 +362,7 @@ text_width = 640.0  # 文本框宽 640px
 color = "gray"
 tooltip = "复制后请妥善保管"
 placeholder = "sk-xxxxxxxxxxxxxxxx"             # 空值时的占位文字
+secret = true                                  # 掩码显示 + 右侧「显示 / 隐藏」切换
 pattern = "^sk-[A-Za-z0-9_-]+$"                # 期望格式(仅提示,不强制)
 
 # ---- 2.8 custom_template :multiline_rows + underlined preset ------------------
@@ -543,6 +544,81 @@ description = "本字段用 preset=\"accented\" 一行快速获得「浅色卡�
 divider_style = "thick"      # 上方分隔线:粗实线
 divider_color = "#E69500"
 
+# ---- 2.16 theme.accent :color 控件 ------------------------------------------
+# 演示 type = "color":左侧色块按钮(点击展开完整取色器)+ 右侧 hex 输入框,
+# 两者写同一个值.输入框接受 #RRGGBB / #RGB / 颜色名,失焦后规范化成 #RRGGBB.
+#   * text_width :hex 输入框宽度(像素);不写则用控件默认值
+[[configs]]
+key = "theme.accent"
+label = "主题强调色"
+type = "color"
+default = "#4A90E2"
+description = "点色块展开取色器,也可以直接在右边粘贴 #RRGGBB."
+text_width = 90.0
+
+# ---- 2.17 theme.overlay :color 控件 + alpha --------------------------------
+# alpha = true → 取色器多一个透明度滑块,落盘值写成 #RRGGBBAA(8 位).
+# 不写 alpha(或写 false)→ 只编辑 RGB,落盘恒为 6 位,不会因用户拖过滑块就变形状.
+#   注意:egui 的取色器内部按预乘 alpha 存储,alpha 接近 0 时 RGB 精度会损失;
+#         需要"颜色随机透明度"又要 RGB 稳定时,拆成两个字段更稳妥.
+[[configs]]
+key = "theme.overlay"
+label = "遮罩色(含透明度)"
+type = "color"
+default = "#00000080"
+alpha = true
+description = "alpha = true → 取色器带透明度滑块,落盘写成 #RRGGBBAA."
+text_width = 100.0
+
+# ---- 2.18 paths.export_file :path 控件 + save_file + 扩展名过滤 ---------------
+# 演示 type = "path":文本框 + 右侧「选择文件…」按钮(开系统原生对话框).
+#   * path_kind   :"file"(默认)/ "directory" / "save_file"
+#   * path_filter :文件对话框的扩展名过滤,逗号分隔;目录选择器忽略它
+# 落盘原样保留用户写的内容 —— 不展开 ~、不转绝对路径,与 TOML 的
+# "schema-managed 范围外不动"同一条原则.
+[[configs]]
+key = "paths.export_file"
+label = "导出文件"
+type = "path"
+default = "~/Documents/configen-export.json"
+path_kind = "save_file"       # 允许选一个还不存在的文件
+path_filter = "json,toml"     # 对话框里只列这两种
+description = "path_kind=save_file 允许选不存在的文件;path_filter 限定可选扩展名."
+text_width = 480.0
+
+# ---- 2.19 features :multi_enum 多选 -----------------------------------------
+# 演示 type = "multi_enum":一行 toggle 标签,值为字符串数组.
+#   * options        :候选表(必填,非空且无重复) —— 与 string_enum 同一份语义
+#   * choices_style  :"radio" → 纵向 checkbox 列表(选项多、标签长时更合适)
+#                     其余 / 缺省 → 横向 toggle 标签
+#   * 不支持 option_values:落盘是数组,再逐项映射成 scalar 读回时还要反查,
+#     收益不抵复杂度;写了会被 --validate 报出来.
+# 落盘数组的顺序恒与 options 一致,而不是点击顺序 —— 否则同一组选择在不同人
+# 手里会写出不同顺序的数组,git diff 看着像改了配置.
+[[configs]]
+key = "features"
+label = "启用功能"
+type = "multi_enum"
+default = ["editor", "preview"]
+options = ["editor", "search", "preview", "sync"]
+description = "点标签多选;落盘是数组,顺序恒与 options 一致."
+divider = "above"
+
+# ---- 2.20 allowed_hosts :string_list 字符串列表 -------------------------------
+# 演示 type = "string_list":一行一条,行尾「删除」,底部「+ 添加一项」.
+#   * 不需要 options:列表元素不受候选表约束
+#   * 空列表、空条目都合法(新建一行还没输入时就是空串)
+#   * 落盘顺序即用户看到的顺序;只支持增删,不支持拖动排序
+#   * text_width 控制每行输入框宽度;placeholder 是每行的灰色占位提示
+[[configs]]
+key = "allowed_hosts"
+label = "允许的主机"
+type = "string_list"
+default = ["localhost", "127.0.0.1"]
+text_width = 360.0
+description = "一行一条,行尾「删除」,底部「+ 添加一项」;落盘是字符串数组."
+placeholder = "example.com"
+
 # =============================================================================
 # 3. 顶层 groups[]
 # =============================================================================
@@ -633,13 +709,14 @@ type = "boolean"
 default = true
 emphasis = "strong"
 
-# network.tls.cert_path:text_width 演示 group 内部 item 也能设文本框宽度.
+# network.tls.cert_path:演示 group 内部 item 也能用 path 控件(默认 path_kind=file).
 [[groups.items]]
 key = "network.tls.cert_path"
 label = "证书路径"
-type = "string"
+type = "path"
 default = "~/.config/configen/cert.pem"
 text_width = 480.0
+description = "不写 path_kind 就是选文件;旁边的「选择文件…」开系统对话框."
 
 # network.tls.verify:无样式字段,展示 group.items 可以混合"有样式"与"无样式".
 [[groups.items]]

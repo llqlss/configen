@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use crate::io::ConfigenFormat;
 use crate::schema::{
-    ConfigItem, ConfigSchema, OutputConfig, OutputFormat, ReloadPolicy, SaveMode,
+    ConfigItem, ConfigSchema, ConfigType, OutputConfig, OutputFormat, ReloadPolicy, SaveMode,
     validate_action_book, validate_actions, validate_config_paths, validate_item, validate_output,
     validate_repaint_interval, validate_window,
 };
@@ -296,6 +296,45 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
         ));
     }
 
+    // 「只对某些 type 生效」的字段:写在别的类型上 serde 照样收下,渲染路径却
+    // 永远读不到 —— 作者写完以为生效,实际什么都没发生.加新控件时往
+    // [`TYPE_GATED_FIELDS`] 里加一行,而不是再加一个循环.
+    for item in schema.all_items() {
+        for (is_set, field, owner) in TYPE_GATED_FIELDS {
+            if is_set(item) && item.r#type != *owner {
+                report.warnings.push(format!(
+                    "配置项 {:?} 写了 {field},但它只对 type: \"{}\" 生效 —— 会被忽略",
+                    item.key,
+                    type_name(*owner)
+                ));
+            }
+        }
+    }
+
+    // path_kind 的值本身也要查:写错会静默回退 file,打开对话框才发现选的是文件.
+    for item in schema.all_items() {
+        if item.r#type != ConfigType::Path {
+            continue;
+        }
+        if let Some(raw) = item.path_kind.as_deref()
+            && !raw.trim().eq_ignore_ascii_case("file")
+            && item.path_kind_value() == crate::schema::PathKind::File
+        {
+            report.warnings.push(format!(
+                "配置项 {:?} 的 path_kind = {raw:?} 不是已知值(file / directory / save_file)—— 已回退 file",
+                item.key
+            ));
+        }
+        if item.path_filter.is_some()
+            && item.path_kind_value() == crate::schema::PathKind::Directory
+        {
+            report.warnings.push(format!(
+                "配置项 {:?} 是目录选择器,path_filter 不生效",
+                item.key
+            ));
+        }
+    }
+
     report
 }
 
@@ -327,4 +366,36 @@ pub fn run_validate(path: &Path) -> i32 {
     }
     eprintln!("{} 校验失败:{} 项错误", path.display(), report.errors.len());
     1
+}
+
+/// 见 [`lint_schema`]:`(该字段是否被写了, 字段名, 该字段归属的 type)`.
+type TypeGatedField = (fn(&ConfigItem) -> bool, &'static str, ConfigType);
+
+const TYPE_GATED_FIELDS: &[TypeGatedField] = &[
+    (|i| i.alpha.is_some(), "alpha", ConfigType::Color),
+    (|i| i.secret.is_some(), "secret", ConfigType::String),
+    (|i| i.path_kind.is_some(), "path_kind", ConfigType::Path),
+    (|i| i.path_filter.is_some(), "path_filter", ConfigType::Path),
+    // option_values 需要把 label 映射成任意 scalar,而 multi_enum 落盘的是数组,
+    // 读回时还得反查 —— 不支持,写在 multi_enum 上会被这条拦下来.
+    (
+        |i| i.option_values.is_some(),
+        "option_values",
+        ConfigType::StringEnum,
+    ),
+];
+
+/// [`ConfigType`] 在 schema 里写的字面量(与 `#[serde(rename_all = "snake_case")]` 一致).
+fn type_name(ty: ConfigType) -> &'static str {
+    match ty {
+        ConfigType::Boolean => "boolean",
+        ConfigType::StringEnum => "string_enum",
+        ConfigType::Number => "number",
+        ConfigType::Integer => "integer",
+        ConfigType::String => "string",
+        ConfigType::Color => "color",
+        ConfigType::Path => "path",
+        ConfigType::MultiEnum => "multi_enum",
+        ConfigType::StringList => "string_list",
+    }
 }

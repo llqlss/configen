@@ -332,3 +332,150 @@ fn explicit_schema_flag_forces_legacy_mode() {
         "session 的 source 应指向 --schema 给的文件"
     );
 }
+
+/// `alpha` 只被 `type: "color"` 的渲染路径读取.写在 boolean 上 serde 照样收下,
+/// 于是作者以为开了透明度,实际什么都没发生 —— 正是 `--validate` 该报的那一类.
+#[test]
+fn lint_reports_alpha_on_non_color_item() {
+    let r = lint(
+        r##"{"configs":[{"key":"a","label":"A","type":"boolean","default":true,"alpha":true}]}"##,
+    );
+    assert!(r.errors.is_empty(), "schema 本身是合法的:{:?}", r.errors);
+    assert!(
+        r.warnings.iter().any(|w| w.contains("alpha")),
+        "写了却不生效的 alpha 要报出来:{:?}",
+        r.warnings
+    );
+}
+
+/// 对照组:color 类型上的 alpha 是正常用法,不该被误报.
+#[test]
+fn lint_does_not_flag_alpha_on_color_item() {
+    let r = lint(
+        r##"{"configs":[{"key":"a","label":"A","type":"color","default":"#00000080","alpha":true}]}"##,
+    );
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert!(
+        !r.warnings.iter().any(|w| w.contains("alpha")),
+        "color 上合法的 alpha 被误报:{:?}",
+        r.warnings
+    );
+}
+
+/// 非法颜色 default 必须让 `--validate` 退出码非 0 ——
+/// 否则作者在 CI 里看不到,只能等打开 GUI 才发现控件显示的是兜底色.
+#[test]
+fn lint_reports_invalid_color_default_as_error() {
+    let r = lint(r##"{"configs":[{"key":"a","label":"A","type":"color","default":"#4A90E"}]}"##);
+    assert!(
+        r.errors.iter().any(|e| e.contains("color")),
+        "{:?}",
+        r.errors
+    );
+}
+
+/// 未知的 path_kind 会静默回退 `file` —— 作者写 `"directoryr"` 时应该被告知,
+/// 而不是打开对话框才发现选的是文件.
+#[test]
+fn lint_reports_unknown_path_kind() {
+    let r = lint(
+        r#"{"configs":[{"key":"p","label":"P","type":"path","default":"","path_kind":"directoryr"}]}"#,
+    );
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert!(
+        r.warnings.iter().any(|w| w.contains("path_kind")),
+        "{:?}",
+        r.warnings
+    );
+}
+
+/// 对照组:合法的 path_kind 与 path_filter 组合不该被误报.
+#[test]
+fn lint_does_not_flag_valid_path_kinds() {
+    let file = lint(
+        r#"{"configs":[{"key":"p","label":"P","type":"path","default":"","path_kind":"file","path_filter":"json,toml"}]}"#,
+    );
+    assert!(file.errors.is_empty(), "{:?}", file.errors);
+    assert!(
+        !file.warnings.iter().any(|w| w.contains("path_")),
+        "合法 path 用法被误报:{:?}",
+        file.warnings
+    );
+
+    let dir = lint(
+        r#"{"configs":[{"key":"p","label":"P","type":"path","default":"","path_kind":"directory"}]}"#,
+    );
+    assert!(
+        !dir.warnings.iter().any(|w| w.contains("path_")),
+        "{:?}",
+        dir.warnings
+    );
+}
+
+/// 目录选择器上的 path_filter 不会生效 —— 目录对话框没有扩展名过滤.
+#[test]
+fn lint_reports_path_filter_on_directory() {
+    let r = lint(
+        r#"{"configs":[{"key":"p","label":"P","type":"path","default":"","path_kind":"directory","path_filter":"json"}]}"#,
+    );
+    assert!(
+        r.warnings.iter().any(|w| w.contains("path_filter")),
+        "{:?}",
+        r.warnings
+    );
+}
+
+/// path_kind 写在非 path 类型上等于没写.
+#[test]
+fn lint_reports_path_kind_on_non_path_item() {
+    let r = lint(
+        r#"{"configs":[{"key":"a","label":"A","type":"string","default":"","path_kind":"file"}]}"#,
+    );
+    assert!(
+        r.warnings.iter().any(|w| w.contains("path_kind")),
+        "{:?}",
+        r.warnings
+    );
+}
+
+/// secret 只被 `type: "string"` 的渲染路径读取.
+#[test]
+fn lint_reports_secret_on_non_string_item() {
+    let r = lint(
+        r#"{"configs":[{"key":"a","label":"A","type":"boolean","default":true,"secret":true}]}"#,
+    );
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert!(
+        r.warnings.iter().any(|w| w.contains("secret")),
+        "{:?}",
+        r.warnings
+    );
+}
+
+/// 对照组:string 上的 secret 是正常用法.
+#[test]
+fn lint_does_not_flag_secret_on_string_item() {
+    let r =
+        lint(r#"{"configs":[{"key":"a","label":"A","type":"string","default":"","secret":true}]}"#);
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert!(
+        !r.warnings.iter().any(|w| w.contains("secret")),
+        "string 上合法的 secret 被误报:{:?}",
+        r.warnings
+    );
+}
+
+/// multi_enum 不支持 option_values —— 落盘是数组,再把每项映射成 scalar 读回时
+/// 还得反查,收益不抵复杂度.写了要报出来,别让它静默失效.
+#[test]
+fn lint_reports_option_values_on_multi_enum() {
+    let r = lint(
+        r#"{"configs":[{"key":"k","label":"K","type":"multi_enum","options":["a"],
+            "default":[],"option_values":{"a":1}}]}"#,
+    );
+    assert!(
+        r.warnings.iter().any(|w| w.contains("option_values")),
+        "{:?}",
+        r.warnings
+    );
+}

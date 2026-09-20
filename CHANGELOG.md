@@ -5,6 +5,42 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-09-20
+
+> 本节把字段类型从 5 种扩到 9 种(**MINOR**):新增 `color` / `path` / `multi_enum` / `string_list` 四种控件,外加 `string` 上的 `secret` 掩码输入。全部为新增能力,既有 schema 无需任何改动 —— 按 SemVer「新增向后兼容特性」定为 MINOR。
+
+### Added
+
+- **`type: "color"` 颜色控件** —— 左侧色块按钮(点击展开完整取色器)+ 右侧 hex 输入框,两者写同一个值。输入框接受 `#RRGGBB` / `#RGB` / 颜色名,失焦后规范化成 `#RRGGBB` 显示。
+  - **落盘值只读不写**:打开程序不改写存量值,`default: "red"` 就一直落盘 `"red"`,只有用户真的动了控件才写成 `#DC5050`。与 TOML 的「schema-managed 范围外不动」同一条原则。
+  - **可选 `alpha`**(默认 `false`):为 `true` 时取色器多一个透明度滑块,落盘写成 8 位 `#RRGGBBAA`。位数由字段决定而非「看用户拖没拖过滑块」,否则同一个 schema 会写出两种形状的值,下游解析要同时兼容。
+- **`type: "path"` 路径控件** —— 文本框 + 系统原生「选择文件…」/「选择目录…」按钮(`rfd` 是既有依赖,未引入新库)。
+  - `path_kind`:`"file"`(默认)/ `"directory"` / `"save_file"`,另接受 `dir` / `folder` / `save` 别名。`path_filter` 限定文件对话框的扩展名。
+  - 落盘原样保留用户写的内容 —— 不展开 `~`、不转绝对路径。
+  - 弹窗落在 app 层(`poll_path_picks`)而非渲染路径:`render_item` 拿不到 session,且 rfd 对话框是阻塞的。队列机制复用 action 按钮那一套。
+- **`type: "multi_enum"` 多选枚举** —— 横向 toggle 标签(`choices_style: "radio"` 时为纵向 checkbox 列表),值为字符串数组。
+  - **落盘数组顺序恒与 `options` 一致**,而不是点击顺序 —— 否则同一组选择在不同人手里会写出顺序不同的数组,`git diff` 看着像改了配置。
+  - 存量值不会被顺手重排;重复元素会让整项被丢弃(勾选框只有开/关两态,表达不了重复)。
+  - 不支持 `option_values`(见下)。
+- **`type: "string_list"` 字符串列表** —— 一行一条,行尾「删除」,底部「+ 添加一项」。不需要 `options`,元素不受约束;空列表与空条目都合法。只支持增删,不支持拖动排序。
+- **`secret: true`** —— `string` 字段渲染成掩码输入框 + 「显示 / 隐藏」切换。**只防肩窥,不保密**:落盘仍是明文;「显示」状态不入 state 也不落盘。
+- **`--validate` 的类型门控检查**(表驱动,见 `cli::TYPE_GATED_FIELDS`)—— 报出「只对某类型生效的字段写在了别的类型上」:`alpha`(仅 `color`)、`secret`(仅 `string`)、`path_kind` / `path_filter`(仅 `path`)、`option_values`(仅 `string_enum`)。这类字段 serde 照单全收,渲染路径却永远读不到,作者写完以为生效。
+  - 另报出 `path_kind` 的**值**无法识别(会静默回退 `file`)、以及 `path_filter` 用在目录选择器上不生效。
+- 内置示例 schema 增加 `theme.accent` / `theme.overlay` / `paths.export_file` / `features` / `allowed_hosts` 五个示例,并把 `network.tls.cert_path` 从 `string` 升级为 `path`。
+
+### Changed
+
+- `take_pending_pairs` 泛化为 `take_pending<T>`,action 点击队列与路径选择队列共用一份实现。
+- `string_enum` / `multi_enum` 的 `options` 校验抽成 `non_empty_unique_options`。
+- 内置 schema 里 `api_token` 的 `text_width` 从 480 改为 640 —— 两份示例文件与注释都写 640,只有代码是 480,三处不一致。
+
+### Fixed
+
+- **`color` 控件打开程序就会改掉用户的半透明颜色** —— `Color32` 内部是预乘 alpha,低 alpha 下 u8 精度不足以还原 RGB(实测 `[73,90,200,1]` 往返成 `[0,0,255,1]`)。无条件读回取色器会让「打开一次程序」就改写存量值,现已改为仅在 `changed()` 时读回。
+- **`path` 控件的按钮会被挤出可视区域** —— `TextEdit` 的 `desired_width` 只受 `available_width` 截断,不会为后面还没排的按钮留位置;先排文本会把按钮推到 `max_rect` 之外,先用 `right_to_left` 把按钮推到行尾又会反过来把文本框挤没。两种都是"不报错但用户点不到/看不见"。现在显式扣掉按钮宽度,并有回归测试直接检查画布上两块文字的几何位置。
+- **`string_list` 的「+ 添加一项」按钮不出现在界面上** —— `render_item` 的 body 是 left_to_right 布局(为了 `[label][控件]` 同行),在它下面连排多个兄弟控件会顺着同一行流出屏幕,egui 只是按 `clip_rect` 裁掉,不 panic 也不警告。现在整块包在一个 `ui.vertical` 里。
+- 新增 `assert_painted_inside_screen` 测试辅助:断言控件各部分真的被画出来且在屏幕内 —— 上面两个 Fixed 都属于"不报错的失败",普通状态断言抓不到。
+
 ## [0.9.0] - 2026-09-20
 
 > 本节是 `--validate` 的覆盖补齐(**MINOR**):它此前报不出两类「写了等于没写」的问题 —— group 顶层误用 item 专属字段、actions 条目被静默丢弃。同时收紧了告警口径:只报真正被丢掉的东西,不报默认值填充,以免警告沦为噪音。

@@ -524,6 +524,10 @@ fn text_width_negative_is_rejected() {
         placeholder: None,
         pattern: None,
         choices_style: None,
+        alpha: None,
+        path_kind: None,
+        path_filter: None,
+        secret: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -639,6 +643,10 @@ fn multiline_rows_implicitly_enables_multiline() {
         placeholder: None,
         pattern: None,
         choices_style: None,
+        alpha: None,
+        path_kind: None,
+        path_filter: None,
+        secret: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -706,6 +714,10 @@ fn multiline_rows_none_means_singleline() {
         placeholder: None,
         pattern: None,
         choices_style: None,
+        alpha: None,
+        path_kind: None,
+        path_filter: None,
+        secret: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -2883,5 +2895,583 @@ mod resolved_view_cache_tests {
             cached_ns < baseline_ns * 3,
             "ItemResolvedView::for_item 比分散调用慢太多 — cached_ns={cached_ns}, baseline_ns={baseline_ns}"
         );
+    }
+}
+
+// =============================================================================
+// type: "color" 控件
+// =============================================================================
+
+fn make_color_item(default: &str, alpha: bool) -> configen::schema::ConfigItem {
+    let item = ConfigItem::new("accent", "强调色", ConfigType::Color, json!(default));
+    if alpha { item.with_alpha(true) } else { item }
+}
+
+fn render_item_twice(item: &configen::schema::ConfigItem) -> (AppState, egui::Context) {
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    ctx.set_fonts(egui::FontDefinitions::empty());
+    for _ in 0..2 {
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            configen::ui::render_item(ui, &mut state, &mut stack, item, None, None);
+        });
+    }
+    (state, ctx)
+}
+
+#[test]
+fn render_color_does_not_dirty_state_on_pure_display() {
+    // 开一次程序就白写一次盘,是 color 控件最容易犯的错:
+    // 色块控件与文本框共写一个值,任一方每帧把对方的结果判成"变了"就会死循环.
+    let item = make_color_item("#4A90E2", false);
+    let (state, _ctx) = render_item_twice(&item);
+    assert!(!state.is_dirty(), "只渲染不改值,不该把 state 标脏");
+    assert_eq!(state.get("accent"), Some(&json!("#4A90E2")));
+}
+
+#[test]
+fn render_color_keeps_named_default_verbatim() {
+    // "red" 显示成 #DC5050,但没有交互就不得改写存量值 ——
+    // 否则用户 schema 里的 `default: "red"` 会在打开后被悄悄换成 hex.
+    let item = make_color_item("red", false);
+    let (state, _ctx) = render_item_twice(&item);
+    assert!(!state.is_dirty());
+    assert_eq!(state.get("accent"), Some(&json!("red")));
+}
+
+#[test]
+fn render_color_with_alpha_off_normalizes_eight_digit_default_once() {
+    // alpha 关掉 + 存量是 8 位 hex:首帧归一化掉 alpha 是预期行为,
+    // 但必须**只写一次** —— 第二帧就该稳定,否则是每帧重写.
+    let item = make_color_item("#4A90E280", false);
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    ctx.set_fonts(egui::FontDefinitions::empty());
+
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+    });
+    let after_first = state.get("accent").cloned();
+
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+    });
+    assert_eq!(
+        state.get("accent").cloned(),
+        after_first,
+        "第二帧不该再改值(否则每帧都在写盘)"
+    );
+}
+
+#[test]
+fn render_color_with_alpha_keeps_eight_digit_value_untouched() {
+    let item = make_color_item("#4A90E280", true);
+    let (state, _ctx) = render_item_twice(&item);
+    assert!(!state.is_dirty(), "alpha 开启时 8 位值是稳定态,不该被改写");
+    assert_eq!(state.get("accent"), Some(&json!("#4A90E280")));
+}
+
+// =============================================================================
+// type: "path" 控件
+// =============================================================================
+
+fn make_path_item(kind: Option<&str>) -> configen::schema::ConfigItem {
+    let item = ConfigItem::new(
+        "cert_path",
+        "证书路径",
+        ConfigType::Path,
+        json!("~/.config/configen/cert.pem"),
+    );
+    match kind {
+        Some(k) => item.with_path_kind(k),
+        None => item,
+    }
+}
+
+#[test]
+fn render_path_does_not_dirty_state_or_enqueue_on_pure_display() {
+    let item = make_path_item(None);
+    let (state, ctx) = render_item_twice(&item);
+    assert!(!state.is_dirty(), "只渲染不改值,不该把 state 标脏");
+    assert_eq!(
+        state.get("cert_path"),
+        Some(&json!("~/.config/configen/cert.pem")),
+        "路径必须原样保留,不展开 ~、不转绝对路径"
+    );
+    let pending: Option<Vec<String>> =
+        ctx.memory(|m| m.data.get_temp(egui::Id::new(configen::ui::PATH_PICK_KEY)));
+    assert!(
+        pending.unwrap_or_default().is_empty(),
+        "没有点击就不该有待处理的选择请求 —— 否则每帧都会弹一个原生对话框"
+    );
+}
+
+#[test]
+fn render_path_for_each_kind_does_not_panic() {
+    for kind in [
+        None,
+        Some("file"),
+        Some("directory"),
+        Some("save_file"),
+        Some("bogus"),
+    ] {
+        let item = make_path_item(kind);
+        let (state, _ctx) = render_item_twice(&item);
+        assert!(!state.is_dirty(), "kind={kind:?} 渲染后不该标脏");
+    }
+}
+
+/// 找出画布上包含 `needle` 的文字块,返回它的 [左边界, 右边界]。
+fn text_span(out: &egui::FullOutput, needle: &str) -> Option<(f32, f32)> {
+    fn walk(shape: &egui::Shape, needle: &str, found: &mut Option<(f32, f32)>) {
+        match shape {
+            egui::Shape::Text(t) => {
+                if t.galley.text().contains(needle) {
+                    *found = Some((t.pos.x, t.pos.x + t.galley.size().x));
+                }
+            }
+            egui::Shape::Vec(v) => {
+                for s in v {
+                    walk(s, needle, found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut found = None;
+    for cs in &out.shapes {
+        walk(&cs.shape, needle, &mut found);
+    }
+    found
+}
+
+/// 找出画布上**所有**包含 `needle` 的文字块矩形,按出现顺序。
+/// 一行一个「删除」按钮时,需要按位置挑出具体哪一个。
+fn text_rects(out: &egui::FullOutput, needle: &str) -> Vec<egui::Rect> {
+    fn walk(shape: &egui::Shape, needle: &str, found: &mut Vec<egui::Rect>) {
+        match shape {
+            egui::Shape::Text(t) => {
+                if t.galley.text().contains(needle) {
+                    found.push(egui::Rect::from_min_size(t.pos, t.galley.size()));
+                }
+            }
+            egui::Shape::Vec(v) => {
+                for s in v {
+                    walk(s, needle, found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for cs in &out.shapes {
+        walk(&cs.shape, needle, &mut found);
+    }
+    found
+}
+
+/// 找出画布上包含 `needle` 的文字块,返回它的矩形。
+fn text_rect(out: &egui::FullOutput, needle: &str) -> Option<egui::Rect> {
+    fn walk(shape: &egui::Shape, needle: &str, found: &mut Option<egui::Rect>) {
+        match shape {
+            egui::Shape::Text(t) => {
+                if t.galley.text().contains(needle) {
+                    *found = Some(egui::Rect::from_min_size(t.pos, t.galley.size()));
+                }
+            }
+            egui::Shape::Vec(v) => {
+                for s in v {
+                    walk(s, needle, found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut found = None;
+    for cs in &out.shapes {
+        walk(&cs.shape, needle, &mut found);
+    }
+    found
+}
+
+/// 「选择…」按钮与路径文本框必须都真的画在行内,且互不重叠。
+///
+/// 这条锁的是一个实际踩过的坑:TextEdit 的 `desired_width` 只受 `available_width`
+/// 截断,不会为后面还没排的按钮留位置。若先排文本再排按钮,按钮会被推到 `max_rect`
+/// 之外;若先把按钮用 `right_to_left` 推到行尾,父游标随之跳到行尾之后,反过来把
+/// **文本框**挤出可视区域。两种都是"不报错、但用户点不到 / 看不见"。
+#[test]
+fn render_path_keeps_button_and_text_field_inside_the_row() {
+    let item = make_path_item(None);
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+
+    let ctx = egui::Context::default();
+    let mut row_right = 0.0f32;
+    let out = ctx.run_ui(Default::default(), |ui| {
+        row_right = ui.available_rect_before_wrap().right();
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+    });
+
+    let (btn_l, btn_r) =
+        text_span(&out, "选择文件").expect("按钮文字必须出现在画布上(否则按钮根本没画出来)");
+    let (txt_l, txt_r) =
+        text_span(&out, "cert.pem").expect("路径文本必须出现在画布上(否则文本框被挤没了)");
+
+    assert!(
+        btn_r <= row_right + 0.5,
+        "按钮右边界 {btn_r} 超出行右边界 {row_right} —— 按钮被挤出可视区域"
+    );
+    assert!(
+        txt_l >= 0.0 && txt_r <= row_right + 0.5,
+        "路径文本 [{txt_l}, {txt_r}] 超出行右边界 {row_right} —— 文本框被挤出可视区域"
+    );
+    assert!(
+        txt_r <= btn_l,
+        "路径文本右边界 {txt_r} 压到按钮({btn_l} 起)—— 两者重叠"
+    );
+}
+
+// =============================================================================
+// secret(掩码输入)
+// =============================================================================
+
+/// 掩码输入不该在纯展示时改值或标脏.
+#[test]
+fn render_secret_does_not_dirty_state_on_pure_display() {
+    let item = ConfigItem::new(
+        "api_token",
+        "API Token",
+        ConfigType::String,
+        json!("sk-abcdefghijklmn"),
+    )
+    .with_secret(true);
+    let (state, _ctx) = render_item_twice(&item);
+    assert!(!state.is_dirty());
+    assert_eq!(state.get("api_token"), Some(&json!("sk-abcdefghijklmn")));
+}
+
+/// 明文长度不得泄漏到画布上:掩码态下画出来的应该是圆点,不是原文.
+#[test]
+fn render_secret_hides_the_plaintext() {
+    let item = ConfigItem::new(
+        "api_token",
+        "API Token",
+        ConfigType::String,
+        json!("sk-abcdefghijklmn"),
+    )
+    .with_secret(true);
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = ctx.run_ui(Default::default(), |ui| {
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+    });
+    assert!(
+        text_span(&out, "sk-abcdefghijklmn").is_none(),
+        "掩码态下不得把明文画到界面上 —— 否则防肩窥是假的"
+    );
+    assert!(
+        text_span(&out, "显示").is_some(),
+        "应该有「显示」按钮,否则用户没法临时核对内容"
+    );
+}
+
+// =============================================================================
+// type: "multi_enum" 多选枚举
+// =============================================================================
+
+fn make_multi_item(style: Option<&str>) -> configen::schema::ConfigItem {
+    let item = ConfigItem::new(
+        "features",
+        "启用功能",
+        ConfigType::MultiEnum,
+        json!(["preview"]),
+    )
+    .with_options(vec!["editor".into(), "search".into(), "preview".into()]);
+    match style {
+        Some(s) => item.with_choices_style(s),
+        None => item,
+    }
+}
+
+#[test]
+fn render_multi_enum_does_not_dirty_state_on_pure_display() {
+    for style in [None, Some("segmented"), Some("radio")] {
+        let item = make_multi_item(style);
+        let (state, _ctx) = render_item_twice(&item);
+        assert!(!state.is_dirty(), "style={style:?} 只渲染不该标脏");
+        assert_eq!(state.get("features"), Some(&json!(["preview"])));
+    }
+}
+
+/// 存量值顺序与 options 不同时,纯展示**不得**顺手重排 ——
+/// 否则打开一次程序就把 output 改了一遍,而这些值本来就是等价的.
+#[test]
+fn render_multi_enum_does_not_reorder_a_hand_written_value() {
+    let item = make_multi_item(None);
+    let mut state = make_minimal_state(item.clone());
+    state.set("features", json!(["preview", "editor"])); // 逆序
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+    });
+    assert_eq!(state.get("features"), Some(&json!(["preview", "editor"])));
+}
+
+/// 点一下未选中的标签,把它加进选择.
+#[test]
+fn clicking_a_multi_enum_chip_adds_it() {
+    let item = make_multi_item(None);
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+
+    // 第一帧:画出控件,拿到 "editor" 标签的位置.
+    let first = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        },
+        |ui| configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None),
+    );
+    let chip = text_rect(&first, "editor").expect("标签 editor 必须画出来");
+    let at = chip.center();
+
+    // 第二帧:把指针移到那个位置并按下 + 抬起.
+    let click = |pressed: bool| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let _ = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![egui::Event::PointerMoved(at), click(true), click(false)],
+            ..Default::default()
+        },
+        |ui| configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None),
+    );
+
+    assert_eq!(
+        state.get("features"),
+        Some(&json!(["editor", "preview"])),
+        "点一下该把 editor 加进来,且按 options 顺序排列"
+    );
+}
+
+// =============================================================================
+// type: "string_list" 字符串列表
+// =============================================================================
+
+fn make_list_item() -> configen::schema::ConfigItem {
+    ConfigItem::new(
+        "hosts",
+        "白名单",
+        ConfigType::StringList,
+        json!(["a.example.com"]),
+    )
+}
+
+/// 跑一帧 UI,收集画布上的文字块矩形(用于后续点击定位)。
+fn run_frame(
+    ctx: &egui::Context,
+    state: &mut AppState,
+    stack: &mut configen::state::UndoStack,
+    item: &configen::schema::ConfigItem,
+    input: egui::RawInput,
+) -> egui::FullOutput {
+    ctx.run_ui(input, |ui| {
+        configen::ui::render_item(ui, state, stack, item, None, None);
+    })
+}
+
+/// 在 `at` 处注入一次完整的指针点击,再跑一帧。
+fn click_at(
+    ctx: &egui::Context,
+    state: &mut AppState,
+    stack: &mut configen::state::UndoStack,
+    item: &configen::schema::ConfigItem,
+    screen: egui::Rect,
+    at: egui::Pos2,
+) {
+    let btn = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let _ = run_frame(
+        ctx,
+        state,
+        stack,
+        item,
+        egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![egui::Event::PointerMoved(at), btn(true), btn(false)],
+            ..Default::default()
+        },
+    );
+}
+
+fn screen() -> egui::Rect {
+    egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0))
+}
+
+fn raw_input() -> egui::RawInput {
+    egui::RawInput {
+        screen_rect: Some(screen()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn render_string_list_does_not_dirty_state_on_pure_display() {
+    let item = make_list_item();
+    let (state, _ctx) = render_item_twice(&item);
+    assert!(!state.is_dirty());
+    assert_eq!(state.get("hosts"), Some(&json!(["a.example.com"])));
+}
+
+#[test]
+fn string_list_add_button_appends_an_empty_row() {
+    let item = make_list_item();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+
+    let first = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let add = text_rect(&first, "+ 添加一项").expect("添加按钮必须画出来");
+    click_at(&ctx, &mut state, &mut stack, &item, screen(), add.center());
+
+    assert_eq!(
+        state.get("hosts"),
+        Some(&json!(["a.example.com", ""])),
+        "点「添加一项」该在末尾追加一个空条目"
+    );
+}
+
+#[test]
+fn string_list_delete_button_removes_the_row() {
+    let item = ConfigItem::new(
+        "hosts",
+        "白名单",
+        ConfigType::StringList,
+        json!(["first.example.com", "second.example.com"]),
+    );
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+
+    // 先画一帧拿到两个「删除」按钮的位置;取 y 最小(最上面)的那个 = 第一行.
+    let first = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let buttons = text_rects(&first, "删除");
+    assert_eq!(buttons.len(), 2, "两行应各有一个「删除」按钮");
+    let top = buttons
+        .iter()
+        .min_by(|a, b| a.center().y.total_cmp(&b.center().y))
+        .copied()
+        .expect("至少一个");
+    click_at(&ctx, &mut state, &mut stack, &item, screen(), top.center());
+
+    assert_eq!(
+        state.get("hosts"),
+        Some(&json!(["second.example.com"])),
+        "点第一行的「删除」只该移除第一行"
+    );
+}
+
+/// 画布上的断言:控件的每个可见部分都得真的被画出来、且在屏幕内。
+///
+/// 这条防的是一类不报错的失败:`render_item` 的 body 是 left_to_right 布局,
+/// 连排多个兄弟控件会顺着同一行流出屏幕 —— egui 只是按 clip_rect 裁掉,
+/// 不 panic 也不警告。string_list 第一版就踩了这个(「添加一项」按钮看不见)。
+fn assert_painted_inside_screen(
+    out: &egui::FullOutput,
+    screen: egui::Rect,
+    texts: &[&str],
+    what: &str,
+) {
+    for t in texts {
+        let r = text_rect(out, t).unwrap_or_else(|| panic!("{what}:文字 {t:?} 没被画出来"));
+        assert!(
+            screen.contains_rect(r),
+            "{what}:文字 {t:?} 画在 {r:?},超出屏幕 {screen:?} —— 用户看不见"
+        );
+    }
+}
+
+#[test]
+fn multi_enum_radio_style_paints_every_option_inside_screen() {
+    let item = make_multi_item(Some("radio"));
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert_painted_inside_screen(
+        &out,
+        screen(),
+        &["editor", "search", "preview"],
+        "radio 版式",
+    );
+}
+
+#[test]
+fn multi_enum_segmented_style_paints_every_option_inside_screen() {
+    let item = make_multi_item(None);
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert_painted_inside_screen(
+        &out,
+        screen(),
+        &["editor", "search", "preview"],
+        "toggle 版式",
+    );
+}
+
+#[test]
+fn string_list_paints_rows_and_add_button_inside_screen() {
+    let item = make_list_item();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert_painted_inside_screen(
+        &out,
+        screen(),
+        &["a.example.com", "删除", "+ 添加一项"],
+        "string_list",
+    );
+}
+
+#[test]
+fn color_and_path_controls_paint_their_widgets_inside_screen() {
+    let cases: Vec<(configen::schema::ConfigItem, Vec<&str>)> = vec![
+        (make_color_item("#4A90E2", false), vec!["强调色", "#4A90E2"]),
+        (
+            make_color_item("#4A90E280", true),
+            vec!["强调色", "#4A90E280"],
+        ),
+        (make_path_item(None), vec!["证书路径", "选择文件"]),
+        (make_path_item(Some("directory")), vec!["选择目录"]),
+        (
+            ConfigItem::new("t", "Token", ConfigType::String, json!("sk-abcdefg"))
+                .with_secret(true),
+            vec!["Token", "显示"],
+        ),
+    ];
+    for (item, texts) in cases {
+        let mut state = make_minimal_state(item.clone());
+        let mut stack = configen::state::UndoStack::new();
+        let ctx = egui::Context::default();
+        let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+        assert_painted_inside_screen(&out, screen(), &texts, item.key.as_str());
     }
 }

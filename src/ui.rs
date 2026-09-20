@@ -5,8 +5,8 @@ use egui::{
 use serde_json::Value;
 
 use crate::schema::{
-    AlignKind, ConfigGroup, ConfigItem, ConfigType, ItemResolvedStyle, WidthStrategy, parse_color,
-    resolve_group_style,
+    AlignKind, ConfigGroup, ConfigItem, ConfigType, ItemResolvedStyle, WidthStrategy,
+    format_color_hex, parse_color, parse_color_rgba, resolve_group_style,
 };
 use crate::state::{AppState, UndoStack};
 
@@ -37,6 +37,12 @@ pub const ACTION_CLICK_KEY: &str = "configen_action_clicks";
 /// `render_actions` 在 `ItemAction.confirm = true` 时写入.
 /// 同样的 (item_key, action_idx) 格式,但走"先弹确认框,确认后才执行"路径.
 pub const ACTION_CONFIRM_KEY: &str = "configen_action_confirms";
+
+/// `type: "path"` 的「浏览…」按钮被点击时写入的待处理队列,元素是配置项 key.
+///
+/// 对话框种类(`file` / `directory` / `save_file`)与扩展名过滤由 app 层从 schema
+/// 反查,队列里不重复编码这份信息 —— 少了它就不会出现"队列里的种类与 schema 不一致".
+pub const PATH_PICK_KEY: &str = "configen_path_picks";
 
 // ============================================================================
 // 渲染入口
@@ -356,6 +362,16 @@ fn render_item_body(
         }
         ConfigType::String => {
             render_string(ui, state, undo_stack, item, label_color_fallback, Some(v))
+        }
+        ConfigType::Color => {
+            render_color(ui, state, undo_stack, item, label_color_fallback, Some(v))
+        }
+        ConfigType::Path => render_path(ui, state, undo_stack, item, label_color_fallback, Some(v)),
+        ConfigType::MultiEnum => {
+            render_multi_enum(ui, state, undo_stack, item, label_color_fallback, Some(v))
+        }
+        ConfigType::StringList => {
+            render_string_list(ui, state, undo_stack, item, label_color_fallback, Some(v))
         }
     }
 
@@ -1359,7 +1375,19 @@ fn render_string(
     //   - None(缺省)→ f32::INFINITY(占满行内剩余空间,响应式跟随窗口宽度).
     //   - Some(0.0) → 紧贴文字(最小宽度)
     //   - Some(正数) → 固定宽度(被 available_width 截断)
-    let desired_width = item.text_width.unwrap_or(f32::INFINITY);
+    //
+    // 掩码模式下右侧还有「显示 / 隐藏」按钮,得先扣掉它的宽度 ——
+    // 详见 [`text_width_before_button`].
+    let masked = item.secret_enabled() && !item.effective_multiline();
+    let desired_width = item.text_width.unwrap_or(if masked {
+        text_width_before_button(
+            ui.available_width(),
+            REVEAL_BUTTON_WIDTH,
+            ui.spacing().item_spacing.x,
+        )
+    } else {
+        f32::INFINITY
+    });
     // hint_text:聚焦时消失的灰色占位符(对应 ConfigItem.placeholder).
     // 注意:左侧 label 已说明字段含义,所以 hint_text 主要给"示例值"语义.
     let hint_text = item.placeholder.as_deref().map(str::to_string);
@@ -1372,6 +1400,8 @@ fn render_string(
             te = te.hint_text(h);
         }
         ui.add(te)
+    } else if masked {
+        render_masked_singleline(ui, &mut s, item, desired_width, hint_text)
     } else {
         let mut te = TextEdit::singleline(&mut s).desired_width(desired_width);
         if let Some(h) = hint_text {
@@ -1383,6 +1413,426 @@ fn render_string(
         state.set_with_undo(undo_stack, &item.key, Value::String(s));
     }
     attach_reset_menu(&resp, state, undo_stack, item);
+}
+
+/// 掩码单行输入:密码框 + 右侧「显示 / 隐藏」切换.
+///
+/// 「显示」状态**不入 state 也不落盘** —— 它是这一屏的观看姿势,不是配置内容.
+/// 存在 egui 临时内存里,按 item key 分开,关掉程序即忘.
+fn render_masked_singleline(
+    ui: &mut Ui,
+    s: &mut String,
+    item: &ConfigItem,
+    desired_width: f32,
+    hint_text: Option<String>,
+) -> Response {
+    let reveal_id = egui::Id::new(("configen_secret_reveal", item.key.as_str()));
+    let revealed = ui.data(|d| d.get_temp::<bool>(reveal_id).unwrap_or(false));
+
+    ui.horizontal(|ui| {
+        let mut te = TextEdit::singleline(s)
+            .desired_width(desired_width)
+            .password(!revealed);
+        if let Some(h) = hint_text {
+            te = te.hint_text(h);
+        }
+        let text_resp = ui.add(te);
+
+        let label = if revealed { "隐藏" } else { "显示" };
+        let btn = egui::Button::new(label);
+        if ui
+            .add_sized([REVEAL_BUTTON_WIDTH, ui.spacing().interact_size.y], btn)
+            .clicked()
+        {
+            ui.data_mut(|d| d.insert_temp(reveal_id, !revealed));
+        }
+        text_resp
+    })
+    .inner
+}
+
+/// 「显示 / 隐藏」按钮的固定宽度(像素).两个汉字 + 边距.
+const REVEAL_BUTTON_WIDTH: f32 = 60.0;
+
+/// `type: "color"` 的渲染:色块按钮(点击展开完整取色器) + hex 文本框.
+///
+/// 两个控件写同一个值,所以每条渲染路径都必须先把当前值归一化再做变更检测,
+/// 否则会互相把对方刚写的值判成"变了".
+fn render_color(
+    ui: &mut Ui,
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    item: &ConfigItem,
+    label_color_fallback: Option<egui::Color32>,
+    view: Option<&crate::schema::ItemResolvedView>,
+) {
+    let alpha = item.color_alpha_enabled();
+    let stored = state
+        .get(&item.key)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| item.default.as_str().unwrap_or("").to_string());
+    let mut rgba = parse_color_rgba(&stored).unwrap_or([0, 0, 0, 255]);
+    // 归一化:`alpha = false` 的字段就算存量值是 8 位 hex,也按不透明比较.
+    // 否则首帧 `rgba != before` 恒为真,开一次程序就白写一次盘.
+    if !alpha {
+        rgba[3] = 255;
+    }
+    let before = rgba;
+
+    labelled_with_key(ui, item, label_color_fallback, view);
+
+    // 文本缓冲放 egui 临时内存:用户敲 `#4A9` 这种半截 hex 时解析必然失败,
+    // 若每帧都从 state 重算,输入框会被重置回旧值,一个字都敲不进去.
+    let buf_id = ui.id().with(("configen_color_text", item.key.as_str()));
+    let mut buf: String = ui.data_mut(|d| {
+        d.get_temp_mut_or_insert_with(buf_id, || format_color_hex(rgba, alpha))
+            .clone()
+    });
+    let prev_buf = buf.clone();
+
+    ui.horizontal(|ui| {
+        // 只在 `changed()` 时读回取色器的值.
+        //
+        // Color32 内部是**预乘 alpha**,低 alpha 下 u8 精度不足以还原 RGB
+        // (实测 `[73,90,200,1]` 往返成 `[0,0,255,1]`).无条件读回会让
+        // "打开一次程序"就把用户的半透明颜色改掉,而用户什么都没碰.
+        let swatch_resp = if alpha {
+            let mut c = egui::Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);
+            let resp = ui.color_edit_button_srgba(&mut c);
+            if resp.changed() {
+                rgba = c.to_srgba_unmultiplied();
+            }
+            resp
+        } else {
+            let mut rgb = [rgba[0], rgba[1], rgba[2]];
+            let resp = ui.color_edit_button_srgb(&mut rgb);
+            if resp.changed() {
+                rgba[0] = rgb[0];
+                rgba[1] = rgb[1];
+                rgba[2] = rgb[2];
+            }
+            resp
+        };
+        attach_reset_menu(&swatch_resp, state, undo_stack, item);
+
+        // 8 位 hex 才需要 ~88px;关掉 alpha 时 6 位就够,窄一点不挤走后面的 actions 按钮.
+        let desired_width = item.text_width.unwrap_or(if alpha { 88.0 } else { 68.0 });
+        let text_resp = ui.add(TextEdit::singleline(&mut buf).desired_width(desired_width));
+        if buf != prev_buf
+            && let Some(parsed) = parse_color_rgba(&buf)
+        {
+            rgba = parsed;
+        }
+        // 失焦后把缓冲规范化(`#abc` → `#AABBCC`),让用户看到真正会落盘的字面量.
+        if !text_resp.has_focus() {
+            buf = format_color_hex(rgba, alpha);
+        }
+        attach_reset_menu(&text_resp, state, undo_stack, item);
+    });
+
+    ui.data_mut(|d| d.insert_temp(buf_id, buf));
+    if rgba != before {
+        state.set_with_undo(
+            undo_stack,
+            &item.key,
+            Value::String(format_color_hex(rgba, alpha)),
+        );
+    }
+}
+
+/// `type: "path"` 的渲染:文本框 + 右侧「浏览…」按钮.
+///
+/// 按钮**不在这里**开原生对话框:`render_item` 拿不到 app 层(没有 session),
+/// 而且 rfd 的对话框是阻塞的.这里只把 item key 塞进 [`PATH_PICK_KEY`] 队列,
+/// 由 `ConfigApp::poll_path_picks` 取走并弹窗 —— 与 action 按钮同一套机制.
+fn render_path(
+    ui: &mut Ui,
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    item: &ConfigItem,
+    label_color_fallback: Option<egui::Color32>,
+    view: Option<&crate::schema::ItemResolvedView>,
+) {
+    let mut s = state
+        .get(&item.key)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let prev = s.clone();
+    labelled_with_key(ui, item, label_color_fallback, view);
+
+    let kind = item.path_kind_value();
+    let hint_text = item.placeholder.as_deref().map(str::to_string);
+
+    let resp = ui
+        .horizontal(|ui| {
+            // 文本框宽度必须**显式扣掉按钮**再给:TextEdit 的 desired_width 只受
+            // `available_width` 截断,不会为后面还没排的按钮留位置 —— 填满整行后
+            // 按钮会被排到行外(而不是换行),用户根本点不到.
+            //
+            // 试过先用 `with_layout(right_to_left)` 把按钮推到行尾:子布局的
+            // min_rect 落在行尾,父游标随之跳到行尾之后,文本框反而被挤成 0 宽.
+            let btn_w = BROWSE_BUTTON_WIDTH;
+            let tw = match item.text_width {
+                Some(w) => w,
+                None => text_width_before_button(
+                    ui.available_width(),
+                    btn_w,
+                    ui.spacing().item_spacing.x,
+                ),
+            };
+            let mut te = TextEdit::singleline(&mut s).desired_width(tw);
+            if let Some(h) = hint_text {
+                te = te.hint_text(h);
+            }
+            let text_resp = ui.add(te);
+            // 定宽按钮:各行按钮左右边界对齐,也省掉一次字体测量去猜宽度.
+            let btn = egui::Button::new(kind.button_label());
+            if ui
+                .add_sized([btn_w, ui.spacing().interact_size.y], btn)
+                .clicked()
+            {
+                push_path_pick(ui, &item.key);
+            }
+            text_resp
+        })
+        .inner;
+
+    if s != prev {
+        state.set_with_undo(undo_stack, &item.key, Value::String(s));
+    }
+    attach_reset_menu(&resp, state, undo_stack, item);
+}
+
+/// 「选择文件…」/「选择目录…」按钮的固定宽度(像素).
+///
+/// 定宽而不是按文字测量:`add_sized` 让各行按钮左右边界对齐,也省掉一次字体测量.
+/// 96px 能容纳最长的「选择文件…」再留一点边距.
+const BROWSE_BUTTON_WIDTH: f32 = 96.0;
+
+/// 路径控件里文本框该占多宽.
+///
+/// 必须从行宽里**扣掉按钮** —— TextEdit 的 `desired_width` 只受 `available_width`
+/// 截断,不会为后面还没排的按钮留位置.填满整行后按钮会被排到 max_rect 之外
+/// (egui 不换行,只是画在行外),用户根本点不到.
+///
+/// 下限 80px:窄窗口里宁可让整行溢出(用户能拉宽窗口),也不要把文本框压成一条线.
+fn text_width_before_button(available: f32, button_w: f32, item_spacing: f32) -> f32 {
+    (available - button_w - item_spacing).max(80.0)
+}
+
+/// `type: "multi_enum"` 的渲染:单选多选组.
+///
+/// 落盘值恒按 `options` 顺序排列,而不是点击顺序 —— 否则同一组选择在不同人手里
+/// 会写出不同的数组,`git diff` 看着像改了配置,其实只是勾选次序不同.
+///
+/// `choices_style = "radio"` → 纵向 checkbox 列表(适合选项多、标签长);
+/// 其余 → 横向 toggle 标签(适合 <= 5 个短选项).
+fn render_multi_enum(
+    ui: &mut Ui,
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    item: &ConfigItem,
+    label_color_fallback: Option<egui::Color32>,
+    view: Option<&crate::schema::ItemResolvedView>,
+) {
+    let options = item.options.clone().unwrap_or_default();
+    let mut chosen: std::collections::HashSet<String> = state
+        .get(&item.key)
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let before = chosen.clone();
+
+    labelled_with_key(ui, item, label_color_fallback, view);
+
+    let style = view
+        .map(|v| v.choices_style)
+        .unwrap_or_else(|| item.choices_style_kind());
+    let resp = match style {
+        crate::schema::ChoicesStyle::Radio => {
+            ui.vertical(|ui| {
+                for opt in &options {
+                    let mut on = chosen.contains(opt);
+                    if ui.checkbox(&mut on, opt).changed() {
+                        if on {
+                            chosen.insert(opt.clone());
+                        } else {
+                            chosen.remove(opt);
+                        }
+                    }
+                }
+            })
+            .response
+        }
+        _ => {
+            ui.horizontal_wrapped(|ui| {
+                for opt in &options {
+                    let on = chosen.contains(opt);
+                    if ui.selectable_label(on, opt).clicked() {
+                        if on {
+                            chosen.remove(opt);
+                        } else {
+                            chosen.insert(opt.clone());
+                        }
+                    }
+                }
+            })
+            .response
+        }
+    };
+
+    if chosen != before {
+        let ordered: Vec<Value> = options
+            .iter()
+            .filter(|o| chosen.contains(*o))
+            .map(|o| Value::String(o.clone()))
+            .collect();
+        state.set_with_undo(undo_stack, &item.key, Value::Array(ordered));
+    }
+    attach_reset_menu(&resp, state, undo_stack, item);
+}
+
+/// `type: "string_list"` 的渲染:一行一个条目,行尾「删除」,底部「添加一项」.
+///
+/// 增删都**不在遍历中直接改 vector** —— 遍历时改长度会让下标错位,而且同一个
+/// 循环里既读又写同一份 `rows` 借不过借用检查.先记下来,循环后统一提交.
+///
+/// 行的 egui id 按**下标**分配(`push_id(i)`):删掉中间一行时,后面各行的输入焦点
+/// 会随之平移.对配置里常见的短列表(几行到几十行)这是可接受的取舍;要做"删除后
+/// 焦点不跳"得给每行配稳定的 uuid,而 schema 里并没有这样的 id 可用.
+fn render_string_list(
+    ui: &mut Ui,
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    item: &ConfigItem,
+    label_color_fallback: Option<egui::Color32>,
+    view: Option<&crate::schema::ItemResolvedView>,
+) {
+    let mut rows: Vec<String> = state
+        .get(&item.key)
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .map(|v| v.as_str().unwrap_or("").to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    let before = rows.clone();
+
+    labelled_with_key(ui, item, label_color_fallback, view);
+
+    let hint_text = item.placeholder.as_deref().map(str::to_string);
+    let mut remove_at: Option<usize> = None;
+    let mut add_row = false;
+
+    // 整块必须包在一个 `ui.vertical` 里:`render_item` 的 body 是 **left_to_right**
+    // 布局(为了 [label][控件] 同行),直接在它下面连排多个兄弟控件会顺着同一行
+    // 流到屏幕外 —— 不报错,只是被 clip_rect 裁掉,用户看不见。
+    let resp = ui
+        .vertical(|ui| {
+            let mut last: Option<Response> = None;
+            for (i, row) in rows.iter_mut().enumerate() {
+                let r = ui
+                    .push_id(i, |ui| {
+                        ui.horizontal(|ui| {
+                            let tw = match item.text_width {
+                                Some(w) => w,
+                                None => text_width_before_button(
+                                    ui.available_width(),
+                                    REMOVE_BUTTON_WIDTH,
+                                    ui.spacing().item_spacing.x,
+                                ),
+                            };
+                            let mut te = TextEdit::singleline(row).desired_width(tw);
+                            if let Some(h) = hint_text.clone() {
+                                te = te.hint_text(h);
+                            }
+                            let text_resp = ui.add(te);
+                            let btn = egui::Button::new("删除");
+                            if ui
+                                .add_sized([REMOVE_BUTTON_WIDTH, ui.spacing().interact_size.y], btn)
+                                .clicked()
+                            {
+                                remove_at = Some(i);
+                            }
+                            text_resp
+                        })
+                        .inner
+                    })
+                    .inner;
+                last = Some(r);
+            }
+            if ui.button("+ 添加一项").clicked() {
+                add_row = true;
+            }
+            last
+        })
+        .inner;
+
+    if let Some(i) = remove_at {
+        rows.remove(i);
+    }
+    if add_row {
+        rows.push(String::new());
+    }
+    if rows != before {
+        let value = Value::Array(rows.into_iter().map(Value::String).collect());
+        state.set_with_undo(undo_stack, &item.key, value);
+    }
+    // 右键菜单挂在最后一行上 —— 每行都挂会让它们抢同一个 popup id.
+    if let Some(r) = resp {
+        attach_reset_menu(&r, state, undo_stack, item);
+    }
+}
+
+/// 列表行尾「删除」按钮的固定宽度(像素).两个汉字 + 边距.
+const REMOVE_BUTTON_WIDTH: f32 = 56.0;
+
+/// 把一个配置项 key 追加进 [`PATH_PICK_KEY`] 队列.
+fn push_path_pick(ui: &Ui, item_key: &str) {
+    let id = egui::Id::new(PATH_PICK_KEY);
+    let mut pending: Vec<String> = ui.ctx().memory(|m| m.data.get_temp(id).unwrap_or_default());
+    pending.push(item_key.to_string());
+    ui.ctx().memory_mut(|m| {
+        m.data.insert_temp(id, pending);
+    });
+}
+
+#[cfg(test)]
+mod trailing_button_width_tests {
+    use super::{BROWSE_BUTTON_WIDTH, text_width_before_button};
+
+    #[test]
+    fn text_width_leaves_room_for_the_button() {
+        // 1000px 行宽 - 96px 按钮 - 8px 间距.
+        assert_eq!(
+            text_width_before_button(1000.0, BROWSE_BUTTON_WIDTH, 8.0),
+            896.0
+        );
+    }
+
+    #[test]
+    fn text_width_never_collapses_in_a_narrow_row() {
+        // 窗口被拖得很窄时,宁可整行溢出,也不要把文本框压成 0 宽.
+        assert_eq!(
+            text_width_before_button(120.0, BROWSE_BUTTON_WIDTH, 8.0),
+            80.0
+        );
+        assert_eq!(
+            text_width_before_button(0.0, BROWSE_BUTTON_WIDTH, 8.0),
+            80.0
+        );
+        assert_eq!(
+            text_width_before_button(-50.0, BROWSE_BUTTON_WIDTH, 8.0),
+            80.0
+        );
+    }
 }
 
 #[cfg(test)]

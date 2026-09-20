@@ -296,70 +296,225 @@ pub fn resolve_divider_width(explicit: Option<f32>, style: DividerStyleKind) -> 
         .max(0.5)
 }
 
+/// 颜色名表(大小写不敏感).返回 `[r, g, b, a]`,named color 恒为不透明.
+///
+/// [`parse_color`] 与 [`parse_color_rgba`] 共用同一张表 —— 分头维护会让
+/// 同一 schema 里的 `accent: "red"` 与 `type:"color", default:"red"` 显示成两种红.
+fn named_color(s: &str) -> Option<[u8; 4]> {
+    let opaque = |r, g, b| Some([r, g, b, 0xFF]);
+    if s.eq_ignore_ascii_case("red") {
+        opaque(220, 80, 80)
+    } else if s.eq_ignore_ascii_case("green") {
+        opaque(80, 180, 80)
+    } else if s.eq_ignore_ascii_case("blue") {
+        opaque(80, 140, 220)
+    } else if s.eq_ignore_ascii_case("yellow") {
+        opaque(220, 200, 60)
+    } else if s.eq_ignore_ascii_case("orange") {
+        opaque(230, 150, 50)
+    } else if s.eq_ignore_ascii_case("purple") {
+        opaque(160, 90, 200)
+    } else if s.eq_ignore_ascii_case("gray") || s.eq_ignore_ascii_case("grey") {
+        opaque(140, 140, 140)
+    } else if s.eq_ignore_ascii_case("black") {
+        opaque(0, 0, 0)
+    } else if s.eq_ignore_ascii_case("white") {
+        opaque(255, 255, 255)
+    } else {
+        None
+    }
+}
+
+/// 解析 hex 颜色体(已去掉 `#`)为 `[r, g, b, a]`.
+///
+/// - 3 位 `RGB` → 每个 nibble 双写(`f` → `0xFF`),alpha 补满.
+/// - 6 位 `RRGGBB` → alpha 补满.
+/// - `with_alpha = true` 时额外接受 8 位 `RRGGBBAA`.
+///
+/// 调用方必须保证 `hex` 是纯 ASCII:下面的 `&hex[0..2]` 按字节切片,
+/// 含多字节 UTF-8 时会切到非字符边界 panic.
+fn parse_hex_bytes(hex: &str, with_alpha: bool) -> Option<[u8; 4]> {
+    let parse_byte = |pair: &str| u8::from_str_radix(pair, 16).ok();
+    match hex.len() {
+        3 => {
+            let mut chars = hex.chars();
+            let r = chars.next()?.to_digit(16)? as u8 * 17;
+            let g = chars.next()?.to_digit(16)? as u8 * 17;
+            let b = chars.next()?.to_digit(16)? as u8 * 17;
+            Some([r, g, b, 0xFF])
+        }
+        6 => Some([
+            parse_byte(&hex[0..2])?,
+            parse_byte(&hex[2..4])?,
+            parse_byte(&hex[4..6])?,
+            0xFF,
+        ]),
+        8 if with_alpha => Some([
+            parse_byte(&hex[0..2])?,
+            parse_byte(&hex[2..4])?,
+            parse_byte(&hex[4..6])?,
+            parse_byte(&hex[6..8])?,
+        ]),
+        _ => None,
+    }
+}
+
 /// 解析颜色字符串为 egui::Color32.
 /// - hex "#RRGGBB" / "#RGB" / 不带 # 的 hex
 /// - named: red / green / blue / yellow / orange / purple / gray / black / white
 pub fn parse_color(s: &str) -> Option<egui::Color32> {
+    let [r, g, b, _] = parse_color_rgba(s)?;
+    Some(egui::Color32::from_rgb(r, g, b))
+}
+
+/// 解析颜色字符串为 `[r, g, b, a]`,供 `type: "color"` 控件使用.
+///
+/// 相比 [`parse_color`] 额外接受 8 位 hex(`#RRGGBBAA`);
+/// 其余输入(3/6 位 hex、颜色名)行为完全一致.
+/// 非 ASCII 输入一律返回 `None`,不 panic.
+pub fn parse_color_rgba(s: &str) -> Option<[u8; 4]> {
     let s = s.trim();
     if s.is_empty() {
         return None;
     }
-    // named colors 全部 ASCII,这一段已经在字节边界上安全.提前消费掉避免后面
-    // hex 解析分支误把中文/全角字符误判为 hex.
-    if s.is_ascii() {
-        if s.eq_ignore_ascii_case("red") {
-            return Some(egui::Color32::from_rgb(220, 80, 80));
-        }
-        if s.eq_ignore_ascii_case("green") {
-            return Some(egui::Color32::from_rgb(80, 180, 80));
-        }
-        if s.eq_ignore_ascii_case("blue") {
-            return Some(egui::Color32::from_rgb(80, 140, 220));
-        }
-        if s.eq_ignore_ascii_case("yellow") {
-            return Some(egui::Color32::from_rgb(220, 200, 60));
-        }
-        if s.eq_ignore_ascii_case("orange") {
-            return Some(egui::Color32::from_rgb(230, 150, 50));
-        }
-        if s.eq_ignore_ascii_case("purple") {
-            return Some(egui::Color32::from_rgb(160, 90, 200));
-        }
-        if s.eq_ignore_ascii_case("gray") || s.eq_ignore_ascii_case("grey") {
-            return Some(egui::Color32::from_rgb(140, 140, 140));
-        }
-        if s.eq_ignore_ascii_case("black") {
-            return Some(egui::Color32::BLACK);
-        }
-        if s.eq_ignore_ascii_case("white") {
-            return Some(egui::Color32::WHITE);
-        }
-    } else {
+    if !s.is_ascii() {
         // 含非 ASCII 字符(中文 / emoji / 全角空格等),不可能是合法颜色,直接 None.
-        // 同时避免后面的 hex 分支在 `&hex[0..2]` 处切到非 UTF-8 字符边界导致 panic.
+        // 同时避免 hex 分支在 `&hex[0..2]` 处切到非 UTF-8 字符边界导致 panic.
         return None;
     }
-    // hex
+    if let Some(rgba) = named_color(s) {
+        return Some(rgba);
+    }
     let hex = s.strip_prefix('#').unwrap_or(s);
-    let parse_byte = |pair: &str| u8::from_str_radix(pair, 16).ok();
-    let bytes = match hex.len() {
-        3 => {
-            // #RGB → #RRGGBB.上面的 is_ascii() 已保证 `hex` 全 ASCII,所以 chars() 与 len() 1:1.
-            let mut chars = hex.chars();
-            let r = chars.next()?.to_digit(16)?;
-            let g = chars.next()?.to_digit(16)?;
-            let b = chars.next()?.to_digit(16)?;
-            Some((r as u8 * 17, g as u8 * 17, b as u8 * 17))
+    parse_hex_bytes(hex, true)
+}
+
+/// 把 `[r, g, b, a]` 格式化为 `#RRGGBB`(`alpha = false`)或 `#RRGGBBAA`(`alpha = true`).
+///
+/// 输出恒为大写,与 [`parse_color_rgba`] 构成往返:
+/// `parse_color_rgba(&format_color_hex(c, a)) == Some(c)`(alpha 位被丢弃时仍成立).
+pub fn format_color_hex(rgba: [u8; 4], alpha: bool) -> String {
+    let [r, g, b, a] = rgba;
+    if alpha {
+        format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
+    } else {
+        format!("#{r:02X}{g:02X}{b:02X}")
+    }
+}
+
+#[cfg(test)]
+mod color_rgba_tests {
+    //! `color` 控件用的 RGBA 解析与格式化.
+    //! 与 [`parse_color`] 的关系:后者只认 3/6 位 hex 且丢弃 alpha,
+    //! 前者额外认 8 位 hex(`#RRGGBBAA`),供 `type: "color"` 的 `alpha = true` 使用.
+
+    use super::{format_color_hex, parse_color_rgba};
+
+    #[test]
+    fn parses_six_digit_hex_as_opaque() {
+        assert_eq!(parse_color_rgba("#4A90E2"), Some([0x4A, 0x90, 0xE2, 0xFF]));
+        assert_eq!(parse_color_rgba("4A90E2"), Some([0x4A, 0x90, 0xE2, 0xFF]));
+    }
+
+    #[test]
+    fn parses_three_digit_hex_by_doubling_each_nibble() {
+        assert_eq!(parse_color_rgba("#abc"), Some([0xAA, 0xBB, 0xCC, 0xFF]));
+    }
+
+    #[test]
+    fn parses_eight_digit_hex_keeping_alpha() {
+        assert_eq!(
+            parse_color_rgba("#4A90E280"),
+            Some([0x4A, 0x90, 0xE2, 0x80])
+        );
+    }
+
+    #[test]
+    fn rejects_other_digit_counts() {
+        for bad in ["#4", "#4A90", "#4A90E", "#4A90E2F0FF"] {
+            assert_eq!(parse_color_rgba(bad), None, "{bad} 不该被接受");
         }
-        6 => {
-            let r = parse_byte(&hex[0..2])?;
-            let g = parse_byte(&hex[2..4])?;
-            let b = parse_byte(&hex[4..6])?;
-            Some((r, g, b))
+    }
+
+    #[test]
+    fn rejects_non_ascii_without_panicking() {
+        // 与 parse_color 同一类回归:多字节 UTF-8 不能在切 hex 字节时 panic.
+        for bad in ["紫红色", "#紫红", "红", "#4A90E2红"] {
+            assert_eq!(parse_color_rgba(bad), None, "{bad} 不该被接受");
         }
-        _ => None,
-    }?;
-    Some(egui::Color32::from_rgb(bytes.0, bytes.1, bytes.2))
+    }
+
+    #[test]
+    fn named_colors_are_opaque() {
+        assert_eq!(parse_color_rgba("red"), Some([220, 80, 80, 0xFF]));
+        assert_eq!(parse_color_rgba("WHITE"), Some([255, 255, 255, 0xFF]));
+        assert_eq!(parse_color_rgba("  grey  "), Some([140, 140, 140, 0xFF]));
+    }
+
+    #[test]
+    fn named_color_table_matches_parse_color() {
+        // 两处颜色名表必须给出同一 RGB,否则同一 schema 里 `accent: "red"`
+        // 与 `type:"color", default:"red"` 会显示成两种红.
+        for name in [
+            "red", "green", "blue", "yellow", "orange", "purple", "gray", "grey", "black", "white",
+        ] {
+            let rgba = parse_color_rgba(name).expect(name);
+            let c32 = super::parse_color(name).expect(name);
+            assert_eq!(
+                [c32.r(), c32.g(), c32.b(), 0xFF],
+                rgba,
+                "{name} 在两个解析器下不一致"
+            );
+        }
+    }
+
+    #[test]
+    fn formats_opaque_hex_without_alpha_channel() {
+        assert_eq!(format_color_hex([0x4A, 0x90, 0xE2, 0xFF], false), "#4A90E2");
+    }
+
+    #[test]
+    fn formats_alpha_hex_with_alpha_channel() {
+        assert_eq!(
+            format_color_hex([0x4A, 0x90, 0xE2, 0x80], true),
+            "#4A90E280"
+        );
+    }
+
+    #[test]
+    fn format_is_uppercase_and_zero_padded() {
+        assert_eq!(format_color_hex([0, 15, 255, 5], true), "#000FFF05");
+    }
+
+    #[test]
+    fn round_trip_through_format_and_parse() {
+        for rgba in [
+            [0, 0, 0, 255],
+            [255, 255, 255, 255],
+            [0x4A, 0x90, 0xE2, 0x80],
+            [1, 2, 3, 4],
+        ] {
+            let s = format_color_hex(rgba, true);
+            assert_eq!(parse_color_rgba(&s), Some(rgba), "{s} 往返失败");
+        }
+    }
+
+    #[test]
+    fn opaque_round_trip_forces_full_alpha() {
+        // alpha=false 的输出里没有 alpha 通道,解析回来必然补满 —— 这是契约,
+        // 不是缺陷:勾了 alpha=false 的形状下 alpha 本就不可表达.
+        for rgba in [[0x4A, 0x90, 0xE2, 0x80], [1, 2, 3, 4]] {
+            let s = format_color_hex(rgba, false);
+            let expect = [rgba[0], rgba[1], rgba[2], 0xFF];
+            assert_eq!(parse_color_rgba(&s), Some(expect), "{s} 往返失败");
+        }
+    }
+
+    #[test]
+    fn alpha_flag_does_not_leak_into_opaque_output() {
+        // alpha=false 时丢弃 alpha 通道,但 RGB 必须原样保留.
+        assert_eq!(format_color_hex([0x4A, 0x90, 0xE2, 0x00], false), "#4A90E2");
+    }
 }
 
 #[cfg(test)]

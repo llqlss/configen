@@ -137,6 +137,18 @@ pub enum ConfigType {
     Number,
     Integer,
     String,
+    /// 颜色值.`default` 是颜色字符串(hex 或颜色名),落盘为规范化后的 `#RRGGBB`.
+    /// 设 `alpha = true` 后落盘为 `#RRGGBBAA`.
+    Color,
+    /// 文件 / 目录路径.`default` 是字符串,落盘原样保留(不展开 `~`、不转绝对路径).
+    /// `path_kind` 决定「浏览…」按钮打开哪种原生对话框.
+    Path,
+    /// 多选枚举.`default` 是字符串数组,每个元素必须在 `options` 中且不重复;
+    /// 落盘为字符串数组,顺序恒与 `options` 一致(而不是点击顺序).
+    MultiEnum,
+    /// 字符串列表.`default` 是字符串数组,元素不受任何候选表约束;
+    /// 落盘顺序即用户看到的顺序(只支持增删,不支持拖动排序).
+    StringList,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -331,6 +343,28 @@ pub struct ConfigItem {
     pub pattern: Option<String>,
     #[serde(default)]
     pub choices_style: Option<String>,
+    /// `type: "color"` 专用:是否让取色器显示 alpha 滑块,并把落盘值写成
+    /// `#RRGGBBAA`.缺省 `false` → 只编辑 RGB,落盘 `#RRGGBB`.
+    ///
+    /// 落盘位数由本字段决定,而不是"看用户有没有动过 alpha" —— 否则同一个
+    /// schema 会写出两种形状的值,下游解析要同时兼容.
+    #[serde(default)]
+    pub alpha: Option<bool>,
+    /// `type: "path"` 专用:「浏览…」按钮打开哪种原生对话框.
+    /// `"file"`(默认)/ `"directory"` / `"save_file"`.
+    /// 非法值静默回退 `file`,由 `--validate` 报出来.
+    #[serde(default)]
+    pub path_kind: Option<String>,
+    /// `type: "path"` 专用:文件对话框的扩展名过滤,逗号分隔(如 `"json,toml"`).
+    /// 仅对 `file` / `save_file` 有意义;目录对话框忽略.
+    #[serde(default)]
+    pub path_filter: Option<String>,
+    /// `type: "string"` 专用:把输入框渲染成掩码(密码)模式,并提供「显示 / 隐藏」切换.
+    ///
+    /// **只影响显示**:落盘仍是明文,不会被加密或遮蔽.它的作用是防肩窥,
+    /// 不是保密 —— 要真保密请用 action 把值写进钥匙串.
+    #[serde(default)]
+    pub secret: Option<bool>,
     #[serde(default)]
     pub multiline_label: bool,
 
@@ -1179,10 +1213,12 @@ pub fn default_schema() -> ConfigSchema {
                 ConfigType::String,
                 serde_json::json!(""),
             )
-            .with_text_width(480.0)
+            .with_text_width(640.0)
             .with_color("gray")
             .with_tooltip("复制后请妥善保管")
             .with_placeholder("sk-xxxxxxxxxxxxxxxx")
+            .with_secret(true)
+            .with_description("secret = true → 掩码显示,右侧「显示 / 隐藏」只是本屏预览,落盘仍是明文.")
             .with_pattern(r"^sk-[A-Za-z0-9_-]+$"),
             ConfigItem::new(
                 "custom_template",
@@ -1303,6 +1339,61 @@ pub fn default_schema() -> ConfigSchema {
             )
             .with_divider_style("thick")
             .with_divider_color("#E69500"),
+            // 演示 color 控件:色块按钮 + hex 输入框共写一个值.
+            ConfigItem::new(
+                "theme.accent",
+                "主题强调色",
+                ConfigType::Color,
+                serde_json::json!("#4A90E2"),
+            )
+            .with_description("点色块展开取色器,也可以直接在右边粘贴 #RRGGBB.")
+            .with_text_width(90.0),
+            // 演示 alpha = true:取色器多一个透明度滑块,落盘值多两位.
+            ConfigItem::new(
+                "theme.overlay",
+                "遮罩色(含透明度)",
+                ConfigType::Color,
+                serde_json::json!("#00000080"),
+            )
+            .with_alpha(true)
+            .with_description("alpha = true → 取色器带透明度滑块,落盘写成 #RRGGBBAA.")
+            .with_text_width(100.0),
+            // 演示 path 控件:save_file 类型 + 扩展名过滤.
+            ConfigItem::new(
+                "paths.export_file",
+                "导出文件",
+                ConfigType::Path,
+                serde_json::json!("~/Documents/configen-export.json"),
+            )
+            .with_path_kind("save_file")
+            .with_path_filter("json,toml")
+            .with_description("path_kind=save_file 允许选不存在的文件;path_filter 限定可选扩展名.")
+            .with_text_width(480.0),
+            // 演示 multi_enum 控件:横向 toggle 标签,值为数组.
+            ConfigItem::new(
+                "features",
+                "启用功能",
+                ConfigType::MultiEnum,
+                serde_json::json!(["editor", "preview"]),
+            )
+            .with_options(vec![
+                "editor".into(),
+                "search".into(),
+                "preview".into(),
+                "sync".into(),
+            ])
+            .with_description("点标签多选;落盘是数组,顺序恒与 options 一致.")
+            .with_divider(crate::schema::DividerKind::Above),
+            // 演示 string_list 控件:一行一条,可增删.
+            ConfigItem::new(
+                "allowed_hosts",
+                "允许的主机",
+                ConfigType::StringList,
+                serde_json::json!(["localhost", "127.0.0.1"]),
+            )
+            .with_text_width(360.0)
+            .with_description("一行一条,行尾「删除」,底部「+ 添加一项」;落盘是字符串数组.")
+            .with_placeholder("example.com"),
         ],
             groups: Some(vec![
                 ConfigGroup::new(
@@ -1348,10 +1439,11 @@ pub fn default_schema() -> ConfigSchema {
                         ConfigItem::new(
                             "network.tls.cert_path",
                             "证书路径",
-                            ConfigType::String,
+                            ConfigType::Path,
                             serde_json::json!("~/.config/configen/cert.pem"),
                         )
-                        .with_text_width(480.0),
+                        .with_text_width(480.0)
+                        .with_description("不写 path_kind 就是选文件;旁边的「选择文件…」开系统对话框."),
                         ConfigItem::new(
                             "network.tls.verify",
                             "校验证书",

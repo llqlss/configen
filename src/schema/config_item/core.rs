@@ -66,6 +66,10 @@ impl ConfigItem {
             placeholder: None,
             pattern: None,
             choices_style: None,
+            alpha: None,
+            path_kind: None,
+            path_filter: None,
+            secret: None,
             multiline_label: false,
             description_color: None,
             description_size: None,
@@ -210,6 +214,26 @@ impl ConfigItem {
     /// 设置 string_enum 控件样式 (radio/segmented/dropdown).
     pub fn with_choices_style(mut self, value: impl Into<String>) -> Self {
         self.choices_style = Some(value.into());
+        self
+    }
+    /// 设置 `type: "color"` 是否启用 alpha 通道(落盘 `#RRGGBBAA`).
+    pub fn with_alpha(mut self, value: bool) -> Self {
+        self.alpha = Some(value);
+        self
+    }
+    /// 设置 `type: "path"` 的对话框类型(`file` / `directory` / `save_file`).
+    pub fn with_path_kind(mut self, value: impl Into<String>) -> Self {
+        self.path_kind = Some(value.into());
+        self
+    }
+    /// 设置 `type: "path"` 的文件对话框扩展名过滤(逗号分隔).
+    pub fn with_path_filter(mut self, value: impl Into<String>) -> Self {
+        self.path_filter = Some(value.into());
+        self
+    }
+    /// 设置 `type: "string"` 是否渲染成掩码(密码)输入框.
+    pub fn with_secret(mut self, value: bool) -> Self {
+        self.secret = Some(value);
         self
     }
 
