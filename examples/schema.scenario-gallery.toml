@@ -152,10 +152,10 @@ step = 1.0
 format = "duration_seconds"
 description = "HTTP / API 请求超时;超过即中断."
 
-# ---- 6. parallel_jobs :并发任务数(slider + percentage)----
+# ---- 6. parallel_jobs :并发使用率(slider + percentage)----
 [[groups.items]]
 key = "cli_tool.parallel_jobs"
-label = "并发任务数"
+label = "并发使用率"
 type = "integer"
 default = 4
 min = 1
@@ -163,7 +163,7 @@ max = 32
 step = 1
 number_widget = "slider"
 format = "percentage"
-description = "批量任务的并发上限;太高可能触发 rate limit."
+description = "占最大并发数的百分比;太高可能触发 rate limit."
 preset = "flat"
 
 # ---- 7. dry_run :演练模式(accent 红色色条)----
@@ -323,7 +323,6 @@ min = 1
 max = 32
 step = 1
 number_widget = "slider"
-format = "percentage"
 description = "默认 = CPU 核数;调高能提升并发但增加内存占用."
 
 # ---- 子组 2:network.tls(show_when Single)----

@@ -7,6 +7,20 @@
 
 ### Fixed
 
+- **`scenario-gallery` 里两个整数字段的 `format` 与 label 对不上**。都配了
+  `format = "percentage"`,但 label 说的是数量:
+
+  - 「并发任务数」显示成「= 4%」—— 并发数不是百分比。改成「并发使用率」,
+    description 同步改成「占最大并发数的百分比」。
+  - 「工作线程数」同样显示「= 4%」,而它的 description 写着「默认 = CPU 核数」,
+    本身就是数量语义,硬改成百分比描述只会自相矛盾 —— 这个去掉了 `format`。
+    percentage 的演示已由「主音量」「并发使用率」和 style-gallery 的 `fmt.percentage`
+    覆盖,不缺这一处。
+
+  和 `cache_size_mb` 那条是同一类毛病:为了演示某个 format 硬套在语义不符的字段上。
+  这条是**视觉验收时看到「并发任务数 = 4%」才发现的** —— 光读 schema 不觉得有问题,
+  渲染出来才扎眼。
+
 - **`examples/schema.example.{toml,json}` 里 `cache_size_mb` 自相矛盾**。这个字段演示
   `format = "bytes"`(整数按二进制字节数格式化),但给的是 `default = 64` 配 label
   「缓存大小(**MB**)」和 description「建议 32-256 **MB**」—— 界面上于是显示成
