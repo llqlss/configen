@@ -376,6 +376,7 @@ configen --validate ~/configen/manifest.toml || exit 1
 - **schema-driven leaf**:schema 声明的所有 key 在保存时**永远**是当前 state 值(等同 JSON 全量 overwrite 在 leaf 层)。
 - **清理**:schema 管理的 table(`[server]` / `[server.tls]` 等)内,**不在** schema leaf 集合内的非 schema leaf key 会消失(等同 JSON overwrite 的"完整路径"清理语义)。
 - **范围外不动**:schema 完全不知道的表(如 `[extra_module]`)或顶层 key 全部保留,无论 schema 如何调整都不破坏。
+- **形状不改**:用户把父表写成行内表(`server = { host = "0.0.0.0", port = 8080 }`)时,只换里面那个值,不会替你改写成 `[server]`。
 - **拒绝非法数据**:遇到 `null` 字段或 heterogeneous `Array`(混合不同类型元素),写盘**在动盘前**报 `OutputWriteError::UnsupportedType { key, reason }`,原文件不被改动。
 
 与 JSON 的差别:JSON 因语法天然无注释,本路径不提供保留能力;JSON 永远是"清理 + 全量重建"。TOML 是"读取 + 仅改 schema leaf + 保留其他"。
@@ -1845,9 +1846,9 @@ app 用别的工具打开这一条路,而 TOML 输出是 read-modify-write,存�
 没有 `output` 段的 schema 也能开,按 JSON 展示当前值,并说明不会写到任何文件。
 
 > **与盘上文件的差异**:TOML 输出是 read-modify-write,预览会把目标文件里**用户
-> 手写的部分**一并带上(文件头注释、schema 不管的表),所以看到的就是写下去之后
-> 文件的样子。注意被 schema 管理的字段**上方**的用户注释不在此列 —— 重写该字段时
-> `toml_edit` 会连同它一起换掉,直接保存也一样丢。
+> 手写的部分**一并带上 —— 文件头注释、schema 不管的表、以及**每个字段上方和行尾
+> 的注释**,所以看到的就是写下去之后文件的样子。行内表(`server = { port = 8080 }`)
+> 也照原样保留,只改里面那个值。
 
 ### 界面缩放
 

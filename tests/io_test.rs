@@ -2960,10 +2960,9 @@ fn render_output_matches_what_write_output_puts_on_disk() {
 /// 这是最容易漂移的一处 —— 只序列化当前 state 的实现(比如直接 `toml::to_string`)
 /// 会扔掉已有文件里的东西,而盘上那份是带着的.用 JSON 那份做对照验不出来,所以单独钉.
 ///
-/// 注意注释的两种位置**命运不同**(实测):文件头注释与 schema 不管的自定义表里的
-/// 注释会保留;而挂在**被改写的那一行**上面的注释会丢 —— `toml_edit` 的
-/// `Table::insert` 换掉整个 Item,连它的 decor 一起换.后者是写盘那条路自己的行为
-/// (不是预览的),预览只需如实跟随.
+/// 这里覆盖的是**文件头注释**与 **schema 不管的自定义表里的注释**;挂在被改写的那
+/// 一行本身的两种注释(上方 / 行尾)由 `comments_on_the_rewritten_line_itself_survive`
+/// 单独钉.
 #[test]
 fn render_output_toml_keeps_user_comments_like_the_real_writer() {
     let dir = tempdir().unwrap();
@@ -2997,6 +2996,123 @@ fn render_output_toml_keeps_user_comments_like_the_real_writer() {
     write_output(&path, &schema, &state, true, OutputFormat::Toml).unwrap();
     let on_disk = fs::read_to_string(&path).unwrap();
     assert_eq!(rendered, on_disk, "预览与落盘不一致");
+}
+
+/// 挂在**被改写的那一行**上的注释也必须活下来.
+///
+/// 与上一条不同,这里钉的是注释的位置:`toml_edit` 里一行 `port = 8080 # 说明`
+/// 的装饰分散在两处 —— 上方那几行注释挂在 `Key::leaf_decor`,
+/// 行尾注释挂在 `Value` 的 suffix.此前写盘走 `Table::insert`,它把 `Key` 连同
+/// decor 一起换掉,于是文件头注释活着、自定义表活着,**唯独挂在字段正上方的那句
+/// 说明每存一次少一句**.而那句话恰恰是用户最当回事的一句("这个端口别乱改")。
+#[test]
+fn comments_on_the_rewritten_line_itself_survive() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("inline-comment.toml");
+    fs::write(
+        &path,
+        "# 文件头\n\
+         [server]\n\
+         # 这台机器的监听地址,别改成 0.0.0.0\n\
+         port = 8080 # 行尾也要留着\n\
+         host = \"0.0.0.0\"\n",
+    )
+    .unwrap();
+
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"server.host","label":"Host","type":"string","default":"127.0.0.1"},
+        {"key":"server.port","label":"Port","type":"integer","default":9090}
+    ]}"#,
+    );
+    let state = AppState::from_schema(&schema);
+
+    write_output(&path, &schema, &state, true, OutputFormat::Toml).unwrap();
+    let content = fs::read_to_string(&path).unwrap();
+
+    for keep in [
+        "# 文件头",
+        "# 这台机器的监听地址,别改成 0.0.0.0",
+        "# 行尾也要留着",
+    ] {
+        assert!(
+            content.contains(keep),
+            "保存一次就把「{keep}」写没了:\n{content}"
+        );
+    }
+    // 值仍然按 state 更新 —— 保注释不能变成"干脆不写了".
+    // host 盘上是 0.0.0.0 而 schema 缺省是 127.0.0.1,state 以缺省起步,所以写回 127.0.0.1.
+    assert!(content.contains("port = 9090"), "值没更新:\n{content}");
+    assert!(
+        content.contains("host = \"127.0.0.1\""),
+        "值没更新:\n{content}"
+    );
+}
+
+/// 用户把父表写成**行内表**(`server = { port = 8080 }`)时,叶子也必须写得进去.
+///
+/// `set_dotted_path` 逐段向下走,到叶子那一步要 `as_table_mut()` 拿到父表 ——
+/// 而行内表是 `Item::Value(Value::InlineTable)`,那个 `as_table_mut()` 返回 `None`,
+/// 于是整个写入**静默跳过**:用户改了、界面显示改了、盘上那一行纹丝不动,
+/// 没有任何报错.行内表是 TOML 里很常见的写法,这条不能靠"用户别那么写"绕过.
+#[test]
+fn leaf_under_an_inline_table_still_gets_written() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("inline-table.toml");
+    fs::write(&path, "[server]\nhost = \"127.0.0.1\"\n").unwrap();
+    // 先写一次,再把 server 表改写成行内表形式(模拟用户手工整理过的文件).
+    fs::write(&path, "server = { host = \"0.0.0.0\", port = 1 }\n").unwrap();
+
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"server.host","label":"Host","type":"string","default":"127.0.0.1"},
+        {"key":"server.port","label":"Port","type":"integer","default":9090}
+    ]}"#,
+    );
+    let state = AppState::from_schema(&schema);
+
+    write_output(&path, &schema, &state, true, OutputFormat::Toml).unwrap();
+    let content = fs::read_to_string(&path).unwrap();
+    assert!(
+        content.contains("port = 9090"),
+        "行内表里的叶子没被写入 —— 用户改了但盘上没变,且无声:\n{content}"
+    );
+    assert!(
+        content.contains("host = \"127.0.0.1\""),
+        "值没更新:\n{content}"
+    );
+}
+
+/// 行内表里**没有**这个叶子时,写入要能落下去 —— 这条路上踩空会 panic.
+///
+/// 与上一条是同一个 `None` 的两种后果:`get_mut` 拿不到已有叶子就走"新建中间段"
+/// 分支,那里 `as_table_mut()` 对行内表同样返回 `None`,接着一个 `.expect` 当场炸.
+/// 写盘跑在后台任务里,炸在那里的表现是"保存失败",比静默丢写容易看见,但仍然
+/// 是用户手写一份合法 TOML 就能触发.
+#[test]
+fn leaf_missing_from_an_inline_table_is_added_instead_of_panicking() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("inline-table-new-leaf.toml");
+    fs::write(&path, "server = { host = \"0.0.0.0\" }\n").unwrap();
+
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"server.host","label":"Host","type":"string","default":"127.0.0.1"},
+        {"key":"server.port","label":"Port","type":"integer","default":9090}
+    ]}"#,
+    );
+    let state = AppState::from_schema(&schema);
+
+    write_output(&path, &schema, &state, true, OutputFormat::Toml).unwrap();
+    let content = fs::read_to_string(&path).unwrap();
+    assert!(
+        content.contains("port = 9090"),
+        "新叶子没写进行内表:\n{content}"
+    );
+    assert!(
+        content.contains("host = \"127.0.0.1\""),
+        "值没更新:\n{content}"
+    );
 }
 
 /// 预览**只读**:渲染 TOML 时会去读目标文件,但不能顺手把它改了.

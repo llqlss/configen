@@ -3,7 +3,7 @@ use std::path::Path;
 
 use crate::schema::ConfigSchema;
 use crate::state::AppState;
-use toml_edit::{DocumentMut, Item, Table, Value as TomlValue};
+use toml_edit::{DocumentMut, Item, Table, TableLike, Value as TomlValue};
 
 use super::output::{OutputWriteError, write_atomic};
 
@@ -12,6 +12,9 @@ use super::output::{OutputWriteError, write_atomic};
 /// schema 声明的 leaf 永远以当前 state 值为准;遇到 null / heterogeneous array
 /// 立即报 [`OutputWriteError::UnsupportedType`],并定位到首个非法 `item.key`,
 /// 文件不会被改写.
+///
+/// "保留注释"是**逐行**的,不只是"文件头"那一档:注释挂在 `toml_edit` 的装饰上
+/// (字段上方几行在 `Key::leaf_decor`,行尾在 `Value` 的 suffix),见 [`put_leaf`].
 struct TomlOutputEntry<'a> {
     key: &'a str,
     segments: Vec<&'a str>,
@@ -170,6 +173,12 @@ fn prune_table_recursive(item: &mut Item, path_prefix: &[String], footprint: &Sc
 }
 
 /// 按 dotted-path 段写入 doc 中.中间段不存在就创建 implicit table;叶子段直接赋值.
+///
+/// 全程走 [`Item::as_table_like_mut`] 而不是 `as_table_mut`:父层完全可能是用户手写的
+/// **行内表**(`server = { host = "0.0.0.0" }`),而 `as_table_mut` 对
+/// `Item::Value(Value::InlineTable)` 返回 `None`.踩着那个 `None` 会得到两种后果,
+/// 都不该有 —— 叶子存在时**静默写不进去**(用户改了、界面显示改了、盘上纹丝不动,
+/// 零报错),叶子不存在时在"中间段不存在"那条路上直接 `expect` 崩掉.
 fn set_dotted_path(doc: &mut DocumentMut, segments: &[&str], value: Item) {
     if segments.is_empty() {
         return;
@@ -182,21 +191,47 @@ fn set_dotted_path(doc: &mut DocumentMut, segments: &[&str], value: Item) {
         let is_leaf = i + 1 == segments.len();
         if is_leaf {
             // 叶子 — 直接赋值(无论之前是否存在 / 类型).
-            if let Some(t) = cur.as_table_mut() {
-                t.insert(seg, value);
+            if let Some(t) = cur.as_table_like_mut() {
+                put_leaf(t, seg, value);
             }
             return;
         }
         // 中间段 — 不存在或不是 table 时创建新的 implicit table.
-        if !cur.get(seg).map(|i| i.is_table_like()).unwrap_or(false) {
+        let parent = cur
+            .as_table_like_mut()
+            .expect("非叶子段进入下一轮时必然是 table-like");
+        if !parent.get(seg).map(|i| i.is_table_like()).unwrap_or(false) {
             let mut t = Table::new();
             t.set_implicit(true);
-            cur.as_table_mut()
-                .expect("父段必须是 table 才能写入子段")
-                .insert(seg, Item::Table(t));
+            parent.insert(seg, Item::Table(t));
         }
         cur = cur.get_mut(seg).expect("刚刚插入的段");
     }
+}
+
+/// 把 `item` 写到 `table[seg]`,能原地换就原地换.
+///
+/// `Table::insert` 换掉的是**整个 [`Item`]**,连 `Key` 一起 —— 而 `toml_edit` 把
+/// 注释挂在装饰上:字段**正上方**那几行注释在 `Key::leaf_decor().prefix()`,
+/// **行尾**注释在 `Value` 的 `decor().suffix()`.于是用户写在字段上方的那句说明
+/// ("这个端口别乱改")每保存一次少一句,而文件头注释、自定义表却都好好的 ——
+/// 表现为"有些注释保得住、有些保不住",很难归因.
+///
+/// 旧值本身就是标量 / 数组时(绝大多数情况),只把 `Value` 换上、装饰原样留下即可:
+/// 上方注释跟着 `Key` 留,行尾注释从旧 `Value` 上抄过来.只有类型真的换了形状
+/// (标量 ↔ 表)才必须整个替换 —— 那时表头 / 标量行的装饰本来也留不住.
+fn put_leaf(table: &mut dyn TableLike, seg: &str, item: Item) {
+    let mut item = item;
+    if item.is_value()
+        && let Some(old) = table.get_mut(seg)
+        && let Some(old_value) = old.as_value()
+        && let Some(new_value) = item.as_value_mut()
+    {
+        new_value.decor_mut().clone_from(old_value.decor());
+        *old = item;
+        return;
+    }
+    table.insert(seg, item);
 }
 
 /// 给一个 serde_json::Value,生成对应的 toml_edit::Item.
