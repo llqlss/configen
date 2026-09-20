@@ -34,8 +34,12 @@ impl SchemaSession {
         output_path: Option<PathBuf>,
         state: AppState,
     ) -> Self {
-        // 启动期就标记 dirty 的用意:auto 模式下立刻把 default 值落到 output 文件,
-        // 让用户第一次运行就有一个初始文件可看.
+        // 启动期就标记 dirty 的用意:auto 模式下把 default 值落到 output 文件,
+        // 让用户**第一次**运行就有一个初始文件可看.
+        //
+        // 所以必须判 output 是否已存在 —— 少了这个条件,每次启动都会把已有文件原样
+        // 重写一遍:内容通常一模一样,mtime 却动了,watch 这个文件的下游工具(构建脚本 /
+        // 另一个进程)会被无谓唤醒.用户什么都没改,不该产生写盘.
         //
         // 内置 schema 例外 —— 那时没有"用户的 output 路径"可写,启动即写盘只会让用户
         // 什么都没做就在磁盘上多出一个文件. 必须在这里拦:启动期那次 first_flush 之外,
@@ -45,7 +49,8 @@ impl SchemaSession {
                 .output
                 .as_ref()
                 .map(|o| matches!(o.save_mode, SaveMode::Auto))
-                .unwrap_or(false);
+                .unwrap_or(false)
+            && output_path.as_ref().is_none_or(|p| !p.exists());
         let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
         // 提前算 schema_mtime,因为 source 马上要被 move
         let schema_mtime = match &source {

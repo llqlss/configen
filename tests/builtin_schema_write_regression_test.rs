@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use configen::app::SchemaSession;
 use configen::io::SchemaSource;
-use configen::schema::default_schema;
+use configen::schema::{SaveMode, default_schema};
 use configen::state::AppState;
 
 /// 内置 schema 的 output 路径必须已展开 `~`.
@@ -48,27 +48,56 @@ fn builtin_schema_session_starts_clean() {
     );
 }
 
-/// 对照:用户自己的 schema(File 来源)在 auto 模式下仍要启动即写盘.
+/// 对照:用户自己的 schema(File 来源)在 auto 模式下,**output 还不存在**时要启动即写盘.
 ///
 /// 这是有意的行为 —— 让用户第一次运行就有一个初始 output 文件可看.
 /// 这条测试防的是「为了修内置 schema 的写盘,顺手把整个 first_flush 关掉」.
 #[test]
-fn file_schema_session_still_starts_dirty_in_auto_mode() {
-    let schema = default_schema();
-    assert!(
-        schema.output.is_some(),
-        "本测试依赖内置 schema 带 auto 模式 output"
-    );
-    let output_path = schema.output.as_ref().map(|o| o.path.clone());
+fn file_schema_session_starts_dirty_when_output_is_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.json"); // 故意不创建
+    let mut schema = default_schema();
+    let output = schema.output.as_mut().expect("内置 schema 必须带 output");
+    output.path = out.clone();
+    output.save_mode = SaveMode::Auto;
+
     let state = AppState::from_schema(&schema);
     let session = SchemaSession::new_with_state(
         schema,
         SchemaSource::File(PathBuf::from("/tmp/configen-test-schema.json")),
-        output_path,
+        Some(out),
         state,
     );
     assert!(
         session.dirty,
-        "用户自己的 schema 在 auto 模式下应保持启动即写盘"
+        "output 还不存在时,auto 模式应启动即写盘(用户的第一个初始文件)"
+    );
+}
+
+/// output **已存在** → 不 dirty.
+///
+/// 启动期 dirty 的用意是「让用户第一次运行就有一个初始文件可看」,只对文件不存在时成立.
+/// 不判存在性的话每次启动都会把已有文件原样重写:内容一模一样,mtime 却动了 ——
+/// 下游 watch 这个文件的工具(构建脚本 / 另一个进程)会被无谓地唤醒.
+#[test]
+fn file_schema_session_stays_clean_when_output_already_exists() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.json");
+    std::fs::write(&out, "{}").unwrap();
+    let mut schema = default_schema();
+    let output = schema.output.as_mut().expect("内置 schema 必须带 output");
+    output.path = out.clone();
+    output.save_mode = SaveMode::Auto;
+
+    let state = AppState::from_schema(&schema);
+    let session = SchemaSession::new_with_state(
+        schema,
+        SchemaSource::File(PathBuf::from("/tmp/configen-test-schema.json")),
+        Some(out),
+        state,
+    );
+    assert!(
+        !session.dirty,
+        "output 已存在时不该在启动期重写用户文件 —— 用户没改任何东西"
     );
 }

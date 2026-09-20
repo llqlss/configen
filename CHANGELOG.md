@@ -22,6 +22,22 @@
 
 ### Fixed
 
+- **`save_mode = "auto"` 时,每次启动都会把已存在的 output 文件原样重写一遍**。
+  `new_with_state` 里 `dirty_at_start` 的本意写得很清楚 ——「让用户**第一次**运行就有
+  一个初始文件可看」—— 但判定条件只有「非内置 schema + auto 模式」,**没判 output
+  是否已存在**,于是它每次启动都成立。
+
+  后果是用户什么都没改,文件 mtime 却动了:watch 这个文件的下游工具(构建脚本、
+  另一个进程)会被无谓唤醒,版本控制里也会出现空 diff。这次是给用户的真实配置
+  (`~/Library/SampleApp/Customize/output_config.json`,auto + 100ms 间隔)做视觉验收时
+  发现的 —— 零交互启动,10 秒内文件 mtime 就变了。
+
+  现在 `dirty_at_start` 追加 `output_path` 不存在这一条。**首次运行生成初始文件的行为
+  不变**;已存在的文件要等用户真的改了东西才写。
+
+  代价:如果你改了 schema 新增字段,然后只启动不编辑,新字段的默认值不会立刻落到
+  output 文件里(界面上照常显示)。改任何一个字段会触发整份 state 的写入,新字段随之落盘。
+
 - **manifest 里重复的 `id` 会让后面的条目永远打不开**。session 是按 `id` 索引的,
   而侧边栏会列出 manifest 里**每一条** entry —— 于是两个条目共用一个 `id` 时:
 

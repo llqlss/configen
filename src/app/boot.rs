@@ -318,7 +318,9 @@ impl ConfigApp {
             .window
             .as_ref()
             .and_then(|w| w.position);
-        // first_flush:legacy + auto 模式 + output 已配置 → 启动期立即写盘.
+        // first_flush:legacy + auto 模式 + output 已配置且**尚不存在** → 启动期立即写盘.
+        // 已存在的文件不写(见 `new_with_state` 的 `dirty_at_start`),否则每次启动都会
+        // 白白重写一遍用户的文件.
         // 内置 schema 不会走到这里:它的 `dirty_at_start` 是 false,见 `new_with_state`.
         let t_flush_start = Instant::now();
         if let Some(s) = app.sessions.get_mut(LEGACY_SCHEMA_ID)
