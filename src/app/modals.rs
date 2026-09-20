@@ -619,7 +619,11 @@ pub fn render_lint_window(app: &mut ConfigApp, ctx: &egui::Context) {
         .collapsible(false)
         .resizable(true)
         .default_width(780.0)
-        .default_height(460.0)
+        // **高度不设 `default_height`,只设上限**.真机验收时看出来的:固定 460 点高
+        // 配一份只有几行的报告,窗口底下是一大片空白 —— 那看着像"内容没加载出来".
+        // 不设默认高度,窗口就按内容收缩;上限兜住超长报告,超出的部分靠下面的
+        // ScrollArea 滚.
+        .max_height(520.0)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .open(&mut open)
         .show(ctx, |ui| {
@@ -640,7 +644,10 @@ pub fn render_lint_window(app: &mut ConfigApp, ctx: &egui::Context) {
                 report.warnings.len()
             ));
             egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
+                // 高度**自适应**(第二项 true):配合上面的 `max_height`,短报告时
+                // ScrollArea 不撑开、窗口跟着内容收缩.两项都写 false 会让它占满
+                // 可用高度 —— 那样"不设默认高度"就白设了.
+                .auto_shrink([false, true])
                 .show(ui, |ui| {
                     // 错误在前、警告在后:报告自己已经按文件里的位置排好序了
                     // (见 `cli::sort_by_line`),这里不再重排.
@@ -730,68 +737,24 @@ mod lint_window_tests {
         assert!(report.is_none(), "内置 schema 不该编一份空报告出来");
     }
 
-    /// 窗口真的把报告画出来 —— 四条路各画各的文案.
+    /// 跑**两帧**画一次「检查 schema」,返回(画出来的文字, 窗口外框).
     ///
-    /// 光测 `open_lint_window` 只证明**数据填对了**,证明不了它接到了渲染路径上:
-    /// `main_loop` 里那句 `if self.show_lint_window { ... }` 漏掉的话,数据再对,
-    /// 屏幕上也是什么都没有.
-    #[test]
-    fn the_window_paints_what_the_report_says() {
-        use crate::app::test_support::{rendered_texts, shows};
+    /// 两帧是必须的:`Window` 第一帧只量尺寸、第二帧才把内容摆进去(`RawInput::default()`
+    /// 的画布是空的,窗口会被裁没 —— 实测那一帧一个文字 shape 都没有).
+    ///
+    /// 返回**外框**是因为"窗口比内容高出一截"这种毛病只有外框量得出来:内容的包围盒
+    /// 里根本没有那块空白.
+    fn paint_report(
+        snapshot: Option<(String, Option<crate::cli::LintReport>)>,
+        show: bool,
+    ) -> (Vec<String>, Option<egui::Rect>) {
+        use crate::app::test_support::rendered_texts;
 
-        fn paint(snapshot: Option<(String, Option<crate::cli::LintReport>)>) -> Vec<String> {
-            let ctx = egui::Context::default();
-            let mut app = ConfigApp::new_for_test();
-            app.lint_snapshot = snapshot;
-            app.show_lint_window = true;
-            // 给一块画布,而且跑**两帧**:`Window` 是第一帧量尺寸、第二帧才把内容
-            // 摆进去(`RawInput::default()` 的画布是空的,窗口会被裁没 —— 实测那一帧
-            // 一个文字 shape 都没有).
-            let input = |t: f64| egui::RawInput {
-                time: Some(t),
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::pos2(0.0, 0.0),
-                    egui::vec2(1200.0, 900.0),
-                )),
-                ..Default::default()
-            };
-            let _ = ctx.run_ui(input(1.0), |ui| render_lint_window(&mut app, ui.ctx()));
-            let out = ctx.run_ui(input(1.1), |ui| render_lint_window(&mut app, ui.ctx()));
-            rendered_texts(&out.shapes)
-        }
-
-        let texts = paint(Some((
-            "s.toml".into(),
-            Some(crate::cli::LintReport {
-                errors: vec!["错误甲".into()],
-                warnings: vec!["警告乙".into()],
-            }),
-        )));
-        assert!(shows(&texts, "s.toml"), "没显示查的是哪个文件:{texts:?}");
-        assert!(shows(&texts, "错误甲"), "错误没画出来:{texts:?}");
-        assert!(shows(&texts, "警告乙"), "警告没画出来:{texts:?}");
-
-        let clean = paint(Some((
-            "s.toml".into(),
-            Some(crate::cli::LintReport::default()),
-        )));
-        assert!(shows(&clean, "没有发现问题"), "{clean:?}");
-
-        // 没得查 ≠ 没问题:内置 schema 那条路不能显示成"通过".
-        let none = paint(Some(("内置 schema(没有源文件)".into(), None)));
-        assert!(shows(&none, "没有可检查的东西"), "{none:?}");
-        assert!(
-            !shows(&none, "没有发现问题"),
-            "没得查被显示成「没问题」了:{none:?}"
-        );
-
-        // 关掉之后一帧都不画.**两个坑都要绕开**:快照要留着(否则走的是"没有快照"
-        // 那道守卫),而且要跑**两帧**(`Window` 第一帧只量尺寸,一帧就断言的话这条
-        // 平凡成立 —— 两道都踩过,去掉守卫测试照样是绿的).
         let ctx = egui::Context::default();
         let mut app = ConfigApp::new_for_test();
-        app.lint_snapshot = Some(("s.toml".into(), Some(crate::cli::LintReport::default())));
-        app.show_lint_window = false;
+        app.lint_snapshot = snapshot;
+        app.show_lint_window = show;
+        // 给一块画布,否则窗口会被裁没.
         let input = |t: f64| egui::RawInput {
             time: Some(t),
             screen_rect: Some(egui::Rect::from_min_size(
@@ -802,10 +765,109 @@ mod lint_window_tests {
         };
         let _ = ctx.run_ui(input(1.0), |ui| render_lint_window(&mut app, ui.ctx()));
         let out = ctx.run_ui(input(1.1), |ui| render_lint_window(&mut app, ui.ctx()));
+        // 窗口的 id 不自己拼.`Window::new(title)` 内部的 `Area::new(Id::new(title.text()))`
+        // 看着像 `Id::new("检查 schema")`,实际不是 —— `Atoms::text()` 返回的是
+        // `Option<&str>`,id 其实是 `Id::new(Some("检查 schema"))`.拼成前者查出来
+        // 恒是 `None`(实测过).`layer_id_at` 是公开 API,而且问的正是这里要问的那句话:
+        // "屏幕正中这一块归哪个窗口".
+        let center = egui::pos2(600.0, 450.0); // 上面那块 1200×900 画布的正中
+        let rect = ctx
+            .layer_id_at(center)
+            .and_then(|l| ctx.memory(|m| m.area_rect(l.id)));
+        (rendered_texts(&out.shapes), rect)
+    }
+
+    /// 报告短的时候窗口跟着内容收缩,别留一大片空白.
+    ///
+    /// 真机验收的截图上看到的:窗口高 460 点,配一份两行的报告,底下空出四分之三
+    /// —— 看着像"内容还没加载出来".
+    ///
+    /// **报告至少要有一条**,不能拿"零问题"那份来测:那条路在 `errors.is_empty() &&
+    /// warnings.is_empty()` 处就 `return` 了,压根不经过 ScrollArea,而撑高的正是
+    /// ScrollArea.实测过 —— 用零问题那份测,改不改都是 90 点,是条假绿.
+    ///
+    /// 两条断言各管一件事:**短报告比长报告矮**(高度真的跟着内容走,而不是换个固定值),
+    /// 以及**短报告明显小于原来那个 460**(只是"变了"还不够,得变到位).
+    #[test]
+    fn a_short_report_does_not_leave_a_tall_empty_window() {
+        let report = |errors: usize, warnings: usize| {
+            Some((
+                "s.toml".to_string(),
+                Some(crate::cli::LintReport {
+                    errors: (0..errors).map(|i| format!("错误{i}")).collect(),
+                    warnings: (0..warnings).map(|i| format!("警告{i}")).collect(),
+                }),
+            ))
+        };
+
+        // 与真机上那张图同形:1 项错误 + 1 项警告.
+        let (_, short) = paint_report(report(1, 1), true);
+        // 30 条警告:内容比上限高,用来验"高度确实跟着内容走",而不是换个固定值.
+        let (_, long) = paint_report(report(0, 30), true);
+        let short = short
+            .expect("屏幕正中探不到窗口 —— 窗口是不是不再居中锚定了?")
+            .height();
+        let long = long
+            .expect("屏幕正中探不到窗口 —— 窗口是不是不再居中锚定了?")
+            .height();
+
         assert!(
-            rendered_texts(&out.shapes).is_empty(),
-            "窗口关掉了还在画:{:?}",
-            rendered_texts(&out.shapes)
+            short < 200.0,
+            "报告只有两行,窗口却高 {short} 点 —— 底下全是空白(原来高 460 点)"
         );
+        assert!(
+            short < long,
+            "窗口高度没跟着内容走:两行报告 {short} 点,30 条警告 {long} 点"
+        );
+    }
+
+    /// 窗口真的把报告画出来 —— 四条路各画各的文案.
+    ///
+    /// 光测 `open_lint_window` 只证明**数据填对了**,证明不了它接到了渲染路径上:
+    /// `main_loop` 里那句 `if self.show_lint_window { ... }` 漏掉的话,数据再对,
+    /// 屏幕上也是什么都没有.
+    #[test]
+    fn the_window_paints_what_the_report_says() {
+        use crate::app::test_support::shows;
+
+        let texts = paint_report(
+            Some((
+                "s.toml".into(),
+                Some(crate::cli::LintReport {
+                    errors: vec!["错误甲".into()],
+                    warnings: vec!["警告乙".into()],
+                }),
+            )),
+            true,
+        )
+        .0;
+        assert!(shows(&texts, "s.toml"), "没显示查的是哪个文件:{texts:?}");
+        assert!(shows(&texts, "错误甲"), "错误没画出来:{texts:?}");
+        assert!(shows(&texts, "警告乙"), "警告没画出来:{texts:?}");
+
+        let clean = paint_report(
+            Some(("s.toml".into(), Some(crate::cli::LintReport::default()))),
+            true,
+        )
+        .0;
+        assert!(shows(&clean, "没有发现问题"), "{clean:?}");
+
+        // 没得查 ≠ 没问题:内置 schema 那条路不能显示成"通过".
+        let none = paint_report(Some(("内置 schema(没有源文件)".into(), None)), true).0;
+        assert!(shows(&none, "没有可检查的东西"), "{none:?}");
+        assert!(
+            !shows(&none, "没有发现问题"),
+            "没得查被显示成「没问题」了:{none:?}"
+        );
+
+        // 关掉之后一帧都不画.**两个坑都要绕开**:快照要留着(否则走的是"没有快照"
+        // 那道守卫).做成 `paint_report` 之后"跑两帧"由它统一保证 —— 一帧就断言的话
+        // 这条平凡成立(踩过,去掉守卫测试照样是绿的).
+        let off = paint_report(
+            Some(("s.toml".into(), Some(crate::cli::LintReport::default()))),
+            false,
+        )
+        .0;
+        assert!(off.is_empty(), "窗口关掉了还在画:{off:?}");
     }
 }
