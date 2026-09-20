@@ -569,6 +569,22 @@ alpha = true
 description = "alpha = true → 取色器带透明度滑块,落盘写成 #RRGGBBAA."
 text_width = 100.0
 
+# ---- 2.18 paths.export_file :path 控件 + save_file + 扩展名过滤 ---------------
+# 演示 type = "path":文本框 + 右侧「选择文件…」按钮(开系统原生对话框).
+#   * path_kind   :"file"(默认)/ "directory" / "save_file"
+#   * path_filter :文件对话框的扩展名过滤,逗号分隔;目录选择器忽略它
+# 落盘原样保留用户写的内容 —— 不展开 ~、不转绝对路径,与 TOML 的
+# "schema-managed 范围外不动"同一条原则.
+[[configs]]
+key = "paths.export_file"
+label = "导出文件"
+type = "path"
+default = "~/Documents/configen-export.json"
+path_kind = "save_file"       # 允许选一个还不存在的文件
+path_filter = "json,toml"     # 对话框里只列这两种
+description = "path_kind=save_file 允许选不存在的文件;path_filter 限定可选扩展名."
+text_width = 480.0
+
 # =============================================================================
 # 3. 顶层 groups[]
 # =============================================================================
@@ -659,13 +675,14 @@ type = "boolean"
 default = true
 emphasis = "strong"
 
-# network.tls.cert_path:text_width 演示 group 内部 item 也能设文本框宽度.
+# network.tls.cert_path:演示 group 内部 item 也能用 path 控件(默认 path_kind=file).
 [[groups.items]]
 key = "network.tls.cert_path"
 label = "证书路径"
-type = "string"
+type = "path"
 default = "~/.config/configen/cert.pem"
 text_width = 480.0
+description = "不写 path_kind 就是选文件;旁边的「选择文件…」开系统对话框."
 
 # network.tls.verify:无样式字段,展示 group.items 可以混合"有样式"与"无样式".
 [[groups.items]]

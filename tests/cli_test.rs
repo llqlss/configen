@@ -373,3 +373,67 @@ fn lint_reports_invalid_color_default_as_error() {
         r.errors
     );
 }
+
+/// 未知的 path_kind 会静默回退 `file` —— 作者写 `"directoryr"` 时应该被告知,
+/// 而不是打开对话框才发现选的是文件.
+#[test]
+fn lint_reports_unknown_path_kind() {
+    let r = lint(
+        r#"{"configs":[{"key":"p","label":"P","type":"path","default":"","path_kind":"directoryr"}]}"#,
+    );
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert!(
+        r.warnings.iter().any(|w| w.contains("path_kind")),
+        "{:?}",
+        r.warnings
+    );
+}
+
+/// 对照组:合法的 path_kind 与 path_filter 组合不该被误报.
+#[test]
+fn lint_does_not_flag_valid_path_kinds() {
+    let file = lint(
+        r#"{"configs":[{"key":"p","label":"P","type":"path","default":"","path_kind":"file","path_filter":"json,toml"}]}"#,
+    );
+    assert!(file.errors.is_empty(), "{:?}", file.errors);
+    assert!(
+        !file.warnings.iter().any(|w| w.contains("path_")),
+        "合法 path 用法被误报:{:?}",
+        file.warnings
+    );
+
+    let dir = lint(
+        r#"{"configs":[{"key":"p","label":"P","type":"path","default":"","path_kind":"directory"}]}"#,
+    );
+    assert!(
+        !dir.warnings.iter().any(|w| w.contains("path_")),
+        "{:?}",
+        dir.warnings
+    );
+}
+
+/// 目录选择器上的 path_filter 不会生效 —— 目录对话框没有扩展名过滤.
+#[test]
+fn lint_reports_path_filter_on_directory() {
+    let r = lint(
+        r#"{"configs":[{"key":"p","label":"P","type":"path","default":"","path_kind":"directory","path_filter":"json"}]}"#,
+    );
+    assert!(
+        r.warnings.iter().any(|w| w.contains("path_filter")),
+        "{:?}",
+        r.warnings
+    );
+}
+
+/// path_kind 写在非 path 类型上等于没写.
+#[test]
+fn lint_reports_path_kind_on_non_path_item() {
+    let r = lint(
+        r#"{"configs":[{"key":"a","label":"A","type":"string","default":"","path_kind":"file"}]}"#,
+    );
+    assert!(
+        r.warnings.iter().any(|w| w.contains("path_kind")),
+        "{:?}",
+        r.warnings
+    );
+}

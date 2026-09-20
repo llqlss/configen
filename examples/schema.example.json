@@ -289,6 +289,16 @@
       "alpha": true,
       "description": "alpha = true → 取色器带透明度滑块,落盘写成 #RRGGBBAA.",
       "text_width": 100.0
+    },
+    {
+      "key": "paths.export_file",
+      "label": "导出文件",
+      "type": "path",
+      "default": "~/Documents/configen-export.json",
+      "path_kind": "save_file",
+      "path_filter": "json,toml",
+      "description": "path_kind=save_file 允许选不存在的文件;path_filter 限定可选扩展名.",
+      "text_width": 480.0
     }
   ],
   "groups": [
@@ -340,9 +350,10 @@
         {
           "key": "network.tls.cert_path",
           "label": "证书路径",
-          "type": "string",
+          "type": "path",
           "default": "~/.config/configen/cert.pem",
-          "text_width": 480.0
+          "text_width": 480.0,
+          "description": "不写 path_kind 就是选文件;旁边的「选择文件…」开系统对话框."
         },
         {
           "key": "network.tls.verify",

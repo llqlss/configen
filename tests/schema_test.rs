@@ -7,7 +7,7 @@ fn default_schema_is_valid() {
     // 新样式字段(prefix/suffix color/size、description color/size、
     // divider_style/color/width、actions_align、accented preset).
     let s = default_schema();
-    assert_eq!(s.configs.len(), 18);
+    assert_eq!(s.configs.len(), 19);
     for item in &s.configs {
         assert!(validate_item(item).is_ok(), "项 {:?} 校验失败", item.key);
     }
@@ -189,6 +189,8 @@ fn reject_number_with_string_default() {
         pattern: None,
         choices_style: None,
         alpha: None,
+        path_kind: None,
+        path_filter: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -251,6 +253,8 @@ fn accept_number_finite() {
         pattern: None,
         choices_style: None,
         alpha: None,
+        path_kind: None,
+        path_filter: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -434,6 +438,8 @@ fn empty_key_returns_empty_key_error() {
         pattern: None,
         choices_style: None,
         alpha: None,
+        path_kind: None,
+        path_filter: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -497,6 +503,8 @@ fn type_mismatch_returns_error() {
         pattern: None,
         choices_style: None,
         alpha: None,
+        path_kind: None,
+        path_filter: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -563,6 +571,8 @@ fn string_enum_missing_options_errors() {
         pattern: None,
         choices_style: None,
         alpha: None,
+        path_kind: None,
+        path_filter: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -629,6 +639,8 @@ fn string_enum_duplicate_options_errors() {
         pattern: None,
         choices_style: None,
         alpha: None,
+        path_kind: None,
+        path_filter: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -692,6 +704,8 @@ fn string_enum_default_not_in_options_errors() {
         pattern: None,
         choices_style: None,
         alpha: None,
+        path_kind: None,
+        path_filter: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -941,6 +955,8 @@ fn boolean_default_false_is_distinct_from_missing() {
         pattern: None,
         choices_style: None,
         alpha: None,
+        path_kind: None,
+        path_filter: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -4351,4 +4367,86 @@ fn color_item_survives_schema_roundtrip() {
     let back: ConfigItem = serde_json::from_str(&json).expect("deserialize");
     assert!(back.color_alpha_enabled());
     assert_eq!(back.r#type, ConfigType::Color);
+}
+
+// =============================================================================
+// type: "path" 控件
+// =============================================================================
+
+#[test]
+fn path_kind_defaults_to_file() {
+    let item = ConfigItem::new("p", "P", ConfigType::Path, serde_json::json!(""));
+    assert_eq!(item.path_kind_value(), configen::schema::PathKind::File);
+}
+
+#[test]
+fn path_kind_accepts_documented_spellings_and_aliases() {
+    use configen::schema::PathKind;
+    for (raw, want) in [
+        ("file", PathKind::File),
+        ("FILE", PathKind::File),
+        ("directory", PathKind::Directory),
+        ("dir", PathKind::Directory),
+        ("folder", PathKind::Directory),
+        ("save_file", PathKind::SaveFile),
+        ("save", PathKind::SaveFile),
+        // 非法值静默回退 file,而不是丢字段 —— 与其它 *_kind 的宽容策略一致.
+        ("nonsense", PathKind::File),
+    ] {
+        let item =
+            ConfigItem::new("p", "P", ConfigType::Path, serde_json::json!("")).with_path_kind(raw);
+        assert_eq!(item.path_kind_value(), want, "path_kind={raw:?}");
+    }
+}
+
+#[test]
+fn path_filter_splits_trims_and_strips_dots() {
+    let item = ConfigItem::new("p", "P", ConfigType::Path, serde_json::json!(""))
+        .with_path_filter(" .json , toml,, .PNG ");
+    assert_eq!(item.path_filter_exts(), vec!["json", "toml", "png"]);
+}
+
+#[test]
+fn path_filter_empty_yields_no_extensions() {
+    let bare = ConfigItem::new("p", "P", ConfigType::Path, serde_json::json!(""));
+    assert!(bare.path_filter_exts().is_empty());
+    assert!(bare.with_path_filter("  ").path_filter_exts().is_empty());
+}
+
+#[test]
+fn path_default_must_be_a_string() {
+    let ok = ConfigItem::new("p", "P", ConfigType::Path, serde_json::json!("~/a.json"));
+    assert!(validate_item(&ok).is_ok());
+
+    // 空串也是合法路径:field 的"有没有填"由 pattern/action 去管,不是 schema 的职责.
+    assert!(
+        validate_item(&ConfigItem::new(
+            "p",
+            "P",
+            ConfigType::Path,
+            serde_json::json!("")
+        ))
+        .is_ok()
+    );
+
+    let bad = ConfigItem::new("p", "P", ConfigType::Path, serde_json::json!(42));
+    assert!(matches!(
+        validate_item(&bad),
+        Err(ValidationError::TypeMismatch { .. })
+    ));
+}
+
+#[test]
+fn path_item_survives_schema_roundtrip() {
+    let item = ConfigItem::new("p", "P", ConfigType::Path, serde_json::json!("~/a.json"))
+        .with_path_kind("directory")
+        .with_path_filter("json,toml");
+    let json = serde_json::to_string(&item).expect("serialize");
+    let back: ConfigItem = serde_json::from_str(&json).expect("deserialize");
+    assert_eq!(back.r#type, ConfigType::Path);
+    assert_eq!(
+        back.path_kind_value(),
+        configen::schema::PathKind::Directory
+    );
+    assert_eq!(back.path_filter_exts(), vec!["json", "toml"]);
 }

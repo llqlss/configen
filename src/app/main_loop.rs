@@ -135,6 +135,9 @@ impl eframe::App for ConfigApp {
 
         self.poll_action_clicks(ui.ctx());
         self.poll_action_confirms(ui.ctx());
+        // 必须在下面的 flush_if_dirty 之前:用户刚选中的路径要跟这一帧的
+        // 其它改动一起落盘,而不是等到下一次触发.
+        self.poll_path_picks(ui.ctx());
         notifications::drain_post_save_summaries(self);
         if let Some(s) = self.active_or_legacy_session_mut() {
             s.flush_if_dirty();

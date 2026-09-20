@@ -38,6 +38,12 @@ pub const ACTION_CLICK_KEY: &str = "configen_action_clicks";
 /// 同样的 (item_key, action_idx) 格式,但走"先弹确认框,确认后才执行"路径.
 pub const ACTION_CONFIRM_KEY: &str = "configen_action_confirms";
 
+/// `type: "path"` 的「浏览…」按钮被点击时写入的待处理队列,元素是配置项 key.
+///
+/// 对话框种类(`file` / `directory` / `save_file`)与扩展名过滤由 app 层从 schema
+/// 反查,队列里不重复编码这份信息 —— 少了它就不会出现"队列里的种类与 schema 不一致".
+pub const PATH_PICK_KEY: &str = "configen_path_picks";
+
 // ============================================================================
 // 渲染入口
 // ============================================================================
@@ -360,6 +366,7 @@ fn render_item_body(
         ConfigType::Color => {
             render_color(ui, state, undo_stack, item, label_color_fallback, Some(v))
         }
+        ConfigType::Path => render_path(ui, state, undo_stack, item, label_color_fallback, Some(v)),
     }
 
     if !actions_align_left {
@@ -1472,6 +1479,112 @@ fn render_color(
             &item.key,
             Value::String(format_color_hex(rgba, alpha)),
         );
+    }
+}
+
+/// `type: "path"` 的渲染:文本框 + 右侧「浏览…」按钮.
+///
+/// 按钮**不在这里**开原生对话框:`render_item` 拿不到 app 层(没有 session),
+/// 而且 rfd 的对话框是阻塞的.这里只把 item key 塞进 [`PATH_PICK_KEY`] 队列,
+/// 由 `ConfigApp::poll_path_picks` 取走并弹窗 —— 与 action 按钮同一套机制.
+fn render_path(
+    ui: &mut Ui,
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    item: &ConfigItem,
+    label_color_fallback: Option<egui::Color32>,
+    view: Option<&crate::schema::ItemResolvedView>,
+) {
+    let mut s = state
+        .get(&item.key)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let prev = s.clone();
+    labelled_with_key(ui, item, label_color_fallback, view);
+
+    let kind = item.path_kind_value();
+    let hint_text = item.placeholder.as_deref().map(str::to_string);
+
+    let resp = ui
+        .horizontal(|ui| {
+            // 文本框宽度必须**显式扣掉按钮**再给:TextEdit 的 desired_width 只受
+            // `available_width` 截断,不会为后面还没排的按钮留位置 —— 填满整行后
+            // 按钮会被排到行外(而不是换行),用户根本点不到.
+            //
+            // 试过先用 `with_layout(right_to_left)` 把按钮推到行尾:子布局的
+            // min_rect 落在行尾,父游标随之跳到行尾之后,文本框反而被挤成 0 宽.
+            let btn_w = BROWSE_BUTTON_WIDTH;
+            let tw = match item.text_width {
+                Some(w) => w,
+                None => path_text_width(ui.available_width(), btn_w, ui.spacing().item_spacing.x),
+            };
+            let mut te = TextEdit::singleline(&mut s).desired_width(tw);
+            if let Some(h) = hint_text {
+                te = te.hint_text(h);
+            }
+            let text_resp = ui.add(te);
+            // 定宽按钮:各行按钮左右边界对齐,也省掉一次字体测量去猜宽度.
+            let btn = egui::Button::new(kind.button_label());
+            if ui
+                .add_sized([btn_w, ui.spacing().interact_size.y], btn)
+                .clicked()
+            {
+                push_path_pick(ui, &item.key);
+            }
+            text_resp
+        })
+        .inner;
+
+    if s != prev {
+        state.set_with_undo(undo_stack, &item.key, Value::String(s));
+    }
+    attach_reset_menu(&resp, state, undo_stack, item);
+}
+
+/// 「选择文件…」/「选择目录…」按钮的固定宽度(像素).
+///
+/// 定宽而不是按文字测量:`add_sized` 让各行按钮左右边界对齐,也省掉一次字体测量.
+/// 96px 能容纳最长的「选择文件…」再留一点边距.
+const BROWSE_BUTTON_WIDTH: f32 = 96.0;
+
+/// 路径控件里文本框该占多宽.
+///
+/// 必须从行宽里**扣掉按钮** —— TextEdit 的 `desired_width` 只受 `available_width`
+/// 截断,不会为后面还没排的按钮留位置.填满整行后按钮会被排到 max_rect 之外
+/// (egui 不换行,只是画在行外),用户根本点不到.
+///
+/// 下限 80px:窄窗口里宁可让整行溢出(用户能拉宽窗口),也不要把文本框压成一条线.
+fn path_text_width(available: f32, button_w: f32, item_spacing: f32) -> f32 {
+    (available - button_w - item_spacing).max(80.0)
+}
+
+/// 把一个配置项 key 追加进 [`PATH_PICK_KEY`] 队列.
+fn push_path_pick(ui: &Ui, item_key: &str) {
+    let id = egui::Id::new(PATH_PICK_KEY);
+    let mut pending: Vec<String> = ui.ctx().memory(|m| m.data.get_temp(id).unwrap_or_default());
+    pending.push(item_key.to_string());
+    ui.ctx().memory_mut(|m| {
+        m.data.insert_temp(id, pending);
+    });
+}
+
+#[cfg(test)]
+mod path_width_tests {
+    use super::{BROWSE_BUTTON_WIDTH, path_text_width};
+
+    #[test]
+    fn text_width_leaves_room_for_the_button() {
+        // 1000px 行宽 - 96px 按钮 - 8px 间距.
+        assert_eq!(path_text_width(1000.0, BROWSE_BUTTON_WIDTH, 8.0), 896.0);
+    }
+
+    #[test]
+    fn text_width_never_collapses_in_a_narrow_row() {
+        // 窗口被拖得很窄时,宁可整行溢出,也不要把文本框压成 0 宽.
+        assert_eq!(path_text_width(120.0, BROWSE_BUTTON_WIDTH, 8.0), 80.0);
+        assert_eq!(path_text_width(0.0, BROWSE_BUTTON_WIDTH, 8.0), 80.0);
+        assert_eq!(path_text_width(-50.0, BROWSE_BUTTON_WIDTH, 8.0), 80.0);
     }
 }
 

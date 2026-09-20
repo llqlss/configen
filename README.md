@@ -129,6 +129,8 @@ configen --validate my-schema.json || exit 1
 - **写错的正则**(`pattern`)—— 该配置项被丢弃.
 - **group 顶层用了只对字段生效的字段** —— serde 静默忽略,写了等于没写.
 - **`alpha` 写在非 `color` 类型上** —— 只有 `color` 的渲染路径会读它,其余类型上写了等于没写.
+- **`path_kind` / `path_filter` 写在非 `path` 类型上,或 `path_kind` 是无法识别的值** ——
+  前者写了等于没写,后者会静默回退 `file`;`path_filter` 用在目录选择器上同样不生效.
 - **actions 条目被丢弃**(空 label / 空命令)—— 按钮照常渲染,但永远不跑.
 - **越界的 `window` / `repaint_interval_ms`** —— 会被静默回退默认.
 
@@ -605,6 +607,7 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 | `number` | finite number | DragValue | 不接受 NaN / Infinity |
 | `string` | string | TextEdit | 可配置宽度和多行行数 |
 | `color` | string | 色块按钮 + hex 输入框 | 必须是可解析的颜色(见下) |
+| `path` | string | 文本框 + 「选择…」按钮 | 无(任何字符串都是合法路径) |
 
 单个配置项的字段类型/范围/enum 等非法 → 丢弃该项,其他合法项继续加载.
 但点号路径层面的冲突(完整路径重复、叶子与对象冲突、空路径段)会直接判整个 schema 非法,回退内置默认并弹告警;详见上文「路径冲突校验」.
@@ -655,6 +658,37 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 > 拆成两个字段比放在一个 8 位 hex 里更稳妥。
 
 `alpha` 写在非 `color` 类型上不会生效,`--validate` 会告警。
+
+### 路径控件 (`type: "path"`)
+
+文本框 + 右侧「选择文件…」/「选择目录…」按钮,后者打开系统原生对话框:
+
+```json
+{
+  "key": "network.tls.cert_path",
+  "label": "证书路径",
+  "type": "path",
+  "default": "~/.config/configen/cert.pem"
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `path_kind` | `"file"`(默认,选一个已存在的文件)/ `"directory"`(选目录)/ `"save_file"`(选保存位置,允许不存在,带覆盖确认) |
+| `path_filter` | 文件对话框的扩展名过滤,逗号分隔(如 `"json,toml"`);目录选择器忽略它 |
+
+两个字段的别名:`path_kind` 还接受 `dir` / `folder`(`directory`)与 `save`(`save_file`),
+大小写不敏感。写到无法识别的值会静默回退 `file`,`--validate` 会告警。
+
+**落盘值原样保留你写的内容** —— 不展开 `~`、不转绝对路径。对话框选中的路径则是系统给出的
+绝对路径,直接写入。这条与 TOML 的「schema-managed 范围外不动」是同一条原则:
+工具不该擅自改写用户没碰过的字段。
+
+`type: "path"` 不校验路径是否存在 —— 「必填」「必须存在」这类约束用 `pattern`
+或 action 的 `file_exists` 条件表达,不是 schema 的职责。
+
+> 对话框在 UI 线程上**阻塞**执行(与「打开输出文件」同一个机制)。
+> 如果连续点多个「选择…」,对话框会依次弹出。
 
 ### 字号和颜色
 

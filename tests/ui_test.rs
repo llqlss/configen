@@ -525,6 +525,8 @@ fn text_width_negative_is_rejected() {
         pattern: None,
         choices_style: None,
         alpha: None,
+        path_kind: None,
+        path_filter: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -641,6 +643,8 @@ fn multiline_rows_implicitly_enables_multiline() {
         pattern: None,
         choices_style: None,
         alpha: None,
+        path_kind: None,
+        path_filter: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -709,6 +713,8 @@ fn multiline_rows_none_means_singleline() {
         pattern: None,
         choices_style: None,
         alpha: None,
+        path_kind: None,
+        path_filter: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -2962,4 +2968,116 @@ fn render_color_with_alpha_keeps_eight_digit_value_untouched() {
     let (state, _ctx) = render_item_twice(&item);
     assert!(!state.is_dirty(), "alpha 开启时 8 位值是稳定态,不该被改写");
     assert_eq!(state.get("accent"), Some(&json!("#4A90E280")));
+}
+
+// =============================================================================
+// type: "path" 控件
+// =============================================================================
+
+fn make_path_item(kind: Option<&str>) -> configen::schema::ConfigItem {
+    let item = ConfigItem::new(
+        "cert_path",
+        "证书路径",
+        ConfigType::Path,
+        json!("~/.config/configen/cert.pem"),
+    );
+    match kind {
+        Some(k) => item.with_path_kind(k),
+        None => item,
+    }
+}
+
+#[test]
+fn render_path_does_not_dirty_state_or_enqueue_on_pure_display() {
+    let item = make_path_item(None);
+    let (state, ctx) = render_item_twice(&item);
+    assert!(!state.is_dirty(), "只渲染不改值,不该把 state 标脏");
+    assert_eq!(
+        state.get("cert_path"),
+        Some(&json!("~/.config/configen/cert.pem")),
+        "路径必须原样保留,不展开 ~、不转绝对路径"
+    );
+    let pending: Option<Vec<String>> =
+        ctx.memory(|m| m.data.get_temp(egui::Id::new(configen::ui::PATH_PICK_KEY)));
+    assert!(
+        pending.unwrap_or_default().is_empty(),
+        "没有点击就不该有待处理的选择请求 —— 否则每帧都会弹一个原生对话框"
+    );
+}
+
+#[test]
+fn render_path_for_each_kind_does_not_panic() {
+    for kind in [
+        None,
+        Some("file"),
+        Some("directory"),
+        Some("save_file"),
+        Some("bogus"),
+    ] {
+        let item = make_path_item(kind);
+        let (state, _ctx) = render_item_twice(&item);
+        assert!(!state.is_dirty(), "kind={kind:?} 渲染后不该标脏");
+    }
+}
+
+/// 找出画布上包含 `needle` 的文字块,返回它的 [左边界, 右边界]。
+fn text_span(out: &egui::FullOutput, needle: &str) -> Option<(f32, f32)> {
+    fn walk(shape: &egui::Shape, needle: &str, found: &mut Option<(f32, f32)>) {
+        match shape {
+            egui::Shape::Text(t) => {
+                if t.galley.text().contains(needle) {
+                    *found = Some((t.pos.x, t.pos.x + t.galley.size().x));
+                }
+            }
+            egui::Shape::Vec(v) => {
+                for s in v {
+                    walk(s, needle, found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut found = None;
+    for cs in &out.shapes {
+        walk(&cs.shape, needle, &mut found);
+    }
+    found
+}
+
+/// 「选择…」按钮与路径文本框必须都真的画在行内,且互不重叠。
+///
+/// 这条锁的是一个实际踩过的坑:TextEdit 的 `desired_width` 只受 `available_width`
+/// 截断,不会为后面还没排的按钮留位置。若先排文本再排按钮,按钮会被推到 `max_rect`
+/// 之外;若先把按钮用 `right_to_left` 推到行尾,父游标随之跳到行尾之后,反过来把
+/// **文本框**挤出可视区域。两种都是"不报错、但用户点不到 / 看不见"。
+#[test]
+fn render_path_keeps_button_and_text_field_inside_the_row() {
+    let item = make_path_item(None);
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+
+    let ctx = egui::Context::default();
+    let mut row_right = 0.0f32;
+    let out = ctx.run_ui(Default::default(), |ui| {
+        row_right = ui.available_rect_before_wrap().right();
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+    });
+
+    let (btn_l, btn_r) =
+        text_span(&out, "选择文件").expect("按钮文字必须出现在画布上(否则按钮根本没画出来)");
+    let (txt_l, txt_r) =
+        text_span(&out, "cert.pem").expect("路径文本必须出现在画布上(否则文本框被挤没了)");
+
+    assert!(
+        btn_r <= row_right + 0.5,
+        "按钮右边界 {btn_r} 超出行右边界 {row_right} —— 按钮被挤出可视区域"
+    );
+    assert!(
+        txt_l >= 0.0 && txt_r <= row_right + 0.5,
+        "路径文本 [{txt_l}, {txt_r}] 超出行右边界 {row_right} —— 文本框被挤出可视区域"
+    );
+    assert!(
+        txt_r <= btn_l,
+        "路径文本右边界 {txt_r} 压到按钮({btn_l} 起)—— 两者重叠"
+    );
 }

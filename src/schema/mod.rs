@@ -140,6 +140,9 @@ pub enum ConfigType {
     /// 颜色值.`default` 是颜色字符串(hex 或颜色名),落盘为规范化后的 `#RRGGBB`.
     /// 设 `alpha = true` 后落盘为 `#RRGGBBAA`.
     Color,
+    /// 文件 / 目录路径.`default` 是字符串,落盘原样保留(不展开 `~`、不转绝对路径).
+    /// `path_kind` 决定「浏览…」按钮打开哪种原生对话框.
+    Path,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -341,6 +344,15 @@ pub struct ConfigItem {
     /// schema 会写出两种形状的值,下游解析要同时兼容.
     #[serde(default)]
     pub alpha: Option<bool>,
+    /// `type: "path"` 专用:「浏览…」按钮打开哪种原生对话框.
+    /// `"file"`(默认)/ `"directory"` / `"save_file"`.
+    /// 非法值静默回退 `file`,由 `--validate` 报出来.
+    #[serde(default)]
+    pub path_kind: Option<String>,
+    /// `type: "path"` 专用:文件对话框的扩展名过滤,逗号分隔(如 `"json,toml"`).
+    /// 仅对 `file` / `save_file` 有意义;目录对话框忽略.
+    #[serde(default)]
+    pub path_filter: Option<String>,
     #[serde(default)]
     pub multiline_label: bool,
 
@@ -1332,6 +1344,17 @@ pub fn default_schema() -> ConfigSchema {
             .with_alpha(true)
             .with_description("alpha = true → 取色器带透明度滑块,落盘写成 #RRGGBBAA.")
             .with_text_width(100.0),
+            // 演示 path 控件:save_file 类型 + 扩展名过滤.
+            ConfigItem::new(
+                "paths.export_file",
+                "导出文件",
+                ConfigType::Path,
+                serde_json::json!("~/Documents/configen-export.json"),
+            )
+            .with_path_kind("save_file")
+            .with_path_filter("json,toml")
+            .with_description("path_kind=save_file 允许选不存在的文件;path_filter 限定可选扩展名.")
+            .with_text_width(480.0),
         ],
             groups: Some(vec![
                 ConfigGroup::new(
@@ -1377,10 +1400,11 @@ pub fn default_schema() -> ConfigSchema {
                         ConfigItem::new(
                             "network.tls.cert_path",
                             "证书路径",
-                            ConfigType::String,
+                            ConfigType::Path,
                             serde_json::json!("~/.config/configen/cert.pem"),
                         )
-                        .with_text_width(480.0),
+                        .with_text_width(480.0)
+                        .with_description("不写 path_kind 就是选文件;旁边的「选择文件…」开系统对话框."),
                         ConfigItem::new(
                             "network.tls.verify",
                             "校验证书",

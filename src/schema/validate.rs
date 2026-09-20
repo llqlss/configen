@@ -231,7 +231,11 @@ pub fn validate_item(item: &ConfigItem) -> Result<(), ValidationError> {
             }
             Ok(())
         }
-        ConfigType::Boolean | ConfigType::Number | ConfigType::Integer | ConfigType::String => {
+        ConfigType::Boolean
+        | ConfigType::Number
+        | ConfigType::Integer
+        | ConfigType::String
+        | ConfigType::Path => {
             if !matches_type(&item.default, item.r#type, item.options.as_deref()) {
                 return Err(ValidationError::TypeMismatch { ty: item.r#type });
             }
@@ -357,6 +361,9 @@ fn matches_type(value: &serde_json::Value, ty: ConfigType, options: Option<&[Str
         // color 的 default 是颜色字符串,必须真能解析出颜色 ——
         // 否则控件会静默显示成兜底色,用户以为 schema 生效了.
         (ConfigType::Color, String(s)) => crate::schema::format::parse_color_rgba(s).is_some(),
+        // path 对内容不做约束:任何字符串(含空串 / `~` 开头 / 相对路径)都是合法路径.
+        // 是否存在由 action 的 `file_exists` 条件去管,不是 schema 的职责.
+        (ConfigType::Path, String(_)) => true,
         _ => false,
     }
 }

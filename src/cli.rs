@@ -307,6 +307,43 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
         }
     }
 
+    // path_kind / path_filter 只被 `type: "path"` 读取;path_filter 还只对
+    // 文件对话框有意义(目录对话框没有扩展名过滤这回事).
+    for item in schema.all_items() {
+        if item.r#type != crate::schema::ConfigType::Path {
+            for (field, set) in [
+                ("path_kind", item.path_kind.is_some()),
+                ("path_filter", item.path_filter.is_some()),
+            ] {
+                if set {
+                    report.warnings.push(format!(
+                        "配置项 {:?} 写了 {field},但它只对 type: \"path\" 生效 —— 会被忽略",
+                        item.key
+                    ));
+                }
+            }
+            continue;
+        }
+        // 落到这里说明 type 就是 path.
+        if let Some(raw) = item.path_kind.as_deref()
+            && !raw.trim().eq_ignore_ascii_case("file")
+            && item.path_kind_value() == crate::schema::PathKind::File
+        {
+            report.warnings.push(format!(
+                "配置项 {:?} 的 path_kind = {raw:?} 不是已知值(file / directory / save_file)—— 已回退 file",
+                item.key
+            ));
+        }
+        if item.path_filter.is_some()
+            && item.path_kind_value() == crate::schema::PathKind::Directory
+        {
+            report.warnings.push(format!(
+                "配置项 {:?} 是目录选择器,path_filter 不生效",
+                item.key
+            ));
+        }
+    }
+
     report
 }
 
