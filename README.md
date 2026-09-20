@@ -135,7 +135,7 @@ configen --validate my-schema.json || exit 1
   只拼错一部分报 warning(退出码仍 0,文件其余部分照常校验);整份文件一个能识别的
   键都没有则报 error.`section_order` 是解析产物、不进入 schema 文本,写了同样会被点名.
 - **配置项 / 分组自己的键名拼错** —— `"lable"` / `"defualt"` 这种.这是最容易碰上的
-  一类(`ConfigItem` 六十个键,一份 schema 里要写好几遍),也比顶层键更难自查:那一项
+  一类(`ConfigItem` 61 个键,一份 schema 里要写好几遍),也比顶层键更难自查:那一项
   照常渲染,只是少了你写的东西.报出来的位置带着条目自己的 `key`,例如
   `configs[3] ("server_host").lable 不会被读取`;分组里的会带上两层下标
   (`groups[1].items[2] ("…")`).
@@ -156,16 +156,17 @@ configen --validate my-schema.json || exit 1
 - **`path_kind` / `path_filter` 写在既非 `path` 也非 `string_list` 的类型上** ——
   写了等于没写;`path_filter` 用在目录选择器上同样不生效.
 - **字符串枚举写了不认识的值** —— `preset` / `emphasis` / `align` / `actions_align` /
-  `width` / `divider_style` / `choices_style` / `number_widget` / `format` /
-  `path_kind` / `theme` / `spacing_scale` / `output.reload_policy` 共用一套
+  `width` / `divider_style` / `choices_style` / `number_widget` / `bool_widget` /
+  `format` / `path_kind` / `theme` / `spacing_scale` / `output.reload_policy` 共用一套
   「认不得就用缺省值」的解析器:界面照常打开,只是长得跟你想的不一样.`--validate`
   逐个报出来并列出合法值(分组自己也能写 `preset` / `width`,一并会报).两处写法值得
   单记:`theme` 逐字符比较(写 `"Dark"` 不算 `dark`,会按浅色走),`output.reload_policy`
   更是认不得就当 `none` —— 监听没生效,而你在界面上找不到任何痕迹.
 - **`monospace` 写在既非 `string` 也非 `string_list` 的类型上** —— 只有这两个类型会读它.
 - **`format` / `number_widget` 写在非 `number` / `integer` 的类型上,`choices_style` 写在
-  非 `string_enum` / `multi_enum` 的类型上** —— 前者只被数字/整数的渲染路径读,后者只被
-  两个枚举控件的渲染路径读.给 `string` 配 `"number_widget": "slider"` 之类是常见误解:
+  非 `string_enum` / `multi_enum` 的类型上,`bool_widget` 写在非 `boolean` 的类型上** ——
+  前者只被数字/整数的渲染路径读,后者只被两个枚举控件的渲染路径读,`bool_widget` 只被
+  布尔控件的渲染路径读.给 `string` 配 `"number_widget": "slider"` 之类是常见误解:
   界面照原样渲染,而作者以为生效了.
 - **actions 条目被丢弃**(空 label / 空命令)—— 按钮照常渲染,但永远不跑.
 - **越界的 `window` / `repaint_interval_ms`** —— 会被静默回退默认.`window` 的会逐字段
@@ -365,7 +366,7 @@ configen --validate ~/configen/manifest.toml || exit 1
 - 场景化示例(领域真实用例):
   - [`examples/schema.scenario-gallery.toml`](examples/schema.scenario-gallery.toml) — CLI 工具 + 本地开发服务器两个场景合并:server / tls / cache / logging 四组,`show_when` Single + Compound(All)
 - 视觉样式画廊(`preset` / `accent` / `emphasis` / `divider` / `hover` + `spacing_scale` / `motion` 顶层 token):
-  - [`examples/schema.style-gallery.toml`](examples/schema.style-gallery.toml) — 10 组共 50+ 字段,样式 token + 顶层 spacing_scale / motion 一站式
+  - [`examples/schema.style-gallery.toml`](examples/schema.style-gallery.toml) — 每组演示一个主题,样式 token + 顶层 spacing_scale / motion 一站式
 - Action 按钮画廊(单/多按钮 / `confirm` 二次确认 / `timeout` / `stop_on_error`):
   - [`examples/schema.actions-gallery.toml`](examples/schema.actions-gallery.toml) — 7 组共 11 个动作按钮参考
 - [`examples/manifest.example.toml`](examples/manifest.example.toml)
@@ -734,7 +735,7 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 
 | `type` | `default` 类型 | UI 控件 | 额外要求 |
 |---|---|---|---|
-| `boolean` | boolean | Checkbox | 无 |
+| `boolean` | boolean | Checkbox(可换成开关:`bool_widget: "switch"`) | 无 |
 | `string_enum` | string | ComboBox | `default` 必须在 `options` 中;设 `option_values` 后落盘值改为映射 scalar |
 | `integer` | integer | DragValue | 必须可表示为 i64 |
 | `number` | finite number | DragValue | 不接受 NaN / Infinity |

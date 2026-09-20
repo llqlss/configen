@@ -233,6 +233,18 @@ impl ConfigItem {
         }
     }
 
+    /// `bool_widget` 字段解析后的强类型. 未知 / 缺省 → [`BoolWidget::Checkbox`].
+    pub fn bool_widget_kind(&self) -> BoolWidget {
+        let Some(s) = self.bool_widget.as_deref() else {
+            return BoolWidget::Checkbox;
+        };
+        match s.trim().to_ascii_lowercase().as_str() {
+            "switch" | "toggle" => BoolWidget::Switch,
+            "checkbox" | "" => BoolWidget::Checkbox,
+            _ => BoolWidget::Checkbox,
+        }
+    }
+
     /// 返回 `description` 与 `pattern` 提示拼接后的完整辅助说明.
     /// 若两个都设置 → `<description>\n正则: <pattern>`;否则按情况拼接.
     ///
@@ -526,6 +538,26 @@ impl NumberWidget {
             Self::Drag => "drag",
             Self::Slider => "slider",
             Self::Stepper => "stepper",
+        }
+    }
+}
+
+/// 布尔字段在 UI 上的控件类型.见 [`ConfigItem::bool_widget_kind`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BoolWidget {
+    /// egui 的 Checkbox(默认).历史行为.
+    #[default]
+    Checkbox,
+    /// iOS 风格的滑动开关.
+    Switch,
+}
+
+impl BoolWidget {
+    /// 字符串表示 (小写),与 `bool_widget` 字段反序列化输入对齐.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Checkbox => "checkbox",
+            Self::Switch => "switch",
         }
     }
 }

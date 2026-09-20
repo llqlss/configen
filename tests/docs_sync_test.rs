@@ -589,3 +589,56 @@ fn markdown_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
         }
     }
 }
+
+/// 文档里说「`ConfigItem` N 个键」时,N 必须等于 `config_item_keys().len()`.
+///
+/// 这个数被写进了两处正文(README 的「`--validate` 会报什么」与 `cli_test.rs` 的注释),
+/// 而它每加一个 schema 字段就变一次 —— 加 `bool_widget` 那次就是 60 → 61,没有任何
+/// 东西会报出来.与 `preset_counts_in_user_docs_match_the_code` 同一个毛病、同一副药:
+/// **数不手抄,现算**.
+///
+/// 判据要求该行同时出现 `ConfigItem` 与 `N 个键`(阿拉伯数字),所以想写「六十个键」
+/// 这种中文数字就绕过了守卫 —— 那正是要拦的:换成阿拉伯数字,让守卫看得见.
+#[test]
+fn config_item_key_count_in_user_docs_matches_the_code() {
+    let total = configen::schema::config_item_keys().len();
+    let mut checked = 0;
+    for (name, text) in USER_DOCS {
+        for (i, line) in text.lines().enumerate() {
+            if !line.contains("ConfigItem") {
+                continue;
+            }
+            let Some(pos) = line.find("个键") else {
+                continue;
+            };
+            // `个键` 之前紧邻的数字(先跳过中间的空白:`61 个键` 这种写法很常见).
+            let n: String = line[..pos]
+                .chars()
+                .rev()
+                .skip_while(|c| c.is_whitespace())
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            assert!(
+                !n.is_empty(),
+                "{name}:{} 提到 `ConfigItem` 与「个键」却没给阿拉伯数字 —— \
+                 这条守卫看不见中文数字,请写成 `{total} 个键`:{}",
+                i + 1,
+                line.trim()
+            );
+            assert_eq!(
+                n.parse::<usize>().expect("上面已确认是数字"),
+                total,
+                "{name}:{} 写着「{n} 个键」,实际 `config_item_keys()` 有 {total} 个",
+                i + 1
+            );
+            checked += 1;
+        }
+    }
+    assert!(
+        checked > 0,
+        "一处都没扫到 —— 这句话被删了或者改了说法,守卫已失效"
+    );
+}

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use crate::io::ConfigenFormat;
 use crate::schema::{
-    ActionAlignKind, AlignKind, ChoicesStyle, ConfigItem, ConfigSchema, ConfigType,
+    ActionAlignKind, AlignKind, BoolWidget, ChoicesStyle, ConfigItem, ConfigSchema, ConfigType,
     DEFAULT_POST_SAVE_TIMEOUT_MS, DividerStyleKind, Emphasis, MANIFEST_VERSION,
     MAX_AUTO_SAVE_INTERVAL_MS, MAX_POST_SAVE_TIMEOUT_MS, Manifest, NumberFormat, NumberWidget,
     OutputConfig, OutputFormat, PathKind, PostSaveConfig, PresetKind, ReloadPolicy, SaveMode,
@@ -377,6 +377,14 @@ fn unknown_enum_value_warnings(
             absent: &["drag"],
             legal: &["drag", "slider", "stepper"],
             fallback: "按 drag 处理",
+        },
+        EnumRow {
+            name: "bool_widget",
+            raw: item.bool_widget.as_deref(),
+            fell_back: item.bool_widget_kind() == BoolWidget::Checkbox,
+            absent: &["checkbox"],
+            legal: &["checkbox", "switch"],
+            fallback: "按 checkbox 处理",
         },
         EnumRow {
             name: "format",
@@ -1061,6 +1069,13 @@ const TYPE_GATED_FIELDS: &[TypeGatedField] = &[
         |i| i.number_widget.is_some(),
         "number_widget",
         &[ConfigType::Number, ConfigType::Integer],
+    ),
+    // `bool_widget` 只被 `render_bool` 读。写在 string 上不报的话,作者会以为
+    // 拿到了一个开关,实际还是输入框。
+    (
+        |i| i.bool_widget.is_some(),
+        "bool_widget",
+        &[ConfigType::Boolean],
     ),
     // `choices_style` 只被 `render_enum`(string_enum)与 `render_multi_enum` 读。
     // 写在 number 上不报的话,作者会以为 `"radio"` 生效了,而拿到的是数字框。

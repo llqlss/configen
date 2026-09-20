@@ -5,6 +5,29 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`boolean` 字段可以渲染成开关(`bool_widget: "switch"`)**。此前布尔值只有
+  Checkbox 一种样子。开关把"开 / 关"表达成圆点在左还是在右,一列扫过去就能看出
+  哪些是开的 —— 一列 Checkbox 得逐行去数勾没勾。别名 `"toggle"`,缺省
+  `"checkbox"` 保持历史行为。
+
+  实现照搬 egui 官方 demo 的 `toggle_switch.rs`(那份 demo 的定位就是"教你写自己的
+  widget"),没有从 Checkbox 改色糊一个假的 —— 那样拿不到 `animate_bool_responsive`,
+  圆点会瞬移。
+
+  **一处对 demo 的偏离**:demo 里轨道与圆点都用 `visuals.bg_fill`。照抄到 configen
+  的主题上会得到"关状态圆点与轨道同色、只剩一圈描边"的空心圈(实测截图确认)——
+  因为 `bg_fill` 在两个状态下分别等于轨道色和 selection 色,而圆点需要的是与轨道
+  **不同**的颜色。改用 `fg_stroke.color`:关状态是控件文字色、开状态被
+  `interact_selectable` 换成 `selection.stroke`,浅色 / 深色主题四种组合都自带对比。
+
+  滑动时长走 `motion.transition_ms`(§11 那个字段),配色走主题 `selection` 色 ——
+  与已勾选的 Checkbox 同源,换主题时一起变。
+
+  写在非 `boolean` 的类型上、或值拼错(`"swtich"`)都会被 `--validate` 点名,
+  与 `number_widget` / `choices_style` 同一套门控。
+
 ## [0.16.0] - 2026-09-21
 
 > 本节新增 `--validate` 的 manifest 校验与配置项 / 分组键名点名、View 菜单的缩放

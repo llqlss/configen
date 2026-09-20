@@ -1,6 +1,6 @@
 use egui::{
-    Align, ComboBox, DragValue, Frame, Layout, Margin, Response, RichText, Stroke, TextEdit, Ui,
-    Vec2,
+    Align, ComboBox, DragValue, Frame, Layout, Margin, Response, RichText, Stroke, StrokeKind,
+    TextEdit, Ui, Vec2,
 };
 use serde_json::Value;
 
@@ -1313,6 +1313,62 @@ fn attach_reset_menu(
     });
 }
 
+/// 渲染 iOS 风格的滑动开关,供 `bool_widget = "switch"` 使用.
+///
+/// 结构照搬 egui 官方 demo 的 `toggle_switch.rs` —— 那份 demo 的定位就是
+/// "教你写自己的 widget",四步(定尺寸 → 分配 → 交互 → 绘制)一步不少.
+/// 不自己从 `Checkbox` 描边改色糊一个假的:那样拿不到 `animate_bool_responsive`,
+/// 圆点会瞬移.
+///
+/// 两处细节都来自 demo,漏掉任何一处都不会报错、只是长得不对:
+/// - `animate_bool_responsive(response.id, on)` 的 id 取自 response,同一帧里
+///   多个开关各滑各的;换成固定 id 会让所有开关一起动.
+/// - `interact_selectable(&resp, *on)` 的第二参把"开"映射到主题的 selection 色,
+///   于是换主题时开关与已勾选的 Checkbox 一起变色.
+///
+/// 禁用态不必在这里特判:`Ui::disable()` 已经把 painter 的全局不透明度乘过
+/// `disabled_alpha`,而这里画的正是那个 painter.
+fn render_switch_widget(ui: &mut Ui, on: &mut bool) -> egui::Response {
+    let desired_size = ui.spacing().interact_size.y * egui::vec2(2.0, 1.0);
+    let (rect, mut response) = ui.allocate_exact_size(desired_size, egui::Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *on, "")
+    });
+    if ui.is_rect_visible(rect) {
+        let how_on = ui.ctx().animate_bool_responsive(response.id, *on);
+        let visuals = ui.style().interact_selectable(&response, *on);
+        let rect = rect.expand(visuals.expansion);
+        let radius = 0.5 * rect.height();
+        ui.painter().rect(
+            rect,
+            radius,
+            visuals.bg_fill,
+            visuals.bg_stroke,
+            StrokeKind::Inside,
+        );
+        // 圆点取 `fg_stroke.color`,**不**跟轨道一样用 `bg_fill`。
+        //
+        // demo 里两处都写 `bg_fill`,在它自己的主题下没问题;照抄到这里就是两个坑:
+        // - 关状态:`bg_fill` 与轨道同为 `widgets.inactive.bg_fill`,圆点整个隐进轨道,
+        //   只剩 `fg_stroke` 描的那圈线 —— 看上去是个空心圈而不是一个开关(实测截到了)。
+        // - 开状态:`interact_selectable` 把 `bg_fill` 换成 selection 色,圆点同样同色。
+        //
+        // `fg_stroke.color` 在两个状态下都自带对比:关状态是控件文字色(浅色主题灰 60、
+        // 深色主题灰 140),开状态被 `interact_selectable` 换成 `selection.stroke`
+        // (浅色主题深蓝、深色主题浅蓝)—— 四种组合都不需要再挑色。
+        let knob_fill = visuals.fg_stroke.color;
+        let circle_x = egui::lerp((rect.left() + radius)..=(rect.right() - radius), how_on);
+        let center = egui::pos2(circle_x, rect.center().y);
+        ui.painter()
+            .circle(center, 0.75 * radius, knob_fill, Stroke::NONE);
+    }
+    response
+}
+
 fn render_bool(
     ui: &mut Ui,
     state: &mut AppState,
@@ -1325,10 +1381,16 @@ fn render_bool(
         .get(&item.key)
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    // label 在左,checkbox 在右,与其他类型保持一致
+    // label 在左,控件在右,与其他类型保持一致
     // (Checkbox widget 自带的 label 画在勾选框右侧,破坏布局对齐)
     labelled_with_key(ui, state, item, label_color_fallback, view);
-    let resp = ui.checkbox(&mut b, "");
+    let widget = view
+        .map(|v| v.bool_widget)
+        .unwrap_or_else(|| item.bool_widget_kind());
+    let resp = match widget {
+        crate::schema::BoolWidget::Checkbox => ui.checkbox(&mut b, ""),
+        crate::schema::BoolWidget::Switch => render_switch_widget(ui, &mut b),
+    };
     if resp.changed() {
         state.set_with_undo(undo_stack, &item.key, Value::Bool(b));
     }

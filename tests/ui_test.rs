@@ -4945,3 +4945,133 @@ fn date_field_shows_a_clickable_marker() {
         painted_texts(&out)
     );
 }
+
+// =============================================================================
+// bool_widget: "switch"(iOS 风格开关)
+// =============================================================================
+
+/// 开关本体没有文字,`text_rect` 定位不到,所以走「数圆」这条路:
+/// `render_switch_widget` 画的是轨道(圆角矩形)+ 圆点(圆),而 Checkbox 的勾
+/// 是一段折线 —— 圆是开关独有的形状。
+fn count_circles(out: &egui::FullOutput) -> usize {
+    fn walk(shape: &egui::Shape, n: &mut usize) {
+        match shape {
+            egui::Shape::Circle(_) => *n += 1,
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, n)),
+            _ => {}
+        }
+    }
+    let mut n = 0;
+    out.shapes.iter().for_each(|c| walk(&c.shape, &mut n));
+    n
+}
+
+fn bool_item(widget: Option<&str>, value: bool) -> configen::schema::ConfigItem {
+    let mut item = ConfigItem::new("flag", "开关", ConfigType::Boolean, json!(value));
+    if let Some(w) = widget {
+        item = item.with_bool_widget(w);
+    }
+    item
+}
+
+/// 画一帧并返回画布输出.
+fn frame_for(item: &configen::schema::ConfigItem, state: &mut AppState) -> egui::FullOutput {
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    run_frame(&ctx, state, &mut stack, item, raw_input())
+}
+
+#[test]
+fn switch_widget_paints_a_round_knob() {
+    let item = bool_item(Some("switch"), true);
+    let mut state = make_minimal_state(item.clone());
+    let out = frame_for(&item, &mut state);
+    assert!(
+        count_circles(&out) >= 1,
+        "bool_widget=switch 必须画出圆形滑块;实际形状里一个圆都没有"
+    );
+}
+
+/// 对照组:默认的 checkbox 不该长出圆点 —— 否则上面那条可能测的是别的东西.
+#[test]
+fn checkbox_widget_paints_no_circle() {
+    let item = bool_item(None, true);
+    let mut state = make_minimal_state(item.clone());
+    let out = frame_for(&item, &mut state);
+    assert_eq!(
+        count_circles(&out),
+        0,
+        "默认 checkbox 不该画圆;画了说明上面那条『有圆』的断言没在测 switch"
+    );
+}
+
+/// 开关和 checkbox 一样,点一下就该翻值.
+#[test]
+fn clicking_the_switch_toggles_the_value() {
+    let item = bool_item(Some("switch"), false);
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+
+    let first = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let label = text_rect(&first, "开关").expect("label 必须画出来");
+    // 控件在 label 右侧.开关宽 = 2 × interact_size.y,label 与控件之间还有
+    // item_spacing.x;+12 落在开关左半边内 —— 与 checkbox 那条用的是同一个偏移,
+    // 说明两者占位一致(否则同一个偏移会点空).
+    let at = egui::pos2(label.right() + 12.0, label.center().y);
+    click_at(&ctx, &mut state, &mut stack, &item, screen(), at);
+
+    assert_eq!(
+        state.get("flag"),
+        Some(&json!(true)),
+        "点一下开关该把 false 翻成 true"
+    );
+}
+
+/// 开关自绘时**不能**把 `disabled` 丢掉 —— `Ui::disable()` 是靠
+/// `allocate_exact_size` 内部那条 `interact` 传 `self.enabled` 生效的,
+/// 一旦改成自己 `Painter` 硬画一个矩形就绕过了它.
+#[test]
+fn disabled_switch_cannot_be_toggled() {
+    let item = bool_item(Some("switch"), true).with_disabled(true);
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+
+    let first = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let label = text_rect(&first, "开关").expect("label 必须画出来");
+    let at = egui::pos2(label.right() + 12.0, label.center().y);
+    click_at(&ctx, &mut state, &mut stack, &item, screen(), at);
+
+    assert_eq!(
+        state.get("flag"),
+        Some(&json!(true)),
+        "被 disabled 锁住的开关不能因为点击而改值"
+    );
+}
+
+/// `toggle` 是 `switch` 的别名;写错了(拼错)则回退 checkbox 且不 panic.
+#[test]
+fn switch_aliases_parse_and_unknown_values_fall_back() {
+    use configen::schema::BoolWidget;
+    assert_eq!(
+        bool_item(Some("toggle"), false).bool_widget_kind(),
+        BoolWidget::Switch,
+        "toggle 必须解析成 switch"
+    );
+    assert_eq!(
+        bool_item(Some("  SWITCH "), false).bool_widget_kind(),
+        BoolWidget::Switch,
+        "大小写与首尾空白都不该影响解析"
+    );
+    assert_eq!(
+        bool_item(Some("swtich"), false).bool_widget_kind(),
+        BoolWidget::Checkbox,
+        "拼错的值静默回退 checkbox(由 --validate 负责报出来)"
+    );
+    assert_eq!(
+        bool_item(None, false).bool_widget_kind(),
+        BoolWidget::Checkbox,
+        "不写 bool_widget 保持历史行为"
+    );
+}
