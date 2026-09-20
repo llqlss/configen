@@ -654,6 +654,17 @@ mod tests {
     use eframe::egui::{FontFamily, FontId, TextStyle};
     use std::path::PathBuf;
 
+    /// 「后台加载最终会完成」这件事的超时上限.
+    ///
+    /// 它要证的**不是性能**,而是"线程会结束、不会死锁" —— 死锁永远到不了这个上限,
+    /// 所以放宽不减弱断言.原先三处各写各的 5s(两处 `join_timeout`,一处 `200 × 25ms`
+    /// 循环),而字体扫描要读系统字体目录,冷缓存下实测 ~4.9s:**卡在超时线上**,满
+    /// 负载跑 `cargo test` 时假红过两次.一个会随机变红的门等于没有门,它教会人的是
+    /// 不信任测试结果.
+    ///
+    /// 顺带把"5s"这件事收成一份:三处各写一个数字,改的时候只会改掉一处.
+    const BACKGROUND_LOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
     /// 用户字体 family 不存在 → load_user_font 返回 None(走 CJK fallback).
     #[test]
     fn user_font_missing_family_returns_none() {
@@ -1386,8 +1397,8 @@ mod tests {
             spawn_dt.as_millis() < 200,
             "spawn 后台字体加载应 < 200ms(实测 {spawn_dt:?}),不能让启动卡住"
         );
-        let result = loader.join_timeout(std::time::Duration::from_secs(5));
-        assert!(result.is_some(), "后台 5s 内应完成字体加载");
+        let result = loader.join_timeout(BACKGROUND_LOAD_TIMEOUT);
+        assert!(result.is_some(), "后台加载应在超时前完成");
     }
 
     /// FontLoader::try_take 仅投递一次完成结果.
@@ -1395,14 +1406,17 @@ mod tests {
     fn font_loader_try_take_returns_when_ready() {
         let mut loader = FontLoader::spawn(None);
         let mut got = None;
-        for _ in 0..200 {
+        // 按**截止时刻**轮询,而不是"200 次 × 25ms" —— 后者是超时的第二份拷贝,
+        // 改上面那个常量时不会跟着变.
+        let deadline = std::time::Instant::now() + BACKGROUND_LOAD_TIMEOUT;
+        while std::time::Instant::now() < deadline {
             if let Some(fonts) = loader.try_take() {
                 got = Some(fonts);
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
-        assert!(got.is_some(), "5s 内应能从 loader 拿到 fonts");
+        assert!(got.is_some(), "负载结束前应能从 loader 拿到 fonts");
         assert!(
             loader.try_take().is_none(),
             "take 后再次 try_take 应为 None"
@@ -1417,8 +1431,8 @@ mod tests {
             ..Default::default()
         };
         let mut loader = FontLoader::spawn(Some(cfg));
-        let got = loader.join_timeout(std::time::Duration::from_secs(5));
-        assert!(got.is_some(), "spawn(Some) 也应在 5s 内完成");
+        let got = loader.join_timeout(BACKGROUND_LOAD_TIMEOUT);
+        assert!(got.is_some(), "spawn(Some) 也应在超时前完成");
     }
 
     /// FontLoader::done() 占位 loader 不 spawn 线程.
