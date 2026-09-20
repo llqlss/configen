@@ -967,6 +967,18 @@ egui 的 Tab 焦点顺序 = schema 声明顺序.所以:
 > —— 仍然弱于字段标签,但读得清.你要改 description 的颜色,直接写 `description_color`
 > 就覆盖了,不必迁就这个默认值.
 
+> **不写颜色时界面自己画的那个灰方块,同样受这条规矩管**.未交互控件的填充
+> (checkbox 的方框、单选圈、滑块轨道)取的是 egui 默认的 `widgets.inactive.bg_fill`,
+> 实测浅色 `#E6E6E6` 对面板 **1.18:1**、深色 `#3C3C3C` 对面板 **1.56:1** ——
+> 而它上面**没有描边**(`bg_stroke` 是 `Stroke::default()`),未勾选的 checkbox
+> 于是就是一坨和背景差不多的灰,看不出那里有个能点的方框.
+> 现在按 **3:1** 反推:浅色 `#909090`、深色 `#676767`,两者都刚好过线.
+>
+> 只改这一个字段(`widgets.inactive.bg_fill`),**不动 `weak_bg_fill`** —— 后者是
+> Button / ComboBox / CollapsingHeader 的底色,那类控件靠文字和布局定位自己,
+> 不在这一条的范围里;用 `bg_fill` 的正好是"自己就是一块可点区域"的那几个.
+> 这两个字段在内置主题里默认同值,顺手一起改了是很容易犯的错.
+
 #### 具名颜色的坑
 
 `red` / `green` / `blue` / `yellow` / `orange` / `purple` / `gray` / `black` / `white`
