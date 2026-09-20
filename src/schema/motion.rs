@@ -13,7 +13,21 @@
 //! - `focus_ms` —— 侧边栏选中行的高亮过渡(`src/app/sidebar.rs`),同样是 configen
 //!   自己画的.egui 内置的 `selectable_label` 选中态是瞬切的,tab 条那处没有注入口子.
 //! - `transition_ms` —— 映射到 egui 的 `Style::animation_time`,管**容器**:group
-//!   折叠、侧边栏/面板收放、滚动条与浮层淡入.egui 只在这四处读这个值,恰好全是容器.
+//!   折叠、侧边栏/面板收放、滚动条与浮层淡入.
+//!
+//!   **但它不止管容器.** 写这段文档时核实过:egui 的 `animate_bool_responsive`
+//!   读的就是同一个 `animation_time`,而 configen 自己在这两处调了它 ——
+//!   `show_when` 字段的显隐补间与 switch 开关圆点的滑动(都在 `src/ui.rs`).
+//!   于是 `transition_ms` 同时是这两个**交互反馈**的时长,与 `hover_ms` /
+//!   `focus_ms` 的分工在这里是重叠的.
+//!
+//!   这是刻意的取舍,不是漏改:那两处走的是 egui 的公开 API,缓动写死 cubic_out
+//!   (`easing` 喂不进去,见 [`MotionConfig::easing`]),只有时长能注入;而要绕开它
+//!   就得自己调 `animate_bool_with_time`,那会让「没写 `transition_ms` 时保持内置
+//!   0.2 s」这条零回归约束失守 —— 自己调就必须挑一个默认时长,挑哪个都是可见回归.
+//!
+//!   所以写大了的代价得说清楚:作者设 `transition_ms = 600` 想把折叠放慢,`show_when`
+//!   字段的淡入和开关的滑动会一起变成 600 ms.
 //!
 //! `transition_ms` 缺省是 `None` 而**不是** 0:egui 内置值是 0.2 s,抹成 0 会让
 //! 所有老 schema 的折叠动画从「有」变「无」.详见
@@ -51,8 +65,10 @@ pub struct MotionConfig {
     /// 插值,这几处都是拿到进度后自己套一遍 —— 只喂给其中一部分会让同一个 `easing`
     /// 在不同地方观感不同,那是 bug 不是特性。
     ///
-    /// 不覆盖 [`Self::transition_ms`] 管的那些(group 折叠 / 面板收放 / 浮层淡入):
-    /// 那些是 egui 自己画的,缓动写死在它内部,外部喂不进去。
+    /// 不覆盖 [`Self::transition_ms`] 管的那些:group 折叠 / 面板收放 / 浮层淡入是
+    /// egui 自己画的,`show_when` 显隐与 switch 滑动虽然由 configen 调用,但走的是
+    /// egui 的 `animate_bool_responsive` —— 五处缓动都写死在 egui 内部
+    /// (前者各按各的,后者统一 cubic_out),外部喂不进去。
     #[serde(default)]
     pub easing: Option<String>,
 }
