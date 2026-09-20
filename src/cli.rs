@@ -13,9 +13,10 @@ use std::path::{Path, PathBuf};
 
 use crate::io::ConfigenFormat;
 use crate::schema::{
-    ConfigItem, ConfigSchema, ConfigType, OutputConfig, OutputFormat, PostSaveConfig, ReloadPolicy,
-    SaveMode, validate_action_book, validate_actions, validate_config_paths, validate_item,
-    validate_output, validate_post_save, validate_repaint_interval, validate_window,
+    ConfigItem, ConfigSchema, ConfigType, DEFAULT_POST_SAVE_TIMEOUT_MS, MAX_AUTO_SAVE_INTERVAL_MS,
+    MAX_POST_SAVE_TIMEOUT_MS, OutputConfig, OutputFormat, PostSaveConfig, ReloadPolicy, SaveMode,
+    validate_action_book, validate_actions, validate_config_paths, validate_item, validate_output,
+    validate_post_save, validate_repaint_interval, validate_window,
 };
 
 /// GUI 启动选项,对应 `ConfigApp::new_with`.
@@ -198,6 +199,37 @@ fn dropped_actions_warning(item: &ConfigItem, group: Option<&str>) -> Option<Str
     })
 }
 
+/// action 的 `timeout_ms` 越界会被 `validate_actions` **重置为默认**(走的是
+/// `normalize_timeout_ms` 那条语义,不是夹到上限)—— 写 `0` 的人多半想说"别等超时",
+/// 拿到手的却是 30s,而按钮外观上没有任何变化.
+///
+/// 与 [`dropped_actions_warning`] 是同一处归一化的两半:那条管**被丢掉**的 action,
+/// 这条管**被改值**的 action.两者都源自 `validate_actions` 跑的那一次.
+fn action_timeout_warning(item: &ConfigItem, group: Option<&str>) -> Option<String> {
+    let out_of_range: Vec<String> = item
+        .actions
+        .as_ref()?
+        .iter()
+        .filter_map(|a| {
+            a.timeout_ms
+                .filter(|n| !(1..=MAX_POST_SAVE_TIMEOUT_MS).contains(n))
+                .map(|n| format!("{:?}: {n}", a.label))
+        })
+        .collect();
+    if out_of_range.is_empty() {
+        return None;
+    }
+    Some(scoped_label(
+        group,
+        &item.key,
+        &format!(
+            "action 的 timeout_ms 越界(合法范围 1..={MAX_POST_SAVE_TIMEOUT_MS}),\
+             会被改成默认 {DEFAULT_POST_SAVE_TIMEOUT_MS}ms —— {}",
+            out_of_range.join("; ")
+        ),
+    ))
+}
+
 /// `post_save` 是**整段**被丢掉的:`validate_post_save` 在命令被过滤空之后返回
 /// `None`,用户写了 `enabled: true` 却看不到任何保存后行为,也没有任何提示.
 ///
@@ -287,6 +319,9 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
         if let Some(w) = dropped_actions_warning(item, group) {
             report.warnings.push(w);
         }
+        if let Some(w) = action_timeout_warning(item, group) {
+            report.warnings.push(w);
+        }
     }
     if let Some(groups) = &schema.groups {
         // 分组 key 重复.运行时会把它改名成 `key-2` 保住内容(见
@@ -352,10 +387,26 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
     // 作者就会彻底无视它,那比不报更糟.
 
     // output.path 为空 → 整段 output 被忽略.这是真的失效,报 error.
-    if schema.output.is_some() && validate_output(schema.output.clone()).is_none() {
+    let normalized_output = validate_output(schema.output.clone());
+    if schema.output.is_some() && normalized_output.is_none() {
         report
             .errors
             .push("output.path 为空,整段 output 配置会被忽略".to_string());
+    }
+
+    // auto_save_interval_ms 越界 → 被**重置为默认**(不是夹到上限,走的是
+    // `normalize_timeout_ms` 那条语义).运行时不吭声,而后果不小:写 0 的人多半想说
+    // "别自动保存",拿到手的却是 150ms —— 全套设置里最激进的那个.
+    if let Some(raw) = schema.output.as_ref().and_then(|o| o.auto_save_interval_ms)
+        && let Some(after) = normalized_output
+            .as_ref()
+            .and_then(|o| o.auto_save_interval_ms)
+        && raw != after
+    {
+        report.warnings.push(format!(
+            "output.auto_save_interval_ms = {raw} 越界(合法范围 1..={MAX_AUTO_SAVE_INTERVAL_MS}),\
+             会被改成默认 {after}ms"
+        ));
     }
 
     // repaint_interval_ms 越界 → 被禁用.只有越界才会变,整体比较无假阳性.

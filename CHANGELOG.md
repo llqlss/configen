@@ -61,6 +61,17 @@
 
 ### Fixed
 
+- **`--validate` 漏报两处"值被悄悄改掉"**:`output.auto_save_interval_ms` 与
+  `action.timeout_ms`。两者都走 `normalize_timeout_ms` 那条语义 —— 越界**重置为默认**,
+  而不是夹到上限 —— 但校验器一个字都不说.
+
+  `auto_save_interval_ms` 写 `0` 是最值得说的一档:写它的人多半想表达"别自动保存",
+  拿到的却是 150ms,全套设置里最激进的自动保存频率,与意图正好相反.
+
+  两处都归 warning(warning 而非 error:值被改了,不是被丢了),并且都按
+  `all_items_with_scope` 走 —— 分组里的 `action.timeout_ms` 同样会报,带上分组定位.
+  README 的 `--validate` 覆盖面清单同步补上这两条.
+
 - **二次确认弹窗里的「取消」在多条待删共存时会失效**：点取消关不掉弹窗,下一帧原样
   回来,点几次都一样。
 

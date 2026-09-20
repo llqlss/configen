@@ -420,6 +420,79 @@ fn out_of_range_window_names_the_fields_and_new_values() {
     assert!(w.contains("min_height: 9999 → 150"), "{w}");
 }
 
+/// `output.auto_save_interval_ms` 越界会被**重置为默认**(不是夹到上限),而且不吭声.
+///
+/// `0` 是最值得说的一档:写它的人多半想表达"别自动保存",拿到的却是 150ms —— 全套
+/// 设置里最激进的那个,与意图正好相反.
+#[test]
+fn out_of_range_auto_save_interval_is_reported() {
+    for bad in ["0", "99999999"] {
+        let r = lint(&format!(
+            r#"{{"output":{{"path":"/tmp/o.json","auto_save_interval_ms":{bad}}}}}"#
+        ));
+        assert!(
+            r.warnings
+                .iter()
+                .any(|w| w.contains("auto_save_interval_ms")),
+            "{bad} 越界应报出来:{:?}",
+            r.warnings
+        );
+        assert!(
+            r.warnings.iter().any(|w| w.contains("150")),
+            "要说明改成了什么:{:?}",
+            r.warnings
+        );
+    }
+}
+
+/// 范围内的值不能误报,没写的也不能 —— 「没写的字段被填上默认值」按本文件口径不报.
+#[test]
+fn sane_auto_save_intervals_are_silent() {
+    for ok in ["1", "150", "60000"] {
+        let r = lint(&format!(
+            r#"{{"output":{{"path":"/tmp/o.json","auto_save_interval_ms":{ok}}}}}"#
+        ));
+        assert!(r.warnings.is_empty(), "{ok} 是合法值:{:?}", r.warnings);
+    }
+    let r = lint(r#"{"output":{"path":"/tmp/o.json"}}"#);
+    assert!(r.warnings.is_empty(), "没写不该报:{:?}", r.warnings);
+}
+
+/// action 的 `timeout_ms` 越界同样会被重置为默认.分组里的也要报 ——
+/// 「顶层写一遍、分组里漏一遍」是这个校验器反复栽过的坑.
+#[test]
+fn out_of_range_action_timeout_is_reported_in_both_scopes() {
+    let action = r#""actions":[{"label":"Go","timeout_ms":99999999,
+        "commands":[{"command":"echo"}]}]"#;
+    let top = lint(&format!(
+        r#"{{"configs":[{{"key":"a","label":"A","type":"boolean","default":true,{action}}}]}}"#
+    ));
+    assert!(
+        top.warnings.iter().any(|w| w.contains("timeout_ms")),
+        "顶层:{:?}",
+        top.warnings
+    );
+
+    let grouped = lint(&format!(
+        r#"{{"groups":[{{"key":"g","label":"G","items":[{{"key":"a","label":"A","type":"boolean","default":true,{action}}}]}}]}}"#
+    ));
+    assert!(
+        grouped.errors.is_empty(),
+        "分组 JSON 本身要合法,否则测的是解析失败:{:?}",
+        grouped.errors
+    );
+    assert!(
+        grouped.warnings.iter().any(|w| w.contains("timeout_ms")),
+        "分组里:{:?}",
+        grouped.warnings
+    );
+    assert!(
+        grouped.warnings.iter().any(|w| w.contains("分组 \"g\"")),
+        "分组里的告警要带定位:{:?}",
+        grouped.warnings
+    );
+}
+
 /// 归一化差异要报出来:运行时会把越界值静默改掉,用户不会知道.
 #[test]
 fn out_of_range_window_is_a_warning() {

@@ -139,7 +139,11 @@ configen --validate my-schema.json || exit 1
   前者写了等于没写,后者会静默回退 `file`;`path_filter` 用在目录选择器上同样不生效.
 - **`monospace` 写在既非 `string` 也非 `string_list` 的类型上** —— 只有这两个类型会读它.
 - **actions 条目被丢弃**(空 label / 空命令)—— 按钮照常渲染,但永远不跑.
-- **越界的 `window` / `repaint_interval_ms`** —— 会被静默回退默认.
+- **越界的 `window` / `repaint_interval_ms`** —— 会被静默回退默认.`window` 的会逐字段
+  点名是哪个、改成了什么.
+- **越界的 `output.auto_save_interval_ms`** —— 走的是"重置为默认"而不是"夹到上限":
+  写 `0` 想表达"别自动保存"的人,拿到的是最激进的 150ms.
+- **越界的 `action.timeout_ms`** —— 同样重置为默认 30s.顶层与分组内的都会报.
 
 它**不会**报「没写的字段被填上了默认值」那一类 —— 那只是默认值填充,报了会让警告
 变成噪音.校验器只在真的有东西被丢掉时才出声.
