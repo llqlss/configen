@@ -362,6 +362,7 @@ text_width = 640.0  # 文本框宽 640px
 color = "gray"
 tooltip = "复制后请妥善保管"
 placeholder = "sk-xxxxxxxxxxxxxxxx"             # 空值时的占位文字
+secret = true                                  # 掩码显示 + 右侧「显示 / 隐藏」切换
 pattern = "^sk-[A-Za-z0-9_-]+$"                # 期望格式(仅提示,不强制)
 
 # ---- 2.8 custom_template :multiline_rows + underlined preset ------------------

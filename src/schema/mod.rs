@@ -353,6 +353,12 @@ pub struct ConfigItem {
     /// 仅对 `file` / `save_file` 有意义;目录对话框忽略.
     #[serde(default)]
     pub path_filter: Option<String>,
+    /// `type: "string"` 专用:把输入框渲染成掩码(密码)模式,并提供「显示 / 隐藏」切换.
+    ///
+    /// **只影响显示**:落盘仍是明文,不会被加密或遮蔽.它的作用是防肩窥,
+    /// 不是保密 —— 要真保密请用 action 把值写进钥匙串.
+    #[serde(default)]
+    pub secret: Option<bool>,
     #[serde(default)]
     pub multiline_label: bool,
 
@@ -1201,10 +1207,12 @@ pub fn default_schema() -> ConfigSchema {
                 ConfigType::String,
                 serde_json::json!(""),
             )
-            .with_text_width(480.0)
+            .with_text_width(640.0)
             .with_color("gray")
             .with_tooltip("复制后请妥善保管")
             .with_placeholder("sk-xxxxxxxxxxxxxxxx")
+            .with_secret(true)
+            .with_description("secret = true → 掩码显示,右侧「显示 / 隐藏」只是本屏预览,落盘仍是明文.")
             .with_pattern(r"^sk-[A-Za-z0-9_-]+$"),
             ConfigItem::new(
                 "custom_template",

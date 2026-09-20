@@ -118,6 +118,11 @@ impl ConfigItem {
             .collect()
     }
 
+    /// `type: "string"` 是否渲染成掩码输入框. 缺省 / `None` → false.
+    pub fn secret_enabled(&self) -> bool {
+        self.secret.unwrap_or(false)
+    }
+
     /// 暴露 `option_values` 字段供外部模块读取;缺省返回 None.
     pub fn option_values_map(
         &self,

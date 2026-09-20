@@ -437,3 +437,30 @@ fn lint_reports_path_kind_on_non_path_item() {
         r.warnings
     );
 }
+
+/// secret 只被 `type: "string"` 的渲染路径读取.
+#[test]
+fn lint_reports_secret_on_non_string_item() {
+    let r = lint(
+        r#"{"configs":[{"key":"a","label":"A","type":"boolean","default":true,"secret":true}]}"#,
+    );
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert!(
+        r.warnings.iter().any(|w| w.contains("secret")),
+        "{:?}",
+        r.warnings
+    );
+}
+
+/// 对照组:string 上的 secret 是正常用法.
+#[test]
+fn lint_does_not_flag_secret_on_string_item() {
+    let r =
+        lint(r#"{"configs":[{"key":"a","label":"A","type":"string","default":"","secret":true}]}"#);
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert!(
+        !r.warnings.iter().any(|w| w.contains("secret")),
+        "string 上合法的 secret 被误报:{:?}",
+        r.warnings
+    );
+}

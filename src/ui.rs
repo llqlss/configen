@@ -1369,7 +1369,19 @@ fn render_string(
     //   - None(缺省)→ f32::INFINITY(占满行内剩余空间,响应式跟随窗口宽度).
     //   - Some(0.0) → 紧贴文字(最小宽度)
     //   - Some(正数) → 固定宽度(被 available_width 截断)
-    let desired_width = item.text_width.unwrap_or(f32::INFINITY);
+    //
+    // 掩码模式下右侧还有「显示 / 隐藏」按钮,得先扣掉它的宽度 ——
+    // 详见 [`text_width_before_button`].
+    let masked = item.secret_enabled() && !item.effective_multiline();
+    let desired_width = item.text_width.unwrap_or(if masked {
+        text_width_before_button(
+            ui.available_width(),
+            REVEAL_BUTTON_WIDTH,
+            ui.spacing().item_spacing.x,
+        )
+    } else {
+        f32::INFINITY
+    });
     // hint_text:聚焦时消失的灰色占位符(对应 ConfigItem.placeholder).
     // 注意:左侧 label 已说明字段含义,所以 hint_text 主要给"示例值"语义.
     let hint_text = item.placeholder.as_deref().map(str::to_string);
@@ -1382,6 +1394,8 @@ fn render_string(
             te = te.hint_text(h);
         }
         ui.add(te)
+    } else if masked {
+        render_masked_singleline(ui, &mut s, item, desired_width, hint_text)
     } else {
         let mut te = TextEdit::singleline(&mut s).desired_width(desired_width);
         if let Some(h) = hint_text {
@@ -1394,6 +1408,45 @@ fn render_string(
     }
     attach_reset_menu(&resp, state, undo_stack, item);
 }
+
+/// 掩码单行输入:密码框 + 右侧「显示 / 隐藏」切换.
+///
+/// 「显示」状态**不入 state 也不落盘** —— 它是这一屏的观看姿势,不是配置内容.
+/// 存在 egui 临时内存里,按 item key 分开,关掉程序即忘.
+fn render_masked_singleline(
+    ui: &mut Ui,
+    s: &mut String,
+    item: &ConfigItem,
+    desired_width: f32,
+    hint_text: Option<String>,
+) -> Response {
+    let reveal_id = egui::Id::new(("configen_secret_reveal", item.key.as_str()));
+    let revealed = ui.data(|d| d.get_temp::<bool>(reveal_id).unwrap_or(false));
+
+    ui.horizontal(|ui| {
+        let mut te = TextEdit::singleline(s)
+            .desired_width(desired_width)
+            .password(!revealed);
+        if let Some(h) = hint_text {
+            te = te.hint_text(h);
+        }
+        let text_resp = ui.add(te);
+
+        let label = if revealed { "隐藏" } else { "显示" };
+        let btn = egui::Button::new(label);
+        if ui
+            .add_sized([REVEAL_BUTTON_WIDTH, ui.spacing().interact_size.y], btn)
+            .clicked()
+        {
+            ui.data_mut(|d| d.insert_temp(reveal_id, !revealed));
+        }
+        text_resp
+    })
+    .inner
+}
+
+/// 「显示 / 隐藏」按钮的固定宽度(像素).两个汉字 + 边距.
+const REVEAL_BUTTON_WIDTH: f32 = 60.0;
 
 /// `type: "color"` 的渲染:色块按钮(点击展开完整取色器) + hex 文本框.
 ///
@@ -1517,7 +1570,11 @@ fn render_path(
             let btn_w = BROWSE_BUTTON_WIDTH;
             let tw = match item.text_width {
                 Some(w) => w,
-                None => path_text_width(ui.available_width(), btn_w, ui.spacing().item_spacing.x),
+                None => text_width_before_button(
+                    ui.available_width(),
+                    btn_w,
+                    ui.spacing().item_spacing.x,
+                ),
             };
             let mut te = TextEdit::singleline(&mut s).desired_width(tw);
             if let Some(h) = hint_text {
@@ -1555,7 +1612,7 @@ const BROWSE_BUTTON_WIDTH: f32 = 96.0;
 /// (egui 不换行,只是画在行外),用户根本点不到.
 ///
 /// 下限 80px:窄窗口里宁可让整行溢出(用户能拉宽窗口),也不要把文本框压成一条线.
-fn path_text_width(available: f32, button_w: f32, item_spacing: f32) -> f32 {
+fn text_width_before_button(available: f32, button_w: f32, item_spacing: f32) -> f32 {
     (available - button_w - item_spacing).max(80.0)
 }
 
@@ -1570,21 +1627,33 @@ fn push_path_pick(ui: &Ui, item_key: &str) {
 }
 
 #[cfg(test)]
-mod path_width_tests {
-    use super::{BROWSE_BUTTON_WIDTH, path_text_width};
+mod trailing_button_width_tests {
+    use super::{BROWSE_BUTTON_WIDTH, text_width_before_button};
 
     #[test]
     fn text_width_leaves_room_for_the_button() {
         // 1000px 行宽 - 96px 按钮 - 8px 间距.
-        assert_eq!(path_text_width(1000.0, BROWSE_BUTTON_WIDTH, 8.0), 896.0);
+        assert_eq!(
+            text_width_before_button(1000.0, BROWSE_BUTTON_WIDTH, 8.0),
+            896.0
+        );
     }
 
     #[test]
     fn text_width_never_collapses_in_a_narrow_row() {
         // 窗口被拖得很窄时,宁可整行溢出,也不要把文本框压成 0 宽.
-        assert_eq!(path_text_width(120.0, BROWSE_BUTTON_WIDTH, 8.0), 80.0);
-        assert_eq!(path_text_width(0.0, BROWSE_BUTTON_WIDTH, 8.0), 80.0);
-        assert_eq!(path_text_width(-50.0, BROWSE_BUTTON_WIDTH, 8.0), 80.0);
+        assert_eq!(
+            text_width_before_button(120.0, BROWSE_BUTTON_WIDTH, 8.0),
+            80.0
+        );
+        assert_eq!(
+            text_width_before_button(0.0, BROWSE_BUTTON_WIDTH, 8.0),
+            80.0
+        );
+        assert_eq!(
+            text_width_before_button(-50.0, BROWSE_BUTTON_WIDTH, 8.0),
+            80.0
+        );
     }
 }
 

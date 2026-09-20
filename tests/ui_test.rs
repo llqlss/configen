@@ -527,6 +527,7 @@ fn text_width_negative_is_rejected() {
         alpha: None,
         path_kind: None,
         path_filter: None,
+        secret: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -645,6 +646,7 @@ fn multiline_rows_implicitly_enables_multiline() {
         alpha: None,
         path_kind: None,
         path_filter: None,
+        secret: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -715,6 +717,7 @@ fn multiline_rows_none_means_singleline() {
         alpha: None,
         path_kind: None,
         path_filter: None,
+        secret: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -3079,5 +3082,50 @@ fn render_path_keeps_button_and_text_field_inside_the_row() {
     assert!(
         txt_r <= btn_l,
         "路径文本右边界 {txt_r} 压到按钮({btn_l} 起)—— 两者重叠"
+    );
+}
+
+// =============================================================================
+// secret(掩码输入)
+// =============================================================================
+
+/// 掩码输入不该在纯展示时改值或标脏.
+#[test]
+fn render_secret_does_not_dirty_state_on_pure_display() {
+    let item = ConfigItem::new(
+        "api_token",
+        "API Token",
+        ConfigType::String,
+        json!("sk-abcdefghijklmn"),
+    )
+    .with_secret(true);
+    let (state, _ctx) = render_item_twice(&item);
+    assert!(!state.is_dirty());
+    assert_eq!(state.get("api_token"), Some(&json!("sk-abcdefghijklmn")));
+}
+
+/// 明文长度不得泄漏到画布上:掩码态下画出来的应该是圆点,不是原文.
+#[test]
+fn render_secret_hides_the_plaintext() {
+    let item = ConfigItem::new(
+        "api_token",
+        "API Token",
+        ConfigType::String,
+        json!("sk-abcdefghijklmn"),
+    )
+    .with_secret(true);
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = ctx.run_ui(Default::default(), |ui| {
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+    });
+    assert!(
+        text_span(&out, "sk-abcdefghijklmn").is_none(),
+        "掩码态下不得把明文画到界面上 —— 否则防肩窥是假的"
+    );
+    assert!(
+        text_span(&out, "显示").is_some(),
+        "应该有「显示」按钮,否则用户没法临时核对内容"
     );
 }

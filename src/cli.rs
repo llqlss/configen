@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use crate::io::ConfigenFormat;
 use crate::schema::{
-    ConfigItem, ConfigSchema, OutputConfig, OutputFormat, ReloadPolicy, SaveMode,
+    ConfigItem, ConfigSchema, ConfigType, OutputConfig, OutputFormat, ReloadPolicy, SaveMode,
     validate_action_book, validate_actions, validate_config_paths, validate_item, validate_output,
     validate_repaint_interval, validate_window,
 };
@@ -296,35 +296,26 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
         ));
     }
 
-    // `alpha` 只被 `type: "color"` 的渲染路径读取.写在别的类型上 serde 照样收下,
-    // 于是作者以为开了透明度,实际什么都没发生.
+    // 「只对某些 type 生效」的字段:写在别的类型上 serde 照样收下,渲染路径却
+    // 永远读不到 —— 作者写完以为生效,实际什么都没发生.加新控件时往
+    // [`TYPE_GATED_FIELDS`] 里加一行,而不是再加一个循环.
     for item in schema.all_items() {
-        if item.alpha.is_some() && item.r#type != crate::schema::ConfigType::Color {
-            report.warnings.push(format!(
-                "配置项 {:?} 写了 alpha,但它只对 type: \"color\" 生效 —— 会被忽略",
-                item.key
-            ));
+        for (is_set, field, owner) in TYPE_GATED_FIELDS {
+            if is_set(item) && item.r#type != *owner {
+                report.warnings.push(format!(
+                    "配置项 {:?} 写了 {field},但它只对 type: \"{}\" 生效 —— 会被忽略",
+                    item.key,
+                    type_name(*owner)
+                ));
+            }
         }
     }
 
-    // path_kind / path_filter 只被 `type: "path"` 读取;path_filter 还只对
-    // 文件对话框有意义(目录对话框没有扩展名过滤这回事).
+    // path_kind 的值本身也要查:写错会静默回退 file,打开对话框才发现选的是文件.
     for item in schema.all_items() {
-        if item.r#type != crate::schema::ConfigType::Path {
-            for (field, set) in [
-                ("path_kind", item.path_kind.is_some()),
-                ("path_filter", item.path_filter.is_some()),
-            ] {
-                if set {
-                    report.warnings.push(format!(
-                        "配置项 {:?} 写了 {field},但它只对 type: \"path\" 生效 —— 会被忽略",
-                        item.key
-                    ));
-                }
-            }
+        if item.r#type != ConfigType::Path {
             continue;
         }
-        // 落到这里说明 type 就是 path.
         if let Some(raw) = item.path_kind.as_deref()
             && !raw.trim().eq_ignore_ascii_case("file")
             && item.path_kind_value() == crate::schema::PathKind::File
@@ -375,4 +366,27 @@ pub fn run_validate(path: &Path) -> i32 {
     }
     eprintln!("{} 校验失败:{} 项错误", path.display(), report.errors.len());
     1
+}
+
+/// 见 [`lint_schema`]:`(该字段是否被写了, 字段名, 该字段归属的 type)`.
+type TypeGatedField = (fn(&ConfigItem) -> bool, &'static str, ConfigType);
+
+const TYPE_GATED_FIELDS: &[TypeGatedField] = &[
+    (|i| i.alpha.is_some(), "alpha", ConfigType::Color),
+    (|i| i.secret.is_some(), "secret", ConfigType::String),
+    (|i| i.path_kind.is_some(), "path_kind", ConfigType::Path),
+    (|i| i.path_filter.is_some(), "path_filter", ConfigType::Path),
+];
+
+/// [`ConfigType`] 在 schema 里写的字面量(与 `#[serde(rename_all = "snake_case")]` 一致).
+fn type_name(ty: ConfigType) -> &'static str {
+    match ty {
+        ConfigType::Boolean => "boolean",
+        ConfigType::StringEnum => "string_enum",
+        ConfigType::Number => "number",
+        ConfigType::Integer => "integer",
+        ConfigType::String => "string",
+        ConfigType::Color => "color",
+        ConfigType::Path => "path",
+    }
 }

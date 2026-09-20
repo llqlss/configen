@@ -69,6 +69,7 @@ impl ConfigItem {
             alpha: None,
             path_kind: None,
             path_filter: None,
+            secret: None,
             multiline_label: false,
             description_color: None,
             description_size: None,
@@ -228,6 +229,11 @@ impl ConfigItem {
     /// 设置 `type: "path"` 的文件对话框扩展名过滤(逗号分隔).
     pub fn with_path_filter(mut self, value: impl Into<String>) -> Self {
         self.path_filter = Some(value.into());
+        self
+    }
+    /// 设置 `type: "string"` 是否渲染成掩码(密码)输入框.
+    pub fn with_secret(mut self, value: bool) -> Self {
+        self.secret = Some(value);
         self
     }
 

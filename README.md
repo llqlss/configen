@@ -129,6 +129,7 @@ configen --validate my-schema.json || exit 1
 - **写错的正则**(`pattern`)—— 该配置项被丢弃.
 - **group 顶层用了只对字段生效的字段** —— serde 静默忽略,写了等于没写.
 - **`alpha` 写在非 `color` 类型上** —— 只有 `color` 的渲染路径会读它,其余类型上写了等于没写.
+- **`secret` 写在非 `string` 类型上** —— 同上,掩码只对单行 string 输入框有意义.
 - **`path_kind` / `path_filter` 写在非 `path` 类型上,或 `path_kind` 是无法识别的值** ——
   前者写了等于没写,后者会静默回退 `file`;`path_filter` 用在目录选择器上同样不生效.
 - **actions 条目被丢弃**(空 label / 空命令)—— 按钮照常渲染,但永远不跑.
@@ -583,6 +584,7 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 | 范围与格式(number / integer / string) ||||
 | `min` / `max` / `step` | number / number / number | 否 | 数字字段 clamp 范围 + 步长 |
 | `placeholder` | string | 否 | string 字段灰色 hint_text(聚焦时消失) |
+| `secret` | bool | 否 | `string` 字段渲染成掩码输入框 + 「显示 / 隐藏」切换(见下) |
 | `pattern` | string | 否 | string 字段的正则校验(**子串匹配**);不匹配时字段下方标红,只提示、不阻断保存 |
 
 `pattern` 是一个正则,加载时编译一次.有几点要注意:
@@ -689,6 +691,28 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 
 > 对话框在 UI 线程上**阻塞**执行(与「打开输出文件」同一个机制)。
 > 如果连续点多个「选择…」,对话框会依次弹出。
+
+### 掩码输入 (`secret`)
+
+`string` 字段可以加 `secret: true`,渲染成密码框,右侧配一个「显示 / 隐藏」切换:
+
+```json
+{
+  "key": "api_token",
+  "label": "API Token",
+  "type": "string",
+  "default": "",
+  "secret": true,
+  "placeholder": "sk-xxxxxxxxxxxxxxxx"
+}
+```
+
+**它只防肩窥,不保密**:落盘仍是明文,与不加 `secret` 时完全一样。
+「显示」状态不入 state、不落盘 —— 它是这一屏的观看姿势,不是配置内容,关掉程序即忘。
+
+要真保密(比如存进钥匙串),请用 action 把值交给外部命令处理,别指望这个开关。
+
+`secret` 写在非 `string` 类型上不会生效,`--validate` 会告警。
 
 ### 字号和颜色
 

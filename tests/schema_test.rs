@@ -191,6 +191,7 @@ fn reject_number_with_string_default() {
         alpha: None,
         path_kind: None,
         path_filter: None,
+        secret: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -255,6 +256,7 @@ fn accept_number_finite() {
         alpha: None,
         path_kind: None,
         path_filter: None,
+        secret: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -440,6 +442,7 @@ fn empty_key_returns_empty_key_error() {
         alpha: None,
         path_kind: None,
         path_filter: None,
+        secret: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -505,6 +508,7 @@ fn type_mismatch_returns_error() {
         alpha: None,
         path_kind: None,
         path_filter: None,
+        secret: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -573,6 +577,7 @@ fn string_enum_missing_options_errors() {
         alpha: None,
         path_kind: None,
         path_filter: None,
+        secret: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -641,6 +646,7 @@ fn string_enum_duplicate_options_errors() {
         alpha: None,
         path_kind: None,
         path_filter: None,
+        secret: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -706,6 +712,7 @@ fn string_enum_default_not_in_options_errors() {
         alpha: None,
         path_kind: None,
         path_filter: None,
+        secret: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -957,6 +964,7 @@ fn boolean_default_false_is_distinct_from_missing() {
         alpha: None,
         path_kind: None,
         path_filter: None,
+        secret: None,
         multiline_label: false,
         description_color: None,
         description_size: None,
@@ -4449,4 +4457,36 @@ fn path_item_survives_schema_roundtrip() {
         configen::schema::PathKind::Directory
     );
     assert_eq!(back.path_filter_exts(), vec!["json", "toml"]);
+}
+
+// =============================================================================
+// secret(掩码输入)
+// =============================================================================
+
+#[test]
+fn secret_defaults_to_false() {
+    let item = ConfigItem::new("k", "K", ConfigType::String, serde_json::json!(""));
+    assert!(!item.secret_enabled());
+    assert!(item.clone().with_secret(true).secret_enabled());
+    assert!(!item.with_secret(false).secret_enabled());
+}
+
+#[test]
+fn secret_survives_schema_roundtrip() {
+    let raw = r#"{"configs":[{"key":"k","label":"K","type":"string","default":"","secret":true}]}"#;
+    let schema = parse_schema(raw);
+    assert!(schema.configs[0].secret_enabled());
+
+    let json = serde_json::to_string(&schema.configs[0]).expect("serialize");
+    let back: ConfigItem = serde_json::from_str(&json).expect("deserialize");
+    assert!(back.secret_enabled(), "secret 必须在序列化往返中保留");
+}
+
+#[test]
+fn secret_does_not_change_the_stored_value() {
+    // secret 只影响显示.落盘仍是明文 —— 它防肩窥,不保密.
+    let item = ConfigItem::new("k", "K", ConfigType::String, serde_json::json!("sk-abc"))
+        .with_secret(true);
+    assert_eq!(item.effective_default_value(), serde_json::json!("sk-abc"));
+    assert!(validate_item(&item).is_ok());
 }
