@@ -99,21 +99,39 @@ pub fn apply_secondary_text_color(visuals: &mut egui::Visuals) {
 ///
 /// **不另起一个常量**:它和 [`MIN_TEXT_CONTRAST`] 是同一个数,说的也是同一件事
 /// ——「看得出这里有东西」.分开定义迟早会漂移成 3.0 和 2.5,然后没人记得为什么.
-///
-/// 混色方向是 `panel_fill → text_color`:浅色主题的正文色是深的,深色的是浅的,
-/// 两边都天然是"离面板越来越远",不需要为两套主题各写一套.
 pub fn visible_inactive_fill(visuals: &egui::Visuals) -> egui::Color32 {
-    let target = visuals.text_color();
-    let bg = visuals.panel_fill;
-    // 同样 256 次定值循环,切主题时跑一次.
+    fill_at_contrast(visuals, MIN_TEXT_CONTRAST)
+}
+
+/// 三档交互状态的目标对比度:`[inactive, hovered, active]`。
+///
+/// 这是一条**单调**的梯度 —— 状态越"活动",离面板底色越远,看上去越明显。
+/// egui 内置主题自己那条不是:深色下 `active`(gray 55) 比 `inactive`(gray 60)
+/// **更暗**,`open` 干脆回到面板色(gray 27)。在暗色面板上"按下去更深"会掉到
+/// 1.4:1 —— 那已经不是"沉下去",而是消失了。
+///
+/// 每档比上一档多要 0.6:够看出差别,又不至于让三个状态各是一种颜色。
+const WIDGET_FILL_CONTRAST: [f32; 3] = [
+    MIN_TEXT_CONTRAST,       // inactive:底线
+    MIN_TEXT_CONTRAST + 0.6, // hovered:悬停要看得出来"碰上了"
+    MIN_TEXT_CONTRAST + 1.2, // active:按下要看得出来"按到了"
+];
+
+/// 从 `panel_fill` 朝 `text_color` 混,停在**刚好够** `target` 对比度的那一步。
+///
+/// 方向天然正确:浅色主题的正文色是深的,深色的是浅的,两边都是"离面板越来越远",
+/// 不需要为两套主题各写一套。256 次定值循环,切主题时跑一次,不值得为它写二分。
+fn fill_at_contrast(visuals: &egui::Visuals, target: f32) -> egui::Color32 {
+    let to = visuals.text_color();
+    let from = visuals.panel_fill;
     for step in 1..=255u8 {
-        let c = mix(bg, target, f32::from(step) / 255.0);
-        if contrast_ratio(c, bg) >= MIN_TEXT_CONTRAST {
+        let c = mix(from, to, f32::from(step) / 255.0);
+        if contrast_ratio(c, from) >= target {
             return c;
         }
     }
-    // 够不到(自定义主题可能出现):`text_color` 已经是这套主题的上限.
-    target
+    // 够不到(自定义主题可能出现):`text_color` 已经是这套主题的上限。
+    to
 }
 
 /// 把一套 `Visuals` 调到 configen 要的样子.
@@ -125,17 +143,25 @@ pub fn visible_inactive_fill(visuals: &egui::Visuals) -> egui::Color32 {
 /// 目前修两类,都是"egui 挑的默认值对不上本仓库给作者定的那条 3:1":
 ///
 /// 1. **次级文字**(`weak_text_color`)—— 实测浅色 2.89:1 / 深色 2.70:1;
-/// 2. **未交互控件填充**(`widgets.inactive.bg_fill`)—— checkbox 方框、单选圈、
-///    滑块轨道,实测浅色 **1.18:1** / 深色 **1.56:1**,而它上面的 `bg_stroke` 是
+/// 2. **控件填充**(`widgets.*.bg_fill`)—— checkbox 方框、单选圈、滑块轨道,
+///    实测浅色 **1.18:1** / 深色 **1.56:1**,而它上面的 `bg_stroke` 是
 ///    `Stroke::default()`(**没有描边**),于是未勾选的 checkbox 就是一坨和背景
 ///    差不多的灰 —— 用户看不出那里有个能点的方框(真机截图确认过).
+///
+/// 第 2 类要修的是**三档**(见 `WIDGET_FILL_CONTRAST`),不能只修 `inactive`:
+/// 只把静止态抬到 3:1,而悬停态还是 egui 那个比它暗的值,鼠标一碰上方块反而
+/// **变暗** —— 那就是修出来的新毛病。
 pub fn apply_readable_visuals(visuals: &mut egui::Visuals) {
     apply_secondary_text_color(visuals);
-    // 只动 `inactive.bg_fill`,**不碰 `weak_bg_fill`**:后者是 Button / ComboBox /
+    // 只动 `bg_fill`,**不碰 `weak_bg_fill`**:后者是 Button / ComboBox /
     // CollapsingHeader 的底色,那些控件靠文字和布局定位自己,不在这一条的范围里.
     // 用 `bg_fill` 的正好是"自己就是一块可点区域"的那几个:checkbox / radio /
-    // slider 轨道.
-    visuals.widgets.inactive.bg_fill = visible_inactive_fill(visuals);
+    // slider 轨道.两个字段在内置主题里默认同值,顺手一起改了很容易,所以专门
+    // 留了一条断言钉住它.
+    let [inactive, hovered, active] = WIDGET_FILL_CONTRAST;
+    visuals.widgets.inactive.bg_fill = fill_at_contrast(visuals, inactive);
+    visuals.widgets.hovered.bg_fill = fill_at_contrast(visuals, hovered);
+    visuals.widgets.active.bg_fill = fill_at_contrast(visuals, active);
 }
 
 #[cfg(test)]
@@ -218,6 +244,36 @@ mod tests {
         }
     }
 
+    /// 三档填充必须是**单调**的:状态越活动,离面板底色越远。
+    ///
+    /// 这条是"修一处漏两处"的正面表述 —— 只把 `inactive` 抬到 3:1、不管另外两档时,
+    /// 深色下 `hovered`(gray 70) 反而比抬完的 `inactive`(gray 102) 更暗:鼠标一碰
+    /// 上方块就变暗。三档一起改才拦得住这类问题。
+    #[test]
+    fn widget_fill_states_are_monotonic() {
+        for (name, mut v) in [
+            ("浅色", egui::Visuals::light()),
+            ("深色", egui::Visuals::dark()),
+        ] {
+            apply_readable_visuals(&mut v);
+            let r = |c: egui::Color32| contrast_ratio(c, v.panel_fill);
+            let (i, h, a) = (
+                r(v.widgets.inactive.bg_fill),
+                r(v.widgets.hovered.bg_fill),
+                r(v.widgets.active.bg_fill),
+            );
+            assert!(
+                i >= MIN_TEXT_CONTRAST - 0.01,
+                "{name}:静止态只有 {i:.2}:1,没到底线"
+            );
+            assert!(
+                h > i,
+                "{name}:悬停 {h:.2}:1 不比静止 {i:.2}:1 明显 —— 鼠标碰上去是变暗的"
+            );
+            assert!(a > h, "{name}:按下 {a:.2}:1 不比悬停 {h:.2}:1 明显");
+        }
+    }
+
     /// 但也不能一路混到正文色 —— 那样 checkbox 方框会跟字段名一样抢眼。
     #[test]
     fn inactive_fill_stays_weaker_than_the_body_text() {
@@ -226,7 +282,8 @@ mod tests {
             ("深色", egui::Visuals::dark()),
         ] {
             apply_readable_visuals(&mut v);
-            let fill = v.widgets.inactive.bg_fill;
+            // 拿三档里最抢眼的 `active` 去比 —— 它都弱于正文,另两档自然更弱。
+            let fill = v.widgets.active.bg_fill;
             assert!(
                 contrast_ratio(fill, v.panel_fill) < contrast_ratio(v.text_color(), v.panel_fill),
                 "{name}:控件填充 {fill:?} 不比正文 {:?} 弱 —— 方框会跟文字抢眼",
