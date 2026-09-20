@@ -428,11 +428,23 @@ impl ConfigApp {
         if self.theme_applied {
             return;
         }
-        if self.dark_theme {
-            ctx.set_visuals(egui::Visuals::dark());
+        // 次级文字(description / hint / 状态栏那几行)的颜色:egui 默认的
+        // `weak_text_color()` 在我们这两套主题上都**低于本仓库自己的 3:1 下限**
+        // (实测浅色 2.89:1 / 深色 2.70:1,见 `crate::schema::contrast` 的模块文档).
+        // 覆盖 `Visuals` 上那个字段而不是逐个改 `.weak()` 调用点 —— 后者散在几十处,
+        // 而且新写的 `.weak()` 会把问题带回来.
+        let mut visuals = if self.dark_theme {
+            egui::Visuals::dark()
         } else {
-            ctx.set_visuals(egui::Visuals::light());
-        }
+            egui::Visuals::light()
+        };
+        crate::schema::apply_secondary_text_color(&mut visuals);
+        ctx.set_visuals(visuals);
+        // `set_visuals` 只写**当前**那一个主题槽(egui 0.35:`style_mut_of(ctx.theme(), …)`,
+        // 而 `ctx.theme()` 默认跟着系统走).用户中途切换系统深浅色时,egui 会换用另一个槽 ——
+        // 那个槽里还是 egui 默认的弱化色,刚修好的问题会从后门回来.这里把两个槽都刷一遍:
+        // `all_styles_mut` 逐个递进各自的 `visuals`,所以每个槽都按**它自己的**面板底色算.
+        ctx.all_styles_mut(|style| crate::schema::apply_secondary_text_color(&mut style.visuals));
         // motion.transition_ms → egui `Style::animation_time`.这是 configen 里唯一
         // 一个「工作区级、且必须写进 ctx 全局 style」的 motion 槽位 —— egui 只在四处
         // 读它(collapsing_header / panel / scroll_area / area),全是**容器**:
@@ -528,6 +540,41 @@ mod tests {
         app.apply_theme(&ctx);
         let _ = ctx.run_ui(egui::RawInput::default(), |_| {});
         assert_eq!(ctx.zoom_factor(), zoomed, "apply_theme 不该动界面缩放");
+    }
+
+    /// `apply_theme` 必须在**两套主题**下都把次级文字色换成过线的那一个.
+    ///
+    /// egui 默认的 `weak_text_color()` 落地后是浅色 2.89:1 / 深色 2.70:1(真机截图
+    /// 里量的像素值),都低于本仓库给作者定的 3:1 —— 而 `--validate` 会拦住作者显式
+    /// 写下的同色值.这条钉住"界面自己也不能破自己定的规矩".
+    ///
+    /// 走 `ctx` 而不是直接调 `secondary_text_color`:真正要保证的是**它被接上了**,
+    /// 纯函数自己的正确性由 `schema::contrast` 的测试管.
+    #[test]
+    fn apply_theme_installs_a_readable_secondary_text_color() {
+        let ctx = egui::Context::default();
+        for dark in [false, true] {
+            let mut app = ConfigApp::new_for_test();
+            app.dark_theme = dark;
+            app.theme_applied = false;
+            app.apply_theme(&ctx);
+
+            let visuals = ctx.style_of(egui::Theme::Dark).visuals.clone();
+            let weak = visuals.weak_text_color();
+            let ratio = crate::schema::contrast_ratio(weak, visuals.panel_fill);
+            assert!(
+                ratio >= crate::schema::SECONDARY_TEXT_CONTRAST - 0.01,
+                "深色主题:次级文字 {weak:?} 对面板只有 {ratio:.2}:1"
+            );
+
+            let visuals = ctx.style_of(egui::Theme::Light).visuals.clone();
+            let weak = visuals.weak_text_color();
+            let ratio = crate::schema::contrast_ratio(weak, visuals.panel_fill);
+            assert!(
+                ratio >= crate::schema::SECONDARY_TEXT_CONTRAST - 0.01,
+                "浅色主题:次级文字 {weak:?} 对面板只有 {ratio:.2}:1"
+            );
+        }
     }
 
     /// `motion.transition_ms` 必须真的落到 `Style::animation_time` 上.    ///

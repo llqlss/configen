@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 // 内部模块 — 见各子文件.重新导出保持 `use configen::schema::XXX` 路径不变.
 pub mod action;
 pub mod config_item;
+pub mod contrast;
 pub mod defaults;
 pub mod font;
 pub mod format;
@@ -34,6 +35,7 @@ pub mod view;
 // action 模块只负责把它们归一化进 ActionSpec.
 pub use action::*;
 pub use config_item::enums::*;
+pub use contrast::*;
 pub use defaults::*;
 pub use font::*;
 pub use format::*;

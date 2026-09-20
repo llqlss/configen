@@ -957,6 +957,14 @@ egui 的 Tab 焦点顺序 = schema 声明顺序.所以:
 > 就掉到 1.4:1 —— 实测深色模式下整屏字段标签会糊成一片.钉死文字色的前提是同时
 > 钉死 `theme`.
 
+> **不写 `description_color` 时拿到的那个颜色,也受这条规矩管**.界面自己画
+> description / 状态栏那几行时用的是次级文字色 —— 它此前取 egui 默认的
+> `weak_text_color()`,实测浅色 2.89:1 / 深色 2.70:1,**比上面那条 3:1 的底线还低**.
+> 也就是说:显式写 `description_color = "#939393"` 会被校验器拦下,不写反而拿到同款颜色.
+> 现在这个颜色改为按 **4.0:1** 反推(见 `schema::contrast`),两个主题下都是 `#7A7A7A`
+> —— 仍然弱于字段标签,但读得清.你要改 description 的颜色,直接写 `description_color`
+> 就覆盖了,不必迁就这个默认值.
+
 #### 具名颜色的坑
 
 `red` / `green` / `blue` / `yellow` / `orange` / `purple` / `gray` / `black` / `white`
