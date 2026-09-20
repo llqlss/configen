@@ -7,6 +7,24 @@
 
 ### Fixed
 
+- **手动「重载 schema」后,样式永远停在旧 schema 上**.
+
+  菜单 File → 重载 schema / 侧栏右键「重载 schema」走的是 `reload_schema_from_disk`,
+  它**没有重建 `item_views` / `group_views`** —— 而渲染读的正是这两个预计算缓存,
+  里面连 `egui::Frame` 都提前建好了.于是重载后 label / 类型 / 默认值会更新(那些直接
+  读 `schema`),而**颜色、边框、圆角、padding、accent、字号全是旧的样子**,且不重启
+  就恢复不了.
+
+  自动重载路径(`app::schema_reload`)一直是对的,三件事都做了;手动那条漏了
+  `refresh_views()`、`schema_epoch` 的 bump 和 `fire_load_actions()`.前者的漏失还
+  被 `refresh_views` 自己的文档背着书 —— 它写着「正常路径:`schema` 重载走
+  `reload_schema_from_disk` …… 都不需要显式调用」,那句是反的,已改.
+
+  `schema_epoch` 不 bump 的后果是另一件:H-IO-4 靠它丢弃飞行中的 `WriteResult`,
+  手动重载期间落盘的仍是旧 schema 的结果.`trigger = "load"` 的动作同理漏跑.
+
+### Fixed
+
 - **`--validate` 现在也查分组自己那三个颜色字段**.
 
   对外承诺的是「所有颜色字段都查」,而 `[[groups]]` 的 `background` / `border_color` /
