@@ -729,4 +729,83 @@ mod lint_window_tests {
         let (_, report) = app.lint_snapshot.clone().unwrap();
         assert!(report.is_none(), "内置 schema 不该编一份空报告出来");
     }
+
+    /// 窗口真的把报告画出来 —— 四条路各画各的文案.
+    ///
+    /// 光测 `open_lint_window` 只证明**数据填对了**,证明不了它接到了渲染路径上:
+    /// `main_loop` 里那句 `if self.show_lint_window { ... }` 漏掉的话,数据再对,
+    /// 屏幕上也是什么都没有.
+    #[test]
+    fn the_window_paints_what_the_report_says() {
+        use crate::app::test_support::{rendered_texts, shows};
+
+        fn paint(snapshot: Option<(String, Option<crate::cli::LintReport>)>) -> Vec<String> {
+            let ctx = egui::Context::default();
+            let mut app = ConfigApp::new_for_test();
+            app.lint_snapshot = snapshot;
+            app.show_lint_window = true;
+            // 给一块画布,而且跑**两帧**:`Window` 是第一帧量尺寸、第二帧才把内容
+            // 摆进去(`RawInput::default()` 的画布是空的,窗口会被裁没 —— 实测那一帧
+            // 一个文字 shape 都没有).
+            let input = |t: f64| egui::RawInput {
+                time: Some(t),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1200.0, 900.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input(1.0), |ui| render_lint_window(&mut app, ui.ctx()));
+            out = ctx.run_ui(input(1.1), |ui| render_lint_window(&mut app, ui.ctx()));
+            rendered_texts(&out.shapes)
+        }
+
+        let texts = paint(Some((
+            "s.toml".into(),
+            Some(crate::cli::LintReport {
+                errors: vec!["错误甲".into()],
+                warnings: vec!["警告乙".into()],
+            }),
+        )));
+        assert!(shows(&texts, "s.toml"), "没显示查的是哪个文件:{texts:?}");
+        assert!(shows(&texts, "错误甲"), "错误没画出来:{texts:?}");
+        assert!(shows(&texts, "警告乙"), "警告没画出来:{texts:?}");
+
+        let clean = paint(Some((
+            "s.toml".into(),
+            Some(crate::cli::LintReport::default()),
+        )));
+        assert!(shows(&clean, "没有发现问题"), "{clean:?}");
+
+        // 没得查 ≠ 没问题:内置 schema 那条路不能显示成"通过".
+        let none = paint(Some(("内置 schema(没有源文件)".into(), None)));
+        assert!(shows(&none, "没有可检查的东西"), "{none:?}");
+        assert!(
+            !shows(&none, "没有发现问题"),
+            "没得查被显示成「没问题」了:{none:?}"
+        );
+
+        // 关掉之后一帧都不画.**两个坑都要绕开**:快照要留着(否则走的是"没有快照"
+        // 那道守卫),而且要跑**两帧**(`Window` 第一帧只量尺寸,一帧就断言的话这条
+        // 平凡成立 —— 两道都踩过,去掉守卫测试照样是绿的).
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        app.lint_snapshot = Some(("s.toml".into(), Some(crate::cli::LintReport::default())));
+        app.show_lint_window = false;
+        let input = |t: f64| egui::RawInput {
+            time: Some(t),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1200.0, 900.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input(1.0), |ui| render_lint_window(&mut app, ui.ctx()));
+        let out = ctx.run_ui(input(1.1), |ui| render_lint_window(&mut app, ui.ctx()));
+        assert!(
+            rendered_texts(&out.shapes).is_empty(),
+            "窗口关掉了还在画:{:?}",
+            rendered_texts(&out.shapes)
+        );
+    }
 }
