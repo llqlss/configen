@@ -473,6 +473,24 @@
   —— 见下面的取消 bug.按**快照下标**删除的那版写法在队列缩短后会算错,这条测试把
   两种顺序(确认靠前 / 取消靠前)都钉住。
 
+- **`tests/cli_test.rs`**:`validate_names_every_normalizer_the_parse_path_runs`
+  —— 从 `src/schema/parse.rs` 里提取所有 `validate_*` / `normalize_*` 调用,要求名字
+  在 `src/cli.rs` 里也出现.`lint_schema` 的文档注释早就写着"覆盖面要跟解析路径逐条
+  对齐",而它**漂过一次**:`post_save` 被漏掉,解析时照跑、`--validate` 一个字不查 ——
+  两边各自都自洽,只有把两份清单摆在一起才看得出来.
+
+  唯一例外是 `normalize_item`(它自己只做 `validate_item` + `validate_actions` +
+  默认值收口,三件事在 `cli.rs` 里各有检查),理由写在测试里的 `COMPOSITES` 常量上.
+
+  变异验证:把 `validate_post_save` 在 `cli.rs` 里改成别名(模型"这条检查消失了")→ 变红;
+  清空 `COMPOSITES` → 也变红,证明那个例外是承重的、不是摆设.
+
+  **字段级的同类守卫试过,放弃了**:想按函数体里有没有 `to_ascii_lowercase` 认出所有
+  会静默回退的字符串枚举访问器,实测提取到 11 个,3 个是噪音
+  (`as_str` / `motion_config` / `path_filter_exts`),还漏掉两个宏生成的
+  (`preset_kind` / `width_strategy`)—— 补一张例外表加一张补充表,就是把这轮要消灭的
+  "同一份事实写两份"原样搬进测试里,还得跟着改名走.字段级继续靠逐个字段的行为测试兜.
+
 ### Removed
 
 - **三个从来没人调用的 `pub fn`**。它们都不是"留给将来的 API",而是**文档注释描述了一个

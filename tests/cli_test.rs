@@ -882,6 +882,59 @@ fn lint_reports_number_and_enum_widget_fields_on_wrong_types() {
     }
 }
 
+/// `--validate` 的覆盖面必须跟解析路径跑的归一化清单逐条对齐.
+///
+/// `lint_schema` 的文档注释里就写着这句话,而它已经漂过一次:`post_save` 曾经被漏掉
+/// (解析时 `validate_post_save` 照跑,`--validate` 一个字都不查).这种漂移两边各自
+/// 都自洽 —— 解析路径不管谁在检查它,`--validate` 也不知道自己少了一条 —— 只有把
+/// 两份清单摆在一起才看得出来.
+///
+/// 判据只到「名字在不在」这一层:从 `parse.rs` 里提取所有 `validate_*` / `normalize_*`
+/// 调用,要求在 `cli.rs` 里也出现.名字在 ≠ 查得对,用法对不对归那批行为测试管;
+/// 这条防的是**整个函数被漏掉**,那正是实际发生过的形态.
+///
+/// **字段级的同类守卫试过,放弃了**:想按「函数体里有 `to_ascii_lowercase`」认出所有
+/// 会静默回退的字符串枚举访问器,实测 `src/schema/` 下提取到 11 个,其中 3 个是噪音
+/// (`as_str` / `motion_config` / `path_filter_exts`),还漏掉两个宏生成的
+/// (`preset_kind` / `width_strategy`).补一张例外表 + 一张补充表就是把这轮要消灭的
+/// 「同一份事实写两份」原样搬进测试里,还得跟着改名走.所以字段级仍靠逐个字段的行为
+/// 测试兜:`enum_values_named_in_the_warning_are_actually_accepted` 那类.
+#[test]
+fn validate_names_every_normalizer_the_parse_path_runs() {
+    /// 组合函数:`normalize_item` 自己只做 `validate_item` + `validate_actions` +
+    /// 默认值收口这三件事,每一件在 `cli.rs` 里都有对应的检查,所以它不必单独出现.
+    const COMPOSITES: &[&str] = &["normalize_item"];
+
+    let re = regex::Regex::new(r"\b((?:validate|normalize)_[a-z0-9_]+)\s*\(").unwrap();
+    let names = |src: &str| -> std::collections::BTreeSet<String> {
+        src.lines()
+            // 整行注释里出现的名字是**提到**,不是调用 —— 按调用算会凭空要求
+            // `cli.rs` 补一条,把"函数改名了"和"这里只是引用它"混成一回事.
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .flat_map(|l| re.captures_iter(l))
+            .map(|c| c[1].to_owned())
+            .collect()
+    };
+
+    let parse = names(include_str!("../src/schema/parse.rs"));
+    let cli = names(include_str!("../src/cli.rs"));
+    assert!(
+        parse.len() >= 5,
+        "只从 parse.rs 里提取到 {} 个归一化函数 —— 命名规则变了,这条守卫已经失效:{parse:?}",
+        parse.len()
+    );
+
+    let missing: Vec<&String> = parse
+        .iter()
+        .filter(|n| !cli.contains(*n) && !COMPOSITES.contains(&n.as_str()))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "这些归一化解析时照跑,`--validate` 一个字都不查:{missing:?}\n\
+         要么在 `lint_schema` 里补上对应检查,要么(确实是组合函数)加进 COMPOSITES 并写清理由"
+    );
+}
+
 /// monospace 只被 string / string_list 的渲染路径读取.
 #[test]
 fn lint_reports_monospace_on_wrong_type() {
