@@ -44,7 +44,7 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | `src/app/sidebar.rs` | manifest 模式下 schema 列表侧边栏 |
 | `src/app/tab_bar.rs` | 多 session tab 切换 |
 | `src/app/repaint.rs` | `repaint_interval_ms` 强制心跳逻辑 |
-| `src/clipboard.rs` | 字段旁"复制"按钮剪贴板支持 |
+| `src/app/copy_config.rs` | 系统剪贴板快捷键(`Cmd/Ctrl+C`:焦点不在输入框时复制整份配置) |
 | `src/fonts.rs` | CJK 字体发现 / 后台构建和主线程安装 |
 | `src/info.rs` | 由 [`build.rs`](../build.rs) 编译期注入版本号 / BUNDLE_ID 等元信息 |
 | `src/log.rs` | 日志初始化(运行时诊断) |

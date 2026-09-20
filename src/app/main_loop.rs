@@ -41,6 +41,9 @@ impl eframe::App for ConfigApp {
         }
 
         keyboard::handle_keyboard_input(self, ui.ctx());
+        // 系统剪贴板快捷键.必须与其它 keyboard 处理同段落 —— 它们都读本帧的
+        // InputState 事件;焦点不在文本编辑器时 Cmd+C 复制整份配置 JSON.
+        self.handle_clipboard_events(ui.ctx());
         self.apply_theme(ui.ctx());
         // 消化 spawn 在后台的写盘 / schema reload 结果(同步极快,只做 try_recv).
         // **必须在 drain_and_process_watcher_events 之前**:自动保存模式下, x86 Mac 上

@@ -419,6 +419,7 @@ impl ConfigApp {
 mod actions;
 mod boot;
 mod commands;
+pub mod copy_config;
 mod form;
 mod keyboard;
 mod main_loop;
