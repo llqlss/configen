@@ -21,3 +21,8 @@ pub const DEFAULT_PRESET_RADIUS: f32 = 4.0;
 
 /// 默认边框宽度(像素).预设使用.
 pub const DEFAULT_PRESET_BORDER_WIDTH: f32 = 1.0;
+
+/// `disabled = true` 且没写 `disabled_tooltip` 时,hover 显示的说明文案.
+///
+/// 灰掉一个控件等于「你能看见但改不了」,不给理由用户只会以为是 bug.
+pub const DEFAULT_DISABLED_HOVER: &str = "此字段已锁定,不可编辑";

@@ -204,6 +204,7 @@ fn reject_number_with_string_default() {
         divider_width: None,
         divider_color: None,
         actions_align: None,
+        ..Default::default()
     };
     assert!(validate_item(&item).is_err());
 }
@@ -270,6 +271,7 @@ fn accept_number_finite() {
         divider_width: None,
         divider_color: None,
         actions_align: None,
+        ..Default::default()
     };
     assert!(validate_item(&item).is_ok());
 }
@@ -457,6 +459,7 @@ fn empty_key_returns_empty_key_error() {
         divider_width: None,
         divider_color: None,
         actions_align: None,
+        ..Default::default()
     };
     assert_eq!(validate_item(&item), Err(ValidationError::EmptyKey));
 }
@@ -524,6 +527,7 @@ fn type_mismatch_returns_error() {
         divider_width: None,
         divider_color: None,
         actions_align: None,
+        ..Default::default()
     };
     assert!(matches!(
         validate_item(&item),
@@ -594,6 +598,7 @@ fn string_enum_missing_options_errors() {
         divider_width: None,
         divider_color: None,
         actions_align: None,
+        ..Default::default()
     };
     assert_eq!(
         validate_item(&item),
@@ -664,6 +669,7 @@ fn string_enum_duplicate_options_errors() {
         divider_width: None,
         divider_color: None,
         actions_align: None,
+        ..Default::default()
     };
     assert_eq!(validate_item(&item), Err(ValidationError::DuplicateOptions));
 }
@@ -731,6 +737,7 @@ fn string_enum_default_not_in_options_errors() {
         divider_width: None,
         divider_color: None,
         actions_align: None,
+        ..Default::default()
     };
     assert!(matches!(
         validate_item(&item),
@@ -984,6 +991,7 @@ fn boolean_default_false_is_distinct_from_missing() {
         divider_width: None,
         divider_color: None,
         actions_align: None,
+        ..Default::default()
     };
     assert!(validate_item(&item).is_ok());
 }

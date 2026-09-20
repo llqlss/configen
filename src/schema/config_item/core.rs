@@ -51,6 +51,7 @@ impl ConfigItem {
             preset: None,
             tooltip: None,
             disabled: false,
+            disabled_tooltip: None,
             hidden: false,
             group: None,
             description: None,

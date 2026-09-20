@@ -67,7 +67,32 @@ pub type PathPick = (String, Option<usize>);
 /// 5. `disabled == true` → 控件整体灰显(语义对齐 egui::Ui::disable)
 /// 6. `accent` → 行左侧色条
 /// 7. `tooltip` → 替换默认 "key: <key>" hover
+///
+/// 渲染一个配置项;`disabled = true` 时整个控件在禁用作用域里画.
+///
+/// 禁用必须在这一层做,而不是留给调用方:[`render_group`] 曾经自己
+/// `ui.scope(|ui| ui.disable())`,而顶层字段走的是 `app/form.rs` 的另外三处
+/// `render_item` 调用,那里没人做这件事 —— 结果是顶层字段的 `disabled`
+/// 被静默忽略,作者写了锁却拿到一个可编辑的控件.
 pub fn render_item(
+    ui: &mut Ui,
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    item: &ConfigItem,
+    label_color_fallback: Option<egui::Color32>,
+    view: Option<&crate::schema::ItemResolvedView>,
+) {
+    if item.disabled {
+        ui.scope(|ui| {
+            ui.disable();
+            render_item_enabled(ui, state, undo_stack, item, label_color_fallback, view);
+        });
+    } else {
+        render_item_enabled(ui, state, undo_stack, item, label_color_fallback, view);
+    }
+}
+
+fn render_item_enabled(
     ui: &mut Ui,
     state: &mut AppState,
     undo_stack: &mut UndoStack,
@@ -586,14 +611,8 @@ fn render_group_items(
             continue;
         }
         let view = item_views.get(&item.key);
-        if item.disabled {
-            ui.scope(|ui| {
-                ui.disable();
-                render_item(ui, state, undo_stack, item, label_color_fallback, view);
-            });
-        } else {
-            render_item(ui, state, undo_stack, item, label_color_fallback, view);
-        }
+        // disabled 由 render_item 自己处理(顶层字段与 group 内字段共用同一条路径).
+        render_item(ui, state, undo_stack, item, label_color_fallback, view);
         // ROUND-4 PERF-4:上提 divider_kind 判断,免一次 fn call + matches!.
         //   大多数 item 没配 divider(None),短路后连 render_post_divider 函数
         //   都不会进入.
@@ -891,7 +910,12 @@ fn labelled_with_key(
         (None, true) => Some("已修改:右键可重置为默认".to_string()),
         (None, false) => None,
     };
-    if let Some(tip) = tip {
+    if let Some(locked) = item.disabled_hover_text() {
+        // 锁定说明**顶掉**常规 tooltip,不是并列追加:两条 tooltip 同时挂在一个
+        // 控件上会同时显示,叠成两团.灰掉的字段最需要解释的是「为什么改不了」,
+        // 所以这一条优先.
+        label_response.on_disabled_hover_text(locked);
+    } else if let Some(tip) = tip {
         label_response.on_hover_text(tip);
     }
 }

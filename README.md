@@ -586,6 +586,7 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 | `divider` | bool / string | 否 | `true` 画线 / `"above"` 标题上方 / `"below"` 字段下方 |
 | `tooltip` | string | 否 | 自定义 hover 文本(空串关闭) |
 | `disabled` / `hidden` | bool / bool | 否 | 控件灰显 / 不渲染 |
+| `disabled_tooltip` | string | 否 | 灰显时 hover 显示的说明;缺省「此字段已锁定,不可编辑」,空串关闭 |
 | `group` | string | 否 | 引用顶层 `groups[]` 的归属 |
 | 范围 / 提示 / 校验 ||||
 | `min` / `max` / `step` | number / number / number | 否 | 数字字段 clamp 范围 + 步长 |

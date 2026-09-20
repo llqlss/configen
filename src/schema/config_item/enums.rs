@@ -12,7 +12,7 @@
 //! 这些 enum 都是 schema 反序列化层的"语料",原本散落在 mod.rs 8 处,
 //! Round 6 集中到一处,便于一次性理解"哪些字段有强类型表示".
 
-use super::super::{ConfigItem, DEFAULT_ACCENT_WIDTH};
+use super::super::{ConfigItem, DEFAULT_ACCENT_WIDTH, DEFAULT_DISABLED_HOVER};
 use crate::schema::format::{DividerStyleKind, PresetKind, parse_color};
 use crate::schema::impl_shared_style_accessors;
 
@@ -169,6 +169,21 @@ impl ConfigItem {
     pub fn tooltip_text(&self) -> Option<String> {
         match &self.tooltip {
             None => Some(format!("key: {}", self.key)),
+            Some(s) if s.is_empty() => None,
+            Some(s) => Some(s.clone()),
+        }
+    }
+
+    /// 字段被锁定(`disabled = true`)时 hover 显示的说明.
+    ///
+    /// 返回 `None` 有两层含义:字段本来就可编辑(不该显示锁定说明),
+    /// 或 schema 作者用空字符串明确关掉了它.
+    pub fn disabled_hover_text(&self) -> Option<String> {
+        if !self.disabled {
+            return None;
+        }
+        match &self.disabled_tooltip {
+            None => Some(DEFAULT_DISABLED_HOVER.to_string()),
             Some(s) if s.is_empty() => None,
             Some(s) => Some(s.clone()),
         }

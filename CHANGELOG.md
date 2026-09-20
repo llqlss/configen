@@ -5,7 +5,24 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **顶层字段的 `disabled` 一直被忽略**。`disabled` 只在 group 内那条渲染路径
+  (`ui.rs` 的 `render_group_items`)被检查,而顶层 `configs[]` 走的是 `app/form.rs`
+  的另外三处 `render_item` 调用 —— 那里没人看这个标志。schema 作者给顶层字段写
+  `disabled = true`,拿到的是一个**完全可编辑**的控件:灰显、锁定全都没有,属于静默失效。
+  现在禁用逻辑收进 `render_item` 自己,顶层与 group 内共用同一条路径。
+
 ### Added
+
+- **`disabled_tooltip`:字段灰显时的 hover 说明**。此前灰掉的控件 hover 上去只有
+  `key: <key>`,没有任何东西解释「为什么改不了」。缺省文案「此字段已锁定,不可编辑」,
+  写空串可显式关闭(与 `tooltip` 同款约定)。它**顶掉**常规 tooltip 而不是并列追加 ——
+  两条 tooltip 同时挂在一个控件上会同时弹出、叠成两团。
+
+  实现用 egui 自带的 `Response::on_disabled_hover_text`(官方 tooltips demo 里
+  `.on_disabled_hover_ui` 的同一机制):该 tooltip 只在控件 `!enabled()` 时出现,
+  字段可编辑时自然不显示,不需要我们额外判断。
 
 - **`Cmd/Ctrl+C` 复制当前配置 (JSON)** —— 焦点不在任何输入框时生效,行为与 Edit 菜单里
   那条「复制当前配置 (JSON)」完全一致(同一段渲染、同一句 toast 反馈)。此前菜单能做到的

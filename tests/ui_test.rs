@@ -540,6 +540,7 @@ fn text_width_negative_is_rejected() {
         divider_width: None,
         divider_color: None,
         actions_align: None,
+        ..Default::default()
     };
     let err = validate_item(&item).unwrap_err();
     assert!(
@@ -660,6 +661,7 @@ fn multiline_rows_implicitly_enables_multiline() {
         divider_width: None,
         divider_color: None,
         actions_align: None,
+        ..Default::default()
     };
     assert!(
         item.effective_multiline(),
@@ -732,6 +734,7 @@ fn multiline_rows_none_means_singleline() {
         divider_width: None,
         divider_color: None,
         actions_align: None,
+        ..Default::default()
     };
     assert!(
         !item.effective_multiline(),
@@ -1270,8 +1273,8 @@ fn render_disabled_item_still_paints_but_blocks_interaction() {
     };
     let mut state = configen::state::AppState::from_schema(&schema);
     let mut undo = configen::state::UndoStack::new();
-    // 只要求不 panic;disabled 通过 ui.scope 在 group 内调用方实现,
-    // 单 item 路径下不一定强制 disabled,但不影响"渲染不挂"语义.
+    // 只要求不 panic;禁用是否真的生效由 top_level_disabled_item_cannot_be_toggled
+    // 用「点击不该改值 + 对照组能改」两条一起锁住.
     render_one_frame(&item, &mut state, &mut undo);
 }
 
@@ -4590,5 +4593,154 @@ fn date_reports_nothing_to_undo_on_pure_display() {
     assert!(
         !apply_undo(&mut state, &mut stack),
         "纯展示不该产生可撤销项"
+    );
+}
+
+// =============================================================================
+// disabled 字段的锁定说明(对齐 egui 官方 tooltips demo 的 on_disabled_hover_ui)
+// =============================================================================
+
+/// 取出本帧画出来的全部文字,用 `\n` 拼起来 —— 便于断言「某段文案出现了/没出现」.
+fn painted_text(out: &egui::FullOutput) -> String {
+    fn walk(shape: &egui::Shape, acc: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(t) => acc.push(t.galley.text().to_owned()),
+            egui::Shape::Vec(v) => {
+                for s in v {
+                    walk(s, acc);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut acc = Vec::new();
+    for cs in &out.shapes {
+        walk(&cs.shape, &mut acc);
+    }
+    acc.join("\n")
+}
+
+/// 造一个带锁定说明的 boolean 字段.
+fn make_disabled_item(disabled: bool) -> ConfigItem {
+    let mut item = ConfigItem::new("locked_flag", "锁定标志", ConfigType::Boolean, json!(false));
+    item.tooltip = Some("常规提示".into());
+    item.disabled_tooltip = Some("由「维护模式」控制".into());
+    item.disabled = disabled;
+    item
+}
+
+/// 锁定说明本身在 headless 下**渲染不出来** —— tooltip 由 egui 的独立 `Area`
+/// 绘制,`Memory::set_everything_is_visible` 能让它"该显示"(`should_show_tooltip`
+/// 无条件返回 true,见 tooltip.rs:199-202),但它不会出现在 `FullOutput.shapes`
+/// 或 accesskit 树里。egui 上游自己也没为 tooltip 写过回归测试。
+///
+/// 所以这一层只守**不 panic + 字段照常渲染**,文案选择由
+/// `schema::style_tests::disabled_hover_text_*` 的纯函数测试锁死;
+/// tooltip 的实际显示靠人工视觉验收。
+#[test]
+fn disabled_item_still_renders_its_label() {
+    let item = make_disabled_item(true);
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = ctx.run_ui(raw_input(), |ui| {
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+    });
+    assert!(
+        painted_text(&out).contains("锁定标志"),
+        "挂了锁定说明也必须照常画出标签"
+    );
+}
+
+#[test]
+fn editable_item_renders_normally_without_the_locked_text() {
+    let item = make_disabled_item(false);
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = ctx.run_ui(raw_input(), |ui| {
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+    });
+    assert!(painted_text(&out).contains("锁定标志"));
+}
+
+// =============================================================================
+// 顶层字段的 disabled(此前只有 group 内生效)
+// =============================================================================
+
+/// 顶层 `configs[]` 的 `disabled = true` 必须真的锁住控件.
+///
+/// 曾经的缺口:`disabled` 只在 `render_group_items` 里被检查,顶层字段走的是
+/// `app/form.rs` 的另外三处 `render_item` 调用,那里完全没看这个标志 ——
+/// schema 作者写了 `disabled` 却得到一个可编辑的控件,属于静默失效.
+///
+/// 对照组(disabled = false)必须能点动,否则这个测试可能在"点歪了"的情况下
+/// 假绿 —— 那正是它第一版的样子.
+fn click_checkbox_of(disabled: bool) -> configen::state::AppState {
+    let mut item = ConfigItem::new("flag", "开关", ConfigType::Boolean, json!(false));
+    item.disabled = disabled;
+
+    let schema = configen::schema::ConfigSchema {
+        title: None,
+        window: None,
+        output: None,
+        theme: None,
+        ui: None,
+        post_save: None,
+        repaint_interval_ms: None,
+        spacing_scale: None,
+        motion: None,
+        configs: vec![item.clone()],
+        groups: None,
+        section_order: None,
+        actions: None,
+        font: None,
+    };
+    let mut state = configen::state::AppState::from_schema(&schema);
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+
+    // 复选框在 label 右侧:先画一帧量出 label 的位置.
+    let first = ctx.run_ui(raw_input(), |ui| {
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+    });
+    let label = text_rect(&first, "开关").expect("label 必须画出来");
+    let at = egui::pos2(label.right() + 12.0, label.center().y);
+
+    let click = |pressed: bool| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let _ = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(screen()),
+            events: vec![egui::Event::PointerMoved(at), click(true), click(false)],
+            ..Default::default()
+        },
+        |ui| configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None),
+    );
+    state
+}
+
+#[test]
+fn top_level_disabled_item_cannot_be_toggled() {
+    let state = click_checkbox_of(true);
+    assert_eq!(
+        state.get("flag"),
+        Some(&json!(false)),
+        "被 disabled 锁住的控件不能因为点击而改值"
+    );
+}
+
+#[test]
+fn top_level_enabled_item_can_still_be_toggled() {
+    // 对照组:同一条点击路径在未锁定时必须生效.
+    let state = click_checkbox_of(false);
+    assert_eq!(
+        state.get("flag"),
+        Some(&json!(true)),
+        "未锁定的控件应当能被点动 —— 否则上一条测试是点歪了导致的假绿"
     );
 }

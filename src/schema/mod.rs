@@ -284,6 +284,13 @@ pub struct ConfigItem {
     /// 默认 false.
     #[serde(default)]
     pub disabled: bool,
+    /// 字段灰显时 hover 显示的说明.缺省 → "此字段已锁定,不可编辑".
+    /// 设空字符串 → 关闭这条 hover(与 `tooltip` 同款约定).
+    ///
+    /// 只在 `disabled = true` 时生效 —— 字段可编辑时它不出现,否则
+    /// 「有时能用有时不能用」会让人困惑.
+    #[serde(default)]
+    pub disabled_tooltip: Option<String>,
     /// 是否完全隐藏该字段(包括 label 和控件).默认 false.
     /// 适合按环境条件切换可见性(如某些 debug-only 字段).
     /// 隐藏后控件不会画、不响应交互,也不占布局空间.
@@ -2487,6 +2494,56 @@ mod style_tests {
         assert_eq!(item.tooltip_text(), None);
         item.tooltip = Some("custom hint".into());
         assert_eq!(item.tooltip_text().as_deref(), Some("custom hint"));
+    }
+
+    #[test]
+    fn disabled_hover_text_explains_why_the_item_is_locked() {
+        let mut item = make_bool_item();
+        item.disabled = true;
+        assert_eq!(
+            item.disabled_hover_text(),
+            Some("此字段已锁定,不可编辑".to_string()),
+            "禁用字段至少要说明「为什么改不了」,否则用户只会看到灰掉的控件"
+        );
+        item.disabled_tooltip = Some("由「维护模式」控制".into());
+        assert_eq!(
+            item.disabled_hover_text(),
+            Some("由「维护模式」控制".to_string()),
+            "schema 作者写了 disabled_tooltip 就顶掉默认文案"
+        );
+    }
+
+    #[test]
+    fn disabled_hover_text_is_absent_when_the_item_is_editable() {
+        let mut item = make_bool_item();
+        item.disabled_tooltip = Some("只在锁定时才该出现".into());
+        assert_eq!(
+            item.disabled_hover_text(),
+            None,
+            "字段可用时,禁用提示必须消失 —— 否则「有时能用有时不能」会让人困惑"
+        );
+    }
+
+    #[test]
+    fn empty_disabled_tooltip_turns_the_escalation_off() {
+        let mut item = make_bool_item();
+        item.disabled = true;
+        item.disabled_tooltip = Some(String::new());
+        assert_eq!(
+            item.disabled_hover_text(),
+            None,
+            "与 tooltip 同款约定:空字符串 = 明确关闭"
+        );
+    }
+
+    #[test]
+    fn disabled_tooltip_survives_serde_round_trip() {
+        let mut item = make_bool_item();
+        item.disabled = true;
+        item.disabled_tooltip = Some("维护期间只读".into());
+        let json = serde_json::to_string(&item).expect("应能序列化");
+        let back: ConfigItem = serde_json::from_str(&json).expect("应能反序列化");
+        assert_eq!(back.disabled_tooltip.as_deref(), Some("维护期间只读"));
     }
 
     #[test]
