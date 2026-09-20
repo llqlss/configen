@@ -2246,3 +2246,233 @@ fn lint_is_silent_for_gated_fields_on_their_own_types() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// 颜色检查
+// ---------------------------------------------------------------------------
+
+/// 名字里带 `color` 的 `ConfigItem` 键都得进 `COLOR_FIELDS`,否则就是个静默的死字段.
+///
+/// 判据是键名自己,不是抄一份清单 —— 抄的那份一定会漏.已知的两处漏网写在这里:
+/// `accent` / `background` / `hover_background` 同样是颜色但名字里没有 `color`,
+/// 这条守卫看不见它们,加新字段时还得靠人。
+#[test]
+fn every_color_named_item_key_is_in_the_color_table() {
+    let all = configen::schema::config_item_keys();
+    let registered = configen::cli::color_field_names();
+    assert!(!registered.is_empty(), "颜色表是空的,守卫已失效");
+
+    let color_named: Vec<String> = all
+        .iter()
+        .filter(|k| k.contains("color"))
+        .cloned()
+        .collect();
+    assert!(
+        color_named.len() >= 6,
+        "只筛出 {} 个带 color 的键 —— 筛法失效了",
+        color_named.len()
+    );
+
+    for k in &color_named {
+        assert!(
+            registered.contains(&k.as_str()),
+            "`{k}` 是个颜色字段,却没进 `COLOR_FIELDS` —— \
+             `--validate` 不会看它一眼(写 `#GGGGGG` 也当没事)"
+        );
+    }
+    // 反向:表里不能有 `ConfigItem` 没有的字段(改名 / 删字段留下的化石).
+    for k in &registered {
+        assert!(
+            all.iter().any(|a| a == k),
+            "`{k}` 写在颜色表里,但 `ConfigItem` 没有这个键"
+        );
+    }
+}
+
+/// 解析不了的颜色必须点名.修之前 `--validate` 对这三个值一个字都不说.
+#[test]
+fn lint_flags_colors_it_cannot_parse() {
+    for bad in ["#GGGGGG", "notacolor", "#12345", "rgb(1,2)"] {
+        let r = lint(&schema_with_item("string", &format!(r#","color":"{bad}""#)));
+        assert!(
+            r.warnings
+                .iter()
+                .any(|w| w.contains(&format!(r#"color = "{bad}""#)) && w.contains("不是合法颜色")),
+            "{bad} 解析不了,却没被点名:{:?}",
+            r.warnings
+        );
+    }
+}
+
+/// 按浅色挑的文字色,在深色主题下面板上一片糊 —— 这是本轮修的原始 bug.
+///
+/// `manifest` 顶层的 `theme` 会覆盖 schema 自己的 `theme`,所以作者钉死浅色也没用.
+#[test]
+fn lint_flags_text_color_that_disappears_on_the_other_theme() {
+    // `#222222` / `#333333` 正是随仓库发的示例里原来写死的值(实测 1.1:1 / 1.4:1).
+    for dark_text in ["#222222", "#333333"] {
+        let r = lint(&schema_with_item(
+            "string",
+            &format!(r#","color":"{dark_text}""#),
+        ));
+        assert!(
+            r.warnings
+                .iter()
+                .any(|w| w.contains("深色主题下几乎看不见") && w.contains(dark_text)),
+            "{dark_text} 在深色面板上看不见,却没被点名:{:?}",
+            r.warnings
+        );
+    }
+
+    // 同一处,`font.default_color` 走的是另一个入口(workspace 级默认色).
+    let r = lint_toml("[font]\ndefault_color = \"#333333\"\nconfigs = []\n");
+    assert!(
+        r.warnings
+            .iter()
+            .any(|w| w.contains("font 的") && w.contains("深色主题下几乎看不见")),
+        "font.default_color 没走颜色检查:{:?}",
+        r.warnings
+    );
+}
+
+/// 对照组:两个主题下都读得清的文字色不能报 —— 包括深色面板上的浅字.
+///
+/// 少了这条,一条「永远报」的检查看起来也是绿的.
+#[test]
+fn lint_is_silent_for_text_colors_that_work_on_both_themes() {
+    // 实测:#4A7FB5 对浅色面板 3.96:1,对深色面板 4.10:1;#7A7A7A 是 4.04:1 / 4.01:1.
+    // `#000000` / `#FFFFFF` 不在名单里 —— 它们各自只在一边读得清,另一边是 1.1~1.2:1.
+    for good in ["#4A7FB5", "#7A7A7A"] {
+        let r = lint(&schema_with_item(
+            "string",
+            &format!(r#","color":"{good}""#),
+        ));
+        assert!(
+            !r.warnings.iter().any(|w| w.contains("主题下几乎看不见")),
+            "{good} 两个主题下都读得清,被误报:{:?}",
+            r.warnings
+        );
+    }
+    let r = lint_toml("[font]\ndefault_color = \"#7A7A7A\"\nconfigs = []\n");
+    assert!(
+        !r.warnings.iter().any(|w| w.contains("主题下几乎看不见")),
+        "font.default_color 的对照组被误报:{:?}",
+        r.warnings
+    );
+}
+
+/// 装饰色(线 / 色条 / 背景)**只有**跟面板一模一样时才报.
+///
+/// `divider_color = "#E0E0E0"` 配浅色面板正是画细分隔线的手法,报它就是假警告 ——
+/// 示例里 divider 一组全是这种低对比配色.判据因此分成两档(见 `COLOR_FIELDS` 的注释).
+#[test]
+fn lint_only_flags_decoration_colors_identical_to_the_panel() {
+    // 一模一样 → 报(色条等于没画).
+    for (field, same_as) in [
+        ("accent", "#F8F8F8"),        // 浅色面板底色
+        ("divider_color", "#1B1B1B"), // 深色面板底色
+    ] {
+        let r = lint(&schema_with_item(
+            "string",
+            &format!(r#","{field}":"{same_as}""#),
+        ));
+        assert!(
+            r.warnings
+                .iter()
+                .any(|w| w.contains(field) && w.contains("一模一样")),
+            "{field} = {same_as} 跟面板同色,等于没画,却没被点名:{:?}",
+            r.warnings
+        );
+    }
+
+    // 低对比但看得见 → 不报.
+    for (field, subtle) in [
+        ("divider_color", "#E0E0E0"),
+        ("border_color", "#DDDDDD"),
+        ("background", "#FFFFFF"),
+        ("hover_background", "#FFF4E0"),
+        ("accent", "#E69500"),
+    ] {
+        let r = lint(&schema_with_item(
+            "string",
+            &format!(r#","{field}":"{subtle}""#),
+        ));
+        assert!(
+            !r.warnings
+                .iter()
+                .any(|w| w.contains(field) && (w.contains("一模一样") || w.contains("几乎看不见"))),
+            "{field} = {subtle} 是正常的低对比装饰,被误报:{:?}",
+            r.warnings
+        );
+    }
+}
+
+/// 按钮上的颜色也要查 —— 新写法 `[actions.x]` 与旧写法 `[[configs.actions]]` 各查各的.
+///
+/// 两条来源是两份独立的数据(`schema.actions` 那本注册表要等 `build_action_book`
+/// 才和字段上的旧按钮合并,而它会把整本书 `take()` 走),所以只覆盖一边是不够的.
+#[test]
+fn lint_checks_colors_on_both_action_syntaxes() {
+    // 新写法:`[actions.<name>]`,名字取 map key(spec.name 此刻还是空的).
+    let dsl = lint_toml(
+        r##"
+[[configs]]
+key = "a"
+label = "A"
+type = "string"
+default = ""
+
+[actions.run]
+trigger = "save"
+background = "#GGGGGG"
+color = "#F8F8F8"
+"##,
+    );
+    assert!(
+        dsl.warnings
+            .iter()
+            .any(|w| w.contains("action \"run\" 的 ") && w.contains("background")),
+        "DSL 写法按钮的坏颜色没被点名:{:?}",
+        dsl.warnings
+    );
+    assert!(
+        dsl.warnings
+            .iter()
+            .any(|w| w.contains("action \"run\" 的 ") && w.contains("color")),
+        "DSL 写法按钮的隐形文字色没被点名:{:?}",
+        dsl.warnings
+    );
+
+    // 旧写法:`[[configs.actions]]`,名字取 label.
+    // `commands` 在这个写法里是**必需字段**(缺了整份文件直接解析失败)—— 别省.
+    let legacy = lint_toml(
+        r##"
+[[configs]]
+key = "a"
+label = "A"
+type = "boolean"
+default = true
+
+[[configs.actions]]
+label = "重置"
+background = "#F8F8F8"
+
+[[configs.actions.commands]]
+command = "true"
+shell = true
+"##,
+    );
+    assert!(
+        legacy.errors.is_empty(),
+        "旧写法示例本身没解析成功,测的就不是颜色检查了:{:?}",
+        legacy.errors
+    );
+    assert!(
+        legacy
+            .warnings
+            .iter()
+            .any(|w| w.contains("按钮 \"重置\" 的 ") && w.contains("一模一样")),
+        "旧写法按钮的 background 与面板同色(按钮会隐形)却没被点名:{:?}",
+        legacy.warnings
+    );
+}

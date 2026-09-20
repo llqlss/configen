@@ -151,6 +151,18 @@ configen --validate my-schema.json || exit 1
   不是手抄的 —— 手抄那版实测漏了 8 个(`alpha` / `bool_widget` / `disabled_tooltip` /
   `monospace` / `option_values` / `path_filter` / `path_kind` / `secret`)。
 - **`alpha` 写在非 `color` 类型上** —— 只有 `color` 的渲染路径会读它,其余类型上写了等于没写.
+- **颜色值解析不了 / 跟面板糊在一起** —— 前者(拼成 `#GGGGGG` / `notacolor` / 少一位的
+  `#12345`)会被 `parse_color_rgba` 判 None,渲染路径拿不到颜色就**按没写处理**;
+  修之前 `--validate` 对这种值一个字都不说.后者是**两个主题都查**:`font.default_color`
+  与 `color` / `description_color` / `prefix_color` / `suffix_color` 是文字色,对不上
+  面板底色的 3:1 就点名是哪个主题 —— 实测示例里写死的 `#333333` 在深色面板
+  (`#1B1B1B`)上只有 1.4:1,整屏文字糊成一片.之所以两个主题都查,是因为
+  **manifest 顶层的 `theme` 会覆盖 schema 自己的 `theme`**:作者按浅色挑的颜色,
+  用户一个全局深色主题就能让它在界面上消失.
+  装饰色(`accent` / `background` / `border_color` / `divider_color` 等)只查解析 ——
+  `divider_color = "#E0E0E0"` 配浅色面板正是画细分隔线的手法,拿文字的尺子量它只会
+  满屏假警告;它们只在**跟面板一模一样**时报一句(那个颜色等于没写).
+  按钮上的颜色(`[actions.x]` 与旧写法 `[[configs.actions]]` 两条路各查各的)同理.
 - **`secret` 写在非 `string` 类型上** —— 同上,掩码只对单行 string 输入框有意义.
 - **`option_values` 写在非 `string_enum` 类型上** —— 只有 `string_enum` 会读它.
 - **`options` 写在非 `string_enum` / `multi_enum` / `combo` 的类型上** ——
