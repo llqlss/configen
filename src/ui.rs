@@ -1457,12 +1457,13 @@ fn render_string(
     //   - Some(正数) → 固定宽度(被 available_width 截断)
     //
     // 掩码模式下右侧还有「显示 / 隐藏」按钮,得先扣掉它的宽度 ——
-    // 详见 [`text_width_before_button`].
+    // 详见 [`flexible_width`].
     let masked = item.secret_enabled() && !item.effective_multiline();
     let desired_width = item.text_width.unwrap_or(if masked {
-        text_width_before_button(
+        flexible_width(
             ui.available_width(),
-            REVEAL_BUTTON_WIDTH,
+            &[REVEAL_BUTTON_WIDTH],
+            1,
             ui.spacing().item_spacing.x,
         )
     } else {
@@ -1665,9 +1666,10 @@ fn render_path(
             let btn_w = BROWSE_BUTTON_WIDTH;
             let tw = match item.text_width {
                 Some(w) => w,
-                None => text_width_before_button(
+                None => flexible_width(
                     ui.available_width(),
-                    btn_w,
+                    &[btn_w],
+                    1,
                     ui.spacing().item_spacing.x,
                 ),
             };
@@ -1700,16 +1702,31 @@ fn render_path(
 /// 96px 能容纳最长的「选择文件…」再留一点边距.
 const BROWSE_BUTTON_WIDTH: f32 = 96.0;
 
-/// 路径控件里文本框该占多宽.
+/// 一行里扣掉固定宽度控件后,留给弹性内容(输入框等)的总宽度.
 ///
-/// 必须从行宽里**扣掉按钮** —— TextEdit 的 `desired_width` 只受 `available_width`
-/// 截断,不会为后面还没排的按钮留位置.填满整行后按钮会被排到 max_rect 之外
-/// (egui 不换行,只是画在行外),用户根本点不到.
+/// `fixed` 是本行除弹性内容外**每一个**兄弟控件的宽度;`flex_count` 是弹性控件的
+/// 个数(通常是 1;`key_value` 是 2 —— 键框 + 值框,两者按比例分这份宽度).
+/// 间距个数不传参,由控件总数推出来:n 个兄弟控件之间有 n-1 个 `item_spacing`.
 ///
-/// 下限 80px:窄窗口里宁可让整行溢出(用户能拉宽窗口),也不要把文本框压成一条线.
-fn text_width_before_button(available: f32, button_w: f32, item_spacing: f32) -> f32 {
-    (available - button_w - item_spacing).max(80.0)
+/// **为什么要有这个函数**:`TextEdit::desired_width` 只受当前 `available_width`
+/// 截断,不会为后面还没排的兄弟留位置;egui 也不换行,只是把溢出的控件画到
+/// `max_rect` 之外 —— 不 panic、不警告,用户就是看不见、点不到.
+///
+/// 更麻烦的是它会**连累同一容器里后面的每一行**:溢出的控件把父 ui 的 `max_rect`
+/// 撑宽,后续行拿到的 `available_width` 一并变大,于是跟着一起溢出.0.12.0 的
+/// `key_value` 少扣了「=」的宽度和一个间距,整行恒定溢出 23px,导致排在它后面的
+/// `combo` / `secret` 在真实窗口里也被右边缘裁掉 —— 而单独渲染那两个控件时却是好的.
+/// 这段记账原先手写过 5 份、错了 3 份,所以收成一个函数.
+///
+/// 下限 `MIN_FLEXIBLE_WIDTH`:窄窗口里宁可整行溢出(用户能拉宽窗口),
+/// 也不要把输入框压成一条线.
+fn flexible_width(available: f32, fixed: &[f32], flex_count: usize, spacing: f32) -> f32 {
+    let gaps = (fixed.len() + flex_count).saturating_sub(1) as f32;
+    (available - fixed.iter().sum::<f32>() - gaps * spacing).max(MIN_FLEXIBLE_WIDTH)
 }
+
+/// 弹性输入框的最小宽度(像素).见 [`flexible_width`].
+const MIN_FLEXIBLE_WIDTH: f32 = 80.0;
 
 /// `type: "multi_enum"` 的渲染:单选多选组.
 ///
@@ -1837,20 +1854,18 @@ fn render_string_list(
                         ui.horizontal(|ui| {
                             // 行尾按钮的总宽度要先从行宽里扣掉,否则它们会被排到行外
                             // (egui 不换行,只是画在 max_rect 之外,用户点不到).
-                            let trailing = if browse {
-                                BROWSE_BUTTON_WIDTH + ui.spacing().item_spacing.x
-                            } else {
-                                0.0
-                            } + 2.0
-                                * (MOVE_BUTTON_WIDTH + ui.spacing().item_spacing.x)
-                                + REMOVE_BUTTON_WIDTH;
+                            // 详见 [`flexible_width`].
+                            let gap = ui.spacing().item_spacing.x;
+                            let mut fixed = Vec::new();
+                            if browse {
+                                fixed.push(BROWSE_BUTTON_WIDTH);
+                            }
+                            fixed.push(MOVE_BUTTON_WIDTH);
+                            fixed.push(MOVE_BUTTON_WIDTH);
+                            fixed.push(REMOVE_BUTTON_WIDTH);
                             let tw = match item.text_width {
                                 Some(w) => w,
-                                None => text_width_before_button(
-                                    ui.available_width(),
-                                    trailing,
-                                    ui.spacing().item_spacing.x,
-                                ),
+                                None => flexible_width(ui.available_width(), &fixed, 1, gap),
                             };
                             let mut te = TextEdit::singleline(row).desired_width(tw);
                             if let Some(h) = hint_text.clone() {
@@ -1973,18 +1988,15 @@ fn render_combo(
         .horizontal(|ui| {
             // 同 path / string_list:先扣掉右侧按钮的宽度再给 TextEdit,
             // 否则按钮会被排到行外(egui 不换行,只是画在 max_rect 之外).
-            let trailing = if options.is_empty() {
-                0.0
+            // 详见 [`flexible_width`].
+            let fixed: &[f32] = if options.is_empty() {
+                &[]
             } else {
-                MENU_BUTTON_WIDTH + ui.spacing().item_spacing.x
+                &[MENU_BUTTON_WIDTH]
             };
             let tw = match item.text_width {
                 Some(w) => w,
-                None => text_width_before_button(
-                    ui.available_width(),
-                    trailing,
-                    ui.spacing().item_spacing.x,
-                ),
+                None => flexible_width(ui.available_width(), fixed, 1, ui.spacing().item_spacing.x),
             };
             let mut te = TextEdit::singleline(&mut s).desired_width(tw);
             if let Some(h) = hint_text.clone() {
@@ -2067,14 +2079,24 @@ fn render_key_value(
         for (i, (k, v)) in edit.rows.iter_mut().enumerate() {
             ui.push_id(i, |ui| {
                 ui.horizontal(|ui| {
-                    let avail = ui.available_width();
                     let gap = ui.spacing().item_spacing.x;
-                    let rest = (avail - REMOVE_BUTTON_WIDTH - 2.0 * gap).max(120.0);
+                    let h = ui.spacing().interact_size.y;
+                    // 本行共 4 个兄弟控件:键框 / 「=」/ 值框 / 删除按钮.
+                    // 「=」和按钮都是固定宽度,必须一起从行宽里扣掉,否则整行恒定
+                    // 溢出并把父 ui 的 max_rect 撑宽,连累后面的行.详见 [`flexible_width`].
+                    let rest = flexible_width(
+                        ui.available_width(),
+                        &[EQ_WIDTH, REMOVE_BUTTON_WIDTH],
+                        2,
+                        gap,
+                    );
                     let key_w = item.text_width.unwrap_or(rest * KEY_SHARE);
                     let val_w = (rest - key_w).max(60.0);
 
                     ui.add(TextEdit::singleline(k).desired_width(key_w).hint_text("键"));
-                    ui.label("=");
+                    // 用 add_sized 把「=」的宽度钉死:label 的自然宽度随字体变化,
+                    // 不钉死就没法和上面扣掉的 EQ_WIDTH 对齐.
+                    ui.add_sized([EQ_WIDTH, h], egui::Label::new("="));
                     let mut te = TextEdit::singleline(v)
                         .desired_width(val_w)
                         .hint_text(placeholder.clone().unwrap_or_default());
@@ -2082,10 +2104,7 @@ fn render_key_value(
                     ui.add(te);
 
                     let btn = egui::Button::new("删除");
-                    if ui
-                        .add_sized([REMOVE_BUTTON_WIDTH, ui.spacing().interact_size.y], btn)
-                        .clicked()
-                    {
+                    if ui.add_sized([REMOVE_BUTTON_WIDTH, h], btn).clicked() {
                         remove_at = Some(i);
                     }
                 });
@@ -2120,9 +2139,12 @@ fn render_key_value(
     ui.data_mut(|d| d.insert_temp(buf_id, edit));
 }
 
-/// 键输入框占「去掉删除按钮后的宽度」的比例.剩下给值 ——
+/// 键输入框占「去掉固定控件后的宽度」的比例.剩下给值 ——
 /// 配置里的键通常比值短(env 名 / header 名 / 标签名),但也不能太窄.
 const KEY_SHARE: f32 = 0.38;
+
+/// 键值对行里「=」那一列的固定宽度.用 `add_sized` 钉死,保证各行的值输入框左边界对齐.
+const EQ_WIDTH: f32 = 16.0;
 
 /// 把 state 里的对象摊成有序行;非对象 / 非字符串值一律按空串处理.
 fn rows_from_object(value: &Value) -> Vec<(String, String)> {
@@ -2239,32 +2261,52 @@ mod key_value_tests {
 
 #[cfg(test)]
 mod trailing_button_width_tests {
-    use super::{BROWSE_BUTTON_WIDTH, text_width_before_button};
+    use super::{
+        BROWSE_BUTTON_WIDTH, EQ_WIDTH, MIN_FLEXIBLE_WIDTH, REMOVE_BUTTON_WIDTH, flexible_width,
+    };
 
     #[test]
-    fn text_width_leaves_room_for_the_button() {
-        // 1000px 行宽 - 96px 按钮 - 8px 间距.
+    fn flexible_width_leaves_room_for_every_fixed_sibling_and_gap() {
+        // 1000px 行宽 - 96px 按钮 - 1 个间距(共 2 个控件).
         assert_eq!(
-            text_width_before_button(1000.0, BROWSE_BUTTON_WIDTH, 8.0),
+            flexible_width(1000.0, &[BROWSE_BUTTON_WIDTH], 1, 8.0),
             896.0
+        );
+        // 5 个控件 = 4 个间距;固定控件是「浏览 + 上移 + 下移 + 删除」.
+        assert_eq!(
+            flexible_width(
+                1000.0,
+                &[
+                    BROWSE_BUTTON_WIDTH,
+                    super::MOVE_BUTTON_WIDTH,
+                    super::MOVE_BUTTON_WIDTH,
+                    REMOVE_BUTTON_WIDTH
+                ],
+                1,
+                8.0
+            ),
+            1000.0 - 96.0 - 28.0 - 28.0 - 56.0 - 4.0 * 8.0
         );
     }
 
+    /// 间距个数必须由控件总数推出来 —— 手写个数正是 0.12.0 `key_value`
+    /// 恒定溢出 23px 的原因(4 个控件之间是 3 个间距,当时只扣了 2 个).
     #[test]
-    fn text_width_never_collapses_in_a_narrow_row() {
+    fn gap_count_is_derived_from_the_sibling_count() {
+        // key_value:键框 + 值框(2 个弹性)+「=」+ 删除按钮(2 个固定)= 4 个控件.
+        let kv = flexible_width(1000.0, &[EQ_WIDTH, REMOVE_BUTTON_WIDTH], 2, 8.0);
+        assert_eq!(kv, 1000.0 - 16.0 - 56.0 - 3.0 * 8.0);
+    }
+
+    #[test]
+    fn flexible_width_never_collapses_in_a_narrow_row() {
         // 窗口被拖得很窄时,宁可整行溢出,也不要把文本框压成 0 宽.
-        assert_eq!(
-            text_width_before_button(120.0, BROWSE_BUTTON_WIDTH, 8.0),
-            80.0
-        );
-        assert_eq!(
-            text_width_before_button(0.0, BROWSE_BUTTON_WIDTH, 8.0),
-            80.0
-        );
-        assert_eq!(
-            text_width_before_button(-50.0, BROWSE_BUTTON_WIDTH, 8.0),
-            80.0
-        );
+        for avail in [120.0_f32, 0.0, -50.0] {
+            assert_eq!(
+                flexible_width(avail, &[BROWSE_BUTTON_WIDTH], 1, 8.0),
+                MIN_FLEXIBLE_WIDTH
+            );
+        }
     }
 }
 
