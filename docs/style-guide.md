@@ -819,7 +819,9 @@ egui 0.35 支持 `ThemePreference::System`,configen **当前未使用**——切
 >
 > `focus_ms` 不需要这层区分:它此前从未被消费过,缺省瞬切**就是**既有观感.
 >
-> **`easing` 不作用于 `transition_ms`**:这条走的是 egui 内置路径(`CollapsingHeader` 用 `animate_bool_responsive`,固定 `cubic_out`),configen 没有注入自定义缓动的口子.`easing` 目前只作用于 `hover_ms`.
+> **`easing` 作用于 `hover_ms` 与 `focus_ms`,不作用于 `transition_ms`**:egui 的 `animate_bool_with_time` 内部是**线性**插值,不做缓动.前两处 configen 都是拿到进度后自己套一遍 `easing`,所以喂得进去;`transition_ms` 那条走 egui 内置路径(`CollapsingHeader` 用 `animate_bool_responsive`,固定 `cubic_out`),没有注入自定义缓动的口子.
+>
+> 注意「自己套一遍」这件事**必须两处都做**:只补 `hover_ms` 那一处时,`easing = "cubic"` 下字段的 hover 是 cubic、侧边栏选中行的淡出却是线性的 —— 同一个配置项在两处观感不同,而单看任何一处都像是正常的.
 
 
 
@@ -884,7 +886,7 @@ egui 0.35 支持 `ThemePreference::System`,configen **当前未使用**——切
 2. **不经过 `easing`** —— 走 egui 内置的 `animate_bool_responsive`,固定 `cubic_out`.
 
 **`focus_ms`**
-1. 只作用于**侧边栏选中行高亮** —— 那是 configen 自己绘制的高亮,能拿到 0→1 的中间态.
+1. 只作用于**侧边栏选中行高亮** —— 那是 configen 自己绘制的高亮,能拿到 0→1 的中间态,也正因为如此它**走 `motion.easing`**(与 `transition_ms` 那条相反,见上).
 2. 顶部 tab 条那处用的是 egui 内置的 `selectable_label`,它的选中态是**瞬切**的,configen 没有注入口子(同 `transition_ms` 拿不到自定义缓动是一个性质).
 3. 同样是**按 active tab** 取值:侧边栏高亮是工作区级的单选,只能有一个时长.
 4. 某个 id 第一次出现时 egui 走快路径直接返回终值,所以**启动时已经激活的那一行不会「淡入」**;只有切换时才看得到过渡.

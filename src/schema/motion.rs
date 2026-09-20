@@ -44,6 +44,14 @@ pub struct MotionConfig {
     pub transition_ms: Option<u32>,
     /// 缓动函数.大小写不敏感,非法字符串 → `Linear`.
     /// 取值:`linear` / `ease_in` / `ease_out` / `ease_in_out` / `cubic`.
+    ///
+    /// **作用范围是 configen 自己插值的那两处**:字段的 hover 底色/描边
+    /// (`src/ui.rs`)、侧边栏选中行的高亮(`src/app/sidebar.rs`)。egui 的
+    /// `animate_bool_with_time` 内部是线性插值,两处都是拿到进度后自己套一遍
+    /// —— 只喂给其中一处会让同一个 `easing` 在两处观感不同,那是 bug 不是特性。
+    ///
+    /// 不覆盖 [`Self::transition_ms`] 管的那些(group 折叠 / 面板收放 / 浮层淡入):
+    /// 那些是 egui 自己画的,缓动写死在它内部,外部喂不进去。
     #[serde(default)]
     pub easing: Option<String>,
 }
