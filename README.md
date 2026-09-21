@@ -468,7 +468,9 @@ configen --validate ~/configen/manifest.toml || exit 1
     "hide_schema_path": false,
     "hide_output_path": false,
     "hide_show_in_finder_button": false,
-    "hide_menu_bar": false
+    "hide_menu_bar": false,
+    "hide_tab_bar": false,
+    "show_modified_marker": false
   },
   "configs": [
     {
@@ -532,7 +534,8 @@ configen --validate ~/configen/manifest.toml || exit 1
 
 ### `ui`
 
-UI 显隐开关集合.所有字段缺省 `false`(即"显示").
+UI 开关集合.前 6 个 `hide_*` 缺省 `false` 是"显示",最后那个 `show_modified_marker`
+缺省 `false` 是"不显示" —— **方向相反**,别照前 6 个类推.
 
 ```json
 {
@@ -541,7 +544,9 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
     "hide_schema_path": false,
     "hide_output_path": false,
     "hide_show_in_finder_button": false,
-    "hide_menu_bar": false
+    "hide_menu_bar": false,
+    "hide_tab_bar": false,
+    "show_modified_marker": false
   }
 }
 ```
@@ -554,8 +559,9 @@ UI 显隐开关集合.所有字段缺省 `false`(即"显示").
 | `hide_show_in_finder_button` | boolean | `false` | 隐藏中央面板顶部的 "Show in Finder" 按钮 |
 | `hide_menu_bar` | boolean | `false` | 隐藏整个顶部菜单栏(File / Edit / View).**快捷键仍然可用**(`Cmd+Z` 撤销、`Cmd+Shift+R` 重置全部、`Esc` 关闭弹窗等) |
 | `hide_tab_bar` | boolean | `false` | 隐藏顶部 tab 标签栏(仅 manifest 多 session 模式有效;legacy 模式本来就不渲染 tab bar) |
+| `show_modified_marker` | boolean | `false` | 值 ≠ `default` 的字段,label 末尾追加 `*`.缺省**关闭**;打开后悬停仍提示"已修改:右键可重置为默认" |
 
-6 个字段独立判断,可任意组合.典型用法:
+7 个字段独立判断,可任意组合.典型用法:
 - 制作"普通用户"版 schema:把 `hide_open_button` / `hide_schema_path` / `hide_output_path` / `hide_show_in_finder_button` 设为 `true`,只留表单 + 状态栏;
 - 制作"只读终端"版 schema:再加 `hide_menu_bar = true`,用户只能通过键盘和弹窗交互.
 
@@ -780,6 +786,10 @@ Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗�
 字段值不同于 `default` 时,label 末尾会追加一个 `*`,悬停时提示"已修改:右键可重置为默认",
 右键控件即可重置。长表单里"我改过哪些"是最常问的问题,而这个能力此前完全藏在右键菜单里,
 没有任何视觉线索指向它。
+
+**这个标记缺省关闭**,要 `[ui] show_modified_marker = true` 才打开 —— 每个改过的字段
+尾巴都挂一个字符,长表单里读起来碍事。关掉只影响这个 `*`:悬停提示与右键"重置为默认"
+照常,下面的「只看已修改」过滤也不受影响。
 
 > 用 ASCII 的 `*` 而不是 `●` / `•`:后者依赖字体里有没有该字形,缺了会画成豆腐块,
 > 而 headless 测试看不出来(galley 里仍是原文,宽度也非零)。

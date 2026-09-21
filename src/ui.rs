@@ -919,25 +919,6 @@ pub fn apply_size_to_style(style: &mut egui::Style, sz: f32) {
     spacing.icon_spacing *= scale;
 }
 
-/// 在 label 上挂 hover 提示(显示字段 key,方便用户复制给代码引用).
-/// 应用 schema 配置的 size(label 字号)、color(label 文字色)、emphasis(字号微调).
-/// `prefix` / `suffix` 在 label 前后追加装饰文本(用空格分隔).
-/// tooltip 字段可覆盖默认的 "key: <key>" 文本;空字符串关闭 hover.
-///
-/// v0.0.11 起 prefix / suffix 可以分别设置颜色和字号,与 label 独立.
-/// label / prefix / suffix 通过 ui.horizontal 并排渲染,顺序固定:`prefix | label | suffix`.
-/// 只有 label 部分应用 multiline_label 换行;prefix / suffix 是短装饰物,不参与换行.
-/// tooltip 挂在 label 上(prefix/suffix 短且通常不需要 hover 解释).
-///
-/// ROUND-4 PERF-5:加 `view: Option<&ItemResolvedView>`.view 已预解析
-/// `has_prefix` / `has_suffix` / `prefix_color` / `suffix_color`,本函数跳过
-/// 每帧每项的 `as_deref + trim + parse_color` 链. None 时按 item 实时解析,
-/// 保持向后兼容.
-/// 画字段的 label(含 prefix / suffix 与 emphasis).
-///
-/// 值不等于 `default` 时在末尾追加一个 `*` —— 长表单里"我改过哪些"是最常问的
-/// 问题,而右键「重置为默认」此前完全藏在右键里,没有任何视觉线索指向它.
-/// 标记与重置菜单共用 [`is_at_default`],不会出现"标了星号却点不出重置".
 /// 本帧搜索命中集合在 egui memory 里的 key.见 [`set_search_hits`].
 const SEARCH_HITS_KEY: &str = "configen_search_hits";
 
@@ -968,6 +949,31 @@ fn search_hit(ui: &Ui, item: &ConfigItem) -> bool {
         .is_some_and(|hits| hits.contains(&item.key))
 }
 
+/// 本帧「要不要画已修改星号」在 egui memory 里的 key.见 [`modified_marker_on`].
+const MODIFIED_MARKER_KEY: &str = "configen_show_modified_marker";
+
+/// 告诉渲染层这帧要不要在改过的字段后面画 `*`(值来自 `[ui] show_modified_marker`).
+///
+/// **每帧渲染前重设一次**:manifest 多 session 模式下各 tab 的 schema 可以带着不同的
+/// 开关,不重设就会沿用上一帧那个 tab 的值 —— 与 [`set_search_hits`] 同一个理由.
+pub fn set_modified_marker(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(MODIFIED_MARKER_KEY), on));
+}
+
+/// 这帧要不要在改过的字段后面画 `*`.
+///
+/// **默认 false** —— 星号是 `[ui] show_modified_marker = true` 才打开的 opt-in,
+/// 没被设过就当关闭.长表单里每个改过的字段尾巴都挂一个字符,读起来碍事.
+///
+/// 走 memory 的理由与 [`set_search_hits`] 相同:开关要从 `form.rs` 穿过
+/// `render_group` → `render_group_items` → `render_item` 三层才到
+/// [`labelled_with_key`],只为 label 尾巴上一个字符再占一个参数不划算.
+fn modified_marker_on(ui: &Ui) -> bool {
+    ui.ctx()
+        .data(|d| d.get_temp::<bool>(egui::Id::new(MODIFIED_MARKER_KEY)))
+        .unwrap_or(false)
+}
+
 /// 「滚到第一条搜索命中」的待办标记在 egui memory 里的 key.见 [`arm_scroll_to_first_hit`].
 const SCROLL_TO_HIT_KEY: &str = "configen_scroll_to_first_hit";
 
@@ -996,6 +1002,29 @@ fn take_scroll_to_hit(ui: &Ui) -> bool {
     true
 }
 
+/// 画字段的 label(含 prefix / suffix 与 emphasis).
+///
+/// 在 label 上挂 hover 提示(显示字段 key,方便用户复制给代码引用).
+/// 应用 schema 配置的 size(label 字号)、color(label 文字色)、emphasis(字号微调).
+/// `prefix` / `suffix` 在 label 前后追加装饰文本(用空格分隔).
+/// tooltip 字段可覆盖默认的 "key: <key>" 文本;空字符串关闭 hover.
+///
+/// v0.0.11 起 prefix / suffix 可以分别设置颜色和字号,与 label 独立.
+/// label / prefix / suffix 通过 ui.horizontal 并排渲染,顺序固定:`prefix | label | suffix`.
+/// 只有 label 部分应用 multiline_label 换行;prefix / suffix 是短装饰物,不参与换行.
+/// tooltip 挂在 label 上(prefix/suffix 短且通常不需要 hover 解释).
+///
+/// ROUND-4 PERF-5:加 `view: Option<&ItemResolvedView>`.view 已预解析
+/// `has_prefix` / `has_suffix` / `prefix_color` / `suffix_color`,本函数跳过
+/// 每帧每项的 `as_deref + trim + parse_color` 链. None 时按 item 实时解析,
+/// 保持向后兼容.
+///
+/// 值不等于 `default` 时在末尾追加一个 `*` —— 长表单里"我改过哪些"是最常问的
+/// 问题,而右键「重置为默认」此前完全藏在右键里,没有任何视觉线索指向它.
+/// 标记与重置菜单共用 [`is_at_default`],不会出现"标了星号却点不出重置".
+///
+/// **星号本身还受 `[ui] show_modified_marker` 控制,缺省关闭**(见
+/// [`modified_marker_on`]);关掉只影响这个字符,上面的 tooltip 与重置菜单照旧.
 fn labelled_with_key(
     ui: &mut Ui,
     state: &AppState,
@@ -1032,9 +1061,13 @@ fn labelled_with_key(
     // 把 label 文字准备好(颜色 + emphasis 处理),调用方自己决定 ui.label vs Label::wrap.
     // 星号用 ASCII 而不是 ●/•:后者依赖字体里有没有该字形,缺了会画成豆腐块,
     // 而 headless 测试看不出来(galley 仍是原文,宽度也非零).
+    //
+    // `modified` 与 `show_marker` 分开:`modified` 还要喂下面的 tooltip,而后者在
+    // 开关关掉时照旧 —— 右键「重置为默认」仍然可用,只是没有视觉线索指向它.
     let modified = !is_at_default(state, item);
+    let show_marker = modified && modified_marker_on(ui);
     let build_label_text = || -> egui::RichText {
-        let raw = if modified {
+        let raw = if show_marker {
             format!("{} *", item.label)
         } else {
             item.label.clone()
@@ -1045,7 +1078,7 @@ fn labelled_with_key(
         } else if matches!(item.emphasis_kind(), crate::schema::Emphasis::Weak) {
             text = text.weak();
         }
-        if modified && label_color.is_none() {
+        if show_marker && label_color.is_none() {
             // 没设 label 色时让星号醒目一点;设了就用用户自己的颜色.
             text = text.strong();
         }

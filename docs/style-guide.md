@@ -2395,6 +2395,6 @@ shell = true
   `motion.transition_ms`(见 §11);不写 `transition_ms` 时沿用 egui 内置的 0.2 s.
 - 开状态的配色取自主题的 `selection` 色,与已勾选的 Checkbox 同源 ——
   换主题(`dark` / `light` / `night`)时两处一起变,不需要单独配.
-- `disabled` / `show_when` / 右键"重置为默认" / 修改标记 `*` 与 Checkbox 完全一致:
-  它们是 `render_item` 那一层的能力,与用哪个控件无关.
+- `disabled` / `show_when` / 右键"重置为默认" / 修改标记 `*`(受 `ui.show_modified_marker`
+  控制,缺省关闭) 与 Checkbox 完全一致:它们是 `render_item` 那一层的能力,与用哪个控件无关.
 - 非法值(未知字符串)静默回退到 `checkbox`.

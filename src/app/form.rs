@@ -228,6 +228,16 @@ impl ConfigApp {
                 // 命中集合交给渲染层标 label(见 `ui::set_search_hits`).
                 // 每帧重设一次:没有搜索时传 None,把上一帧的命中清掉.
                 crate::ui::set_search_hits(ui.ctx(), filter.as_ref());
+                // 「已修改 `*`」是 opt-in 的 schema 开关(见 `ui::set_modified_marker`).
+                // 同样每帧重设:manifest 多 session 下各 tab 的 schema 可以带着不同的值.
+                crate::ui::set_modified_marker(
+                    ui.ctx(),
+                    crate::schema::ui_show_with_manifest(
+                        Some(&self.manifest),
+                        &s_ref.schema,
+                        |u| u.show_modified_marker,
+                    ),
+                );
                 // 「只看已修改」的命中集合(判定与遍历范围的取舍见 modified_keys 的文档).
                 let (modified, modified_groups) = if only_modified {
                     crate::ui::modified_keys(&s_ref.schema, &s_ref.state)
@@ -981,6 +991,82 @@ mod tests {
             offset_of(&ctx, a_id),
             250.0,
             "切回 A 应恢复 A 自己的滚动位置"
+        );
+    }
+
+    // =========================================================================
+    // `[ui] show_modified_marker` 的接线
+    // =========================================================================
+
+    /// 单字段 schema,`ui` 段由调用方给(不给就是「没写 `[ui]`」).
+    fn app_with_marker_schema(ui_json: Option<&str>) -> ConfigApp {
+        let ui = ui_json
+            .map(|j| format!(r#""ui": {j},"#))
+            .unwrap_or_default();
+        let raw = format!(
+            r#"{{ {ui} "configs": [{{"key":"level","label":"日志级别","type":"integer","default":3}}] }}"#
+        );
+        app_with_schema(crate::schema::parse_schema(&raw))
+    }
+
+    /// 把 legacy session 的值改掉,让它离开 `default`.
+    fn dirty_legacy_session(app: &mut ConfigApp) {
+        app.sessions
+            .get_mut(LEGACY_SCHEMA_ID)
+            .expect("legacy session")
+            .state
+            .set("level", serde_json::json!(7));
+    }
+
+    /// schema 里打开开关 → 改过的字段 label 末尾真的出现 `*`.
+    ///
+    /// 走完整链路(parse → session → `render_active_form` → `labelled_with_key`),
+    /// 钉住的是**接线**:开关值从 schema 一路传到 `ui::set_modified_marker`.
+    /// 少任何一环(没读字段 / 没调 setter / `labelled_with_key` 没查标记),
+    /// 星号都不会出现,而单测渲染层的那些用例照样全绿.
+    #[test]
+    fn show_modified_marker_true_reaches_the_label() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_marker_schema(Some(r#"{ "show_modified_marker": true }"#));
+        dirty_legacy_session(&mut app);
+
+        let texts = render_and_collect(&mut app, &ctx);
+        assert!(
+            shows(&texts, "日志级别 *"),
+            "schema 打开开关后 label 应带星号,实际渲染:{texts:?}"
+        );
+    }
+
+    /// 没写 `[ui]` → 默认关闭,改过也不带星号.
+    #[test]
+    fn show_modified_marker_defaults_off_end_to_end() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_marker_schema(None);
+        dirty_legacy_session(&mut app);
+
+        let texts = render_and_collect(&mut app, &ctx);
+        assert!(shows(&texts, "日志级别"), "label 本身要照常画");
+        assert!(
+            !shows(&texts, "日志级别 *"),
+            "缺省关闭时不该有星号,实际渲染:{texts:?}"
+        );
+    }
+
+    /// manifest 顶层 `ui` 段整段覆盖 schema 那份 —— 与其它工作区级覆盖同语义.
+    ///
+    /// manifest 的 `ui` 没写这个字段时 serde 补 `false`,所以整段接管后星号消失.
+    /// 这条同时钉住「整段覆盖而非逐字段合并」这个刻意的选择.
+    #[test]
+    fn manifest_ui_overrides_schema_for_show_modified_marker() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_marker_schema(Some(r#"{ "show_modified_marker": true }"#));
+        app.manifest.ui = Some(crate::schema::UiConfig::default());
+        dirty_legacy_session(&mut app);
+
+        let texts = render_and_collect(&mut app, &ctx);
+        assert!(
+            !shows(&texts, "日志级别 *"),
+            "manifest 的 ui 段应整段覆盖 schema 那份,实际渲染:{texts:?}"
         );
     }
 }

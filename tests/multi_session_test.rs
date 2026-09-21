@@ -1793,6 +1793,7 @@ fn manifest_ui_section_round_trips_through_serde() {
             hide_show_in_finder_button: false,
             hide_menu_bar: true,
             hide_tab_bar: true,
+            show_modified_marker: true,
         }),
     };
 
@@ -1814,6 +1815,7 @@ fn manifest_ui_section_round_trips_through_serde() {
     assert!(!ui.hide_show_in_finder_button);
     assert!(ui.hide_menu_bar);
     assert!(ui.hide_tab_bar);
+    assert!(ui.show_modified_marker);
 }
 
 #[test]
