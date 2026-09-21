@@ -437,14 +437,15 @@ impl ConfigApp {
         if self.theme_applied {
             return;
         }
-        // 次级文字(description / hint / 状态栏那几行)与未交互控件填充(checkbox
-        // 的方框 / 单选圈 / 滑块轨道)都取 egui 的默认值,而那几个默认值在**两套
-        // 主题上都低于本仓库自己的 3:1 下限** —— 实测文字浅色 2.89:1 / 深色
-        // 2.70:1,控件填充浅色 1.18:1 / 深色 1.56:1. 明细见
-        // `crate::schema::contrast` 的模块文档.
+        // 次级文字(description / hint / 状态栏那几行)取 egui 的默认值,而那个默认值
+        // 在**两套主题上都低于本仓库自己的 3:1 下限** —— 实测浅色 2.89:1 / 深色
+        // 2.70:1. 明细见 `crate::schema::contrast` 的模块文档.
         //
         // 覆盖 `Visuals` 上的**字段**而不是逐个改调用点:后者散在几十处,而且新写的
         // 调用会把问题带回来.`apply_readable_visuals` 是这件事的唯一入口.
+        //
+        // **控件填充不在这里**,理由见那个模块的模块文档 —— 简单说:3:1 是文字的门槛,
+        // 拿它卡 checkbox 的方框色,浅色主题下会得到一排像被禁用的深灰方块.
         let mut visuals = if self.dark_theme {
             egui::Visuals::dark()
         } else {
@@ -586,30 +587,6 @@ mod tests {
                 ratio >= crate::schema::SECONDARY_TEXT_CONTRAST - 0.01,
                 "浅色主题:次级文字 {weak:?} 对面板只有 {ratio:.2}:1"
             );
-        }
-    }
-
-    /// 未交互控件的填充色(checkbox 方框 / 单选圈 / 滑块轨道)同理,而且也必须落到
-    /// **两个**主题槽上 —— 只刷当前那个的话,用户切系统深浅色时会换到没刷过的槽,
-    /// 未勾选的 checkbox 又变回一坨看不清的灰。
-    #[test]
-    fn apply_theme_installs_a_visible_inactive_fill() {
-        let ctx = egui::Context::default();
-        for dark in [false, true] {
-            let mut app = ConfigApp::new_for_test();
-            app.dark_theme = dark;
-            app.theme_applied = false;
-            app.apply_theme(&ctx);
-
-            for theme in [egui::Theme::Dark, egui::Theme::Light] {
-                let visuals = ctx.style_of(theme).visuals.clone();
-                let fill = visuals.widgets.inactive.bg_fill;
-                let ratio = crate::schema::contrast_ratio(fill, visuals.panel_fill);
-                assert!(
-                    ratio >= crate::schema::MIN_TEXT_CONTRAST - 0.01,
-                    "{theme:?} 槽:未交互填充 {fill:?} 对面板只有 {ratio:.2}:1"
-                );
-            }
         }
     }
 
