@@ -158,4 +158,15 @@ pub struct UiConfig {
     /// `hide_tab_bar = true` 在 schemas 非空时也强制隐藏整个 top tab bar.
     #[serde(default)]
     pub hide_tab_bar: bool,
+    /// 是否在值 ≠ `default` 的字段 label 末尾追加 `*`.缺省 `false` = **关闭**.
+    ///
+    /// **方向与上面 6 个 `hide_*` 相反**:那些的 `false` 是"显示",本字段的 `false`
+    /// 是"不显示".所以它不叫 `hide_modified_marker` —— 那样默认值必须是 `true` 才
+    /// 符合"默认关闭",而本结构是 `#[derive(Default)]`,serde 默认值与
+    /// `Default::default()` 会给出相反的结果,迟早有人踩.
+    ///
+    /// 关掉只影响这个 `*`:右键「重置为默认」照常可用(只是少了指向它的视觉线索),
+    /// 「只看已修改」过滤也不受影响 —— 那两处走 `is_at_default`,与本开关无关.
+    #[serde(default)]
+    pub show_modified_marker: bool,
 }

@@ -5,6 +5,23 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **字段 label 末尾的「已修改 `*`」改为 opt-in,缺省关闭**.
+
+  以前只要值 ≠ `default` 就在 label 后面追加 `*`,没有开关.每个改过的字段尾巴都挂上
+  一个字符,长表单里读起来碍事.现在要 schema 里写 `[ui] show_modified_marker = true`
+  才出现;manifest 顶层 `[ui]` 同样能整段覆盖,优先级与其它 `ui` 字段一致.
+
+  缺省 `false` 是刻意的,也是这个字段唯一与 6 个 `hide_*` 方向相反的地方:那些的
+  `false` 是"显示",这个的 `false` 是"不显示".所以它没有叫 `hide_modified_marker` ——
+  那个名字要让默认值取 `true` 才符合"默认关闭",而 `UiConfig` 是
+  `#[derive(Default)]`,serde 默认值与 `Default::default()` 会给出相反的结果.
+
+  关掉只影响这个字符:悬停提示「已修改:右键可重置为默认」、右键重置菜单、
+  `View → 只看已修改字段` 过滤都不受影响 —— 后两者走的是同一份 `is_at_default`,
+  与这个开关无关.
+
 ### Fixed
 
 - **手动「重载 schema」后,样式永远停在旧 schema 上**.

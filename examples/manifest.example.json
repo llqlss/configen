@@ -32,7 +32,8 @@
     "hide_output_path": false,
     "hide_show_in_finder_button": false,
     "hide_menu_bar": false,
-    "hide_tab_bar": false
+    "hide_tab_bar": false,
+    "show_modified_marker": false
   },
   "font": {
     "family": "PingFang SC, Helvetica Neue, Helvetica, Arial, sans-serif",

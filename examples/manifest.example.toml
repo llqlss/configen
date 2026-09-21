@@ -62,8 +62,9 @@ id = "configen-scenario-gallery"
 name = "Configen 示例 · 场景画廊(CLI / dev server)"
 path = "./schema.scenario-gallery.toml"
 
-# ─── 工作区级 UI 显隐覆盖(可选). ───
-# 任意字段设为 true 即隐藏对应控件.缺省 / 缺失 = 全部显示.
+# ─── 工作区级 UI 开关覆盖(可选). ───
+# 前 6 个 hide_* 设为 true 即隐藏对应控件.缺省 / 缺失 = 全部显示.
+# show_modified_marker 方向相反:设为 true 才在改过的字段后加 `*`,缺省 / 缺失 = 关闭.
 # 优先级:manifest.ui > schema.ui > schema 行为不变(legacy 单 schema 模式不生效).
 # 注意:此 [ui] 段控制工作区级统一开关,与单个 schema 内的 [ui] 段独立;
 # 两个 [ui] 段都不写时,所有控件按缺省显示.
@@ -73,6 +74,7 @@ path = "./schema.scenario-gallery.toml"
 #   * hide_show_in_finder_button: 隐藏 "Show in Finder" 按钮
 #   * hide_menu_bar            : 隐藏整个顶部菜单栏 (File / Edit / View)
 #   * hide_tab_bar             : 隐藏顶部 tab 标签栏(manifest 多 session 模式)
+#   * show_modified_marker     : 值 ≠ default 的字段在 label 末尾追加 `*`
 [ui]
 hide_open_button = false
 hide_schema_path = false
@@ -80,6 +82,7 @@ hide_output_path = false
 hide_show_in_finder_button = false
 hide_menu_bar = false
 hide_tab_bar = false
+show_modified_marker = false
 
 # 与 JSON 顶层的 "font" object 等价.
 # 字段顺序不敏感,缺失字段走 default.

@@ -4575,6 +4575,29 @@ fn marker_item() -> configen::schema::ConfigItem {
     ConfigItem::new("level", "日志级别", ConfigType::Integer, json!(3))
 }
 
+/// 开关默认关闭 → 值不等于 default 也不带星号.
+///
+/// 星号是 opt-in 的:`[ui] show_modified_marker = true` 才打开。默认关是因为它在
+/// 每个改过的字段后面都挂一个字符,长表单里读起来碍事 —— 而"我改过哪些"有
+/// 「只看已修改」这条更彻底的路径。
+#[test]
+fn modified_marker_is_off_by_default() {
+    let item = marker_item();
+    let mut state = make_minimal_state(item.clone());
+    state.set("level", json!(7));
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert!(
+        text_rect(&out, "日志级别").is_some(),
+        "label 本身要照常画出来"
+    );
+    assert!(
+        text_rect(&out, "日志级别 *").is_none(),
+        "开关默认关闭,值改过也不该带星号"
+    );
+}
+
 /// 值等于 default → label 上不该有星号.
 #[test]
 fn unmodified_field_has_no_marker() {
@@ -4590,7 +4613,7 @@ fn unmodified_field_has_no_marker() {
     );
 }
 
-/// 值不等于 default → label 末尾追加 `*`.
+/// 开关打开 + 值不等于 default → label 末尾追加 `*`.
 #[test]
 fn modified_field_gets_a_marker() {
     let item = marker_item();
@@ -4598,10 +4621,11 @@ fn modified_field_gets_a_marker() {
     state.set("level", json!(7));
     let mut stack = configen::state::UndoStack::new();
     let ctx = egui::Context::default();
+    configen::ui::set_modified_marker(&ctx, true);
     let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
     assert!(
         text_rect(&out, "日志级别 *").is_some(),
-        "改过值之后 label 应带星号"
+        "开关打开且改过值,label 应带星号"
     );
 }
 
@@ -4612,6 +4636,7 @@ fn marker_disappears_after_reset_to_default() {
     let mut state = make_minimal_state(item.clone());
     let mut stack = configen::state::UndoStack::new();
     let ctx = egui::Context::default();
+    configen::ui::set_modified_marker(&ctx, true);
 
     state.set("level", json!(7));
     let modified = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());

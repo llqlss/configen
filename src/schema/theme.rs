@@ -114,6 +114,18 @@ pub fn ui_hide(schema: &ConfigSchema, f: impl FnOnce(&UiConfig) -> bool) -> bool
     schema.ui.as_ref().map(f).unwrap_or(false)
 }
 
+/// [`ui_hide`] 的镜像,给方向相反的 `show_*` 开关用(目前只有 `show_modified_marker`).
+///
+/// **实现与它完全相同** —— 缺省归到 `false`,对 `hide_*` 是"显示",对 `show_*` 是
+/// "不显示",两个方向各自都取默认.分开命名只为调用点读起来不别扭:
+/// 写成 `ui_hide(schema, |u| u.show_modified_marker)` 的话,"hide 返回 true"
+/// 表达的是"要显示",下一个人必然看反.
+///
+/// 带 manifest 覆盖的版本见 [`ui_show_with_manifest`].
+pub fn ui_show(schema: &ConfigSchema, f: impl FnOnce(&UiConfig) -> bool) -> bool {
+    ui_hide(schema, f)
+}
+
 // =============================================================================
 // Manifest 覆盖层 helpers:优先级 manifest.ui > schema.ui > false.
 // 与 `effective_title_with_manifest` / `theme_is_dark_with_manifest` /
@@ -136,4 +148,17 @@ pub fn ui_hide_with_manifest(
         return f(u);
     }
     schema.ui.as_ref().map(f).unwrap_or(false)
+}
+
+/// 带 manifest 覆盖的 [`ui_show`].优先级与 [`ui_hide_with_manifest`] 相同
+/// (`manifest.ui > schema.ui > false`),实现直接委托给它.
+///
+/// 命名理由见 [`ui_show`]:读 `show_*` 的字段却调一个叫 `hide` 的函数,
+/// "返回 true"表达的是"要显示",下一个人必然看反.
+pub fn ui_show_with_manifest(
+    manifest: Option<&Manifest>,
+    schema: &ConfigSchema,
+    f: impl FnOnce(&UiConfig) -> bool,
+) -> bool {
+    ui_hide_with_manifest(manifest, schema, f)
 }
