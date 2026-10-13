@@ -369,6 +369,70 @@ fn expand_tilde_passes_through_relative() {
     assert_eq!(expanded, p);
 }
 
+/// manifest 条目里的相对路径要落在 **manifest 边上**,不是进程 CWD.
+///
+/// 与 `tests/multi_session_test.rs` 的 `relative_schema_path_resolves_against_manifest_dir`
+/// 同源,但那条测的是**读盘**那一侧(`from_manifest_entry`).这条测的是显示 / 复制
+/// 那一侧(侧边栏的 tooltip 与双击复制都走它)—— 两个出口必须给同一个答案,否则
+/// 用户复制到的路径和程序实际读的不是同一个文件,而两边看起来都"对".
+#[test]
+fn manifest_entry_resolved_path_joins_relative_against_base_dir() {
+    use std::path::{Path, PathBuf};
+    let entry = configen::schema::ManifestEntry {
+        id: "x".into(),
+        name: "x".into(),
+        path: PathBuf::from("./schema.example.json"),
+    };
+
+    assert_eq!(
+        entry.resolved_path(Some(Path::new("/ws"))),
+        Path::new("/ws").join("./schema.example.json")
+    );
+}
+
+#[test]
+fn manifest_entry_resolved_path_keeps_absolute_untouched() {
+    use std::path::{Path, PathBuf};
+    let entry = configen::schema::ManifestEntry {
+        id: "x".into(),
+        name: "x".into(),
+        path: PathBuf::from("/abs/other/schema.json"),
+    };
+
+    // 有基准目录也不该把绝对路径拼上去 —— 拼了就成了 /ws/abs/other/schema.json.
+    assert_eq!(
+        entry.resolved_path(Some(Path::new("/ws"))),
+        PathBuf::from("/abs/other/schema.json")
+    );
+}
+
+#[test]
+fn manifest_entry_resolved_path_without_base_dir_leaves_relative_as_is() {
+    use std::path::PathBuf;
+    let entry = configen::schema::ManifestEntry {
+        id: "x".into(),
+        name: "x".into(),
+        path: PathBuf::from("./schema.json"),
+    };
+
+    // 没有基准目录就无从解析.这里刻意不假装能"猜"CWD —— 原样交出去,
+    // 由调用方决定怎么处理,总好过悄悄给出一个看起来像绝对路径的错路径.
+    assert_eq!(entry.resolved_path(None), PathBuf::from("./schema.json"));
+}
+
+#[test]
+fn manifest_entry_resolved_path_expands_tilde() {
+    use std::path::PathBuf;
+    let home = dirs::home_dir().expect("home dir should exist on this machine");
+    let entry = configen::schema::ManifestEntry {
+        id: "x".into(),
+        name: "x".into(),
+        path: PathBuf::from("~/configen/schema.json"),
+    };
+
+    assert_eq!(entry.resolved_path(None), home.join("configen/schema.json"));
+}
+
 #[test]
 fn output_path_with_tilde_is_expanded() {
     let raw = r#"{"output":{"path":"~/foo.json"},"configs":[]}"#;
@@ -1297,9 +1361,11 @@ fn default_schema_has_light_theme_and_all_ui_shown() {
         !configen::schema::ui_hide(&s, |u| u.hide_output_path),
         "默认显示 output 行"
     );
+    // 这个键已废弃(它控制的按钮没了),但字段与默认值仍要保留 —— 删字段会让老
+    // schema 撞上"未知键"那条 error.这条钉住的是**兼容性**,不再是界面行为.
     assert!(
         !configen::schema::ui_hide(&s, |u| u.hide_show_in_finder_button),
-        "默认显示 Show in Finder"
+        "已废弃字段的默认值仍须是 false"
     );
     assert!(
         !configen::schema::ui_hide(&s, |u| u.hide_menu_bar),
@@ -1349,7 +1415,8 @@ fn parse_schema_ui_hide_output_path_true() {
     }"#;
     let s = configen::schema::parse_schema(raw);
     assert!(configen::schema::ui_hide(&s, |u| u.hide_output_path));
-    // 该字段不影响 Show in Finder 按钮独立判断
+    // 两者仍然独立(虽然前者已废弃)—— `hide_output_path = true` 不该顺带把另一个
+    // 也变成 true.
     assert!(!configen::schema::ui_hide(&s, |u| u.hide_show_in_finder_button));
 }
 

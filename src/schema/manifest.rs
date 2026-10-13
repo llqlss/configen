@@ -27,8 +27,28 @@ pub struct ManifestEntry {
     /// 侧边栏 / tab 显示名.
     pub name: String,
     /// 实际 schema.json 的绝对或相对路径(读取时按需展开 ~ ).
-    /// 相对路径按 **manifest 所在目录**解析,见 `SchemaSession::from_manifest_entry`.
+    /// 相对路径按 **manifest 所在目录**解析,见 [`ManifestEntry::resolved_path`].
     pub path: PathBuf,
+}
+
+impl ManifestEntry {
+    /// 这条 entry 指向的 schema 文件路径 —— 可直接拿去读盘 / 复制到剪贴板 /
+    /// 在文件管理器里定位.
+    ///
+    /// `~` 展开;相对路径按 `base_dir`(manifest 文件所在目录)解析,而**不是**进程的
+    /// CWD —— 示例 manifest 写的是 `./schema.example.json`,那个 `./` 指的是 manifest
+    /// 边上.若按 CWD 解析,用户从别处启动(`CONFIGEN_MANIFEST=/abs/manifest.toml` 而
+    /// CWD 在 `$HOME`)就会去找 `$HOME/schema.example.json`,读失败后静默回退内置示例.
+    ///
+    /// `base_dir` 为 `None`(legacy 启动 / 测试直接构造)时相对路径原样返回 —— 没有
+    /// 基准目录就无从解析,只能留给调用方按 CWD 去碰运气.
+    pub fn resolved_path(&self, base_dir: Option<&Path>) -> PathBuf {
+        let expanded = crate::schema::expand_tilde(&self.path);
+        match base_dir {
+            Some(dir) if expanded.is_relative() => dir.join(expanded),
+            _ => expanded,
+        }
+    }
 }
 
 /// 多 schema 注册表.

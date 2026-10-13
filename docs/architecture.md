@@ -92,6 +92,7 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | `src/app/status_bar.rs` | 保存状态和错误入口 |
 | `src/app/notifications.rs` | toast 生命周期与渲染队列 |
 | `src/app/sidebar.rs` | manifest 模式下 schema 列表侧边栏 |
+| `src/app/path_actions.rs` | 路径文字上的统一手势(hover 出全文 / 双击复制 / `⌘` 双击在文件管理器中定位) |
 | `src/app/tab_bar.rs` | 多 session tab 渲染 |
 | `src/app/repaint.rs` | `repaint_interval_ms` 强制心跳逻辑 |
 | `src/app/copy_config.rs` | 系统剪贴板快捷键(`Cmd/Ctrl+C`:焦点不在输入框时复制整份配置) |

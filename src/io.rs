@@ -255,7 +255,12 @@ pub fn reveal_in_file_manager(path: &Path) -> Result<()> {
     reveal_in_file_manager_with(path, &SystemReveal)
 }
 
-pub fn reveal_in_file_manager_with(path: &Path, exec: &impl RevealExecutor) -> Result<()> {
+/// `?Sized`:调用方持有的是 `Box<dyn RevealExecutor>`(见 `ConfigApp::reveal_executor`),
+/// 没有这个放宽就只能传具体类型,依赖注入的意义就没了.
+pub fn reveal_in_file_manager_with(
+    path: &Path,
+    exec: &(impl RevealExecutor + ?Sized),
+) -> Result<()> {
     let target =
         reveal_target(path).ok_or_else(|| anyhow::anyhow!("路径为空或无父目录可 reveal"))?;
     exec.reveal(&target)

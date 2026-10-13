@@ -71,7 +71,6 @@ path = "./schema.scenario-gallery.toml"
 #   * hide_open_button         : 隐藏菜单栏 File → "Open" 按钮(切换 output 路径)
 #   * hide_schema_path         : 隐藏中央面板顶部 schema 文件路径 label
 #   * hide_output_path         : 隐藏中央面板顶部 output 文件路径 label
-#   * hide_show_in_finder_button: 隐藏 "Show in Finder" 按钮
 #   * hide_menu_bar            : 隐藏整个顶部菜单栏 (File / Edit / View)
 #   * hide_tab_bar             : 隐藏顶部 tab 标签栏(manifest 多 session 模式)
 #   * show_modified_marker     : 值 ≠ default 的字段在 label 末尾追加 `*`
@@ -79,7 +78,6 @@ path = "./schema.scenario-gallery.toml"
 hide_open_button = false
 hide_schema_path = false
 hide_output_path = false
-hide_show_in_finder_button = false
 hide_menu_bar = false
 hide_tab_bar = false
 show_modified_marker = false

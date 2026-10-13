@@ -211,10 +211,22 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
                     "File → Open",
                     "切换 output 文件路径(需 schema.ui.hide_open_button = false)",
                 );
+                // 「Show in Finder」按钮已移除,换成双击路径这个手势.帮助窗口是那些
+                // **没有快捷键的入口**唯一的说明面 —— 路径可以双击这件事没有别的
+                // 地方会告诉用户,只能写在这儿.
                 row(
                     ui,
-                    "Show in Finder",
-                    "在 Finder 中定位 output(可由 schema.ui.hide_show_in_finder_button 隐藏)",
+                    "双击路径",
+                    "复制到剪贴板(schema / output / manifest 以及侧边栏每一行的路径都可用)",
+                );
+                row(
+                    ui,
+                    if cfg!(target_os = "macos") {
+                        "⌘ + 双击路径"
+                    } else {
+                        "Ctrl + 双击路径"
+                    },
+                    "在文件管理器中定位",
                 );
                 if !app.legacy_mode {
                     ui.add_space(4.0);

@@ -1126,11 +1126,14 @@ fn schema_example_demonstrates_ui_block() {
         SCHEMA_EXAMPLE_SOURCE.contains("\"ui\""),
         "schema.example.json 必须包含 ui 块演示"
     );
+    // `hide_show_in_finder_button` 不在这个名单里:它已废弃,示例里**不该**再出现 ——
+    // 示例是给人照抄的模板,而这个键现在会被 `--validate` 报一条废弃 warning
+    //(见 `cli_test::every_example_schema_passes_validate_cleanly`).两条测试一推一拉,
+    // 把这个键夹在中间:示例里既不能少生效的,也不能多废弃的.
     for field in [
         "hide_open_button",
         "hide_schema_path",
         "hide_output_path",
-        "hide_show_in_finder_button",
         "hide_menu_bar",
     ] {
         assert!(

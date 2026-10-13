@@ -40,7 +40,7 @@ pub fn render_sidebar(app: &mut ConfigApp, ui: &mut egui::Ui) {
             // (`Label::show_tooltip_when_elided` 默认就是 true),不必手写 tooltip ——
             // 手写的话那句 tooltip 和画出来的就成了两份各自维护的文本.
             if let Some(label) = manifest_path_label(app.manifest_loaded_path.as_deref()) {
-                ui.add(
+                let response = ui.add(
                     egui::Label::new(egui::RichText::new(label).weak().small())
                         .truncate()
                         // 不参与文字选中.与下面条目里那两行路径同款(`render_sidebar_text`)
@@ -50,17 +50,36 @@ pub fn render_sidebar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                         // 这**不是** hover 的前提:实测把 sense 换成 `Sense::empty()`,
                         // 截断的 tooltip 照样出 —— `show_tooltip_when_elided` 那条路
                         // 不看 sense.
-                        .selectable(false),
+                        .selectable(false)
+                        // 但**要**收点击:下面那记双击得靠它.只留 `.selectable(false)`
+                        // 的话 sense 停在 `Sense::hover()`,`double_clicked()` 永远 false.
+                        .sense(egui::Sense::click()),
                 );
+                // 只在真双击那一帧 clone:`handle_path_gesture` 要 `&mut self`,
+                // 同时又要一条借用自 `self` 的路径,先把借用结束掉.
+                if response.double_clicked()
+                    && let Some(path) = app.manifest_loaded_path.clone()
+                {
+                    app.handle_path_gesture(ui, &response, &path);
+                }
             }
             ui.separator();
 
-            // 先收集 ids,以避免 borrow conflict
+            // 先收集 ids,以避免 borrow conflict.
+            //
+            // 路径取**解析后**的绝对路径,而不是条目里那个原样写法:manifest 里常见
+            // `./schema.example.json`,而侧边栏的 tooltip 与双击复制共用这一份 ——
+            // 相对路径复制出去没法用(粘进终端指的是那个终端的 CWD).解析口径与读盘
+            // 那条完全一致,见 `ManifestEntry::resolved_path`.
+            let manifest_dir = app
+                .manifest_loaded_path
+                .as_deref()
+                .and_then(std::path::Path::parent);
             let ids: Vec<(String, String, std::path::PathBuf)> = app
                 .manifest
                 .schemas
                 .iter()
-                .map(|e| (e.id.clone(), e.name.clone(), e.path.clone()))
+                .map(|e| (e.id.clone(), e.name.clone(), e.resolved_path(manifest_dir)))
                 .collect();
 
             // motion.focus_ms 是**工作区级**的「选中态过渡时长」.侧边栏里所有行共用
@@ -243,7 +262,11 @@ fn render_entry(
     );
     let response = response.on_hover_text(&sub_text);
 
-    if response.clicked() {
+    // 双击:复制路径 / ⌘双击在文件管理器中定位.被它消费掉就不再激活 —— 否则双击
+    // 同一行时那一记会顺手再切一次.**双击的第一击仍然会激活本行**,那是 egui 双击
+    // 检测的顺序(第一次按下就算一次 click),拦不掉;要拦只能给单击加延迟,那会让
+    // 所有单击都变迟钝.
+    if !app.handle_path_gesture(ui, &response, path) && response.clicked() {
         app.activate(id);
     }
     response.context_menu(|ui| {
@@ -670,6 +693,61 @@ mod tests {
             hovered > baseline,
             "hover 到那行上之后没有多出全文 tooltip(条目数 {baseline} → {hovered}),\
              截断的路径就没有第二处能看到全文了"
+        );
+    }
+
+    /// 侧边栏顶部这行也接了双击 —— 双击它复制的就是这条 manifest 路径.
+    ///
+    /// 与 `form::tests::the_output_path_line_copies_on_double_click` 同款.两处是
+    /// **两条不同的接线**,一处绿推不出另一处也绿 —— 而这正是"四处一致"最容易漏的一环.
+    #[test]
+    fn the_manifest_line_copies_on_double_click() {
+        let ctx = egui::Context::default();
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("examples/manifest.example.json");
+        let mut app = ConfigApp::new_for_test();
+        app.legacy_mode = false;
+        app.manifest_loaded_path = Some(manifest.clone());
+
+        let at = {
+            let out = ctx.run_ui(egui::RawInput::default(), |ui| render_sidebar(&mut app, ui));
+            let label = manifest_path_label(Some(&manifest)).expect("有路径就该有标签");
+            crate::app::test_support::center_of_label(
+                &crate::app::test_support::rendered_text_rects(&out.shapes),
+                &label,
+            )
+            .expect("侧边栏里没画出那行 manifest 路径")
+        };
+
+        // 两下点击,间隔 0.02 s(远小于 `max_double_click_delay`).
+        let mut copied = Vec::new();
+        for (t, pressed) in [(1.0, true), (1.02, false), (1.04, true), (1.06, false)] {
+            let out = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(t),
+                    events: vec![
+                        egui::Event::PointerMoved(at),
+                        egui::Event::PointerButton {
+                            pos: at,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::default(),
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ui| render_sidebar(&mut app, ui),
+            );
+            copied.extend(out.platform_output.commands.iter().filter_map(|c| match c {
+                egui::OutputCommand::CopyText(s) => Some(s.clone()),
+                _ => None,
+            }));
+        }
+
+        assert_eq!(
+            copied,
+            vec![manifest.display().to_string()],
+            "双击 manifest 行应当把该路径复制到剪贴板"
         );
     }
 }
