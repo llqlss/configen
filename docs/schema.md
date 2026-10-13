@@ -15,7 +15,7 @@
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `title` | string | `Configen` | 窗口标题 |
-| `theme` | string | `light` | `light` / `dark` / `night`(后两个都是深色);认不出的字符串一律按浅色,不报错 |
+| `theme` | string | `light` | `light` / `dark` / `night`(后两个都是深色);认不出的字符串一律按浅色,不报错.这一处**同时决定窗口标题栏**的深浅 —— configen 不跟随系统外观,见 [样式手册 §10.4](./style-guide.md#104-三方系统颜色跟随) |
 | `window` | object | `560 x 460` | 窗口尺寸 / 可缩放 / 置顶 / 启动位置,见 [`window`](#12-window) |
 | `ui` | object | 全部显示 | UI 显隐开关,见 [`ui`](#11-ui) |
 | `font` | object | 无 | 全局默认字体(可被字段级 `size` / `color` 覆盖),见 [样式手册 §40](./style-guide.md#40-全局字体配置font) |

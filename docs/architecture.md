@@ -96,6 +96,7 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | `src/app/tab_bar.rs` | 多 session tab 渲染 |
 | `src/app/repaint.rs` | `repaint_interval_ms` 强制心跳逻辑 |
 | `src/app/copy_config.rs` | 系统剪贴板快捷键(`Cmd/Ctrl+C`:焦点不在输入框时复制整份配置) |
+| `src/app/test_frame.rs` | 测试跑一帧 egui 的入口(替 `run_ui` 补掉纹理增量,epaint 0.36 起不清会 panic) |
 | `src/app/test_support.rs` | 测试辅助:从 egui shape 里收集文本 / 位置 |
 
 ## 启动数据流

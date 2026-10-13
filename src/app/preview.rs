@@ -144,6 +144,7 @@ impl ConfigApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_frame::RunUiHeadless;
     use crate::app::test_support::rendered_texts;
 
     /// 跑一帧,把预览窗口画出来的**文字**收集起来.
@@ -152,10 +153,10 @@ mod tests {
     /// 只跑一帧的话断言会变成"窗口里什么都没有",而那是测试自己造成的假象.
     fn render(app: &mut ConfigApp) -> String {
         let ctx = egui::Context::default();
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let _ = ctx.run_ui_headless(egui::RawInput::default(), |ui| {
             render_preview(app, ui.ctx());
         });
-        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let out = ctx.run_ui_headless(egui::RawInput::default(), |ui| {
             render_preview(app, ui.ctx());
         });
         rendered_texts(&out.shapes).join("\n")

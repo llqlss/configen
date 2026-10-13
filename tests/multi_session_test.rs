@@ -1,3 +1,4 @@
+use configen::app::test_frame::RunUiHeadless;
 use std::fs;
 use std::time::SystemTime;
 
@@ -1390,7 +1391,7 @@ fn apply_pending_viewport_commands_drains_queue_into_ctx() {
 
     // 用 Context::run_ui 拿到 ctx,然后消费命令.
     let ctx = egui::Context::default();
-    let _ = ctx.run_ui(Default::default(), |_ui| {
+    let _ = ctx.run_ui_headless(Default::default(), |_ui| {
         // run_ui 内部跑一帧.
     });
     app.apply_pending_viewport_commands(&ctx);

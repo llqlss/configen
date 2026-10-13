@@ -20,6 +20,7 @@
 
 use configen::app::ConfigApp;
 use configen::app::copy_config::should_copy_config;
+use configen::app::test_frame::RunUiHeadless;
 use egui::Event;
 use egui::output::OutputCommand;
 
@@ -49,7 +50,7 @@ fn copy_texts(commands: &[OutputCommand]) -> Vec<String> {
 /// 前置:给一个 TextEdit 拿到焦点,并返回那个 id.
 fn focus_a_text_edit(ctx: &egui::Context, scratch: &mut String) -> egui::Id {
     let id = egui::Id::new("focus_probe");
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let _ = ctx.run_ui_headless(Default::default(), |ui| {
         ui.add(egui::TextEdit::singleline(scratch).id(id))
             .request_focus();
     });
@@ -71,7 +72,7 @@ fn copy_event_without_focus_copies_whole_config() {
     let mut input = egui::RawInput::default();
     input.events.push(Event::Copy);
 
-    let out = ctx.run_ui(input, |ui| {
+    let out = ctx.run_ui_headless(input, |ui| {
         // 没有焦点:只是被画出来
         ui.add(egui::TextEdit::singleline(&mut scratch));
         app.handle_clipboard_events(ui.ctx());
@@ -100,7 +101,7 @@ fn copy_event_with_focus_does_not_copy_whole_config() {
 
     let mut input = egui::RawInput::default();
     input.events.push(Event::Copy);
-    let out = ctx.run_ui(input, |ui| {
+    let out = ctx.run_ui_headless(input, |ui| {
         ui.add(egui::TextEdit::singleline(&mut scratch).id(id));
         app.handle_clipboard_events(ui.ctx());
     });
@@ -121,7 +122,7 @@ fn same_copy_event_is_visible_to_both_text_edit_and_app() {
     let mut input = egui::RawInput::default();
     input.events.push(Event::Copy);
 
-    let _ = ctx.run_ui(input, |ui| {
+    let _ = ctx.run_ui_headless(input, |ui| {
         let evs = ui.input(|i| i.events.clone());
         assert!(
             evs.iter().any(|e| matches!(e, Event::Copy)),
@@ -188,7 +189,7 @@ fn string_field_rect(text: &str) -> egui::Rect {
     let mut stack = UndoStack::new();
     let ctx = egui::Context::default();
 
-    let out = ctx.run_ui(raw_input(vec![]), |ui| {
+    let out = ctx.run_ui_headless(raw_input(vec![]), |ui| {
         configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
     });
 
@@ -235,13 +236,13 @@ fn drag_selection_then_copy_writes_selection_to_clipboard() {
     let y = rect.center().y;
 
     // 帧 0:空帧,让本 context 先落一帧(与 render_item_twice 的既有惯例一致)
-    let _ = ctx.run_ui(raw_input(vec![]), |ui| {
+    let _ = ctx.run_ui_headless(raw_input(vec![]), |ui| {
         configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
     });
 
     // 帧 1:按下(此时指针已在框内)
     let press_at = egui::pos2(rect.left() + 1.0, y);
-    let _ = ctx.run_ui(
+    let _ = ctx.run_ui_headless(
         raw_input(vec![
             Event::PointerMoved(press_at),
             pointer_button(press_at, true),
@@ -253,12 +254,12 @@ fn drag_selection_then_copy_writes_selection_to_clipboard() {
 
     // 帧 2:拖到 "hello" 之后
     let drag_to = egui::pos2(rect.left() + 45.0, y);
-    let _ = ctx.run_ui(raw_input(vec![Event::PointerMoved(drag_to)]), |ui| {
+    let _ = ctx.run_ui_headless(raw_input(vec![Event::PointerMoved(drag_to)]), |ui| {
         configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
     });
 
     // 帧 3:抬起完成选区 + 注入 Cmd+C 等价事件
-    let out = ctx.run_ui(
+    let out = ctx.run_ui_headless(
         raw_input(vec![pointer_button(drag_to, false), Event::Copy]),
         |ui| {
             configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);

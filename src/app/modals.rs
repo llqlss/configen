@@ -478,6 +478,7 @@ pub fn render_close_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_frame::RunUiHeadless;
     use crate::app::test_support::rendered_texts;
 
     /// NotFound 的指引不能说「修复文件」—— 那时根本没有文件可修,
@@ -606,8 +607,8 @@ mod tests {
         let paint = |app: &mut ConfigApp, ui: &mut egui::Ui| render_schema_warning(app, ui.ctx());
 
         // 两帧:第一帧量尺寸,第二帧才把内容摆进去.
-        let _ = ctx.run_ui(input(1.0, vec![]), |ui| paint(&mut app, ui));
-        let out = ctx.run_ui(input(1.1, vec![]), |ui| paint(&mut app, ui));
+        let _ = ctx.run_ui_headless(input(1.0, vec![]), |ui| paint(&mut app, ui));
+        let out = ctx.run_ui_headless(input(1.1, vec![]), |ui| paint(&mut app, ui));
         let at = center_of_label(&rendered_text_rects(&out.shapes), "OK")
             .expect("上一帧里没找到 OK 按钮 —— 没法点它");
 
@@ -617,7 +618,7 @@ mod tests {
             pressed,
             modifiers: Default::default(),
         };
-        let _ = ctx.run_ui(
+        let _ = ctx.run_ui_headless(
             input(
                 1.2,
                 vec![egui::Event::PointerMoved(at), btn(true), btn(false)],
@@ -688,10 +689,10 @@ mod tests {
         let mut app = crate::app::ConfigApp::new_for_test();
         app.show_help = true;
         // 推两帧再收:`egui::Window` 是 Area,首帧还在定位 / 定尺寸,画不出东西.
-        let _ = ctx.run_ui(egui::RawInput::default(), |_ui| {
+        let _ = ctx.run_ui_headless(egui::RawInput::default(), |_ui| {
             render_help(&mut app, &ctx);
         });
-        let out = ctx.run_ui(egui::RawInput::default(), |_ui| {
+        let out = ctx.run_ui_headless(egui::RawInput::default(), |_ui| {
             render_help(&mut app, &ctx);
         });
         let texts = rendered_texts(&out.shapes);

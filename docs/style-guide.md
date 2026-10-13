@@ -789,7 +789,21 @@ configen 暗色模式是 **二元切换**(light / dark),由 `theme = "dark"` / `
 
 ### 10.4 三方系统颜色跟随
 
-egui 0.35 支持 `ThemePreference::System`,configen **当前未使用**——切换必须显式.
+**configen 不跟随系统外观.主题由 `theme` 一处决定,切换必须显式.**
+
+egui 自带 `ThemePreference::System`(跟系统深浅色走),configen 不用它 —— `apply_theme`
+每次都把 `Options::theme_preference` 显式设成 `theme` 对应的那一档.
+
+这条不只是"写清楚就行":egui 的 `set_visuals` 只写**当前**那个主题槽
+(`style_mut_of(ctx.theme(), …)`),而 `ctx.theme()` 在 `System` 档下跟着系统跑.放着不管
+的话,系统切一次深浅色,egui 就换去另一个槽 —— 那个槽里只有 egui 的默认配色,用户会看到
+界面**自己变了样**,而 schema 里的 `theme` 纹丝没动.
+
+窗口标题栏(原生窗口装饰)也归这条管:egui 0.36 起默认开启 `Options::sync_window_theme`,
+它按 `theme_preference` 给窗口发 `ViewportCommand::SetTheme`(emilk/egui#8299).偏好钉住
+之后,标题栏跟着 `theme` 走,同样不跟系统.
+
+回归守卫见 `src/app/mod.rs` 的 `schema_theme_is_not_overridden_by_the_system_theme`.
 
 ---
 

@@ -5,6 +5,76 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **依赖升到 egui / eframe / egui_extras 0.36.2、toml 1.1.8、toml_edit 0.25.17、dirs 7 等**.
+  0.36 有两条破坏性改动落到本仓库,都不在业务代码里,而在**测试的帧驱动**上:
+
+  - `RawInput.modifiers` 整个删掉,`Modifiers` 收编成 `egui::Event`
+    (emilk/egui#8336).`InputState.modifiers` 从此**只**由 `Event::ModifiersChanged`
+    更新,而且**跨帧保留** —— 旧写法"每帧重给一次 `RawInput.modifiers`"里的"每帧重给"
+    正是它当初成立的原因,现在这层保障没了.受影响的是 `path_actions` 的无头手势测试:
+    它靠这个字段送 `⌘`.改成每帧**无条件**发一条 `ModifiersChanged`(只在按住时发的话,
+    松手之后那份 true 会一直留着,后面每一帧都还在走 Reveal 分支).
+    顺带一提,`Event::PointerButton` 里那份 `modifiers` 依然在,但已经是**只读**的:
+    它自述"这一下点击是按着什么键发生的",不再反过来覆盖状态.0.35 及更早会覆盖,
+    所以老代码把 command 挂在指针事件上就能蒙混过关,现在不灵了.
+
+  - `TexturesDelta` 加了 `#[must_use]` 与 `Drop` 里的 `debug_assert!`
+    (emilk/egui#8356):**带未消费的纹理增量析构会直接 panic**.这条断言防的是集成方
+    (eframe,或自己写 renderer 的人)把整帧的纹理更新吞掉 —— 那会让字体图集永远传不到
+    GPU,症状是文字花屏,而"花屏"和"少画了一帧"在上层看不出来.测试里没有 painter,
+    增量本来就无处可去,于是 91 处 `ctx.run_ui` 帧帧都炸,而且测试跑在 debug 下,
+    `debug_assert!` 一定生效.
+
+    新增 `src/app/test_frame.rs`,给 `egui::Context` 加一个 `RunUiHeadless::run_ui_headless`,
+    跑完把纹理增量 `clear()` 掉再交出来;全仓 91 处测试帧入口统一改走它.
+    名字不叫 `run_ui` 是被 Rust 的方法解析顺序逼的(**固有方法优先于 trait 方法**,
+    同名的话 trait 里这份永远不会被调用),不叫 `run_frame` 是因为 `tests/ui_test.rs`
+    与 `src/app/form.rs` 里已经有同名的本地助手.缘由写在模块文档里.
+
+### Added
+
+- **回归测试:`focused_drag_value_lets_an_external_change_through`**(`tests/ui_test.rs`).
+
+  钉住 egui 0.36 对 `DragValue` 的一处修复(emilk/egui#8403).0.35 及更早,编辑态的数字框
+  只把用户敲的**文本**存进 `Memory::data`,下一帧读回这段文本照着画 —— 于是"外部改动"
+  被视觉上吞掉:state 已经是新值,屏幕上还是旧值,用户接着敲一个字,那个陈旧值就提交回去了.
+
+  这条链路在本工程真实存在:output 反向 watch 把磁盘上的外部改动写回 `AppState`,而那一刻
+  用户完全可能正开着某个数字字段在改.0.36 把 `String` 换成 `EditState { text, value }`,
+  发现 `value` 已被别处改过就丢弃文本.断言取**画出来的文字**而不是 `state` —— state 那一侧
+  本来就会变,比它永远是绿的.
+
+### Fixed
+
+- **主题不再跟随系统外观,窗口标题栏也跟着 `theme` 走了**.
+
+  `docs/style-guide.md` §10.4 一直写着「configen **当前未使用** `ThemePreference::System`,
+  切换必须显式」—— 但那是**意图**:代码里从没设过 `Options::theme_preference`,它一直停在
+  egui 的默认值 `System` 上.后果是可见的:egui 的 `set_visuals` 只写**当前**那个主题槽
+  (`style_mut_of(ctx.theme(), …)`),而 `ctx.theme()` 在 `System` 档下跟着系统跑 ——
+  系统切一次深浅色,egui 就换去另一个槽,那个槽里只有 egui 的默认配色.用户看到界面
+  **自己变了样**,而 schema 里的 `theme` 纹丝没动.
+
+  `apply_theme` 现在每次把 `theme_preference` 显式设成 `theme` 对应的那一档(且必须写在
+  `set_visuals` **之前** —— 后者写哪个槽由它决定).
+
+  顺带接上 egui 0.36 的新能力:默认开启的 `Options::sync_window_theme` 按
+  `theme_preference` 给原生窗口发 `ViewportCommand::SetTheme`(emilk/egui#8299).
+  于是 macOS 的标题栏也跟着 schema 的主题走.实测对照:同一个 `theme: "dark"` 的 schema,
+  在浅色的 macOS 上,改动前标题栏是浅色(跟系统)、改动后是深色(跟 schema).
+
+  回归守卫 `src/app/mod.rs::schema_theme_is_not_overridden_by_the_system_theme`:既断言
+  `ctx.theme()` 不被 `system_theme` 顶掉,也断言窗口真的收到 `SetTheme`.
+
+- **`Cargo.toml` 里 `toml` / `toml_edit` 的版本约束去掉 `+spec-1.1.0`**.
+
+  `+` 之后是 semver 的**构建元数据**,按规范不参与版本比较,`cargo` 解析时直接丢弃,
+  只留一句 `warning: version requirement ... includes semver metadata which will be ignored`.
+  它是 toml-rs 自己用来标注"本版本实现的是 TOML 1.1.0 规范"的,对约束没有半点作用 ——
+  写进去骗到的只有读的人.约束值取 `1.1.8` / `0.25.17`,与原先的 caret 语义一致.
+
 ## [0.19.1] - 2026-10-13
 
 ### Fixed

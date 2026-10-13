@@ -220,6 +220,7 @@ fn schema_lint_badge(report: Option<&crate::cli::LintReport>) -> Option<(String,
 mod tests {
     use super::*;
     use crate::app::LEGACY_SCHEMA_ID;
+    use crate::app::test_frame::RunUiHeadless;
     use crate::app::test_support::{center_of_label, rendered_text_rects, rendered_texts, shows};
     use crate::cli::LintReport;
 
@@ -286,10 +287,10 @@ mod tests {
     fn the_status_bar_paints_the_badge_when_the_schema_has_findings() {
         let ctx = egui::Context::default();
         let mut app = app_with_lint(dirty_report());
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let _ = ctx.run_ui_headless(egui::RawInput::default(), |ui| {
             render_status_bar(&mut app, ui);
         });
-        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let out = ctx.run_ui_headless(egui::RawInput::default(), |ui| {
             render_status_bar(&mut app, ui);
         });
         let texts = rendered_texts(&out.shapes);
@@ -305,10 +306,10 @@ mod tests {
     fn a_clean_schema_paints_no_badge() {
         let ctx = egui::Context::default();
         let mut app = app_with_lint(LintReport::default());
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let _ = ctx.run_ui_headless(egui::RawInput::default(), |ui| {
             render_status_bar(&mut app, ui);
         });
-        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let out = ctx.run_ui_headless(egui::RawInput::default(), |ui| {
             render_status_bar(&mut app, ui);
         });
         let texts = rendered_texts(&out.shapes);
@@ -330,10 +331,10 @@ mod tests {
             .expect("默认 session 该在")
             .write_dropped_no_output = true;
 
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let _ = ctx.run_ui_headless(egui::RawInput::default(), |ui| {
             render_status_bar(&mut app, ui);
         });
-        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let out = ctx.run_ui_headless(egui::RawInput::default(), |ui| {
             render_status_bar(&mut app, ui);
         });
         let texts = rendered_texts(&out.shapes);
@@ -351,10 +352,10 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = ConfigApp::new_for_test();
 
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let _ = ctx.run_ui_headless(egui::RawInput::default(), |ui| {
             render_status_bar(&mut app, ui);
         });
-        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let out = ctx.run_ui_headless(egui::RawInput::default(), |ui| {
             render_status_bar(&mut app, ui);
         });
         let texts = rendered_texts(&out.shapes);
@@ -391,10 +392,10 @@ mod tests {
             ..Default::default()
         };
 
-        let _ = ctx.run_ui(input(1.0, vec![]), |ui| {
+        let _ = ctx.run_ui_headless(input(1.0, vec![]), |ui| {
             render_status_bar(&mut app, ui);
         });
-        let out = ctx.run_ui(input(1.1, vec![]), |ui| {
+        let out = ctx.run_ui_headless(input(1.1, vec![]), |ui| {
             render_status_bar(&mut app, ui);
         });
         let at = center_of_label(
@@ -409,7 +410,7 @@ mod tests {
             pressed,
             modifiers: Default::default(),
         };
-        let _ = ctx.run_ui(
+        let _ = ctx.run_ui_headless(
             input(
                 1.2,
                 vec![egui::Event::PointerMoved(at), btn(true), btn(false)],
