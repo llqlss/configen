@@ -132,7 +132,13 @@ pub struct OutputConfig {
 /// 在 [`ConfigSchema::ui`] 处使用,缺省 `None` 等价于全部 `false`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct UiConfig {
-    /// File 菜单中是否隐藏 "Open" 按钮(切换 output 路径).缺省 false.
+    /// **已废弃,不再有任何效果** —— 保留只是为了让老 schema 不撞上"未知键"那条 error.
+    ///
+    /// 它控制的 File 菜单 "Open" 按钮(运行期另选一个 output 路径)已整条移除:
+    /// 那个动作的真实含义是"把写盘目标换到另一个文件",而 output 路径本就该由 schema
+    /// 声明,菜单里挑一个文件既不声明什么也留不下来.现在路径只在启动期从
+    /// `output.path` / `--output` 读一次.
+    /// 于是 `true` 与 `false` 现在的结果完全相同.`--validate` 会就此报一条 warning.
     #[serde(default)]
     pub hide_open_button: bool,
     /// 中央面板顶部是否隐藏 "schema: <path>" 源码来源行.缺省 false.

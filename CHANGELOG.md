@@ -5,6 +5,29 @@
 
 ## [Unreleased]
 
+### Removed
+
+- **File 菜单的 `Open` 项整条移除 —— 它的真实行为是改 output 路径**.
+
+  那条菜单项弹一个原生保存框,把 session 的 `output_path` 换到另一个文件.可它问的是
+  "写去哪儿",而 output 路径本来就该由 schema 声明:菜单里挑一个文件**留不下任何记录**
+  (schema 里那一行纹丝不动),也没有第二处入口 —— 下次启动照旧,要换就得再挑一遍.
+
+  移除之后路径只在启动期读一次,来源有两个:schema 的 `output.path`,以及 `--output`
+  覆盖.它是**运行期唯一**能改 `output_path` 的入口,连带三处文案改了口径:状态栏两条
+  与 `Cmd+S` 失败时的 toast,从「用 File → Open 选一个」改成「在 schema 的
+  `output.path` 里指定」.帮助弹窗里那一行说明也随之删掉.
+
+  `ui.hide_open_button` **保留但不再有任何效果**(与 0.18.0 里
+  `hide_show_in_finder_button` 的处置同款):删掉的话老 schema 会撞上「未知键」那条
+  error,那就不是废弃而是启动受阻.`--validate` 与状态栏 lint 会就此报一条 warning;`ui` 段的
+  示例文件、README 与 docs 里都去掉了这个键(示例是给人照抄的模板,不该示范一个已经
+  不生效的键).
+
+  一个内部后果值得记下:`write_dropped_no_output` 那个标志**再也不会被清除** —— 以前
+  清在"用户刚选完一个新路径"之后.这不是遗漏:schema 里没写 output 路径,就是永远没得
+  写,这条提示也就永远为真.
+
 ## [0.18.0] - 2026-10-13
 
 ### Added

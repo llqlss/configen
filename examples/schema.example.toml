@@ -131,14 +131,12 @@ default_size = 14.0
 face = "Regular"
 
 # UI 配置项:按需隐藏某些默认控件,以及打开可选的显示增强(给高级用户做极简面板).
-#   * hide_open_button        : 隐藏顶部 "Open schema" 按钮
 #   * hide_schema_path        : 隐藏顶部 schema 文件路径 label
 #   * hide_output_path        : 隐藏顶部 output 文件路径 label
 #   * hide_menu_bar           : 隐藏原生菜单栏(macOS / Windows)
 #   * hide_tab_bar            : 隐藏顶部 tab 标签栏(manifest 多 session 模式)
 #   * show_modified_marker    : 值 ≠ default 的字段在 label 末尾追加 `*`(缺省关闭)
 [ui]
-hide_open_button = false
 hide_schema_path = false
 hide_output_path = false
 hide_menu_bar = false

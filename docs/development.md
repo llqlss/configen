@@ -171,7 +171,8 @@ Cargo.toml [package].version   ──► cargo 内嵌 --version 输出 + rustc �
 - auto debounce.
 - manual Apply.
 - 启动同步.
-- File -> Open 切换路径.
+- 启动期决定 output 路径(`output.path` / `--output`),运行期不可变 ——
+  File 菜单的 `Open` 已移除,别再假设存在"用户刚换了路径"这个时刻.
 - 写盘失败后的 dirty 保留.
 - 保存成功后的 action 派发(`TriggerSource::Save`,见 [修改 Action 执行](#修改-action-执行)).
 

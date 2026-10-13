@@ -66,7 +66,6 @@ shell = true
 - auto 模式完成 debounce 写盘.
 - manual 模式点击 Apply 或按 `Cmd/Ctrl+Enter`.
 - 启动时需要同步 output.
-- File → Open 切换 output 路径后写入新文件.
 
 没有 output 路径 / 写盘失败 / action 未启用 / commands 为空,都不会执行命令.
 

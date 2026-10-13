@@ -1,5 +1,5 @@
 use super::notifications;
-use super::{ConfigApp, DoWriteOutcome, LEGACY_SCHEMA_ID, ToastKind, default_write_debounce};
+use super::{ConfigApp, DoWriteOutcome, ToastKind, default_write_debounce};
 use std::time::Duration;
 
 impl ConfigApp {
@@ -101,7 +101,10 @@ impl ConfigApp {
             (s.output_path.is_some(), s.has_unsaved_changes())
         };
         if !has_output {
-            notifications::show_toast_error(self, "未设置 output 路径,请先通过 File → Open 选择");
+            notifications::show_toast_error(
+                self,
+                "未设置 output 路径,改动无处可写 —— 在 schema 的 output.path 里指定",
+            );
             return;
         }
         if !has_unapplied {
@@ -118,40 +121,6 @@ impl ConfigApp {
         match last_err {
             None => notifications::show_toast(self, "已应用修改", ToastKind::Success),
             Some(err) => notifications::show_toast_error(self, format!("保存失败:{err}")),
-        }
-    }
-    pub fn open_dialog(&mut self) {
-        // ROUND-3a BUG-3:在调 SchemaSession::open_output_dialog 之前先快照
-        //   旧 output_path — 切完后用它告诉 watcher.unwatch,让旧路径不再被监听.
-        //   session id 也提前 snapshot,避免后续 register 时和 mut borrow 冲突.
-        let id_snapshot = self
-            .active
-            .clone()
-            .unwrap_or_else(|| LEGACY_SCHEMA_ID.to_string());
-        let old_output = self
-            .sessions
-            .get(&id_snapshot)
-            .and_then(|s| s.output_path.clone());
-        if let Some(s) = self.active_or_legacy_session_mut()
-            && let Some(path) = s.open_output_dialog()
-        {
-            // 有地方可写了 → 撤掉状态栏那条"改动不会写盘".此后新的改动会连同当前
-            // state 一起写出去,那条提示再说就是假的.
-            s.write_dropped_no_output = false;
-            // 旧 output watcher 必须解注册 — watcher 内部按 canonical 路径去重,
-            // 如果不解注册,旧路径上的外部修改会触发已经过期的 session,产生误报 toast.
-            if let Some(old) = old_output {
-                self.watcher.unwatch(&old);
-            }
-            // 新 output 路径走 register_session_watchers(内部会按 reload_policy 决定
-            // 是否 watch output 文件).schema 路径上 watch 是按 canonical 去重的,
-            // 多次注册幂等,不影响.
-            self.register_session_watchers(&id_snapshot);
-            notifications::show_toast(
-                self,
-                format!("输出已切换到 {}", path.display()),
-                ToastKind::Info,
-            );
         }
     }
     pub fn reload_active_schema(&mut self) {

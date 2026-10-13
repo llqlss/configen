@@ -27,7 +27,6 @@
   ],
   "lock_edits": false,
   "ui": {
-    "hide_open_button": false,
     "hide_schema_path": false,
     "hide_output_path": false,
     "hide_menu_bar": false,

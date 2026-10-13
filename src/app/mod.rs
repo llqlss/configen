@@ -76,8 +76,12 @@ pub struct SchemaSession {
     /// 且用户无从消除.
     ///
     /// 置位点只有一个:`SchemaSession::spawn_write` 里 `write_context()` 返回 `None`
-    /// 那个分支.清除点也只有一个:`open_output_dialog` 成功之后(此后新的改动会连同
-    /// 当前 state 一起写出去).
+    /// 那个分支.
+    ///
+    /// **没有清除点,而且这是对的**:以前清在 `open_output_dialog` 成功之后(用户从
+    /// File → Open 另选了一个路径).那个入口已随菜单项移除,而 `output_path` 现在是
+    /// 构造期定死的 —— schema 的 `output.path` 没写,就是永远没得写,这条提示也就
+    /// 永远为真.真要改路径得改 schema 再重载,那是一条新 session 的生命周期.
     pub write_dropped_no_output: bool,
     /// 撤销/重做栈(每次 set 前记录单字段 delta)
     pub undo_stack: UndoStack,

@@ -206,11 +206,6 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
                 row(ui, "Esc", "关闭最上层弹窗(帮助 / 告警 / 生成结果预览)");
                 ui.add_space(4.0);
                 row(ui, "右键控件", "重置该字段为默认");
-                row(
-                    ui,
-                    "File → Open",
-                    "切换 output 文件路径(需 schema.ui.hide_open_button = false)",
-                );
                 // 「Show in Finder」按钮已移除,换成双击路径这个手势.帮助窗口是那些
                 // **没有快捷键的入口**唯一的说明面 —— 路径可以双击这件事没有别的
                 // 地方会告诉用户,只能写在这儿.
