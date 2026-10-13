@@ -200,6 +200,7 @@ impl ConfigApp {
             watcher: WatcherHub::new_or_empty(),
             pending_external_changes: std::collections::HashMap::new(),
             schema_reload_rxs: std::collections::HashMap::new(),
+            reveal_executor: Box::new(crate::io::SystemReveal),
             // manifest 模式构造时其他阶段已先并行填好;只有 struct_init 真正串行写入.
             startup_timings: *timings,
         };
@@ -322,6 +323,7 @@ impl ConfigApp {
             watcher: WatcherHub::new_or_empty(),
             pending_external_changes: std::collections::HashMap::new(),
             schema_reload_rxs: std::collections::HashMap::new(),
+            reveal_executor: Box::new(crate::io::SystemReveal),
             startup_timings: *timings,
         };
         timings.struct_init = t_struct_start.elapsed();
@@ -442,6 +444,7 @@ impl ConfigApp {
             watcher: WatcherHub::new_or_empty(),
             pending_external_changes: std::collections::HashMap::new(),
             schema_reload_rxs: std::collections::HashMap::new(),
+            reveal_executor: Box::new(crate::io::SystemReveal),
             startup_timings: StartupTimings::default(),
         }
     }

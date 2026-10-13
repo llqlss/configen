@@ -138,11 +138,14 @@ pub struct UiConfig {
     /// 中央面板顶部是否隐藏 "schema: <path>" 源码来源行.缺省 false.
     #[serde(default)]
     pub hide_schema_path: bool,
-    /// 中央面板顶部是否隐藏 "output: <path>" 路径行(不影响 Show in Finder 按钮).缺省 false.
+    /// 中央面板顶部是否隐藏 "output: <path>" 路径行.缺省 false.
     #[serde(default)]
     pub hide_output_path: bool,
-    /// 中央面板顶部是否隐藏 "Show in Finder" 按钮.缺省 false.
-    /// 与 `hide_output_path` 独立,可单独控制.
+    /// **已废弃,不再有任何效果** —— 保留只是为了让老 schema 不撞上"未知键"那条 error.
+    ///
+    /// 它控制的 "Show in Finder" 按钮已从中央面板移除,路径改走四处通用的手势:
+    /// 双击复制 / `⌘` 双击在文件管理器中定位(见 `app::path_actions`).
+    /// 于是 `true` 与 `false` 现在的结果完全相同.`--validate` 会就此报一条 warning.
     #[serde(default)]
     pub hide_show_in_finder_button: bool,
     /// 是否隐藏整个顶部菜单栏(File / Edit / View).缺省 false.

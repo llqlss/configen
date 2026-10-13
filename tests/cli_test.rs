@@ -3251,3 +3251,48 @@ default = \"x\"
         "把六个表段的字段写满却报了未知键 —— 键集取错了:{noise:?}"
     );
 }
+
+/// 已废弃的 `ui.hide_show_in_finder_button`:写了要报,没写要闭嘴.
+///
+/// 判据走 raw 而不是解析结果 —— `UiConfig` 全是带默认值的 bool,"显式写了 `false`"
+/// 与"压根没写"解析完长得一模一样,而废弃警告要区分的**正是**这件事:从示例里抄了
+/// 一整块 `ui` 配置的人,抄到的就是一堆 `false`.
+#[test]
+fn deprecated_finder_ui_key_warns_in_schema() {
+    let raw = r#"{"ui":{"hide_show_in_finder_button":false},"configs":[]}"#;
+    let r = lint_schema(raw, Path::new("s.json"));
+    assert!(r.errors.is_empty(), "废弃不是错误:{:?}", r.errors);
+    assert!(
+        r.warnings.iter().any(|w| w.contains("已废弃")),
+        "写了废弃键却没报:{:?}",
+        r.warnings
+    );
+}
+
+/// 反向:没写这个键就不能报.
+///
+/// 与上一条配对 —— 单看上一条的话,一个"见到 `ui` 块就报废弃"的实现也是绿的.
+#[test]
+fn absent_finder_ui_key_stays_quiet() {
+    let raw = r#"{"ui":{"hide_output_path":false},"configs":[]}"#;
+    let r = lint_schema(raw, Path::new("s.json"));
+    assert!(
+        !r.warnings.iter().any(|w| w.contains("已废弃")),
+        "没写废弃键却报了:{:?}",
+        r.warnings
+    );
+}
+
+/// 同一条检查也要覆盖 manifest 顶层那个 `ui` 块 —— 它是工作区级覆盖层,一样能写
+/// 这个键,而且写在那儿影响的是**所有** session.
+#[test]
+fn deprecated_finder_ui_key_warns_in_manifest() {
+    let raw = r#"{"version":1,"schemas":[],"ui":{"hide_show_in_finder_button":true}}"#;
+    let r = configen::cli::lint_manifest(raw, Path::new("m.json"));
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert!(
+        r.warnings.iter().any(|w| w.contains("已废弃")),
+        "manifest 里写了废弃键却没报:{:?}",
+        r.warnings
+    );
+}

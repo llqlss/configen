@@ -30,14 +30,56 @@ pub fn render_sidebar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                     }
                 });
             });
+            // 本工作区挂在哪份 manifest 上.放在 heading 与 separator **之间**:
+            // 它和"工作区标题"是一层,跟下面那串"这份工作区里有哪些 schema"不是.
+            //
+            // 路径不归一化成 `~`:`schema:` / `output:` 两行和条目 tooltip 都是原样
+            // 绝对路径,这里破例只会让"为什么单单这行带波浪号"变成新的困惑.
+            //
+            // 超宽交给 `truncate()`:截断时 egui 自己会在 hover 出全文
+            // (`Label::show_tooltip_when_elided` 默认就是 true),不必手写 tooltip ——
+            // 手写的话那句 tooltip 和画出来的就成了两份各自维护的文本.
+            if let Some(label) = manifest_path_label(app.manifest_loaded_path.as_deref()) {
+                let response = ui.add(
+                    egui::Label::new(egui::RichText::new(label).weak().small())
+                        .truncate()
+                        // 不参与文字选中.与下面条目里那两行路径同款(`render_sidebar_text`)
+                        // —— 默认的 `selectable_labels` 会让它变成可拖选的文本,而这是
+                        // 身份标识,不是给人复制的.
+                        //
+                        // 这**不是** hover 的前提:实测把 sense 换成 `Sense::empty()`,
+                        // 截断的 tooltip 照样出 —— `show_tooltip_when_elided` 那条路
+                        // 不看 sense.
+                        .selectable(false)
+                        // 但**要**收点击:下面那记双击得靠它.只留 `.selectable(false)`
+                        // 的话 sense 停在 `Sense::hover()`,`double_clicked()` 永远 false.
+                        .sense(egui::Sense::click()),
+                );
+                // 只在真双击那一帧 clone:`handle_path_gesture` 要 `&mut self`,
+                // 同时又要一条借用自 `self` 的路径,先把借用结束掉.
+                if response.double_clicked()
+                    && let Some(path) = app.manifest_loaded_path.clone()
+                {
+                    app.handle_path_gesture(ui, &response, &path);
+                }
+            }
             ui.separator();
 
-            // 先收集 ids,以避免 borrow conflict
+            // 先收集 ids,以避免 borrow conflict.
+            //
+            // 路径取**解析后**的绝对路径,而不是条目里那个原样写法:manifest 里常见
+            // `./schema.example.json`,而侧边栏的 tooltip 与双击复制共用这一份 ——
+            // 相对路径复制出去没法用(粘进终端指的是那个终端的 CWD).解析口径与读盘
+            // 那条完全一致,见 `ManifestEntry::resolved_path`.
+            let manifest_dir = app
+                .manifest_loaded_path
+                .as_deref()
+                .and_then(std::path::Path::parent);
             let ids: Vec<(String, String, std::path::PathBuf)> = app
                 .manifest
                 .schemas
                 .iter()
-                .map(|e| (e.id.clone(), e.name.clone(), e.path.clone()))
+                .map(|e| (e.id.clone(), e.name.clone(), e.resolved_path(manifest_dir)))
                 .collect();
 
             // motion.focus_ms 是**工作区级**的「选中态过渡时长」.侧边栏里所有行共用
@@ -61,6 +103,18 @@ pub fn render_sidebar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 }
             });
         });
+}
+
+/// 侧边栏顶部那行「本工作区挂在哪份 manifest 上」的文字.
+///
+/// `None` → 这行整个不画.没有 manifest 文件时(legacy 模式,或启动时 4 级查找全
+/// 落空)就没有"哪一份"可言 —— 画个 `manifest: (无)` 出来只会占掉本来就不宽的
+/// 侧边栏,还容易被误读成"加载失败了".
+///
+/// 前缀不能省:侧边栏里到处都是路径,不带前缀的那行会跟某个 schema 的路径混成一片.
+/// 前缀用字面 `manifest` 而不是 "工作区",是因为它标的就是这份文件本身.
+fn manifest_path_label(path: Option<&std::path::Path>) -> Option<String> {
+    Some(format!("manifest: {}", path?.display()))
 }
 
 fn sidebar_content_rect(row: egui::Rect) -> egui::Rect {
@@ -208,7 +262,11 @@ fn render_entry(
     );
     let response = response.on_hover_text(&sub_text);
 
-    if response.clicked() {
+    // 双击:复制路径 / ⌘双击在文件管理器中定位.被它消费掉就不再激活 —— 否则双击
+    // 同一行时那一记会顺手再切一次.**双击的第一击仍然会激活本行**,那是 egui 双击
+    // 检测的顺序(第一次按下就算一次 click),拦不掉;要拦只能给单击加延迟,那会让
+    // 所有单击都变迟钝.
+    if !app.handle_path_gesture(ui, &response, path) && response.clicked() {
         app.activate(id);
     }
     response.context_menu(|ui| {
@@ -245,9 +303,11 @@ fn render_entry(
 #[cfg(test)]
 mod tests {
     use super::{
-        EasingKind, SIDEBAR_ROW_HEIGHT, render_sidebar_text, selected_row_fill,
-        sidebar_content_rect,
+        EasingKind, SIDEBAR_ROW_HEIGHT, manifest_path_label, render_sidebar, render_sidebar_text,
+        selected_row_fill, sidebar_content_rect,
     };
+    use crate::app::ConfigApp;
+    use crate::app::test_support::rendered_texts;
     use egui::{Rect, pos2, vec2};
 
     /// 跑一帧,返回这一行被涂成什么颜色.`t` 显式给,动画进度才可复现.
@@ -470,5 +530,224 @@ mod tests {
                 "click at {pointer_pos:?} should activate the whole row"
             );
         }
+    }
+
+    /// 没有 manifest 文件时不画这一行.
+    ///
+    /// legacy 模式下侧边栏本来就不渲染,但那条判断在 `main_loop` 里 —— 单测这个函数
+    /// 时它不在场,得自己保证"没有路径就没有文字",而不是画一个 `manifest: (无)`
+    /// 出来占掉本来就不宽的侧边栏.
+    #[test]
+    fn no_manifest_file_means_no_label() {
+        assert_eq!(manifest_path_label(None), None);
+    }
+
+    /// 有 manifest 时前缀 + 完整路径.
+    ///
+    /// 前缀不能省:侧边栏里到处都是路径,不带前缀的那行会跟某个 schema 的路径混成
+    /// 一片.路径也不归一化成 `~` —— `schema:` / `output:` 两行和条目 tooltip 都是
+    /// 原样绝对路径,这里破例只会让"为什么单单这行带波浪号"变成新的困惑.
+    #[test]
+    fn manifest_label_carries_prefix_and_full_path() {
+        let path = std::path::Path::new("/Users/example/configen/manifest.json");
+        assert_eq!(
+            manifest_path_label(Some(path)).as_deref(),
+            Some("manifest: /Users/example/configen/manifest.json")
+        );
+    }
+
+    /// 这一行**真的画进了侧边栏**.
+    ///
+    /// 上面两条测的是纯函数;"函数对了但压根没人调用它"是它们看不见的那类错误 ——
+    /// 跑一帧真渲染,从画出来的 Shape 里把那串字捞出来看.
+    #[test]
+    fn sidebar_shows_the_manifest_path() {
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        // new_for_test 造的是 legacy app:路径为 None 且 legacy_mode 为 true.
+        // 要验的是 manifest 模式那一支,两个字段都得掰过来.
+        app.legacy_mode = false;
+        app.manifest_loaded_path = Some(std::path::PathBuf::from("/tmp/ws/manifest.json"));
+
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            render_sidebar(&mut app, ui);
+        });
+        let joined = rendered_texts(&out.shapes).join("\n");
+        assert!(
+            joined.contains("manifest: /tmp/ws/manifest.json"),
+            "侧边栏里没画 manifest 路径:\n{joined}"
+        );
+    }
+
+    /// 反向:没有 manifest 路径时,带 `manifest:` 字样的那行一个字都不该出现.
+    ///
+    /// 与上一条配对 —— 单看上一条的话,一个"永远画 `manifest: ` 后面跟空串"的
+    /// 实现也是绿的.
+    #[test]
+    fn sidebar_omits_the_line_without_a_manifest_path() {
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        app.legacy_mode = false;
+        assert!(
+            app.manifest_loaded_path.is_none(),
+            "前置条件:new_for_test 不带 manifest 路径"
+        );
+
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            render_sidebar(&mut app, ui);
+        });
+        let joined = rendered_texts(&out.shapes).join("\n");
+        // 先钉住"这一帧确实画了东西".不钉的话,上面那句 `!contains` 在"侧边栏整个
+        // 没渲染出来"的实现下照样是绿的 —— 而"什么都没画"正是它要防的那个 bug 的
+        // 另一种形态,只是从"多了一行"变成了"一行都没有".
+        assert!(
+            joined.contains("schema"),
+            "这一帧什么都没画出来,下面的断言说明不了任何事:\n{joined}"
+        );
+        assert!(
+            !joined.contains("manifest:"),
+            "没有 manifest 路径却画出了这一行:\n{joined}"
+        );
+    }
+
+    /// 路径被截断时,hover 要能出全文.
+    ///
+    /// 侧边栏默认约 200 pt 宽,`manifest: ` 之后放不下几个字符 —— 真机上那行十有八九
+    /// 是截断的,全文只有 hover 一条路.这条链路断掉的话,这行就退化成"只显示个开头".
+    ///
+    /// 没有自己画 tooltip(`Label::show_tooltip_when_elided` 默认就管这事),所以验的
+    /// 是这条默认路径**真的**接上了.会把它踩响的是这几类改动:把 `truncate()` 换成
+    /// 换行(不截断就没有 `elided`,也就不出提示)、关掉 `show_tooltip_when_elided`、
+    /// 或者把那段文本换短到放得下.
+    ///
+    /// 它**不**守 sense —— 实测把 `.selectable(false)` 换成 `Sense::empty()`,tooltip
+    /// 照样出(这条当时是假绿,查过才算数).
+    ///
+    /// 判据是**条目数**而不是"出现过完整路径":elide 只发生在排版层,`galley.text()`
+    /// 存的一直是原文,所以主行自己就能匹配上完整串 —— 直接 `contains` 的话,有没有
+    /// tooltip 都是绿的,等于没测.
+    #[test]
+    fn elided_manifest_path_shows_the_full_path_on_hover() {
+        let full = "/tmp/some/deep/workspace/manifest.json";
+        let mut app = ConfigApp::new_for_test();
+        app.legacy_mode = false;
+        app.manifest_loaded_path = Some(std::path::PathBuf::from(full));
+
+        let ctx = egui::Context::default();
+        // 200 pt 是侧边栏的默认宽度.取真机上的宽度 —— 画布放宽了就不会截断,
+        // 那这条测的就成了"没截断时也没有 tooltip"这个相反的事实.
+        let narrow = Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 400.0));
+        let label = format!("manifest: {full}");
+        let count = |texts: &[String]| texts.iter().filter(|t| t.contains(full)).count();
+
+        // 帧 1:无指针.顺便量出那行画在哪(全等匹配,拿的是完整原文).
+        let out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(narrow),
+                time: Some(1.0),
+                ..Default::default()
+            },
+            |ui| {
+                render_sidebar(&mut app, ui);
+            },
+        );
+        let baseline = count(&rendered_texts(&out.shapes));
+        assert_eq!(
+            baseline, 1,
+            "前置:主行应当只画一次.不是 1 的话,下面的 +1 说明不了任何事"
+        );
+        let at = crate::app::test_support::center_of_label(
+            &crate::app::test_support::rendered_text_rects(&out.shapes),
+            &label,
+        )
+        .unwrap_or_else(|| panic!("侧边栏里没画出「{label}」"));
+
+        // 帧 2 起:把指针放到那行上,然后**停止注入事件、只推进时间**.
+        //
+        // egui 默认 `show_tooltips_only_when_still = true`,且 `tooltip_delay` 是
+        // 0.5 s —— 每帧都喂 `PointerMoved` 的话指针永远在动,提示永远不出(第一版
+        // 就是这么写的,拿到的条目数一直是 1).浮层又首帧只量尺寸、次帧才画内容
+        // (与 `test_support::paint_two_frames` 同一个道理),所以停下来之后还要多跑一帧.
+        let mut hovered = baseline;
+        for (t, move_pointer) in [(1.1, true), (1.8, false), (1.9, false)] {
+            let events = if move_pointer {
+                vec![egui::Event::PointerMoved(at)]
+            } else {
+                Vec::new()
+            };
+            let out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(narrow),
+                    time: Some(t),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    render_sidebar(&mut app, ui);
+                },
+            );
+            hovered = count(&rendered_texts(&out.shapes));
+        }
+
+        assert!(
+            hovered > baseline,
+            "hover 到那行上之后没有多出全文 tooltip(条目数 {baseline} → {hovered}),\
+             截断的路径就没有第二处能看到全文了"
+        );
+    }
+
+    /// 侧边栏顶部这行也接了双击 —— 双击它复制的就是这条 manifest 路径.
+    ///
+    /// 与 `form::tests::the_output_path_line_copies_on_double_click` 同款.两处是
+    /// **两条不同的接线**,一处绿推不出另一处也绿 —— 而这正是"四处一致"最容易漏的一环.
+    #[test]
+    fn the_manifest_line_copies_on_double_click() {
+        let ctx = egui::Context::default();
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("examples/manifest.example.json");
+        let mut app = ConfigApp::new_for_test();
+        app.legacy_mode = false;
+        app.manifest_loaded_path = Some(manifest.clone());
+
+        let at = {
+            let out = ctx.run_ui(egui::RawInput::default(), |ui| render_sidebar(&mut app, ui));
+            let label = manifest_path_label(Some(&manifest)).expect("有路径就该有标签");
+            crate::app::test_support::center_of_label(
+                &crate::app::test_support::rendered_text_rects(&out.shapes),
+                &label,
+            )
+            .expect("侧边栏里没画出那行 manifest 路径")
+        };
+
+        // 两下点击,间隔 0.02 s(远小于 `max_double_click_delay`).
+        let mut copied = Vec::new();
+        for (t, pressed) in [(1.0, true), (1.02, false), (1.04, true), (1.06, false)] {
+            let out = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(t),
+                    events: vec![
+                        egui::Event::PointerMoved(at),
+                        egui::Event::PointerButton {
+                            pos: at,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::default(),
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ui| render_sidebar(&mut app, ui),
+            );
+            copied.extend(out.platform_output.commands.iter().filter_map(|c| match c {
+                egui::OutputCommand::CopyText(s) => Some(s.clone()),
+                _ => None,
+            }));
+        }
+
+        assert_eq!(
+            copied,
+            vec![manifest.display().to_string()],
+            "双击 manifest 行应当把该路径复制到剪贴板"
+        );
     }
 }

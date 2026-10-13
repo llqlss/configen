@@ -7,7 +7,7 @@ use crate::state::{AppState, UndoStack};
 use super::{
     ConfigSchema, DoWriteOutcome, ManifestEntry, PostSaveSummary, SaveMode, SchemaLoadWarning,
     SchemaSession, SchemaSource, Toast, ToastKind, TriggerSource, default_write_debounce,
-    effective_auto_save_interval_ms, expand_tilde, load_schema_for, parse_color, write_output,
+    effective_auto_save_interval_ms, load_schema_for, parse_color, write_output,
 };
 use crate::io::spawn_plan;
 use crate::schema::{
@@ -102,11 +102,9 @@ impl SchemaSession {
         entry: &ManifestEntry,
         base_dir: Option<&std::path::Path>,
     ) -> (Self, Option<SchemaLoadWarning>) {
-        let path = expand_tilde(&entry.path);
-        let path = match base_dir {
-            Some(dir) if path.is_relative() => dir.join(path),
-            _ => path,
-        };
+        // 路径解析走 `ManifestEntry` 上那一份:侧边栏显示 / 双击复制用的是同一个
+        // 出口,而它俩给不出两个答案(否则用户复制到的和程序读到的不是同一个文件).
+        let path = entry.resolved_path(base_dir);
         let (schema, source, warn) = load_schema_for(&path);
         // ROUND-3a BUG-4:canonicalize 让后续 watcher event 匹配能命中.
         //   启动时 output.path 一般已存在 → canonicalize 成功;若文件尚不存在
@@ -526,14 +524,6 @@ impl SchemaSession {
         self.output_path = Some(canonical);
         self.force_flush_now();
         Some(path)
-    }
-
-    pub fn reveal_in_finder(&self) -> Result<(), anyhow::Error> {
-        let path = self
-            .output_path
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("未设置 output 路径"))?;
-        crate::io::reveal_in_file_manager(path)
     }
 
     /// 触发一次 action。

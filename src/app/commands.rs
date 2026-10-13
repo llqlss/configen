@@ -154,25 +154,6 @@ impl ConfigApp {
             );
         }
     }
-    pub fn reveal_in_finder(&mut self) {
-        if let Some(s) = self.active_or_legacy_session_mut() {
-            match s.reveal_in_finder() {
-                Ok(()) => {
-                    let p = s
-                        .output_path
-                        .as_ref()
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_default();
-                    notifications::show_toast(
-                        self,
-                        format!("已在文件管理器中定位 {p}"),
-                        ToastKind::Info,
-                    );
-                }
-                Err(e) => notifications::show_toast_error(self, format!("定位失败:{e}")),
-            }
-        }
-    }
     pub fn reload_active_schema(&mut self) {
         let active_id_snapshot = self.active.clone();
         let r = if let Some(s) = self.active_or_legacy_session_mut() {

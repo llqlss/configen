@@ -7,7 +7,7 @@ use crate::fonts::FontLoader;
 use crate::io::{PostSaveError, PostSaveSummary, SchemaSource, load_schema_for, write_output};
 use crate::schema::{
     ActionTrigger, ConfigSchema, Manifest, ManifestEntry, ManifestError, ReloadPolicy, SaveMode,
-    SchemaId, SchemaLoadWarning, effective_auto_save_interval_ms, expand_tilde, parse_color,
+    SchemaId, SchemaLoadWarning, effective_auto_save_interval_ms, parse_color,
 };
 use crate::state::{AppState, UndoStack};
 use crate::telemetry::StartupTimings;
@@ -327,6 +327,13 @@ pub struct ConfigApp {
     /// mtime 变化 spawn 一路 → 收到结果后从 map 中移除,并把结果应用到对应 session.
     pub schema_reload_rxs:
         std::collections::HashMap<SchemaId, std::sync::mpsc::Receiver<SchemaReloadResult>>,
+    /// 「在文件管理器中定位」的执行器(路径双击 / `⌘` 双击用的那一条).
+    ///
+    /// 默认是 [`crate::io::SystemReveal`](fork `open -R` / `explorer /select,` /
+    /// `xdg-open`).做成字段而不是直接调系统命令,是为了让测试替换掉它 ——
+    /// 否则跑一次测试就弹一个 Finder 窗口,而"弹没弹"是没法断言的.
+    /// 这个 trait 本来就是为此留的口子(见 `tests/io_test.rs`),只是此前只有 io 层用.
+    pub reveal_executor: Box<dyn crate::io::RevealExecutor>,
 }
 
 #[derive(Clone, Debug)]
@@ -515,6 +522,7 @@ mod manifest_ops;
 mod menu;
 mod modals;
 pub mod notifications;
+mod path_actions;
 mod preview;
 pub mod repaint;
 mod schema_reload;

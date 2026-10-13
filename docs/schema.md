@@ -30,8 +30,8 @@
 
 ### 1.1 `ui`
 
-UI 开关集合.前 6 个 `hide_*` 缺省 `false` 是"显示",最后那个 `show_modified_marker`
-缺省 `false` 是"不显示" —— **方向相反**,别照前 6 个类推.
+UI 开关集合.`hide_*` 缺省 `false` 是"显示",而 `show_modified_marker` 缺省 `false`
+是"不显示" —— **方向相反**,别照 `hide_*` 类推.
 
 ```json
 {
@@ -39,7 +39,6 @@ UI 开关集合.前 6 个 `hide_*` 缺省 `false` 是"显示",最后那个 `show
     "hide_open_button": false,
     "hide_schema_path": false,
     "hide_output_path": false,
-    "hide_show_in_finder_button": false,
     "hide_menu_bar": false,
     "hide_tab_bar": false,
     "show_modified_marker": false
@@ -52,15 +51,21 @@ UI 开关集合.前 6 个 `hide_*` 缺省 `false` 是"显示",最后那个 `show
 | `hide_open_button` | boolean | `false` | 隐藏 File 菜单中的 "Open" 按钮(切换 output 路径) |
 | `hide_schema_path` | boolean | `false` | 隐藏中央面板顶部的 `schema: <path>` 源码来源行 |
 | `hide_output_path` | boolean | `false` | 隐藏中央面板顶部的 `output: <path>` 路径行 |
-| `hide_show_in_finder_button` | boolean | `false` | 隐藏中央面板顶部的 "Show in Finder" 按钮 |
+| `hide_show_in_finder_button` | boolean | `false` | **已废弃** — 它控制的 "Show in Finder" 按钮已移除,路径改用「双击复制 / `⌘` 双击在文件管理器中定位」,该键不再有任何效果.保留只是为了让老 schema 不撞上"未知键"那条 error;`{{VERSION}}` 起 `--validate` 会就此报一条 warning |
 | `hide_menu_bar` | boolean | `false` | 隐藏整个顶部菜单栏(File / Edit / View).**快捷键仍然可用**(`Cmd+Z` 撤销、`Cmd+Shift+R` 重置全部、`Esc` 关闭弹窗等) |
 | `hide_tab_bar` | boolean | `false` | 隐藏顶部 tab 标签栏(仅 manifest 多 session 模式有效;legacy 模式本来就不渲染 tab bar) |
 | `show_modified_marker` | boolean | `false` | 值 ≠ `default` 的字段,label 末尾追加 `*`.缺省**关闭**;打开后悬停仍提示"已修改:右键可重置为默认" |
 
-7 个字段独立判断,可任意组合.典型用法:
+各字段独立判断,可任意组合.
 
-- 制作"普通用户"版 schema:把 `hide_open_button` / `hide_schema_path` / `hide_output_path` /
-  `hide_show_in_finder_button` 设为 `true`,只留表单 + 状态栏;
+`hide_schema_path` / `hide_output_path` 控制的那两行路径,连同侧边栏每行与顶部的
+`manifest:` 行,都支持同一组手势:**双击**复制路径到剪贴板,**`⌘` 双击**在文件管理器
+中定位(行被隐藏了,自然也就没有可双击的地方).
+
+典型用法:
+
+- 制作"普通用户"版 schema:把 `hide_open_button` / `hide_schema_path` / `hide_output_path`
+  设为 `true`,只留表单 + 状态栏;
 - 制作"只读终端"版 schema:再加 `hide_menu_bar = true`,用户只能通过键盘和弹窗交互.
 
 同样的 `ui` 也可以写在 **manifest 顶层**,一次覆盖所有 session —— 优先级 **manifest > schema**;

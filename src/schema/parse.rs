@@ -869,6 +869,23 @@ pub fn unknown_manifest_top_level_keys(
         .collect()
 }
 
+/// `ui` 表段里是否显式写了 `key` 这个键.
+///
+/// 判据走 raw 而不是解析后的 `UiConfig`:那个结构里每个 bool 都带 `#[serde(default)]`,
+/// "显式写了 `false`"与"压根没写"解析完长得一模一样,而废弃警告要区分的**正是**这件事
+/// —— 从示例 manifest 抄了一整块 `ui` 配置的人,抄到的是一堆 `false`,他同样需要知道
+/// 其中某个键已经不作数了.
+pub fn ui_section_key_present(raw: &str, format: crate::io::ConfigenFormat, key: &str) -> bool {
+    match format {
+        crate::io::ConfigenFormat::Json => serde_json::from_str::<serde_json::Value>(raw)
+            .ok()
+            .is_some_and(|v| v.get("ui").is_some_and(|u| u.get(key).is_some())),
+        crate::io::ConfigenFormat::Toml => toml::from_str::<toml::Value>(raw)
+            .ok()
+            .is_some_and(|v| v.get("ui").is_some_and(|u| u.get(key).is_some())),
+    }
+}
+
 /// 这份文档更像 manifest 还是更像 schema.
 ///
 /// 判据是"**出现了 `Manifest` 读而 `ConfigSchema` 不读的键**"(`version` /

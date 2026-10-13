@@ -3,6 +3,7 @@ use crate::io::SchemaSource;
 use crate::schema::{DividerKind, SectionKind};
 use crate::ui::{render_group, render_horizontal_separator, render_item};
 
+use super::path_actions::path_label;
 use super::{ConfigApp, SchemaSession};
 
 impl ConfigApp {
@@ -50,28 +51,32 @@ impl ConfigApp {
         let (
             source_label,
             output_text,
-            output_set,
+            schema_path,
+            output_path,
             hide_schema_path,
             hide_output_path,
-            hide_show_in_finder_button,
         ) = {
             let s = self.sessions.get(&id).expect("checked above");
             let source_label = s.source.label();
+            // 源文件路径只在真有源文件时才有:内置 schema 是从字符串编出来的,
+            // 没有路径可复制、也没有地方可定位.
+            let schema_path = match &s.source {
+                SchemaSource::File(p) => Some(p.clone()),
+                SchemaSource::Builtin => None,
+            };
             (
                 source_label,
                 match &s.output_path {
                     Some(p) => format!("output: {}", p.display()),
                     None => "output: (未设置)".to_string(),
                 },
-                s.output_path.is_some(),
+                schema_path,
+                s.output_path.clone(),
                 crate::schema::ui_hide_with_manifest(Some(&self.manifest), &s.schema, |u| {
                     u.hide_schema_path
                 }),
                 crate::schema::ui_hide_with_manifest(Some(&self.manifest), &s.schema, |u| {
                     u.hide_output_path
-                }),
-                crate::schema::ui_hide_with_manifest(Some(&self.manifest), &s.schema, |u| {
-                    u.hide_show_in_finder_button
                 }),
             )
         };
@@ -100,24 +105,12 @@ impl ConfigApp {
         }
         if !hide_schema_path {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(source_label).weak());
+                path_label(self, ui, &source_label, schema_path.as_deref());
             });
         }
-        if !hide_output_path || !hide_show_in_finder_button {
+        if !hide_output_path {
             ui.horizontal(|ui| {
-                if !hide_output_path {
-                    ui.label(egui::RichText::new(output_text).weak());
-                }
-                if !hide_show_in_finder_button {
-                    let reveal_btn =
-                        ui.add_enabled(output_set, egui::Button::new("Show in Finder"));
-                    if reveal_btn.clicked() {
-                        self.reveal_in_finder();
-                    }
-                    if !output_set {
-                        reveal_btn.on_disabled_hover_text("请通过 File → Open 菜单项选择");
-                    }
-                }
+                path_label(self, ui, &output_text, output_path.as_deref());
             });
         }
 
@@ -1067,6 +1060,74 @@ mod tests {
         assert!(
             !shows(&texts, "日志级别 *"),
             "manifest 的 ui 段应整段覆盖 schema 那份,实际渲染:{texts:?}"
+        );
+    }
+
+    /// 中央面板顶部那两行真的接了手势 —— 双击 `output:` 行能把路径复制走.
+    ///
+    /// 验的是**接线**:手势逻辑本身在 `path_actions` 里单测过了,但"form.rs 这两行
+    /// 到底有没有走 `path_label`"是那些单测看不见的 —— 换回裸 `ui.label` 它们全绿,
+    /// 而用户双击就没反应了.这也正是"四处一致"这个需求最容易漏掉的一环.
+    #[test]
+    fn the_output_path_line_copies_on_double_click() {
+        let ctx = egui::Context::default();
+        let schema_file = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("examples/schema.example.json");
+        let output = std::env::temp_dir().join("configen-gesture-fixture.json");
+        let schema = crate::schema::parse_schema(r#"{"configs":[]}"#);
+        let state = AppState::from_schema(&schema);
+        let mut app = ConfigApp::new_for_test();
+        app.sessions.insert(
+            LEGACY_SCHEMA_ID.to_string(),
+            SchemaSession::new_with_state(
+                schema,
+                SchemaSource::File(schema_file),
+                Some(output.clone()),
+                state,
+            ),
+        );
+        app.active = Some(LEGACY_SCHEMA_ID.to_string());
+
+        let label = format!("output: {}", output.display());
+        let at = {
+            let out = ctx.run_ui(input(), |ui| app.render_active_form(ui));
+            crate::app::test_support::center_of_label(
+                &crate::app::test_support::rendered_text_rects(&out.shapes),
+                &label,
+            )
+            .expect("没画出 output 行")
+        };
+
+        // 两下点击,间隔 0.02 s(远小于 `max_double_click_delay`) —— 每帧都带上
+        // `PointerButton` 里那份 `modifiers`,否则 egui 会用它覆盖当前修饰键状态.
+        let mut copied = Vec::new();
+        for (t, pressed) in [(1.0, true), (1.02, false), (1.04, true), (1.06, false)] {
+            let out = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(t),
+                    events: vec![
+                        egui::Event::PointerMoved(at),
+                        egui::Event::PointerButton {
+                            pos: at,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::default(),
+                        },
+                    ],
+                    ..input()
+                },
+                |ui| app.render_active_form(ui),
+            );
+            copied.extend(out.platform_output.commands.iter().filter_map(|c| match c {
+                egui::OutputCommand::CopyText(s) => Some(s.clone()),
+                _ => None,
+            }));
+        }
+
+        assert_eq!(
+            copied,
+            vec![output.display().to_string()],
+            "双击 output 行应当把该路径复制到剪贴板"
         );
     }
 }
