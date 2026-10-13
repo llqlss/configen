@@ -30,19 +30,19 @@
 - [5. 常见模式速查](#5-常见模式速查) — "重点字段"/"实验性字段"/"暂时屏蔽"等
 - [14. Rust 程序化构造](#14-rust-程序化构造) — `with_*` 链式方法
 - [15. 兼容性与迁移](#15-兼容性与迁移) — 老 schema 100% 向后兼容
-- [16. 字段装饰(`description` / `prefix` / `suffix` / `divider`)](#16-字段装饰description-prefix-suffix-divider)
-- [17. 增强 preset(`ghost` / `pill` / `outlined`)](#17-增强-presetghost-pill-outlined)
+- [16. 字段装饰(`description` / `prefix` / `suffix` / `divider`)](#16-字段装饰description--prefix--suffix--divider)
+- [17. 增强 preset(`ghost` / `pill` / `outlined`)](#17-增强-presetghost--pill--outlined)
 - [18. 完整字段参考表](#18-完整字段参考表) — 所有字段一表速查
-- [19. 范围与格式验证(`min` / `max` / `step` / `placeholder` / `pattern`)](#19-范围与格式验证min-max-step-placeholder-pattern)
+- [19. 范围与格式验证(`min` / `max` / `step` / `placeholder` / `pattern`)](#19-范围与格式验证min--max--step--placeholder--pattern)
 - [20. FAQ](#20-faq) — 常见问题
 - [21. 性能与调试](#21-性能与调试) — `cargo test` 提示
 - [22. 控件样式选择(`choices_style`)](#22-控件样式选择choices_style) — dropdown / radio / segmented
 - [23. 多行 label(`multiline_label`)](#23-多行-labelmultiline_label)
 - [24. 从老版本迁移](#24-从老版本迁移)
 - [25. 色条位置(`accent_position`)](#25-色条位置accent_position)
-- [26. hover 状态(`hover_background` / `hover_border_color`)](#26-hover-状态hover_background-hover_border_color)
-- [27. 二级样式:`prefix` / `suffix` / `description` 独立颜色 + 字号](#27-二级样式prefix-suffix-description-独立颜色-字号)
-- [28. 行间分隔线增强(`divider_style` / `divider_width` / `divider_color`)](#28-行间分隔线增强divider_style-divider_width-divider_color)
+- [26. hover 状态(`hover_background` / `hover_border_color`)](#26-hover-状态hover_background--hover_border_color)
+- [27. 二级样式:`prefix` / `suffix` / `description` 独立颜色 + 字号](#27-二级样式prefix--suffix--description-独立颜色--字号)
+- [28. 行间分隔线增强(`divider_style` / `divider_width` / `divider_color`)](#28-行间分隔线增强divider_style--divider_width--divider_color)
 - [29. `actions` 按钮位置(`actions_align`)](#29-actions-按钮位置actions_align)
 - [30. 空 group 占位提示(`empty_message`)](#30-空-group-占位提示empty_message)
 - [31. 新 preset:`accented`](#31-新-presetaccented)
@@ -1257,10 +1257,22 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 | `default` | 是 | — | JSON 值(匹配 type) |
 | `options` | `string_enum` / `multi_enum` 必填 | `null` | string array(非空且无重复);`combo` 用它当**建议**(不校验);`string_list` **不需要**。写在其余类型上会被 `--validate` 报出来 |
 | `option_values` | 否 | `null` | `string_enum` 可选:label → value 的 inline table;keys 须与 `options` 严格相等;value 可为任意 JSON scalar(number/string/bool/null)。**只对 `string_enum` 生效**,写在别的类型上会被 `--validate` 报出来 |
+| **`choices_style`** | 否 | `"dropdown"` | `"dropdown"` / `"radio"` / `"segmented"`。`string_enum` / `multi_enum` 生效;大小写不敏感,未知值静默回退 `dropdown`(见 [§22](#22-控件样式选择choices_style)) |
 | `size` | 否 | `null` | number(pt) |
 | `color` | 否 | `null` | hex / named color |
+| **`alpha`** | 否 | `null` | bool。`type: "color"` 专用:取色器带 alpha 滑块,落盘写成 `#RRGGBBAA`;缺省只编辑 RGB,落盘 `#RRGGBB` |
 | `text_width` | 否 | `null` | number(像素) |
-| `multiline_rows` | 否 | `null` | integer |
+| **`placeholder`** | 否 | `null` | string。`string` / `path` / `string_list` / `combo` / `key_value` 生效;空串等同未设置(见 [§19.2](#192-placeholder--string-字段占位提示)) |
+| **`pattern`** | 否 | `null` | string(正则)。**子串匹配**,要整串匹配请自己写 `^...$`;**空值不校验**,**不阻断保存**(见 [§19.3](#193-pattern--string-字段格式提示)) |
+| **`path_kind`** | 否 | `"file"` | `"file"` / `"directory"` / `"save_file"`。`path` / `string_list` 生效;非法值静默回退 `file` |
+| **`path_filter`** | 否 | `null` | string(逗号分隔扩展名,如 `"json,toml"`)。`path` / `string_list` 生效;目录选择器忽略它 |
+| `multiline_rows` | 否 | `null` | integer。仅 `type: "string"` 的多行分支读它 |
+| **`multiline_label`** | 否 | `false` | bool。label 换行显示,长 label 不撑宽整行(见 [§23](#23-多行-labelmultiline_label)) |
+| **`monospace`** | 否 | `null` | bool。`string` / `string_list` 生效:等宽字体渲染文本框内容,落盘格式不变 |
+| **`secret`** | 否 | `null` | bool。`type: "string"` 专用:掩码显示 + 「显示 / 隐藏」切换。**只影响显示**,落盘仍是明文 |
+| **`min`** | 否 | `null` | number。仅 `number` / `integer` 生效,取值下限(见 [§19.1](#191-min--max--step--数字字段范围)) |
+| **`max`** | 否 | `null` | number。仅 `number` / `integer` 生效,取值上限;`default` 越界时启动自动 clamp 回区间 |
+| **`step`** | 否 | `null` | number(须 > 0)。仅 `number` / `integer` 生效,作为 `DragValue` 的 speed |
 | `actions` | 否 | `null` | array |
 | `emphasis` | 否 | `null` | `"normal"` / `"strong"` / `"weak"` |
 | `accent` | 否 | `null` | hex / named color |
@@ -1295,6 +1307,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 | **`number_widget`**(v0.0.14 新增) | 否 | `"drag"` | `"drag"` / `"slider"` / `"stepper"` |
 | **`bool_widget`**({{VERSION}} 新增) | 否 | `"checkbox"` | `"checkbox"` / `"switch"`(别名 `"toggle"`) |
 | `tooltip` | 否 | `"key: <key>"` | string(空串关闭) |
+| **`disabled_tooltip`** | 否 | `null` | string。字段灰显时 hover 显示的说明,空串关闭这条 hover。**只在 `disabled = true` 时出现** |
 | `disabled` | 否 | `false` | bool |
 | `hidden` | 否 | `false` | bool |
 | **`show_when`**(v0.0.13 新增) | 否 | `null` | 单条件 `{key,equals}` 或 复合 `{all:[...]}` / `{any:[...]}` |
