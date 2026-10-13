@@ -36,7 +36,6 @@ UI 开关集合.`hide_*` 缺省 `false` 是"显示",而 `show_modified_marker` �
 ```json
 {
   "ui": {
-    "hide_open_button": false,
     "hide_schema_path": false,
     "hide_output_path": false,
     "hide_menu_bar": false,
@@ -48,7 +47,7 @@ UI 开关集合.`hide_*` 缺省 `false` 是"显示",而 `show_modified_marker` �
 
 | 字段 | 类型 | 默认 | 说明 |
 |---|---|---|---|
-| `hide_open_button` | boolean | `false` | 隐藏 File 菜单中的 "Open" 按钮(切换 output 路径) |
+| `hide_open_button` | boolean | `false` | **已废弃** — 它控制的 File 菜单 "Open" 按钮(运行期另选一个 output 路径)已整条移除,output 路径改为启动期从 `output.path` / `--output` 读一次,该键不再有任何效果.保留只是为了让老 schema 不撞上"未知键"那条 error;`{{VERSION}}` 起 `--validate` 会就此报一条 warning |
 | `hide_schema_path` | boolean | `false` | 隐藏中央面板顶部的 `schema: <path>` 源码来源行 |
 | `hide_output_path` | boolean | `false` | 隐藏中央面板顶部的 `output: <path>` 路径行 |
 | `hide_show_in_finder_button` | boolean | `false` | **已废弃** — 它控制的 "Show in Finder" 按钮已移除,路径改用「双击复制 / `⌘` 双击在文件管理器中定位」,该键不再有任何效果.保留只是为了让老 schema 不撞上"未知键"那条 error;`{{VERSION}}` 起 `--validate` 会就此报一条 warning |
@@ -64,7 +63,7 @@ UI 开关集合.`hide_*` 缺省 `false` 是"显示",而 `show_modified_marker` �
 
 典型用法:
 
-- 制作"普通用户"版 schema:把 `hide_open_button` / `hide_schema_path` / `hide_output_path`
+- 制作"普通用户"版 schema:把 `hide_schema_path` / `hide_output_path`
   设为 `true`,只留表单 + 状态栏;
 - 制作"只读终端"版 schema:再加 `hide_menu_bar = true`,用户只能通过键盘和弹窗交互.
 

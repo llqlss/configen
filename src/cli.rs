@@ -498,6 +498,13 @@ pub struct LintReport {
 const DEPRECATED_HIDE_FINDER_WARNING: &str = "ui.hide_show_in_finder_button 已废弃 —— Show in Finder 按钮已移除\
      (路径改用「双击复制 / ⌘ 双击在文件管理器中定位」),该键不再影响任何东西";
 
+/// `ui.hide_open_button` 的废弃说明.
+///
+/// 与上面那条同款:字段本身保留(删掉的话老 schema 会撞上「未知键」那条 error),
+/// 但它控制的 File 菜单 "Open" 按钮已整条移除,任何取值都不再影响界面.
+const DEPRECATED_HIDE_OPEN_WARNING: &str = "ui.hide_open_button 已废弃 —— File 菜单的 Open 按钮已移除\
+     (output 路径改由 schema 的 output.path / --output 在启动期决定),该键不再影响任何东西";
+
 /// `--validate` 认文件类型,不认旗标:manifest 走 [`lint_manifest`],其余走 [`lint_schema`].
 ///
 /// 判据与运行时**同一份**(`looks_like_manifest`):文件里出现 `Manifest` 读而
@@ -600,10 +607,13 @@ pub fn lint_manifest(raw: &str, path: &Path) -> LintReport {
     // 废弃的 `ui` 键:manifest 顶层一样能写(它是工作区级覆盖层),同一份说明在此复用.
     // 与 `font` / `theme` 那几条不同,这条查的不是"值写错了" —— 是"这个键整个不作数了",
     // 而用户从示例里抄下来时,键和值看上去都很正常.
-    if crate::schema::ui_section_key_present(raw, format, "hide_show_in_finder_button") {
-        report
-            .warnings
-            .push(DEPRECATED_HIDE_FINDER_WARNING.to_string());
+    for (key, msg) in [
+        ("hide_show_in_finder_button", DEPRECATED_HIDE_FINDER_WARNING),
+        ("hide_open_button", DEPRECATED_HIDE_OPEN_WARNING),
+    ] {
+        if crate::schema::ui_section_key_present(raw, format, key) {
+            report.warnings.push(msg.to_string());
+        }
     }
 
     // 条目上多写的键(`icon` 这种早年被删掉的字段).报 `schemas[N].key` —— 第几条
@@ -966,14 +976,18 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
         report.warnings.push(msg);
     }
 
-    // `ui.hide_show_in_finder_button` 已废弃:它控制的那个按钮已经不存在了,路径改用
-    // 「⌘ 双击」在文件管理器中定位.字段本身保留(删掉的话老 schema 会撞上未知键那条
-    // error),但任何取值都不再影响界面 —— 而"写了一个不生效的键"正是这个 lint 存在的
-    // 理由,所以这里必须说话,不能让它静默失效.
-    if crate::schema::ui_section_key_present(raw, format, "hide_show_in_finder_button") {
-        report
-            .warnings
-            .push(DEPRECATED_HIDE_FINDER_WARNING.to_string());
+    // `ui.hide_show_in_finder_button` / `ui.hide_open_button` 已废弃:它们控制的那个
+    // 按钮都已经不存在了(前者换成「⌘ 双击」在文件管理器中定位,后者随 File → Open
+    // 整条移除).字段本身保留(删掉的话老 schema 会撞上未知键那条 error),但任何取值
+    // 都不再影响界面 —— 而"写了一个不生效的键"正是这个 lint 存在的理由,所以这里必须
+    // 说话,不能让它静默失效.
+    for (key, msg) in [
+        ("hide_show_in_finder_button", DEPRECATED_HIDE_FINDER_WARNING),
+        ("hide_open_button", DEPRECATED_HIDE_OPEN_WARNING),
+    ] {
+        if crate::schema::ui_section_key_present(raw, format, key) {
+            report.warnings.push(msg.to_string());
+        }
     }
 
     // group 顶层误用 item 专属字段:serde 会静默忽略这些字段,作者写完以为生效,

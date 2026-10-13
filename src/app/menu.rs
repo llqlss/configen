@@ -13,9 +13,6 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
         // mut 操作仍走 active_or_legacy_session_mut.
         let snapshot = app.active_or_legacy_session().map(|s| {
             (
-                !crate::schema::ui_hide_with_manifest(Some(&app.manifest), &s.schema, |u| {
-                    u.hide_open_button
-                }),
                 matches!(s.source, SchemaSource::File(_)),
                 app.is_manual_mode(),
                 s.manual_pending,
@@ -23,14 +20,15 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 s.undo_stack.can_redo(),
             )
         });
-        let (show_open, has_file_source, manual_mode, manual_pending, can_undo, can_redo) =
-            snapshot.unwrap_or((true, false, false, false, false, false));
+        let (has_file_source, manual_mode, manual_pending, can_undo, can_redo) =
+            snapshot.unwrap_or((false, false, false, false, false));
 
+        // 这里曾经有一条 `Open` —— 选一个文件当 output 路径.它被移除了:那条路径
+        // 是运行期唯一能改 `output_path` 的入口,而"菜单里选个文件"对 output 这种
+        // 由 schema 声明的东西来说是个说不清含义的动作(选中的是新的写盘目标?
+        // 还是换一份配置读?).现在 output 路径只在启动期从 `output.path` /
+        // `--output` 读一次,要改就改 schema —— 那是它唯一的声明处.
         ui.menu_button("File", |ui| {
-            if show_open && ui.button("Open").clicked() {
-                app.open_dialog();
-                ui.close();
-            }
             if has_file_source && ui.button("重载 schema").clicked() {
                 app.reload_active_schema();
                 ui.close();

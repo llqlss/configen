@@ -1053,6 +1053,28 @@ fn file_menu_no_longer_renders_add_schema_button() {
     );
 }
 
+/// File 菜单的 `Open`(挑一个文件当 output 路径)**整条移除**.
+///
+/// 与上一条同款:菜单内容要点击才展开,而本机 macOS 的辅助功能权限挡住了点击注入,
+/// 所以"这一项真的没了"没有无头手段能验 —— 能验的是源码里不再有它.
+///
+/// 这条比上一条更值得钉死:那个按钮连着一整条 `open_dialog` → `open_output_dialog`
+/// 链,而它是**运行期唯一**能改 `output_path` 的入口.手滑加回来一个按钮,output 路径
+/// 就重新变成运行期可变的东西,状态栏那几条"未设置 output"的文案也跟着不再成立.
+#[test]
+fn file_menu_no_longer_renders_open_button() {
+    // 按钮字面量.写成 `Button::new("Open")` 能躲过这一条,但躲不过下面那条.
+    assert!(
+        !MENU_SOURCE.contains("button(\"Open\")"),
+        "File 菜单不应再出现 Open 按钮 —— output 路径只在启动期决定."
+    );
+    // 真正会闯祸的是这个调用:没有它,一个孤零零的按钮什么也改不了.
+    assert!(
+        !MENU_SOURCE.contains("open_dialog"),
+        "File 菜单不应再调 open_dialog —— output 路径只在启动期从 output.path / --output 决定."
+    );
+}
+
 /// View 菜单里的「全部展开 / 折叠」必须真的挂到 `force_groups_open` 上.
 ///
 /// 这两项只在菜单弹窗展开时才被 egui 渲染,headless 测不到(同 tooltip:弹窗由独立
@@ -1126,16 +1148,12 @@ fn schema_example_demonstrates_ui_block() {
         SCHEMA_EXAMPLE_SOURCE.contains("\"ui\""),
         "schema.example.json 必须包含 ui 块演示"
     );
-    // `hide_show_in_finder_button` 不在这个名单里:它已废弃,示例里**不该**再出现 ——
-    // 示例是给人照抄的模板,而这个键现在会被 `--validate` 报一条废弃 warning
-    //(见 `cli_test::every_example_schema_passes_validate_cleanly`).两条测试一推一拉,
-    // 把这个键夹在中间:示例里既不能少生效的,也不能多废弃的.
-    for field in [
-        "hide_open_button",
-        "hide_schema_path",
-        "hide_output_path",
-        "hide_menu_bar",
-    ] {
+    // `hide_show_in_finder_button` / `hide_open_button` 都不在这个名单里:它们已废弃,
+    // 示例里**不该**再出现 —— 示例是给人照抄的模板,而这两个键现在会被 `--validate`
+    // 报一条废弃 warning(见 `cli_test::every_example_schema_passes_validate_cleanly`
+    // 与 `cli_test::deprecated_*_ui_key_warns_in_schema`).两条测试一推一拉,
+    // 把这些键夹在中间:示例里既不能少生效的,也不能多废弃的.
+    for field in ["hide_schema_path", "hide_output_path", "hide_menu_bar"] {
         assert!(
             SCHEMA_EXAMPLE_SOURCE.contains(field),
             "schema.example.json 必须演示 ui.{field} 字段(防止示例回潮)"

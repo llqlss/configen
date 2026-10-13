@@ -1336,23 +1336,13 @@ fn parse_schema_explicit_light_theme() {
     assert_eq!(s.theme.as_deref(), Some("light"));
 }
 
+/// `ui.hide_open_button` **已废弃**(File 菜单的 Open 按钮已整条移除,output 路径改由
+/// `output.path` / `--output` 决定),所以这里验的只剩一件事:**老 schema 里写了这一行
+/// 仍然解析得出来**.这与 `hide_show_in_finder_button` 那两条同款 —— 字段留着就是为了
+/// 不撞上「未知键」那条 error,`--validate` 另有一条 warning 告诉作者该删了
+/// (见 `cli_test` 里的废弃键用例).
 #[test]
-fn parse_schema_ui_hide_open_button_false_means_visible() {
-    let raw = r#"{
-        "ui": { "hide_open_button": false },
-        "configs": [
-            {"key":"k","label":"L","type":"boolean","default":true}
-        ]
-    }"#;
-    let s = configen::schema::parse_schema(raw);
-    assert!(
-        !configen::schema::ui_hide(&s, |u| u.hide_open_button),
-        "hide_open_button = false → Open 按钮显示"
-    );
-}
-
-#[test]
-fn parse_schema_ui_hide_open_button_true_hides_open() {
+fn parse_schema_ui_hide_open_button_true() {
     let raw = r#"{
         "ui": { "hide_open_button": true },
         "configs": [
@@ -1360,10 +1350,19 @@ fn parse_schema_ui_hide_open_button_true_hides_open() {
         ]
     }"#;
     let s = configen::schema::parse_schema(raw);
-    assert!(
-        configen::schema::ui_hide(&s, |u| u.hide_open_button),
-        "hide_open_button = true → Open 按钮隐藏"
-    );
+    assert!(configen::schema::ui_hide(&s, |u| u.hide_open_button));
+}
+
+#[test]
+fn parse_schema_ui_hide_open_button_false() {
+    let raw = r#"{
+        "ui": { "hide_open_button": false },
+        "configs": [
+            {"key":"k","label":"L","type":"boolean","default":true}
+        ]
+    }"#;
+    let s = configen::schema::parse_schema(raw);
+    assert!(!configen::schema::ui_hide(&s, |u| u.hide_open_button));
 }
 
 #[test]
@@ -1373,7 +1372,7 @@ fn default_schema_has_light_theme_and_all_ui_shown() {
     assert_eq!(s.ui, None, "默认 ui 字段为 None → 全部 UI 元素显示");
     assert!(
         !configen::schema::ui_hide(&s, |u| u.hide_open_button),
-        "默认显示 Open"
+        "默认 hide_open_button = false(该键已废弃,这里只验缺省解析)"
     );
     assert!(
         !configen::schema::ui_hide(&s, |u| u.hide_schema_path),

@@ -87,7 +87,7 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                         }
                         if !can_apply {
                             apply_btn.on_disabled_hover_text(if !output_set {
-                                "请先通过 File → Open 选择 output 路径"
+                                "请先在 schema 的 output.path 里指定 output 路径"
                             } else {
                                 "无未应用修改"
                             });
@@ -155,7 +155,7 @@ fn status_summary_for(s: &SchemaSession) -> (String, egui::Color32) {
     // (`flush_if_dirty` 对它早返回,根本不会走到置位点).
     if s.write_dropped_no_output {
         return (
-            "● 未设置 output,改动不会写盘 —— 用 File → Open 选一个".to_string(),
+            "● 未设置 output,改动不会写盘 —— 在 schema 的 output.path 里指定一个".to_string(),
             egui::Color32::from_rgb(220, 170, 50),
         );
     }

@@ -3296,3 +3296,52 @@ fn deprecated_finder_ui_key_warns_in_manifest() {
         r.warnings
     );
 }
+
+/// `ui.hide_open_button` 的废弃警告 —— 它控制的 File 菜单 "Open" 按钮已整条移除.
+///
+/// 与 `hide_show_in_finder_button` 那三条**一一对应**,是有意的:字段留着不删,代价就是
+/// 得有人负责让作者知道它不作数了.少了这一条,实现里漏查这一个键也是全绿 ——
+/// 而"写了一个不生效的键"正是这个 lint 存在的理由.
+#[test]
+fn deprecated_open_ui_key_warns_in_schema() {
+    let raw = r#"{"ui":{"hide_open_button":false},"configs":[]}"#;
+    let r = lint_schema(raw, Path::new("s.json"));
+    assert!(r.errors.is_empty(), "废弃不是错误:{:?}", r.errors);
+    assert!(
+        r.warnings.iter().any(|w| w.contains("已废弃")),
+        "写了废弃键却没报:{:?}",
+        r.warnings
+    );
+    // 光说"已废弃"不够 —— 得让作者知道该往哪儿改.这条是 File → Open 移除之后才有的
+    // 说法:以前那个按钮是唯一改 output 路径的入口,现在只有 schema 说得了话.
+    assert!(
+        r.warnings.iter().any(|w| w.contains("output.path")),
+        "废弃警告没说清补救办法(output.path):{:?}",
+        r.warnings
+    );
+}
+
+/// 反向:没写 `hide_open_button` 就不能报.
+#[test]
+fn absent_open_ui_key_stays_quiet() {
+    let raw = r#"{"ui":{"hide_output_path":false},"configs":[]}"#;
+    let r = lint_schema(raw, Path::new("s.json"));
+    assert!(
+        !r.warnings.iter().any(|w| w.contains("已废弃")),
+        "没写废弃键却报了:{:?}",
+        r.warnings
+    );
+}
+
+/// manifest 顶层那个 `ui` 块同样要报 —— 与 finder 那条同款.
+#[test]
+fn deprecated_open_ui_key_warns_in_manifest() {
+    let raw = r#"{"version":1,"schemas":[],"ui":{"hide_open_button":true}}"#;
+    let r = configen::cli::lint_manifest(raw, Path::new("m.json"));
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert!(
+        r.warnings.iter().any(|w| w.contains("已废弃")),
+        "manifest 里写了废弃键却没报:{:?}",
+        r.warnings
+    );
+}

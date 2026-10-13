@@ -347,7 +347,6 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
   },
   "theme": "light",
   "ui": {
-    "hide_open_button": false,
     "hide_schema_path": false,
     "hide_output_path": false,
     "hide_show_in_finder_button": false,
@@ -461,7 +460,7 @@ args = ["-a", "${output_path}", "nas:/backup/"]
 字段变化后按 `auto_save_interval_ms` 合并频繁写入.状态栏显示保存时间或失败原因.临时 IO 错误会保留 dirty 状态,下一次更新继续尝试写盘.
 
 **schema 里没写 `output.path` 时**,改动**不会**落盘 —— 因为根本没有可写的位置.
-状态栏会直接说 `● 未设置 output,改动不会写盘 —— 用 File → Open 选一个`.
+状态栏会直接说 `● 未设置 output,改动不会写盘 —— 在 schema 的 output.path 里指定一个`.
 (manual 模式下这句话不会出现:那种模式本来就等你点 Apply,而 Apply 按钮有它自己的提示.)
 
 ### 状态栏上的 schema 诊断

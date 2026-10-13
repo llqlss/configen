@@ -491,40 +491,14 @@ impl SchemaSession {
         true
     }
 
-    pub fn open_output_dialog(&mut self) -> Option<PathBuf> {
-        // ROUND-3a BUG-2:`add_filter` 写死 JSON 会让 schema 声明 `output.format = "toml"`
-        //   时,用户在原生 dialog 切不到 toml,只能键入 toml 名字但 filter 显示的是 JSON
-        //   label — 错位且与 schema intent 不一致.沿用 SCHEMA_FILE_EXTS 的同款思路,
-        //   按 schema 的 output.format 动态选 filter.
-        let format = self
-            .schema
-            .output
-            .as_ref()
-            .map(|o| o.format)
-            .unwrap_or_default();
-        let (filter_name, filter_exts): (&str, &[&str]) = match format {
-            crate::schema::OutputFormat::Toml => ("TOML", &["toml"]),
-            crate::schema::OutputFormat::Json => ("JSON", &["json"]),
-        };
-        let mut dlg = rfd::FileDialog::new().add_filter(filter_name, filter_exts);
-        if let Some(p) = &self.output_path {
-            if let Some(parent) = p.parent() {
-                dlg = dlg.set_directory(parent);
-            }
-            if let Some(name) = p.file_name() {
-                dlg = dlg.set_file_name(name.to_string_lossy().into_owned());
-            }
-        }
-        let path = dlg.save_file()?;
-        // ROUND-3a BUG-4:canonicalize 选中的路径,使后续 `process_watcher_event` 的
-        //   `op == canonical` 匹配能命中(FSEvents 给的是 canonical 形式).
-        //   文件不存在时 canonicalize 失败(用户可能正在新建),退回原路径 —
-        //   这种情况下 watcher 匹配本来就退化到 5s mtime 兜底,不影响功能.
-        let canonical = crate::watcher::canonicalize_path(&path);
-        self.output_path = Some(canonical);
-        self.force_flush_now();
-        Some(path)
-    }
+    // 这里曾经有个 `open_output_dialog` —— 弹原生保存框让用户另选一个 output 路径.
+    //
+    // 它随 File → Open 菜单项一起移除.它是**运行期唯一**能改 `output_path` 的入口,
+    // 所以移除之后这个字段在构造完成后就不再变化:`from_manifest_entry` / legacy 启动
+    // 各按 schema 的 `output.path` 定一次,`poll_write_results` 里那次赋值只是把同一个
+    // 路径换成 canonical 形式,不是"改到别处去".
+    //
+    // 直接后果见 `write_dropped_no_output`:那个标志失去了唯一的清除点.
 
     /// 触发一次 action。
     ///

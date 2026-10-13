@@ -109,7 +109,7 @@ pub fn effective_repaint_with_manifest(
 /// 读取 UI 显隐开关的小工具.统一封装 `Option<UiConfig>` 的拆包,
 /// 避免在 UI 渲染点重复写 `as_ref().map().unwrap_or(false)`.None → 全部 false.
 ///
-/// 调用方直接传闭包选择字段:`ui_hide(schema, |u| u.hide_open_button)`.
+/// 调用方直接传闭包选择字段:`ui_hide(schema, |u| u.hide_schema_path)`.
 pub fn ui_hide(schema: &ConfigSchema, f: impl FnOnce(&UiConfig) -> bool) -> bool {
     schema.ui.as_ref().map(f).unwrap_or(false)
 }
@@ -136,7 +136,7 @@ pub fn ui_show(schema: &ConfigSchema, f: impl FnOnce(&UiConfig) -> bool) -> bool
 /// 内部小工具:合并 manifest.ui 与 schema.ui 后读取单个 bool 字段.
 /// 优先级:`manifest.ui == Some(u)` → 用之;否则 → 走 schema.ui;都没有 → false.
 ///
-/// 调用方:`ui_hide_with_manifest(manifest, schema, |u| u.hide_open_button)`.
+/// 调用方:`ui_hide_with_manifest(manifest, schema, |u| u.hide_schema_path)`.
 pub fn ui_hide_with_manifest(
     manifest: Option<&Manifest>,
     schema: &ConfigSchema,
