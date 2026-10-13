@@ -25,6 +25,7 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
             output_set,
             status,
             s.schema_reload_in_progress,
+            schema_lint_badge(s.lint.as_ref()),
         )
     });
 
@@ -58,6 +59,7 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                     output_set,
                     (status_text, status_color),
                     reloading,
+                    lint_badge,
                 )) = snapshot
                 {
                     // schema 重载在后台线程里跑(大 schema 要读盘 + 解析).此前这个
@@ -90,6 +92,29 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                                 "无未应用修改"
                             });
                         }
+                    }
+                    // schema 文件本身的问题.放在左端「本 session 状态」这一串的尾巴上,
+                    // 与右端那个 post_save 错误红点隔开 —— 两者语义完全不同,而它们
+                    // 都可能同时是红的.
+                    //
+                    // `Label` 默认是 inert 的,这里显式 `sense` 是为了让"它可点"这件事
+                    // 写在代码里,而不是靠 `interaction.selectable_labels` 那个
+                    // 默认开着、但用途是"允许选中文字"的副作用 —— 哪天有人为了别的原因
+                    // 关掉它,这里会跟着一起失去点击,而没有人会想到是这边的问题.
+                    // (顺带也拿到了按钮式的 hover 反馈.)
+                    if let Some((text, color)) = lint_badge {
+                        ui.separator();
+                        let badge = ui.add(
+                            egui::Label::new(egui::RichText::new(text).color(color))
+                                .sense(egui::Sense::click()),
+                        );
+                        if badge.clicked() {
+                            super::modals::open_lint_window(app);
+                        }
+                        badge.on_hover_text(
+                            "与 configen --validate 是同一套检查;点开可重新检查.\
+                             数字来自最近一次加载 / 重载",
+                        );
                     }
                 } else {
                     ui.label(egui::RichText::new("无激活的 session").weak());
@@ -139,4 +164,200 @@ fn status_summary_for(s: &SchemaSession) -> (String, egui::Color32) {
         );
     }
     ("○ not saved yet".to_string(), egui::Color32::from_gray(140))
+}
+
+/// schema 诊断指示器的文案与颜色.**有东西要说才返回 `Some`**.
+///
+/// 三种情况都不说,这是它能不能长期留在界面上的关键 —— 一个总在的图标很快就会
+/// 变成背景噪音,而状态栏只有一行:
+///
+/// - `None`:没有可查的源文件(内置 schema)或还没查过 —— 与"查了,没问题"是两回事
+/// - 错误和警告都为空:查了,没问题
+/// - 没有激活的 session:调用方走另一条分支,这里根本不会被问到
+///
+/// 抽成纯函数是为了让上面这张表能**逐格穷举单测** —— 渲染测试要搭 egui 上下文、
+/// 只能抽点看,而"什么时候不该出现"恰恰是这个控件最容易写错的地方.
+///
+/// `schema:` 前缀和 `⚠` 都是**必需的**,不是装饰:状态栏右端已经有一个
+/// `● N errors`(说的是 post_save 命令执行失败),两者可能同时是红的.位置(左/右)、
+/// 符号(`●` / `⚠`)、措辞(中文量词 vs 英文)三重分开,才不会让人以为是同一件事.
+fn schema_lint_badge(report: Option<&crate::cli::LintReport>) -> Option<(String, egui::Color32)> {
+    let report = report?;
+    let (e, w) = (report.errors.len(), report.warnings.len());
+    if e == 0 && w == 0 {
+        return None;
+    }
+    let text = match (e, w) {
+        (0, w) => format!("⚠ schema: {w} 项警告"),
+        (e, 0) => format!("⚠ schema: {e} 项错误"),
+        (e, w) => format!("⚠ schema: {e} 项错误 / {w} 项警告"),
+    };
+    // 只有 `warnings` 时用灰而不是黄:那一档是"能用,但有些写法没生效",
+    // 拿告警色喊它会让正常的配色 / 调参工作满屏是"问题".
+    // 至于和右端红点同色:位置与文案已经分得够开,而 error 就该显眼.
+    let color = if e > 0 {
+        egui::Color32::from_rgb(200, 60, 60)
+    } else {
+        egui::Color32::from_gray(140)
+    };
+    Some((text, color))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::LEGACY_SCHEMA_ID;
+    use crate::app::test_support::{center_of_label, rendered_text_rects, rendered_texts, shows};
+    use crate::cli::LintReport;
+
+    /// 有错也有警告的报告 —— 渲染类断言一律喂**有内容**的样本.
+    ///
+    /// 空报告会让「画出来了」退化成一句恒真的空话:什么都画不出来的实现照样绿.
+    fn dirty_report() -> LintReport {
+        LintReport {
+            errors: vec![r#"configs[0] ("a").lable 不会被读取 —— 没有这个字段名"#.to_string()],
+            warnings: vec![
+                r#"配置项 "a"(第 3 行) 的 color = "nope" 不是合法颜色"#.to_string(),
+                r#"配置项 "b"(第 9 行) 的 align = "centre" 不是合法值"#.to_string(),
+            ],
+        }
+    }
+
+    fn app_with_lint(report: LintReport) -> ConfigApp {
+        let mut app = ConfigApp::new_for_test();
+        let id = LEGACY_SCHEMA_ID.to_string();
+        app.sessions.get_mut(&id).expect("默认 session 该在").lint = Some(report);
+        app
+    }
+
+    /// 三种「什么都不说」的情况逐格穷举.
+    ///
+    /// `None` 那格尤其要紧:内置 schema 没有源文件可查,它和「查了,没问题」
+    /// 必须表现一致地**沉默**,但不能是同一个值 —— 后者在数据层是
+    /// `Some(空报告)`,见 [`schema_lint_badge_counts_errors_and_warnings`].
+    #[test]
+    fn schema_lint_badge_is_silent_when_there_is_nothing_to_say() {
+        assert!(
+            schema_lint_badge(None).is_none(),
+            "没有可查的源文件时不该说话"
+        );
+        assert!(
+            schema_lint_badge(Some(&LintReport::default())).is_none(),
+            "查了没问题时不该说话 —— 一个总在的图标很快就会变成背景噪音"
+        );
+    }
+
+    /// 三种「有东西可说」的组合,连颜色一起钉死.
+    #[test]
+    fn schema_lint_badge_counts_errors_and_warnings() {
+        let with = |e: usize, w: usize| LintReport {
+            errors: (0..e).map(|i| format!("err {i}")).collect(),
+            warnings: (0..w).map(|i| format!("warn {i}")).collect(),
+        };
+
+        let (text, color) = schema_lint_badge(Some(&with(1, 0))).expect("有 1 项错误");
+        assert_eq!(text, "⚠ schema: 1 项错误");
+        assert_eq!(color, egui::Color32::from_rgb(200, 60, 60), "有错误该用红");
+
+        let (text, color) = schema_lint_badge(Some(&with(0, 2))).expect("有 2 项警告");
+        assert_eq!(text, "⚠ schema: 2 项警告");
+        assert_eq!(color, egui::Color32::from_gray(140), "只有警告该用灰,不喊");
+
+        let (text, color) = schema_lint_badge(Some(&with(1, 2))).expect("两者都有");
+        assert_eq!(text, "⚠ schema: 1 项错误 / 2 项警告");
+        assert_eq!(color, egui::Color32::from_rgb(200, 60, 60), "有错误该用红");
+    }
+
+    /// 状态栏真的把指示器画出来了 —— 断言的是**渲染结果**,不是 `session.lint` 有没有值.
+    #[test]
+    fn the_status_bar_paints_the_badge_when_the_schema_has_findings() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_lint(dirty_report());
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            render_status_bar(&mut app, ui);
+        });
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            render_status_bar(&mut app, ui);
+        });
+        let texts = rendered_texts(&out.shapes);
+        assert!(
+            shows(&texts, "⚠ schema: 1 项错误 / 2 项警告"),
+            "schema 有问题却没在状态栏上画出来:{texts:?}"
+        );
+    }
+
+    /// 噪音闸门:干净的报告**一个字符都不许出现**.与上一条配对才有意义 ——
+    /// 单看这一条的话,一个永远不画指示器的实现也是绿的.
+    #[test]
+    fn a_clean_schema_paints_no_badge() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_lint(LintReport::default());
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            render_status_bar(&mut app, ui);
+        });
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            render_status_bar(&mut app, ui);
+        });
+        let texts = rendered_texts(&out.shapes);
+        assert!(
+            !shows(&texts, "schema:"),
+            "干净的 schema 上不该有指示器:{texts:?}"
+        );
+    }
+
+    /// 点指示器要**打开窗口** —— 断言状态变了,不是"画出来了".
+    ///
+    /// 它钉的是 `clicked()` → `open_lint_window` 这条接线(删掉那两行就会红).
+    /// **不是**钉 `.sense(Sense::click())` —— 实测把那行去掉这条测试照样过:
+    /// `Label` 在默认的 `interaction.selectable_labels` 下也能收到点击.
+    /// 那行是有意写死的意图声明,不是运行的必要条件,别把这条测试当成它的守卫.
+    #[test]
+    fn clicking_the_badge_opens_the_lint_window() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_lint(dirty_report());
+        assert!(!app.show_lint_window, "起点该是没打开的");
+
+        let input = |t: f64, events: Vec<egui::Event>| egui::RawInput {
+            time: Some(t),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1200.0, 900.0),
+            )),
+            events,
+            ..Default::default()
+        };
+
+        let _ = ctx.run_ui(input(1.0, vec![]), |ui| {
+            render_status_bar(&mut app, ui);
+        });
+        let out = ctx.run_ui(input(1.1, vec![]), |ui| {
+            render_status_bar(&mut app, ui);
+        });
+        let at = center_of_label(
+            &rendered_text_rects(&out.shapes),
+            "⚠ schema: 1 项错误 / 2 项警告",
+        )
+        .expect("上一帧里没找到指示器 —— 没法点它");
+
+        let btn = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let _ = ctx.run_ui(
+            input(
+                1.2,
+                vec![egui::Event::PointerMoved(at), btn(true), btn(false)],
+            ),
+            |ui| {
+                render_status_bar(&mut app, ui);
+            },
+        );
+
+        assert!(
+            app.show_lint_window,
+            "点了指示器却没打开「检查 schema」窗口"
+        );
+    }
 }
