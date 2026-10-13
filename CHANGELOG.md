@@ -68,6 +68,26 @@
   `find_group_field_misuse` 那条「这些字段只对 `ConfigItem` 生效,请移到 `items[]` 内」.
   升级成 error 之后一条指错方向的 error 足以让人改错地方,所以让后者单独报.
 
+### Documentation
+
+- **README 拆成四份文档**:README 只留"从零到跑起来"(2079 行 → 682 行),按字段查阅
+  的内容各自独立成 `docs/schema.md`(schema 编写参考)/ `docs/actions.md`(执行外部
+  命令)/ `docs/manifest.md`(多 schema 管理);「全局字体配置」并入
+  `docs/style-guide.md` 作为 §40。
+
+  起因是一份 2000 行的 README 既没人通读,也让"只想查 `min` 怎么写"的人先翻过两千行。
+  顺带去掉一处实打实的重复:旧写法 `[[configs.actions]]` 与 `[post_save]` 原先各占
+  一章,字段表与统一表逐列重复,而 `docs/index.md` 自己早就写着"它们只是别名" ——
+  现在收成一张迁移对照表,只留旧写法独有的东西(`blocking_*` → `blocking.*` 的字段
+  映射、点击按钮顺带跑 save 钩子、以及原先埋在 post_save 章里的「直接执行 vs Shell
+  模式」).
+
+  修掉几处文档与代码对不上的地方:schema 顶层字段表缺 `font` / `actions` /
+  `spacing_scale` / `motion` / `groups` / `repaint_interval_ms`;`theme` 的合法值缺
+  `night`;§18「完整字段参考表」缺 13 个字段;`docs/architecture.md` 的模块表缺 24 个
+  源文件(含 `src/cli.rs` 与半个 `src/app/`);`docs/style-guide.md` 目录里 6 个锚点
+  点不进去.这些位置现在都有测试守着(`tests/docs_sync_test.rs`).
+
 ## [0.17.0] - 2026-10-13
 
 > 本节把 `--validate` 那一整套检查搬进了界面(File → 「检查 schema…」),新增
