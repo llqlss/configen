@@ -549,7 +549,7 @@ pub fn lint_manifest(raw: &str, path: &Path) -> LintReport {
             ));
             return report;
         }
-        report.warnings.push(format!(
+        report.errors.push(format!(
             "顶层键 {unknown:?} 不会被读取 —— 拼错的话这一整块都不生效"
         ));
     }
@@ -592,8 +592,12 @@ pub fn lint_manifest(raw: &str, path: &Path) -> LintReport {
 
     // 条目上多写的键(`icon` 这种早年被删掉的字段).报 `schemas[N].key` —— 第几条
     // 是 raw 里的下标,与用户数 manifest 的顺序一致.
+    //
+    // 与未知键同档报 error:这类键**一定是错的**(`icon` 是历史遗留,其余是拼错),
+    // 没有"写对了但当前不该写"这一档.报 warning 的话 CI 一路绿灯,而那一项少个图标
+    // 谁也不会往 manifest 上想 —— 正是 `icon` 这类键能潜伏好几年的原因.
     for (i, key) in crate::schema::unknown_manifest_entry_keys(raw, format) {
-        report.warnings.push(format!(
+        report.errors.push(format!(
             "schemas[{i}].{key} 不会被读取 —— 这一项上没有这个字段"
         ));
     }
@@ -688,16 +692,16 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
             ));
             return report;
         }
-        report.warnings.push(format!(
+        report.errors.push(format!(
             "顶层键 {unknown_keys:?} 不会被读取 —— 拼错的话这一整块都不生效"
         ));
     }
 
     // 配置项 / 分组自己的键名(比顶层更常拼错:字段多,而且要写好几遍).
-    // 一律 warning:认不得的键被丢掉,但那一项本身照常渲染.
+    // 报 error —— 认不得的键被丢掉,那一项少的东西界面上一声不吭,只有退出码能说话.
     for (at, key) in crate::schema::unknown_item_and_group_keys(raw, format) {
         report
-            .warnings
+            .errors
             .push(format!("{at}.{key} 不会被读取 —— 没有这个字段名"));
     }
 
@@ -706,7 +710,7 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
     // 实测 `[font]` 里写 `faimly = "X"` 拿到的还是 `OK` + 退出码 0.
     for (at, key) in crate::schema::unknown_section_keys(raw, format) {
         report
-            .warnings
+            .errors
             .push(format!("{at} 里的 {key} 不会被读取 —— 没有这个字段名"));
     }
 

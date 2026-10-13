@@ -71,10 +71,12 @@ impl SchemaSession {
             last_write: Instant::now() - default_write_debounce(),
             last_save_at: None,
             last_save_error: None,
+            write_dropped_no_output: false,
             undo_stack: UndoStack::new(),
             schema_mtime,
             output_mtime,
             schema_load_warning: None,
+            lint: None,
             post_save_rx: rx,
             post_save_tx: tx,
             post_save_task_pending: false,
@@ -139,6 +141,9 @@ impl SchemaSession {
         };
         let mut session = Self::new_with_state(schema, source, output_path, state);
         session.schema_load_warning = warn.clone();
+        // 加载期的那份 raw 在 `load_schema_for` 里就丢掉了(它返回的是解析好的
+        // `ConfigSchema`),所以这里按 source 重读一次 —— 页缓存命中,代价在 lint 本身.
+        session.refresh_lint_from_source();
         // schema 已就位 → 派发 `trigger = "load"` 的 action。放在自动 flush 之前:
         // 初始化类动作(建目录 / 同步文件)应当先跑,免得 debounce 后的首次写盘
         // 落在尚未准备好的目标上。
@@ -206,6 +211,17 @@ impl SchemaSession {
     /// 失败 / 没有 output_path 仍同步清 dirty,与原 `do_write` NoPath 行为一致.
     fn spawn_write(&mut self) {
         let Some((path, create_parents, format)) = self.write_context() else {
+            // 没有 output 路径 → 这次改动**不会**落盘.以前这里是一句无声的
+            // `clear_all_dirty()`:用户改了半天,盘上什么都没变,屏幕上一句话都没有,
+            // 而 `dirty` 还被清掉了 —— 连"有未保存修改"这个线索也一并消失.
+            //
+            // 只置标志、不在这里弹 toast:`flush_if_dirty` 每个编辑脉冲都会走到这儿
+            // (清掉 `dirty` 只挡住"每帧",挡不住"每按键"),弹一次就是每敲一个字符弹一次.
+            // 标志由状态栏消费,`open_output_dialog` 成功时清掉.
+            //
+            // **不要**改成 `last_save_error`:那会让 `handle_close_request` 永远拦关窗
+            // (见 `write_dropped_no_output` 的文档).
+            self.write_dropped_no_output = true;
             self.clear_all_dirty();
             return;
         };
@@ -406,6 +422,10 @@ impl SchemaSession {
         // 退化为 default_schema().详见 plan/schema-json-toml-bug.
         let new_schema = crate::schema::parse_schema_with_warnings(&raw, Some(&path)).0;
         self.schema = new_schema;
+        // 与 `schema` 同时换代.raw 就在手里,lint 直接吃它,不必再读一次盘.
+        // 这条路径是手点的(File → 重载 schema),同步跑没问题 —— 它今天本来就
+        // 在这同步读盘 + 全量 parse,lint 只是那笔开销的 1.15 倍.
+        self.lint_raw(&raw, &path);
         self.schema_epoch = self.schema_epoch.wrapping_add(1);
         self.state.retain_for_schema(&self.schema);
         self.schema_mtime = crate::io::read_mtime(&path);
@@ -422,6 +442,31 @@ impl SchemaSession {
     pub fn refresh_views(&mut self) {
         self.item_views = compute_item_views(&self.schema);
         self.group_views = compute_group_views(&self.schema);
+    }
+
+    /// 用手里已有的 raw 跑一次 lint —— 不给内置 schema 用,那条路没有源文件.
+    ///
+    /// 与 `schema` 的换代放在同一处:分两步写会让界面有整整一帧用新 schema
+    /// 配旧报告,而报告里的数字对作者来说就是"我现在文件里有什么问题".
+    pub fn lint_raw(&mut self, raw: &str, path: &std::path::Path) {
+        self.lint = Some(crate::cli::lint_file(raw, path));
+    }
+
+    /// 按 `self.source` 重读文件跑一次 lint.内置 schema → `None`.
+    ///
+    /// 用在"加载完才知道有 session"的路径上(`from_manifest_entry` 与 legacy 启动块):
+    /// 那两处的 loader 返回的是解析好的 `ConfigSchema`,raw 已经丢掉了.重读是页缓存命中
+    /// (文件刚被同一个进程读过),真正花时间的是 lint 本身.
+    ///
+    /// 读不到就置 `None` 而不是留旧值:文件没了的时候,旧的报告说的是**已经不存在的**
+    /// 那份文件,留着比没有更糟.
+    pub fn refresh_lint_from_source(&mut self) {
+        self.lint = match &self.source {
+            SchemaSource::File(p) => std::fs::read_to_string(p)
+                .ok()
+                .map(|raw| crate::cli::lint_file(&raw, p)),
+            SchemaSource::Builtin => None,
+        };
     }
 
     /// 是否有未保存的修改(auto_save / manual 任一模式都算).

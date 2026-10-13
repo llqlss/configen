@@ -227,23 +227,27 @@ fn lint_file_routes_manifests_to_the_manifest_linter() {
 /// `icon` 是早年被删掉的字段,而它至今留在老 manifest 里(`~/configen/manifest.toml`
 /// 实测就有一份:第三个条目上写着 `icon = "./icons/toggle.svg"`).manifest 照常加载,
 /// 只是那一项少个图标 —— 出问题时没人会往 manifest 上想.
+///
+/// 报 **error** 而不是 warning:这类键没有"写对了但当前不该写"这一档 ——
+/// `icon` 是历史遗留,其余就是拼错.报 warning 的话 CI 一路绿灯,而这一条能潜伏好几年
+/// 正是因为没人在意过它.同一类失效模式在 schema 侧(`lable` / `faimly`)也一样是 error.
 #[test]
 fn lint_manifest_reports_entry_keys_nobody_reads() {
     let toml = "version = 1\n[[schemas]]\nid = \"a\"\nname = \"A\"\npath = \"./a.json\"\nicon = \"./i.svg\"\n";
     let r = lint_file(toml, Path::new("m.toml"));
     assert!(
-        r.warnings.iter().any(|w| w.contains("schemas[0].icon")),
+        r.errors.iter().any(|w| w.contains("schemas[0].icon")),
         "条目上的 `icon` 没人读,该点名是第几个条目:{:?}",
-        r.warnings
+        r.errors
     );
 
     // JSON 侧同一条;顺带钉住"第几条"报的是 raw 里的下标.
     let json = r#"{"version":1,"schemas":[{"id":"a","name":"A","path":"./a.json"},{"id":"b","name":"B","path":"./b.json","icno":"typo"}]}"#;
     let r = lint_file(json, Path::new("m.json"));
     assert!(
-        r.warnings.iter().any(|w| w.contains("schemas[1].icno")),
+        r.errors.iter().any(|w| w.contains("schemas[1].icno")),
         "{:?}",
-        r.warnings
+        r.errors
     );
 }
 
@@ -443,23 +447,24 @@ fn shipped_manifest_examples_pass_validate_cleanly() {
     }
 }
 
-/// 顶层键拼错一部分 → 报 warning,**但后面的检查照跑**(文件其余部分还是好的).
+/// 顶层键拼错一部分 → 报 error,**但后面的检查照跑**(文件其余部分还是好的).
 ///
-/// 与空文件 / 整块拼错的区别是刻意的:那两种"文件根本不是 schema",就地结束;
-/// 这种是"schema 里有一块没生效",和字符串枚举写错、字段写在错类型上同类 ——
-/// 都是 warning,退出码仍是 0.
+/// 与空文件 / 整块拼错的区别是**要不要提前返回**:那两种"文件根本不是 schema",
+/// 就地结束;这种是"schema 里有一块没生效",后面的检查照样有意义.
+/// 但报的档**与它们一致**都是 error —— 键被 serde 静默丢掉这件事,
+/// 严重程度不取决于它在顶层还是在某个配置项上.
 #[test]
-fn lint_warns_about_unknown_top_level_keys_without_giving_up() {
+fn lint_reports_unknown_top_level_keys_without_giving_up() {
     let r = lint_toml(
         "[widnow]\nwidth = 900\n\n[[configs]]\nkey = \"a\"\nlabel = \"A\"\ntype = \"string\"\ndefault = \"x\"\nalign = \"centre\"\n",
     );
-    assert!(r.errors.is_empty(), "{:?}", r.errors);
     assert!(
-        r.warnings.iter().any(|w| w.contains("widnow")),
+        r.errors.iter().any(|w| w.contains("widnow")),
         "拼错的顶层键没人报:{:?}",
-        r.warnings
+        r.errors
     );
-    // 关键的一半:**文件其余部分的检查没有被这次提前返回吃掉**.
+    // 关键的一半:**文件其余部分的检查没有被这次报错吃掉**.
+    // 枚举值写错(`centre`)是另一类失效(认不得就用缺省值,键没被丢),仍是 warning.
     assert!(
         r.warnings.iter().any(|w| w.contains("align")),
         "报完顶层键就不管别的了,item 里的错值漏了:{:?}",
@@ -693,6 +698,9 @@ fn struct_pub_fields(src: &str, name: &str) -> (Vec<String>, Vec<String>) {
 /// 别处都有兜底(`--validate` 报值不认识、报写在错类型上),唯独**键名本身**拼错
 /// 谁都不说话:那一项照常渲染,只是少了你写的东西.
 ///
+/// 报 **error**:这一条比同类的"值写错"更该拦住 CI —— 值写错还有个缺省值兜着,
+/// 键写错是整个键连同它的值一起消失.而且它正好是作者最难自查的一类.
+///
 /// 位置标签带上条目自己的 `key` —— 让人去数第 4 个 `[[configs]]` 是没道理的.
 #[test]
 fn lint_reports_unknown_item_and_group_keys() {
@@ -718,16 +726,15 @@ default = true
 defualt = false
 ";
     let r = lint_toml(toml);
-    assert!(r.errors.is_empty(), "{:?}", r.errors);
     for expect in [
         r#"configs[0] ("a").lable"#,
         r#"groups[0] ("g").colapsible"#,
         r#"groups[0].items[0] ("b").defualt"#,
     ] {
         assert!(
-            r.warnings.iter().any(|w| w.contains(expect)),
+            r.errors.iter().any(|w| w.contains(expect)),
             "没报出 {expect}:{:?}",
-            r.warnings
+            r.errors
         );
     }
 
@@ -737,11 +744,11 @@ defualt = false
                    "groups":[{"key":"g","label":"G","items":[{"key":"","label":"B","type":"boolean","default":true,"defualt":false}]}]}"#;
     let r = lint(json);
     assert!(
-        r.warnings
+        r.errors
             .iter()
             .any(|w| w.contains("groups[0].items[0].defualt")),
         "key 为空时该退回下标位置:{:?}",
-        r.warnings
+        r.errors
     );
 }
 
@@ -2899,19 +2906,27 @@ fn lint_warnings_are_sorted_by_position_in_the_file() {
     //
     // 顶层未知键那条检查**跑在最前面**(它一上来就报),而它没有 `配置项 "X"` 前缀
     // 也就没有行号 —— 排序后它该被挪到末尾,而不是留在开头.
+    // 它现在报 error,所以这条钉的是 `errors` 那一列;两个通道共用 `sort_by_line`,
+    // 哪一列都不能把说不清位置的条目插到中间.
     let mixed = lint_toml(
         "ghost_top = 1\n[[configs]]\nkey = \"a\"\nlabel = \"A\"\ntype = \"string\"\n\
          default = \"\"\ncolor = \"nope\"\n",
     );
     assert!(
-        mixed.warnings.iter().any(|w| w.contains("ghost_top")),
+        mixed.errors.iter().any(|w| w.contains("ghost_top")),
         "顶层未知键那条没报:{:?}",
-        mixed.warnings
+        mixed.errors
     );
-    let tail = mixed.warnings.last().expect("该有告警");
+    let tail = mixed.errors.last().expect("该报错");
     assert!(
         line_of(tail).is_none(),
         "说不清位置的那条没排在最后:{:?}",
+        mixed.errors
+    );
+    // 另一列不受影响:颜色值写错仍是 warning,照旧带行号正常排.
+    assert!(
+        mixed.warnings.iter().any(|w| w.contains("color")),
+        "颜色那条被这次改动带走了:{:?}",
         mixed.warnings
     );
 }
@@ -3135,16 +3150,19 @@ fn lint_reports_unknown_keys_inside_a_table_section() {
         );
         let r = lint_toml(&raw);
         assert!(
-            r.warnings
+            r.errors
                 .iter()
                 .any(|w| w.contains(&format!("[{section}]")) && w.contains(typo)),
             "[{section}] 里的 `{typo}` 没人读,却没被点名:{:?}",
-            r.warnings
+            r.errors
         );
         // 同一段里**真的存在**的那个键不能跟着报 —— 否则用户看到的是"整段都是错的".
+        // 两个通道都查:误报落到哪一边都是误报.
         assert!(
-            !r.warnings.iter().any(|w| w.contains(&format!(" {good} "))),
-            "[{section}] 里的 `{good}` 是该段的正式字段,被误报:{:?}",
+            !r.errors.iter().any(|w| w.contains(&format!(" {good} ")))
+                && !r.warnings.iter().any(|w| w.contains(&format!(" {good} "))),
+            "[{section}] 里的 `{good}` 是该段的正式字段,被误报:{:?} {:?}",
+            r.errors,
             r.warnings
         );
 
@@ -3154,11 +3172,11 @@ fn lint_reports_unknown_keys_inside_a_table_section() {
         );
         let r = lint(&json);
         assert!(
-            r.warnings
+            r.errors
                 .iter()
                 .any(|w| w.contains(&format!("[{section}]")) && w.contains(typo)),
             "{section}.{typo}(JSON)没被点名:{:?}",
-            r.warnings
+            r.errors
         );
     }
 }
@@ -3220,9 +3238,12 @@ type = \"string\"
 default = \"x\"
 ";
     let r = lint_toml(raw);
+    // 两个通道都收:未知键现在报 error,只查 warnings 的话这条守卫会**静默失效**
+    // (键集取错时报出来的东西落在 errors 里,而这里看起来一切正常).
     let noise: Vec<&String> = r
-        .warnings
+        .errors
         .iter()
+        .chain(r.warnings.iter())
         .filter(|w| w.contains("不会被读取"))
         .collect();
     assert!(

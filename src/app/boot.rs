@@ -261,6 +261,8 @@ impl ConfigApp {
         let state = AppState::from_schema(&schema);
         let mut session = SchemaSession::new_with_state(schema, source, output_path, state);
         session.schema_load_warning = schema_load_warning;
+        // 与 `from_manifest_entry` 同款:loader 把 raw 丢掉了,这里按 source 重读一次.
+        session.refresh_lint_from_source();
         // legacy 启动同样要跑 `trigger = "load"`:这条路不经过
         // `from_manifest_entry`,漏接的话用户有没有 manifest 会拿到两种行为。
         // 启动期首次写盘在本函数末尾,晚于此处 —— load action 先跑、首次写盘后跑。
@@ -370,10 +372,12 @@ impl ConfigApp {
             last_write: Instant::now() - default_write_debounce(),
             last_save_at: None,
             last_save_error: None,
+            write_dropped_no_output: false,
             undo_stack: UndoStack::new(),
             schema_mtime: None,
             output_mtime: None,
             schema_load_warning: None,
+            lint: None,
             post_save_rx: rx,
             post_save_tx: tx,
             post_save_task_pending: false,
