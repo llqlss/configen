@@ -120,7 +120,7 @@ Cargo.toml [package].version   ──► cargo 内嵌 --version 输出 + rustc �
 
 1. `src/schema/mod.rs` 的 serde 结构和 `src/schema/validate.rs` 的校验.
 2. `examples/schema.example.json` **与** `examples/schema.example.toml` 的完整示例.
-3. `README.md` 的字段表和示例.
+3. [`docs/schema.md`](./schema.md) 的字段表和示例.
 4. `src/schema/mod.rs` 的 `default_schema()`,如果字段影响默认界面.
 5. `tests/schema_test.rs` 的合法 / 非法输入覆盖.
 6. `src/app/` / `src/ui.rs` 的运行时行为.
@@ -157,8 +157,8 @@ Cargo.toml [package].version   ──► cargo 内嵌 --version 输出 + rustc �
 8. **测试**:schema 层(合法 + 各类非法 default)、纯函数(free function 抽出来测)、
    UI 层至少一条 `assert_painted_inside_screen`。能注入指针 / 键盘事件走真实交互更好,
    见 `clicking_a_multi_enum_chip_adds_it` 与 `typing_into_a_key_field_*`。
-9. **文档**:`README.md` 的字段类型表 + 专门小节;`docs/style-guide.md` §38 速查表。
-   **细节只写 README,别处指向它** —— 同一份内容写两处就是漂移的开始。
+9. **文档**:[`docs/schema.md`](./schema.md) 的字段类型表 + 专门小节;[`docs/style-guide.md`](./style-guide.md) §38 速查表,以及 §18「完整字段参考表」—— 后者一个字段占一行,由守卫盯着.
+   **细节只写一处,别处指向它** —— 同一份内容写两处就是漂移的开始.
 10. **CHANGELOG**:`[Unreleased]` 的 `Added` 加一条。
 
 > 实际漏得最多的是第 7 步(三份示例不同步,`default_schema_configs_match_example`
@@ -190,7 +190,7 @@ DSL 的三种来源(`[actions.<name>]` 新写法、`[post_save]`、`[[configs.ac
 `ItemAction` 退化成纯粹的按钮渲染描述。加触发时机 = 加一个 `TriggerSource` 变体 +
 在 `trigger_action` 里派发,**不要**再写第二条调度路径。
 
-规范文档在 [README「统一 Action 表」](../README.md#统一-action-表-actions);本节只讲改动约束。
+规范文档在 [Action 参考](./actions.md);本节只讲改动约束。
 
 执行层包含进程管理/线程通信/错误展示和日志写入.修改时保持以下约束:
 
@@ -212,7 +212,7 @@ shell 解析行为、并发、重试等需要真实进程的语义放在 `tests/
 
 ### 串行 worker 模式(`serial: true`)
 
-`ShellCommand.serial: bool` (Unreleased) 把命令标记为「串行执行」:
+`ShellCommand.serial: bool`(v0.5.2 起)把命令标记为「串行执行」:
 
 - `spawn_plan` 检测到任意一条 `serial: true` 命令后,会按 `command`
   字符串哈希到全局 `SERIAL_WORKERS: LazyLock<Mutex<HashMap<String, Sender>>>` 表,
@@ -332,7 +332,7 @@ let btn = |pressed| egui::Event::PointerButton { pos: at, /* Primary */ pressed,
 - 可以比较同时存在的方案,例如 direct exec 与 shell mode.
 - 对代码直接表达清楚的操作不添加重复注释.
 - 中文说明使用英文标点,保持源码展示一致.
-- README 面向使用者,architecture 面向模块边界,development 面向维护流程.
+- README 面向"从零跑起来",[`docs/schema.md`](./schema.md) / [`docs/style-guide.md`](./style-guide.md) / [`docs/actions.md`](./actions.md) / [`docs/manifest.md`](./manifest.md) 面向按字段查阅,architecture 面向模块边界,development 面向维护流程.内容该放哪份文档,判据见 [文档导航](./index.md#内容该放哪份文档).
 
 ## 验证顺序
 

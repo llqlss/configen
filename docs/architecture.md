@@ -2,7 +2,7 @@
 
 本文描述 Configen 的当前模块边界 / 数据流和关键设计约束.
 
-> **当前版本**:见根目录 [`VERSION`](../VERSION) 文件.**模块路径与 `src/` 实际目录保持一致**;任何字段 / 行为变更需同步更新本文件与 [`docs/development.md`](./development.md).详见 [版本号同步规则](./development.md#版本号同步).
+> **当前版本**:见根目录 [`VERSION`](../VERSION) 文件.任何字段 / 行为变更需同步更新本文件与 [`docs/development.md`](./development.md).详见 [版本号同步规则](./development.md#版本号同步).
 
 ## 目标
 
@@ -10,45 +10,92 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 
 ## 模块
 
+按依赖层次从底向上列.新增模块时同步本表 —— `tests/docs_sync_test.rs` 的
+`architecture_module_table_covers_every_source_file` 要求 `src/` 下每个源文件都在这儿
+出现过(整目录粗粒度写 `src/xxx/` 也算),漏了就报红.
+
+### 入口与基础设施
+
 | 模块 | 职责 |
 |---|---|
-| `src/main.rs` | CLI 参数 / 窗口尺寸和 eframe 入口 |
-| `src/lib.rs` | 公共 API + re-export,供 examples / 单元测试引用 |
-| `src/schema/mod.rs` | schema 顶层容器 `ConfigSchema` / 默认值 / 校验入口 |
-| `src/schema/parse.rs` | TOML / JSON 解析与归一化 |
+| `src/main.rs` | 进程入口:CLI 分发 / 窗口尺寸 / eframe 启动 |
+| `src/cli.rs` | 命令行参数解析与无 GUI 子命令(`--validate`).`parse_args` / `lint_schema` 是纯函数,便于表驱动测试 |
+| `src/lib.rs` | 公共 API + re-export,供 examples / 集成测试引用 |
+| `src/info.rs` | 由 [`build.rs`](../build.rs) 编译期注入版本号 / BUNDLE_ID 等元信息 |
+| `src/log.rs` | 日志初始化(运行时诊断) |
+| `src/telemetry.rs` | 启动阶段耗时统计 |
+
+### schema 层(纯数据,不依赖 egui)
+
+| 模块 | 职责 |
+|---|---|
+| `src/schema/mod.rs` | schema 顶层容器 `ConfigSchema` / `ConfigItem` / `ConfigGroup` 的类型定义与默认值 |
+| `src/schema/parse.rs` | TOML / JSON 解析与归一化;`*_keys()` 系列是文档守卫的"事实源" |
 | `src/schema/validate.rs` | 字段级 / 路径级合法性校验(点号路径冲突等) |
-| `src/schema/style.rs` | `ItemResolvedStyle` / `ItemResolvedView` 缓存(preset + padding/margin/motion 合并) |
-| `src/schema/spacing.rs` | `SpacingScale` enum + 像素换算(`spacing_scale` 顶层字段) |
-| `src/schema/motion.rs` | `MotionConfig` struct + `EasingKind` enum + `hover_ms_seconds()` 桥接 |
-| `src/schema/font.rs` | 顶层 `font` 字段 family chain / face 精确选择 |
-| `src/schema/theme.rs` | `theme` 顶层字段 |
-| `src/schema/output.rs` | `output` 顶层字段(路径 / 保存模式 / reload_policy) |
-| `src/schema/manifest.rs` | `Manifest` 多 schema 注册 |
-| `src/schema/format.rs` | output 格式选择(JSON / TOML) |
-| `src/schema/show_when.rs` | 条件字段显示(`show_when` 单条件 / AND / OR) |
+| `src/schema/config_item/mod.rs` | `ConfigItem` / `ConfigGroup` 的方法实现按职责拆到下面四个文件 |
+| `src/schema/config_item/core.rs` | 构造与链式 setter(`with_*`) |
+| `src/schema/config_item/display.rs` | 展示层 getter:字符串字段 → UI 直接消费的形式(`Color32` 等) |
+| `src/schema/config_item/enums.rs` | 字符串字段 → 强类型枚举的 `*_kind()` 方法,以及那些 enum 的定义 |
+| `src/schema/config_item/visibility.rs` | `is_visible(state)`:集中处理 `hidden` 与 `show_when` 两类"不该渲染" |
 | `src/schema/action/mod.rs` | 统一 action 规格:三种触发时机归一成 `ActionSpec` / `ActionPlan`,含 `[actions.*]` DSL 与校验 |
 | `src/schema/action/context.rs` | 占位符解析(`ActionContext::resolve`,11 个 token 的唯一入口) |
 | `src/schema/action/when.rs` | action 执行条件(`ActionWhen` + `evaluate_action_when`,注入式环境查询) |
 | `src/schema/action/lower.rs` | 归一化降级 pass:旧 `[post_save]` / `[[configs.actions]]` → `ActionBook`,DSL click → `ItemAction` |
+| `src/schema/style.rs` | `ItemResolvedStyle` / `ItemResolvedView` 缓存(preset + padding/margin/motion 合并) |
+| `src/schema/view.rs` | schema → 视图层的纯函数 |
+| `src/schema/spacing.rs` | `SpacingScale` enum + 像素换算(`spacing_scale` 顶层字段) |
+| `src/schema/motion.rs` | `MotionConfig` struct + `EasingKind` enum + `hover_ms_seconds()` 桥接 |
+| `src/schema/font.rs` | 顶层 `font` 字段 family chain / face 精确选择 |
+| `src/schema/theme.rs` | `theme` 顶层字段(含 `THEMES` 白名单) |
+| `src/schema/contrast.rs` | 对比度:WCAG 相对亮度 + 由主题推出的次级文字色 |
+| `src/schema/output.rs` | `output` 顶层字段(路径 / 保存模式 / reload_policy) |
+| `src/schema/format.rs` | output 格式选择(JSON / TOML)+ 数值显示格式 + divider 样式 |
+| `src/schema/manifest.rs` | `Manifest` 多 schema 注册 |
+| `src/schema/show_when.rs` | 条件字段显示(`show_when` 单条件 / AND / OR) |
+| `src/schema/pattern.rs` | `pattern` 字段的正则编译与匹配 |
+| `src/schema/search.rs` | 字段搜索的匹配判断(不依赖 egui / 用户输入事件) |
+| `src/schema/defaults.rs` | 默认值常量 |
+
+### 状态与 IO
+
+| 模块 | 职责 |
+|---|---|
 | `src/state.rs` | 运行时 values / dirty 标志和撤销 / 重做 |
 | `src/io.rs` | schema 定位 / manifest 定位 / 文件 IO 入口 |
-| `src/io/` | IO 子模块(scheduler / writer / fs events 等) |
+| `src/io/manifest.rs` | manifest 读写 |
+| `src/io/output.rs` | output 读取与写盘调度 |
+| `src/io/toml_output.rs` | TOML 输出的保留语义(改一个键不动其余格式) |
 | `src/watcher.rs` | notify-based 文件监听(output reload_policy + schema mtime) |
+
+### 渲染与 app 层
+
+| 模块 | 职责 |
+|---|---|
 | `src/ui.rs` | 单个配置项的控件渲染 / 样式作用域和字段命令按钮 |
-| `src/app/mod.rs` | 保存调度 / schema 重载 / toast 和线程事件编排 |
+| `src/fonts.rs` | CJK 字体发现 / 后台构建和主线程安装 |
+| `src/app/mod.rs` | `ConfigApp` 本体与共享类型(`SchemaSession` / `TriggerSource` / `Toast` / `BlockingOverlayView`) |
+| `src/app/boot.rs` | 启动构造(`new` / `new_with` / `new_for_test`) |
+| `src/app/main_loop.rs` | `impl eframe::App`:每帧 `ui()` 的调用顺序 |
+| `src/app/session.rs` | 单个 schema 会话的状态与生命周期(dirty / 写盘 debounce / 触发 action) |
+| `src/app/tabs.rs` | 多 session 的激活 / 关闭 / 查找 |
+| `src/app/form.rs` | 表单区渲染(含分组折叠与滚动定位) |
+| `src/app/commands.rs` | app 级命令:关闭请求 / 复制配置 / 写入 flush |
+| `src/app/actions.rs` | action 派发与各类点击队列(`run_action` / `poll_action_clicks` / `poll_action_confirms` / `poll_path_picks`) |
+| `src/app/schema_reload.rs` | schema / output 重载的检查与结果回收 |
+| `src/app/watcher_dispatch.rs` | 文件事件分发到对应 session |
+| `src/app/manifest_ops.rs` | manifest 增删(侧边栏 `+` / 右键移除) |
+| `src/app/preview.rs` | 「生成结果预览」窗口 |
+| `src/app/viewport.rs` | 运行时窗口 API(最小尺寸 / 缩放 / 置顶 / 位置) |
 | `src/app/keyboard.rs` | 快捷键分发 |
 | `src/app/menu.rs` | 顶部菜单 |
 | `src/app/modals.rs` | 帮助和 schema 告警窗口 |
-| `src/app/status_bar.rs` | 保存状态和 post_save 错误入口 |
+| `src/app/status_bar.rs` | 保存状态和错误入口 |
 | `src/app/notifications.rs` | toast 生命周期与渲染队列 |
 | `src/app/sidebar.rs` | manifest 模式下 schema 列表侧边栏 |
-| `src/app/tab_bar.rs` | 多 session tab 切换 |
+| `src/app/tab_bar.rs` | 多 session tab 渲染 |
 | `src/app/repaint.rs` | `repaint_interval_ms` 强制心跳逻辑 |
 | `src/app/copy_config.rs` | 系统剪贴板快捷键(`Cmd/Ctrl+C`:焦点不在输入框时复制整份配置) |
-| `src/fonts.rs` | CJK 字体发现 / 后台构建和主线程安装 |
-| `src/info.rs` | 由 [`build.rs`](../build.rs) 编译期注入版本号 / BUNDLE_ID 等元信息 |
-| `src/log.rs` | 日志初始化(运行时诊断) |
-| `src/telemetry.rs` | 启动阶段耗时统计 |
+| `src/app/test_support.rs` | 测试辅助:从 egui shape 里收集文本 / 位置 |
 
 ## 启动数据流
 
@@ -205,10 +252,30 @@ v0.5.0 修复路径:
 
 ## 测试边界
 
-- `tests/schema_test.rs` 覆盖解析/默认值/边界和非法项过滤.
-- `tests/state_test.rs` 覆盖状态恢复/dirty 和撤销 / 重做.
-- `tests/io_test.rs` 覆盖 schema 定位/output 读写/文件定位和 post_save.
-- `tests/ui_test.rs` 覆盖控件样式/popup id 和文本属性.
-- `tests/telemetry_test.rs` 覆盖启动统计格式.
+`tests/` 下每个文件是一个**独立的测试二进制**(当前 33 个),由 `make test` 并行跑.
+这里挑主要的列出来,完整清单以目录为准.
 
-需要修改全局环境变量或工作目录的 IO 测试应单线程运行,避免测试之间共享进程状态.
+| 测试 | 覆盖 |
+|---|---|
+| [`schema_test.rs`](../tests/schema_test.rs) | 解析 / 默认值 / 边界和非法项过滤 |
+| [`state_test.rs`](../tests/state_test.rs) | 状态恢复 / dirty 和撤销 / 重做 |
+| [`io_test.rs`](../tests/io_test.rs) | schema 定位 / output 读写 / 文件定位和 post_save |
+| [`ui_test.rs`](../tests/ui_test.rs) | 控件样式 / popup 隔离 / 文本属性 |
+| [`cli_test.rs`](../tests/cli_test.rs) | CLI 纯函数层:参数解析 + schema 校验 |
+| [`cli_e2e_test.rs`](../tests/cli_e2e_test.rs) | CLI 进程级:真跑二进制,验退出码与输出 |
+| [`multi_session_test.rs`](../tests/multi_session_test.rs) | manifest 多 session:独立 output / round-trip / 重复 id 改名 |
+| [`window_config.rs`](../tests/window_config.rs) | `window` 字段校验(尺寸范围 / preset 位置 / 坐标优先级) |
+| [`window_runtime_api.rs`](../tests/window_runtime_api.rs) | 4 个运行时窗口 API 的 viewport 命令生成 |
+| [`schema_action_test.rs`](../tests/schema_action_test.rs) | 统一 action:占位符 / DSL 解析 / 归一化 / `when` 条件 |
+| [`action_trigger_test.rs`](../tests/action_trigger_test.rs) | 触发点收敛:`SchemaSession::trigger_action` 的集成测试 |
+| [`io_action_test.rs`](../tests/io_action_test.rs) | 统一执行层(计划冻结 / 串行 worker / 重试) |
+| [`output_reload_test.rs`](../tests/output_reload_test.rs) | 反向 watch 的 session 级行为(干净 reseed / 脏则排队) |
+| [`docs_sync_test.rs`](../tests/docs_sync_test.rs) | **文档守卫** —— 盯住哪些东西见 [文档导航的「文档守卫」](./index.md#文档守卫) |
+| [`telemetry_test.rs`](../tests/telemetry_test.rs) | 启动统计格式 |
+
+以 `*_regression_test.rs` 结尾的每个文件都对应一个**曾经真实发生过**的缺陷,文件头的
+`//!` 注释里写着当时的现象与修法.改到那块代码前值得扫一眼.
+
+需要修改全局环境变量或工作目录的测试会**污染同进程的其他测试**,这类统一放
+[`env_isolated_test.rs`](../tests/env_isolated_test.rs) —— 它是唯一一个独占进程的测试
+二进制,新增同类测试请加进那里,而不是给全仓加 `--test-threads=1`.

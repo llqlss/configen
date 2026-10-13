@@ -22,7 +22,9 @@ use configen::io::load_manifest_from;
 use configen::schema::{ItemResolvedStyle, PresetKind};
 
 const STYLE_GUIDE: &str = include_str!("../docs/style-guide.md");
-const README: &str = include_str!("../README.md");
+const SCHEMA_DOC: &str = include_str!("../docs/schema.md");
+const MANIFEST_DOC: &str = include_str!("../docs/manifest.md");
+const ACTIONS_DOC: &str = include_str!("../docs/actions.md");
 const GALLERY: &str = include_str!("../examples/schema.style-gallery.toml");
 
 /// 除 `CHANGELOG.md` 外,所有面向用户的文档.版本号同步由 `make check-version-sync`
@@ -41,6 +43,10 @@ const USER_DOCS: &[(&str, &str)] = &[
         "docs/development.md",
         include_str!("../docs/development.md"),
     ),
+    ("docs/schema.md", SCHEMA_DOC),
+    ("docs/manifest.md", MANIFEST_DOC),
+    ("docs/actions.md", ACTIONS_DOC),
+    ("docs/index.md", include_str!("../docs/index.md")),
 ];
 
 const ADR_INDEX: &str = include_str!("../docs/decisions/README.md");
@@ -140,35 +146,31 @@ fn examples_dir() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("examples")
 }
 
-/// README 里三张「字段表」必须与 struct 对得上,两个方向都查.
+/// 三张「字段表」必须与 struct 对得上,两个方向都查.
 ///
-/// 这三张表都是 struct 的**第二份拷贝**:`Manifest` 的顶层字段、`ManifestEntry` 的
-/// 条目字段、`UiConfig` 的字段.实测三张各漏一条 —— manifest 顶层少了 `font` / `ui`
-/// (工作区级覆盖从三个变成五个,而标题/正文/计数都还写着"这三个字段"),`ui` 少了
-/// `hide_tab_bar`(紧接着那句"5 个字段独立判断"跟着一起错).字段在代码里都好好的,
-/// 只有照着 README 写的人会扑空.
+/// 这三张表都是 struct 的**第二份拷贝**:`Manifest` 的顶层字段 / `ManifestEntry` 的
+/// 条目字段(都在 `docs/manifest.md`)、`UiConfig` 的字段(在 `docs/schema.md`).
+/// 实测三张各漏一条 —— manifest 顶层少了 `font` / `ui`(工作区级覆盖从三个变成五个,
+/// 而标题/正文/计数都还写着"这三个字段"),`ui` 少了 `hide_tab_bar`(紧接着那句
+/// "5 个字段独立判断"跟着一起错).字段在代码里都好好的,只有照着文档写的人会扑空.
+///
+/// 这几张表原先长在 README 里,随着内容下沉到 `docs/` 一并搬了过来 —— 搬的时候
+/// 判据不变,只是取表的坐标跟着改.
 ///
 /// 判据与 §2.6 preset 表那条同源:**键名从 struct 现取**,不在这里抄第二遍.
 #[test]
 fn readme_field_tables_match_the_structs() {
-    let section = |start: &str, end: &str| -> String {
-        README
-            .split(start)
+    let section = |doc: &str, name: &str, start: &str, end: &str| -> String {
+        doc.split(start)
             .nth(1)
-            .unwrap_or_else(|| panic!("README 里找不到 `{start}` —— 标题改名了,这条守卫已经失效"))
+            .unwrap_or_else(|| panic!("{name} 里找不到 `{start}` —— 标题改名了,这条守卫已经失效"))
             .split(end)
             .next()
             .unwrap_or_default()
             .to_owned()
     };
-    // `| \`字段\` | 类型 | …` 的第一列.表头(`| 字段 |`)与分隔行都不以 `| \`` 开头.
-    let table_keys = |body: &str| -> Vec<String> {
-        body.lines()
-            .filter_map(|l| l.strip_prefix("| `"))
-            .filter_map(|rest| rest.split('`').next())
-            .map(str::to_owned)
-            .collect()
-    };
+    let table_keys =
+        |body: &str| -> Vec<String> { body.lines().filter_map(first_cell_key).collect() };
 
     let ui_keys: Vec<String> = serde_json::to_value(configen::schema::UiConfig::default())
         .expect("UiConfig 必须能序列化")
@@ -181,21 +183,36 @@ fn readme_field_tables_match_the_structs() {
     let cases: Vec<(&str, Vec<String>, Vec<String>)> = vec![
         (
             "manifest 顶层字段",
-            table_keys(&section("#### 顶层字段", "\n#### ")),
+            table_keys(&section(
+                MANIFEST_DOC,
+                "docs/manifest.md",
+                "## 2. 顶层字段",
+                "\n## ",
+            )),
             configen::schema::manifest_top_level_keys()
                 .into_iter()
                 .collect(),
         ),
         (
             "manifest 条目字段",
-            table_keys(&section("#### `schemas[]` 条目字段", "\n#### ")),
+            table_keys(&section(
+                MANIFEST_DOC,
+                "docs/manifest.md",
+                "## 3. `schemas[]` 条目字段",
+                "\n## ",
+            )),
             configen::schema::manifest_entry_keys()
                 .into_iter()
                 .collect(),
         ),
         (
             "ui 字段",
-            table_keys(&section("### `ui`", "\n### ")),
+            table_keys(&section(
+                SCHEMA_DOC,
+                "docs/schema.md",
+                "### 1.1 `ui`",
+                "\n### ",
+            )),
             ui_keys,
         ),
     ];
@@ -208,13 +225,13 @@ fn readme_field_tables_match_the_structs() {
         for k in &actual {
             assert!(
                 documented.contains(k),
-                "{label}:README 表里没有 `{k}` —— struct 有而文档没有,照着读的人会以为它不存在"
+                "{label}:表里没有 `{k}` —— struct 有而文档没有,照着读的人会以为它不存在"
             );
         }
         for k in &documented {
             assert!(
                 actual.contains(k),
-                "{label}:README 列了 `{k}`,但 struct 里没有 —— 写上去也不生效"
+                "{label}:表里列了 `{k}`,但 struct 里没有 —— 写上去也不生效"
             );
         }
     }
@@ -494,7 +511,7 @@ fn adr_numbers_are_contiguous_and_indexed() {
 /// "现在",历史段落没人翻.
 ///
 /// 只查本地相对路径:`http(s)://` / `mailto:` / 纯 `#锚点` 一律跳过(前者要联网,
-/// 后者是同一文档内的跳转,归别的地方管).
+/// 后者是同一文档内的跳转,归 `local_doc_anchors_resolve` 管).
 #[test]
 fn local_doc_links_resolve() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -535,7 +552,8 @@ fn local_doc_links_resolve() {
                 {
                     continue;
                 }
-                // `foo.md#bar` 只看 `foo.md`;链接文字里可能带空格,取到空格为止.
+                // `foo.md#bar` 只看 `foo.md`(锚点那截归 `local_doc_anchors_resolve`);
+                // 链接文字里可能带空格,取到空格为止.
                 let file = target.split('#').next().unwrap_or(target).trim();
                 if !file.is_empty() && !base.join(file).exists() {
                     problems.push(format!("{shown}:{} -> {target}", i + 1));
@@ -641,4 +659,361 @@ fn config_item_key_count_in_user_docs_matches_the_code() {
         checked > 0,
         "一处都没扫到 —— 这句话被删了或者改了说法,守卫已失效"
     );
+}
+
+/// 文档内部锚点必须真的落在某个标题上.
+///
+/// `local_doc_links_resolve` 只看链接的文件部分(`foo.md#bar` 里的 `foo.md`),
+/// 锚点那截当初被显式跳过,注释写着「归别的地方管」—— 那个地方一直没建起来.
+/// 于是章节标题一改名,留在目录里 / 正文里的旧锚点没有任何机制会报出来:
+/// 点进去停在文档顶部,读者以为是自己点歪了.实际查出 8 处 —— `style-guide.md`
+/// 的 §16 / §17 / §19 / §26 / §27 / §28 目录链接(标题里带 `/`,slug 中间是两个
+/// 横线,写链接时按一个横线抄的),以及 `CHANGELOG.md` 里两处指向 README `#post_save`
+/// 的链接(现在叫 `#-post_save`,标题里带反引号).
+///
+/// slug 规则照 GitHub 渲染器:`toLowerCase()` 之后**丢弃**全部标点 / 符号 / 分隔符,
+/// 空格换成 `-`,`-` 与 `_` 原样保留,其余字母数字原样.注意是"丢弃"不是"替换"——
+/// 标题 `16. 字段装饰(\`description\` / \`prefix\`)` 里的 ` / ` 会留下两个空格,
+/// 于是 slug 中间是两个横线,而不是一个.
+#[test]
+fn local_doc_anchors_resolve() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut paths: Vec<std::path::PathBuf> =
+        vec![root.join("README.md"), root.join("CHANGELOG.md")];
+    markdown_files(&root.join("docs"), &mut paths);
+
+    // 每个文件只读一次:围栏代码块抹掉(行号保持不变)后,既用来收标题,
+    // 也用来扫链接 —— 代码块里的 `# 注释` 不是标题,里面的 `](#x)` 也不是链接.
+    let masked: Vec<(std::path::PathBuf, String)> = paths
+        .iter()
+        .filter_map(|p| {
+            let text = std::fs::read_to_string(p).ok()?;
+            Some((p.clone(), mask_fenced_blocks(&text)))
+        })
+        .collect();
+
+    // 锚点表按**规范化后的真实路径**存:`docs/index.md` 里写的是 `../README.md`,
+    // 直接拿 `base.join(file)` 去查会因为中间多个 `..` 而查不到,变成静默跳过.
+    let mut anchors: std::collections::HashMap<std::path::PathBuf, Vec<String>> =
+        std::collections::HashMap::new();
+    for (path, text) in &masked {
+        if let Ok(key) = std::fs::canonicalize(path) {
+            anchors.insert(key, heading_anchors(text));
+        }
+    }
+
+    let mut problems: Vec<String> = Vec::new();
+    for (path, text) in &masked {
+        let base = path.parent().unwrap_or(root);
+        let shown = path
+            .strip_prefix(root)
+            .unwrap_or(path)
+            .display()
+            .to_string();
+        for (i, line) in text.lines().enumerate() {
+            let line = mask_code_spans(line);
+            let line = line.as_str();
+            let mut idx = 0;
+            while let Some(rel) = line[idx..].find("](") {
+                let start = idx + rel + 2;
+                let Some(end) = line[start..].find(')') else {
+                    break;
+                };
+                let target = &line[start..start + end];
+                idx = start + end;
+                if target.starts_with("http") || target.starts_with("mailto:") {
+                    continue;
+                }
+                let Some((file, anchor)) = target.split_once('#') else {
+                    continue; // 没锚点的链接归 `local_doc_links_resolve` 管
+                };
+                let anchor = anchor.trim();
+                if anchor.is_empty() {
+                    continue;
+                }
+                let target_path = if file.trim().is_empty() {
+                    path.clone()
+                } else {
+                    base.join(file.trim())
+                };
+                let Ok(key) = std::fs::canonicalize(&target_path) else {
+                    continue; // 文件本身指不到,归 `local_doc_links_resolve` 报
+                };
+                let Some(list) = anchors.get(&key) else {
+                    continue; // 非 markdown 目标(如 `VERSION`)没有锚点概念
+                };
+                if !list.iter().any(|a| a == anchor) {
+                    problems.push(format!("{shown}:{} -> {target}", i + 1));
+                }
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "文档里有指不到标题的锚点:\n  {}",
+        problems.join("\n  ")
+    );
+    assert!(masked.len() > 5, "扫到的文档太少,这条守卫可能已经失效");
+}
+
+/// §18「完整字段参考表」必须真的完整 —— `ConfigItem` 会读的每个键都要在表里.
+///
+/// 表名写着"完整",实测却漏了 17 个:`min` / `max` / `step` / `placeholder` /
+/// `pattern` / `show_when` / `number_widget` / `bool_widget` / `choices_style` /
+/// `format` / `secret` / `monospace` / `alpha` / `path_kind` / `path_filter` /
+/// `multiline_label` / `disabled_tooltip`.它们各自在 §19 / §22 / §32 / §33 /
+/// §34 / §39 有专章,所以写这些字段的人找得到说明 —— 但顾名思义来这张表查
+/// "到底有哪些字段"的人看不到它们,会以为 `min` 之类不存在.
+///
+/// 判据与 §2.6 preset 表同源:**键名从 `config_item_keys()` 现取**,不在这里
+/// 抄第二份清单.反方向也查:表里多出来的键必须是 group 自己的字段 —— 这张表
+/// 把组的字段一并列了,`collapsible` / `default_open` / `items` 来自
+/// `config_group_keys()`,写错名字(比如把 `default_open` 写成 `default-open`)
+/// 一样要报出来.
+///
+/// 体例上由此得到一条硬要求:**一个字段占一行**.把 `min` / `max` 合并成
+/// `| **`min`** / **`max`** |` 这种写法,单元格里只有一个键名是"第一列的字段名",
+/// 另一个会被判成漏写 —— 参考表本来就该一行一个,想合并时请改写成两行,
+/// 而不是给这条守卫开后门去扫单元格里的每个代码段(那样说明文字里的
+/// `string` / `path` 之类也会被当成字段名).
+#[test]
+fn complete_field_reference_lists_every_config_item_key() {
+    let table = STYLE_GUIDE
+        .split("## 18. 完整字段参考表")
+        .nth(1)
+        .expect("§18 标题改名了,这条守卫已经失效")
+        .split("\n## ")
+        .next()
+        .unwrap_or_default();
+
+    // 取每行**第一个单元格**里的第一个行内代码段.不能简单地 `strip_prefix("| `")`:
+    // 表里把"本次新增"的字段写成 `| **`show_when`**(v0.0.13 新增) |`,开头是 `| **`,
+    // 按前缀筛会把这些行整行漏掉 —— 于是守卫报的"缺字段"里混进四个明明写着的东西.
+    // 判据不能放宽成"扫单元格里的每个代码段":说明文字里的 `string` / `path` 会被
+    // 当成字段名,反而放过真正的错字.
+    let documented: Vec<String> = table.lines().filter_map(first_cell_key).collect();
+    assert!(
+        !documented.is_empty(),
+        "§18 一张表都没扫到 —— 表格排版变了,这条守卫已经失效"
+    );
+
+    let item_keys = configen::schema::config_item_keys();
+    let group_keys = configen::schema::config_group_keys();
+
+    let missing: Vec<&str> = item_keys
+        .iter()
+        .map(String::as_str)
+        .filter(|k| !documented.iter().any(|d| d == k))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "§18 标题写着「完整字段参考表」,却少了这些 `ConfigItem` 键:{missing:?} —— \
+         照着这张表读的人会以为它们不存在"
+    );
+
+    let unknown: Vec<&str> = documented
+        .iter()
+        .map(String::as_str)
+        .filter(|k| !item_keys.contains(*k) && !group_keys.contains(*k))
+        .collect();
+    assert!(
+        unknown.is_empty(),
+        "§18 列了这些键,但 `ConfigItem` 和 `ConfigGroup` 都不读它们:{unknown:?} —— \
+         照抄的人写上去也不生效"
+    );
+}
+
+/// 一份 markdown 里所有 ATX 标题的锚点,按 GitHub 规则算;同名标题追加 `-1` / `-2`.
+fn heading_anchors(text: &str) -> Vec<String> {
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix('#') else {
+            continue;
+        };
+        let rest = rest.trim_start_matches('#');
+        // `#` 后面必须跟空格才是标题:`#foo` 是文字,`# foo` 才是.
+        let Some(title) = rest.strip_prefix(' ') else {
+            continue;
+        };
+        let base = github_slug(title);
+        let n = counts.entry(base.clone()).or_insert(0);
+        out.push(if *n == 0 { base } else { format!("{base}-{n}") });
+        *n += 1;
+    }
+    out
+}
+
+/// GitHub 渲染器的标题 slug:转小写,丢弃标点 / 符号 / 分隔符,空格转 `-`.
+fn github_slug(heading: &str) -> String {
+    let mut out = String::new();
+    for c in heading.trim().chars() {
+        if c == ' ' {
+            out.push('-');
+        } else if c == '-' || c == '_' {
+            out.push(c);
+        } else if c.is_alphanumeric() {
+            // 中文等非 ASCII 大写字母也会在这里被正确转小写.
+            out.extend(c.to_lowercase());
+        }
+    }
+    out
+}
+
+/// 抹掉围栏代码块(` ``` ` / `~~~` 包裹)里的内容,长度与行号保持不变.
+///
+/// 与 `mask_code_spans` 同一个道理,只是粒度从行内升到整块:代码块里的 `# 注释`
+/// 渲染出来不是标题,里面的 `](#x)` 也不是链接,守卫得跟渲染结果一致.
+fn mask_fenced_blocks(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut open: Option<char> = None;
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        let fence = trimmed.chars().next().filter(|c| *c == '`' || *c == '~');
+        let is_fence = fence.is_some_and(|c| trimmed.chars().take_while(|x| *x == c).count() >= 3);
+        let masked = if is_fence {
+            open = if open.is_some() { None } else { fence };
+            true
+        } else {
+            open.is_some()
+        };
+        if masked {
+            out.push_str(&" ".repeat(line.len()));
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// 表格行**第一列**里的第一个行内代码段.
+///
+/// 不能简单地 `strip_prefix("| `")`:文档把"本次新增"的字段写成
+/// `| **`show_when`**(v0.0.13 新增) |`,开头是 `| **`,按前缀筛会把这类行整行漏掉.
+/// 判据也不能放宽成"扫单元格里的每个代码段":说明文字里的 `string` / `path` 会被
+/// 当成字段名,反而放过真正的错字.由此得到一条体例要求:一个字段占一行.
+fn first_cell_key(line: &str) -> Option<String> {
+    let cell = line.strip_prefix("| ")?.split('|').next()?;
+    let start = cell.find('`')? + 1;
+    let end = cell[start..].find('`')? + start;
+    Some(cell[start..end].to_owned())
+}
+
+/// `docs/schema.md` 的顶层字段表必须覆盖 `ConfigSchema` 会读的每个键.
+///
+/// 这张表长期只列了 7 行,而 `ConfigSchema` 有 12 个键 —— `font` / `actions` /
+/// `spacing_scale` / `motion` / `groups` 只散落在正文各章里,照顶层字段表读的人
+/// 根本不知道 schema 顶层还能写这些(想改全局字体的人会以为只能逐个字段写 `size`).
+///
+/// `section_order` 不该出现在表里:它是 `#[serde(skip)]` 的解析产物,作者写了也不生效;
+/// 而 `schema_top_level_keys()` 正是从序列化结果现取的,天然把它排除在外 —— 所以
+/// 双向比对两头都用它,不需要另外维护白名单.
+#[test]
+fn schema_top_level_field_table_is_complete() {
+    let doc = include_str!("../docs/schema.md");
+    let section = doc
+        .split("## 1. 顶层字段")
+        .nth(1)
+        .expect("`## 1. 顶层字段` 标题改名了,这条守卫已经失效")
+        .split("\n### ")
+        .next()
+        .unwrap_or_default();
+    let documented: Vec<String> = section.lines().filter_map(first_cell_key).collect();
+    assert!(
+        !documented.is_empty(),
+        "顶层字段表一张表都没扫到 —— 表格排版变了,这条守卫已经失效"
+    );
+
+    let actual = configen::schema::schema_top_level_keys();
+    let missing: Vec<&str> = actual
+        .iter()
+        .map(String::as_str)
+        .filter(|k| !documented.iter().any(|d| d == k))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "schema 顶层字段表少了这些键:{missing:?} —— 照着这张表读的人会以为顶层写不了它们"
+    );
+
+    let unknown: Vec<&str> = documented
+        .iter()
+        .map(String::as_str)
+        .filter(|k| !actual.contains(*k))
+        .collect();
+    assert!(
+        unknown.is_empty(),
+        "顶层字段表列了这些键,但 `ConfigSchema` 不读它们:{unknown:?} —— 写上去也不生效"
+    );
+}
+
+/// `docs/architecture.md` 的模块表必须提到 `src/` 下的每个源文件.
+///
+/// 这张表是二次开发者找"改 X 该看哪个文件"的第一站,而它自称"模块路径与 `src/`
+/// 实际目录保持一致" —— 其实早就不一致了:`src/cli.rs`、`src/app/` 的一半、
+/// `src/io/` 的三个子模块、`src/schema/config_item/` 全都没进表.表里没写的模块,
+/// 照文档读的人不会知道它存在,改到那块时只能靠 grep 反推 —— 而架构文档本该
+/// 省掉这一步.
+///
+/// 覆盖判据留了两档:可以逐个列文件(`src/app/form.rs`),也可以只写目录
+/// (`src/app/`)表示"这一层不再细分".目录档**要求以 `/` 结尾** —— 否则
+/// `src/io.rs` 会顺手把整个 `src/io/` 目录也算成"覆盖过了",而那是两回事.
+#[test]
+fn architecture_module_table_covers_every_source_file() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    rust_files(&root.join("src"), &mut files);
+    assert!(
+        !files.is_empty(),
+        "src/ 下一个 .rs 都没扫到,这条守卫已经失效"
+    );
+
+    let doc = include_str!("../docs/architecture.md");
+    // 只认**模块表第一列**里的键名.扫全篇的反引号片段会踩到正文里那句
+    // 「模块路径与 `src/` 实际目录保持一致」——`src/` 一进来,`starts_with("src/")`
+    // 就对所有文件成立,守卫当场变成永真式(第一版就是这么写的,测试直接绿了).
+    let covered: Vec<String> = doc
+        .lines()
+        .filter_map(first_cell_key)
+        .filter(|k| k.starts_with("src/"))
+        .collect();
+    assert!(
+        covered.len() > 10,
+        "architecture.md 的模块表里扫不到 `src/...` 路径 —— 排版变了,这条守卫已经失效"
+    );
+
+    let mut missing: Vec<String> = Vec::new();
+    for f in &files {
+        let Ok(rel) = f.strip_prefix(root) else {
+            continue;
+        };
+        let rel = rel.display().to_string();
+        let hit = covered.iter().any(|c| match c.strip_suffix('/') {
+            Some(dir) => rel.starts_with(&format!("{dir}/")),
+            None => *c == rel,
+        });
+        if !hit {
+            missing.push(rel);
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "architecture.md 的模块表没提到这些源文件:\n  {}\n\
+         它们在 `src/` 里真实存在,而文档里半个字都没有 —— 要么补进表,要么按目录粗粒度写 `src/xxx/`",
+        missing.join("\n  ")
+    );
+}
+
+fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            rust_files(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
 }
