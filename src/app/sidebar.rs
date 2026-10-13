@@ -30,6 +30,25 @@ pub fn render_sidebar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                     }
                 });
             });
+            // 本工作区挂在哪份 manifest 上.放在 heading 与 separator **之间**:
+            // 它和"工作区标题"是一层,跟下面那串"这份工作区里有哪些 schema"不是.
+            //
+            // 路径不归一化成 `~`:`schema:` / `output:` 两行和条目 tooltip 都是原样
+            // 绝对路径,这里破例只会让"为什么单单这行带波浪号"变成新的困惑.
+            //
+            // 超宽交给 `truncate()`:截断时 egui 自己会在 hover 出全文
+            // (`Label::show_tooltip_when_elided` 默认就是 true),不必手写 tooltip ——
+            // 手写的话那句 tooltip 和画出来的就成了两份各自维护的文本.
+            if let Some(label) = manifest_path_label(app.manifest_loaded_path.as_deref()) {
+                ui.add(
+                    egui::Label::new(egui::RichText::new(label).weak().small())
+                        .truncate()
+                        // 不参与文字选中:这是身份标识,不是给人复制的.
+                        // 注意别顺手改成 `Sense::empty()` —— 那样连 hover 都没了,
+                        // 上面那句"截断时出全文"会跟着一起失效.
+                        .selectable(false),
+                );
+            }
             ui.separator();
 
             // 先收集 ids,以避免 borrow conflict
@@ -61,6 +80,18 @@ pub fn render_sidebar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 }
             });
         });
+}
+
+/// 侧边栏顶部那行「本工作区挂在哪份 manifest 上」的文字.
+///
+/// `None` → 这行整个不画.没有 manifest 文件时(legacy 模式,或启动时 4 级查找全
+/// 落空)就没有"哪一份"可言 —— 画个 `manifest: (无)` 出来只会占掉本来就不宽的
+/// 侧边栏,还容易被误读成"加载失败了".
+///
+/// 前缀不能省:侧边栏里到处都是路径,不带前缀的那行会跟某个 schema 的路径混成一片.
+/// 前缀用字面 `manifest` 而不是 "工作区",是因为它标的就是这份文件本身.
+fn manifest_path_label(path: Option<&std::path::Path>) -> Option<String> {
+    Some(format!("manifest: {}", path?.display()))
 }
 
 fn sidebar_content_rect(row: egui::Rect) -> egui::Rect {
@@ -245,9 +276,11 @@ fn render_entry(
 #[cfg(test)]
 mod tests {
     use super::{
-        EasingKind, SIDEBAR_ROW_HEIGHT, render_sidebar_text, selected_row_fill,
-        sidebar_content_rect,
+        EasingKind, SIDEBAR_ROW_HEIGHT, manifest_path_label, render_sidebar, render_sidebar_text,
+        selected_row_fill, sidebar_content_rect,
     };
+    use crate::app::ConfigApp;
+    use crate::app::test_support::rendered_texts;
     use egui::{Rect, pos2, vec2};
 
     /// 跑一帧,返回这一行被涂成什么颜色.`t` 显式给,动画进度才可复现.
@@ -470,5 +503,83 @@ mod tests {
                 "click at {pointer_pos:?} should activate the whole row"
             );
         }
+    }
+
+    /// 没有 manifest 文件时不画这一行.
+    ///
+    /// legacy 模式下侧边栏本来就不渲染,但那条判断在 `main_loop` 里 —— 单测这个函数
+    /// 时它不在场,得自己保证"没有路径就没有文字",而不是画一个 `manifest: (无)`
+    /// 出来占掉本来就不宽的侧边栏.
+    #[test]
+    fn no_manifest_file_means_no_label() {
+        assert_eq!(manifest_path_label(None), None);
+    }
+
+    /// 有 manifest 时前缀 + 完整路径.
+    ///
+    /// 前缀不能省:侧边栏里到处都是路径,不带前缀的那行会跟某个 schema 的路径混成
+    /// 一片.路径也不归一化成 `~` —— `schema:` / `output:` 两行和条目 tooltip 都是
+    /// 原样绝对路径,这里破例只会让"为什么单单这行带波浪号"变成新的困惑.
+    #[test]
+    fn manifest_label_carries_prefix_and_full_path() {
+        let path = std::path::Path::new("/Users/example/configen/manifest.json");
+        assert_eq!(
+            manifest_path_label(Some(path)).as_deref(),
+            Some("manifest: /Users/example/configen/manifest.json")
+        );
+    }
+
+    /// 这一行**真的画进了侧边栏**.
+    ///
+    /// 上面两条测的是纯函数;"函数对了但压根没人调用它"是它们看不见的那类错误 ——
+    /// 跑一帧真渲染,从画出来的 Shape 里把那串字捞出来看.
+    #[test]
+    fn sidebar_shows_the_manifest_path() {
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        // new_for_test 造的是 legacy app:路径为 None 且 legacy_mode 为 true.
+        // 要验的是 manifest 模式那一支,两个字段都得掰过来.
+        app.legacy_mode = false;
+        app.manifest_loaded_path = Some(std::path::PathBuf::from("/tmp/ws/manifest.json"));
+
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            render_sidebar(&mut app, ui);
+        });
+        let joined = rendered_texts(&out.shapes).join("\n");
+        assert!(
+            joined.contains("manifest: /tmp/ws/manifest.json"),
+            "侧边栏里没画 manifest 路径:\n{joined}"
+        );
+    }
+
+    /// 反向:没有 manifest 路径时,带 `manifest:` 字样的那行一个字都不该出现.
+    ///
+    /// 与上一条配对 —— 单看上一条的话,一个"永远画 `manifest: ` 后面跟空串"的
+    /// 实现也是绿的.
+    #[test]
+    fn sidebar_omits_the_line_without_a_manifest_path() {
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        app.legacy_mode = false;
+        assert!(
+            app.manifest_loaded_path.is_none(),
+            "前置条件:new_for_test 不带 manifest 路径"
+        );
+
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            render_sidebar(&mut app, ui);
+        });
+        let joined = rendered_texts(&out.shapes).join("\n");
+        // 先钉住"这一帧确实画了东西".不钉的话,上面那句 `!contains` 在"侧边栏整个
+        // 没渲染出来"的实现下照样是绿的 —— 而"什么都没画"正是它要防的那个 bug 的
+        // 另一种形态,只是从"多了一行"变成了"一行都没有".
+        assert!(
+            joined.contains("schema"),
+            "这一帧什么都没画出来,下面的断言说明不了任何事:\n{joined}"
+        );
+        assert!(
+            !joined.contains("manifest:"),
+            "没有 manifest 路径却画出了这一行:\n{joined}"
+        );
     }
 }
