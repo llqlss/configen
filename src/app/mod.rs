@@ -535,6 +535,10 @@ mod sidebar;
 mod status_bar;
 mod tab_bar;
 mod tabs;
+/// 测试里跑一帧 egui 的入口.集成测试在 `tests/` 下作为独立 crate 编译,看不到
+/// `#[cfg(test)]` 的东西,所以这里用 `#[doc(hidden)]` 暴露(同 `ConfigApp::new_for_test`).
+#[doc(hidden)]
+pub mod test_frame;
 /// 单元测试专用工具,不进产物.
 #[cfg(test)]
 mod test_support;
@@ -544,6 +548,7 @@ mod watcher_dispatch;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_frame::RunUiHeadless;
     use crate::schema::{MotionConfig, parse_schema};
     use crate::state::AppState;
 
@@ -584,13 +589,13 @@ mod tests {
         egui::gui_zoom::zoom_in(&ctx);
         // `set_zoom_factor` 是下一帧才落到 `zoom_factor` 上的(egui 的语义),
         // 所以要先推一帧再读.
-        let _ = ctx.run_ui(egui::RawInput::default(), |_| {});
+        let _ = ctx.run_ui_headless(egui::RawInput::default(), |_| {});
         let zoomed = ctx.zoom_factor();
         assert!(zoomed > 1.0, "前提:缩放确实生效了,实际 {zoomed}");
 
         app.theme_applied = false;
         app.apply_theme(&ctx);
-        let _ = ctx.run_ui(egui::RawInput::default(), |_| {});
+        let _ = ctx.run_ui_headless(egui::RawInput::default(), |_| {});
         assert_eq!(ctx.zoom_factor(), zoomed, "apply_theme 不该动界面缩放");
     }
 

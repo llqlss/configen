@@ -355,6 +355,7 @@ pub fn render_post_save_errors_window(app: &mut ConfigApp, ctx: &egui::Context) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_frame::RunUiHeadless;
 
     /// 跑一帧,返回这一帧画了几个 shape —— `render_toast` 不画时是 0。
     fn paint(ctx: &egui::Context, app: &mut ConfigApp, t: f64) -> usize {
@@ -366,7 +367,7 @@ mod tests {
             )),
             ..Default::default()
         };
-        ctx.run_ui(input, |ui| render_toast(app, ui.ctx()))
+        ctx.run_ui_headless(input, |ui| render_toast(app, ui.ctx()))
             .shapes
             .len()
     }
@@ -553,8 +554,8 @@ mod tests {
             |app: &mut ConfigApp, ui: &mut egui::Ui| render_post_save_errors_window(app, ui.ctx());
 
         // 两帧:第一帧量尺寸,第二帧才把内容摆进去.
-        let _ = ctx.run_ui(input(1.0, vec![]), |ui| paint(&mut app, ui));
-        let out = ctx.run_ui(input(1.1, vec![]), |ui| paint(&mut app, ui));
+        let _ = ctx.run_ui_headless(input(1.0, vec![]), |ui| paint(&mut app, ui));
+        let out = ctx.run_ui_headless(input(1.1, vec![]), |ui| paint(&mut app, ui));
         let at = center_of_label(&rendered_text_rects(&out.shapes), "清空")
             .expect("上一帧里没找到「清空」按钮 —— 没法点它");
 
@@ -564,7 +565,7 @@ mod tests {
             pressed,
             modifiers: Default::default(),
         };
-        let _ = ctx.run_ui(
+        let _ = ctx.run_ui_headless(
             input(
                 1.2,
                 vec![egui::Event::PointerMoved(at), btn(true), btn(false)],

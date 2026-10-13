@@ -5,6 +5,8 @@
 //! 断言全靠它把画出来的文字捞出来,而"哪一层 Shape 要递归进去"这种细节一旦三份
 //! 各写各的,就会出现某个模块的断言悄悄少看到一层的情况.
 
+use crate::app::test_frame::RunUiHeadless;
+
 /// 把一次渲染产出的所有文本抽出来.
 ///
 /// `Shape::Vec` 必须递归:egui 会把同一层的内容打包成 Vec 再塞进 `ClippedShape`,
@@ -118,8 +120,8 @@ pub(crate) fn paint_two_frames(
         ..Default::default()
     };
     let ctx = egui::Context::default();
-    let _ = ctx.run_ui(input(1.0), |ui| paint(ui.ctx()));
-    let out = ctx.run_ui(input(1.1), |ui| paint(ui.ctx()));
+    let _ = ctx.run_ui_headless(input(1.0), |ui| paint(ui.ctx()));
+    let out = ctx.run_ui_headless(input(1.1), |ui| paint(ui.ctx()));
     // 窗口的 id 不自己拼.`Window::new(title)` 内部的 `Area::new(Id::new(title.text()))`
     // 看着像 `Id::new("标题")`,实际不是 —— `Atoms::text()` 返回的是 `Option<&str>`,
     // id 其实是 `Id::new(Some("标题"))`;而且标题带动态内容(如条数)时还会变.

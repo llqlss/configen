@@ -423,6 +423,7 @@ impl ConfigApp {
 mod tests {
     use super::*;
     use crate::app::LEGACY_SCHEMA_ID;
+    use crate::app::test_frame::RunUiHeadless;
     use crate::app::test_support::{rendered_texts, shows};
     use crate::state::AppState;
     use egui::scroll_area::State as ScrollState;
@@ -481,7 +482,7 @@ mod tests {
     /// 跑一帧 `render_active_form`,并把 A / B / 缺省共享槽三个 Id 带出来.
     fn run_frame(app: &mut ConfigApp, ctx: &egui::Context) -> (egui::Id, egui::Id, egui::Id) {
         let mut ids = None;
-        let _ = ctx.run_ui(input(), |ui| {
+        let _ = ctx.run_ui_headless(input(), |ui| {
             ids = Some((
                 form_scroll_id(ui, form_scroll_salt(LEGACY_SCHEMA_ID)),
                 form_scroll_id(ui, form_scroll_salt("other")),
@@ -539,7 +540,7 @@ mod tests {
     }
 
     fn render_and_collect(app: &mut ConfigApp, ctx: &egui::Context) -> Vec<String> {
-        let out = ctx.run_ui(input(), |ui| {
+        let out = ctx.run_ui_headless(input(), |ui| {
             app.render_active_form(ui);
         });
         rendered_texts(&out.shapes)
@@ -797,7 +798,7 @@ mod tests {
     }
 
     fn render_tops(app: &mut ConfigApp, ctx: &egui::Context) -> Vec<egui::epaint::ClippedShape> {
-        ctx.run_ui(input(), |ui| {
+        ctx.run_ui_headless(input(), |ui| {
             app.render_active_form(ui);
         })
         .shapes
@@ -1090,7 +1091,7 @@ mod tests {
 
         let label = format!("output: {}", output.display());
         let at = {
-            let out = ctx.run_ui(input(), |ui| app.render_active_form(ui));
+            let out = ctx.run_ui_headless(input(), |ui| app.render_active_form(ui));
             crate::app::test_support::center_of_label(
                 &crate::app::test_support::rendered_text_rects(&out.shapes),
                 &label,
@@ -1102,7 +1103,7 @@ mod tests {
         // `PointerButton` 里那份 `modifiers`,否则 egui 会用它覆盖当前修饰键状态.
         let mut copied = Vec::new();
         for (t, pressed) in [(1.0, true), (1.02, false), (1.04, true), (1.06, false)] {
-            let out = ctx.run_ui(
+            let out = ctx.run_ui_headless(
                 egui::RawInput {
                     time: Some(t),
                     events: vec![

@@ -120,6 +120,7 @@ mod tests {
     use std::rc::Rc;
 
     use super::*;
+    use crate::app::test_frame::RunUiHeadless;
     use crate::app::test_support::{center_of_label, rendered_text_rects};
 
     /// 用一个**真实存在**的路径.
@@ -151,8 +152,18 @@ mod tests {
 
     /// 跑一帧:画一个接好手势的路径 Label,返回这一帧的完整输出.
     ///
-    /// `modifiers` 走 `RawInput.modifiers` 而不是 `Event::PointerButton` 里那份 ——
-    /// 手势里读的是 `ui.input(|i| i.modifiers)`,那是 InputState 上的字段.
+    /// `command` 通过 `Event::ModifiersChanged` 送进去 —— 手势里读的是
+    /// `ui.input(|i| i.modifiers)`,那是 InputState 上的字段,而它**只**由这个事件更新.
+    ///
+    /// egui 0.36 之前 `RawInput` 上有个 `modifiers` 字段,每帧直接喂进去就行;
+    /// 0.36 把 `Modifiers` 收编成了 `Event`(emilk/egui#8336),`RawInput.modifiers`
+    /// 被删掉.顺带一提,`Event::PointerButton` 里那份 `modifiers` 是**只读的**:
+    /// 它描述"这一下点击是按着什么键发生的",不再反过来覆盖 InputState 的状态 ——
+    /// 0.35 及更早会覆盖,所以老代码常把 command 挂在指针事件上蒙混过关,现在不灵了.
+    ///
+    /// 注意**每帧都要发**,`command == false` 时也发:旧的 `RawInput.modifiers` 是每帧
+    /// 重给的,缺省即"什么都没按";而 `InputState.modifiers` 现在**跨帧保留** ——
+    /// 只在按住时发,`⌘` 一松开就会残留成 true,后面所有帧都还在走 Reveal 分支.
     fn frame(
         ctx: &egui::Context,
         app: &mut ConfigApp,
@@ -160,14 +171,18 @@ mod tests {
         events: Vec<egui::Event>,
         command: bool,
     ) -> egui::FullOutput {
-        ctx.run_ui(
+        let mut events = events;
+        events.insert(
+            0,
+            egui::Event::ModifiersChanged(egui::Modifiers {
+                command,
+                ..Default::default()
+            }),
+        );
+        ctx.run_ui_headless(
             egui::RawInput {
                 time: Some(t),
                 events,
-                modifiers: egui::Modifiers {
-                    command,
-                    ..Default::default()
-                },
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::pos2(0.0, 0.0),
                     egui::vec2(400.0, 200.0),
@@ -201,9 +216,9 @@ mod tests {
 
     /// 一次完整的指针按下 / 释放.
     ///
-    /// `modifiers` 必须带上:egui 的 `InputState` 每收到一个 `PointerButton` 就用事件里
-    /// 那份**覆盖**当前修饰键状态 —— 这里偷懒留空的话,手势里读到的 `command` 永远是
-    /// false,`⌘` 那条分支根本不会被执行(踩过:测试红了才发现是事件少了这个字段).
+    /// 这里那份 `modifiers` 是事件自述("这一下是按着什么键点的"),egui 0.36 起**不再**
+    /// 拿它覆盖 `InputState.modifiers` —— 修饰键状态只认 `Event::ModifiersChanged`,
+    /// 那份由 `frame` 负责补上.
     fn pointer_event(pressed: bool, at: egui::Pos2, command: bool) -> egui::Event {
         egui::Event::PointerButton {
             pos: at,

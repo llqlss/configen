@@ -3,6 +3,7 @@
 //! 这些测试需要在 egui Context 下运行,用 `egui::Context` + `egui::Memory`
 //! 验证 popup id/样式作用域和字段展示行为.
 
+use configen::app::test_frame::RunUiHeadless;
 use configen::schema::{ConfigItem, ConfigType, parse_schema};
 use configen::state::AppState;
 use egui::{ComboBox, Context, Id};
@@ -23,7 +24,7 @@ use std::sync::Arc;
 fn combobox_and_context_menu_share_popup_id_on_same_response() {
     let ctx = Context::default();
     let mut button_id: Option<Id> = None;
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let _ = ctx.run_ui_headless(Default::default(), |ui| {
         let resp = ComboBox::from_id_salt("test_combo")
             .selected_text("info")
             .show_ui(ui, |_ui| {});
@@ -273,7 +274,7 @@ fn with_size_scales_spacing_for_visual_consistency() {
 
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let _ = ctx.run_ui_headless(Default::default(), |ui| {
         // 进入前
         before_icon_width = ui.spacing().icon_width;
         before_interact_y = ui.spacing().interact_size.y;
@@ -341,7 +342,7 @@ fn with_size_none_does_not_modify_style() {
 
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let _ = ctx.run_ui_headless(Default::default(), |ui| {
         let before = ui.style().spacing.clone();
         ui::with_size(ui, None, |_ui| {});
         let after = ui.style().spacing.clone();
@@ -361,7 +362,7 @@ fn with_size_isolates_spacing_changes_between_items() {
 
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let _ = ctx.run_ui_headless(Default::default(), |ui| {
         let initial = ui.style().spacing.clone();
 
         // item 1: size=30
@@ -764,7 +765,7 @@ fn popup_size_modifier_scales_text_styles_and_spacing() {
     ctx.set_fonts(egui::FontDefinitions::empty());
     // 从 ctx ui 拿当前 style
     let mut style_arc: Option<Arc<egui::Style>> = None;
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let _ = ctx.run_ui_headless(Default::default(), |ui| {
         style_arc = Some(Arc::clone(ui.style()));
     });
     let mut style: egui::Style = (*style_arc.unwrap()).clone();
@@ -806,7 +807,7 @@ fn popup_size_modifier_scales_text_styles_and_spacing() {
     );
 
     // 原始 ctx style 没被污染(重要:modifier 不会全局污染)
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let _ = ctx.run_ui_headless(Default::default(), |ui| {
         let ctx_body = ui
             .style()
             .text_styles
@@ -829,7 +830,7 @@ fn popup_size_modifier_affects_all_text_styles() {
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let mut style_arc: Option<Arc<egui::Style>> = None;
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let _ = ctx.run_ui_headless(Default::default(), |ui| {
         style_arc = Some(Arc::clone(ui.style()));
     });
     let mut style: egui::Style = (*style_arc.unwrap()).clone();
@@ -852,7 +853,7 @@ fn popup_size_modifier_preserves_non_scaled_spacing_fields() {
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let mut style_arc: Option<Arc<egui::Style>> = None;
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let _ = ctx.run_ui_headless(Default::default(), |ui| {
         style_arc = Some(Arc::clone(ui.style()));
     });
     let mut style: egui::Style = (*style_arc.unwrap()).clone();
@@ -889,7 +890,7 @@ fn render_enum_popup_style_modifier_calls_apply_size_to_style() {
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let mut style_arc: Option<Arc<egui::Style>> = None;
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let _ = ctx.run_ui_headless(Default::default(), |ui| {
         style_arc = Some(Arc::clone(ui.style()));
     });
     let mut style: egui::Style = (*style_arc.unwrap()).clone();
@@ -982,7 +983,7 @@ fn render_item_without_actions_does_not_panic() {
 
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let _ = ctx.run_ui_headless(Default::default(), |ui| {
         configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
     });
     // 渲染后 memory 队列应为 None/空
@@ -1004,7 +1005,7 @@ fn render_item_with_actions_renders_buttons_without_panic() {
 
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let _ = ctx.run_ui_headless(Default::default(), |ui| {
         configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
     });
     // 单纯验证渲染成功;按钮的点击逻辑在 app 集成层验证
@@ -1019,7 +1020,7 @@ fn render_item_with_actions_does_not_break_state() {
 
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let _ = ctx.run_ui_headless(Default::default(), |ui| {
         configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
     });
     // state 默认值 "a" 应保持
@@ -1333,7 +1334,7 @@ fn render_one_frame(
 ) {
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let _ = ctx.run_ui_headless(Default::default(), |ui| {
         configen::ui::render_item(ui, state, undo, item, None, None);
     });
 }
@@ -1488,7 +1489,7 @@ fn render_group_with_collapsible_items_does_not_panic() {
     let mut undo = configen::state::UndoStack::new();
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let _ = ctx.run_ui_headless(Default::default(), |ui| {
         configen::ui::render_group(
             ui,
             &mut state,
@@ -1539,7 +1540,7 @@ fn render_non_collapsible_group_does_not_panic() {
     let mut undo = configen::state::UndoStack::new();
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let _ = ctx.run_ui_headless(Default::default(), |ui| {
         configen::ui::render_group(
             ui,
             &mut state,
@@ -1686,7 +1687,7 @@ fn render_post_divider_helper_does_not_panic() {
         .with_divider(configen::schema::DividerKind::Below);
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let _ = ctx.run_ui_headless(Default::default(), |ui| {
         configen::ui::render_post_divider(ui, &item);
     });
 }
@@ -1696,7 +1697,7 @@ fn render_post_divider_noop_when_no_divider() {
     let item = ConfigItem::new("k", "K", ConfigType::Boolean, serde_json::json!(true));
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let _ = ctx.run_ui_headless(Default::default(), |ui| {
         configen::ui::render_post_divider(ui, &item);
     });
     // 无 divider 配置 → 不应该画线(noop)
@@ -1768,7 +1769,7 @@ fn render_item_does_not_render_label_twice() {
         let mut undo = configen::state::UndoStack::new();
         let ctx = Context::default();
         ctx.set_fonts(egui::FontDefinitions::empty());
-        let full = ctx.run_ui(Default::default(), |ui| {
+        let full = ctx.run_ui_headless(Default::default(), |ui| {
             configen::ui::render_item(ui, &mut state, &mut undo, &item, None, None);
         });
         // 数 full.shapes 里所有 TextShape 的 galley 中包含 label 文本的个数.
@@ -1841,7 +1842,7 @@ fn render_item_center_auto_does_not_render_label_twice() {
         let mut undo = configen::state::UndoStack::new();
         let ctx = Context::default();
         ctx.set_fonts(egui::FontDefinitions::empty());
-        let full = ctx.run_ui(Default::default(), |ui| {
+        let full = ctx.run_ui_headless(Default::default(), |ui| {
             configen::ui::render_item(ui, &mut state, &mut undo, &item, None, None);
         });
         let mut count = 0;
@@ -1909,7 +1910,7 @@ fn render_item_with_hover_paints_via_frame_not_painter_at() {
         i.events
             .push(egui::Event::PointerMoved(egui::pos2(100.0, 100.0)));
     });
-    let _full = ctx.run_ui(Default::default(), |ui| {
+    let _full = ctx.run_ui_headless(Default::default(), |ui| {
         configen::ui::render_item(ui, &mut state, &mut undo, &item, None, None);
     });
     // 成功执行即代表 hover 流程不再抛错 + 没有"在 frame 外覆盖"导致的几何错误.
@@ -2385,7 +2386,7 @@ fn render_group_one_frame(
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let item_views = std::collections::HashMap::new();
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let _ = ctx.run_ui_headless(Default::default(), |ui| {
         configen::ui::render_group(ui, state, undo, group, &item_views, None, None, None);
     });
 }
@@ -2643,7 +2644,7 @@ fn render_one_group_frame(
     ctx.set_fonts(egui::FontDefinitions::empty());
     let item_views: std::collections::HashMap<String, configen::schema::ItemResolvedView> =
         std::collections::HashMap::new();
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let _ = ctx.run_ui_headless(Default::default(), |ui| {
         configen::ui::render_group(ui, state, undo, group, &item_views, None, None, None);
     });
 }
@@ -2916,7 +2917,7 @@ mod resolved_view_cache_tests {
     ) {
         let ctx = egui::Context::default();
         ctx.set_fonts(egui::FontDefinitions::empty());
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        let _ = ctx.run_ui_headless(Default::default(), |ui| {
             configen::ui::render_item(ui, state, undo, item, None, view);
         });
     }
@@ -3039,7 +3040,7 @@ fn render_item_twice(item: &configen::schema::ConfigItem) -> (AppState, egui::Co
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     for _ in 0..2 {
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        let _ = ctx.run_ui_headless(Default::default(), |ui| {
             configen::ui::render_item(ui, &mut state, &mut stack, item, None, None);
         });
     }
@@ -3076,12 +3077,12 @@ fn render_color_with_alpha_off_normalizes_eight_digit_default_once() {
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
 
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let _ = ctx.run_ui_headless(Default::default(), |ui| {
         configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
     });
     let after_first = state.get("accent").cloned();
 
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let _ = ctx.run_ui_headless(Default::default(), |ui| {
         configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
     });
     assert_eq!(
@@ -3236,7 +3237,7 @@ fn render_path_keeps_button_and_text_field_inside_the_row() {
 
     let ctx = egui::Context::default();
     let mut row_right = 0.0f32;
-    let out = ctx.run_ui(Default::default(), |ui| {
+    let out = ctx.run_ui_headless(Default::default(), |ui| {
         row_right = ui.available_rect_before_wrap().right();
         configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
     });
@@ -3292,7 +3293,7 @@ fn render_secret_hides_the_plaintext() {
     let mut state = make_minimal_state(item.clone());
     let mut stack = configen::state::UndoStack::new();
     let ctx = egui::Context::default();
-    let out = ctx.run_ui(Default::default(), |ui| {
+    let out = ctx.run_ui_headless(Default::default(), |ui| {
         configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
     });
     assert!(
@@ -3342,7 +3343,7 @@ fn render_multi_enum_does_not_reorder_a_hand_written_value() {
     state.set("features", json!(["preview", "editor"])); // 逆序
     let mut stack = configen::state::UndoStack::new();
     let ctx = egui::Context::default();
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let _ = ctx.run_ui_headless(Default::default(), |ui| {
         configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
     });
     assert_eq!(state.get("features"), Some(&json!(["preview", "editor"])));
@@ -3358,7 +3359,7 @@ fn clicking_a_multi_enum_chip_adds_it() {
     let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
 
     // 第一帧:画出控件,拿到 "editor" 标签的位置.
-    let first = ctx.run_ui(
+    let first = ctx.run_ui_headless(
         egui::RawInput {
             screen_rect: Some(screen),
             ..Default::default()
@@ -3375,7 +3376,7 @@ fn clicking_a_multi_enum_chip_adds_it() {
         pressed,
         modifiers: Default::default(),
     };
-    let _ = ctx.run_ui(
+    let _ = ctx.run_ui_headless(
         egui::RawInput {
             screen_rect: Some(screen),
             events: vec![egui::Event::PointerMoved(at), click(true), click(false)],
@@ -3412,7 +3413,7 @@ fn run_frame(
     item: &configen::schema::ConfigItem,
     input: egui::RawInput,
 ) -> egui::FullOutput {
-    ctx.run_ui(input, |ui| {
+    ctx.run_ui_headless(input, |ui| {
         configen::ui::render_item(ui, state, stack, item, None, None);
     })
 }
@@ -3720,7 +3721,7 @@ fn run_items_frame(
     items: &[ConfigItem],
     input: egui::RawInput,
 ) -> egui::FullOutput {
-    ctx.run_ui(input, |ui| {
+    ctx.run_ui_headless(input, |ui| {
         for item in items {
             configen::ui::render_item(ui, state, stack, item, None, None);
         }
@@ -4944,7 +4945,7 @@ fn disabled_item_still_renders_its_label() {
     let mut state = make_minimal_state(item.clone());
     let mut stack = configen::state::UndoStack::new();
     let ctx = egui::Context::default();
-    let out = ctx.run_ui(raw_input(), |ui| {
+    let out = ctx.run_ui_headless(raw_input(), |ui| {
         configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
     });
     assert!(
@@ -4959,7 +4960,7 @@ fn editable_item_renders_normally_without_the_locked_text() {
     let mut state = make_minimal_state(item.clone());
     let mut stack = configen::state::UndoStack::new();
     let ctx = egui::Context::default();
-    let out = ctx.run_ui(raw_input(), |ui| {
+    let out = ctx.run_ui_headless(raw_input(), |ui| {
         configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
     });
     assert!(painted_text(&out).contains("锁定标志"));
@@ -5002,7 +5003,7 @@ fn click_checkbox_of(disabled: bool) -> configen::state::AppState {
     let ctx = egui::Context::default();
 
     // 复选框在 label 右侧:先画一帧量出 label 的位置.
-    let first = ctx.run_ui(raw_input(), |ui| {
+    let first = ctx.run_ui_headless(raw_input(), |ui| {
         configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
     });
     let label = text_rect(&first, "开关").expect("label 必须画出来");
@@ -5014,7 +5015,7 @@ fn click_checkbox_of(disabled: bool) -> configen::state::AppState {
         pressed,
         modifiers: Default::default(),
     };
-    let _ = ctx.run_ui(
+    let _ = ctx.run_ui_headless(
         egui::RawInput {
             screen_rect: Some(screen()),
             events: vec![egui::Event::PointerMoved(at), click(true), click(false)],

@@ -307,6 +307,7 @@ mod tests {
         selected_row_fill, sidebar_content_rect,
     };
     use crate::app::ConfigApp;
+    use crate::app::test_frame::RunUiHeadless;
     use crate::app::test_support::rendered_texts;
     use egui::{Rect, pos2, vec2};
 
@@ -319,7 +320,7 @@ mod tests {
         easing: EasingKind,
     ) -> egui::Color32 {
         let mut fill = egui::Color32::TRANSPARENT;
-        let _ = ctx.run_ui(
+        let _ = ctx.run_ui_headless(
             egui::RawInput {
                 time: Some(t),
                 screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(320.0, 200.0))),
@@ -334,7 +335,7 @@ mod tests {
 
     fn full_fill(ctx: &egui::Context) -> egui::Color32 {
         let mut full = egui::Color32::TRANSPARENT;
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        let _ = ctx.run_ui_headless(Default::default(), |ui| {
             full = ui.visuals().selection.bg_fill;
         });
         full
@@ -474,7 +475,7 @@ mod tests {
             let mut clicked = false;
 
             // 先建立一帧 widget 注册表,模拟真实窗口已运行后的点击.
-            let _ = ctx.run_ui(
+            let _ = ctx.run_ui_headless(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(240.0, 100.0))),
                     focused: true,
@@ -510,7 +511,7 @@ mod tests {
                     ..Default::default()
                 };
 
-                let _ = ctx.run_ui(input, |ui| {
+                let _ = ctx.run_ui_headless(input, |ui| {
                     let (row, response) = ui
                         .allocate_exact_size(vec2(200.0, SIDEBAR_ROW_HEIGHT), egui::Sense::click());
                     render_sidebar_text(
@@ -569,7 +570,7 @@ mod tests {
         app.legacy_mode = false;
         app.manifest_loaded_path = Some(std::path::PathBuf::from("/tmp/ws/manifest.json"));
 
-        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let out = ctx.run_ui_headless(egui::RawInput::default(), |ui| {
             render_sidebar(&mut app, ui);
         });
         let joined = rendered_texts(&out.shapes).join("\n");
@@ -593,7 +594,7 @@ mod tests {
             "前置条件:new_for_test 不带 manifest 路径"
         );
 
-        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let out = ctx.run_ui_headless(egui::RawInput::default(), |ui| {
             render_sidebar(&mut app, ui);
         });
         let joined = rendered_texts(&out.shapes).join("\n");
@@ -641,7 +642,7 @@ mod tests {
         let count = |texts: &[String]| texts.iter().filter(|t| t.contains(full)).count();
 
         // 帧 1:无指针.顺便量出那行画在哪(全等匹配,拿的是完整原文).
-        let out = ctx.run_ui(
+        let out = ctx.run_ui_headless(
             egui::RawInput {
                 screen_rect: Some(narrow),
                 time: Some(1.0),
@@ -675,7 +676,7 @@ mod tests {
             } else {
                 Vec::new()
             };
-            let out = ctx.run_ui(
+            let out = ctx.run_ui_headless(
                 egui::RawInput {
                     screen_rect: Some(narrow),
                     time: Some(t),
@@ -710,7 +711,8 @@ mod tests {
         app.manifest_loaded_path = Some(manifest.clone());
 
         let at = {
-            let out = ctx.run_ui(egui::RawInput::default(), |ui| render_sidebar(&mut app, ui));
+            let out =
+                ctx.run_ui_headless(egui::RawInput::default(), |ui| render_sidebar(&mut app, ui));
             let label = manifest_path_label(Some(&manifest)).expect("有路径就该有标签");
             crate::app::test_support::center_of_label(
                 &crate::app::test_support::rendered_text_rects(&out.shapes),
@@ -722,7 +724,7 @@ mod tests {
         // 两下点击,间隔 0.02 s(远小于 `max_double_click_delay`).
         let mut copied = Vec::new();
         for (t, pressed) in [(1.0, true), (1.02, false), (1.04, true), (1.06, false)] {
-            let out = ctx.run_ui(
+            let out = ctx.run_ui_headless(
                 egui::RawInput {
                     time: Some(t),
                     events: vec![

@@ -203,12 +203,13 @@ fn zoom_menu_buttons(ui: &mut egui::Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_frame::RunUiHeadless;
     use crate::app::test_support::{count_hlines, rendered_texts};
 
     /// 渲染一次 File 子菜单,返回画出来的东西.
     fn render_file_menu(app: &mut ConfigApp, has_file_source: bool) -> egui::FullOutput {
         let ctx = egui::Context::default();
-        ctx.run_ui(egui::RawInput::default(), |ui| {
+        ctx.run_ui_headless(egui::RawInput::default(), |ui| {
             file_menu_contents(app, ui, has_file_source);
         })
     }
@@ -264,7 +265,7 @@ mod tests {
     fn view_menu_contents_render_their_labels() {
         let ctx = egui::Context::default();
         let mut app = ConfigApp::new_for_test();
-        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let out = ctx.run_ui_headless(egui::RawInput::default(), |ui| {
             view_menu_contents(&mut app, ui);
         });
         let joined = rendered_texts(&out.shapes).join("\n");

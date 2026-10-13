@@ -5,6 +5,43 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **依赖升到 egui / eframe / egui_extras 0.36.2、toml 1.1.8、toml_edit 0.25.17、dirs 7 等**.
+  0.36 有两条破坏性改动落到本仓库,都不在业务代码里,而在**测试的帧驱动**上:
+
+  - `RawInput.modifiers` 整个删掉,`Modifiers` 收编成 `egui::Event`
+    (emilk/egui#8336).`InputState.modifiers` 从此**只**由 `Event::ModifiersChanged`
+    更新,而且**跨帧保留** —— 旧写法"每帧重给一次 `RawInput.modifiers`"里的"每帧重给"
+    正是它当初成立的原因,现在这层保障没了.受影响的是 `path_actions` 的无头手势测试:
+    它靠这个字段送 `⌘`.改成每帧**无条件**发一条 `ModifiersChanged`(只在按住时发的话,
+    松手之后那份 true 会一直留着,后面每一帧都还在走 Reveal 分支).
+    顺带一提,`Event::PointerButton` 里那份 `modifiers` 依然在,但已经是**只读**的:
+    它自述"这一下点击是按着什么键发生的",不再反过来覆盖状态.0.35 及更早会覆盖,
+    所以老代码把 command 挂在指针事件上就能蒙混过关,现在不灵了.
+
+  - `TexturesDelta` 加了 `#[must_use]` 与 `Drop` 里的 `debug_assert!`
+    (emilk/egui#8356):**带未消费的纹理增量析构会直接 panic**.这条断言防的是集成方
+    (eframe,或自己写 renderer 的人)把整帧的纹理更新吞掉 —— 那会让字体图集永远传不到
+    GPU,症状是文字花屏,而"花屏"和"少画了一帧"在上层看不出来.测试里没有 painter,
+    增量本来就无处可去,于是 91 处 `ctx.run_ui` 帧帧都炸,而且测试跑在 debug 下,
+    `debug_assert!` 一定生效.
+
+    新增 `src/app/test_frame.rs`,给 `egui::Context` 加一个 `RunUiHeadless::run_ui_headless`,
+    跑完把纹理增量 `clear()` 掉再交出来;全仓 91 处测试帧入口统一改走它.
+    名字不叫 `run_ui` 是被 Rust 的方法解析顺序逼的(**固有方法优先于 trait 方法**,
+    同名的话 trait 里这份永远不会被调用),不叫 `run_frame` 是因为 `tests/ui_test.rs`
+    与 `src/app/form.rs` 里已经有同名的本地助手.缘由写在模块文档里.
+
+### Fixed
+
+- **`Cargo.toml` 里 `toml` / `toml_edit` 的版本约束去掉 `+spec-1.1.0`**.
+
+  `+` 之后是 semver 的**构建元数据**,按规范不参与版本比较,`cargo` 解析时直接丢弃,
+  只留一句 `warning: version requirement ... includes semver metadata which will be ignored`.
+  它是 toml-rs 自己用来标注"本版本实现的是 TOML 1.1.0 规范"的,对约束没有半点作用 ——
+  写进去骗到的只有读的人.约束值取 `1.1.8` / `0.25.17`,与原先的 caret 语义一致.
+
 ## [0.19.1] - 2026-10-13
 
 ### Fixed
