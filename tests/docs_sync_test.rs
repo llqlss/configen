@@ -22,7 +22,9 @@ use configen::io::load_manifest_from;
 use configen::schema::{ItemResolvedStyle, PresetKind};
 
 const STYLE_GUIDE: &str = include_str!("../docs/style-guide.md");
-const README: &str = include_str!("../README.md");
+const SCHEMA_DOC: &str = include_str!("../docs/schema.md");
+const MANIFEST_DOC: &str = include_str!("../docs/manifest.md");
+const ACTIONS_DOC: &str = include_str!("../docs/actions.md");
 const GALLERY: &str = include_str!("../examples/schema.style-gallery.toml");
 
 /// 除 `CHANGELOG.md` 外,所有面向用户的文档.版本号同步由 `make check-version-sync`
@@ -41,6 +43,10 @@ const USER_DOCS: &[(&str, &str)] = &[
         "docs/development.md",
         include_str!("../docs/development.md"),
     ),
+    ("docs/schema.md", SCHEMA_DOC),
+    ("docs/manifest.md", MANIFEST_DOC),
+    ("docs/actions.md", ACTIONS_DOC),
+    ("docs/index.md", include_str!("../docs/index.md")),
 ];
 
 const ADR_INDEX: &str = include_str!("../docs/decisions/README.md");
@@ -140,35 +146,31 @@ fn examples_dir() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("examples")
 }
 
-/// README 里三张「字段表」必须与 struct 对得上,两个方向都查.
+/// 三张「字段表」必须与 struct 对得上,两个方向都查.
 ///
-/// 这三张表都是 struct 的**第二份拷贝**:`Manifest` 的顶层字段、`ManifestEntry` 的
-/// 条目字段、`UiConfig` 的字段.实测三张各漏一条 —— manifest 顶层少了 `font` / `ui`
-/// (工作区级覆盖从三个变成五个,而标题/正文/计数都还写着"这三个字段"),`ui` 少了
-/// `hide_tab_bar`(紧接着那句"5 个字段独立判断"跟着一起错).字段在代码里都好好的,
-/// 只有照着 README 写的人会扑空.
+/// 这三张表都是 struct 的**第二份拷贝**:`Manifest` 的顶层字段 / `ManifestEntry` 的
+/// 条目字段(都在 `docs/manifest.md`)、`UiConfig` 的字段(在 `docs/schema.md`).
+/// 实测三张各漏一条 —— manifest 顶层少了 `font` / `ui`(工作区级覆盖从三个变成五个,
+/// 而标题/正文/计数都还写着"这三个字段"),`ui` 少了 `hide_tab_bar`(紧接着那句
+/// "5 个字段独立判断"跟着一起错).字段在代码里都好好的,只有照着文档写的人会扑空.
+///
+/// 这几张表原先长在 README 里,随着内容下沉到 `docs/` 一并搬了过来 —— 搬的时候
+/// 判据不变,只是取表的坐标跟着改.
 ///
 /// 判据与 §2.6 preset 表那条同源:**键名从 struct 现取**,不在这里抄第二遍.
 #[test]
 fn readme_field_tables_match_the_structs() {
-    let section = |start: &str, end: &str| -> String {
-        README
-            .split(start)
+    let section = |doc: &str, name: &str, start: &str, end: &str| -> String {
+        doc.split(start)
             .nth(1)
-            .unwrap_or_else(|| panic!("README 里找不到 `{start}` —— 标题改名了,这条守卫已经失效"))
+            .unwrap_or_else(|| panic!("{name} 里找不到 `{start}` —— 标题改名了,这条守卫已经失效"))
             .split(end)
             .next()
             .unwrap_or_default()
             .to_owned()
     };
-    // `| \`字段\` | 类型 | …` 的第一列.表头(`| 字段 |`)与分隔行都不以 `| \`` 开头.
-    let table_keys = |body: &str| -> Vec<String> {
-        body.lines()
-            .filter_map(|l| l.strip_prefix("| `"))
-            .filter_map(|rest| rest.split('`').next())
-            .map(str::to_owned)
-            .collect()
-    };
+    let table_keys =
+        |body: &str| -> Vec<String> { body.lines().filter_map(first_cell_key).collect() };
 
     let ui_keys: Vec<String> = serde_json::to_value(configen::schema::UiConfig::default())
         .expect("UiConfig 必须能序列化")
@@ -181,21 +183,36 @@ fn readme_field_tables_match_the_structs() {
     let cases: Vec<(&str, Vec<String>, Vec<String>)> = vec![
         (
             "manifest 顶层字段",
-            table_keys(&section("#### 顶层字段", "\n#### ")),
+            table_keys(&section(
+                MANIFEST_DOC,
+                "docs/manifest.md",
+                "## 2. 顶层字段",
+                "\n## ",
+            )),
             configen::schema::manifest_top_level_keys()
                 .into_iter()
                 .collect(),
         ),
         (
             "manifest 条目字段",
-            table_keys(&section("#### `schemas[]` 条目字段", "\n#### ")),
+            table_keys(&section(
+                MANIFEST_DOC,
+                "docs/manifest.md",
+                "## 3. `schemas[]` 条目字段",
+                "\n## ",
+            )),
             configen::schema::manifest_entry_keys()
                 .into_iter()
                 .collect(),
         ),
         (
             "ui 字段",
-            table_keys(&section("### `ui`", "\n### ")),
+            table_keys(&section(
+                SCHEMA_DOC,
+                "docs/schema.md",
+                "### 1.1 `ui`",
+                "\n### ",
+            )),
             ui_keys,
         ),
     ];
@@ -208,13 +225,13 @@ fn readme_field_tables_match_the_structs() {
         for k in &actual {
             assert!(
                 documented.contains(k),
-                "{label}:README 表里没有 `{k}` —— struct 有而文档没有,照着读的人会以为它不存在"
+                "{label}:表里没有 `{k}` —— struct 有而文档没有,照着读的人会以为它不存在"
             );
         }
         for k in &documented {
             assert!(
                 actual.contains(k),
-                "{label}:README 列了 `{k}`,但 struct 里没有 —— 写上去也不生效"
+                "{label}:表里列了 `{k}`,但 struct 里没有 —— 写上去也不生效"
             );
         }
     }
@@ -772,13 +789,9 @@ fn complete_field_reference_lists_every_config_item_key() {
     // 取每行**第一个单元格**里的第一个行内代码段.不能简单地 `strip_prefix("| `")`:
     // 表里把"本次新增"的字段写成 `| **`show_when`**(v0.0.13 新增) |`,开头是 `| **`,
     // 按前缀筛会把这些行整行漏掉 —— 于是守卫报的"缺字段"里混进四个明明写着的东西.
-    let cell_key = |line: &str| -> Option<String> {
-        let cell = line.strip_prefix("| ")?.split('|').next()?;
-        let start = cell.find('`')? + 1;
-        let end = cell[start..].find('`')? + start;
-        Some(cell[start..end].to_owned())
-    };
-    let documented: Vec<String> = table.lines().filter_map(cell_key).collect();
+    // 判据不能放宽成"扫单元格里的每个代码段":说明文字里的 `string` / `path` 会被
+    // 当成字段名,反而放过真正的错字.
+    let documented: Vec<String> = table.lines().filter_map(first_cell_key).collect();
     assert!(
         !documented.is_empty(),
         "§18 一张表都没扫到 —— 表格排版变了,这条守卫已经失效"
@@ -872,4 +885,64 @@ fn mask_fenced_blocks(text: &str) -> String {
         out.push('\n');
     }
     out
+}
+
+/// 表格行**第一列**里的第一个行内代码段.
+///
+/// 不能简单地 `strip_prefix("| `")`:文档把"本次新增"的字段写成
+/// `| **`show_when`**(v0.0.13 新增) |`,开头是 `| **`,按前缀筛会把这类行整行漏掉.
+/// 判据也不能放宽成"扫单元格里的每个代码段":说明文字里的 `string` / `path` 会被
+/// 当成字段名,反而放过真正的错字.由此得到一条体例要求:一个字段占一行.
+fn first_cell_key(line: &str) -> Option<String> {
+    let cell = line.strip_prefix("| ")?.split('|').next()?;
+    let start = cell.find('`')? + 1;
+    let end = cell[start..].find('`')? + start;
+    Some(cell[start..end].to_owned())
+}
+
+/// `docs/schema.md` 的顶层字段表必须覆盖 `ConfigSchema` 会读的每个键.
+///
+/// 这张表长期只列了 7 行,而 `ConfigSchema` 有 12 个键 —— `font` / `actions` /
+/// `spacing_scale` / `motion` / `groups` 只散落在正文各章里,照顶层字段表读的人
+/// 根本不知道 schema 顶层还能写这些(想改全局字体的人会以为只能逐个字段写 `size`).
+///
+/// `section_order` 不该出现在表里:它是 `#[serde(skip)]` 的解析产物,作者写了也不生效;
+/// 而 `schema_top_level_keys()` 正是从序列化结果现取的,天然把它排除在外 —— 所以
+/// 双向比对两头都用它,不需要另外维护白名单.
+#[test]
+fn schema_top_level_field_table_is_complete() {
+    let doc = include_str!("../docs/schema.md");
+    let section = doc
+        .split("## 1. 顶层字段")
+        .nth(1)
+        .expect("`## 1. 顶层字段` 标题改名了,这条守卫已经失效")
+        .split("\n### ")
+        .next()
+        .unwrap_or_default();
+    let documented: Vec<String> = section.lines().filter_map(first_cell_key).collect();
+    assert!(
+        !documented.is_empty(),
+        "顶层字段表一张表都没扫到 —— 表格排版变了,这条守卫已经失效"
+    );
+
+    let actual = configen::schema::schema_top_level_keys();
+    let missing: Vec<&str> = actual
+        .iter()
+        .map(String::as_str)
+        .filter(|k| !documented.iter().any(|d| d == k))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "schema 顶层字段表少了这些键:{missing:?} —— 照着这张表读的人会以为顶层写不了它们"
+    );
+
+    let unknown: Vec<&str> = documented
+        .iter()
+        .map(String::as_str)
+        .filter(|k| !actual.contains(*k))
+        .collect();
+    assert!(
+        unknown.is_empty(),
+        "顶层字段表列了这些键,但 `ConfigSchema` 不读它们:{unknown:?} —— 写上去也不生效"
+    );
 }

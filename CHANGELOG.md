@@ -2608,7 +2608,7 @@ schema 加载/重载时**一次性**算好并缓存到 `SchemaSession.item_views
 - **新增 8 个 `window_runtime_api_tests`**:覆盖 4 个运行时 set_* 方法的 viewport
   命令生成 + 非法输入静默忽略 + `Preset` 推迟 + `MonitorDefault` 不发命令.
 
-详见 [ADR 0004](docs/decisions/0004-window-extensions.md) 与 [README §`window`](README.md#window).
+详见 [ADR 0004](docs/decisions/0004-window-extensions.md) 与 [Schema 参考 §`window`](docs/schema.md#12-window).
 
 ## [0.0.8] - 2026-07-30
 

@@ -1873,7 +1873,7 @@ UI 会回到内置默认并弹告警.
 ```
 
 - `actions_align`:`"right"`(默认,与历史行为一致)/ `"left"`.非法值静默回退到 `right`.
-- 这是**字段级**属性:[统一 Action 表](../README.md#统一-action-表-actions)的 `[actions.x]` **没有** `align` 字段 —— egui 的一行布局没法让同一字段上的按钮各自左右分开,对齐永远由所在字段决定.
+- 这是**字段级**属性:[Action 参考](./actions.md)的 `[actions.x]` **没有** `align` 字段 —— egui 的一行布局没法让同一字段上的按钮各自左右分开,对齐永远由所在字段决定.
 
 ---
 
@@ -2136,7 +2136,7 @@ state 中各 item 的值与 group 是否显示无关,output 仍写入全部 item
 - 建议提示文本明确说明操作后果，而不只是重复询问“是否确认”。
 - 同一帧产生的多条确认请求使用独立窗口 ID，不会因 action 同名而冲突。
 
-**等价的新写法**（[统一 Action 表](../README.md#统一-action-表-actions)，v{{VERSION}} 起）：
+**等价的新写法**（[Action 参考](./actions.md)，v{{VERSION}} 起）：
 
 ```toml
 [actions.reset]
@@ -2187,7 +2187,7 @@ serial = true   # 多次触发会串行执行,避免快速切换时并发 rsync 
 - 同一列表里其他 `serial: false` 的命令仍按 fire-and-forget 并发执行。
 - 进程退出时由 OS 回收 worker 线程,空闲时不消耗 CPU。
 
-**与 `parallel` 互斥**:[统一 Action 表](../README.md#统一-action-表-actions)的
+**与 `parallel` 互斥**:[Action 参考](./actions.md)的
 `[actions.x] parallel = true` 让这批命令**同时在各自线程里跑**。任一条命令
 `serial = true` 时,`parallel` 会在 parse 阶段被强制回 `false` 并写一行 info 日志 ——
 serial 的整批 job 已经在一个专用 worker 里顺序消费,批内再并行会与「同一命令
@@ -2262,7 +2262,7 @@ shell = true
   `blocking_color` / `blocking_size` 自定义(背景 / 文字颜色支持 hex 或命名色,
   字号单位为 px);全部缺省时保持默认外观,向后兼容.
 
-**等价的新写法**（[统一 Action 表](../README.md#统一-action-表-actions)，v{{VERSION}} 起）：
+**等价的新写法**（[Action 参考](./actions.md)，v{{VERSION}} 起）：
 `blocking` 从 5 个平铺字段变成一个**子表**，子表**存在即生效**（不需要 `blocking = true`）：
 
 ```toml
@@ -2339,7 +2339,7 @@ shell = true
 ## 38. 新增字段类型(0.10.0)
 
 0.10.0 起把字段类型从 5 种扩到 11 种,{{VERSION}} 加入 `date` 到 12 种。完整说明
-(含取舍理由与坑)在 [README 的「配置项 → 字段类型」](../README.md#字段类型),
+(含取舍理由与坑)在 [Schema 参考的「字段类型」](./schema.md#5-字段类型),
 这里只给速查表 —— **同一份内容写两遍就是漂移的开始**,细节以 README 为准。
 
 | `type` | `default` | 控件 | 关键字段 |
@@ -2411,3 +2411,173 @@ shell = true
 - `disabled` / `show_when` / 右键"重置为默认" / 修改标记 `*`(受 `ui.show_modified_marker`
   控制,缺省关闭) 与 Checkbox 完全一致:它们是 `render_item` 那一层的能力,与用哪个控件无关.
 - 非法值(未知字符串)静默回退到 `checkbox`.
+
+---
+
+## 40. 全局字体配置(`font`)
+
+`schema` 或 `manifest` 顶层可以声明 `font` 对象,作为**所有字段的全局默认字体**.字段级
+`size` / `color` 仍可单独覆盖,语义与 [§2.1 文字](#21-文字size--color--emphasis--tooltip) 一致.
+
+### 40.1 字段
+
+| 字段 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `family` | string | 无 | 系统字体家族名;**支持逗号分隔的 fallback 链**,如 `"Helvetica Neue, Helvetica, sans-serif"`.font-kit 按顺序尝试,全部找不到时按 warn + 自动 fallback 处理,不阻断启动. |
+| `style` | string | `normal` | `normal` / `italic` / `oblique`. |
+| `weight` | integer | 缺省 | CSS font-weight 数字,`100..=900`.缺省由 family 自身 face 决定. |
+| `path` | string | 无 | 本地 .ttf/.otf 绝对路径;提供时优先级高于 `family`. |
+| `default_size` | number | 缺省 | 全局 label 默认字号(pt).会同时按比例缩放 `spacing`,避免按钮过高或过低. |
+| `default_color` | string | 缺省 | 全局 label 默认颜色(hex / named color).字段级 `color` 仍可覆盖. |
+| `face` | string | 无 | family 内的精确 face,关键字模糊匹配("Bold" / "Bold Italic" / "Light").失败回退到 weight/style best_match. |
+
+### 40.2 优先级
+
+`manifest.font` > 首个 active session 的 `schema.font` > 现有默认 CJK fallback.
+
+- manifest 模式下:`manifest.font` 存在则直接生效,无视所有 schema 的 `font`.
+- legacy 模式或 manifest 未声明 `font`:取首个加载的 schema 的 `schema.font`.
+- 都没有:维持 Configen 既有 CJK 字体自动加载行为(无需任何改动).
+
+### 40.3 示例
+
+`schema.json` 中:
+
+```json
+{
+  "title": "我的配置",
+  "font": {
+    "family": "PingFang SC, Helvetica Neue, sans-serif",
+    "style": "normal",
+    "weight": 400,
+    "default_size": 14.0,
+    "default_color": "#333333"
+  },
+  "configs": []
+}
+```
+
+`manifest.json` 中:
+
+```json
+{
+  "version": 1,
+  "schemas": [],
+  "font": {
+    "family": "PingFang SC, Helvetica Neue, Helvetica, Arial, sans-serif"
+  }
+}
+```
+
+### 40.4 Fallback 链
+
+`family` 支持**逗号分隔**的多个字体名,font-kit 按顺序尝试,直到命中:
+
+```json
+{
+  "font": {
+    "family": "Helvetica Neue, Helvetica, Arial, sans-serif"
+  }
+}
+```
+
+- 解析时按 `,` 拆分、trim 空白、跳过空段
+- 用户声明顺序即尝试顺序;前面的字体优先
+- 链中所有 family 都找不到时,等同于单 family 找不到 → 自动 fallback 到 CJK,不阻断启动
+- 含空格的字体名无需额外引号(JSON 字符串已在外层引用):
+
+```json
+{ "family": "Helvetica Neue, Helvetica" }
+```
+
+### 40.5 经典系统字体 family 示例
+
+下表汇总各平台常用、好用的系统字体,可以直接拷贝对应的 `family` 字符串填进去.font-kit 会按
+声明顺序尝试,链中任一命中即用,全部找不到时自动 fallback 到 CJK.
+
+| 场景 | family 链 |
+|---|---|
+| macOS 中文优先(优雅) | `"PingFang SC, Hiragino Sans, Helvetica Neue, Helvetica, sans-serif"` |
+| macOS 英文优先(SF 风格) | `"SF Pro Text, Helvetica Neue, Helvetica, sans-serif"` |
+| Windows 中文优先 | `"Microsoft YaHei, 微软雅黑, Segoe UI, Arial, sans-serif"` |
+| Windows 英文优先 | `"Segoe UI, Arial, sans-serif"` |
+| Linux 跨发行版 | `"Noto Sans CJK SC, Noto Sans, DejaVu Sans, Liberation Sans, sans-serif"` |
+| 等宽(代码 / 终端风) | `"SF Mono, Menlo, Consolas, Liberation Mono, DejaVu Sans Mono, monospace"` |
+| 全平台英文兜底 | `"Helvetica, Arial, sans-serif"` |
+| 中文优先跨平台 | `"PingFang SC, Microsoft YaHei, Noto Sans CJK SC, WenQuanYi Micro Hei, sans-serif"` |
+
+**关键约定:**
+
+- `sans-serif` / `serif` / `monospace` 是 CSS 通用家族,font-kit 内部映射到平台默认字体,**始终放链尾**作为最后兜底
+- 含空格的字体名不需要额外引号(JSON 字符串已在外层引用),直接写 `"Helvetica Neue"`
+- Linux 上若系统未安装 `Noto Sans CJK SC`,建议显式加 `"WenQuanYi Micro Hei"` 或 `"文泉驿微米黑"` 等常用替代
+- 想要"中文用苹方,英文用 Helvetica"的效果,直接写 `"PingFang SC, Helvetica Neue, sans-serif"` — 中文走 PingFang,ASCII 字符由 Helvetica 渲染(egui 会按字符逐个查询 fallback)
+
+### 40.6 精确 face 选择(`face` 字段)
+
+如果 family 下有多个 face(Bold / Light / Italic 等),而 `weight` + `style` 的 best_match 选不到
+你想要的(比如想强制用 `Bold Italic`),可以用 `face` 字段:
+
+```json
+{
+  "font": {
+    "family": "Maple Mono NF CN",
+    "face": "Bold"
+  }
+}
+```
+
+支持的关键字(不区分大小写,空格分隔即 AND):
+
+| 关键字 | 匹配 |
+|---|---|
+| `thin` / `extralight` / `light` / `regular` / `medium` / `semibold` / `bold` / `extrabold` / `black` | weight 100..=900(按 CSS 字体权重规范分桶) |
+| `italic` / `oblique` | font-kit `Style` 字段 |
+
+**多关键字按 AND 语义**:`"Bold Italic"` 要求 weight=700 + style=Italic 同时命中.
+
+**算法**:对每个候选 face 推导 keyword 集合(基于其 `weight` + `style` Properties),与用户输入做
+子串匹配;全部命中时按 (命中数, keyword 集大小) 取最优.
+
+**失败行为**:`face` 模糊匹配找不到时,**自动回退到 `weight` + `style` best_match**,不阻断启动.
+例如用户写 `"Bold Italic"` 而字体没这个 face,仍会返回一个最接近的 face.
+
+**路径优先级**:`path` 字段存在时,`face` 字段被忽略(path 直接读文件,无法区分内部 face).
+
+**示例:Maple Mono NF CN 的 7 种 weight 全部可选**:
+
+```json
+{ "family": "Maple Mono NF CN", "face": "Light" }       // 命中 weight=300
+{ "family": "Maple Mono NF CN", "face": "Regular" }     // 命中 weight=400
+{ "family": "Maple Mono NF CN", "face": "Medium" }      // 命中 weight=500
+{ "family": "Maple Mono NF CN", "face": "Bold" }        // 命中 weight=700
+{ "family": "Maple Mono NF CN", "face": "ExtraBold" }   // 命中 weight=800
+{ "family": "Maple Mono NF CN", "face": "Black" }       // 命中 weight=900
+{ "family": "Maple Mono NF CN", "face": "Bold Italic" } // 命中 weight=700 + Italic
+```
+
+**局限性**:egui 0.35 走 ab_glyph 静态光栅化,运行时不能再调 weight/width;`face` 是一次性加载
+选择.若要 OpenType Variable Fonts 运行时切 axes(更高级),egui 当前栈不支持.
+
+### 40.7 找不到字体时的行为
+
+按 Configen 既有契约:
+
+- 启动期日志打 warn(不阻断启动).
+- 自动 fallback:CJK 字体仍会加载到 Proportional / Monospace 的尾部作为兜底.
+- 中文 label 仍然能正常显示(由 CJK fallback 提供 glyph).
+
+### 40.8 字段级覆盖仍然生效
+
+```json
+{
+  "font": { "default_size": 14.0, "default_color": "#333" },
+  "configs": [
+    { "key": "host", "label": "Host", "type": "string", "default": "localhost" },
+    { "key": "port", "label": "Port", "type": "integer", "default": 8080, "size": 18, "color": "red" }
+  ]
+}
+```
+
+- `host` 字号 14,颜色 `#333` —— 来自全局 `font`.
+- `port` 字号 18,颜色 red —— 字段级覆盖.

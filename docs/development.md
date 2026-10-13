@@ -190,7 +190,7 @@ DSL 的三种来源(`[actions.<name>]` 新写法、`[post_save]`、`[[configs.ac
 `ItemAction` 退化成纯粹的按钮渲染描述。加触发时机 = 加一个 `TriggerSource` 变体 +
 在 `trigger_action` 里派发,**不要**再写第二条调度路径。
 
-规范文档在 [README「统一 Action 表」](../README.md#统一-action-表-actions);本节只讲改动约束。
+规范文档在 [Action 参考](./actions.md);本节只讲改动约束。
 
 执行层包含进程管理/线程通信/错误展示和日志写入.修改时保持以下约束:
 

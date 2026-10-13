@@ -1,0 +1,177 @@
+# Configen 多 Schema 管理(manifest 模式)
+
+从 Configen 0.3 开始,可以在同一个实例里管理多份配置文件:写一份 `manifest.json` 注册它们,
+左侧栏就会列出所有 schema,点击即可切换.
+
+- 不知道 manifest 该放哪:见 [启动查找顺序](#7-启动查找顺序).
+- 想确认写对了:`configen --validate ~/configen/manifest.toml`,见 [用 `--validate` 检查 manifest](#6-用---validate-检查-manifest).
+- 想直接抄一份:见 [`examples/manifest.example.json`](../examples/manifest.example.json) 与
+  [`examples/manifest.example.toml`](../examples/manifest.example.toml).
+
+---
+
+## 1. 最小可用的 manifest
+
+```json
+{
+  "version": 1,
+  "schemas": [
+    {
+      "id": "configen-main",
+      "name": "Configen 主配置",
+      "path": "~/Library/Application Support/Configen/schema.json"
+    },
+    {
+      "id": "configen-quick",
+      "name": "Configen 快速开关",
+      "path": "~/Library/Application Support/Configen/quick_toggle.json"
+    }
+  ],
+  "lock_edits": false
+}
+```
+
+JSON 与 TOML 两种写法都支持,且**完全等价** —— 仓库里两份示例由测试守着这一点.
+
+## 2. 顶层字段
+
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `version` | `u32` | `1` | manifest 文件格式版本,与代码内 `MANIFEST_VERSION` 不一致时启动拒绝 |
+| `schemas` | `Vec<ManifestEntry>` | `[]` | 所有声明的 schema,顺序即 UI 列表顺序 |
+| `lock_edits` | `bool` | `false` | 是否锁定 manifest 编辑.见 [lock_edits](#4-lock_edits--锁定-manifest-编辑) |
+| `title` | `string` | (无) | 工作区标题,所有 session 共用.优先级高于 schema.title,见下文 |
+| `theme` | `"light"` / `"dark"` / `"night"` | (无) | 全局 UI 主题,所有 session 共用.深色白名单为 `"dark"` / `"night"`,其他字符串一律浅色.优先级高于 schema.theme |
+| `repaint_interval_ms` | `u64` | (无) | 全局固定重绘心跳(毫秒),所有 session 共用.优先级高于 schema.repaint_interval_ms |
+| `font` | `object` | (无) | 工作区级字体覆盖,结构与 schema 的 `font` 相同(见 [全局字体配置](./style-guide.md#40-全局字体配置font)).优先级高于 schema.font |
+| `ui` | `object` | (无) | 工作区级 UI 显隐覆盖,结构与 schema 的 `ui` 相同(见 [schema 的 `ui`](./schema.md#11-ui)).优先级高于 schema.ui |
+
+## 3. `schemas[]` 条目字段
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | `string` | 稳定标识,tab / session 的键.**与文件路径解耦** —— 移动 schema 文件只需改 `path`.软件内 `+` 新增时自动生成(`<名称清洗后>-<路径哈希前 8 位>`,重名追加 `-2`);手写时**原样使用**,不做字符清洗 |
+| `name` | `string` | 侧边栏与 tab 的显示名 |
+| `path` | `string` | schema 文件路径.`~` 会展开;**相对路径按 manifest 所在目录解析**,与启动时的 CWD 无关 |
+
+> **重复 `id`**:加载时会把后出现的重命名成 `id-2` / `id-3` … 并弹窗告知.
+> 不改名的话侧边栏两个条目都列得出来,但后一个永远打不开 —— session 按 `id` 索引,
+> 点击只会命中最先出现的那个,两行还会一起高亮.改名结果在下次写回 manifest 时落盘.
+
+## 4. `lock_edits` — 锁定 manifest 编辑
+
+把 `"lock_edits": true` 加到 manifest 顶层会让 Configen 在软件内隐藏所有会**修改 manifest
+文件本身**的入口:
+
+- 侧边栏右上 `+` 按钮 → 直接隐藏(不留占位)
+- 侧边栏右键菜单"从 manifest 移除" → 直接隐藏(连同前面的分隔符一起)
+
+> manifest 的修改只能通过侧边栏的 `+` 按钮 / 右键"移除"在软件内进行;
+> File 菜单不再提供该入口.
+
+如果用户绕过 UI 直接编辑 `manifest.json`,Configen 会在下次启动时按 lock_edits 字段重新加载.
+
+仍然**允许**的操作:
+
+- 切换 / 激活 / 关闭 tab(运行时状态,不属于 manifest 内容)
+- 重载 schema(只是重读磁盘上的 schema.json 文件,manifest 不变)
+- 修改并保存任何 schema 字段(每个 session 独立写自己的 output.json)
+
+适用场景:运维同学把 manifest 作为"金科玉律"通过 Git / Ansible 推送到多台机器,普通用户
+不应该能从 UI 改坏它.默认 `false` → 老用户行为完全不变.
+
+## 5. 工作区全局覆盖
+
+`title` / `theme` / `repaint_interval_ms` / `font` / `ui` 这五个字段在 manifest 顶层写出后,
+**所有**注册到 manifest 的 schema session 都共享同一份值,不需要每个 schema.json 重复写.
+优先级:**manifest > schema > default**.
+
+```json
+{
+  "title": "我的工作区",
+  "theme": "dark",
+  "repaint_interval_ms": 1000,
+  "schemas": []
+}
+```
+
+- `title` — 所有 session 的窗口标题统一使用此值(`trim` 空串视为未设,自动回退)
+- `theme` — `"light"` 或 `"dark"` 或 `"night"`(深色白名单),认不到的关键字视作 `"light"`
+- `repaint_interval_ms` — 固定重绘心跳(毫秒),适合状态栏显示时钟 / 动画 / 轮询外部文件.范围 `[1, 3600000]`,越界值静默忽略
+- `font` — 工作区级字体配置,结构与 schema 的 `font` 相同
+- `ui` — 工作区级 UI 显隐开关,结构与 schema 的 `ui` 相同
+
+> 上面两条"认不到就回落"的规则意味着**拼错等于没写**,而且盖住所有 schema 自己的值 ——
+> `theme = "Dark"` 不报错、不生效、还让所有 schema 的 `theme` 一起作废.
+> `configen --validate` 会把这两个字段点名(见 [用 `--validate` 检查 manifest](#6-用---validate-检查-manifest)).
+
+后三个(`theme` / `font` / `ui`)**整段接管**:manifest 里写了就以它为准,各 session
+的 schema 里写的那一段被整段忽略 —— 不是逐字段合并.
+
+没有 manifest 时(legacy 单 schema 模式),依然从单 schema 顶层 `title` / `theme` /
+`repaint_interval_ms` 字段读取 — 行为字节级一致,不破坏老用户.
+
+## 6. 用 `--validate` 检查 manifest
+
+```bash
+configen --validate ~/configen/manifest.toml || exit 1
+```
+
+`--validate` 传的是 schema 还是 manifest **由文件内容决定**(顶层出现 `version` /
+`schemas` / `lock_edits` 就当 manifest).检查项:
+
+- **顶层或条目上写了不存在的键** → error.`ManifestEntry` 同样没有
+  `deny_unknown_fields`,写错的键被 serde 默默丢掉:早年被删掉的 `icon` 至今留在老
+  manifest 里,加载一切正常,只是那一项少个图标.报的是 `schemas[N].icon` 这种坐标.
+  这类键**没有"写对了但当前不该写"这一档** —— 要么是拼错,要么是历史遗留,
+  都该清掉;报 warning 的话它能在 CI 一路绿灯的情况下潜伏好几年,正是因为没人在意过它.
+- **`path` 指不到文件** → error.运行时那一项会退回内置示例 schema 并弹窗,而
+  `--validate` 能提前说,并且**报出解析后的绝对路径** —— 相对路径按 manifest 所在目录
+  解析这件事,光看文件内容是看不出来的.
+- **`version` 不是当前格式版本** → error(启动时会拒绝整个 manifest).
+- **重复 `id`** → warning(启动时后出现的那个会被改名).
+- **工作区级覆盖层写了不生效的值** → warning.覆盖层就三个:`theme` /
+  `repaint_interval_ms` / `font`,它们会盖住每个 schema 自己的同名设置 —— 同一个错
+  写在这里和写在 schema 里的后果不一样:写进 schema 只影响那一份,写进 manifest
+  影响全部,而改哪一份 schema 都没用.
+  - `theme` 走"认不得就当浅色"的白名单匹配,`theme = "Dark"` 这种大小写错既不报错
+    也不生效.
+  - 越界的 `repaint_interval_ms` 是**整条禁用**固定重绘(不是夹到边界).
+  - `font` 与 schema 侧同一份判据:`default_color` 在两个主题的面板底色上都要够看,
+    `path` 指不到文件要报(见上一条).
+- **`font.default_color` 在某个主题下几乎看不见** → warning.两个主题的面板底色都查,
+  因为主题可能来自另一份文件 —— 按浅色面板挑的 `#222222` 在深色面板 `#1B1B1B` 上
+  只有 1.1:1.
+- **`font.path` 指不到文件** → warning.运行时 `load_user_font` 只打一行日志就回落,
+  屏幕上没有任何提示,用户看到的是"配了字体但没变样".**只查绝对路径** —— 相对路径
+  按进程当前目录解析,而 `--validate` 未必从你启动应用的目录跑.
+
+## 7. 启动查找顺序
+
+跟 `schema.json` 完全对称的 4 级查找:
+
+1. `$CONFIGEN_MANIFEST` 指定的文件(最高优先级,环境变量)
+2. 工作目录下的 `manifest.json`
+3. 可执行文件同目录下的 `manifest.json`
+4. `~/configen/manifest.json`(兜底,常驻 manifest)
+
+未找到 → 不创建空 manifest,直接回退到旧的单 schema 4 级查找(向后兼容).
+
+**写入语义**:写到"实际加载成功"的路径(`在哪读就在哪改`).从未加载到 manifest 时不落盘.
+
+## 8. UI 行为
+
+- 左侧栏列出 manifest 所有 schema,点击切换/激活
+- 顶部 tab 列出当前打开的 session,可关闭
+- 右上 `+` 按钮添加新 schema(弹文件选择对话框,写入 manifest 落盘;`lock_edits=true` 时整个按钮隐藏)
+- 右键 schema 条目:重载 / 关闭 tab / 从 manifest 移除(`lock_edits=true` 时"移除"项整个隐藏,连同分隔符一起)
+- 各 session 状态完全隔离:独立的 output / 自动保存计时器 / 撤销栈 / 后台任务
+
+## 9. 完全向后兼容
+
+如果 manifest 不存在,Configen 自动沿用旧的 4 级回退查找 `schema.json`,UI 退化为单页布局,
+**所有现有用户无需任何改动**.已存在的 manifest 没写 `lock_edits` 字段时,按 `false`(允许编辑)处理.
+
+## 10. 手动添加示例
+
+运行 Configen → 左侧点 `+` → 选择 `~/configen/manifest.example.json` → 立即获得多 schema 工作区.
