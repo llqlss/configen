@@ -252,10 +252,30 @@ v0.5.0 修复路径:
 
 ## 测试边界
 
-- `tests/schema_test.rs` 覆盖解析/默认值/边界和非法项过滤.
-- `tests/state_test.rs` 覆盖状态恢复/dirty 和撤销 / 重做.
-- `tests/io_test.rs` 覆盖 schema 定位/output 读写/文件定位和 post_save.
-- `tests/ui_test.rs` 覆盖控件样式/popup id 和文本属性.
-- `tests/telemetry_test.rs` 覆盖启动统计格式.
+`tests/` 下每个文件是一个**独立的测试二进制**(当前 33 个),由 `make test` 并行跑.
+这里挑主要的列出来,完整清单以目录为准.
 
-需要修改全局环境变量或工作目录的 IO 测试应单线程运行,避免测试之间共享进程状态.
+| 测试 | 覆盖 |
+|---|---|
+| [`schema_test.rs`](../tests/schema_test.rs) | 解析 / 默认值 / 边界和非法项过滤 |
+| [`state_test.rs`](../tests/state_test.rs) | 状态恢复 / dirty 和撤销 / 重做 |
+| [`io_test.rs`](../tests/io_test.rs) | schema 定位 / output 读写 / 文件定位和 post_save |
+| [`ui_test.rs`](../tests/ui_test.rs) | 控件样式 / popup 隔离 / 文本属性 |
+| [`cli_test.rs`](../tests/cli_test.rs) | CLI 纯函数层:参数解析 + schema 校验 |
+| [`cli_e2e_test.rs`](../tests/cli_e2e_test.rs) | CLI 进程级:真跑二进制,验退出码与输出 |
+| [`multi_session_test.rs`](../tests/multi_session_test.rs) | manifest 多 session:独立 output / round-trip / 重复 id 改名 |
+| [`window_config.rs`](../tests/window_config.rs) | `window` 字段校验(尺寸范围 / preset 位置 / 坐标优先级) |
+| [`window_runtime_api.rs`](../tests/window_runtime_api.rs) | 4 个运行时窗口 API 的 viewport 命令生成 |
+| [`schema_action_test.rs`](../tests/schema_action_test.rs) | 统一 action:占位符 / DSL 解析 / 归一化 / `when` 条件 |
+| [`action_trigger_test.rs`](../tests/action_trigger_test.rs) | 触发点收敛:`SchemaSession::trigger_action` 的集成测试 |
+| [`io_action_test.rs`](../tests/io_action_test.rs) | 统一执行层(计划冻结 / 串行 worker / 重试) |
+| [`output_reload_test.rs`](../tests/output_reload_test.rs) | 反向 watch 的 session 级行为(干净 reseed / 脏则排队) |
+| [`docs_sync_test.rs`](../tests/docs_sync_test.rs) | **文档守卫** —— 盯住哪些东西见 [文档导航的「文档守卫」](./index.md#文档守卫) |
+| [`telemetry_test.rs`](../tests/telemetry_test.rs) | 启动统计格式 |
+
+以 `*_regression_test.rs` 结尾的每个文件都对应一个**曾经真实发生过**的缺陷,文件头的
+`//!` 注释里写着当时的现象与修法.改到那块代码前值得扫一眼.
+
+需要修改全局环境变量或工作目录的测试会**污染同进程的其他测试**,这类统一放
+[`env_isolated_test.rs`](../tests/env_isolated_test.rs) —— 它是唯一一个独占进程的测试
+二进制,新增同类测试请加进那里,而不是给全仓加 `--test-threads=1`.
