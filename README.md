@@ -27,7 +27,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 - [字段命令按钮 (`actions`)](#字段命令按钮-actions) — 字段旁的命令按钮(旧写法,等价于 `trigger = "click"`)
 - [`post_save`](#post_save) — 保存后钩子 / 安全建议(旧写法,等价于 `trigger = "save"`)
 - [`repaint_interval_ms`](#repaint_interval_ms) — 强制固定重绘心跳
-- [保存与交互](#保存与交互) — auto / manual 模式 / 快捷键
+- [保存与交互](#保存与交互) — auto / manual 模式 / 状态栏上的 schema 诊断 / 快捷键
 - [过滤字段](#过滤字段) — `Cmd/Ctrl+F` 搜索 + 只看已修改
 - [开发](#开发) — 常用命令 / `make` 目标 / 离线打包
 - [工程文档](#工程文档) — 架构 / 开发 / 决策
