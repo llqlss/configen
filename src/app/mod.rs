@@ -77,7 +77,19 @@ pub struct SchemaSession {
     /// 启动期读取,Configen 每次成功写盘后更新.
     pub output_mtime: Option<SystemTime>,
     /// 启动期 schema 加载告警(None = 加载成功或无 schema 文件).
+    ///
+    /// 与 [`Self::lint`] 分工不同:这条**过重** —— 它会让整个 schema 回退成内置默认并弹模态,
+    /// 只在文件根本没法用时才走.软警告(键名拼错、值认不得)走 `lint`,那条不动 schema.
     pub schema_load_warning: Option<SchemaLoadWarning>,
+    /// 最近一次加载 / 重载 schema **源文件**时跑 lint 的结果.
+    ///
+    /// `None` = 没有可查的源文件(内置 schema)或还没查过 —— 与"查了,没问题"
+    /// (Some 但两个列表都空)是两回事,状态栏指示器靠这个区分"不说"和"说没事".
+    ///
+    /// **必须与 `schema` 同时更新** —— 否则界面说的是上一份文件的问题.全仓库改
+    /// `schema` 的点只有 `reload_schema_from_disk` 与 `poll_schema_reload_results` 两处,
+    /// 加上三个构造点.
+    pub lint: Option<crate::cli::LintReport>,
     /// post_save 后台线程 → UI 线程的事件通道.每个 session 独立.
     pub post_save_rx: std::sync::mpsc::Receiver<PostSaveSummary>,
     /// 给后台线程 clone 的 Sender.
@@ -159,6 +171,10 @@ pub struct SchemaReloadResult {
     pub id: SchemaId,
     pub path: PathBuf,
     pub outcome: Result<ConfigSchema, String>,
+    /// 对**同一份 raw** 跑 `lint_file` 的结果.搭这趟后台车算,UI 帧零开销
+    /// (lint 会 stat 文件系统 —— 查 `font.path` 指不指得到文件 —— 放 UI 线程上
+    /// 在网络盘 / 慢盘会卡帧).解析失败时为 `None`:raw 不合法,lint 说不出更多.
+    pub lint: Option<crate::cli::LintReport>,
 }
 
 /// Configen 主应用容器.管理 manifest / 多个 session / 顶层的全局 UI 状态.

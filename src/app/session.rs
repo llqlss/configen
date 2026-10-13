@@ -75,6 +75,7 @@ impl SchemaSession {
             schema_mtime,
             output_mtime,
             schema_load_warning: None,
+            lint: None,
             post_save_rx: rx,
             post_save_tx: tx,
             post_save_task_pending: false,

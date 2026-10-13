@@ -74,6 +74,7 @@ fn session_with_schema_and_output(
         schema_mtime: Some(SystemTime::now()),
         output_mtime: None,
         schema_load_warning: None,
+        lint: None,
         post_save_rx: std::sync::mpsc::channel::<configen::io::PostSaveSummary>().1,
         post_save_tx: std::sync::mpsc::channel::<configen::io::PostSaveSummary>().0,
         post_save_task_pending: false,

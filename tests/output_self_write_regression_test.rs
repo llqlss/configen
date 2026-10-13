@@ -94,6 +94,7 @@ fn build_app(schema_json: &str, output_path: &Path, id: &str) -> ConfigApp {
         schema_mtime: Some(SystemTime::now()),
         output_mtime: None,
         schema_load_warning: None,
+        lint: None,
         post_save_rx: std::sync::mpsc::channel::<configen::io::PostSaveSummary>().1,
         post_save_tx: std::sync::mpsc::channel::<configen::io::PostSaveSummary>().0,
         post_save_task_pending: false,

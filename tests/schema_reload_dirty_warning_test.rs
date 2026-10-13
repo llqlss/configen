@@ -40,6 +40,10 @@ fn inject_reload(app: &mut ConfigApp, id: String, new_schema: ConfigSchema) {
         id: id.clone(),
         path,
         outcome: Ok(new_schema),
+        // 直接注入的结果没有经过真线程,所以这里给不出 lint.这不是"查过且干净" ——
+        // 要验 lint 真的被带回来,得走 `check_schema_reload_all_sessions` 那条真路径
+        // (见 `tests/schema_lint_surface_test.rs`),注入式测试测不到它.
+        lint: None,
     };
     tx.send(result).expect("send 应成功");
     drop(tx); // 让 UI 端的 rx 能在 try_recv 时拿到 Ok(r)
