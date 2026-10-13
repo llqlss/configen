@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-10-13
+
 ### Removed
 
 - **File 菜单的 `Open` 项整条移除 —— 它的真实行为是改 output 路径**.
