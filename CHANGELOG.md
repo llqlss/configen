@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-10-13
+
 ### Changed
 
 - **依赖升到 egui / eframe / egui_extras 0.36.2、toml 1.1.8、toml_edit 0.25.17、dirs 7 等**.
