@@ -484,6 +484,31 @@ impl ConfigApp {
         //
         // **控件填充不在这里**,理由见那个模块的模块文档 —— 简单说:3:1 是文字的门槛,
         // 拿它卡 checkbox 的方框色,浅色主题下会得到一排像被禁用的深灰方块.
+        // 主题偏好必须**先**钉住,再写 visuals —— `set_visuals` 写的是 `ctx.theme()`
+        // 解析出来的那个槽,而 `ctx.theme()` 就读这里设的值.
+        //
+        // 为什么不跟随系统,有三层理由:
+        //
+        // 1. 这是本仓库自己的规矩.`docs/style-guide.md` §10.4 写着 configen 不使用
+        //    `ThemePreference::System`,切换必须显式 —— 主题由 schema 的 `dark_theme`
+        //    一处决定.此前代码里从没设过这个字段,它一直停在 egui 的默认值 `System` 上,
+        //    文档说的和代码做的是两回事.
+        //
+        // 2. 跟随系统有个看得见的后果:系统切一次深浅色,egui 就换到另一个槽,而那个槽里
+        //    只有 `apply_readable_visuals` 刷过的 **egui 默认**配色.用户看到界面自己变了样,
+        //    schema 里的 `dark_theme` 却纹丝没动.下面 `all_styles_mut` 之所以要把两个槽
+        //    都刷一遍,根子也在这里.
+        //
+        // 3. egui 0.36 起这里还多接了一层:默认开启的 `Options::sync_window_theme` 按
+        //    `theme_preference` 给原生窗口发 `ViewportCommand::SetTheme`(emilk/egui#8299).
+        //    钉住之后 macOS 的标题栏也跟着 schema 的主题走,不再跟着系统走.
+        ctx.options_mut(|o| {
+            o.theme_preference = if self.dark_theme {
+                egui::ThemePreference::Dark
+            } else {
+                egui::ThemePreference::Light
+            };
+        });
         let mut visuals = if self.dark_theme {
             egui::Visuals::dark()
         } else {
@@ -491,10 +516,10 @@ impl ConfigApp {
         };
         crate::schema::apply_readable_visuals(&mut visuals);
         ctx.set_visuals(visuals);
-        // `set_visuals` 只写**当前**那一个主题槽(egui 0.35:`style_mut_of(ctx.theme(), …)`,
-        // 而 `ctx.theme()` 默认跟着系统走).用户中途切换系统深浅色时,egui 会换用另一个槽 ——
-        // 那个槽里还是 egui 默认的值,刚修好的问题会从后门回来.这里把两个槽都刷一遍:
-        // `all_styles_mut` 逐个递进各自的 `visuals`,所以每个槽都按**它自己的**面板底色算.
+        // `set_visuals` 只写**当前**那一个主题槽(`style_mut_of(ctx.theme(), …)`).
+        // 上面钉住了偏好,`ctx.theme()` 从此不会跟着系统跑;但另一个槽仍可能被别处读到
+        // (比如取 `style_of(Theme::Light)` 做对比),所以两个槽都刷一遍:
+        // `all_styles_mut` 逐个递进各自的 `visuals`,每个槽都按**它自己的**面板底色算.
         ctx.all_styles_mut(|style| crate::schema::apply_readable_visuals(&mut style.visuals));
         // motion.transition_ms → egui `Style::animation_time`.这是 configen 里唯一
         // 一个「工作区级、且必须写进 ctx 全局 style」的 motion 槽位 —— egui 只在四处
@@ -632,6 +657,64 @@ mod tests {
                 "浅色主题:次级文字 {weak:?} 对面板只有 {ratio:.2}:1"
             );
         }
+    }
+
+    /// **schema 的主题不能被系统深浅色顶掉**.
+    ///
+    /// `docs/style-guide.md` §10.4 写着「configen **当前未使用** `ThemePreference::System`,
+    /// 切换必须显式」—— 但那是**意图**:代码里从没设过 `theme_preference`,它一直停在
+    /// egui 的默认值 `System` 上.于是 `ctx.theme()` 跟着系统走,而 `set_visuals` 只写
+    /// **当前**那个槽(`style_mut_of(ctx.theme(), …)`).
+    ///
+    /// 后果是:系统切一次深浅色,egui 就换去另一个槽,那边只有 `apply_readable_visuals`
+    /// 刷过的 **egui 默认**配色 —— 用户看到界面自己变了样,而 schema 里的 `dark_theme`
+    /// 纹丝没动.上面的 `apply_theme_installs_a_readable_secondary_text_color` 为什么
+    /// 要把两个槽都刷一遍,根子也在这里.
+    ///
+    /// 断言取 `ctx.theme()` 而不是 `style_of(..)`:前者是「接下来用哪个槽」的唯一判据,
+    /// 也是 0.36 里 `sync_window_theme` 拿去同步原生窗口标题栏的同一个值.
+    #[test]
+    fn schema_theme_is_not_overridden_by_the_system_theme() {
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        app.dark_theme = false;
+        app.theme_applied = false;
+
+        // 首帧系统是浅色 —— 真实启动就是这个次序:winit 先把 `system_theme` 交进来,
+        // `ui()` 里才轮到 `apply_theme`.
+        let input = |t: egui::Theme| egui::RawInput {
+            system_theme: Some(t),
+            ..Default::default()
+        };
+        let _ = ctx.run_ui_headless(input(egui::Theme::Light), |_| {});
+        app.apply_theme(&ctx);
+        assert_eq!(ctx.theme(), egui::Theme::Light);
+
+        // 系统切到深色.schema 没动,界面必须纹丝不动.
+        let out = ctx.run_ui_headless(input(egui::Theme::Dark), |_| {});
+        assert_eq!(
+            ctx.theme(),
+            egui::Theme::Light,
+            "系统换了深浅色,schema 的 dark_theme = false 应当纹丝不动"
+        );
+
+        // 「标题栏也跟着走」这半句得单独钉:0.36 默认开了 `Options::sync_window_theme`,
+        // 它按 `theme_preference` 给原生窗口发 `SetTheme`(emilk/egui#8299).只断言
+        // `ctx.theme()` 的话,把 `sync_window_theme` 关掉也照样绿 —— 而用户看见的恰恰
+        // 是标题栏,不是 `ctx.theme()`.
+        let sent: Vec<egui::SystemTheme> = out
+            .viewport_output
+            .values()
+            .flat_map(|v| v.commands.iter())
+            .filter_map(|c| match c {
+                egui::ViewportCommand::SetTheme(t) => Some(*t),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            matches!(sent.last(), Some(egui::SystemTheme::Light)),
+            "窗口标题栏该收到 SetTheme(Light),实收 {sent:?}"
+        );
     }
 
     /// `motion.transition_ms` 必须真的落到 `Style::animation_time` 上.

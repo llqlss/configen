@@ -48,6 +48,26 @@
 
 ### Fixed
 
+- **主题不再跟随系统外观,窗口标题栏也跟着 `theme` 走了**.
+
+  `docs/style-guide.md` §10.4 一直写着「configen **当前未使用** `ThemePreference::System`,
+  切换必须显式」—— 但那是**意图**:代码里从没设过 `Options::theme_preference`,它一直停在
+  egui 的默认值 `System` 上.后果是可见的:egui 的 `set_visuals` 只写**当前**那个主题槽
+  (`style_mut_of(ctx.theme(), …)`),而 `ctx.theme()` 在 `System` 档下跟着系统跑 ——
+  系统切一次深浅色,egui 就换去另一个槽,那个槽里只有 egui 的默认配色.用户看到界面
+  **自己变了样**,而 schema 里的 `theme` 纹丝没动.
+
+  `apply_theme` 现在每次把 `theme_preference` 显式设成 `theme` 对应的那一档(且必须写在
+  `set_visuals` **之前** —— 后者写哪个槽由它决定).
+
+  顺带接上 egui 0.36 的新能力:默认开启的 `Options::sync_window_theme` 按
+  `theme_preference` 给原生窗口发 `ViewportCommand::SetTheme`(emilk/egui#8299).
+  于是 macOS 的标题栏也跟着 schema 的主题走.实测对照:同一个 `theme: "dark"` 的 schema,
+  在浅色的 macOS 上,改动前标题栏是浅色(跟系统)、改动后是深色(跟 schema).
+
+  回归守卫 `src/app/mod.rs::schema_theme_is_not_overridden_by_the_system_theme`:既断言
+  `ctx.theme()` 不被 `system_theme` 顶掉,也断言窗口真的收到 `SetTheme`.
+
 - **`Cargo.toml` 里 `toml` / `toml_edit` 的版本约束去掉 `+spec-1.1.0`**.
 
   `+` 之后是 semver 的**构建元数据**,按规范不参与版本比较,`cargo` 解析时直接丢弃,
