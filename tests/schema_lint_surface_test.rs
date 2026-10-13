@@ -171,3 +171,62 @@ fn a_second_reload_replaces_the_stored_report() {
         "拼写改对了,旧报告却还在:{second:?}"
     );
 }
+
+/// 启动 / 懒加载 tab 那条**同步**路径也要留下报告.
+///
+/// 它走 `from_manifest_entry`(manifest 里每个 tab 的入口),不是热重载那条线程.
+/// 后果很实际:manifest 模式下打开一个 tab,指示器得当场就是对的,而不是等
+/// 5s 后的某次 mtime 轮询才补上.
+#[test]
+fn loading_a_manifest_entry_stores_a_lint_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.toml");
+    std::fs::write(&path, TYPO_SCHEMA).unwrap();
+
+    let entry = configen::schema::ManifestEntry {
+        id: "a".to_string(),
+        name: "A".to_string(),
+        path,
+    };
+    let (session, _warn) = configen::app::SchemaSession::from_manifest_entry(&entry, None);
+
+    let lint = session.lint.as_ref().expect("加载后该有报告");
+    assert!(
+        lint.errors.iter().any(|e| e.contains("lable")),
+        "拼错的 `lable` 没被带回来:{:?}",
+        lint.errors
+    );
+}
+
+/// 手点 `File → 重载 schema`(同步路径)时报告也要跟着换代.
+///
+/// 这条与 [`a_second_reload_replaces_the_stored_report`] 是**两条不同的实现**
+/// (一个走 `reload_schema_from_disk`,一个走后台线程),各测各的 —— 只测一条的话
+/// 另一条漏接线不会有人发现.
+#[test]
+fn manual_reload_replaces_the_stored_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.toml");
+    std::fs::write(&path, TYPO_SCHEMA).unwrap();
+
+    let entry = configen::schema::ManifestEntry {
+        id: "a".to_string(),
+        name: "A".to_string(),
+        path: path.clone(),
+    };
+    let (mut session, _warn) = configen::app::SchemaSession::from_manifest_entry(&entry, None);
+    assert!(
+        session
+            .lint
+            .as_ref()
+            .is_some_and(|l| l.errors.iter().any(|e| e.contains("lable"))),
+        "起点该是脏的:{:?}",
+        session.lint
+    );
+
+    std::fs::write(&path, CLEAN_SCHEMA).unwrap();
+    session.reload_schema_from_disk().expect("重载该成功");
+
+    let lint = session.lint.as_ref().expect("重载后该有报告");
+    assert!(lint.errors.is_empty(), "拼写改对了,旧报告却还在:{lint:?}");
+}
