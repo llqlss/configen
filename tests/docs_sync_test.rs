@@ -946,3 +946,74 @@ fn schema_top_level_field_table_is_complete() {
         "顶层字段表列了这些键,但 `ConfigSchema` 不读它们:{unknown:?} —— 写上去也不生效"
     );
 }
+
+/// `docs/architecture.md` 的模块表必须提到 `src/` 下的每个源文件.
+///
+/// 这张表是二次开发者找"改 X 该看哪个文件"的第一站,而它自称"模块路径与 `src/`
+/// 实际目录保持一致" —— 其实早就不一致了:`src/cli.rs`、`src/app/` 的一半、
+/// `src/io/` 的三个子模块、`src/schema/config_item/` 全都没进表.表里没写的模块,
+/// 照文档读的人不会知道它存在,改到那块时只能靠 grep 反推 —— 而架构文档本该
+/// 省掉这一步.
+///
+/// 覆盖判据留了两档:可以逐个列文件(`src/app/form.rs`),也可以只写目录
+/// (`src/app/`)表示"这一层不再细分".目录档**要求以 `/` 结尾** —— 否则
+/// `src/io.rs` 会顺手把整个 `src/io/` 目录也算成"覆盖过了",而那是两回事.
+#[test]
+fn architecture_module_table_covers_every_source_file() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    rust_files(&root.join("src"), &mut files);
+    assert!(
+        !files.is_empty(),
+        "src/ 下一个 .rs 都没扫到,这条守卫已经失效"
+    );
+
+    let doc = include_str!("../docs/architecture.md");
+    // 只认**模块表第一列**里的键名.扫全篇的反引号片段会踩到正文里那句
+    // 「模块路径与 `src/` 实际目录保持一致」——`src/` 一进来,`starts_with("src/")`
+    // 就对所有文件成立,守卫当场变成永真式(第一版就是这么写的,测试直接绿了).
+    let covered: Vec<String> = doc
+        .lines()
+        .filter_map(first_cell_key)
+        .filter(|k| k.starts_with("src/"))
+        .collect();
+    assert!(
+        covered.len() > 10,
+        "architecture.md 的模块表里扫不到 `src/...` 路径 —— 排版变了,这条守卫已经失效"
+    );
+
+    let mut missing: Vec<String> = Vec::new();
+    for f in &files {
+        let Ok(rel) = f.strip_prefix(root) else {
+            continue;
+        };
+        let rel = rel.display().to_string();
+        let hit = covered.iter().any(|c| match c.strip_suffix('/') {
+            Some(dir) => rel.starts_with(&format!("{dir}/")),
+            None => *c == rel,
+        });
+        if !hit {
+            missing.push(rel);
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "architecture.md 的模块表没提到这些源文件:\n  {}\n\
+         它们在 `src/` 里真实存在,而文档里半个字都没有 —— 要么补进表,要么按目录粗粒度写 `src/xxx/`",
+        missing.join("\n  ")
+    );
+}
+
+fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            rust_files(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
+}
