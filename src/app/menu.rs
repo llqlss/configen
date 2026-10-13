@@ -28,19 +28,7 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
         // 由 schema 声明的东西来说是个说不清含义的动作(选中的是新的写盘目标?
         // 还是换一份配置读?).现在 output 路径只在启动期从 `output.path` /
         // `--output` 读一次,要改就改 schema —— 那是它唯一的声明处.
-        ui.menu_button("File", |ui| {
-            if has_file_source && ui.button("重载 schema").clicked() {
-                app.reload_active_schema();
-                ui.close();
-            }
-            ui.separator();
-            // 与「重载 schema」放一起:两条都是"把当前这份文件交给程序看一眼"——
-            // 一条看它能不能解析,一条看它有没有会让运行时静默改掉/丢掉的东西.
-            if ui.button("检查 schema…").clicked() {
-                super::modals::open_lint_window(app);
-                ui.close();
-            }
-        });
+        ui.menu_button("File", |ui| file_menu_contents(app, ui, has_file_source));
         ui.menu_button("Edit", |ui| {
             if manual_mode {
                 let apply_label = if manual_pending {
@@ -108,6 +96,34 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
         });
         ui.menu_button("View", |ui| view_menu_contents(app, ui));
     });
+}
+
+/// File 子菜单的内容.
+///
+/// 与 [`view_menu_contents`] 同款理由从 `menu_button` 的闭包里抽出来:菜单内容要点击
+/// 才展开,而点击注入在这台机器上被辅助功能权限挡住(macOS),内联在闭包里等于这部分
+/// 没有任何无头验证的手段.分隔线尤其如此 —— 它不产生任何 `Shape::Text`,
+/// [`crate::app::test_support::rendered_texts`] 对它是完全无感的.
+///
+/// `has_file_source` 由调用方传进来(而不是在这里现查 session):它决定的是
+/// **菜单顶上要不要先画一行**,而这件事有两个必须同时发生的后果 —— 少一项、
+/// 少一条分隔线.以前写成 `if has_file_source && button(...)` 再接一条无条件的
+/// `ui.separator()`:菜单里还有 `Open` 时那条线上面总归有东西,`Open` 移除之后,
+/// 内置 schema(找不到 schema 文件时的首次启动)就成了"菜单顶上孤零零一条横线".
+fn file_menu_contents(app: &mut ConfigApp, ui: &mut egui::Ui, has_file_source: bool) {
+    if has_file_source {
+        if ui.button("重载 schema").clicked() {
+            app.reload_active_schema();
+            ui.close();
+        }
+        ui.separator();
+    }
+    // 与「重载 schema」放一起:两条都是"把当前这份文件交给程序看一眼"——
+    // 一条看它能不能解析,一条看它有没有会让运行时静默改掉/丢掉的东西.
+    if ui.button("检查 schema…").clicked() {
+        super::modals::open_lint_window(app);
+        ui.close();
+    }
 }
 
 /// View 子菜单的内容.
@@ -187,7 +203,57 @@ fn zoom_menu_buttons(ui: &mut egui::Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::test_support::rendered_texts;
+    use crate::app::test_support::{count_hlines, rendered_texts};
+
+    /// 渲染一次 File 子菜单,返回画出来的东西.
+    fn render_file_menu(app: &mut ConfigApp, has_file_source: bool) -> egui::FullOutput {
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            file_menu_contents(app, ui, has_file_source);
+        })
+    }
+
+    /// File 子菜单:两项画得出来,而且**分隔线的条数跟着上面那一项走**.
+    ///
+    /// 只断言文字是不够的 —— 分隔线不产生任何 `Shape::Text`,文字全对而菜单顶上多一条
+    /// 孤零零的横线,`rendered_texts` 一个字都不会说.`Open` 移除之后那正是真实发生过的
+    /// 样子:内置 schema(找不到 schema 文件时的首次启动)没有「重载 schema」,
+    /// 而无条件的 `ui.separator()` 照画.
+    #[test]
+    fn file_menu_separator_follows_the_reload_item() {
+        let mut app = ConfigApp::new_for_test();
+
+        // File 来源:两项都在,线在「重载 schema」下面.
+        let out = render_file_menu(&mut app, true);
+        let joined = rendered_texts(&out.shapes).join("\n");
+        assert!(
+            joined.contains("重载 schema"),
+            "少了「重载 schema」:\n{joined}"
+        );
+        assert!(
+            joined.contains("检查 schema…"),
+            "少了「检查 schema…」:\n{joined}"
+        );
+        assert_eq!(
+            count_hlines(&out.shapes),
+            1,
+            "有「重载 schema」→ 正好一条分隔线:\n{joined}"
+        );
+
+        // 内置 schema:没有「重载 schema」,也就不能留下一条线挂在菜单顶上.
+        let out = render_file_menu(&mut app, false);
+        let joined = rendered_texts(&out.shapes).join("\n");
+        assert!(
+            !joined.contains("重载 schema"),
+            "内置 schema 没有源文件可重载:\n{joined}"
+        );
+        assert!(joined.contains("检查 schema…"), "哪一项都不该少:\n{joined}");
+        assert_eq!(
+            count_hlines(&out.shapes),
+            0,
+            "没有「重载 schema」→ 顶上不能挂一条孤零零的分隔线:\n{joined}"
+        );
+    }
 
     /// View 子菜单里那几项**真的画出来了**.
     ///

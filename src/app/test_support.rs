@@ -135,3 +135,27 @@ pub(crate) fn window_height_of(rect: Option<egui::Rect>, what: &str) -> f32 {
     rect.unwrap_or_else(|| panic!("屏幕正中探不到{what}的窗口 —— 它是不是不再居中锚定了?"))
         .height()
 }
+
+/// 一次渲染里画了几条**横线**(两端 y 相同的 `Shape::LineSegment`).
+///
+/// `ui.separator()` 画的就是这个,而且它不产生任何 `Shape::Text` ——
+/// [`rendered_texts`] 对它是完全无感的.菜单里多一条 / 少一条分隔线,只看文字的断言
+/// 一个字都不会说,而"菜单顶上挂一条孤零零的横线"正是这么漏出去的.
+///
+/// 递归方式必须与 [`rendered_texts`] 一致,理由见文件头.
+pub(crate) fn count_hlines(shapes: &[egui::epaint::ClippedShape]) -> usize {
+    fn collect(shape: &egui::Shape, n: &mut usize) {
+        match shape {
+            egui::Shape::LineSegment { points, .. } => {
+                if (points[0].y - points[1].y).abs() < f32::EPSILON {
+                    *n += 1;
+                }
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, n)),
+            _ => {}
+        }
+    }
+    let mut n = 0;
+    shapes.iter().for_each(|c| collect(&c.shape, &mut n));
+    n
+}
