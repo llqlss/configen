@@ -703,12 +703,21 @@ pub fn unknown_item_and_group_keys(
 
     let item_keys = config_item_keys();
     let group_keys = config_group_keys();
+    // group 上写 item 专属字段由 `find_group_field_misuse` 单独报,消息会说清
+    // "这些字段只对 ConfigItem 生效,请移到 items[] 内".那类键在 `group_keys` 里
+    // 当然找不到,但对作者说"没有这个字段名"是**错的** —— 字段名是对的,只是位置不对.
+    // 两边都报会让同一条错出现两次,其中一条还把人往错方向带;而它现在报 error,
+    // 一条指错方向的 error 足以让人改错地方.所以这一层让位给更有用的那条诊断.
+    let misplaced_item_fields = group_misuse_fields();
+    // 取引用再进 `move` 闭包:引用是 Copy,而 `HashSet` 不是 —— 直接 `move`
+    // 会被第一个 `flat_map` 迭代吞掉.
+    let misplaced = &misplaced_item_fields;
     scopes
         .into_iter()
         .flat_map(|(at, keys, is_item)| {
             let known = if is_item { &item_keys } else { &group_keys };
             keys.into_iter()
-                .filter(|k| !known.contains(k))
+                .filter(move |k| !known.contains(k) && (is_item || !misplaced.contains(k)))
                 .map(move |k| (at.clone(), k))
         })
         .collect()
