@@ -494,7 +494,7 @@ fn adr_numbers_are_contiguous_and_indexed() {
 /// "现在",历史段落没人翻.
 ///
 /// 只查本地相对路径:`http(s)://` / `mailto:` / 纯 `#锚点` 一律跳过(前者要联网,
-/// 后者是同一文档内的跳转,归别的地方管).
+/// 后者是同一文档内的跳转,归 `local_doc_anchors_resolve` 管).
 #[test]
 fn local_doc_links_resolve() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -535,7 +535,8 @@ fn local_doc_links_resolve() {
                 {
                     continue;
                 }
-                // `foo.md#bar` 只看 `foo.md`;链接文字里可能带空格,取到空格为止.
+                // `foo.md#bar` 只看 `foo.md`(锚点那截归 `local_doc_anchors_resolve`);
+                // 链接文字里可能带空格,取到空格为止.
                 let file = target.split('#').next().unwrap_or(target).trim();
                 if !file.is_empty() && !base.join(file).exists() {
                     problems.push(format!("{shown}:{} -> {target}", i + 1));
@@ -641,4 +642,234 @@ fn config_item_key_count_in_user_docs_matches_the_code() {
         checked > 0,
         "一处都没扫到 —— 这句话被删了或者改了说法,守卫已失效"
     );
+}
+
+/// 文档内部锚点必须真的落在某个标题上.
+///
+/// `local_doc_links_resolve` 只看链接的文件部分(`foo.md#bar` 里的 `foo.md`),
+/// 锚点那截当初被显式跳过,注释写着「归别的地方管」—— 那个地方一直没建起来.
+/// 于是章节标题一改名,留在目录里 / 正文里的旧锚点没有任何机制会报出来:
+/// 点进去停在文档顶部,读者以为是自己点歪了.实际查出 8 处 —— `style-guide.md`
+/// 的 §16 / §17 / §19 / §26 / §27 / §28 目录链接(标题里带 `/`,slug 中间是两个
+/// 横线,写链接时按一个横线抄的),以及 `CHANGELOG.md` 里两处指向 README `#post_save`
+/// 的链接(现在叫 `#-post_save`,标题里带反引号).
+///
+/// slug 规则照 GitHub 渲染器:`toLowerCase()` 之后**丢弃**全部标点 / 符号 / 分隔符,
+/// 空格换成 `-`,`-` 与 `_` 原样保留,其余字母数字原样.注意是"丢弃"不是"替换"——
+/// 标题 `16. 字段装饰(\`description\` / \`prefix\`)` 里的 ` / ` 会留下两个空格,
+/// 于是 slug 中间是两个横线,而不是一个.
+#[test]
+fn local_doc_anchors_resolve() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut paths: Vec<std::path::PathBuf> =
+        vec![root.join("README.md"), root.join("CHANGELOG.md")];
+    markdown_files(&root.join("docs"), &mut paths);
+
+    // 每个文件只读一次:围栏代码块抹掉(行号保持不变)后,既用来收标题,
+    // 也用来扫链接 —— 代码块里的 `# 注释` 不是标题,里面的 `](#x)` 也不是链接.
+    let masked: Vec<(std::path::PathBuf, String)> = paths
+        .iter()
+        .filter_map(|p| {
+            let text = std::fs::read_to_string(p).ok()?;
+            Some((p.clone(), mask_fenced_blocks(&text)))
+        })
+        .collect();
+
+    // 锚点表按**规范化后的真实路径**存:`docs/index.md` 里写的是 `../README.md`,
+    // 直接拿 `base.join(file)` 去查会因为中间多个 `..` 而查不到,变成静默跳过.
+    let mut anchors: std::collections::HashMap<std::path::PathBuf, Vec<String>> =
+        std::collections::HashMap::new();
+    for (path, text) in &masked {
+        if let Ok(key) = std::fs::canonicalize(path) {
+            anchors.insert(key, heading_anchors(text));
+        }
+    }
+
+    let mut problems: Vec<String> = Vec::new();
+    for (path, text) in &masked {
+        let base = path.parent().unwrap_or(root);
+        let shown = path
+            .strip_prefix(root)
+            .unwrap_or(path)
+            .display()
+            .to_string();
+        for (i, line) in text.lines().enumerate() {
+            let line = mask_code_spans(line);
+            let line = line.as_str();
+            let mut idx = 0;
+            while let Some(rel) = line[idx..].find("](") {
+                let start = idx + rel + 2;
+                let Some(end) = line[start..].find(')') else {
+                    break;
+                };
+                let target = &line[start..start + end];
+                idx = start + end;
+                if target.starts_with("http") || target.starts_with("mailto:") {
+                    continue;
+                }
+                let Some((file, anchor)) = target.split_once('#') else {
+                    continue; // 没锚点的链接归 `local_doc_links_resolve` 管
+                };
+                let anchor = anchor.trim();
+                if anchor.is_empty() {
+                    continue;
+                }
+                let target_path = if file.trim().is_empty() {
+                    path.clone()
+                } else {
+                    base.join(file.trim())
+                };
+                let Ok(key) = std::fs::canonicalize(&target_path) else {
+                    continue; // 文件本身指不到,归 `local_doc_links_resolve` 报
+                };
+                let Some(list) = anchors.get(&key) else {
+                    continue; // 非 markdown 目标(如 `VERSION`)没有锚点概念
+                };
+                if !list.iter().any(|a| a == anchor) {
+                    problems.push(format!("{shown}:{} -> {target}", i + 1));
+                }
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "文档里有指不到标题的锚点:\n  {}",
+        problems.join("\n  ")
+    );
+    assert!(masked.len() > 5, "扫到的文档太少,这条守卫可能已经失效");
+}
+
+/// §18「完整字段参考表」必须真的完整 —— `ConfigItem` 会读的每个键都要在表里.
+///
+/// 表名写着"完整",实测却漏了 17 个:`min` / `max` / `step` / `placeholder` /
+/// `pattern` / `show_when` / `number_widget` / `bool_widget` / `choices_style` /
+/// `format` / `secret` / `monospace` / `alpha` / `path_kind` / `path_filter` /
+/// `multiline_label` / `disabled_tooltip`.它们各自在 §19 / §22 / §32 / §33 /
+/// §34 / §39 有专章,所以写这些字段的人找得到说明 —— 但顾名思义来这张表查
+/// "到底有哪些字段"的人看不到它们,会以为 `min` 之类不存在.
+///
+/// 判据与 §2.6 preset 表同源:**键名从 `config_item_keys()` 现取**,不在这里
+/// 抄第二份清单.反方向也查:表里多出来的键必须是 group 自己的字段 —— 这张表
+/// 把组的字段一并列了,`collapsible` / `default_open` / `items` 来自
+/// `config_group_keys()`,写错名字(比如把 `default_open` 写成 `default-open`)
+/// 一样要报出来.
+///
+/// 体例上由此得到一条硬要求:**一个字段占一行**.把 `min` / `max` 合并成
+/// `| **`min`** / **`max`** |` 这种写法,单元格里只有一个键名是"第一列的字段名",
+/// 另一个会被判成漏写 —— 参考表本来就该一行一个,想合并时请改写成两行,
+/// 而不是给这条守卫开后门去扫单元格里的每个代码段(那样说明文字里的
+/// `string` / `path` 之类也会被当成字段名).
+#[test]
+fn complete_field_reference_lists_every_config_item_key() {
+    let table = STYLE_GUIDE
+        .split("## 18. 完整字段参考表")
+        .nth(1)
+        .expect("§18 标题改名了,这条守卫已经失效")
+        .split("\n## ")
+        .next()
+        .unwrap_or_default();
+
+    // 取每行**第一个单元格**里的第一个行内代码段.不能简单地 `strip_prefix("| `")`:
+    // 表里把"本次新增"的字段写成 `| **`show_when`**(v0.0.13 新增) |`,开头是 `| **`,
+    // 按前缀筛会把这些行整行漏掉 —— 于是守卫报的"缺字段"里混进四个明明写着的东西.
+    let cell_key = |line: &str| -> Option<String> {
+        let cell = line.strip_prefix("| ")?.split('|').next()?;
+        let start = cell.find('`')? + 1;
+        let end = cell[start..].find('`')? + start;
+        Some(cell[start..end].to_owned())
+    };
+    let documented: Vec<String> = table.lines().filter_map(cell_key).collect();
+    assert!(
+        !documented.is_empty(),
+        "§18 一张表都没扫到 —— 表格排版变了,这条守卫已经失效"
+    );
+
+    let item_keys = configen::schema::config_item_keys();
+    let group_keys = configen::schema::config_group_keys();
+
+    let missing: Vec<&str> = item_keys
+        .iter()
+        .map(String::as_str)
+        .filter(|k| !documented.iter().any(|d| d == k))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "§18 标题写着「完整字段参考表」,却少了这些 `ConfigItem` 键:{missing:?} —— \
+         照着这张表读的人会以为它们不存在"
+    );
+
+    let unknown: Vec<&str> = documented
+        .iter()
+        .map(String::as_str)
+        .filter(|k| !item_keys.contains(*k) && !group_keys.contains(*k))
+        .collect();
+    assert!(
+        unknown.is_empty(),
+        "§18 列了这些键,但 `ConfigItem` 和 `ConfigGroup` 都不读它们:{unknown:?} —— \
+         照抄的人写上去也不生效"
+    );
+}
+
+/// 一份 markdown 里所有 ATX 标题的锚点,按 GitHub 规则算;同名标题追加 `-1` / `-2`.
+fn heading_anchors(text: &str) -> Vec<String> {
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix('#') else {
+            continue;
+        };
+        let rest = rest.trim_start_matches('#');
+        // `#` 后面必须跟空格才是标题:`#foo` 是文字,`# foo` 才是.
+        let Some(title) = rest.strip_prefix(' ') else {
+            continue;
+        };
+        let base = github_slug(title);
+        let n = counts.entry(base.clone()).or_insert(0);
+        out.push(if *n == 0 { base } else { format!("{base}-{n}") });
+        *n += 1;
+    }
+    out
+}
+
+/// GitHub 渲染器的标题 slug:转小写,丢弃标点 / 符号 / 分隔符,空格转 `-`.
+fn github_slug(heading: &str) -> String {
+    let mut out = String::new();
+    for c in heading.trim().chars() {
+        if c == ' ' {
+            out.push('-');
+        } else if c == '-' || c == '_' {
+            out.push(c);
+        } else if c.is_alphanumeric() {
+            // 中文等非 ASCII 大写字母也会在这里被正确转小写.
+            out.extend(c.to_lowercase());
+        }
+    }
+    out
+}
+
+/// 抹掉围栏代码块(` ``` ` / `~~~` 包裹)里的内容,长度与行号保持不变.
+///
+/// 与 `mask_code_spans` 同一个道理,只是粒度从行内升到整块:代码块里的 `# 注释`
+/// 渲染出来不是标题,里面的 `](#x)` 也不是链接,守卫得跟渲染结果一致.
+fn mask_fenced_blocks(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut open: Option<char> = None;
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        let fence = trimmed.chars().next().filter(|c| *c == '`' || *c == '~');
+        let is_fence = fence.is_some_and(|c| trimmed.chars().take_while(|x| *x == c).count() >= 3);
+        let masked = if is_fence {
+            open = if open.is_some() { None } else { fence };
+            true
+        } else {
+            open.is_some()
+        };
+        if masked {
+            out.push_str(&" ".repeat(line.len()));
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
 }
