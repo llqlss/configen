@@ -33,6 +33,19 @@
     同名的话 trait 里这份永远不会被调用),不叫 `run_frame` 是因为 `tests/ui_test.rs`
     与 `src/app/form.rs` 里已经有同名的本地助手.缘由写在模块文档里.
 
+### Added
+
+- **回归测试:`focused_drag_value_lets_an_external_change_through`**(`tests/ui_test.rs`).
+
+  钉住 egui 0.36 对 `DragValue` 的一处修复(emilk/egui#8403).0.35 及更早,编辑态的数字框
+  只把用户敲的**文本**存进 `Memory::data`,下一帧读回这段文本照着画 —— 于是"外部改动"
+  被视觉上吞掉:state 已经是新值,屏幕上还是旧值,用户接着敲一个字,那个陈旧值就提交回去了.
+
+  这条链路在本工程真实存在:output 反向 watch 把磁盘上的外部改动写回 `AppState`,而那一刻
+  用户完全可能正开着某个数字字段在改.0.36 把 `String` 换成 `EditState { text, value }`,
+  发现 `value` 已被别处改过就丢弃文本.断言取**画出来的文字**而不是 `state` —— state 那一侧
+  本来就会变,比它永远是绿的.
+
 ### Fixed
 
 - **`Cargo.toml` 里 `toml` / `toml_edit` 的版本约束去掉 `+spec-1.1.0`**.

@@ -3652,6 +3652,78 @@ fn integer_slider_shows_a_whole_number() {
     );
 }
 
+/// **聚焦中的数字框不能让外部改动顶回去** —— 钉的是 egui 0.36 的修复(emilk/egui#8403).
+///
+/// 场景在本工程真实存在:output 反向 watch 把磁盘上的外部改动写回 `AppState`,而那一刻
+/// 用户完全可能正开着某个数字字段在改.
+///
+/// 0.35 及更早,[`egui::DragValue`] 在编辑态只把用户敲的**文本**存进 `Memory::data`;
+/// 下一帧读回这段文本照着画,于是界面上显示的是旧值 —— 外部改动被**视觉上吞掉**,
+/// 用户接着敲一个字,那个陈旧值就提交回 state 了.
+///
+/// 0.36 换成 `EditState { text, value }`:记下"这段文本是对应哪个值打的",一旦发现
+/// `value` 已被别处改过就丢弃这段文本.上游注释写得很直白 —— "or we would revert
+/// that change".
+///
+/// 断言取**画出来的文字**而不是 `state`:state 本来就会被外部改动改掉,比那一侧永远是绿的;
+/// 真正会骗人的是屏幕 —— 它显示 1234 而 state 是 42.
+#[test]
+fn focused_drag_value_lets_an_external_change_through() {
+    let item = ConfigItem::new("count", "数量", ConfigType::Integer, json!(1234));
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+
+    // 先画一帧把数字框的位置量出来.不先量就点,坐标猜错会**没命中而全绿**:
+    // 没命中就没有聚焦,而不聚焦时外部改动本来就进得来,这条测试会变成一句空话.
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let at = text_rects(&out, "1234")
+        .first()
+        .expect("没画出数字框里的 1234")
+        .center();
+
+    // 点一下进编辑态(DragValue 的 `response.clicked()` 分支就干这个).
+    let click = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let out = run_frame(
+        &ctx,
+        &mut state,
+        &mut stack,
+        &item,
+        egui::RawInput {
+            screen_rect: Some(screen()),
+            events: vec![egui::Event::PointerMoved(at), click(true), click(false)],
+            ..Default::default()
+        },
+    );
+    assert!(
+        ctx.text_edit_focused(),
+        "这一下没把数字框点进编辑态,后面的断言就不成立了"
+    );
+    assert!(
+        painted_texts(&out).iter().any(|t| t.contains("1234")),
+        "进编辑态之后数字框该显示原值"
+    );
+
+    // 外部改动进来了(等价于 output 反向 watch 写入 state).
+    state.set("count", json!(42));
+
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let texts = painted_texts(&out);
+    assert!(
+        texts.iter().any(|t| t.contains("42")),
+        "外部改动没显示出来,屏幕上还是旧值:{texts:?}"
+    );
+    assert!(
+        !texts.iter().any(|t| t.contains("1234")),
+        "聚焦中的数字框把外部改动顶回了旧值:{texts:?}"
+    );
+}
+
 /// 一帧里所有填充矩形的 rect(色条 / 边框这类非文字图形)。
 fn painted_rects(out: &egui::FullOutput) -> Vec<egui::Rect> {
     fn walk(shape: &egui::Shape, found: &mut Vec<egui::Rect>) {
