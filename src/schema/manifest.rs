@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -44,11 +44,34 @@ impl ManifestEntry {
     /// 基准目录就无从解析,只能留给调用方按 CWD 去碰运气.
     pub fn resolved_path(&self, base_dir: Option<&Path>) -> PathBuf {
         let expanded = crate::schema::expand_tilde(&self.path);
-        match base_dir {
+        let joined = match base_dir {
             Some(dir) if expanded.is_relative() => dir.join(expanded),
             _ => expanded,
-        }
+        };
+        drop_dot_components(&joined)
     }
+}
+
+/// 去掉路径里的 `.` 组件:`<ws>/./schema.json` → `<ws>/schema.json`.
+///
+/// 只做这一件事 —— **不化简 `..`,也不 `canonicalize`**:
+///
+/// - `..` 化简需要知道路径上有没有符号链接参与(`/a/link/../b` 未必等于 `/a/b`),
+///   猜错就把路径指到别处去了.
+/// - `canonicalize` 还要求文件存在,而且会把 `/tmp` 解析成 `/private/tmp` ——
+///   显示出来、复制进剪贴板的那个路径会跟用户在 Finder / 终端里输入的不一样.
+///
+/// `.` 则是无条件可以扔的,扔完语义一分不差.之所以非扔不可:`dir.join("./x.json")`
+/// 拼出来的 `<ws>/./x.json` 如今会被原样显示、原样复制进剪贴板 —— 粘进终端能用,
+/// 但看着像哪里写错了.
+fn drop_dot_components(path: &Path) -> PathBuf {
+    // 绝大多数路径里没有 `.`,别为它们白建一遍.
+    if !path.components().any(|c| c == Component::CurDir) {
+        return path.to_path_buf();
+    }
+    path.components()
+        .filter(|c| *c != Component::CurDir)
+        .collect()
 }
 
 /// 多 schema 注册表.

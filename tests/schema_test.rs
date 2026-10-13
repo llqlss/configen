@@ -384,9 +384,30 @@ fn manifest_entry_resolved_path_joins_relative_against_base_dir() {
         path: PathBuf::from("./schema.example.json"),
     };
 
+    // 期望值里没有 `./`:`dir.join("./x.json")` 原本拼出的是 `/ws/./schema.example.json`,
+    // 而那个串如今会被原样显示、原样复制进剪贴板 —— 粘进终端能用,但看着像哪里写错了.
     assert_eq!(
         entry.resolved_path(Some(Path::new("/ws"))),
-        Path::new("/ws").join("./schema.example.json")
+        PathBuf::from("/ws/schema.example.json")
+    );
+}
+
+/// `..` 不能化简.
+///
+/// 化简要判断路径上有没有符号链接参与(`/a/link/../b` 未必等于 `/a/b`),猜错就把路径
+/// 指到别处去了.所以这里只扔 `.` —— 那个是无条件可以扔的.
+#[test]
+fn manifest_entry_resolved_path_keeps_dotdot() {
+    use std::path::{Path, PathBuf};
+    let entry = configen::schema::ManifestEntry {
+        id: "x".into(),
+        name: "x".into(),
+        path: PathBuf::from("../sibling/schema.json"),
+    };
+
+    assert_eq!(
+        entry.resolved_path(Some(Path::new("/ws/here"))),
+        PathBuf::from("/ws/here/../sibling/schema.json")
     );
 }
 
@@ -407,7 +428,7 @@ fn manifest_entry_resolved_path_keeps_absolute_untouched() {
 }
 
 #[test]
-fn manifest_entry_resolved_path_without_base_dir_leaves_relative_as_is() {
+fn manifest_entry_resolved_path_without_base_dir_stays_relative() {
     use std::path::PathBuf;
     let entry = configen::schema::ManifestEntry {
         id: "x".into(),
@@ -415,9 +436,10 @@ fn manifest_entry_resolved_path_without_base_dir_leaves_relative_as_is() {
         path: PathBuf::from("./schema.json"),
     };
 
-    // 没有基准目录就无从解析.这里刻意不假装能"猜"CWD —— 原样交出去,
-    // 由调用方决定怎么处理,总好过悄悄给出一个看起来像绝对路径的错路径.
-    assert_eq!(entry.resolved_path(None), PathBuf::from("./schema.json"));
+    // 没有基准目录就无从解析.这里刻意不假装能"猜"CWD —— 交出去的仍然是一条相对
+    // 路径,由调用方决定怎么处理,总好过悄悄给出一个看起来像绝对路径的错路径.
+    // (`.` 组件照样扔掉:`./schema.json` → `schema.json`,指的还是同一个文件.)
+    assert_eq!(entry.resolved_path(None), PathBuf::from("schema.json"));
 }
 
 #[test]
