@@ -135,6 +135,9 @@ impl ConfigApp {
         if let Some(s) = self.active_or_legacy_session_mut()
             && let Some(path) = s.open_output_dialog()
         {
+            // 有地方可写了 → 撤掉状态栏那条"改动不会写盘".此后新的改动会连同当前
+            // state 一起写出去,那条提示再说就是假的.
+            s.write_dropped_no_output = false;
             // 旧 output watcher 必须解注册 — watcher 内部按 canonical 路径去重,
             // 如果不解注册,旧路径上的外部修改会触发已经过期的 session,产生误报 toast.
             if let Some(old) = old_output {

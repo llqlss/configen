@@ -146,6 +146,19 @@ fn status_summary_for(s: &SchemaSession) -> (String, egui::Color32) {
             egui::Color32::from_rgb(220, 170, 50),
         );
     }
+    // auto 模式 + 没有 output 路径:改动**不会**落盘,而用户以为在自动保存.
+    // 用黄而不是灰 —— 它顶掉的正是下面那句 `○ not saved yet`,而那些改动作废了.
+    // 补救办法直接写在文案里,不必悬停才看得到:这一条的场景是"用户根本不知道
+    // 有东西需要补救",藏起来的指引等于没有.
+    //
+    // 与 `manual_pending` 互补:manual 模式走的是 `apply_now` 那条路
+    // (`flush_if_dirty` 对它早返回,根本不会走到置位点).
+    if s.write_dropped_no_output {
+        return (
+            "● 未设置 output,改动不会写盘 —— 用 File → Open 选一个".to_string(),
+            egui::Color32::from_rgb(220, 170, 50),
+        );
+    }
     if let Some(err) = &s.last_save_error {
         let time = s
             .last_save_at
@@ -302,6 +315,57 @@ mod tests {
         assert!(
             !shows(&texts, "schema:"),
             "干净的 schema 上不该有指示器:{texts:?}"
+        );
+    }
+
+    /// 改动没落盘这件事要**真的画在状态栏上**.
+    ///
+    /// 这是第 5 步唯一的出口:标志位置了却没人读,等于还是静默.
+    #[test]
+    fn a_dropped_write_without_an_output_path_says_so() {
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        app.sessions
+            .get_mut(&LEGACY_SCHEMA_ID.to_string())
+            .expect("默认 session 该在")
+            .write_dropped_no_output = true;
+
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            render_status_bar(&mut app, ui);
+        });
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            render_status_bar(&mut app, ui);
+        });
+        let texts = rendered_texts(&out.shapes);
+        assert!(
+            shows(&texts, "未设置 output"),
+            "改动没落盘,状态栏却什么都没说:{texts:?}"
+        );
+    }
+
+    /// 噪音闸门:没发生过这事的时候,那句话**一个字符都不许出现**.
+    ///
+    /// 与上一条配对 —— 单看这条的话,一个永远显示"未设置 output"的实现也是绿的.
+    #[test]
+    fn a_session_without_a_dropped_write_does_not_show_that_line() {
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            render_status_bar(&mut app, ui);
+        });
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            render_status_bar(&mut app, ui);
+        });
+        let texts = rendered_texts(&out.shapes);
+        assert!(
+            !shows(&texts, "未设置 output"),
+            "什么都没发生却在喊\"改动不会写盘\":{texts:?}"
+        );
+        // 顺带钉住它顶掉的那一格还在 —— 一句普通的"还没保存过"。
+        assert!(
+            shows(&texts, "not saved yet"),
+            "状态摘要整条都没画出来:{texts:?}"
         );
     }
 

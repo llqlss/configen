@@ -372,6 +372,7 @@ impl ConfigApp {
             last_write: Instant::now() - default_write_debounce(),
             last_save_at: None,
             last_save_error: None,
+            write_dropped_no_output: false,
             undo_stack: UndoStack::new(),
             schema_mtime: None,
             output_mtime: None,

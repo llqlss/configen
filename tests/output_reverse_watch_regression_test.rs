@@ -62,6 +62,7 @@ fn build_app_with_output_session(
         last_write: Instant::now(),
         last_save_at: None,
         last_save_error: None,
+        write_dropped_no_output: false,
         undo_stack: configen::state::UndoStack::new(),
         schema_mtime: Some(std::time::SystemTime::now()),
         output_mtime: Some(std::time::SystemTime::now()),

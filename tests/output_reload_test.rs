@@ -70,6 +70,7 @@ fn session_with_schema_and_output(
         last_write: Instant::now(),
         last_save_at: None,
         last_save_error: None,
+        write_dropped_no_output: false,
         undo_stack: configen::state::UndoStack::new(),
         schema_mtime: Some(SystemTime::now()),
         output_mtime: None,

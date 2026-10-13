@@ -68,6 +68,17 @@ pub struct SchemaSession {
     pub last_save_at: Option<SystemTime>,
     /// 上次写盘的错误消息.成功 → None.启动后未写盘 → None.
     pub last_save_error: Option<String>,
+    /// 有过改动因为**没有 output 路径**而没能落盘(auto 模式).
+    ///
+    /// 与 [`Self::last_save_error`] 分开是**必须**的,不是洁癖:`handle_close_request`
+    /// (`app::commands`)把 `last_save_error.is_some()` 当成"有未落盘数据"来拦关窗,
+    /// 而这条状态没有任何东西会去清它 —— 复用它的话关窗确认框会**永远**弹出来,
+    /// 且用户无从消除.
+    ///
+    /// 置位点只有一个:`SchemaSession::spawn_write` 里 `write_context()` 返回 `None`
+    /// 那个分支.清除点也只有一个:`open_output_dialog` 成功之后(此后新的改动会连同
+    /// 当前 state 一起写出去).
+    pub write_dropped_no_output: bool,
     /// 撤销/重做栈(每次 set 前记录单字段 delta)
     pub undo_stack: UndoStack,
     /// 当前 schema 文件 mtime(用于检测外部改动).

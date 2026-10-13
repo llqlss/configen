@@ -71,6 +71,7 @@ impl SchemaSession {
             last_write: Instant::now() - default_write_debounce(),
             last_save_at: None,
             last_save_error: None,
+            write_dropped_no_output: false,
             undo_stack: UndoStack::new(),
             schema_mtime,
             output_mtime,
@@ -210,6 +211,17 @@ impl SchemaSession {
     /// 失败 / 没有 output_path 仍同步清 dirty,与原 `do_write` NoPath 行为一致.
     fn spawn_write(&mut self) {
         let Some((path, create_parents, format)) = self.write_context() else {
+            // 没有 output 路径 → 这次改动**不会**落盘.以前这里是一句无声的
+            // `clear_all_dirty()`:用户改了半天,盘上什么都没变,屏幕上一句话都没有,
+            // 而 `dirty` 还被清掉了 —— 连"有未保存修改"这个线索也一并消失.
+            //
+            // 只置标志、不在这里弹 toast:`flush_if_dirty` 每个编辑脉冲都会走到这儿
+            // (清掉 `dirty` 只挡住"每帧",挡不住"每按键"),弹一次就是每敲一个字符弹一次.
+            // 标志由状态栏消费,`open_output_dialog` 成功时清掉.
+            //
+            // **不要**改成 `last_save_error`:那会让 `handle_close_request` 永远拦关窗
+            // (见 `write_dropped_no_output` 的文档).
+            self.write_dropped_no_output = true;
             self.clear_all_dirty();
             return;
         };

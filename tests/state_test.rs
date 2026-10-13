@@ -755,6 +755,7 @@ fn build_test_session(output_path: std::path::PathBuf) -> configen::app::SchemaS
         last_write: std::time::Instant::now(),
         last_save_at: None,
         last_save_error: None,
+        write_dropped_no_output: false,
         undo_stack: configen::state::UndoStack::new(),
         schema_mtime: None,
         output_mtime: None,

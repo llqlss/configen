@@ -5,6 +5,43 @@
 
 ## [Unreleased]
 
+### Added
+
+- **状态栏显示 schema 诊断指示器,点开即「检查 schema」窗口**.
+
+  schema 里的 6 类软警告(键名拼错 `lable` / 顶层键拼错 `[widnow]` / 表段内键名
+  拼错 `[font]` 里的 `faimly` / `window.position` 预设名写错 / `output.reload_policy`
+  认不得 / group 顶层误用字段)**每次解析都在查**,但结果只走一行日志到 stderr ——
+  而双击 `.app` 的用户的 stderr 进 Console.app 或直接丢弃,等于没有.此前唯一的出口是
+  手动点 `File → 检查 schema…`,那要求用户先怀疑自己写错了.
+
+  现在:加载、热重载、手点重载之后都会算一次,状态栏左端出现
+  `⚠ schema: 1 项错误 / 2 项警告`,点一下开窗口看完整报告(与 `configen --validate`
+  逐字相同).只有警告时用灰不用红 —— 那一档是"能用,但有些写法没生效".
+
+  **干净的 schema 上一个字符都不会多** —— `None`(内置 schema,没有源文件可查)与
+  "查了没问题"在数据层就是两回事,指示器对两者都沉默.
+
+  热重载那条走**已有的**后台线程,UI 帧零开销;同步的那几条实测约 10ms
+  (release,46.6 KB TOML,含读盘与解析).
+
+### Fixed
+
+- **auto 模式 + 没有 output 路径时,改动被无声丢弃**.
+
+  `spawn_write` 走到 `write_context() == None` 时,原来的行为是一句无声的
+  `clear_all_dirty()` 然后 return:用户改了半天,盘上什么都没变,屏幕上一句话都没有,
+  而且连"有未保存修改"这个线索也被一并清掉(`dirty` 归 false)—— 界面看起来一切正常.
+
+  现在状态栏会说 `● 未设置 output,改动不会写盘 —— 用 File → Open 选一个`.
+  补救办法直接写在文案里:这个场景的症状是"用户根本不知道有东西需要补救",
+  藏进悬停提示等于没有.
+
+  manual 模式不受影响(`flush_if_dirty` 对它早返回,`Apply` 那条路本来就有提示).
+
+  实现上用了独立标志位而不是复用 `last_save_error`:关窗逻辑把后者当成"有未落盘数据"
+  来拦,而复用会让确认框**永远**弹、用户无从消除.
+
 ### Changed
 
 - **`--validate` 把「键名写错」从 warning 升级为 error**(破坏性:退出码由 0 变 1).
