@@ -86,7 +86,7 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | `src/app/manifest_ops.rs` | manifest 增删(侧边栏 `+` / 右键移除) |
 | `src/app/preview.rs` | 「生成结果预览」窗口 |
 | `src/app/viewport.rs` | 运行时窗口 API(最小尺寸 / 缩放 / 置顶 / 位置) |
-| `src/app/keyboard.rs` | 快捷键分发 |
+| `src/app/keyboard.rs` | 快捷键分发(含 `Cmd/Ctrl+W`:关当前 tab,没有别的 tab 时退出) |
 | `src/app/menu.rs` | 顶部菜单 |
 | `src/app/modals.rs` | 帮助和 schema 告警窗口 |
 | `src/app/status_bar.rs` | 保存状态和错误入口 |
@@ -95,7 +95,7 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | `src/app/path_actions.rs` | 路径文字上的统一手势(hover 出全文 / 双击复制 / `⌘` 双击在文件管理器中定位) |
 | `src/app/tab_bar.rs` | 多 session tab 渲染 |
 | `src/app/repaint.rs` | `repaint_interval_ms` 强制心跳逻辑 |
-| `src/app/copy_config.rs` | 系统剪贴板快捷键(`Cmd/Ctrl+C`:焦点不在输入框时复制整份配置) |
+| `src/app/copy_config.rs` | 系统剪贴板快捷键(`Cmd/Ctrl+C`:没有选中文字、焦点也不在输入框时复制整份配置) |
 | `src/app/test_frame.rs` | 测试跑一帧 egui 的入口(替 `run_ui` 补掉纹理增量,epaint 0.36 起不清会 panic) |
 | `src/app/test_support.rs` | 测试辅助:从 egui shape 里收集文本 / 位置 |
 

@@ -282,23 +282,205 @@ fn drag_selection_then_copy_writes_selection_to_clipboard() {
 }
 
 // =============================================================================
+// 复制跟随 output.format
+// =============================================================================
+
+/// 给 active session 装一个 output 段(路径指向一个**不存在**的文件 ——
+/// TOML 那条路是 read-modify-write,只会去读,不会写).
+fn with_output(app: &mut ConfigApp, path: &str, format: configen::schema::OutputFormat) {
+    let p = std::path::PathBuf::from(path);
+    let s = app
+        .active_or_legacy_session_mut()
+        .expect("new_for_test 必须带一个 legacy session");
+    s.schema.output = Some(configen::schema::OutputConfig {
+        path: p.clone(),
+        create_parents: true,
+        save_mode: configen::schema::SaveMode::Manual,
+        auto_save_interval_ms: None,
+        reload_policy: configen::schema::ReloadPolicy::None,
+        format,
+    });
+    s.output_path = Some(p);
+}
+
+fn copied_text(app: &mut ConfigApp) -> String {
+    let ctx = egui::Context::default();
+    let out = ctx.run_ui_headless(Default::default(), |ui| {
+        app.copy_config(ui.ctx());
+    });
+    let copies = copy_texts(&out.platform_output.commands);
+    assert_eq!(copies.len(), 1, "应当恰好复制一份;实际 = {copies:?}");
+    copies.into_iter().next().unwrap()
+}
+
+/// `output.format = toml` 的 schema,复制出来必须是 TOML.
+///
+/// 以前固定复制 JSON,理由是"TOML 用户想贴给别人的通常也是 JSON" —— 贴出来的东西
+/// 与落盘那份对不上,而用户正是照着它核对字段名的.
+#[test]
+fn copy_follows_a_toml_output_format() {
+    let mut app = ConfigApp::new_for_test();
+    with_output(
+        &mut app,
+        "/tmp/configen-copy-format-test/out.toml",
+        configen::schema::OutputFormat::Toml,
+    );
+    let item_key = first_item_key(&app);
+
+    let text = copied_text(&mut app);
+
+    assert!(
+        !text.trim_start().starts_with('{'),
+        "复制出来的还是 JSON:{text}"
+    );
+    assert!(
+        text.contains(&item_key) && text.contains(" = "),
+        "TOML 该是 `key = value` 形态,且带上字段 {item_key:?};实际 = {text}"
+    );
+}
+
+/// JSON 输出的 schema 仍然复制 JSON(默认路径不能因为上面那条而漂移).
+#[test]
+fn copy_follows_a_json_output_format() {
+    let mut app = ConfigApp::new_for_test();
+    with_output(
+        &mut app,
+        "/tmp/configen-copy-format-test/out.json",
+        configen::schema::OutputFormat::Json,
+    );
+    let item_key = first_item_key(&app);
+
+    let text = copied_text(&mut app);
+
+    assert!(
+        text.trim_start().starts_with('{'),
+        "JSON 输出的 schema 该复制 JSON:{text}"
+    );
+    assert!(
+        text.contains(&format!("\"{item_key}\"")),
+        "少了字段 {item_key:?}"
+    );
+}
+
+// =============================================================================
 // 纯函数:焦点 / 事件判定
 // =============================================================================
 
 #[test]
 fn copies_config_when_copy_event_arrives_without_text_focus() {
-    assert!(should_copy_config(true, false));
+    assert!(should_copy_config(true, false, false));
 }
 
 #[test]
 fn does_not_copy_config_while_a_text_editor_has_focus() {
     assert!(
-        !should_copy_config(true, true),
+        !should_copy_config(true, true, false),
         "焦点在字段里时,Cmd+C 属于 TextEdit"
+    );
+}
+
+/// 有标签选区时同样让位.
+///
+/// 这一格是**假提示**的来源:标签选区由 egui 在帧末才写进剪贴板,而 app 层写得早,
+/// 后端按顺序应用后剪贴板里是选中文字 —— 用户复制对了,toast 却说"已复制当前配置".
+#[test]
+fn does_not_copy_config_while_a_label_selection_exists() {
+    assert!(
+        !should_copy_config(true, false, true),
+        "有选中文字时,Cmd+C 属于那段文字"
     );
 }
 
 #[test]
 fn does_not_copy_config_without_the_event() {
-    assert!(!should_copy_config(false, false));
+    assert!(!should_copy_config(false, false, false));
+}
+
+// =============================================================================
+// 标签选区:假提示的真实复现
+// =============================================================================
+
+/// 在标签里拖出一段选中文字,再按 Cmd+C —— 必须**只有**那一份复制,且不能弹 toast.
+///
+/// 复现的是这条链:app 层先 `ctx.copy_text(整份配置)`,标签选区由
+/// `LabelSelectionState` 在 `on_end_pass` 时又塞进去一条 —— 后端按顺序应用,
+/// 剪贴板里最终是选中文字,而 toast 已经在说"已复制当前配置到剪贴板".
+///
+/// 之前只看 `ctx.text_edit_focused()` 是拦不住的:egui 的标签选区**不取焦点**.
+#[test]
+fn a_label_selection_wins_over_copying_the_whole_config() {
+    let mut app = ConfigApp::new_for_test();
+    let text = "hello world foo bar";
+    let ctx = egui::Context::default();
+
+    // 帧 1:量出标签的位置(必须与后续帧用同一个 screen_rect).
+    let out = ctx.run_ui_headless(raw_input(vec![]), |ui| {
+        ui.add(egui::Label::new(text).selectable(true));
+    });
+    let rect = rendered_text_rect(&out, text).expect("标签该被画出来");
+    let y = rect.center().y;
+
+    // 帧 2~3:从行首按下,拖过 "hello wo".
+    let press_at = egui::pos2(rect.left() + 1.0, y);
+    let _ = ctx.run_ui_headless(
+        raw_input(vec![
+            Event::PointerMoved(press_at),
+            pointer_button(press_at, true),
+        ]),
+        |ui| {
+            ui.add(egui::Label::new(text).selectable(true));
+        },
+    );
+    let drag_to = egui::pos2(rect.left() + 45.0, y);
+    let _ = ctx.run_ui_headless(raw_input(vec![Event::PointerMoved(drag_to)]), |ui| {
+        ui.add(egui::Label::new(text).selectable(true));
+    });
+
+    // 帧 4:抬手 + Cmd+C,并跑 app 层的剪贴板处理(与真实帧顺序一致:
+    // 它在控件渲染之前,但标签的那一份要等帧末才入队).
+    let out = ctx.run_ui_headless(
+        raw_input(vec![pointer_button(drag_to, false), Event::Copy]),
+        |ui| {
+            ui.add(egui::Label::new(text).selectable(true));
+            app.handle_clipboard_events(ui.ctx());
+        },
+    );
+
+    let copies = copy_texts(&out.platform_output.commands);
+    assert_eq!(
+        copies.len(),
+        1,
+        "有选中文字时只该复制那一份;实际 = {copies:?}"
+    );
+    assert!(
+        !copies[0].is_empty() && text.starts_with(&copies[0]) && copies[0] != text,
+        "复制出去的应是标签里被选中的那一段(原文的真前缀);实际 = {:?}",
+        copies[0]
+    );
+    assert!(
+        app.toast.is_none(),
+        "复制的是选中文字,不该弹「已复制当前配置」"
+    );
+}
+
+/// 找一段文本在帧里被画出来的位置.
+fn rendered_text_rect(out: &egui::FullOutput, needle: &str) -> Option<egui::Rect> {
+    fn find(shape: &egui::Shape, needle: &str, found: &mut Option<egui::Rect>) {
+        match shape {
+            egui::Shape::Text(t) if t.galley.text().contains(needle) => {
+                *found = Some(egui::Rect::from_min_size(t.pos, t.galley.size()));
+            }
+            egui::Shape::Vec(v) => {
+                for s in v {
+                    find(s, needle, found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut rect = None;
+    for cs in &out.shapes {
+        find(&cs.shape, needle, &mut rect);
+    }
+    rect
 }

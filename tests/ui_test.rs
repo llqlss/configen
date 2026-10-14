@@ -1076,6 +1076,23 @@ fn file_menu_no_longer_renders_open_button() {
     );
 }
 
+/// Edit 菜单里的 `Apply` **整条移除**:那个动作留在状态栏右下角的按钮上.
+///
+/// 同一个动作此前有三个入口(菜单 / 状态栏 / ⌘S),而菜单里那一条是唯一**不显示
+/// 状态**的 —— 只能靠文案写「(无可用)」表达"没什么可应用",而状态栏那个是真的置灰.
+/// 与上两条同款:菜单要展开才渲染,headless 测不到,只能钉源码里不再有它.
+#[test]
+fn edit_menu_no_longer_renders_apply_button() {
+    assert!(
+        !MENU_SOURCE.contains("\"Apply\""),
+        "Edit 菜单不应再出现 Apply —— 它已经归状态栏右下角那个按钮"
+    );
+    assert!(
+        !MENU_SOURCE.contains("apply_now"),
+        "Edit 菜单不应再调 apply_now"
+    );
+}
+
 /// View 菜单里的「全部展开 / 折叠」必须真的挂到 `force_groups_open` 上.
 ///
 /// 这两项只在菜单弹窗展开时才被 egui 渲染,headless 测不到(同 tooltip:弹窗由独立
@@ -1128,12 +1145,21 @@ fn view_menu_exposes_zoom() {
 #[test]
 fn help_lists_copy_shortcut_and_zoom() {
     assert!(
-        HELP_SOURCE.contains("\"复制整份配置为 JSON"),
+        HELP_SOURCE.contains("\"复制当前配置(有选中文字时复制选中的)\""),
         "帮助里没有 Cmd+C —— 它是 v0.15.0 的头条功能,不列等于没做"
     );
     assert!(
         HELP_SOURCE.contains("放大 / 缩小 / 重置界面缩放"),
         "帮助里没有缩放快捷键 —— 键盘路径不走菜单就无从发现"
+    );
+}
+
+/// `Cmd/Ctrl+W` 关 tab / 退出也没有别的说明面.
+#[test]
+fn help_lists_close_tab_shortcut() {
+    assert!(
+        HELP_SOURCE.contains("\"关闭当前 tab;没有别的 tab 时就退出\""),
+        "帮助里没有 Cmd+W —— 它没有任何菜单入口"
     );
 }
 

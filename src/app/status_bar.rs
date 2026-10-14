@@ -37,6 +37,16 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
         .map(|id| app.pending_external_changes.contains_key(id))
         .unwrap_or(false);
 
+    // Apply 住在右端,而它的可点性来自 snapshot —— 在 snapshot 被消费之前先取出这几格.
+    // 元组里那几位在 `if let` 里用不上(它们只服务于按钮),所以下面按 `_` 忽略.
+    let is_manual = snapshot.as_ref().is_some_and(|s| s.0);
+    let apply_enabled = snapshot.as_ref().is_some_and(|s| s.0 && s.2 && s.3);
+    let apply_disabled_hint = if snapshot.as_ref().is_some_and(|s| s.3) {
+        "无未应用修改"
+    } else {
+        "请先在 schema 的 output.path 里指定 output 路径"
+    };
+
     egui::Frame::new()
         .fill(bg)
         .inner_margin(egui::Margin::symmetric(8, 4))
@@ -53,10 +63,10 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                     ui.separator();
                 }
                 if let Some((
-                    is_manual,
+                    _is_manual,
                     debounce,
-                    pending,
-                    output_set,
+                    _pending,
+                    _output_set,
                     (status_text, status_color),
                     reloading,
                     lint_badge,
@@ -78,24 +88,8 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                     ui.label(egui::RichText::new(mode_text).weak());
                     ui.separator();
                     ui.colored_label(status_color, status_text);
-                    ui.separator();
-                    if is_manual {
-                        let can_apply = pending && output_set;
-                        let apply_btn = ui.add_enabled(can_apply, egui::Button::new("Apply"));
-                        if apply_btn.clicked() {
-                            app.apply_now();
-                        }
-                        if !can_apply {
-                            apply_btn.on_disabled_hover_text(if !output_set {
-                                "请先在 schema 的 output.path 里指定 output 路径"
-                            } else {
-                                "无未应用修改"
-                            });
-                        }
-                    }
                     // schema 文件本身的问题.放在左端「本 session 状态」这一串的尾巴上,
-                    // 与右端那个 post_save 错误红点隔开 —— 两者语义完全不同,而它们
-                    // 都可能同时是红的.
+                    // 与右端那个 Apply 隔开 —— 两者语义完全不同.
                     //
                     // `Label` 默认是 inert 的,这里显式 `sense` 是为了让"它可点"这件事
                     // 写在代码里,而不是靠 `interaction.selectable_labels` 那个
@@ -120,19 +114,36 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                     ui.label(egui::RichText::new("无激活的 session").weak());
                 }
 
+                // post_save 错误红点:跟在 schema 诊断之后.
+                // 位置换过一次 —— 它原本在右端,那里现在住着 Apply,而 Apply 是
+                // **动作**、红点是**状态**,动作不该被状态挤来挤去.
                 let err_count = notifications::post_save_error_count(app);
                 if err_count > 0 {
+                    ui.separator();
+                    let label = if err_count == 1 {
+                        "● 1 error".to_string()
+                    } else {
+                        format!("● {err_count} errors")
+                    };
+                    let dot = ui.colored_label(egui::Color32::from_rgb(200, 60, 60), label);
+                    if dot.clicked() {
+                        app.show_post_save_errors_window = true;
+                    }
+                    dot.on_hover_text("点开查看 post_save 错误历史");
+                }
+
+                // 右下角:manual 模式的 Apply.它是手动保存下最该一眼看到的动作,
+                // 而左端那一串全是"现在是什么状态" —— 把它和状态混在一排里,
+                // 用户要在状态文字里找那个唯一的按钮.
+                if is_manual {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let label = if err_count == 1 {
-                            "● 1 error".to_string()
-                        } else {
-                            format!("● {err_count} errors")
-                        };
-                        let dot = ui.colored_label(egui::Color32::from_rgb(200, 60, 60), label);
-                        if dot.clicked() {
-                            app.show_post_save_errors_window = true;
+                        let apply_btn = ui.add_enabled(apply_enabled, egui::Button::new("Apply"));
+                        if apply_btn.clicked() {
+                            app.apply_now();
                         }
-                        dot.on_hover_text("点开查看 post_save 错误历史");
+                        if !apply_enabled {
+                            apply_btn.on_disabled_hover_text(apply_disabled_hint);
+                        }
                     });
                 }
             });
@@ -423,6 +434,96 @@ mod tests {
         assert!(
             app.show_lint_window,
             "点了指示器却没打开「检查 schema」窗口"
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // 横向位置:Apply 在右端,错误红点在 schema 诊断之后
+    // -------------------------------------------------------------------------
+
+    /// 三样东西同屏时,从左到右必须是:
+    /// schema 诊断 → post_save 错误红点 → (右端)Apply.
+    ///
+    /// 只断言"都画出来了"是不够的 —— 这次改的正是**谁在哪**:
+    /// Apply 从左边那一串状态文字里搬到了右下角,红点从右端搬到了诊断之后.
+    /// 文字一个不少、位置全错,`rendered_texts` 那种断言一个字都不会说.
+    #[test]
+    fn apply_is_rightmost_and_the_error_dot_follows_the_schema_badge() {
+        use crate::app::LEGACY_SCHEMA_ID;
+        use crate::io::PostSaveError;
+        use crate::schema::{OutputConfig, OutputFormat, ReloadPolicy, SaveMode};
+
+        /// 量横向位置必须先框定画布 —— 默认 RawInput 是无限视口,
+        /// 「贴着右边缘」在那上面没有意义.
+        const CANVAS_W: f32 = 1200.0;
+        let input = |t: f64| egui::RawInput {
+            time: Some(t),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(CANVAS_W, 900.0),
+            )),
+            ..Default::default()
+        };
+
+        let ctx = egui::Context::default();
+        let mut app = app_with_lint(dirty_report());
+        let id = LEGACY_SCHEMA_ID.to_string();
+        {
+            let s = app.sessions.get_mut(&id).expect("默认 session 该在");
+            s.schema.output = Some(OutputConfig {
+                path: std::path::PathBuf::from("/tmp/configen-statusbar-test/out.json"),
+                create_parents: true,
+                save_mode: SaveMode::Manual,
+                auto_save_interval_ms: None,
+                reload_policy: ReloadPolicy::None,
+                format: OutputFormat::Json,
+            });
+            s.output_path = Some(std::path::PathBuf::from(
+                "/tmp/configen-statusbar-test/out.json",
+            ));
+            s.manual_pending = true;
+        }
+        app.post_save_errors.push_back(PostSaveError {
+            origin: "post_save".into(),
+            command: "false".into(),
+            exit_code: Some(1),
+            stderr: String::new(),
+            stdout: String::new(),
+            at: std::time::SystemTime::now(),
+            log_path: None,
+        });
+
+        let _ = ctx.run_ui_headless(input(1.0), |ui| {
+            render_status_bar(&mut app, ui);
+        });
+        let out = ctx.run_ui_headless(input(1.1), |ui| {
+            render_status_bar(&mut app, ui);
+        });
+        let rects = rendered_text_rects(&out.shapes);
+        let x_of = |label: &str| {
+            center_of_label(&rects, label)
+                .unwrap_or_else(|| {
+                    panic!("状态栏上没有「{label}」:{:?}", rendered_texts(&out.shapes))
+                })
+                .x
+        };
+        let x_badge = x_of("⚠ schema: 1 项错误 / 2 项警告");
+        let x_dot = x_of("● 1 error");
+        let x_apply = x_of("Apply");
+
+        assert!(
+            x_badge < x_dot,
+            "post_save 错误红点该跟在 schema 诊断之后(badge {x_badge} vs dot {x_dot})"
+        );
+        assert!(
+            x_dot < x_apply,
+            "Apply 该在最右端(红点 {x_dot} vs Apply {x_apply})"
+        );
+        // 「右下角」不只是"在红点右边" —— 它得真的贴着窗口右缘,
+        // 否则夹在中间也算是"右边",而那不是用户要的.
+        assert!(
+            x_apply > CANVAS_W - 60.0,
+            "Apply 该贴着右边缘(画布 {CANVAS_W} 宽,它却在 {x_apply})"
         );
     }
 }

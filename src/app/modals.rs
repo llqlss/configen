@@ -161,78 +161,97 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             ui.vertical(|ui| {
-                ui.add_space(8.0);
                 let cmd = if cfg!(target_os = "macos") {
                     "Cmd"
                 } else {
                     "Ctrl"
                 };
-                let row = |ui: &mut egui::Ui, keys: &str, desc: &str| {
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(keys).strong().monospace());
-                        ui.label(desc);
-                    });
-                };
-                row(ui, &format!("{cmd} + Z"), "撤销");
-                row(ui, &format!("{cmd} + Shift + Z"), "重做");
-                row(ui, &format!("{cmd} + Shift + R"), "重置全部为默认");
-                if app.is_manual_mode() {
-                    row(
-                        ui,
-                        &format!("{cmd} + S"),
-                        "应用未保存的修改(等同 Apply 按钮)",
-                    );
-                }
-                row(ui, "?", "打开 / 关闭本帮助");
-                row(ui, &format!("{cmd} + F"), "搜索字段(再按一次回到搜索框)");
-                // `Cmd+C` 是 v0.15.0 的头条功能,但一直没进这张表 —— 帮助弹窗是快捷键
-                // 唯一的发现入口,不列等于没做.焦点在字段里时该键归字段(走系统复制).
-                row(
-                    ui,
-                    &format!("{cmd} + C"),
-                    "复制整份配置为 JSON(焦点不在字段里时)",
-                );
-                // 缩放由 egui 自带(`Options::zoom_with_keyboard` 默认开),configen 侧
-                // 只有 View 菜单那三个按钮.列出来是因为键盘路径不走菜单就无从发现.
-                row(
-                    ui,
-                    &format!("{cmd} + + / - / 0"),
-                    "放大 / 缩小 / 重置界面缩放",
-                );
-                row(ui, "View → 只看已修改字段", "只留下值不等于 default 的字段");
-                // 预览与「复制配置」是同一件事的"看一眼"与"拿走",都从菜单进 ——
-                // 帮助弹窗是这些**没有快捷键的入口**唯一的说明面.
-                row(ui, "Edit → 预览生成结果", "不存盘就看这份配置会写成什么");
-                row(ui, "Esc", "关闭最上层弹窗(帮助 / 告警 / 生成结果预览)");
-                ui.add_space(4.0);
-                row(ui, "右键控件", "重置该字段为默认");
-                // 「Show in Finder」按钮已移除,换成双击路径这个手势.帮助窗口是那些
-                // **没有快捷键的入口**唯一的说明面 —— 路径可以双击这件事没有别的
-                // 地方会告诉用户,只能写在这儿.
-                row(
-                    ui,
-                    "双击路径",
-                    "复制到剪贴板(schema / output / manifest 以及侧边栏每一行的路径都可用)",
-                );
-                row(
-                    ui,
-                    if cfg!(target_os = "macos") {
-                        "⌘ + 双击路径"
-                    } else {
-                        "Ctrl + 双击路径"
-                    },
-                    "在文件管理器中定位",
-                );
-                if !app.legacy_mode {
+                // 两列 `Grid` 而不是每行一个 `horizontal`:键位长短不一(「Z」对
+                // 「+ 双击路径」),横排会让右边的说明参差不齐,十几行下来没法扫.
+                // 抽成 `section` + `rows` 是为了让"哪些行归哪一组"一眼可见 ——
+                // 这张表是这些**没有别的说明面**的入口唯一的发现处,加一行忘一行
+                // 比不写更糟.
+                let section = |ui: &mut egui::Ui, title: &str| {
                     ui.add_space(4.0);
-                    row(
-                        ui,
-                        "侧边栏",
-                        "点 schema 切换;侧栏 + 按钮 / 右键添加新 schema",
+                    ui.label(egui::RichText::new(title).strong());
+                    ui.add_space(2.0);
+                };
+                let keys = |ui: &mut egui::Ui, keys: &str, desc: &str| {
+                    ui.label(egui::RichText::new(keys).strong().monospace());
+                    ui.label(desc);
+                    ui.end_row();
+                };
+
+                section(ui, "快捷键");
+                egui::Grid::new("help_shortcuts")
+                    .num_columns(2)
+                    .spacing([18.0, 6.0])
+                    .show(ui, |ui| {
+                        keys(ui, &format!("{cmd} + Z"), "撤销");
+                        keys(ui, &format!("{cmd} + Shift + Z"), "重做");
+                        keys(ui, &format!("{cmd} + Shift + R"), "重置全部为默认");
+                        if app.is_manual_mode() {
+                            keys(
+                                ui,
+                                &format!("{cmd} + S"),
+                                "应用未保存的修改(等同 Apply 按钮)",
+                            );
+                        }
+                        keys(ui, &format!("{cmd} + F"), "搜索字段(再按一次回到搜索框)");
+                        // 焦点在字段里 / 有选中文字时该键归那一处(走系统复制).
+                        keys(
+                            ui,
+                            &format!("{cmd} + C"),
+                            "复制当前配置(有选中文字时复制选中的)",
+                        );
+                        keys(
+                            ui,
+                            &format!("{cmd} + W"),
+                            "关闭当前 tab;没有别的 tab 时就退出",
+                        );
+                        // 缩放由 egui 自带(`Options::zoom_with_keyboard` 默认开),configen 侧
+                        // 只有 View 菜单那三个按钮.列出来是因为键盘路径不走菜单就无从发现.
+                        keys(
+                            ui,
+                            &format!("{cmd} + + / - / 0"),
+                            "放大 / 缩小 / 重置界面缩放",
+                        );
+                        keys(ui, "?", "打开 / 关闭本帮助");
+                        keys(ui, "Esc", "关闭最上层弹窗(帮助 / 告警 / 生成结果预览)");
+                    });
+
+                // 没有快捷键的入口只能靠这张表被发现:右键 / 双击这些手势在界面上
+                // 不留任何痕迹(「Show in Finder」按钮就是因此被换成双击路径的).
+                // 已经在屏幕上画着的控件(菜单项、侧边栏 + 按钮、tab 上的 ×)不列 ——
+                // 那些看得见,复述一遍只会把真正需要记的东西埋掉.
+                section(ui, "鼠标与菜单");
+                egui::Grid::new("help_mouse")
+                    .num_columns(2)
+                    .spacing([18.0, 6.0])
+                    .show(ui, |ui| {
+                        keys(ui, "右键控件", "重置该字段为默认");
+                        keys(
+                            ui,
+                            "双击路径",
+                            "复制到剪贴板(schema / output / manifest 以及侧边栏每一行的路径都可用)",
+                        );
+                        keys(ui, &format!("{cmd} + 双击路径"), "在文件管理器中定位");
+                        // 预览与「复制配置」是同一件事的"看一眼"与"拿走",都从菜单进.
+                        keys(ui, "Edit → 预览生成结果", "不存盘就看这份配置会写成什么");
+                        keys(ui, "View → 只看已修改字段", "只留下值不等于 default 的字段");
+                    });
+
+                if !app.legacy_mode {
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(
+                            "侧边栏右键一行:重载 schema / 关闭 tab / 从 manifest 移除",
+                        )
+                        .weak(),
                     );
-                    row(ui, "顶部 tab", "点切换激活;× 关闭");
                 }
-                ui.add_space(4.0);
+
+                ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new(format!(
                         "当前模式:{}",
@@ -698,13 +717,23 @@ mod tests {
         let texts = rendered_texts(&out.shapes);
         let joined = texts.join("\n");
         assert!(
-            joined.contains("复制整份配置"),
+            joined.contains("复制当前配置"),
             "帮助里没有 Cmd+C:\n{joined}"
         );
         assert!(joined.contains("重置界面缩放"), "帮助里没有缩放:\n{joined}");
         assert!(
+            joined.contains("关闭当前 tab"),
+            "帮助里没有 Cmd+W —— 它没有任何菜单入口:\n{joined}"
+        );
+        assert!(
             joined.contains("预览生成结果"),
             "帮助里没有生成结果预览 —— 菜单项没有快捷键,不列等于无从发现:\n{joined}"
+        );
+        // 分组表头也是内容的一部分:整张表塌成一组时,"哪些是没有快捷键的入口"
+        // 就不再看得出来,而那正是这一组存在的理由.
+        assert!(
+            joined.contains("鼠标与菜单"),
+            "帮助里没有「鼠标与菜单」这一组:\n{joined}"
         );
     }
 }
@@ -784,7 +813,7 @@ pub fn render_lint_window(app: &mut ConfigApp, ctx: &egui::Context) {
             }
             let err = err_color(ui);
             ui.weak(format!(
-                "{} 项错误 / {} 项警告 —— 与 `configen --validate` 是同一套检查",
+                "{} 项错误 / {} 项警告",
                 report.errors.len(),
                 report.warnings.len()
             ));
