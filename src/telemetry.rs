@@ -3,8 +3,10 @@
 //! 独立记录各阶段耗时,便于定位启动瓶颈.设置 `CONFIGEN_QUIET=1` 可隐藏这类诊断日志.
 //! 字段使用 `Duration` 而不是 `Instant`,方便测量后聚合到单一 struct.
 //!
-//! `cjk_font_spawn` 在 `ConfigApp::new()` 开头就调用,与其他阶段并行,
-//! 故单独一栏;其它字段按调用顺序串行累加.
+//! `cjk_font_spawn` 在 `start_with_manifest` / `start_in_legacy_mode` 里测量,
+//! 晚于 schema 加载 —— 字体配置的第二个来源就是 `schema.font`,schema 没读进来
+//! 就没有它(见 `docs/style-guide.md` §40.2).故这一栏与 schema_load 是串行的,
+//! 其余字段同样按调用顺序串行累加.
 
 use std::time::Duration;
 

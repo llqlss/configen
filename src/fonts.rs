@@ -518,6 +518,12 @@ pub struct FontLoader {
     handle: Option<std::thread::JoinHandle<()>>,
     /// 是否已 take 过(take 后应避免重复 set_fonts 触发字体纹理重建)
     taken: bool,
+    /// spawn 那一刻传进来的用户字体配置.
+    ///
+    /// 字体构建在**后台线程**里做,主线程只拿得到结果、拿不到入参 —— 于是
+    /// 「解析出来的 `schema.font` 到底进没进字体线程」在装配之后就没有任何观察点。
+    /// 这个字段补上它,见 [`FontLoader::spawned_with`].
+    spawned_with: Option<FontConfig>,
 }
 
 impl FontLoader {
@@ -527,10 +533,11 @@ impl FontLoader {
     /// `FontDefinitions` 的最高优先级.
     pub fn spawn(user_cfg: Option<FontConfig>) -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
+        let thread_cfg = user_cfg.clone();
         let handle = std::thread::Builder::new()
             .name("configen-font-loader".into())
             .spawn(move || {
-                let cfg_ref = user_cfg.as_ref();
+                let cfg_ref = thread_cfg.as_ref();
                 let fonts = build_font_definitions(cfg_ref);
                 // 即使没字体也发一个空的回去(让 UI 不用显示 loading 态)
                 let _ = tx.send(fonts);
@@ -540,7 +547,18 @@ impl FontLoader {
             receiver: rx,
             handle: Some(handle),
             taken: false,
+            spawned_with: user_cfg,
         }
+    }
+
+    /// 本次 `spawn` 实际拿到的那份用户字体配置.
+    ///
+    /// **这是「解析出的字体确实交给了字体线程」唯一的断言点**:`build_font_definitions`
+    /// 跑在后台线程里,除了入参之外没有任何东西能证明配置进去过 —— 上一版
+    /// `schema.font` 的 family/path/face 静默失效,正是从这儿漏的(装配期把
+    /// `None` 交给了 spawn,后面再补 `user_font` 也回灌不进那条已开跑的线程).
+    pub fn spawned_with(&self) -> Option<&FontConfig> {
+        self.spawned_with.as_ref()
     }
 
     /// 非阻塞检查:若后台完成,返回 Some;否则 None.**只能成功 take 一次**.
@@ -577,6 +595,8 @@ impl FontLoader {
             receiver: rx,
             handle: None,
             taken: true,
+            // 占位 loader 从没接过任何配置,如实记 None —— 别在这里补一个假的.
+            spawned_with: None,
         }
     }
 

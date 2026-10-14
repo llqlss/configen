@@ -5,6 +5,36 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **`schema.font` 的 `family` / `path` / `face` / `style` / `weight` 一路被丢掉,现在真的生效了**.
+
+  [`docs/style-guide.md` §40.2](./docs/style-guide.md) 承诺的优先级是
+  「`manifest.font` > 首个 active session 的 `schema.font` > CJK fallback」,但装配顺序上
+  字体线程**在 schema 读进来之前**就 spawn 了,而 `build_font_definitions` 全仓只在那个
+  spawn 的闭包里被调一次 —— 于是交给它的是 `None`,事后再补 `ConfigApp::user_font`
+  也**回灌不进那条已经开跑的线程**.净值:legacy 模式(以及没写 `manifest.font` 的
+  manifest 模式)下,schema 里写的字体族完全不起作用,而界面上没有任何提示.
+  用户按文档写 `font.family`,拿到的是一份「改了没反应」的配置.
+
+  修法是把字体解析与 spawn 挪到**首个 schema 落地之后**——`start_with_manifest` /
+  `start_in_legacy_mode` 各自在 sessions 建好、构造 `Self` 之前做这一步.
+  代价是 `cjk_font_spawn` 不再与 schema 加载并行,而它俩原本也没并行多少
+  (schema 加载实测 0.2~5 ms).
+
+  同一个洞还有另一半,一并修掉:`ConfigApp::user_font` ——运行时 `default_size` /
+  `default_color` 读的就是它 —— 在 manifest 模式下**压根没人写**,只有 session 的 schema
+  也带了 `font` 时才会被那句「补一次」填上,填进去的还是优先级更低的那份.
+  现在字体线程与 `user_font` 吃的是**同一份**解析结果,优先级与文档一致.
+
+  漏出去的原因值得记一笔:字体那些测试全打在纯函数上(`build_font_definitions` /
+  `load_user_font`),**没有一条跨 boot 装配** —— 测试边界恰好停在出问题的那一侧.
+  新增 `tests/startup_font_wiring_test.rs` 补的就是这一环,3 条用例覆盖 legacy /
+  manifest 显式 `font` / manifest 回落三条路径.断言的是**交给字体线程的入参**
+  (新增 `FontLoader::spawned_with`),不是字体构建结果 —— 后者取决于这台机器上真正装了
+  哪些字体,拿它做断言就是给自己埋 flaky.修复前实测 3 条里挂 2 条,
+  绿的恰好是本来就通的那条(`manifest.font`).
+
 ## [0.20.0] - 2026-10-13
 
 ### Changed

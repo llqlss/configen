@@ -57,62 +57,20 @@ impl ConfigApp {
         }
         timings.schema_load = t_schema_start.elapsed();
 
-        // Stage 1(逻辑上后置):根据 manifest / 首个 schema 解析 user_font.
-        // 优先级:`manifest.font` > 首个 active session 的 `schema.font` > None.
-        // 注意:这里只在 manifest 模式下能拿到 schema 列表;legacy 模式要等
-        // start_in_legacy_mode 拿到 schema 后再设置.为统一处理,我们在两路
-        // 启动后再用 `resolve_user_font` 在 ConfigApp 上覆盖一次.
-        let user_font = resolve_user_font_from_manifest(&manifest_opt);
-
-        // Stage 1 真正发生:后台字体 spawn(异步,与其他阶段并行).
-        let t_font_start = Instant::now();
-        let cjk_loader = FontLoader::spawn(user_font);
-        timings.cjk_font_spawn = t_font_start.elapsed();
-
+        // 字体线程**不在这里** spawn —— 它必须等首个 schema 落地,详见
+        // `start_with_manifest` / `start_in_legacy_mode` 里各自的 spawn 点.
+        //
         // Stage 3~6:分流到 start_with_manifest / start_in_legacy_mode,
         // 它们内部继续填 timings(state_init / derived / struct_init / first_flush).
         let mut app = if let Some(manifest) = manifest_opt {
             // loaded_path 在 manifest_opt 为 Some 时一定也是 Some(见 io.rs 实现约定)
             let loaded = loaded_path.expect("manifest 加载成功时必有路径");
-            Self::start_with_manifest(manifest, manifest_warning, loaded, cjk_loader, &mut timings)
+            Self::start_with_manifest(manifest, manifest_warning, loaded, &mut timings)
         } else {
-            Self::start_in_legacy_mode(manifest_warning, cjk_loader, &mut timings, &opts)
+            Self::start_in_legacy_mode(manifest_warning, &mut timings, &opts)
         };
-        // legacy 模式下首 schema 在 start_in_legacy_mode 内部加载,
-        // 如果还没解析到 user_font(manifest 不存在 + legacy),这里补一次.
-        if app.user_font.is_none()
-            && let Some(s) = app.sessions.values().next()
-            && let Some(f) = s.schema.font.clone()
-        {
-            app.user_font = Some(f.clone());
-            app.label_color_fallback = f
-                .default_color
-                .as_deref()
-                .and_then(crate::schema::parse_color);
-        }
         timings.total = t_total_start.elapsed();
         app.startup_timings = timings;
-
-        /// 解析启动期 user_font.优先级:
-        /// 1. `manifest.font` (Some 直接覆盖)
-        /// 2. manifest 中第一个 schema 路径对应的 `schema.font`(异步加载才能拿到,
-        ///    这里只能看 manifest 列表里是否已 inline 有 font 字段).
-        ///
-        /// 注意:此函数只能拿到 manifest 顶层信息和 manifest 内嵌的 `ManifestEntry`,
-        /// 真实 schema 文件的 `font` 字段在 start_with_manifest / start_in_legacy_mode
-        /// 异步加载完 schema 文件后才会被解析,因此这里只能取「manifest 自身」的 font.
-        fn resolve_user_font_from_manifest(
-            manifest_opt: &Option<crate::schema::Manifest>,
-        ) -> Option<crate::schema::FontConfig> {
-            let m = manifest_opt.as_ref()?;
-            if let Some(f) = m.font.clone() {
-                return Some(f);
-            }
-            // 注:这里只能解析 manifest 自身的 font;真实 schema 文件的 font
-            // 字段在 start_with_manifest / start_in_legacy_mode 异步加载完后,
-            // 由调用方再补一次(见 ConfigApp::new 末尾的 legacy 补全逻辑).
-            None
-        }
 
         info!(
             "[启动] legacy_mode={} tabs={} sessions={} timings=[{}]",
@@ -129,7 +87,6 @@ impl ConfigApp {
         manifest: Manifest,
         manifest_warning: Option<ManifestError>,
         loaded_path: PathBuf,
-        cjk_loader: FontLoader,
         timings: &mut StartupTimings,
     ) -> Self {
         // state_init 在 manifest 模式下基本为 0(只有 IndexMap / IndexSet 的空分配),
@@ -150,6 +107,24 @@ impl ConfigApp {
             active = Some(id);
         }
         timings.state_init = t_state_start.elapsed();
+        // §40.2 的优先级:`manifest.font` > 首个 session 的 `schema.font` > CJK fallback.
+        // 两处来源到这里才**都**存在 —— manifest 是启动第一步读的,schema 文件
+        // 则是上面那个 `from_manifest_entry` 刚读的.
+        //
+        // 顺序不可提前:`build_font_definitions` 全仓只在 spawn 的闭包里跑一次,
+        // 早于这一步 spawn 就永远拿不到 `schema.font` —— 事后再补 `user_font`
+        // 也回灌不进那条已经开跑的线程(这正是 family/path/face 一度静默失效的原因).
+        let t_font_start = Instant::now();
+        let user_font = manifest
+            .font
+            .clone()
+            .or_else(|| sessions.values().next().and_then(|s| s.schema.font.clone()));
+        let cjk_loader = FontLoader::spawn(user_font.clone());
+        timings.cjk_font_spawn = t_font_start.elapsed();
+        let label_color_fallback = user_font
+            .as_ref()
+            .and_then(|f| f.default_color.as_deref())
+            .and_then(crate::schema::parse_color);
         let t_struct_start = Instant::now();
         let mut app = Self {
             manifest,
@@ -169,8 +144,8 @@ impl ConfigApp {
             last_global_schema_check: Instant::now(),
             last_global_output_check: Instant::now(),
             cjk_loader,
-            user_font: None,
-            label_color_fallback: None,
+            user_font,
+            label_color_fallback,
             post_save_errors: std::collections::VecDeque::new(),
             show_post_save_errors_window: false,
             show_lint_window: false,
@@ -231,7 +206,6 @@ impl ConfigApp {
     /// legacy 模式启动.
     fn start_in_legacy_mode(
         manifest_warning: Option<ManifestError>,
-        cjk_loader: FontLoader,
         timings: &mut StartupTimings,
         opts: &StartupOptions,
     ) -> Self {
@@ -274,6 +248,17 @@ impl ConfigApp {
         sessions.insert(LEGACY_SCHEMA_ID.to_string(), session);
         let mut open_tabs = IndexSet::new();
         open_tabs.insert(LEGACY_SCHEMA_ID.to_string());
+        // §40.2 的优先级里,legacy 模式只剩「首个 session 的 `schema.font`」这一档
+        // (legacy 的 manifest 是 `Manifest::empty()`,它的 `font` 恒为 None).
+        // 关键是**这一刻**:schema 已经读进来了,字体线程才拿得到 family/path/face.
+        let t_font_start = Instant::now();
+        let user_font = sessions.values().next().and_then(|s| s.schema.font.clone());
+        let cjk_loader = FontLoader::spawn(user_font.clone());
+        timings.cjk_font_spawn = t_font_start.elapsed();
+        let label_color_fallback = user_font
+            .as_ref()
+            .and_then(|f| f.default_color.as_deref())
+            .and_then(crate::schema::parse_color);
         let app = Self {
             manifest: Manifest::empty(),
             sessions,
@@ -292,8 +277,8 @@ impl ConfigApp {
             last_global_schema_check: Instant::now(),
             last_global_output_check: Instant::now(),
             cjk_loader,
-            user_font: None,
-            label_color_fallback: None,
+            user_font,
+            label_color_fallback,
             post_save_errors: std::collections::VecDeque::new(),
             show_post_save_errors_window: false,
             show_lint_window: false,
