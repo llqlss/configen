@@ -3,8 +3,9 @@
 //! 默认写入 stderr,设置 `CONFIGEN_QUIET=1` 可让 GUI 启动保持安静.
 //! 落盘是 opt-in 的:见 [`resolve_log_target`]。
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 static QUIET: OnceLock<bool> = OnceLock::new();
 
@@ -78,12 +79,97 @@ pub fn format_local_time(t: std::time::SystemTime) -> String {
     s
 }
 
+/// 文件 sink。`None` = 未开启(默认)。
+///
+/// 存 `(路径, File)` 而不是只存 `File`:`File` 不记得自己是从哪打开的,
+/// 而 `main.rs` 要打一行"日志写入 <路径>"来自报家门。
+///
+/// 用 `Mutex<Option<File>>` 而不是 `BufWriter`:release profile 是 `panic = "abort"`,
+/// 缓冲里的内容在 abort 时直接没了 —— 而崩溃前那几行恰恰是最值钱的。
+/// 每行一次 `write_all`,量级是"一次启动十几行",不值得为它引入缓冲或异步。
+static LOG_SINK: OnceLock<Mutex<Option<(PathBuf, File)>>> = OnceLock::new();
+
+/// 初始化日志 sink。只生效一次,重复调用静默忽略。
+///
+/// 任何失败(目录建不了 / 文件开不了)都退回"未开启"并保持 stderr 输出不变 ——
+/// 日志是诊断的附属品,它自己的故障不该影响 app。
+///
+/// **必须在 app 构造之前调用**,否则启动期那十几行 `info!` 会先于 sink 就位而丢失。
+pub fn init(target: Option<PathBuf>) {
+    let opened = target.and_then(|p| open_log_file(&p).map(|f| (p, f)));
+    // 已初始化过时 set 失败,丢弃即可(进程内只认第一次)。
+    let _ = LOG_SINK.set(Mutex::new(opened));
+}
+
+/// 建父目录并 append 打开。失败返回 `None`(调用方降级)。
+fn open_log_file(path: &Path) -> Option<File> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).ok()?;
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .ok()
+}
+
+pub fn is_enabled() -> bool {
+    LOG_SINK
+        .get()
+        .and_then(|m| m.try_lock().ok().map(|g| g.is_some()))
+        .unwrap_or(false)
+}
+
+/// 实际打开的日志文件路径(未开启时为 `None`)。
+pub fn log_file_path() -> Option<PathBuf> {
+    let m = LOG_SINK.get()?;
+    let g = m.try_lock().ok()?;
+    g.as_ref().map(|(p, _)| p.clone())
+}
+
+/// 把一行写进 sink。未开启 / 锁忙 / 写失败一律静默返回。
+///
+/// **锁一律 `try_lock`**:写日志的线程可能正持有别的锁,而日志锁是所有线程都会碰的
+/// 那把 —— 阻塞在这里就是给死锁留门。日志锁的持有时间是一次 `write_all`(微秒级),
+/// 抢不到的代价只是丢一行,远比挂住好。
+pub fn write_line(args: std::fmt::Arguments<'_>) {
+    let Some(m) = LOG_SINK.get() else {
+        return;
+    };
+    let Ok(mut guard) = m.try_lock() else {
+        return;
+    };
+    let Some(entry) = guard.as_mut() else {
+        return;
+    };
+    let _ = write_line_to(&mut entry.1, std::time::SystemTime::now(), args);
+}
+
+/// [`write_line`] 的参数化内核:文件、时刻、内容都是参数,不碰任何全局状态。
+/// 测试直接用它,绕开"`OnceLock` 只能初始化一次"的限制。
+pub fn write_line_to(
+    f: &mut File,
+    at: std::time::SystemTime,
+    args: std::fmt::Arguments<'_>,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let stamp = format_local_time(at);
+    if stamp.is_empty() {
+        writeln!(f, "[configen] {args}")
+    } else {
+        writeln!(f, "{stamp} [configen] {args}")
+    }
+}
+
 #[macro_export]
 macro_rules! info {
     ($($arg:tt)*) => {{
         if !$crate::log::is_quiet() {
             eprintln!("[configen] {}", format_args!($($arg)*));
         }
+        // 与 stderr 正交:QUIET 管的是"别刷终端",文件是另一件事.
+        // 未开启日志时这是一次 OnceLock::get + 判空,参数连格式化都不会发生.
+        $crate::log::write_line(format_args!($($arg)*));
     }};
 }
 
@@ -168,5 +254,58 @@ mod tests {
                 .all(|(i, c)| matches!(i, 4 | 7 | 10 | 13 | 16) || c.is_ascii_digit()),
             "除分隔符外必须全是数字:{s}"
         );
+    }
+
+    /// sink 内部逻辑用参数化入口测,不碰 `OnceLock` ——
+    /// 那个只能初始化一次,进程内多个测试抢它必然互相干扰.
+    #[test]
+    fn write_line_to_appends_timestamped_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.log");
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .unwrap();
+        write_line_to(
+            &mut f,
+            std::time::SystemTime::now(),
+            format_args!("hello {}", 42),
+        )
+        .unwrap();
+        drop(f);
+        let body = std::fs::read_to_string(&path).unwrap();
+        assert!(body.ends_with("[configen] hello 42\n"), "{body:?}");
+        assert_eq!(body.len(), 19 + 1 + "[configen] hello 42".len() + 1);
+    }
+
+    /// 时间戳取不到时也不能吞掉整行 —— 少个前缀好过丢一条日志.
+    #[test]
+    fn write_line_to_survives_bad_timestamp() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.log");
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .unwrap();
+        // UNIX_EPOCH 之前的时间 → format_local_time 返回空串.
+        let before_epoch = std::time::UNIX_EPOCH - std::time::Duration::from_secs(1);
+        write_line_to(&mut f, before_epoch, format_args!("still here")).unwrap();
+        drop(f);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "[configen] still here\n"
+        );
+    }
+
+    /// 未 init 时 `is_enabled()` 必须是 false,而且 `write_line` 不能 panic.
+    ///
+    /// 依赖"本测试进程里没人调用过 `init(Some(..))`"—— 这是真的:`init` 只在
+    /// `main.rs` 被调,而 lib 测试不跑 `main`。**别**在这个文件里加调用 `init` 的测试。
+    #[test]
+    fn write_line_is_noop_when_disabled() {
+        assert!(!is_enabled());
+        write_line(format_args!("nobody {}", "listens"));
     }
 }
