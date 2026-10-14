@@ -95,6 +95,7 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
         legacy_apply_pressed,
         help_pressed,
         search_pressed,
+        close_tab_pressed,
         modifiers,
     ) = ctx.input(|i| {
         let ctrl = i.modifiers.contains(cmd_or_ctrl);
@@ -109,6 +110,9 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
             i.key_pressed(egui::Key::Questionmark),
             // Cmd/Ctrl+F 开搜索框.已开着就重新聚焦(用户可能刚在字段里点过).
             ctrl && i.key_pressed(egui::Key::F) && !i.modifiers.shift,
+            // Cmd/Ctrl+W 关当前 tab / 退出.`!shift` 让出 Cmd+Shift+W
+            // (macOS 上那是"关掉全部窗口",留给系统语义).
+            ctrl && i.key_pressed(egui::Key::W) && !i.modifiers.shift,
             i.modifiers,
         )
     });
@@ -124,6 +128,16 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
         // 而不是关掉它.
         app.search_query.get_or_insert_with(String::new);
         app.search_focus_pending = true;
+    }
+    if close_tab_pressed {
+        // 还有别的 tab 可关就只关这一个(与侧边栏 × / 右键「关闭 tab」同一条路);
+        // 只剩一个(或没有 tab,legacy 模式)时等同于 Cmd/Ctrl+Q —— 走
+        // `ViewportCommand::Close`,和点窗口红点完全同一条路,所以关窗前的
+        // 未保存确认框照样会弹,这里不自己再做一遍确认.
+        match app.active.clone() {
+            Some(id) if app.open_tabs.len() > 1 => app.close_tab(&id),
+            _ => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+        }
     }
     if (save_pressed || legacy_apply_pressed) && app.is_manual_mode() {
         // post_save blocking 模式下界面已禁用,忽略保存快捷键,避免并发触发第二个写盘.

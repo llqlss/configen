@@ -14,14 +14,11 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
         let snapshot = app.active_or_legacy_session().map(|s| {
             (
                 matches!(s.source, SchemaSource::File(_)),
-                app.is_manual_mode(),
-                s.manual_pending,
                 s.undo_stack.can_undo(),
                 s.undo_stack.can_redo(),
             )
         });
-        let (has_file_source, manual_mode, manual_pending, can_undo, can_redo) =
-            snapshot.unwrap_or((false, false, false, false, false));
+        let (has_file_source, can_undo, can_redo) = snapshot.unwrap_or((false, false, false));
 
         // 这里曾经有一条 `Open` —— 选一个文件当 output 路径.它被移除了:那条路径
         // 是运行期唯一能改 `output_path` 的入口,而"菜单里选个文件"对 output 这种
@@ -30,26 +27,10 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
         // `--output` 读一次,要改就改 schema —— 那是它唯一的声明处.
         ui.menu_button("File", |ui| file_menu_contents(app, ui, has_file_source));
         ui.menu_button("Edit", |ui| {
-            if manual_mode {
-                let apply_label = if manual_pending {
-                    "Apply"
-                } else {
-                    "Apply (无可用)"
-                };
-                let apply_shortcut = if cfg!(target_os = "macos") {
-                    "⌘S"
-                } else {
-                    "Ctrl+S"
-                };
-                if ui
-                    .add(egui::Button::new(apply_label).shortcut_text(apply_shortcut))
-                    .clicked()
-                {
-                    app.apply_now();
-                    ui.close();
-                }
-                ui.separator();
-            }
+            // 这里曾经有一条 `Apply`(manual 模式专属,⌘S).它被移除了:同一个动作
+            // 在界面上有三个入口(状态栏按钮 / ⌘S / ⌘Enter),而菜单里那一条是唯一
+            // 不显示状态的一条 —— 它只能靠文案写「(无可用)」来表达"没什么可应用",
+            // 而状态栏那个按钮是真的置灰.状态栏那个还在,而且挪到了右下角.
             let undo_label = if can_undo {
                 "撤销"
             } else {
@@ -80,8 +61,8 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 app.show_preview = !app.show_preview;
                 ui.close();
             }
-            if ui.button("复制当前配置 (JSON)").clicked() {
-                app.copy_config_json(ui.ctx());
+            if ui.button("复制当前配置").clicked() {
+                app.copy_config(ui.ctx());
                 ui.close();
             }
             if ui.button("重置全部为默认").clicked() {
