@@ -30,7 +30,7 @@
 
 1. [README.md](../README.md) — 了解整个项目的功能边界.
 2. [docs/architecture.md](./architecture.md) — 模块边界 / 启动数据流 / 保存流程 / 统一 action 派发 / UI 更新循环.
-3. [docs/development.md](./development.md) — 环境 / 验证顺序 / 修改同步要求 / **版本同步规则** / **离线打包 Makefile 流程**.
+3. [docs/development.md](./development.md) — 环境 / 验证顺序 / 修改同步要求 / **多会话并行:worktree 判据** / **版本同步规则** / **离线打包 Makefile 流程**.
 4. [docs/decisions/](./decisions/) — 重大设计决策的 ADR,了解"为什么这样设计"而非"现在是什么样".
 
 ### 我是发布 / 打包人员
@@ -52,7 +52,7 @@
 | [docs/actions.md](./actions.md) | 执行外部命令:统一 Action 表 / 条件 / 重试 / 占位符 + 旧写法迁移 | schema 作者 |
 | [docs/manifest.md](./manifest.md) | 多 schema 管理:manifest 字段 / 工作区级覆盖 / `--validate` | schema 作者 |
 | [docs/architecture.md](./architecture.md) | 模块边界 / 数据流 / 设计约束 | 二次开发者 |
-| [docs/development.md](./development.md) | 开发环境 / 验证顺序 / 修改同步要求 / **版本同步 + 离线打包** | 二次开发者 / 打包人员 |
+| [docs/development.md](./development.md) | 开发环境 / 验证顺序 / 修改同步要求 / **多会话并行 worktree** / **版本同步 + 离线打包** | 二次开发者 / 打包人员 |
 | [docs/decisions/](./decisions/) | 重要设计决策记录(ADR) | 二次开发者 |
 | [CHANGELOG.md](../CHANGELOG.md) | 每个版本的变更记录(遵循 [Keep a Changelog](https://keepachangelog.com/) + [SemVer](https://semver.org/)) | 所有人 |
 | [examples/](../examples/) | 主参考 + 场景化 + 样式/Action 画廊,均可零告警解析(`gallery_*` 测试守护) | schema 作者 |

@@ -71,6 +71,57 @@ cargo run
 `make doctor` 几秒内报出每个 `target/*/deps` 的条目数、增量编译是否被打开、磁盘余量;
 超阈值时直接给出清理命令。阈值可用 `make doctor DEPS_WARN_THRESHOLD=20000` 覆盖。
 
+## 多任务并行:什么时候开 worktree
+
+两个会话同时改这个仓库会互相踩:`git checkout` 动到对方的文件、`git status` 里冒出不属于
+自己的改动、编译产物互相覆盖。`git worktree` 给每个会话一份独立 checkout,而 Claude Code
+进入 worktree 后**强制**拦住一切指向主 checkout 的编辑、Bash 工作目录与 git 重定向 ——
+共享工作区下"不要 `reset --hard`"这条本该靠自觉的规矩,在那里变成机器强制。
+
+**但它是隔离工具,不是提速工具。** 实测(2026-10-14,10 核机器):
+
+| 场景 | 耗时 |
+|---|---|
+| 新 worktree,debug 档,从零到能跑测试 | **30 秒** |
+| 新 worktree,release-dev 档,从零到能跑测试 | 4:48 |
+| 主工作区,debug 档,改一个文件到能跑测试 | 9 秒 |
+| 主工作区,release-dev 档,改一个文件到能跑测试 | 4:42 |
+
+入场费就是一次完整编译,之后每次迭代的成本与主工作区**完全一样**;磁盘每个约 2G(靠
+sccache 全局共享才压到这个数)。所以别指望它提速,唯一该问的是:
+
+**这两个任务是否必须同时改这个仓库?**
+
+- 开:一个会话在长任务上,同时要插紧急修复;多个独立特性同时推进。
+- 不开:单轮小改、调研读代码、写文档、两个任务能排队串行做完。
+
+同时最多 2 个构建 —— 单次编译吃 6~8 核,10 核机器上第 3 个只会互相等。
+
+### 用法
+
+```bash
+# 新会话直接进:建在 .claude/worktrees/<name>/,新分支 worktree-<name>
+claude --worktree fix-xxx
+
+# 手工:需要基于某个特定分支时用它。Claude Code 的自动清理不会碰手工建的 worktree
+git worktree add -b fix/xxx .claude/worktrees/xxx main
+```
+
+会话中途进:让 Claude "work in a worktree"(走 `EnterWorktree`)。子 agent 隔离:在
+`.claude/agents/<name>.md` 的 frontmatter 写 `isolation: worktree`,每个子 agent 自动拿一个
+临时 worktree,干完自动清。
+
+`.claude/worktrees/` 已在 `.git/info/exclude`,不会污染 `git status`。
+
+### worktree 不保护用户数据
+
+`Makefile` 里 `CONFIGEN_MANIFEST` 默认指向 `~/Library/SampleApp/.../manifest.toml`,这个
+**真实路径会被烘进 `.app/Contents/Info.plist` —— worktree 隔离不了它。** 多个会话同时
+`make app-*` 并启动,会同时读写同一份真实 manifest 与 output。
+
+GUI 验收仍然走既有的无头手法(见下面「无头验弹窗」,或离屏渲染出图),**不要因为"在
+worktree 里"就以为安全了**。
+
 ## 离线打包(Makefile)
 
 本项目不联网发布,**所有分发产物通过 [`Makefile`](../Makefile) 在本地构建**.`make app-{arch}` 一站式产 `.app`(自写 `scripts/write_info_plist.py`)+ `.dmg`(`hdiutil` 拖拽安装器)+ ad-hoc codesign.

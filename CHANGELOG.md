@@ -74,6 +74,22 @@
   哪些字体,拿它做断言就是给自己埋 flaky.修复前实测 3 条里挂 2 条,
   绿的恰好是本来就通的那条(`manifest.font`).
 
+### Documentation
+
+- **`docs/development.md` 新增「多任务并行:什么时候开 worktree」**:写了一直缺的判据与实测
+  数字。
+
+  起因是两个会话同时改这个仓库会互相踩(`git checkout` 动到对方的文件、`git status` 里
+  冒出不属于自己的改动),而 `git worktree` 是标准解法 —— 但"值不值得为它付一次隔离成本"
+  此前只能凭感觉。实测(10 核机器):新 worktree 从零到能跑测试,debug 档 **30 秒**、
+  release-dev 档 4:48;主工作区改一个文件到能跑测试,debug 档 9 秒、release-dev 档 4:42。
+  入场费就是一次完整编译,之后每次迭代的成本与主工作区一样 —— 所以它是**隔离工具,不是
+  提速工具**,判据只有一条:那两个任务是否必须同时改这个仓库。
+
+  顺带写明一条容易被误解的事:`Makefile` 的 `CONFIGEN_MANIFEST` 默认指向
+  `~/Library/SampleApp/...`,这个**真实路径会被烘进 `.app/Contents/Info.plist`** ——
+  worktree 隔离得了文件系统,隔离不了它,所以 GUI 验收仍须走无头手法。
+
 ## [0.20.0] - 2026-10-13
 
 ### Changed
