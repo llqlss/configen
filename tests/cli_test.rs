@@ -2,7 +2,7 @@
 //!
 //! 进程级(真实退出码)的测试在 `cli_e2e_test.rs`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use configen::cli::{CliCommand, LintReport, StartupOptions, lint_file, lint_schema, parse_args};
 use configen::schema::parse_schema_with_warnings;
@@ -58,6 +58,7 @@ fn path_flags_fill_startup_options() {
             schema: Some("a.json".into()),
             manifest: None,
             output: Some("b.toml".into()),
+            log: None,
         })
     );
 }
@@ -85,6 +86,29 @@ fn unknown_flag_is_an_error() {
 fn conflicting_flags_are_rejected() {
     assert!(parse_args(&args(&["--schema", "a", "--manifest", "b"])).is_err());
     assert!(parse_args(&args(&["--manifest", "m", "--output", "o"])).is_err());
+}
+
+#[test]
+fn log_flag_parses_to_startup_options() {
+    let cmd = parse_args(&args(&["--log", "/tmp/a.log"])).unwrap();
+    let CliCommand::Run(opts) = cmd else {
+        panic!("应是 Run");
+    };
+    assert_eq!(opts.log, Some(PathBuf::from("/tmp/a.log")));
+}
+
+#[test]
+fn log_flag_without_value_is_an_error() {
+    let err = parse_args(&args(&["--log"])).unwrap_err();
+    assert!(err.contains("--log"), "{err}");
+}
+
+/// `--log` 与 `--validate` 互斥:后者返回的 `CliCommand::Validate` 不带 `opts`,
+/// 支持它只能靠静默忽略 —— 正是"用户以为生效了"的坏模式,直接报错最诚实.
+#[test]
+fn log_flag_conflicts_with_validate() {
+    let err = parse_args(&args(&["--log", "/tmp/a.log", "--validate", "/tmp/s.json"])).unwrap_err();
+    assert!(err.contains("--log"), "{err}");
 }
 
 #[test]
@@ -1408,6 +1432,26 @@ fn explicit_schema_flag_forces_legacy_mode() {
         matches!(&s.source, configen::io::SchemaSource::File(p) if *p == path),
         "session 的 source 应指向 --schema 给的文件"
     );
+}
+
+/// `--log` 与"哪种模式"**毫无关系**:它既不像 `--schema` 那样强制 legacy,
+/// 也不参与显式文件存在性校验(日志文件本来就该由 sink 创建).
+///
+/// 这条守的是 `boot.rs` 的 `force_legacy` —— 顺手把 `--log` 加进那个 `||` 的症状是
+/// 「我只想开日志,结果 tab 全没了」.给显式 manifest 是为了不走 4 级发现,
+/// 免得测试结果取决于本机 `~/configen/manifest.json` 存不存在.
+#[test]
+fn log_flag_does_not_force_legacy_mode() {
+    let dir = tempdir().unwrap();
+    let manifest = dir.path().join("manifest.json");
+    std::fs::write(&manifest, r#"{"version":1,"schemas":[]}"#).unwrap();
+
+    let app = configen::app::ConfigApp::new_with(configen::cli::StartupOptions {
+        manifest: Some(manifest),
+        log: Some(dir.path().join("run.log")),
+        ..Default::default()
+    });
+    assert!(!app.legacy_mode, "--log 不该把 app 踢出 manifest 模式");
 }
 
 /// `alpha` 只被 `type: "color"` 的渲染路径读取.写在 boolean 上 serde 照样收下,

@@ -108,6 +108,7 @@ fn measure(n: usize) -> (Duration, Duration) {
         manifest: None,
         // 硬规则:必须覆盖 output,否则 schema 里那个相对路径会写进仓库根目录。
         output: Some(dir.path().join("out.json")),
+        log: None,
     };
 
     let mut harness = Harness::builder()

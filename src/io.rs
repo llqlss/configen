@@ -740,17 +740,10 @@ pub fn with_log_file_in(dir: &Path, mut err: PostSaveError) -> PostSaveError {
 fn format_log_body(err: &PostSaveError) -> String {
     use std::fmt::Write;
     let mut s = String::new();
-    if let Ok(t) = err.at.duration_since(std::time::UNIX_EPOCH)
-        && let Ok(dt) = time::OffsetDateTime::from_unix_timestamp(t.as_secs() as i64)
-    {
-        let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
-        let fmt =
-            time::macros::format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
-        let _ = writeln!(
-            s,
-            "# Configen post_save error log @ {}",
-            dt.to_offset(offset).format(&fmt).unwrap_or_default()
-        );
+    // 时间戳取不到(早于 1970 / 超出 time 表示范围)时跳过这一行,正文照写.
+    let stamp = crate::log::format_local_time(err.at);
+    if !stamp.is_empty() {
+        let _ = writeln!(s, "# Configen post_save error log @ {stamp}");
     }
     let _ = writeln!(s, "origin: {}", err.origin);
     let _ = writeln!(s, "command: {}", err.command);

@@ -123,6 +123,7 @@ Configen 把「找不到 schema」和「找到但读不出来」区别对待,UI 
 | `--manifest <路径>` | 指定 manifest 文件 |
 | `--output <路径>` | 覆盖 schema 里写的 output 路径,格式由扩展名决定 |
 | `--validate <路径>` | 只校验 schema,不开窗口 |
+| `--log <路径>` | 把启动/运行期日志同时写入该文件 |
 
 `--validate` 的退出码:`0` 通过 / `1` schema 非法(含「这根本不是 schema」)/ `2` 读不到文件.
 适合放进 CI:
@@ -260,6 +261,7 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
 | `CONFIGEN_SCHEMA` | 指定 schema 文件路径(manifest 不存在时生效) |
 | `CONFIGEN_MANIFEST` | 指定 manifest 文件路径(最高优先级) |
 | `CONFIGEN_QUIET=1` | 隐藏启动诊断日志 |
+| `CONFIGEN_LOG` | 把日志写入指定路径;值为 `1` / `true` 时写 `~/.configen/logs/configen.log`。`--log` 优先于此 |
 
 
 ## 多 Schema 管理(manifest 模式)

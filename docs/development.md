@@ -288,6 +288,32 @@ shell 解析行为、并发、重试等需要真实进程的语义放在 `tests/
   若列表含多条 `serial: true` 且 `command` 不同,行为未定义(plan 阶段决策是
   取第一条;后续若要支持多条不同,扩展成"每个 serial 命令独占 worker").
 
+## 运行期日志
+
+`info!`(`src/log.rs`)默认只写 stderr,**落盘是 opt-in 的**:
+
+1. **开关**:`--log <路径>` > `CONFIGEN_LOG` > 关闭。`CONFIGEN_LOG` 取哨兵值
+   `1` / `true`(忽略大小写)时走默认路径,取其它值则原样当路径。默认不设时
+   不建目录、不开文件、不碰磁盘。
+2. **落点**:默认 `~/.configen/logs/configen.log`,与 post_save 日志
+   (`~/.configen/logs/post_save/`)同级同源 —— 项目在 `dirs` / `font-kit` /
+   `notify` 上已选跨平台一致路线,不走 `~/Library/Logs/`。
+3. **格式**:`YYYY-MM-DD HH:MM:SS [configen] <正文>`,一行一条。**同步写、无缓冲**:
+   release profile 是 `panic = "abort"`,缓冲里没 flush 的日志会在崩溃时全丢 ——
+   而崩溃前那几行恰恰最值钱。stderr 那一路仍然是原来的 `[configen] <正文>`,
+   不加时间戳(1400+ 条 headless 断言依赖这个格式)。
+4. **归档**:超过 1 MiB 时在**下次启动**轮转成 `.1`,保留 3 份。跨天不切换文件
+   (同一份文件按时间顺序追加),所以不存在"写到一半换文件"的问题。
+5. **与 `CONFIGEN_QUIET` 正交**:后者只压 stderr,不影响文件。`CONFIGEN_QUIET=1`
+   + 开日志 = 终端安静、文件有内容;`init` 成功后那一行「日志写入 `<路径>`」
+   就是给这种情况自报家门的。
+6. **绝不成为故障源**:目录建不了 / 文件开不了 / 写失败 / 锁拿不到全部静默降级,
+   锁一律 `try_lock`(日志锁是所有线程都会碰的那把,阻塞在这里就是给死锁留门)。
+
+`--log` 与 `--validate` 互斥(`CliCommand::Validate` 不带 `opts`,支持它只能靠
+静默忽略)。日志的**内容**由 `src/log.rs` 的 `write_line_to` 单元测试兜底,
+端到端只验证"文件被创建"(`tests/cli_e2e_test.rs`)。
+
 ## 修改 Item Actions
 
 `ItemAction` 现在只是**按钮渲染描述**:执行期一律读 `ActionSpec`.新增能力

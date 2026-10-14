@@ -22,7 +22,7 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | `src/cli.rs` | 命令行参数解析与无 GUI 子命令(`--validate`).`parse_args` / `lint_schema` 是纯函数,便于表驱动测试 |
 | `src/lib.rs` | 公共 API + re-export,供 examples / 集成测试引用 |
 | `src/info.rs` | 由 [`build.rs`](../build.rs) 编译期注入版本号 / BUNDLE_ID 等元信息 |
-| `src/log.rs` | 日志初始化(运行时诊断) |
+| `src/log.rs` | 日志初始化(运行时诊断)。`info!` 默认只写 stderr;`CONFIGEN_LOG` / `--log` 开启后同步落盘 |
 | `src/telemetry.rs` | 启动阶段耗时统计 |
 
 ### schema 层(纯数据,不依赖 egui)
