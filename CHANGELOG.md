@@ -5,6 +5,45 @@
 
 ## [Unreleased]
 
+### Added
+
+- **表单区每帧成本的基线量具:`tests/frame_cost_baseline_test.rs`**,顺带把
+  「要不要给表单区上虚拟化」这个问题结掉.
+
+  表单区一直是裸 `ScrollArea::vertical()`(全仓 grep 不到 `show_rows` /
+  `show_viewport`),成本线性正比于 item 数.这个问题在仓库里悬了很久,却始终没有一条能
+  拿来下结论的测量:唯一相关的那条断言是时序微基准,负载一高就 flaky —— 于是
+  「要不要虚拟化」每次被重新怀疑一遍,又每次都推不出结论.
+
+  新量具跑**真实启动路径**(`ConfigApp::new_with`,与 `main.rs` 同一个构造函数)的离屏帧
+  循环,把 item 数当自变量扫一遍,约 3 秒出结果:
+
+  ```text
+  items   UI µs/帧   UI µs/项   UI 占 16.7ms
+     10         65       6.48          0.4%
+    100        454       4.54          2.7%
+    500       2386       4.77         14.3%
+   2000      15750       7.87         94.3%
+  ```
+
+  同机跑两次逐档差 ≤11%,别把小数位当真.而 `render` 那一栏(镶嵌 + GPU)实测几乎不随
+  item 数变,10 项与 2000 项都是 7 ms 上下 —— 里面压着量具自己 clone 一帧 shapes、
+  再回读 1000×800 像素的固定开销,生产环境的 eframe 不做这件事,所以它只用来证明
+  「镶嵌 + GPU 不是瓶颈」.
+
+  **结论:不虚拟化.** 曲线确实是线性的,但本仓最大的示例 schema 才 85 项
+  (`schema.style-gallery.toml`),折算约 0.4 ms/帧;悬崖在 2000 项上下 —— 远超这个工具的
+  实际用量.给 85 项的东西加一层虚拟化,换来的是「滚动条高度估算不准、搜索定位要跨出渲染
+  窗口」这类新问题,不划算.判据写进了 `src/app/form.rs` 里 `ScrollArea` 那处的注释,以后
+  有人再起这个念头,不用从头推一遍.
+
+  它是**量具不是门禁**,默认 `#[ignore]`、不含计时断言 —— 本仓已经被那条 flaky 的时序
+  微基准咬过一次,不重复那个错误.要跑必须用优化档:
+
+  ```sh
+  cargo test --profile release-dev --test frame_cost_baseline_test -- --ignored --nocapture
+  ```
+
 ### Fixed
 
 - **`schema.font` 的 `family` / `path` / `face` / `style` / `weight` 一路被丢掉,现在真的生效了**.

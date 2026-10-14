@@ -204,6 +204,11 @@ impl ConfigApp {
         //   2) 顶层 `groups`(按数组顺序)用 render_group 渲染,组内 items 由它自己迭代
         //   3) 顶层 `configs` 中 `group == Some(_)` 的项会被去重:已在任何 group.items
         //      出现过的 key 不再单独渲染,避免重复.
+        //
+        // 这里**故意不虚拟化**(全仓没有 `show_rows` / `show_viewport`):成本确实 ∝ item 数,
+        // 但 release 实测 ~4.8 µs/项,本仓最大的示例 schema 85 项 ≈ 0.4 ms/帧,占 16.7 ms
+        // 预算不到 3%;悬崖在 2000 项上下.量具是 `tests/frame_cost_baseline_test.rs` ——
+        // 真要管几千项配置,先重跑它拿当次的数,别照着这段注释推.
         egui::ScrollArea::vertical()
             // 必须按 session 分盐.egui 的 `ScrollArea` 把滚动偏移存在
             // `ui.make_persistent_id(id_salt)` 上,盐缺省是常量 `"scroll_area"` ——
