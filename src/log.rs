@@ -96,9 +96,61 @@ static LOG_SINK: OnceLock<Mutex<Option<(PathBuf, File)>>> = OnceLock::new();
 ///
 /// **必须在 app 构造之前调用**,否则启动期那十几行 `info!` 会先于 sink 就位而丢失。
 pub fn init(target: Option<PathBuf>) {
-    let opened = target.and_then(|p| open_log_file(&p).map(|f| (p, f)));
+    let opened = target.and_then(|p| {
+        // 先归档再打开:打开之后句柄就指向老 inode 了,再改名字写入会落到
+        // "没人认识的文件"上 —— 顺序反了会丢日志。
+        archive_if_oversized(&p, LOG_SIZE_LIMIT, LOG_ARCHIVE_KEEP);
+        open_log_file(&p).map(|f| (p, f))
+    });
     // 已初始化过时 set 失败,丢弃即可(进程内只认第一次)。
     let _ = LOG_SINK.set(Mutex::new(opened));
+}
+
+/// 单个日志文件的大小上限(字节).超过就在下次启动时归档。
+///
+/// 1 MiB 对得上约 700 次启动 —— 这个 app 的日志只有"启动十几行 + 运行期零星几行",
+/// 正常使用大概一年才触发一次。留着它是为了兜住"某个 bug 刷屏"这种意外。
+pub const LOG_SIZE_LIMIT: u64 = 1024 * 1024;
+
+/// 归档文件保留份数(`.1` ~ `.N`),更旧的删掉。
+pub const LOG_ARCHIVE_KEEP: usize = 3;
+
+/// 超过 `limit` 就把 `path` 轮转成 `<stem>.1.<ext>`,旧归档依次后移,超出 `keep` 的删除。
+/// 返回归档次数(0 或 1)。任何 IO 失败都静默跳过 —— 清理是附带动作,
+/// 不能让它把"日志已经写好了"这件事变成失败(与 `prune_post_save_logs` 同一条原则)。
+pub fn archive_if_oversized(path: &Path, limit: u64, keep: usize) -> usize {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return 0;
+    };
+    if meta.len() <= limit {
+        return 0;
+    }
+    // 从最旧往新挪:先删越界的,再 N → N+1 ... 1 → 2,最后原文件 → 1。
+    // 顺序不能反 —— 顺着挪会把上一轮刚搬过去的内容再覆盖掉。
+    let _ = std::fs::remove_file(archive_path(path, keep));
+    for n in (1..keep).rev() {
+        let from = archive_path(path, n);
+        if from.exists() {
+            let _ = std::fs::rename(&from, archive_path(path, n + 1));
+        }
+    }
+    match std::fs::rename(path, archive_path(path, 1)) {
+        Ok(()) => 1,
+        Err(_) => 0,
+    }
+}
+
+/// `<dir>/<stem>.<n>.<ext>`;无扩展名时省略末段(`bare` → `bare.1`)。
+fn archive_path(base: &Path, n: usize) -> PathBuf {
+    let stem = base
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("configen");
+    let name = match base.extension().and_then(|e| e.to_str()) {
+        Some(ext) => format!("{stem}.{n}.{ext}"),
+        None => format!("{stem}.{n}"),
+    };
+    base.with_file_name(name)
 }
 
 /// 建父目录并 append 打开。失败返回 `None`(调用方降级)。
@@ -307,5 +359,79 @@ mod tests {
     fn write_line_is_noop_when_disabled() {
         assert!(!is_enabled());
         write_line(format_args!("nobody {}", "listens"));
+    }
+
+    #[test]
+    fn oversized_log_is_rotated_to_dot_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("c.log");
+        std::fs::write(&base, vec![b'x'; 2048]).unwrap();
+
+        let n = archive_if_oversized(&base, 1024, 3);
+        assert_eq!(n, 1);
+        assert!(!base.exists(), "原文件应已让位");
+        assert_eq!(
+            std::fs::read(dir.path().join("c.1.log")).unwrap().len(),
+            2048
+        );
+    }
+
+    #[test]
+    fn small_log_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("c.log");
+        std::fs::write(&base, b"tiny").unwrap();
+        assert_eq!(archive_if_oversized(&base, 1024, 3), 0);
+        assert!(base.exists());
+        assert!(!dir.path().join("c.1.log").exists());
+    }
+
+    /// 已有 `c.1.log` 时必须先把它挪到 `c.2.log`,不能直接覆盖 ——
+    /// 否则阈值一到,上一次的日志会被静默吃掉.
+    #[test]
+    fn rotation_shifts_existing_archives_and_drops_oldest() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("c.log");
+        std::fs::write(&base, vec![b'x'; 2048]).unwrap();
+        std::fs::write(dir.path().join("c.1.log"), "middle").unwrap();
+        std::fs::write(dir.path().join("c.2.log"), "oldest").unwrap();
+        std::fs::write(dir.path().join("c.3.log"), "ancient").unwrap();
+
+        assert_eq!(archive_if_oversized(&base, 1024, 3), 1);
+        // c.3 越界被删;c.2 → c.3;c.1 → c.2;原 c.log → c.1
+        assert!(!dir.path().join("c.4.log").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("c.1.log"))
+                .unwrap()
+                .len(),
+            2048
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("c.2.log")).unwrap(),
+            "middle"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("c.3.log")).unwrap(),
+            "oldest"
+        );
+    }
+
+    /// 文件不存在(首次启动)时不该创建任何东西,也不该报错.
+    #[test]
+    fn missing_log_file_is_not_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            archive_if_oversized(&dir.path().join("nope.log"), 1024, 3),
+            0
+        );
+    }
+
+    #[test]
+    fn archive_names_respect_extensionless_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("bare");
+        std::fs::write(&base, vec![b'x'; 2048]).unwrap();
+        assert_eq!(archive_if_oversized(&base, 1024, 3), 1);
+        assert!(dir.path().join("bare.1").exists());
     }
 }
