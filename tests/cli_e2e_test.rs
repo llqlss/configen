@@ -27,7 +27,7 @@ fn help_lists_available_flags() {
     let out = configen().arg("--help").output().unwrap();
     assert!(out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
-    for flag in ["--schema", "--manifest", "--output", "--validate"] {
+    for flag in ["--schema", "--manifest", "--output", "--validate", "--log"] {
         assert!(stdout.contains(flag), "help 里缺 {flag}:\n{stdout}");
     }
 }
@@ -88,4 +88,81 @@ fn validate_missing_file_exits_two() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
+}
+
+/// 日志文件不存在时不能像 `--schema` 那样直接 exit(2),而应由 sink 创建它。
+///
+/// 这条同时守住两个接线:(1) `main.rs` 的存在性校验循环不能收编 `--log`;
+/// (2) `log::init` 必须在那个循环**之前**跑 —— 否则文件根本不会出现。
+///
+/// 用**不存在的 schema** 触发退出:那条路径在 eframe 启动之前就返回了,
+/// **不会开窗口**(与文件头的「刻意不测 Run 分支」一致)。
+#[test]
+fn log_flag_creates_the_file_and_does_not_require_it_to_exist() {
+    let dir = tempdir().unwrap();
+    let log = dir.path().join("nested").join("run.log");
+    assert!(!log.exists());
+
+    let out = configen()
+        .args([
+            "--log",
+            log.to_str().unwrap(),
+            "--schema",
+            "/nonexistent/nope.json",
+        ])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("--schema"),
+        "错该算在 --schema 头上:{stderr}"
+    );
+    assert!(!stderr.contains("--log"), "--log 不该报任何错:{stderr}");
+    assert!(
+        log.exists(),
+        "sink 应把父目录和文件都创建出来:{}",
+        log.display()
+    );
+}
+
+/// 日志位置不可写时必须静默降级,不能让启动凭空多出一条失败路径。
+/// `/dev/null` 不是目录,`create_dir_all` 必然失败。
+#[test]
+fn unwritable_log_target_degrades_quietly() {
+    let out = configen()
+        .args([
+            "--log",
+            "/dev/null/nope.log",
+            "--schema",
+            "/nonexistent/nope.json",
+        ])
+        .output()
+        .unwrap();
+    // 仍然是 schema 引起的 exit(2);日志打不开不改变任何东西。
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--schema"), "{stderr}");
+    assert!(!stderr.contains("panic"), "降级不能变成 panic:{stderr}");
+}
+
+/// `--log` 与 `--validate` 互斥;被拒时不该留下日志文件。
+#[test]
+fn log_conflicts_with_validate() {
+    let dir = tempdir().unwrap();
+    let log = dir.path().join("run.log");
+    let out = configen()
+        .args([
+            "--log",
+            log.to_str().unwrap(),
+            "--validate",
+            "/nonexistent/x.json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--log"), "{stderr}");
+    assert!(!log.exists(), "互斥被拒时不该建出日志文件");
 }

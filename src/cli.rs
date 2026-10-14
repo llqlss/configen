@@ -33,6 +33,12 @@ pub struct StartupOptions {
     pub manifest: Option<PathBuf>,
     /// 覆盖 schema 的 output.path(强制 legacy 单 schema 模式).
     pub output: Option<PathBuf>,
+    /// `--log <路径>`:把 `info!` 的启动/运行期日志同时落盘到这个文件.
+    ///
+    /// 与 `CONFIGEN_LOG` 同义但优先级更高.**不影响模式选择** ——
+    /// 既不像 `--schema` 那样强制 legacy,也不参与文件存在性校验(文件由日志
+    /// sink 创建,本来就不存在).
+    pub log: Option<PathBuf>,
 }
 
 /// 解析后的命令.
@@ -71,6 +77,7 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
             "--manifest" => opts.manifest = Some(value(&mut i, "--manifest")?),
             "--output" => opts.output = Some(value(&mut i, "--output")?),
             "--validate" => validate = Some(value(&mut i, "--validate")?),
+            "--log" => opts.log = Some(value(&mut i, "--log")?),
             other => return Err(format!("未知选项: {other}")),
         }
         i += 1;
@@ -91,6 +98,11 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
         if opts.manifest.is_some() || opts.output.is_some() {
             return Err("--validate 不能与 --manifest / --output 同时使用".to_string());
         }
+        // `CliCommand::Validate` 不带 `opts`,支持 `--log` 只能靠静默忽略 ——
+        // 正是"用户以为生效了"的坏模式,直接报错最诚实.
+        if opts.log.is_some() {
+            return Err("--log 不能与 --validate 同时使用".to_string());
+        }
         return Ok(CliCommand::Validate { schema });
     }
 
@@ -109,10 +121,14 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
 /// (便于表驱动测试、不依赖环境).
 ///
 /// 只处理 `--schema` —— `--manifest` 由 `load_manifest_from` 内部展开,
-/// `--output` 由 [`apply_output_override`] 内部展开.
+/// `--output` 由 [`apply_output_override`] 内部展开.`--log` 没有那些下游,
+/// 所以在这里展开.
 pub fn expand_option_paths(mut opts: StartupOptions) -> StartupOptions {
     if let Some(p) = opts.schema.take() {
         opts.schema = Some(crate::schema::expand_tilde(&p));
+    }
+    if let Some(p) = opts.log.take() {
+        opts.log = Some(crate::schema::expand_tilde(&p));
     }
     opts
 }
