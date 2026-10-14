@@ -59,6 +59,23 @@ regex = "1.13.1"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+# 离屏渲染:把**真实启动路径**的 app 渲成 PNG,做像素级验收而不必开窗口
+# (用法见 tests/offscreen_render_test.rs).版本必须与 egui 对齐 —— emilk/egui 是
+# 同一个 workspace,egui_kittest 的版本号跟着 egui 走,升级时要一起动.
+#
+# 只开 wgpu(出图)与 eframe(直接驱动 `impl eframe::App`),**故意不开 snapshot**:
+# 那个 feature 会拉进 dify 做基准图逐像素比对,而官方文档自己就写着这类测试
+# "should be used sparingly, as they are slower and more brittle".我们要的是
+# 「渲出来给人眼看」,结构 / 取值 / 布局已经由 1407 条 headless 断言兜着 ——
+# 缺的只是眼睛那一环,而 golden 图替不了眼睛,只会带来跨机字体渲染的假红.
+#
+# 这是 dev-dependency:`cargo build` 与 `make app-*` **根本不编译它**,
+# 发布产物(.app / .dmg)的体积、启动时间、运行时依赖一个字节都不变.
+egui_kittest = { version = "0.36.2", features = ["wgpu", "eframe"] }
+# Harness::render() 的返回值就是 image::RgbaImage,存 PNG 要能直接 use image.
+# 它本来就在依赖树里(eframe 带的),这里只是把它提到可以直接引用的位置.
+# 只要 png 一种编码 —— 其余格式我们用不到,没必要声明.
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 
 # =============================================================================
 # 编译优化(减小 release 二进制体积)
