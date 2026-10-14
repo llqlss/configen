@@ -54,6 +54,30 @@ pub fn resolve_log_target_from_env(cli: Option<&Path>) -> Option<PathBuf> {
     )
 }
 
+/// 把 `SystemTime` 格式化为本地时区的 `YYYY-MM-DD HH:MM:SS`。
+///
+/// 取不到本地偏移时回退 UTC 而不是报错 —— 时区信息缺失不该让日志写不出来。
+/// 时间戳前缀超出 `time` 的表示范围时返回空串,调用方照常写这一行(宁可少个前缀,
+/// 也不能因为时间戳异常把整条日志吞掉)。
+pub fn format_local_time(t: std::time::SystemTime) -> String {
+    use std::fmt::Write;
+    let Ok(d) = t.duration_since(std::time::UNIX_EPOCH) else {
+        return String::new();
+    };
+    let Ok(dt) = time::OffsetDateTime::from_unix_timestamp(d.as_secs() as i64) else {
+        return String::new();
+    };
+    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
+    let fmt = time::macros::format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
+    let mut s = String::with_capacity(19);
+    let _ = write!(
+        s,
+        "{}",
+        dt.to_offset(offset).format(&fmt).unwrap_or_default()
+    );
+    s
+}
+
 #[macro_export]
 macro_rules! info {
     ($($arg:tt)*) => {{
@@ -125,5 +149,24 @@ mod tests {
     fn blank_env_is_treated_as_unset() {
         assert_eq!(resolve_log_target(None, Some(""), None), None);
         assert_eq!(resolve_log_target(None, Some("   "), None), None);
+    }
+
+    /// 只验形状,不验具体日期 —— 后者会让测试在跨天/跨时区时假红.
+    #[test]
+    fn timestamp_has_expected_shape() {
+        let s = format_local_time(std::time::SystemTime::now());
+        assert_eq!(s.len(), 19, "YYYY-MM-DD HH:MM:SS 应为 19 字符:{s}");
+        let b = s.as_bytes();
+        assert_eq!(b[4], b'-');
+        assert_eq!(b[7], b'-');
+        assert_eq!(b[10], b' ');
+        assert_eq!(b[13], b':');
+        assert_eq!(b[16], b':');
+        assert!(
+            s.chars()
+                .enumerate()
+                .all(|(i, c)| matches!(i, 4 | 7 | 10 | 13 | 16) || c.is_ascii_digit()),
+            "除分隔符外必须全是数字:{s}"
+        );
     }
 }
