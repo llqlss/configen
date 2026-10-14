@@ -5,6 +5,75 @@
 
 ## [Unreleased]
 
+### Added
+
+- **表单区每帧成本的基线量具:`tests/frame_cost_baseline_test.rs`**,顺带把
+  「要不要给表单区上虚拟化」这个问题结掉.
+
+  表单区一直是裸 `ScrollArea::vertical()`(全仓 grep 不到 `show_rows` /
+  `show_viewport`),成本线性正比于 item 数.这个问题在仓库里悬了很久,却始终没有一条能
+  拿来下结论的测量:唯一相关的那条断言是时序微基准,负载一高就 flaky —— 于是
+  「要不要虚拟化」每次被重新怀疑一遍,又每次都推不出结论.
+
+  新量具跑**真实启动路径**(`ConfigApp::new_with`,与 `main.rs` 同一个构造函数)的离屏帧
+  循环,把 item 数当自变量扫一遍,约 3 秒出结果:
+
+  ```text
+  items   UI µs/帧   UI µs/项   UI 占 16.7ms
+     10         65       6.48          0.4%
+    100        454       4.54          2.7%
+    500       2386       4.77         14.3%
+   2000      15750       7.87         94.3%
+  ```
+
+  同机跑两次逐档差 ≤11%,别把小数位当真.而 `render` 那一栏(镶嵌 + GPU)实测几乎不随
+  item 数变,10 项与 2000 项都是 7 ms 上下 —— 里面压着量具自己 clone 一帧 shapes、
+  再回读 1000×800 像素的固定开销,生产环境的 eframe 不做这件事,所以它只用来证明
+  「镶嵌 + GPU 不是瓶颈」.
+
+  **结论:不虚拟化.** 曲线确实是线性的,但本仓最大的示例 schema 才 85 项
+  (`schema.style-gallery.toml`),折算约 0.4 ms/帧;悬崖在 2000 项上下 —— 远超这个工具的
+  实际用量.给 85 项的东西加一层虚拟化,换来的是「滚动条高度估算不准、搜索定位要跨出渲染
+  窗口」这类新问题,不划算.判据写进了 `src/app/form.rs` 里 `ScrollArea` 那处的注释,以后
+  有人再起这个念头,不用从头推一遍.
+
+  它是**量具不是门禁**,默认 `#[ignore]`、不含计时断言 —— 本仓已经被那条 flaky 的时序
+  微基准咬过一次,不重复那个错误.要跑必须用优化档:
+
+  ```sh
+  cargo test --profile release-dev --test frame_cost_baseline_test -- --ignored --nocapture
+  ```
+
+### Fixed
+
+- **`schema.font` 的 `family` / `path` / `face` / `style` / `weight` 一路被丢掉,现在真的生效了**.
+
+  [`docs/style-guide.md` §40.2](./docs/style-guide.md) 承诺的优先级是
+  「`manifest.font` > 首个 active session 的 `schema.font` > CJK fallback」,但装配顺序上
+  字体线程**在 schema 读进来之前**就 spawn 了,而 `build_font_definitions` 全仓只在那个
+  spawn 的闭包里被调一次 —— 于是交给它的是 `None`,事后再补 `ConfigApp::user_font`
+  也**回灌不进那条已经开跑的线程**.净值:legacy 模式(以及没写 `manifest.font` 的
+  manifest 模式)下,schema 里写的字体族完全不起作用,而界面上没有任何提示.
+  用户按文档写 `font.family`,拿到的是一份「改了没反应」的配置.
+
+  修法是把字体解析与 spawn 挪到**首个 schema 落地之后**——`start_with_manifest` /
+  `start_in_legacy_mode` 各自在 sessions 建好、构造 `Self` 之前做这一步.
+  代价是 `cjk_font_spawn` 不再与 schema 加载并行,而它俩原本也没并行多少
+  (schema 加载实测 0.2~5 ms).
+
+  同一个洞还有另一半,一并修掉:`ConfigApp::user_font` ——运行时 `default_size` /
+  `default_color` 读的就是它 —— 在 manifest 模式下**压根没人写**,只有 session 的 schema
+  也带了 `font` 时才会被那句「补一次」填上,填进去的还是优先级更低的那份.
+  现在字体线程与 `user_font` 吃的是**同一份**解析结果,优先级与文档一致.
+
+  漏出去的原因值得记一笔:字体那些测试全打在纯函数上(`build_font_definitions` /
+  `load_user_font`),**没有一条跨 boot 装配** —— 测试边界恰好停在出问题的那一侧.
+  新增 `tests/startup_font_wiring_test.rs` 补的就是这一环,3 条用例覆盖 legacy /
+  manifest 显式 `font` / manifest 回落三条路径.断言的是**交给字体线程的入参**
+  (新增 `FontLoader::spawned_with`),不是字体构建结果 —— 后者取决于这台机器上真正装了
+  哪些字体,拿它做断言就是给自己埋 flaky.修复前实测 3 条里挂 2 条,
+  绿的恰好是本来就通的那条(`manifest.font`).
+
 ## [0.20.0] - 2026-10-13
 
 ### Changed
