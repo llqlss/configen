@@ -261,6 +261,10 @@ pub struct ConfigApp {
     pub lint_snapshot: Option<(String, Option<crate::cli::LintReport>)>,
     /// 「生成结果预览」窗口是否打开
     pub show_preview: bool,
+    /// 预览渲染结果的缓存。键 = schema 世代 + state 内容指纹 + 目标文件 mtime,
+    /// 见 `preview::preview_payload` —— TOML 输出是 read-modify-write,没有它
+    /// 每帧都要 `fs::read` + parse 一遍目标文件。
+    pub preview_cache: Option<preview::PreviewCache>,
     /// 关窗确认框是否开着.有「未应用的修改」时,关闭请求先退到这里.
     pub pending_close_confirm: bool,
     /// 用户已在关窗确认框里选了「丢弃并退出」.

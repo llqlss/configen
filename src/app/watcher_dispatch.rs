@@ -8,7 +8,9 @@ use crate::io::read_output;
 
 impl ConfigApp {
     /// 为一个 session 注册其 schema 文件 + output 文件的 watcher.
-    /// 任何已经 watch 过的路径不会重复注册(我们的 watcher 内部按路径去重).
+    /// 重复注册由 [`WatcherHub::watch`] 内部按 (path, target) 幂等吸收 —— 不在这里
+    /// 按路径判重:同一个文件可能既是 schema 又是 output,按路径跳过会让后一个
+    /// target 永远注册不上,事件被派发成错的变体.
     /// 启动期或 reload_schema 后若 output.path 发生变化,应在本方法返回后
     /// unwatch 旧 output path 再 watch 新 path.
     pub fn register_session_watchers(&mut self, id: &str) {
@@ -36,15 +38,14 @@ impl ConfigApp {
     /// 处理一个 watcher 事件.返回 true 表示事件被路由到对应 session;
     /// false 表示没有匹配的 session(此时事件被静默丢弃).
     ///
-    /// - `SchemaChanged`:本版本仍走 mtime 兜底(`check_schema_reload_all_sessions`),
-    ///   notify 只负责"提前提示",不直接 reapplies schema(避免与兜底竞争).
+    /// - `SchemaChanged`:直接驱动一次 mtime 比对 + 后台重载,不再等 5s 节流窗口.
+    ///   判重与防重都在 `spawn_pending_schema_reloads` 里(见它的文档)。
     /// - `OutputChanged`:找到匹配 output_path 的 session,根据 dirty 状态
     ///   决定 reseed 还是排队到 `pending_external_changes`.
     pub fn process_watcher_event(&mut self, ev: &WatcherEvent) -> bool {
         match ev {
             WatcherEvent::SchemaChanged(_p) => {
-                // 留给 check_schema_reload_all_sessions 的兜底 mtime 比对统一做 reload.
-                // 这避免了"事件来了先 reload,马上又被兜底 reload 一次"的双重写盘.
+                self.spawn_pending_schema_reloads();
                 true
             }
             WatcherEvent::OutputChanged(p) => {
@@ -238,9 +239,8 @@ impl ConfigApp {
 
     /// 每帧把 WatcherHub 累计的事件取出,按 type 分发到对应 session.
     /// - `OutputChanged`:经 [`Self::process_watcher_event`] 走 dirty 守护 / reseed.
-    /// - `SchemaChanged`:暂不直接 reload schema,留给
-    ///   [`Self::check_schema_reload_all_sessions`] 的 5s mtime 兜底统一处理;
-    ///   避免"事件先 reload → 兜底又 reload"的双重写盘.
+    /// - `SchemaChanged`:直接驱动后台重载(毫秒级),不必等 5s mtime 兜底那一觉.
+    ///   兜底轮询仍然保留 —— notify 在 sandbox / 网络 FS 下会漏事件.
     pub(super) fn drain_and_process_watcher_events(&mut self) {
         let events = self.watcher.drain();
         if events.is_empty() {

@@ -10,11 +10,6 @@ use crate::schema::{
 };
 use crate::state::{AppState, UndoStack};
 
-/// 取 item 的当前 value(None 时返回 Value::Null)
-pub fn current_value(state: &AppState, item: &ConfigItem) -> Value {
-    state.get(&item.key).cloned().unwrap_or(Value::Null)
-}
-
 /// 在两个 [`egui::Color32`] 之间做线性插值(线性 RGB).
 /// `t ∈ [0, 1]`:`t = 0` → `from`,`t = 1` → `to`.
 /// egui 0.35 没有内置 `Color32::lerp`,用 4 行手写替代,避免引第三方库.
@@ -416,13 +411,21 @@ fn render_item_row(
     let has_hover_bg = v.hover_background_color.is_some();
     let has_hover_border = v.hover_border_color.is_some();
     let hover_target = is_hovered && (has_hover_bg || has_hover_border);
-    let hover_anim_id = ui.id().with("hover_anim").with(item.key.as_str());
-    let raw_progress = ui.ctx().animate_bool_with_time(
-        hover_anim_id,
-        hover_target,
-        (v.motion_hover_ms as f32) / 1000.0,
-    );
-    let progress = v.motion_easing.apply(raw_progress);
+    // 两个 hover 样式都没配时 `hover_target` 恒为 false,`progress` 恒为 0 ——
+    // 下面整段都不参与绘制,却每帧每项都要算一次 id 推导 + 查一次动画表.
+    // 与 `render_item_enabled` 对 `show_when` 的早退同款,大 schema 下这是每帧
+    // 上千次的固定开销.
+    let progress = if has_hover_bg || has_hover_border {
+        let hover_anim_id = ui.id().with("hover_anim").with(item.key.as_str());
+        let raw_progress = ui.ctx().animate_bool_with_time(
+            hover_anim_id,
+            hover_target,
+            (v.motion_hover_ms as f32) / 1000.0,
+        );
+        v.motion_easing.apply(raw_progress)
+    } else {
+        0.0
+    };
 
     if progress > 0.0 {
         if let Some(bg) = v.hover_background_color {
@@ -2465,12 +2468,16 @@ fn render_key_value(
     label_color_fallback: Option<egui::Color32>,
     view: Option<&crate::schema::ItemResolvedView>,
 ) {
-    let stored = state.get(&item.key).cloned().unwrap_or(Value::Null);
+    // 只摊行、不先 clone 整个 `Value`:200 行时那一份 Value 就是 400 次 String 分配,
+    // 而这里每帧本来就要摊一次行.
+    let stored_rows = state
+        .get(&item.key)
+        .map(rows_from_object)
+        .unwrap_or_default();
     // 缓冲与 state 的比较**必须是保序的**.`Value::Object` 底层是 `IndexMap`
     // (serde_json 开了 `preserve_order`),它的 `PartialEq` **不比较顺序** ——
     // 拿对象比对象,"把两行的键对调"得到的对象和原来的判等,于是重排既不会被
     // 提交、外部改了顺序也同步不过来.摊成有序的行来比,顺序才是真的.
-    let stored_rows = rows_from_object(&stored);
     let buf_id = egui::Id::new(("configen_kv_edit", item.key.as_str()));
     let mut edit: KeyValueEdit = ui.data_mut(|d| {
         d.get_temp_mut_or_insert_with(buf_id, || KeyValueEdit {
@@ -2480,6 +2487,8 @@ fn render_key_value(
         .clone()
     });
     // state 被外部改过(撤销 / 重置 / 重载)→ 以 state 为准,覆盖缓冲.
+    // (`stored_rows` 下面提交段还要用,这里两处都得 clone —— 只有真发生外部变更
+    // 的那一帧才走到。)
     if edit.seen != stored_rows {
         edit.rows = stored_rows.clone();
         edit.seen = stored_rows.clone();
@@ -2587,7 +2596,10 @@ fn render_key_value(
             if edit.rows != stored_rows {
                 state.set_with_undo(undo_stack, &item.key, object_from_rows(&edit.rows));
             }
-            edit.seen = edit.rows.clone();
+            // 只在真的变了才写回 —— 无条件赋值等于每帧再 clone 一整份行.
+            if edit.seen != edit.rows {
+                edit.seen = edit.rows.clone();
+            }
         }
         Some(msg) => {
             ui.colored_label(ui.visuals().error_fg_color, msg);

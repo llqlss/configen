@@ -198,23 +198,11 @@ fn watcher_event_for_unregistered_output_returns_false() {
 }
 
 // ============================================================================
-// #8 with_debounce_window 真正生效:同一路径 50ms 内连续事件合并为 1
+// #8 with_debounce_window 已删除
 // ============================================================================
-
-#[test]
-fn with_debounce_window_actually_debounces_recent_events() {
-    use configen::watcher::WatchTarget;
-    use std::time::Duration;
-    let mut hub = configen::watcher::WatcherHub::with_debounce_window(Duration::from_millis(50))
-        .expect("watcher hub should construct");
-
-    // 直接 register 一条路径绕过平台 watcher(只在内存 map 里塞 entry)
-    let path = std::path::PathBuf::from("/tmp/__debounce_test_path__.json");
-    let _ = hub.watch(&path, WatchTarget::Schema);
-
-    // drain() 在没有真实 FS 事件时不会返回任何事件(被预算截断)。
-    // 这个测试仅作为 smoke test:确认 API 可编译 + _debounce 字段语义可读。
-    // 真正的 debounce 验证需要 notify 后台线程的端到端测试,这里覆盖
-    // `with_debounce_window` 调用成功 + `drain()` 在空 channel 上无 panic。
-    let _ = hub.drain();
-}
+//
+// 它生产恒为 `Duration::ZERO`(只有 `new()` 一个调用点,传 0)—— 文档承诺的
+// "atomic save 风暴防护"从来没有生效过,`_debounce` / `_last_event` 两个 map
+// 在默认路径上恒空。真正的风暴防护是 `drain()` 里的 `DRAIN_BUDGET`,以及
+// `pending` 那张按路径合并的 map(atomic save 的 create + rename 两条事件本来
+// 就合成一条)。

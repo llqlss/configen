@@ -703,3 +703,29 @@ fn schema_reload_in_flight_triggers_short_poll() {
         "重载在飞却没要求短轮询:结果要等到下一次输入事件才收得到"
     );
 }
+
+/// 写盘在飞时同样只能短轮询,不能给 ZERO。
+///
+/// `dirty` 要等后台 `WriteResult` 回来才清,而这段时间 `flush_if_dirty` 一律被
+/// `write_in_progress` 挡回 —— 此时返回 ZERO(立即重绘)就是纯忙等:每帧醒来,
+/// 每帧无事可做,一直持续到写盘完成。
+#[test]
+fn write_in_flight_triggers_short_poll() {
+    use configen::app::SchemaSession;
+    use configen::app::repaint::{FAST_POLL_INTERVAL, single_session_repaint_strategy};
+    use configen::io::SchemaSource;
+    use configen::state::AppState;
+
+    let schema = configen::schema::default_schema();
+    let state = AppState::from_schema(&schema);
+    let mut writing = SchemaSession::new_with_state(schema, SchemaSource::Builtin, None, state);
+    // 造「debounce 早过了,但还在写盘」这一态.
+    writing.dirty = true;
+    writing.write_in_progress = true;
+
+    assert_eq!(
+        single_session_repaint_strategy(&writing),
+        Some(FAST_POLL_INTERVAL),
+        "写盘在飞却要求立即重绘:这一帧除了再等一次什么也做不了"
+    );
+}

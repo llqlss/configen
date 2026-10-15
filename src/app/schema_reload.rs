@@ -14,13 +14,17 @@ impl ConfigApp {
         if self.legacy_mode {
             return;
         }
-        // 1. window size
-        let target_window = self
-            .sessions
-            .get(id)
-            .and_then(|s| s.schema.window.as_ref())
-            .cloned();
-        self.queue_window_config_change(&target_window);
+        // 1. window size —— 只对激活 session 生效:后台 schema 的 `window` 字段不该动
+        //    前台窗口(否则外部改一下后台那份 schema,当前窗口就按它弹一下).
+        //    切回该 tab 时 `activate` 会自己按新 schema 重排队.
+        if self.active.as_deref() == Some(id) {
+            let target_window = self
+                .sessions
+                .get(id)
+                .and_then(|s| s.schema.window.as_ref())
+                .cloned();
+            self.queue_window_config_change(&target_window);
+        }
         // 2. output.path 变更:如有,unwatch 旧路径 + watch 新路径(若 policy 仍为 OnChange).
         let old_output = self
             .sessions
@@ -82,7 +86,17 @@ impl ConfigApp {
             return;
         }
         self.last_global_schema_check = Instant::now();
+        self.spawn_pending_schema_reloads();
+    }
 
+    /// 对每个 mtime 与记录不符的 session spawn 一路后台重载。没有就走开。
+    ///
+    /// 两条路径共用:5s 兜底轮询([`Self::check_schema_reload_all_sessions`])与
+    /// watcher 的 `SchemaChanged` 事件。事件路径**不需要**再等 5s 节流窗口 ——
+    /// 报告过的顾虑("事件先 reload、兜底又 reload 一次")早已被下面两道守卫解决:
+    /// mtime 比对挡住"没变也 reload",`schema_reload_in_progress` 挡住同一个变化点
+    /// 被 spawn 两路。
+    pub(super) fn spawn_pending_schema_reloads(&mut self) {
         // Phase 1+2:收集 (id, path) 对 + 同步 mtime 比对.纯 fs::metadata,极快.
         // 已有 in-flight reload 的 session 跳过,避免同一个 mtime 变化点 spawn 多路.
         let mut to_spawn: Vec<(String, std::path::PathBuf)> =

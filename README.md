@@ -123,6 +123,7 @@ Configen 把「找不到 schema」和「找到但读不出来」区别对待,UI 
 | `--manifest <路径>` | 指定 manifest 文件 |
 | `--output <路径>` | 覆盖 schema 里写的 output 路径,格式由扩展名决定 |
 | `--validate <路径>` | 只校验 schema,不开窗口 |
+| `--json` | 配合 `--validate`:结果以一行 JSON 写到 stdout |
 | `--log <路径>` | 把启动/运行期日志同时写入该文件.覆盖 manifest 里的 `log.system.path` 并强制开启,`max_size_kb` / `keep_archives` 仍从 manifest 合并 |
 
 `--validate` 的退出码:`0` 通过 / `1` schema 非法(含「这根本不是 schema」)/ `2` 读不到文件.
@@ -131,6 +132,15 @@ Configen 把「找不到 schema」和「找到但读不出来」区别对待,UI 
 ```bash
 configen --validate my-schema.json || exit 1
 ```
+
+要**读到**错在哪、有哪几条警告(而不只是"过没过"),加 `--json`:
+
+```bash
+configen --validate --json my-schema.json
+# {"path":"my-schema.json","ok":false,"errors":["…"],"warnings":["…"]}
+```
+
+`ok` 只看 `errors` —— 只有警告时仍是 `true`、退出码仍是 `0`(与不带 `--json` 时一致).
 
 > 同样的这套检查也在**界面里**:schema 有问题时状态栏左端会显示
 > `⚠ schema: …`,点开就是完整报告.不必为了看一眼问题再开一个终端.详见

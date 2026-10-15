@@ -189,6 +189,7 @@ impl ConfigApp {
             show_lint_window: false,
             lint_snapshot: None,
             show_preview: false,
+            preview_cache: None,
             pending_close_confirm: false,
             close_confirmed: false,
             search_query: None,
@@ -227,6 +228,11 @@ impl ConfigApp {
                 crate::schema::theme_is_dark_with_manifest(Some(&app.manifest), &s.schema);
         }
         app.queue_window_title_change(&app.current_window_title());
+        // 启动就存在的这条 session 不走 `activate` 的懒创建分支 —— 在这里补挂
+        // watcher,否则它一直靠 5s mtime 兜底(最常用的 tab 反而最慢)。
+        if let Some(id) = app.active.clone() {
+            app.register_session_watchers(&id);
+        }
         // 启动期 preset 位置:首帧 monitor_size 可用时再发 OuterPosition.
         // 仅当 schema 显式给出 preset 时记录;xy 模式由 main.rs 在 NativeOptions 阶段处理.
         app.startup_window_preset = app
@@ -322,6 +328,7 @@ impl ConfigApp {
             show_lint_window: false,
             lint_snapshot: None,
             show_preview: false,
+            preview_cache: None,
             pending_close_confirm: false,
             close_confirmed: false,
             search_query: None,
@@ -361,6 +368,9 @@ impl ConfigApp {
             .window
             .as_ref()
             .and_then(|w| w.position);
+        // legacy 的 `activate` 直接 return,走不到注册路径 —— 在这里补挂,
+        // 与 manifest 模式同款。否则 legacy 用户永远只有 5s 兜底轮询。
+        app.register_session_watchers(LEGACY_SCHEMA_ID);
         // first_flush:legacy + auto 模式 + output 已配置且**尚不存在** → 启动期立即写盘.
         // 已存在的文件不写(见 `new_with_state` 的 `dirty_at_start`),否则每次启动都会
         // 白白重写一遍用户的文件.
@@ -443,6 +453,7 @@ impl ConfigApp {
             show_lint_window: false,
             lint_snapshot: None,
             show_preview: false,
+            preview_cache: None,
             pending_close_confirm: false,
             close_confirmed: false,
             search_query: None,

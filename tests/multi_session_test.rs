@@ -1402,6 +1402,214 @@ fn reload_schema_from_disk_queues_command_if_size_changed() {
     assert_eq!(app.previous_always_on_top, Some(false));
 }
 
+/// 后台 session 重载 schema 不该动前台窗口。
+///
+/// manifest 里几份 schema 的 `window` 尺寸不同时,外部改一下后台那份,当前窗口
+/// 会按后台 schema 的 width/height 弹一下,切回去再弹回来。
+#[test]
+fn reloading_background_session_does_not_touch_window() {
+    use std::fs;
+
+    let dir = tempdir().unwrap();
+    let front_path = dir.path().join("front.json");
+    let back_path = dir.path().join("back.json");
+    let schema_json = |w: u32, h: u32| {
+        format!(
+            r#"{{"configs":[{{"key":"x","label":"X","type":"boolean","default":false}}],
+                 "window":{{"width":{w},"height":{h}}}}}"#
+        )
+    };
+    fs::write(&front_path, schema_json(400, 300)).unwrap();
+    fs::write(&back_path, schema_json(400, 300)).unwrap();
+
+    let mut app = ConfigApp::new_for_test();
+    app.legacy_mode = false;
+    app.manifest = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![
+            ManifestEntry {
+                id: "front".into(),
+                name: "Front".into(),
+                path: front_path.clone(),
+            },
+            ManifestEntry {
+                id: "back".into(),
+                name: "Back".into(),
+                path: back_path.clone(),
+            },
+        ],
+        lock_edits: false,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
+        font: None,
+
+        log: None,
+        ui: None,
+    };
+    app.sessions.shift_remove("legacy");
+    app.ensure_session("front").unwrap();
+    app.ensure_session("back").unwrap();
+    app.open_tabs.insert("front".into());
+    app.active = Some("front".into());
+    // 模拟 main.rs 已经把窗口设到 (400, 300)
+    app.previous_window_size = Some((400.0, 300.0));
+
+    // 外部把**后台**那份 schema 的 window 改大 → 重载
+    fs::write(&back_path, schema_json(900, 700)).unwrap();
+    app.sessions
+        .get_mut("back")
+        .unwrap()
+        .reload_schema_from_disk()
+        .expect("reload ok");
+    app.handle_schema_reload("back");
+
+    assert!(
+        app.pending_viewport_cmds.is_empty(),
+        "后台 session 重载不该给前台窗口排队命令,实际:{:?}",
+        app.pending_viewport_cmds
+    );
+    assert_eq!(app.previous_window_size, Some((400.0, 300.0)));
+
+    // 前台 session 自己重载时,窗口仍要跟着新 schema 走
+    fs::write(&front_path, schema_json(700, 500)).unwrap();
+    app.sessions
+        .get_mut("front")
+        .unwrap()
+        .reload_schema_from_disk()
+        .expect("reload ok");
+    app.handle_schema_reload("front");
+    assert_eq!(app.previous_window_size, Some((700.0, 500.0)));
+}
+
+/// 后台 tab 也要落盘。
+///
+/// 只 flush 激活 session 有两个后果:后台 tab 的改动一直留在内存里
+/// ("auto 保存"对它名不副实),而它停在 dirty 又让重绘策略每帧返回 `ZERO`
+/// —— 只要有一个后台 session 是脏的,应用就永久满帧重绘。
+#[test]
+fn flush_if_dirty_covers_background_session() {
+    use std::time::{Duration, Instant};
+
+    let dir = tempdir().unwrap();
+    let front_schema = dir.path().join("front.json");
+    let back_schema = dir.path().join("back.json");
+    let front_out = dir.path().join("front-out.json");
+    let back_out = dir.path().join("back-out.json");
+    let schema_text = |out: &std::path::Path| {
+        format!(
+            r#"{{"configs":[{{"key":"x","label":"X","type":"boolean","default":false}}],
+                 "output":{{"path":"{}"}}}}"#,
+            out.display()
+        )
+    };
+    fs::write(&front_schema, schema_text(&front_out)).unwrap();
+    fs::write(&back_schema, schema_text(&back_out)).unwrap();
+
+    let mut app = ConfigApp::new_for_test();
+    app.legacy_mode = false;
+    app.manifest = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![
+            ManifestEntry {
+                id: "front".into(),
+                name: "Front".into(),
+                path: front_schema,
+            },
+            ManifestEntry {
+                id: "back".into(),
+                name: "Back".into(),
+                path: back_schema,
+            },
+        ],
+        lock_edits: false,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
+        font: None,
+
+        log: None,
+        ui: None,
+    };
+    app.sessions.shift_remove("legacy");
+    app.ensure_session("front").unwrap();
+    app.ensure_session("back").unwrap();
+    app.open_tabs.insert("front".into());
+    app.active = Some("front".into());
+
+    // 后台那份被改了一下,而且 debounce 早过了
+    {
+        let s = app.sessions.get_mut("back").unwrap();
+        s.mark_dirty();
+        s.last_write = Instant::now() - Duration::from_secs(60);
+    }
+    app.flush_if_dirty();
+
+    assert!(
+        app.sessions["back"].write_in_progress,
+        "后台 session 的改动没被 flush —— 只写激活那个的话,\
+         'auto 保存'对后台 tab 名不副实"
+    );
+    // 写盘在后台线程里跑,等它落地
+    for _ in 0..300 {
+        if back_out.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        back_out.exists(),
+        "后台 session 的改动没有落到磁盘:{}",
+        back_out.display()
+    );
+}
+
+/// `SchemaChanged` 事件直接驱动重载,不必等 5s 节流窗口。
+///
+/// 对照组是同一次状态下调兜底轮询:节流没过 → 什么都不做。两条路径共用同一段
+/// mtime 比对 + spawn,所以事件路径不会引入双重 reload(`schema_reload_in_progress`
+/// 挡着)。
+#[test]
+fn schema_changed_event_reloads_without_waiting_for_throttle() {
+    use configen::watcher::WatcherEvent;
+    use std::time::Instant;
+
+    let dir = tempdir().unwrap();
+    let schema_path = dir.path().join("a.json");
+    fs::write(
+        &schema_path,
+        r#"{"configs":[{"key":"x","label":"X","type":"boolean","default":false}]}"#,
+    )
+    .unwrap();
+
+    let mut app = ConfigApp::new_for_test();
+    app.legacy_mode = false;
+    app.manifest.schemas.push(ManifestEntry {
+        id: "a".into(),
+        name: "A".into(),
+        path: schema_path.clone(),
+    });
+    app.sessions.shift_remove("legacy");
+    app.ensure_session("a").unwrap();
+    app.active = Some("a".into());
+    // 造"磁盘上的 schema 变了,但 UI 还没发现"
+    app.sessions.get_mut("a").unwrap().schema_mtime = None;
+    // 兜底轮询刚跑过:节流窗口没过
+    app.last_global_schema_check = Instant::now();
+
+    app.check_schema_reload_all_sessions();
+    assert!(
+        !app.sessions["a"].schema_reload_in_progress,
+        "对照组失效:节流窗口内的兜底轮询不该 spawn"
+    );
+
+    app.process_watcher_event(&WatcherEvent::SchemaChanged(schema_path.clone()));
+    assert!(
+        app.sessions["a"].schema_reload_in_progress,
+        "SchemaChanged 事件没驱动重载 —— 外部改 schema 仍然要等 0~5s 才被看到"
+    );
+}
+
 // -----------------------------------------------------------------------------
 // ui 消费 viewport 命令
 // -----------------------------------------------------------------------------

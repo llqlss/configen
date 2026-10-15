@@ -114,7 +114,12 @@ pub fn single_session_repaint_strategy(s: &SchemaSession) -> Option<Duration> {
     if s.schema_reload_in_progress {
         consider_min(&mut next, FAST_POLL_INTERVAL);
     }
-    if s.dirty && s.last_write.elapsed() < s.write_debounce() {
+    // 写盘在飞:`dirty` 要等后台结果回来(poll_write_results)才清,这期间
+    // `flush_if_dirty` 一律被 `write_in_progress` 挡回.若照旧返回 ZERO,每帧
+    // 醒来都无事可做 → 满帧忙等到写盘完成.与 post_save / 重载同档短轮询.
+    if s.write_in_progress {
+        consider_min(&mut next, FAST_POLL_INTERVAL);
+    } else if s.dirty && s.last_write.elapsed() < s.write_debounce() {
         consider_min(&mut next, s.write_debounce() - s.last_write.elapsed());
     } else if s.dirty {
         return Some(Duration::ZERO);

@@ -84,8 +84,14 @@ impl ConfigApp {
             .map(|s| s.write_debounce())
             .unwrap_or(default_write_debounce())
     }
+    /// 把所有 session 的待写改动推到落盘(manual 模式只清 `dirty` 标志,不写).
+    ///
+    /// 覆盖**所有** session 而不是只 active 那个:后台 tab 停在 dirty 时,
+    /// `single_session_repaint_strategy` 每帧都给 `ZERO`(立即重绘),却没人 flush
+    /// —— 于是应用永久满帧重绘,而"auto 保存"对后台 tab 又名不副实
+    /// (改动要等切回去或关窗才落盘).
     pub fn flush_if_dirty(&mut self) {
-        if let Some(s) = self.active_or_legacy_session_mut() {
+        for s in self.sessions.values_mut() {
             s.flush_if_dirty();
         }
     }
