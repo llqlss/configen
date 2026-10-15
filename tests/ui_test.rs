@@ -1031,6 +1031,45 @@ fn render_item_with_actions_does_not_break_state() {
     );
 }
 
+/// `string` 字段(缺省宽度 = 占满行内剩余空间)上的 action 按钮**必须留在屏幕内**.
+///
+/// 这条曾经真的有漏:正文的 TextEdit 一路画到行尾(x=992,1000 点宽的窗口),紧跟其后的
+/// 按钮落在 x=1000、宽 86 —— 整颗在屏幕外.`render_item_body` 在控件之后追加按钮,
+/// 而控件只给"掩码模式的显示按钮"预留了宽度.现有示例 schema 的 action 全挂在
+/// `boolean` 字段上(控件窄,按钮紧跟其后不会溢出),所以一直没露出来.
+///
+/// 断言的是**画出来的文字位置**:egui 不换行,溢出只按 `clip_rect` 裁,不 panic 也不
+/// 警告 —— 只断言"按钮渲染出来了"完全抓不住它(`examples/schema.actions-gallery.toml`
+/// 那种窄控件更抓不住,得用 `string` 这种会吃满整行的).
+///
+/// 顺带钉住"按钮没被挤到下一行":让步算多/算少都会先在这里露出来.
+#[test]
+fn an_action_button_on_a_flexible_string_field_stays_on_screen() {
+    use configen::schema::{ConfigItem, ConfigType};
+
+    let mut item = ConfigItem::new("k", "K", ConfigType::String, serde_json::json!("v"));
+    item.actions = Some(vec![make_action("上传配置")]);
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+
+    let ctx = egui::Context::default();
+    ctx.set_fonts(egui::FontDefinitions::empty());
+    // 两帧:`render_item` 里 `width: auto` 之外的东西首帧未必定位好.
+    let _ = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+
+    assert_painted_inside_screen(&out, screen(), &["上传配置"], "string + action");
+
+    let label = text_rect(&out, "K").expect("label 没画出来");
+    let btn = text_rect(&out, "上传配置").expect("action 按钮的文字没画出来");
+    assert!(
+        (label.center().y - btn.center().y).abs() < 6.0,
+        "按钮被换到别的行了:label 中心 y={}, 按钮中心 y={} —— 换行同样是用户点不到",
+        label.center().y,
+        btn.center().y
+    );
+}
+
 // -----------------------------------------------------------------------------
 // File 菜单不再暴露 "添加 schema(+)"
 // -----------------------------------------------------------------------------

@@ -511,44 +511,108 @@ fn render_item_body(
         render_actions(ui, item, true);
     }
 
-    match item.r#type {
-        ConfigType::Boolean => {
-            render_bool(ui, state, undo_stack, item, label_color_fallback, Some(v))
+    // 右侧 action 按钮:渲染控件**之前**先把它们占的宽度从可用宽度里扣掉.
+    //
+    // 与 `render_path` 里那段注释同源:TextEdit 这类"占满行内剩余空间"的控件
+    // (`text_width` 缺省 = `INFINITY`)只受 `available_width` 截断,不会为后面还没排的
+    // 兄弟留位置 —— 填满整行之后按钮被排到行外(实测:1000 点宽的窗口里文本框画到
+    // x=992,按钮落在 x=1000、宽 86,整颗在屏幕外;不 panic、不警告、就是点不到).
+    //
+    // **收在这一处**,而不是去每个控件里各扣一遍:这里是唯一同时知道"要不要右侧
+    // 按钮"和"控件是谁"的地方,而 `flexible_width` 那段注释记着这笔账"手写过 5 份、
+    // 错了 3 份".按下限让位:窄窗口里宁可整行溢出(与 `MIN_FLEXIBLE_WIDTH` 同一条
+    // 规矩),也不要把输入框压成一条线.
+    let reserved = if actions_align_left {
+        0.0
+    } else {
+        let avail = ui.available_width();
+        trailing_actions_width(ui, item).min((avail - MIN_FLEXIBLE_WIDTH).max(0.0))
+    };
+
+    let render_control = |ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack| {
+        match item.r#type {
+            ConfigType::Boolean => {
+                render_bool(ui, state, undo_stack, item, label_color_fallback, Some(v))
+            }
+            ConfigType::StringEnum => {
+                render_enum(ui, state, undo_stack, item, label_color_fallback, Some(v))
+            }
+            ConfigType::Number => {
+                render_number(ui, state, undo_stack, item, label_color_fallback, Some(v))
+            }
+            ConfigType::Integer => {
+                render_integer(ui, state, undo_stack, item, label_color_fallback, Some(v))
+            }
+            ConfigType::String => {
+                render_string(ui, state, undo_stack, item, label_color_fallback, Some(v))
+            }
+            ConfigType::Color => {
+                render_color(ui, state, undo_stack, item, label_color_fallback, Some(v))
+            }
+            ConfigType::Path => {
+                render_path(ui, state, undo_stack, item, label_color_fallback, Some(v))
+            }
+            ConfigType::MultiEnum => {
+                render_multi_enum(ui, state, undo_stack, item, label_color_fallback, Some(v))
+            }
+            ConfigType::StringList => {
+                render_string_list(ui, state, undo_stack, item, label_color_fallback, Some(v))
+            }
+            ConfigType::KeyValue => {
+                render_key_value(ui, state, undo_stack, item, label_color_fallback, Some(v))
+            }
+            ConfigType::Combo => {
+                render_combo(ui, state, undo_stack, item, label_color_fallback, Some(v))
+            }
+            ConfigType::Date => {
+                render_date(ui, state, undo_stack, item, label_color_fallback, Some(v))
+            }
         }
-        ConfigType::StringEnum => {
-            render_enum(ui, state, undo_stack, item, label_color_fallback, Some(v))
-        }
-        ConfigType::Number => {
-            render_number(ui, state, undo_stack, item, label_color_fallback, Some(v))
-        }
-        ConfigType::Integer => {
-            render_integer(ui, state, undo_stack, item, label_color_fallback, Some(v))
-        }
-        ConfigType::String => {
-            render_string(ui, state, undo_stack, item, label_color_fallback, Some(v))
-        }
-        ConfigType::Color => {
-            render_color(ui, state, undo_stack, item, label_color_fallback, Some(v))
-        }
-        ConfigType::Path => render_path(ui, state, undo_stack, item, label_color_fallback, Some(v)),
-        ConfigType::MultiEnum => {
-            render_multi_enum(ui, state, undo_stack, item, label_color_fallback, Some(v))
-        }
-        ConfigType::StringList => {
-            render_string_list(ui, state, undo_stack, item, label_color_fallback, Some(v))
-        }
-        ConfigType::KeyValue => {
-            render_key_value(ui, state, undo_stack, item, label_color_fallback, Some(v))
-        }
-        ConfigType::Combo => {
-            render_combo(ui, state, undo_stack, item, label_color_fallback, Some(v))
-        }
-        ConfigType::Date => render_date(ui, state, undo_stack, item, label_color_fallback, Some(v)),
+    };
+
+    if reserved <= 0.0 {
+        render_control(ui, state, undo_stack);
+    } else {
+        // 用 `scope_builder`(而不是 `with_layout(right_to_left)` 把按钮推到行尾 ——
+        // `render_path` 那条注释记着那种写法会让子布局的 min_rect 落到行尾,父游标
+        // 跟着跳过去,控件反被挤成 0 宽):子 ui 的 `available_width` 少一截,控件
+        // 自然收敛,作用域结束后父游标正好停在按钮该开始的地方.
+        let mut rect = ui.available_rect_before_wrap();
+        rect.max.x = (rect.max.x - reserved).max(rect.min.x);
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(rect).layout(*ui.layout()),
+            |ui| render_control(ui, state, undo_stack),
+        );
     }
 
     if !actions_align_left {
         render_actions(ui, item, true);
     }
+}
+
+/// 右侧 action 按钮一共占多宽(含它与控件之间的那个间距).没有按钮时是 0.
+///
+/// 用一次 **sizing pass** 量,不按"文字宽度 + `button_padding`"手算:按钮的实际宽度
+/// 由 `Style::button_style` 决定(类 / 状态 / 主题都能改 padding 与字体),手算就是
+/// `flexible_width` 那段注释里那句"手写过 5 份、错了 3 份".
+///
+/// 量出来的宽度必须和真正渲染时**逐像素一致**,否则要么留一条缝,要么按钮刚好超出去
+/// 被 egui 换到下一行(`Layout::left_to_right` 的游标推进按 `max_rect.right` 判溢出).
+/// 所以这里跑的是同一个 `render_action_buttons`,同一套 style —— 唯一差别是 sizing
+/// pass 的 ui 是 `invisible` 的(因而 disabled),而按钮尺寸不吃状态.
+fn trailing_actions_width(ui: &mut Ui, item: &ConfigItem) -> f32 {
+    let Some(actions) = item.actions.as_deref().filter(|a| !a.is_empty()) else {
+        return 0.0;
+    };
+    let mut probe = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(ui.available_rect_before_wrap())
+            .layout(*ui.layout())
+            .sizing_pass()
+            .invisible(), // 必须:否则这一遍的按钮会画到屏幕上(同 `render_item_row` 的 measure pass)
+    );
+    render_action_buttons(&mut probe, item, actions);
+    probe.min_rect().width() + ui.spacing().item_spacing.x
 }
 
 /// 把 base_size 与 emphasis scale 合并为最终字号.
