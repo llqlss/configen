@@ -10,11 +10,6 @@ use crate::schema::{
 };
 use crate::state::{AppState, UndoStack};
 
-/// 取 item 的当前 value(None 时返回 Value::Null)
-pub fn current_value(state: &AppState, item: &ConfigItem) -> Value {
-    state.get(&item.key).cloned().unwrap_or(Value::Null)
-}
-
 /// 在两个 [`egui::Color32`] 之间做线性插值(线性 RGB).
 /// `t ∈ [0, 1]`:`t = 0` → `from`,`t = 1` → `to`.
 /// egui 0.35 没有内置 `Color32::lerp`,用 4 行手写替代,避免引第三方库.

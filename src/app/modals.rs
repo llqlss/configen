@@ -784,7 +784,8 @@ pub fn render_lint_window(app: &mut ConfigApp, ctx: &egui::Context) {
     if !app.show_lint_window {
         return;
     }
-    let Some((label, report)) = app.lint_snapshot.clone() else {
+    // take 而不是 clone:报告是整份 Vec,每帧 clone 一份只为读它。渲染完放回。
+    let Some((label, report)) = app.lint_snapshot.take() else {
         app.show_lint_window = false;
         return;
     };
@@ -803,7 +804,8 @@ pub fn render_lint_window(app: &mut ConfigApp, ctx: &egui::Context) {
         .show(ctx, |ui| {
             ui.weak(&label);
             ui.separator();
-            let Some(report) = report else {
+            // 借用而不是 move —— 闭包跑完要把快照放回 `app.lint_snapshot`.
+            let Some(report) = report.as_ref() else {
                 ui.weak("内置 schema 没有源文件 —— 没有可检查的东西");
                 return;
             };
@@ -834,6 +836,8 @@ pub fn render_lint_window(app: &mut ConfigApp, ctx: &egui::Context) {
                 });
         });
     app.show_lint_window = open;
+    // 放回快照:下一帧还要读它,测试也靠它拿结果。
+    app.lint_snapshot = Some((label, report));
 }
 
 #[cfg(test)]
