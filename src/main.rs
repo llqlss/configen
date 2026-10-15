@@ -17,6 +17,10 @@ fn print_help() {
     println!("      --validate <路径> 只校验 schema / manifest 文件、不开窗口");
     println!("                        传的是哪种由文件内容决定");
     println!("                        退出码:0 通过 / 1 文件非法 / 2 读不到文件");
+    println!("      --json            配合 --validate:结果以一行 JSON 写到 stdout");
+    println!(
+        "                        形如 {{\"path\":…,\"ok\":…,\"errors\":[…],\"warnings\":[…]}}"
+    );
     println!("      --log <路径>      把启动/运行期日志同时写入该文件");
     println!("                        覆盖 manifest 里的日志路径并强制开启;");
     println!("                        max_size_kb / keep_archives 仍从 manifest 合并");
@@ -58,7 +62,9 @@ fn main() -> eframe::Result<()> {
             print_help();
             return Ok(());
         }
-        Ok(CliCommand::Validate { schema }) => std::process::exit(run_validate(&schema)),
+        Ok(CliCommand::Validate { schema, json }) => {
+            std::process::exit(run_validate(&schema, json))
+        }
         Err(e) => {
             eprintln!("{e}");
             eprintln!("用 --help 查看用法");

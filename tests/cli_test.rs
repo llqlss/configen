@@ -116,9 +116,51 @@ fn validate_carries_its_own_path() {
     assert_eq!(
         parse_args(&args(&["--validate", "s.json"])).unwrap(),
         CliCommand::Validate {
-            schema: "s.json".into()
+            schema: "s.json".into(),
+            json: false,
         }
     );
+}
+
+#[test]
+fn json_flag_only_means_something_with_validate() {
+    assert_eq!(
+        parse_args(&args(&["--validate", "s.json", "--json"])).unwrap(),
+        CliCommand::Validate {
+            schema: "s.json".into(),
+            json: true,
+        }
+    );
+    // 单独给 `--json` 是用户以为它生效了 —— 报错而不是静默忽略.
+    let err = parse_args(&args(&["--json"])).unwrap_err();
+    assert!(err.contains("--json"), "{err}");
+}
+
+/// `--json` 的字段名是给 pre-commit / CI 读的契约:改名或改 `ok` 的语义都是破坏兼容.
+#[test]
+fn validate_json_payload_shape() {
+    use configen::cli::{LintReport, validate_payload};
+    use std::path::Path;
+
+    let clean = validate_payload(Path::new("/tmp/s.json"), &LintReport::default());
+    assert_eq!(clean["path"], "/tmp/s.json");
+    assert_eq!(clean["ok"], true);
+    assert_eq!(clean["errors"].as_array().unwrap().len(), 0);
+    assert_eq!(clean["warnings"].as_array().unwrap().len(), 0);
+
+    let bad = validate_payload(
+        Path::new("/tmp/s.json"),
+        &LintReport {
+            errors: vec!["坏字段".into()],
+            warnings: vec!["废弃字段".into()],
+        },
+    );
+    assert_eq!(
+        bad["ok"], false,
+        "有 error 时 ok 必须为 false —— CI 靠它判断"
+    );
+    assert_eq!(bad["errors"][0], "坏字段");
+    assert_eq!(bad["warnings"][0], "废弃字段");
 }
 
 #[test]

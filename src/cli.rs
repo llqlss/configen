@@ -47,7 +47,7 @@ pub enum CliCommand {
     Run(StartupOptions),
     PrintVersion,
     PrintHelp,
-    Validate { schema: PathBuf },
+    Validate { schema: PathBuf, json: bool },
 }
 
 /// 纯函数:argv(不含 argv[0])→ 命令.不读环境、不做 IO.
@@ -57,6 +57,7 @@ pub enum CliCommand {
 pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
     let mut opts = StartupOptions::default();
     let mut validate: Option<PathBuf> = None;
+    let mut want_json = false;
     let mut want_version = false;
     let mut want_help = false;
 
@@ -77,6 +78,7 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
             "--manifest" => opts.manifest = Some(value(&mut i, "--manifest")?),
             "--output" => opts.output = Some(value(&mut i, "--output")?),
             "--validate" => validate = Some(value(&mut i, "--validate")?),
+            "--json" => want_json = true,
             "--log" => opts.log = Some(value(&mut i, "--log")?),
             other => return Err(format!("未知选项: {other}")),
         }
@@ -91,6 +93,11 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
         return Ok(CliCommand::PrintVersion);
     }
 
+    // `--json` 只对 `--validate` 有意义 —— 静默忽略就是"用户以为生效了"的坏模式.
+    if want_json && validate.is_none() {
+        return Err("--json 只能与 --validate 一起用".to_string());
+    }
+
     if let Some(schema) = validate {
         if opts.schema.is_some() {
             return Err("--validate 自带路径,不要再给 --schema".to_string());
@@ -103,7 +110,10 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
         if opts.log.is_some() {
             return Err("--log 不能与 --validate 同时使用".to_string());
         }
-        return Ok(CliCommand::Validate { schema });
+        return Ok(CliCommand::Validate {
+            schema,
+            json: want_json,
+        });
     }
 
     if opts.schema.is_some() && opts.manifest.is_some() {
@@ -1714,22 +1724,56 @@ fn show_when_target_warnings(schema: &crate::schema::ConfigSchema) -> Vec<String
 /// 退出码:0 通过 / 1 文件非法 / 2 文件读不到.
 /// (用法错误的 2 由 `main` 在 `parse_args` 失败时返回,与这里同码但语义不同 ——
 /// 两者都是「没法校验」,调用方只需判非 0.)
-pub fn run_validate(path: &Path) -> i32 {
+/// `--json` 写成 stdout 的那一行.字段名是给脚本 / pre-commit 读的**契约**,
+/// 改名就是破坏兼容 —— 所以单独抽出来,由测试钉住.
+#[doc(hidden)]
+pub fn validate_payload(path: &Path, report: &LintReport) -> serde_json::Value {
+    serde_json::json!({
+        "path": path.display().to_string(),
+        "ok": report.errors.is_empty(),
+        "errors": report.errors,
+        "warnings": report.warnings,
+    })
+}
+
+/// `--validate [--json]`:校验一个文件,返回进程退出码(0 通过 / 1 有 error / 2 读不到).
+///
+/// `json = true` 时结果走 **stdout 的一行 JSON** —— 给 pre-commit / CI 解析用:
+/// `{"path":…,"ok":…,"errors":[…],"warnings":[…]}`. 人类读的那版照旧走 stderr.
+pub fn run_validate(path: &Path, json: bool) -> i32 {
     // `--validate "~/x.json"`:带引号的 `~` shell 不会展开,这里补上.
     let path = crate::schema::expand_tilde(path);
     let raw = match std::fs::read_to_string(&path) {
         Ok(raw) => raw,
         Err(e) => {
-            eprintln!("无法读取 {}:{e}", path.display());
+            // 读不到也吐一份合法 JSON:调用方只看 stdout 的话,空输出比错误信息更难查.
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "path": path.display().to_string(),
+                        "ok": false,
+                        "errors": [format!("无法读取:{e}")],
+                        "warnings": [],
+                    })
+                );
+            } else {
+                eprintln!("无法读取 {}:{e}", path.display());
+            }
             return 2;
         }
     };
     // schema 还是 manifest 由**内容**决定,与启动时的判据同源.
     let report = lint_file(&raw, &path);
+    let ok = report.errors.is_empty();
+    if json {
+        println!("{}", validate_payload(&path, &report));
+        return if ok { 0 } else { 1 };
+    }
     for w in &report.warnings {
         eprintln!("warning: {w}");
     }
-    if report.errors.is_empty() {
+    if ok {
         println!("OK  {}", path.display());
         return 0;
     }
