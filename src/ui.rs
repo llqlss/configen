@@ -2465,12 +2465,16 @@ fn render_key_value(
     label_color_fallback: Option<egui::Color32>,
     view: Option<&crate::schema::ItemResolvedView>,
 ) {
-    let stored = state.get(&item.key).cloned().unwrap_or(Value::Null);
+    // 只摊行、不先 clone 整个 `Value`:200 行时那一份 Value 就是 400 次 String 分配,
+    // 而这里每帧本来就要摊一次行.
+    let stored_rows = state
+        .get(&item.key)
+        .map(rows_from_object)
+        .unwrap_or_default();
     // 缓冲与 state 的比较**必须是保序的**.`Value::Object` 底层是 `IndexMap`
     // (serde_json 开了 `preserve_order`),它的 `PartialEq` **不比较顺序** ——
     // 拿对象比对象,"把两行的键对调"得到的对象和原来的判等,于是重排既不会被
     // 提交、外部改了顺序也同步不过来.摊成有序的行来比,顺序才是真的.
-    let stored_rows = rows_from_object(&stored);
     let buf_id = egui::Id::new(("configen_kv_edit", item.key.as_str()));
     let mut edit: KeyValueEdit = ui.data_mut(|d| {
         d.get_temp_mut_or_insert_with(buf_id, || KeyValueEdit {
@@ -2480,6 +2484,8 @@ fn render_key_value(
         .clone()
     });
     // state 被外部改过(撤销 / 重置 / 重载)→ 以 state 为准,覆盖缓冲.
+    // (`stored_rows` 下面提交段还要用,这里两处都得 clone —— 只有真发生外部变更
+    // 的那一帧才走到。)
     if edit.seen != stored_rows {
         edit.rows = stored_rows.clone();
         edit.seen = stored_rows.clone();
@@ -2587,7 +2593,10 @@ fn render_key_value(
             if edit.rows != stored_rows {
                 state.set_with_undo(undo_stack, &item.key, object_from_rows(&edit.rows));
             }
-            edit.seen = edit.rows.clone();
+            // 只在真的变了才写回 —— 无条件赋值等于每帧再 clone 一整份行.
+            if edit.seen != edit.rows {
+                edit.seen = edit.rows.clone();
+            }
         }
         Some(msg) => {
             ui.colored_label(ui.visuals().error_fg_color, msg);
