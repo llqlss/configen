@@ -86,6 +86,7 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | `src/app/watcher_dispatch.rs` | 文件事件分发到对应 session |
 | `src/app/manifest_ops.rs` | manifest 增删(侧边栏 `+` / 右键移除) |
 | `src/app/preview.rs` | 「生成结果预览」窗口 |
+| `src/app/inspector.rs` | 开发者检查器窗口(egui 的 `style_ui` / `inspection_ui` / `Style::debug` 叠加;仅 debug 构建) |
 | `src/app/viewport.rs` | 运行时窗口 API(最小尺寸 / 缩放 / 置顶 / 位置) |
 | `src/app/keyboard.rs` | 快捷键分发(含 `Cmd/Ctrl+W`:关当前 tab,没有别的 tab 时退出) |
 | `src/app/menu.rs` | 顶部菜单 |

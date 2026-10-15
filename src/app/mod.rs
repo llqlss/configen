@@ -261,6 +261,8 @@ pub struct ConfigApp {
     pub lint_snapshot: Option<(String, Option<crate::cli::LintReport>)>,
     /// 「生成结果预览」窗口是否打开
     pub show_preview: bool,
+    /// 开发者检查器窗口是否打开(View 菜单里那一项,仅 debug 构建有入口).
+    pub show_inspector: bool,
     /// 预览渲染结果的缓存。键 = schema 世代 + state 内容指纹 + 目标文件 mtime,
     /// 见 `preview::preview_payload` —— TOML 输出是 read-modify-write,没有它
     /// 每帧都要 `fs::read` + parse 一遍目标文件。
@@ -549,6 +551,9 @@ mod boot;
 mod commands;
 pub mod copy_config;
 mod form;
+/// 开发者检查器.`Style::debug` 只在 debug 构建里存在,故整模块同款门禁.
+#[cfg(debug_assertions)]
+mod inspector;
 pub mod keyboard;
 mod main_loop;
 mod manifest_ops;

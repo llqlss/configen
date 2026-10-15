@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`make dev-inspect`** —— 用 egui 0.36 自带的 inspection 协议启动 app(仅本机
+  `127.0.0.1:5719`),外部的 `egui-mcp` 即可读 AccessKit 树 / 对着控件点击输入 /
+  要一张 app 自己 framebuffer 出的 PNG,不需要屏幕录制权限、也没有窗口坐标换算.
+  **只走这一个入口**,`app-*` / `build-*` 打包目标一律不带这个 feature.
+- **View → 开发者检查器**(仅 debug 构建) —— 把 egui 的 `style_ui` / `inspection_ui` /
+  `memory_ui` 与 `Style::debug` 的几个叠加开关挂进窗口,回答"这个颜色解析成了什么 /
+  这一行为什么把父 ui 撑宽了"这类此前只能靠离屏出图猜的问题.
+
 ## [0.25.0] - 2026-10-15
 
 ### Added
