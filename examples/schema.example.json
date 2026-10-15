@@ -30,7 +30,8 @@
     "hide_output_path": false,
     "hide_menu_bar": false,
     "hide_tab_bar": false,
-    "show_modified_marker": false
+    "show_modified_marker": false,
+    "remember_ui_state": false
   },
   "repaint_interval_ms": 1000,
   "configs": [

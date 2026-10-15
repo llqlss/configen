@@ -186,4 +186,17 @@ impl eframe::App for ConfigApp {
 
         repaint::schedule_next_repaint(self, ui.ctx());
     }
+
+    /// 界面状态是否落盘,由 `[ui] remember_ui_state` 决定(缺省不落盘).
+    ///
+    /// 这条只影响 egui 的 `Memory`(滚动位置 / 折叠 / 内部窗口几何).原生窗口的
+    /// 尺寸与位置走另一条独立开关 —— `main.rs` 的 `persist_window: false`,它必须
+    /// 保持关闭,否则 eframe 存过的窗口几何会压过 schema 的 `window.*`(ADR 0004).
+    fn persist_egui_memory(&self) -> bool {
+        self.active_or_legacy_session().is_some_and(|s| {
+            crate::schema::ui_show_with_manifest(Some(&self.manifest), &s.schema, |u| {
+                u.remember_ui_state
+            })
+        })
+    }
 }

@@ -178,4 +178,19 @@ pub struct UiConfig {
     /// 「只看已修改」过滤也不受影响 —— 那两处走 `is_at_default`,与本开关无关.
     #[serde(default)]
     pub show_modified_marker: bool,
+    /// 是否把界面状态落盘、下次启动恢复.缺省 `false` = **不落盘**.
+    ///
+    /// 覆盖的是 egui 自己记的那份 `Memory`:各 `ScrollArea` 的滚动位置、分组折叠、
+    /// 内部窗口(预览 / 错误历史 / 帮助)的尺寸与位置.原生窗口的尺寸与位置**不在此列**
+    /// —— 那由 schema 的 `window.*` 说了算,eframe 那条落盘路径已由
+    /// `persist_window: false` 关掉(见 `docs/decisions/0004-window-extensions.md`).
+    ///
+    /// 缺省**不落盘**是有意的:打开它意味着应用开始往用户目录写文件
+    /// (`~/Library/Application Support/Configen/app.ron`),而那该由工作区作者明说.
+    /// 这条与上面几个 `hide_*` 的"缺省 = 不加修饰"是同一个方向.
+    ///
+    /// 多 session 模式下取**当前活动 session** 的 schema;要全工作区统一就写在
+    /// `manifest.ui` 里(优先级 `manifest.ui > schema.ui`).
+    #[serde(default)]
+    pub remember_ui_state: bool,
 }

@@ -363,7 +363,8 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
     "hide_show_in_finder_button": false,
     "hide_menu_bar": false,
     "hide_tab_bar": false,
-    "show_modified_marker": false
+    "show_modified_marker": false,
+    "remember_ui_state": false
   },
   "configs": [
     {

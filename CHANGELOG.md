@@ -12,6 +12,9 @@
   `docs/development.md` 的「UI 状态落盘」)。窗口**本身**的尺寸与位置不受影响:那仍由
   schema 的 `window` 决定(`persist_window: false` 钉住,否则 eframe 会把上次会话的
   几何优先于 schema 采用)。
+- **`[ui] remember_ui_state`** —— 上面那份界面状态是否落盘.**缺省不落盘**(那会往用户
+  目录写文件,该由工作区作者明说),schema 的 `ui` 与 manifest 的 `ui` 都可写,优先级
+  仍是 `manifest.ui > schema.ui`。
 
 ## [0.25.0] - 2026-10-15
 

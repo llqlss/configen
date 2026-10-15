@@ -36,7 +36,8 @@
 ### 1.1 `ui`
 
 UI 开关集合.`hide_*` 缺省 `false` 是"显示",而 `show_modified_marker` 缺省 `false`
-是"不显示" —— **方向相反**,别照 `hide_*` 类推.
+是"不显示" —— **方向相反**,别照 `hide_*` 类推.`remember_ui_state` 又是另一个方向:
+它不控制显隐,`false` 是"界面状态不落盘".
 
 ```json
 {
@@ -45,7 +46,8 @@ UI 开关集合.`hide_*` 缺省 `false` 是"显示",而 `show_modified_marker` �
     "hide_output_path": false,
     "hide_menu_bar": false,
     "hide_tab_bar": false,
-    "show_modified_marker": false
+    "show_modified_marker": false,
+    "remember_ui_state": false
   }
 }
 ```
@@ -59,6 +61,7 @@ UI 开关集合.`hide_*` 缺省 `false` 是"显示",而 `show_modified_marker` �
 | `hide_menu_bar` | boolean | `false` | 隐藏整个顶部菜单栏(File / Edit / View).**快捷键仍然可用**(`Cmd+Z` 撤销、`Cmd+Shift+R` 重置全部、`Esc` 关闭弹窗等) |
 | `hide_tab_bar` | boolean | `false` | 隐藏顶部 tab 标签栏(仅 manifest 多 session 模式有效;legacy 模式本来就不渲染 tab bar) |
 | `show_modified_marker` | boolean | `false` | 值 ≠ `default` 的字段,label 末尾追加 `*`.缺省**关闭**;打开后悬停仍提示"已修改:右键可重置为默认" |
+| `remember_ui_state` | boolean | `false` | 界面状态(各滚动位置 / 分组折叠 / 内部窗口的尺寸与位置)落盘,下次启动恢复.缺省**不落盘**;打开后应用会往 `~/Library/Application Support/Configen/app.ron` 写这份状态.它只管**写** —— 已存在的那份仍会被读回(eframe 在 app 构造之前就加载了 Memory),要从零开始就删掉那个文件.**原生窗口**的尺寸与位置不在此列,仍由 `window` 决定(见 [窗口扩展](./decisions/0004-window-extensions.md)) |
 
 各字段独立判断,可任意组合.
 

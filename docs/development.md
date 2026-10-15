@@ -352,6 +352,19 @@ shell 解析行为、并发、重试等需要真实进程的语义放在 `tests/
 应用**第二个**用户目录副作用,只放 UI 状态;配置 / output / 日志仍在原处
 (`~/.configen/logs/`、manifest 声明的路径)。
 
+**它是 opt-in 的**:`ConfigApp::persist_egui_memory` 只认 `[ui] remember_ui_state`
+(`manifest.ui > schema.ui`,缺省 false)。理由是这个开关一开,应用就开始往用户目录
+写文件 —— 那该由工作区作者明说,而不是由框架的默认值替所有人决定。多 session 模式下
+它取**当前活动 session** 的 schema,要全工作区统一就写在 `manifest.ui` 里。
+
+两条语义边界都是 eframe 的形状,不是我们能调的:
+
+- **它只管写,读回不受控**。`load_egui_memory` 在 `winit_integration` 构造 `Context`
+  时就跑了,那时 app 还不存在,eframe 无从问 `persist_egui_memory`。所以关掉开关后,
+  已存在的那份 `app.ron` 仍会被读回,只是不再被覆写;要"从零开始"就得删文件。
+- **存储按 app_id 共享,不按 manifest**。`run_native("Configen", …)` 的名字是固定的,
+  同一台机器上的多个工作区共用同一份界面状态。
+
 **`persist_window: false` 是必须的配对项**(`src/main.rs`)。`persist_window` 默认
 true:只要 `app.ron` 里有上次会话的窗口几何,eframe 就会拿它去
 `initialize_viewport_builder`,**压过** `NativeOptions.viewport` 里的
