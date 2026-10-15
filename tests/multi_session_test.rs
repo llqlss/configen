@@ -1402,6 +1402,86 @@ fn reload_schema_from_disk_queues_command_if_size_changed() {
     assert_eq!(app.previous_always_on_top, Some(false));
 }
 
+/// 后台 session 重载 schema 不该动前台窗口。
+///
+/// manifest 里几份 schema 的 `window` 尺寸不同时,外部改一下后台那份,当前窗口
+/// 会按后台 schema 的 width/height 弹一下,切回去再弹回来。
+#[test]
+fn reloading_background_session_does_not_touch_window() {
+    use std::fs;
+
+    let dir = tempdir().unwrap();
+    let front_path = dir.path().join("front.json");
+    let back_path = dir.path().join("back.json");
+    let schema_json = |w: u32, h: u32| {
+        format!(
+            r#"{{"configs":[{{"key":"x","label":"X","type":"boolean","default":false}}],
+                 "window":{{"width":{w},"height":{h}}}}}"#
+        )
+    };
+    fs::write(&front_path, schema_json(400, 300)).unwrap();
+    fs::write(&back_path, schema_json(400, 300)).unwrap();
+
+    let mut app = ConfigApp::new_for_test();
+    app.legacy_mode = false;
+    app.manifest = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![
+            ManifestEntry {
+                id: "front".into(),
+                name: "Front".into(),
+                path: front_path.clone(),
+            },
+            ManifestEntry {
+                id: "back".into(),
+                name: "Back".into(),
+                path: back_path.clone(),
+            },
+        ],
+        lock_edits: false,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
+        font: None,
+
+        log: None,
+        ui: None,
+    };
+    app.sessions.shift_remove("legacy");
+    app.ensure_session("front").unwrap();
+    app.ensure_session("back").unwrap();
+    app.open_tabs.insert("front".into());
+    app.active = Some("front".into());
+    // 模拟 main.rs 已经把窗口设到 (400, 300)
+    app.previous_window_size = Some((400.0, 300.0));
+
+    // 外部把**后台**那份 schema 的 window 改大 → 重载
+    fs::write(&back_path, schema_json(900, 700)).unwrap();
+    app.sessions
+        .get_mut("back")
+        .unwrap()
+        .reload_schema_from_disk()
+        .expect("reload ok");
+    app.handle_schema_reload("back");
+
+    assert!(
+        app.pending_viewport_cmds.is_empty(),
+        "后台 session 重载不该给前台窗口排队命令,实际:{:?}",
+        app.pending_viewport_cmds
+    );
+    assert_eq!(app.previous_window_size, Some((400.0, 300.0)));
+
+    // 前台 session 自己重载时,窗口仍要跟着新 schema 走
+    fs::write(&front_path, schema_json(700, 500)).unwrap();
+    app.sessions
+        .get_mut("front")
+        .unwrap()
+        .reload_schema_from_disk()
+        .expect("reload ok");
+    app.handle_schema_reload("front");
+    assert_eq!(app.previous_window_size, Some((700.0, 500.0)));
+}
+
 // -----------------------------------------------------------------------------
 // ui 消费 viewport 命令
 // -----------------------------------------------------------------------------

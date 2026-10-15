@@ -14,13 +14,17 @@ impl ConfigApp {
         if self.legacy_mode {
             return;
         }
-        // 1. window size
-        let target_window = self
-            .sessions
-            .get(id)
-            .and_then(|s| s.schema.window.as_ref())
-            .cloned();
-        self.queue_window_config_change(&target_window);
+        // 1. window size —— 只对激活 session 生效:后台 schema 的 `window` 字段不该动
+        //    前台窗口(否则外部改一下后台那份 schema,当前窗口就按它弹一下).
+        //    切回该 tab 时 `activate` 会自己按新 schema 重排队.
+        if self.active.as_deref() == Some(id) {
+            let target_window = self
+                .sessions
+                .get(id)
+                .and_then(|s| s.schema.window.as_ref())
+                .cloned();
+            self.queue_window_config_change(&target_window);
+        }
         // 2. output.path 变更:如有,unwatch 旧路径 + watch 新路径(若 policy 仍为 OnChange).
         let old_output = self
             .sessions
