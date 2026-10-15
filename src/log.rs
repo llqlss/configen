@@ -338,18 +338,22 @@ pub fn format_local_time(t: std::time::SystemTime) -> String {
     s
 }
 
-/// 日志行的方括号标签 = 当前线程名。主线程无名(Rust 默认)→ `"configen"`。
+/// 日志行的方括号标签 = 当前线程名,主线程显示 `"configen"`。
 ///
 /// 每线程惰性算一次,避免每行日志都 format。**直接用线程名,不额外拼 `configen:`
 /// 前缀** —— 后台线程名本来就以 `configen-` 开头(`configen-action` / `configen-writer`
 /// / `configen-serial-*` / `configen-font-loader`),再拼一次会得到
 /// `[configen:configen-font-loader]` 这种冗余。
+///
+/// `"main"` 也映射成 `"configen"`:计划里假设"主线程无名",实测 rustc 1.96 已经给主线程
+/// 起了名字 `main`(见单测)。统一成 `configen` 是为了跟 stderr 那一路的固定前缀对齐 ——
+/// 同一条日志在两个 sink 里标签不一致,按 tag 过滤就会漏。
 pub fn current_log_tag() -> String {
     thread_local! {
-        static LOG_TAG: String = std::thread::current()
-            .name()
-            .unwrap_or("configen")
-            .to_string();
+        static LOG_TAG: String = match std::thread::current().name() {
+            None | Some("main") => "configen".to_string(),
+            Some(name) => name.to_string(),
+        };
     }
     LOG_TAG.with(String::clone)
 }
@@ -942,10 +946,10 @@ mod tests {
         assert!(body.ends_with("[configen-serial-save] boom\n"), "{body:?}");
     }
 
-    /// 具名线程用自己的名字,无名线程回落到 `"configen"`。
+    /// 具名线程用自己的名字;无名线程与主线程都回落到 `"configen"`。
     ///
     /// **必须在显式创建的无名线程里验** —— `cargo test` 把每个测试跑在以它自己名字
-    /// 命名的线程上,测试主线程并不是"无名线程"。
+    /// 命名的线程上,测试主线程既不是"无名线程"、也不叫 `main`。
     #[test]
     fn current_log_tag_follows_the_thread_name() {
         let named = std::thread::Builder::new()
@@ -958,6 +962,16 @@ mod tests {
 
         let unnamed = std::thread::spawn(current_log_tag).join().unwrap();
         assert_eq!(unnamed, "configen");
+
+        // 真主线程在 rustc 1.96 上叫 "main"(`Some("main")`,不是 `None`)——
+        // 用同名线程复现这条,否则真机上主线程标签会漂成 `[main]` 而单测照绿。
+        let main_named = std::thread::Builder::new()
+            .name("main".into())
+            .spawn(current_log_tag)
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(main_named, "configen");
     }
 
     // ------------------------------------------------------------------

@@ -25,6 +25,12 @@ fn action_thread_logs_carry_the_thread_tag() {
     let log_path = dir.path().join("run.log");
     // 显式路径开 sink:不经 manifest,也不落默认位置(不碰用户真实家目录)。
     configen::log::init(Some(&log_path));
+    // 下面这条 action 会失败 → `with_log_file` 会写 post_save 错误日志,默认目录在**用户
+    // 家目录**下(`~/.configen/logs/post_save/`),不指过来的话每跑一次测试就扔一个文件进去。
+    configen::log::configure_post_save(configen::log::PostSaveSink {
+        dir: dir.path().join("post_save"),
+        ..Default::default()
+    });
 
     // 第一次失败 → `run_command_with_retry` 打一行「第 2 次尝试成功」。
     // 这行必须由 **action 线程**写出来,于是它的方括号标签就是被测对象。

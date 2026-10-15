@@ -92,8 +92,10 @@ fn manifest_log_config_end_to_end() {
         "文件里应有启动分隔行:\n{body}"
     );
     assert!(
-        body.contains("[configen] === 启动完成") || body.contains("进入运行"),
-        "应有启动完成行:\n{body}"
+        // 钉"带方括号标签"而不是某个具体名字:`cargo test` 把测试跑在以测试名命名的线程上,
+        // 真机的 `[configen]` 只有 `src/log.rs` 的单测能验(它是拿同名叫 main 的线程复现的)。
+        body.lines().any(|l| l.contains("] === 启动完成")),
+        "应有带线程标签的启动完成行:\n{body}"
     );
     // ★ 这是整个计划的验收点:决策 1「日志配置只放 manifest」换来的正是这条。
     assert!(

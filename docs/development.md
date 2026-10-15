@@ -306,7 +306,8 @@ shell 解析行为、并发、重试等需要真实进程的语义放在 `tests/
 4. **格式**:`YYYY-MM-DD HH:MM:SS.mmm+ZZ:ZZ [<线程名>] <正文>`,一行一条。
    带时区偏移是有意的:取不到本地时区时会回退 UTC,那时偏移是 `+00:00` —— 一眼看得出来,
    不会与本地时间的行混在一个文件里无从分辨。线程名让交错的多线程输出能认领
-   (后台线程名见 `current_log_tag` 的注释,主线程无名 → `configen`)。
+   (后台线程名见 `current_log_tag` 的注释;主线程在 rustc 1.96 上叫 `main`,
+   日志里统一显示 `configen`,与 stderr 那一路的前缀对齐)。
    **同步写、无缓冲**:release profile 是 `panic = "abort"`,缓冲里没 flush 的日志会在
    崩溃时全丢 —— 而崩溃前那几行恰恰最值钱。stderr 那一路仍是 `[configen] <正文>`,
    **不加**时间和线程名(1400+ 条 headless 断言依赖这个格式)。
