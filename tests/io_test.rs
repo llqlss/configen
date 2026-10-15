@@ -3476,3 +3476,30 @@ fn success_records_follow_the_log_on_success_switch() {
         "成功记录不该自称 error log:\n{body}"
     );
 }
+
+/// 命令里的**中文**要留在文件名里.
+///
+/// 这个 app 的用户写的是中文(输出提示、上传脚本的参数),而旧白名单只认 ASCII,
+/// 于是 `printf '连接超时,稍后重试\n' 1>&2; exit 3` 折成 `printf_1_2_exit_3` ——
+/// 最能一眼认出"是哪条命令"的那段字正好被抹掉.标点(全角逗号、引号、`\`)仍然折成 `_`.
+#[test]
+fn post_save_log_name_keeps_non_ascii_command_words() {
+    use configen::io::with_log_file_sink;
+    let dir = tempdir().unwrap();
+    let mut e = err_with("boom".into(), String::new());
+    e.command = r"printf '连接超时,稍后重试\n' 1>&2; exit 3".into();
+    let out = with_log_file_sink(&sink_at(dir.path(), 4_096), e);
+    let name = out
+        .log_path
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+
+    assert!(
+        name.contains("连接超时_稍后重试"),
+        "中文必须原样留在文件名里:{name}"
+    );
+    assert!(name.ends_with("_fail.log"), "{name}");
+}

@@ -740,10 +740,14 @@ fn command_slug(command: &str) -> String {
 }
 
 /// 白名单外的字符折成 `_`,连续 `_` 折叠成一个,首尾不留.
+///
+/// 白名单用 `is_alphanumeric()` 而不是 `is_ascii_alphanumeric()`:中文命令里
+/// 最认得出来的往往是那串中文提示(`printf '连接超时,稍后重试\n'`),按 ASCII 过滤
+/// 会把它整段抹成 `_`,文件名只剩 `printf_n`.
 fn sanitize_slug(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for c in raw.chars() {
-        if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+        if c.is_alphanumeric() || matches!(c, '-' | '_' | '.') {
             out.push(c);
         } else if !out.ends_with('_') {
             out.push('_');
