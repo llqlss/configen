@@ -65,6 +65,9 @@ path = "./schema.scenario-gallery.toml"
 # ─── 工作区级 UI 开关覆盖(可选). ───
 # 前 5 个 hide_* 设为 true 即隐藏对应控件.缺省 / 缺失 = 全部显示.
 # show_modified_marker 方向相反:设为 true 才在改过的字段后加 `*`,缺省 / 缺失 = 关闭.
+# remember_ui_state 又是另一个方向:它不控制显隐,设为 true 才把界面状态落盘到
+# `~/Library/Application Support/Configen/app.ron`,缺省 / 缺失 = 不落盘(也就
+# 不往用户目录写任何东西).原生窗口的尺寸 / 位置不受它影响,仍读 schema 的 window.
 # 优先级:manifest.ui > schema.ui > schema 行为不变(legacy 单 schema 模式不生效).
 # 注意:此 [ui] 段控制工作区级统一开关,与单个 schema 内的 [ui] 段独立;
 # 两个 [ui] 段都不写时,所有控件按缺省显示.
@@ -73,12 +76,14 @@ path = "./schema.scenario-gallery.toml"
 #   * hide_menu_bar            : 隐藏整个顶部菜单栏 (File / Edit / View)
 #   * hide_tab_bar             : 隐藏顶部 tab 标签栏(manifest 多 session 模式)
 #   * show_modified_marker     : 值 ≠ default 的字段在 label 末尾追加 `*`
+#   * remember_ui_state        : 滚动位置 / 分组折叠 / 内部窗口几何跨启动保留
 [ui]
 hide_schema_path = false
 hide_output_path = false
 hide_menu_bar = false
 hide_tab_bar = false
 show_modified_marker = false
+remember_ui_state = true
 
 # 与 JSON 顶层的 "font" object 等价.
 # 字段顺序不敏感,缺失字段走 default.

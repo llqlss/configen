@@ -136,12 +136,14 @@ face = "Regular"
 #   * hide_menu_bar           : 隐藏原生菜单栏(macOS / Windows)
 #   * hide_tab_bar            : 隐藏顶部 tab 标签栏(manifest 多 session 模式)
 #   * show_modified_marker    : 值 ≠ default 的字段在 label 末尾追加 `*`(缺省关闭)
+#   * remember_ui_state       : 界面状态跨启动保留(缺省关闭,因为那会往用户目录写文件)
 [ui]
 hide_schema_path = false
 hide_output_path = false
 hide_menu_bar = false
 hide_tab_bar = false
 show_modified_marker = false
+remember_ui_state = false
 
 
 # =============================================================================

@@ -343,6 +343,45 @@ shell 解析行为、并发、重试等需要真实进程的语义放在 `tests/
 `tests/log_config_e2e_test.rs` / `tests/log_config_cli_test.rs`(两个文件,因为
 `LOG_SINK` 只能开一次,两条测试放一起会抢那个单例)。
 
+## UI 状态落盘(`eframe/persistence`)
+
+`Cargo.toml` 给 eframe 开了 `persistence`,于是 `egui::Memory` 整份跨启动保留:
+侧边栏宽度、分组折叠、各 `ScrollArea` 的滚动位置、内部窗口(预览 / 错误历史 / 帮助)
+的尺寸与位置。落点是 `eframe::storage_dir` 下的 `app.ron` —— macOS
+`~/Library/Application Support/Configen/`,Linux `$XDG_DATA_HOME/configen/`。这是本
+应用**第二个**用户目录副作用,只放 UI 状态;配置 / output / 日志仍在原处
+(`~/.configen/logs/`、manifest 声明的路径)。
+
+**它是 opt-in 的**:`ConfigApp::persist_egui_memory` 只认 `[ui] remember_ui_state`
+(`manifest.ui > schema.ui`,缺省 false)。理由是这个开关一开,应用就开始往用户目录
+写文件 —— 那该由工作区作者明说,而不是由框架的默认值替所有人决定。多 session 模式下
+它取**当前活动 session** 的 schema,要全工作区统一就写在 `manifest.ui` 里。
+
+两条语义边界都是 eframe 的形状,不是我们能调的:
+
+- **它只管写,读回不受控**。`load_egui_memory` 在 `winit_integration` 构造 `Context`
+  时就跑了,那时 app 还不存在,eframe 无从问 `persist_egui_memory`。所以关掉开关后,
+  已存在的那份 `app.ron` 仍会被读回,只是不再被覆写;要"从零开始"就得删文件。
+- **存储按 app_id 共享,不按 manifest**。`run_native("Configen", …)` 的名字是固定的,
+  同一台机器上的多个工作区共用同一份界面状态。
+
+**`persist_window: false` 是必须的配对项**(`src/main.rs`)。`persist_window` 默认
+true:只要 `app.ron` 里有上次会话的窗口几何,eframe 就会拿它去
+`initialize_viewport_builder`,**压过** `NativeOptions.viewport` 里的
+`with_inner_size` / `with_position`。而本项目的窗口尺寸/位置是 schema 驱动的
+(`window.width/height/x/y`,ADR 0004)—— 不关这个开关,第二次启动起 schema 里那几行
+就再也不生效。关掉之后 eframe 既不写也不读 `window` 那个键(`epi_integration::save`
+的那道 gating),`app.ron` 里只剩 `egui` 一项。
+
+两个容易走偏的点:
+
+- **只有 `insert_persisted` 的数据会落盘**。`insert_temp` 那份带不上 `serialize_fn`
+  (egui `IdTypeMap`),`Memory` 序列化时整批跳过 —— 所以 key_value 的编辑缓冲、日期
+  选择器的展开态这类临时数据不会跟着上次会话回来。
+- 开 `egui/persistence` 会同时给 egui_extras 的 `insert_persisted` 调用加上可序列化
+  要求,而它只在 `serde` feature 里 derive(`Cargo.toml` 里那两个 feature 是配套的,
+  少了哪个都编不过)。
+
 ## 修改 Item Actions
 
 `ItemAction` 现在只是**按钮渲染描述**:执行期一律读 `ActionSpec`.新增能力

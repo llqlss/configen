@@ -2069,6 +2069,7 @@ fn manifest_ui_section_round_trips_through_serde() {
             hide_menu_bar: true,
             hide_tab_bar: true,
             show_modified_marker: true,
+            remember_ui_state: true,
         }),
         log: None,
     };
@@ -2092,6 +2093,7 @@ fn manifest_ui_section_round_trips_through_serde() {
     assert!(ui.hide_menu_bar);
     assert!(ui.hide_tab_bar);
     assert!(ui.show_modified_marker);
+    assert!(ui.remember_ui_state);
 }
 
 #[test]
@@ -2115,4 +2117,38 @@ path = "/tmp/x.json"
     assert!(!ui_hide_with_manifest(Some(&m), &s, |u| u.hide_open_button));
     assert!(!ui_hide_with_manifest(Some(&m), &s, |u| u.hide_menu_bar));
     assert!(!ui_hide_with_manifest(Some(&m), &s, |u| u.hide_tab_bar));
+}
+
+/// `[ui] remember_ui_state` 是这条 trait 方法唯一的数据源 —— 断言的是"应用真的问了",
+/// 而不只是"字段能解析".这类开关最容易的坏法是解析得好好的、没有调用点.
+#[test]
+fn persist_egui_memory_follows_the_ui_switch() {
+    use configen::app::ConfigApp;
+    use configen::schema::UiConfig;
+    use eframe::App;
+
+    let mut app = ConfigApp::new_for_test();
+    assert!(
+        !app.persist_egui_memory(),
+        "缺省不落盘 —— 打开它意味着往用户目录写文件,该由工作区作者明说"
+    );
+
+    // schema 自己打开,manifest 显式关掉:manifest 里写了 [ui] 段就整段接管
+    // (不做逐字段合并),所以那个 false 压得住 schema 的 true.
+    if let Some(s) = app.active_or_legacy_session_mut() {
+        s.schema.ui = Some(UiConfig {
+            remember_ui_state: true,
+            ..Default::default()
+        });
+    }
+    assert!(app.persist_egui_memory(), "只有 schema 打开 → 落盘");
+
+    app.manifest.ui = Some(UiConfig {
+        remember_ui_state: false,
+        ..Default::default()
+    });
+    assert!(
+        !app.persist_egui_memory(),
+        "manifest.ui 整段接管 → 显式 false 压住 schema 里的 true"
+    );
 }

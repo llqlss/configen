@@ -2130,6 +2130,7 @@ mod default_schema_sync_tests {
             |s: &ConfigSchema| crate::schema::ui_hide(s, |u| u.hide_menu_bar),
             |s: &ConfigSchema| crate::schema::ui_hide(s, |u| u.hide_tab_bar),
             |s: &ConfigSchema| crate::schema::ui_show(s, |u| u.show_modified_marker),
+            |s: &ConfigSchema| crate::schema::ui_show(s, |u| u.remember_ui_state),
         ] {
             assert_eq!(f(&default), f(&example), "ui 开关行为不一致");
         }
