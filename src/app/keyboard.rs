@@ -44,26 +44,16 @@ pub fn should_apply_global_redo(pressed: bool, text_edit_focused: bool, can_redo
 pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
     // Esc 关闭最上层临时 UI.
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-        // 关窗确认框放最前:它是用户点关闭那一下才出现的,比其余模态都"新",
-        // 而且 Esc 在这里的语义最明确 —— 取消退出.
-        if app.pending_close_confirm {
-            app.pending_close_confirm = false;
+        // 决策弹窗(`egui::Modal`:告警 / 各确认框)自己消费 Esc —— 这条梯子跑在渲染
+        // 之前,必须先让路.不让的话同一次按键会被梯子后面的某一层也接走,变成
+        // "Esc 一下关掉两个东西"(例如一并把搜索条收掉).
+        if app.any_decision_modal_open() {
+            // 交给 `ModalResponse::should_close`.
         } else if app.show_post_save_errors_window {
             app.show_post_save_errors_window = false;
         } else if let Some(t) = &app.toast {
             if t.persistent {
                 app.toast = None;
-            }
-        } else if app.manifest_warning.is_some() {
-            app.manifest_warning = None;
-        } else if app.any_schema_load_warning() {
-            // dismiss 任一 session 的 schema_load_warning (find 一次定位+清空)
-            if let Some(s) = app
-                .sessions
-                .values_mut()
-                .find(|s| s.schema_load_warning.is_some())
-            {
-                s.schema_load_warning = None;
             }
         } else if app.show_help {
             app.show_help = false;

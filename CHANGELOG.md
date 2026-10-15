@@ -5,6 +5,15 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **决策弹窗改成真正的模态(`egui::Modal`)** —— schema / manifest 加载告警与三个确认框
+  (执行 action、从 manifest 移除 schema、关窗未保存)此前是 `egui::Window`:看着像模态,
+  但**背景照样能点** —— 执行命令的确认框开着时还能去点别处、再往待确认队列里压;
+  按 Esc 也毫无反应(那批弹窗根本不在 Esc 梯子上).换成 `Modal` 后有了一层挡住背景的
+  backdrop,Esc 与「点弹窗外」都算取消,五个弹窗各补了标题与显式取消按钮(`Modal`
+  不自带标题栏和 ×).帮助窗口与「检查 schema」不是决策点,仍是 `Window`.
+
 ### Added
 
 - **`make dev-inspect`** —— 用 egui 0.36 自带的 inspection 协议启动 app(仅本机
