@@ -117,3 +117,4 @@ dir = "~/.configen/logs/post_save"       # 目录,不是文件
 max_size_kb = 1024          # 单份日志的**截断**上限(超了切正文,仍是同一个文件)
 keep_archives = 200         # 目录里保留多少个最新文件
 rotate_on_write = true      # 每次写完后按 mtime 清理;false = 保留全部
+log_on_success = false      # 成功也留一份记录(文件名以 _ok 结尾);失败照写,不受它影响

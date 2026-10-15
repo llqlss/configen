@@ -967,9 +967,10 @@ fn run_post_save_async_success_has_empty_errors() {
 /// 日志写到**指定目录**,不碰用户的 `~/.configen/logs/post_save/`.
 ///
 /// 这两条原先调 `with_log_file`,于是每次跑测试都往用户真实日志目录里写文件、再删掉它
-/// —— 一边污染用户的家目录,一边埋了个雷:文件名是 `<unix秒>_<清洗过的命令>.log`,
-/// 同一秒里跑到的同名命令会指向同一个文件,先跑完的那个把文件删了,后跑的那个
-/// `read_to_string` 就扑空(全量 `cargo test` 时偶发红过一次).
+/// —— 一边污染用户的家目录,一边埋了个雷:文件名当时精确到秒,同一秒里跑到的同名命令
+/// 指向同一个文件,先跑完的那个把文件删了,后跑的那个 `read_to_string` 就扑空
+/// (全量 `cargo test` 时偶发红过一次).现在同名撞车会追加 `-N`(见
+/// `same_second_records_do_not_overwrite_each_other`),但测试仍然只碰临时目录.
 #[cfg(unix)]
 #[test]
 fn with_log_file_writes_log_and_returns_path() {
@@ -3238,10 +3239,9 @@ fn rotation_disabled_keeps_every_file() {
         ..Default::default()
     };
     for i in 0..5 {
-        // 文件名带秒 + 命令,靠 i 让 safe_cmd 各不相同
+        // 命令各不相同,时间戳再错开一秒 —— 这份日志要的是 5 个互不相同的文件
         let mut e = err_with("x".into(), String::new());
         e.command = format!("cmd{i}");
-        // 时间戳错开一秒,避免同名文件互相覆盖
         e.at = std::time::SystemTime::now() + std::time::Duration::from_secs(i);
         let out = with_log_file_sink(&sink, e);
         assert!(out.log_path.is_some());
@@ -3274,5 +3274,184 @@ fn rotation_enabled_still_prunes() {
         fs::read_dir(dir.path()).unwrap().count(),
         2,
         "开着清理就该压回 keep 份"
+    );
+}
+
+// ============================================================================
+// post_save 日志:文件名可读性 + 成功记录
+// ============================================================================
+
+/// 文件名以**本地日期时间**开头,而不是 unix 秒.
+///
+/// 旧名字长这样:`1792037955___Library_SampleApp_Customize_forConfigen_s.log` ——
+/// 1792037955 是哪天几点要靠心算,而路径里的 `/` 全折成 `_` 之后,40 字符预算被
+/// 路径吃光,连"跑的是什么"都看不出来.现在:日期时间 + 程序名(basename)+ 参数 + 结果.
+#[test]
+fn post_save_log_name_is_readable() {
+    use configen::io::with_log_file_sink;
+    let dir = tempdir().unwrap();
+    let at = std::time::SystemTime::now();
+    let mut e = err_with("boom".into(), String::new());
+    e.command = "/Library/SampleApp/Customize/forConfigen.sh --sync".into();
+    e.at = at;
+    let out = with_log_file_sink(&sink_at(dir.path(), 4_096), e);
+    let name = out
+        .log_path
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+
+    assert_eq!(
+        name,
+        format!(
+            "{}_forConfigen.sh_--sync_fail.log",
+            configen::log::format_local_stamp(at)
+        ),
+        "文件名应为 <本地日期>_<时分秒>_<程序名+参数>_<结果>.log"
+    );
+}
+
+/// 同一秒里的同名记录不能互相覆盖.
+///
+/// 时间戳精度是秒、同一批命令共用同一个 `at`,所以撞名是**正常情况**而不是意外:
+/// 一次保存里同一个命令失败两次(或两个 session 同时保存)就会走到这里.
+/// 旧名字 `<秒>_<命令>.log` 在这种时候后写的把先写的顶掉 —— 证据静默消失.
+#[test]
+fn same_second_records_do_not_overwrite_each_other() {
+    use configen::io::with_log_file_sink;
+    let dir = tempdir().unwrap();
+    let at = std::time::SystemTime::now();
+    let mut paths = Vec::new();
+    for _ in 0..3 {
+        let mut e = err_with("boom".into(), String::new());
+        e.command = "upload.sh".into();
+        e.at = at;
+        paths.push(
+            with_log_file_sink(&sink_at(dir.path(), 4_096), e)
+                .log_path
+                .unwrap(),
+        );
+    }
+    paths.sort();
+    paths.dedup();
+    assert_eq!(paths.len(), 3, "三份记录必须是三个文件:{paths:?}");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+}
+
+/// 改名之后保留策略必须照样认领新名字.
+///
+/// 认不出就等于把 200 份上限废掉了 —— 目录只增不减(旧实现曾经攒到 4228 份).
+/// 同时**不能**顺手把别人的文件当自己的删掉:名字得同时满足"日期形状"和"结果后缀".
+#[test]
+fn prune_recognizes_readable_names_and_only_its_own() {
+    use configen::io::prune_post_save_logs;
+    let dir = tempdir().unwrap();
+    let base = std::time::SystemTime::now();
+    // 新格式 5 份,mtime 递增
+    for i in 0..5u64 {
+        let name = format!("2026-10-1{}_{}_cmd_fail.log", i, 100_000 + i);
+        let path = dir.path().join(name);
+        fs::write(&path, "x").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(base - std::time::Duration::from_secs(100 - i))
+            .unwrap();
+    }
+    // 长得像但不属于本模块的:日期形状对了,后缀不是结果 —— 再老也不能删.
+    for name in [
+        "2026-10-01_notes.log",
+        "2026-10-01_100000_release-notes.log",
+    ] {
+        fs::write(dir.path().join(name), "keep me").unwrap();
+    }
+
+    assert_eq!(
+        prune_post_save_logs(dir.path(), 2),
+        3,
+        "5 份留 2 份应删 3 份"
+    );
+    let left: Vec<String> = {
+        let mut v: Vec<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(
+        left,
+        vec![
+            "2026-10-01_100000_release-notes.log",
+            "2026-10-01_notes.log",
+            "2026-10-13_100003_cmd_fail.log",
+            "2026-10-14_100004_cmd_fail.log",
+        ],
+        "留下的应是最新两份 + 两份别人的文件"
+    );
+}
+
+/// 成功记录由 `manifest.log.post_save.log_on_success` 控制,默认**关**:
+/// 失败留证据是既有契约,成功留记录是加量(每条成功的 post_save 都写一份,
+/// 目录消耗与写盘次数都会上去).
+#[test]
+fn success_records_follow_the_log_on_success_switch() {
+    use configen::io::{CommandOutput, log_success_record};
+    let dir = tempdir().unwrap();
+    let out = CommandOutput {
+        status: std::process::Command::new("true").status().unwrap(),
+        stdout: "上传完成:3 个文件\n".into(),
+        stderr: String::new(),
+    };
+
+    let off = sink_at(dir.path(), 4_096);
+    assert!(
+        log_success_record(
+            &off,
+            "post_save",
+            "upload.sh",
+            &out,
+            std::time::SystemTime::now()
+        )
+        .is_none(),
+        "开关关着不该写"
+    );
+    assert_eq!(
+        fs::read_dir(dir.path()).unwrap().count(),
+        0,
+        "关着不该留下任何文件"
+    );
+
+    let on = configen::log::PostSaveSink {
+        log_on_success: true,
+        ..off
+    };
+    let at = std::time::SystemTime::now();
+    let path =
+        log_success_record(&on, "post_save", "upload.sh", &out, at).expect("打开后应写成功记录");
+    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+    assert_eq!(
+        name,
+        format!("{}_upload.sh_ok.log", configen::log::format_local_stamp(at)),
+        "成功记录以 _ok 结尾,与失败记录区分"
+    );
+    let body = fs::read_to_string(&path).unwrap();
+    assert!(body.contains("exit_code: 0"), "正文要有退出码:\n{body}");
+    assert!(
+        body.contains("上传完成:3 个文件"),
+        "正文要含 stdout:\n{body}"
+    );
+    assert!(body.contains("post_save"), "正文要有来源标签:\n{body}");
+    assert!(
+        body.ends_with("--- end ---\n"),
+        "末尾仍是 end 标记:\n{body}"
+    );
+    assert!(
+        !body.contains("error log"),
+        "成功记录不该自称 error log:\n{body}"
     );
 }

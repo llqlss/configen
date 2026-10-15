@@ -54,6 +54,10 @@ pub struct PostSaveLogConfig {
     /// 是否在每次写完后按 mtime 清理.`false` = 不自动清理、保留全部.
     #[serde(default)]
     pub rotate_on_write: Option<bool>,
+    /// 命令**执行成功**时是否也留一份日志.缺省 false —— 失败留证据是既有契约,
+    /// 成功留记录是加量(每条成功的 action 都写一份,目录消耗与写盘次数都上去).
+    #[serde(default)]
+    pub log_on_success: Option<bool>,
 }
 
 /// manifest 的 `log` 段.
@@ -90,6 +94,18 @@ mod tests {
         assert_eq!(sys.path, None);
         assert_eq!(sys.max_size_kb, None);
         assert_eq!(c.post_save.unwrap().max_size_kb, Some(7));
+    }
+
+    /// `log_on_success` 是后加的可选开关:不写 = `None`(老 manifest 零回归),
+    /// 写了就吃到,JSON / TOML 两边都要认.
+    #[test]
+    fn post_save_log_on_success_is_optional() {
+        assert_eq!(PostSaveLogConfig::default().log_on_success, None);
+        let c: LogConfig =
+            serde_json::from_str(r#"{"post_save":{"log_on_success":true}}"#).unwrap();
+        assert_eq!(c.post_save.unwrap().log_on_success, Some(true));
+        let c: LogConfig = toml::from_str("[post_save]\nlog_on_success = false\n").unwrap();
+        assert_eq!(c.post_save.unwrap().log_on_success, Some(false));
     }
 
     /// manifest 是 JSON 为主的,但 TOML 也走同一套 struct —— 路径字段两边都要吃.

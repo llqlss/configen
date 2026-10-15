@@ -122,6 +122,8 @@ pub struct PostSaveSink {
     pub keep: usize,
     /// 是否在每次写完后按 mtime 清理。
     pub rotate_on_write: bool,
+    /// 命令执行**成功**时是否也留一份日志(失败照写,不受这个开关影响)。
+    pub log_on_success: bool,
 }
 
 impl Default for PostSaveSink {
@@ -133,6 +135,9 @@ impl Default for PostSaveSink {
             max_bytes: POST_SAVE_LOG_SIZE_LIMIT,
             keep: POST_SAVE_LOG_LIMIT,
             rotate_on_write: true,
+            // 成功记录默认关:与 `enabled` 相反,这个方向才是零回归 ——
+            // 默认开着的话,升级一次就凭空多出一堆成功日志。
+            log_on_success: false,
         }
     }
 }
@@ -285,6 +290,9 @@ pub fn resolve_post_save(
         max_bytes,
         keep,
         rotate_on_write,
+        log_on_success: manifest
+            .and_then(|m| m.log_on_success)
+            .unwrap_or(d.log_on_success),
     }
 }
 
@@ -317,11 +325,7 @@ pub fn resolve_post_save_from_env(manifest: Option<&PostSaveLogConfig>) -> PostS
 /// 也不能因为时间戳异常把整条日志吞掉)。
 pub fn format_local_time(t: std::time::SystemTime) -> String {
     use std::fmt::Write;
-    let Ok(d) = t.duration_since(std::time::UNIX_EPOCH) else {
-        return String::new();
-    };
-    let nanos = i128::from(d.as_secs()) * 1_000_000_000 + i128::from(d.subsec_nanos());
-    let Ok(dt) = time::OffsetDateTime::from_unix_timestamp_nanos(nanos) else {
+    let Some(dt) = local_datetime(t) else {
         return String::new();
     };
     let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
@@ -336,6 +340,31 @@ pub fn format_local_time(t: std::time::SystemTime) -> String {
         dt.to_offset(offset).format(&fmt).unwrap_or_default()
     );
     s
+}
+
+/// 文件名用的紧凑时间戳 `YYYY-MM-DD_HHMMSS`(本地时区,16 字符)。
+///
+/// 与 [`format_local_time`] 分开写而不是切那个字符串:切法靠的是"第 11 个字符是空格"
+/// 这种没写进类型里的约定,改一处格式串就静默错位 —— 而错位的表现是文件名安静地变成
+/// 垃圾.两者共用 [`local_datetime`],日期不会各说各的.
+///
+/// 分隔符换成 `_`:文件名里有空格就要处处加引号,`:` 在部分工具链上是路径分隔符.
+/// 拿不到时间(早于 1970 / 超出 `time` 表示范围)时返回空串,由调用方退回 unix 秒命名.
+pub fn format_local_stamp(t: std::time::SystemTime) -> String {
+    let Some(dt) = local_datetime(t) else {
+        return String::new();
+    };
+    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
+    let fmt = time::macros::format_description!("[year]-[month]-[day]_[hour][minute][second]");
+    dt.to_offset(offset).format(&fmt).unwrap_or_default()
+}
+
+/// `SystemTime` → 本地时区视角的 `OffsetDateTime`(还带着 UTC 偏移,由调用方
+/// `to_offset` 换过去)。早于 1970 或超出 `time` 表示范围时 `None`。
+fn local_datetime(t: std::time::SystemTime) -> Option<time::OffsetDateTime> {
+    let d = t.duration_since(std::time::UNIX_EPOCH).ok()?;
+    let nanos = i128::from(d.as_secs()) * 1_000_000_000 + i128::from(d.subsec_nanos());
+    time::OffsetDateTime::from_unix_timestamp_nanos(nanos).ok()
 }
 
 /// 日志行的方括号标签 = 当前线程名,主线程显示 `"configen"`。
@@ -798,6 +827,18 @@ mod tests {
         assert!(resolve_post_save(Some(&partial), Some(Path::new("/home/u"))).enabled);
     }
 
+    /// `log_on_success` 默认 **false**:成功记录是加量,不是既有行为 —— 默认开着的话
+    /// 每个用旧 manifest 的用户都会突然多出一堆成功日志.
+    #[test]
+    fn success_log_is_off_by_default() {
+        assert!(!resolve_post_save(None, Some(Path::new("/home/u"))).log_on_success);
+        let m = PostSaveLogConfig {
+            log_on_success: Some(true),
+            ..Default::default()
+        };
+        assert!(resolve_post_save(Some(&m), Some(Path::new("/home/u"))).log_on_success);
+    }
+
     /// `enabled: false` 与显式 `dir` / 上限都要生效。
     #[test]
     fn post_save_honours_explicit_settings() {
@@ -807,6 +848,7 @@ mod tests {
             max_size_kb: Some(2),
             keep_archives: Some(7),
             rotate_on_write: Some(false),
+            log_on_success: Some(true),
         };
         let s = resolve_post_save(Some(&m), Some(Path::new("/home/u")));
         assert!(!s.enabled);
@@ -814,6 +856,7 @@ mod tests {
         assert_eq!(s.max_bytes, 2048);
         assert_eq!(s.keep, 7);
         assert!(!s.rotate_on_write);
+        assert!(s.log_on_success);
     }
 
     /// 默认路径是**用户可见的事实**(写进 README 和 `--help`),所以在这里断死字面值。
@@ -827,6 +870,32 @@ mod tests {
     // ------------------------------------------------------------------
     // 时间戳
     // ------------------------------------------------------------------
+
+    /// 文件名用的紧凑时间戳:`YYYY-MM-DD_HHMMSS`,17 字符,不含空格与冒号
+    /// (文件名里有空格就得处处加引号,`:` 在部分工具链上是路径分隔符)。
+    /// 与 `format_local_time` 同源 —— 同一条记录的文件名与正文不能各说各的日期。
+    #[test]
+    fn file_stamp_has_expected_shape() {
+        let at = std::time::SystemTime::now();
+        let s = format_local_stamp(at);
+        assert_eq!(s.len(), 17, "YYYY-MM-DD_HHMMSS 应为 17 字符:{s}");
+        let b = s.as_bytes();
+        for (i, c) in [(4, b'-'), (7, b'-'), (10, b'_')] {
+            assert_eq!(b[i], c, "位置 {i} 应是 {}:{s}", c as char);
+        }
+        assert!(
+            s.chars()
+                .enumerate()
+                .all(|(i, c)| matches!(i, 4 | 7 | 10) || c.is_ascii_digit()),
+            "除分隔符外必须全是数字:{s}"
+        );
+        // 与正文时间戳逐段对:2026-10-15_143012 ↔ 2026-10-15 14:30:12
+        let t = format_local_time(at);
+        assert_eq!(&s[..10], &t[..10], "日期必须一致:{s} vs {t}");
+        assert_eq!(&s[11..13], &t[11..13], "小时必须一致:{s} vs {t}");
+        assert_eq!(&s[13..15], &t[14..16], "分钟必须一致:{s} vs {t}");
+        assert_eq!(&s[15..17], &t[17..19], "秒必须一致:{s} vs {t}");
+    }
 
     /// 只验形状,不验具体日期 —— 后者会让测试在跨天/跨时区时假红。
     /// 29 字符 = `YYYY-MM-DD HH:MM:SS.mmm+ZZ:ZZ`。
