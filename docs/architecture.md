@@ -22,7 +22,7 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | `src/cli.rs` | 命令行参数解析与无 GUI 子命令(`--validate`).`parse_args` / `lint_schema` 是纯函数,便于表驱动测试 |
 | `src/lib.rs` | 公共 API + re-export,供 examples / 集成测试引用 |
 | `src/info.rs` | 由 [`build.rs`](../build.rs) 编译期注入版本号 / BUNDLE_ID 等元信息 |
-| `src/log.rs` | 日志初始化(运行时诊断)。`info!` 默认只写 stderr;`CONFIGEN_LOG` / `--log` 开启后同步落盘 |
+| `src/log.rs` | 日志设施:`info!` 的 stderr / 文件两通道、`manifest.log` 的生效值解析、两套轮换机制(按大小归档 / 按 mtime 清理) |
 | `src/telemetry.rs` | 启动阶段耗时统计 |
 
 ### schema 层(纯数据,不依赖 egui)
@@ -51,6 +51,7 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | `src/schema/output.rs` | `output` 顶层字段(路径 / 保存模式 / reload_policy) |
 | `src/schema/format.rs` | output 格式选择(JSON / TOML)+ 数值显示格式 + divider 样式 |
 | `src/schema/manifest.rs` | `Manifest` 多 schema 注册 |
+| `src/schema/log_config.rs` | manifest 的 `log` 段(系统日志 / post_save 日志配置类型) |
 | `src/schema/show_when.rs` | 条件字段显示(`show_when` 单条件 / AND / OR) |
 | `src/schema/pattern.rs` | `pattern` 字段的正则编译与匹配 |
 | `src/schema/search.rs` | 字段搜索的匹配判断(不依赖 egui / 用户输入事件) |

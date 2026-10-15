@@ -12,6 +12,7 @@ pub mod contrast;
 pub mod defaults;
 pub mod font;
 pub mod format;
+pub mod log_config;
 pub mod manifest;
 pub mod motion;
 pub mod output;
@@ -39,6 +40,7 @@ pub use contrast::*;
 pub use defaults::*;
 pub use font::*;
 pub use format::*;
+pub use log_config::*;
 pub use manifest::*;
 pub use motion::*;
 pub use output::*;
@@ -2213,6 +2215,8 @@ mod manifest_tests {
             theme: None,
             repaint_interval_ms: None,
             font: None,
+
+            log: None,
             ui: None,
         };
         let raw = serde_json::to_string(&m).unwrap();
@@ -2336,6 +2340,8 @@ mod manifest_tests {
             theme: None,
             repaint_interval_ms: None,
             font: None,
+
+            log: None,
             ui: None,
         };
         assert_eq!(m.unique_id("configen"), "configen-2");
@@ -2354,6 +2360,8 @@ mod manifest_tests {
             theme: None,
             repaint_interval_ms: None,
             font: None,
+
+            log: None,
             ui: None,
         };
         assert_eq!(m2.unique_id("configen"), "configen-3");
@@ -2385,6 +2393,8 @@ mod manifest_tests {
             theme: None,
             repaint_interval_ms: None,
             font: None,
+
+            log: None,
             ui: None,
         };
         // 关闭 b → 优先切到右侧 c,再回退左侧 a.
@@ -2415,6 +2425,8 @@ mod manifest_tests {
             theme: None,
             repaint_interval_ms: None,
             font: None,
+
+            log: None,
             ui: None,
         };
         let raw = serde_json::to_string(&m).unwrap();
@@ -2440,6 +2452,8 @@ mod manifest_tests {
             theme: None,
             repaint_interval_ms: None,
             font: None,
+
+            log: None,
             ui: None,
         };
         let raw = serde_json::to_string(&m).unwrap();

@@ -28,6 +28,11 @@
 | `spacing_scale` | table | 无 | 工作区级间距梯度(`xs` / `sm` / `md` / `lg` / `xl`),见 [样式手册 §9](./style-guide.md#9-间距栅格-spacing-scale) |
 | `motion` | table | 无 | 工作区级动画 token(`hover_ms` / `focus_ms` / `transition_ms` / `easing`),见 [样式手册 §11](./style-guide.md#11-动画原则-motion) |
 
+> **日志配置不在 schema 里,在 manifest 的 `log` 段**(见 [多 Schema 管理](./manifest.md#6-log--日志落盘)).
+> schema 顶层写 `log` 不会被读取,启动时会有一条「schema 顶层键 `[...]` 不会被读取」的
+> 告警点名它 —— 这是刻意的:sink 开得越早能落的日志越多,而配置只能等 schema 读完才知道
+> 的话,schema 解析告警(日志里最大的一类)反而落不了盘.
+
 ### 1.1 `ui`
 
 UI 开关集合.`hide_*` 缺省 `false` 是"显示",而 `show_modified_marker` 缺省 `false`

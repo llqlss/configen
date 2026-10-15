@@ -113,31 +113,35 @@ impl ConfigApp {
                 s.schema_reload_in_progress = true;
             }
             let id_for_thread = id.clone();
-            std::thread::spawn(move || {
-                // 必须传 path: parse_schema_with_warnings 仅在 .toml 扩展名时走 TOML
-                // 分派.否则 TOML schema 会被当 JSON 解析失败,后台线程静默返回
-                // default_schema(),UI 线程把它当成 "重载成功但内容是 default",用户
-                // 完全感知不到,只会看到 UI 不更新.
-                //
-                // lint 与 parse 吃**同一份 raw**:`lint_file` 是纯函数(只用 path 判格式),
-                // 结论与 `configen --validate` 逐字相同.它搭这趟车而不是另起一趟 ——
-                // 这条线程本来就存在,而 lint 会 stat 文件系统(查 `font.path` 指不指得到
-                // 文件),放 UI 帧上在网络盘 / 慢盘会卡帧.
-                let (outcome, lint) = match std::fs::read_to_string(&path) {
-                    Ok(raw) => (
-                        Ok(crate::schema::parse_schema_with_warnings(&raw, Some(&path)).0),
-                        Some(crate::cli::lint_file(&raw, &path)),
-                    ),
-                    // 读不到 / 解析不了:raw 不在手里,lint 说不出比这更多的东西.
-                    Err(e) => (Err(format!("{e}")), None),
-                };
-                let _ = tx.send(SchemaReloadResult {
-                    id: id_for_thread,
-                    path,
-                    outcome,
-                    lint,
+            // 名字进日志行的方括号 —— 这条线程跑 schema 解析,而解析告警正是
+            // 日志里最大的一类,交错时必须能认出它们来自重载而不是启动.
+            let _ = std::thread::Builder::new()
+                .name("configen-reload".to_string())
+                .spawn(move || {
+                    // 必须传 path: parse_schema_with_warnings 仅在 .toml 扩展名时走 TOML
+                    // 分派.否则 TOML schema 会被当 JSON 解析失败,后台线程静默返回
+                    // default_schema(),UI 线程把它当成 "重载成功但内容是 default",用户
+                    // 完全感知不到,只会看到 UI 不更新.
+                    //
+                    // lint 与 parse 吃**同一份 raw**:`lint_file` 是纯函数(只用 path 判格式),
+                    // 结论与 `configen --validate` 逐字相同.它搭这趟车而不是另起一趟 ——
+                    // 这条线程本来就存在,而 lint 会 stat 文件系统(查 `font.path` 指不指得到
+                    // 文件),放 UI 帧上在网络盘 / 慢盘会卡帧.
+                    let (outcome, lint) = match std::fs::read_to_string(&path) {
+                        Ok(raw) => (
+                            Ok(crate::schema::parse_schema_with_warnings(&raw, Some(&path)).0),
+                            Some(crate::cli::lint_file(&raw, &path)),
+                        ),
+                        // 读不到 / 解析不了:raw 不在手里,lint 说不出比这更多的东西.
+                        Err(e) => (Err(format!("{e}")), None),
+                    };
+                    let _ = tx.send(SchemaReloadResult {
+                        id: id_for_thread,
+                        path,
+                        outcome,
+                        lint,
+                    });
                 });
-            });
         }
     }
 

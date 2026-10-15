@@ -166,3 +166,48 @@ fn log_conflicts_with_validate() {
     assert!(stderr.contains("--log"), "{stderr}");
     assert!(!log.exists(), "互斥被拒时不该建出日志文件");
 }
+
+/// `CONFIGEN_LOG` 已废弃:设了就提示改用 `--log` / `manifest.log`,而**不是静默忽略**。
+///
+/// 静默忽略的后果是用户的日志毫无解释地消失 —— 这比"配置写错了还继续跑"更难排查。
+#[test]
+fn deprecated_configen_log_env_prints_a_warning() {
+    let out = configen()
+        .env("CONFIGEN_LOG", "1")
+        .args(["--schema", "/nonexistent/nope.json"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("CONFIGEN_LOG") && stderr.contains("废弃"),
+        "该有废弃提示:{stderr}"
+    );
+    assert!(
+        stderr.contains("manifest"),
+        "提示里要指出正确的替代位置:{stderr}"
+    );
+}
+
+/// 同时给了 `--log` 时不再提示废弃 —— 日志照常落到 `--log` 的路径上,
+/// 这时再说"你配的 CONFIGEN_LOG 没用"只会让人以为日志没生效.
+#[test]
+fn deprecated_env_warning_is_silent_when_log_flag_is_given() {
+    let dir = tempdir().unwrap();
+    let log = dir.path().join("run.log");
+    let out = configen()
+        .env("CONFIGEN_LOG", "1")
+        .args([
+            "--log",
+            log.to_str().unwrap(),
+            "--schema",
+            "/nonexistent/nope.json",
+        ])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !stderr.contains("废弃"),
+        "--log 在场时不该再报废弃:{stderr}"
+    );
+    assert!(log.exists(), "--log 的 sink 照常工作:{}", log.display());
+}

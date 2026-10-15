@@ -3,8 +3,8 @@
 从 Configen 0.3 开始,可以在同一个实例里管理多份配置文件:写一份 `manifest.json` 注册它们,
 左侧栏就会列出所有 schema,点击即可切换.
 
-- 不知道 manifest 该放哪:见 [启动查找顺序](#7-启动查找顺序).
-- 想确认写对了:`configen --validate ~/configen/manifest.toml`,见 [用 `--validate` 检查 manifest](#6-用---validate-检查-manifest).
+- 不知道 manifest 该放哪:见 [启动查找顺序](#8-启动查找顺序).
+- 想确认写对了:`configen --validate ~/configen/manifest.toml`,见 [用 `--validate` 检查 manifest](#7-用---validate-检查-manifest).
 - 想直接抄一份:见 [`examples/manifest.example.json`](../examples/manifest.example.json) 与
   [`examples/manifest.example.toml`](../examples/manifest.example.toml).
 
@@ -45,6 +45,7 @@ JSON 与 TOML 两种写法都支持,且**完全等价** —— 仓库里两份�
 | `repaint_interval_ms` | `u64` | (无) | 全局固定重绘心跳(毫秒),所有 session 共用.优先级高于 schema.repaint_interval_ms |
 | `font` | `object` | (无) | 工作区级字体覆盖,结构与 schema 的 `font` 相同(见 [全局字体配置](./style-guide.md#40-全局字体配置font)).优先级高于 schema.font |
 | `ui` | `object` | (无) | 工作区级 UI 显隐覆盖,结构与 schema 的 `ui` 相同(见 [schema 的 `ui`](./schema.md#11-ui)).优先级高于 schema.ui |
+| `log` | `object` | (无) | 日志配置(系统日志 + post_save 日志).见 [`log` — 日志落盘](#6-log--日志落盘) |
 
 ## 3. `schemas[]` 条目字段
 
@@ -103,7 +104,7 @@ JSON 与 TOML 两种写法都支持,且**完全等价** —— 仓库里两份�
 
 > 上面两条"认不到就回落"的规则意味着**拼错等于没写**,而且盖住所有 schema 自己的值 ——
 > `theme = "Dark"` 不报错、不生效、还让所有 schema 的 `theme` 一起作废.
-> `configen --validate` 会把这两个字段点名(见 [用 `--validate` 检查 manifest](#6-用---validate-检查-manifest)).
+> `configen --validate` 会把这两个字段点名(见 [用 `--validate` 检查 manifest](#7-用---validate-检查-manifest)).
 
 后三个(`theme` / `font` / `ui`)**整段接管**:manifest 里写了就以它为准,各 session
 的 schema 里写的那一段被整段忽略 —— 不是逐字段合并.
@@ -111,7 +112,71 @@ JSON 与 TOML 两种写法都支持,且**完全等价** —— 仓库里两份�
 没有 manifest 时(legacy 单 schema 模式),依然从单 schema 顶层 `title` / `theme` /
 `repaint_interval_ms` 字段读取 — 行为字节级一致,不破坏老用户.
 
-## 6. 用 `--validate` 检查 manifest
+## 6. `log` — 日志落盘
+
+启动 / 运行期诊断日志与 action 失败日志都由这里配置。**没写这个段就是全默认**
+(系统日志不开、post_save 日志照旧开),老 manifest 不需要改动。
+
+```jsonc
+{
+  "log": {
+    "system": {                      // 启动/运行期诊断日志(configen.log)
+      "enabled": false,              // 默认 false:落盘是 opt-in 的
+      "path": "~/.configen/logs/configen.log",   // 文件,不是目录
+      "max_size_kb": 1024,           // 单文件上限,超过就轮转
+      "keep_archives": 3,            // 轮转归档保留份数(.1 ~ .3)
+      "rotate_on_write": true        // 每次写日志时也检查大小
+    },
+    "post_save": {                   // action 命令失败时的证据快照
+      "enabled": true,               // 默认 true:现状就是一直在写
+      "dir": "~/.configen/logs/post_save",       // 目录,不是文件
+      "max_size_kb": 1024,           // 单份日志的**截断**上限
+      "keep_archives": 200,          // 目录里保留多少个最新文件
+      "rotate_on_write": true        // 每次写完后按 mtime 清理
+    }
+  }
+}
+```
+
+客户端有两套日志,`keep_archives` 在**两节里语义不同**,别照抄:
+
+| | `system` | `post_save` |
+| --- | --- | --- |
+| 落点 | 一个**文件** | 一个**目录** |
+| 触发 | 大小超限 | 每次写完后 |
+| 归档方式 | 改名 `.1` ~ `.N`,旧的后移 | 按 mtime 直接删最旧的 |
+| `keep_archives` | 归档**份数** | 目录里保留的**文件数** |
+| `max_size_kb` | **轮换阈值**(超了换文件) | **截断上限**(超了把正文切掉,仍是同一个文件) |
+| 默认 `enabled` | `false` | `true` |
+
+字段语义:
+
+- `enabled` — 总开关。`system` 默认关(日志是诊断附属品,opt-in);`post_save` 默认开
+- `path` / `dir` — 支持 `~`。空串视为未设
+- `max_size_kb` / `keep_archives` — `0` 是非法值,回退默认并记一行日志,不会阻断启动
+- `rotate_on_write` — `system` 侧 `false` 表示"只在启动时检查一次大小";`true` 表示每次
+  写日志前也看一眼,兜住"某个 bug 在长时间运行期间刷屏"。`post_save` 侧 `false` 表示
+  不自动清理、保留全部
+
+`--log <路径>` 覆盖 `system.path` 并强制开启,其余参数照常从 manifest 合并 ——
+"把日志开到别处但保留我配的 10 MB 上限"是成立的。谁在生效由启动时那一行
+`日志写入 <路径> (来源: --log / manifest.log.system)` 回答。
+
+> **日志配置只放 manifest,不放 schema。** schema 里写 `log` 段不会被读取,
+> 启动时会有一条「schema 顶层键不会被读取」的告警点名它。
+> 原因是 sink 开得越早能落的日志越多:manifest 读完就能开,而 schema 解析告警
+> (日志里最大的一类)正是在那之后产生的;配置放在 schema 里的话,必须等 schema
+> 读完才知道开不开,那一整类诊断就全丢了。
+
+时间戳格式:`2026-10-15 10:00:00.123+08:00`。带时区偏移是有意的 —— 取不到本地时区时
+会回退 UTC,那时偏移显示为 `+00:00`,一眼看得出来,不会与本地时间的行混在一起无法分辨。
+`post_save` 日志正文单份超过 `max_size_kb` 时按 UTF-8 字符边界截断,末尾仍是
+`--- end ---`(方便 grep 的既有契约);`configen.log` 的行还会带线程名
+(`[configen]` 主线程 / `[configen-action]` action 执行 / `[configen-writer]` 后台写盘 /
+`[configen-serial-*]` 串行 worker / `[configen-reload]` schema 重载 /
+`[configen-font-loader]` 字体加载),交错输出时靠它认领。
+
+## 7. 用 `--validate` 检查 manifest
 
 ```bash
 configen --validate ~/configen/manifest.toml || exit 1
@@ -146,7 +211,7 @@ configen --validate ~/configen/manifest.toml || exit 1
   屏幕上没有任何提示,用户看到的是"配了字体但没变样".**只查绝对路径** —— 相对路径
   按进程当前目录解析,而 `--validate` 未必从你启动应用的目录跑.
 
-## 7. 启动查找顺序
+## 8. 启动查找顺序
 
 跟 `schema.json` 完全对称的 4 级查找:
 
@@ -160,11 +225,11 @@ configen --validate ~/configen/manifest.toml || exit 1
 **写入语义**:写到"实际加载成功"的路径(`在哪读就在哪改`).从未加载到 manifest 时不落盘.
 
 **怎么知道命中了哪一级**:多 schema 模式下,侧边栏标题下方常驻一行 `manifest: <路径>`,
-显示的就是实际加载成功的那份(见 [UI 行为](#8-ui-行为)).四级全都没命中时不创建 manifest,
-界面退化成单 schema 布局(见 [完全向后兼容](#9-完全向后兼容))—— 连侧边栏一起不出现,
+显示的就是实际加载成功的那份(见 [UI 行为](#9-ui-行为)).四级全都没命中时不创建 manifest,
+界面退化成单 schema 布局(见 [完全向后兼容](#10-完全向后兼容))—— 连侧边栏一起不出现,
 看不到那一行,本身就是"一级都没命中"的信号.
 
-## 8. UI 行为
+## 9. UI 行为
 
 - 侧边栏标题下方常驻一行 `manifest: <路径>`,显示这个工作区**实际**挂在哪份 manifest 上 ——
   想知道上面 4 级查找命中了哪一级,看这一行。路径过长自动截断,悬停看全文;
@@ -177,11 +242,11 @@ configen --validate ~/configen/manifest.toml || exit 1
 - 右键 schema 条目:重载 / 关闭 tab / 从 manifest 移除(`lock_edits=true` 时"移除"项整个隐藏,连同分隔符一起)
 - 各 session 状态完全隔离:独立的 output / 自动保存计时器 / 撤销栈 / 后台任务
 
-## 9. 完全向后兼容
+## 10. 完全向后兼容
 
 如果 manifest 不存在,Configen 自动沿用旧的 4 级回退查找 `schema.json`,UI 退化为单页布局,
 **所有现有用户无需任何改动**.已存在的 manifest 没写 `lock_edits` 字段时,按 `false`(允许编辑)处理.
 
-## 10. 手动添加示例
+## 11. 手动添加示例
 
 运行 Configen → 左侧点 `+` → 选择 `~/configen/manifest.example.json` → 立即获得多 schema 工作区.

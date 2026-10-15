@@ -94,3 +94,26 @@ style = "normal"
 weight = 400
 default_size = 14.0
 default_color = "#767676"
+
+# ─── 日志落盘(可选). ───
+# 两节语义不同,`keep_archives` 尤其:**system 是轮转归档份数,post_save 是目录里
+# 保留多少个最新文件**(按 mtime 删最旧,不是改名归档).
+# 详细说明见 docs/manifest.md「log — 日志落盘」.
+#
+# 为什么日志配置放在 manifest、不放 schema:sink 开得越早能落的日志越多,而
+# manifest 读完后、schema 加载前就能开.放 schema 里的话必须等 schema 读完才知道
+# 开不开,而 schema 解析告警(日志里最大的一类)正是在那之前产生的,会全丢.
+[log.system]
+enabled = false             # 默认 false:落盘是 opt-in 的
+path = "~/.configen/logs/configen.log"   # 文件,不是目录
+max_size_kb = 1024          # 单文件上限,超过就轮转成 .1 ~ .3
+keep_archives = 3           # 归档保留份数
+rotate_on_write = true      # 每次写日志时也检查大小(兜住长跑期间刷屏)
+
+# post_save:action 命令失败时留下的完整 stderr / stdout 快照.
+[log.post_save]
+enabled = true              # 默认 true:现状就是一直在写
+dir = "~/.configen/logs/post_save"       # 目录,不是文件
+max_size_kb = 1024          # 单份日志的**截断**上限(超了切正文,仍是同一个文件)
+keep_archives = 200         # 目录里保留多少个最新文件
+rotate_on_write = true      # 每次写完后按 mtime 清理;false = 保留全部

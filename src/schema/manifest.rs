@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::font::FontConfig;
+use super::log_config::LogConfig;
 use super::output::UiConfig;
 
 // =============================================================================
@@ -116,6 +117,13 @@ pub struct Manifest {
     /// 合并优先级由 `schema/theme.rs` 的 `ui_hide` / `ui_hide_with_manifest` 统一处理.
     #[serde(default)]
     pub ui: Option<UiConfig>,
+    /// 工作区级日志配置.`None` → 全走默认值(系统日志不开、post_save 照旧开启).
+    ///
+    /// 只放在 manifest 里,**不放 schema** —— sink 开得越早能落的日志越多,而
+    /// manifest 读完后、schema 加载前就能开;放 schema 里那类解析告警就落不了盘.
+    /// 详见 [`crate::schema::LogConfig`] 与 [`crate::log`] 的模块注释.
+    #[serde(default)]
+    pub log: Option<LogConfig>,
 }
 
 fn default_manifest_version() -> u32 {
@@ -134,6 +142,7 @@ impl Manifest {
             repaint_interval_ms: None,
             font: None,
             ui: None,
+            log: None,
         }
     }
 

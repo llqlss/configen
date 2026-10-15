@@ -57,6 +57,38 @@ impl ConfigApp {
         }
         timings.schema_load = t_schema_start.elapsed();
 
+        // ── 日志 sink 在此就位 ──
+        // 位置是刻意的:manifest 是日志配置的**唯一**来源(见 `schema/log_config.rs`),
+        // 而 schema 加载在下面。早于 schema 意味着 schema 解析告警(全部 `info!` 里
+        // 最大的一类)能落盘 —— 这正是"只放 manifest"这个决策换来的东西。
+        //
+        // `--log` 已经开过 sink 时 `configure` 只更新运行期参数、绝不换文件:
+        // 一旦换,同一个进程会写出两个文件,诊断时上下文就断了。
+        let log_cfg = manifest_opt.as_ref().and_then(|m| m.log.as_ref());
+        // `--log` 场景下这里只会更新 max_size_kb / keep_archives,不是重复开日志。
+        crate::log::configure(crate::log::resolve_system_from_env(
+            opts.log.as_deref(),
+            log_cfg.and_then(|l| l.system.as_ref()),
+        ));
+        crate::log::configure_post_save(crate::log::resolve_post_save_from_env(
+            log_cfg.and_then(|l| l.post_save.as_ref()),
+        ));
+        // 自报家门 + 启动分隔行。两句都必须在 sink 就位之后 ——
+        // 「日志写入」早打一行(在 main.rs)就永远只有 stderr 有、文件里没有。
+        crate::log::report_active_sink(if opts.log.is_some() {
+            "--log"
+        } else {
+            "manifest.log.system"
+        });
+        // 这条是启动期的上界标记。它夹不住 manifest 加载本身(那一刻还不知道要不要
+        // 开日志),但**能**夹住 schema 加载的全过程 —— 而那正是告警最密集的一段。
+        info!(
+            "=== {} {} 启动 (pid {}) ===",
+            crate::info::NAME,
+            crate::info::VERSION,
+            std::process::id()
+        );
+
         // 字体线程**不在这里** spawn —— 它必须等首个 schema 落地,详见
         // `start_with_manifest` / `start_in_legacy_mode` 里各自的 spawn 点.
         //
@@ -78,6 +110,12 @@ impl ConfigApp {
             app.open_tabs.len(),
             app.sessions.len(),
             app.startup_timings.format_summary(),
+        );
+        // 启动期的下界标记,与 `=== ... 启动 (pid N) ===` 配对。这之后写进去的
+        // 就是运行期日志了。
+        info!(
+            "=== 启动完成,用时 {:.1}ms,进入运行 ===",
+            app.startup_timings.total.as_secs_f64() * 1000.0
         );
         app
     }
