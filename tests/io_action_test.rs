@@ -22,6 +22,17 @@ use configen::state::AppState;
 
 /// 跑一批命令并等 summary 回来(超时 60s —— 有 bug 时宁可失败也不要挂住 CI)。
 fn run(plan: ActionPlan) -> PostSaveSummary {
+    // 这条文件里失败的命令会走**生产**落盘路径,把 stderr 写进 post_save 日志目录 ——
+    // 默认就在用户家目录(`~/.configen/logs/post_save/`),并按 200 份上限挤掉用户自己的
+    // 旧日志. sink 是进程级 `OnceLock`(只能设一次),所以在唯一入口 `run` 里统一指到临时目录.
+    static SINK: std::sync::Once = std::sync::Once::new();
+    SINK.call_once(|| {
+        configen::log::configure_post_save(configen::log::PostSaveSink {
+            dir: std::env::temp_dir()
+                .join(format!("configen-io-action-test-{}", std::process::id())),
+            ..Default::default()
+        });
+    });
     let (tx, rx) = mpsc::channel();
     spawn_plan(plan, tx);
     rx.recv_timeout(Duration::from_secs(60))
