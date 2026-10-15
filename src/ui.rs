@@ -416,13 +416,21 @@ fn render_item_row(
     let has_hover_bg = v.hover_background_color.is_some();
     let has_hover_border = v.hover_border_color.is_some();
     let hover_target = is_hovered && (has_hover_bg || has_hover_border);
-    let hover_anim_id = ui.id().with("hover_anim").with(item.key.as_str());
-    let raw_progress = ui.ctx().animate_bool_with_time(
-        hover_anim_id,
-        hover_target,
-        (v.motion_hover_ms as f32) / 1000.0,
-    );
-    let progress = v.motion_easing.apply(raw_progress);
+    // 两个 hover 样式都没配时 `hover_target` 恒为 false,`progress` 恒为 0 ——
+    // 下面整段都不参与绘制,却每帧每项都要算一次 id 推导 + 查一次动画表.
+    // 与 `render_item_enabled` 对 `show_when` 的早退同款,大 schema 下这是每帧
+    // 上千次的固定开销.
+    let progress = if has_hover_bg || has_hover_border {
+        let hover_anim_id = ui.id().with("hover_anim").with(item.key.as_str());
+        let raw_progress = ui.ctx().animate_bool_with_time(
+            hover_anim_id,
+            hover_target,
+            (v.motion_hover_ms as f32) / 1000.0,
+        );
+        v.motion_easing.apply(raw_progress)
+    } else {
+        0.0
+    };
 
     if progress > 0.0 {
         if let Some(bg) = v.hover_background_color {

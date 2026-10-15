@@ -269,11 +269,31 @@ impl ConfigApp {
                     // legacy 3 阶段(原代码逐位搬过来),保证 default_schema() 与
                     // 程序构造的 schema 行为不变.
                     if let Some(section_order) = s_ref.schema.section_order.as_ref() {
+                        // 每个 section 都线性扫一遍 configs / groups 是 O(N²) ——
+                        // 量具实测 N=2000 时成本已经从 4.76 µs/项 抬到 8.40 µs/项。
+                        // 先建两张索引表,查找降 O(1)。
+                        let configs_by_key: std::collections::HashMap<
+                            &str,
+                            &crate::schema::ConfigItem,
+                        > = s_ref
+                            .schema
+                            .configs
+                            .iter()
+                            .map(|i| (i.key.as_str(), i))
+                            .collect();
+                        let groups_by_key: std::collections::HashMap<
+                            &str,
+                            &crate::schema::ConfigGroup,
+                        > = s_ref
+                            .schema
+                            .groups
+                            .as_ref()
+                            .map(|gs| gs.iter().map(|g| (g.key.as_str(), g)).collect())
+                            .unwrap_or_default();
                         for sec in section_order {
                             match sec {
                                 SectionKind::Config(key) => {
-                                    let Some(item) =
-                                        s_ref.schema.configs.iter().find(|i| i.key == *key)
+                                    let Some(item) = configs_by_key.get(key.as_str()).copied()
                                     else {
                                         info!("section_order 跳过缺失的顶层 config:key={key}");
                                         continue;
@@ -299,12 +319,7 @@ impl ConfigApp {
                                     }
                                 }
                                 SectionKind::Group(key) => {
-                                    let Some(g) = s_ref
-                                        .schema
-                                        .groups
-                                        .as_ref()
-                                        .and_then(|gs| gs.iter().find(|g| g.key == *key))
-                                    else {
+                                    let Some(g) = groups_by_key.get(key.as_str()).copied() else {
                                         info!("section_order 跳过缺失的 group:key={key}");
                                         continue;
                                     };
