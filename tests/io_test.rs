@@ -480,8 +480,25 @@ fn plan_of_cfg(cfg: &PostSaveConfig, output_path: &Path) -> ActionPlan {
     spec.plan(&ctx, &WhenEnv::without_state())
 }
 
+/// 把 post_save 日志的 sink 指到临时目录(进程级 `OnceLock`,只有第一次调用生效)。
+///
+/// **不指的话失败命令的完整输出会写进用户真实的** `~/.configen/logs/post_save/`:
+/// 目录里会混进 `exit 11` / `false` 这类测试垃圾,而每写一份还会按 200 份上限删掉
+/// 最旧的一份 —— 用户的旧证据就这样被测试挤掉(实测 `make test` 一轮留下 4 份)。
+/// `io_action_test.rs` / `log_thread_tag_test.rs` 是同一个做法。
+fn isolate_post_save_sink() {
+    static SINK: std::sync::Once = std::sync::Once::new();
+    SINK.call_once(|| {
+        configen::log::configure_post_save(configen::log::PostSaveSink {
+            dir: std::env::temp_dir().join(format!("configen-io-test-{}", std::process::id())),
+            ..Default::default()
+        });
+    });
+}
+
 /// 同步跑完一份配置并等结果 —— 需要真起子进程看落盘效果的那几个测试用。
 fn run_and_wait(cfg: PostSaveConfig) -> PostSaveSummary {
+    isolate_post_save_sink();
     let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
     run_post_save_async(
         cfg,
@@ -821,6 +838,7 @@ fn shell_mode_expands_tilde() {
 #[cfg(unix)]
 #[test]
 fn run_post_save_async_populates_error_details() {
+    isolate_post_save_sink();
     // 真起一个 shell 跑失败的命令,验证 run_post_save_async 发回的 summary.errors
     // 含完整的 command / exit_code / stderr
     use std::time::Duration;
@@ -870,6 +888,7 @@ fn run_post_save_async_populates_error_details() {
 #[cfg(unix)]
 #[test]
 fn run_post_save_async_collects_multiple_failures() {
+    isolate_post_save_sink();
     use std::time::Duration;
     let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
     let cfg = PostSaveConfig {
@@ -1161,6 +1180,7 @@ fn writing_a_log_enforces_the_retention_limit() {
 #[cfg(unix)]
 #[test]
 fn run_post_save_async_attaches_log_path_to_errors() {
+    isolate_post_save_sink();
     // 端到端:真起一个失败的命令,验证发回的 PostSaveError 含 log_path
     use configen::io::{PostSaveSummary, run_post_save_async};
     use std::time::Duration;
@@ -1276,6 +1296,7 @@ fn item_action_timeout_falls_back_to_default_when_missing() {
 
 #[test]
 fn run_post_save_async_propagates_origin_to_summary_and_errors() {
+    isolate_post_save_sink();
     use configen::io::run_post_save_async;
     use configen::schema::{PostSaveConfig, ShellCommand};
     use std::path::PathBuf;
