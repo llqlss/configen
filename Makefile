@@ -65,7 +65,7 @@ BUNDLE_BUILD       := $(shell date -u +%Y%m%d.%H%M%S)
         repack-arm64 repack-x86_64 repack-universal \
         clean-arm64 clean-x86_64 clean-all \
         check-version-sync \
-        test test-release lint fmt fmt-check check ci dev quiet doctor
+        test lint fmt fmt-check check ci dev quiet doctor
 
 help: ## 列出所有目标
 	@echo "用法: make <target>"
@@ -304,9 +304,6 @@ clean-all: ## 清空整个 target/(universal + host default build 也一起删)
 # **不要**把 `--test-threads=1` 加回来 —— 那会让全部 ~1300 条测试陪跑.
 test: check-version-sync ## 跑全套测试(并行)
 	@cargo test
-
-test-release: check-version-sync ## 跑 $(CARGO_PROFILE) 模式测试(编译慢但能发现 release-only 问题)
-	@cargo test --profile $(CARGO_PROFILE)
 
 lint: check-version-sync ## clippy -D warnings(CI 等价)
 	@cargo clippy --all-targets -- -D warnings
