@@ -98,7 +98,32 @@ fn render_app_to_png() {
         std::thread::sleep(Duration::from_millis(5));
     }
     // 字体是中途 `set_fonts` 换上来的,再跑几帧让字形图集重建、布局回到稳定态。
-    harness.run();
+    //
+    // `CONFIGEN_RENDER_HOVER=x,y` 把指针停在那个**逻辑坐标**上再出图,用来验收
+    // hover 态:egui 的 hover 不在 AX 树里,也不进 `FullOutput.shapes` 的文本,
+    // 只有出图才看得见。必须**每帧注入** —— `Harness::_step` 每帧都
+    // `input.take()`,`RawInput` 不会留到下一帧,只推一次的话出图那帧指针早没了。
+    // 注入完直接 `render()`(渲上一帧的 shapes),不再 `run()` —— 那会把指针清掉。
+    match std::env::var("CONFIGEN_RENDER_HOVER") {
+        Ok(raw) => {
+            let (x, y) = raw
+                .split_once(',')
+                .and_then(|(x, y)| {
+                    Some((x.trim().parse::<f32>().ok()?, y.trim().parse::<f32>().ok()?))
+                })
+                .expect("CONFIGEN_RENDER_HOVER 应为 \"x,y\" 形式");
+            for _ in 0..20 {
+                harness
+                    .input_mut()
+                    .events
+                    .push(egui::Event::PointerMoved(egui::pos2(x, y)));
+                harness.step();
+            }
+        }
+        Err(_) => {
+            harness.run();
+        }
+    }
 
     let name = schema
         .file_stem()
