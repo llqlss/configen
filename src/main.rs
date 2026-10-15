@@ -130,6 +130,13 @@ fn main() -> eframe::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport,
+        // 窗口几何归 schema 管(`window.width` / `height` / `x` / `y`,ADR 0004),
+        // **不归上次会话管**.eframe 的 `persist_window` 默认 true:只要有存下来的
+        // `WindowSettings`,下次启动就优先采用它的尺寸与位置,压过上面刚设好的
+        // `viewport` —— 那样第二次启动起 schema 里的 `window` 就再也不生效了.
+        // 关掉之后 eframe 既不写那个键,也读不到它(见 `epi_integration::save` 的
+        // gating).UI 状态(滚动位置 / 折叠 / 侧边栏宽度)不受影响,照常保留.
+        persist_window: false,
         ..Default::default()
     };
 

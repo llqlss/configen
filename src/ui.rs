@@ -2478,6 +2478,11 @@ fn render_key_value(
     // (serde_json 开了 `preserve_order`),它的 `PartialEq` **不比较顺序** ——
     // 拿对象比对象,"把两行的键对调"得到的对象和原来的判等,于是重排既不会被
     // 提交、外部改了顺序也同步不过来.摊成有序的行来比,顺序才是真的.
+    // 编辑缓冲是**临时数据**(`insert_temp` / `get_temp*`),不参与 egui 的持久化:
+    // `persistence` 开着的那些构建里,只有 `insert_persisted` 写进去的值带
+    // `serialize_fn`(egui `IdTypeMap::new_temp` 那份是 `None`),`Memory` 落盘时
+    // 整批跳过.所以半截输入不会跟着上次会话回来 —— 下面那条 `seen != stored_rows`
+    // 只管会话内的外部变更(撤销 / 重置 / 重载),不是跨会话的兜底.
     let buf_id = egui::Id::new(("configen_kv_edit", item.key.as_str()));
     let mut edit: KeyValueEdit = ui.data_mut(|d| {
         d.get_temp_mut_or_insert_with(buf_id, || KeyValueEdit {
