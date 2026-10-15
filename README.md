@@ -79,7 +79,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 - opt-in 监听 output 文件被外部修改(`output.reload_policy: "on_change"`):无本地编辑时自动同步,有本地编辑时排队待用户确认.
 - 保存成功后可在后台顺序执行多条命令.
 - **统一 Action 表**(`[actions.<name>]`):按钮点击 / 保存后 / 加载后三种触发时机共用一张表,支持执行条件(`when`)/ 失败重试 / 注入环境变量 / 指定工作目录 / 写 stdin / 批内并行 / 单条覆盖超时,11 个占位符.旧的 `[[configs.actions]]` 与 `[post_save]` 是它的别名,完全兼容.
-- post_save 失败时保留常驻 toast/错误列表和完整日志文件.
+- post_save 失败时保留常驻 toast/错误列表和完整日志文件(日志名带可读日期时间与 `_fail` 后缀;想要成功也留记录,开 `manifest.log.post_save.log_on_success`).
 - macOS 后台加载 CJK 字体,避免字体发现阻塞窗口创建.
 
 

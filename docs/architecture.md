@@ -173,7 +173,8 @@ post_save 只在 output 写入成功后启动.命令在后台线程顺序执行,
 - 每条命令使用独立超时.
 - `stop_on_error` 决定失败后是否继续.
 - UI 线程只做非阻塞 `try_recv`.
-- 完整错误写入 `~/.configen/logs/post_save/`,该目录只保留最新 200 份(按 mtime).
+- 完整错误写入 `~/.configen/logs/post_save/`(开了 `log_on_success` 时成功记录也写这里,
+  文件名以 `_ok` 结尾),该目录只保留最新 200 份(按 mtime).
 - 内存错误列表最多保留 50 条.
 
 直接执行模式通过 `std::process::Command` 保持参数边界.shell 模式只在需要重定向/管道或变量展开时使用平台 shell.

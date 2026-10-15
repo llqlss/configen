@@ -617,11 +617,25 @@ impl PostSaveSummary {
 /// 常量本体在 `crate::log`(与其余日志常量作伴),这里转发一次以保持既有引用路径.
 pub use crate::log::POST_SAVE_LOG_LIMIT;
 
+/// 一份要落盘的记录.成功与失败共用它 —— 目录、正文格式、保留策略、文件名规则
+/// 全都一样,差别只有 `ok`(决定文件名尾巴与正文首行).
+struct LogRecord<'a> {
+    at: SystemTime,
+    origin: &'a str,
+    command: &'a str,
+    /// 子进程退出码;spawn 失败 / 超时是 `None`(正文里写 `spawn_err`).
+    exit_code: Option<i32>,
+    stderr: &'a str,
+    stdout: &'a str,
+    /// 命令是否执行成功(退出码 0).
+    ok: bool,
+}
+
 /// 按 mtime 保留最新 `keep` 份日志,返回删除份数.
 ///
-/// 只碰**本模块写出的**文件(名字形如 `<unix秒>_<清洗过的命令>.log`),同目录下别的东西
-/// 一律不动 —— 那是别人放的,不归这个函数管.删除失败只记日志:清理是附带动作,
-/// 不能让它把"日志已经写好了"这件事变成失败.
+/// 只碰**本模块写出的**文件(名字形如 `<时间>_<命令>_<结果>.log`,见
+/// [`is_post_save_log_name`]),同目录下别的东西一律不动 —— 那是别人放的,不归这个函数管.
+/// 删除失败只记日志:清理是附带动作,不能让它把"日志已经写好了"这件事变成失败.
 pub fn prune_post_save_logs(dir: &Path, keep: usize) -> usize {
     let Ok(entries) = fs::read_dir(dir) else {
         return 0;
@@ -649,19 +663,173 @@ pub fn prune_post_save_logs(dir: &Path, keep: usize) -> usize {
     removed
 }
 
-/// 是不是本模块写出的日志名:`<unix 秒>_<清洗过的命令>.log`.
+/// 是不是本模块写出的日志名.两种格式都认:
+/// 旧 `<unix秒>_<命令>.log`,新 `<日期>_<时分秒>_<命令>_<ok|fail>.log`.
+///
+/// **旧格式必须继续认** —— 改名之前用户的目录里已经躺着几千份(实测一台机器 4228 份),
+/// 不认就等于让它们永远不被清理,而清理正是为了兜住"只增不减".
+///
+/// 新格式额外要求末尾那截结果后缀:`2026-10-01_notes.log` 这种日期开头、但显然是自己
+/// 放进去的文件,不能因为"长得像"就被删掉.
 fn is_post_save_log_name(name: &str) -> bool {
     let Some(stem) = name.strip_suffix(".log") else {
         return false;
     };
-    let Some((secs, cmd)) = stem.split_once('_') else {
+    let Some((head, rest)) = stem.split_once('_') else {
         return false;
     };
-    !cmd.is_empty() && secs.len() >= 9 && secs.chars().all(|c| c.is_ascii_digit())
+    if rest.is_empty() {
+        return false;
+    }
+    if head.len() >= 9 && head.bytes().all(|b| b.is_ascii_digit()) {
+        return true;
+    }
+    is_iso_date(head) && has_status_tail(stem)
 }
 
-/// 把 PostSaveError 的完整信息落盘到 `<sink.dir>/<timestamp>_<safe_cmd>.log`,
-/// 返回写出的路径. 失败时返回原 err (log_path 仍为 None).
+/// `YYYY-MM-DD` 形状的判据(不验真伪,`2026-10-45` 也放行)—— 这里只回答"是不是
+/// 我们写出来的名字",日期解析不是这个函数的活.
+fn is_iso_date(head: &str) -> bool {
+    head.len() == 10
+        && head.as_bytes()[4] == b'-'
+        && head.as_bytes()[7] == b'-'
+        && head
+            .bytes()
+            .enumerate()
+            .all(|(i, b)| matches!(i, 4 | 7) || b.is_ascii_digit())
+}
+
+/// 文件名末尾的 `_ok` / `_fail`,以及同秒撞名时追加的 `-2`、`-3`.
+fn has_status_tail(stem: &str) -> bool {
+    let tail = stem.rsplit('_').next().unwrap_or_default();
+    let tail = match tail.rsplit_once('-') {
+        Some((word, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => word,
+        _ => tail,
+    };
+    tail == "ok" || tail == "fail"
+}
+
+/// 文件名里的命令摘要:程序名取 **basename**,其余折叠成一行.
+///
+/// 旧做法是整条命令逐字符白名单替换,得到的是
+/// `___Library_SampleApp_Customize_forConfigen_s` —— 40 字符的预算被路径吃光,
+/// 连"跑的是哪个脚本"都看不出来.取 basename 之后 `forConfigen.sh` 整块保住,
+/// 参数跟在后面,读一眼就知道是哪条命令.
+fn command_slug(command: &str) -> String {
+    let mut words = command.split_whitespace();
+    let head = words.next().unwrap_or_default();
+    // `Path::new("")` / `Path::new("/")` 的 `file_name()` 是 None,那就退回原串.
+    let mut raw = Path::new(head)
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| head.to_string());
+    for w in words {
+        raw.push(' ');
+        raw.push_str(w);
+    }
+    // 截到 40 **字符**而不是字节:命令里带中文时按字节截会切出半个字.
+    let mut slug: String = sanitize_slug(&raw).chars().take(40).collect();
+    // 截断可能正好落在分隔符上,尾巴上留个 `_` 很难看.
+    let keep = slug.trim_end_matches('_').len();
+    slug.truncate(keep);
+    if slug.is_empty() {
+        "cmd".to_string()
+    } else {
+        slug
+    }
+}
+
+/// 白名单外的字符折成 `_`,连续 `_` 折叠成一个,首尾不留.
+///
+/// 白名单用 `is_alphanumeric()` 而不是 `is_ascii_alphanumeric()`:中文命令里
+/// 最认得出来的往往是那串中文提示(`printf '连接超时,稍后重试\n'`),按 ASCII 过滤
+/// 会把它整段抹成 `_`,文件名只剩 `printf_n`.
+fn sanitize_slug(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for c in raw.chars() {
+        if c.is_alphanumeric() || matches!(c, '-' | '_' | '.') {
+            out.push(c);
+        } else if !out.ends_with('_') {
+            out.push('_');
+        }
+    }
+    out.trim_matches('_').to_string()
+}
+
+/// 记录落到哪个文件:`<本地日期>_<时分秒>_<命令摘要>_<ok|fail>[-N].log`.
+///
+/// 旧名字是 `<unix秒>_<命令>.log`,要靠心算才知道是哪天几点.时间戳取不到时退回
+/// unix 秒 —— 宁可名字不好看,也不能写不出名字.
+///
+/// 撞名(`-N`)走的是**正常路径**:同一批命令共用一个 `at`,同秒内两条同名命令
+/// (一次保存里同一条失败两次、或两个窗口同时保存)就会撞,而旧实现直接覆盖 ——
+/// 后写的把先写的顶掉,证据静默消失.
+fn log_file_path(dir: &Path, rec: &LogRecord) -> PathBuf {
+    let stamp = crate::log::format_local_stamp(rec.at);
+    let stamp = if stamp.is_empty() {
+        rec.at
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs().to_string())
+            .unwrap_or_else(|_| "0".to_string())
+    } else {
+        stamp
+    };
+    let stem = format!(
+        "{stamp}_{}_{}",
+        command_slug(rec.command),
+        if rec.ok { "ok" } else { "fail" }
+    );
+    let mut path = dir.join(format!("{stem}.log"));
+    for n in 2..1000 {
+        if !path.exists() {
+            break;
+        }
+        path = dir.join(format!("{stem}-{n}.log"));
+    }
+    path
+}
+
+/// 落盘的**唯一**入口.返回写出的路径;`None` = 没写(开关关着 / 目录建不了 / 写失败).
+///
+/// 两个开关都在这里判,而不是留给各个人口 —— 漏一处就是"关掉了还在写",而那种 bug
+/// 从外部完全看不出来(除了用户的磁盘).
+fn write_record(sink: &crate::log::PostSaveSink, rec: &LogRecord) -> Option<PathBuf> {
+    if !sink.enabled {
+        return None;
+    }
+    // 成功记录是 opt-in:失败留证据是既有契约,成功留记录是加量.
+    if rec.ok && !sink.log_on_success {
+        return None;
+    }
+    let dir = &sink.dir;
+    if let Err(e) = fs::create_dir_all(dir) {
+        info!("post_save 日志目录创建失败 {}: {e}", dir.display());
+        return None;
+    }
+    let path = log_file_path(dir, rec);
+    let body = format_log_body(rec, sink.max_bytes);
+    if let Err(e) = fs::write(&path, &body) {
+        info!("post_save 日志写入失败 {}: {e}", path.display());
+        return None;
+    }
+    // 写完再清理,顺序不能反:先清的话,这次要写的文件还没落地,腾出来的位置白费.
+    // `rotate_on_write == false` = 不自动清理、保留全部(有明确含义的开关).
+    if sink.rotate_on_write {
+        let removed = prune_post_save_logs(dir, sink.keep);
+        if removed > 0 {
+            info!(
+                "post_save 日志目录超过 {} 份,已按 mtime 删除最旧的 {removed} 份 ({})",
+                sink.keep,
+                dir.display()
+            );
+        }
+    }
+    Some(path)
+}
+
+/// 把 PostSaveError 的完整信息落盘到
+/// `<sink.dir>/<日期>_<时分秒>_<命令摘要>_fail.log`,返回写出的路径.
+/// 失败时返回原 err (log_path 仍为 None).
 ///
 /// 设置来自进程级单例([`crate::log::post_save_sink`],由 `boot.rs` 按
 /// `manifest.log.post_save` 配置);`enabled == false` 时直接返回原 err.
@@ -675,6 +843,9 @@ fn is_post_save_log_name(name: &str) -> bool {
 ///
 /// 正文超过 `max_size_kb` 时按 UTF-8 字符边界截断(见 [`truncate_utf8`]),
 /// 末尾仍是 `--- end ---`.
+///
+/// 命令**执行成功**时不留记录,除非开了 `manifest.log.post_save.log_on_success`
+/// (那条路走 [`log_success_record`]).
 ///
 /// 日志文件可由错误列表直接定位,便于使用系统文本工具查看完整输出.
 pub fn with_log_file(err: PostSaveError) -> PostSaveError {
@@ -700,54 +871,49 @@ pub fn with_log_file_sink(
     sink: &crate::log::PostSaveSink,
     mut err: PostSaveError,
 ) -> PostSaveError {
-    // 开关判定放在内核里,而不是 `with_log_file` 那层 —— 否则每个人口都得记得先查一次,
-    // 漏一处就是"关掉了还在写".
-    if !sink.enabled {
-        return err;
-    }
-    let dir = &sink.dir;
-    if let Err(e) = fs::create_dir_all(dir) {
-        info!("post_save 日志目录创建失败 {}: {e}", dir.display());
-        return err;
-    }
-    let secs = err
-        .at
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let safe_cmd: String = err
-        .command
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .take(40)
-        .collect();
-    let filename = format!("{secs}_{safe_cmd}.log");
-    let path = dir.join(filename);
-    let body = format_log_body(&err, sink.max_bytes);
-    if let Err(e) = fs::write(&path, &body) {
-        info!("post_save 日志写入失败 {}: {e}", path.display());
-        return err;
-    }
-    // 写完再清理,顺序不能反:先清的话,这次要写的文件还没落地,腾出来的位置白费.
-    // `rotate_on_write == false` = 不自动清理、保留全部(有明确含义的开关).
-    if sink.rotate_on_write {
-        let removed = prune_post_save_logs(dir, sink.keep);
-        if removed > 0 {
-            info!(
-                "post_save 日志目录超过 {} 份,已按 mtime 删除最旧的 {removed} 份 ({})",
-                sink.keep,
-                dir.display()
-            );
-        }
-    }
-    err.log_path = Some(path);
+    err.log_path = write_record(
+        sink,
+        &LogRecord {
+            at: err.at,
+            origin: &err.origin,
+            command: &err.command,
+            exit_code: err.exit_code,
+            stderr: &err.stderr,
+            stdout: &err.stdout,
+            ok: false,
+        },
+    );
     err
+}
+
+/// 命令执行**成功**的记录落盘(由 `manifest.log.post_save.log_on_success` 开),
+/// 返回写出的路径;`None` = 开关没开或没写成.
+///
+/// 与失败路径共用目录、正文格式与保留策略,差别只在 `ok`:文件名以 `_ok` 结尾、
+/// 正文首行不自称 `error log`.**不进 UI** —— 错误列表装的是失败历史,成功仍然静默;
+/// 这个开关管的是"要不要留证据",不是"要不要提示".
+///
+/// 成功那一路没有 UI 展示路径,所以路径只用来写一行系统日志(`configen.log`),
+/// 告诉用户记录落在哪.
+pub fn log_success_record(
+    sink: &crate::log::PostSaveSink,
+    origin: &str,
+    command: &str,
+    out: &CommandOutput,
+    at: SystemTime,
+) -> Option<PathBuf> {
+    write_record(
+        sink,
+        &LogRecord {
+            at,
+            origin,
+            command,
+            exit_code: out.status.code(),
+            stderr: &out.stderr,
+            stdout: &out.stdout,
+            ok: true,
+        },
+    )
 }
 
 /// 构造日志正文.超过 `max_bytes` 时截断命令输出段.
@@ -758,37 +924,39 @@ pub fn with_log_file_sink(
 /// 截断点在**字符边界**上找(正文里是命令输出,中文很常见),切出半个汉字会让文件
 /// 不再是合法 UTF-8.被切掉的部分留一行标记,末尾照旧是 `--- end ---`(既有契约:
 /// 文件末尾一行 `--- end ---` 方便 grep).
-fn format_log_body(err: &PostSaveError, max_bytes: u64) -> String {
+fn format_log_body(rec: &LogRecord, max_bytes: u64) -> String {
     use std::fmt::Write;
     let mut head = String::new();
     // 时间戳取不到(早于 1970 / 超出 time 表示范围)时跳过这一行,正文照写.
-    let stamp = crate::log::format_local_time(err.at);
+    let stamp = crate::log::format_local_time(rec.at);
     if !stamp.is_empty() {
-        let _ = writeln!(head, "# Configen post_save error log @ {stamp}");
+        // 失败那一路的首行逐字不变:磁盘上已有的日志与用户的 grep 都指着它.
+        let kind = if rec.ok { "log" } else { "error log" };
+        let _ = writeln!(head, "# Configen post_save {kind} @ {stamp}");
     }
-    let _ = writeln!(head, "origin: {}", err.origin);
-    let _ = writeln!(head, "command: {}", err.command);
+    let _ = writeln!(head, "origin: {}", rec.origin);
+    let _ = writeln!(head, "command: {}", rec.command);
     let _ = writeln!(
         head,
         "exit_code: {}",
-        err.exit_code
+        rec.exit_code
             .map(|c| c.to_string())
             .unwrap_or_else(|| "spawn_err".to_string())
     );
-    let _ = writeln!(head, "--- stderr ({}) ---", err.stderr.len());
-    let _ = writeln!(head, "--- stdout ({}) ---", err.stdout.len());
+    let _ = writeln!(head, "--- stderr ({}) ---", rec.stderr.len());
+    let _ = writeln!(head, "--- stdout ({}) ---", rec.stdout.len());
 
     let end_marker = "--- end ---\n";
     let mut s = head.clone();
-    if err.stderr.is_empty() {
+    if rec.stderr.is_empty() {
         let _ = writeln!(s, "(empty)");
     } else {
-        let _ = write!(s, "{}", err.stderr);
+        let _ = write!(s, "{}", rec.stderr);
     }
-    if err.stdout.is_empty() {
+    if rec.stdout.is_empty() {
         let _ = writeln!(s, "(empty)");
     } else {
-        let _ = write!(s, "{}", err.stdout);
+        let _ = write!(s, "{}", rec.stdout);
     }
     let _ = write!(s, "{end_marker}");
     if s.len() as u64 <= max_bytes {
@@ -798,8 +966,8 @@ fn format_log_body(err: &PostSaveError, max_bytes: u64) -> String {
     let keep = max_bytes as usize;
     let budget = keep.saturating_sub(head.len() + end_marker.len());
     let half = (budget / 2).max(1);
-    let stderr = truncate_utf8(&err.stderr, half);
-    let stdout = truncate_utf8(&err.stdout, half);
+    let stderr = truncate_utf8(rec.stderr, half);
+    let stdout = truncate_utf8(rec.stdout, half);
     let body = format!("{head}{stderr}{stdout}{end_marker}");
     if body.len() as u64 <= max_bytes {
         return body;
@@ -1129,6 +1297,18 @@ fn summarize(plan: &ActionPlan, outcomes: &[CommandOutcome]) -> PostSaveSummary 
                     plan.origin,
                     out.status.code()
                 );
+                // 成功记录默认不写(见 `manifest.log.post_save.log_on_success`);
+                // 开了才落盘,并把落点写进系统日志 —— 成功那一路 UI 是静默的,
+                // 不报路径就没人知道记录在哪.
+                if let Some(path) = log_success_record(
+                    &crate::log::post_save_sink(),
+                    &plan.origin,
+                    command,
+                    out,
+                    now,
+                ) {
+                    info!("{} 成功记录已写入 {}", plan.origin, path.display());
+                }
             }
             Ok(out) => {
                 failed += 1;

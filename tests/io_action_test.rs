@@ -20,16 +20,22 @@ use configen::state::AppState;
 // 辅助
 // =============================================================================
 
+/// 本文件所有落盘都指到这个临时目录 —— 默认目录在用户家目录
+/// (`~/.configen/logs/post_save/`),并按 200 份上限挤掉用户自己的旧日志.
+fn sink_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("configen-io-action-test-{}", std::process::id()))
+}
+
 /// 跑一批命令并等 summary 回来(超时 60s —— 有 bug 时宁可失败也不要挂住 CI)。
 fn run(plan: ActionPlan) -> PostSaveSummary {
-    // 这条文件里失败的命令会走**生产**落盘路径,把 stderr 写进 post_save 日志目录 ——
-    // 默认就在用户家目录(`~/.configen/logs/post_save/`),并按 200 份上限挤掉用户自己的
-    // 旧日志. sink 是进程级 `OnceLock`(只能设一次),所以在唯一入口 `run` 里统一指到临时目录.
+    // sink 是进程级 `OnceLock`(只能设一次),所以在唯一入口 `run` 里统一指到临时目录.
+    // `log_on_success` 开着是为了下面那条端到端(成功记录真的会落盘)——
+    // 其余测试只关心 summary,多写的文件全在临时目录里,不影响断言.
     static SINK: std::sync::Once = std::sync::Once::new();
     SINK.call_once(|| {
         configen::log::configure_post_save(configen::log::PostSaveSink {
-            dir: std::env::temp_dir()
-                .join(format!("configen-io-action-test-{}", std::process::id())),
+            dir: sink_dir(),
+            log_on_success: true,
             ..Default::default()
         });
     });
@@ -564,6 +570,31 @@ command = "echo"
     let plan = plan_of(&schema, "post_save", &ActionContext::default(), &state);
     assert_eq!(plan.origin, "post_save", "老标签必须逐字保留");
     assert!(plan.label.is_none());
+}
+
+/// 成功记录走**生产**路径真的会落盘,而且**不进** UI 的错误列表.
+///
+/// 纯函数测试覆盖不到这一截:开关从 manifest 读进 sink、再由 `summarize` 接上,
+/// 中间断在哪一环都只有"文件没出现"这一个症状.
+#[test]
+fn successful_run_leaves_an_ok_record_out_of_the_error_list() {
+    let marker = format!("configen-ok-marker-{}", std::process::id());
+    let plan = plan_with(vec![resolved(shell_cmd(&format!("echo {marker}")), 10_000)]);
+    let summary = run(plan);
+    assert_eq!(summary.failed, 0, "这条命令本身必须成功:{summary:?}");
+    assert!(
+        summary.errors.is_empty(),
+        "成功记录不该混进错误列表(UI 会当成失败弹红):{summary:?}"
+    );
+
+    let hit = std::fs::read_dir(sink_dir())
+        .expect("sink 目录应已被写下第一份记录")
+        .flatten()
+        .any(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.contains(&marker) && n.ends_with("_ok.log")
+        });
+    assert!(hit, "成功记录应落在 {} 里", sink_dir().display());
 }
 
 #[test]

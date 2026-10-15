@@ -53,7 +53,8 @@
       "dir": "~/.configen/logs/post_save",
       "max_size_kb": 1024,
       "keep_archives": 200,
-      "rotate_on_write": true
+      "rotate_on_write": true,
+      "log_on_success": false
     }
   }
 }

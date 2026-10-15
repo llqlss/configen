@@ -9,6 +9,25 @@ use configen::schema::{
 use configen::state::AppState;
 use tempfile::tempdir;
 
+/// 把 post_save 日志的 sink 指到临时目录(进程级 `OnceLock`,只有第一次调用生效)。
+///
+/// 跑**失败** action 的测试会走生产落盘路径:不指的话完整输出写进用户真实的
+/// `~/.configen/logs/post_save/`,还会按 200 份上限删掉最旧的一份 —— 用户的旧证据
+/// 被测试挤掉,目录里混进 `false` / `exit 11` 这类测试垃圾。
+/// `io_test.rs` / `io_action_test.rs` / `log_thread_tag_test.rs` 是同一个做法。
+fn isolate_post_save_sink() {
+    static SINK: std::sync::Once = std::sync::Once::new();
+    SINK.call_once(|| {
+        configen::log::configure_post_save(configen::log::PostSaveSink {
+            dir: std::env::temp_dir().join(format!(
+                "configen-multi-session-test-{}",
+                std::process::id()
+            )),
+            ..Default::default()
+        });
+    });
+}
+
 // -----------------------------------------------------------------------------
 // 多个独立 session 完全隔离
 // -----------------------------------------------------------------------------
@@ -445,6 +464,7 @@ fn run_action_uses_default_pending_text_and_background() {
 
 #[test]
 fn run_action_failing_command_does_not_set_success_toast() {
+    isolate_post_save_sink();
     let dir = tempdir().unwrap();
     let output_path = dir.path().join("output.json");
     let schema_path = dir.path().join("schema.json");

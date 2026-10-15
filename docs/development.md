@@ -316,6 +316,8 @@ shell 解析行为、并发、重试等需要真实进程的语义放在 `tests/
    (旧行为),true 时每次写之前也查 —— 兜住"某个 bug 在长跑期间刷屏",那正是启动检查
    覆盖不到的窗口。post_save 日志是另一套:写完后按 mtime 清理目录,保留
    `keep_archives` 份(默认 200),单份正文超过 `max_size_kb` 时按 UTF-8 字符边界截断。
+   文件名 `<日期>_<时分秒>_<命令 basename+参数>_<ok|fail>.log`,同秒撞名追加 `-N`;
+   失败与成功共用目录与上限,成功那一路由 `log_on_success`(默认 false)控制。
 6. **与 `CONFIGEN_QUIET` 正交**:后者只压 stderr,不影响文件。`CONFIGEN_QUIET=1`
    + 开日志 = 终端安静、文件有内容;`report_active_sink` 那行「日志写入 `<路径>`
    (来源: --log / manifest.log.system)」就是给这种情况自报家门的 —— 来源必须带上,
