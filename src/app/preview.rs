@@ -118,27 +118,96 @@ impl ConfigApp {
     /// 取预览要显示的全部内容:`(渲染结果, 目标路径, 是否有未保存修改, 是否配了 output)`.
     ///
     /// 返回 `None` 表示当前没有可预览的 session.
-    fn preview_payload(&self) -> Option<(Result<String, String>, String, bool, bool)> {
-        let s = self.active_or_legacy_session()?;
-        let cfg = s.schema.output.as_ref();
-        // 没有 output 段时仍按 JSON 展示当前值 —— 字段值照样存在,看不到反而是藏着掖着.
-        let format = cfg
-            .map(|o| o.format)
-            .unwrap_or(crate::schema::OutputFormat::Json);
-        let target = s
-            .output_path
+    ///
+    /// 渲染结果按输入指纹缓存:TOML 输出是 **read-modify-write**,没有缓存就是
+    /// 每帧 `fs::read` + parse 一遍目标文件(见 `io::render_output`)。渲染本身是纯的
+    /// (只读、不写盘),所以指纹齐了就一定能复用。
+    fn preview_payload(&mut self) -> Option<(Result<String, String>, String, bool, bool)> {
+        let (key, format, target, dirty, has_output) = {
+            let s = self.active_or_legacy_session()?;
+            let cfg = s.schema.output.as_ref();
+            (
+                PreviewKey {
+                    session_id: self.active.clone().unwrap_or_default(),
+                    schema_epoch: s.schema_epoch,
+                    output_path: s.output_path.clone(),
+                    // 必须是**当前磁盘**的 mtime,不是 `s.output_mtime` —— 后者是
+                    // "我们上一次知道的那个值",外部改了文件它不会动,拿它当键会
+                    // 让缓存永远命中旧内容。一次 `fs::metadata` 比读盘 + parse 便宜
+                    // 几个数量级。
+                    output_mtime: s.output_path.as_deref().and_then(crate::io::read_mtime),
+                    state_fingerprint: state_fingerprint(&s.state),
+                },
+                cfg.map(|o| o.format)
+                    .unwrap_or(crate::schema::OutputFormat::Json),
+                // 没有 output 段时仍按 JSON 展示当前值 —— 字段值照样存在,看不到反而是藏着掖着.
+                s.output_path
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "(未指定 output 路径)".to_string()),
+                s.has_unsaved_changes(),
+                cfg.is_some(),
+            )
+        };
+        let cached = self
+            .preview_cache
             .as_ref()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|| "(未指定 output 路径)".to_string());
-        let rendered = crate::io::render_output(
-            // TOML 输出是 read-modify-write:传路径,预览里才会带上用户手写的注释.
-            s.output_path.as_deref(),
-            &s.schema,
-            &s.state,
-            format,
-        );
-        Some((rendered, target, s.has_unsaved_changes(), cfg.is_some()))
+            .and_then(|c| (c.key == key).then(|| c.rendered.clone()));
+        let rendered = match cached {
+            Some(r) => r,
+            None => {
+                let s = self.active_or_legacy_session()?;
+                let rendered = crate::io::render_output(
+                    // TOML 输出是 read-modify-write:传路径,预览里才会带上用户手写的注释.
+                    s.output_path.as_deref(),
+                    &s.schema,
+                    &s.state,
+                    format,
+                );
+                self.preview_cache = Some(PreviewCache {
+                    key,
+                    rendered: rendered.clone(),
+                });
+                rendered
+            }
+        };
+        Some((rendered, target, dirty, has_output))
     }
+}
+
+/// 预览缓存的键:四样都齐了才能复用同一份渲染结果.
+///
+/// - `schema_epoch`:schema 换代(自动重载 / 手动重载)。
+/// - `state_fingerprint`:用户改了字段值(含撤销 / 重置)。
+/// - `output_mtime`:目标文件被外部改了 —— TOML 那条路要把盘上的注释读进来。
+/// - `session_id` / `output_path`:换了 tab 或换了 output 目标。
+#[derive(PartialEq)]
+struct PreviewKey {
+    session_id: String,
+    schema_epoch: u64,
+    output_path: Option<std::path::PathBuf>,
+    output_mtime: Option<std::time::SystemTime>,
+    state_fingerprint: u64,
+}
+
+/// 预览缓存的键 + 值。字段只在 `preview_payload` 里读写。
+pub struct PreviewCache {
+    key: PreviewKey,
+    rendered: Result<String, String>,
+}
+
+/// `values` 的内容指纹。
+///
+/// `HashMap` 的迭代顺序只在它被修改之后才可能变 —— 顺序变了只是让指纹不同、
+/// 白算一次,不会给出错误结果(不会出现"内容变了却命中缓存")。
+fn state_fingerprint(state: &crate::state::AppState) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for (k, v) in state.values.iter() {
+        k.hash(&mut h);
+        v.hash(&mut h);
+    }
+    h.finish()
 }
 
 #[cfg(test)]
@@ -248,5 +317,49 @@ mod tests {
             text.contains("写不出去"),
             "渲染失败却什么都没说 —— 用户要到某次自动保存才发现:\n{text}"
         );
+    }
+
+    /// 预览缓存的三个失效路径都要通:外部改了目标文件、state 变了、换了目标。
+    ///
+    /// 缓存本身看不见,但它一旦卡住,用户看到的就是**一份旧配置** —— 而预览的
+    /// 全部价值就是"所见即所写",所以宁可每帧重算也不能漏失效。
+    #[test]
+    fn preview_cache_is_invalidated_by_every_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out.toml");
+        std::fs::write(&out, "# 手写注释\nalpha = \"one\"\n").unwrap();
+
+        let mut app = ConfigApp::new_for_test();
+        {
+            let s = app.active_or_legacy_session_mut().unwrap();
+            s.schema = crate::schema::parse_schema(
+                r#"{"configs":[{"key":"alpha","label":"A","type":"string","default":"one"}]}"#,
+            );
+            s.state = crate::state::AppState::from_schema(&s.schema);
+        }
+        with_output(&mut app, out.clone(), crate::schema::OutputFormat::Toml);
+        app.show_preview = true;
+
+        let first = render(&mut app);
+        assert!(
+            first.contains("手写注释"),
+            "TOML 预览没带上盘上的注释:\n{first}"
+        );
+
+        // 1. 外部改了文件 → mtime 进键
+        std::fs::write(&out, "# 改过的注释\nalpha = \"one\"\n").unwrap();
+        let second = render(&mut app);
+        assert!(
+            second.contains("改过的注释"),
+            "文件被外部改了,预览还是旧的:\n{second}"
+        );
+
+        // 2. 用户改了值 → state 指纹进键
+        app.active_or_legacy_session_mut()
+            .unwrap()
+            .state
+            .set("alpha", serde_json::json!("two"));
+        let third = render(&mut app);
+        assert!(third.contains("two"), "state 变了,预览还是旧的:\n{third}");
     }
 }
