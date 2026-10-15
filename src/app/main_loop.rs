@@ -143,9 +143,7 @@ impl eframe::App for ConfigApp {
         // 其它改动一起落盘,而不是等到下一次触发.
         self.poll_path_picks(ui.ctx());
         notifications::drain_post_save_summaries(self);
-        if let Some(s) = self.active_or_legacy_session_mut() {
-            s.flush_if_dirty();
-        }
+        self.flush_if_dirty();
         notifications::expire_toast_if_needed(self);
         notifications::render_toast(self, ui.ctx());
 

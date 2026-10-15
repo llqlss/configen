@@ -1482,6 +1482,88 @@ fn reloading_background_session_does_not_touch_window() {
     assert_eq!(app.previous_window_size, Some((700.0, 500.0)));
 }
 
+/// 后台 tab 也要落盘。
+///
+/// 只 flush 激活 session 有两个后果:后台 tab 的改动一直留在内存里
+/// ("auto 保存"对它名不副实),而它停在 dirty 又让重绘策略每帧返回 `ZERO`
+/// —— 只要有一个后台 session 是脏的,应用就永久满帧重绘。
+#[test]
+fn flush_if_dirty_covers_background_session() {
+    use std::time::{Duration, Instant};
+
+    let dir = tempdir().unwrap();
+    let front_schema = dir.path().join("front.json");
+    let back_schema = dir.path().join("back.json");
+    let front_out = dir.path().join("front-out.json");
+    let back_out = dir.path().join("back-out.json");
+    let schema_text = |out: &std::path::Path| {
+        format!(
+            r#"{{"configs":[{{"key":"x","label":"X","type":"boolean","default":false}}],
+                 "output":{{"path":"{}"}}}}"#,
+            out.display()
+        )
+    };
+    fs::write(&front_schema, schema_text(&front_out)).unwrap();
+    fs::write(&back_schema, schema_text(&back_out)).unwrap();
+
+    let mut app = ConfigApp::new_for_test();
+    app.legacy_mode = false;
+    app.manifest = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![
+            ManifestEntry {
+                id: "front".into(),
+                name: "Front".into(),
+                path: front_schema,
+            },
+            ManifestEntry {
+                id: "back".into(),
+                name: "Back".into(),
+                path: back_schema,
+            },
+        ],
+        lock_edits: false,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
+        font: None,
+
+        log: None,
+        ui: None,
+    };
+    app.sessions.shift_remove("legacy");
+    app.ensure_session("front").unwrap();
+    app.ensure_session("back").unwrap();
+    app.open_tabs.insert("front".into());
+    app.active = Some("front".into());
+
+    // 后台那份被改了一下,而且 debounce 早过了
+    {
+        let s = app.sessions.get_mut("back").unwrap();
+        s.mark_dirty();
+        s.last_write = Instant::now() - Duration::from_secs(60);
+    }
+    app.flush_if_dirty();
+
+    assert!(
+        app.sessions["back"].write_in_progress,
+        "后台 session 的改动没被 flush —— 只写激活那个的话,\
+         'auto 保存'对后台 tab 名不副实"
+    );
+    // 写盘在后台线程里跑,等它落地
+    for _ in 0..300 {
+        if back_out.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        back_out.exists(),
+        "后台 session 的改动没有落到磁盘:{}",
+        back_out.display()
+    );
+}
+
 // -----------------------------------------------------------------------------
 // ui 消费 viewport 命令
 // -----------------------------------------------------------------------------
