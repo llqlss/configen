@@ -4,6 +4,9 @@
 //!
 //! 1. **schema 自动重载**:之前依赖每 5 秒一次的 `fs::metadata().modified()` 轮询.
 //!    引入 [`WatcherHub`] 后由 [`notify`] 的内核事件驱动,延迟降到毫秒级.
+//!    前提是 UI 醒着:事件只堆在 mpsc 里,没有反向 wake(`request_repaint`),
+//!    应用空闲时仍要等 `SCHEMA_CHECK_INTERVAL` 那一觉醒来才统一 drain。
+//!    真实收益是"用户正在用时"——外部改动下一帧就生效,不必等节流窗口。
 //! 2. **output 文件反向 watch**:当 `OutputConfig.reload_policy == OnChange` 时,
 //!    外部程序修改 output 文件也能即时反映到 Configen 的内存 state(详见
 //!    [`crate::schema::ReloadPolicy`]).
@@ -137,11 +140,19 @@ impl WatcherHub {
     /// 注册一个被关注的文件路径.同一个 path 多次 register 以最后一次 target 为准.
     /// 成功但平台 watcher 注册失败时,仍然把路径记录在 `watched` 中 — 这样 `drain`
     /// 仍能正确按 target 分发(降级为"平台 watcher 不可用"的语义,但行为可预测).
+    ///
+    /// 幂等:(path, target) 完全相同的重复注册直接返回,不再碰平台 watcher。
+    /// 去重放在这一层而不是调用点,是因为调用点手里只有路径 —— 而同一个路径
+    /// 可以先以 `Schema` 注册、再以 `Output` 注册(两者指向同一个文件),那种情况
+    /// 必须让后注册的 target 生效,不能按路径一概跳过。
     pub fn watch(&mut self, path: &Path, target: WatchTarget) -> Result<(), String> {
         if self._empty {
             return Err("watcher 处于 empty 模式(降级)".into());
         }
         let canonical = canonicalize_path(path);
+        if self.watched.get(&canonical) == Some(&target) {
+            return Ok(());
+        }
         let res = self
             ._watcher
             .watch(&canonical, RecursiveMode::NonRecursive)

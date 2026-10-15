@@ -86,7 +86,17 @@ impl ConfigApp {
             return;
         }
         self.last_global_schema_check = Instant::now();
+        self.spawn_pending_schema_reloads();
+    }
 
+    /// 对每个 mtime 与记录不符的 session spawn 一路后台重载。没有就走开。
+    ///
+    /// 两条路径共用:5s 兜底轮询([`Self::check_schema_reload_all_sessions`])与
+    /// watcher 的 `SchemaChanged` 事件。事件路径**不需要**再等 5s 节流窗口 ——
+    /// 报告过的顾虑("事件先 reload、兜底又 reload 一次")早已被下面两道守卫解决:
+    /// mtime 比对挡住"没变也 reload",`schema_reload_in_progress` 挡住同一个变化点
+    /// 被 spawn 两路。
+    pub(super) fn spawn_pending_schema_reloads(&mut self) {
         // Phase 1+2:收集 (id, path) 对 + 同步 mtime 比对.纯 fs::metadata,极快.
         // 已有 in-flight reload 的 session 跳过,避免同一个 mtime 变化点 spawn 多路.
         let mut to_spawn: Vec<(String, std::path::PathBuf)> =

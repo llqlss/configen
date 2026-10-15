@@ -1564,6 +1564,52 @@ fn flush_if_dirty_covers_background_session() {
     );
 }
 
+/// `SchemaChanged` 事件直接驱动重载,不必等 5s 节流窗口。
+///
+/// 对照组是同一次状态下调兜底轮询:节流没过 → 什么都不做。两条路径共用同一段
+/// mtime 比对 + spawn,所以事件路径不会引入双重 reload(`schema_reload_in_progress`
+/// 挡着)。
+#[test]
+fn schema_changed_event_reloads_without_waiting_for_throttle() {
+    use configen::watcher::WatcherEvent;
+    use std::time::Instant;
+
+    let dir = tempdir().unwrap();
+    let schema_path = dir.path().join("a.json");
+    fs::write(
+        &schema_path,
+        r#"{"configs":[{"key":"x","label":"X","type":"boolean","default":false}]}"#,
+    )
+    .unwrap();
+
+    let mut app = ConfigApp::new_for_test();
+    app.legacy_mode = false;
+    app.manifest.schemas.push(ManifestEntry {
+        id: "a".into(),
+        name: "A".into(),
+        path: schema_path.clone(),
+    });
+    app.sessions.shift_remove("legacy");
+    app.ensure_session("a").unwrap();
+    app.active = Some("a".into());
+    // 造"磁盘上的 schema 变了,但 UI 还没发现"
+    app.sessions.get_mut("a").unwrap().schema_mtime = None;
+    // 兜底轮询刚跑过:节流窗口没过
+    app.last_global_schema_check = Instant::now();
+
+    app.check_schema_reload_all_sessions();
+    assert!(
+        !app.sessions["a"].schema_reload_in_progress,
+        "对照组失效:节流窗口内的兜底轮询不该 spawn"
+    );
+
+    app.process_watcher_event(&WatcherEvent::SchemaChanged(schema_path.clone()));
+    assert!(
+        app.sessions["a"].schema_reload_in_progress,
+        "SchemaChanged 事件没驱动重载 —— 外部改 schema 仍然要等 0~5s 才被看到"
+    );
+}
+
 // -----------------------------------------------------------------------------
 // ui 消费 viewport 命令
 // -----------------------------------------------------------------------------

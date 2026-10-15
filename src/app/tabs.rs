@@ -44,11 +44,18 @@ impl ConfigApp {
 
     /// 激活 session.
     pub fn activate(&mut self, id: &str) {
-        if self.legacy_mode {
+        if !self.legacy_mode
+            && let Err(e) = self.ensure_session(id)
+        {
+            notifications::show_toast_error(self, e);
             return;
         }
-        if let Err(e) = self.ensure_session(id) {
-            notifications::show_toast_error(self, e);
+        // 无条件注册(在 `ensure_session` 的懒创建分支**之外**):启动时就已经 insert
+        // 好的那条 session 走不到懒创建分支,漏了它就只剩 5s mtime 兜底 —— 恰好和
+        // "最常用的 tab 最快"相反。重复调用由 `register_session_watchers` 内部的
+        // `is_watching` 守卫吸收。
+        self.register_session_watchers(id);
+        if self.legacy_mode {
             return;
         }
         self.open_tabs.insert(id.to_string());
