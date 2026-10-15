@@ -81,8 +81,12 @@ make dev-inspect                  # 起 app(等价于 EGUI_INSPECTION=1 + eframe
 - **默认绑 `127.0.0.1`,不要改成 `0.0.0.0`.**协议握手只有 magic + 版本号,**没有鉴权**,
   绑到通配地址等于把输入注入开给整个网络.
 
-已知边界:窗口不在前台时,读树与注入输入实测照常,`screenshot` 也出图;窗口被**完全遮挡或
-最小化**时是否还出帧,尚未实测.
+已知边界(**窗口必须真的在画**):窗口不在前台、只要还可见,读树 / 注入输入 / `screenshot` 实测
+全部照常,而且截图是活帧(后台点一下控件,前后两张 PNG 的 md5 不同)。反过来,app 一旦停止出帧
+整条通道就死掉 —— 实测确认的是**隐藏(Cmd+H)**这一档:5 个调用全失败,连 `attach` 都失败并报
+`request timed out — the app is not painting`(app 侧 20s 超时,`plugin.rs` 的 `REQUEST_TIMEOUT`)。
+最小化 / 被完全遮挡按同一机制推断同类,未单独实测。
+所以"把窗口藏起来悄悄验收"这件事仍然归离屏渲染(`tests/offscreen_render_test.rs`)那条路。
 
 ### 命令「莫名变慢」时先跑 `make doctor`
 
