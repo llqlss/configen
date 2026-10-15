@@ -5,6 +5,45 @@
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-10-15
+
+### Added
+
+- **`--validate --json`** —— 校验结果以一行 JSON 写到 stdout
+  (`{"path":…,"ok":…,"errors":[…],"warnings":[…]}`),让 `--validate` 能直接进
+  pre-commit / CI,不必再去解析人类可读的那版文本.`ok` 只看 errors —— 只有警告时
+  仍是 `true`、退出码仍是 `0`(与不带 `--json` 时一致).读不到文件那条路也吐合法 JSON.
+
+### Fixed
+
+- **后台 tab 的 schema 重载不再改前台窗口** —— manifest 里几份 schema 的 `window`
+  尺寸不同时,外部动一下后台那份,当前窗口会按后台 schema 的宽高弹一下
+  (size / min_size / resizable / always_on_top 四项都跟着走),切回去再弹回来.
+- **后台 tab 的改动现在会及时落盘** —— auto 模式下只有激活的那个 tab 会被写盘,
+  后台那份要等切回去或关窗才落.同一个原因还让应用**持续满帧重绘**:后台 session
+  停在 dirty,于是每一帧算出来的唤醒间隔都是 0,可每一帧又都无事可做.
+- **外部改 schema 不再最多等 5 秒** —— watcher 对启动时那条 session 从来没注册过
+  (注册只发生在"从侧边栏首次点开一个 tab"的懒创建分支里),最常用的那个 tab 反而
+  一直在走 5 秒的 mtime 兜底轮询;`SchemaChanged` 事件原先也是收到即丢,真重载只在
+  节流窗口里发生.两条都修了:外部改完 schema,下一帧就是新内容.
+  (应用**完全空闲**时仍是每 5 秒一次 —— watcher 事件不会唤醒 UI,只堆在队列里;
+  这条边界写在 `src/watcher.rs` 的模块文档里.)
+
+### Changed
+
+- **预览窗口不再每帧重读目标文件** —— TOML 输出是 read-modify-write,打开预览期间
+  等于每帧 `fs::read` + parse 一遍目标文件,只为把用户手写的注释带进预览.改为按
+  输入指纹(schema 世代 / 值指纹 / 目标文件 mtime)缓存.
+- **大 schema 的每帧成本** —— `section_order` 的查找从 O(N²) 降到 O(N)
+  (2000 项实测 16800 → 13072 µs/帧);没配 hover 样式的字段不再每帧算一次 hover
+  动画;`key_value` 每帧少两次整表拷贝.
+
+### Removed
+
+- `WatcherHub::with_debounce_window` —— 生产唯一调用点传的就是 `Duration::ZERO`,
+  文档承诺的 "atomic save 风暴防护" 从来没生效过,配套的两个 map 在默认路径上恒空.
+  真正的防护是 `drain()` 的单帧预算,以及按路径合并的事件表.
+
 ## [0.24.0] - 2026-10-15
 
 ### Added
