@@ -29,6 +29,27 @@
 //! 另一个反直觉的点:N 从 500 涨到 2000 时 µs/项从 4.77 抬到 7.87 —— 不是线性的.
 //! 没查原因,本仓也够不着那个量级;真要管几千项配置时,这条曲线是第一个该看的东西.
 //!
+//! # 补测一:一个 `key_value` 的每帧成本(2026-10-15,同机同档)
+//!
+//! ```text
+//! key_value 行数   UI µs/帧   UI µs/行
+//!             20        224      11.18
+//!            200       1948       9.74
+//! 对照:200 个标量 item = 982 µs/帧
+//! ```
+//!
+//! 200 行的 `key_value`(一个 item)确实比 200 个标量 item 贵一倍 —— 但**别读成
+//! "深拷贝贵"**:那张表有 800 个控件(200 个键框 + 200 个值框 + 400 个按钮),
+//! 对照只有 200 个.按控件数摊平后两者相当;`ui.rs` 里那几处行拷贝(修掉两处冗余
+//! 后约 1200 次 String 分配/帧)只占几个百分点 —— 修完实测 2126 → 1948 µs(-8%).
+//! 真要压这一档,先压控件数,不是先压 clone.
+//!
+//! # 补测二:空闲时要不要出帧(`idle_repaint_interval`)
+//!
+//! 静止 ~5s(`SCHEMA_CHECK_INTERVAL` 心跳)/ 有 session 脏 `0ns` / 脏且写盘在飞 `100ms`.
+//! `0ns` 那一档是设计如此(dirty 就该立刻落盘);它的危害在于**dirty 一直没人清**
+//! —— 那时每一帧都是 `0ns`,即满帧重绘(见 `single_session_repaint_strategy`).
+//!
 //! # 用法
 //!
 //! 必须跑**优化档**:debug 下每帧成本高一个数量级(实测约 17 倍),量出来的数没有参考价值.
@@ -100,9 +121,15 @@ fn schema_with_n_items(n: usize) -> String {
 ///   从 GPU 回读出来 —— 生产环境的 eframe 不做这件事。**别把它当成 app 的成本读**;
 ///   它的用处只有一个:证明镶嵌 + GPU 这一段不是瓶颈。
 fn measure(n: usize) -> (Duration, Duration) {
+    measure_schema(&schema_with_n_items(n), n)
+}
+
+/// 与 [`measure`] 相同,但 schema 文本由调用方给 —— 用来量那些"item 数说明不了"
+/// 的形状(一个 `key_value` 装 200 行仍然只是一个 item)。
+fn measure_schema(schema_text: &str, expected_items: usize) -> (Duration, Duration) {
     let dir = tempfile::tempdir().unwrap();
     let schema_path = dir.path().join("s.json");
-    std::fs::write(&schema_path, schema_with_n_items(n)).unwrap();
+    std::fs::write(&schema_path, schema_text).unwrap();
     let opts = StartupOptions {
         schema: Some(schema_path),
         manifest: None,
@@ -144,7 +171,10 @@ fn measure(n: usize) -> (Duration, Duration) {
         .schema
         .configs
         .len();
-    assert_eq!(loaded, n, "schema 没按预期加载,N={n} 的这组数据无效");
+    assert_eq!(
+        loaded, expected_items,
+        "schema 没按预期加载,这组数据无效(expected={expected_items})"
+    );
 
     let t = Instant::now();
     harness.run_steps(MEASURED_FRAMES);
@@ -174,4 +204,98 @@ fn frame_cost_scales_with_item_count() {
         );
     }
     println!("(本仓最大的示例 schema 是 examples/schema.style-gallery.toml,85 项)\n");
+}
+
+/// 造一份"一个 `key_value` 装 `rows` 行"的 schema。
+///
+/// 上面那组扫不到这个维度:`key_value` 的每帧成本正比于**行数**,而整张表只是
+/// 一个 item —— 它落在"成本 ∝ item 数"这条基线的盲区里。
+fn schema_with_one_key_value(rows: usize) -> String {
+    let obj: serde_json::Map<String, serde_json::Value> = (0..rows)
+        .map(|i| (format!("key_{i:03}"), serde_json::json!(format!("值 {i}"))))
+        .collect();
+    serde_json::json!({
+        "title": "key_value 帧成本",
+        "output": { "path": "ignored.json", "save_mode": "manual" },
+        "configs": [{ "key": "kv", "label": "大表", "type": "key_value", "default": obj }],
+    })
+    .to_string()
+}
+
+/// 一个 `key_value` 的每帧成本,对照同样行数的标量 item。
+#[test]
+#[ignore = "量具而非门禁(计时断言跨机器不可移植);显式跑:cargo test --profile release-dev --test frame_cost_baseline_test -- --ignored --nocapture"]
+fn key_value_frame_cost() {
+    println!("\n一个 key_value 的每帧成本(整张表是一个 item)");
+    println!("行数\tUI µs/帧\tUI µs/行\tUI 占 16.7ms");
+    for rows in [20usize, 200] {
+        let (ui, _) = measure_schema(&schema_with_one_key_value(rows), 1);
+        let us = ui.as_secs_f64() * 1e6;
+        println!(
+            "{rows}\t{us:.0}\t\t{:.2}\t\t{:.1}%",
+            us / rows as f64,
+            us / 1e3 / 16.7 * 100.0
+        );
+    }
+    let (scalar, _) = measure(200);
+    println!(
+        "\n对照:200 个标量 item = {:.0} µs/帧",
+        scalar.as_secs_f64() * 1e6
+    );
+    println!("(µs/行 明显高于标量那档的 µs/项 → 成本花在行本身而不是控件)\n");
+}
+
+/// 空闲时还要不要出帧 —— 基线的第二个盲区:上面量的是"一帧多少钱",量不到
+/// "这一帧该不该出"。打印 `compute_next_repaint` 给出的下一次唤醒间隔,
+/// `0` 就是立即重绘(满帧)。
+///
+/// 判据:静止那栏应该是**秒级**(靠 `SCHEMA_CHECK_INTERVAL` 心跳醒来做 mtime 比对)。
+/// 若静止也打出 0,说明有个信号一直在喊"马上醒",那就去 `single_session_repaint_strategy`
+/// 里找哪个 session 的状态没被清理。
+#[test]
+#[ignore = "量具而非门禁;显式跑:cargo test --profile release-dev --test frame_cost_baseline_test -- --ignored --nocapture"]
+fn idle_repaint_interval() {
+    use configen::app::repaint::compute_next_repaint;
+
+    let dir = tempfile::tempdir().unwrap();
+    let schema_path = dir.path().join("s.json");
+    std::fs::write(&schema_path, schema_with_n_items(20)).unwrap();
+    let opts = StartupOptions {
+        schema: Some(schema_path),
+        manifest: None,
+        output: Some(dir.path().join("out.json")),
+        log: None,
+    };
+    let mut harness = Harness::builder()
+        .wgpu()
+        .with_render_every_step(false)
+        .with_size(SIZE)
+        .build_eframe(|_cc| ConfigApp::new_with(opts));
+    // 字体没好时所有信号都被 100ms 短轮询压住,会盖掉下面要看的那几个数.
+    let deadline = Instant::now() + FONT_TIMEOUT;
+    while !harness.state().cjk_loader.is_done() {
+        assert!(
+            Instant::now() < deadline,
+            "字体后台线程 {FONT_TIMEOUT:?} 未完成"
+        );
+        harness.step();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    harness.step();
+
+    println!("\n下一次唤醒间隔(0 = 立即重绘,即满帧;None = 完全 idle)");
+    println!("静止\t\t{:?}", compute_next_repaint(harness.state()));
+
+    // 只注入状态、不 step:`step` 一帧就会走 flush_if_dirty,把 dirty 消费掉.
+    for s in harness.state_mut().sessions.values_mut() {
+        s.dirty = true;
+        s.last_write = Instant::now() - Duration::from_secs(60);
+    }
+    println!("有 session 脏\t{:?}", compute_next_repaint(harness.state()));
+
+    for s in harness.state_mut().sessions.values_mut() {
+        s.write_in_progress = true;
+    }
+    println!("脏 + 写盘在飞\t{:?}", compute_next_repaint(harness.state()));
+    println!();
 }
