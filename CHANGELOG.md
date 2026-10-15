@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-10-15
+
 ### Added
 
 - **`manifest.log.post_save.log_on_success`** —— 命令**执行成功**时也留一份日志记录
