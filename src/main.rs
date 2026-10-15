@@ -1,7 +1,5 @@
 use configen::app::ConfigApp;
 use configen::cli::{CliCommand, expand_option_paths, parse_args, run_validate};
-// 一次 `use` 同时引入 `configen::info` 模块与 `#[macro_export]` 的 `info!` 宏(不同命名空间).
-use configen::info;
 use configen::info::{NAME, VERSION};
 use configen::schema::{effective_title, validate_window};
 
@@ -20,13 +18,13 @@ fn print_help() {
     println!("                        传的是哪种由文件内容决定");
     println!("                        退出码:0 通过 / 1 文件非法 / 2 读不到文件");
     println!("      --log <路径>      把启动/运行期日志同时写入该文件");
+    println!("                        覆盖 manifest 里的日志路径并强制开启;");
+    println!("                        max_size_kb / keep_archives 仍从 manifest 合并");
     println!();
     println!("环境变量:");
     println!("  CONFIGEN_SCHEMA    指定 schema.json 路径");
     println!("  CONFIGEN_MANIFEST  指定 manifest.json 路径(最高优先级,override home/cwd)");
     println!("  CONFIGEN_QUIET=1 抑制启动期日志");
-    println!("  CONFIGEN_LOG=<路径> 同上;值为 1 / true 时写 ~/.configen/logs/configen.log");
-    println!("                     (--log 优先于此)");
     println!();
     println!("启动时按 4 级顺序查找 schema.json:");
     println!("  1. $CONFIGEN_SCHEMA");
@@ -71,14 +69,16 @@ fn main() -> eframe::Result<()> {
     //   1. 它是启动期最早该生效的设施 —— 后面任何一条早期诊断都该落盘.
     //   2. `--log` 指定的文件本来就不存在(sink 的职责就是创建它),所以它
     //      **绝不能**进下面那个存在性校验循环,否则开日志这个动作自己会 exit(2).
-    configen::log::init(configen::log::resolve_log_target_from_env(
-        opts.log.as_deref(),
-    ));
-    if let Some(log_path) = configen::log::log_file_path() {
-        // 自报家门:用户手动开了日志就得知道文件在哪,否则又是一份"用户不知道
-        // 有这个东西存在"的落盘(io.rs 里 post_save 日志那段教训).
-        // 未开启时不打这一行 —— 那会改变现有 stderr 输出.
-        info!("日志写入 {}", log_path.display());
+    //
+    // 这里只处理 `--log`:配置文件里的日志配置(manifest.log)要等 manifest 读完
+    // 才知道,由 `boot.rs` 在 schema 加载前调 `configure` 接上。自报家门的那行也
+    // 跟着挪到那边 —— 在这里打的话,manifest 配的路径永远不出现在日志文件里。
+    configen::log::init(opts.log.as_deref());
+    // `CONFIGEN_LOG` 已废弃(与 `--log` 功能完全重叠)。**不能静默忽略** ——
+    // 否则用户的日志会毫无解释地消失。只在 sink 真的没开时提示,免得在
+    // `--log` 也给了的情况下误导他以为日志没生效。
+    if std::env::var("CONFIGEN_LOG").is_ok() && configen::log::log_file_path().is_none() {
+        eprintln!("警告:环境变量 CONFIGEN_LOG 已废弃,请改用 --log,或在 manifest 里配 log.system");
     }
     // 显式指定的文件在启动 eframe 之前先校验存在性.
     // 否则路径打错会静默回退到内置示例 schema —— 用户又一次不知道自己在编辑什么.

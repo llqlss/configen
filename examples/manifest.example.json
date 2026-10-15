@@ -39,5 +39,21 @@
     "weight": 400,
     "default_size": 14.0,
     "default_color": "#767676"
+  },
+  "log": {
+    "system": {
+      "enabled": false,
+      "path": "~/.configen/logs/configen.log",
+      "max_size_kb": 1024,
+      "keep_archives": 3,
+      "rotate_on_write": true
+    },
+    "post_save": {
+      "enabled": true,
+      "dir": "~/.configen/logs/post_save",
+      "max_size_kb": 1024,
+      "keep_archives": 200,
+      "rotate_on_write": true
+    }
   }
 }

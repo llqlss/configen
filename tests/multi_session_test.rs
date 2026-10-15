@@ -112,6 +112,8 @@ fn manifest_roundtrip_preserves_entries() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+
+        log: None,
         ui: None,
     };
     save_manifest(&m, &path).unwrap();
@@ -581,6 +583,8 @@ fn remove_schema_from_manifest_locked_does_not_modify_state() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+
+        log: None,
         ui: None,
     };
 
@@ -631,6 +635,8 @@ fn cancelling_one_removal_while_confirming_another_still_dequeues() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+
+        log: None,
         ui: None,
     };
     app.pending_schema_removals = vec!["alpha".into(), "beta".into()];
@@ -699,6 +705,8 @@ fn remove_schema_from_manifest_unlocked_removes_entry() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+
+        log: None,
         ui: None,
     };
 
@@ -734,6 +742,8 @@ fn add_schema_via_dialog_locked_does_not_modify_manifest() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+
+        log: None,
         ui: None,
     };
 
@@ -809,6 +819,8 @@ fn add_schema_path_rejects_unparseable_json() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+
+        log: None,
         ui: None,
     };
     app.manifest_loaded_path = Some(std::path::PathBuf::from("/tmp/some-manifest.json"));
@@ -852,6 +864,8 @@ fn add_schema_path_rejects_unparseable_toml() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+
+        log: None,
         ui: None,
     };
     app.manifest_loaded_path = Some(std::path::PathBuf::from("/tmp/some-manifest.json"));
@@ -895,6 +909,8 @@ fn add_schema_path_accepts_well_formed_toml() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+
+        log: None,
         ui: None,
     };
 
@@ -948,6 +964,8 @@ fn manifest_lock_edits_persists_through_disk_roundtrip() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+
+        log: None,
         ui: None,
     };
     save_manifest(&m, &path).unwrap();
@@ -1013,6 +1031,8 @@ fn make_manifest_with_two_schemas() -> Manifest {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+
+        log: None,
         ui: None,
     }
 }
@@ -1230,6 +1250,8 @@ fn manual_reload_rebuilds_the_style_view_cache() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+
+        log: None,
         ui: None,
     };
     app.ensure_session("style-me").unwrap();
@@ -1287,6 +1309,8 @@ fn reload_schema_from_disk_queues_command_if_size_changed() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+
+        log: None,
         ui: None,
     };
     app.ensure_session("reload-me").unwrap();
@@ -1422,6 +1446,8 @@ fn manifest_overrides_title_when_present() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+
+        log: None,
         ui: None,
     };
     assert_eq!(
@@ -1438,6 +1464,8 @@ fn manifest_overrides_title_when_present() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+
+        log: None,
         ui: None,
     };
     assert_eq!(
@@ -1459,6 +1487,8 @@ fn manifest_overrides_title_when_present() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+
+        log: None,
         ui: None,
     };
     assert_eq!(effective_title_with_manifest(Some(&m), &empty), "Configen");
@@ -1477,6 +1507,8 @@ fn manifest_overrides_theme_when_present() {
         theme: Some("dark".into()),
         repaint_interval_ms: None,
         font: None,
+
+        log: None,
         ui: None,
     };
     assert!(theme_is_dark_with_manifest(Some(&m_dark), &schema));
@@ -1489,6 +1521,8 @@ fn manifest_overrides_theme_when_present() {
         theme: Some("light".into()),
         repaint_interval_ms: None,
         font: None,
+
+        log: None,
         ui: None,
     };
     assert!(!theme_is_dark_with_manifest(Some(&m_light), &schema));
@@ -1507,6 +1541,8 @@ fn manifest_overrides_theme_when_present() {
         theme: Some("night".into()),
         repaint_interval_ms: None,
         font: None,
+
+        log: None,
         ui: None,
     };
     assert!(
@@ -1537,6 +1573,8 @@ fn manifest_overrides_repaint_interval_when_present() {
         theme: None,
         repaint_interval_ms: Some(200),
         font: None,
+
+        log: None,
         ui: None,
     };
     assert_eq!(
@@ -1551,6 +1589,8 @@ fn manifest_overrides_repaint_interval_when_present() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+
+        log: None,
         ui: None,
     };
     assert_eq!(
@@ -1571,6 +1611,8 @@ fn manifest_three_fields_round_trip() {
         theme: Some("dark".into()),
         repaint_interval_ms: Some(750),
         font: None,
+
+        log: None,
         ui: None,
     };
     let s = serde_json::to_string(&m).expect("serialize");
@@ -1678,6 +1720,7 @@ fn manifest_overrides_ui_hide_tab_bar_when_present() {
             hide_tab_bar: true,
             ..Default::default()
         }),
+        log: None,
     };
     assert!(
         ui_hide_with_manifest(Some(&m), &schema, |u| u.hide_tab_bar),
@@ -1702,6 +1745,7 @@ fn manifest_overrides_ui_hide_tab_bar_when_present() {
             hide_tab_bar: false,
             ..Default::default()
         }),
+        log: None,
     };
     assert!(
         !ui_hide_with_manifest(Some(&m_show), &schema_hide, |u| u.hide_tab_bar),
@@ -1736,6 +1780,8 @@ fn manifest_does_not_override_ui_when_absent() {
         theme: None,
         repaint_interval_ms: None,
         font: None,
+
+        log: None,
         ui: None,
     };
 
@@ -1796,6 +1842,7 @@ fn manifest_ui_section_round_trips_through_serde() {
             hide_tab_bar: true,
             show_modified_marker: true,
         }),
+        log: None,
     };
 
     // JSON

@@ -292,27 +292,53 @@ shell 解析行为、并发、重试等需要真实进程的语义放在 `tests/
 
 `info!`(`src/log.rs`)默认只写 stderr,**落盘是 opt-in 的**:
 
-1. **开关**:`--log <路径>` > `CONFIGEN_LOG` > 关闭。`CONFIGEN_LOG` 取哨兵值
-   `1` / `true`(忽略大小写)时走默认路径,取其它值则原样当路径。默认不设时
-   不建目录、不开文件、不碰磁盘。
-2. **落点**:默认 `~/.configen/logs/configen.log`,与 post_save 日志
+1. **开关**:`manifest.log.system` > 关闭;`--log <路径>` 覆盖路径并强制开启
+   (其余参数照常从 manifest 合并)。`CONFIGEN_LOG` 环境变量**已废弃**,启动时会给
+   一行提示。默认不设时不建目录、不开文件、不碰磁盘。
+2. **为什么配置只在 manifest、不在 schema**:sink 开得越早能落的日志越多。manifest 模式
+   下顺序是「读 manifest → **开 sink** → 加载 schema」,所以 schema 解析告警
+   (全部 `info!` 里最大的一类)能落盘;配置放 schema 里就必须等首个 session 读完才知道
+   开不开,那一整类诊断全丢。代价是 manifest 自身的加载期日志落不了盘 —— 逻辑必然,
+   `--log` 可以兜住。
+3. **落点**:默认 `~/.configen/logs/configen.log`,与 post_save 日志
    (`~/.configen/logs/post_save/`)同级同源 —— 项目在 `dirs` / `font-kit` /
    `notify` 上已选跨平台一致路线,不走 `~/Library/Logs/`。
-3. **格式**:`YYYY-MM-DD HH:MM:SS [configen] <正文>`,一行一条。**同步写、无缓冲**:
-   release profile 是 `panic = "abort"`,缓冲里没 flush 的日志会在崩溃时全丢 ——
-   而崩溃前那几行恰恰最值钱。stderr 那一路仍然是原来的 `[configen] <正文>`,
-   不加时间戳(1400+ 条 headless 断言依赖这个格式)。
-4. **归档**:超过 1 MiB 时在**下次启动**轮转成 `.1`,保留 3 份。跨天不切换文件
-   (同一份文件按时间顺序追加),所以不存在"写到一半换文件"的问题。
-5. **与 `CONFIGEN_QUIET` 正交**:后者只压 stderr,不影响文件。`CONFIGEN_QUIET=1`
-   + 开日志 = 终端安静、文件有内容;`init` 成功后那一行「日志写入 `<路径>`」
-   就是给这种情况自报家门的。
-6. **绝不成为故障源**:目录建不了 / 文件开不了 / 写失败 / 锁拿不到全部静默降级,
+4. **格式**:`YYYY-MM-DD HH:MM:SS.mmm+ZZ:ZZ [<线程名>] <正文>`,一行一条。
+   带时区偏移是有意的:取不到本地时区时会回退 UTC,那时偏移是 `+00:00` —— 一眼看得出来,
+   不会与本地时间的行混在一个文件里无从分辨。线程名让交错的多线程输出能认领
+   (后台线程名见 `current_log_tag` 的注释,主线程无名 → `configen`)。
+   **同步写、无缓冲**:release profile 是 `panic = "abort"`,缓冲里没 flush 的日志会在
+   崩溃时全丢 —— 而崩溃前那几行恰恰最值钱。stderr 那一路仍是 `[configen] <正文>`,
+   **不加**时间和线程名(1400+ 条 headless 断言依赖这个格式)。
+5. **归档**:系统日志超过 `max_size_kb`(默认 1 MiB)轮转成 `.1`,保留 `keep_archives`
+   份(默认 3)。检查点由 `rotate_on_write`(默认 true)决定:false 时只在启动查一次
+   (旧行为),true 时每次写之前也查 —— 兜住"某个 bug 在长跑期间刷屏",那正是启动检查
+   覆盖不到的窗口。post_save 日志是另一套:写完后按 mtime 清理目录,保留
+   `keep_archives` 份(默认 200),单份正文超过 `max_size_kb` 时按 UTF-8 字符边界截断。
+6. **与 `CONFIGEN_QUIET` 正交**:后者只压 stderr,不影响文件。`CONFIGEN_QUIET=1`
+   + 开日志 = 终端安静、文件有内容;`report_active_sink` 那行「日志写入 `<路径>`
+   (来源: --log / manifest.log.system)」就是给这种情况自报家门的 —— 来源必须带上,
+   因为用户可能两处都配了路径,只有这行能告诉他谁赢了。
+7. **绝不成为故障源**:目录建不了 / 文件开不了 / 写失败 / 锁拿不到全部静默降级,
    锁一律 `try_lock`(日志锁是所有线程都会碰的那把,阻塞在这里就是给死锁留门)。
 
+**并行日志的顺序靠线程名读,不靠时间戳** —— 毫秒只到 3 位,同一毫秒里多线程的先后
+是真实的执行顺序里排不出来的。
+
+### 改这块时的两个坑
+
+- **`LOG_SINK` 那把锁必须惰性创建**(`lock_sink()` 用 `get_or_init`),不能只在 `init`
+  里 `set`。不经过 `main.rs` 的入口(测试直接调 `ConfigApp::new_with`、将来别的宿主)
+  从没跑过 `init`,那时 `get()` 是 `None`,`configure` 会静默什么都不做 —— sink 一个
+  字节都不写,而所有调用点看起来都正常。这个坑实际发生过。
+- **`OpenLog.written` 的计数必须用 `write_line_to` 的返回值累加**,不要自己按输入长度
+  算:时间戳取不到时那一行短一截,算多了会提前轮换、算少了会涨过上限不轮换。
+
 `--log` 与 `--validate` 互斥(`CliCommand::Validate` 不带 `opts`,支持它只能靠
-静默忽略)。日志的**内容**由 `src/log.rs` 的 `write_line_to` 单元测试兜底,
-端到端只验证"文件被创建"(`tests/cli_e2e_test.rs`)。
+静默忽略)。`resolve_system` / `resolve_post_save` 是纯函数内核(外部输入全是参数),
+单测直接注入参数即可,不碰进程环境 —— 改动**进程级 sink** 的端到端验证独占
+`tests/log_config_e2e_test.rs` / `tests/log_config_cli_test.rs`(两个文件,因为
+`LOG_SINK` 只能开一次,两条测试放一起会抢那个单例)。
 
 ## 修改 Item Actions
 

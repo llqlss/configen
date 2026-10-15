@@ -5,6 +5,73 @@
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-10-15
+
+### Added
+
+- **日志可以配了:manifest 的 `log` 段**.以前所有参数(路径 / 大小上限 / 保留份数)
+  都是硬编码常量,只能靠 `--log` 换个路径.现在:
+
+  ```jsonc
+  {
+    "log": {
+      "system":    { "enabled": false, "path": "~/.configen/logs/configen.log",
+                     "max_size_kb": 1024, "keep_archives": 3, "rotate_on_write": true },
+      "post_save": { "enabled": true,  "dir": "~/.configen/logs/post_save",
+                     "max_size_kb": 1024, "keep_archives": 200, "rotate_on_write": true }
+    }
+  }
+  ```
+
+  **只放在 manifest,不放 schema** —— 这不是随手定的:sink 开得越早能落的日志越多,
+  而 manifest 读完后、schema 加载前就能开.代价是 manifest 自身的加载期日志落不了盘
+  (那一刻还不知道要不要开日志),`--log` 可以兜住;**换来的**是 schema 解析告警
+  (全部日志里最大的一类,约 18 条"你写的东西没生效,我悄悄用了默认")终于能落盘了.
+  schema 里写 `log` 段不会被读取,但会有一条现成的「顶层键不会被读取」告警点名它.
+
+  `rotate_on_write` 是新增的检查点:此前日志大小**只在启动那一刻**查一次,app 连续运行
+  期间被 bug 刷屏涨过上限不会当场轮换 —— 而刷屏恰恰发生在长跑期间.
+
+- **`post_save` 日志有了单份上限**(`max_size_kb`,默认 1 MiB).此前那条路径没有上限:
+  一条吐几十 MB stderr 的命令就能让单份文件任意大,200 份 × 未知大小 = 目录总量无界.
+  超限时按 **UTF-8 字符边界**截断(正文里是命令输出,中文很常见),末尾仍保留
+  `--- end ---` 这一行.
+
+- **日志行带线程标识**:action / 后台写盘 / schema 重载都有名字了,交错输出时能认领 ——
+  这件事比时间戳精度实际得多.主线程无名,仍显示 `[configen]`.
+
+- **启动边界标记**:`=== configen X.Y.Z 启动 (pid N) ===` 与
+  `=== 启动完成,用时 X ms,进入运行 ===`.前者是 sink 就位后写入的第一行,夹不住
+  manifest 加载本身,但**能**夹住 schema 加载的全过程 —— 而那正是告警最密集的一段.
+
+### Changed
+
+- **文件日志的时间戳格式变了**:`2026-10-15 10:00:00` → `2026-10-15 10:00:00.123+08:00`.
+  **解析日志的脚本会被破坏,请注意.**
+
+  带时区偏移是有意的:取不到本地时区时会回退 UTC(静默),而带上偏移之后这个回退
+  就看得见了 —— 回退时显示 `+00:00`.没有偏移的话,同一个文件里可能混着本地时间的行和
+  UTC 的行,读者完全无从分辨.毫秒让同一秒内的先后可辨(stderr 那一路**不变**,仍是
+  `[configen] <正文>` 无时间戳:终端看的是"刚才发生了什么",绝对时间是噪音).
+
+- **`CONFIGEN_LOG` 环境变量废弃**.它与 `--log` 功能完全重叠,而后者才是配置文件本身
+  写坏时的救命绳.设了它启动时会有一条提示(**不是静默忽略** —— 否则用户的日志会毫无
+  解释地消失).请改用 `--log` 或 `manifest.log.system`.
+
+- **`--log` 与 manifest 的合并语义**:`--log <路径>` 覆盖 `log.system.path` 并强制开启,
+  其余参数(`max_size_kb` / `keep_archives` / `rotate_on_write`)**照常从 manifest 合并**
+  —— "把日志开到别处但保留我配的 10 MB 上限"是成立的.谁在生效由那行
+  `日志写入 <路径> (来源: --log / manifest.log.system)` 回答.
+
+- **post_save 日志目录的默认位置不变** (`~/.configen/logs/post_save/`),但保留策略的
+  `keep` 现在可配;`rotate_on_write: false` 表示不自动清理、保留全部.
+
+### Removed
+
+- `CONFIGEN_LOG` 环境变量的功能(见上,留有废弃提示).
+- 公共 API:`io::log_dir()`(改用 `log::post_save_sink().dir`).
+  `io::POST_SAVE_LOG_LIMIT` 仍在原路径可用,但定义搬到了 `log::`(与其余日志常量作伴).
+
 ## [0.22.0] - 2026-10-14
 
 ### Fixed

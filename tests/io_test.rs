@@ -3135,3 +3135,144 @@ fn render_output_does_not_touch_the_target_file() {
         "看一眼预览就把用户的文件改了"
     );
 }
+
+// ============================================================================
+// post_save 日志的 manifest 配置:上限截断 / 开关 / 保留策略
+// ============================================================================
+//
+// 走 `with_log_file_sink` 显式传 sink,而不是 `configure_post_save` ——
+// 那个是进程级 `OnceLock`,只能初始化一次,同文件里并发跑的测试抢它必然互相干扰
+// (见 `src/log.rs` 末尾那条注释).不碰全局状态的测试留在本文件即可.
+
+fn err_with(stderr: String, stdout: String) -> configen::io::PostSaveError {
+    configen::io::PostSaveError {
+        origin: "post_save".to_string(),
+        command: "true".into(),
+        exit_code: Some(1),
+        stderr,
+        stdout,
+        at: std::time::SystemTime::now(),
+        log_path: None,
+    }
+}
+
+fn sink_at(dir: &std::path::Path, max_bytes: u64) -> configen::log::PostSaveSink {
+    configen::log::PostSaveSink {
+        dir: dir.to_path_buf(),
+        max_bytes,
+        ..Default::default()
+    }
+}
+
+/// 正文超过上限时必须**真的**被切短,且末尾仍是 `--- end ---` ——
+/// 调用方按这一行 grep 定位日志,少了它日志就找不到了.
+#[test]
+fn oversized_post_save_body_is_truncated_and_keeps_end_marker() {
+    use configen::io::with_log_file_sink;
+    let dir = tempdir().unwrap();
+    let err = err_with("e".repeat(20_000), "o".repeat(20_000));
+    let out = with_log_file_sink(&sink_at(dir.path(), 4_096), err);
+    let path = out.log_path.expect("应写出日志");
+    let body = fs::read_to_string(&path).unwrap();
+
+    assert!(
+        body.len() <= 4_096,
+        "单份日志不能超过上限,实际 {}",
+        body.len()
+    );
+    assert!(body.contains("truncated"), "截断处要有标记:\n{body}");
+    assert!(
+        body.trim_end().ends_with("--- end ---"),
+        "末尾必须保留 end 标记:\n{}",
+        &body[body.len().saturating_sub(200)..]
+    );
+}
+
+/// 截断必须落在 UTF-8 **字符边界**上:正文是命令输出,中文很常见,
+/// 切出半个汉字会让整个文件不再是合法 UTF-8.
+#[test]
+fn truncation_never_splits_a_multibyte_char() {
+    use configen::io::with_log_file_sink;
+    let dir = tempdir().unwrap();
+    // 全中文 + 每字节都可能被切到的长度,逼出边界问题
+    let err = err_with("中".repeat(3_000), "文".repeat(3_000));
+    for max in [100u64, 101, 103, 1_000, 4_001] {
+        let out = with_log_file_sink(&sink_at(dir.path(), max), err.clone());
+        let path = out.log_path.expect("应写出日志");
+        let raw = fs::read(&path).unwrap();
+        let body = String::from_utf8(raw)
+            .unwrap_or_else(|e| panic!("max={max} 时切出了非法 UTF-8(切在汉字中间):{e}"));
+        assert!(body.contains("--- end ---"), "max={max}:\n{body}");
+    }
+}
+
+/// `enabled: false` → 一个文件都不写,`log_path` 保持 None.
+#[test]
+fn disabled_post_save_sink_writes_nothing() {
+    use configen::io::with_log_file_sink;
+    let dir = tempdir().unwrap();
+    let sink = configen::log::PostSaveSink {
+        enabled: false,
+        dir: dir.path().to_path_buf(),
+        ..Default::default()
+    };
+    let out = with_log_file_sink(&sink, err_with("boom".into(), String::new()));
+    assert!(out.log_path.is_none(), "关掉之后不该有 log_path");
+    assert_eq!(
+        fs::read_dir(dir.path()).unwrap().count(),
+        0,
+        "关掉之后连目录都不该建"
+    );
+}
+
+/// `rotate_on_write: false` → 不自动清理,份数可以超过 keep.
+/// 这条守住开关真的有效(否则它就是个死旋钮).
+#[test]
+fn rotation_disabled_keeps_every_file() {
+    use configen::io::with_log_file_sink;
+    let dir = tempdir().unwrap();
+    let sink = configen::log::PostSaveSink {
+        dir: dir.path().to_path_buf(),
+        keep: 2,
+        rotate_on_write: false,
+        ..Default::default()
+    };
+    for i in 0..5 {
+        // 文件名带秒 + 命令,靠 i 让 safe_cmd 各不相同
+        let mut e = err_with("x".into(), String::new());
+        e.command = format!("cmd{i}");
+        // 时间戳错开一秒,避免同名文件互相覆盖
+        e.at = std::time::SystemTime::now() + std::time::Duration::from_secs(i);
+        let out = with_log_file_sink(&sink, e);
+        assert!(out.log_path.is_some());
+    }
+    assert_eq!(
+        fs::read_dir(dir.path()).unwrap().count(),
+        5,
+        "关掉清理就不该删任何一份"
+    );
+}
+
+/// 开关打开时照旧按 keep 清理 —— 与上面那条成对,证明差别确实来自开关本身.
+#[test]
+fn rotation_enabled_still_prunes() {
+    use configen::io::with_log_file_sink;
+    let dir = tempdir().unwrap();
+    let sink = configen::log::PostSaveSink {
+        dir: dir.path().to_path_buf(),
+        keep: 2,
+        rotate_on_write: true,
+        ..Default::default()
+    };
+    for i in 0..5 {
+        let mut e = err_with("x".into(), String::new());
+        e.command = format!("cmd{i}");
+        e.at = std::time::SystemTime::now() + std::time::Duration::from_secs(i);
+        with_log_file_sink(&sink, e);
+    }
+    assert_eq!(
+        fs::read_dir(dir.path()).unwrap().count(),
+        2,
+        "开着清理就该压回 keep 份"
+    );
+}

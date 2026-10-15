@@ -614,14 +614,8 @@ impl PostSaveSummary {
 
 /// 日志目录保留的最大文件数(按 mtime 留最新的).超出的在每次写日志后删掉.
 ///
-/// 为什么需要有这个:每条失败命令都会留一份完整 stderr/stdout,而失败是**会反复发生**
-/// 的(网断了、凭据过期了、目标主机没起来),一次自动保存就能写一份.没有上限时这个目录
-/// 只增不减 —— 实测一台机器上攒了 4228 份.文档原先写着「无自动清理/轮转,长期使用可手动
-/// `rm -rf`」,把清理责任推给用户,而用户不会知道有这个东西存在.
-///
-/// 取 200 而不是与内存里错误历史同量级(50):内存里的 50 条是本次会话的,磁盘上留更多
-/// 是为了"上次启动那次失败"还能翻出来对照.
-pub const POST_SAVE_LOG_LIMIT: usize = 200;
+/// 常量本体在 `crate::log`(与其余日志常量作伴),这里转发一次以保持既有引用路径.
+pub use crate::log::POST_SAVE_LOG_LIMIT;
 
 /// 按 mtime 保留最新 `keep` 份日志,返回删除份数.
 ///
@@ -666,37 +660,52 @@ fn is_post_save_log_name(name: &str) -> bool {
     !cmd.is_empty() && secs.len() >= 9 && secs.chars().all(|c| c.is_ascii_digit())
 }
 
-/// post_save 日志根目录: `$HOME/.configen/logs/post_save/`.
-/// 统一位置便于跨平台定位和文档说明.
-pub fn log_dir() -> Option<PathBuf> {
-    let home = dirs::home_dir()?;
-    Some(home.join(".configen").join("logs").join("post_save"))
-}
-
-/// 把 PostSaveError 的完整信息落盘到 `<log_dir>/<timestamp>_<safe_cmd>.log`,
+/// 把 PostSaveError 的完整信息落盘到 `<sink.dir>/<timestamp>_<safe_cmd>.log`,
 /// 返回写出的路径. 失败时返回原 err (log_path 仍为 None).
 ///
+/// 设置来自进程级单例([`crate::log::post_save_sink`],由 `boot.rs` 按
+/// `manifest.log.post_save` 配置);`enabled == false` 时直接返回原 err.
+///
 /// 文件格式:人类可读的纯文本,包含:
-/// - 时间戳(本地时区,格式 YYYY-MM-DD HH:MM:SS)
+/// - 时间戳(本地时区,格式 `YYYY-MM-DD HH:MM:SS.mmm+ZZ:ZZ`)
 /// - 完整 command
 /// - 退出码 / spawn 错误
 /// - stderr / stdout (前后带分隔符,空内容标注 "(empty)")
 /// - 文件末尾一行 `--- end ---` 方便 grep
 ///
-/// 日志文件可由错误列表直接定位,便于使用系统文本工具查看完整输出.
+/// 正文超过 `max_size_kb` 时按 UTF-8 字符边界截断(见 [`truncate_utf8`]),
+/// 末尾仍是 `--- end ---`.
 ///
-/// 目录由 [`log_dir`] 决定;写成独立参数的 [`with_log_file_in`] 是为了让测试能指到
-/// 临时目录 —— 这条路径原先在测试里直接写进用户真实的 `~/.configen/logs/post_save/`,
-/// 一边污染它一边让"同一秒 + 同一命令"的两个测试互相删对方的文件.
+/// 日志文件可由错误列表直接定位,便于使用系统文本工具查看完整输出.
 pub fn with_log_file(err: PostSaveError) -> PostSaveError {
-    match log_dir() {
-        Some(dir) => with_log_file_in(&dir, err),
-        None => err,
-    }
+    with_log_file_sink(&crate::log::post_save_sink(), err)
 }
 
 /// [`with_log_file`] 的显式目录版本(测试与将来的自定义日志目录用).
-pub fn with_log_file_in(dir: &Path, mut err: PostSaveError) -> PostSaveError {
+///
+/// 走默认的其余参数 —— 这条路径在没有 `manifest.log` 时与 [`with_log_file`]
+/// 完全一致,测试要单独控制上限/开关时用 [`with_log_file_sink`].
+pub fn with_log_file_in(dir: &Path, err: PostSaveError) -> PostSaveError {
+    with_log_file_sink(
+        &crate::log::PostSaveSink {
+            dir: dir.to_path_buf(),
+            ..Default::default()
+        },
+        err,
+    )
+}
+
+/// [`with_log_file`] 的完整参数化内核.
+pub fn with_log_file_sink(
+    sink: &crate::log::PostSaveSink,
+    mut err: PostSaveError,
+) -> PostSaveError {
+    // 开关判定放在内核里,而不是 `with_log_file` 那层 —— 否则每个人口都得记得先查一次,
+    // 漏一处就是"关掉了还在写".
+    if !sink.enabled {
+        return err;
+    }
+    let dir = &sink.dir;
     if let Err(e) = fs::create_dir_all(dir) {
         info!("post_save 日志目录创建失败 {}: {e}", dir.display());
         return err;
@@ -720,54 +729,103 @@ pub fn with_log_file_in(dir: &Path, mut err: PostSaveError) -> PostSaveError {
         .collect();
     let filename = format!("{secs}_{safe_cmd}.log");
     let path = dir.join(filename);
-    let body = format_log_body(&err);
+    let body = format_log_body(&err, sink.max_bytes);
     if let Err(e) = fs::write(&path, &body) {
         info!("post_save 日志写入失败 {}: {e}", path.display());
         return err;
     }
     // 写完再清理,顺序不能反:先清的话,这次要写的文件还没落地,腾出来的位置白费.
-    let removed = prune_post_save_logs(dir, POST_SAVE_LOG_LIMIT);
-    if removed > 0 {
-        info!(
-            "post_save 日志目录超过 {POST_SAVE_LOG_LIMIT} 份,已按 mtime 删除最旧的 {removed} 份 ({})",
-            dir.display()
-        );
+    // `rotate_on_write == false` = 不自动清理、保留全部(有明确含义的开关).
+    if sink.rotate_on_write {
+        let removed = prune_post_save_logs(dir, sink.keep);
+        if removed > 0 {
+            info!(
+                "post_save 日志目录超过 {} 份,已按 mtime 删除最旧的 {removed} 份 ({})",
+                sink.keep,
+                dir.display()
+            );
+        }
     }
     err.log_path = Some(path);
     err
 }
 
-fn format_log_body(err: &PostSaveError) -> String {
+/// 构造日志正文.超过 `max_bytes` 时截断命令输出段.
+///
+/// 截断是**必须**的:此前没有上限,一条吐几十 MB stderr 的命令就能让单份文件任意大,
+/// 而失败会反复发生 —— 目录总量于是无界.
+///
+/// 截断点在**字符边界**上找(正文里是命令输出,中文很常见),切出半个汉字会让文件
+/// 不再是合法 UTF-8.被切掉的部分留一行标记,末尾照旧是 `--- end ---`(既有契约:
+/// 文件末尾一行 `--- end ---` 方便 grep).
+fn format_log_body(err: &PostSaveError, max_bytes: u64) -> String {
     use std::fmt::Write;
-    let mut s = String::new();
+    let mut head = String::new();
     // 时间戳取不到(早于 1970 / 超出 time 表示范围)时跳过这一行,正文照写.
     let stamp = crate::log::format_local_time(err.at);
     if !stamp.is_empty() {
-        let _ = writeln!(s, "# Configen post_save error log @ {stamp}");
+        let _ = writeln!(head, "# Configen post_save error log @ {stamp}");
     }
-    let _ = writeln!(s, "origin: {}", err.origin);
-    let _ = writeln!(s, "command: {}", err.command);
+    let _ = writeln!(head, "origin: {}", err.origin);
+    let _ = writeln!(head, "command: {}", err.command);
     let _ = writeln!(
-        s,
+        head,
         "exit_code: {}",
         err.exit_code
             .map(|c| c.to_string())
             .unwrap_or_else(|| "spawn_err".to_string())
     );
-    let _ = writeln!(s, "--- stderr ({}) ---", err.stderr.len());
+    let _ = writeln!(head, "--- stderr ({}) ---", err.stderr.len());
+    let _ = writeln!(head, "--- stdout ({}) ---", err.stdout.len());
+
+    let end_marker = "--- end ---\n";
+    let mut s = head.clone();
     if err.stderr.is_empty() {
         let _ = writeln!(s, "(empty)");
     } else {
         let _ = write!(s, "{}", err.stderr);
     }
-    let _ = writeln!(s, "--- stdout ({}) ---", err.stdout.len());
     if err.stdout.is_empty() {
         let _ = writeln!(s, "(empty)");
     } else {
         let _ = write!(s, "{}", err.stdout);
     }
-    let _ = writeln!(s, "--- end ---");
-    s
+    let _ = write!(s, "{end_marker}");
+    if s.len() as u64 <= max_bytes {
+        return s;
+    }
+    // 超限:两个输出段各分一半预算(给头部与 end 标记留出位置),按字符边界切.
+    let keep = max_bytes as usize;
+    let budget = keep.saturating_sub(head.len() + end_marker.len());
+    let half = (budget / 2).max(1);
+    let stderr = truncate_utf8(&err.stderr, half);
+    let stdout = truncate_utf8(&err.stdout, half);
+    let body = format!("{head}{stderr}{stdout}{end_marker}");
+    if body.len() as u64 <= max_bytes {
+        return body;
+    }
+    // 头部自己就撑爆了预算(病态的 origin / command 长度):整段按边界切,
+    // 末尾补 end 标记 —— 不留这一行的话调用方的 grep 契约就断了.
+    let mut cut = truncate_utf8(&body, max_bytes as usize);
+    let _ = write!(cut, "{end_marker}");
+    cut
+}
+
+/// 按 UTF-8 **字符边界**把 `s` 截到不超过 `max` 字节,超出时末尾留一行
+/// `... (truncated N bytes) ...`.
+fn truncate_utf8(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return s.to_string();
+    }
+    // 标记本身要占位置,先给它留出来 —— 否则截完再加标记会又超回去.
+    let marker_reserve = 40;
+    let budget = max.saturating_sub(marker_reserve);
+    let mut end = budget.min(s.len());
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    let dropped = s.len() - end;
+    format!("{}\n... (truncated {dropped} bytes) ...\n", &s[..end])
 }
 
 /// 把一份执行计划丢到后台,结果通过 `tx` 发回 UI 线程.
@@ -783,10 +841,16 @@ fn format_log_body(err: &PostSaveError) -> String {
 pub fn spawn_plan(plan: ActionPlan, tx: mpsc::Sender<PostSaveSummary>) {
     let Some(key) = plan.serial_key.clone() else {
         // 历史 fire-and-forget 路径:每条触发独立 spawn 一个 thread 跑一次.
-        thread::spawn(move || {
-            let summary = run_plan(plan);
-            let _ = tx.send(summary);
-        });
+        // 名字进日志行的方括号,交错输出时靠它认领(见 `log::current_log_tag`).
+        // spawn 失败保持原有的 panic 语义(串行 worker 那条路有显式兜底,
+        // 这条没有) —— 顺手改健壮性不在本次改动范围内.
+        thread::Builder::new()
+            .name("configen-action".to_string())
+            .spawn(move || {
+                let summary = run_plan(plan);
+                let _ = tx.send(summary);
+            })
+            .expect("configen-action 线程创建失败");
         return;
     };
 
@@ -1207,36 +1271,43 @@ pub fn spawn_write_job(
     schema_epoch: u64,
     tx: mpsc::Sender<WriteResult>,
 ) {
-    thread::spawn(move || {
-        // 兜底 catch_unwind:
-        // 之前后台线程内任何 panic(OOM / 极端序列化失败 / 栈溢出等)都会让 tx 在 drop
-        // 后变成 Disconnected,UI 端 `poll_write_results` 把 Disconnected 当写盘失败但
-        // 错误细节完全丢失.把 panic 主动捕获并转成 `Err("写盘线程 panic: ...")` 经
-        // tx 正常送出,UI 端错误反馈路径与普通 Err 完全一致(toast / last_save_error
-        // 都能收到信息),同时也保留 dirty 让用户重试.
-        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            // ROUND-4 PERF-3:`state_values` 是 Arc<HashMap>,走 from_arc_values
-            //   直接接 Arc,免去 from_values 内 `Arc::new` 的冗余包装.
-            let state = crate::state::AppState::from_arc_values(state_values);
-            let write_result = write_output(&path, &schema, &state, create_parents, format);
-            match write_result {
-                Ok(()) => Ok(read_mtime(&path)),
-                Err(e) => Err(e.short()),
-            }
-        }));
-        let outcome = match caught {
-            Ok(inner) => inner,
-            Err(payload) => Err(format!(
-                "写盘线程 panic: {}",
-                panic_payload_to_string(&payload)
-            )),
-        };
-        let _ = tx.send(WriteResult {
-            path,
-            outcome,
-            schema_epoch,
-        });
-    });
+    // 名字进日志行的方括号 —— 后台写盘的日志与 UI 线程交错时靠它认领.
+    thread::Builder::new()
+        .name("configen-writer".to_string())
+        .spawn(move || {
+            // 兜底 catch_unwind:
+            // 之前后台线程内任何 panic(OOM / 极端序列化失败 / 栈溢出等)都会让 tx 在 drop
+            // 后变成 Disconnected,UI 端 `poll_write_results` 把 Disconnected 当写盘失败但
+            // 错误细节完全丢失.把 panic 主动捕获并转成 `Err("写盘线程 panic: ...")` 经
+            // tx 正常送出,UI 端错误反馈路径与普通 Err 完全一致(toast / last_save_error
+            // 都能收到信息),同时也保留 dirty 让用户重试.
+            let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                // ROUND-4 PERF-3:`state_values` 是 Arc<HashMap>,走 from_arc_values
+                //   直接接 Arc,免去 from_values 内 `Arc::new` 的冗余包装.
+                let state = crate::state::AppState::from_arc_values(state_values);
+                let write_result = write_output(&path, &schema, &state, create_parents, format);
+                match write_result {
+                    Ok(()) => Ok(read_mtime(&path)),
+                    Err(e) => Err(e.short()),
+                }
+            }));
+            let outcome = match caught {
+                Ok(inner) => inner,
+                Err(payload) => Err(format!(
+                    "写盘线程 panic: {}",
+                    panic_payload_to_string(&payload)
+                )),
+            };
+            let _ = tx.send(WriteResult {
+                path,
+                outcome,
+                schema_epoch,
+            });
+        })
+        // spawn 结果本就被丢弃(改动前是裸 `thread::spawn`,同样是失败即丢).
+        // 用 `.ok()` 而不是 `.expect()`:这条路径在 UI 线程上,一次线程创建失败
+        // 不该崩掉整个 app —— 丢的是这次写盘的结果,session 仍是 dirty,下次会重试.
+        .ok();
 }
 
 /// 把 panic 负载(`Box<dyn Any + Send>`)转成可读字符串.
