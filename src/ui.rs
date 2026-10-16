@@ -43,6 +43,9 @@ pub const PATH_PICK_KEY: &str = "configen_path_picks";
 /// 一次路径选择请求:`(配置项 key, 行下标)`.
 ///
 /// 行下标只有 `type: "string_list"` 会填(表示"改第几行"),其余字段恒为 `None`.
+///
+/// 这里**不带 session id**:渲染函数拿不到 app,而只有激活的 session 会被渲染,
+/// 所以出队时(`ConfigApp::poll_path_picks`)取 active 就是用户点按钮那一刻那个 tab.
 pub type PathPick = (String, Option<usize>);
 
 // ============================================================================

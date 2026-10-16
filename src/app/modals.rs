@@ -2,9 +2,9 @@
 
 use eframe::egui;
 
-use crate::schema::SchemaLoadWarningKind;
+use super::{ConfigApp, notifications};
 
-use super::ConfigApp;
+use crate::schema::SchemaLoadWarningKind;
 
 impl ConfigApp {
     /// 有没有开着的「要用户做决定」模态弹窗(即本文件里那几个 [`egui::Modal`]).
@@ -18,6 +18,8 @@ impl ConfigApp {
     /// 症状是"Esc 一下关掉两个东西",只能靠真机发现.
     pub(super) fn any_decision_modal_open(&self) -> bool {
         self.pending_close_confirm
+            || self.pending_close_tab_confirm.is_some()
+            || self.pending_reset_all_confirm
             || !self.pending_action_confirms.is_empty()
             || !self.pending_schema_removals.is_empty()
             || self.manifest_warning.is_some()
@@ -492,6 +494,144 @@ pub fn render_close_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     } else if modal.should_close() {
         // 返回按钮 / Esc / 点弹窗外,三条都是"不退出".
         app.pending_close_confirm = false;
+    }
+}
+
+/// 关单个 tab 的确认:这个 tab 还有没落盘的改动.
+///
+/// 「应用并关闭」是这里最常用的那一个 —— manual 模式下没有它,用户只能"返回 → 点
+/// Apply → 再关一次".写盘失败时**不关**:失败会留在弹窗后面(红了的状态栏 + toast),
+/// 用户还能改走「丢弃并关闭」.
+pub fn render_close_tab_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
+    let Some(id) = app.pending_close_tab_confirm.clone() else {
+        return;
+    };
+    // tab 可能已经被别的路径关掉了(manifest 移除 schema / 一记 `Cmd+Q` 之外的路),
+    // 那就没什么可确认的.
+    if !app.open_tabs.contains(&id) {
+        app.pending_close_tab_confirm = None;
+        return;
+    }
+    // tab 名取 manifest 里的名字,拿不到就退回 id —— 弹窗不能空着标题.
+    let name = app
+        .manifest
+        .find(&id)
+        .map(|e| e.name.clone())
+        .unwrap_or_else(|| id.clone());
+    let has_error = app
+        .sessions
+        .get(&id)
+        .is_some_and(|s| s.last_save_error.is_some());
+
+    let mut apply_and_close = false;
+    let mut discard_and_close = false;
+    let modal = egui::Modal::new(egui::Id::new("close_tab_confirm")).show(ctx, |ui| {
+        ui.set_width(420.0);
+        ui.heading("关闭前有未落盘的改动");
+        ui.add_space(4.0);
+        ui.label(format!("{name} 还有没写进文件的改动,直接关掉会丢掉它们."));
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new(if has_error {
+                "最近一次写盘失败了,那些改动只在内存里."
+            } else {
+                "当前是 manual 模式,点 Apply 才会写盘."
+            })
+            .weak(),
+        );
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if ui.button("返回").clicked() {
+                ui.close();
+            }
+            if ui.button("应用并关闭").clicked() {
+                apply_and_close = true;
+            }
+            if ui.button("丢弃并关闭").clicked() {
+                discard_and_close = true;
+            }
+        });
+    });
+
+    if apply_and_close {
+        let err = app.sessions.get_mut(&id).and_then(|s| {
+            s.force_flush_now();
+            s.last_save_error.clone()
+        });
+        match err {
+            None => {
+                app.pending_close_tab_confirm = None;
+                app.close_tab(&id);
+            }
+            Some(e) => notifications::show_toast_error(app, format!("保存失败:{e}")),
+        }
+    } else if discard_and_close {
+        app.pending_close_tab_confirm = None;
+        app.close_tab(&id);
+    } else if modal.should_close() {
+        // 返回 / Esc / 点弹窗外,三条都是"不关".
+        app.pending_close_tab_confirm = None;
+    }
+}
+
+/// 「重置全部为默认」的确认.
+///
+/// 文案要把三个后果都说清:改回默认值、撤销栈清空、auto 模式立刻落盘 —— 因为
+/// 确认之后没有任何回头路(撤销栈正是被这一步清掉的).
+pub fn render_reset_all_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
+    if !app.pending_reset_all_confirm {
+        return;
+    }
+    let count = app
+        .active_or_legacy_session()
+        .map(|s| {
+            s.schema
+                .all_items()
+                .into_iter()
+                .filter(|i| !crate::ui::is_at_default(&s.state, i))
+                .count()
+        })
+        .unwrap_or(0);
+    // 只有 auto 模式才需要提醒"立刻写盘":manual 模式重置后什么都不会落盘.
+    let auto_target = app.active_or_legacy_session().and_then(|s| {
+        (!s.is_manual_mode())
+            .then(|| s.output_path.clone())
+            .flatten()
+    });
+
+    let mut confirm = false;
+    let modal = egui::Modal::new(egui::Id::new("reset_all_confirm")).show(ctx, |ui| {
+        ui.set_width(420.0);
+        ui.heading("重置全部为默认?");
+        ui.add_space(4.0);
+        ui.label(format!(
+            "会把 {count} 个字段改回 schema 的默认值,并清空撤销历史(Cmd+Z 回不来)."
+        ));
+        if let Some(p) = &auto_target {
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(format!(
+                    "当前是 auto 保存,确认后会立刻写入 {}.",
+                    p.display()
+                ))
+                .color(err_color(ui)),
+            );
+        }
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if ui.button("返回").clicked() {
+                ui.close();
+            }
+            if ui.button("重置为默认").clicked() {
+                confirm = true;
+            }
+        });
+    });
+
+    if confirm {
+        app.confirm_reset_all();
+    } else if modal.should_close() {
+        app.pending_reset_all_confirm = false;
     }
 }
 
@@ -1193,5 +1333,68 @@ mod lint_window_tests {
         )
         .0;
         assert!(off.is_empty(), "窗口关掉了还在画:{off:?}");
+    }
+
+    // ---- 新增决策弹窗时的守卫 ----
+
+    /// [`ConfigApp::any_decision_modal_open`] 的清单必须跟着新弹窗一起长.
+    ///
+    /// 漏一条**不会 panic、也不会红别的测试**:症状是"Esc 一下关掉两个东西"
+    /// (弹窗关了,梯子上排在它后面的那层也顺手关了),只能靠真机发现.
+    /// 所以这里逐个字段点名 —— 加弹窗时这份清单就是唯一的提醒.
+    #[test]
+    fn every_decision_modal_is_listed() {
+        use crate::app::PendingActionConfirm;
+
+        /// 干净起步(否则"本来就 true"会让下面每一条断言都平凡成立).
+        fn baseline() -> ConfigApp {
+            let mut app = ConfigApp::new_for_test();
+            assert!(
+                !app.any_decision_modal_open(),
+                "初始状态就认为有决策弹窗开着,下面每条断言都不成立"
+            );
+            app.pending_close_confirm = false;
+            app.pending_close_tab_confirm = None;
+            app.pending_reset_all_confirm = false;
+            app.pending_action_confirms.clear();
+            app.pending_schema_removals.clear();
+            app.manifest_warning = None;
+            app
+        }
+
+        /// 只置位 `name` 指的那一个,断言它进了清单.
+        fn listed(name: &str, set_it: impl FnOnce(&mut ConfigApp)) {
+            let mut app = baseline();
+            set_it(&mut app);
+            assert!(
+                app.any_decision_modal_open(),
+                "{name} 没算进 any_decision_modal_open —— Esc 会一下关掉两层"
+            );
+        }
+
+        listed("pending_close_confirm", |a| a.pending_close_confirm = true);
+        listed("pending_close_tab_confirm", |a| {
+            a.pending_close_tab_confirm = Some("x".into())
+        });
+        listed("pending_reset_all_confirm", |a| {
+            a.pending_reset_all_confirm = true
+        });
+        listed("pending_action_confirms", |a| {
+            a.pending_action_confirms.push(PendingActionConfirm {
+                item_key: "k".into(),
+                action_idx: 0,
+                message: "m".into(),
+                action_label: "l".into(),
+            })
+        });
+        listed("pending_schema_removals", |a| {
+            a.pending_schema_removals.push("x".into())
+        });
+        listed("manifest_warning", |a| {
+            a.manifest_warning = Some(crate::schema::ManifestError::Io {
+                path: "p".into(),
+                detail: "d".into(),
+            })
+        });
     }
 }

@@ -269,6 +269,16 @@ pub struct ConfigApp {
     pub preview_cache: Option<preview::PreviewCache>,
     /// 关窗确认框是否开着.有「未应用的修改」时,关闭请求先退到这里.
     pub pending_close_confirm: bool,
+    /// 关**单个 tab** 的确认框:待关闭的 session id.`None` = 没在问.
+    ///
+    /// 与 `pending_close_confirm` 分开:那条问的是整个窗口,这条问的是一个 tab,
+    /// 而且多一个「应用并关闭」的出口.
+    pub pending_close_tab_confirm: Option<String>,
+    /// 「重置全部为默认」的确认框是否开着.
+    ///
+    /// 必须问一句:它会清空撤销栈,而 auto 模式下确认后不到 debounce 就把 schema
+    /// 默认值写进用户的配置文件 —— 一次误触 = 不可逆地毁掉那份配置.
+    pub pending_reset_all_confirm: bool,
     /// 用户已在关窗确认框里选了「丢弃并退出」.
     ///
     /// 必须与 `pending_close_confirm` 分开:否则发出 `ViewportCommand::Close` 之后,

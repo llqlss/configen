@@ -3,8 +3,6 @@
 use super::notifications;
 use eframe::egui;
 
-use crate::state;
-
 use super::{ConfigApp, ToastKind};
 
 /// 是否应切换帮助面板.
@@ -125,7 +123,7 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
         // `ViewportCommand::Close`,和点窗口红点完全同一条路,所以关窗前的
         // 未保存确认框照样会弹,这里不自己再做一遍确认.
         match app.active.clone() {
-            Some(id) if app.open_tabs.len() > 1 => app.close_tab(&id),
+            Some(id) if app.open_tabs.len() > 1 => app.request_close_tab(&id),
             _ => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }
@@ -136,12 +134,9 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
         }
     }
     if reset_all_pressed {
-        if let Some(s) = app.active_or_legacy_session_mut() {
-            s.state.reset(&s.schema);
-            s.undo_stack = state::UndoStack::new();
-            s.mark_dirty();
-        }
-        notifications::show_toast(app, "已重置全部为默认", ToastKind::Info);
+        // 不直接动手:这一步会清空撤销栈,auto 模式下 debounce 一到就把默认值写进
+        // 用户的配置文件 —— 确认框见 `modals::render_reset_all_confirm`.
+        app.request_reset_all();
     }
     let text_edit_focused = ctx.text_edit_focused();
     if should_apply_global_undo(undo_pressed, text_edit_focused, true)

@@ -157,6 +157,26 @@ impl ConfigApp {
             Err(e) => notifications::show_toast_error(self, format!("schema 重载失败:{e}")),
         }
     }
+    /// 「重置全部为默认」的入口(Edit 菜单 / `Cmd+Shift+R`):只挂上确认框,不动数据.
+    pub fn request_reset_all(&mut self) {
+        self.pending_reset_all_confirm = true;
+    }
+
+    /// 用户在确认框里点了「重置为默认」:整份 state 清成 schema 默认值.
+    ///
+    /// 撤销栈一并清空 —— 旧 delta 记的是"重置前那一刻某个字段的旧值",逐条回放只会
+    /// 得到"一个字段回到旧值、其余仍是默认"的混合态,那不是用户以为的那个"撤销重置".
+    /// 代价是这一步不可逆,所以两个入口都必须先过 [`Self::request_reset_all`].
+    pub fn confirm_reset_all(&mut self) {
+        self.pending_reset_all_confirm = false;
+        if let Some(s) = self.active_or_legacy_session_mut() {
+            s.state.reset(&s.schema);
+            s.undo_stack = crate::state::UndoStack::new();
+            s.mark_dirty();
+        }
+        notifications::show_toast(self, "已重置全部为默认", ToastKind::Info);
+    }
+
     pub fn undo_via_menu(&mut self) {
         if let Some(s) = self.active_or_legacy_session_mut() {
             if !s.undo_stack.can_undo() {

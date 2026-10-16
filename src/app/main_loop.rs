@@ -168,6 +168,14 @@ impl eframe::App for ConfigApp {
         if self.pending_close_confirm {
             modals::render_close_confirm(self, ui.ctx());
         }
+        // 关单个 tab 时的未保存修改二次确认
+        if self.pending_close_tab_confirm.is_some() {
+            modals::render_close_tab_confirm(self, ui.ctx());
+        }
+        // 「重置全部为默认」二次确认
+        if self.pending_reset_all_confirm {
+            modals::render_reset_all_confirm(self, ui.ctx());
+        }
 
         // schema 加载告警弹窗(任意 session 失败 → 弹一次)
         if self.any_schema_load_warning() {

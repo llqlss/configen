@@ -275,7 +275,7 @@ fn render_entry(
             ui.close();
         }
         if ui.button("关闭 tab").clicked() {
-            app.close_tab(id);
+            app.request_close_tab(id);
             ui.close();
         }
         if ui.button("重载 schema").clicked() {

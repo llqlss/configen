@@ -2,8 +2,7 @@
 
 use eframe::egui;
 
-use super::notifications;
-use super::{ConfigApp, ToastKind};
+use super::ConfigApp;
 use crate::io::SchemaSource;
 
 /// 渲染顶部菜单栏并处理点击事件.
@@ -66,12 +65,9 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 ui.close();
             }
             if ui.button("重置全部为默认").clicked() {
-                if let Some(s) = app.active_or_legacy_session_mut() {
-                    s.state.reset(&s.schema);
-                    s.undo_stack = crate::state::UndoStack::new();
-                    s.mark_dirty();
-                }
-                notifications::show_toast(app, "已重置全部为默认", ToastKind::Info);
+                // 只挂确认框,真正动手在 `confirm_reset_all` —— 这条会清空撤销栈,
+                // auto 模式下 debounce 一到就把默认值写进用户的配置文件.
+                app.request_reset_all();
                 ui.close();
             }
         });
