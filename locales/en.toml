@@ -1,0 +1,64 @@
+# Configen UI strings — English.
+#
+# Key set must match zh.toml exactly, see `both_tables_have_exactly_the_same_keys`
+# in src/i18n.rs — a missing translation is invisible to the Rust type system.
+#
+# "error(s)" / "warning(s)" instead of 1 error / 2 errors: picking the right plural
+# would need a separate key per count, and the count branch already lives in Rust.
+# Fine for a technical UI; revisit if a locale with real plural rules shows up.
+
+# ── Top-level menus ──
+"menu.file" = "File"
+"menu.edit" = "Edit"
+"menu.view" = "View"
+"menu.language" = "Language"
+
+# ── File ──
+"menu.file.reload_schema" = "Reload Schema"
+"menu.file.check_schema" = "Check Schema…"
+
+# ── Edit ──
+"menu.edit.undo" = "Undo"
+"menu.edit.undo_disabled" = "Undo (unavailable)"
+"menu.edit.redo" = "Redo"
+"menu.edit.redo_disabled" = "Redo (unavailable)"
+"menu.edit.preview_show" = "Preview Output"
+"menu.edit.preview_hide" = "Hide Preview"
+"menu.edit.copy_config" = "Copy Current Config"
+"menu.edit.reset_all" = "Reset All to Defaults"
+
+# ── View ──
+"menu.view.only_modified" = "Only Non-default Fields"
+"menu.view.expand_all" = "Expand All Groups"
+"menu.view.collapse_all" = "Collapse All Groups"
+"menu.view.zoom_in" = "Zoom In"
+"menu.view.zoom_out" = "Zoom Out"
+"menu.view.zoom_reset" = "Reset Zoom"
+"menu.view.inspector" = "Developer Inspector"
+"menu.view.help" = "Help"
+
+# ── Language menu ──
+# Both names stay in their own language, including in the English table: someone
+# who landed in a UI they cannot read still has to recognise their own entry.
+"lang.zh" = "中文"
+"lang.en" = "English"
+
+# ── Status bar ──
+"status.reload_from_disk" = "↻ Reload from Disk"
+"status.reload_from_disk.hover" = "The output file changed on disk, but Configen has unsaved edits. Click to accept the external change and overwrite your edits"
+"status.reloading_schema" = "Reloading schema…"
+"status.mode.manual" = "Manual mode"
+"status.mode.auto" = "Auto mode"
+"status.no_session" = "No active session"
+"status.apply_disabled.no_pending" = "No unapplied changes"
+"status.apply_disabled.no_output" = "Set an output path in the schema's output.path first"
+"status.errors.one" = "● 1 error"
+"status.errors.unit" = "error(s)"
+"status.errors.hover" = "Open the post_save error history"
+"status.unsaved" = "● Unsaved"
+"status.no_output" = "● No output path set — changes will not be written. Set one in the schema's output.path"
+"status.save_failed" = "● Save failed"
+"status.saved" = "● Saved"
+"status.not_yet_saved" = "○ Not saved yet"
+"status.lint.tip" = "Same checks as configen --validate; click to re-check. Counts come from the most recent load / reload"
+"status.lint.unit" = "warning(s)"

@@ -2,6 +2,7 @@
 
 use super::notifications;
 use super::{ConfigApp, SchemaSession, format_save_time};
+use crate::i18n::{Lang, t};
 use eframe::egui;
 
 /// 渲染底部状态栏.
@@ -13,11 +14,15 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
         egui::Color32::from_rgb(245, 245, 247)
     };
 
+    // 语言先落地成一个 copy:下面那个闭包借的是 `app` 的不可变引用,
+    // 而 `app.lang` 也是 app 的一部分.
+    let lang = app.lang;
+
     // 收集只读快照,避免 callback 内 mut borrow
     let snapshot = app.active_or_legacy_session().map(|s| {
         let pending = s.manual_pending;
         let output_set = s.output_path.is_some();
-        let status = status_summary_for(s);
+        let status = status_summary_for(s, lang);
         (
             s.is_manual_mode(),
             s.write_debounce(),
@@ -25,7 +30,7 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
             output_set,
             status,
             s.schema_reload_in_progress,
-            schema_lint_badge(s.lint.as_ref()),
+            schema_lint_badge(s.lint.as_ref(), lang),
         )
     });
 
@@ -42,9 +47,9 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
     let is_manual = snapshot.as_ref().is_some_and(|s| s.0);
     let apply_enabled = snapshot.as_ref().is_some_and(|s| s.0 && s.2 && s.3);
     let apply_disabled_hint = if snapshot.as_ref().is_some_and(|s| s.3) {
-        "无未应用修改"
+        t(lang, "status.apply_disabled.no_pending")
     } else {
-        "请先在 schema 的 output.path 里指定 output 路径"
+        t(lang, "status.apply_disabled.no_output")
     };
 
     egui::Frame::new()
@@ -54,8 +59,11 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
             ui.horizontal(|ui| {
                 if has_pending_external {
                     // 「从磁盘重载」按钮:hover 告知用户为什么会出现这按钮.
-                    let btn = egui::Button::new("↻ 从磁盘重载");
-                    if ui.add(btn).on_hover_text("output 文件被外部修改,但 Configen 里有未保存修改。点此接受外部改动覆盖当前编辑").clicked()
+                    let btn = egui::Button::new(t(lang, "status.reload_from_disk"));
+                    if ui
+                        .add(btn)
+                        .on_hover_text(t(lang, "status.reload_from_disk.hover"))
+                        .clicked()
                         && let Some(id) = active_id.clone()
                     {
                         app.accept_external_output_for(&id);
@@ -77,13 +85,17 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                     // 界面上要等一两秒才悄悄换掉,期间没有任何迹象说明"正在重载".
                     if reloading {
                         ui.spinner();
-                        ui.label(egui::RichText::new("重载 schema…").weak());
+                        ui.label(egui::RichText::new(t(lang, "status.reloading_schema")).weak());
                         ui.separator();
                     }
                     let mode_text = if is_manual {
-                        "手动模式".to_string()
+                        t(lang, "status.mode.manual").to_string()
                     } else {
-                        format!("自动模式 ({}ms)", debounce.as_millis())
+                        format!(
+                            "{} ({}ms)",
+                            t(lang, "status.mode.auto"),
+                            debounce.as_millis()
+                        )
                     };
                     ui.label(egui::RichText::new(mode_text).weak());
                     ui.separator();
@@ -105,13 +117,10 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                         if badge.clicked() {
                             super::modals::open_lint_window(app);
                         }
-                        badge.on_hover_text(
-                            "与 configen --validate 是同一套检查;点开可重新检查.\
-                             数字来自最近一次加载 / 重载",
-                        );
+                        badge.on_hover_text(t(lang, "status.lint.tip"));
                     }
                 } else {
-                    ui.label(egui::RichText::new("无激活的 session").weak());
+                    ui.label(egui::RichText::new(t(lang, "status.no_session")).weak());
                 }
 
                 // post_save 错误红点:跟在 schema 诊断之后.
@@ -121,15 +130,15 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 if err_count > 0 {
                     ui.separator();
                     let label = if err_count == 1 {
-                        "● 1 项错误".to_string()
+                        t(lang, "status.errors.one").to_string()
                     } else {
-                        format!("● {err_count} 项错误")
+                        format!("● {err_count} {}", t(lang, "status.errors.unit"))
                     };
                     let dot = ui.colored_label(egui::Color32::from_rgb(200, 60, 60), label);
                     if dot.clicked() {
                         app.show_post_save_errors_window = true;
                     }
-                    dot.on_hover_text("点开查看 post_save 错误历史");
+                    dot.on_hover_text(t(lang, "status.errors.hover"));
                 }
 
                 // 右下角:manual 模式的 Apply.它是手动保存下最该一眼看到的动作,
@@ -150,10 +159,10 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
         });
 }
 
-fn status_summary_for(s: &SchemaSession) -> (String, egui::Color32) {
+fn status_summary_for(s: &SchemaSession, lang: Lang) -> (String, egui::Color32) {
     if s.is_manual_mode() && s.manual_pending {
         return (
-            "● 未保存".to_string(),
+            t(lang, "status.unsaved").to_string(),
             egui::Color32::from_rgb(220, 170, 50),
         );
     }
@@ -166,7 +175,7 @@ fn status_summary_for(s: &SchemaSession) -> (String, egui::Color32) {
     // (`flush_if_dirty` 对它早返回,根本不会走到置位点).
     if s.write_dropped_no_output {
         return (
-            "● 未设置 output,改动不会写盘 —— 在 schema 的 output.path 里指定一个".to_string(),
+            t(lang, "status.no_output").to_string(),
             egui::Color32::from_rgb(220, 170, 50),
         );
     }
@@ -174,20 +183,25 @@ fn status_summary_for(s: &SchemaSession) -> (String, egui::Color32) {
         let time = s
             .last_save_at
             .as_ref()
-            .map(|t| format_save_time(*t))
+            .map(|at| format_save_time(*at))
             .unwrap_or_default();
         return (
-            format!("● 保存失败({time}):{err}"),
+            format!("{}({time}):{err}", t(lang, "status.save_failed")),
             egui::Color32::from_rgb(200, 70, 70),
         );
     }
-    if let Some(t) = &s.last_save_at {
+    // 绑成 `at` 而不是历史上那个 `t`:这个模块现在从 `crate::i18n` 导入了同名函数,
+    // 一个局部 `t` 会把每一处 `t(lang, …)` 变成"调用一个 Instant".
+    if let Some(at) = &s.last_save_at {
         return (
-            format!("● 已保存 {}", format_save_time(*t)),
+            format!("{} {}", t(lang, "status.saved"), format_save_time(*at)),
             egui::Color32::from_rgb(80, 170, 80),
         );
     }
-    ("○ 尚未保存".to_string(), egui::Color32::from_gray(140))
+    (
+        t(lang, "status.not_yet_saved").to_string(),
+        egui::Color32::from_gray(140),
+    )
 }
 
 /// schema 诊断指示器的文案与颜色.**有东西要说才返回 `Some`**.
@@ -205,16 +219,25 @@ fn status_summary_for(s: &SchemaSession) -> (String, egui::Color32) {
 /// `schema:` 前缀和 `⚠` 都是**必需的**,不是装饰:状态栏左端已经有一个
 /// `● N 项错误`(说的是 post_save 命令执行失败),两者可能同时是红的.位置(左/右)、
 /// 符号(`●` / `⚠`)、前缀(`schema:`)三重分开,才不会让人以为是同一件事.
-fn schema_lint_badge(report: Option<&crate::cli::LintReport>) -> Option<(String, egui::Color32)> {
+fn schema_lint_badge(
+    report: Option<&crate::cli::LintReport>,
+    lang: Lang,
+) -> Option<(String, egui::Color32)> {
     let report = report?;
     let (e, w) = (report.errors.len(), report.warnings.len());
     if e == 0 && w == 0 {
         return None;
     }
+    // 数词留在这三行 `format!` 里,只有单位进表 —— 于是英文可以写 `error(s)` 而中文
+    // 写「项错误」,两种语言各自成句.真正的复数规则(俄语那种)不在这条路上.
     let text = match (e, w) {
-        (0, w) => format!("⚠ schema: {w} 项警告"),
-        (e, 0) => format!("⚠ schema: {e} 项错误"),
-        (e, w) => format!("⚠ schema: {e} 项错误 / {w} 项警告"),
+        (0, w) => format!("⚠ schema: {w} {}", t(lang, "status.lint.unit")),
+        (e, 0) => format!("⚠ schema: {e} {}", t(lang, "status.errors.unit")),
+        (e, w) => format!(
+            "⚠ schema: {e} {} / {w} {}",
+            t(lang, "status.errors.unit"),
+            t(lang, "status.lint.unit")
+        ),
     };
     // 只有 `warnings` 时用灰而不是黄:那一档是"能用,但有些写法没生效",
     // 拿告警色喊它会让正常的配色 / 调参工作满屏是"问题".
@@ -263,11 +286,11 @@ mod tests {
     #[test]
     fn schema_lint_badge_is_silent_when_there_is_nothing_to_say() {
         assert!(
-            schema_lint_badge(None).is_none(),
+            schema_lint_badge(None, Lang::Zh).is_none(),
             "没有可查的源文件时不该说话"
         );
         assert!(
-            schema_lint_badge(Some(&LintReport::default())).is_none(),
+            schema_lint_badge(Some(&LintReport::default()), Lang::Zh).is_none(),
             "查了没问题时不该说话 —— 一个总在的图标很快就会变成背景噪音"
         );
     }
@@ -280,15 +303,15 @@ mod tests {
             warnings: (0..w).map(|i| format!("warn {i}")).collect(),
         };
 
-        let (text, color) = schema_lint_badge(Some(&with(1, 0))).expect("有 1 项错误");
+        let (text, color) = schema_lint_badge(Some(&with(1, 0)), Lang::Zh).expect("有 1 项错误");
         assert_eq!(text, "⚠ schema: 1 项错误");
         assert_eq!(color, egui::Color32::from_rgb(200, 60, 60), "有错误该用红");
 
-        let (text, color) = schema_lint_badge(Some(&with(0, 2))).expect("有 2 项警告");
+        let (text, color) = schema_lint_badge(Some(&with(0, 2)), Lang::Zh).expect("有 2 项警告");
         assert_eq!(text, "⚠ schema: 2 项警告");
         assert_eq!(color, egui::Color32::from_gray(140), "只有警告该用灰,不喊");
 
-        let (text, color) = schema_lint_badge(Some(&with(1, 2))).expect("两者都有");
+        let (text, color) = schema_lint_badge(Some(&with(1, 2)), Lang::Zh).expect("两者都有");
         assert_eq!(text, "⚠ schema: 1 项错误 / 2 项警告");
         assert_eq!(color, egui::Color32::from_rgb(200, 60, 60), "有错误该用红");
     }
@@ -525,5 +548,126 @@ mod tests {
             x_apply > CANVAS_W - 60.0,
             "Apply 该贴着右边缘(画布 {CANVAS_W} 宽,它却在 {x_apply})"
         );
+    }
+
+    // -------------------------------------------------------------------------
+    // 界面语言
+    // -------------------------------------------------------------------------
+
+    /// 渲染一次状态栏,返回画出来的文字.两帧,与这一组里其余渲染断言一致.
+    fn render_status_bar_texts(app: &mut ConfigApp) -> Vec<String> {
+        let input = |time: f64| egui::RawInput {
+            time: Some(time),
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        let _ = ctx.run_ui_headless(input(1.0), |ui| {
+            render_status_bar(app, ui);
+        });
+        let out = ctx.run_ui_headless(input(1.1), |ui| {
+            render_status_bar(app, ui);
+        });
+        rendered_texts(&out.shapes)
+    }
+
+    /// 英文界面下状态摘要是英文,而且**不留中文残字**.
+    ///
+    /// 配对断言:只钉「英文画出来了」的话,一个中英都画的实现照样绿 ——
+    /// 而「漏改某一格」正是这么漏出去的.
+    #[test]
+    fn the_status_summary_follows_the_app_language() {
+        let mut app = ConfigApp::new_for_test();
+        app.lang = Lang::En;
+
+        let texts = render_status_bar_texts(&mut app);
+        assert!(
+            shows(&texts, "Not saved yet"),
+            "英文界面里状态摘要还是中文:{texts:?}"
+        );
+        assert!(
+            !shows(&texts, "尚未保存"),
+            "英文界面里还留着中文状态:{texts:?}"
+        );
+    }
+
+    /// 模式文字也跟着走 —— 它和状态摘要在同一个 `if let` 里的不同分支上.
+    #[test]
+    fn the_mode_label_follows_the_app_language() {
+        use crate::schema::{OutputConfig, OutputFormat, ReloadPolicy, SaveMode};
+
+        let mut app = ConfigApp::new_for_test();
+        app.lang = Lang::En;
+        app.sessions
+            .get_mut(&LEGACY_SCHEMA_ID.to_string())
+            .expect("默认 session 该在")
+            .schema
+            .output = Some(OutputConfig {
+            path: std::path::PathBuf::from("/tmp/configen-statusbar-i18n/out.json"),
+            create_parents: true,
+            save_mode: SaveMode::Manual,
+            auto_save_interval_ms: None,
+            reload_policy: ReloadPolicy::None,
+            format: OutputFormat::Json,
+        });
+
+        let texts = render_status_bar_texts(&mut app);
+        assert!(
+            shows(&texts, "Manual mode"),
+            "英文界面里模式文字还是中文:{texts:?}"
+        );
+        assert!(
+            !shows(&texts, "手动模式"),
+            "英文界面里还留着中文模式:{texts:?}"
+        );
+    }
+
+    /// post_save 错误红点在英文下也是英文 —— 它是独立一格,不在摘要那个函数里.
+    #[test]
+    fn the_post_save_error_dot_follows_the_app_language() {
+        use crate::io::PostSaveError;
+
+        let mut app = ConfigApp::new_for_test();
+        app.lang = Lang::En;
+        app.post_save_errors.push_back(PostSaveError {
+            origin: "post_save".into(),
+            command: "false".into(),
+            exit_code: Some(1),
+            stderr: String::new(),
+            stdout: String::new(),
+            at: std::time::SystemTime::now(),
+            log_path: None,
+        });
+
+        let texts = render_status_bar_texts(&mut app);
+        assert!(
+            shows(&texts, "● 1 error"),
+            "英文界面里红点还是中文:{texts:?}"
+        );
+        assert!(
+            !shows(&texts, "项错误"),
+            "英文界面里还留着中文红点:{texts:?}"
+        );
+    }
+
+    /// 诊断指示器在英文下的三种组合 —— 中文那一组见
+    /// [`schema_lint_badge_counts_errors_and_warnings`].
+    ///
+    /// 单位(「项错误」/ "error(s)")单独占一条 key,所以两种语言各自拼出来的句子
+    /// 可以不同 —— 见 `schema_lint_badge` 里那三行 `format!`.
+    #[test]
+    fn schema_lint_badge_follows_the_language() {
+        let with = |e: usize, w: usize| LintReport {
+            errors: (0..e).map(|i| format!("err {i}")).collect(),
+            warnings: (0..w).map(|i| format!("warn {i}")).collect(),
+        };
+        let text = |e: usize, w: usize| {
+            schema_lint_badge(Some(&with(e, w)), Lang::En)
+                .expect("有内容")
+                .0
+        };
+
+        assert_eq!(text(1, 0), "⚠ schema: 1 error(s)");
+        assert_eq!(text(0, 2), "⚠ schema: 2 warning(s)");
+        assert_eq!(text(1, 2), "⚠ schema: 1 error(s) / 2 warning(s)");
     }
 }

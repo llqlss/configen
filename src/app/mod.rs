@@ -222,6 +222,15 @@ pub struct ConfigApp {
     pub pending_schema_removals: Vec<SchemaId>,
     /// 帮助弹窗
     pub show_help: bool,
+    /// 界面语言(中 / 英).
+    ///
+    /// **默认中文** —— 现有界面全是中文写死的,默认它才能让既有观感与既有测试
+    /// 一个字都不变.
+    ///
+    /// 是 `ConfigApp` 的**字段**而不是全局状态:egui 每帧重建界面,切语言只是改这个
+    /// 字段 + 请求重绘,不需要任何通知机制;而进程级全局状态会让并行跑的测试互相污染
+    /// (本仓库有二十来处断言直接钉中文文案).详见 [`crate::i18n`].
+    pub lang: crate::i18n::Lang,
     /// 暗色主题(true = 暗,false = 亮;默认亮色)
     pub dark_theme: bool,
     /// theme 是否已应用过 ctx(启动后 apply 一次;schema reload 时重置 → 再 apply 一次)

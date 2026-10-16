@@ -1,0 +1,66 @@
+# Configen 界面文案 —— 中文.
+#
+# 与 en.toml 的 key 必须**完全一致**,由 src/i18n.rs 的
+# `both_tables_have_exactly_the_same_keys` 守着 —— 漏翻在 Rust 的类型系统里是隐形的.
+#
+# key 是**带引号的点分串**(像 "menu.file"),不是嵌套表:扁平结构让
+# `grep '"menu\.'` 一次就能把某个菜单的全部文案抓出来,而嵌套表做不到.
+#
+# 带变量的文案由 Rust 侧 format! 拼,这里只放固定部分.代价是语序不能跨语言变,
+# 收益是不必为几十条文案引入一个模板引擎 —— 本次这几处中英语序恰好一致.
+
+# ── 顶层菜单 ──
+"menu.file" = "文件"
+"menu.edit" = "编辑"
+"menu.view" = "视图"
+"menu.language" = "语言"
+
+# ── File ──
+"menu.file.reload_schema" = "重载 schema"
+"menu.file.check_schema" = "检查 schema…"
+
+# ── Edit ──
+"menu.edit.undo" = "撤销"
+"menu.edit.undo_disabled" = "撤销 (无可用)"
+"menu.edit.redo" = "重做"
+"menu.edit.redo_disabled" = "重做 (无可用)"
+"menu.edit.preview_show" = "预览生成结果"
+"menu.edit.preview_hide" = "关闭生成结果预览"
+"menu.edit.copy_config" = "复制当前配置"
+"menu.edit.reset_all" = "重置全部为默认"
+
+# ── View ──
+"menu.view.only_modified" = "只看非默认值字段"
+"menu.view.expand_all" = "展开全部分组"
+"menu.view.collapse_all" = "折叠全部分组"
+"menu.view.zoom_in" = "放大"
+"menu.view.zoom_out" = "缩小"
+"menu.view.zoom_reset" = "重置缩放"
+"menu.view.inspector" = "开发者检查器"
+"menu.view.help" = "帮助"
+
+# ── 语言菜单 ──
+# 两个语言名**各自用自己的语言写**:界面已经切到看不懂的那种语言时,用户要靠这一行
+# 找回自己的那一项 —— 写成「中文 / 英语」等于对着一个只认得 English 的人喊中文.
+"lang.zh" = "中文"
+"lang.en" = "English"
+
+# ── 状态栏 ──
+"status.reload_from_disk" = "↻ 从磁盘重载"
+"status.reload_from_disk.hover" = "output 文件被外部修改,但 Configen 里有未保存修改。点此接受外部改动覆盖当前编辑"
+"status.reloading_schema" = "重载 schema…"
+"status.mode.manual" = "手动模式"
+"status.mode.auto" = "自动模式"
+"status.no_session" = "无激活的 session"
+"status.apply_disabled.no_pending" = "无未应用修改"
+"status.apply_disabled.no_output" = "请先在 schema 的 output.path 里指定 output 路径"
+"status.errors.one" = "● 1 项错误"
+"status.errors.unit" = "项错误"
+"status.errors.hover" = "点开查看 post_save 错误历史"
+"status.unsaved" = "● 未保存"
+"status.no_output" = "● 未设置 output,改动不会写盘 —— 在 schema 的 output.path 里指定一个"
+"status.save_failed" = "● 保存失败"
+"status.saved" = "● 已保存"
+"status.not_yet_saved" = "○ 尚未保存"
+"status.lint.tip" = "与 configen --validate 是同一套检查;点开可重新检查.数字来自最近一次加载 / 重载"
+"status.lint.unit" = "项警告"
