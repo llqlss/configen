@@ -1,5 +1,6 @@
 use std::fs;
 
+use configen::i18n::Lang;
 use configen::io::{
     SchemaSource, load_schema_for, load_schema_with_warning_from, read_output, render_output_json,
     write_output, write_output_from_cfg,
@@ -414,7 +415,7 @@ fn load_schema_with_warning_returns_parse_warning_for_bad_json() {
     let w = warning.expect("bad JSON 应产生 Parse 告警");
     assert_eq!(w.kind, SchemaLoadWarningKind::Parse);
     assert_eq!(w.path.as_deref(), Some(p.as_path()));
-    assert!(!w.detail.is_empty());
+    assert!(!w.detail.render(Lang::Zh).is_empty());
 }
 
 #[test]
@@ -453,7 +454,7 @@ fn load_schema_with_warning_reports_not_found_kind_when_no_file() {
     let warning = warning.expect("找不到 schema 必须产生告警");
     assert_eq!(warning.kind, SchemaLoadWarningKind::NotFound);
     assert!(
-        warning.detail.contains("均未找到"),
+        warning.detail.render(Lang::Zh).contains("均未找到"),
         "detail 要说清是「没找到文件」而不是「读失败」,实际:{:?}",
         warning.detail
     );
@@ -477,7 +478,7 @@ use std::time::Duration;
 fn plan_of_cfg(cfg: &PostSaveConfig, output_path: &Path) -> ActionPlan {
     let spec = ActionSpec::from_post_save(cfg).expect("配置应可归一化");
     let ctx = ActionContext::from_output_path(Some(output_path));
-    spec.plan(&ctx, &WhenEnv::without_state())
+    spec.plan(&ctx, &WhenEnv::without_state(), Lang::Zh)
 }
 
 /// 把 post_save 日志的 sink 指到临时目录(进程级 `OnceLock`,只有第一次调用生效)。
@@ -1860,7 +1861,7 @@ fn duplicate_group_key_warning_survives_the_surfaced_filter() {
     let w = warning.expect("分组重名应弹窗 —— 否则作者永远不知道自己写重了");
     assert_eq!(w.kind, SchemaLoadWarningKind::DuplicateGroupKey);
     assert!(
-        w.detail.contains("net-2"),
+        w.detail.render(Lang::Zh).contains("net-2"),
         "告警要说清新名字,实际:{}",
         w.detail
     );
@@ -2002,7 +2003,7 @@ fn write_output_with_format_toml_rejects_null_field_with_item_key() {
 
     let result = write_output(&path, &schema, &state, true, OutputFormat::Toml);
     let err = result.expect_err("null should fail");
-    let msg = err.short();
+    let msg = err.short(Lang::Zh);
     assert!(msg.contains("server.maybe"), "错误应含 key,实际:{msg}");
     // 文件不应被创建(冷启动)
     assert!(!path.exists());
@@ -2029,7 +2030,7 @@ fn write_output_with_format_toml_rejects_heterogeneous_array_with_item_key() {
 
     let result = write_output(&path, &schema, &state, true, OutputFormat::Toml);
     let err = result.expect_err("异构数组应失败");
-    let msg = err.short();
+    let msg = err.short(Lang::Zh);
     assert!(msg.contains("server.tags"), "错误应含 key,实际:{msg}");
 }
 
@@ -2125,7 +2126,7 @@ fn write_output_with_format_toml_nested_null_error_carries_full_key() {
     state.set("a.b.c", serde_json::json!({"b": {"c": null}}));
     let r = write_output(&path, &schema, &state, true, OutputFormat::Toml);
     let err = r.expect_err("null should fail");
-    let msg = err.short();
+    let msg = err.short(Lang::Zh);
     // 子路径必须可见,而非空 key
     assert!(
         msg.contains("a.b.c") && msg.contains("b") && msg.contains("c"),
@@ -2190,7 +2191,7 @@ fn write_output_with_format_toml_rejects_mixed_object_scalar_in_array() {
     );
     let r = write_output(&path, &schema, &state, true, OutputFormat::Toml);
     let err = r.expect_err("mixed should fail");
-    let msg = err.short();
+    let msg = err.short(Lang::Zh);
     assert!(
         msg.contains("defaults"),
         "错误应包含 schema leaf key: {msg}"

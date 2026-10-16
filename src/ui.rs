@@ -4,6 +4,7 @@ use egui::{
 };
 use serde_json::Value;
 
+use crate::i18n::{Lang, t, t_fmt};
 use crate::schema::{
     AlignKind, ConfigGroup, ConfigItem, ConfigType, ItemResolvedStyle, WidthStrategy,
     format_color_hex, parse_color, parse_color_rgba, resolve_group_style,
@@ -80,14 +81,31 @@ pub fn render_item(
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
     view: Option<&crate::schema::ItemResolvedView>,
+    lang: Lang,
 ) {
     if item.disabled {
         ui.scope(|ui| {
             ui.disable();
-            render_item_enabled(ui, state, undo_stack, item, label_color_fallback, view);
+            render_item_enabled(
+                ui,
+                state,
+                undo_stack,
+                item,
+                label_color_fallback,
+                view,
+                lang,
+            );
         });
     } else {
-        render_item_enabled(ui, state, undo_stack, item, label_color_fallback, view);
+        render_item_enabled(
+            ui,
+            state,
+            undo_stack,
+            item,
+            label_color_fallback,
+            view,
+            lang,
+        );
     }
 }
 
@@ -98,6 +116,7 @@ fn render_item_enabled(
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
     view: Option<&crate::schema::ItemResolvedView>,
+    lang: Lang,
 ) {
     let visible = item.is_visible(state);
     if item.show_when.is_none() {
@@ -106,7 +125,15 @@ fn render_item_enabled(
         // 每帧每项省掉一次 id 推导 + 一次 animation_manager 查表 —— 大 schema
         // 下这是每帧上千次的固定开销。
         if visible {
-            render_item_row(ui, state, undo_stack, item, label_color_fallback, view);
+            render_item_row(
+                ui,
+                state,
+                undo_stack,
+                item,
+                label_color_fallback,
+                view,
+                lang,
+            );
         }
         return;
     }
@@ -135,7 +162,15 @@ fn render_item_enabled(
     // 显示**时缓存必然是空的(它此前一直是 t = 0,从没画过),于是整个淡入过程都落进
     // "没有缓存"的兜底分支,高度从头到尾都是满的 —— 动画等于没有。实测就是这么错的。
     if t >= 1.0 {
-        let h = render_item_row(ui, state, undo_stack, item, label_color_fallback, view);
+        let h = render_item_row(
+            ui,
+            state,
+            undo_stack,
+            item,
+            label_color_fallback,
+            view,
+            lang,
+        );
         ui.ctx().data_mut(|d| d.insert_temp(height_id, h));
         return;
     }
@@ -162,6 +197,7 @@ fn render_item_enabled(
             item,
             label_color_fallback,
             view,
+            lang,
         );
         ui.ctx().data_mut(|d| d.insert_temp(height_id, h));
         return;
@@ -192,6 +228,7 @@ fn render_item_enabled(
         item,
         label_color_fallback,
         view,
+        lang,
     );
     // 过场中内容自己也可能变高变矮(比如它内部还有别的 show_when),顺手更新缓存,
     // 免得下一次过场用的还是旧高度。
@@ -213,6 +250,7 @@ fn render_item_row(
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
     view: Option<&crate::schema::ItemResolvedView>,
+    lang: Lang,
 ) -> f32 {
     // view: 由 SchemaSession 提供的预解析结果(preset 合并 + 所有 *_kind() + parse_color),
     // 跳过每帧每项的字符串解析与颜色解析.None 时按 item 实时计算,保持向后兼容.
@@ -297,7 +335,7 @@ fn render_item_row(
                             if accent_pos == AccentPosition::Left {
                                 render_accent_bar(ui, accent_color, accent_width, false);
                             }
-                            render_item_body(ui, state, undo, item, label_color_fallback, v);
+                            render_item_body(ui, state, undo, item, label_color_fallback, v, lang);
                             if accent_pos == AccentPosition::Right {
                                 render_accent_bar(ui, accent_color, accent_width, false);
                             }
@@ -309,7 +347,15 @@ fn render_item_row(
                                 render_accent_bar(ui, accent_color, accent_width, true);
                             }
                             ui.horizontal(|ui| {
-                                render_item_body(ui, state, undo, item, label_color_fallback, v);
+                                render_item_body(
+                                    ui,
+                                    state,
+                                    undo,
+                                    item,
+                                    label_color_fallback,
+                                    v,
+                                    lang,
+                                );
                             });
                             if accent_pos == AccentPosition::Bottom {
                                 render_accent_bar(ui, accent_color, accent_width, true);
@@ -378,8 +424,8 @@ fn render_item_row(
                 );
             }
             // 控件下方 description(若设置).放 frame 内让背景色覆盖到 description 行.
-            render_description(ui, item);
-            render_pattern_error(ui, item, state);
+            render_description(ui, item, lang);
+            render_pattern_error(ui, item, state, lang);
         });
     }
 
@@ -512,6 +558,7 @@ fn render_item_body(
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
     v: &crate::schema::ItemResolvedView,
+    lang: Lang,
 ) {
     let actions_align_left = matches!(v.actions_align, crate::schema::ActionAlignKind::Left);
 
@@ -537,42 +584,117 @@ fn render_item_body(
         trailing_actions_width(ui, item).min((avail - MIN_FLEXIBLE_WIDTH).max(0.0))
     };
 
-    let render_control = |ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack| match item
-        .r#type
-    {
-        ConfigType::Boolean => {
-            render_bool(ui, state, undo_stack, item, label_color_fallback, Some(v))
-        }
-        ConfigType::StringEnum => {
-            render_enum(ui, state, undo_stack, item, label_color_fallback, Some(v))
-        }
-        ConfigType::Number => {
-            render_number(ui, state, undo_stack, item, label_color_fallback, Some(v))
-        }
-        ConfigType::Integer => {
-            render_integer(ui, state, undo_stack, item, label_color_fallback, Some(v))
-        }
-        ConfigType::String => {
-            render_string(ui, state, undo_stack, item, label_color_fallback, Some(v))
-        }
-        ConfigType::Color => {
-            render_color(ui, state, undo_stack, item, label_color_fallback, Some(v))
-        }
-        ConfigType::Path => render_path(ui, state, undo_stack, item, label_color_fallback, Some(v)),
-        ConfigType::MultiEnum => {
-            render_multi_enum(ui, state, undo_stack, item, label_color_fallback, Some(v))
-        }
-        ConfigType::StringList => {
-            render_string_list(ui, state, undo_stack, item, label_color_fallback, Some(v))
-        }
-        ConfigType::KeyValue => {
-            render_key_value(ui, state, undo_stack, item, label_color_fallback, Some(v))
-        }
-        ConfigType::Combo => {
-            render_combo(ui, state, undo_stack, item, label_color_fallback, Some(v))
-        }
-        ConfigType::Date => render_date(ui, state, undo_stack, item, label_color_fallback, Some(v)),
-    };
+    let render_control =
+        |ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack| match item.r#type {
+            ConfigType::Boolean => render_bool(
+                ui,
+                state,
+                undo_stack,
+                item,
+                label_color_fallback,
+                Some(v),
+                lang,
+            ),
+            ConfigType::StringEnum => render_enum(
+                ui,
+                state,
+                undo_stack,
+                item,
+                label_color_fallback,
+                Some(v),
+                lang,
+            ),
+            ConfigType::Number => render_number(
+                ui,
+                state,
+                undo_stack,
+                item,
+                label_color_fallback,
+                Some(v),
+                lang,
+            ),
+            ConfigType::Integer => render_integer(
+                ui,
+                state,
+                undo_stack,
+                item,
+                label_color_fallback,
+                Some(v),
+                lang,
+            ),
+            ConfigType::String => render_string(
+                ui,
+                state,
+                undo_stack,
+                item,
+                label_color_fallback,
+                Some(v),
+                lang,
+            ),
+            ConfigType::Color => render_color(
+                ui,
+                state,
+                undo_stack,
+                item,
+                label_color_fallback,
+                Some(v),
+                lang,
+            ),
+            ConfigType::Path => render_path(
+                ui,
+                state,
+                undo_stack,
+                item,
+                label_color_fallback,
+                Some(v),
+                lang,
+            ),
+            ConfigType::MultiEnum => render_multi_enum(
+                ui,
+                state,
+                undo_stack,
+                item,
+                label_color_fallback,
+                Some(v),
+                lang,
+            ),
+            ConfigType::StringList => render_string_list(
+                ui,
+                state,
+                undo_stack,
+                item,
+                label_color_fallback,
+                Some(v),
+                lang,
+            ),
+            ConfigType::KeyValue => render_key_value(
+                ui,
+                state,
+                undo_stack,
+                item,
+                label_color_fallback,
+                Some(v),
+                lang,
+            ),
+            ConfigType::Combo => render_combo(
+                ui,
+                state,
+                undo_stack,
+                item,
+                label_color_fallback,
+                Some(v),
+                lang,
+            ),
+            ConfigType::Date => render_date(
+                ui,
+                state,
+                undo_stack,
+                item,
+                label_color_fallback,
+                Some(v),
+                lang,
+            ),
+        };
 
     if reserved <= 0.0 {
         render_control(ui, state, undo_stack);
@@ -684,6 +806,7 @@ pub fn render_group(
     label_color_fallback: Option<egui::Color32>,
     view: Option<&crate::schema::ItemResolvedView>,
     force_open: Option<bool>,
+    lang: Lang,
 ) {
     // 可见性短路:hidden / show_when 不满足时整组跳过,
     // 与 ConfigItem::is_visible -> render_item 的语义对称.
@@ -755,6 +878,7 @@ pub fn render_group(
                             accent_color,
                             accent_width,
                             label_color_fallback,
+                            lang,
                         );
                     }
                 });
@@ -786,6 +910,7 @@ pub fn render_group(
                     accent_color,
                     accent_width,
                     label_color_fallback,
+                    lang,
                 );
             }
         }
@@ -813,6 +938,7 @@ fn render_group_items(
     _accent_color: Option<egui::Color32>,
     _accent_width: f32,
     label_color_fallback: Option<egui::Color32>,
+    lang: Lang,
 ) {
     for item in &group.items {
         if item.hidden {
@@ -820,7 +946,15 @@ fn render_group_items(
         }
         let view = item_views.get(&item.key);
         // disabled 由 render_item 自己处理(顶层字段与 group 内字段共用同一条路径).
-        render_item(ui, state, undo_stack, item, label_color_fallback, view);
+        render_item(
+            ui,
+            state,
+            undo_stack,
+            item,
+            label_color_fallback,
+            view,
+            lang,
+        );
         // ROUND-4 PERF-4:上提 divider_kind 判断,免一次 fn call + matches!.
         //   大多数 item 没配 divider(None),短路后连 render_post_divider 函数
         //   都不会进入.
@@ -1142,6 +1276,7 @@ fn labelled_with_key(
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
     view: Option<&crate::schema::ItemResolvedView>,
+    lang: Lang,
 ) -> egui::Id {
     let label_color = item.label_color(label_color_fallback);
     let explicit_size_for_text = |s: Option<f32>| -> Option<f32> { s.filter(|&v| v > 0.0) };
@@ -1256,14 +1391,15 @@ fn labelled_with_key(
     }
 
     let tip = match (item.tooltip_text(), modified) {
-        (Some(t), true) => Some(format!("{t}\n(已修改:右键可重置为默认)")),
-        (Some(t), false) => Some(t),
-        (None, true) => Some("已修改:右键可重置为默认".to_string()),
+        // 绑定名不叫 `t`:那会遮住查表函数 `t`,于是这一支里想拼提示语就调不到了.
+        (Some(text), true) => Some(format!("{text}\n({})", t(lang, "form.modified_hint"))),
+        (Some(text), false) => Some(text),
+        (None, true) => Some(t(lang, "form.modified_hint").to_string()),
         (None, false) => None,
     };
     // 先记下 id:`on_hover_text` / `on_disabled_hover_text` 都消费 `label_response`.
     let label_id = label_response.id;
-    if let Some(locked) = item.disabled_hover_text() {
+    if let Some(locked) = item.disabled_hover_text(lang) {
         // 锁定说明**顶掉**常规 tooltip,不是并列追加:两条 tooltip 同时挂在一个
         // 控件上会同时显示,叠成两团.灰掉的字段最需要解释的是「为什么改不了」,
         // 所以这一条优先.
@@ -1426,7 +1562,7 @@ fn render_format_hint(
 ///
 /// 若将来要做保存前拦截,正确做法是加一个显式的策略字段(如
 /// `pattern_enforcement = "warn" | "block"`),而不是在这里静默改语义.
-fn render_pattern_error(ui: &mut Ui, item: &ConfigItem, state: &AppState) {
+fn render_pattern_error(ui: &mut Ui, item: &ConfigItem, state: &AppState, lang: Lang) {
     let Some(pattern) = item
         .pattern
         .as_deref()
@@ -1438,7 +1574,7 @@ fn render_pattern_error(ui: &mut Ui, item: &ConfigItem, state: &AppState) {
     let Some(value) = state.get(&item.key).and_then(|v| v.as_str()) else {
         return;
     };
-    let Some(msg) = crate::schema::pattern_match_error(pattern, value) else {
+    let Some(msg) = crate::schema::pattern_match_error(pattern, value, lang) else {
         return;
     };
     ui.add_space(2.0);
@@ -1449,8 +1585,8 @@ fn render_pattern_error(ui: &mut Ui, item: &ConfigItem, state: &AppState) {
     );
 }
 
-fn render_description(ui: &mut Ui, item: &ConfigItem) {
-    let Some(hint) = item.full_hint() else {
+fn render_description(ui: &mut Ui, item: &ConfigItem, lang: Lang) {
+    let Some(hint) = item.full_hint(lang) else {
         return;
     };
     ui.add_space(2.0);
@@ -1607,6 +1743,7 @@ fn attach_widget_relations(
     state: &mut AppState,
     undo_stack: &mut UndoStack,
     item: &ConfigItem,
+    lang: Lang,
 ) {
     // `labelled_by` 消费 self,这里只要那个副作用(写在 `resp.id` 这个 widget 上),
     // 所以 clone 一份;accesskit 没开时它是空操作.
@@ -1617,7 +1754,7 @@ fn attach_widget_relations(
     // 独立 salt 保证右键菜单和下拉列表可同时正确管理开关状态.
     let menu_id = resp.id.with("__configen_reset_menu");
     egui::Popup::context_menu(resp).id(menu_id).show(|ui| {
-        if ui.button("重置为默认").clicked() {
+        if ui.button(t(lang, "form.reset_to_default")).clicked() {
             // 必须走 resolve_value_for_label,否则 option_values 场景下会写入
             // label 字符串而非 mapped value,落盘类型与 schema 声明不一致.
             let label = item.default.as_str().unwrap_or("");
@@ -1689,6 +1826,7 @@ fn render_bool(
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
     view: Option<&crate::schema::ItemResolvedView>,
+    lang: Lang,
 ) {
     let mut b = state
         .get(&item.key)
@@ -1696,7 +1834,7 @@ fn render_bool(
         .unwrap_or(false);
     // label 在左,控件在右,与其他类型保持一致
     // (Checkbox widget 自带的 label 画在勾选框右侧,破坏布局对齐)
-    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view);
+    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view, lang);
     let widget = view
         .map(|v| v.bool_widget)
         .unwrap_or_else(|| item.bool_widget_kind());
@@ -1707,7 +1845,7 @@ fn render_bool(
     if resp.changed() {
         state.set_with_undo(undo_stack, &item.key, Value::Bool(b));
     }
-    attach_widget_relations(&resp, label_id, state, undo_stack, item);
+    attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
 }
 
 fn render_enum(
@@ -1717,6 +1855,7 @@ fn render_enum(
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
     view: Option<&crate::schema::ItemResolvedView>,
+    lang: Lang,
 ) {
     let options = item.options.clone().unwrap_or_default();
     // 反查路径:有 option_values → 从存储的 value 反查对应 label;
@@ -1737,7 +1876,7 @@ fn render_enum(
     };
     let mut cur = prev.clone();
 
-    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view);
+    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view, lang);
 
     let style = view
         .map(|v| v.choices_style)
@@ -1761,7 +1900,7 @@ fn render_enum(
             if cur != prev {
                 state.set_with_undo(undo_stack, &item.key, item.resolve_value_for_label(&cur));
             }
-            attach_widget_relations(&resp.response, label_id, state, undo_stack, item);
+            attach_widget_relations(&resp.response, label_id, state, undo_stack, item, lang);
         }
         crate::schema::ChoicesStyle::Radio => {
             // Radio 按钮组:水平排列,适合 <= 4 选项
@@ -1776,7 +1915,7 @@ fn render_enum(
             if cur != prev {
                 state.set_with_undo(undo_stack, &item.key, item.resolve_value_for_label(&cur));
             }
-            attach_widget_relations(&resp.response, label_id, state, undo_stack, item);
+            attach_widget_relations(&resp.response, label_id, state, undo_stack, item, lang);
         }
         crate::schema::ChoicesStyle::Segmented => {
             // 分段按钮:SelectableLabel 水平排列
@@ -1790,7 +1929,7 @@ fn render_enum(
             if cur != prev {
                 state.set_with_undo(undo_stack, &item.key, item.resolve_value_for_label(&cur));
             }
-            attach_widget_relations(&resp.response, label_id, state, undo_stack, item);
+            attach_widget_relations(&resp.response, label_id, state, undo_stack, item, lang);
         }
     }
 }
@@ -1802,10 +1941,11 @@ fn render_number(
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
     view: Option<&crate::schema::ItemResolvedView>,
+    lang: Lang,
 ) {
     let prev = state.get(&item.key).and_then(Value::as_f64).unwrap_or(0.0);
     let mut f = prev;
-    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view);
+    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view, lang);
     use crate::schema::NumberWidget;
     let widget = view
         .map(|v| v.number_widget)
@@ -1826,19 +1966,19 @@ fn render_number(
             if resp.changed() {
                 state.set_with_undo(undo_stack, &item.key, serde_json::json!(f));
             }
-            attach_widget_relations(&resp, label_id, state, undo_stack, item);
+            attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
         }
         NumberWidget::Slider => {
             let resp = render_slider_widget(ui, &mut f, item);
             if resp.changed() {
                 state.set_with_undo(undo_stack, &item.key, serde_json::json!(f));
             }
-            attach_widget_relations(&resp, label_id, state, undo_stack, item);
+            attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
         }
         NumberWidget::Stepper => {
             let (resp, changed) = render_stepper_widget(ui, &mut f, item);
             commit_stepper_value(state, undo_stack, item, f, false, changed);
-            attach_widget_relations(&resp, label_id, state, undo_stack, item);
+            attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
         }
     }
     // format hint:在控件旁显示格式化后的值(如 "5.0 MB").无值时跳过.
@@ -1853,10 +1993,11 @@ fn render_integer(
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
     view: Option<&crate::schema::ItemResolvedView>,
+    lang: Lang,
 ) {
     let prev = state.get(&item.key).and_then(Value::as_i64).unwrap_or(0);
     let mut i = prev;
-    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view);
+    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view, lang);
     use crate::schema::NumberWidget;
     let widget = view
         .map(|v| v.number_widget)
@@ -1876,7 +2017,7 @@ fn render_integer(
             if resp.changed() {
                 state.set_with_undo(undo_stack, &item.key, serde_json::json!(i));
             }
-            attach_widget_relations(&resp, label_id, state, undo_stack, item);
+            attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
         }
         NumberWidget::Slider => {
             // 直接传 &mut i64:egui 会走整数路径,显示 `8` 而不是 `8.0`.
@@ -1884,14 +2025,14 @@ fn render_integer(
             if resp.changed() {
                 state.set_with_undo(undo_stack, &item.key, serde_json::json!(i));
             }
-            attach_widget_relations(&resp, label_id, state, undo_stack, item);
+            attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
         }
         NumberWidget::Stepper => {
             let mut f = i as f64;
             let (resp, changed) = render_stepper_widget(ui, &mut f, item);
             let new_i = f as i64;
             commit_stepper_value(state, undo_stack, item, f, true, changed);
-            attach_widget_relations(&resp, label_id, state, undo_stack, item);
+            attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
             i = new_i;
         }
     }
@@ -1906,6 +2047,7 @@ fn render_string(
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
     view: Option<&crate::schema::ItemResolvedView>,
+    lang: Lang,
 ) {
     let mut s = state
         .get(&item.key)
@@ -1913,7 +2055,7 @@ fn render_string(
         .unwrap_or("")
         .to_string();
     let prev = s.clone();
-    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view);
+    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view, lang);
     // 左侧 label 已说明字段含义,因此 TextEdit 不重复显示 placeholder.
     // text_width:
     //   - None(缺省)→ f32::INFINITY(占满行内剩余空间,响应式跟随窗口宽度).
@@ -1946,7 +2088,7 @@ fn render_string(
         }
         ui.add(apply_monospace(te, item))
     } else if masked {
-        render_masked_singleline(ui, &mut s, item, desired_width, hint_text)
+        render_masked_singleline(ui, &mut s, item, desired_width, hint_text, lang)
     } else {
         let mut te = TextEdit::singleline(&mut s).desired_width(desired_width);
         if let Some(h) = hint_text {
@@ -1957,7 +2099,7 @@ fn render_string(
     if s != prev {
         state.set_with_undo(undo_stack, &item.key, Value::String(s));
     }
-    attach_widget_relations(&resp, label_id, state, undo_stack, item);
+    attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
 }
 
 /// 掩码单行输入:密码框 + 右侧「显示 / 隐藏」切换.
@@ -1970,6 +2112,7 @@ fn render_masked_singleline(
     item: &ConfigItem,
     desired_width: f32,
     hint_text: Option<String>,
+    lang: Lang,
 ) -> Response {
     let reveal_id = egui::Id::new(("configen_secret_reveal", item.key.as_str()));
     let revealed = ui.data(|d| d.get_temp::<bool>(reveal_id).unwrap_or(false));
@@ -1983,7 +2126,11 @@ fn render_masked_singleline(
         }
         let text_resp = ui.add(te);
 
-        let label = if revealed { "隐藏" } else { "显示" };
+        let label = if revealed {
+            t(lang, "form.secret.hide")
+        } else {
+            t(lang, "form.secret.reveal")
+        };
         let btn = egui::Button::new(label);
         if ui
             .add_sized([REVEAL_BUTTON_WIDTH, ui.spacing().interact_size.y], btn)
@@ -2019,6 +2166,7 @@ fn render_color(
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
     view: Option<&crate::schema::ItemResolvedView>,
+    lang: Lang,
 ) {
     let alpha = item.color_alpha_enabled();
     let stored = state
@@ -2034,7 +2182,7 @@ fn render_color(
     }
     let before = rgba;
 
-    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view);
+    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view, lang);
 
     // 文本缓冲放 egui 临时内存:用户敲 `#4A9` 这种半截 hex 时解析必然失败,
     // 若每帧都从 state 重算,输入框会被重置回旧值,一个字都敲不进去.
@@ -2068,7 +2216,7 @@ fn render_color(
             }
             resp
         };
-        attach_widget_relations(&swatch_resp, label_id, state, undo_stack, item);
+        attach_widget_relations(&swatch_resp, label_id, state, undo_stack, item, lang);
 
         // 8 位 hex 才需要 ~88px;关掉 alpha 时 6 位就够,窄一点不挤走后面的 actions 按钮.
         let desired_width = item.text_width.unwrap_or(if alpha { 88.0 } else { 68.0 });
@@ -2082,7 +2230,7 @@ fn render_color(
         if !text_resp.has_focus() {
             buf = format_color_hex(rgba, alpha);
         }
-        attach_widget_relations(&text_resp, label_id, state, undo_stack, item);
+        attach_widget_relations(&text_resp, label_id, state, undo_stack, item, lang);
     });
 
     ui.data_mut(|d| d.insert_temp(buf_id, buf));
@@ -2107,6 +2255,7 @@ fn render_path(
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
     view: Option<&crate::schema::ItemResolvedView>,
+    lang: Lang,
 ) {
     let mut s = state
         .get(&item.key)
@@ -2114,7 +2263,7 @@ fn render_path(
         .unwrap_or("")
         .to_string();
     let prev = s.clone();
-    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view);
+    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view, lang);
 
     let kind = item.path_kind_value();
     let hint_text = item.placeholder.as_deref().map(str::to_string);
@@ -2143,7 +2292,7 @@ fn render_path(
             }
             let text_resp = ui.add(te);
             // 定宽按钮:各行按钮左右边界对齐,也省掉一次字体测量去猜宽度.
-            let btn = egui::Button::new(kind.button_label());
+            let btn = egui::Button::new(kind.button_label(lang));
             if ui
                 .add_sized([btn_w, ui.spacing().interact_size.y], btn)
                 .clicked()
@@ -2157,7 +2306,7 @@ fn render_path(
     if s != prev {
         state.set_with_undo(undo_stack, &item.key, Value::String(s));
     }
-    attach_widget_relations(&resp, label_id, state, undo_stack, item);
+    attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
 }
 
 /// 「选择文件…」/「选择目录…」按钮的固定宽度(像素).
@@ -2206,6 +2355,7 @@ fn render_multi_enum(
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
     view: Option<&crate::schema::ItemResolvedView>,
+    lang: Lang,
 ) {
     let options = item.options.clone().unwrap_or_default();
     let mut chosen: std::collections::HashSet<String> = state
@@ -2219,7 +2369,7 @@ fn render_multi_enum(
         .unwrap_or_default();
     let before = chosen.clone();
 
-    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view);
+    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view, lang);
 
     let style = view
         .map(|v| v.choices_style)
@@ -2265,7 +2415,7 @@ fn render_multi_enum(
             .collect();
         state.set_with_undo(undo_stack, &item.key, Value::Array(ordered));
     }
-    attach_widget_relations(&resp, label_id, state, undo_stack, item);
+    attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
 }
 
 /// `type: "string_list"` 的渲染:一行一个条目,行尾「删除」,底部「添加一项」.
@@ -2283,6 +2433,7 @@ fn render_string_list(
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
     view: Option<&crate::schema::ItemResolvedView>,
+    lang: Lang,
 ) {
     let mut rows: Vec<String> = state
         .get(&item.key)
@@ -2295,7 +2446,7 @@ fn render_string_list(
         .unwrap_or_default();
     let before = rows.clone();
 
-    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view);
+    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view, lang);
 
     let hint_text = item.placeholder.as_deref().map(str::to_string);
     // 列表本身声明了 path_kind → 每一行都是路径,行尾长出「选择…」按钮.
@@ -2337,7 +2488,7 @@ fn render_string_list(
                             }
                             let text_resp = ui.add(apply_monospace(te, item));
                             if browse {
-                                let btn = egui::Button::new(kind.button_label());
+                                let btn = egui::Button::new(kind.button_label(lang));
                                 if ui
                                     .add_sized(
                                         [BROWSE_BUTTON_WIDTH, ui.spacing().interact_size.y],
@@ -2372,7 +2523,7 @@ fn render_string_list(
                             {
                                 move_row = Some((i, 1));
                             }
-                            let btn = egui::Button::new("删除");
+                            let btn = egui::Button::new(t(lang, "form.remove"));
                             if ui
                                 .add_sized([REMOVE_BUTTON_WIDTH, ui.spacing().interact_size.y], btn)
                                 .clicked()
@@ -2386,7 +2537,7 @@ fn render_string_list(
                     .inner;
                 last = Some(r);
             }
-            if ui.button("+ 添加一项").clicked() {
+            if ui.button(t(lang, "form.add_row")).clicked() {
                 add_row = true;
             }
             last
@@ -2414,7 +2565,7 @@ fn render_string_list(
     }
     // 右键菜单挂在最后一行上 —— 每行都挂会让它们抢同一个 popup id.
     if let Some(r) = resp {
-        attach_widget_relations(&r, label_id, state, undo_stack, item);
+        attach_widget_relations(&r, label_id, state, undo_stack, item, lang);
     }
 }
 
@@ -2436,6 +2587,7 @@ fn render_combo(
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
     view: Option<&crate::schema::ItemResolvedView>,
+    lang: Lang,
 ) {
     let mut s = state
         .get(&item.key)
@@ -2443,7 +2595,7 @@ fn render_combo(
         .unwrap_or("")
         .to_string();
     let prev = s.clone();
-    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view);
+    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view, lang);
 
     let options = item.options.clone().unwrap_or_default();
     let hint_text = item.placeholder.as_deref().map(str::to_string);
@@ -2470,7 +2622,7 @@ fn render_combo(
 
             if !options.is_empty() {
                 // 用带选中标记的下拉:让用户一眼看出当前值是不是某个候选.
-                ui.menu_button("候选", |ui| {
+                ui.menu_button(t(lang, "form.combo.candidates"), |ui| {
                     ui.set_min_width(160.0);
                     for opt in &options {
                         let picked = *opt == s;
@@ -2488,7 +2640,7 @@ fn render_combo(
     if s != prev {
         state.set_with_undo(undo_stack, &item.key, Value::String(s));
     }
-    attach_widget_relations(&resp, label_id, state, undo_stack, item);
+    attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
 }
 
 /// 「候选」下拉按钮的固定宽度(像素).
@@ -2509,13 +2661,14 @@ fn render_date(
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
     view: Option<&crate::schema::ItemResolvedView>,
+    lang: Lang,
 ) {
     let stored = state
         .get(&item.key)
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view);
+    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view, lang);
 
     let resp = ui
         .horizontal(|ui| {
@@ -2557,7 +2710,7 @@ fn render_date(
             resp
         })
         .inner;
-    attach_widget_relations(&resp, label_id, state, undo_stack, item);
+    attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
 }
 
 /// 今天(系统时区).
@@ -2594,6 +2747,7 @@ fn render_key_value(
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
     view: Option<&crate::schema::ItemResolvedView>,
+    lang: Lang,
 ) {
     // 只摊行、不先 clone 整个 `Value`:200 行时那一份 Value 就是 400 次 String 分配,
     // 而这里每帧本来就要摊一次行.
@@ -2629,7 +2783,7 @@ fn render_key_value(
     // key_value 是"一行两个输入框 + 三个按钮"的行编辑器,没有**一个**主控件可挂,
     // 这一路也一直没有「重置为默认」右键菜单(与模块头那句"每个控件都支持"不符,
     // 属于既有状态,不在这次改动里动).所以字段名的无障碍关联在这里缺席.
-    let _label_id = labelled_with_key(ui, state, item, label_color_fallback, view);
+    let _label_id = labelled_with_key(ui, state, item, label_color_fallback, view, lang);
 
     let placeholder = item.placeholder.as_deref().map(str::to_string);
     let mut remove_at: Option<usize> = None;
@@ -2662,7 +2816,11 @@ fn render_key_value(
                     let key_w = item.text_width.unwrap_or(rest * KEY_SHARE);
                     let val_w = (rest - key_w).max(60.0);
 
-                    ui.add(TextEdit::singleline(k).desired_width(key_w).hint_text("键"));
+                    ui.add(
+                        TextEdit::singleline(k)
+                            .desired_width(key_w)
+                            .hint_text(t(lang, "form.kv.key")),
+                    );
                     // 用 add_sized 把「=」的宽度钉死:label 的自然宽度随字体变化,
                     // 不钉死就没法和上面扣掉的 EQ_WIDTH 对齐.
                     ui.add_sized([EQ_WIDTH, h], egui::Label::new("="));
@@ -2695,14 +2853,14 @@ fn render_key_value(
                         move_row = Some((i, 1));
                     }
 
-                    let btn = egui::Button::new("删除");
+                    let btn = egui::Button::new(t(lang, "form.remove"));
                     if ui.add_sized([REMOVE_BUTTON_WIDTH, h], btn).clicked() {
                         remove_at = Some(i);
                     }
                 });
             });
         }
-        if ui.button("+ 添加一项").clicked() {
+        if ui.button(t(lang, "form.add_row")).clicked() {
             add_row = true;
         }
     });
@@ -2724,7 +2882,7 @@ fn render_key_value(
 
     // 只有整批合法才提交.不合法时留在缓冲里,并告诉用户哪里不对 ——
     // 强行提交会让中间态覆盖掉别的行.
-    match key_value_problem(&edit.rows) {
+    match key_value_problem(&edit.rows, lang) {
         None => {
             // 比**行**而不是比对象:见上面 `stored_rows` 那段 —— 对象相等不看顺序,
             // 只按顺序换一下就提交不了.
@@ -2772,14 +2930,18 @@ fn object_from_rows(rows: &[(String, String)]) -> Value {
 }
 
 /// 整批行是否可提交.`Some(说明)` 表示不可提交,并给出面向用户的原因.
-fn key_value_problem(rows: &[(String, String)]) -> Option<String> {
+fn key_value_problem(rows: &[(String, String)], lang: Lang) -> Option<String> {
     if rows.iter().any(|(k, _)| k.trim().is_empty()) {
-        return Some("键不能为空".to_string());
+        return Some(t(lang, "form.kv.key_empty").to_string());
     }
     let mut seen = std::collections::HashSet::new();
     for (k, _) in rows {
         if !seen.insert(k) {
-            return Some(format!("键 {k:?} 重复了"));
+            return Some(t_fmt(
+                lang,
+                "form.kv.key_duplicate",
+                &[("key", &format!("{k:?}"))],
+            ));
         }
     }
     None
@@ -2798,6 +2960,7 @@ fn push_path_pick(ui: &Ui, item_key: &str, row: Option<usize>) {
 #[cfg(test)]
 mod key_value_tests {
     use super::{key_value_problem, object_from_rows, rows_from_object};
+    use crate::i18n::Lang;
     use serde_json::json;
 
     #[test]
@@ -2831,20 +2994,26 @@ mod key_value_tests {
     #[test]
     fn empty_key_blocks_commit() {
         assert_eq!(
-            key_value_problem(&[("a".into(), "1".into()), (String::new(), "2".into())]),
+            key_value_problem(
+                &[("a".into(), "1".into()), (String::new(), "2".into())],
+                Lang::Zh
+            ),
             Some("键不能为空".to_string())
         );
         // 只有空白的键同样不算数.
-        assert!(key_value_problem(&[("  ".into(), "1".into())]).is_some());
+        assert!(key_value_problem(&[("  ".into(), "1".into())], Lang::Zh).is_some());
     }
 
     #[test]
     fn duplicate_key_blocks_commit_and_names_the_offender() {
-        let msg = key_value_problem(&[
-            ("a".into(), "1".into()),
-            ("b".into(), "2".into()),
-            ("a".into(), "3".into()),
-        ])
+        let msg = key_value_problem(
+            &[
+                ("a".into(), "1".into()),
+                ("b".into(), "2".into()),
+                ("a".into(), "3".into()),
+            ],
+            Lang::Zh,
+        )
         .expect("重复键必须被拦下");
         assert!(msg.contains("\"a\""), "提示要点出是哪个键重复:{msg}");
     }
@@ -2852,14 +3021,17 @@ mod key_value_tests {
     #[test]
     fn empty_list_is_committable() {
         // 全删光是合法状态,对应空对象 —— 不能把"空"当成"没配".
-        assert_eq!(key_value_problem(&[]), None);
+        assert_eq!(key_value_problem(&[], Lang::Zh), None);
         assert_eq!(object_from_rows(&[]), json!({}));
     }
 
     #[test]
     fn empty_value_is_committable() {
         // 值可以先留空(用户先写键再写值),只有键有非空/唯一约束.
-        assert_eq!(key_value_problem(&[("a".into(), String::new())]), None);
+        assert_eq!(
+            key_value_problem(&[("a".into(), String::new())], Lang::Zh),
+            None
+        );
     }
 }
 

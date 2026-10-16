@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::i18n::{Lang, t, t_fmt};
 use crate::info;
 use crate::state::{AppState, UndoStack};
 
@@ -101,6 +102,7 @@ impl SchemaSession {
     pub fn from_manifest_entry(
         entry: &ManifestEntry,
         base_dir: Option<&std::path::Path>,
+        lang: Lang,
     ) -> (Self, Option<SchemaLoadWarning>) {
         // 路径解析走 `ManifestEntry` 上那一份:侧边栏显示 / 双击复制用的是同一个
         // 出口,而它俩给不出两个答案(否则用户复制到的和程序读到的不是同一个文件).
@@ -141,7 +143,7 @@ impl SchemaSession {
         session.schema_load_warning = warn.clone();
         // 加载期的那份 raw 在 `load_schema_for` 里就丢掉了(它返回的是解析好的
         // `ConfigSchema`),所以这里按 source 重读一次 —— 页缓存命中,代价在 lint 本身.
-        session.refresh_lint_from_source();
+        session.refresh_lint_from_source(lang);
         // schema 已就位 → 派发 `trigger = "load"` 的 action。放在自动 flush 之前:
         // 初始化类动作(建目录 / 同步文件)应当先跑,免得 debounce 后的首次写盘
         // 落在尚未准备好的目标上。
@@ -334,7 +336,7 @@ impl SchemaSession {
     }
 
     /// 立即写盘。返回 `DoWriteOutcome` 显式区分 NoPath / Wrote / Failed 三种结果。
-    pub fn do_write(&mut self) -> DoWriteOutcome {
+    pub fn do_write(&mut self, lang: crate::i18n::Lang) -> DoWriteOutcome {
         // 没有 output_path 时清 dirty:之前 mark_dirty 把它置位,现在无目标可写,
         // 与"写成功"语义不同,但 UI 不再显示"未保存"标记。
         let Some((path, create_parents, format)) = self.write_context() else {
@@ -367,15 +369,15 @@ impl SchemaSession {
                 DoWriteOutcome::Wrote(SystemTime::now())
             }
             Err(e) => {
-                self.last_save_error = Some(format!("{e}"));
-                DoWriteOutcome::Failed(anyhow::anyhow!(e.short()))
+                self.last_save_error = Some(e.short(lang));
+                DoWriteOutcome::Failed(anyhow::anyhow!(e.short(lang)))
             }
         }
     }
 
-    pub fn force_flush_now(&mut self) {
+    pub fn force_flush_now(&mut self, lang: crate::i18n::Lang) {
         self.last_write = Instant::now() - self.write_debounce();
-        self.do_write();
+        self.do_write(lang);
     }
 
     /// 写盘三件套:output 路径 / 是否创建父目录 / 输出格式。
@@ -409,7 +411,7 @@ impl SchemaSession {
     /// 之前这里只做了 `retain_for_schema` / `schema_mtime` / `mark_dirty`,而下面
     /// `refresh_views` 的文档恰好反着写「正常路径走 `reload_schema_from_disk` …… 都不需要
     /// 显式调用」—— 文档替漏掉的分支背了书,所以一直没人发现.
-    pub fn reload_schema_from_disk(&mut self) -> Result<(), String> {
+    pub fn reload_schema_from_disk(&mut self, lang: Lang) -> Result<(), String> {
         let path = match &self.source {
             SchemaSource::File(p) => p.clone(),
             SchemaSource::Builtin => return Err("内置 schema 不能重载".into()),
@@ -423,7 +425,7 @@ impl SchemaSession {
         // 与 `schema` 同时换代.raw 就在手里,lint 直接吃它,不必再读一次盘.
         // 这条路径是手点的(File → 重载 schema),同步跑没问题 —— 它今天本来就
         // 在这同步读盘 + 全量 parse,lint 只是那笔开销的 1.15 倍.
-        self.lint_raw(&raw, &path);
+        self.lint_raw(&raw, &path, lang);
         self.schema_epoch = self.schema_epoch.wrapping_add(1);
         self.state.retain_for_schema(&self.schema);
         self.schema_mtime = crate::io::read_mtime(&path);
@@ -446,8 +448,8 @@ impl SchemaSession {
     ///
     /// 与 `schema` 的换代放在同一处:分两步写会让界面有整整一帧用新 schema
     /// 配旧报告,而报告里的数字对作者来说就是"我现在文件里有什么问题".
-    pub fn lint_raw(&mut self, raw: &str, path: &std::path::Path) {
-        self.lint = Some(crate::cli::lint_file(raw, path));
+    pub fn lint_raw(&mut self, raw: &str, path: &std::path::Path, lang: Lang) {
+        self.lint = Some(crate::cli::lint_file(raw, path, lang));
     }
 
     /// 按 `self.source` 重读文件跑一次 lint.内置 schema → `None`.
@@ -458,11 +460,11 @@ impl SchemaSession {
     ///
     /// 读不到就置 `None` 而不是留旧值:文件没了的时候,旧的报告说的是**已经不存在的**
     /// 那份文件,留着比没有更糟.
-    pub fn refresh_lint_from_source(&mut self) {
+    pub fn refresh_lint_from_source(&mut self, lang: Lang) {
         self.lint = match &self.source {
             SchemaSource::File(p) => std::fs::read_to_string(p)
                 .ok()
-                .map(|raw| crate::cli::lint_file(&raw, p)),
+                .map(|raw| crate::cli::lint_file(&raw, p, lang)),
             SchemaSource::Builtin => None,
         };
     }
@@ -513,7 +515,7 @@ impl SchemaSession {
                     return Ok(0);
                 }
                 let ctx = self.action_context(None, Some(output_path));
-                Ok(self.submit_all(specs, &ctx))
+                Ok(self.submit_all(specs, &ctx, crate::i18n::Lang::default()))
             }
             TriggerSource::Load => {
                 let specs: Vec<ActionSpec> = self
@@ -532,25 +534,31 @@ impl SchemaSession {
                 }
                 let path = self.output_path.clone();
                 let ctx = self.action_context(None, path.as_deref());
-                Ok(self.submit_all(specs, &ctx))
+                Ok(self.submit_all(specs, &ctx, crate::i18n::Lang::default()))
             }
             TriggerSource::Click {
                 item_key,
                 action_idx,
-            } => self.trigger_click(item_key, action_idx),
+                lang,
+            } => self.trigger_click(item_key, action_idx, lang),
         }
     }
 
     /// 字段按钮点击。历史行为:先落盘未保存的修改,再跑命令。
-    fn trigger_click(&mut self, item_key: &str, action_idx: usize) -> Result<usize, String> {
+    fn trigger_click(
+        &mut self,
+        item_key: &str,
+        action_idx: usize,
+        lang: Lang,
+    ) -> Result<usize, String> {
         let path = self
             .output_path
             .clone()
-            .ok_or_else(|| "未设置 output 路径".to_string())?;
+            .ok_or_else(|| t(lang, "action.error.no_output_path").to_string())?;
         if (self.dirty || self.manual_pending)
-            && let DoWriteOutcome::Failed(_) = self.do_write()
+            && let DoWriteOutcome::Failed(_) = self.do_write(lang)
         {
-            return Err("写入失败".into());
+            return Err(t(lang, "action.error.write_failed").into());
         }
         // 走 all_items() 而不是 schema.configs:后者漏掉 groups[].items 里的字段,
         // 历史上点了会报"未找到 item"。
@@ -560,21 +568,27 @@ impl SchemaSession {
             .into_iter()
             .find(|i| i.key == item_key)
             .cloned()
-            .ok_or_else(|| format!("未找到 item: {item_key}"))?;
+            .ok_or_else(|| t_fmt(lang, "action.error.item_not_found", &[("key", item_key)]))?;
         let spec = self
             .schema
             .actions
             .as_ref()
             .and_then(|b| b.click_specs(item_key).get(action_idx).copied().cloned())
-            .ok_or_else(|| format!("未找到 action: {item_key}[{action_idx}]"))?;
+            .ok_or_else(|| {
+                t_fmt(
+                    lang,
+                    "action.error.action_not_found",
+                    &[("key", item_key), ("idx", &action_idx.to_string())],
+                )
+            })?;
 
         let label = spec.label.clone().unwrap_or_default();
         let ctx = self.action_context(Some(&item), Some(&path));
-        let Some(plan) = self.plan_for(&spec, &ctx) else {
+        let Some(plan) = self.plan_for(&spec, &ctx, lang) else {
             // 条件不满足 / 全部命令被 when 跳过:给一次可见反馈,
             // 否则用户点了按钮什么都没发生,看起来像坏了。
             self.pending_toast = Some(Toast {
-                text: format!("条件不满足,未执行: {label}"),
+                text: t_fmt(lang, "action.skipped", &[("label", &label)]),
                 kind: ToastKind::Info,
                 shown_at: Instant::now(),
                 persistent: false,
@@ -587,7 +601,7 @@ impl SchemaSession {
         // 由 ConfigApp::run_action 包装层从 self.pending_toast 拿走。
         self.pending_toast = Some(Toast {
             text: trimmed_or_default(spec.feedback.pending_text.as_deref(), || {
-                format!("正在执行: {label}")
+                t_fmt(lang, "action.pending", &[("label", &label)])
             }),
             kind: ToastKind::Info,
             shown_at: Instant::now(),
@@ -634,13 +648,18 @@ impl SchemaSession {
     }
 
     /// 把一条 spec 冻结成计划。`None` 表示"这条不该跑"。
-    fn plan_for(&self, spec: &ActionSpec, ctx: &ActionContext) -> Option<ActionPlan> {
+    fn plan_for(
+        &self,
+        spec: &ActionSpec,
+        ctx: &ActionContext,
+        lang: crate::i18n::Lang,
+    ) -> Option<ActionPlan> {
         let env_ctx = WhenEnv::new(&self.state);
         if !evaluate_action_when(spec.policy.when.as_ref(), ctx, &env_ctx) {
             info!("action {} 的 when 不满足,跳过", spec.name);
             return None;
         }
-        let plan = spec.plan(ctx, &env_ctx);
+        let plan = spec.plan(ctx, &env_ctx, lang);
         if !plan.has_runnable() {
             info!("action {} 没有可执行的命令(全部被 when 跳过)", spec.name);
             return None;
@@ -654,10 +673,17 @@ impl SchemaSession {
         self.post_save_task_pending = true;
     }
 
-    fn submit_all(&mut self, specs: Vec<ActionSpec>, ctx: &ActionContext) -> usize {
+    /// `lang` 只在 Click 那条路上有用:`plan` 里唯一随语言走的是那个默认成功文案,
+    /// 而只有按钮触发才用它(见 `ActionSpec::plan`).Save / Load 传 [`Lang::default`].
+    fn submit_all(
+        &mut self,
+        specs: Vec<ActionSpec>,
+        ctx: &ActionContext,
+        lang: crate::i18n::Lang,
+    ) -> usize {
         let mut submitted = 0usize;
         for spec in specs {
-            if let Some(plan) = self.plan_for(&spec, ctx) {
+            if let Some(plan) = self.plan_for(&spec, ctx, lang) {
                 self.submit(plan);
                 submitted += 1;
             }
@@ -679,10 +705,16 @@ impl SchemaSession {
     }
 
     /// 兼容壳:保留 `ConfigApp::run_action` 一直在用的签名。
-    pub fn run_action(&mut self, item_key: &str, action_idx: usize) -> Result<(), String> {
+    pub fn run_action(
+        &mut self,
+        item_key: &str,
+        action_idx: usize,
+        lang: Lang,
+    ) -> Result<(), String> {
         self.trigger_action(TriggerSource::Click {
             item_key,
             action_idx,
+            lang,
         })
         .map(|_| ())
     }

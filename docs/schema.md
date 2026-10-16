@@ -37,7 +37,8 @@
 
 UI 开关集合.`hide_*` 缺省 `false` 是"显示",而 `show_modified_marker` 缺省 `false`
 是"不显示" —— **方向相反**,别照 `hide_*` 类推.`remember_ui_state` 又是另一个方向:
-它不控制显隐,`false` 是"界面状态不落盘".
+它不控制显隐,`false` 是"界面状态不落盘".`language` 是这里唯一的字符串字段,且
+**只在 manifest 里生效** —— 见本节末尾.
 
 ```json
 {
@@ -47,7 +48,8 @@ UI 开关集合.`hide_*` 缺省 `false` 是"显示",而 `show_modified_marker` �
     "hide_menu_bar": false,
     "hide_tab_bar": false,
     "show_modified_marker": false,
-    "remember_ui_state": false
+    "remember_ui_state": false,
+    "language": "zh"
   }
 }
 ```
@@ -62,6 +64,7 @@ UI 开关集合.`hide_*` 缺省 `false` 是"显示",而 `show_modified_marker` �
 | `hide_tab_bar` | boolean | `false` | 隐藏顶部 tab 标签栏(仅 manifest 多 session 模式有效;legacy 模式本来就不渲染 tab bar) |
 | `show_modified_marker` | boolean | `false` | 值 ≠ `default` 的字段,label 末尾追加 `*`.缺省**关闭**;打开后悬停仍提示"已修改:右键可重置为默认" |
 | `remember_ui_state` | boolean | `false` | 界面状态(各滚动位置 / 分组折叠 / 内部窗口的尺寸与位置)落盘,下次启动恢复.缺省**不落盘**;打开后应用会往 `~/Library/Application Support/Configen/app.ron` 写这份状态.它只管**写** —— 已存在的那份仍会被读回(eframe 在 app 构造之前就加载了 Memory),要从零开始就删掉那个文件.**原生窗口**的尺寸与位置不在此列,仍由 `window` 决定(见 [窗口扩展](./decisions/0004-window-extensions.md)) |
+| `language` | string | 无(中文) | 界面语言:`"zh"` / `"en"`,也认 `zh-CN` / `en-US` 这类带地区码的写法(大小写不敏感).**只在 manifest 的 `[ui]` 段生效** —— 写在 schema 里不会有任何效果,`--validate` 会就此报一条 warning,见下方说明 |
 
 各字段独立判断,可任意组合.
 
@@ -78,6 +81,14 @@ UI 开关集合.`hide_*` 缺省 `false` 是"显示",而 `show_modified_marker` �
 同样的 `ui` 也可以写在 **manifest 顶层**,一次覆盖所有 session —— 优先级 **manifest > schema**;
 冲突时整个 `ui` 段由 manifest 那份接管,不做逐字段合并(每个 session 的 schema 里写的 `ui`
 整段被忽略).见 [多 Schema 管理](./manifest.md).
+
+**一个例外:`language` 只认 manifest 那一份.** 即便 manifest 没写 `ui` 段,schema 里写的
+`language` 也不会被读 —— 它不是"被 manifest 盖住",而是压根不参与.
+
+理由:界面语言是**读者的偏好**,不是配置文件的属性.而具体到实现上,菜单栏不属于任何
+session、同一时刻只有一条;若各 schema 各自声明语言,切换 tab 时整条菜单栏会跟着跳变,
+那是比"全局统一"更怪的观感.`hide_*` 那几个没有这个问题 —— 它们只影响各自 session
+内部画什么.
 
 ### 1.2 `window`
 

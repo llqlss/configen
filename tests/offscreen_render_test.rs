@@ -104,6 +104,13 @@ fn render_app_to_png() {
     // 只有出图才看得见。必须**每帧注入** —— `Harness::_step` 每帧都
     // `input.take()`,`RawInput` 不会留到下一帧,只推一次的话出图那帧指针早没了。
     // 注入完直接 `render()`(渲上一帧的 shapes),不再 `run()` —— 那会把指针清掉。
+    // `CONFIGEN_RENDER_LANG=en` 出英文界面.界面语言是这次要验的那一维,而它既不在
+    // schema 里也不在别处 —— 只有中英两张图对照,才看得出「换了一半」这类漏改
+    // (顶层菜单换了、子菜单没换).默认仍是中文,与不传这个变量时完全一致.
+    if std::env::var("CONFIGEN_RENDER_LANG").is_ok_and(|v| v.eq_ignore_ascii_case("en")) {
+        harness.state_mut().lang = configen::i18n::Lang::En;
+    }
+
     match std::env::var("CONFIGEN_RENDER_HOVER") {
         Ok(raw) => {
             let (x, y) = raw

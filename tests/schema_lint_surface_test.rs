@@ -14,6 +14,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use configen::app::{ConfigApp, LEGACY_SCHEMA_ID};
+use configen::i18n::Lang;
 use configen::io::SchemaSource;
 
 /// 一份能**正常解析**、但里面写着 `lable`(拼错的 `label`)的 TOML schema.
@@ -188,7 +189,8 @@ fn loading_a_manifest_entry_stores_a_lint_report() {
         name: "A".to_string(),
         path,
     };
-    let (session, _warn) = configen::app::SchemaSession::from_manifest_entry(&entry, None);
+    let (session, _warn) =
+        configen::app::SchemaSession::from_manifest_entry(&entry, None, Lang::Zh);
 
     let lint = session.lint.as_ref().expect("加载后该有报告");
     assert!(
@@ -214,7 +216,8 @@ fn manual_reload_replaces_the_stored_report() {
         name: "A".to_string(),
         path: path.clone(),
     };
-    let (mut session, _warn) = configen::app::SchemaSession::from_manifest_entry(&entry, None);
+    let (mut session, _warn) =
+        configen::app::SchemaSession::from_manifest_entry(&entry, None, Lang::Zh);
     assert!(
         session
             .lint
@@ -225,7 +228,9 @@ fn manual_reload_replaces_the_stored_report() {
     );
 
     std::fs::write(&path, CLEAN_SCHEMA).unwrap();
-    session.reload_schema_from_disk().expect("重载该成功");
+    session
+        .reload_schema_from_disk(Lang::Zh)
+        .expect("重载该成功");
 
     let lint = session.lint.as_ref().expect("重载后该有报告");
     assert!(lint.errors.is_empty(), "拼写改对了,旧报告却还在:{lint:?}");

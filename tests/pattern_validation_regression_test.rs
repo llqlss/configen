@@ -12,6 +12,7 @@
 use std::path::Path;
 
 use configen::cli::lint_schema;
+use configen::i18n::Lang;
 use configen::io::write_output;
 use configen::schema::{OutputFormat, parse_schema_with_warnings, pattern_match_error};
 use configen::state::AppState;
@@ -53,7 +54,7 @@ fn valid_regex_keeps_item_and_pattern() {
 fn lint_reports_invalid_regex() {
     let raw =
         r#"{"configs":[{"key":"bad","label":"B","type":"string","default":"","pattern":"(("}]}"#;
-    let r = lint_schema(raw, Path::new("s.json"));
+    let r = lint_schema(raw, Path::new("s.json"), Lang::Zh);
     assert!(r.errors.iter().any(|e| e.contains("bad")), "{:?}", r.errors);
 }
 
@@ -74,7 +75,7 @@ fn mismatched_value_does_not_block_writing() {
     state.set("token", serde_json::json!("not-a-token"));
 
     // 前提:这个值确实不匹配.
-    assert!(pattern_match_error(TOKEN_PATTERN, "not-a-token").is_some());
+    assert!(pattern_match_error(TOKEN_PATTERN, "not-a-token", Lang::Zh).is_some());
 
     write_output(&out, &schema, &state, true, OutputFormat::Json)
         .expect("pattern 不匹配不应阻断写盘");
@@ -86,9 +87,12 @@ fn mismatched_value_does_not_block_writing() {
 /// 这是 schema 作者最容易踩的坑,所以既在 README 写明,也用测试锁住.
 #[test]
 fn matching_semantics_is_substring() {
-    assert!(pattern_match_error(r"\d+", "a1b").is_none(), "子串匹配");
     assert!(
-        pattern_match_error(r"^\d+$", "a1b").is_some(),
+        pattern_match_error(r"\d+", "a1b", Lang::Zh).is_none(),
+        "子串匹配"
+    );
+    assert!(
+        pattern_match_error(r"^\d+$", "a1b", Lang::Zh).is_some(),
         "锚定后才是整串匹配"
     );
 }

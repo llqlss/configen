@@ -5,6 +5,7 @@ use super::notifications;
 use eframe::egui;
 
 use super::{ConfigApp, ToastKind};
+use crate::i18n::{t, t_fmt};
 use crate::schema::EasingKind;
 
 const SIDEBAR_ROW_HEIGHT: f32 = 48.0;
@@ -23,7 +24,7 @@ pub fn render_sidebar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                     if app.manifest.edits_allowed()
                         && ui
                             .button("+")
-                            .on_hover_text("添加 schema 文件到 manifest")
+                            .on_hover_text(t(app.lang, "sidebar.add_schema"))
                             .clicked()
                     {
                         app.add_schema_via_dialog();
@@ -209,6 +210,7 @@ fn render_entry(
     focus_secs: f32,
     easing: EasingKind,
 ) {
+    let lang = app.lang;
     let active = app.active.as_deref() == Some(id);
     let dirty = app
         .sessions
@@ -270,21 +272,27 @@ fn render_entry(
         app.activate(id);
     }
     response.context_menu(|ui| {
-        if ui.button("激活").clicked() {
+        if ui.button(t(lang, "sidebar.activate")).clicked() {
             app.activate(id);
             ui.close();
         }
-        if ui.button("关闭 tab").clicked() {
+        if ui.button(t(lang, "sidebar.close_tab")).clicked() {
             app.request_close_tab(id);
             ui.close();
         }
-        if ui.button("重载 schema").clicked() {
+        if ui.button(t(lang, "sidebar.reload_schema")).clicked() {
             if let Some(s) = app.sessions.get_mut(id) {
-                match s.reload_schema_from_disk() {
+                match s.reload_schema_from_disk(lang) {
                     Ok(()) => {
-                        notifications::show_toast(app, format!("已重载 {name}"), ToastKind::Info)
+                        // 先把文案算出来再传给 `show_toast`:两个参数都要 `app`,
+                        // 一个读 `app.lang`、一个可变借用整个 `app`,同一次调用里会打架.
+                        let msg = t_fmt(lang, "sidebar.reloaded", &[("name", name)]);
+                        notifications::show_toast(app, msg, ToastKind::Info)
                     }
-                    Err(e) => notifications::show_toast_error(app, format!("重载失败:{e}")),
+                    Err(e) => {
+                        let msg = t_fmt(lang, "sidebar.reload_failed", &[("err", &e)]);
+                        notifications::show_toast_error(app, msg)
+                    }
                 }
             }
             ui.close();
@@ -292,7 +300,7 @@ fn render_entry(
         // lock_edits=true 时整段隐藏(连同分隔符),不留禁用项占位.
         if app.manifest.edits_allowed() {
             ui.separator();
-            if ui.button("从 manifest 移除").clicked() {
+            if ui.button(t(lang, "sidebar.remove_from_manifest")).clicked() {
                 app.remove_schema_from_manifest(id);
                 ui.close();
             }

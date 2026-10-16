@@ -13,6 +13,8 @@
 
 use std::path::Path;
 
+use crate::i18n::t_fmt;
+
 use eframe::egui;
 
 use super::{ConfigApp, ToastKind, notifications};
@@ -70,7 +72,11 @@ impl ConfigApp {
     pub fn copy_path(&mut self, ctx: &egui::Context, path: &Path) {
         let text = path.display().to_string();
         ctx.copy_text(text.clone());
-        notifications::show_toast(self, format!("已复制路径 {text}"), ToastKind::Success);
+        notifications::show_toast(
+            self,
+            t_fmt(self.lang, "toast.copied_path", &[("path", &text)]),
+            ToastKind::Success,
+        );
     }
 
     /// 在文件管理器中定位,并给一句反馈.
@@ -81,10 +87,17 @@ impl ConfigApp {
         match crate::io::reveal_in_file_manager_with(path, self.reveal_executor.as_ref()) {
             Ok(()) => notifications::show_toast(
                 self,
-                format!("已在文件管理器中定位 {}", path.display()),
+                t_fmt(
+                    self.lang,
+                    "toast.revealed",
+                    &[("path", &path.display().to_string())],
+                ),
                 ToastKind::Info,
             ),
-            Err(e) => notifications::show_toast_error(self, format!("定位失败:{e}")),
+            Err(e) => {
+                let msg = t_fmt(self.lang, "toast.reveal_failed", &[("err", &e.to_string())]);
+                notifications::show_toast_error(self, msg)
+            }
         }
     }
 }

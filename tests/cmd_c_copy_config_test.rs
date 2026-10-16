@@ -21,6 +21,7 @@
 use configen::app::ConfigApp;
 use configen::app::copy_config::should_copy_config;
 use configen::app::test_frame::RunUiHeadless;
+use configen::i18n::Lang;
 use egui::Event;
 use egui::output::OutputCommand;
 
@@ -190,7 +191,7 @@ fn string_field_rect(text: &str) -> egui::Rect {
     let ctx = egui::Context::default();
 
     let out = ctx.run_ui_headless(raw_input(vec![]), |ui| {
-        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh);
     });
 
     fn find(shape: &egui::Shape, needle: &str, found: &mut Option<egui::Rect>) {
@@ -237,7 +238,7 @@ fn drag_selection_then_copy_writes_selection_to_clipboard() {
 
     // 帧 0:空帧,让本 context 先落一帧(与 render_item_twice 的既有惯例一致)
     let _ = ctx.run_ui_headless(raw_input(vec![]), |ui| {
-        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh);
     });
 
     // 帧 1:按下(此时指针已在框内)
@@ -248,21 +249,21 @@ fn drag_selection_then_copy_writes_selection_to_clipboard() {
             pointer_button(press_at, true),
         ]),
         |ui| {
-            configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+            configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh);
         },
     );
 
     // 帧 2:拖到 "hello" 之后
     let drag_to = egui::pos2(rect.left() + 45.0, y);
     let _ = ctx.run_ui_headless(raw_input(vec![Event::PointerMoved(drag_to)]), |ui| {
-        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh);
     });
 
     // 帧 3:抬起完成选区 + 注入 Cmd+C 等价事件
     let out = ctx.run_ui_headless(
         raw_input(vec![pointer_button(drag_to, false), Event::Copy]),
         |ui| {
-            configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+            configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh);
         },
     );
 

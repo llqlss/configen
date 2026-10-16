@@ -1,5 +1,6 @@
 use super::ConfigApp;
 use super::notifications;
+use crate::i18n::{Lang, t, t_fmt};
 use eframe::egui;
 
 use super::{PendingActionConfirm, Toast};
@@ -21,19 +22,23 @@ fn take_pending<T: Clone + Send + Sync + 'static>(ctx: &egui::Context, key: &str
 
 impl ConfigApp {
     pub fn run_action(&mut self, item_key: &str, action_idx: usize) {
+        let lang = self.lang;
         // 第一阶段:跑 action,顺手取出 pending toast.不能同时持有 s mut borrow
         // 和 self mut borrow,所以先收 result + pending toast,再写 self.toast.
         let outcome: (Result<(), String>, Option<Toast>) = match self.active_or_legacy_session_mut()
         {
             Some(s) => {
-                let r = s.run_action(item_key, action_idx);
+                let r = s.run_action(item_key, action_idx, lang);
                 (r, s.pending_toast.take())
             }
             None => (Ok(()), None),
         };
         let (result, pending) = outcome;
         if let Err(e) = result {
-            notifications::show_toast_error(self, e);
+            // session 层给的是诊断详情(未设置 output / 写入失败 / 找不到 item),
+            // 这里套一句随界面语言走的外壳,免得英文界面上直接冒出中文.
+            let msg = t_fmt(lang, "action.failed", &[("err", &e)]);
+            notifications::show_toast_error(self, msg);
         }
         if let Some(t) = pending {
             // pending toast 会覆盖旧 toast(用户刚刚点了新按钮,旧的就没意义了).
@@ -54,6 +59,7 @@ impl ConfigApp {
     /// 之后由 `modals::render_action_confirm` 渲染成弹窗.
     /// 注意:只在内存里有 pending 时才触碰 state,避免每帧 Vec::new 分配.
     pub fn poll_action_confirms(&mut self, ctx: &egui::Context) {
+        let lang = self.lang;
         for (item_key, action_idx) in
             take_pending::<(String, usize)>(ctx, crate::ui::ACTION_CONFIRM_KEY)
         {
@@ -70,10 +76,13 @@ impl ConfigApp {
                     && let Some(action) = actions.get(action_idx)
                 {
                     action_label = Some(action.label.clone());
-                    message = action
-                        .confirm_message
-                        .clone()
-                        .or_else(|| Some(format!("确认要执行: {} 吗?", action.label)));
+                    message = action.confirm_message.clone().or_else(|| {
+                        Some(t_fmt(
+                            lang,
+                            "confirm.action.default_message",
+                            &[("label", &action.label)],
+                        ))
+                    });
                     break 'outer;
                 }
             }
@@ -101,6 +110,7 @@ impl ConfigApp {
     /// 全表的话,manifest 里挂了两份共用 key 的 schema(基础版 / 完整版这类典型用法)
     /// 时会写进**另一个** tab 的 state 与 output 文件,而用户眼前的字段一个字都不变.
     pub fn poll_path_picks(&mut self, ctx: &egui::Context) {
+        let lang = self.lang;
         for (item_key, row) in take_pending::<crate::ui::PathPick>(ctx, crate::ui::PATH_PICK_KEY) {
             let Some(id) = self.active_or_legacy_id() else {
                 continue;
@@ -123,7 +133,7 @@ impl ConfigApp {
                 // 行下标越界(列表在点击与处理之间被改过)—— 静默丢弃.
                 continue;
             };
-            let Some(picked) = pick_path(kind, &exts, &current) else {
+            let Some(picked) = pick_path(kind, &exts, &current, lang) else {
                 // 用户点了取消 —— 不动 state,不留撤销栈条目.
                 continue;
             };
@@ -164,6 +174,7 @@ fn pick_path(
     kind: crate::schema::PathKind,
     exts: &[String],
     current: &str,
+    lang: Lang,
 ) -> Option<std::path::PathBuf> {
     use crate::schema::PathKind;
     let cur = crate::schema::expand_tilde(std::path::Path::new(current));
@@ -173,7 +184,7 @@ fn pick_path(
     }
     if kind != PathKind::Directory && !exts.is_empty() {
         let refs: Vec<&str> = exts.iter().map(String::as_str).collect();
-        dlg = dlg.add_filter("允许的扩展名", &refs);
+        dlg = dlg.add_filter(t(lang, "dialog.allowed_extensions"), &refs);
     }
     match kind {
         PathKind::Directory => dlg.pick_folder(),

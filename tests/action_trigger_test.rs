@@ -8,6 +8,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use configen::app::{SchemaSession, TriggerSource};
+use configen::i18n::Lang;
 use configen::schema::ManifestEntry;
 use tempfile::tempdir;
 
@@ -47,7 +48,7 @@ fn build_session(schema_toml: &str, dir: &Path) -> SchemaSession {
         name: "test".into(),
         path: schema_path,
     };
-    let (mut session, _warn) = SchemaSession::from_manifest_entry(&entry, None);
+    let (mut session, _warn) = SchemaSession::from_manifest_entry(&entry, None, Lang::Zh);
     settle_startup_write(&mut session);
     // 每条 save action 完成时送一条 summary;`post_save_task_pending` 只有收到
     // summary 才会被拉回 false(生产中由 `drain_post_save_summaries` 做)。
@@ -72,7 +73,7 @@ fn build_session_raw(schema_toml: &str, dir: &Path) -> SchemaSession {
         name: "test".into(),
         path: schema_path,
     };
-    let (mut session, _warn) = SchemaSession::from_manifest_entry(&entry, None);
+    let (mut session, _warn) = SchemaSession::from_manifest_entry(&entry, None, Lang::Zh);
     settle_startup_write(&mut session);
     session
 }
@@ -563,7 +564,9 @@ shell = true
     assert_eq!(item.actions.as_ref().map(Vec::len), Some(1));
     assert_eq!(item.actions.as_ref().unwrap()[0].label, "Ping");
 
-    session.run_action("enabled", 0).expect("按钮应能跑");
+    session
+        .run_action("enabled", 0, Lang::Zh)
+        .expect("按钮应能跑");
     let pending = session.pending_toast.as_ref().expect("pending toast");
     assert_eq!(pending.text, "正在执行: Ping");
     assert!(session.post_save_task_pending);
@@ -619,7 +622,7 @@ shell = true
     );
 
     session
-        .run_action("inner", 0)
+        .run_action("inner", 0, Lang::Zh)
         .expect("group.items 里的按钮必须能跑(历史 bug)");
     let summary = recv(&session);
     assert_eq!(summary.failed, 0, "{summary:?}");
@@ -654,7 +657,9 @@ shell = true
     );
     let mut session = build_session(&session_toml, dir.path());
 
-    session.run_action("k", 0).expect("旧写法按钮必须继续可用");
+    session
+        .run_action("k", 0, Lang::Zh)
+        .expect("旧写法按钮必须继续可用");
     let summary = recv(&session);
     assert_eq!(summary.failed, 0, "{summary:?}");
     assert_eq!(summary.origin, "action:k.old");
@@ -676,7 +681,7 @@ default = true
 "##,
     );
     let mut session = build_session(&session_toml, dir.path());
-    let err = session.run_action("nope", 0).unwrap_err();
+    let err = session.run_action("nope", 0, Lang::Zh).unwrap_err();
     assert!(err.contains("未找到 item"), "实际:{err}");
 }
 
@@ -701,7 +706,7 @@ command = "echo"
 "##,
     );
     let mut session = build_session(&session_toml, dir.path());
-    let err = session.run_action("k", 5).unwrap_err();
+    let err = session.run_action("k", 5, Lang::Zh).unwrap_err();
     assert!(err.contains("未找到 action"), "实际:{err}");
 }
 
@@ -730,7 +735,9 @@ command = "echo"
     );
     let mut session = build_session(&session_toml, dir.path());
 
-    session.run_action("k", 0).expect("点击本身不该报错");
+    session
+        .run_action("k", 0, Lang::Zh)
+        .expect("点击本身不该报错");
     assert!(!session.post_save_task_pending, "没提交就不该置 pending");
     let toast = session.pending_toast.as_ref().expect("应给出可见反馈");
     assert!(
@@ -772,7 +779,7 @@ shell = true
     session.state.set("name", serde_json::json!("edited"));
     session.mark_dirty();
 
-    session.run_action("name", 0).expect("按钮应能跑");
+    session.run_action("name", 0, Lang::Zh).expect("按钮应能跑");
     let summary = recv(&session);
     assert_eq!(summary.failed, 0, "{summary:?}");
 

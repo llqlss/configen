@@ -1749,8 +1749,30 @@ pub fn trimmed_or_default<F: FnOnce() -> String>(s: Option<&str>, fallback: F) -
 /// - `save_mode` 缺省 → Auto
 /// - `auto_save_interval_ms` None / 0 / 越界 → DEFAULT_AUTO_SAVE_INTERVAL_MS
 ///
-/// 检查显式输出格式与路径扩展名是否矛盾。返回提示文本但不改变配置。
-pub fn output_format_path_warning(o: &OutputConfig) -> Option<String> {
+/// output 的显式格式与路径扩展名对不上.
+///
+/// 存结构而不是成品文本:`output_format_path_warning` 有两条消费者 —— 弹窗(要按界面
+/// 语言渲染)和 `--validate`(固定中文).渲染成字符串再交出去,两者只能满足一个.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormatPathMismatch {
+    /// 显式配置的格式,大写(`JSON` / `TOML`).
+    pub format: &'static str,
+    /// 路径上的扩展名,已小写化.
+    pub extension: String,
+}
+
+impl FormatPathMismatch {
+    pub fn render(&self, lang: crate::i18n::Lang) -> String {
+        crate::i18n::t_fmt(
+            lang,
+            "warn.detail.format_mismatch",
+            &[("format", self.format), ("extension", &self.extension)],
+        )
+    }
+}
+
+/// 检查显式输出格式与路径扩展名是否矛盾。返回提示但不改变配置。
+pub fn output_format_path_warning(o: &OutputConfig) -> Option<FormatPathMismatch> {
     let extension = o.path.extension().and_then(|s| s.to_str())?;
     let extension = extension.to_ascii_lowercase();
     let expected = match o.format {
@@ -1758,12 +1780,13 @@ pub fn output_format_path_warning(o: &OutputConfig) -> Option<String> {
         OutputFormat::Toml => "toml",
     };
     if (expected == "json" && extension == "toml") || (expected == "toml" && extension == "json") {
-        Some(format!(
-            "输出格式配置为 {}，但输出路径扩展名为 .{}；实际仍按 {} 处理。",
-            o.format.as_str().to_ascii_uppercase(),
+        Some(FormatPathMismatch {
+            format: match o.format {
+                OutputFormat::Json => "JSON",
+                OutputFormat::Toml => "TOML",
+            },
             extension,
-            o.format.as_str().to_ascii_uppercase()
-        ))
+        })
     } else {
         None
     }
@@ -2252,7 +2275,11 @@ mod manifest_tests {
         ] {
             assert!(fatal.is_fatal(), "{fatal:?} 应判为致命");
         }
-        assert!(dup.short().contains("a-2"), "{}", dup.short());
+        assert!(
+            dup.short(crate::i18n::Lang::Zh).contains("a-2"),
+            "{}",
+            dup.short(crate::i18n::Lang::Zh)
+        );
     }
 
     #[test]
@@ -2588,13 +2615,13 @@ mod style_tests {
         let mut item = make_bool_item();
         item.disabled = true;
         assert_eq!(
-            item.disabled_hover_text(),
+            item.disabled_hover_text(crate::i18n::Lang::Zh),
             Some("此字段已锁定,不可编辑".to_string()),
             "禁用字段至少要说明「为什么改不了」,否则用户只会看到灰掉的控件"
         );
         item.disabled_tooltip = Some("由「维护模式」控制".into());
         assert_eq!(
-            item.disabled_hover_text(),
+            item.disabled_hover_text(crate::i18n::Lang::Zh),
             Some("由「维护模式」控制".to_string()),
             "schema 作者写了 disabled_tooltip 就顶掉默认文案"
         );
@@ -2605,7 +2632,7 @@ mod style_tests {
         let mut item = make_bool_item();
         item.disabled_tooltip = Some("只在锁定时才该出现".into());
         assert_eq!(
-            item.disabled_hover_text(),
+            item.disabled_hover_text(crate::i18n::Lang::Zh),
             None,
             "字段可用时,禁用提示必须消失 —— 否则「有时能用有时不能」会让人困惑"
         );
@@ -2617,7 +2644,7 @@ mod style_tests {
         item.disabled = true;
         item.disabled_tooltip = Some(String::new());
         assert_eq!(
-            item.disabled_hover_text(),
+            item.disabled_hover_text(crate::i18n::Lang::Zh),
             None,
             "与 tooltip 同款约定:空字符串 = 明确关闭"
         );
@@ -3127,23 +3154,29 @@ mod validation_extension_tests {
         let mut item = ConfigItem::new("k", "K", ConfigType::String, json!(""));
         item.description = Some("邮箱地址".into());
         item.pattern = Some(r"^.+@.+$".into());
-        assert_eq!(item.full_hint().as_deref(), Some("邮箱地址\n正则: ^.+@.+$"));
+        assert_eq!(
+            item.full_hint(crate::i18n::Lang::Zh).as_deref(),
+            Some("邮箱地址\n正则: ^.+@.+$")
+        );
     }
 
     #[test]
     fn full_hint_returns_only_pattern_when_no_description() {
         let mut item = ConfigItem::new("k", "K", ConfigType::String, json!(""));
         item.pattern = Some(r"^\d+$".into());
-        assert_eq!(item.full_hint().as_deref(), Some("正则: ^\\d+$"));
+        assert_eq!(
+            item.full_hint(crate::i18n::Lang::Zh).as_deref(),
+            Some("正则: ^\\d+$")
+        );
     }
 
     #[test]
     fn full_hint_returns_none_when_both_empty_or_missing() {
         let item = ConfigItem::new("k", "K", ConfigType::String, json!(""));
-        assert_eq!(item.full_hint(), None);
+        assert_eq!(item.full_hint(crate::i18n::Lang::Zh), None);
         let mut item2 = item.clone();
         item2.description = Some("   ".into());
-        assert_eq!(item2.full_hint(), None);
+        assert_eq!(item2.full_hint(crate::i18n::Lang::Zh), None);
     }
 
     #[test]

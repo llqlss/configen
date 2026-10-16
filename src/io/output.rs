@@ -8,7 +8,7 @@ use crate::schema::{ConfigSchema, OutputConfig, OutputFormat};
 use crate::state::AppState;
 
 use super::toml_output::{render_output_toml, write_output_toml};
-use thiserror::Error;
+use crate::i18n::{Lang, t_fmt};
 
 /// 写入 output 文件.
 pub fn write_output(
@@ -63,7 +63,7 @@ pub fn render_output_json(schema: &ConfigSchema, state: &AppState) -> Result<Str
         crate::schema::insert_at_path(&mut obj, &segments, v.clone());
     }
     let mut body = serde_json::to_string_pretty(&serde_json::Value::Object(obj))
-        .map_err(|e| format!("序列化 output JSON 失败: {e}"))?;
+        .map_err(|e| format!("{e}"))?;
     // JSON 末尾追加换行,与历史行为一致(原 write_output_json 含一个 `\n` 附加).
     body.push('\n');
     Ok(body)
@@ -106,19 +106,69 @@ fn write_output_json(
 
 /// output 文件写盘错误.Phase 2 引入 TOML 写盘后统一返回.
 /// UI 层在状态栏按 [`crate::schema::ManifestError`] 同样的模式 toast 一次.
-#[derive(Debug, Error)]
+///
+/// `Display` 由 [`Self::short`] 实现,中文那一份 —— 读它的是日志;界面走
+/// [`Self::short`] 自己带语言的那个版本.这样文案只住在 `locales/*.toml` 一处.
+#[derive(Debug)]
 pub enum OutputWriteError {
-    #[error("无法写入 output 文件：{path}：{source}")]
     Io {
         path: PathBuf,
-        #[source]
         source: std::io::Error,
     },
-    #[error("无法解析 TOML output 文件：{path}：{detail}")]
-    Parse { path: PathBuf, detail: String },
-    #[error("output 字段 {key} 不支持 TOML 类型：{reason}")]
-    UnsupportedType { key: String, reason: String },
+    Parse {
+        path: PathBuf,
+        detail: String,
+    },
+    UnsupportedType {
+        key: String,
+        reason: TomlUnsupported,
+    },
 }
+
+/// TOML 表达不了某个 JSON 值 —— 逐种情形写成枚举,渲染时才定稿成一句话.
+///
+/// 存结构而不是成品文本:`write_output` 的两条消费者(界面 toast、日志)要两种语言,
+/// 而这个枚举是在**递归下降途中**造出来的,那里没有、也不该有"界面语言"这个东西.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TomlUnsupported {
+    Null,
+    HeterogeneousArray,
+    UnrepresentableNumber,
+    NestedTableInArray,
+    NestedObjectInInlineTable,
+    NonScalarArrayElement,
+}
+
+impl TomlUnsupported {
+    pub fn render(&self, lang: Lang) -> String {
+        crate::i18n::t(
+            lang,
+            match self {
+                Self::Null => "io.toml.null",
+                Self::HeterogeneousArray => "io.toml.heterogeneous_array",
+                Self::UnrepresentableNumber => "io.toml.unrepresentable_number",
+                Self::NestedTableInArray => "io.toml.nested_table_in_array",
+                Self::NestedObjectInInlineTable => "io.toml.nested_object_in_inline_table",
+                Self::NonScalarArrayElement => "io.toml.non_scalar_array_element",
+            },
+        )
+        .to_string()
+    }
+}
+
+impl std::fmt::Display for TomlUnsupported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.render(Lang::Zh))
+    }
+}
+
+impl std::fmt::Display for OutputWriteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.short(Lang::Zh))
+    }
+}
+
+impl std::error::Error for OutputWriteError {}
 
 impl OutputWriteError {
     /// 出错的文件路径. `UnsupportedType` 变体没文件上下文(用户给定值本身就不合法),
@@ -132,17 +182,26 @@ impl OutputWriteError {
     }
 
     /// 给 UI 用的简短描述(<= 1 行).
-    pub fn short(&self) -> String {
+    pub fn short(&self, lang: Lang) -> String {
         match self {
-            OutputWriteError::Io { path, source } => {
-                format!("output ({}) IO: {}", path.display(), source)
-            }
-            OutputWriteError::Parse { path, detail } => {
-                format!("output ({}) 解析失败: {}", path.display(), detail)
-            }
-            OutputWriteError::UnsupportedType { key, reason } => {
-                format!("TOML 拒绝字段 {key}: {reason}")
-            }
+            OutputWriteError::Io { path, source } => t_fmt(
+                lang,
+                "io.output.io_failed",
+                &[
+                    ("path", &path.display().to_string()),
+                    ("err", &source.to_string()),
+                ],
+            ),
+            OutputWriteError::Parse { path, detail } => t_fmt(
+                lang,
+                "io.output.parse_failed",
+                &[("path", &path.display().to_string()), ("detail", detail)],
+            ),
+            OutputWriteError::UnsupportedType { key, reason } => t_fmt(
+                lang,
+                "io.output.toml_unsupported",
+                &[("key", key), ("reason", &reason.render(lang))],
+            ),
         }
     }
 }

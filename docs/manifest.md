@@ -44,7 +44,7 @@ JSON 与 TOML 两种写法都支持,且**完全等价** —— 仓库里两份�
 | `theme` | `"light"` / `"dark"` / `"night"` | (无) | 全局 UI 主题,所有 session 共用.深色白名单为 `"dark"` / `"night"`,其他字符串一律浅色.优先级高于 schema.theme |
 | `repaint_interval_ms` | `u64` | (无) | 全局固定重绘心跳(毫秒),所有 session 共用.优先级高于 schema.repaint_interval_ms |
 | `font` | `object` | (无) | 工作区级字体覆盖,结构与 schema 的 `font` 相同(见 [全局字体配置](./style-guide.md#40-全局字体配置font)).优先级高于 schema.font |
-| `ui` | `object` | (无) | 工作区级 UI 显隐覆盖,结构与 schema 的 `ui` 相同(见 [schema 的 `ui`](./schema.md#11-ui)).优先级高于 schema.ui |
+| `ui` | `object` | (无) | 工作区级 UI 覆盖,结构与 schema 的 `ui` 相同(见 [schema 的 `ui`](./schema.md#11-ui)).优先级高于 schema.ui.**界面语言 `language` 只在这里生效** —— 见下文 |
 | `log` | `object` | (无) | 日志配置(系统日志 + post_save 日志).见 [`log` — 日志落盘](#6-log--日志落盘) |
 
 ## 3. `schemas[]` 条目字段
@@ -100,11 +100,19 @@ JSON 与 TOML 两种写法都支持,且**完全等价** —— 仓库里两份�
 - `theme` — `"light"` 或 `"dark"` 或 `"night"`(深色白名单),认不到的关键字视作 `"light"`
 - `repaint_interval_ms` — 固定重绘心跳(毫秒),适合状态栏显示时钟 / 动画 / 轮询外部文件.范围 `[1, 3600000]`,越界值静默忽略
 - `font` — 工作区级字体配置,结构与 schema 的 `font` 相同
-- `ui` — 工作区级 UI 显隐开关,结构与 schema 的 `ui` 相同
+- `ui` — 工作区级 UI 开关,结构与 schema 的 `ui` 相同
+- `ui.language` — 界面语言:`"zh"`(默认)或 `"en"`,也认 `zh-CN` / `en-US` 这类带地区码的写法.
+  这是 `ui` 段里**唯一只在 manifest 生效**的字段:schema 里写它不报错、不起作用,
+  `--validate` 会点名(菜单栏是全局的,跟着某个 schema 换语言会让它随 tab 跳).
+  判定只在**启动时**做一次,规则是「manifest 里这个值**变了**就听 manifest,没变就听
+  用户上次在菜单栏选的那个」—— 于是作者改配置,下次启动就能看到;而平时也不会被它
+  反复拽回去.
+  见 [schema 文档里的说明](./schema.md#11-ui)
 
-> 上面两条"认不到就回落"的规则意味着**拼错等于没写**,而且盖住所有 schema 自己的值 ——
-> `theme = "Dark"` 不报错、不生效、还让所有 schema 的 `theme` 一起作废.
-> `configen --validate` 会把这两个字段点名(见 [用 `--validate` 检查 manifest](#7-用---validate-检查-manifest)).
+> 上面三条"认不到就回落"的规则意味着**拼错等于没写**,而且盖住所有 schema 自己的值 ——
+> `theme = "Dark"` 不报错、不生效、还让所有 schema 的 `theme` 一起作废;
+> `language = "jp"` 同理(回落到中文).
+> `configen --validate` 会把这几个字段点名(见 [用 `--validate` 检查 manifest](#7-用---validate-检查-manifest)).
 
 后三个(`theme` / `font` / `ui`)**整段接管**:manifest 里写了就以它为准,各 session
 的 schema 里写的那一段被整段忽略 —— 不是逐字段合并.

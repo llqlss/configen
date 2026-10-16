@@ -11,6 +11,7 @@
 //! 顺带一个副作用是有用的:渲染失败(TOML 拒绝 `null` / 异构数组)在这里就会显示出来,
 //! 而不用等到某次自动保存时才失败。
 
+use crate::i18n::{t, t_fmt};
 use eframe::egui;
 
 use super::ConfigApp;
@@ -23,6 +24,7 @@ pub fn render_preview(app: &mut ConfigApp, ctx: &egui::Context) {
     if !app.show_preview {
         return;
     }
+    let lang = app.lang;
     // 先把要显示的东西取齐,再开窗口 —— `Window::show` 的闭包里要 `ctx.copy_text`,
     // 而渲染结果是从 `app` 借出来的,两处借用的生命周期不该缠在一起.
     let Some((text, target, dirty, has_output)) = app.preview_payload() else {
@@ -34,28 +36,23 @@ pub fn render_preview(app: &mut ConfigApp, ctx: &egui::Context) {
 
     let mut open = true;
     let mut copy = false;
-    egui::Window::new("生成结果预览")
+    egui::Window::new(t(lang, "preview.title"))
         .open(&mut open)
         .collapsible(false)
         .default_size(PREVIEW_SIZE)
         .show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
                 if has_output {
-                    ui.label(egui::RichText::new("将写入").weak());
+                    ui.label(egui::RichText::new(t(lang, "preview.will_write")).weak());
                     ui.label(egui::RichText::new(&target).monospace());
                 } else {
-                    ui.label(
-                        egui::RichText::new(
-                            "这份 schema 没有 output 段,不会写到任何文件;以下按 JSON 展示当前值.",
-                        )
-                        .weak(),
-                    );
+                    ui.label(egui::RichText::new(t(lang, "preview.no_output")).weak());
                 }
                 if dirty {
                     // 显示的是**当前表单**的值,而不是盘上那份.不说清楚的话,
                     // 「预览和文件对不上」会被当成 bug 报上来.
                     ui.label(
-                        egui::RichText::new("(含未保存的修改)")
+                        egui::RichText::new(t(lang, "preview.dirty"))
                             .color(egui::Color32::from_rgb(220, 170, 50)),
                     );
                 }
@@ -65,11 +62,16 @@ pub fn render_preview(app: &mut ConfigApp, ctx: &egui::Context) {
             match text {
                 Ok(body) => {
                     ui.horizontal(|ui| {
-                        if ui.button("复制").clicked() {
+                        if ui.button(t(lang, "preview.copy")).clicked() {
                             copy = true;
                         }
                         ui.label(
-                            egui::RichText::new(format!("{} 行", body.lines().count())).weak(),
+                            egui::RichText::new(t_fmt(
+                                lang,
+                                "preview.line_count",
+                                &[("n", &body.lines().count().to_string())],
+                            ))
+                            .weak(),
                         );
                     });
                     ui.add_space(4.0);
@@ -80,7 +82,9 @@ pub fn render_preview(app: &mut ConfigApp, ctx: &egui::Context) {
                             // 每帧重算不额外花钱 —— 所以这里不必自己缓存 LayoutJob.
                             let theme =
                                 egui_extras::syntax_highlighting::CodeTheme::from_style(ui.style());
-                            let lang = if body.trim_start().starts_with(['{', '[']) {
+                            // 这里的「语言」是语法高亮用的解析器名,不是界面语言 ——
+                            // 所以它叫 `syntax`,免得和外层那个 `lang` 看混.
+                            let syntax = if body.trim_start().starts_with(['{', '[']) {
                                 "json"
                             } else {
                                 "toml"
@@ -90,7 +94,7 @@ pub fn render_preview(app: &mut ConfigApp, ctx: &egui::Context) {
                                 ui.style(),
                                 &theme,
                                 &body,
-                                lang,
+                                syntax,
                             );
                             ui.add(egui::Label::new(job).selectable(true));
                         });
@@ -98,7 +102,7 @@ pub fn render_preview(app: &mut ConfigApp, ctx: &egui::Context) {
                 Err(detail) => {
                     // 渲染不了就是**写盘会失败** —— 这是预览最有价值的一刻,别把它藏起来.
                     ui.add_space(8.0);
-                    ui.colored_label(ui.visuals().error_fg_color, "这份配置写不出去:");
+                    ui.colored_label(ui.visuals().error_fg_color, t(lang, "preview.cannot_write"));
                     ui.add_space(4.0);
                     ui.colored_label(ui.visuals().error_fg_color, detail);
                 }
@@ -107,7 +111,7 @@ pub fn render_preview(app: &mut ConfigApp, ctx: &egui::Context) {
 
     if copy && let Some((Ok(body), ..)) = app.preview_payload() {
         ctx.copy_text(body);
-        super::notifications::show_toast(app, "已复制生成结果", super::ToastKind::Success);
+        super::notifications::show_toast(app, t(lang, "preview.copied"), super::ToastKind::Success);
     }
     if !open {
         app.show_preview = false;
@@ -144,7 +148,7 @@ impl ConfigApp {
                 s.output_path
                     .as_ref()
                     .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| "(未指定 output 路径)".to_string()),
+                    .unwrap_or_else(|| t(self.lang, "preview.output_unset").to_string()),
                 s.has_unsaved_changes(),
                 cfg.is_some(),
             )

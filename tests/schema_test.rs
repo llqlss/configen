@@ -1,3 +1,4 @@
+use configen::i18n::Lang;
 use configen::schema::*;
 
 #[test]
@@ -872,7 +873,7 @@ fn duplicate_full_path_fails_whole_schema_load() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(warnings[0].kind, SchemaLoadWarningKind::PathConflict);
     assert!(
-        warnings[0].detail.contains("x"),
+        warnings[0].detail.render(Lang::Zh).contains("x"),
         "告警 detail 应包含冲突路径 'x': {}",
         warnings[0].detail
     );
@@ -889,7 +890,7 @@ fn leaf_and_parent_conflict_fails_whole_schema_load() {
     assert_eq!(s.configs.len(), default_schema().configs.len());
     assert_eq!(warnings.len(), 1);
     assert_eq!(warnings[0].kind, SchemaLoadWarningKind::PathConflict);
-    let d = &warnings[0].detail;
+    let d = warnings[0].detail.render(Lang::Zh);
     assert!(
         d.contains("server") && d.contains("server.host"),
         "告警应同时包含两条路径: {d}"
@@ -1941,7 +1942,10 @@ fn parse_schema_with_warnings_returns_parse_warning_on_trailing_comma() {
         warnings[0].kind,
         configen::schema::SchemaLoadWarningKind::Parse
     );
-    assert!(!warnings[0].detail.is_empty(), "detail 应含 serde 错误信息");
+    assert!(
+        !warnings[0].detail.render(Lang::Zh).is_empty(),
+        "detail 应含 serde 错误信息"
+    );
 }
 
 #[test]
@@ -4111,7 +4115,7 @@ fn output_format_path_warning_detects_json_format_with_toml_extension() {
         warning.is_some(),
         "format=Json + .toml 扩展名应产生 warning"
     );
-    let s = warning.unwrap();
+    let s = warning.unwrap().render(configen::i18n::Lang::Zh);
     assert!(s.contains("JSON"), "warning 应提到 JSON: {s}");
     assert!(s.contains(".toml"), "warning 应提到 .toml 扩展名: {s}");
 }
@@ -4132,7 +4136,7 @@ fn output_format_path_warning_detects_toml_format_with_json_extension() {
         warning.is_some(),
         "format=Toml + .json 扩展名应产生 warning"
     );
-    let s = warning.unwrap();
+    let s = warning.unwrap().render(configen::i18n::Lang::Zh);
     assert!(s.contains("TOML"), "warning 应提到 TOML: {s}");
     assert!(s.contains(".json"), "warning 应提到 .json 扩展名: {s}");
 }

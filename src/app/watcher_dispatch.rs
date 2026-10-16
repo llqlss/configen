@@ -191,7 +191,7 @@ impl ConfigApp {
                     // 直接覆盖而非 show_toast():output 变更通知需要抢在 persistent 错误 toast 之上展示,
                     // 避免用户漏掉 schema 反向 reload.
                     self.toast = Some(crate::app::Toast {
-                        text: "output 被外部修改,本地编辑待确认".into(),
+                        text: crate::i18n::t(self.lang, "toast.output_changed").into(),
                         kind: crate::app::ToastKind::Info,
                         persistent: false,
                         background: None,

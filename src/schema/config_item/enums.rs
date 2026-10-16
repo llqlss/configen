@@ -12,7 +12,8 @@
 //! 这些 enum 都是 schema 反序列化层的"语料",原本散落在 mod.rs 8 处,
 //! Round 6 集中到一处,便于一次性理解"哪些字段有强类型表示".
 
-use super::super::{ConfigItem, DEFAULT_ACCENT_WIDTH, DEFAULT_DISABLED_HOVER};
+use super::super::{ConfigItem, DEFAULT_ACCENT_WIDTH};
+use crate::i18n::{Lang, t, t_fmt};
 use crate::schema::format::{DividerStyleKind, PresetKind, parse_color};
 use crate::schema::impl_shared_style_accessors;
 
@@ -178,12 +179,12 @@ impl ConfigItem {
     ///
     /// 返回 `None` 有两层含义:字段本来就可编辑(不该显示锁定说明),
     /// 或 schema 作者用空字符串明确关掉了它.
-    pub fn disabled_hover_text(&self) -> Option<String> {
+    pub fn disabled_hover_text(&self, lang: Lang) -> Option<String> {
         if !self.disabled {
             return None;
         }
         match &self.disabled_tooltip {
-            None => Some(DEFAULT_DISABLED_HOVER.to_string()),
+            None => Some(t(lang, "form.locked_hover").to_string()),
             Some(s) if s.is_empty() => None,
             Some(s) => Some(s.clone()),
         }
@@ -250,7 +251,7 @@ impl ConfigItem {
     ///
     /// 措辞用「正则」而非「格式」:pattern 是**子串匹配**的正则,写成「格式」容易被
     /// 理解成整串格式,而用户输入 `xxsk-abcyy` 其实是通过的.
-    pub fn full_hint(&self) -> Option<String> {
+    pub fn full_hint(&self, lang: Lang) -> Option<String> {
         let desc = self
             .description
             .as_deref()
@@ -262,9 +263,12 @@ impl ConfigItem {
             .map(str::trim)
             .filter(|s| !s.is_empty());
         match (desc, pattern) {
-            (Some(d), Some(p)) => Some(format!("{d}\n正则: {p}")),
+            (Some(d), Some(p)) => Some(format!(
+                "{d}\n{}",
+                t_fmt(lang, "form.pattern_hint", &[("pattern", p)])
+            )),
             (Some(d), None) => Some(d.to_string()),
-            (None, Some(p)) => Some(format!("正则: {p}")),
+            (None, Some(p)) => Some(t_fmt(lang, "form.pattern_hint", &[("pattern", p)])),
             (None, None) => None,
         }
     }
@@ -449,7 +453,7 @@ impl<'de> serde::Deserialize<'de> for AccentPosition {
                     "right" => Ok(AccentPosition::Right),
                     "top" => Ok(AccentPosition::Top),
                     "bottom" => Ok(AccentPosition::Bottom),
-                    other => Err(E::custom(format!("accent_position 未知值:{other}"))),
+                    other => Err(E::custom(format!("unknown accent_position value: {other}"))),
                 }
             }
         }
@@ -577,10 +581,10 @@ pub enum PathKind {
 
 impl PathKind {
     /// 显示在「浏览…」按钮上的图标.用文字而不是 emoji,避免字体缺失时出现豆腐块.
-    pub fn button_label(&self) -> &'static str {
+    pub fn button_label(&self, lang: Lang) -> &'static str {
         match self {
-            Self::File | Self::SaveFile => "选择文件…",
-            Self::Directory => "选择目录…",
+            Self::File | Self::SaveFile => t(lang, "form.pick_file"),
+            Self::Directory => t(lang, "form.pick_directory"),
         }
     }
 }

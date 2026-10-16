@@ -21,6 +21,7 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | `src/main.rs` | 进程入口:CLI 分发 / 窗口尺寸 / eframe 启动 |
 | `src/cli.rs` | 命令行参数解析与无 GUI 子命令(`--validate`).`parse_args` / `lint_schema` 是纯函数,便于表驱动测试 |
 | `src/lib.rs` | 公共 API + re-export,供 examples / 集成测试引用 |
+| `src/i18n.rs` | 界面文案的中英查表:`Lang` 枚举 + `t()`,文案在 [`locales/*.toml`](../locales/) 里 **编译期嵌入**(无运行期文件 IO)。语言是 `ConfigApp` 的字段而不是全局状态,理由见模块头 |
 | `src/info.rs` | 由 [`build.rs`](../build.rs) 编译期注入版本号 / BUNDLE_ID 等元信息 |
 | `src/log.rs` | 日志设施:`info!` 的 stderr / 文件两通道、`manifest.log` 的生效值解析、两套轮换机制(按大小归档 / 按 mtime 清理) |
 | `src/telemetry.rs` | 启动阶段耗时统计 |

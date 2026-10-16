@@ -171,6 +171,10 @@ pub enum TriggerSource<'a> {
     Click {
         item_key: &'a str,
         action_idx: usize,
+        /// 只有这一条会产出用户可见文案("正在执行"/"条件不满足"两条 toast、
+        /// 找不到 item 之类的错误详情),所以只有它带语言。
+        /// Save / Load 的产物进日志与 `last_save_error`,不经过这里。
+        lang: crate::i18n::Lang,
     },
     /// schema 加载 / 会话启动后一次(`trigger = "load"`)。
     /// 调用点排在下一轮,枚举先就位以免 `[actions.x] trigger = "load"` 无法解析。
@@ -222,6 +226,23 @@ pub struct ConfigApp {
     pub pending_schema_removals: Vec<SchemaId>,
     /// 帮助弹窗
     pub show_help: bool,
+    /// 界面语言(中 / 英).
+    ///
+    /// **默认中文** —— 现有界面全是中文写死的,默认它才能让既有观感与既有测试
+    /// 一个字都不变.
+    ///
+    /// 是 `ConfigApp` 的**字段**而不是全局状态:egui 每帧重建界面,切语言只是改这个
+    /// 字段 + 请求重绘,不需要任何通知机制;而进程级全局状态会让并行跑的测试互相污染
+    /// (本仓库有二十来处断言直接钉中文文案).详见 [`crate::i18n`].
+    pub lang: crate::i18n::Lang,
+    /// 上次启动时 manifest 里写的语言 —— 只用于回答"manifest 这次变了吗".
+    ///
+    /// 判定规则(见 [`crate::i18n::resolve_startup_lang`]):manifest 的值与它**相同**
+    /// → 说明用户改的是界面上的开关,听用户的;不同 → manifest 刚被人编辑过,
+    /// 按新的来.没有这个字段就分不清"manifest 一直写着 en"和"manifest 刚从 zh 改成 en".
+    ///
+    /// 跟着 [`Self::lang`] 一起存进 eframe 存档,重启时由 [`Self::restore_lang`] 读回.
+    pub lang_from_manifest: Option<crate::i18n::Lang>,
     /// 暗色主题(true = 暗,false = 亮;默认亮色)
     pub dark_theme: bool,
     /// theme 是否已应用过 ctx(启动后 apply 一次;schema reload 时重置 → 再 apply 一次)
@@ -446,7 +467,7 @@ impl ConfigApp {
         let overlay = spec.blocking.as_ref()?;
         Some(BlockingOverlayView {
             text: crate::schema::trimmed_or_default(overlay.text.as_deref(), || {
-                "正在执行保存后命令…".to_string()
+                crate::i18n::t(self.lang, "overlay.running_post_save").to_string()
             }),
             background: overlay.background.as_deref().and_then(parse_color),
             color: overlay.color.as_deref().and_then(parse_color),

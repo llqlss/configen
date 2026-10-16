@@ -193,4 +193,19 @@ pub struct UiConfig {
     /// `manifest.ui` 里(优先级 `manifest.ui > schema.ui`).
     #[serde(default)]
     pub remember_ui_state: bool,
+    /// **界面语言**:`"zh"` / `"en"`,也认 `zh-CN` / `en-US` 这类带地区码的写法
+    /// (解析见 [`crate::i18n::Lang::from_code`]).缺省 `None` = 中文.
+    ///
+    /// **只有 `manifest.ui.language` 会生效.** schema 里写它不报错(免得老文件撞上
+    /// "未知键"那条 error),但一个字都不会被读 —— `--validate` 会就此报一条 warning.
+    ///
+    /// 为什么语言不像 `hide_*` 那样按 schema 走:菜单栏是**全局的**,不属于任何
+    /// session.若各 schema 各写一门语言,切 tab 时整条菜单栏会跟着跳;而 `hide_*`
+    /// 只影响各自 session 内部画什么,没有这个问题.
+    ///
+    /// 存 `String` 而不是 [`crate::i18n::Lang`]:与本结构里显隐开关一样走"宽松解析 +
+    /// 运行期回退",写错的值不该让整个 manifest 反序列化失败(那会把一份小笔误放大成
+    /// "工作区打不开").
+    #[serde(default)]
+    pub language: Option<String>,
 }

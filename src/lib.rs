@@ -1,6 +1,7 @@
 pub mod app;
 pub mod cli;
 pub mod fonts;
+pub mod i18n;
 pub mod info;
 pub mod io;
 pub mod log;

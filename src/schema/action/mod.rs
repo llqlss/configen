@@ -602,7 +602,12 @@ impl ActionSpec {
     ///
     /// 这一步做完之后,执行层不再需要 `AppState` / `Schema` —— `when` 的求值、
     /// 占位符替换、env / cwd / stdin 的解析全部在触发那一刻完成。
-    pub fn plan(&self, ctx: &ActionContext, env_ctx: &WhenEnv<'_>) -> ActionPlan {
+    pub fn plan(
+        &self,
+        ctx: &ActionContext,
+        env_ctx: &WhenEnv<'_>,
+        lang: crate::i18n::Lang,
+    ) -> ActionPlan {
         ActionPlan {
             origin: self.origin(),
             // 只有按钮触发会在成功时弹"已完成: <label>";保存钩子保持静默。
@@ -615,7 +620,13 @@ impl ActionSpec {
             success_text: match self.trigger {
                 ActionTrigger::Click => Some(crate::schema::trimmed_or_default(
                     self.feedback.success_text.as_deref(),
-                    || format!("已完成: {}", self.label.clone().unwrap_or_default()),
+                    || {
+                        crate::i18n::t_fmt(
+                            lang,
+                            "action.done",
+                            &[("label", self.label.clone().unwrap_or_default().as_str())],
+                        )
+                    },
                 )),
                 _ => self.feedback.success_text.clone(),
             },

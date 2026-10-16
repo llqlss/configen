@@ -48,6 +48,7 @@ impl ConfigApp {
             self.manifest_loaded_path
                 .as_deref()
                 .and_then(|p| p.parent()),
+            self.lang,
         );
         self.sessions.insert(id.to_string(), session);
         self.register_session_watchers(id);
@@ -59,7 +60,8 @@ impl ConfigApp {
         if !self.legacy_mode
             && let Err(e) = self.ensure_session(id)
         {
-            notifications::show_toast_error(self, e);
+            let msg = crate::i18n::t_fmt(self.lang, "toast.open_tab_failed", &[("err", &e)]);
+            notifications::show_toast_error(self, msg);
             return;
         }
         // 无条件注册(在 `ensure_session` 的懒创建分支**之外**):启动时就已经 insert
@@ -103,7 +105,7 @@ impl ConfigApp {
             && !s.is_manual_mode()
             && s.output_path.is_some()
         {
-            s.force_flush_now();
+            s.force_flush_now(self.lang);
         }
         let unsaved = self
             .sessions
