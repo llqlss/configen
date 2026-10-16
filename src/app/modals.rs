@@ -4,6 +4,7 @@ use eframe::egui;
 
 use super::{ConfigApp, notifications};
 
+use crate::i18n::{Lang, t, t_fmt};
 use crate::schema::SchemaLoadWarningKind;
 
 impl ConfigApp {
@@ -37,15 +38,18 @@ fn err_color(ui: &egui::Ui) -> egui::Color32 {
 }
 
 /// 告警种类 → 弹窗标题.纯函数,便于单测锁住每个 kind 都有专属标题.
-pub(crate) fn warning_title(kind: SchemaLoadWarningKind) -> &'static str {
-    match kind {
-        SchemaLoadWarningKind::Parse => "schema 解析失败",
-        SchemaLoadWarningKind::Read => "schema 读取失败",
-        SchemaLoadWarningKind::PathConflict => "schema 配置路径冲突",
-        SchemaLoadWarningKind::FormatPathMismatch => "output 格式与扩展名不一致",
-        SchemaLoadWarningKind::DuplicateGroupKey => "schema 分组 key 重复",
-        SchemaLoadWarningKind::NotFound => "未找到 schema 文件",
-    }
+pub(crate) fn warning_title(kind: SchemaLoadWarningKind, lang: Lang) -> &'static str {
+    t(
+        lang,
+        match kind {
+            SchemaLoadWarningKind::Parse => "warn.title.parse",
+            SchemaLoadWarningKind::Read => "warn.title.read",
+            SchemaLoadWarningKind::PathConflict => "warn.title.path_conflict",
+            SchemaLoadWarningKind::FormatPathMismatch => "warn.title.format_mismatch",
+            SchemaLoadWarningKind::DuplicateGroupKey => "warn.title.duplicate_group_key",
+            SchemaLoadWarningKind::NotFound => "warn.title.not_found",
+        },
+    )
 }
 
 /// 告警种类 → 弹窗底部行动指引.
@@ -57,27 +61,32 @@ pub(crate) fn warning_title(kind: SchemaLoadWarningKind) -> &'static str {
 /// —— 说"已使用内置默认 schema 继续运行"会把用户引去查一个根本不存在的问题.分组
 /// 改名只发生在内存里(schema 是只读的,不像 manifest 会写回),所以这条提示每次启动
 /// 都会出现,直到作者把 schema 改对.
-fn warning_footer(kind: SchemaLoadWarningKind) -> &'static str {
+///
+/// 重载入口那一条里的菜单名**从菜单自己的 key 取**,不另抄一份:抄的那份会随着菜单
+/// 改名而漂移,最后变成一句指向不存在菜单项的指引 —— 比不翻译更糟.
+fn warning_footer(kind: SchemaLoadWarningKind, lang: Lang) -> String {
     match kind {
         SchemaLoadWarningKind::Parse
         | SchemaLoadWarningKind::Read
         | SchemaLoadWarningKind::PathConflict
-        | SchemaLoadWarningKind::FormatPathMismatch => {
-            "已使用内置默认 schema 继续运行.\n修复文件后,可通过 File → 重载 schema 重试."
-        }
+        | SchemaLoadWarningKind::FormatPathMismatch => t_fmt(
+            lang,
+            "warn.footer.repair",
+            &[
+                ("menu", t(lang, "menu.file")),
+                ("item", t(lang, "menu.file.reload_schema")),
+            ],
+        ),
         SchemaLoadWarningKind::DuplicateGroupKey => {
-            "重复的分组已自动改名,内容照常加载 —— 界面上的字段一个都不少.\n\
-             建议改掉 schema 里重复的 group key,否则每次启动都会看到这条提示."
+            t(lang, "warn.footer.duplicate_group_key").to_string()
         }
-        SchemaLoadWarningKind::NotFound => {
-            "当前显示的是内置示例 schema,不是你的配置文件.\n\
-             在上面列出的任一目录放一个 schema.json 后重启."
-        }
+        SchemaLoadWarningKind::NotFound => t(lang, "warn.footer.not_found").to_string(),
     }
 }
 
 /// 渲染 active session 的 schema 加载告警弹窗.
 pub fn render_schema_warning(app: &mut ConfigApp, ctx: &egui::Context) {
+    let lang = app.lang;
     // 找第一个有 warning 的 session
     let Some(target_id) = app.sessions.iter().find_map(|(id, s)| {
         if s.schema_load_warning.is_some() {
@@ -94,7 +103,7 @@ pub fn render_schema_warning(app: &mut ConfigApp, ctx: &egui::Context) {
     let Some(warning) = s.schema_load_warning.as_ref() else {
         return;
     };
-    let title = warning_title(warning.kind);
+    let title = warning_title(warning.kind, lang);
     let detail = warning.detail.clone();
     let path_display = warning.path.as_ref().map(|p| p.display().to_string());
     let modal = egui::Modal::new(egui::Id::new(("schema_warning", &target_id))).show(ctx, |ui| {
@@ -107,7 +116,7 @@ pub fn render_schema_warning(app: &mut ConfigApp, ctx: &egui::Context) {
             ui.label(egui::RichText::new(p).weak());
         }
         ui.add_space(6.0);
-        ui.label(egui::RichText::new(warning_footer(warning.kind)).weak());
+        ui.label(egui::RichText::new(warning_footer(warning.kind, lang)).weak());
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             if ui.button("OK").clicked() {
@@ -124,6 +133,7 @@ pub fn render_schema_warning(app: &mut ConfigApp, ctx: &egui::Context) {
 
 /// 渲染 manifest 加载告警(版本不匹配 / 解析失败 / 重复 id 改名).
 pub fn render_manifest_warning(app: &mut ConfigApp, ctx: &egui::Context) {
+    let lang = app.lang;
     let Some(w) = app.manifest_warning.as_ref() else {
         return;
     };
@@ -132,16 +142,15 @@ pub fn render_manifest_warning(app: &mut ConfigApp, ctx: &egui::Context) {
     // 根本不存在的问题.
     let fatal = w.is_fatal();
     let title = if fatal {
-        "manifest 加载失败"
+        t(lang, "manifest_warn.title.fatal")
     } else {
-        "manifest 已自动修正"
+        t(lang, "manifest_warn.title.fixed")
     };
     let detail = w.short();
     let hint = if fatal {
-        "manifest 损坏或不兼容.已回退到单 schema 模式(查找 schema.json)."
+        t(lang, "manifest_warn.hint.fatal")
     } else {
-        "重复的 id 已改名以免两个条目互相遮蔽,其余内容照常加载.\
-         改名结果会在下次写回 manifest 时落盘."
+        t(lang, "manifest_warn.hint.fixed")
     };
     let modal = egui::Modal::new(egui::Id::new("manifest_warning")).show(ctx, |ui| {
         ui.set_width(420.0);
@@ -168,6 +177,7 @@ pub fn render_manifest_warning(app: &mut ConfigApp, ctx: &egui::Context) {
 }
 
 pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
+    let lang = app.lang;
     // 按**屏幕剩下的地方**给上限,不按内容的理想尺寸.
     //
     // 窗口是居中锚定的:内容一旦比窗口高/宽,上下(左右)两头会同时被切到屏幕外 ——
@@ -183,16 +193,25 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
     // 好几帧才收敛 —— 常见宽度下平白开这个模式,帮助窗口每开一次都先抖一下,而它
     // 现在这 584 点本来就塞得进常见窗口.所以只在 `max_w` 真的撑不下时才开:那条路
     // 的另一半是"右边整段被切掉",两害相权,折行好得多.
+    //
+    // 阈值**按语言给**,不写死一个数:英文说明比中文长得多,同一张表英文的自然宽度
+    // 约 800 点、中文约 610(实测,含键位列与列间距).沿用中文那个阈值的话,
+    // 640 宽的屏幕上切到英文,窗口会撑到 800 宽 —— 而它是居中锚定的,两头各切掉一大块,
+    // 用户看不出自己少读了什么.这与文件顶部那条"塞不进屏幕"的顾虑是同一件事.
+    let natural_w = match lang {
+        Lang::Zh => 620.0,
+        Lang::En => 820.0,
+    };
     let grid = |id: &str| {
         let g = egui::Grid::new(id).num_columns(2).spacing([18.0, 6.0]);
         // 200 = 键位列(等宽字体,最长那条「Cmd + + / - / 0」约 150 点)加列间距.
-        if max_w < 520.0 {
+        if max_w < natural_w {
             g.max_col_width((max_w - 200.0).max(100.0))
         } else {
             g
         }
     };
-    egui::Window::new("帮助")
+    egui::Window::new(t(lang, "help.title"))
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -229,112 +248,112 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
                     .max_height(max_h)
                     .auto_shrink([true, true])
                     .show(ui, |ui| {
-                        section(ui, "快捷键");
+                        section(ui, t(lang, "help.section.shortcuts"));
                         grid("help_shortcuts").show(ui, |ui| {
-                            keys(ui, &format!("{cmd} + Z"), "撤销");
-                            keys(ui, &format!("{cmd} + Shift + Z"), "重做");
-                            keys(ui, &format!("{cmd} + Shift + R"), "重置全部为默认");
+                            keys(ui, &format!("{cmd} + Z"), t(lang, "menu.edit.undo"));
+                            keys(ui, &format!("{cmd} + Shift + Z"), t(lang, "menu.edit.redo"));
+                            keys(
+                                ui,
+                                &format!("{cmd} + Shift + R"),
+                                t(lang, "menu.edit.reset_all"),
+                            );
                             if app.is_manual_mode() {
-                                keys(
-                                    ui,
-                                    &format!("{cmd} + S"),
-                                    "应用未保存的修改(等同 Apply 按钮)",
-                                );
+                                keys(ui, &format!("{cmd} + S"), t(lang, "help.key.apply"));
                             }
-                            keys(ui, &format!("{cmd} + F"), "搜索字段(再按一次回到搜索框)");
+                            keys(ui, &format!("{cmd} + F"), t(lang, "help.key.search"));
                             // 焦点在字段里 / 有选中文字时该键归那一处(走系统复制).
-                            keys(
-                                ui,
-                                &format!("{cmd} + C"),
-                                "复制当前配置(有选中文字时复制选中的)",
-                            );
-                            keys(
-                                ui,
-                                &format!("{cmd} + W"),
-                                "关闭当前 tab;没有别的 tab 时就退出",
-                            );
+                            keys(ui, &format!("{cmd} + C"), t(lang, "help.key.copy"));
+                            keys(ui, &format!("{cmd} + W"), t(lang, "help.key.close_tab"));
                             // 缩放由 egui 自带(`Options::zoom_with_keyboard` 默认开),configen 侧
                             // 只有 View 菜单那三个按钮.列出来是因为键盘路径不走菜单就无从发现.
-                            keys(
-                                ui,
-                                &format!("{cmd} + + / - / 0"),
-                                "放大 / 缩小 / 重置界面缩放",
-                            );
-                            keys(ui, "?", "打开 / 关闭本帮助");
-                            keys(
-                                ui,
-                                "Esc",
-                                "关闭最上层弹窗(告警 / 确认框 / 帮助 / 生成结果预览)",
-                            );
+                            keys(ui, &format!("{cmd} + + / - / 0"), t(lang, "help.key.zoom"));
+                            keys(ui, "?", t(lang, "help.key.help"));
+                            keys(ui, "Esc", t(lang, "help.key.esc"));
                         });
 
                         // 没有快捷键的入口只能靠这张表被发现:右键 / 双击这些手势在界面上
                         // 不留任何痕迹(「Show in Finder」按钮就是因此被换成双击路径的).
                         // 已经在屏幕上画着的控件(菜单项、侧边栏 + 按钮、tab 上的 ×)不列 ——
                         // 那些看得见,复述一遍只会把真正需要记的东西埋掉.
-                        section(ui, "鼠标与菜单");
+                        section(ui, t(lang, "help.section.mouse"));
                         grid("help_mouse").show(ui, |ui| {
-                        keys(ui, "右键控件", "重置该字段为默认");
-                        // 确认框 / 告警是模态的(`egui::Modal`):它们挡着的时候背景点不动,
-                        // 而"点外面 = 取消"这条在这类弹窗上是通用预期,列出来免得用户
-                        // 专门去找那个「取消」按钮.
-                        keys(ui, "点弹窗外", "取消该弹窗(与 Esc 同义)");
-                        keys(
-                            ui,
-                            "双击路径",
-                            "复制到剪贴板(schema / output / manifest 以及侧边栏每一行的路径都可用)",
-                        );
-                        keys(ui, &format!("{cmd} + 双击路径"), "在文件管理器中定位");
-                        // 预览与「复制配置」是同一件事的"看一眼"与"拿走",都从菜单进.
-                        keys(ui, "Edit → 预览生成结果", "不存盘就看这份配置会写成什么");
-                        keys(
-                            ui,
-                            "View → 只看非默认值字段",
-                            "只留下值不等于 default 的字段",
-                        );
-                    });
+                            keys(
+                                ui,
+                                t(lang, "help.mouse.right_click.keys"),
+                                t(lang, "help.mouse.right_click"),
+                            );
+                            // 确认框 / 告警是模态的(`egui::Modal`):它们挡着的时候背景点不动,
+                            // 而"点外面 = 取消"这条在这类弹窗上是通用预期,列出来免得用户
+                            // 专门去找那个「取消」按钮.
+                            keys(
+                                ui,
+                                t(lang, "help.mouse.click_outside.keys"),
+                                t(lang, "help.mouse.click_outside"),
+                            );
+                            keys(
+                                ui,
+                                t(lang, "help.mouse.double_click.keys"),
+                                t(lang, "help.mouse.double_click"),
+                            );
+                            keys(
+                                ui,
+                                &t_fmt(lang, "help.mouse.cmd_double_click.keys", &[("cmd", cmd)]),
+                                t(lang, "help.mouse.cmd_double_click"),
+                            );
+                            // 预览与「复制配置」是同一件事的"看一眼"与"拿走",都从菜单进.
+                            // 菜单名从菜单自己的 key 取 —— 与上面那条指引同理,抄一份会漂移.
+                            keys(
+                                ui,
+                                &format!(
+                                    "{} → {}",
+                                    t(lang, "menu.edit"),
+                                    t(lang, "menu.edit.preview_show")
+                                ),
+                                t(lang, "help.mouse.preview"),
+                            );
+                            keys(
+                                ui,
+                                &format!(
+                                    "{} → {}",
+                                    t(lang, "menu.view"),
+                                    t(lang, "menu.view.only_modified")
+                                ),
+                                t(lang, "help.mouse.only_modified"),
+                            );
+                        });
 
                         if !app.legacy_mode {
                             ui.add_space(6.0);
-                            ui.label(
-                                egui::RichText::new(
-                                    "侧边栏右键一行:重载 schema / 关闭 tab / 从 manifest 移除",
-                                )
-                                .weak(),
-                            );
+                            ui.label(egui::RichText::new(t(lang, "help.sidebar_hint")).weak());
                         }
 
                         ui.add_space(8.0);
                         ui.label(
-                            egui::RichText::new(format!(
-                                "当前模式:{}",
-                                if app.is_manual_mode() {
-                                    "manual (Apply 触发写盘)"
-                                } else {
-                                    "auto (实时写盘)"
-                                }
+                            egui::RichText::new(t_fmt(
+                                lang,
+                                "help.mode",
+                                &[(
+                                    "mode",
+                                    if app.is_manual_mode() {
+                                        t(lang, "help.mode.manual")
+                                    } else {
+                                        t(lang, "help.mode.auto")
+                                    },
+                                )],
                             ))
                             .weak(),
                         );
                         ui.add_space(4.0);
                         ui.separator();
                         #[cfg(target_os = "macos")]
-                        ui.label(
-                            egui::RichText::new(
-                                "提示:macOS 12.x 带 Touch Bar 的机型(MacBookPro14,x 等)上,\
-                         点红点关闭会触发 AppKit 已知 Bug 而崩溃(不生成 .ips).\
-                         推荐改用 ⌘Q 退出.",
-                            )
-                            .weak()
-                            .small(),
-                        );
+                        ui.label(egui::RichText::new(t(lang, "help.touchbar")).weak().small());
                     });
                 // 「关闭」留在滚动区**外面**:它得永远看得见,滚到底才能找到的关闭
                 // 按钮比标题栏那个 × 还难找.
                 ui.add_space(8.0);
                 ui.separator();
                 ui.horizontal(|ui| {
-                    if ui.button("关闭").clicked() {
+                    if ui.button(t(lang, "common.close")).clicked() {
                         app.show_help = false;
                     }
                 });
@@ -347,6 +366,7 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
 /// 用户点"确认" → 调 `run_action` 并从 pending 移除;
 /// 点"取消" → 直接从 pending 移除.
 pub fn render_action_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
+    let lang = app.lang;
     if app.pending_action_confirms.is_empty() {
         return;
     }
@@ -371,24 +391,24 @@ pub fn render_action_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
         let modal =
             egui::Modal::new(egui::Id::new(("action_confirm", &item_key, i))).show(ctx, |ui| {
                 ui.set_width(420.0);
-                ui.heading(format!("确认: {label}"));
+                ui.heading(t_fmt(lang, "confirm.action.title", &[("label", &label)]));
                 ui.add_space(4.0);
                 ui.label(egui::RichText::new(&message).color(err_color(ui)));
                 ui.add_space(6.0);
                 ui.label(
-                    egui::RichText::new("确认后将立即执行 commands.")
+                    egui::RichText::new(t(lang, "confirm.action.note"))
                         .weak()
                         .small(),
                 );
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button("确认执行").clicked() {
+                    if ui.button(t(lang, "confirm.action.ok")).clicked() {
                         // 找到原 entry 的 (item_key, action_idx)
                         if let Some(p) = app.pending_action_confirms.get(i) {
                             confirmed.push((p.item_key.clone(), p.action_idx));
                         }
                     }
-                    if ui.button("取消").clicked() {
+                    if ui.button(t(lang, "common.cancel")).clicked() {
                         ui.close();
                     }
                 });
@@ -419,6 +439,7 @@ pub fn render_action_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
 /// 提示用户"该 schema 有未保存编辑,确认移除会丢弃本地输入".
 /// 确认 → `confirm_remove_schema_from_manifest` 真正写盘;取消或关窗 → 仅出队.
 pub fn render_remove_schema_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
+    let lang = app.lang;
     if app.pending_schema_removals.is_empty() {
         return;
     }
@@ -442,29 +463,32 @@ pub fn render_remove_schema_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     for (id, name) in snapshot {
         let modal = egui::Modal::new(egui::Id::new(("remove_schema", &id))).show(ctx, |ui| {
             ui.set_width(420.0);
-            ui.heading(format!("确认从 manifest 移除: {name}"));
+            ui.heading(t_fmt(
+                lang,
+                "confirm.remove_schema.title",
+                &[("name", &name)],
+            ));
             ui.add_space(4.0);
             ui.label(
-                egui::RichText::new(format!(
-                    "schema \"{}\" 有未保存的本地编辑,移除后将无法恢复.",
-                    name
+                egui::RichText::new(t_fmt(
+                    lang,
+                    "confirm.remove_schema.body",
+                    &[("name", &name)],
                 ))
                 .color(err_color(ui)),
             );
             ui.add_space(6.0);
             ui.label(
-                egui::RichText::new(
-                    "确认前建议先 Apply 或点状态栏的「从磁盘重载」;取消则保留 schema 与本地编辑.",
-                )
-                .weak()
-                .small(),
+                egui::RichText::new(t(lang, "confirm.remove_schema.note"))
+                    .weak()
+                    .small(),
             );
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("确认移除").clicked() {
+                if ui.button(t(lang, "confirm.remove_schema.ok")).clicked() {
                     confirmed.push(id.clone());
                 }
-                if ui.button("取消").clicked() {
+                if ui.button(t(lang, "common.cancel")).clicked() {
                     ui.close();
                 }
             });
@@ -488,6 +512,7 @@ pub fn render_remove_schema_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
 /// 剩下的是 manual 模式没 Apply 的修改,或最近一次写盘失败留下的数据 —— 都不能
 /// 替用户决定丢不丢.
 pub fn render_close_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
+    let lang = app.lang;
     if !app.pending_close_confirm {
         return;
     }
@@ -501,21 +526,23 @@ pub fn render_close_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     let mut discard = false;
     let modal = egui::Modal::new(egui::Id::new("close_confirm")).show(ctx, |ui| {
         ui.set_width(420.0);
-        ui.heading("有未保存的修改");
+        ui.heading(t(lang, "confirm.close.title"));
         ui.add_space(4.0);
-        ui.label(format!(
-            "{count} 个配置文件还有未保存的修改,直接关闭会丢掉它们."
+        ui.label(t_fmt(
+            lang,
+            "confirm.close.body",
+            &[("count", &count.to_string())],
         ));
         if manual {
             ui.add_space(4.0);
-            ui.label(egui::RichText::new("当前是 manual 模式,点 Apply 才会写盘.").weak());
+            ui.label(egui::RichText::new(t(lang, "confirm.close_tab.manual_note")).weak());
         }
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            if ui.button("返回").clicked() {
+            if ui.button(t(lang, "common.back")).clicked() {
                 ui.close();
             }
-            if ui.button("丢弃并退出").clicked() {
+            if ui.button(t(lang, "confirm.close.discard")).clicked() {
                 discard = true;
             }
         });
@@ -539,6 +566,7 @@ pub fn render_close_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
 /// Apply → 再关一次".写盘失败时**不关**:失败会留在弹窗后面(红了的状态栏 + toast),
 /// 用户还能改走「丢弃并关闭」.
 pub fn render_close_tab_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
+    let lang = app.lang;
     let Some(id) = app.pending_close_tab_confirm.clone() else {
         return;
     };
@@ -563,27 +591,27 @@ pub fn render_close_tab_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     let mut discard_and_close = false;
     let modal = egui::Modal::new(egui::Id::new("close_tab_confirm")).show(ctx, |ui| {
         ui.set_width(420.0);
-        ui.heading("关闭前有未落盘的改动");
+        ui.heading(t(lang, "confirm.close_tab.title"));
         ui.add_space(4.0);
-        ui.label(format!("{name} 还有没写进文件的改动,直接关掉会丢掉它们."));
+        ui.label(t_fmt(lang, "confirm.close_tab.body", &[("name", &name)]));
         ui.add_space(4.0);
         ui.label(
             egui::RichText::new(if has_error {
-                "最近一次写盘失败了,那些改动只在内存里."
+                t(lang, "confirm.close_tab.error_note")
             } else {
-                "当前是 manual 模式,点 Apply 才会写盘."
+                t(lang, "confirm.close_tab.manual_note")
             })
             .weak(),
         );
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            if ui.button("返回").clicked() {
+            if ui.button(t(lang, "common.back")).clicked() {
                 ui.close();
             }
-            if ui.button("应用并关闭").clicked() {
+            if ui.button(t(lang, "confirm.close_tab.ok")).clicked() {
                 apply_and_close = true;
             }
-            if ui.button("丢弃并关闭").clicked() {
+            if ui.button(t(lang, "confirm.close_tab.discard")).clicked() {
                 discard_and_close = true;
             }
         });
@@ -599,7 +627,10 @@ pub fn render_close_tab_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
                 app.pending_close_tab_confirm = None;
                 app.close_tab(&id);
             }
-            Some(e) => notifications::show_toast_error(app, format!("保存失败:{e}")),
+            Some(e) => {
+                let msg = t_fmt(lang, "toast.save_failed", &[("err", &e)]);
+                notifications::show_toast_error(app, msg)
+            }
         }
     } else if discard_and_close {
         app.pending_close_tab_confirm = None;
@@ -615,6 +646,7 @@ pub fn render_close_tab_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
 /// 文案要把三个后果都说清:改回默认值、撤销栈清空、auto 模式立刻落盘 —— 因为
 /// 确认之后没有任何回头路(撤销栈正是被这一步清掉的).
 pub fn render_reset_all_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
+    let lang = app.lang;
     if !app.pending_reset_all_confirm {
         return;
     }
@@ -638,27 +670,30 @@ pub fn render_reset_all_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     let mut confirm = false;
     let modal = egui::Modal::new(egui::Id::new("reset_all_confirm")).show(ctx, |ui| {
         ui.set_width(420.0);
-        ui.heading("重置全部为默认?");
+        ui.heading(t(lang, "confirm.reset.title"));
         ui.add_space(4.0);
-        ui.label(format!(
-            "会把 {count} 个字段改回 schema 的默认值,并清空撤销历史"
+        ui.label(t_fmt(
+            lang,
+            "confirm.reset.body",
+            &[("count", &count.to_string())],
         ));
         if let Some(p) = &auto_target {
             ui.add_space(4.0);
             ui.label(
-                egui::RichText::new(format!(
-                    "当前是 auto 保存,确认后会立刻写入 {}.",
-                    p.display()
+                egui::RichText::new(t_fmt(
+                    lang,
+                    "confirm.reset.auto_note",
+                    &[("path", &p.display().to_string())],
                 ))
                 .color(err_color(ui)),
             );
         }
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            if ui.button("返回").clicked() {
+            if ui.button(t(lang, "common.back")).clicked() {
                 ui.close();
             }
-            if ui.button("重置为默认").clicked() {
+            if ui.button(t(lang, "confirm.reset.ok")).clicked() {
                 confirm = true;
             }
         });
@@ -681,7 +716,7 @@ mod tests {
     /// 照搬其余种类的文案会给出一个用户做不到的指引.
     #[test]
     fn not_found_footer_does_not_ask_user_to_fix_a_file() {
-        let footer = warning_footer(SchemaLoadWarningKind::NotFound);
+        let footer = warning_footer(SchemaLoadWarningKind::NotFound, Lang::Zh);
         assert!(
             !footer.contains("修复文件"),
             "NotFound 没有文件可修,文案必须换一套,实际:{footer}"
@@ -698,7 +733,7 @@ mod tests {
             SchemaLoadWarningKind::FormatPathMismatch,
         ] {
             assert!(
-                warning_footer(kind).contains("重载 schema"),
+                warning_footer(kind, Lang::Zh).contains("重载 schema"),
                 "{kind:?} 的指引丢了重载入口"
             );
         }
@@ -709,7 +744,7 @@ mod tests {
     /// —— 和 `NotFound` 那次一模一样.
     #[test]
     fn duplicate_group_key_footer_does_not_claim_a_fallback() {
-        let footer = warning_footer(SchemaLoadWarningKind::DuplicateGroupKey);
+        let footer = warning_footer(SchemaLoadWarningKind::DuplicateGroupKey, Lang::Zh);
         assert!(
             !footer.contains("内置默认"),
             "分组重名不改用内置 schema,文案照搬会误导,实际:{footer}"
@@ -730,7 +765,7 @@ mod tests {
             SchemaLoadWarningKind::DuplicateGroupKey,
             SchemaLoadWarningKind::NotFound,
         ] {
-            assert!(!warning_title(kind).is_empty());
+            assert!(!warning_title(kind, Lang::Zh).is_empty());
         }
     }
 
@@ -751,7 +786,10 @@ mod tests {
         let (texts, _) = paint_two_frames(|ctx| render_schema_warning(&mut app, ctx));
 
         assert!(
-            shows(&texts, warning_title(SchemaLoadWarningKind::NotFound)),
+            shows(
+                &texts,
+                warning_title(SchemaLoadWarningKind::NotFound, Lang::Zh)
+            ),
             "标题没画出来:{texts:?}"
         );
         assert!(
@@ -761,6 +799,87 @@ mod tests {
         assert!(
             shows(&texts, "在上面列出的任一目录放一个 schema.json"),
             "底部指引没画出来 —— 用户不知道下一步做什么:{texts:?}"
+        );
+    }
+
+    /// 切到英文之后,告警弹窗的标题与底部指引都是英文.
+    ///
+    /// 与上一条配对:那条只证明"中文下画对了" —— 一个把 `lang` 参数丢在地上、永远读
+    /// 中文表的实现照样全绿.这条钉的是另一半.
+    ///
+    /// 正文(`detail`)不参与断言:它是从 schema 文件里读来的**数据**,不是界面文案,
+    /// 中文环境下写的中文 detail 就该原样显示.
+    #[test]
+    fn the_schema_warning_window_speaks_english_when_asked_to() {
+        use crate::app::test_support::{paint_two_frames, shows};
+
+        let mut app = schema_warning_app();
+        app.lang = Lang::En;
+        let (texts, _) = paint_two_frames(|ctx| render_schema_warning(&mut app, ctx));
+
+        let title_en = warning_title(SchemaLoadWarningKind::NotFound, Lang::En);
+        assert!(shows(&texts, title_en), "标题没跟着切:{texts:?}");
+        assert!(
+            !shows(
+                &texts,
+                warning_title(SchemaLoadWarningKind::NotFound, Lang::Zh)
+            ),
+            "英文界面里画了中文标题:{texts:?}"
+        );
+        assert!(
+            shows(&texts, "built-in example schema"),
+            "底部指引没跟着切:{texts:?}"
+        );
+    }
+
+    /// 帮助窗口在英文下整张表都是英文.
+    ///
+    /// 这张表是快捷键**唯一**的发现入口,而它的文案量在本次改动里最大.漏接一行的
+    /// 形态是那一行原样画出 key(`t()` 查不到就返回 key),用户分不清那是漏翻还是
+    /// 某个功能名 —— 所以最后那条断言专门找 `help.` 开头的残字.
+    ///
+    /// **不用 `paint_two_frames`**:这张表是 ScrollArea 套两个 Grid,egui 要好几帧
+    /// 才把高度收敛(`render_help` 自己的注释里写着这件事),两帧下尾部几行还没排出来.
+    /// 那是多画一帧就自愈的正常 egui 行为,不是缺陷 —— 但断言它就得先让它排完.
+    #[test]
+    fn the_help_window_speaks_english_when_asked_to() {
+        let mut app = lint_window_tests::app_with(crate::io::SchemaSource::Builtin);
+        app.lang = Lang::En;
+
+        let ctx = egui::Context::default();
+        let render = |t: f64| egui::RawInput {
+            time: Some(t),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1200.0, 2400.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui_headless(render(1.0), |ui| render_help(&mut app, ui.ctx()));
+        for i in 1..6 {
+            out = ctx.run_ui_headless(render(1.0 + i as f64 * 0.1), |ui| {
+                render_help(&mut app, ui.ctx())
+            });
+        }
+        let texts = crate::app::test_support::rendered_texts(&out.shapes);
+
+        for needle in [
+            "Keyboard Shortcuts",
+            "Mouse & Menus",
+            "Undo",
+            "Reset All to Defaults",
+            "Reveal in the file manager",
+            "Current mode:",
+            "Close",
+        ] {
+            assert!(
+                crate::app::test_support::shows(&texts, needle),
+                "英文帮助里缺 {needle:?}:{texts:?}"
+            );
+        }
+        assert!(
+            !texts.iter().any(|s| s.starts_with("help.")),
+            "帮助里画出了没接上的 key:{texts:?}"
         );
     }
 
@@ -1209,11 +1328,11 @@ mod tests {
     /// 竖着不够是最常见的 —— 应用窗口本来就不高.
     #[test]
     fn the_help_window_fits_a_small_screen() {
-        use crate::app::test_support::paint_two_frames_on;
+        use crate::app::test_support::paint_settled_on;
 
         for screen in [[640.0, 520.0], [1200.0, 400.0], [420.0, 900.0]] {
             let mut app = ConfigApp::new_for_test();
-            let (_, rect) = paint_two_frames_on(screen, |ctx| render_help(&mut app, ctx));
+            let (_, rect) = paint_settled_on(screen, |ctx| render_help(&mut app, ctx));
             let rect = rect.expect("屏幕正中探不到帮助窗口");
 
             assert!(
@@ -1230,6 +1349,34 @@ mod tests {
                 "帮助窗口只剩 {:.0} 点高,内容根本没画出来",
                 rect.height()
             );
+        }
+    }
+
+    /// **英文**的帮助窗口同样塞得进小屏幕.
+    ///
+    /// 与上一条配对,而且是本次改动最容易漏的那一格:英文说明比中文长得多,同一张表
+    /// 的自然宽度从约 610 点涨到约 820.原先那个写死的折行阈值是按中文定的,切到英文后
+    /// 在小屏上窗口会横向撑到 800+ —— 而它是居中锚定的,两头一起切,用户对着半张表
+    /// 却看不出自己少读了什么.实测过:改成按语言给阈值之前,640×520 下量到 802 宽.
+    #[test]
+    fn the_english_help_window_also_fits_a_small_screen() {
+        use crate::app::test_support::paint_settled_on;
+
+        for screen in [[640.0, 520.0], [1200.0, 400.0], [420.0, 900.0]] {
+            let mut app = ConfigApp::new_for_test();
+            app.lang = Lang::En;
+            let (_, rect) = paint_settled_on(screen, |ctx| render_help(&mut app, ctx));
+            let rect = rect.expect("屏幕正中探不到帮助窗口");
+
+            assert!(
+                rect.width() <= screen[0] && rect.height() <= screen[1],
+                "英文帮助窗口 {:.0}×{:.0} 塞不进 {:.0}×{:.0} 的屏幕",
+                rect.width(),
+                rect.height(),
+                screen[0],
+                screen[1]
+            );
+            assert!(rect.height() > 100.0, "英文帮助窗口塌了");
         }
     }
 }

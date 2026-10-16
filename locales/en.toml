@@ -6,6 +6,11 @@
 # "error(s)" / "warning(s)" instead of 1 error / 2 errors: picking the right plural
 # would need a separate key per count, and the count branch already lives in Rust.
 # Fine for a technical UI; revisit if a locale with real plural rules shows up.
+#
+# Strings with variables stay WHOLE here, with `{name}` placeholders filled by
+# `i18n::t_fmt` — so this file reads as whole sentences, and a language that needs
+# a different word order can still reorder them. The placeholders of a key must
+# match zh.toml's; `both_tables_use_the_same_placeholders` enforces that.
 
 # ── Top-level menus ──
 "menu.file" = "File"
@@ -62,3 +67,75 @@
 "status.not_yet_saved" = "○ Not saved yet"
 "status.lint.tip" = "Same checks as configen --validate; click to re-check. Counts come from the most recent load / reload"
 "status.lint.unit" = "warning(s)"
+
+# ── Dialogs — shared buttons ──
+"common.back" = "Back"
+"common.cancel" = "Cancel"
+"common.close" = "Close"
+
+# ── Schema / manifest load warnings ──
+"warn.title.parse" = "Schema Parse Failed"
+"warn.title.read" = "Schema Read Failed"
+"warn.title.path_conflict" = "Schema Path Conflict"
+"warn.title.format_mismatch" = "Output Format Does Not Match the Extension"
+"warn.title.duplicate_group_key" = "Duplicate Schema Group Keys"
+"warn.title.not_found" = "Schema File Not Found"
+"warn.footer.repair" = "Running with the built-in default schema.\nFix the file, then retry via “{menu} → {item}”."
+"warn.footer.duplicate_group_key" = "The duplicate groups were renamed and everything loaded as usual — no fields are missing.\nConsider fixing the duplicate group keys in the schema; otherwise this notice appears on every launch."
+"warn.footer.not_found" = "You are looking at the built-in example schema, not your own config file.\nPut a schema.json in one of the directories listed above and restart."
+"manifest_warn.title.fatal" = "Manifest Failed to Load"
+"manifest_warn.title.fixed" = "Manifest Auto-corrected"
+"manifest_warn.hint.fatal" = "The manifest is corrupt or incompatible. Fell back to single-schema mode (looking for schema.json)."
+"manifest_warn.hint.fixed" = "Duplicate ids were renamed so the entries no longer shadow each other; everything else loaded as usual. The new names are written back the next time the manifest is saved."
+
+# ── Help window ──
+"help.title" = "Help"
+"help.section.shortcuts" = "Keyboard Shortcuts"
+"help.section.mouse" = "Mouse & Menus"
+"help.key.apply" = "Apply unsaved changes (same as the Apply button)"
+"help.key.search" = "Search fields (press again to return to the search box)"
+"help.key.copy" = "Copy the current config (copies the selection when text is selected)"
+"help.key.close_tab" = "Close the current tab; quits when it is the last one"
+"help.key.zoom" = "Zoom in / out / reset the UI zoom"
+"help.key.help" = "Open / close this help"
+"help.key.esc" = "Close the topmost dialog (warnings / confirmations / help / output preview)"
+"help.mouse.right_click.keys" = "right-click a control"
+"help.mouse.right_click" = "Reset that field to its default"
+"help.mouse.click_outside.keys" = "click outside a dialog"
+"help.mouse.click_outside" = "Dismiss that dialog (same as Esc)"
+"help.mouse.double_click.keys" = "double-click a path"
+"help.mouse.double_click" = "Copy to the clipboard (works on schema / output / manifest and on every path in the sidebar)"
+"help.mouse.cmd_double_click.keys" = "{cmd} + double-click a path"
+"help.mouse.cmd_double_click" = "Reveal in the file manager"
+"help.mouse.preview" = "See what this config would write, without saving anything"
+"help.mouse.only_modified" = "Keep only the fields whose value differs from the default"
+"help.sidebar_hint" = "Right-click a row in the sidebar: reload schema / close tab / remove from manifest"
+"help.mode" = "Current mode: {mode}"
+"help.mode.manual" = "manual (writes when you press Apply)"
+"help.mode.auto" = "auto (writes on every change)"
+"help.touchbar" = "Note: on macOS 12.x MacBooks with a Touch Bar (MacBookPro14,x and similar), closing via the red button triggers a known AppKit bug and crashes (no .ips is written). Use ⌘Q instead."
+
+# ── Confirmation dialogs ──
+"confirm.action.title" = "Confirm: {label}"
+"confirm.action.note" = "The commands run immediately after you confirm."
+"confirm.action.ok" = "Run"
+"confirm.remove_schema.title" = "Remove from manifest: {name}"
+"confirm.remove_schema.body" = "schema \"{name}\" has unsaved local edits. Removing it makes them unrecoverable."
+"confirm.remove_schema.note" = "Consider pressing Apply, or clicking “Reload from Disk” in the status bar, first. Cancelling keeps both the schema and your edits."
+"confirm.remove_schema.ok" = "Remove"
+"confirm.close.title" = "Unsaved Changes"
+"confirm.close.body" = "{count} config file(s) have unsaved changes. Quitting now will discard them."
+"confirm.close.discard" = "Discard and Quit"
+"confirm.close_tab.title" = "Unsaved Changes Before Closing"
+"confirm.close_tab.body" = "{name} has changes that were never written to a file. Closing it now will discard them."
+"confirm.close_tab.manual_note" = "You are in manual mode — nothing is written until you press Apply."
+"confirm.close_tab.error_note" = "The last write failed; those changes live only in memory."
+"confirm.close_tab.ok" = "Apply and Close"
+"confirm.close_tab.discard" = "Discard and Close"
+"confirm.reset.title" = "Reset All to Defaults?"
+"confirm.reset.body" = "Resets {count} field(s) to the schema defaults and clears the undo history"
+"confirm.reset.auto_note" = "Auto-save is on — confirming writes to {path} immediately."
+"confirm.reset.ok" = "Reset to Defaults"
+
+# ── Toasts ──
+"toast.save_failed" = "Save failed: {err}"

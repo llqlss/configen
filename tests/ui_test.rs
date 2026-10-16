@@ -1085,6 +1085,10 @@ const MENU_SOURCE: &str = include_str!("../src/app/menu.rs");
 /// 某一行恰恰是最容易发生、也最难被截图验收发现的.
 const HELP_SOURCE: &str = include_str!("../src/app/modals.rs");
 
+/// 帮助文案现在住在 `locales/` 里,源码只剩下 key.于是"这一行有没有"要两边一起看:
+/// 源码引用 key 说明它画出来了,表里有这个 key 说明它有字.
+const ZH_LOCALES: &str = include_str!("../locales/zh.toml");
+
 #[test]
 fn file_menu_no_longer_renders_add_schema_button() {
     assert!(
@@ -1181,14 +1185,17 @@ fn view_menu_exposes_zoom() {
 /// 帮助弹窗是快捷键**唯一**的发现入口,列在那里才叫"有这个功能".
 ///
 /// 回归的是 `Cmd+C` 复制整份配置:v0.15.0 的头条功能,落地时忘了进这张表.
+///
+/// 文案搬进 `locales/` 之后,只看源码会以为这一行没了(源码里只剩 key),只看表又
+/// 会漏掉"文案写了但根本没接上去"—— 两边都查才是原来那条断言的意思.
 #[test]
 fn help_lists_copy_shortcut_and_zoom() {
     assert!(
-        HELP_SOURCE.contains("\"复制当前配置(有选中文字时复制选中的)\""),
+        HELP_SOURCE.contains("\"help.key.copy\"") && ZH_LOCALES.contains("\"help.key.copy\""),
         "帮助里没有 Cmd+C —— 它是 v0.15.0 的头条功能,不列等于没做"
     );
     assert!(
-        HELP_SOURCE.contains("放大 / 缩小 / 重置界面缩放"),
+        HELP_SOURCE.contains("\"help.key.zoom\"") && ZH_LOCALES.contains("\"help.key.zoom\""),
         "帮助里没有缩放快捷键 —— 键盘路径不走菜单就无从发现"
     );
 }
@@ -1197,7 +1204,8 @@ fn help_lists_copy_shortcut_and_zoom() {
 #[test]
 fn help_lists_close_tab_shortcut() {
     assert!(
-        HELP_SOURCE.contains("\"关闭当前 tab;没有别的 tab 时就退出\""),
+        HELP_SOURCE.contains("\"help.key.close_tab\"")
+            && ZH_LOCALES.contains("\"help.key.close_tab\""),
         "帮助里没有 Cmd+W —— 它没有任何菜单入口"
     );
 }

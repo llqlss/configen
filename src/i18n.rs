@@ -90,6 +90,24 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
     table.get(key).map(String::as_str).unwrap_or(key)
 }
 
+/// 取一条带占位符的文案,把 `{name}` 换成实参.
+///
+/// **整句连同占位符一起放在表里**,而不是在 Rust 侧拼"前半段 + 变量 + 后半段":
+/// 那样译者看不到完整句子(中文的"个配置文件还有…"脱离前半截根本读不成话),而且
+/// 语序一换就再也拼不出来.这里只做替换,算不上模板引擎.
+///
+/// 没传的占位符**原样留在串里** —— 与 [`t`] 缺 key 返回 key 同一个思路:让它在界面上
+/// 显形(用户看得见 `{count}` 就知道这儿有问题),而不是悄悄变成空白.
+///
+/// 两个 `{}` 只是普通字符,不会被当成占位符 —— 占位符必须有名字.
+pub fn t_fmt(lang: Lang, key: &'static str, args: &[(&str, &str)]) -> String {
+    let mut out = t(lang, key).to_string();
+    for (name, value) in args {
+        out = out.replace(&format!("{{{name}}}"), value);
+    }
+    out
+}
+
 /// 启动时该用哪门语言.
 ///
 /// 三个输入分别是:**manifest 现在写的**、**用户上次手动选的**、**上次生效过的
@@ -161,6 +179,55 @@ mod tests {
             "中文表是空的 —— 编译期嵌入那份根本没被读进来"
         );
         assert_eq!(zh, en, "两张表的 key 对不上 —— 有一边漏了");
+    }
+
+    /// 带变量的文案:整句(含 `{count}` 这样的占位符)放在表里,变量由 [`t_fmt`] 填.
+    ///
+    /// 钉的是**整句进表**这件事本身 —— 把句子拆成"前半段 + 变量 + 后半段"三个片段
+    /// 也能拼出同样的中文,但那样译者看不到完整句子,而且语序一换(变量该放句尾的
+    /// 语言)就再也拼不出来.
+    #[test]
+    fn t_fmt_fills_in_the_placeholders() {
+        assert_eq!(
+            t_fmt(Lang::Zh, "confirm.close.body", &[("count", "3")]),
+            "3 个配置文件还有未保存的修改,直接关闭会丢掉它们."
+        );
+        assert_eq!(
+            t_fmt(Lang::En, "confirm.close.body", &[("count", "3")]),
+            "3 config file(s) have unsaved changes. Quitting now will discard them."
+        );
+    }
+
+    /// 同一个 key 在两张表里的占位符必须**一一对应**.
+    ///
+    /// 少写一个 `{name}`,那句英文就会永远缺一块 —— 而它在编译期完全隐形,查表也查
+    /// 不出(两边都是合法的字符串).这类错误的唯一暴露时机是用户看到那句话的时候.
+    ///
+    /// 与 `both_tables_have_exactly_the_same_keys` 配对:那条管"有没有",这条管"对不对".
+    #[test]
+    fn both_tables_use_the_same_placeholders() {
+        /// 抽出 `{...}` 里的名字,排序后返回.
+        fn placeholders(s: &str) -> Vec<&str> {
+            let mut out = Vec::new();
+            let mut rest = s;
+            while let Some(open) = rest.find('{')
+                && let Some(close) = rest[open..].find('}')
+            {
+                out.push(&rest[open + 1..open + close]);
+                rest = &rest[open + close + 1..];
+            }
+            out.sort_unstable();
+            out
+        }
+
+        for (key, zh) in ZH.iter() {
+            let en = EN.get(key).expect("两张表的 key 已经由另一条测试保证一致");
+            assert_eq!(
+                placeholders(zh),
+                placeholders(en),
+                "{key} 的占位符对不上 —— 中文 {zh:?} / 英文 {en:?}"
+            );
+        }
     }
 
     /// `code()` 与 `from_code()` 必须互为逆.

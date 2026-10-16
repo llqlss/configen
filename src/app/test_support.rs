@@ -152,6 +152,30 @@ pub(crate) fn paint_two_frames(
 /// 需要一张**小**屏幕,而 [`CANVAS`] 存在的意义正是"大到裁不到窗口".
 pub(crate) fn paint_two_frames_on(
     size: [f32; 2],
+    paint: impl FnMut(&egui::Context),
+) -> (Vec<String>, Option<egui::Rect>) {
+    paint_frames_on(size, 2, paint)
+}
+
+/// 跑够帧数、等布局收敛之后再看窗口 —— 需要量**真实**尺寸时用这个.
+///
+/// 两帧对多数窗口够,对帮助窗口不够:它是 `ScrollArea` 套两个 `Grid`,而 egui 要先把
+/// 内容量一帧才知道滚动区多高.两帧下量到的是半成品窗口,它比真窗口**小** —— 于是
+/// "塞不进屏幕"这种断言会反过来失效:半成品当然塞得下,真正的窗口未必.
+///
+/// 帧数取 6:目前见过最多的是帮助窗口的 4 帧,留一倍余量.多跑几帧没有代价(纯 CPU,
+/// 无 IO),而少跑了只会让断言悄悄说谎.
+pub(crate) fn paint_settled_on(
+    size: [f32; 2],
+    paint: impl FnMut(&egui::Context),
+) -> (Vec<String>, Option<egui::Rect>) {
+    paint_frames_on(size, 6, paint)
+}
+
+/// [`paint_two_frames_on`] / [`paint_settled_on`] 的共同实现.
+fn paint_frames_on(
+    size: [f32; 2],
+    frames: usize,
     mut paint: impl FnMut(&egui::Context),
 ) -> (Vec<String>, Option<egui::Rect>) {
     let input = |t: f64| egui::RawInput {
@@ -163,8 +187,10 @@ pub(crate) fn paint_two_frames_on(
         ..Default::default()
     };
     let ctx = egui::Context::default();
-    let _ = ctx.run_ui_headless(input(1.0), |ui| paint(ui.ctx()));
-    let out = ctx.run_ui_headless(input(1.1), |ui| paint(ui.ctx()));
+    let mut out = ctx.run_ui_headless(input(1.0), |ui| paint(ui.ctx()));
+    for i in 1..frames {
+        out = ctx.run_ui_headless(input(1.0 + i as f64 * 0.1), |ui| paint(ui.ctx()));
+    }
     // 窗口的 id 不自己拼.`Window::new(title)` 内部的 `Area::new(Id::new(title.text()))`
     // 看着像 `Id::new("标题")`,实际不是 —— `Atoms::text()` 返回的是 `Option<&str>`,
     // id 其实是 `Id::new(Some("标题"))`;而且标题带动态内容(如条数)时还会变.
