@@ -529,45 +529,41 @@ fn render_item_body(
         trailing_actions_width(ui, item).min((avail - MIN_FLEXIBLE_WIDTH).max(0.0))
     };
 
-    let render_control = |ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack| {
-        match item.r#type {
-            ConfigType::Boolean => {
-                render_bool(ui, state, undo_stack, item, label_color_fallback, Some(v))
-            }
-            ConfigType::StringEnum => {
-                render_enum(ui, state, undo_stack, item, label_color_fallback, Some(v))
-            }
-            ConfigType::Number => {
-                render_number(ui, state, undo_stack, item, label_color_fallback, Some(v))
-            }
-            ConfigType::Integer => {
-                render_integer(ui, state, undo_stack, item, label_color_fallback, Some(v))
-            }
-            ConfigType::String => {
-                render_string(ui, state, undo_stack, item, label_color_fallback, Some(v))
-            }
-            ConfigType::Color => {
-                render_color(ui, state, undo_stack, item, label_color_fallback, Some(v))
-            }
-            ConfigType::Path => {
-                render_path(ui, state, undo_stack, item, label_color_fallback, Some(v))
-            }
-            ConfigType::MultiEnum => {
-                render_multi_enum(ui, state, undo_stack, item, label_color_fallback, Some(v))
-            }
-            ConfigType::StringList => {
-                render_string_list(ui, state, undo_stack, item, label_color_fallback, Some(v))
-            }
-            ConfigType::KeyValue => {
-                render_key_value(ui, state, undo_stack, item, label_color_fallback, Some(v))
-            }
-            ConfigType::Combo => {
-                render_combo(ui, state, undo_stack, item, label_color_fallback, Some(v))
-            }
-            ConfigType::Date => {
-                render_date(ui, state, undo_stack, item, label_color_fallback, Some(v))
-            }
+    let render_control = |ui: &mut Ui, state: &mut AppState, undo_stack: &mut UndoStack| match item
+        .r#type
+    {
+        ConfigType::Boolean => {
+            render_bool(ui, state, undo_stack, item, label_color_fallback, Some(v))
         }
+        ConfigType::StringEnum => {
+            render_enum(ui, state, undo_stack, item, label_color_fallback, Some(v))
+        }
+        ConfigType::Number => {
+            render_number(ui, state, undo_stack, item, label_color_fallback, Some(v))
+        }
+        ConfigType::Integer => {
+            render_integer(ui, state, undo_stack, item, label_color_fallback, Some(v))
+        }
+        ConfigType::String => {
+            render_string(ui, state, undo_stack, item, label_color_fallback, Some(v))
+        }
+        ConfigType::Color => {
+            render_color(ui, state, undo_stack, item, label_color_fallback, Some(v))
+        }
+        ConfigType::Path => render_path(ui, state, undo_stack, item, label_color_fallback, Some(v)),
+        ConfigType::MultiEnum => {
+            render_multi_enum(ui, state, undo_stack, item, label_color_fallback, Some(v))
+        }
+        ConfigType::StringList => {
+            render_string_list(ui, state, undo_stack, item, label_color_fallback, Some(v))
+        }
+        ConfigType::KeyValue => {
+            render_key_value(ui, state, undo_stack, item, label_color_fallback, Some(v))
+        }
+        ConfigType::Combo => {
+            render_combo(ui, state, undo_stack, item, label_color_fallback, Some(v))
+        }
+        ConfigType::Date => render_date(ui, state, undo_stack, item, label_color_fallback, Some(v)),
     };
 
     if reserved <= 0.0 {
