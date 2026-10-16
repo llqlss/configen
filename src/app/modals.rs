@@ -168,11 +168,37 @@ pub fn render_manifest_warning(app: &mut ConfigApp, ctx: &egui::Context) {
 }
 
 pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
+    // 按**屏幕剩下的地方**给上限,不按内容的理想尺寸.
+    //
+    // 窗口是居中锚定的:内容一旦比窗口高/宽,上下(左右)两头会同时被切到屏幕外 ——
+    // 被切掉的恰好是首尾两组内容(顶上的快捷键表开头、底下的模式与关闭按钮),
+    // 而用户没有任何迹象知道自己少看了东西.小窗口下这几乎是必然:这张表有二十来行.
+    let screen = ctx.content_rect();
+    // 96 点留给标题栏与窗口四周的留白;下限 160 是"再挤也得能看见几行".
+    let max_h = (screen.height() - 96.0).max(160.0);
+    let max_w = (screen.width() - 48.0).max(240.0);
+    // 横着也塞不下时,给说明列一个宽度上限让它折行.
+    //
+    // `Grid` 的列宽上限**一旦有限**,egui 就切进"先量宽度再摆放"的折行模式,布局要
+    // 好几帧才收敛 —— 常见宽度下平白开这个模式,帮助窗口每开一次都先抖一下,而它
+    // 现在这 584 点本来就塞得进常见窗口.所以只在 `max_w` 真的撑不下时才开:那条路
+    // 的另一半是"右边整段被切掉",两害相权,折行好得多.
+    let grid = |id: &str| {
+        let g = egui::Grid::new(id).num_columns(2).spacing([18.0, 6.0]);
+        // 200 = 键位列(等宽字体,最长那条「Cmd + + / - / 0」约 150 点)加列间距.
+        if max_w < 520.0 {
+            g.max_col_width((max_w - 200.0).max(100.0))
+        } else {
+            g
+        }
+    };
     egui::Window::new("帮助")
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
+            // 窄屏时让长句子**换行**,而不是被窗口右边缘切掉.
+            ui.set_max_width(max_w);
             ui.vertical(|ui| {
                 let cmd = if cfg!(target_os = "macos") {
                     "Cmd"
@@ -195,57 +221,59 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
                     ui.end_row();
                 };
 
-                section(ui, "快捷键");
-                egui::Grid::new("help_shortcuts")
-                    .num_columns(2)
-                    .spacing([18.0, 6.0])
+                // 表格本体进滚动区:高度上限取自屏幕,**不设默认高度** —— 内容短时
+                // 窗口贴着内容(与「检查 schema」/「错误历史」两处同款写法).
+                // 横竖都用 `auto_shrink`:横向收窄到内容宽,窗口才不会永远占满全屏;
+                // 宽上限由上面那句 `set_max_width` 保证,长了就换行.
+                egui::ScrollArea::vertical()
+                    .max_height(max_h)
+                    .auto_shrink([true, true])
                     .show(ui, |ui| {
-                        keys(ui, &format!("{cmd} + Z"), "撤销");
-                        keys(ui, &format!("{cmd} + Shift + Z"), "重做");
-                        keys(ui, &format!("{cmd} + Shift + R"), "重置全部为默认");
-                        if app.is_manual_mode() {
+                        section(ui, "快捷键");
+                        grid("help_shortcuts").show(ui, |ui| {
+                            keys(ui, &format!("{cmd} + Z"), "撤销");
+                            keys(ui, &format!("{cmd} + Shift + Z"), "重做");
+                            keys(ui, &format!("{cmd} + Shift + R"), "重置全部为默认");
+                            if app.is_manual_mode() {
+                                keys(
+                                    ui,
+                                    &format!("{cmd} + S"),
+                                    "应用未保存的修改(等同 Apply 按钮)",
+                                );
+                            }
+                            keys(ui, &format!("{cmd} + F"), "搜索字段(再按一次回到搜索框)");
+                            // 焦点在字段里 / 有选中文字时该键归那一处(走系统复制).
                             keys(
                                 ui,
-                                &format!("{cmd} + S"),
-                                "应用未保存的修改(等同 Apply 按钮)",
+                                &format!("{cmd} + C"),
+                                "复制当前配置(有选中文字时复制选中的)",
                             );
-                        }
-                        keys(ui, &format!("{cmd} + F"), "搜索字段(再按一次回到搜索框)");
-                        // 焦点在字段里 / 有选中文字时该键归那一处(走系统复制).
-                        keys(
-                            ui,
-                            &format!("{cmd} + C"),
-                            "复制当前配置(有选中文字时复制选中的)",
-                        );
-                        keys(
-                            ui,
-                            &format!("{cmd} + W"),
-                            "关闭当前 tab;没有别的 tab 时就退出",
-                        );
-                        // 缩放由 egui 自带(`Options::zoom_with_keyboard` 默认开),configen 侧
-                        // 只有 View 菜单那三个按钮.列出来是因为键盘路径不走菜单就无从发现.
-                        keys(
-                            ui,
-                            &format!("{cmd} + + / - / 0"),
-                            "放大 / 缩小 / 重置界面缩放",
-                        );
-                        keys(ui, "?", "打开 / 关闭本帮助");
-                        keys(
-                            ui,
-                            "Esc",
-                            "关闭最上层弹窗(告警 / 确认框 / 帮助 / 生成结果预览)",
-                        );
-                    });
+                            keys(
+                                ui,
+                                &format!("{cmd} + W"),
+                                "关闭当前 tab;没有别的 tab 时就退出",
+                            );
+                            // 缩放由 egui 自带(`Options::zoom_with_keyboard` 默认开),configen 侧
+                            // 只有 View 菜单那三个按钮.列出来是因为键盘路径不走菜单就无从发现.
+                            keys(
+                                ui,
+                                &format!("{cmd} + + / - / 0"),
+                                "放大 / 缩小 / 重置界面缩放",
+                            );
+                            keys(ui, "?", "打开 / 关闭本帮助");
+                            keys(
+                                ui,
+                                "Esc",
+                                "关闭最上层弹窗(告警 / 确认框 / 帮助 / 生成结果预览)",
+                            );
+                        });
 
-                // 没有快捷键的入口只能靠这张表被发现:右键 / 双击这些手势在界面上
-                // 不留任何痕迹(「Show in Finder」按钮就是因此被换成双击路径的).
-                // 已经在屏幕上画着的控件(菜单项、侧边栏 + 按钮、tab 上的 ×)不列 ——
-                // 那些看得见,复述一遍只会把真正需要记的东西埋掉.
-                section(ui, "鼠标与菜单");
-                egui::Grid::new("help_mouse")
-                    .num_columns(2)
-                    .spacing([18.0, 6.0])
-                    .show(ui, |ui| {
+                        // 没有快捷键的入口只能靠这张表被发现:右键 / 双击这些手势在界面上
+                        // 不留任何痕迹(「Show in Finder」按钮就是因此被换成双击路径的).
+                        // 已经在屏幕上画着的控件(菜单项、侧边栏 + 按钮、tab 上的 ×)不列 ——
+                        // 那些看得见,复述一遍只会把真正需要记的东西埋掉.
+                        section(ui, "鼠标与菜单");
+                        grid("help_mouse").show(ui, |ui| {
                         keys(ui, "右键控件", "重置该字段为默认");
                         // 确认框 / 告警是模态的(`egui::Modal`):它们挡着的时候背景点不动,
                         // 而"点外面 = 取消"这条在这类弹窗上是通用预期,列出来免得用户
@@ -266,41 +294,45 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
                         );
                     });
 
-                if !app.legacy_mode {
-                    ui.add_space(6.0);
-                    ui.label(
-                        egui::RichText::new(
-                            "侧边栏右键一行:重载 schema / 关闭 tab / 从 manifest 移除",
-                        )
-                        .weak(),
-                    );
-                }
-
-                ui.add_space(8.0);
-                ui.label(
-                    egui::RichText::new(format!(
-                        "当前模式:{}",
-                        if app.is_manual_mode() {
-                            "manual (Apply 触发写盘)"
-                        } else {
-                            "auto (实时写盘)"
+                        if !app.legacy_mode {
+                            ui.add_space(6.0);
+                            ui.label(
+                                egui::RichText::new(
+                                    "侧边栏右键一行:重载 schema / 关闭 tab / 从 manifest 移除",
+                                )
+                                .weak(),
+                            );
                         }
-                    ))
-                    .weak(),
-                );
-                ui.add_space(4.0);
-                ui.separator();
-                #[cfg(target_os = "macos")]
-                ui.label(
-                    egui::RichText::new(
-                        "提示:macOS 12.x 带 Touch Bar 的机型(MacBookPro14,x 等)上,\
+
+                        ui.add_space(8.0);
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "当前模式:{}",
+                                if app.is_manual_mode() {
+                                    "manual (Apply 触发写盘)"
+                                } else {
+                                    "auto (实时写盘)"
+                                }
+                            ))
+                            .weak(),
+                        );
+                        ui.add_space(4.0);
+                        ui.separator();
+                        #[cfg(target_os = "macos")]
+                        ui.label(
+                            egui::RichText::new(
+                                "提示:macOS 12.x 带 Touch Bar 的机型(MacBookPro14,x 等)上,\
                          点红点关闭会触发 AppKit 已知 Bug 而崩溃(不生成 .ips).\
                          推荐改用 ⌘Q 退出.",
-                    )
-                    .weak()
-                    .small(),
-                );
+                            )
+                            .weak()
+                            .small(),
+                        );
+                    });
+                // 「关闭」留在滚动区**外面**:它得永远看得见,滚到底才能找到的关闭
+                // 按钮比标题栏那个 × 还难找.
                 ui.add_space(8.0);
+                ui.separator();
                 ui.horizontal(|ui| {
                     if ui.button("关闭").clicked() {
                         app.show_help = false;
@@ -1065,55 +1097,13 @@ mod tests {
     // `if ui.button(..).clicked()`,把「应用并关闭」接成「丢弃并关闭」之类的错,光看
     // 渲染出来的文字一个字都不会变.
 
-    /// 一帧只画 `render` 这一个弹窗.
-    fn paint_modal(
-        ctx: &egui::Context,
-        app: &mut ConfigApp,
-        time: f64,
-        events: Vec<egui::Event>,
-        render: fn(&mut ConfigApp, &egui::Context),
-    ) -> egui::FullOutput {
-        let input = egui::RawInput {
-            time: Some(time),
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::pos2(0.0, 0.0),
-                egui::vec2(1200.0, 900.0),
-            )),
-            events,
-            ..Default::default()
-        };
-        ctx.run_ui_headless(input, |ui| render(app, ui.ctx()))
-    }
-
-    /// 点弹窗里那个叫 `label` 的按钮.
-    ///
-    /// 前两帧只铺底:`Modal` 的 topmost 判定读的是**上一帧**登记的 layer,坐标也得从
-    /// 已经画出来的那一帧里量.
+    /// 点弹窗里那个叫 `label` 的按钮(注入点击那套在 `test_support::click_label`).
     fn click_modal_button(
-        ctx: &egui::Context,
         app: &mut ConfigApp,
         label: &str,
         render: fn(&mut ConfigApp, &egui::Context),
     ) {
-        use crate::app::test_support::{center_of_label, rendered_text_rects};
-
-        let _ = paint_modal(ctx, app, 1.0, vec![], render);
-        let out = paint_modal(ctx, app, 1.1, vec![], render);
-        let at = center_of_label(&rendered_text_rects(&out.shapes), label)
-            .unwrap_or_else(|| panic!("弹窗里没有「{label}」这个按钮 —— 没法点它"));
-        let btn = |pressed| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: Default::default(),
-        };
-        let _ = paint_modal(
-            ctx,
-            app,
-            1.2,
-            vec![egui::Event::PointerMoved(at), btn(true), btn(false)],
-            render,
-        );
+        let _ = crate::app::test_support::click_label(|ctx| render(app, ctx), label);
     }
 
     /// 内置 schema(legacy session)改成「一个 tab 有未落盘改动、另有一个 ghost tab」.
@@ -1136,10 +1126,9 @@ mod tests {
 
     #[test]
     fn close_tab_confirms_discard_and_close_button() {
-        let ctx = egui::Context::default();
         let (mut app, id) = app_with_pending_close_tab();
 
-        click_modal_button(&ctx, &mut app, "丢弃并关闭", render_close_tab_confirm);
+        click_modal_button(&mut app, "丢弃并关闭", render_close_tab_confirm);
 
         assert!(app.pending_close_tab_confirm.is_none(), "确认框该收了");
         assert!(
@@ -1151,10 +1140,9 @@ mod tests {
     /// 「返回」= 什么都不做 —— 尤其是**不能**顺手把 tab 关掉.
     #[test]
     fn close_tab_confirm_back_button_keeps_the_tab() {
-        let ctx = egui::Context::default();
         let (mut app, id) = app_with_pending_close_tab();
 
-        click_modal_button(&ctx, &mut app, "返回", render_close_tab_confirm);
+        click_modal_button(&mut app, "返回", render_close_tab_confirm);
 
         assert!(app.pending_close_tab_confirm.is_none(), "确认框该收了");
         assert!(app.open_tabs.contains(&id), "「返回」不该关掉 tab");
@@ -1164,7 +1152,6 @@ mod tests {
     /// 「重置为默认」按下去要真的重置:字段回默认值 + 撤销栈清空(这一步不可逆).
     #[test]
     fn reset_all_confirm_button_resets_the_state() {
-        let ctx = egui::Context::default();
         let mut app = ConfigApp::new_for_test();
         {
             let s = app.active_or_legacy_session_mut().expect("必有 session");
@@ -1177,7 +1164,7 @@ mod tests {
         }
         app.pending_reset_all_confirm = true;
 
-        click_modal_button(&ctx, &mut app, "重置为默认", render_reset_all_confirm);
+        click_modal_button(&mut app, "重置为默认", render_reset_all_confirm);
 
         let s = app.sessions.values().next().expect("必有 session");
         assert_eq!(
@@ -1192,7 +1179,6 @@ mod tests {
     /// 「返回」不能动 state —— 它旁边那个按钮是不可逆的,两个接反了就是灾难.
     #[test]
     fn reset_all_confirm_back_button_leaves_the_state_alone() {
-        let ctx = egui::Context::default();
         let mut app = ConfigApp::new_for_test();
         {
             let s = app.active_or_legacy_session_mut().expect("必有 session");
@@ -1202,7 +1188,7 @@ mod tests {
         }
         app.pending_reset_all_confirm = true;
 
-        click_modal_button(&ctx, &mut app, "返回", render_reset_all_confirm);
+        click_modal_button(&mut app, "返回", render_reset_all_confirm);
 
         let s = app.sessions.values().next().expect("必有 session");
         assert_eq!(
@@ -1211,6 +1197,40 @@ mod tests {
             "「返回」把用户的改动重置掉了"
         );
         assert!(!app.pending_reset_all_confirm, "确认框该收了");
+    }
+
+    // ---- 帮助窗口比屏幕还大 ----
+
+    /// 帮助窗口必须塞得进屏幕:它是居中锚定的,超出去的部分(正好是首尾两组内容)
+    /// 会被切到屏幕外,而**用户看不出来自己少读了什么** —— 顶上的快捷键表从中间开始、
+    /// 底下那句「当前模式」和「关闭」直接不见.
+    ///
+    /// 三种屏幕各测一遍:竖着不够(1200×400)、横着不够(420×900)、都不够(640×520).
+    /// 竖着不够是最常见的 —— 应用窗口本来就不高.
+    #[test]
+    fn the_help_window_fits_a_small_screen() {
+        use crate::app::test_support::paint_two_frames_on;
+
+        for screen in [[640.0, 520.0], [1200.0, 400.0], [420.0, 900.0]] {
+            let mut app = ConfigApp::new_for_test();
+            let (_, rect) = paint_two_frames_on(screen, |ctx| render_help(&mut app, ctx));
+            let rect = rect.expect("屏幕正中探不到帮助窗口");
+
+            assert!(
+                rect.width() <= screen[0] && rect.height() <= screen[1],
+                "帮助窗口 {:.0}×{:.0} 塞不进 {:.0}×{:.0} 的屏幕 —— 超出去的部分会被切掉",
+                rect.width(),
+                rect.height(),
+                screen[0],
+                screen[1]
+            );
+            // 别只满足"塞得下":塌成一条也算塞得下,那和切掉一半是两种毛病.
+            assert!(
+                rect.height() > 100.0,
+                "帮助窗口只剩 {:.0} 点高,内容根本没画出来",
+                rect.height()
+            );
+        }
     }
 }
 

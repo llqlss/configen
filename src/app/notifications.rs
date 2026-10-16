@@ -266,6 +266,9 @@ pub fn render_post_save_errors_window(app: &mut ConfigApp, ctx: &egui::Context) 
     let total = app.post_save_errors.len();
     let mut open = true;
     let mut clear = false;
+    // 右下角那个 Close.不能直接写 `open = false` —— `.open(&mut open)` 已经把
+    // `open` 借走了,闭包里再碰它就是二次可变借用.
+    let mut close = false;
     let mut reveal_target: Option<std::path::PathBuf> = None;
     egui::Window::new(format!("错误历史(共 {total} 条)"))
         .collapsible(false)
@@ -287,60 +290,82 @@ pub fn render_post_save_errors_window(app: &mut ConfigApp, ctx: &egui::Context) 
                 if ui.button("清空").clicked() {
                     clear = true;
                 }
-                ui.weak("点 X 或 ESC 关闭");
+                ui.weak("ESC 关闭");
             });
             ui.separator();
+            // 分支而不是提前 `return`:底下那个 Close 按钮是**唯一**显眼的关闭口,
+            // 空列表这条路上漏掉它,窗口就只剩下标题栏那个小 × 可点 —— 正是这次
+            // 要修的东西.
             if total == 0 {
                 ui.weak("(暂无错误)");
-                return;
-            }
-            egui::ScrollArea::vertical()
-                // 高度自适应(第二项 `true`):配合上面的 `max_height`,几条错误时窗口
-                // 贴着内容,多了才撑到上限并滚动.写成 `false` 会让它撑满可用高度,把
-                // 上面那句"不设默认高度"整个抵消掉 —— 两处必须一起改.
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    for (i, err) in app.post_save_errors.iter().rev().enumerate() {
-                        let num = total - i;
-                        ui.group(|ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(format!("#{num}")).strong());
-                                ui.weak(format!("[{}]", err.origin));
-                                ui.label(&err.command);
-                                let exit_text = match err.exit_code {
-                                    Some(c) => format!("exit {c}"),
-                                    None => "spawn err".to_string(),
-                                };
-                                ui.colored_label(egui::Color32::from_rgb(200, 60, 60), exit_text);
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if let Some(log_path) = &err.log_path {
-                                            let btn = ui.button("Open log");
-                                            if btn.clicked() {
-                                                reveal_target = Some(log_path.clone());
+            } else {
+                egui::ScrollArea::vertical()
+                    // 高度自适应(第二项 `true`):配合 `max_height`,几条错误时窗口
+                    // 贴着内容,多了才撑到上限并滚动.写成 `false` 会让它撑满可用高度,把
+                    // 上面那句"不设默认高度"整个抵消掉 —— 两处必须一起改.
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for (i, err) in app.post_save_errors.iter().rev().enumerate() {
+                            let num = total - i;
+                            ui.group(|ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(format!("#{num}")).strong());
+                                    ui.weak(format!("[{}]", err.origin));
+                                    ui.label(&err.command);
+                                    let exit_text = match err.exit_code {
+                                        Some(c) => format!("exit {c}"),
+                                        None => "spawn err".to_string(),
+                                    };
+                                    ui.colored_label(
+                                        egui::Color32::from_rgb(200, 60, 60),
+                                        exit_text,
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if let Some(log_path) = &err.log_path {
+                                                let btn = ui.button("Open log");
+                                                if btn.clicked() {
+                                                    reveal_target = Some(log_path.clone());
+                                                }
+                                                btn.on_hover_text(log_path.display().to_string());
                                             }
-                                            btn.on_hover_text(log_path.display().to_string());
-                                        }
-                                        ui.weak(format_save_time(err.at));
-                                    },
-                                );
+                                            ui.weak(format_save_time(err.at));
+                                        },
+                                    );
+                                });
+                                if !err.stderr.is_empty() {
+                                    ui.label(
+                                        egui::RichText::new(&err.stderr)
+                                            .monospace()
+                                            .color(egui::Color32::from_rgb(180, 80, 80)),
+                                    );
+                                }
+                                if !err.stdout.is_empty() {
+                                    ui.label(egui::RichText::new(&err.stdout).monospace().weak());
+                                }
                             });
-                            if !err.stderr.is_empty() {
-                                ui.label(
-                                    egui::RichText::new(&err.stderr)
-                                        .monospace()
-                                        .color(egui::Color32::from_rgb(180, 80, 80)),
-                                );
-                            }
-                            if !err.stdout.is_empty() {
-                                ui.label(egui::RichText::new(&err.stdout).monospace().weak());
-                            }
-                        });
-                        ui.add_space(4.0);
-                    }
-                });
+                            ui.add_space(4.0);
+                        }
+                    });
+            }
+            // 标题栏那个小 × 太不显眼(真机验收时"找不到怎么关"),右下角给一个
+            // 带字的按钮.右对齐是这类"确认型"窗口的惯例位置.
+            //
+            // 右对齐用 `add_space` 挪,不用 `with_layout(right_to_left)`:后者放在
+            // `ScrollArea` 后面会把窗口撑高到 420 点(实测:一条错误也从 117 变 420,
+            // 上面那条"贴着内容"的断言正是盯着这个的).
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.add_space((ui.available_width() - 64.0).max(0.0));
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
         });
+    if close {
+        open = false;
+    }
     if let Some(path) = reveal_target
         && let Err(e) = crate::io::reveal_in_file_manager(&path)
     {
@@ -467,6 +492,34 @@ mod tests {
         paint_two_frames(|ctx| render_post_save_errors_window(&mut app, ctx))
     }
 
+    /// 跑两帧,返回第二帧画出来的文字矩形 —— 要比较两个控件位置时用
+    /// ([`paint_history`] 只给文字和外框).
+    fn paint_history_rects(
+        errors: impl IntoIterator<Item = crate::io::PostSaveError>,
+    ) -> Vec<(String, egui::Rect)> {
+        use crate::app::test_support::rendered_text_rects;
+
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        app.post_save_errors = errors.into_iter().collect();
+        app.show_post_save_errors_window = true;
+        let input = |t: f64| egui::RawInput {
+            time: Some(t),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1200.0, 900.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run_ui_headless(input(1.0), |ui| {
+            render_post_save_errors_window(&mut app, ui.ctx());
+        });
+        let out = ctx.run_ui_headless(input(1.1), |ui| {
+            render_post_save_errors_window(&mut app, ui.ctx());
+        });
+        rendered_text_rects(&out.shapes)
+    }
+
     fn err_at(command: &str) -> crate::io::PostSaveError {
         crate::io::PostSaveError {
             origin: "post_save".to_string(),
@@ -505,8 +558,8 @@ mod tests {
     /// 且跨帧留存 —— 原来写死的 `default_height(420)` 于是成了"永远至少 420 点高",
     /// 配一行错误就是一块空板.
     ///
-    /// 用**一条**错误,不能用空历史:空那条在 `total == 0` 处就 `return` 了,压根不
-    /// 经过 ScrollArea,而撑高的正是 ScrollArea —— 拿空的那份测,改不改都是绿的
+    /// 用**一条**错误,不能用空历史:空那条压根不经过 ScrollArea(内容只有一行
+    /// `(暂无错误)`),而撑高的正是 ScrollArea —— 拿空的那份测,改不改都是绿的
     /// (实测踩到过,和「检查 schema」窗口是同一个坑).
     #[test]
     fn a_short_error_history_does_not_leave_a_tall_empty_window() {
@@ -529,48 +582,17 @@ mod tests {
     /// 点「清空」真的把错误清掉,而不是只画了个按钮.
     ///
     /// 这是一条**破坏性**动作,而且是这个窗口里唯一改数据的入口:按钮画出来、点了没
-    /// 反应的话,用户会以为清掉了 —— 下次保存再看,"早就清掉的"错误还在那儿,`
+    /// 反应的话,用户会以为清掉了 —— 下次保存再看,"早就清掉的"错误还在那儿,
     /// 越看越奇怪.按文字断言完全看不出来(「清空」两个字照样画着).
-    ///
-    /// 点击注入见 `tests/ui_test.rs`;坐标从上一帧画出来的按钮文字外接矩形取.
     #[test]
     fn clicking_clear_wipes_the_error_history() {
-        use crate::app::test_support::{center_of_label, rendered_text_rects};
-
-        let ctx = egui::Context::default();
         let mut app = ConfigApp::new_for_test();
         app.post_save_errors = [err_at("make fmt")].into_iter().collect();
         app.show_post_save_errors_window = true;
-        let input = |t: f64, events: Vec<egui::Event>| egui::RawInput {
-            time: Some(t),
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::pos2(0.0, 0.0),
-                egui::vec2(1200.0, 900.0),
-            )),
-            events,
-            ..Default::default()
-        };
-        let paint =
-            |app: &mut ConfigApp, ui: &mut egui::Ui| render_post_save_errors_window(app, ui.ctx());
 
-        // 两帧:第一帧量尺寸,第二帧才把内容摆进去.
-        let _ = ctx.run_ui_headless(input(1.0, vec![]), |ui| paint(&mut app, ui));
-        let out = ctx.run_ui_headless(input(1.1, vec![]), |ui| paint(&mut app, ui));
-        let at = center_of_label(&rendered_text_rects(&out.shapes), "清空")
-            .expect("上一帧里没找到「清空」按钮 —— 没法点它");
-
-        let btn = |pressed| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: Default::default(),
-        };
-        let _ = ctx.run_ui_headless(
-            input(
-                1.2,
-                vec![egui::Event::PointerMoved(at), btn(true), btn(false)],
-            ),
-            |ui| paint(&mut app, ui),
+        let _ = crate::app::test_support::click_label(
+            |ctx| render_post_save_errors_window(&mut app, ctx),
+            "清空",
         );
 
         assert!(
@@ -578,5 +600,50 @@ mod tests {
             "点了「清空」错误还在:{} 条",
             app.post_save_errors.len()
         );
+    }
+
+    /// 关掉「错误历史」的口子是右下角那个**带字的** Close.
+    ///
+    /// 此前唯一的口子是标题栏上那个小 ×(窗口里那句提示还写着"点 X 或 ESC 关闭"),
+    /// 而命令行失败给的是红字 + 一屏 stderr —— 真机上找不到怎么关.位置也钉一下:
+    /// 混进顶上那行、跟「清空」并排,就又变回一个小按钮了.
+    #[test]
+    fn the_error_history_has_a_close_button_at_the_bottom_right() {
+        use crate::app::test_support::center_of_label;
+
+        let rects = paint_history_rects([err_at("make fmt")]);
+        let close = center_of_label(&rects, "Close").expect("没有 Close 按钮");
+        let clear = center_of_label(&rects, "清空").expect("没有 清空 按钮");
+
+        assert!(
+            close.y > clear.y,
+            "Close 跑到顶上那行去了:Close y={} / 清空 y={}",
+            close.y,
+            clear.y
+        );
+        assert!(
+            close.x > clear.x,
+            "Close 不在右边:Close x={} / 清空 x={}",
+            close.x,
+            clear.x
+        );
+    }
+
+    /// 点 Close 真的关掉窗口.空列表那条也要走一遍 —— 那里原本是从 `total == 0`
+    /// 提前 `return` 的,按钮写在后面就只剩标题栏那个小 × 了.
+    #[test]
+    fn clicking_close_dismisses_the_error_history() {
+        use crate::app::test_support::click_label;
+
+        for errors in [vec![err_at("make fmt")], Vec::new()] {
+            let mut app = ConfigApp::new_for_test();
+            app.post_save_errors = errors.into_iter().collect();
+            app.show_post_save_errors_window = true;
+
+            // 按钮没画出来的话 `click_label` 自己就 panic 了,不用另写一条断言.
+            let _ = click_label(|ctx| render_post_save_errors_window(&mut app, ctx), "Close");
+
+            assert!(!app.show_post_save_errors_window, "点了 Close 窗口还开着");
+        }
     }
 }

@@ -92,6 +92,40 @@ pub(crate) fn center_of_label(rects: &[(String, egui::Rect)], label: &str) -> Op
         .map(|(_, r)| r.center())
 }
 
+/// 在一张 [`CANVAS`] 画布上点名叫 `label` 的按钮,返回**注入点击那一帧**的输出.
+///
+/// 前两帧只铺底:`egui::Window` 第一帧只量尺寸、第二帧才把内容摆进去,坐标得从后者量.
+/// 按钮是"按了一下才生效"的东西,只断言它画出来了(文字在)证明不了接对了地方.
+pub(crate) fn click_label(mut paint: impl FnMut(&egui::Context), label: &str) -> egui::FullOutput {
+    let input = |t: f64, events: Vec<egui::Event>| egui::RawInput {
+        time: Some(t),
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(CANVAS[0], CANVAS[1]),
+        )),
+        events,
+        ..Default::default()
+    };
+    let ctx = egui::Context::default();
+    let _ = ctx.run_ui_headless(input(1.0, vec![]), |ui| paint(ui.ctx()));
+    let out = ctx.run_ui_headless(input(1.1, vec![]), |ui| paint(ui.ctx()));
+    let at = center_of_label(&rendered_text_rects(&out.shapes), label)
+        .unwrap_or_else(|| panic!("这一帧里没有「{label}」这个按钮 —— 没法点它"));
+    let btn = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    ctx.run_ui_headless(
+        input(
+            1.2,
+            vec![egui::Event::PointerMoved(at), btn(true), btn(false)],
+        ),
+        |ui| paint(ui.ctx()),
+    )
+}
+
 /// 画布尺寸.取一个够大的值,免得窗口被屏幕边缘裁到 —— 裁过之后量出来的外框是假的.
 const CANVAS: [f32; 2] = [1200.0, 900.0];
 
@@ -109,13 +143,22 @@ const CANVAS: [f32; 2] = [1200.0, 900.0];
 /// `paint` 只在正中的窗口**居中锚定**时量得到.项目的弹窗都 `.anchor(CENTER_CENTER)`,
 /// 改了锚点的窗口用不了这个.
 pub(crate) fn paint_two_frames(
+    paint: impl FnMut(&egui::Context),
+) -> (Vec<String>, Option<egui::Rect>) {
+    paint_two_frames_on(CANVAS, paint)
+}
+
+/// 同 [`paint_two_frames`],但画布尺寸自己给 —— 测"窗口比屏幕还大"这类毛病时
+/// 需要一张**小**屏幕,而 [`CANVAS`] 存在的意义正是"大到裁不到窗口".
+pub(crate) fn paint_two_frames_on(
+    size: [f32; 2],
     mut paint: impl FnMut(&egui::Context),
 ) -> (Vec<String>, Option<egui::Rect>) {
     let input = |t: f64| egui::RawInput {
         time: Some(t),
         screen_rect: Some(egui::Rect::from_min_size(
             egui::pos2(0.0, 0.0),
-            egui::vec2(CANVAS[0], CANVAS[1]),
+            egui::vec2(size[0], size[1]),
         )),
         ..Default::default()
     };
@@ -127,7 +170,7 @@ pub(crate) fn paint_two_frames(
     // id 其实是 `Id::new(Some("标题"))`;而且标题带动态内容(如条数)时还会变.
     // `layer_id_at` 是公开 API,问的也正是这里要问的那句话:"正中这一块归哪个窗口".
     let rect = ctx
-        .layer_id_at(egui::pos2(CANVAS[0] / 2.0, CANVAS[1] / 2.0))
+        .layer_id_at(egui::pos2(size[0] / 2.0, size[1] / 2.0))
         .and_then(|l| ctx.memory(|m| m.area_rect(l.id)));
     (rendered_texts(&out.shapes), rect)
 }
