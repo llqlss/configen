@@ -1,3 +1,4 @@
+use crate::i18n::{t, t_fmt};
 use crate::info;
 use crate::io::SchemaSource;
 use crate::schema::{DividerKind, SectionKind};
@@ -16,25 +17,26 @@ impl ConfigApp {
         //   话,会把用户手动折叠的分组又弹开);
         // - 不需要 main_loop 那边再配一句清理,放这儿是自洽的.
         let force_open: Option<bool> = self.force_groups_open.take();
+        let lang = self.lang;
         let active_id = self.active.clone();
         let Some(id) = active_id else {
             ui.vertical_centered(|ui| {
                 ui.add_space(40.0);
                 if self.manifest.schemas.is_empty() {
                     // 真正没有 schema entry:提示用户怎么添加.
-                    ui.heading("manifest 为空");
+                    ui.heading(t(lang, "form.empty_manifest.heading"));
                     ui.add_space(8.0);
                     if self.manifest.edits_allowed() {
-                        ui.label("点击左侧 \"+\" 按钮，选择一个 schema.json 添加到 manifest。");
+                        ui.label(t(lang, "form.empty_manifest.hint"));
                     } else {
-                        ui.label("manifest 已锁定（lock_edits=true），无法在软件内添加 schema。");
-                        ui.label("请直接编辑 ~/configen/manifest.json 添加 schema。");
+                        ui.label(t(lang, "form.empty_manifest.locked"));
+                        ui.label(t(lang, "form.empty_manifest.edit_manually"));
                     }
                 } else {
                     // manifest 还有 entry，只是用户把所有 tab 都关了,引导去侧边栏.
-                    ui.heading("当前没有打开的 tab");
+                    ui.heading(t(lang, "form.no_tabs.heading"));
                     ui.add_space(8.0);
-                    ui.label("点击左侧已配置的 schema 即可激活。关闭 tab 不会从 manifest 中移除。");
+                    ui.label(t(lang, "form.no_tabs.hint"));
                 }
             });
             return;
@@ -42,7 +44,7 @@ impl ConfigApp {
         if !self.sessions.contains_key(&id) {
             ui.vertical_centered(|ui| {
                 ui.add_space(40.0);
-                ui.label("session 还未实例化（懒加载中...）");
+                ui.label(t(lang, "form.session_loading"));
             });
             return;
         }
@@ -68,7 +70,7 @@ impl ConfigApp {
                 source_label,
                 match &s.output_path {
                     Some(p) => format!("output: {}", p.display()),
-                    None => "output: (未设置)".to_string(),
+                    None => t(lang, "form.output_unset").to_string(),
                 },
                 schema_path,
                 s.output_path.clone(),
@@ -100,7 +102,7 @@ impl ConfigApp {
                 warn,
                 // 用 `※` 而不是 `⚠`(U+26A0):后者在 configen 的字体链里没有字形,
                 // 画出来是豆腐块.`fonts::tests::ui_icon_glyphs_exist` 钉住这一点.
-                "※ 未加载 schema 文件 —— 下面是内置示例,改动不会写进你的配置",
+                t(lang, "form.builtin_notice"),
             );
         }
         if !hide_schema_path {
@@ -127,11 +129,11 @@ impl ConfigApp {
         if self.search_query.is_some() {
             let mut close_all = false;
             ui.horizontal(|ui| {
-                ui.label("搜索:");
+                ui.label(t(lang, "form.search_label"));
                 if let Some(q) = self.search_query.as_mut() {
                     let resp = ui.add(
                         egui::TextEdit::singleline(q)
-                            .hint_text("字段名 / key / 说明")
+                            .hint_text(t(lang, "form.search_hint"))
                             .desired_width(220.0),
                     );
                     if self.search_focus_pending {
@@ -143,11 +145,14 @@ impl ConfigApp {
                     let q = self.search_query.as_deref()?;
                     crate::schema::SearchFilter::build(&self.sessions.get(&id)?.schema, q)
                 })();
-                ui.checkbox(&mut self.only_modified, "只看非默认值");
+                ui.checkbox(&mut self.only_modified, t(lang, "form.only_modified"));
                 // 命中数.不显示 0:那一格由正文的「没有匹配的字段」说,而且
                 // "仅组 label 命中、组内一个字段都没命中"时这个数会是 0 却画着整组.
                 if let Some(n) = filter.as_ref().map(|f| f.hit_count()).filter(|n| *n > 0) {
-                    ui.label(egui::RichText::new(format!("命中 {n} 个字段")).weak());
+                    ui.label(
+                        egui::RichText::new(t_fmt(lang, "form.hit_count", &[("n", &n.to_string())]))
+                            .weak(),
+                    );
                 }
                 // 用 `×`(U+00D7,Latin-1)而不是 `✕`(U+2715):后者在 configen 的
                 // 字体链里**没有字形**,画出来是豆腐块方框 —— 看起来像"有个控件坏了"
@@ -265,12 +270,12 @@ impl ConfigApp {
                 let total = s_ref.schema.configs.len()
                     + s_ref.schema.groups.as_ref().map(|g| g.len()).unwrap_or(0);
                 if total == 0 {
-                    ui.weak("暂无配置项");
+                    ui.weak(t(lang, "form.no_items"));
                 } else if nothing_matches {
                     ui.weak(if only_modified {
-                        "没有已修改的字段"
+                        t(lang, "form.no_modified")
                     } else {
-                        "没有匹配的字段"
+                        t(lang, "form.no_match")
                     });
                 } else {
                     // source-order 渲染:parse 阶段从 raw 文本扫描顶层 configs /
@@ -574,6 +579,66 @@ mod tests {
             app.render_active_form(ui);
         });
         rendered_texts(&out.shapes)
+    }
+
+    /// 切到英文之后,表单区那几处界面文案都是英文.
+    ///
+    /// 与既有那些中文断言配对 —— 它们钉的是"中文下画对了",而一个把 `lang` 参数
+    /// 丢在地上、永远读中文表的实现照样能让它们全绿.
+    ///
+    /// 只断言**界面自己的**文案,不断言字段 label:那是 schema 文件里的数据,作者
+    /// 写的中文就该原样显示(见 `form.builtin_notice` 那条注释里的同一个道理).
+    #[test]
+    fn the_form_speaks_english_when_asked_to() {
+        let ctx = egui::Context::default();
+
+        // 没有 active session 时的空状态.
+        let mut empty = ConfigApp::new_for_test();
+        empty.active = None;
+        empty.lang = crate::i18n::Lang::En;
+        let texts = render_and_collect(&mut empty, &ctx);
+        assert!(shows(&texts, "The manifest is empty"), "{texts:?}");
+        assert!(
+            !shows(&texts, "manifest 为空"),
+            "英文界面里还画着中文空状态:{texts:?}"
+        );
+
+        // 有 schema、搜索条开着时的过滤条.
+        let mut app = app_with_schema(schema_with_collapsible_group());
+        app.lang = crate::i18n::Lang::En;
+        app.search_query = Some(String::new());
+        let texts = render_and_collect(&mut app, &ctx);
+        assert!(shows(&texts, "Search:"), "搜索标签没跟着切:{texts:?}");
+        assert!(
+            shows(&texts, "field name / key / description"),
+            "搜索提示没跟着切:{texts:?}"
+        );
+        assert!(
+            shows(&texts, "Only non-default"),
+            "「只看非默认值」没跟着切:{texts:?}"
+        );
+    }
+
+    /// 一条都没命中时,英文界面给的是英文的空结果提示.
+    ///
+    /// 单独一条:「没有匹配的字段」和「没有已修改的字段」是**两个**分支,只看其中
+    /// 一条的话,另一条漏接在渲染测试里完全隐形.
+    #[test]
+    fn the_english_empty_state_says_so_in_english() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_schema(schema_with_collapsible_group());
+        app.lang = crate::i18n::Lang::En;
+
+        app.search_query = Some("绝不可能命中的查询词".to_string());
+        let texts = render_and_collect(&mut app, &ctx);
+        assert!(shows(&texts, "No matching fields"), "{texts:?}");
+        assert!(!shows(&texts, "没有匹配的字段"), "{texts:?}");
+
+        app.search_query = None;
+        app.only_modified = true;
+        let texts = render_and_collect(&mut app, &ctx);
+        assert!(shows(&texts, "No modified fields"), "{texts:?}");
+        assert!(!shows(&texts, "没有已修改的字段"), "{texts:?}");
     }
 
     /// 某段文字这一帧有没有被画出来.

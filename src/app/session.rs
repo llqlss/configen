@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::info;
+use crate::i18n::{Lang, t, t_fmt};
 use crate::state::{AppState, UndoStack};
 
 use super::{
@@ -537,20 +538,26 @@ impl SchemaSession {
             TriggerSource::Click {
                 item_key,
                 action_idx,
-            } => self.trigger_click(item_key, action_idx),
+                lang,
+            } => self.trigger_click(item_key, action_idx, lang),
         }
     }
 
     /// 字段按钮点击。历史行为:先落盘未保存的修改,再跑命令。
-    fn trigger_click(&mut self, item_key: &str, action_idx: usize) -> Result<usize, String> {
+    fn trigger_click(
+        &mut self,
+        item_key: &str,
+        action_idx: usize,
+        lang: Lang,
+    ) -> Result<usize, String> {
         let path = self
             .output_path
             .clone()
-            .ok_or_else(|| "未设置 output 路径".to_string())?;
+            .ok_or_else(|| t(lang, "action.error.no_output_path").to_string())?;
         if (self.dirty || self.manual_pending)
             && let DoWriteOutcome::Failed(_) = self.do_write()
         {
-            return Err("写入失败".into());
+            return Err(t(lang, "action.error.write_failed").into());
         }
         // 走 all_items() 而不是 schema.configs:后者漏掉 groups[].items 里的字段,
         // 历史上点了会报"未找到 item"。
@@ -560,13 +567,21 @@ impl SchemaSession {
             .into_iter()
             .find(|i| i.key == item_key)
             .cloned()
-            .ok_or_else(|| format!("未找到 item: {item_key}"))?;
+            .ok_or_else(|| {
+                t_fmt(lang, "action.error.item_not_found", &[("key", item_key)])
+            })?;
         let spec = self
             .schema
             .actions
             .as_ref()
             .and_then(|b| b.click_specs(item_key).get(action_idx).copied().cloned())
-            .ok_or_else(|| format!("未找到 action: {item_key}[{action_idx}]"))?;
+            .ok_or_else(|| {
+                t_fmt(
+                    lang,
+                    "action.error.action_not_found",
+                    &[("key", item_key), ("idx", &action_idx.to_string())],
+                )
+            })?;
 
         let label = spec.label.clone().unwrap_or_default();
         let ctx = self.action_context(Some(&item), Some(&path));
@@ -574,7 +589,7 @@ impl SchemaSession {
             // 条件不满足 / 全部命令被 when 跳过:给一次可见反馈,
             // 否则用户点了按钮什么都没发生,看起来像坏了。
             self.pending_toast = Some(Toast {
-                text: format!("条件不满足,未执行: {label}"),
+                text: t_fmt(lang, "action.skipped", &[("label", &label)]),
                 kind: ToastKind::Info,
                 shown_at: Instant::now(),
                 persistent: false,
@@ -587,7 +602,7 @@ impl SchemaSession {
         // 由 ConfigApp::run_action 包装层从 self.pending_toast 拿走。
         self.pending_toast = Some(Toast {
             text: trimmed_or_default(spec.feedback.pending_text.as_deref(), || {
-                format!("正在执行: {label}")
+                t_fmt(lang, "action.pending", &[("label", &label)])
             }),
             kind: ToastKind::Info,
             shown_at: Instant::now(),
@@ -679,10 +694,16 @@ impl SchemaSession {
     }
 
     /// 兼容壳:保留 `ConfigApp::run_action` 一直在用的签名。
-    pub fn run_action(&mut self, item_key: &str, action_idx: usize) -> Result<(), String> {
+    pub fn run_action(
+        &mut self,
+        item_key: &str,
+        action_idx: usize,
+        lang: Lang,
+    ) -> Result<(), String> {
         self.trigger_action(TriggerSource::Click {
             item_key,
             action_idx,
+            lang,
         })
         .map(|_| ())
     }

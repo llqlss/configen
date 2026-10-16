@@ -139,3 +139,119 @@
 
 # ── Toasts ──
 "toast.save_failed" = "Save failed: {err}"
+
+# ── Form area (center panel) ──
+"form.empty_manifest.heading" = "The manifest is empty"
+"form.empty_manifest.hint" = "Click \"+\" on the left to add a schema.json to the manifest."
+"form.empty_manifest.locked" = "The manifest is locked (lock_edits=true) — schemas cannot be added from the app."
+"form.empty_manifest.edit_manually" = "Edit ~/configen/manifest.json directly to add one."
+"form.no_tabs.heading" = "No open tabs"
+"form.no_tabs.hint" = "Click a configured schema on the left to activate it. Closing a tab does not remove it from the manifest."
+"form.session_loading" = "This session is not instantiated yet (loading…)"
+"form.output_unset" = "output: (not set)"
+"form.builtin_notice" = "※ No schema file was loaded — this is the built-in example. Changes will not be written to your config"
+"form.search_label" = "Search:"
+"form.search_hint" = "field name / key / description"
+"form.only_modified" = "Only non-default"
+"form.hit_count" = "{n} field(s) matched"
+"form.no_items" = "No fields"
+"form.no_modified" = "No modified fields"
+"form.no_match" = "No matching fields"
+
+# ── Output preview ──
+"preview.title" = "Output Preview"
+"preview.will_write" = "Will write to"
+"preview.no_output" = "This schema has no output section — nothing will be written. Current values are shown below as JSON."
+"preview.dirty" = "(includes unsaved changes)"
+"preview.copy" = "Copy"
+"preview.copied" = "Output copied"
+"preview.line_count" = "{n} line(s)"
+"preview.cannot_write" = "This config cannot be written:"
+"preview.output_unset" = "(no output path set)"
+
+# ── Sidebar ──
+"sidebar.add_schema" = "Add a schema file to the manifest"
+"sidebar.activate" = "Activate"
+"sidebar.close_tab" = "Close Tab"
+"sidebar.reload_schema" = "Reload Schema"
+"sidebar.remove_from_manifest" = "Remove from Manifest"
+"sidebar.reloaded" = "Reloaded {name}"
+"sidebar.reload_failed" = "Reload failed: {err}"
+
+# ── Tab bar ──
+"tab.close_hint" = "Close {name}"
+
+# ── Error history / post_save notifications ──
+"errors.title" = "Error History ({n})"
+"errors.clear" = "Clear"
+"errors.esc_hint" = "ESC to close"
+"errors.empty" = "(no errors)"
+"errors.open_log" = "Open Log"
+"errors.reveal_failed" = "Could not reveal the log file: {err}"
+"errors.worker_gone" = "The post_save worker dropped unexpectedly (no result came back)"
+"errors.worker_disconnect_toast" = "The post_save worker dropped in {n} session(s); the UI is unlocked but commands may not have run"
+"errors.unknown" = "(unknown error)"
+"errors.failed_summary" = "{origin}: {failed}/{total} failed (first: {detail})"
+"errors.action_done" = "Done: {label}"
+
+# ── Toasts (action feedback) ──
+"toast.copied_config" = "Copied the current config to the clipboard"
+"toast.no_output" = "No output path set — there is nowhere to write. Set one in the schema's output.path"
+"toast.nothing_to_save" = "Already up to date — nothing to save"
+"toast.saved" = "Saved"
+"toast.no_unapplied" = "No unapplied changes"
+"toast.applied" = "Changes applied"
+"toast.schema_reloaded" = "Schema reloaded"
+"toast.schema_reload_failed" = "Schema reload failed: {err}"
+"toast.schema_reload_overwrote" = "Schema reloaded — local unsaved edits were overwritten (id={id})"
+"toast.reset_all" = "Reset everything to defaults"
+"toast.undo_step" = "{verb} {name}: {before} → {after}"
+"toast.copied_path" = "Copied path {path}"
+"toast.revealed" = "Revealed {path} in the file manager"
+"toast.reveal_failed" = "Could not reveal it: {err}"
+"toast.output_changed" = "The output was modified externally; your local edits need review"
+"toast.no_open_schema" = "No schema is open"
+"toast.no_active_session" = "No active session"
+
+# ── Action execution feedback ──
+# "action.error.*" are the *detail*, wrapped in the "action.failed" sentence — same split
+# as `warn.*`: the frame follows the UI language, the diagnostic tail from the session
+# layer does not need a sentence of its own.
+"action.pending" = "Running: {label}"
+"action.skipped" = "Conditions not met, nothing ran: {label}"
+"action.failed" = "Action failed: {err}"
+"action.error.no_output_path" = "no output path set"
+"action.error.write_failed" = "write failed"
+"action.error.item_not_found" = "no such item: {key}"
+"action.error.action_not_found" = "no such action: {key}[{idx}]"
+"toast.open_tab_failed" = "Could not open the tab: {err}"
+
+# ── Manifest operation feedback ──
+"manifest.add_needs_manifest_mode" = "Schemas can only be added in manifest mode"
+"manifest.locked_add" = "The manifest is locked (lock_edits=true); schemas cannot be added"
+"manifest.locked_remove" = "The manifest is locked (lock_edits=true); schemas cannot be removed"
+"manifest.not_loaded" = "The manifest is not loaded; cannot save"
+"manifest.added_schema" = "Added schema: {name}"
+"manifest.removed_schema" = "Removed from the manifest"
+"manifest.save_failed" = "Could not save the manifest: {err}"
+"manifest.add_rejected" = "The schema failed to load ({kind}); refused to add it to the manifest: {err}"
+"manifest.id_not_found" = "No entry with id={id}"
+
+# ── File dialogs ──
+"dialog.pick_schema" = "Choose a Schema File"
+"dialog.allowed_extensions" = "Allowed extensions"
+
+# ── Blocking overlay / default confirmation text ──
+"overlay.running_post_save" = "Running post-save commands…"
+"confirm.action.default_message" = "Run {label}?"
+
+# ── Developer inspector ──
+"inspector.title" = "Developer Inspector"
+"inspector.style" = "Resolved Style"
+"inspector.style.tip" = "The Style / Visuals egui is actually using. Per-field results (spacing, colors for a given item) are what you see rendered on the right — this is the workspace-wide one."
+"inspector.debug_overlay" = "Debug Overlay"
+"inspector.io" = "This Frame's Input / Output"
+"inspector.expand_width" = "Mark widgets that force their parent wider"
+"inspector.expand_height" = "Mark widgets that force their parent taller"
+"inspector.widget_hits" = "Mark the widget under the cursor"
+"inspector.focused" = "Mark the widget that currently has focus"

@@ -12,6 +12,7 @@ use std::time::Instant;
 
 use eframe::egui;
 
+use crate::i18n::{t, t_fmt};
 use crate::io::{PostSaveSummary, truncate_for_log};
 use crate::schema::parse_color;
 
@@ -81,7 +82,9 @@ pub fn render_toast(app: &mut ConfigApp, ctx: &egui::Context) {
     // `None` 了,若照着 `None` 直接 return,淡出根本没有机会发生 —— 屏幕上还是瞬切,
     // 等于白写。所以把最后画过的那条留在 egui 的临时内存里,淡出期间拿它继续画。
     let last_id = egui::Id::new("configen_toast_last");
-    let Some(t) = app
+    // 叫 `toast` 而不是 `t`:本模块 import 了文案函数 `t()`,同名会让下面那句
+    // `t(app.lang, ...)` 解析成对这个结构体的调用.
+    let Some(toast) = app
         .toast
         .clone()
         .or_else(|| ctx.data(|d| d.get_temp::<Toast>(last_id)))
@@ -89,7 +92,7 @@ pub fn render_toast(app: &mut ConfigApp, ctx: &egui::Context) {
         return;
     };
     if app.toast.is_some() {
-        ctx.data_mut(|d| d.insert_temp(last_id, t.clone()));
+        ctx.data_mut(|d| d.insert_temp(last_id, toast.clone()));
     }
 
     // 注意 egui 动画管理器的**快路径**:某个 id 第一次出现时直接返回终值,所以
@@ -118,7 +121,7 @@ pub fn render_toast(app: &mut ConfigApp, ctx: &egui::Context) {
         return;
     }
 
-    let fill = t.background.unwrap_or_else(|| match t.kind {
+    let fill = toast.background.unwrap_or_else(|| match toast.kind {
         ToastKind::Success => egui::Color32::from_rgb(40, 160, 80),
         ToastKind::Error => egui::Color32::from_rgb(200, 60, 60),
         ToastKind::Info => egui::Color32::from_rgb(60, 100, 180),
@@ -136,8 +139,8 @@ pub fn render_toast(app: &mut ConfigApp, ctx: &egui::Context) {
                 .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(egui::RichText::new(&t.text).color(egui::Color32::WHITE));
-                        if t.persistent {
+                        ui.label(egui::RichText::new(&toast.text).color(egui::Color32::WHITE));
+                        if toast.persistent {
                             ui.add_space(8.0);
                             let close_btn = egui::Button::new(
                                 egui::RichText::new("X")
@@ -146,7 +149,11 @@ pub fn render_toast(app: &mut ConfigApp, ctx: &egui::Context) {
                             )
                             .frame(false)
                             .fill(egui::Color32::TRANSPARENT);
-                            if ui.add(close_btn).on_hover_text("关闭").clicked() {
+                            if ui
+                                .add(close_btn)
+                                .on_hover_text(t(app.lang, "common.close"))
+                                .clicked()
+                            {
                                 app.toast = None;
                             }
                         }
@@ -176,6 +183,9 @@ pub fn post_save_error_count(app: &ConfigApp) -> usize {
 ///   `post_save_task_pending = true` 与一个永远不会到的 summary,
 ///   `post_save.blocking = true` 的 session 因此永久 UI 锁定.
 pub fn drain_post_save_summaries(app: &mut ConfigApp) {
+    // 循环里借了 `app.sessions`,循环外这段借的是 `app` —— 先把语言取出来,
+    // 免得两句借用在同一段代码里缠在一起.
+    let lang = app.lang;
     // Phase 1:drain 所有 channel + 顺便汇总 any_post_save_pending,
     // 省掉一次单独的 sessions.values().any() 全表扫描.
     let mut summaries: Vec<PostSaveSummary> = Vec::new();
@@ -202,7 +212,7 @@ pub fn drain_post_save_summaries(app: &mut ConfigApp) {
                             None,
                             None,
                             0,
-                            "post_save worker 异常断开(后台未送出结果)",
+                            t(lang, "errors.worker_gone"),
                         ));
                         s.post_save_task_pending = false;
                     }
@@ -218,7 +228,11 @@ pub fn drain_post_save_summaries(app: &mut ConfigApp) {
         // (多个 session 共用一条,避免抖动).
         show_toast_error(
             app,
-            format!("post_save 后台异常断开 {disconnects} 个 session,UI 已解锁但命令可能未执行"),
+            t_fmt(
+                lang,
+                "errors.worker_disconnect_toast",
+                &[("n", &disconnects.to_string())],
+            ),
         );
     }
     // Phase 2:处理每条 summary(touch self.toast / post_save_errors)
@@ -231,12 +245,22 @@ pub fn drain_post_save_summaries(app: &mut ConfigApp) {
 /// - 失败:始终覆盖当前 toast(persistent=true 的红色错误优先级最高),并入错误历史
 /// - 成功:仅当当前 toast 不是 persistent(错误 toast)时才覆盖,避免打断用户未确认的错误
 pub fn apply_summary_toast(app: &mut ConfigApp, summary: &PostSaveSummary) {
+    let lang = app.lang;
     if summary.failed > 0 {
-        let detail = summary.first_failure.as_deref().unwrap_or("(未知错误)");
+        let detail = summary
+            .first_failure
+            .as_deref()
+            .unwrap_or(t(lang, "errors.unknown"));
         let msg = truncate_for_log(
-            &format!(
-                "{}:{}/{} 条失败(首条:{})",
-                summary.origin, summary.failed, summary.total, detail
+            &t_fmt(
+                lang,
+                "errors.failed_summary",
+                &[
+                    ("origin", &summary.origin),
+                    ("failed", &summary.failed.to_string()),
+                    ("total", &summary.total.to_string()),
+                    ("detail", detail),
+                ],
             ),
             240,
         );
@@ -249,13 +273,13 @@ pub fn apply_summary_toast(app: &mut ConfigApp, summary: &PostSaveSummary) {
         }
     } else if let Some(label) = &summary.action_label {
         // 成功 toast 不应打断未确认的错误:用户需要先看到失败原因再处理.
-        if app.toast.as_ref().is_some_and(|t| t.persistent) {
+        if app.toast.as_ref().is_some_and(|toast| toast.persistent) {
             return;
         }
         let text = summary
             .success_text
             .clone()
-            .unwrap_or_else(|| format!("已完成: {label}"));
+            .unwrap_or_else(|| t_fmt(lang, "errors.action_done", &[("label", label)]));
         let bg = summary.success_background.as_deref().and_then(parse_color);
         app.toast = Some(build_toast(text, ToastKind::Success, false, bg));
     }
@@ -263,6 +287,7 @@ pub fn apply_summary_toast(app: &mut ConfigApp, summary: &PostSaveSummary) {
 
 /// 渲染 post_save 错误历史窗口.
 pub fn render_post_save_errors_window(app: &mut ConfigApp, ctx: &egui::Context) {
+    let lang = app.lang;
     let total = app.post_save_errors.len();
     let mut open = true;
     let mut clear = false;
@@ -270,7 +295,7 @@ pub fn render_post_save_errors_window(app: &mut ConfigApp, ctx: &egui::Context) 
     // `open` 借走了,闭包里再碰它就是二次可变借用.
     let mut close = false;
     let mut reveal_target: Option<std::path::PathBuf> = None;
-    egui::Window::new(format!("错误历史(共 {total} 条)"))
+    egui::Window::new(t_fmt(lang, "errors.title", &[("n", &total.to_string())]))
         .collapsible(false)
         .resizable(true)
         .default_width(720.0)
@@ -287,17 +312,17 @@ pub fn render_post_save_errors_window(app: &mut ConfigApp, ctx: &egui::Context) 
         .open(&mut open)
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                if ui.button("清空").clicked() {
+                if ui.button(t(lang, "errors.clear")).clicked() {
                     clear = true;
                 }
-                ui.weak("ESC 关闭");
+                ui.weak(t(lang, "errors.esc_hint"));
             });
             ui.separator();
             // 分支而不是提前 `return`:底下那个 Close 按钮是**唯一**显眼的关闭口,
             // 空列表这条路上漏掉它,窗口就只剩下标题栏那个小 × 可点 —— 正是这次
             // 要修的东西.
             if total == 0 {
-                ui.weak("(暂无错误)");
+                ui.weak(t(lang, "errors.empty"));
             } else {
                 egui::ScrollArea::vertical()
                     // 高度自适应(第二项 `true`):配合 `max_height`,几条错误时窗口
@@ -324,7 +349,7 @@ pub fn render_post_save_errors_window(app: &mut ConfigApp, ctx: &egui::Context) 
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
                                             if let Some(log_path) = &err.log_path {
-                                                let btn = ui.button("Open log");
+                                                let btn = ui.button(t(lang, "errors.open_log"));
                                                 if btn.clicked() {
                                                     reveal_target = Some(log_path.clone());
                                                 }
@@ -358,7 +383,7 @@ pub fn render_post_save_errors_window(app: &mut ConfigApp, ctx: &egui::Context) 
             ui.separator();
             ui.horizontal(|ui| {
                 ui.add_space((ui.available_width() - 64.0).max(0.0));
-                if ui.button("Close").clicked() {
+                if ui.button(t(lang, "common.close")).clicked() {
                     close = true;
                 }
             });
@@ -369,7 +394,10 @@ pub fn render_post_save_errors_window(app: &mut ConfigApp, ctx: &egui::Context) 
     if let Some(path) = reveal_target
         && let Err(e) = crate::io::reveal_in_file_manager(&path)
     {
-        show_toast_error(app, format!("打开日志位置失败: {e}"));
+        show_toast_error(
+            app,
+            t_fmt(lang, "errors.reveal_failed", &[("err", &e.to_string())]),
+        );
     }
     if clear {
         app.post_save_errors.clear();
@@ -612,8 +640,12 @@ mod tests {
         use crate::app::test_support::center_of_label;
 
         let rects = paint_history_rects([err_at("make fmt")]);
-        let close = center_of_label(&rects, "Close").expect("没有 Close 按钮");
-        let clear = center_of_label(&rects, "清空").expect("没有 清空 按钮");
+        // 按 key 取,不按字面量 —— 文案搬进 locales 之后,写死「Close」等于把这条
+        // 测试钉在某个语言的某个译法上(而它想说的是"右下角有个带字的关闭按钮").
+        let close = center_of_label(&rects, t(crate::i18n::Lang::Zh, "common.close"))
+            .expect("没有 Close 按钮");
+        let clear = center_of_label(&rects, t(crate::i18n::Lang::Zh, "errors.clear"))
+            .expect("没有 清空 按钮");
 
         assert!(
             close.y > clear.y,
@@ -641,7 +673,7 @@ mod tests {
             app.show_post_save_errors_window = true;
 
             // 按钮没画出来的话 `click_label` 自己就 panic 了,不用另写一条断言.
-            let _ = click_label(|ctx| render_post_save_errors_window(&mut app, ctx), "Close");
+            let _ = click_label(|ctx| render_post_save_errors_window(&mut app, ctx), t(crate::i18n::Lang::Zh, "common.close"));
 
             assert!(!app.show_post_save_errors_window, "点了 Close 窗口还开着");
         }

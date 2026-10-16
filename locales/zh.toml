@@ -136,3 +136,118 @@
 
 # ── toast 通知 ──
 "toast.save_failed" = "保存失败:{err}"
+
+# ── 表单区(中央面板) ──
+"form.empty_manifest.heading" = "manifest 为空"
+"form.empty_manifest.hint" = "点击左侧 \"+\" 按钮，选择一个 schema.json 添加到 manifest。"
+"form.empty_manifest.locked" = "manifest 已锁定（lock_edits=true），无法在软件内添加 schema。"
+"form.empty_manifest.edit_manually" = "请直接编辑 ~/configen/manifest.json 添加 schema。"
+"form.no_tabs.heading" = "当前没有打开的 tab"
+"form.no_tabs.hint" = "点击左侧已配置的 schema 即可激活。关闭 tab 不会从 manifest 中移除。"
+"form.session_loading" = "session 还未实例化（懒加载中...）"
+"form.output_unset" = "output: (未设置)"
+"form.builtin_notice" = "※ 未加载 schema 文件 —— 下面是内置示例,改动不会写进你的配置"
+"form.search_label" = "搜索:"
+"form.search_hint" = "字段名 / key / 说明"
+"form.only_modified" = "只看非默认值"
+"form.hit_count" = "命中 {n} 个字段"
+"form.no_items" = "暂无配置项"
+"form.no_modified" = "没有已修改的字段"
+"form.no_match" = "没有匹配的字段"
+
+# ── 生成结果预览 ──
+"preview.title" = "生成结果预览"
+"preview.will_write" = "将写入"
+"preview.no_output" = "这份 schema 没有 output 段,不会写到任何文件;以下按 JSON 展示当前值."
+"preview.dirty" = "(含未保存的修改)"
+"preview.copy" = "复制"
+"preview.copied" = "已复制生成结果"
+"preview.line_count" = "{n} 行"
+"preview.cannot_write" = "这份配置写不出去:"
+"preview.output_unset" = "(未指定 output 路径)"
+
+# ── 侧边栏 ──
+"sidebar.add_schema" = "添加 schema 文件到 manifest"
+"sidebar.activate" = "激活"
+"sidebar.close_tab" = "关闭 tab"
+"sidebar.reload_schema" = "重载 schema"
+"sidebar.remove_from_manifest" = "从 manifest 移除"
+"sidebar.reloaded" = "已重载 {name}"
+"sidebar.reload_failed" = "重载失败:{err}"
+
+# ── tab 栏 ──
+"tab.close_hint" = "关闭 {name}"
+
+# ── 错误历史 / post_save 通知 ──
+"errors.title" = "错误历史(共 {n} 条)"
+"errors.clear" = "清空"
+"errors.esc_hint" = "ESC 关闭"
+"errors.empty" = "(暂无错误)"
+"errors.open_log" = "打开日志"
+"errors.reveal_failed" = "打开日志位置失败: {err}"
+"errors.worker_gone" = "post_save worker 异常断开(后台未送出结果)"
+"errors.worker_disconnect_toast" = "post_save 后台异常断开 {n} 个 session,UI 已解锁但命令可能未执行"
+"errors.unknown" = "(未知错误)"
+"errors.failed_summary" = "{origin}:{failed}/{total} 条失败(首条:{detail})"
+"errors.action_done" = "已完成: {label}"
+
+# ── toast 通知(操作反馈) ──
+"toast.copied_config" = "已复制当前配置到剪贴板"
+"toast.no_output" = "未设置 output 路径,改动无处可写 —— 在 schema 的 output.path 里指定"
+"toast.nothing_to_save" = "已是最新,没有待保存的改动"
+"toast.saved" = "已保存"
+"toast.no_unapplied" = "没有未应用的修改"
+"toast.applied" = "已应用修改"
+"toast.schema_reloaded" = "schema 已重新加载"
+"toast.schema_reload_failed" = "schema 重载失败:{err}"
+"toast.schema_reload_overwrote" = "schema 已重载,本地未保存编辑被覆盖 (id={id})"
+"toast.reset_all" = "已重置全部为默认"
+"toast.undo_step" = "{verb} {name}:{before} → {after}"
+"toast.copied_path" = "已复制路径 {path}"
+"toast.revealed" = "已在文件管理器中定位 {path}"
+"toast.reveal_failed" = "定位失败:{err}"
+"toast.output_changed" = "output 被外部修改,本地编辑待确认"
+"toast.no_open_schema" = "没有打开的 schema"
+"toast.no_active_session" = "没有激活的 session"
+
+# ── action 执行反馈 ──
+# "action.error.*" 是**详情**,整句框在 "action.failed" 里 —— 与 `warn.*` 同一分工:
+# 外壳随界面语言走,里面那截来自 session 层的诊断串不必每条单独成句.
+"action.pending" = "正在执行: {label}"
+"action.skipped" = "条件不满足,未执行: {label}"
+"action.failed" = "执行失败:{err}"
+"action.error.no_output_path" = "未设置 output 路径"
+"action.error.write_failed" = "写入失败"
+"action.error.item_not_found" = "未找到 item: {key}"
+"action.error.action_not_found" = "未找到 action: {key}[{idx}]"
+"toast.open_tab_failed" = "打开 tab 失败:{err}"
+
+# ── manifest 操作反馈 ──
+"manifest.add_needs_manifest_mode" = "manifest 模式下才能添加 schema"
+"manifest.locked_add" = "manifest 已锁定 (lock_edits=true),无法添加 schema"
+"manifest.locked_remove" = "manifest 已锁定 (lock_edits=true),无法移除 schema"
+"manifest.not_loaded" = "manifest 未加载,无法保存"
+"manifest.added_schema" = "已添加 schema: {name}"
+"manifest.removed_schema" = "已从 manifest 移除"
+"manifest.save_failed" = "保存 manifest 失败:{err}"
+"manifest.add_rejected" = "schema 加载失败 ({kind}), 已拒绝添加到 manifest: {err}"
+"manifest.id_not_found" = "未找到 id={id}"
+
+# ── 文件对话框 ──
+"dialog.pick_schema" = "选择 schema 文件"
+"dialog.allowed_extensions" = "允许的扩展名"
+
+# ── 阻塞遮罩 / 确认框默认文案 ──
+"overlay.running_post_save" = "正在执行保存后命令…"
+"confirm.action.default_message" = "确认要执行: {label} 吗?"
+
+# ── 开发者检查器 ──
+"inspector.title" = "开发者检查器"
+"inspector.style" = "样式解析"
+"inspector.style.tip" = "egui 当前实际在用的 Style / Visuals.字段级的解析结果(这个 item 的间距、颜色)要看右侧渲染出来的样子,这里给的是工作区全局那份."
+"inspector.debug_overlay" = "调试叠加"
+"inspector.io" = "本帧输入 / 输出"
+"inspector.expand_width" = "标出撑宽父级的控件"
+"inspector.expand_height" = "标出撑高父级的控件"
+"inspector.widget_hits" = "标出光标下的控件"
+"inspector.focused" = "标出当前持有焦点的控件"

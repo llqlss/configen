@@ -5,6 +5,7 @@ use super::notifications;
 
 use super::{Manifest, ManifestEntry, SCHEMA_FILE_EXTS, ToastKind};
 
+use crate::i18n::{t, t_fmt};
 use crate::io::{load_schema_for, save_manifest};
 use crate::schema::expand_tilde;
 
@@ -13,18 +14,15 @@ impl ConfigApp {
     /// 完成后立即激活新的 tab.
     pub fn add_schema_via_dialog(&mut self) {
         if self.legacy_mode {
-            notifications::show_toast_error(self, "manifest 模式下才能添加 schema");
+            notifications::show_toast_error(self, t(self.lang, "manifest.add_needs_manifest_mode"));
             return;
         }
         if !self.manifest.edits_allowed() {
-            notifications::show_toast_error(
-                self,
-                "manifest 已锁定 (lock_edits=true),无法添加 schema",
-            );
+            notifications::show_toast_error(self, t(self.lang, "manifest.locked_add"));
             return;
         }
         let path = match rfd::FileDialog::new()
-            .set_title("选择 schema 文件")
+            .set_title(t(self.lang, "dialog.pick_schema"))
             .add_filter("Schema", SCHEMA_FILE_EXTS)
             .pick_file()
         {
@@ -60,9 +58,13 @@ impl ConfigApp {
             if matches!(w.kind, K::Parse | K::Read | K::PathConflict) {
                 notifications::show_toast_error(
                     self,
-                    format!(
-                        "schema 加载失败 ({:?}), 已拒绝添加到 manifest: {}",
-                        w.kind, w.detail
+                    t_fmt(
+                        self.lang,
+                        "manifest.add_rejected",
+                        &[
+                            ("kind", &format!("{:?}", w.kind)),
+                            ("err", &w.detail),
+                        ],
                     ),
                 );
                 return;
@@ -86,17 +88,18 @@ impl ConfigApp {
         self.manifest.version = crate::schema::MANIFEST_VERSION;
         // 3. 保存到 disk. 写到"实际加载成功"的路径(读到哪写到哪).
         let Some(write_path) = self.manifest_loaded_path.clone() else {
-            notifications::show_toast_error(self, "manifest 未加载,无法保存".to_string());
+            notifications::show_toast_error(self, t(self.lang, "manifest.not_loaded"));
             return;
         };
         match save_manifest(&self.manifest, &write_path) {
             Ok(()) => notifications::show_toast(
                 self,
-                format!("已添加 schema: {name}"),
+                t_fmt(self.lang, "manifest.added_schema", &[("name", &name)]),
                 ToastKind::Success,
             ),
             Err(e) => {
-                notifications::show_toast_error(self, format!("保存 manifest 失败:{e}"));
+                let msg = t_fmt(self.lang, "manifest.save_failed", &[("err", &e.to_string())]);
+                notifications::show_toast_error(self, msg);
                 // 回滚
                 self.manifest.schemas.pop();
                 return;
@@ -118,10 +121,7 @@ impl ConfigApp {
             return;
         }
         if !self.manifest.edits_allowed() {
-            notifications::show_toast_error(
-                self,
-                "manifest 已锁定 (lock_edits=true),无法移除 schema",
-            );
+            notifications::show_toast_error(self, t(self.lang, "manifest.locked_remove"));
             return;
         }
         let has_unsaved = self
@@ -182,17 +182,25 @@ impl ConfigApp {
         let before = self.manifest.schemas.len();
         self.manifest.schemas.retain(|e| e.id != id);
         if self.manifest.schemas.len() == before {
-            notifications::show_toast_error(self, format!("未找到 id={id}"));
+            notifications::show_toast_error(
+                self,
+                t_fmt(self.lang, "manifest.id_not_found", &[("id", id)]),
+            );
             return;
         }
         let Some(write_path) = self.manifest_loaded_path.clone() else {
-            notifications::show_toast_error(self, "manifest 未加载,无法保存".to_string());
+            notifications::show_toast_error(self, t(self.lang, "manifest.not_loaded"));
             return;
         };
         match save_manifest(&self.manifest, &write_path) {
-            Ok(()) => notifications::show_toast(self, "已从 manifest 移除", ToastKind::Info),
+            Ok(()) => notifications::show_toast(
+                self,
+                t(self.lang, "manifest.removed_schema"),
+                ToastKind::Info,
+            ),
             Err(e) => {
-                notifications::show_toast_error(self, format!("保存 manifest 失败:{e}"));
+                let msg = t_fmt(self.lang, "manifest.save_failed", &[("err", &e.to_string())]);
+                notifications::show_toast_error(self, msg);
             }
         }
     }

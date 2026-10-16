@@ -14,14 +14,16 @@
 use eframe::egui;
 
 use super::ConfigApp;
+use crate::i18n::{Lang, t};
 
 /// 渲染开发者检查器.没打开时是 no-op.
 pub fn render(app: &mut ConfigApp, ctx: &egui::Context) {
     if !app.show_inspector {
         return;
     }
+    let lang = app.lang;
     let mut open = true;
-    egui::Window::new("开发者检查器")
+    egui::Window::new(t(lang, "inspector.title"))
         .open(&mut open)
         // 只设上限、按内容收缩,理由同「检查 schema」窗口(见 `modals.rs`).
         .max_height(560.0)
@@ -30,20 +32,20 @@ pub fn render(app: &mut ConfigApp, ctx: &egui::Context) {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    ui.label(egui::RichText::new("样式解析").strong());
-                    ui.weak("egui 当前实际在用的 Style / Visuals.字段级的解析结果(这个 item 的间距、颜色)要看右侧渲染出来的样子,这里给的是工作区全局那份.");
+                    ui.label(egui::RichText::new(t(lang, "inspector.style")).strong());
+                    ui.weak(t(lang, "inspector.style.tip"));
                     egui::CollapsingHeader::new("Style").show(ui, |ui| {
                         ctx.style_ui(ui, ctx.theme());
                     });
 
                     ui.add_space(6.0);
                     ui.separator();
-                    ui.label(egui::RichText::new("调试叠加").strong());
-                    debug_overlays(ctx, ui);
+                    ui.label(egui::RichText::new(t(lang, "inspector.debug_overlay")).strong());
+                    debug_overlays(lang, ctx, ui);
 
                     ui.add_space(6.0);
                     ui.separator();
-                    egui::CollapsingHeader::new("本帧输入 / 输出").show(ui, |ui| {
+                    egui::CollapsingHeader::new(t(lang, "inspector.io")).show(ui, |ui| {
                         ctx.inspection_ui(ui);
                     });
                     egui::CollapsingHeader::new("Memory").show(ui, |ui| {
@@ -62,14 +64,17 @@ pub fn render(app: &mut ConfigApp, ctx: &egui::Context) {
 ///
 /// 只列这几个:`show_expand_width` 画的正是"哪个控件把父 ui 的 `max_rect` 撑宽了",
 /// 对上 `ui.rs` 里 `flexible_width` 那段注释记着的老问题;另外几个同类叠加.
-fn debug_overlays(ctx: &egui::Context, ui: &mut egui::Ui) {
+fn debug_overlays(lang: Lang, ctx: &egui::Context, ui: &mut egui::Ui) {
     // Copy,可以先把值拿出来再写 style,绕开 `ui.style()` 的借用.
     let mut debug = ui.style().debug;
     let before = debug;
-    ui.checkbox(&mut debug.show_expand_width, "标出撑宽父级的控件");
-    ui.checkbox(&mut debug.show_expand_height, "标出撑高父级的控件");
-    ui.checkbox(&mut debug.show_widget_hits, "标出光标下的控件");
-    ui.checkbox(&mut debug.show_focused_widget, "标出当前持有焦点的控件");
+    ui.checkbox(&mut debug.show_expand_width, t(lang, "inspector.expand_width"));
+    ui.checkbox(
+        &mut debug.show_expand_height,
+        t(lang, "inspector.expand_height"),
+    );
+    ui.checkbox(&mut debug.show_widget_hits, t(lang, "inspector.widget_hits"));
+    ui.checkbox(&mut debug.show_focused_widget, t(lang, "inspector.focused"));
     if debug != before {
         // 与 `apply_theme` 同款:两个主题槽都写,免得切主题后又变回去.
         ctx.all_styles_mut(|style| style.debug = debug);

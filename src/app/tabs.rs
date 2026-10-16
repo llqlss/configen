@@ -59,7 +59,8 @@ impl ConfigApp {
         if !self.legacy_mode
             && let Err(e) = self.ensure_session(id)
         {
-            notifications::show_toast_error(self, e);
+            let msg = crate::i18n::t_fmt(self.lang, "toast.open_tab_failed", &[("err", &e)]);
+            notifications::show_toast_error(self, msg);
             return;
         }
         // 无条件注册(在 `ensure_session` 的懒创建分支**之外**):启动时就已经 insert

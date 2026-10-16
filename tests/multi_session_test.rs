@@ -6,6 +6,7 @@ use configen::io::{load_manifest_from, manifest_paths_from, save_manifest, write
 use configen::schema::{
     ConfigSchema, MANIFEST_VERSION, Manifest, ManifestEntry, default_schema, parse_schema,
 };
+use configen::i18n::Lang;
 use configen::state::AppState;
 use tempfile::tempdir;
 
@@ -412,7 +413,7 @@ fn run_action_sets_pending_toast_with_overrides() {
     let mut session = build_session(&json, dir.path());
     assert!(session.pending_toast.is_none());
 
-    session.run_action("enabled", 0).unwrap();
+    session.run_action("enabled", 0, Lang::Zh).unwrap();
 
     // 1. pending_toast 立即被填上,文本/背景色取自 schema
     let p = session.pending_toast.as_ref().expect("pending_toast");
@@ -443,7 +444,7 @@ fn run_action_uses_default_pending_text_and_background() {
     let json = make_action_schema_with_toast(&output_path, None, None, None, None);
     let mut session = build_session(&json, dir.path());
 
-    session.run_action("enabled", 0).unwrap();
+    session.run_action("enabled", 0, Lang::Zh).unwrap();
     let p = session.pending_toast.as_ref().expect("pending_toast");
     // 默认文案:`正在执行: <label>`
     assert_eq!(p.text, "正在执行: upload");
@@ -496,7 +497,7 @@ fn run_action_failing_command_does_not_set_success_toast() {
     };
     let (mut session, _warn) = configen::app::SchemaSession::from_manifest_entry(&entry, None);
 
-    session.run_action("enabled", 0).unwrap();
+    session.run_action("enabled", 0, Lang::Zh).unwrap();
     // pending 仍然弹
     assert!(session.pending_toast.is_some());
     let summary = session

@@ -3,6 +3,7 @@
 use eframe::egui;
 
 use super::ConfigApp;
+use crate::i18n::t_fmt;
 
 /// 渲染顶部 tab 条.
 pub fn render_tab_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
@@ -42,7 +43,7 @@ fn render_tab(app: &mut ConfigApp, ui: &mut egui::Ui, id: &str) {
     } else {
         entry.name.clone()
     };
-    let close_hint = format!("关闭 {}", entry.name);
+    let close_hint = t_fmt(app.lang, "tab.close_hint", &[("name", &entry.name)]);
 
     let resp = ui.selectable_label(active, label);
     if resp.clicked() {

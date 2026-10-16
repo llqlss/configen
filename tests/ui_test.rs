@@ -1210,6 +1210,87 @@ fn help_lists_close_tab_shortcut() {
     );
 }
 
+/// 界面文案必须经过 `i18n::t` / `t_fmt`,不能是裸字面量.
+///
+/// 漏接一条的表现是"英文界面上单独冒出一句中文"——切到英文才看得见,平时全绿.
+/// 这条守门员扫 `src/app/` 下每个文件的源码.
+///
+/// 三类豁免,都是**不是界面**的中文:
+/// - `#[cfg(test)]` 之后的一切:断言 / panic 文案是给改代码的人看的;
+/// - 日志宏与 panic 系宏里的诊断(用户明确划在范围外:日志不进界面);
+/// - [`FRAMED_DIAGNOSTICS`] 里那几条 —— 它们确实会显示,但外面套的句子已经是双语的.
+///
+/// "宏调用头往回看 3 行"是刻意的**启发式**:日志宏跨行是常态(`info!(\n "中文",\n x)`,
+/// 字面量落在第二行),按行匹配会漏掉;代价是四条诊断里有两条要进豁免表.
+#[test]
+fn app_ui_source_has_no_bare_chinese_literals() {
+    /// 进了这些宏的中文是诊断,不是界面.
+    const DIAGNOSTIC: &[&str] = &[
+        "info!(",
+        "warn!(",
+        "error!(",
+        "debug!(",
+        "trace!(",
+        "expect(",
+        "panic!",
+        "assert",
+    ];
+    /// 例外:会显示给用户、但**外面已经套了双语外壳**的诊断详情.存的是串而不是行号 ——
+    /// 行号会随编辑漂移,串一变就说明这条豁免该重审了.
+    const FRAMED: &[&str] = &[
+        // → `last_save_error`,显示成「● 保存失败(时间):{err}」/「保存失败:{err}」
+        "写盘线程异常断开",
+        "后台写盘已被新 schema 取代",
+        "schema 已被新版本取代",
+        // → `reload_schema_from_disk` 的 `{err}`;外壳是「重载失败:{err}」
+        "内置 schema 不能重载",
+        // → `ensure_session` 的 `{err}`;外壳是「打开 tab 失败:{err}」
+        "manifest 不存在 entry",
+    ];
+
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app");
+    let mut offenders: Vec<String> = Vec::new();
+    for entry in std::fs::read_dir(&dir).expect("src/app 应当存在") {
+        let path = entry.expect("读目录项").path();
+        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let src = std::fs::read_to_string(&path).expect("读源码");
+        let lines: Vec<&str> = src.lines().collect();
+        let end = lines
+            .iter()
+            .position(|l| l.trim_start().starts_with("#[cfg(test)]"))
+            .unwrap_or(lines.len());
+        for (i, code) in lines[..end].iter().map(|l| l.split("//").next().unwrap_or("")).enumerate() {
+            if !code.contains('"') || !code.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)) {
+                continue;
+            }
+            if FRAMED.iter().any(|f| code.contains(f)) {
+                continue;
+            }
+            if lines[i.saturating_sub(3)..=i]
+                .iter()
+                .any(|l| DIAGNOSTIC.iter().any(|m| l.contains(m)))
+            {
+                continue;
+            }
+            offenders.push(format!(
+                "{}:{}: {}",
+                path.strip_prefix(&dir).unwrap().display(),
+                i + 1,
+                code.trim()
+            ));
+        }
+    }
+
+    assert!(
+        offenders.is_empty(),
+        "界面文案要走 t() / t_fmt();下面是疑似漏接的裸中文:\n{}\n\
+         (确实是诊断而非界面的话,把串加进 FRAMED 并说明外壳在哪.)",
+        offenders.join("\n")
+    );
+}
+
 // ============================================================================
 // ui 配置块:schema.example.json 必须演示新字段 + 5 字段命名约定
 // ============================================================================

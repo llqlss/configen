@@ -171,6 +171,10 @@ pub enum TriggerSource<'a> {
     Click {
         item_key: &'a str,
         action_idx: usize,
+        /// 只有这一条会产出用户可见文案("正在执行"/"条件不满足"两条 toast、
+        /// 找不到 item 之类的错误详情),所以只有它带语言。
+        /// Save / Load 的产物进日志与 `last_save_error`,不经过这里。
+        lang: crate::i18n::Lang,
     },
     /// schema 加载 / 会话启动后一次(`trigger = "load"`)。
     /// 调用点排在下一轮,枚举先就位以免 `[actions.x] trigger = "load"` 无法解析。
@@ -463,7 +467,7 @@ impl ConfigApp {
         let overlay = spec.blocking.as_ref()?;
         Some(BlockingOverlayView {
             text: crate::schema::trimmed_or_default(overlay.text.as_deref(), || {
-                "正在执行保存后命令…".to_string()
+                crate::i18n::t(self.lang, "overlay.running_post_save").to_string()
             }),
             background: overlay.background.as_deref().and_then(parse_color),
             color: overlay.color.as_deref().and_then(parse_color),
