@@ -52,7 +52,7 @@ impl eframe::App for ConfigApp {
         // **必须在 drain_and_process_watcher_events 之前**:自动保存模式下, x86 Mac 上
         // FSEvents 推送 DataWrite 事件经常比 mpsc 后台写盘结果更早到达 UI 线程. 如果
         // drain 先跑, watcher 事件处理时 session.output_mtime 还是 spawn 前的旧值,
-        // mtime 一致判断失败, 错误进入 dirty 分支 → 错误弹出 "Reload from disk" 按钮.
+        // mtime 一致判断失败, 错误进入 dirty 分支 → 错误弹出「从磁盘重载」按钮.
         // poll 先跑能让 WriteResult 提前更新 output_mtime, drain 时 mtime 一致判断命中,
         // 正确识别为自写. (process_watcher_event 还有 write_in_progress 兜底判断,
         // 即使 mpsc 比 FSEvents 慢也能 cover, 见 BUG2 修复.)

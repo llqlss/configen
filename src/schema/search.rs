@@ -19,8 +19,18 @@ fn normalize(query: &str) -> String {
     query.trim().to_lowercase()
 }
 
+/// 字段是否命中查询词.
+///
+/// **说明文字(`description` / `tooltip`)一起算命中**:作者写那两段的用意正是"让人按
+/// 里面的词找到这个字段"(搜"超时""单位秒""缩进"),不认的话他会得到"没有匹配的字段",
+/// 于是得出"这个字段不存在".代价是查询词更常见时会多命中几条,而那只是多几行结果 ——
+/// 与"该给的没给"不是一个量级.
 fn item_hits(item: &ConfigItem, normalized: &str) -> bool {
-    item.label.to_lowercase().contains(normalized) || item.key.to_lowercase().contains(normalized)
+    let contains = |s: &str| s.to_lowercase().contains(normalized);
+    contains(&item.label)
+        || contains(&item.key)
+        || item.description.as_deref().is_some_and(contains)
+        || item.tooltip.as_deref().is_some_and(contains)
 }
 
 fn group_hits(group: &ConfigGroup, normalized: &str) -> bool {
@@ -105,6 +115,14 @@ impl SearchFilter {
         self.hits.iter()
     }
 
+    /// 命中的字段个数 —— 过滤条上那个「命中 N 个字段」.
+    ///
+    /// 只数字段,不数"仅靠自己的 label 命中、组内一个字段都没命中"的组:那个数被
+    /// 说成命中数会与"下面明明画着一整组"对不上.调用方在 0 时不显示即可.
+    pub fn hit_count(&self) -> usize {
+        self.hits.len()
+    }
+
     /// 一个都没命中 —— UI 据此显示「没有匹配的字段」.
     pub fn is_empty(&self) -> bool {
         self.hits.is_empty() && self.groups.is_empty()
@@ -138,6 +156,20 @@ mod tests {
         let it = item("HostName", "Host Label");
         assert!(item_matches_query(&it, "hostname"));
         assert!(item_matches_query(&it, "HOST LABEL"));
+    }
+
+    /// 说明文字参与匹配 —— 作者写它的用意就是"让人按里面的词找到它".
+    #[test]
+    fn matches_description_and_tooltip() {
+        let mut it = item("timeout", "超时");
+        it.description = Some("单位秒,超过后连接断开".into());
+        it.tooltip = Some("留空表示不超时".into());
+        assert!(
+            item_matches_query(&it, "单位秒"),
+            "description 里的词该命中"
+        );
+        assert!(item_matches_query(&it, "留空"), "tooltip 里的词该命中");
+        assert!(!item_matches_query(&it, "重试"));
     }
 
     #[test]

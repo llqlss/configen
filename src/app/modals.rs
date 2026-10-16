@@ -259,7 +259,11 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
                         keys(ui, &format!("{cmd} + 双击路径"), "在文件管理器中定位");
                         // 预览与「复制配置」是同一件事的"看一眼"与"拿走",都从菜单进.
                         keys(ui, "Edit → 预览生成结果", "不存盘就看这份配置会写成什么");
-                        keys(ui, "View → 只看已修改字段", "只留下值不等于 default 的字段");
+                        keys(
+                            ui,
+                            "View → 只看非默认值字段",
+                            "只留下值不等于 default 的字段",
+                        );
                     });
 
                 if !app.legacy_mode {
@@ -418,7 +422,7 @@ pub fn render_remove_schema_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
             ui.add_space(6.0);
             ui.label(
                 egui::RichText::new(
-                    "确认前建议先 Apply 或 Reload from disk;取消则保留 schema 与本地编辑.",
+                    "确认前建议先 Apply 或点状态栏的「从磁盘重载」;取消则保留 schema 与本地编辑.",
                 )
                 .weak()
                 .small(),

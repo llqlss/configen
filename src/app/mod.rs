@@ -299,7 +299,7 @@ pub struct ConfigApp {
     /// 那样三条提前 return 的分支也各自消费掉它,不会漏到下一帧去把用户手动折叠的
     /// 分组又弹开,也不需要 `main_loop` 那边再配一句清理.
     ///
-    /// 只影响**本帧真的被渲染出来的**分组:被搜索/「只看已修改」过滤掉的、以及
+    /// 只影响**本帧真的被渲染出来的**分组:被搜索/「只看非默认值」过滤掉的、以及
     /// 非 active tab 的分组都不在其列.这是有意为之 —— 一次点击不该改动用户看不见
     /// 的东西.代价是分组多时"全部展开"看起来只展开了一部分,所以菜单项在
     /// 过滤条开着时不做特殊提示,靠用户自己看.
@@ -341,7 +341,7 @@ pub struct ConfigApp {
     /// 内部用 [`notify::RecommendedWatcher`] 在后台线程推送事件.
     pub watcher: WatcherHub,
     /// output 文件被外部改动、但当前 session 处于 dirty 状态时,等待用户在状态栏点
-    /// "Reload from disk" 确认的 session 集合.键是 SchemaId,值是 output 文件路径(供后续读取).
+    /// "从磁盘重载" 确认的 session 集合.键是 SchemaId,值是 output 文件路径(供后续读取).
     pub pending_external_changes: std::collections::HashMap<SchemaId, PathBuf>,
     /// schema 5s mtime 兜底重载在飞任务:键是 SchemaId,值是后台线程的结果通道.
     /// mtime 变化 spawn 一路 → 收到结果后从 map 中移除,并把结果应用到对应 session.

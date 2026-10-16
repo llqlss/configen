@@ -468,7 +468,7 @@ impl SchemaSession {
     }
 
     /// 是否有未保存的修改(auto_save / manual 任一模式都算).
-    /// `apply_external_overrides` 与 UI 上"Reload from disk"按钮都看这个 flag.
+    /// `apply_external_overrides` 与 UI 上"从磁盘重载"按钮都看这个 flag.
     pub fn has_unsaved_changes(&self) -> bool {
         self.state.is_dirty() || self.dirty || self.manual_pending
     }
@@ -477,7 +477,7 @@ impl SchemaSession {
     /// - `has_unsaved_changes() == false`:直接 reseed state 并返回 true.
     /// - 本地有未保存编辑:不改 state,返回 false(调用方应排队到
     ///   `ConfigApp::pending_external_changes`,由用户在状态栏点"
-    ///   Reload from disk" 按钮确认).
+    ///   从磁盘重载" 按钮确认).
     pub fn apply_external_overrides(
         &mut self,
         overrides: &std::collections::HashMap<String, serde_json::Value>,

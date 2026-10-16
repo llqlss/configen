@@ -36,7 +36,7 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 "撤销 (无可用)"
             };
             if ui.button(undo_label).clicked() {
-                app.undo_via_menu();
+                app.undo_via_menu(ui.ctx());
                 ui.close();
             }
             let redo_label = if can_redo {
@@ -45,7 +45,7 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 "重做 (无可用)"
             };
             if ui.button(redo_label).clicked() {
-                app.redo_via_menu();
+                app.redo_via_menu(ui.ctx());
                 ui.close();
             }
             ui.separator();
@@ -111,7 +111,7 @@ fn file_menu_contents(app: &mut ConfigApp, ui: &mut egui::Ui, has_file_source: b
 fn view_menu_contents(app: &mut ConfigApp, ui: &mut egui::Ui) {
     // 勾选态而不是普通按钮:这是「当前是否在过滤」的开关,用户需要一眼看出状态.
     if ui
-        .checkbox(&mut app.only_modified, "只看已修改字段")
+        .checkbox(&mut app.only_modified, "只看非默认值字段")
         .changed()
     {
         // 打开过滤时必须把过滤条一并显示出来 —— 它是关掉这个过滤的唯一入口,
@@ -257,7 +257,7 @@ mod tests {
         });
         let joined = rendered_texts(&out.shapes).join("\n");
         for label in [
-            "只看已修改字段",
+            "只看非默认值字段",
             "展开全部分组",
             "折叠全部分组",
             "放大",

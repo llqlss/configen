@@ -242,7 +242,7 @@ impl WatcherHub {
 ///
 /// `pub` 是 ROUND-3a BUG-4 修复引入:选完 output 路径后必须立即把
 /// `session.output_path` canonicalize,否则 watcher event(canonical)无法
-/// 与之匹配,Reload from disk 功能对 macOS `/tmp` 用户永远失效.
+/// 与之匹配,「从磁盘重载」功能对 macOS `/tmp` 用户永远失效.
 /// (当时是 `src/app::open_output_dialog` 在选完路径后立刻 canonicalize;那个入口
 /// 已随 File → Open 移除,现在同一件事发生在 session 构造期与写盘成功后.)
 pub fn canonicalize_path(p: &Path) -> PathBuf {

@@ -259,7 +259,7 @@ v0.5.0 修复路径:
 
 ## 测试边界
 
-`tests/` 下每个文件是一个**独立的测试二进制**(当前 33 个),由 `make test` 并行跑.
+`tests/` 下每个文件是一个**独立的测试二进制**(当前 42 个),由 `make test` 并行跑.
 这里挑主要的列出来,完整清单以目录为准.
 
 | 测试 | 覆盖 |
@@ -279,6 +279,7 @@ v0.5.0 修复路径:
 | [`output_reload_test.rs`](../tests/output_reload_test.rs) | 反向 watch 的 session 级行为(干净 reseed / 脏则排队) |
 | [`docs_sync_test.rs`](../tests/docs_sync_test.rs) | **文档守卫** —— 盯住哪些东西见 [文档导航的「文档守卫」](./index.md#文档守卫) |
 | [`telemetry_test.rs`](../tests/telemetry_test.rs) | 启动统计格式 |
+| [`accesskit_label_test.rs`](../tests/accesskit_label_test.rs) | 每个控件的无障碍名 = 字段 label(`labelled_by` 关系) |
 
 以 `*_regression_test.rs` 结尾的每个文件都对应一个**曾经真实发生过**的缺陷,文件头的
 `//!` 注释里写着当时的现象与修法.改到那块代码前值得扫一眼.

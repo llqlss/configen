@@ -53,8 +53,8 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 if has_pending_external {
-                    // Reload from disk 按钮:hover 告知用户为什么会出现这按钮.
-                    let btn = egui::Button::new("↻ Reload from disk");
+                    // 「从磁盘重载」按钮:hover 告知用户为什么会出现这按钮.
+                    let btn = egui::Button::new("↻ 从磁盘重载");
                     if ui.add(btn).on_hover_text("output 文件被外部修改,但 Configen 里有未保存修改。点此接受外部改动覆盖当前编辑").clicked()
                         && let Some(id) = active_id.clone()
                     {
@@ -81,9 +81,9 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                         ui.separator();
                     }
                     let mode_text = if is_manual {
-                        "mode: manual".to_string()
+                        "手动模式".to_string()
                     } else {
-                        format!("mode: auto ({}ms)", debounce.as_millis())
+                        format!("自动模式 ({}ms)", debounce.as_millis())
                     };
                     ui.label(egui::RichText::new(mode_text).weak());
                     ui.separator();
@@ -121,9 +121,9 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 if err_count > 0 {
                     ui.separator();
                     let label = if err_count == 1 {
-                        "● 1 error".to_string()
+                        "● 1 项错误".to_string()
                     } else {
-                        format!("● {err_count} errors")
+                        format!("● {err_count} 项错误")
                     };
                     let dot = ui.colored_label(egui::Color32::from_rgb(200, 60, 60), label);
                     if dot.clicked() {
@@ -153,12 +153,12 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
 fn status_summary_for(s: &SchemaSession) -> (String, egui::Color32) {
     if s.is_manual_mode() && s.manual_pending {
         return (
-            "● unsaved changes".to_string(),
+            "● 未保存".to_string(),
             egui::Color32::from_rgb(220, 170, 50),
         );
     }
     // auto 模式 + 没有 output 路径:改动**不会**落盘,而用户以为在自动保存.
-    // 用黄而不是灰 —— 它顶掉的正是下面那句 `○ not saved yet`,而那些改动作废了.
+    // 用黄而不是灰 —— 它顶掉的正是下面那句 `○ 尚未保存`,而那些改动作废了.
     // 补救办法直接写在文案里,不必悬停才看得到:这一条的场景是"用户根本不知道
     // 有东西需要补救",藏起来的指引等于没有.
     //
@@ -177,17 +177,17 @@ fn status_summary_for(s: &SchemaSession) -> (String, egui::Color32) {
             .map(|t| format_save_time(*t))
             .unwrap_or_default();
         return (
-            format!("● save failed ({time}): {err}"),
+            format!("● 保存失败({time}):{err}"),
             egui::Color32::from_rgb(200, 70, 70),
         );
     }
     if let Some(t) = &s.last_save_at {
         return (
-            format!("● saved at {}", format_save_time(*t)),
+            format!("● 已保存 {}", format_save_time(*t)),
             egui::Color32::from_rgb(80, 170, 80),
         );
     }
-    ("○ not saved yet".to_string(), egui::Color32::from_gray(140))
+    ("○ 尚未保存".to_string(), egui::Color32::from_gray(140))
 }
 
 /// schema 诊断指示器的文案与颜色.**有东西要说才返回 `Some`**.
@@ -202,9 +202,9 @@ fn status_summary_for(s: &SchemaSession) -> (String, egui::Color32) {
 /// 抽成纯函数是为了让上面这张表能**逐格穷举单测** —— 渲染测试要搭 egui 上下文、
 /// 只能抽点看,而"什么时候不该出现"恰恰是这个控件最容易写错的地方.
 ///
-/// `schema:` 前缀和 `⚠` 都是**必需的**,不是装饰:状态栏右端已经有一个
-/// `● N errors`(说的是 post_save 命令执行失败),两者可能同时是红的.位置(左/右)、
-/// 符号(`●` / `⚠`)、措辞(中文量词 vs 英文)三重分开,才不会让人以为是同一件事.
+/// `schema:` 前缀和 `⚠` 都是**必需的**,不是装饰:状态栏左端已经有一个
+/// `● N 项错误`(说的是 post_save 命令执行失败),两者可能同时是红的.位置(左/右)、
+/// 符号(`●` / `⚠`)、前缀(`schema:`)三重分开,才不会让人以为是同一件事.
 fn schema_lint_badge(report: Option<&crate::cli::LintReport>) -> Option<(String, egui::Color32)> {
     let report = report?;
     let (e, w) = (report.errors.len(), report.warnings.len());
@@ -376,7 +376,7 @@ mod tests {
         );
         // 顺带钉住它顶掉的那一格还在 —— 一句普通的"还没保存过"。
         assert!(
-            shows(&texts, "not saved yet"),
+            shows(&texts, "尚未保存"),
             "状态摘要整条都没画出来:{texts:?}"
         );
     }
@@ -508,7 +508,7 @@ mod tests {
                 .x
         };
         let x_badge = x_of("⚠ schema: 1 项错误 / 2 项警告");
-        let x_dot = x_of("● 1 error");
+        let x_dot = x_of("● 1 项错误");
         let x_apply = x_of("Apply");
 
         assert!(
