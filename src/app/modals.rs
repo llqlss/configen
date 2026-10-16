@@ -1057,6 +1057,161 @@ mod tests {
             "Esc 越过弹窗把后台的搜索条也收掉了 —— 一次按键关掉了两个东西"
         );
     }
+
+    // ---- 两个新确认弹窗的按钮接线 ----
+    //
+    // 关 tab / 重置全部的**决策**在 tests/close_guard_test.rs 里;这里钉的是另一半 ——
+    // 弹窗上那几个按钮按下去之后,到底有没有走到那段决策.按钮是手写的
+    // `if ui.button(..).clicked()`,把「应用并关闭」接成「丢弃并关闭」之类的错,光看
+    // 渲染出来的文字一个字都不会变.
+
+    /// 一帧只画 `render` 这一个弹窗.
+    fn paint_modal(
+        ctx: &egui::Context,
+        app: &mut ConfigApp,
+        time: f64,
+        events: Vec<egui::Event>,
+        render: fn(&mut ConfigApp, &egui::Context),
+    ) -> egui::FullOutput {
+        let input = egui::RawInput {
+            time: Some(time),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1200.0, 900.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        ctx.run_ui_headless(input, |ui| render(app, ui.ctx()))
+    }
+
+    /// 点弹窗里那个叫 `label` 的按钮.
+    ///
+    /// 前两帧只铺底:`Modal` 的 topmost 判定读的是**上一帧**登记的 layer,坐标也得从
+    /// 已经画出来的那一帧里量.
+    fn click_modal_button(
+        ctx: &egui::Context,
+        app: &mut ConfigApp,
+        label: &str,
+        render: fn(&mut ConfigApp, &egui::Context),
+    ) {
+        use crate::app::test_support::{center_of_label, rendered_text_rects};
+
+        let _ = paint_modal(ctx, app, 1.0, vec![], render);
+        let out = paint_modal(ctx, app, 1.1, vec![], render);
+        let at = center_of_label(&rendered_text_rects(&out.shapes), label)
+            .unwrap_or_else(|| panic!("弹窗里没有「{label}」这个按钮 —— 没法点它"));
+        let btn = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let _ = paint_modal(
+            ctx,
+            app,
+            1.2,
+            vec![egui::Event::PointerMoved(at), btn(true), btn(false)],
+            render,
+        );
+    }
+
+    /// 内置 schema(legacy session)改成「一个 tab 有未落盘改动、另有一个 ghost tab」.
+    /// 关了前一个之后还得有落脚点,不然 `close_tab` 走的是退出那条路.
+    fn app_with_pending_close_tab() -> (ConfigApp, String) {
+        let mut app = ConfigApp::new_for_test();
+        app.legacy_mode = false; // legacy 模式里 `close_tab` 是空实现
+        let id = crate::app::LEGACY_SCHEMA_ID.to_string();
+        {
+            let s = app.sessions.get_mut(&id).expect("内置 schema 的 session");
+            s.state.set("enable_logging", serde_json::json!(false));
+            s.mark_dirty();
+        }
+        app.open_tabs.insert(id.clone());
+        app.open_tabs.insert("ghost".into());
+        app.active = Some(id.clone());
+        app.pending_close_tab_confirm = Some(id.clone());
+        (app, id)
+    }
+
+    #[test]
+    fn close_tab_confirms_discard_and_close_button() {
+        let ctx = egui::Context::default();
+        let (mut app, id) = app_with_pending_close_tab();
+
+        click_modal_button(&ctx, &mut app, "丢弃并关闭", render_close_tab_confirm);
+
+        assert!(app.pending_close_tab_confirm.is_none(), "确认框该收了");
+        assert!(
+            !app.open_tabs.contains(&id) && !app.sessions.contains_key(&id),
+            "点了「丢弃并关闭」,tab 与 session 都该没了"
+        );
+    }
+
+    /// 「返回」= 什么都不做 —— 尤其是**不能**顺手把 tab 关掉.
+    #[test]
+    fn close_tab_confirm_back_button_keeps_the_tab() {
+        let ctx = egui::Context::default();
+        let (mut app, id) = app_with_pending_close_tab();
+
+        click_modal_button(&ctx, &mut app, "返回", render_close_tab_confirm);
+
+        assert!(app.pending_close_tab_confirm.is_none(), "确认框该收了");
+        assert!(app.open_tabs.contains(&id), "「返回」不该关掉 tab");
+        assert!(app.sessions.contains_key(&id), "数据也得留着");
+    }
+
+    /// 「重置为默认」按下去要真的重置:字段回默认值 + 撤销栈清空(这一步不可逆).
+    #[test]
+    fn reset_all_confirm_button_resets_the_state() {
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        {
+            let s = app.active_or_legacy_session_mut().expect("必有 session");
+            // 内置 schema 的 output 指向 `~/.config/configen/` —— 测试不碰真实文件.
+            s.output_path = None;
+            s.state.set("enable_logging", serde_json::json!(false));
+            s.undo_stack
+                .record("enable_logging".into(), serde_json::json!(true));
+            s.mark_dirty();
+        }
+        app.pending_reset_all_confirm = true;
+
+        click_modal_button(&ctx, &mut app, "重置为默认", render_reset_all_confirm);
+
+        let s = app.sessions.values().next().expect("必有 session");
+        assert_eq!(
+            s.state.get("enable_logging"),
+            Some(&serde_json::json!(true)),
+            "没回到 schema 的默认值"
+        );
+        assert_eq!(s.undo_stack.undo_len(), 0, "撤销栈该一并清空");
+        assert!(!app.pending_reset_all_confirm, "确认框该收了");
+    }
+
+    /// 「返回」不能动 state —— 它旁边那个按钮是不可逆的,两个接反了就是灾难.
+    #[test]
+    fn reset_all_confirm_back_button_leaves_the_state_alone() {
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        {
+            let s = app.active_or_legacy_session_mut().expect("必有 session");
+            s.output_path = None;
+            s.state.set("enable_logging", serde_json::json!(false));
+            s.mark_dirty();
+        }
+        app.pending_reset_all_confirm = true;
+
+        click_modal_button(&ctx, &mut app, "返回", render_reset_all_confirm);
+
+        let s = app.sessions.values().next().expect("必有 session");
+        assert_eq!(
+            s.state.get("enable_logging"),
+            Some(&serde_json::json!(false)),
+            "「返回」把用户的改动重置掉了"
+        );
+        assert!(!app.pending_reset_all_confirm, "确认框该收了");
+    }
 }
 
 // =============================================================================
