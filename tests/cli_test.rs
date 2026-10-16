@@ -3431,3 +3431,73 @@ fn deprecated_open_ui_key_warns_in_manifest() {
         r.warnings
     );
 }
+
+// ---------------------------------------------------------------------------
+// ui.language
+// ---------------------------------------------------------------------------
+
+/// manifest 里写了个认不出的语言 → 报出来.
+///
+/// 认不出的值在运行期**静默回退中文** —— 而 `language = "fr"` 这种笔误从字面看
+/// 完全正常,作者没有任何别的途径发现它没生效.
+#[test]
+fn manifest_ui_language_warns_when_unknown() {
+    let raw = r#"{"version":1,"schemas":[],"ui":{"language":"fr"}}"#;
+    let r = configen::cli::lint_manifest(raw, Path::new("m.json"));
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert!(
+        r.warnings.iter().any(|w| w.contains("language")),
+        "写了认不出的语言却没报:{:?}",
+        r.warnings
+    );
+}
+
+/// 配对断言:合法值一个都不许报.
+///
+/// 缺了这条,一个"只要见到 language 就报"的实现也能过上面那条 —— 而那会让每个
+/// 正确写下它的人都收到一条假警告.
+///
+/// `en-US` 在放行之列:它由 `Lang::from_code` 认下来,而 **lint 与运行期必须用同
+/// 一个判据** —— 两处各写一份解析就会漂移成"lint 说合法、界面却不理它".
+#[test]
+fn manifest_ui_language_is_silent_when_known() {
+    for raw in [
+        r#"{"version":1,"schemas":[],"ui":{"language":"zh"}}"#,
+        r#"{"version":1,"schemas":[],"ui":{"language":"en"}}"#,
+        r#"{"version":1,"schemas":[],"ui":{"language":"en-US"}}"#,
+        r#"{"version":1,"schemas":[],"ui":{"language":"ZH_CN"}}"#,
+    ] {
+        let r = configen::cli::lint_manifest(raw, Path::new("m.json"));
+        assert!(
+            !r.warnings.iter().any(|w| w.contains("language")),
+            "{raw} 是合法值却报了:{:?}",
+            r.warnings
+        );
+    }
+}
+
+/// schema 里写 `language` 不报错(字段留着就是为这个),但要说清它**不生效**.
+///
+/// 不说的话,作者写了一行看上去完全合理的配置、界面纹丝不动,只能靠猜.
+#[test]
+fn schema_ui_language_warns_that_it_has_no_effect() {
+    let raw = r#"{"ui":{"language":"en"}}"#;
+    let r = lint_schema(raw, Path::new("s.json"));
+    assert!(
+        r.warnings.iter().any(|w| w.contains("language")),
+        "schema 里写了不生效的 language 却没说话:{:?}",
+        r.warnings
+    );
+}
+
+/// 配对断言:schema 里**没写** language 时,不必提这茬.
+#[test]
+fn schema_without_ui_language_says_nothing_about_it() {
+    let raw = r#"{"ui":{"hide_menu_bar":true}}"#;
+    let r = lint_schema(raw, Path::new("s.json"));
+    assert!(
+        !r.warnings.iter().any(|w| w.contains("language")),
+        "没写 language 却报了:{:?}",
+        r.warnings
+    );
+}

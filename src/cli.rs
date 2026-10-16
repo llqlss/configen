@@ -608,7 +608,8 @@ pub fn lint_manifest(raw: &str, path: &Path) -> LintReport {
     //
     // 三个一起查,别只补其中一两个:`theme` 和 `repaint_interval_ms` 是分两轮补上的,
     // 补完第二处时 `font` 又漏了 —— 覆盖层就这么几个字段,列全了就不会再漏.
-    // (`ui` 也是覆盖层,但它的字段全是 `bool`,没有"写错了"这一档可查.)
+    // (`ui` 也是覆盖层,但它此前全是 `bool`,没有"写错了"这一档可查 —— 直到
+    // `ui.language` 加进来,见本节末尾.)
     if let Some(theme) = manifest.theme.as_deref() {
         let known: Vec<&str> = THEMES.iter().map(|(name, _)| *name).collect();
         if !known.contains(&theme) {
@@ -628,6 +629,18 @@ pub fn lint_manifest(raw: &str, path: &Path) -> LintReport {
     }
     if let Some(font) = manifest.font.as_ref() {
         push_font_warnings(&mut report.warnings, "font 的 ", font);
+    }
+    // 覆盖层里唯一一个非 `bool` 的字段,于是也是唯一一个"值可能写错"的.
+    //
+    // 判据必须与运行期是**同一份**(`Lang::from_code`):两处各写一遍解析,迟早漂移成
+    // "lint 说合法,界面却不理它" —— 而那种不一致比两处都写错更难查.
+    if let Some(raw_lang) = manifest.ui.as_ref().and_then(|u| u.language.as_deref())
+        && crate::i18n::Lang::from_code(raw_lang).is_none()
+    {
+        report.warnings.push(format!(
+            "ui.language = {raw_lang:?} 不是已知语言(认 zh / en,也认 en-US 这种带地区码的\
+             写法)—— 认不出的值一律按中文走,而且它会盖住所有 schema 自己的 ui 段"
+        ));
     }
 
     // 废弃的 `ui` 键:manifest 顶层一样能写(它是工作区级覆盖层),同一份说明在此复用.
@@ -1014,6 +1027,22 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
         if crate::schema::ui_section_key_present(raw, format, key) {
             report.warnings.push(msg.to_string());
         }
+    }
+
+    // `ui.language` 在 schema 里**不生效** —— 与上面两个废弃键不同,这个键本身没有
+    // 废弃、在 manifest 里写完全正常;不生效的只是"写在这儿"这一件事.
+    //
+    // 原因不是实现偷懒:界面语言跟着**读者**走,不跟着配置文件走.菜单栏是全局的、
+    // 不属于任何 session,若各 schema 各写一门语言,切 tab 时整条菜单栏会跟着跳.
+    //
+    // 字段保留在 `UiConfig` 里只是为了不让老文件撞上"未知键"那条 error —— 而
+    // "写了一个不生效的键"正是这个 lint 存在的理由,所以这里必须说话.
+    if crate::schema::ui_section_key_present(raw, format, "language") {
+        report.warnings.push(
+            "ui.language 在 schema 里不生效 —— 界面语言只在 manifest 的 [ui] 段设置\
+             (菜单栏是全局的,跟着某个 schema 换语言会让它随 tab 跳)"
+                .to_string(),
+        );
     }
 
     // group 顶层误用 item 专属字段:serde 会静默忽略这些字段,作者写完以为生效,

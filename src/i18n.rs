@@ -48,6 +48,33 @@ fn parse_table(src: &str) -> HashMap<String, String> {
     toml::from_str(src).expect("locales/*.toml 解析失败 —— 语法写错了")
 }
 
+impl Lang {
+    /// 语言的稳定代码 —— 写进 manifest 示例与 `app.ron` 的就是它.
+    ///
+    /// 用 `zh` / `en` 而不是 `zh-CN` / `en-US`:这个软件只有一门中文、一门英文,
+    /// 地区变体(简繁、英美拼写)一个都不区分 —— 写成 `zh-CN` 只是给未来留一个
+    /// 兑现不了的承诺.
+    pub fn code(self) -> &'static str {
+        match self {
+            Lang::Zh => "zh",
+            Lang::En => "en",
+        }
+    }
+
+    /// 解析 [`code`](Self::code) 写出的值,外加用户手写时的常见变体.
+    ///
+    /// 只按**第一段**判定(`-` / `_` 都算分隔符),所以 `zh-Hant-TW` 归中文、
+    /// `en_US` 归英文.认不出时返回 `None` 而不是"默认中文"—— "写错了"和"没写"
+    /// 是两回事:前者要在 `--validate` 里报出来.
+    pub fn from_code(raw: &str) -> Option<Lang> {
+        match raw.trim().to_ascii_lowercase().split(['-', '_']).next()? {
+            "zh" => Some(Lang::Zh),
+            "en" => Some(Lang::En),
+            _ => None,
+        }
+    }
+}
+
 /// 取一条文案.
 ///
 /// `key` 不存在时**原样返回 key** —— 界面上会直接冒出 `menu.file` 这样一行字,
@@ -61,6 +88,32 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
         Lang::En => &*EN,
     };
     table.get(key).map(String::as_str).unwrap_or(key)
+}
+
+/// 启动时该用哪门语言.
+///
+/// 三个输入分别是:**manifest 现在写的**、**用户上次手动选的**、**上次生效过的
+/// manifest 值**(都记在 `app.ron` 里).规则一句话:**manifest 变了就听 manifest,
+/// 没变就听用户**.
+///
+/// 为什么不是"manifest 永远赢":那等于用户的切换白做 —— 切完重启又弹回去.
+/// 为什么不是"用户永远赢":用户改了 manifest 却看不到任何变化,会以为配置写错了.
+/// 记住"上次生效的 manifest 值"才把两头都占住:作者改配置立刻见效,平时尊重读者.
+///
+/// 三格边界:manifest 里**删掉** language(从 `Some` 变 `None`)也算"变了",此时没有
+/// 任何一方要求某门语言,退回用户上次的选择.
+pub fn resolve_startup_lang(
+    manifest: Option<Lang>,
+    saved: Option<Lang>,
+    saved_from_manifest: Option<Lang>,
+) -> Lang {
+    if manifest == saved_from_manifest {
+        // manifest 一个字没动 —— 用户手动选的那门说了算.
+        return saved.unwrap_or_default();
+    }
+    // manifest 变了(新增 / 改值 / 删掉).删掉时它是 `None`,没有任何一方要求某门
+    // 语言,于是退回用户上次的选择 —— 而不是硬掰回默认中文.
+    manifest.or(saved).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -108,5 +161,96 @@ mod tests {
             "中文表是空的 —— 编译期嵌入那份根本没被读进来"
         );
         assert_eq!(zh, en, "两张表的 key 对不上 —— 有一边漏了");
+    }
+
+    /// `code()` 与 `from_code()` 必须互为逆.
+    ///
+    /// 手写两份字符串表最容易出的错是"新加一门语言,只改了 `code()` 没改
+    /// `from_code()`"—— 那会让**持久化的值读不回来**(用户重启后语言复位),而两边
+    /// 各自的单元测试都还是绿的.遍历一遍才拦得住.
+    #[test]
+    fn code_and_from_code_round_trip_for_every_language() {
+        for lang in [Lang::Zh, Lang::En] {
+            assert_eq!(
+                Lang::from_code(lang.code()),
+                Some(lang),
+                "{lang:?} 的 code 往返不回来"
+            );
+        }
+    }
+
+    /// `from_code` 认下这些写法:大小写、`-` / `_` 分隔的地区码与文字变体、首尾空白.
+    ///
+    /// 用户在 manifest 里手写 `"en-US"` 或 `"ZH_CN"` 是很自然的 —— 这些不该被算作
+    /// "未知语言"然后静默回退中文,那正是"我明明写了 en 怎么还是中文"的成因.
+    ///
+    /// `zh-Hant-TW` 也归到中文:这个软件只有一门中文,不区分简繁 —— 与其拒绝,
+    /// 不如认下来(用户想要的是"中文界面",我们给得出).
+    #[test]
+    fn from_code_accepts_the_common_spellings() {
+        for (raw, want) in [
+            ("zh", Lang::Zh),
+            ("zh-CN", Lang::Zh),
+            ("zh_CN", Lang::Zh),
+            ("ZH", Lang::Zh),
+            ("zh-Hans", Lang::Zh),
+            ("zh-Hant-TW", Lang::Zh),
+            ("en", Lang::En),
+            ("en-US", Lang::En),
+            ("En_GB", Lang::En),
+            ("  en  ", Lang::En),
+        ] {
+            assert_eq!(Lang::from_code(raw), Some(want), "{raw:?} 该认成 {want:?}");
+        }
+    }
+
+    /// 配对断言:`from_code` 不能**什么都认**.
+    ///
+    /// 一个 `unwrap_or(Lang::Zh)` 的实现能过上一条的每一格 —— 它只是把"未知"也
+    /// 吞成了中文.这条钉住"未知就是未知":调用方要据此报 warning,而不是让用户
+    /// 对着一个没生效的配置发呆.
+    ///
+    /// `"cn"` 在拒绝之列:它是**国家码**,不是语言码 —— 按语言码解析就认不出它,
+    /// 而写错的人需要被告知,不是被猜中.
+    #[test]
+    fn from_code_rejects_anything_else() {
+        for raw in ["", "  ", "fr", "zhh", "english", "cn", "中"] {
+            assert_eq!(Lang::from_code(raw), None, "{raw:?} 不该被认成任何语言");
+        }
+    }
+
+    /// 启动语言判定 —— 七种组合逐格穷举.
+    ///
+    /// 逐格而不是"挑几条关键的":这张表就是全部逻辑,而**每一格的错法都不同**
+    /// (用户切了没保住 / 作者改了没生效 / 删了配置后回不去),只测中间那两格的话,
+    /// 剩下五格的错都只在用户那边才暴露.
+    #[test]
+    fn resolve_startup_lang_covers_every_combination() {
+        use Lang::{En, Zh};
+
+        // (manifest 现在写的, 上次记录的 manifest 值, 用户的选择, 期望, 这格在说什么)
+        let cases = [
+            (None, None, None, Zh, "全新用户:没配置、没记录、没选过"),
+            (None, None, Some(En), En, "用户切过英文,manifest 全程没意见"),
+            (Some(En), None, None, En, "manifest 首次写 en"),
+            (
+                Some(En),
+                None,
+                Some(Zh),
+                En,
+                "manifest 新增 en —— 盖过用户上次选的 zh",
+            ),
+            (Some(En), Some(En), Some(Zh), Zh, "manifest 没变 —— 听用户的"),
+            (Some(Zh), Some(En), Some(Zh), Zh, "manifest 从 en 改到 zh —— 复位"),
+            (None, Some(En), Some(Zh), Zh, "manifest 删掉 language —— 回到用户的选择"),
+        ];
+
+        for (manifest, from_manifest, saved, want, why) in cases {
+            assert_eq!(
+                resolve_startup_lang(manifest, saved, from_manifest),
+                want,
+                "{why}(manifest={manifest:?} 记录={from_manifest:?} 用户={saved:?})"
+            );
+        }
     }
 }

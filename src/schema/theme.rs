@@ -8,6 +8,8 @@
 #[allow(unused_imports)]
 use super::*;
 
+use crate::i18n::Lang;
+
 /// 取 schema 标题,缺省回退 DEFAULT_TITLE
 pub fn effective_title(schema: &ConfigSchema) -> &str {
     schema
@@ -161,4 +163,76 @@ pub fn ui_show_with_manifest(
     f: impl FnOnce(&UiConfig) -> bool,
 ) -> bool {
     ui_hide_with_manifest(manifest, schema, f)
+}
+
+/// 界面语言 —— **只读 manifest**,schema 那份永远不生效.
+///
+/// 这是本文件里唯一不吃 `schema` 参数的取值函数,而签名里没有它正是重点:
+/// 界面语言跟着**读者**走,不跟着配置文件走.菜单栏是全局的、不属于任何 session,
+/// 若各 schema 各写一门语言,切 tab 时整条菜单栏会跟着跳.
+///
+/// [`UiConfig::language`] 在 schema 里仍然写得下(不留这个字段的话,老文件会撞上
+/// "未知键"那条 error),只是不会被读 —— schema 里写了会有 `--validate` warning 提醒.
+///
+/// 返回 `None` 有三种来源:没有 manifest、manifest 没有 `ui` 段、值认不出来.
+/// 前两种是"没人提要求",第三种是"写错了" —— 区分它们由 `--validate` 负责,
+/// 这里只管"读得出就读,读不出就没有".
+pub fn ui_language_with_manifest(manifest: Option<&Manifest>) -> Option<Lang> {
+    let raw = manifest?.ui.as_ref()?.language.as_deref()?;
+    Lang::from_code(raw)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 造一份只带 `language` 的 manifest.
+    fn manifest_with_language(raw: &str) -> Manifest {
+        let mut m = Manifest::empty();
+        m.ui = Some(UiConfig {
+            language: Some(raw.to_string()),
+            ..Default::default()
+        });
+        m
+    }
+
+    /// manifest 写了就读得出来,且认常见写法(地区码 / 大小写).
+    ///
+    /// 这条同时钉住**拼错不猜**:`"fr"` 回 `None` 而不是回退中文 —— 调用方要据此
+    /// 报 warning,而不是让用户对着一个"写了却没生效"的配置发呆.
+    #[test]
+    fn ui_language_reads_what_the_manifest_says() {
+        let lang = |raw: &str| ui_language_with_manifest(Some(&manifest_with_language(raw)));
+
+        assert_eq!(lang("en"), Some(Lang::En));
+        assert_eq!(lang("zh"), Some(Lang::Zh));
+        assert_eq!(lang("en-US"), Some(Lang::En));
+        assert_eq!(lang("ZH_CN"), Some(Lang::Zh));
+        assert_eq!(lang("fr"), None, "认不出的值不该被猜成任何语言");
+    }
+
+    /// 三种"没人提要求"都给 `None`:没有 manifest、manifest 没有 `ui` 段、
+    /// `ui` 段里没写 `language`.
+    ///
+    /// 与上一条配对 —— 缺了这一条,一个永远返回 `Some(Lang::En)` 的实现也能全绿.
+    #[test]
+    fn ui_language_is_silent_when_nobody_asked_for_one() {
+        assert_eq!(ui_language_with_manifest(None), None, "没有 manifest");
+
+        let mut no_ui = Manifest::empty();
+        no_ui.ui = None;
+        assert_eq!(
+            ui_language_with_manifest(Some(&no_ui)),
+            None,
+            "manifest 没有 ui 段"
+        );
+
+        let mut no_lang = Manifest::empty();
+        no_lang.ui = Some(UiConfig::default());
+        assert_eq!(
+            ui_language_with_manifest(Some(&no_lang)),
+            None,
+            "ui 段里没写 language"
+        );
+    }
 }

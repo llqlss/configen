@@ -2070,6 +2070,7 @@ fn manifest_ui_section_round_trips_through_serde() {
             hide_tab_bar: true,
             show_modified_marker: true,
             remember_ui_state: true,
+            language: Some("en".into()),
         }),
         log: None,
     };
@@ -2094,6 +2095,11 @@ fn manifest_ui_section_round_trips_through_serde() {
     assert!(ui.hide_tab_bar);
     assert!(ui.show_modified_marker);
     assert!(ui.remember_ui_state);
+    assert_eq!(
+        ui.language.as_deref(),
+        Some("en"),
+        "language 是 Option<String> —— 存的是用户写下的原文,解析在运行期做"
+    );
 }
 
 #[test]
