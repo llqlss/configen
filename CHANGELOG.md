@@ -15,6 +15,22 @@
 - **`[ui] remember_ui_state`** —— 上面那份界面状态是否落盘.**缺省不落盘**(那会往用户
   目录写文件,该由工作区作者明说),schema 的 `ui` 与 manifest 的 `ui` 都可写,优先级
   仍是 `manifest.ui > schema.ui`。
+- **`make dev-inspect`** —— 用 egui 0.36 自带的 inspection 协议启动 app(仅本机
+  `127.0.0.1:5719`),外部的 `egui-mcp` 即可读 AccessKit 树 / 对着控件点击输入 /
+  要一张 app 自己 framebuffer 出的 PNG,不需要屏幕录制权限、也没有窗口坐标换算.
+  **只走这一个入口**,`app-*` / `build-*` 打包目标一律不带这个 feature.
+- **View → 开发者检查器**(仅 debug 构建) —— 把 egui 的 `style_ui` / `inspection_ui` /
+  `memory_ui` 与 `Style::debug` 的几个叠加开关挂进窗口,回答"这个颜色解析成了什么 /
+  这一行为什么把父 ui 撑宽了"这类此前只能靠离屏出图猜的问题.
+
+### Changed
+
+- **决策弹窗改成真正的模态(`egui::Modal`)** —— schema / manifest 加载告警与三个确认框
+  (执行 action、从 manifest 移除 schema、关窗未保存)此前是 `egui::Window`:看着像模态,
+  但**背景照样能点** —— 执行命令的确认框开着时还能去点别处、再往待确认队列里压;
+  按 Esc 也毫无反应(那批弹窗根本不在 Esc 梯子上).换成 `Modal` 后有了一层挡住背景的
+  backdrop,Esc 与「点弹窗外」都算取消,五个弹窗各补了标题与显式取消按钮(`Modal`
+  不自带标题栏和 ×).帮助窗口与「检查 schema」不是决策点,仍是 `Window`.
 
 ### Fixed
 

@@ -61,6 +61,33 @@ cargo run
 
 `make dev` 顺序执行 fmt / lint 和 test(clippy 已含 `cargo check`,不重复跑).`make help` 可查看构建与打包目标.
 
+### 让 agent 驱动运行中的 app(`make dev-inspect`)
+
+`make dev-inspect` 用 egui 0.36 自带的 inspection 协议打开 app:app 在 `127.0.0.1:5719`
+监听,配对的外部 MCP server(`egui-mcp`,仓库根的 `.mcp.json` 已登记)就能读 AccessKit 树、
+对着控件点击/输入/滚动、要一张 **app 自己 framebuffer 出的 PNG**。比"截图 + 像素坐标"那条
+老路省掉三样东西:不依赖屏幕录制权限、AccessKit 边界与截图都按**逻辑点**给(不必再把窗口
+坐标换算一遍)、窗口不在前台也照读照点。
+
+```bash
+cargo install egui_mcp --locked   # 一次性,装出 egui-mcp
+make dev-inspect                  # 起 app(等价于 EGUI_INSPECTION=1 + eframe/inspection)
+```
+
+两条红线:
+
+- **这个 feature 只走 `make dev-inspect` 一个入口.**`app-*` / `build-*` 打包目标一律不带它
+  —— 它是一条能往进程里注入输入的本地通道,而本项目的 action 能执行 shell,发布物里不该有.
+- **默认绑 `127.0.0.1`,不要改成 `0.0.0.0`.**协议握手只有 magic + 版本号,**没有鉴权**,
+  绑到通配地址等于把输入注入开给整个网络.
+
+已知边界(**窗口必须真的在画**):窗口不在前台、只要还可见,读树 / 注入输入 / `screenshot` 实测
+全部照常,而且截图是活帧(后台点一下控件,前后两张 PNG 的 md5 不同)。反过来,app 一旦停止出帧
+整条通道就死掉 —— 实测确认的是**隐藏(Cmd+H)**这一档:5 个调用全失败,连 `attach` 都失败并报
+`request timed out — the app is not painting`(app 侧 20s 超时,`plugin.rs` 的 `REQUEST_TIMEOUT`)。
+最小化 / 被完全遮挡按同一机制推断同类,未单独实测。
+所以"把窗口藏起来悄悄验收"这件事仍然归离屏渲染(`tests/offscreen_render_test.rs`)那条路。
+
 ### 命令「莫名变慢」时先跑 `make doctor`
 
 `make dev` 慢下来时,**先排除环境因素再怀疑代码**。2026-09-21 那次 `make dev` 涨到

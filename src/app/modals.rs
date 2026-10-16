@@ -6,6 +6,25 @@ use crate::schema::SchemaLoadWarningKind;
 
 use super::ConfigApp;
 
+impl ConfigApp {
+    /// 有没有开着的「要用户做决定」模态弹窗(即本文件里那几个 [`egui::Modal`]).
+    ///
+    /// [`egui::Modal`] 自己消费 Esc(`ModalResponse::should_close`,只在它是 topmost 时
+    /// `consume_key`),而 `keyboard::handle_keyboard_input` 那条 Esc 梯子跑在渲染**之前**
+    /// —— 不让路的话,同一次按键会既关掉弹窗、又顺手关掉梯子上排在它后面的那一层
+    /// (比如把搜索条一起收掉).
+    ///
+    /// **加一个新的决策弹窗时这里也要加一条.**漏了不会 panic、也不会红测试:
+    /// 症状是"Esc 一下关掉两个东西",只能靠真机发现.
+    pub(super) fn any_decision_modal_open(&self) -> bool {
+        self.pending_close_confirm
+            || !self.pending_action_confirms.is_empty()
+            || !self.pending_schema_removals.is_empty()
+            || self.manifest_warning.is_some()
+            || self.any_schema_load_warning()
+    }
+}
+
 /// 告警 / 错误弹窗的标题颜色:深色模式浅红,浅色模式深红.
 fn err_color(ui: &egui::Ui) -> egui::Color32 {
     if ui.visuals().dark_mode {
@@ -76,30 +95,27 @@ pub fn render_schema_warning(app: &mut ConfigApp, ctx: &egui::Context) {
     let title = warning_title(warning.kind);
     let detail = warning.detail.clone();
     let path_display = warning.path.as_ref().map(|p| p.display().to_string());
-    let mut dismiss = false;
-    egui::Window::new(title)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ctx, |ui| {
-            ui.vertical(|ui| {
-                ui.add_space(8.0);
-                ui.label(egui::RichText::new(&detail).color(err_color(ui)));
-                if let Some(p) = &path_display {
-                    ui.add_space(4.0);
-                    ui.label(egui::RichText::new(p).weak());
-                }
-                ui.add_space(6.0);
-                ui.label(egui::RichText::new(warning_footer(warning.kind)).weak());
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui.button("OK").clicked() {
-                        dismiss = true;
-                    }
-                });
-            });
+    let modal = egui::Modal::new(egui::Id::new(("schema_warning", &target_id))).show(ctx, |ui| {
+        ui.set_width(420.0);
+        ui.heading(title);
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new(&detail).color(err_color(ui)));
+        if let Some(p) = &path_display {
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new(p).weak());
+        }
+        ui.add_space(6.0);
+        ui.label(egui::RichText::new(warning_footer(warning.kind)).weak());
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button("OK").clicked() {
+                ui.close();
+            }
         });
-    if dismiss && let Some(s) = app.sessions.get_mut(&target_id) {
+    });
+    if modal.should_close()
+        && let Some(s) = app.sessions.get_mut(&target_id)
+    {
         s.schema_load_warning = None;
     }
 }
@@ -125,31 +141,26 @@ pub fn render_manifest_warning(app: &mut ConfigApp, ctx: &egui::Context) {
         "重复的 id 已改名以免两个条目互相遮蔽,其余内容照常加载.\
          改名结果会在下次写回 manifest 时落盘."
     };
-    let mut dismiss = false;
-    egui::Window::new(title)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ctx, |ui| {
-            ui.vertical(|ui| {
-                ui.add_space(8.0);
-                let color = if fatal {
-                    err_color(ui)
-                } else {
-                    ui.visuals().warn_fg_color
-                };
-                ui.label(egui::RichText::new(&detail).color(color));
-                ui.add_space(6.0);
-                ui.label(egui::RichText::new(hint).weak());
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui.button("OK").clicked() {
-                        dismiss = true;
-                    }
-                });
-            });
+    let modal = egui::Modal::new(egui::Id::new("manifest_warning")).show(ctx, |ui| {
+        ui.set_width(420.0);
+        ui.heading(title);
+        ui.add_space(8.0);
+        let color = if fatal {
+            err_color(ui)
+        } else {
+            ui.visuals().warn_fg_color
+        };
+        ui.label(egui::RichText::new(&detail).color(color));
+        ui.add_space(6.0);
+        ui.label(egui::RichText::new(hint).weak());
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button("OK").clicked() {
+                ui.close();
+            }
         });
-    if dismiss {
+    });
+    if modal.should_close() {
         app.manifest_warning = None;
     }
 }
@@ -217,7 +228,11 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
                             "放大 / 缩小 / 重置界面缩放",
                         );
                         keys(ui, "?", "打开 / 关闭本帮助");
-                        keys(ui, "Esc", "关闭最上层弹窗(帮助 / 告警 / 生成结果预览)");
+                        keys(
+                            ui,
+                            "Esc",
+                            "关闭最上层弹窗(告警 / 确认框 / 帮助 / 生成结果预览)",
+                        );
                     });
 
                 // 没有快捷键的入口只能靠这张表被发现:右键 / 双击这些手势在界面上
@@ -230,6 +245,10 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
                     .spacing([18.0, 6.0])
                     .show(ui, |ui| {
                         keys(ui, "右键控件", "重置该字段为默认");
+                        // 确认框 / 告警是模态的(`egui::Modal`):它们挡着的时候背景点不动,
+                        // 而"点外面 = 取消"这条在这类弹窗上是通用预期,列出来免得用户
+                        // 专门去找那个「取消」按钮.
+                        keys(ui, "点弹窗外", "取消该弹窗(与 Esc 同义)");
                         keys(
                             ui,
                             "双击路径",
@@ -311,40 +330,33 @@ pub fn render_action_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     let mut confirmed: Vec<(String, usize)> = Vec::new();
     let mut cancelled: Vec<usize> = Vec::new();
     for (i, label, message, item_key) in pending_snapshot {
-        let window_title = format!("确认: {}", label);
-        let mut open = true;
-        egui::Window::new(window_title)
-            .id(egui::Id::new(("action_confirm", &item_key, i)))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .open(&mut open)
-            .show(ctx, |ui| {
-                ui.vertical(|ui| {
-                    ui.add_space(4.0);
-                    ui.label(egui::RichText::new(&message).color(err_color(ui)));
-                    ui.add_space(6.0);
-                    ui.label(
-                        egui::RichText::new("确认后将立即执行 commands.")
-                            .weak()
-                            .small(),
-                    );
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("确认执行").clicked() {
-                            // 找到原 entry 的 (item_key, action_idx)
-                            if let Some(p) = app.pending_action_confirms.get(i) {
-                                confirmed.push((p.item_key.clone(), p.action_idx));
-                            }
+        let modal =
+            egui::Modal::new(egui::Id::new(("action_confirm", &item_key, i))).show(ctx, |ui| {
+                ui.set_width(420.0);
+                ui.heading(format!("确认: {label}"));
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(&message).color(err_color(ui)));
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new("确认后将立即执行 commands.")
+                        .weak()
+                        .small(),
+                );
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("确认执行").clicked() {
+                        // 找到原 entry 的 (item_key, action_idx)
+                        if let Some(p) = app.pending_action_confirms.get(i) {
+                            confirmed.push((p.item_key.clone(), p.action_idx));
                         }
-                        if ui.button("取消").clicked() {
-                            cancelled.push(i);
-                        }
-                    });
+                    }
+                    if ui.button("取消").clicked() {
+                        ui.close();
+                    }
                 });
             });
-        if !open {
-            // 关闭窗口的 × 按钮也视作取消.
+        // 点 backdrop(弹窗外)与 Esc 都视作取消 —— 与原来的窗口 × 同一条语义.
+        if modal.should_close() {
             cancelled.push(i);
         }
     }
@@ -390,44 +402,37 @@ pub fn render_remove_schema_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     let mut confirmed: Vec<String> = Vec::new();
     let mut cancelled: Vec<String> = Vec::new();
     for (id, name) in snapshot {
-        let window_title = format!("确认从 manifest 移除: {name}");
-        let mut open = true;
-        egui::Window::new(window_title)
-            .id(egui::Id::new(("remove_schema", &id)))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .open(&mut open)
-            .show(ctx, |ui| {
-                ui.vertical(|ui| {
-                    ui.add_space(4.0);
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "schema \"{}\" 有未保存的本地编辑,移除后将无法恢复.",
-                            name
-                        ))
-                        .color(err_color(ui)),
-                    );
-                    ui.add_space(6.0);
-                    ui.label(
-                        egui::RichText::new(
-                            "确认前建议先 Apply 或 Reload from disk;取消则保留 schema 与本地编辑.",
-                        )
-                        .weak()
-                        .small(),
-                    );
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("确认移除").clicked() {
-                            confirmed.push(id.clone());
-                        }
-                        if ui.button("取消").clicked() {
-                            cancelled.push(id.clone());
-                        }
-                    });
-                });
+        let modal = egui::Modal::new(egui::Id::new(("remove_schema", &id))).show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.heading(format!("确认从 manifest 移除: {name}"));
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(format!(
+                    "schema \"{}\" 有未保存的本地编辑,移除后将无法恢复.",
+                    name
+                ))
+                .color(err_color(ui)),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new(
+                    "确认前建议先 Apply 或 Reload from disk;取消则保留 schema 与本地编辑.",
+                )
+                .weak()
+                .small(),
+            );
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("确认移除").clicked() {
+                    confirmed.push(id.clone());
+                }
+                if ui.button("取消").clicked() {
+                    ui.close();
+                }
             });
-        if !open {
+        });
+        // 点 backdrop / Esc 都视作取消 —— 与原来的窗口 × 同一条语义.
+        if modal.should_close() {
             cancelled.push(id.clone());
         }
     }
@@ -456,32 +461,27 @@ pub fn render_close_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     let manual = app.is_manual_mode();
 
     let mut discard = false;
-    let mut cancel = false;
-    egui::Window::new("有未保存的修改")
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ctx, |ui| {
-            ui.vertical(|ui| {
-                ui.add_space(8.0);
-                ui.label(format!(
-                    "{count} 个配置文件还有未保存的修改,直接关闭会丢掉它们."
-                ));
-                if manual {
-                    ui.add_space(4.0);
-                    ui.label(egui::RichText::new("当前是 manual 模式,点 Apply 才会写盘.").weak());
-                }
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    if ui.button("返回").clicked() {
-                        cancel = true;
-                    }
-                    if ui.button("丢弃并退出").clicked() {
-                        discard = true;
-                    }
-                });
-            });
+    let modal = egui::Modal::new(egui::Id::new("close_confirm")).show(ctx, |ui| {
+        ui.set_width(420.0);
+        ui.heading("有未保存的修改");
+        ui.add_space(4.0);
+        ui.label(format!(
+            "{count} 个配置文件还有未保存的修改,直接关闭会丢掉它们."
+        ));
+        if manual {
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new("当前是 manual 模式,点 Apply 才会写盘.").weak());
+        }
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if ui.button("返回").clicked() {
+                ui.close();
+            }
+            if ui.button("丢弃并退出").clicked() {
+                discard = true;
+            }
         });
+    });
 
     if discard {
         app.pending_close_confirm = false;
@@ -489,7 +489,8 @@ pub fn render_close_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
         // 会在下一帧又被自己取消掉.
         app.close_confirmed = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-    } else if cancel {
+    } else if modal.should_close() {
+        // 返回按钮 / Esc / 点弹窗外,三条都是"不退出".
         app.pending_close_confirm = false;
     }
 }
@@ -734,6 +735,182 @@ mod tests {
         assert!(
             joined.contains("鼠标与菜单"),
             "帮助里没有「鼠标与菜单」这一组:\n{joined}"
+        );
+    }
+
+    // ---- P2:决策弹窗改用 `egui::Modal` 之后的两条新语义 ----
+
+    /// 一条待确认 action 的 app(弹窗内容由 `render_action_confirm` 画).
+    fn action_confirm_app() -> ConfigApp {
+        let mut app = ConfigApp::new_for_test();
+        app.pending_action_confirms
+            .push(crate::app::PendingActionConfirm {
+                item_key: "k".into(),
+                action_idx: 0,
+                message: "即将执行 commands".into(),
+                action_label: "上传".into(),
+            });
+        app
+    }
+
+    /// 一帧:背景画一个按钮,再画 action 确认弹窗.返回这一帧画出来的东西.
+    ///
+    /// 屏幕尺寸显式给全 `input`,不靠默认值 —— 弹窗居中,背景按钮在左上角,
+    /// 两者的位置关系正是这条测试要用的东西.
+    fn paint_with_background(
+        ctx: &egui::Context,
+        app: &mut ConfigApp,
+        clicks: &mut u32,
+        time: f64,
+        events: Vec<egui::Event>,
+    ) -> egui::FullOutput {
+        let input = egui::RawInput {
+            time: Some(time),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1200.0, 900.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        ctx.run_ui_headless(input, |ui| {
+            if ui.button("后台按钮").clicked() {
+                *clicks += 1;
+            }
+            render_action_confirm(app, ui.ctx());
+        })
+    }
+
+    /// 弹窗挡着的时候,它**后面**的界面点不动 —— 这正是这批弹窗从 `egui::Window`
+    /// 换成 `egui::Modal` 的全部理由(`Window` 没有 backdrop,官方文档原话是
+    /// "with a backdrop that blocks input to the rest of the UI").
+    ///
+    /// **两次点击是故意的**:只断言"有弹窗时点不动"的话,坐标算错、按钮根本没画出来、
+    /// 事件注入失灵,三种坏法都会让它变绿.所以先证明"没弹窗时这一下确实点到了",
+    /// 再加弹窗看它被挡住.
+    #[test]
+    fn the_backdrop_blocks_clicks_on_the_ui_behind_it() {
+        use crate::app::test_support::{center_of_label, rendered_text_rects};
+
+        let ctx = egui::Context::default();
+        let click_at = |at: egui::Pos2| {
+            let btn = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            vec![egui::Event::PointerMoved(at), btn(true), btn(false)]
+        };
+
+        let mut app = action_confirm_app();
+        let mut clicks = 0u32;
+
+        // A:先把弹窗收起来,确认这一下点得到.
+        app.pending_action_confirms.clear();
+        let _ = paint_with_background(&ctx, &mut app, &mut clicks, 1.0, vec![]);
+        let out = paint_with_background(&ctx, &mut app, &mut clicks, 1.1, vec![]);
+        let at = center_of_label(&rendered_text_rects(&out.shapes), "后台按钮")
+            .expect("上一帧里没找到后台按钮 —— 没法点它");
+        let _ = paint_with_background(&ctx, &mut app, &mut clicks, 1.2, click_at(at));
+        assert_eq!(
+            clicks, 1,
+            "没弹窗时这一下都没点到,注入本身就不成立 —— 下面的断言没意义"
+        );
+
+        // B:同样的位置,这次弹窗开着.
+        app.pending_action_confirms
+            .push(crate::app::PendingActionConfirm {
+                item_key: "k".into(),
+                action_idx: 0,
+                message: "即将执行 commands".into(),
+                action_label: "上传".into(),
+            });
+        let _ = paint_with_background(&ctx, &mut app, &mut clicks, 2.0, vec![]);
+        let _ = paint_with_background(&ctx, &mut app, &mut clicks, 2.1, vec![]);
+        let _ = paint_with_background(&ctx, &mut app, &mut clicks, 2.2, click_at(at));
+        assert_eq!(
+            clicks, 1,
+            "弹窗开着,背景按钮还是被点到了 —— backdrop 没挡住输入"
+        );
+        // 点弹窗外那一下按"取消"算(`ModalResponse::should_close`),与原来的窗口 × 同义.
+        assert!(
+            app.pending_action_confirms.is_empty(),
+            "点弹窗外应当取消这条待确认 action"
+        );
+    }
+
+    /// Esc 取消 action 确认框 —— 它以前**不在**那条 Esc 梯子上,弹着按 Esc 毫无反应.
+    #[test]
+    fn escape_cancels_the_action_confirm() {
+        let ctx = egui::Context::default();
+        let mut app = action_confirm_app();
+        let mut clicks = 0u32;
+
+        // 两帧铺底:`Modal` 的 topmost 判定读的是**上一帧**登记的 layer.
+        let _ = paint_with_background(&ctx, &mut app, &mut clicks, 1.0, vec![]);
+        let _ = paint_with_background(&ctx, &mut app, &mut clicks, 1.1, vec![]);
+        assert_eq!(app.pending_action_confirms.len(), 1, "铺底阶段不该动它");
+
+        let esc = vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        }];
+        let _ = paint_with_background(&ctx, &mut app, &mut clicks, 1.2, esc);
+
+        assert!(
+            app.pending_action_confirms.is_empty(),
+            "Esc 没取消确认框 —— 这条以前就不在梯子上,换 Modal 之后必须能关"
+        );
+    }
+
+    /// 弹窗开着时,Esc **不能**再漏给梯子上排在它后面的那一层.
+    ///
+    /// `keyboard::handle_keyboard_input` 跑在渲染之前,而 `ModalResponse::should_close`
+    /// 靠 `consume_key` 拿 Esc —— 让路没做对的话,一次按键会关掉两个东西:
+    /// 确认框没了,后台的搜索条也一起被收掉(字段凭空消失,用户找不到恢复的入口).
+    #[test]
+    fn escape_does_not_leak_past_an_open_modal() {
+        use crate::app::keyboard;
+
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        app.pending_close_confirm = true;
+        app.search_query = Some("k".into());
+
+        let paint = |app: &mut ConfigApp, time: f64, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run_ui_headless(input, |ui| {
+                keyboard::handle_keyboard_input(app, ui.ctx());
+                render_close_confirm(app, ui.ctx());
+            });
+        };
+
+        paint(&mut app, 1.0, vec![]);
+        paint(&mut app, 1.1, vec![]);
+        paint(
+            &mut app,
+            1.2,
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+        );
+
+        assert!(!app.pending_close_confirm, "Esc 没关掉关窗确认框");
+        assert!(
+            app.search_query.is_some(),
+            "Esc 越过弹窗把后台的搜索条也收掉了 —— 一次按键关掉了两个东西"
         );
     }
 }

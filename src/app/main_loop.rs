@@ -2,6 +2,8 @@ use std::time::Instant;
 
 use eframe::egui;
 
+#[cfg(debug_assertions)]
+use super::inspector;
 use super::{
     ConfigApp, keyboard, menu, modals, notifications, preview, repaint, sidebar, status_bar,
     tab_bar,
@@ -178,6 +180,12 @@ impl eframe::App for ConfigApp {
 
         if self.show_lint_window {
             modals::render_lint_window(self, ui.ctx());
+        }
+
+        // 开发者检查器(仅 debug 构建,菜单入口同款门禁).
+        #[cfg(debug_assertions)]
+        if self.show_inspector {
+            inspector::render(self, ui.ctx());
         }
 
         if self.show_post_save_errors_window {

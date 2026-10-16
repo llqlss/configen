@@ -136,6 +136,16 @@ fn view_menu_contents(app: &mut ConfigApp, ui: &mut egui::Ui) {
     ui.separator();
     zoom_menu_buttons(ui);
     ui.separator();
+    // 只在 debug 构建里有这一项(整个 `inspector` 模块同款门禁):它给的是 egui 内部的
+    // Style / 输入输出状态,面向"这个颜色解析成了什么"这类改代码的人才会问的问题.
+    #[cfg(debug_assertions)]
+    {
+        if ui.button("开发者检查器").clicked() {
+            app.show_inspector = !app.show_inspector;
+            ui.close();
+        }
+        ui.separator();
+    }
     if ui.button("帮助").clicked() {
         app.show_help = !app.show_help;
         ui.close();
@@ -264,5 +274,12 @@ mod tests {
                 "View 菜单里没有「{label}」:\n{joined}"
             );
         }
+        // 开发者检查器只在 debug 构建里有入口(`inspector` 模块同款门禁)——
+        // 这条断言也必须同款门禁,否则 release 下 `make ci` 会红.
+        #[cfg(debug_assertions)]
+        assert!(
+            joined.contains("开发者检查器"),
+            "View 菜单里少了开发者检查器:\n{joined}"
+        );
     }
 }
