@@ -609,7 +609,7 @@ pub fn render_reset_all_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
         ui.heading("重置全部为默认?");
         ui.add_space(4.0);
         ui.label(format!(
-            "会把 {count} 个字段改回 schema 的默认值,并清空撤销历史(Cmd+Z 回不来)."
+            "会把 {count} 个字段改回 schema 的默认值,并清空撤销历史"
         ));
         if let Some(p) = &auto_target {
             ui.add_space(4.0);
