@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-10-16
+
 ### Added
 
 - **搜索也认字段说明** —— `description` / `tooltip` 参与匹配,输入框提示改成
