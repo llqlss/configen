@@ -104,7 +104,7 @@ pub fn render_schema_warning(app: &mut ConfigApp, ctx: &egui::Context) {
         return;
     };
     let title = warning_title(warning.kind, lang);
-    let detail = warning.detail.clone();
+    let detail = warning.detail.render(lang);
     let path_display = warning.path.as_ref().map(|p| p.display().to_string());
     let modal = egui::Modal::new(egui::Id::new(("schema_warning", &target_id))).show(ctx, |ui| {
         ui.set_width(420.0);
@@ -146,7 +146,7 @@ pub fn render_manifest_warning(app: &mut ConfigApp, ctx: &egui::Context) {
     } else {
         t(lang, "manifest_warn.title.fixed")
     };
-    let detail = w.short();
+    let detail = w.short(lang);
     let hint = if fatal {
         t(lang, "manifest_warn.hint.fatal")
     } else {
@@ -619,7 +619,7 @@ pub fn render_close_tab_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
 
     if apply_and_close {
         let err = app.sessions.get_mut(&id).and_then(|s| {
-            s.force_flush_now();
+            s.force_flush_now(app.lang);
             s.last_save_error.clone()
         });
         match err {
@@ -832,6 +832,78 @@ mod tests {
         );
     }
 
+    /// **英文**的两条告警弹窗也塞得进矮屏幕.
+    ///
+    /// 与帮助窗口那条同源:英文比中文长,而这两条弹窗的底部指引是**多行**的(中文两行,
+    /// 英文两行但每行长得多).宽度固定在 420 点,长出来的部分只能往高度走 —— 而它居中
+    /// 锚定,高出屏幕的部分上下两头一起被切,切的正是底部那句"下一步做什么".
+    ///
+    /// 屏高取 500:比项目里那份 manifest 的默认窗口高度还矮一点,属于"用户真的会碰到".
+    #[test]
+    fn the_english_warning_modals_fit_a_short_screen() {
+        use crate::app::test_support::paint_settled_on;
+
+        // 两条 `warn.footer.*` 都是多行的那两种告警.
+        for kind in [
+            SchemaLoadWarningKind::NotFound,
+            SchemaLoadWarningKind::Parse,
+            SchemaLoadWarningKind::Read,
+        ] {
+            for screen in [[640.0, 500.0], [1200.0, 400.0]] {
+                let mut app = schema_warning_app();
+                app.lang = Lang::En;
+                app.sessions
+                    .get_mut("s")
+                    .expect("上面刚插进去的")
+                    .schema_load_warning
+                    .as_mut()
+                    .expect("fixture 里挂着告警")
+                    .kind = kind;
+
+                let (_, rect) =
+                    paint_settled_on(screen, |ctx| render_schema_warning(&mut app, ctx));
+                let rect = rect.expect("屏幕正中探不到告警弹窗");
+                // 别只满足"塞得下":塌成一条也算塞得下.
+                assert!(
+                    rect.height() > 100.0,
+                    "英文 {kind:?} 告警弹窗只剩 {:.0} 点高,内容没画出来",
+                    rect.height()
+                );
+                assert!(
+                    rect.height() <= screen[1] && rect.width() <= screen[0],
+                    "英文 {:?} 告警弹窗 {:.0}×{:.0} 塞不进 {:.0}×{:.0} 的屏幕",
+                    kind,
+                    rect.width(),
+                    rect.height(),
+                    screen[0],
+                    screen[1]
+                );
+            }
+        }
+
+        // manifest 那条没有多行指引,但它与上面两条共用同一套弹窗骨架 —— 顺手一起量.
+        let mut app = schema_warning_app();
+        app.lang = Lang::En;
+        app.manifest_warning = Some(crate::schema::ManifestError::Parse {
+            path: std::path::PathBuf::from("/tmp/manifest.json"),
+            detail: "bad json".into(),
+        });
+        let (_, rect) =
+            paint_settled_on([640.0, 500.0], |ctx| render_manifest_warning(&mut app, ctx));
+        let rect = rect.expect("屏幕正中探不到 manifest 告警弹窗");
+        assert!(
+            rect.height() > 100.0,
+            "英文 manifest 告警弹窗只剩 {:.0} 点高,内容没画出来",
+            rect.height()
+        );
+        assert!(
+            rect.height() <= 500.0 && rect.width() <= 640.0,
+            "英文 manifest 告警弹窗 {:.0}×{:.0} 塞不进 640×500 的屏幕",
+            rect.width(),
+            rect.height()
+        );
+    }
+
     /// 帮助窗口在英文下整张表都是英文.
     ///
     /// 这张表是快捷键**唯一**的发现入口,而它的文案量在本次改动里最大.漏接一行的
@@ -890,7 +962,9 @@ mod tests {
         target.schema_load_warning = Some(crate::schema::SchemaLoadWarning {
             kind: SchemaLoadWarningKind::NotFound,
             path: None,
-            detail: "三个候选目录里都没有 schema.json".to_string(),
+            detail: crate::schema::WarningDetail::Raw(
+                "三个候选目录里都没有 schema.json".to_string(),
+            ),
         });
         app
     }
@@ -1392,6 +1466,7 @@ mod tests {
 /// 看不到 —— 得另开一个终端跑 `configen --validate`.这里复用的就是同一个入口
 /// ([`crate::cli::lint_file`]),所以两边给的结论逐字相同,连刚加的行号也一样.
 pub fn open_lint_window(app: &mut ConfigApp) {
+    let lang = app.lang;
     let source = app
         .active_or_legacy_session()
         .map(|s| s.source.clone())
@@ -1400,7 +1475,7 @@ pub fn open_lint_window(app: &mut ConfigApp) {
         crate::io::SchemaSource::File(path) => {
             let label = path.display().to_string();
             match std::fs::read_to_string(&path) {
-                Ok(raw) => (label, Some(crate::cli::lint_file(&raw, &path))),
+                Ok(raw) => (label, Some(crate::cli::lint_file(&raw, &path, lang))),
                 // 读不到就说读不到.给一份空报告会显示成"没有发现问题" —— 那是在
                 // 替一次**根本没跑成**的检查背书.
                 Err(e) => (

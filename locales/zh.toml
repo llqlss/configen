@@ -251,3 +251,193 @@
 "inspector.expand_height" = "标出撑高父级的控件"
 "inspector.widget_hits" = "标出光标下的控件"
 "inspector.focused" = "标出当前持有焦点的控件"
+
+# ── lint / --validate 诊断 ──
+#
+# 读这些文案的是**写 schema 的人**:他在终端上看到 `--validate` 的每一句,和界面上
+# 弹窗里看到的是同一批 key —— 同一条结论在两处说成两句话是迟早的事,索性共用一张表.
+#
+# 位置前缀(`lint.where.*`)只到表项名为止,不带"的"字 —— 同一个前缀既要能拼进
+# 「配置项 "a" 的 color = …」,也是 `annotate_with_lines` 用来在消息里找到表项名、
+# 往里塞 `(第 N 行)` 的锚点.多一个字就认不出来,行号会静悄悄地全都不出现.
+"lint.parse_failed" = "解析失败:{detail}"
+"lint.empty_document" = "文件里没有任何顶层键 —— 空文件不是 {kind}"
+"lint.top_keys_unrecognized" = "顶层键 {keys} 一个都不会被读取 —— 这看着不像 {kind}(传错文件了?还是整块拼错了?)"
+"lint.top_keys_unknown" = "顶层键 {keys} 不会被读取 —— 拼错的话这一整块都不生效"
+"lint.unknown_field_dotted" = "{at}.{key} 不会被读取 —— 没有这个字段名"
+"lint.unknown_field_in_section" = "{at} 里的 {key} 不会被读取 —— 没有这个字段名"
+"lint.duplicate_group_key" = "分组 key 重复:{keys} —— 运行时会把后出现的改名为 key-2,与文件不再一致"
+"lint.path_conflict" = "配置路径冲突:{detail}"
+"lint.output.empty_path" = "output.path 为空,整段 output 配置会被忽略"
+"lint.output.autosave_range" = "output.auto_save_interval_ms = {raw} 越界(合法范围 1..={max}),会被改成默认 {default}ms"
+"lint.schema.repaint_range" = "repaint_interval_ms 越界,运行时会禁用固定重绘"
+"lint.actions.dropped" = "actions 表里有 {n} 条被丢弃(空 label / 空命令)"
+"lint.ui_language_in_schema" = "ui.language 在 schema 里不生效 —— 界面语言只在 manifest 的 [ui] 段设置(菜单栏是全局的,跟着某个 schema 换语言会让它随 tab 跳)"
+"lint.group_field_misuse" = "分组 {group} 顶层用了只对字段生效的 {field} —— 对 group 无效,请移到 items[] 内"
+"lint.type_gated_field" = "配置项 {key} 写了 {field},但它只对 type: \"{types}\" 生效 —— 会被忽略"
+"lint.path_filter_on_directory" = "配置项 {key} 是目录选择器,path_filter 不生效"
+"lint.window.unset" = "未设置"
+"lint.window.out_of_range" = "window 有越界值,运行时会回退默认 —— {list}"
+"lint.window.xy_ignored" = "window 同时给了 position 和 x/y —— 以 position 为准,x/y 会被忽略"
+"lint.window.xy_half" = "window 的 x / y 要成对给 —— 只给一个会被整个忽略,位置回退 center"
+"lint.window.pos_unknown" = "window.position = {value} 不是已知值,这一句会被忽略 —— {tail}.合法值: {legal}"
+"lint.window.pos_tail_xy_both" = "位置会改用你写的 x / y 坐标,position 反而是被忽略的那个"
+"lint.window.pos_tail_xy_half" = "x / y 只给了一个(坐标要成对),位置会回退 center"
+"lint.window.pos_tail_center" = "位置会回退 center"
+
+# ── manifest 专属诊断 ──
+# 这几条查的都是**覆盖层**特有的坑:manifest 上写错的东西会盖住所有 schema,
+# 所以后果比写错在某一份 schema 里重一档,文案里得说出来.
+"lint.manifest.version" = "version = {found} 不是当前格式版本 {expected};照这样写启动时会拒绝整个 manifest,回退单 schema 模式"
+"lint.manifest.theme_unknown" = "theme = {theme} 不是已知主题({known})—— 认不得的值一律按浅色走,写 \"Dark\" 这种大小写不对的等于没写,而且它会盖住所有 schema 自己的 theme"
+"lint.manifest.repaint_range" = "repaint_interval_ms 越界,运行时会禁用固定重绘 —— 而且它会盖住所有 schema 自己的 repaint_interval_ms"
+"lint.manifest.language_unknown" = "ui.language = {value} 不是已知语言(认 zh / en,也认 en-US 这种带地区码的写法)—— 认不出的值一律按中文走,而且它会盖住所有 schema 自己的 ui 段"
+"lint.manifest.entry_unknown_key" = "schemas[{i}].{key} 不会被读取 —— 这一项上没有这个字段"
+"lint.manifest.duplicate_id" = "schemas 里有两个 id = {id} —— 启动时后出现的那个会被改名(id 是 session 的键,不能重)"
+"lint.manifest.path_missing" = "schemas[{id}].path 指不到文件:{path} —— 那一项会退回内置示例 schema"
+
+# ── 已废弃的 ui 键 ──
+# 字段本身保留(删掉的话老 schema 会撞上「未知键」那条 error),但它控制的控件已经整条移除.
+"lint.deprecated.hide_show_in_finder" = "ui.hide_show_in_finder_button 已废弃 —— Show in Finder 按钮已移除(路径改用「双击复制 / ⌘ 双击在文件管理器中定位」),该键不再影响任何东西"
+"lint.deprecated.hide_open" = "ui.hide_open_button 已废弃 —— File 菜单的 Open 按钮已移除(output 路径改由 schema 的 output.path / --output 在启动期决定),该键不再影响任何东西"
+
+# ── 字符串枚举回退说明 ──
+# 写错的枚举值会被对应的 `*_kind()` **静默**当成缺省值:界面照常打开,只是长得跟作者
+# 想的不一样.这些短语是要拼进 `lint.unparsed_value` 里的「会……」那半句.
+"lint.fallback.preset_none" = "不应用任何预设"
+"lint.fallback.fill" = "按 fill 处理"
+"lint.fallback.normal" = "按 normal 处理"
+"lint.fallback.left" = "按 left 处理"
+"lint.fallback.right" = "按 right 处理"
+"lint.fallback.solid" = "按 solid 处理"
+"lint.fallback.dropdown" = "按 dropdown 处理"
+"lint.fallback.drag" = "按 drag 处理"
+"lint.fallback.checkbox" = "按 checkbox 处理"
+"lint.fallback.raw" = "按 raw(原样)处理"
+"lint.fallback.file" = "按 file 处理"
+"lint.fallback.theme_light" = "按浅色主题显示(主题名逐字符比较,大小写不符也算未知)"
+"lint.fallback.spacing_md" = "按默认间距 md 处理"
+"lint.fallback.reload_none" = "按 none 处理(不监听 output 文件被外部修改)"
+"lint.unparsed_value" = "{name} = {raw} 不是已知值,会{fallback};合法值: {legal}"
+
+# ── 归一化差异 ──
+"lint.item.clamped_default" = "default {default} 越界,运行时会 clamp 成 {corrected}"
+"lint.item.dropped_actions" = "有 {n} 条 action 被丢弃(空 label / 空命令)"
+"lint.item.action_timeout" = "action 的 timeout_ms 越界(合法范围 1..={max}),会被改成默认 {default}ms —— {list}"
+"lint.post_save.all_invalid" = "post_save 已开启但 {n} 条命令全部无效(空 command),整段会被忽略"
+"lint.post_save.dropped" = "post_save 有 {n} 条命令被丢弃(空 command)"
+"lint.post_save.timeout_range" = "post_save.timeout_ms = {v} 越界,运行时会回退默认 {default}"
+
+# ── 位置前缀 ──
+"lint.where.item" = "配置项 {name}"
+"lint.where.group" = "分组 {name}"
+# 用 "action" 而不是"动作":表里其余地方(执行反馈、丢弃计数)都说 "action",
+# 同一个东西在一份文件里两种叫法,读者得先怀疑自己看错了.
+"lint.where.action" = "action {name}"
+"lint.where.item_button" = "{where} 按钮 {name}"
+"lint.where.command_nth" = "{where} 的第 {n} 条命令"
+"lint.where.font" = "font"
+"lint.scoped.group" = "分组 {group} 的配置项 {key}:{detail}"
+"lint.scoped.item" = "配置项 {key}:{detail}"
+"lint.scoped.group_raw" = "分组 {group}:{detail}"
+"lint.line_suffix" = "(第 {n} 行)"
+
+# ── 颜色对比度 ──
+"lint.theme.light" = "浅色"
+"lint.theme.dark" = "深色"
+"lint.font.path_missing" = "{where} 的 path = {path} 指不到文件 —— 字体回落到 family 或 CJK,界面上不会有任何提示(相对路径不做这项检查:它按启动时的目录解析,--validate 的目录未必一致)"
+"lint.color.unparsed" = "{where} 的 {field} = {value} 不是合法颜色 —— 会被忽略,按缺省处理"
+"lint.color.invisible_on_own_bg" = "{where} 的 {field} = {value} 在它自己的 background {bg} 上几乎看不见 —— 对比度只有 {ratio}:1(下限 {min})"
+"lint.color.invisible_on_preset_bg" = "{where} 的 {field} = {value} 在 preset \"{preset}\" 自带的背景 {bg} 上几乎看不见 —— 对比度只有 {ratio}:1(下限 {min})"
+"lint.color.invisible_on_theme" = "{where} 的 {field} = {value} 在{theme}主题下几乎看不见 —— 与面板底色 {bg} 的对比度只有 {ratio}:1(下限 {min})"
+"lint.color.same_as_panel" = "{where} 的 {field} = {value} 和{theme}主题的面板底色 {bg} 一模一样 —— 这个颜色不会显示出来"
+"lint.color.same_as_own_bg" = "{where} 的 {text_field} = {text_value} 与它自己的 {bg_field} = {bg_value} 完全同色 —— 这段文字不会显示出来"
+
+# ── show_when / when.state 指向不存在的 key ──
+# 这些子句**永远不成立**,而运行时把它当成"取不到值"静默放过.后半句按位置不同说后果.
+"lint.show_when_missing_key" = "{where} 的 {field} 引用了不存在的 key {key} —— 取不到值的 key 会当成 null 去比,这条子句永远不成立,{consequence}"
+"lint.consequence.field_hidden" = "该字段将永远不显示"
+"lint.consequence.group_hidden" = "整个分组将永远不显示"
+"lint.consequence.action_batch_dead" = "整批命令永远不会执行"
+"lint.consequence.command_dead" = "这条命令永远不会执行(同批其余命令照常)"
+
+
+# ── 单个配置项非法 ──
+# 写坏的那一项会被**丢掉**(其余配置照常工作),这行字出现在「检查 schema」窗口和
+# `--validate` 里.日志固定读中文那一份,界面按当前语言渲染 —— 见 `ValidationError::render`.
+"validate.err.empty_key" = "key 为空"
+"validate.err.type_mismatch" = "default 与 type 不匹配({ty} 期望的值类型不对)"
+"validate.err.no_options" = "string_enum 必须有非空 options"
+"validate.err.duplicate_options" = "string_enum options 含重复值"
+"validate.err.default_not_in_options" = "string_enum default {default} 不在 options 中(options = {options})"
+"validate.err.option_values_keys" = "string_enum option_values 的 keys 必须与 options 严格一致(options = {options}, option_values keys = {keys})"
+"validate.err.text_width" = "text_width 非法:{value}(必须 >= 0;负数没意义)"
+"validate.err.range" = "min 必须 <= max(当前 min={min}, max={max})"
+"validate.err.step" = "step 必须 > 0(当前 step={step})"
+"validate.err.pattern" = "pattern 不是合法正则表达式:{detail}"
+"validate.err.color_default" = "type: \"color\" 的 default {value} 不是合法颜色(可用 #RGB / #RRGGBB / #RRGGBBAA 或颜色名)"
+"validate.err.duplicate_selection" = "multi_enum 的 default 含重复项 {value}(勾选框只有开 / 关两态,表达不了重复)"
+"validate.err.date_default" = "type: \"date\" 的 default {value} 不是合法日期(需要 YYYY-MM-DD,且该日期真实存在)"
+
+# ── 配置路径结构非法 ──
+# 这一档**整份 schema 都不作数**(回退内置默认),所以单列,不混在上面那份「丢一项」里.
+"validate.path.duplicate" = "配置路径 '{path}' 重复声明"
+"validate.path.leaf_conflict" = "配置路径冲突:'{path}' 不能同时作为配置值和对象(与 '{other}' 冲突)"
+"validate.path.empty_segment" = "配置路径非法:'{raw}' 含有空路径段"
+
+# ── 加载告警详情的一整行 ──
+# 弹窗里正文那一行(标题与脚注见 `warn.title.*` / `warn.footer.*`).
+"warn.detail.not_found" = "已查找 {n} 个位置,均未找到 schema.json / schema.toml:\n  {dirs}"
+"warn.detail.format_mismatch" = "输出格式配置为 {format}，但输出路径扩展名为 .{extension}；实际仍按 {format} 处理。"
+
+# ── manifest 加载告警的正文 ──
+# 弹窗正文那一行.日志那一侧固定渲染中文(`ManifestError::short` 的 `Lang::Zh` 调用点).
+"manifest_warn.short.version" = "manifest ({path}) 版本不匹配:{found} (期望 {expected})"
+"manifest_warn.short.parse" = "manifest ({path}) 解析失败:{detail}"
+"manifest_warn.short.io" = "manifest ({path}) IO 失败:{detail}"
+"manifest_warn.short.duplicate_id" = "manifest ({path}) 里 id \"{id}\" 重复,已重命名为 \"{renamed_to}\"{more}"
+"manifest_warn.short.and_more" = ",另有 {n} 处"
+
+# ── 表单控件内部文案 ──
+# 这些字长在控件里面(右键菜单项 / 按钮 / 输入框占位符),不是字段自己的 label ——
+# 字段的 label / description 来自 schema,按决定 1A 不翻.
+"form.modified_hint" = "已修改:右键可重置为默认"
+"form.reset_to_default" = "重置为默认"
+"form.secret.reveal" = "显示"
+"form.secret.hide" = "隐藏"
+"form.remove" = "删除"
+"form.add_row" = "+ 添加一项"
+"form.combo.candidates" = "候选"
+"form.kv.key" = "键"
+"form.kv.key_empty" = "键不能为空"
+"form.kv.key_duplicate" = "键 {key} 重复了"
+
+# ── 表单控件(续) ──
+"form.locked_hover" = "此字段已锁定,不可编辑"
+"form.pattern_hint" = "正则: {pattern}"
+"form.pattern_mismatch" = "与格式不符:{pattern}"
+"form.pattern_invalid" = "pattern 无法编译:{err}"
+"form.pick_file" = "选择文件…"
+"form.pick_directory" = "选择目录…"
+
+# ── action 成功反馈的默认文案 ──
+# 按钮触发且没写 `success_text` 时那句.存表里而不是在 `ActionSpec::plan` 里拼串 ——
+# 计划是在触发那一刻冻结的,而那时界面语言是已知的.
+"action.done" = "已完成: {label}"
+
+# ── schema 来源标签(状态栏) ──
+"source.builtin" = "内置默认"
+
+# ── output 写盘失败 ──
+# 状态栏那行与保存失败 toast 里的详情;都是「路径 + 技术原因」,外壳随语言走.
+"io.output.io_failed" = "output ({path}) IO: {err}"
+"io.output.parse_failed" = "output ({path}) 解析失败: {detail}"
+"io.output.toml_unsupported" = "TOML 拒绝字段 {key}: {reason}"
+
+# ── TOML 表达不了的那个值 ──
+"io.toml.null" = "toml 不支持 null"
+"io.toml.heterogeneous_array" = "toml 不支持 heterogeneous array"
+"io.toml.unrepresentable_number" = "数字无法表示"
+"io.toml.nested_table_in_array" = "array 内 object 必须是 inline-table"
+"io.toml.nested_object_in_inline_table" = "array 内 object 必须是 scalar / array / inline object"
+"io.toml.non_scalar_array_element" = "array 元素必须是 scalar(bool / number / string)"

@@ -68,12 +68,18 @@ fn debug_overlays(lang: Lang, ctx: &egui::Context, ui: &mut egui::Ui) {
     // Copy,可以先把值拿出来再写 style,绕开 `ui.style()` 的借用.
     let mut debug = ui.style().debug;
     let before = debug;
-    ui.checkbox(&mut debug.show_expand_width, t(lang, "inspector.expand_width"));
+    ui.checkbox(
+        &mut debug.show_expand_width,
+        t(lang, "inspector.expand_width"),
+    );
     ui.checkbox(
         &mut debug.show_expand_height,
         t(lang, "inspector.expand_height"),
     );
-    ui.checkbox(&mut debug.show_widget_hits, t(lang, "inspector.widget_hits"));
+    ui.checkbox(
+        &mut debug.show_widget_hits,
+        t(lang, "inspector.widget_hits"),
+    );
     ui.checkbox(&mut debug.show_focused_widget, t(lang, "inspector.focused"));
     if debug != before {
         // 与 `apply_theme` 同款:两个主题槽都写,免得切主题后又变回去.

@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use configen::cli::{CliCommand, LintReport, StartupOptions, lint_file, lint_schema, parse_args};
+use configen::i18n::Lang;
 use configen::schema::parse_schema_with_warnings;
 use tempfile::tempdir;
 
@@ -175,12 +176,12 @@ fn validate_rejects_gui_only_flags() {
 // ---------------------------------------------------------------------------
 
 fn lint(raw: &str) -> LintReport {
-    lint_schema(raw, Path::new("s.json"))
+    lint_schema(raw, Path::new("s.json"), Lang::Zh)
 }
 
 /// 同一份内容走 TOML 分派(格式由扩展名决定).
 fn lint_toml(raw: &str) -> LintReport {
-    lint_schema(raw, Path::new("s.toml"))
+    lint_schema(raw, Path::new("s.toml"), Lang::Zh)
 }
 
 /// 「解析成功」不等于「这是 schema」.
@@ -276,7 +277,7 @@ fn lint_file_routes_manifests_to_the_manifest_linter() {
     .unwrap();
 
     let raw = std::fs::read_to_string(&manifest_path).unwrap();
-    let r = lint_file(&raw, &manifest_path);
+    let r = lint_file(&raw, &manifest_path, Lang::Zh);
     assert!(
         r.errors.is_empty() && r.warnings.is_empty(),
         "干净的 manifest 不该报任何东西:{:?} {:?}",
@@ -285,7 +286,11 @@ fn lint_file_routes_manifests_to_the_manifest_linter() {
     );
 
     // 同一份内容走 schema 校验器 → 顶层键一个都不认识.两个入口的分工是结构性的.
-    assert!(!lint_schema(&raw, &manifest_path).errors.is_empty());
+    assert!(
+        !lint_schema(&raw, &manifest_path, Lang::Zh)
+            .errors
+            .is_empty()
+    );
 }
 
 /// 条目上写了 `ManifestEntry` 没有的键 → serde 默默丢掉,谁也不会发现.
@@ -300,7 +305,7 @@ fn lint_file_routes_manifests_to_the_manifest_linter() {
 #[test]
 fn lint_manifest_reports_entry_keys_nobody_reads() {
     let toml = "version = 1\n[[schemas]]\nid = \"a\"\nname = \"A\"\npath = \"./a.json\"\nicon = \"./i.svg\"\n";
-    let r = lint_file(toml, Path::new("m.toml"));
+    let r = lint_file(toml, Path::new("m.toml"), Lang::Zh);
     assert!(
         r.errors.iter().any(|w| w.contains("schemas[0].icon")),
         "条目上的 `icon` 没人读,该点名是第几个条目:{:?}",
@@ -309,7 +314,7 @@ fn lint_manifest_reports_entry_keys_nobody_reads() {
 
     // JSON 侧同一条;顺带钉住"第几条"报的是 raw 里的下标.
     let json = r#"{"version":1,"schemas":[{"id":"a","name":"A","path":"./a.json"},{"id":"b","name":"B","path":"./b.json","icno":"typo"}]}"#;
-    let r = lint_file(json, Path::new("m.json"));
+    let r = lint_file(json, Path::new("m.json"), Lang::Zh);
     assert!(
         r.errors.iter().any(|w| w.contains("schemas[1].icno")),
         "{:?}",
@@ -323,7 +328,7 @@ fn lint_manifest_reports_a_path_that_points_at_nothing() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("m.toml");
     let raw = "version = 1\n[[schemas]]\nid = \"gone\"\nname = \"Gone\"\npath = \"./nope.json\"\n";
-    let r = lint_file(raw, &path);
+    let r = lint_file(raw, &path, Lang::Zh);
     assert!(
         r.errors
             .iter()
@@ -346,6 +351,7 @@ fn lint_manifest_reports_version_mismatch_and_duplicate_ids() {
     let r = lint_file(
         "version = 99\n\n[[schemas]]\nid = \"a\"\nname = \"A\"\npath = \"./a.json\"\n\n[[schemas]]\nid = \"a\"\nname = \"A2\"\npath = \"./a.json\"\n",
         Path::new("m.toml"),
+        Lang::Zh,
     );
     assert!(
         r.errors.iter().any(|e| e.contains("version = 99")),
@@ -368,7 +374,13 @@ fn lint_manifest_reports_version_mismatch_and_duplicate_ids() {
 #[test]
 fn lint_manifest_reports_workspace_overrides_that_do_nothing() {
     let body = "version = 1\n{extra}\n[[schemas]]\nid = \"a\"\nname = \"A\"\npath = \"./a.json\"\n";
-    let m = |extra: &str| lint_file(&body.replace("{extra}", extra), Path::new("m.toml"));
+    let m = |extra: &str| {
+        lint_file(
+            &body.replace("{extra}", extra),
+            Path::new("m.toml"),
+            Lang::Zh,
+        )
+    };
 
     // 大小写不对:运行时按浅色走,而且盖住所有 schema 的 theme.
     let r = m("theme = \"Dark\"");
@@ -419,7 +431,13 @@ fn lint_manifest_reports_workspace_overrides_that_do_nothing() {
 #[test]
 fn lint_manifest_checks_font_like_the_schema_side_does() {
     let body = "version = 1\n{extra}\n[[schemas]]\nid = \"a\"\nname = \"A\"\npath = \"./a.json\"\n";
-    let m = |extra: &str| lint_file(&body.replace("{extra}", extra), Path::new("m.toml"));
+    let m = |extra: &str| {
+        lint_file(
+            &body.replace("{extra}", extra),
+            Path::new("m.toml"),
+            Lang::Zh,
+        )
+    };
 
     // 深色面板 #1B1B1B 上 #333333 只有 1.4:1 —— schema 侧会报,这边不能沉默.
     let r = m("[font]\ndefault_color = \"#333333\"");
@@ -503,7 +521,7 @@ fn shipped_manifest_examples_pass_validate_cleanly() {
     for name in ["manifest.example.toml", "manifest.example.json"] {
         let path = Path::new("examples").join(name);
         let raw = std::fs::read_to_string(&path).expect("示例文件读得到");
-        let r = lint_file(&raw, &path);
+        let r = lint_file(&raw, &path, Lang::Zh);
         assert!(
             r.errors.is_empty() && r.warnings.is_empty(),
             "{name} 报出了东西:{:?} {:?}",
@@ -1304,7 +1322,7 @@ fn format_path_mismatch_is_a_warning() {
 #[test]
 fn toml_schema_is_linted_too() {
     let raw = "\n[[configs]]\nkey = \"a\"\nlabel = \"A\"\ntype = \"boolean\"\ndefault = true\n";
-    let r = lint_schema(raw, Path::new("s.toml"));
+    let r = lint_schema(raw, Path::new("s.toml"), Lang::Zh);
     assert!(r.errors.is_empty(), "{:?}", r.errors);
 }
 
@@ -2226,7 +2244,7 @@ label = "A"
 type = "boolean"
 default = true
 "#;
-    let toml_report = lint_schema(toml_raw, Path::new("s.toml"));
+    let toml_report = lint_schema(toml_raw, Path::new("s.toml"), Lang::Zh);
     assert!(
         toml_report
             .warnings
@@ -2276,7 +2294,7 @@ fn every_example_schema_passes_validate_cleanly() {
     for path in example_schema_paths() {
         let raw = std::fs::read_to_string(&path)
             .unwrap_or_else(|e| panic!("读取 {} 失败:{e}", path.display()));
-        let r = lint_schema(&raw, &path);
+        let r = lint_schema(&raw, &path, Lang::Zh);
         let name = path.display();
         assert!(r.errors.is_empty(), "{name} 有 error:{:?}", r.errors);
         assert!(r.warnings.is_empty(), "{name} 有 warning:{:?}", r.warnings);
@@ -3170,7 +3188,7 @@ fn lint_flags_action_when_pointing_at_a_missing_key() {
     assert!(
         r.warnings
             .iter()
-            .any(|w| w.contains("动作 \"run\"") && w.contains("整批命令永远不会执行")),
+            .any(|w| w.contains("action \"run\"") && w.contains("整批命令永远不会执行")),
         "整批 when 的错 key 没被点名:{:?}",
         r.warnings
     );
@@ -3346,7 +3364,7 @@ default = \"x\"
 #[test]
 fn deprecated_finder_ui_key_warns_in_schema() {
     let raw = r#"{"ui":{"hide_show_in_finder_button":false},"configs":[]}"#;
-    let r = lint_schema(raw, Path::new("s.json"));
+    let r = lint_schema(raw, Path::new("s.json"), Lang::Zh);
     assert!(r.errors.is_empty(), "废弃不是错误:{:?}", r.errors);
     assert!(
         r.warnings.iter().any(|w| w.contains("已废弃")),
@@ -3361,7 +3379,7 @@ fn deprecated_finder_ui_key_warns_in_schema() {
 #[test]
 fn absent_finder_ui_key_stays_quiet() {
     let raw = r#"{"ui":{"hide_output_path":false},"configs":[]}"#;
-    let r = lint_schema(raw, Path::new("s.json"));
+    let r = lint_schema(raw, Path::new("s.json"), Lang::Zh);
     assert!(
         !r.warnings.iter().any(|w| w.contains("已废弃")),
         "没写废弃键却报了:{:?}",
@@ -3374,7 +3392,7 @@ fn absent_finder_ui_key_stays_quiet() {
 #[test]
 fn deprecated_finder_ui_key_warns_in_manifest() {
     let raw = r#"{"version":1,"schemas":[],"ui":{"hide_show_in_finder_button":true}}"#;
-    let r = configen::cli::lint_manifest(raw, Path::new("m.json"));
+    let r = configen::cli::lint_manifest(raw, Path::new("m.json"), Lang::Zh);
     assert!(r.errors.is_empty(), "{:?}", r.errors);
     assert!(
         r.warnings.iter().any(|w| w.contains("已废弃")),
@@ -3391,7 +3409,7 @@ fn deprecated_finder_ui_key_warns_in_manifest() {
 #[test]
 fn deprecated_open_ui_key_warns_in_schema() {
     let raw = r#"{"ui":{"hide_open_button":false},"configs":[]}"#;
-    let r = lint_schema(raw, Path::new("s.json"));
+    let r = lint_schema(raw, Path::new("s.json"), Lang::Zh);
     assert!(r.errors.is_empty(), "废弃不是错误:{:?}", r.errors);
     assert!(
         r.warnings.iter().any(|w| w.contains("已废弃")),
@@ -3411,7 +3429,7 @@ fn deprecated_open_ui_key_warns_in_schema() {
 #[test]
 fn absent_open_ui_key_stays_quiet() {
     let raw = r#"{"ui":{"hide_output_path":false},"configs":[]}"#;
-    let r = lint_schema(raw, Path::new("s.json"));
+    let r = lint_schema(raw, Path::new("s.json"), Lang::Zh);
     assert!(
         !r.warnings.iter().any(|w| w.contains("已废弃")),
         "没写废弃键却报了:{:?}",
@@ -3423,7 +3441,7 @@ fn absent_open_ui_key_stays_quiet() {
 #[test]
 fn deprecated_open_ui_key_warns_in_manifest() {
     let raw = r#"{"version":1,"schemas":[],"ui":{"hide_open_button":true}}"#;
-    let r = configen::cli::lint_manifest(raw, Path::new("m.json"));
+    let r = configen::cli::lint_manifest(raw, Path::new("m.json"), Lang::Zh);
     assert!(r.errors.is_empty(), "{:?}", r.errors);
     assert!(
         r.warnings.iter().any(|w| w.contains("已废弃")),
@@ -3443,7 +3461,7 @@ fn deprecated_open_ui_key_warns_in_manifest() {
 #[test]
 fn manifest_ui_language_warns_when_unknown() {
     let raw = r#"{"version":1,"schemas":[],"ui":{"language":"fr"}}"#;
-    let r = configen::cli::lint_manifest(raw, Path::new("m.json"));
+    let r = configen::cli::lint_manifest(raw, Path::new("m.json"), Lang::Zh);
     assert!(r.errors.is_empty(), "{:?}", r.errors);
     assert!(
         r.warnings.iter().any(|w| w.contains("language")),
@@ -3467,7 +3485,7 @@ fn manifest_ui_language_is_silent_when_known() {
         r#"{"version":1,"schemas":[],"ui":{"language":"en-US"}}"#,
         r#"{"version":1,"schemas":[],"ui":{"language":"ZH_CN"}}"#,
     ] {
-        let r = configen::cli::lint_manifest(raw, Path::new("m.json"));
+        let r = configen::cli::lint_manifest(raw, Path::new("m.json"), Lang::Zh);
         assert!(
             !r.warnings.iter().any(|w| w.contains("language")),
             "{raw} 是合法值却报了:{:?}",
@@ -3482,7 +3500,7 @@ fn manifest_ui_language_is_silent_when_known() {
 #[test]
 fn schema_ui_language_warns_that_it_has_no_effect() {
     let raw = r#"{"ui":{"language":"en"}}"#;
-    let r = lint_schema(raw, Path::new("s.json"));
+    let r = lint_schema(raw, Path::new("s.json"), Lang::Zh);
     assert!(
         r.warnings.iter().any(|w| w.contains("language")),
         "schema 里写了不生效的 language 却没说话:{:?}",
@@ -3494,10 +3512,154 @@ fn schema_ui_language_warns_that_it_has_no_effect() {
 #[test]
 fn schema_without_ui_language_says_nothing_about_it() {
     let raw = r#"{"ui":{"hide_menu_bar":true}}"#;
-    let r = lint_schema(raw, Path::new("s.json"));
+    let r = lint_schema(raw, Path::new("s.json"), Lang::Zh);
     assert!(
         !r.warnings.iter().any(|w| w.contains("language")),
         "没写 language 却报了:{:?}",
         r.warnings
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 双语诊断
+// ---------------------------------------------------------------------------
+
+/// 诊断文案的英文化必须**成批**看,不能一条一条看.
+///
+/// 批次二把 `cli.rs` 里近九十条硬编码中文换成了查表 —— 漏掉一条的表现是英文界面上
+/// 冒出半句中文,而单条断言只钉得住它自己那条.下面这几份 fixture 故意把各条路径都
+/// 踩一遍,三条性质一起钉:
+///
+/// 1. **英文那份里不能有汉字** —— 抓"这一条没进表".
+/// 2. **两份里都不能有 `{`** —— 抓"占位符名字对不上,`t_fmt` 把它原样留下了".
+///    对不上时是**静默**的(`t_fmt` 只替换传进来的那几个),不比中文更显眼.
+/// 3. **条数相等** —— 抓"某条只在一种语言下才成立".措辞不同可以,结论不同不行.
+///
+/// 抓的是**出现过的路径**,不是全部路径 —— 全部路径由 `tests/i18n_keys_test.rs`
+/// 从另一头守着(源码提到的每个 key 都得在表里).两条合起来才是完整的:
+/// 那条保证"表里有",这条保证"真有那一条走到了".
+#[test]
+fn lint_diagnostics_are_fully_translated() {
+    // schema 侧:顶层拼错 / 未知字段 / 颜色 / 枚举回退 / group 误用 / show_when 悬空 /
+    // window 越界 / output 空路径 / post_save 全废 / action 丢弃 / ui 废弃键.
+    let schema = r##"
+titel = "typo"
+repaint_interval_ms = 1
+
+[ui]
+hide_open_button = true
+
+[font]
+path = "/nonexistent/nope.ttf"
+default_color = "not-a-color"
+
+[window]
+width = -5
+position = "middle"
+
+[output]
+path = ""
+auto_save_interval_ms = 0
+
+[post_save]
+enabled = true
+timeout_ms = 999999
+[[post_save.commands]]
+command = ""
+
+[actions.run]
+trigger = "click"
+item = "a"
+label = "运行"
+background = "#GGGGGG"
+color = "#F8F8F8"
+[[actions.run.commands]]
+command = "echo"
+[actions.run.commands.when.state]
+key = "nope"
+equals = true
+[[actions.run.commands]]
+command = "echo 2"
+
+[[groups]]
+key = "g"
+label = "G"
+type = "string"
+background = "#F8F8F8"
+
+[[groups.items]]
+key = "a"
+label = "A"
+type = "string"
+default = "x"
+align = "centre"
+background = "#F8F8F8"
+color = "#F8F8F8"
+show_when = { key = "nope", equals = true }
+oops = 1
+"##;
+
+    // manifest 侧:版本不对 / 未知顶层键 / 未知主题 / 重复 id / 路径指不到 /
+    // 语言写错 / 条目上多写字段 / 废弃 ui 键.
+    let manifest = r##"
+version = 99
+theme = "Dark"
+repaint_interval_ms = 1
+[titel]
+x = 1
+
+[ui]
+language = "fr"
+hide_show_in_finder_button = true
+
+[[schemas]]
+id = "one"
+name = "One"
+path = "/nonexistent/schema.json"
+icon = "star"
+
+[[schemas]]
+id = "one"
+name = "One again"
+path = "/nonexistent/other.json"
+"##;
+
+    let render = |raw: &str, lang: Lang| -> Vec<String> {
+        let r = lint_file(raw, Path::new("fixture.toml"), lang);
+        r.errors.into_iter().chain(r.warnings).collect()
+    };
+    let zh: Vec<String> = render(schema, Lang::Zh)
+        .into_iter()
+        .chain(render(manifest, Lang::Zh))
+        .collect();
+    let en: Vec<String> = render(schema, Lang::En)
+        .into_iter()
+        .chain(render(manifest, Lang::En))
+        .collect();
+
+    // 前置断言:fixture 得真的踩到足够多的路径,否则后面三条是空话.
+    assert!(
+        zh.len() >= 20,
+        "fixture 只踩出 {} 条诊断,不够覆盖:{zh:#?}",
+        zh.len()
+    );
+
+    let cjk: Vec<&String> = en
+        .iter()
+        .filter(|m| m.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)))
+        .collect();
+    assert!(cjk.is_empty(), "英文诊断里冒出了中文:{cjk:#?}");
+
+    let unfilled: Vec<&String> = zh
+        .iter()
+        .chain(en.iter())
+        .filter(|m| m.contains('{') || m.contains('}'))
+        .collect();
+    assert!(unfilled.is_empty(), "占位符没被替换掉:{unfilled:#?}");
+
+    assert_eq!(
+        zh.len(),
+        en.len(),
+        "两种语言下的结论条数不一样 —— 有检查只在一种语言里成立\nzh:{zh:#?}\nen:{en:#?}"
     );
 }

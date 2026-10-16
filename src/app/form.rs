@@ -59,7 +59,7 @@ impl ConfigApp {
             hide_output_path,
         ) = {
             let s = self.sessions.get(&id).expect("checked above");
-            let source_label = s.source.label();
+            let source_label = s.source.label(lang);
             // 源文件路径只在真有源文件时才有:内置 schema 是从字符串编出来的,
             // 没有路径可复制、也没有地方可定位.
             let schema_path = match &s.source {
@@ -150,8 +150,12 @@ impl ConfigApp {
                 // "仅组 label 命中、组内一个字段都没命中"时这个数会是 0 却画着整组.
                 if let Some(n) = filter.as_ref().map(|f| f.hit_count()).filter(|n| *n > 0) {
                     ui.label(
-                        egui::RichText::new(t_fmt(lang, "form.hit_count", &[("n", &n.to_string())]))
-                            .weak(),
+                        egui::RichText::new(t_fmt(
+                            lang,
+                            "form.hit_count",
+                            &[("n", &n.to_string())],
+                        ))
+                        .weak(),
                     );
                 }
                 // 用 `×`(U+00D7,Latin-1)而不是 `✕`(U+2715):后者在 configen 的
@@ -327,6 +331,7 @@ impl ConfigApp {
                                         item,
                                         self.label_color_fallback,
                                         s_ref.item_views.get(&item.key),
+                                        self.lang,
                                     );
                                     // ROUND-4 PERF-4:内联判断,省一次 fn call + matches!.
                                     if matches!(item.divider_kind(), Some(DividerKind::Below)) {
@@ -350,6 +355,7 @@ impl ConfigApp {
                                         self.label_color_fallback,
                                         s_ref.group_views.get(&g.key),
                                         force_open,
+                                        self.lang,
                                     );
                                 }
                             }
@@ -383,6 +389,7 @@ impl ConfigApp {
                                 item,
                                 self.label_color_fallback,
                                 s_ref.item_views.get(&item.key),
+                                self.lang,
                             );
                             // ROUND-4 PERF-4:内联判断,省一次 fn call + matches!.
                             if matches!(item.divider_kind(), Some(DividerKind::Below)) {
@@ -405,6 +412,7 @@ impl ConfigApp {
                                     self.label_color_fallback,
                                     s_ref.group_views.get(&g.key),
                                     force_open,
+                                    self.lang,
                                 );
                             }
                         }
@@ -433,6 +441,7 @@ impl ConfigApp {
                                 item,
                                 self.label_color_fallback,
                                 s_ref.item_views.get(&item.key),
+                                self.lang,
                             );
                             // ROUND-4 PERF-4:内联判断,省一次 fn call + matches!.
                             if matches!(item.divider_kind(), Some(DividerKind::Below)) {
@@ -617,6 +626,37 @@ mod tests {
             shows(&texts, "Only non-default"),
             "「只看非默认值」没跟着切:{texts:?}"
         );
+    }
+
+    /// 长在**控件里面**的那几个字也随语言走 —— 它们不在字段的 label/description 上,
+    /// 所以前一条测试碰不到:列表的「+ 添加一项」「删除」、键值行的「键」占位符.
+    ///
+    /// 这几处上一轮被漏掉了 —— 扫描守门当时只扫 `src/app/`,而它们的代码在 `src/ui.rs`.
+    #[test]
+    fn the_widgets_speak_english_too() {
+        let ctx = egui::Context::default();
+        let schema = crate::schema::parse_schema(
+            r#"{"configs":[
+                {"key":"hosts","label":"Hosts","type":"string_list","default":["a"]},
+                {"key":"envs","label":"Envs","type":"key_value","default":{"A":"1"}}
+            ]}"#,
+        );
+        let mut app = app_with_schema(schema);
+        app.lang = crate::i18n::Lang::En;
+        let texts = render_and_collect(&mut app, &ctx);
+
+        for expected in ["+ Add a row", "Remove"] {
+            assert!(shows(&texts, expected), "「{expected}」没跟着切:{texts:?}");
+        }
+        // `form.kv.key`(键值行的「键」占位符)断言不到:它只在**键那一格为空**时
+        // 才画,而那种状态同时会挂上「键不能为空」的红字 —— 两个都用同一个 key 的
+        // 分支,靠 `form.kv.key_empty` 那条渲染断言覆盖即可,这里不重复造第二种触发.
+        for leaked in ["+ 添加一项", "删除", "键"] {
+            assert!(
+                !shows(&texts, leaked),
+                "英文界面里还画着中文「{leaked}」:{texts:?}"
+            );
+        }
     }
 
     /// 一条都没命中时,英文界面给的是英文的空结果提示.

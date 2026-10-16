@@ -5,7 +5,7 @@ use crate::schema::ConfigSchema;
 use crate::state::AppState;
 use toml_edit::{DocumentMut, Item, Table, TableLike, Value as TomlValue};
 
-use super::output::{OutputWriteError, write_atomic};
+use super::output::{OutputWriteError, TomlUnsupported, write_atomic};
 
 /// TOML 输出 — read-modify-write via `toml_edit::DocumentMut`.
 /// 保留用户手写的注释 / 空白 / 项顺序,以及 schema footprint 外的自定义表;
@@ -251,7 +251,7 @@ fn json_to_toml_item(
         JV::Null => {
             return Err(OutputWriteError::UnsupportedType {
                 key: path_so_far.to_string(),
-                reason: "null".into(),
+                reason: TomlUnsupported::Null,
             });
         }
         JV::Bool(b) => Item::Value(TomlValue::from(*b)),
@@ -263,7 +263,7 @@ fn json_to_toml_item(
             } else {
                 return Err(OutputWriteError::UnsupportedType {
                     key: path_so_far.to_string(),
-                    reason: "数字无法表示".into(),
+                    reason: TomlUnsupported::UnrepresentableNumber,
                 });
             }
         }
@@ -278,7 +278,7 @@ fn json_to_toml_item(
                     if type_tag(it) != first_tag {
                         return Err(OutputWriteError::UnsupportedType {
                             key: format!("{path_so_far}[{i}]"),
-                            reason: "heterogeneous array".into(),
+                            reason: TomlUnsupported::HeterogeneousArray,
                         });
                     }
                 }
@@ -296,7 +296,7 @@ fn json_to_toml_item(
                     let Item::Value(value) = json_to_toml_item(item, &element_path, true)? else {
                         return Err(OutputWriteError::UnsupportedType {
                             key: element_path.clone(),
-                            reason: "array 内 object 必须是 inline-table".into(),
+                            reason: TomlUnsupported::NestedTableInArray,
                         });
                     };
                     values.push(value);
@@ -320,7 +320,7 @@ fn json_to_toml_item(
                     let Item::Value(value) = inner else {
                         return Err(OutputWriteError::UnsupportedType {
                             key: child_path,
-                            reason: "array 内 object 必须是 scalar / array / inline object".into(),
+                            reason: TomlUnsupported::NestedObjectInInlineTable,
                         });
                     };
                     inline.insert(k, value);
@@ -361,7 +361,7 @@ fn json_to_scalar_toml_value(
             } else {
                 return Err(OutputWriteError::UnsupportedType {
                     key: path.to_string(),
-                    reason: "数字无法表示".into(),
+                    reason: TomlUnsupported::UnrepresentableNumber,
                 });
             }
         }
@@ -369,17 +369,20 @@ fn json_to_scalar_toml_value(
         _ => {
             return Err(OutputWriteError::UnsupportedType {
                 key: path.to_string(),
-                reason: "array 元素必须是 scalar(bool / number / string)".into(),
+                reason: TomlUnsupported::NonScalarArrayElement,
             });
         }
     })
 }
 
 /// 递归查找 TOML 不支持的值，并返回首个非法值的完整路径和原因。
-fn find_toml_unsupported(value: &serde_json::Value, path: &str) -> Option<(String, String)> {
+fn find_toml_unsupported(
+    value: &serde_json::Value,
+    path: &str,
+) -> Option<(String, TomlUnsupported)> {
     use serde_json::Value as JV;
     match value {
-        JV::Null => Some((path.to_string(), "toml 不支持 null".into())),
+        JV::Null => Some((path.to_string(), TomlUnsupported::Null)),
         JV::Array(items) => {
             if let Some(first) = items.first() {
                 let expected = type_tag(first);
@@ -390,7 +393,7 @@ fn find_toml_unsupported(value: &serde_json::Value, path: &str) -> Option<(Strin
                 {
                     return Some((
                         format!("{path}[{index}]"),
-                        "toml 不支持 heterogeneous array".into(),
+                        TomlUnsupported::HeterogeneousArray,
                     ));
                 }
             }

@@ -63,7 +63,7 @@ impl ConfigApp {
                         "manifest.add_rejected",
                         &[
                             ("kind", &format!("{:?}", w.kind)),
-                            ("err", &w.detail),
+                            ("err", &w.detail.render(self.lang)),
                         ],
                     ),
                 );
@@ -98,7 +98,11 @@ impl ConfigApp {
                 ToastKind::Success,
             ),
             Err(e) => {
-                let msg = t_fmt(self.lang, "manifest.save_failed", &[("err", &e.to_string())]);
+                let msg = t_fmt(
+                    self.lang,
+                    "manifest.save_failed",
+                    &[("err", &e.to_string())],
+                );
                 notifications::show_toast_error(self, msg);
                 // 回滚
                 self.manifest.schemas.pop();
@@ -199,7 +203,11 @@ impl ConfigApp {
                 ToastKind::Info,
             ),
             Err(e) => {
-                let msg = t_fmt(self.lang, "manifest.save_failed", &[("err", &e.to_string())]);
+                let msg = t_fmt(
+                    self.lang,
+                    "manifest.save_failed",
+                    &[("err", &e.to_string())],
+                );
                 notifications::show_toast_error(self, msg);
             }
         }

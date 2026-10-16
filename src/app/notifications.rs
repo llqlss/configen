@@ -673,7 +673,10 @@ mod tests {
             app.show_post_save_errors_window = true;
 
             // 按钮没画出来的话 `click_label` 自己就 panic 了,不用另写一条断言.
-            let _ = click_label(|ctx| render_post_save_errors_window(&mut app, ctx), t(crate::i18n::Lang::Zh, "common.close"));
+            let _ = click_label(
+                |ctx| render_post_save_errors_window(&mut app, ctx),
+                t(crate::i18n::Lang::Zh, "common.close"),
+            );
 
             assert!(!app.show_post_save_errors_window, "点了 Close 窗口还开着");
         }

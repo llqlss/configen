@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use configen::i18n::Lang;
 use configen::io::read_output;
 use configen::schema::{default_schema, parse_schema};
 use configen::state::AppState;
@@ -914,7 +915,7 @@ fn do_write_with_no_output_path_returns_no_path_outcome() {
     session.dirty = true;
     session.manual_pending = true;
 
-    let outcome = session.do_write();
+    let outcome = session.do_write(Lang::Zh);
     match outcome {
         configen::app::DoWriteOutcome::NoPath => {}
         other => panic!("没 output_path 应返回 NoPath,实际 {other:?}"),
@@ -949,7 +950,7 @@ fn do_write_succeeds_returns_wrote_outcome_and_clears_dirty() {
     session.dirty = true;
     session.manual_pending = true;
 
-    let outcome = session.do_write();
+    let outcome = session.do_write(Lang::Zh);
     match outcome {
         configen::app::DoWriteOutcome::Wrote(at) => {
             // at 应当落在合理范围内(本次调用前没有写盘过)
@@ -1025,7 +1026,7 @@ fn do_write_preserves_values_when_clearing_dirty() {
         serde_json::json!(true),
     );
     session.dirty = true;
-    let _ = session.do_write();
+    let _ = session.do_write(Lang::Zh);
 
     // do_write 不应清 values,只清 dirty 三态
     assert_eq!(session.state.get("flag"), Some(&serde_json::json!(true)));

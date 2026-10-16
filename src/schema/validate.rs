@@ -11,61 +11,157 @@
 #[allow(unused_imports)]
 use super::*;
 
-use thiserror::Error;
+use crate::i18n::{Lang, t, t_fmt};
 
-#[derive(Debug, Error, PartialEq)]
+/// 配置项自身非法 —— 这一项会被**丢弃**(其余配置照常工作),不是整份 schema 失败.
+///
+/// 文案只住在 `locales/*.toml`,`Display` 是它渲染成中文的那一份:写成 `#[error(...)]`
+/// 的中文等于同一句话在代码和表里各存一份,改文案时必然漂移成"日志里说的"和"界面上
+/// 说的"不是同一句.`Display` 固定中文是因为读它的是日志;界面走 [`Self::render`].
+#[derive(Debug, Clone, PartialEq)]
 pub enum ValidationError {
-    #[error("key 为空")]
     EmptyKey,
-    #[error("default 与 type 不匹配({ty:?} 期望的值类型不对)")]
-    TypeMismatch { ty: ConfigType },
-    #[error("string_enum 必须有非空 options")]
+    TypeMismatch {
+        ty: ConfigType,
+    },
     MissingOrEmptyOptions,
-    #[error("string_enum options 含重复值")]
     DuplicateOptions,
-    #[error("string_enum default {default:?} 不在 options 中(options = {options:?})")]
     DefaultNotInOptions {
         default: String,
         options: Vec<String>,
     },
-    #[error(
-        "string_enum option_values 的 keys 必须与 options 严格一致(options = {options:?}, option_values keys = {keys:?})"
-    )]
     OptionValuesKeyMismatch {
         options: Vec<String>,
         keys: Vec<String>,
     },
-    #[error("text_width 非法:{value}(必须 >= 0;负数没意义)")]
-    InvalidTextWidth { value: f32 },
-    #[error("min 必须 <= max(当前 min={min}, max={max})")]
-    InvalidRange { min: f64, max: f64 },
-    #[error("step 必须 > 0(当前 step={step})")]
-    InvalidStep { step: f64 },
-    #[error("pattern 不是合法正则表达式:{detail}")]
-    InvalidPattern { detail: String },
-    #[error(
-        "type: \"color\" 的 default {value} 不是合法颜色(可用 #RGB / #RRGGBB / #RRGGBBAA 或颜色名)"
-    )]
-    InvalidColorDefault { value: String },
-    #[error("multi_enum 的 default 含重复项 {value:?}(勾选框只有开 / 关两态,表达不了重复)")]
-    DuplicateSelection { value: String },
-    #[error("type: \"date\" 的 default {value} 不是合法日期(需要 YYYY-MM-DD,且该日期真实存在)")]
-    InvalidDateDefault { value: String },
+    InvalidTextWidth {
+        value: f32,
+    },
+    InvalidRange {
+        min: f64,
+        max: f64,
+    },
+    InvalidStep {
+        step: f64,
+    },
+    InvalidPattern {
+        detail: String,
+    },
+    InvalidColorDefault {
+        value: String,
+    },
+    DuplicateSelection {
+        value: String,
+    },
+    InvalidDateDefault {
+        value: String,
+    },
 }
+
+impl ValidationError {
+    /// 按界面语言渲染这条诊断.
+    pub fn render(&self, lang: Lang) -> String {
+        match self {
+            Self::EmptyKey => t(lang, "validate.err.empty_key").to_string(),
+            Self::TypeMismatch { ty } => t_fmt(
+                lang,
+                "validate.err.type_mismatch",
+                &[("ty", &format!("{ty:?}"))],
+            ),
+            Self::MissingOrEmptyOptions => t(lang, "validate.err.no_options").to_string(),
+            Self::DuplicateOptions => t(lang, "validate.err.duplicate_options").to_string(),
+            Self::DefaultNotInOptions { default, options } => t_fmt(
+                lang,
+                "validate.err.default_not_in_options",
+                &[
+                    ("default", &format!("{default:?}")),
+                    ("options", &format!("{options:?}")),
+                ],
+            ),
+            Self::OptionValuesKeyMismatch { options, keys } => t_fmt(
+                lang,
+                "validate.err.option_values_keys",
+                &[
+                    ("options", &format!("{options:?}")),
+                    ("keys", &format!("{keys:?}")),
+                ],
+            ),
+            Self::InvalidTextWidth { value } => t_fmt(
+                lang,
+                "validate.err.text_width",
+                &[("value", &value.to_string())],
+            ),
+            Self::InvalidRange { min, max } => t_fmt(
+                lang,
+                "validate.err.range",
+                &[("min", &min.to_string()), ("max", &max.to_string())],
+            ),
+            Self::InvalidStep { step } => {
+                t_fmt(lang, "validate.err.step", &[("step", &step.to_string())])
+            }
+            Self::InvalidPattern { detail } => {
+                t_fmt(lang, "validate.err.pattern", &[("detail", detail)])
+            }
+            Self::InvalidColorDefault { value } => {
+                t_fmt(lang, "validate.err.color_default", &[("value", value)])
+            }
+            Self::DuplicateSelection { value } => t_fmt(
+                lang,
+                "validate.err.duplicate_selection",
+                &[("value", &format!("{value:?}"))],
+            ),
+            Self::InvalidDateDefault { value } => {
+                t_fmt(lang, "validate.err.date_default", &[("value", value)])
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for ValidationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.render(Lang::Zh))
+    }
+}
+
+impl std::error::Error for ValidationError {}
 
 /// 配置路径结构冲突(整个 schema 加载失败,不是单项丢弃).
 ///
 /// - `key` 含 `.` 时按层级分隔符解释:`server.host` → `{server:{host:...}}`.
 /// - 完整路径重复、叶子/对象冲突、空路径段都视为非法 schema.
-#[derive(Debug, Error, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SchemaPathError {
-    #[error("配置路径 '{path}' 重复声明")]
     DuplicatePath { path: String },
-    #[error("配置路径冲突:'{path}' 不能同时作为配置值和对象(与 '{other}' 冲突)")]
     LeafAndParentConflict { path: String, other: String },
-    #[error("配置路径非法:'{raw}' 含有空路径段")]
     EmptySegment { raw: String },
 }
+
+impl SchemaPathError {
+    /// 按界面语言渲染这条诊断.见 [`ValidationError::render`] 关于 `Display` 的说明.
+    pub fn render(&self, lang: Lang) -> String {
+        match self {
+            Self::DuplicatePath { path } => {
+                t_fmt(lang, "validate.path.duplicate", &[("path", path)])
+            }
+            Self::LeafAndParentConflict { path, other } => t_fmt(
+                lang,
+                "validate.path.leaf_conflict",
+                &[("path", path), ("other", other)],
+            ),
+            Self::EmptySegment { raw } => {
+                t_fmt(lang, "validate.path.empty_segment", &[("raw", raw)])
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for SchemaPathError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.render(Lang::Zh))
+    }
+}
+
+impl std::error::Error for SchemaPathError {}
 
 /// 把配置 key 按 `.` 拆分成层级段.`host` → [`host`];`server.host` → [`server`, `host`].
 ///

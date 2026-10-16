@@ -63,6 +63,7 @@ fn bug2_group_items_missing_from_state_with_overrides() {
 // 不应触发"output 被外部修改,本地编辑待确认" toast.
 
 use configen::app::ConfigApp;
+use configen::i18n::Lang;
 use configen::schema::OutputFormat;
 use configen::watcher::WatcherEvent;
 use std::fs;
@@ -165,7 +166,10 @@ fn bug1_self_write_does_not_trigger_external_modify_toast() {
     {
         let s = app.sessions.get_mut("s1").unwrap();
         assert!(
-            matches!(s.do_write(), configen::app::DoWriteOutcome::Wrote(_)),
+            matches!(
+                s.do_write(Lang::Zh),
+                configen::app::DoWriteOutcome::Wrote(_)
+            ),
             "write should succeed"
         );
         assert!(
@@ -212,7 +216,10 @@ fn bug1_real_external_modification_still_triggers_toast() {
     {
         let s = app.sessions.get_mut("s1").unwrap();
         assert!(
-            matches!(s.do_write(), configen::app::DoWriteOutcome::Wrote(_)),
+            matches!(
+                s.do_write(Lang::Zh),
+                configen::app::DoWriteOutcome::Wrote(_)
+            ),
             "write should succeed"
         );
     }

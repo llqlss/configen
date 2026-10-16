@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use configen::i18n::Lang;
 use configen::io::{PostSaveSummary, spawn_plan};
 use configen::schema::{
     ActionContext, ActionPlan, ResolvedCommand, RetryBackoff, RetryPolicy, ShellCommand, WhenEnv,
@@ -443,7 +444,7 @@ fn plan_of<'a>(
     state: &'a AppState,
 ) -> ActionPlan {
     let spec = &schema.actions.as_ref().expect("应有注册表")[name];
-    spec.plan(ctx, &WhenEnv::new(state))
+    spec.plan(ctx, &WhenEnv::new(state), Lang::Zh)
 }
 
 #[test]

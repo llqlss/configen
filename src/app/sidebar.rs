@@ -282,7 +282,7 @@ fn render_entry(
         }
         if ui.button(t(lang, "sidebar.reload_schema")).clicked() {
             if let Some(s) = app.sessions.get_mut(id) {
-                match s.reload_schema_from_disk() {
+                match s.reload_schema_from_disk(lang) {
                     Ok(()) => {
                         // 先把文案算出来再传给 `show_toast`:两个参数都要 `app`,
                         // 一个读 `app.lang`、一个可变借用整个 `app`,同一次调用里会打架.

@@ -255,3 +255,198 @@
 "inspector.expand_height" = "Mark widgets that force their parent taller"
 "inspector.widget_hits" = "Mark the widget under the cursor"
 "inspector.focused" = "Mark the widget that currently has focus"
+
+# ── lint / --validate diagnostics ──
+#
+# Read by whoever *writes* the schema: every `--validate` line in the terminal and
+# every lint warning in the GUI modal comes from this block — the same finding told
+# two ways in two places is a matter of time, so both surfaces share one table.
+#
+# A position prefix (`lint.where.*`) stops at the entry name, with no separator after
+# it — the same prefix has to splice into `item "a" color = …` AND act as the anchor
+# `annotate_with_lines` searches for to splice in `(line N)`. One extra character and
+# the anchor stops matching, and every line number silently disappears.
+"lint.parse_failed" = "Could not parse it: {detail}"
+"lint.empty_document" = "No top-level keys at all — an empty file is not a {kind}"
+"lint.top_keys_unrecognized" = "None of the top-level keys {keys} will be read — this does not look like a {kind} (wrong file? or a whole block misspelled?)"
+"lint.top_keys_unknown" = "The top-level keys {keys} will not be read — one typo here and the whole block does nothing"
+"lint.unknown_field_dotted" = "{at}.{key} will not be read — there is no such field"
+"lint.unknown_field_in_section" = "{key} inside {at} will not be read — there is no such field"
+"lint.duplicate_group_key" = "Duplicate group key: {keys} — at runtime the later one is renamed to key-2, so it no longer matches the file"
+"lint.path_conflict" = "Conflicting config path: {detail}"
+"lint.output.empty_path" = "output.path is empty, the whole output block is ignored"
+"lint.output.autosave_range" = "output.auto_save_interval_ms = {raw} is out of range (valid 1..={max}) and will be reset to the default {default}ms"
+"lint.schema.repaint_range" = "repaint_interval_ms is out of range, so the fixed repaint is switched off at runtime"
+"lint.actions.dropped" = "{n} entries in the actions table were dropped (empty label / empty command)"
+"lint.ui_language_in_schema" = "ui.language has no effect in a schema — the UI language is set in the manifest's [ui] section only (the menu bar is global; letting one schema switch it would make it jump around with the tabs)"
+"lint.group_field_misuse" = "Group {group} uses {field} at its top level, but that field only works on items — it does nothing here, move it into items[]"
+"lint.type_gated_field" = "Item {key} sets {field}, but that only applies to type: \"{types}\" — it will be ignored"
+"lint.path_filter_on_directory" = "Item {key} is a directory picker, path_filter does nothing"
+"lint.window.unset" = "unset"
+"lint.window.out_of_range" = "window has out-of-range values, the defaults are used at runtime — {list}"
+"lint.window.xy_ignored" = "window sets both position and x/y — position wins and x/y are ignored"
+"lint.window.xy_half" = "window's x / y must be given as a pair — one alone is ignored entirely and the position falls back to center"
+"lint.window.pos_unknown" = "window.position = {value} is not a known value, so this line is ignored — {tail}. Valid values: {legal}"
+"lint.window.pos_tail_xy_both" = "the position will use your x / y coordinates and position will be the ignored one"
+"lint.window.pos_tail_xy_half" = "only one of x / y was given (the pair is required), so the position falls back to center"
+"lint.window.pos_tail_center" = "the position falls back to center"
+
+# ── manifest-only diagnostics ──
+# These catch the overlay-specific traps: a mistake on the manifest overrides every
+# schema, so it is one notch worse than the same mistake in a single schema, and the
+# wording has to say so.
+"lint.manifest.version" = "version = {found} is not the current format version {expected}; written like this the manifest is rejected at startup and the app falls back to single-schema mode"
+"lint.manifest.theme_unknown" = "theme = {theme} is not a known theme ({known}) — anything unrecognized is treated as light, so a wrongly-cased \"Dark\" is the same as not writing it at all, and it overrides every schema's own theme"
+"lint.manifest.repaint_range" = "repaint_interval_ms is out of range, so the fixed repaint is switched off at runtime — and it overrides every schema's own repaint_interval_ms"
+"lint.manifest.language_unknown" = "ui.language = {value} is not a known language (zh / en, region codes like en-US also work) — anything unrecognized falls back to Chinese, and it overrides every schema's own ui section"
+"lint.manifest.entry_unknown_key" = "schemas[{i}].{key} will not be read — there is no such field on this entry"
+"lint.manifest.duplicate_id" = "Two entries in schemas share id = {id} — at startup the later one is renamed (the id keys the session, it cannot repeat)"
+"lint.manifest.path_missing" = "schemas[{id}].path does not point at a file: {path} — that entry falls back to the built-in example schema"
+
+# ── deprecated ui keys ──
+# The fields stay (removing them would make old schemas trip the unknown-key error),
+# but the widgets they controlled are gone.
+"lint.deprecated.hide_show_in_finder" = "ui.hide_show_in_finder_button is deprecated — the Show in Finder button is gone (double-click to copy, ⌘-double-click to reveal in the file manager); the key no longer affects anything"
+"lint.deprecated.hide_open" = "ui.hide_open_button is deprecated — the File menu's Open button is gone (the output path now comes from the schema's output.path / --output at startup); the key no longer affects anything"
+
+# ── string-enum fallback phrases ──
+# A misspelled enum value is *silently* treated as the default by the matching
+# `*_kind()`: the UI opens fine, it just looks unlike what the author meant. These
+# phrases fill the "will …" half of `lint.unparsed_value`.
+"lint.fallback.preset_none" = "falls back to no preset at all"
+"lint.fallback.fill" = "is treated as fill"
+"lint.fallback.normal" = "is treated as normal"
+"lint.fallback.left" = "is treated as left"
+"lint.fallback.right" = "is treated as right"
+"lint.fallback.solid" = "is treated as solid"
+"lint.fallback.dropdown" = "is treated as dropdown"
+"lint.fallback.drag" = "is treated as drag"
+"lint.fallback.checkbox" = "is treated as checkbox"
+"lint.fallback.raw" = "is treated as raw (as-is)"
+"lint.fallback.file" = "is treated as file"
+"lint.fallback.theme_light" = "is shown as the light theme (theme names are compared character by character, so a case mismatch is also unknown)"
+"lint.fallback.spacing_md" = "falls back to the default spacing md"
+"lint.fallback.reload_none" = "is treated as none (external edits to the output file are not watched)"
+"lint.unparsed_value" = "{name} = {raw} is not a known value, it {fallback}; valid values: {legal}"
+
+# ── normalization differences ──
+"lint.item.clamped_default" = "default {default} is out of range and is clamped to {corrected} at runtime"
+"lint.item.dropped_actions" = "{n} action(s) were dropped (empty label / empty command)"
+"lint.item.action_timeout" = "the action's timeout_ms is out of range (valid 1..={max}) and is reset to the default {default}ms — {list}"
+"lint.post_save.all_invalid" = "post_save is enabled but all {n} commands are invalid (empty command), so the whole block is ignored"
+"lint.post_save.dropped" = "post_save has {n} command(s) dropped (empty command)"
+"lint.post_save.timeout_range" = "post_save.timeout_ms = {v} is out of range, the default {default} is used at runtime"
+
+# ── position prefixes ──
+"lint.where.item" = "item {name}"
+"lint.where.group" = "group {name}"
+"lint.where.action" = "action {name}"
+"lint.where.item_button" = "{where} button {name}"
+"lint.where.command_nth" = "command {n} of {where}"
+"lint.where.font" = "font"
+"lint.scoped.group" = "item {key} of group {group}: {detail}"
+"lint.scoped.item" = "item {key}: {detail}"
+"lint.scoped.group_raw" = "group {group}: {detail}"
+"lint.line_suffix" = " (line {n})"
+
+# ── color contrast ──
+"lint.theme.light" = "light"
+"lint.theme.dark" = "dark"
+"lint.font.path_missing" = "{where} path = {path} does not point at a file — the font falls back to family or CJK with no hint at all in the UI (relative paths are skipped: they resolve against the startup directory, which is not necessarily the one `--validate` runs from)"
+"lint.color.unparsed" = "{where} {field} = {value} is not a valid color — it is ignored and the default is used"
+"lint.color.invisible_on_own_bg" = "{where} {field} = {value} is nearly invisible on its own background {bg} — contrast is only {ratio}:1 (minimum {min})"
+"lint.color.invisible_on_preset_bg" = "{where} {field} = {value} is nearly invisible on preset \"{preset}\"'s own background {bg} — contrast is only {ratio}:1 (minimum {min})"
+"lint.color.invisible_on_theme" = "{where} {field} = {value} is nearly invisible under the {theme} theme — contrast against the panel fill {bg} is only {ratio}:1 (minimum {min})"
+"lint.color.same_as_panel" = "{where} {field} = {value} is exactly the panel fill of the {theme} theme ({bg}) — this color will never show up"
+"lint.color.same_as_own_bg" = "{where} {text_field} = {text_value} is exactly the same color as its own {bg_field} = {bg_value} — this text will never show up"
+
+# ── show_when / when.state pointing at a key that does not exist ──
+# Such a clause NEVER holds, and the runtime silently reads a missing key as "no
+# value". The tail sentence spells out the consequence, which differs by position.
+"lint.show_when_missing_key" = "{where}: {field} refers to a key that does not exist ({key}) — a key with no value is compared as null, so this clause never holds: {consequence}"
+"lint.consequence.field_hidden" = "the field will never be shown"
+"lint.consequence.group_hidden" = "the whole group will never be shown"
+"lint.consequence.action_batch_dead" = "the whole batch of commands will never run"
+"lint.consequence.command_dead" = "this command will never run (the rest of the batch still does)"
+
+
+# ── a single invalid item ──
+# The offending item is *dropped* (everything else keeps working). This line shows up in
+# the "check schema" window and in `--validate`. The log always reads the Chinese copy;
+# the UI renders the current language — see `ValidationError::render`.
+"validate.err.empty_key" = "the key is empty"
+"validate.err.type_mismatch" = "default does not match type ({ty} expects a different kind of value)"
+"validate.err.no_options" = "string_enum needs a non-empty options list"
+"validate.err.duplicate_options" = "string_enum options contains duplicates"
+"validate.err.default_not_in_options" = "string_enum default {default} is not among the options (options = {options})"
+"validate.err.option_values_keys" = "string_enum option_values keys must match options exactly (options = {options}, option_values keys = {keys})"
+"validate.err.text_width" = "text_width is invalid: {value} (must be >= 0; a negative width is meaningless)"
+"validate.err.range" = "min must be <= max (currently min={min}, max={max})"
+"validate.err.step" = "step must be > 0 (currently {step})"
+"validate.err.pattern" = "the pattern is not a valid regular expression: {detail}"
+"validate.err.color_default" = "the default {value} for type: \"color\" is not a valid color (use #RGB / #RRGGBB / #RRGGBBAA or a color name)"
+"validate.err.duplicate_selection" = "the multi_enum default contains duplicates: {value} (a checkbox has two states, it cannot express a repeat)"
+"validate.err.date_default" = "the default {value} for type: \"date\" is not a valid date (YYYY-MM-DD required, and the date must exist)"
+"validate.path.duplicate" = "config path '{path}' is declared twice"
+"validate.path.leaf_conflict" = "config path conflict: '{path}' cannot be both a value and an object (clashes with '{other}')"
+"validate.path.empty_segment" = "invalid config path: '{raw}' contains an empty segment"
+
+# ── load-warning detail lines ──
+# The body line of the warning modal (title and footer are `warn.title.*` / `warn.footer.*`).
+"warn.detail.not_found" = "Looked in {n} locations; none of them had schema.json / schema.toml:\n  {dirs}"
+"warn.detail.format_mismatch" = "The output format is set to {format}, but the output path ends in .{extension}; it is still written as {format}."
+
+# ── manifest load-warning body ──
+# The one-line body of the modal. The log side always renders Chinese (the `Lang::Zh`
+# call site of `ManifestError::short`).
+"manifest_warn.short.version" = "manifest ({path}) has version {found}, expected {expected}"
+"manifest_warn.short.parse" = "manifest ({path}) could not be parsed: {detail}"
+"manifest_warn.short.io" = "manifest ({path}) IO failed: {detail}"
+"manifest_warn.short.duplicate_id" = "manifest ({path}) has a duplicate id \"{id}\", renamed to \"{renamed_to}\"{more}"
+"manifest_warn.short.and_more" = ", plus {n} more like it"
+
+# ── strings inside the form widgets ──
+# These live *inside* a control (context-menu item / button / input placeholder), not on
+# the field itself — field label and description come from the schema and stay untranslated
+# (decision 1A).
+"form.modified_hint" = "modified: right-click to reset to the default"
+"form.reset_to_default" = "Reset to default"
+"form.secret.reveal" = "Show"
+"form.secret.hide" = "Hide"
+"form.remove" = "Remove"
+"form.add_row" = "+ Add a row"
+"form.combo.candidates" = "Suggestions"
+"form.kv.key" = "key"
+"form.kv.key_empty" = "A key cannot be empty"
+"form.kv.key_duplicate" = "Duplicate key {key}"
+
+# ── form widgets (continued) ──
+"form.locked_hover" = "This field is locked and cannot be edited"
+"form.pattern_hint" = "pattern: {pattern}"
+"form.pattern_mismatch" = "does not match the pattern: {pattern}"
+"form.pattern_invalid" = "the pattern does not compile: {err}"
+"form.pick_file" = "Choose a file…"
+"form.pick_directory" = "Choose a folder…"
+
+# ── default success text for an action ──
+# Shown when a click-triggered action has no `success_text`. It lives in the table rather
+# than being assembled in `ActionSpec::plan` — the plan is frozen at trigger time, and the
+# UI language is known then.
+"action.done" = "Done: {label}"
+
+# ── schema source label (status bar) ──
+"source.builtin" = "built-in default"
+
+# ── output write failures ──
+# The status-bar line and the save-failure toast detail: a path plus a technical reason.
+"io.output.io_failed" = "output ({path}) IO: {err}"
+"io.output.parse_failed" = "output ({path}) could not be parsed: {detail}"
+"io.output.toml_unsupported" = "TOML rejected the field {key}: {reason}"
+
+# ── values TOML cannot express ──
+"io.toml.null" = "toml has no null"
+"io.toml.heterogeneous_array" = "toml has no heterogeneous array"
+"io.toml.unrepresentable_number" = "the number cannot be represented"
+"io.toml.nested_table_in_array" = "an object inside an array must be an inline table"
+"io.toml.nested_object_in_inline_table" = "an object inside an array must be a scalar / array / inline object"
+"io.toml.non_scalar_array_element" = "array elements must be scalars (bool / number / string)"

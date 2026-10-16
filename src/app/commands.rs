@@ -56,7 +56,7 @@ impl ConfigApp {
         // auto 模式:把 debounce 还没到的那点尾巴补上.
         for s in self.sessions.values_mut() {
             if s.dirty && !s.is_manual_mode() && s.output_path.is_some() {
-                s.force_flush_now();
+                s.force_flush_now(self.lang);
             }
         }
         // 仍未落盘的一律拦下来.`last_save_error` 遗留也算 —— 那表示最近一次写盘失败,
@@ -95,7 +95,11 @@ impl ConfigApp {
         match rendered {
             Ok(text) => {
                 ctx.copy_text(text);
-                notifications::show_toast(self, t(self.lang, "toast.copied_config"), ToastKind::Success);
+                notifications::show_toast(
+                    self,
+                    t(self.lang, "toast.copied_config"),
+                    ToastKind::Success,
+                );
             }
             Err(detail) => notifications::show_toast_error(self, detail),
         }
@@ -131,15 +135,18 @@ impl ConfigApp {
             notifications::show_toast(self, t(self.lang, "toast.nothing_to_save"), ToastKind::Info);
             return;
         }
+        let lang = self.lang;
         let err = {
             let Some(s) = self.active_or_legacy_session_mut() else {
                 return;
             };
-            s.force_flush_now();
+            s.force_flush_now(lang);
             s.last_save_error.clone()
         };
         match err {
-            None => notifications::show_toast(self, t(self.lang, "toast.saved"), ToastKind::Success),
+            None => {
+                notifications::show_toast(self, t(self.lang, "toast.saved"), ToastKind::Success)
+            }
             Some(e) => {
                 let msg = t_fmt(self.lang, "toast.save_failed", &[("err", &e)]);
                 notifications::show_toast_error(self, msg)
@@ -159,8 +166,9 @@ impl ConfigApp {
         }
     }
     pub fn do_write(&mut self) {
+        let lang = self.lang;
         if let Some(s) = self.active_or_legacy_session_mut()
-            && let DoWriteOutcome::Failed(e) = s.do_write()
+            && let DoWriteOutcome::Failed(e) = s.do_write(lang)
         {
             // `{e:#}` 而不是 `{e}`:anyhow 的 alternate 会把整条错误链打出来,
             // 只取最外层的话"保存失败:xxx"往往只剩一句最泛的上下文.
@@ -192,14 +200,17 @@ impl ConfigApp {
             return;
         }
         // 第 2 步:写盘
+        let lang = self.lang;
         let last_err: Option<String> = {
             let s = self.active_or_legacy_session_mut();
             let Some(s) = s else { return };
-            s.force_flush_now();
+            s.force_flush_now(lang);
             s.last_save_error.clone()
         };
         match last_err {
-            None => notifications::show_toast(self, t(self.lang, "toast.applied"), ToastKind::Success),
+            None => {
+                notifications::show_toast(self, t(self.lang, "toast.applied"), ToastKind::Success)
+            }
             Some(err) => {
                 let msg = t_fmt(self.lang, "toast.save_failed", &[("err", &err)]);
                 notifications::show_toast_error(self, msg)
@@ -208,10 +219,11 @@ impl ConfigApp {
     }
     pub fn reload_active_schema(&mut self) {
         let active_id_snapshot = self.active.clone();
+        let lang = self.lang;
         let r = if let Some(s) = self.active_or_legacy_session_mut() {
-            s.reload_schema_from_disk()
+            s.reload_schema_from_disk(lang)
         } else {
-            Err(t(self.lang, "toast.no_active_session").into())
+            Err(t(lang, "toast.no_active_session").into())
         };
         match r {
             Ok(()) => {
@@ -219,7 +231,11 @@ impl ConfigApp {
                 if let Some(id) = active_id_snapshot.as_deref() {
                     self.handle_schema_reload(id);
                 }
-                notifications::show_toast(self, t(self.lang, "toast.schema_reloaded"), ToastKind::Info)
+                notifications::show_toast(
+                    self,
+                    t(self.lang, "toast.schema_reloaded"),
+                    ToastKind::Info,
+                )
             }
             Err(e) => {
                 let msg = t_fmt(self.lang, "toast.schema_reload_failed", &[("err", &e)]);

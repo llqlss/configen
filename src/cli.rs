@@ -11,6 +11,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use crate::i18n::{Lang, t, t_fmt};
 use crate::io::ConfigenFormat;
 use crate::schema::{
     ActionAlignKind, AlignKind, BoolWidget, ChoicesStyle, ConfigItem, ConfigSchema, ConfigType,
@@ -187,10 +188,29 @@ fn all_items_with_scope(
 }
 
 /// 报错/告警的定位前缀,与 [`all_items_with_scope`] 的分组信息配套.
-fn scoped_label(group: Option<&str>, key: &str, detail: &str) -> String {
+///
+/// 整个前缀是**一个** key 而不是"前缀 + detail 拼接":中文是「分组 "g" 的配置项 "k":detail」,
+/// 英文是「field "k" in group "g": detail」—— 语序不同,拼不出来.
+fn scoped_label(lang: Lang, group: Option<&str>, key: &str, detail: &str) -> String {
+    let quoted_key = format!("{key:?}");
     match group {
-        Some(g) => format!("分组 {g:?} 的配置项 {key:?}:{detail}"),
-        None => format!("配置项 {key:?}:{detail}"),
+        Some(g) => {
+            let quoted_group = format!("{g:?}");
+            t_fmt(
+                lang,
+                "lint.scoped.group",
+                &[
+                    ("group", quoted_group.as_str()),
+                    ("key", quoted_key.as_str()),
+                    ("detail", detail),
+                ],
+            )
+        }
+        None => t_fmt(
+            lang,
+            "lint.scoped.item",
+            &[("key", quoted_key.as_str()), ("detail", detail)],
+        ),
     }
 }
 
@@ -199,21 +219,22 @@ fn scoped_label(group: Option<&str>, key: &str, detail: &str) -> String {
 ///
 /// 归 warning 不归 error:值被改了而不是被丢了,与 `repaint_interval_ms` /
 /// `window` 的越界同一档.
-fn clamped_default_warning(item: &ConfigItem, group: Option<&str>) -> Option<String> {
+fn clamped_default_warning(lang: Lang, item: &ConfigItem, group: Option<&str>) -> Option<String> {
     let corrected = item.clamped_default()?;
-    Some(scoped_label(
-        group,
-        &item.key,
-        &format!(
-            "default {} 越界,运行时会 clamp 成 {corrected}",
-            item.default
-        ),
-    ))
+    let detail = t_fmt(
+        lang,
+        "lint.item.clamped_default",
+        &[
+            ("default", format!("{}", item.default).as_str()),
+            ("corrected", format!("{corrected}").as_str()),
+        ],
+    );
+    Some(scoped_label(lang, group, &item.key, &detail))
 }
 
 /// 空 label / 空命令的 action 会被 `validate_actions` 就地丢弃 —— 按钮在界面上凭空
 /// 少一个,不说的话作者只会以为是自己看漏了.
-fn dropped_actions_warning(item: &ConfigItem, group: Option<&str>) -> Option<String> {
+fn dropped_actions_warning(lang: Lang, item: &ConfigItem, group: Option<&str>) -> Option<String> {
     let before = item.actions.as_ref()?.len();
     if before == 0 {
         return None;
@@ -222,11 +243,12 @@ fn dropped_actions_warning(item: &ConfigItem, group: Option<&str>) -> Option<Str
         .map(|a| a.len())
         .unwrap_or(0);
     (after < before).then(|| {
-        scoped_label(
-            group,
-            &item.key,
-            &format!("有 {} 条 action 被丢弃(空 label / 空命令)", before - after),
-        )
+        let detail = t_fmt(
+            lang,
+            "lint.item.dropped_actions",
+            &[("n", (before - after).to_string().as_str())],
+        );
+        scoped_label(lang, group, &item.key, &detail)
     })
 }
 
@@ -236,7 +258,7 @@ fn dropped_actions_warning(item: &ConfigItem, group: Option<&str>) -> Option<Str
 ///
 /// 与 [`dropped_actions_warning`] 是同一处归一化的两半:那条管**被丢掉**的 action,
 /// 这条管**被改值**的 action.两者都源自 `validate_actions` 跑的那一次.
-fn action_timeout_warning(item: &ConfigItem, group: Option<&str>) -> Option<String> {
+fn action_timeout_warning(lang: Lang, item: &ConfigItem, group: Option<&str>) -> Option<String> {
     let out_of_range: Vec<String> = item
         .actions
         .as_ref()?
@@ -250,15 +272,16 @@ fn action_timeout_warning(item: &ConfigItem, group: Option<&str>) -> Option<Stri
     if out_of_range.is_empty() {
         return None;
     }
-    Some(scoped_label(
-        group,
-        &item.key,
-        &format!(
-            "action 的 timeout_ms 越界(合法范围 1..={MAX_POST_SAVE_TIMEOUT_MS}),\
-             会被改成默认 {DEFAULT_POST_SAVE_TIMEOUT_MS}ms —— {}",
-            out_of_range.join("; ")
-        ),
-    ))
+    let detail = t_fmt(
+        lang,
+        "lint.item.action_timeout",
+        &[
+            ("max", MAX_POST_SAVE_TIMEOUT_MS.to_string().as_str()),
+            ("default", DEFAULT_POST_SAVE_TIMEOUT_MS.to_string().as_str()),
+            ("list", out_of_range.join("; ").as_str()),
+        ],
+    );
+    Some(scoped_label(lang, group, &item.key, &detail))
 }
 
 /// 一行 = 一个字符串枚举字段.字段名直接取自 schema 的 key,好让作者能拿它去搜.
@@ -277,7 +300,7 @@ struct EnumRow<'a> {
 }
 
 /// 判定这一行要不要报;文案交给 [`unparsed_value_warning`].
-fn row_warning(row: &EnumRow<'_>) -> Option<String> {
+fn row_warning(lang: Lang, row: &EnumRow<'_>) -> Option<String> {
     let raw = row.raw?;
     let s = raw.trim();
     // 空串与「没写」同义(访问器也这么当),不该报.
@@ -288,6 +311,7 @@ fn row_warning(row: &EnumRow<'_>) -> Option<String> {
         return None;
     }
     Some(unparsed_value_warning(
+        lang,
         row.name,
         raw,
         row.legal,
@@ -303,6 +327,7 @@ fn row_warning(row: &EnumRow<'_>) -> Option<String> {
 /// 另有 `find_group_field_misuse` 报(清单由 `group_misuse_fields()` 从两个 struct
 /// 的字段集合现算).
 fn shared_style_rows<'a>(
+    lang: Lang,
     preset: Option<&'a str>,
     preset_kind: PresetKind,
     width: Option<&'a str>,
@@ -318,7 +343,7 @@ fn shared_style_rows<'a>(
             // 活不过这个返回值.写法本身由 `preset_none_spelling_is_none` 钉住.
             absent: &["none"],
             legal: preset_names,
-            fallback: "不应用任何预设",
+            fallback: t(lang, "lint.fallback.preset_none"),
         },
         EnumRow {
             name: "width",
@@ -326,7 +351,7 @@ fn shared_style_rows<'a>(
             fell_back: width_strategy == WidthStrategy::Fill,
             absent: &["fill"],
             legal: &["fill", "auto"],
-            fallback: "按 fill 处理",
+            fallback: t(lang, "lint.fallback.fill"),
         },
     ]
 }
@@ -345,11 +370,13 @@ fn shared_style_rows<'a>(
 /// `legal` 只进提示文案,**不参与判定**:这份清单漏了新值,最坏情况是提示少列一个,
 /// 绝不会把合法值报成错的.
 fn unknown_enum_value_warnings(
+    lang: Lang,
     item: &ConfigItem,
     group: Option<&str>,
     preset_names: &[&str],
 ) -> Vec<String> {
     let mut rows = shared_style_rows(
+        lang,
         item.preset.as_deref(),
         item.preset_kind(),
         item.width.as_deref(),
@@ -364,7 +391,7 @@ fn unknown_enum_value_warnings(
             fell_back: item.emphasis_kind() == Emphasis::Normal,
             absent: &["normal"],
             legal: &["normal", "strong", "weak"],
-            fallback: "按 normal 处理",
+            fallback: t(lang, "lint.fallback.normal"),
         },
         EnumRow {
             name: "align",
@@ -372,7 +399,7 @@ fn unknown_enum_value_warnings(
             fell_back: item.align_kind() == AlignKind::Left,
             absent: &["left"],
             legal: &["left", "center", "right"],
-            fallback: "按 left 处理",
+            fallback: t(lang, "lint.fallback.left"),
         },
         EnumRow {
             name: "actions_align",
@@ -380,7 +407,7 @@ fn unknown_enum_value_warnings(
             fell_back: item.actions_align_kind() == ActionAlignKind::Right,
             absent: &["right"],
             legal: &["left", "right"],
-            fallback: "按 right 处理",
+            fallback: t(lang, "lint.fallback.right"),
         },
         EnumRow {
             name: "divider_style",
@@ -388,7 +415,7 @@ fn unknown_enum_value_warnings(
             fell_back: item.divider_style_kind() == DividerStyleKind::Solid,
             absent: &["solid"],
             legal: &["solid", "dashed", "thick", "double", "dotted"],
-            fallback: "按 solid 处理",
+            fallback: t(lang, "lint.fallback.solid"),
         },
         EnumRow {
             name: "choices_style",
@@ -396,7 +423,7 @@ fn unknown_enum_value_warnings(
             fell_back: item.choices_style_kind() == ChoicesStyle::Dropdown,
             absent: &["dropdown"],
             legal: &["dropdown", "radio", "segmented"],
-            fallback: "按 dropdown 处理",
+            fallback: t(lang, "lint.fallback.dropdown"),
         },
         EnumRow {
             name: "number_widget",
@@ -404,7 +431,7 @@ fn unknown_enum_value_warnings(
             fell_back: item.number_widget_kind() == NumberWidget::Drag,
             absent: &["drag"],
             legal: &["drag", "slider", "stepper"],
-            fallback: "按 drag 处理",
+            fallback: t(lang, "lint.fallback.drag"),
         },
         EnumRow {
             name: "bool_widget",
@@ -412,7 +439,7 @@ fn unknown_enum_value_warnings(
             fell_back: item.bool_widget_kind() == BoolWidget::Checkbox,
             absent: &["checkbox"],
             legal: &["checkbox", "switch"],
-            fallback: "按 checkbox 处理",
+            fallback: t(lang, "lint.fallback.checkbox"),
         },
         EnumRow {
             name: "format",
@@ -429,7 +456,7 @@ fn unknown_enum_value_warnings(
                 "percentage",
                 "seconds",
             ],
-            fallback: "按 raw(原样)处理",
+            fallback: t(lang, "lint.fallback.raw"),
         },
         EnumRow {
             name: "path_kind",
@@ -437,18 +464,23 @@ fn unknown_enum_value_warnings(
             fell_back: item.path_kind_value() == PathKind::File,
             absent: &["file"],
             legal: &["file", "directory", "save_file"],
-            fallback: "按 file 处理",
+            fallback: t(lang, "lint.fallback.file"),
         },
     ]);
     rows.iter()
-        .filter_map(|r| row_warning(r).map(|d| scoped_label(group, &item.key, &d)))
+        .filter_map(|r| row_warning(lang, r).map(|d| scoped_label(lang, group, &item.key, &d)))
         .collect()
 }
 
 /// 分组自己也能写 `preset` / `width`,写错一样静默回退 —— 上面那张表只走配置项,
 /// 这一层要在外面补.两行都来自 [`shared_style_rows`],说法与配置项逐字一致.
-fn group_style_warnings(g: &crate::schema::ConfigGroup, preset_names: &[&str]) -> Vec<String> {
+fn group_style_warnings(
+    lang: Lang,
+    g: &crate::schema::ConfigGroup,
+    preset_names: &[&str],
+) -> Vec<String> {
     shared_style_rows(
+        lang,
         g.preset.as_deref(),
         g.preset_kind(),
         g.width.as_deref(),
@@ -456,7 +488,16 @@ fn group_style_warnings(g: &crate::schema::ConfigGroup, preset_names: &[&str]) -
         preset_names,
     )
     .iter()
-    .filter_map(|r| row_warning(r).map(|d| format!("分组 {:?}:{d}", g.key)))
+    .filter_map(|r| {
+        row_warning(lang, r).map(|d| {
+            let key = format!("{:?}", g.key);
+            t_fmt(
+                lang,
+                "lint.scoped.group_raw",
+                &[("group", key.as_str()), ("detail", d.as_str())],
+            )
+        })
+    })
     .collect()
 }
 
@@ -464,10 +505,22 @@ fn group_style_warnings(g: &crate::schema::ConfigGroup, preset_names: &[&str]) -
 /// 话,免得同一个意思被写成四种措辞(其中一种迟早会说反).
 ///
 /// 判定不在这里:调用方已经确认这串没被认下来,这里只负责说清楚.
-fn unparsed_value_warning(name: &str, raw: &str, known: &[&str], fallback: &str) -> String {
-    format!(
-        "{name} = {raw:?} 不是已知值,会{fallback};合法值: {}",
-        known.join(" / ")
+fn unparsed_value_warning(
+    lang: Lang,
+    name: &str,
+    raw: &str,
+    known: &[&str],
+    fallback: &str,
+) -> String {
+    t_fmt(
+        lang,
+        "lint.unparsed_value",
+        &[
+            ("name", name),
+            ("raw", format!("{raw:?}").as_str()),
+            ("fallback", fallback),
+            ("legal", known.join(" / ").as_str()),
+        ],
     )
 }
 
@@ -481,30 +534,46 @@ fn unparsed_value_warning(name: &str, raw: &str, known: &[&str], fallback: &str)
 ///
 /// `enabled: false` 不报:那是明确的"关掉",不是丢失.`timeout_ms` 的兜底填默认
 /// 也不报 —— 本文件的口径是只报「用户写的东西被丢掉了」.
-fn post_save_warnings(p: &PostSaveConfig) -> Vec<String> {
+fn post_save_warnings(lang: Lang, p: &PostSaveConfig) -> Vec<String> {
     if !p.enabled {
         return Vec::new();
     }
     let Some(after) = validate_post_save(Some(p.clone())) else {
-        return vec![format!(
-            "post_save 已开启但 {} 条命令全部无效(空 command),整段会被忽略",
-            p.commands.len()
+        return vec![t_fmt(
+            lang,
+            "lint.post_save.all_invalid",
+            &[("n", p.commands.len().to_string().as_str())],
         )];
     };
     let mut out = Vec::new();
     if after.commands.len() < p.commands.len() {
-        out.push(format!(
-            "post_save 有 {} 条命令被丢弃(空 command)",
-            p.commands.len() - after.commands.len()
+        out.push(t_fmt(
+            lang,
+            "lint.post_save.dropped",
+            &[(
+                "n",
+                (p.commands.len() - after.commands.len())
+                    .to_string()
+                    .as_str(),
+            )],
         ));
     }
     // Some(v) 越界才算丢:None → 默认值属于"没写的字段被填上默认值",不报.
     if let Some(v) = p.timeout_ms
         && !(1..=crate::schema::MAX_POST_SAVE_TIMEOUT_MS).contains(&v)
     {
-        out.push(format!(
-            "post_save.timeout_ms = {v} 越界,运行时会回退默认 {}",
-            crate::schema::DEFAULT_POST_SAVE_TIMEOUT_MS
+        out.push(t_fmt(
+            lang,
+            "lint.post_save.timeout_range",
+            &[
+                ("v", v.to_string().as_str()),
+                (
+                    "default",
+                    crate::schema::DEFAULT_POST_SAVE_TIMEOUT_MS
+                        .to_string()
+                        .as_str(),
+                ),
+            ],
         ));
     }
     out
@@ -517,31 +586,17 @@ pub struct LintReport {
     pub warnings: Vec<String>,
 }
 
-/// `ui.hide_show_in_finder_button` 已废弃的说明.
-///
-/// manifest 与 schema 两处**共用同一份**:这个键在两边语义相同(manifest 的顶层 `ui`
-/// 是工作区级覆盖层),各写一份文案迟早漂移成两种说法.
-const DEPRECATED_HIDE_FINDER_WARNING: &str = "ui.hide_show_in_finder_button 已废弃 —— Show in Finder 按钮已移除\
-     (路径改用「双击复制 / ⌘ 双击在文件管理器中定位」),该键不再影响任何东西";
-
-/// `ui.hide_open_button` 的废弃说明.
-///
-/// 与上面那条同款:字段本身保留(删掉的话老 schema 会撞上「未知键」那条 error),
-/// 但它控制的 File 菜单 "Open" 按钮已整条移除,任何取值都不再影响界面.
-const DEPRECATED_HIDE_OPEN_WARNING: &str = "ui.hide_open_button 已废弃 —— File 菜单的 Open 按钮已移除\
-     (output 路径改由 schema 的 output.path / --output 在启动期决定),该键不再影响任何东西";
-
 /// `--validate` 认文件类型,不认旗标:manifest 走 [`lint_manifest`],其余走 [`lint_schema`].
 ///
 /// 判据与运行时**同一份**(`looks_like_manifest`):文件里出现 `Manifest` 读而
 /// `ConfigSchema` 不读的键(`version` / `schemas` / `lock_edits`)就当 manifest.
 /// 合成一个入口是有意的 —— `--validate` 的语义是"检查这个文件",用户手里拿的是哪一份
 /// 文件他自己清楚,没必要为此再记一个旗标.
-pub fn lint_file(raw: &str, path: &Path) -> LintReport {
+pub fn lint_file(raw: &str, path: &Path, lang: Lang) -> LintReport {
     if crate::schema::looks_like_manifest(raw, crate::io::detect_format(path)) {
-        lint_manifest(raw, path)
+        lint_manifest(raw, path, lang)
     } else {
-        lint_schema(raw, path)
+        lint_schema(raw, path, lang)
     }
 }
 
@@ -556,7 +611,7 @@ pub fn lint_file(raw: &str, path: &Path) -> LintReport {
 /// 回退内置默认 schema 并弹窗",用户看得见 —— 但 `--validate` 能在他开窗口之前就说,
 /// 而且**它知道 manifest 在哪**,能把相对路径解析后的绝对路径一并打出来:相对路径按
 /// manifest 所在目录解析这件事,光看文件内容是看不出来的.
-pub fn lint_manifest(raw: &str, path: &Path) -> LintReport {
+pub fn lint_manifest(raw: &str, path: &Path, lang: Lang) -> LintReport {
     let mut report = LintReport::default();
     let format = crate::io::detect_format(path);
     let parsed: Result<Manifest, String> = match format {
@@ -566,7 +621,9 @@ pub fn lint_manifest(raw: &str, path: &Path) -> LintReport {
     let manifest = match parsed {
         Ok(m) => m,
         Err(detail) => {
-            report.errors.push(format!("解析失败:{detail}"));
+            report
+                .errors
+                .push(t_fmt(lang, "lint.parse_failed", &[("detail", &detail)]));
             return report;
         }
     };
@@ -577,27 +634,33 @@ pub fn lint_manifest(raw: &str, path: &Path) -> LintReport {
     if keys.is_empty() {
         report
             .errors
-            .push("文件里没有任何顶层键 —— 空文件不是 manifest".to_string());
+            .push(t_fmt(lang, "lint.empty_document", &[("kind", "manifest")]));
         return report;
     }
     let unknown = crate::schema::unknown_manifest_top_level_keys(raw, format);
     if !unknown.is_empty() {
+        let listed = format!("{unknown:?}");
         if unknown.len() == keys.len() {
-            report.errors.push(format!(
-                "顶层键 {unknown:?} 一个都不会被读取 —— 这看着不像 manifest\
-                 (传错文件了?还是整块拼错了?)"
+            report.errors.push(t_fmt(
+                lang,
+                "lint.top_keys_unrecognized",
+                &[("keys", &listed), ("kind", "manifest")],
             ));
             return report;
         }
-        report.errors.push(format!(
-            "顶层键 {unknown:?} 不会被读取 —— 拼错的话这一整块都不生效"
-        ));
+        report
+            .errors
+            .push(t_fmt(lang, "lint.top_keys_unknown", &[("keys", &listed)]));
     }
 
     if manifest.version != MANIFEST_VERSION {
-        report.errors.push(format!(
-            "version = {} 不是当前格式版本 {};照这样写启动时会拒绝整个 manifest,回退单 schema 模式",
-            manifest.version, MANIFEST_VERSION
+        report.errors.push(t_fmt(
+            lang,
+            "lint.manifest.version",
+            &[
+                ("found", manifest.version.to_string().as_str()),
+                ("expected", MANIFEST_VERSION.to_string().as_str()),
+            ],
         ));
     }
 
@@ -613,22 +676,23 @@ pub fn lint_manifest(raw: &str, path: &Path) -> LintReport {
     if let Some(theme) = manifest.theme.as_deref() {
         let known: Vec<&str> = THEMES.iter().map(|(name, _)| *name).collect();
         if !known.contains(&theme) {
-            report.warnings.push(format!(
-                "theme = {theme:?} 不是已知主题({})—— 认不得的值一律按浅色走,\
-                 写 \"Dark\" 这种大小写不对的等于没写,而且它会盖住所有 schema 自己的 theme",
-                known.join(" / ")
+            report.warnings.push(t_fmt(
+                lang,
+                "lint.manifest.theme_unknown",
+                &[
+                    ("theme", format!("{theme:?}").as_str()),
+                    ("known", known.join(" / ").as_str()),
+                ],
             ));
         }
     }
     if validate_repaint_interval(manifest.repaint_interval_ms) != manifest.repaint_interval_ms {
-        report.warnings.push(
-            "repaint_interval_ms 越界,运行时会禁用固定重绘 —— 而且它会盖住所有 schema \
-             自己的 repaint_interval_ms"
-                .to_string(),
-        );
+        report
+            .warnings
+            .push(t(lang, "lint.manifest.repaint_range").to_string());
     }
     if let Some(font) = manifest.font.as_ref() {
-        push_font_warnings(&mut report.warnings, "font 的 ", font);
+        push_font_warnings(&mut report.warnings, lang, font);
     }
     // 覆盖层里唯一一个非 `bool` 的字段,于是也是唯一一个"值可能写错"的.
     //
@@ -637,21 +701,28 @@ pub fn lint_manifest(raw: &str, path: &Path) -> LintReport {
     if let Some(raw_lang) = manifest.ui.as_ref().and_then(|u| u.language.as_deref())
         && crate::i18n::Lang::from_code(raw_lang).is_none()
     {
-        report.warnings.push(format!(
-            "ui.language = {raw_lang:?} 不是已知语言(认 zh / en,也认 en-US 这种带地区码的\
-             写法)—— 认不出的值一律按中文走,而且它会盖住所有 schema 自己的 ui 段"
+        report.warnings.push(t_fmt(
+            lang,
+            "lint.manifest.language_unknown",
+            &[("value", format!("{raw_lang:?}").as_str())],
         ));
     }
 
     // 废弃的 `ui` 键:manifest 顶层一样能写(它是工作区级覆盖层),同一份说明在此复用.
     // 与 `font` / `theme` 那几条不同,这条查的不是"值写错了" —— 是"这个键整个不作数了",
     // 而用户从示例里抄下来时,键和值看上去都很正常.
-    for (key, msg) in [
-        ("hide_show_in_finder_button", DEPRECATED_HIDE_FINDER_WARNING),
-        ("hide_open_button", DEPRECATED_HIDE_OPEN_WARNING),
-    ] {
+    for key in ["hide_show_in_finder_button", "hide_open_button"] {
         if crate::schema::ui_section_key_present(raw, format, key) {
-            report.warnings.push(msg.to_string());
+            report.warnings.push(
+                t(
+                    lang,
+                    match key {
+                        "hide_show_in_finder_button" => "lint.deprecated.hide_show_in_finder",
+                        _ => "lint.deprecated.hide_open",
+                    },
+                )
+                .to_string(),
+            );
         }
     }
 
@@ -662,17 +733,20 @@ pub fn lint_manifest(raw: &str, path: &Path) -> LintReport {
     // 没有"写对了但当前不该写"这一档.报 warning 的话 CI 一路绿灯,而那一项少个图标
     // 谁也不会往 manifest 上想 —— 正是 `icon` 这类键能潜伏好几年的原因.
     for (i, key) in crate::schema::unknown_manifest_entry_keys(raw, format) {
-        report.errors.push(format!(
-            "schemas[{i}].{key} 不会被读取 —— 这一项上没有这个字段"
+        report.errors.push(t_fmt(
+            lang,
+            "lint.manifest.entry_unknown_key",
+            &[("i", i.to_string().as_str()), ("key", key.as_str())],
         ));
     }
 
     let mut seen: Vec<&str> = Vec::new();
     for e in &manifest.schemas {
         if seen.contains(&e.id.as_str()) {
-            report.warnings.push(format!(
-                "schemas 里有两个 id = {:?} —— 启动时后出现的那个会被改名(id 是 session 的键,不能重)",
-                e.id
+            report.warnings.push(t_fmt(
+                lang,
+                "lint.manifest.duplicate_id",
+                &[("id", format!("{:?}", e.id).as_str())],
             ));
         }
         seen.push(&e.id);
@@ -686,10 +760,13 @@ pub fn lint_manifest(raw: &str, path: &Path) -> LintReport {
             _ => p,
         };
         if !p.is_file() {
-            report.errors.push(format!(
-                "schemas[{}].path 指不到文件:{} —— 那一项会退回内置示例 schema",
-                e.id,
-                p.display()
+            report.errors.push(t_fmt(
+                lang,
+                "lint.manifest.path_missing",
+                &[
+                    ("id", e.id.as_str()),
+                    ("path", p.display().to_string().as_str()),
+                ],
             ));
         }
     }
@@ -713,7 +790,7 @@ pub fn lint_manifest(raw: &str, path: &Path) -> LintReport {
 ///
 /// 开头那道「这文件到底是不是 schema」的闸门是后加的,理由见那里:解析成功 ≠ 看懂了,
 /// 而下面每一条检查都只在**看懂了**的前提下才有意义.
-pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
+pub fn lint_schema(raw: &str, path: &Path, lang: Lang) -> LintReport {
     let mut report = LintReport::default();
 
     let format = crate::io::detect_format(path);
@@ -724,7 +801,11 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
     let schema = match parsed {
         Ok(s) => s,
         Err(detail) => {
-            report.errors.push(format!("解析失败:{detail}"));
+            report.errors.push(t_fmt(
+                lang,
+                "lint.parse_failed",
+                &[("detail", detail.as_str())],
+            ));
             return report;
         }
     };
@@ -742,41 +823,51 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
     // 它会落到下面「顶层键一个都不会被读取」那条错误上,那句话对这种情况同样成立.
     let keys = crate::schema::top_level_keys(raw, format);
     if keys.is_empty() {
-        report
-            .errors
-            .push("文件里没有任何顶层键 —— 空文件不是 schema".to_string());
+        report.errors.push(t_fmt(
+            lang,
+            "lint.empty_document",
+            &[("kind", "Configen schema")],
+        ));
         return report;
     }
 
     let unknown_keys = crate::schema::unknown_top_level_keys(raw, format);
     if !unknown_keys.is_empty() {
+        let listed = format!("{unknown_keys:?}");
         if unknown_keys.len() == keys.len() {
-            report.errors.push(format!(
-                "顶层键 {unknown_keys:?} 一个都不会被读取 —— 这看着不像 Configen schema\
-                 (传错文件了?还是整块拼错了?)"
+            report.errors.push(t_fmt(
+                lang,
+                "lint.top_keys_unrecognized",
+                &[("keys", listed.as_str()), ("kind", "Configen schema")],
             ));
             return report;
         }
-        report.errors.push(format!(
-            "顶层键 {unknown_keys:?} 不会被读取 —— 拼错的话这一整块都不生效"
+        report.errors.push(t_fmt(
+            lang,
+            "lint.top_keys_unknown",
+            &[("keys", listed.as_str())],
         ));
     }
 
     // 配置项 / 分组自己的键名(比顶层更常拼错:字段多,而且要写好几遍).
     // 报 error —— 认不得的键被丢掉,那一项少的东西界面上一声不吭,只有退出码能说话.
     for (at, key) in crate::schema::unknown_item_and_group_keys(raw, format) {
-        report
-            .errors
-            .push(format!("{at}.{key} 不会被读取 —— 没有这个字段名"));
+        report.errors.push(t_fmt(
+            lang,
+            "lint.unknown_field_dotted",
+            &[("at", at.as_str()), ("key", key.as_str())],
+        ));
     }
 
     // `[font]` / `[window]` 这些**表段内部**的键名.与上一条同一类问题,只是坐标
     // 不同 —— 此前这里是个明确的缺口(见 `unknown_top_level_keys` 的文档),
     // 实测 `[font]` 里写 `faimly = "X"` 拿到的还是 `OK` + 退出码 0.
     for (at, key) in crate::schema::unknown_section_keys(raw, format) {
-        report
-            .errors
-            .push(format!("{at} 里的 {key} 不会被读取 —— 没有这个字段名"));
+        report.errors.push(t_fmt(
+            lang,
+            "lint.unknown_field_in_section",
+            &[("at", at.as_str()), ("key", key.as_str())],
+        ));
     }
 
     // 逐项检查统一走这一条循环.**不要再写第二个只跑 `schema.configs` 的循环** ——
@@ -790,25 +881,28 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
         if let Err(e) = validate_item(item) {
             report
                 .errors
-                .push(scoped_label(group, &item.key, &e.to_string()));
+                .push(scoped_label(lang, group, &item.key, &e.to_string()));
         }
-        if let Some(w) = clamped_default_warning(item, group) {
+        if let Some(w) = clamped_default_warning(lang, item, group) {
             report.warnings.push(w);
         }
-        if let Some(w) = dropped_actions_warning(item, group) {
+        if let Some(w) = dropped_actions_warning(lang, item, group) {
             report.warnings.push(w);
         }
-        if let Some(w) = action_timeout_warning(item, group) {
+        if let Some(w) = action_timeout_warning(lang, item, group) {
             report.warnings.push(w);
         }
-        report
-            .warnings
-            .extend(unknown_enum_value_warnings(item, group, &preset_names));
+        report.warnings.extend(unknown_enum_value_warnings(
+            lang,
+            item,
+            group,
+            &preset_names,
+        ));
     }
     for g in schema.groups.iter().flatten() {
         report
             .warnings
-            .extend(group_style_warnings(g, &preset_names));
+            .extend(group_style_warnings(lang, g, &preset_names));
     }
     if let Some(groups) = &schema.groups {
         // 分组 key 重复.运行时会把它改名成 `key-2` 保住内容(见
@@ -823,9 +917,10 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
             }
         }
         if !dup.is_empty() {
-            report.errors.push(format!(
-                "分组 key 重复:{} —— 运行时会把后出现的改名为 key-2,与文件不再一致",
-                dup.join(", ")
+            report.errors.push(t_fmt(
+                lang,
+                "lint.duplicate_group_key",
+                &[("keys", dup.join(", ").as_str())],
             ));
         }
     }
@@ -838,7 +933,11 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
     //   2) 有 groups 时再按「顶层 group==None 优先、按 key 去重」收集一遍 —— 捕捉
     //      group.items 与顶层之间的路径冲突.
     if let Err(e) = validate_config_paths(&schema.configs) {
-        report.errors.push(format!("配置路径冲突:{e}"));
+        report.errors.push(t_fmt(
+            lang,
+            "lint.path_conflict",
+            &[("detail", e.to_string().as_str())],
+        ));
     }
     if let Some(groups) = &schema.groups {
         let mut seen: HashSet<&str> = HashSet::new();
@@ -857,7 +956,11 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
         }
         if let Err(e) = validate_config_paths(&all) {
             // 可能与上一步报的是同一个冲突,去重一次.
-            let msg = format!("配置路径冲突:{e}");
+            let msg = t_fmt(
+                lang,
+                "lint.path_conflict",
+                &[("detail", e.to_string().as_str())],
+            );
             if !report.errors.contains(&msg) {
                 report.errors.push(msg);
             }
@@ -878,7 +981,7 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
     if schema.output.is_some() && normalized_output.is_none() {
         report
             .errors
-            .push("output.path 为空,整段 output 配置会被忽略".to_string());
+            .push(t(lang, "lint.output.empty_path").to_string());
     }
 
     // auto_save_interval_ms 越界 → 被**重置为默认**(不是夹到上限,走的是
@@ -890,9 +993,14 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
             .and_then(|o| o.auto_save_interval_ms)
         && raw != after
     {
-        report.warnings.push(format!(
-            "output.auto_save_interval_ms = {raw} 越界(合法范围 1..={MAX_AUTO_SAVE_INTERVAL_MS}),\
-             会被改成默认 {after}ms"
+        report.warnings.push(t_fmt(
+            lang,
+            "lint.output.autosave_range",
+            &[
+                ("raw", raw.to_string().as_str()),
+                ("max", MAX_AUTO_SAVE_INTERVAL_MS.to_string().as_str()),
+                ("default", after.to_string().as_str()),
+            ],
         ));
     }
 
@@ -900,7 +1008,7 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
     if validate_repaint_interval(schema.repaint_interval_ms) != schema.repaint_interval_ms {
         report
             .warnings
-            .push("repaint_interval_ms 越界,运行时会禁用固定重绘".to_string());
+            .push(t(lang, "lint.schema.repaint_range").to_string());
     }
 
     // schema 顶层那两个字符串枚举.字段本身是 `Option<String>`(原文还在),所以直接查;
@@ -914,10 +1022,11 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
         if !raw.trim().is_empty() && !THEMES.iter().any(|(name, _)| name == &raw) {
             let known: Vec<&str> = THEMES.iter().map(|(name, _)| *name).collect();
             report.warnings.push(unparsed_value_warning(
+                lang,
                 "theme",
                 raw,
                 &known,
-                "按浅色主题显示(主题名逐字符比较,大小写不符也算未知)",
+                t(lang, "lint.fallback.theme_light"),
             ));
         }
     }
@@ -930,10 +1039,11 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
             && schema.spacing_scale_kind() == SpacingScale::Md
         {
             report.warnings.push(unparsed_value_warning(
+                lang,
                 "spacing_scale",
                 raw,
                 &["xs", "sm", "md", "lg", "xl"],
-                "按默认间距 md 处理",
+                t(lang, "lint.fallback.spacing_md"),
             ));
         }
     }
@@ -949,7 +1059,8 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
         let xy_half = w.position.is_none() && (w.x.is_some() != w.y.is_some());
         // 逐字段点名**变了哪些**以及改成了什么 —— 笼统一句「有越界值」在 window 有
         // 8 个字段时等于没说:作者知道有东西被改了,但不知道是哪个.
-        let show = |v: Option<f32>| v.map_or_else(|| "未设置".to_string(), |f| f.to_string());
+        let unset = t(lang, "lint.window.unset");
+        let show = |v: Option<f32>| v.map_or_else(|| unset.to_string(), |f| f.to_string());
         let mut fixed: Vec<String> = Vec::new();
         for (name, from, to) in [
             ("width", w.width, v.width),
@@ -971,23 +1082,24 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
             }
         }
         if !fixed.is_empty() {
-            report.warnings.push(format!(
-                "window 有越界值,运行时会回退默认 —— {}",
-                fixed.join("; ")
+            report.warnings.push(t_fmt(
+                lang,
+                "lint.window.out_of_range",
+                &[("list", fixed.join("; ").as_str())],
             ));
         }
         // 同时给了 position 和 x / y:按文档以 position 为准,**x / y 会被丢掉** ——
         // 这属于「用户写的东西不作数」,得说一声.
         if xy_ignored {
-            report.warnings.push(
-                "window 同时给了 position 和 x/y —— 以 position 为准,x/y 会被忽略".to_string(),
-            );
+            report
+                .warnings
+                .push(t(lang, "lint.window.xy_ignored").to_string());
         }
         // 只给了一个坐标:坐标模式要求成对(缺的那一半推不出来),位置会回退 center.
         if xy_half {
-            report.warnings.push(
-                "window 的 x / y 要成对给 —— 只给一个会被整个忽略,位置回退 center".to_string(),
-            );
+            report
+                .warnings
+                .push(t(lang, "lint.window.xy_half").to_string());
         }
     }
 
@@ -998,21 +1110,22 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
             .map(|b| b.0.len())
             .unwrap_or(0);
         if after < book.0.len() {
-            report.warnings.push(format!(
-                "actions 表里有 {} 条被丢弃(空 label / 空命令)",
-                book.0.len() - after
+            report.warnings.push(t_fmt(
+                lang,
+                "lint.actions.dropped",
+                &[("n", (book.0.len() - after).to_string().as_str())],
             ));
         }
     }
     // 逐项 action 丢弃的检查已并入上面的 `all_items_with_scope` 循环 —— 原先这里
     // 另有一个只跑 `schema.configs` 的循环,分组里被丢掉的 action 因此永远不报.
     if let Some(p) = &schema.post_save {
-        report.warnings.extend(post_save_warnings(p));
+        report.warnings.extend(post_save_warnings(lang, p));
     }
     if let Some(o) = &schema.output
-        && let Some(msg) = crate::schema::output_format_path_warning(o)
+        && let Some(mismatch) = crate::schema::output_format_path_warning(o)
     {
-        report.warnings.push(msg);
+        report.warnings.push(mismatch.render(lang));
     }
 
     // `ui.hide_show_in_finder_button` / `ui.hide_open_button` 已废弃:它们控制的那个
@@ -1020,12 +1133,18 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
     // 整条移除).字段本身保留(删掉的话老 schema 会撞上未知键那条 error),但任何取值
     // 都不再影响界面 —— 而"写了一个不生效的键"正是这个 lint 存在的理由,所以这里必须
     // 说话,不能让它静默失效.
-    for (key, msg) in [
-        ("hide_show_in_finder_button", DEPRECATED_HIDE_FINDER_WARNING),
-        ("hide_open_button", DEPRECATED_HIDE_OPEN_WARNING),
-    ] {
+    for key in ["hide_show_in_finder_button", "hide_open_button"] {
         if crate::schema::ui_section_key_present(raw, format, key) {
-            report.warnings.push(msg.to_string());
+            report.warnings.push(
+                t(
+                    lang,
+                    match key {
+                        "hide_show_in_finder_button" => "lint.deprecated.hide_show_in_finder",
+                        _ => "lint.deprecated.hide_open",
+                    },
+                )
+                .to_string(),
+            );
         }
     }
 
@@ -1038,21 +1157,22 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
     // 字段保留在 `UiConfig` 里只是为了不让老文件撞上"未知键"那条 error —— 而
     // "写了一个不生效的键"正是这个 lint 存在的理由,所以这里必须说话.
     if crate::schema::ui_section_key_present(raw, format, "language") {
-        report.warnings.push(
-            "ui.language 在 schema 里不生效 —— 界面语言只在 manifest 的 [ui] 段设置\
-             (菜单栏是全局的,跟着某个 schema 换语言会让它随 tab 跳)"
-                .to_string(),
-        );
+        report
+            .warnings
+            .push(t(lang, "lint.ui_language_in_schema").to_string());
     }
 
     // group 顶层误用 item 专属字段:serde 会静默忽略这些字段,作者写完以为生效,
     // 实际完全没有作用.运行时只打 info! 日志,这里报给作者.
     let fmt = crate::io::detect_format(path);
     for m in crate::schema::find_group_field_misuse(raw, fmt) {
-        report.warnings.push(format!(
-            "分组 {:?} 顶层用了只对字段生效的 {} —— 对 group 无效,请移到 items[] 内",
-            m.group_key,
-            m.fields.join(", ")
+        report.warnings.push(t_fmt(
+            lang,
+            "lint.group_field_misuse",
+            &[
+                ("group", format!("{:?}", m.group_key).as_str()),
+                ("field", m.fields.join(", ").as_str()),
+            ],
         ));
     }
 
@@ -1064,27 +1184,34 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
     // 正好相反.所以按 schema 里 x / y 的实际写法分三种说法.
     if let Some(bad) = crate::schema::find_unknown_window_position(raw, fmt) {
         let tail = match schema.window.as_ref() {
-            Some(w) if w.x.is_some() && w.y.is_some() => {
-                "位置会改用你写的 x / y 坐标,position 反而是被忽略的那个"
-            }
-            Some(w) if w.x.is_some() || w.y.is_some() => {
-                "x / y 只给了一个(坐标要成对),位置会回退 center"
-            }
-            _ => "位置会回退 center",
+            Some(w) if w.x.is_some() && w.y.is_some() => "lint.window.pos_tail_xy_both",
+            Some(w) if w.x.is_some() || w.y.is_some() => "lint.window.pos_tail_xy_half",
+            _ => "lint.window.pos_tail_center",
         };
-        report.warnings.push(format!(
-            "window.position = {bad:?} 不是已知值,这一句会被忽略 —— {tail}.合法值: {}",
-            crate::schema::WindowPositionPreset::ALL.join(" / ")
+        report.warnings.push(t_fmt(
+            lang,
+            "lint.window.pos_unknown",
+            &[
+                ("value", format!("{bad:?}").as_str()),
+                ("tail", t(lang, tail)),
+                (
+                    "legal",
+                    crate::schema::WindowPositionPreset::ALL
+                        .join(" / ")
+                        .as_str(),
+                ),
+            ],
         ));
     }
     // 同样是 raw 扫描(`ReloadPolicy` 的 `Deserialize` 会把原文吃掉).宽容照旧 ——
     // 这条只让作者知道"你写的那个串我没认",不回退成硬错误.
     if let Some(bad) = crate::schema::find_unknown_reload_policy(raw, fmt) {
         report.warnings.push(unparsed_value_warning(
+            lang,
             "output.reload_policy",
             &bad,
             ReloadPolicy::NAMES,
-            "按 none 处理(不监听 output 文件被外部修改)",
+            t(lang, "lint.fallback.reload_none"),
         ));
     }
 
@@ -1095,10 +1222,14 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
         for (is_set, field, owners) in TYPE_GATED_FIELDS {
             if is_set(item) && !owners.contains(&item.r#type) {
                 let names: Vec<&str> = owners.iter().map(|t| type_name(*t)).collect();
-                report.warnings.push(format!(
-                    "配置项 {:?} 写了 {field},但它只对 type: \"{}\" 生效 —— 会被忽略",
-                    item.key,
-                    names.join("\" / \"")
+                report.warnings.push(t_fmt(
+                    lang,
+                    "lint.type_gated_field",
+                    &[
+                        ("key", format!("{:?}", item.key).as_str()),
+                        ("field", field),
+                        ("types", names.join("\" / \"").as_str()),
+                    ],
                 ));
             }
         }
@@ -1113,25 +1244,28 @@ pub fn lint_schema(raw: &str, path: &Path) -> LintReport {
         if item.path_filter.is_some()
             && item.path_kind_value() == crate::schema::PathKind::Directory
         {
-            report.warnings.push(format!(
-                "配置项 {:?} 是目录选择器,path_filter 不生效",
-                item.key
+            report.warnings.push(t_fmt(
+                lang,
+                "lint.path_filter_on_directory",
+                &[("key", format!("{:?}", item.key).as_str())],
             ));
         }
     }
 
     // 颜色:解析不了 / 在另一个主题下与面板糊在一起.
-    report.warnings.extend(color_warnings(&schema));
+    report.warnings.extend(color_warnings(lang, &schema));
 
     // 条件表达式指向了不存在的 key —— 那条子句永远不成立,而界面上什么都看不出来.
-    report.warnings.extend(show_when_target_warnings(&schema));
+    report
+        .warnings
+        .extend(show_when_target_warnings(lang, &schema));
 
     // 全部检查都跑完了,最后统一给告警里的 `配置项 "foo"` / `分组 "foo"` 补上行号.
     // **放在出口而不是逐个检查点**是刻意的:检查点有几十处,给每处都传一遍行号既要
     // 改几十个签名,以后新加的检查也一定会忘.在出口改写,新的检查自动带上.
-    annotate_with_lines(&mut report, &item_lines(raw, format));
+    annotate_with_lines(&mut report, &item_lines(raw, format), lang);
     // 补完行号才排得了序 —— 顺序取自刚写进去的那个 N.
-    sort_by_line(&mut report);
+    sort_by_line(&mut report, lang);
 
     report
 }
@@ -1216,16 +1350,22 @@ fn item_lines(raw: &str, format: ConfigenFormat) -> HashMap<String, usize> {
 ///
 /// 只认真实存在的表项名,查不到就原样留着:一条挂着**不存在**的行号的告警比没有行号
 /// 更糟 —— 作者会照着它翻到一行无关的内容,然后开始怀疑校验器.
-fn annotate_with_lines(report: &mut LintReport, lines: &HashMap<String, usize>) {
+fn annotate_with_lines(report: &mut LintReport, lines: &HashMap<String, usize>, lang: Lang) {
     if lines.is_empty() {
         return;
     }
+    // 前缀与后缀都随语言走.这里**必须**与 `lint.where.item` / `lint.where.group` 的
+    // 开头一致 —— 认不出来就整条消息原样留下,行号不出现(而不是错上加错).
+    let item_prefix = t_fmt(lang, "lint.where.item", &[("name", "\"")]);
+    let group_prefix = t_fmt(lang, "lint.where.group", &[("name", "\"")]);
+    let item_prefix = item_prefix.as_str();
+    let group_prefix = group_prefix.as_str();
     let fix = |msg: &str| -> String {
         let mut out = String::with_capacity(msg.len() + 16);
         let mut rest = msg;
-        while let Some((at, prefix)) = ["配置项 \"", "分组 \""]
-            .iter()
-            .filter_map(|p| rest.find(p).map(|i| (i, *p)))
+        while let Some((at, prefix)) = [item_prefix, group_prefix]
+            .into_iter()
+            .filter_map(|p| rest.find(p).map(|i| (i, p)))
             .min_by_key(|(i, _)| *i)
         {
             out.push_str(&rest[..at + prefix.len()]);
@@ -1238,7 +1378,11 @@ fn annotate_with_lines(report: &mut LintReport, lines: &HashMap<String, usize>) 
             // `配置项 "beta"(第 12 行) 的 color`,不是 `配置项 "beta(第 12 行)"`.
             out.push_str(&after[..=end]);
             if let Some(n) = lines.get(&after[..end]) {
-                out.push_str(&format!("(第 {n} 行)"));
+                out.push_str(&t_fmt(
+                    lang,
+                    "lint.line_suffix",
+                    &[("n", n.to_string().as_str())],
+                ));
             }
             rest = &after[end + 1..];
         }
@@ -1250,12 +1394,16 @@ fn annotate_with_lines(report: &mut LintReport, lines: &HashMap<String, usize>) 
     }
 }
 
-/// 一条消息里那个 `(第 N 行)` 的 N.
-fn line_of(msg: &str) -> Option<usize> {
-    let at = msg.find("(第 ")?;
-    let rest = &msg[at + "(第 ".len()..];
-    let end = rest.find(' ')?;
-    rest[..end].parse().ok()
+/// 一条消息里那个行号标记的 N.
+fn line_of(msg: &str, lang: Lang) -> Option<usize> {
+    // 标记从表里那句**按 `{n}` 拆开**得到,而不是照抄一份 "(第 " —— 抄一份就等于
+    // 两处各写一遍,改文案时必然漂移成"写出去的和认不出的不是同一个".
+    let pattern = t(lang, "lint.line_suffix");
+    let (open, close) = pattern.split_once("{n}")?;
+    let at = msg.find(open)?;
+    let after = &msg[at + open.len()..];
+    let end = after.find(close)?;
+    after[..end].trim().parse().ok()
 }
 
 /// 把带行号的告警按行号排好 —— 作者从上往下顺着文件改一遍就完事了.
@@ -1266,8 +1414,8 @@ fn line_of(msg: &str) -> Option<usize> {
 /// 没有行号的(JSON / 顶层键 / `show_when` 指向虚拟 key 的)一律排**最后**并保持
 /// 它们原本的相对顺序 —— 那些说不清在哪,插进中间只会打乱阅读.用的是稳定排序,
 /// 同类之间不乱.
-fn sort_by_line(report: &mut LintReport) {
-    let key = |m: &String| line_of(m).unwrap_or(usize::MAX);
+fn sort_by_line(report: &mut LintReport, lang: Lang) {
+    let key = |m: &String| line_of(m, lang).unwrap_or(usize::MAX);
     report.errors.sort_by_key(key);
     report.warnings.sort_by_key(key);
 }
@@ -1322,8 +1470,8 @@ pub fn color_field_names() -> Vec<&'static str> {
 /// 用户一个全局深色主题就能让它整片看不见.
 fn theme_panels() -> [(&'static str, egui::Color32); 2] {
     [
-        ("浅色", egui::Visuals::light().panel_fill),
-        ("深色", egui::Visuals::dark().panel_fill),
+        ("lint.theme.light", egui::Visuals::light().panel_fill),
+        ("lint.theme.dark", egui::Visuals::dark().panel_fill),
     ]
 }
 
@@ -1338,9 +1486,21 @@ fn hex_of(c: egui::Color32) -> String {
 /// 于是同一个错写在这两处的后果差得很远:写进 schema 只毁那一份,写进 manifest
 /// 毁全部.两侧各查各的,迟早会漏掉一侧 —— `theme` / `repaint_interval_ms` 就是这么
 /// 漏的(`lint_manifest` 里那两条注释),`font` 是同一批的第三个,当时没跟上.
-fn push_font_warnings(out: &mut Vec<String>, where_: &str, font: &crate::schema::FontConfig) {
+fn push_font_warnings(out: &mut Vec<String>, lang: Lang, font: &crate::schema::FontConfig) {
+    // 两侧说的是同一句 `font 的 xxx` —— 不带作用域前缀.加前缀反而要读者先知道
+    // "manifest 的 font" 和 "schema 的 font" 有什么区别,而结论(会被忽略 / 会盖住
+    // 全部)在具体那句文案里已经说清了.
+    let where_ = t(lang, "lint.where.font");
     if let Some(raw) = font.default_color.as_deref() {
-        push_color_warnings(out, where_, "default_color", raw, true, TextBase::Panel);
+        push_color_warnings(
+            out,
+            lang,
+            where_,
+            "default_color",
+            raw,
+            true,
+            TextBase::Panel,
+        );
     }
 
     // `font.path` 指不到文件时 `fonts::load_user_font` 只打一行 `info!` 就回落 ——
@@ -1352,11 +1512,13 @@ fn push_font_warnings(out: &mut Vec<String>, where_: &str, font: &crate::schema:
     if let Some(p) = font.path.as_deref() {
         let expanded = crate::schema::expand_tilde(p);
         if expanded.is_absolute() && !expanded.is_file() {
-            out.push(format!(
-                "{where_}path = {:?} 指不到文件 —— 字体回落到 family 或 CJK,界面上不会有\
-                 任何提示(相对路径不做这项检查:它按启动时的目录解析,--validate 的目录\
-                 未必一致)",
-                p.display().to_string()
+            out.push(t_fmt(
+                lang,
+                "lint.font.path_missing",
+                &[
+                    ("where", where_),
+                    ("path", format!("{:?}", p.display().to_string()).as_str()),
+                ],
             ));
         }
     }
@@ -1386,6 +1548,7 @@ enum TextBase {
 /// `on` 见 [`TextBase`].
 fn push_color_warnings(
     out: &mut Vec<String>,
+    lang: Lang,
     where_: &str,
     field: &str,
     raw_value: &str,
@@ -1393,51 +1556,65 @@ fn push_color_warnings(
     on: TextBase,
 ) {
     let Some(rgba) = crate::schema::parse_color_rgba(raw_value) else {
-        out.push(format!(
-            "{where_}{field} = {raw_value:?} 不是合法颜色 —— 会被忽略,按缺省处理"
+        out.push(t_fmt(
+            lang,
+            "lint.color.unparsed",
+            &[
+                ("where", where_),
+                ("field", field),
+                ("value", format!("{raw_value:?}").as_str()),
+            ],
         ));
         return;
     };
     let c = egui::Color32::from_rgb(rgba[0], rgba[1], rgba[2]);
+    let quoted = format!("{raw_value:?}");
+    // 值是 `String` 而不是 `&str`:好几个是现场 `format!` 出来的,而 `t_fmt` 要的是
+    // 引用切片 —— 借用它们就得先有个地方存.末尾统一转一次引用视图.
+    let mut args: Vec<(&str, String)> = vec![
+        ("where", where_.to_string()),
+        ("field", field.to_string()),
+        ("value", quoted),
+        ("min", format!("{MIN_TEXT_CONTRAST:.1}")),
+    ];
+    let render = |lang: Lang, key: &'static str, args: &[(&str, String)]| {
+        let refs: Vec<(&str, &str)> = args.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        t_fmt(lang, key, &refs)
+    };
 
     // 有自定义底色时只跟它比一次,不分主题 —— 那是个具体颜色,与系统深浅色无关.
     // 装饰字段(`as_text = false`)不走这条:`background` 是不是跟面板同色,仍然是
     // 相对面板才说得清.
     if as_text
-        && let Some((at, bg)) = match on {
-            TextBase::Field(bg) => Some((format!("在它自己的 background {}", hex_of(bg)), bg)),
-            TextBase::Preset(name, bg) => {
-                Some((format!("在 preset {name:?} 自带的背景 {}", hex_of(bg)), bg))
-            }
+        && let Some((key, preset, bg)) = match on {
+            TextBase::Field(bg) => Some(("lint.color.invisible_on_own_bg", "", bg)),
+            TextBase::Preset(name, bg) => Some(("lint.color.invisible_on_preset_bg", name, bg)),
             TextBase::Panel => None,
         }
     {
         let ratio = contrast_ratio(c, bg);
         if ratio < MIN_TEXT_CONTRAST {
-            out.push(format!(
-                "{where_}{field} = {raw_value:?} {at} 上几乎看不见 —— \
-                 对比度只有 {ratio:.1}:1(下限 {MIN_TEXT_CONTRAST:.1})"
-            ));
+            args.push(("preset", preset.to_string()));
+            args.push(("bg", hex_of(bg)));
+            args.push(("ratio", format!("{ratio:.1}")));
+            out.push(render(lang, key, &args));
         }
         return;
     }
 
-    for (theme, panel) in theme_panels() {
+    for (theme_key, panel) in theme_panels() {
         let ratio = contrast_ratio(c, panel);
         if as_text {
             if ratio < MIN_TEXT_CONTRAST {
-                out.push(format!(
-                    "{where_}{field} = {raw_value:?} 在{theme}主题下几乎看不见 —— \
-                     与面板底色 {} 的对比度只有 {ratio:.1}:1(下限 {MIN_TEXT_CONTRAST:.1})",
-                    hex_of(panel)
-                ));
+                args.push(("theme", t(lang, theme_key).to_string()));
+                args.push(("bg", hex_of(panel)));
+                args.push(("ratio", format!("{ratio:.1}")));
+                out.push(render(lang, "lint.color.invisible_on_theme", &args));
             }
         } else if ratio <= 1.0 {
-            out.push(format!(
-                "{where_}{field} = {raw_value:?} 和{theme}主题的面板底色 {} 一模一样 —— \
-                 这个颜色不会显示出来",
-                hex_of(panel)
-            ));
+            args.push(("theme", t(lang, theme_key).to_string()));
+            args.push(("bg", hex_of(panel)));
+            out.push(render(lang, "lint.color.same_as_panel", &args));
         }
     }
 }
@@ -1490,6 +1667,7 @@ fn item_action_colors(action: &crate::schema::ItemAction) -> [(&'static str, Opt
 /// 半透明的底不参与:它最终是什么颜色取决于叠在什么上,不该拿它的 RGB 当底.
 fn push_same_color_warning(
     out: &mut Vec<String>,
+    lang: Lang,
     where_: &str,
     text_field: &str,
     text_raw: &str,
@@ -1504,28 +1682,39 @@ fn push_same_color_warning(
         return;
     };
     if b[3] == 255 && t[..3] == b[..3] {
-        out.push(format!(
-            "{where_}{text_field} = {text_raw:?} 与它自己的 {bg_field} = {bg_raw:?} 完全同色 —— \
-             这段文字不会显示出来"
+        out.push(t_fmt(
+            lang,
+            "lint.color.same_as_own_bg",
+            &[
+                ("where", where_),
+                ("text_field", text_field),
+                ("text_value", format!("{text_raw:?}").as_str()),
+                ("bg_field", bg_field),
+                ("bg_value", format!("{bg_raw:?}").as_str()),
+            ],
         ));
     }
 }
 
 /// 颜色相关的全部告警.
-fn color_warnings(schema: &crate::schema::ConfigSchema) -> Vec<String> {
+fn color_warnings(lang: Lang, schema: &crate::schema::ConfigSchema) -> Vec<String> {
     let mut out = Vec::new();
 
     if let Some(font) = schema.font.as_ref() {
-        push_font_warnings(&mut out, "font 的 ", font);
+        push_font_warnings(&mut out, lang, font);
     }
 
     // DSL 写法:名字取 **map key** 而不是 `spec.name` —— 后者由 `validate_action_book`
     // 在启动时回填,校验阶段还是空的,写进告警里就是 `action "" 的`.
     for (name, spec) in schema.actions.iter().flat_map(|b| b.0.iter()) {
-        let where_ = format!("action {name:?} 的 ");
+        let where_ = t_fmt(
+            lang,
+            "lint.where.action",
+            &[("name", format!("{name:?}").as_str())],
+        );
         for (field, raw) in action_spec_colors(spec) {
             if let Some(raw) = raw {
-                push_color_warnings(&mut out, &where_, field, raw, false, TextBase::Panel);
+                push_color_warnings(&mut out, lang, &where_, field, raw, false, TextBase::Panel);
             }
         }
         // 按钮上的字画在按钮自己的底上;`blocking` 遮罩层上的字画在它自己的底上.
@@ -1534,13 +1723,14 @@ fn color_warnings(schema: &crate::schema::ConfigSchema) -> Vec<String> {
             spec.button.color.as_deref(),
             spec.button.background.as_deref(),
         ) {
-            push_same_color_warning(&mut out, &where_, "color", fg, "background", bg);
+            push_same_color_warning(&mut out, lang, &where_, "color", fg, "background", bg);
         }
         if let Some(b) = spec.blocking.as_ref()
             && let (Some(fg), Some(bg)) = (b.color.as_deref(), b.background.as_deref())
         {
             push_same_color_warning(
                 &mut out,
+                lang,
                 &where_,
                 "blocking.color",
                 fg,
@@ -1551,7 +1741,11 @@ fn color_warnings(schema: &crate::schema::ConfigSchema) -> Vec<String> {
     }
 
     for item in schema.all_items() {
-        let where_ = format!("配置项 {:?} 的 ", item.key);
+        let where_ = t_fmt(
+            lang,
+            "lint.where.item",
+            &[("name", format!("{:?}", item.key).as_str())],
+        );
         // 这个字段上的文字(label / description / prefix / suffix)**画在它自己的
         // `background` 上**,不是面板上 —— 见 `push_color_warnings` 的 `on`.
         //
@@ -1580,19 +1774,26 @@ fn color_warnings(schema: &crate::schema::ConfigSchema) -> Vec<String> {
         };
         for (get, name, as_text) in COLOR_FIELDS {
             if let Some(raw) = get(item) {
-                push_color_warnings(&mut out, &where_, name, raw, *as_text, on);
+                push_color_warnings(&mut out, lang, &where_, name, raw, *as_text, on);
             }
         }
         // 旧写法:字段上挂的 `actions`.与上面那本注册表是**两个来源**,各查各的.
         for action in item.actions.as_deref().unwrap_or_default() {
-            let btn = format!("{where_}按钮 {:?} 的 ", action.label);
+            let btn = t_fmt(
+                lang,
+                "lint.where.item_button",
+                &[
+                    ("where", where_.as_str()),
+                    ("name", format!("{:?}", action.label).as_str()),
+                ],
+            );
             for (field, raw) in item_action_colors(action) {
                 if let Some(raw) = raw {
-                    push_color_warnings(&mut out, &btn, field, raw, false, TextBase::Panel);
+                    push_color_warnings(&mut out, lang, &btn, field, raw, false, TextBase::Panel);
                 }
             }
             if let (Some(fg), Some(bg)) = (action.color.as_deref(), action.background.as_deref()) {
-                push_same_color_warning(&mut out, &btn, "color", fg, "background", bg);
+                push_same_color_warning(&mut out, lang, &btn, "color", fg, "background", bg);
             }
         }
     }
@@ -1608,14 +1809,18 @@ fn color_warnings(schema: &crate::schema::ConfigSchema) -> Vec<String> {
     // 一模一样"时才提一句.组里没有标题色字段,所以底就是面板,不存在 item 那边
     // 「字段 background > preset 背景 > 面板」的三级查找.
     for group in schema.groups.iter().flatten() {
-        let where_ = format!("分组 {:?} 的 ", group.key);
+        let where_ = t_fmt(
+            lang,
+            "lint.where.group",
+            &[("name", format!("{:?}", group.key).as_str())],
+        );
         for (raw, field) in [
             (group.background.as_deref(), "background"),
             (group.border_color.as_deref(), "border_color"),
             (group.accent.as_deref(), "accent"),
         ] {
             if let Some(raw) = raw {
-                push_color_warnings(&mut out, &where_, field, raw, false, TextBase::Panel);
+                push_color_warnings(&mut out, lang, &where_, field, raw, false, TextBase::Panel);
             }
         }
     }
@@ -1642,6 +1847,7 @@ fn show_when_keys<'a>(spec: &'a crate::schema::ShowWhenSpec, out: &mut Vec<&'a s
 /// 合成一句"条件不生效"读者体会不到严重程度.
 fn check_show_when_targets(
     out: &mut Vec<String>,
+    lang: Lang,
     known: &HashSet<&str>,
     where_: &str,
     field: &str,
@@ -1657,9 +1863,15 @@ fn check_show_when_targets(
             continue;
         }
         reported.push(key);
-        out.push(format!(
-            "{where_} 的 {field} 引用了不存在的 key {key:?} —— 取不到值的 key 会当成 \
-             null 去比,这条子句永远不成立,{consequence}"
+        out.push(t_fmt(
+            lang,
+            "lint.show_when_missing_key",
+            &[
+                ("where", where_),
+                ("field", field),
+                ("key", format!("{key:?}").as_str()),
+                ("consequence", consequence),
+            ],
         ));
     }
 }
@@ -1688,31 +1900,41 @@ fn action_when_state(
 /// 可以拿 state 的 key 集合当准绳:state 由 [`crate::state::AppState::from_schema`]
 /// 建立,而读盘那条路(`io::read_output`)也要传 schema —— 两处都只产出 schema 里
 /// 声明的 key,不存在"盘上有、schema 没有"的合法引用.
-fn show_when_target_warnings(schema: &crate::schema::ConfigSchema) -> Vec<String> {
+fn show_when_target_warnings(lang: Lang, schema: &crate::schema::ConfigSchema) -> Vec<String> {
     let items = schema.all_items();
     let known: HashSet<&str> = items.iter().map(|i| i.key.as_str()).collect();
     let mut out = Vec::new();
 
     for item in &items {
-        let where_ = format!("配置项 {:?}", item.key);
+        let where_ = t_fmt(
+            lang,
+            "lint.where.item",
+            &[("name", format!("{:?}", item.key).as_str())],
+        );
         check_show_when_targets(
             &mut out,
+            lang,
             &known,
             &where_,
             "show_when",
             item.show_when.as_ref(),
-            "该字段将永远不显示",
+            t(lang, "lint.consequence.field_hidden"),
         );
     }
 
     for group in schema.groups.iter().flatten() {
         check_show_when_targets(
             &mut out,
+            lang,
             &known,
-            &format!("分组 {:?}", group.key),
+            &t_fmt(
+                lang,
+                "lint.where.group",
+                &[("name", format!("{:?}", group.key).as_str())],
+            ),
             "show_when",
             group.show_when.as_ref(),
-            "整个分组将永远不显示",
+            t(lang, "lint.consequence.group_hidden"),
         );
     }
 
@@ -1722,25 +1944,38 @@ fn show_when_target_warnings(schema: &crate::schema::ConfigSchema) -> Vec<String
     // 后者漏掉的话,恰好是"按钮点了、能跑的那几条跑了、不跑的那条不吭声"——
     // 用户看到的是命令少跑了一条,而没有任何地方说得出为什么.
     for (name, spec) in schema.actions.iter().flat_map(|b| b.0.iter()) {
-        let where_ = format!("动作 {name:?}");
+        let where_ = t_fmt(
+            lang,
+            "lint.where.action",
+            &[("name", format!("{name:?}").as_str())],
+        );
         // `policy` 是 `#[serde(flatten)]` 进来的 —— DSL 里写的是 `[actions.x.when]`,
         // 不在 `[actions.x.policy.when]` 下面.告警按用户**写文件时**会用的路径写.
         check_show_when_targets(
             &mut out,
+            lang,
             &known,
             &where_,
             "when.state",
             action_when_state(spec.policy.when.as_ref()),
-            "整批命令永远不会执行",
+            t(lang, "lint.consequence.action_batch_dead"),
         );
         for (n, cmd) in spec.commands.iter().enumerate() {
             check_show_when_targets(
                 &mut out,
+                lang,
                 &known,
-                &format!("{where_} 的第 {} 条命令", n + 1),
+                &t_fmt(
+                    lang,
+                    "lint.where.command_nth",
+                    &[
+                        ("where", where_.as_str()),
+                        ("n", (n + 1).to_string().as_str()),
+                    ],
+                ),
                 "when.state",
                 action_when_state(cmd.when.as_ref()),
-                "这条命令永远不会执行(同批其余命令照常)",
+                t(lang, "lint.consequence.command_dead"),
             );
         }
     }
@@ -1793,7 +2028,11 @@ pub fn run_validate(path: &Path, json: bool) -> i32 {
         }
     };
     // schema 还是 manifest 由**内容**决定,与启动时的判据同源.
-    let report = lint_file(&raw, &path);
+    //
+    // 语言**写死中文**:`--validate` 是命令行输出,与界面语言无关(界面那侧走
+    // `lint_file` 的另一个调用点,传的是当前语言).脚本用户读的是 `--json`,
+    // 那份输出本就无语言问题.
+    let report = lint_file(&raw, &path, Lang::Zh);
     let ok = report.errors.is_empty();
     if json {
         println!("{}", validate_payload(&path, &report));

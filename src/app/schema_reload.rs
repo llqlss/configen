@@ -121,6 +121,9 @@ impl ConfigApp {
             return;
         }
         // Phase 3:每条 spawn 一路后台读盘 + parse,结果通过 mpsc 发回.
+        // 语言在 spawn 时**快照**进线程:lint 报告是渲染用的字符串,而线程跑完之前
+        // 用户可能已经切了语言 —— 那一份就按切之前的那次算,下次重载自然跟上.
+        let lang = self.lang;
         for (id, path) in to_spawn {
             let (tx, rx) = std::sync::mpsc::channel();
             self.schema_reload_rxs.insert(id.clone(), rx);
@@ -145,7 +148,7 @@ impl ConfigApp {
                     let (outcome, lint) = match std::fs::read_to_string(&path) {
                         Ok(raw) => (
                             Ok(crate::schema::parse_schema_with_warnings(&raw, Some(&path)).0),
-                            Some(crate::cli::lint_file(&raw, &path)),
+                            Some(crate::cli::lint_file(&raw, &path, lang)),
                         ),
                         // 读不到 / 解析不了:raw 不在手里,lint 说不出比这更多的东西.
                         Err(e) => (Err(format!("{e}")), None),
@@ -247,11 +250,7 @@ impl ConfigApp {
             }
         }
         if !reloaded.is_empty() {
-            notifications::show_toast(
-                self,
-                t(self.lang, "toast.schema_reloaded"),
-                ToastKind::Info,
-            );
+            notifications::show_toast(self, t(self.lang, "toast.schema_reloaded"), ToastKind::Info);
             // 自动 mtime 重载也可能改 window 字段:对每个被重载的 id 重新评估窗口大小.
             for id in &reloaded {
                 self.handle_schema_reload(id);

@@ -2,11 +2,11 @@ use std::path::{Component, Path, PathBuf};
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 use super::font::FontConfig;
 use super::log_config::LogConfig;
 use super::output::UiConfig;
+use crate::i18n::{Lang, t_fmt};
 
 // =============================================================================
 // Manifest: 一个 Configen 实例管理多个 schema 的注册表.
@@ -275,21 +275,23 @@ fn sanitize_id(raw: &str) -> String {
 /// 解析错误:manifest 反序列化失败 / version 不匹配 / 致命 IO.
 /// 每个 variant 都带 `path`,以便错误信息能明确指出是哪个文件出问题
 /// (用户机器上可能同时存在多个 manifest 候选).
-#[derive(Debug, Clone, Error)]
+#[derive(Debug, Clone)]
 pub enum ManifestError {
-    #[error("manifest ({path}) 版本 {found} 与期望 {expected} 不一致")]
     VersionMismatch {
         found: u32,
         expected: u32,
         path: PathBuf,
     },
-    #[error("manifest ({path}) 解析失败:{detail}")]
-    Parse { path: PathBuf, detail: String },
-    #[error("manifest ({path}) IO 失败:{detail}")]
-    Io { path: PathBuf, detail: String },
+    Parse {
+        path: PathBuf,
+        detail: String,
+    },
+    Io {
+        path: PathBuf,
+        detail: String,
+    },
     /// 非致命:加载成功,但重复 id 被 [`Manifest::dedupe_ids`] 改名了.
     /// `extra` 是除 `id` 之外还有多少处同类改名.
-    #[error("manifest ({path}) 里 id \"{id}\" 重复,已重命名为 \"{renamed_to}\"")]
     DuplicateId {
         path: PathBuf,
         id: SchemaId,
@@ -297,6 +299,15 @@ pub enum ManifestError {
         extra: usize,
     },
 }
+
+/// 固定中文那一份 —— 读它的是日志(与 [`ManifestError::short`] 同一个源,只是语言写死).
+impl std::fmt::Display for ManifestError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.short(Lang::Zh))
+    }
+}
+
+impl std::error::Error for ManifestError {}
 
 impl ManifestError {
     /// 出错的 manifest 文件路径.
@@ -317,32 +328,58 @@ impl ManifestError {
     }
 
     /// 给 UI 用的简短描述(<= 1 行).
-    pub fn short(&self) -> String {
-        let p = self.path().display().to_string();
+    ///
+    /// 语言是参数而不是在这里定稿:同一个告警可能一直挂在 `app.manifest_warning`
+    /// 上等到某一帧才画,那时用户可能已经切过语言.日志那一侧固定传 [`Lang::Zh`].
+    pub fn short(&self, lang: Lang) -> String {
+        let path = self.path().display().to_string();
         match self {
             ManifestError::VersionMismatch {
                 found, expected, ..
             } => {
-                format!("manifest ({p}) 版本不匹配:{found} (期望 {expected})")
+                let (found, expected) = (found.to_string(), expected.to_string());
+                t_fmt(
+                    lang,
+                    "manifest_warn.short.version",
+                    &[("path", &path), ("found", &found), ("expected", &expected)],
+                )
             }
-            ManifestError::Parse { detail, .. } => {
-                format!("manifest ({p}) 解析失败:{detail}")
-            }
-            ManifestError::Io { detail, .. } => {
-                format!("manifest ({p}) IO 失败:{detail}")
-            }
+            ManifestError::Parse { detail, .. } => t_fmt(
+                lang,
+                "manifest_warn.short.parse",
+                &[("path", &path), ("detail", detail)],
+            ),
+            ManifestError::Io { detail, .. } => t_fmt(
+                lang,
+                "manifest_warn.short.io",
+                &[("path", &path), ("detail", detail)],
+            ),
             ManifestError::DuplicateId {
                 id,
                 renamed_to,
                 extra,
                 ..
             } => {
+                let (id, renamed_to) = (id.to_string(), renamed_to.to_string());
                 let more = if *extra == 0 {
                     String::new()
                 } else {
-                    format!(",另有 {extra} 处")
+                    t_fmt(
+                        lang,
+                        "manifest_warn.short.and_more",
+                        &[("n", &extra.to_string())],
+                    )
                 };
-                format!("manifest ({p}) 里 id \"{id}\" 重复,已重命名为 \"{renamed_to}\"{more}")
+                t_fmt(
+                    lang,
+                    "manifest_warn.short.duplicate_id",
+                    &[
+                        ("path", &path),
+                        ("id", &id),
+                        ("renamed_to", &renamed_to),
+                        ("more", &more),
+                    ],
+                )
             }
         }
     }

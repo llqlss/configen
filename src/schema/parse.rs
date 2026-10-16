@@ -9,6 +9,8 @@
 
 use std::path::PathBuf;
 
+use crate::i18n::{Lang, t_fmt};
+
 #[allow(unused_imports)]
 use super::*; // parse 流程需要 schema 内的多个 helper (default_schema / validate_*)
 
@@ -22,7 +24,57 @@ use super::*; // parse 流程需要 schema 内的多个 helper (default_schema /
 pub struct SchemaLoadWarning {
     pub kind: SchemaLoadWarningKind,
     pub path: Option<PathBuf>,
-    pub detail: String,
+    pub detail: WarningDetail,
+}
+
+/// 告警详情 —— 存**结构**,不存定稿的那句话.
+///
+/// 解析期就把文案渲染成字符串的话,语言在那时就钉死了:告警先落进 session,弹窗等到
+/// 某一帧才画,而那时用户可能已经切过语言.存结构则每帧按当前语言渲染,与界面其余
+/// 部分同一个口径 —— 也让解析器不必认识"界面语言"这回事.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WarningDetail {
+    /// 来自 serde / `std::io` 的原文 —— 与我们无关,原样显示.
+    Raw(String),
+    /// 4 级查找全部落空.
+    NotFound { tried_dirs: Vec<String> },
+    /// 配置路径结构非法(整份 schema 被弃用).
+    PathConflict(SchemaPathError),
+    /// output 格式与扩展名对不上(只提示,不阻止运行).
+    FormatMismatch(crate::schema::FormatPathMismatch),
+    /// 重复 group key 的改名记录 `(旧, 新)`.语言无关,各语言下长得一样.
+    RenamedGroups(Vec<(String, String)>),
+}
+
+impl WarningDetail {
+    /// 按界面语言渲染这一行详情.
+    pub fn render(&self, lang: Lang) -> String {
+        match self {
+            Self::Raw(text) => text.clone(),
+            Self::NotFound { tried_dirs } => t_fmt(
+                lang,
+                "warn.detail.not_found",
+                &[
+                    ("n", &tried_dirs.len().to_string()),
+                    ("dirs", &tried_dirs.join("\n  ")),
+                ],
+            ),
+            Self::PathConflict(err) => err.render(lang),
+            Self::FormatMismatch(m) => m.render(lang),
+            Self::RenamedGroups(renames) => renames
+                .iter()
+                .map(|(old, new)| format!("{old} → {new}"))
+                .collect::<Vec<_>>()
+                .join(","),
+        }
+    }
+}
+
+impl std::fmt::Display for WarningDetail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // 日志读这一份:固定中文,与界面语言无关.
+        f.write_str(&self.render(Lang::Zh))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,7 +149,7 @@ pub fn parse_schema_with_warnings(
             let warning = SchemaLoadWarning {
                 kind: SchemaLoadWarningKind::Parse,
                 path: source_path.map(|p| p.to_path_buf()),
-                detail,
+                detail: WarningDetail::Raw(detail),
             };
             return (default_schema(), vec![warning]);
         }
@@ -170,12 +222,11 @@ pub fn parse_schema_with_warnings(
     // 路径结构校验:任何冲突都让整个 schema 加载失败,回到内置默认并弹告警.
     // 单项非法已经在上面 retain 阶段丢弃,这里只看整体结构.
     if let Err(err) = validate_config_paths(&schema.configs) {
-        let detail = format!("{err}");
-        info!("schema 配置路径结构非法: {detail},使用内置默认");
+        info!("schema 配置路径结构非法: {err},使用内置默认");
         let warning = SchemaLoadWarning {
             kind: SchemaLoadWarningKind::PathConflict,
             path: source_path.map(|p| p.to_path_buf()),
-            detail,
+            detail: WarningDetail::PathConflict(err),
         };
         return (default_schema(), vec![warning]);
     }
@@ -240,12 +291,11 @@ pub fn parse_schema_with_warnings(
             }
         }
         if let Err(err) = validate_config_paths(&all_paths) {
-            let detail = format!("{err}");
-            info!("schema group/items 配置路径结构非法: {detail},使用内置默认");
+            info!("schema group/items 配置路径结构非法: {err},使用内置默认");
             let warning = SchemaLoadWarning {
                 kind: SchemaLoadWarningKind::PathConflict,
                 path: source_path.map(|p| p.to_path_buf()),
-                detail,
+                detail: WarningDetail::PathConflict(err),
             };
             return (default_schema(), vec![warning]);
         }
@@ -273,11 +323,11 @@ pub fn parse_schema_with_warnings(
     let mut warnings: Vec<SchemaLoadWarning> = group_key_warning(&group_key_renames, source_path)
         .into_iter()
         .collect();
-    if let Some(detail) = output_format_warning.take() {
+    if let Some(mismatch) = output_format_warning.take() {
         warnings.push(SchemaLoadWarning {
             kind: SchemaLoadWarningKind::FormatPathMismatch,
             path: source_path.map(|p| p.to_path_buf()),
-            detail,
+            detail: WarningDetail::FormatMismatch(mismatch),
         });
     }
     (schema, warnings)
@@ -291,15 +341,10 @@ fn group_key_warning(
     if renames.is_empty() {
         return None;
     }
-    let detail = renames
-        .iter()
-        .map(|(old, new)| format!("{old} → {new}"))
-        .collect::<Vec<_>>()
-        .join(",");
     Some(SchemaLoadWarning {
         kind: SchemaLoadWarningKind::DuplicateGroupKey,
         path: source_path.map(|p| p.to_path_buf()),
-        detail,
+        detail: WarningDetail::RenamedGroups(renames.to_vec()),
     })
 }
 
@@ -1278,7 +1323,7 @@ mod tests {
             .find(|w| w.kind == SchemaLoadWarningKind::DuplicateGroupKey)
             .expect("必须告警:不提示的话作者永远不知道自己写重了");
         assert!(
-            w.detail.contains("net"),
+            w.detail.render(Lang::Zh).contains("net"),
             "告警要说清改了哪个,实际:{}",
             w.detail
         );

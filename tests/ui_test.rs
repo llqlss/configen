@@ -4,6 +4,7 @@
 //! 验证 popup id/样式作用域和字段展示行为.
 
 use configen::app::test_frame::RunUiHeadless;
+use configen::i18n::Lang;
 use configen::schema::{ConfigItem, ConfigType, parse_schema};
 use configen::state::AppState;
 use egui::{ComboBox, Context, Id};
@@ -984,7 +985,7 @@ fn render_item_without_actions_does_not_panic() {
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let _ = ctx.run_ui_headless(Default::default(), |ui| {
-        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh);
     });
     // 渲染后 memory 队列应为 None/空
     let pending: Option<Vec<(String, usize)>> = ctx.memory(|m| {
@@ -1006,7 +1007,7 @@ fn render_item_with_actions_renders_buttons_without_panic() {
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let _ = ctx.run_ui_headless(Default::default(), |ui| {
-        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh);
     });
     // 单纯验证渲染成功;按钮的点击逻辑在 app 集成层验证
 }
@@ -1021,7 +1022,7 @@ fn render_item_with_actions_does_not_break_state() {
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let _ = ctx.run_ui_headless(Default::default(), |ui| {
-        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh);
     });
     // state 默认值 "a" 应保持
     assert_eq!(
@@ -1213,27 +1214,63 @@ fn help_lists_close_tab_shortcut() {
 /// 界面文案必须经过 `i18n::t` / `t_fmt`,不能是裸字面量.
 ///
 /// 漏接一条的表现是"英文界面上单独冒出一句中文"——切到英文才看得见,平时全绿.
-/// 这条守门员扫 `src/app/` 下每个文件的源码.
+/// 这条守门员扫 **`src/` 下每个文件**,不只 `src/app/`:上一轮它只扫 `src/app/`,
+/// 于是 `src/ui.rs`(表单控件内部文案)与 `src/schema/config_item/enums.rs`
+/// (「选择文件…」)整整一批界面字被扫在门外 —— 而闸门是绿的,谁也不会去看.
 ///
-/// 三类豁免,都是**不是界面**的中文:
+/// 四类豁免,都是**不是界面**的中文:
 /// - `#[cfg(test)]` 之后的一切:断言 / panic 文案是给改代码的人看的;
 /// - 日志宏与 panic 系宏里的诊断(用户明确划在范围外:日志不进界面);
-/// - [`FRAMED_DIAGNOSTICS`] 里那几条 —— 它们确实会显示,但外面套的句子已经是双语的.
+/// - [`CLI_ONLY`] 里的文件:命令行输出按决定 4A **固定中文**(脚本用户读的是
+///   `--json`,那份本就无语言问题);
+/// - [`FRAMED`] 那几条 —— 它们确实会显示,但外面套的句子已经是双语的.
 ///
 /// "宏调用头往回看 3 行"是刻意的**启发式**:日志宏跨行是常态(`info!(\n "中文",\n x)`,
-/// 字面量落在第二行),按行匹配会漏掉;代价是四条诊断里有两条要进豁免表.
+/// 字面量落在第二行),按行匹配会漏掉;代价是几条诊断要进豁免表.
 #[test]
-fn app_ui_source_has_no_bare_chinese_literals() {
+fn no_bare_chinese_literals_outside_the_locale_tables() {
     /// 进了这些宏的中文是诊断,不是界面.
     const DIAGNOSTIC: &[&str] = &[
-        "info!(",
-        "warn!(",
-        "error!(",
-        "debug!(",
-        "trace!(",
-        "expect(",
-        "panic!",
-        "assert",
+        "info!(", "warn!(", "error!(", "debug!(", "trace!(", "expect(", "panic!", "assert",
+        // 诊断内容的容器:`anyhow!` / `format!` 拼出来的是给日志读的一句话,
+        // 而它们**外面**那层用户可见的错误已经走 t() 了.
+        "anyhow!(",
+    ];
+    /// 命令行输出,与界面语言无关(决定 4A).
+    ///
+    /// `main.rs` 是用说明文本,`cli.rs` 是参数错误与 `--validate` 的输出.
+    /// 存文件名而不是逐条串:这两个文件的中文是**成片**的,逐条登记只会变成
+    /// 一份永远跟不上原文的抄本.
+    const CLI_ONLY: &[&str] = &["main.rs", "cli.rs", "log.rs", "fonts.rs"];
+    /// 内置示例 schema 的**内容**(`default_schema()`)—— 按决定 1A 原样不翻.
+    ///
+    /// 按路径而不是文件名:叫 `mod.rs` 的文件不止一个,`app/mod.rs` 是要扫的.
+    const EXAMPLE_SCHEMA: &str = "schema/mod.rs";
+    /// **命令执行细节** —— 会显示给用户,但外面套的句子已经是双语的,而这些字要能
+    /// 对着终端 / stderr 读(计划 §2.3 的决定).
+    ///
+    /// 逐条登记而不是整文件豁免:`io.rs` 里也有真的界面字(`SchemaSource::label`),
+    /// 整文件放行会让它们再溜一次.
+    const COMMAND_DETAIL: &[&str] = &[
+        "退出码 {:?}",
+        "启动 {} 失败",
+        "命令 {} 超时",
+        "等待 {} 退出失败",
+        "串行 worker",
+        // → `PostSaveSummary.first_failure`,嵌进双语的 `errors.failed_summary`.
+        "(重试 {} 次后)",
+        "成功",
+        "仍失败",
+        // `read_output` 的三条只进 `info!`(三条调用路径都只写日志,不弹任何东西).
+        "读取 {} 失败",
+        "解析 output JSON 失败",
+        "解析 output TOML 失败",
+        // `watcher.rs` 的三条:`watch()` 的结果在所有调用点都是 `let _ = ...`,
+        // `WatcherHub::new_or_empty()` 又把构造失败吞掉换成 no-op hub —— 没有一条
+        // 走得到用户眼前.
+        "创建文件系统 watcher 失败",
+        "watcher 处于 empty 模式",
+        "注册 watcher 失败",
     ];
     /// 例外:会显示给用户、但**外面已经套了双语外壳**的诊断详情.存的是串而不是行号 ——
     /// 行号会随编辑漂移,串一变就说明这条豁免该重审了.
@@ -1246,13 +1283,44 @@ fn app_ui_source_has_no_bare_chinese_literals() {
         "内置 schema 不能重载",
         // → `ensure_session` 的 `{err}`;外壳是「打开 tab 失败:{err}」
         "manifest 不存在 entry",
+        // → 后台写盘线程 panic 的负载,同样进 `last_save_error` 那个双语外壳.
+        "写盘线程 panic: {}",
+        "未知",
+        // → `ValidationError::InvalidPattern` 的 `{detail}`,外壳是「pattern 不是合法
+        //    正则表达式:{detail}」.
+        "pattern 不能为空字符串",
     ];
 
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app");
+    fn collect(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("src 子目录应当存在") {
+            let path = entry.expect("读目录项").path();
+            if path.is_dir() {
+                collect(&path, out);
+            } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = root.join("src");
+    let mut sources = Vec::new();
+    collect(&dir, &mut sources);
+    // 空目录会让这条测试变成一句永远成立的空话.
+    assert!(sources.len() > 20, "src 下只扫到 {} 个文件", sources.len());
+
     let mut offenders: Vec<String> = Vec::new();
-    for entry in std::fs::read_dir(&dir).expect("src/app 应当存在") {
-        let path = entry.expect("读目录项").path();
-        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+    for path in sources {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if CLI_ONLY.contains(&name) {
+            continue;
+        }
+        let rel = path
+            .strip_prefix(&dir)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .into_owned();
+        if rel.ends_with(EXAMPLE_SCHEMA) {
             continue;
         }
         let src = std::fs::read_to_string(&path).expect("读源码");
@@ -1261,11 +1329,19 @@ fn app_ui_source_has_no_bare_chinese_literals() {
             .iter()
             .position(|l| l.trim_start().starts_with("#[cfg(test)]"))
             .unwrap_or(lines.len());
-        for (i, code) in lines[..end].iter().map(|l| l.split("//").next().unwrap_or("")).enumerate() {
-            if !code.contains('"') || !code.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)) {
+        for (i, code) in lines[..end]
+            .iter()
+            .map(|l| l.split("//").next().unwrap_or(""))
+            .enumerate()
+        {
+            if !code.contains('"') || !code.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+            {
                 continue;
             }
             if FRAMED.iter().any(|f| code.contains(f)) {
+                continue;
+            }
+            if COMMAND_DETAIL.iter().any(|f| code.contains(f)) {
                 continue;
             }
             if lines[i.saturating_sub(3)..=i]
@@ -1489,7 +1565,7 @@ fn render_one_frame(
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let _ = ctx.run_ui_headless(Default::default(), |ui| {
-        configen::ui::render_item(ui, state, undo, item, None, None);
+        configen::ui::render_item(ui, state, undo, item, None, None, Lang::Zh);
     });
 }
 
@@ -1654,6 +1730,7 @@ fn render_group_with_collapsible_items_does_not_panic() {
             None,
             // 「全部展开 / 折叠」的一次性请求:这里不驱动,交给 egui 按 default_open 决定.
             None,
+            Lang::Zh,
         );
     });
 }
@@ -1705,6 +1782,7 @@ fn render_non_collapsible_group_does_not_panic() {
             None,
             // 「全部展开 / 折叠」的一次性请求:这里不驱动,交给 egui 按 default_open 决定.
             None,
+            Lang::Zh,
         );
     });
 }
@@ -1924,7 +2002,7 @@ fn render_item_does_not_render_label_twice() {
         let ctx = Context::default();
         ctx.set_fonts(egui::FontDefinitions::empty());
         let full = ctx.run_ui_headless(Default::default(), |ui| {
-            configen::ui::render_item(ui, &mut state, &mut undo, &item, None, None);
+            configen::ui::render_item(ui, &mut state, &mut undo, &item, None, None, Lang::Zh);
         });
         // 数 full.shapes 里所有 TextShape 的 galley 中包含 label 文本的个数.
         let mut count = 0;
@@ -1997,7 +2075,7 @@ fn render_item_center_auto_does_not_render_label_twice() {
         let ctx = Context::default();
         ctx.set_fonts(egui::FontDefinitions::empty());
         let full = ctx.run_ui_headless(Default::default(), |ui| {
-            configen::ui::render_item(ui, &mut state, &mut undo, &item, None, None);
+            configen::ui::render_item(ui, &mut state, &mut undo, &item, None, None, Lang::Zh);
         });
         let mut count = 0;
         for cs in &full.shapes {
@@ -2065,7 +2143,7 @@ fn render_item_with_hover_paints_via_frame_not_painter_at() {
             .push(egui::Event::PointerMoved(egui::pos2(100.0, 100.0)));
     });
     let _full = ctx.run_ui_headless(Default::default(), |ui| {
-        configen::ui::render_item(ui, &mut state, &mut undo, &item, None, None);
+        configen::ui::render_item(ui, &mut state, &mut undo, &item, None, None, Lang::Zh);
     });
     // 成功执行即代表 hover 流程不再抛错 + 没有"在 frame 外覆盖"导致的几何错误.
     // 进一步的几何断言在 ui_test_geometry 中更细粒度验证.
@@ -2150,7 +2228,7 @@ fn render_string_with_placeholder_does_not_panic() {
     let mut undo = configen::state::UndoStack::new();
     render_one_frame(&item, &mut state, &mut undo);
     // full_hint 同时展示 description 和 pattern
-    assert!(item.full_hint().unwrap().contains("正则:"));
+    assert!(item.full_hint(Lang::Zh).unwrap().contains("正则:"));
 }
 
 #[test]
@@ -2541,7 +2619,17 @@ fn render_group_one_frame(
     ctx.set_fonts(egui::FontDefinitions::empty());
     let item_views = std::collections::HashMap::new();
     let _ = ctx.run_ui_headless(Default::default(), |ui| {
-        configen::ui::render_group(ui, state, undo, group, &item_views, None, None, None);
+        configen::ui::render_group(
+            ui,
+            state,
+            undo,
+            group,
+            &item_views,
+            None,
+            None,
+            None,
+            Lang::Zh,
+        );
     });
 }
 
@@ -2799,7 +2887,17 @@ fn render_one_group_frame(
     let item_views: std::collections::HashMap<String, configen::schema::ItemResolvedView> =
         std::collections::HashMap::new();
     let _ = ctx.run_ui_headless(Default::default(), |ui| {
-        configen::ui::render_group(ui, state, undo, group, &item_views, None, None, None);
+        configen::ui::render_group(
+            ui,
+            state,
+            undo,
+            group,
+            &item_views,
+            None,
+            None,
+            None,
+            Lang::Zh,
+        );
     });
 }
 
@@ -3029,7 +3127,7 @@ fn schema_example_demonstrates_action_confirmation() {
 
 #[cfg(test)]
 mod resolved_view_cache_tests {
-    //! 验证 `render_item(..., Some(view))` 与 `render_item(..., None)`(内部走
+    //! 验证 `render_item(..., Some(view), Lang::Zh)` 与 `render_item(..., None, Lang::Zh)`(内部走
     //! `ItemResolvedView::for_item` 实时计算)画出**完全等价**的 UI.这是 view
     //! 缓存的正确性底线——一旦两条路径产生不同的 widget,缓存就成了隐藏 BUG.
 
@@ -3072,7 +3170,7 @@ mod resolved_view_cache_tests {
         let ctx = egui::Context::default();
         ctx.set_fonts(egui::FontDefinitions::empty());
         let _ = ctx.run_ui_headless(Default::default(), |ui| {
-            configen::ui::render_item(ui, state, undo, item, None, view);
+            configen::ui::render_item(ui, state, undo, item, None, view, Lang::Zh);
         });
     }
 
@@ -3195,7 +3293,7 @@ fn render_item_twice(item: &configen::schema::ConfigItem) -> (AppState, egui::Co
     ctx.set_fonts(egui::FontDefinitions::empty());
     for _ in 0..2 {
         let _ = ctx.run_ui_headless(Default::default(), |ui| {
-            configen::ui::render_item(ui, &mut state, &mut stack, item, None, None);
+            configen::ui::render_item(ui, &mut state, &mut stack, item, None, None, Lang::Zh);
         });
     }
     (state, ctx)
@@ -3232,12 +3330,12 @@ fn render_color_with_alpha_off_normalizes_eight_digit_default_once() {
     ctx.set_fonts(egui::FontDefinitions::empty());
 
     let _ = ctx.run_ui_headless(Default::default(), |ui| {
-        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh);
     });
     let after_first = state.get("accent").cloned();
 
     let _ = ctx.run_ui_headless(Default::default(), |ui| {
-        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh);
     });
     assert_eq!(
         state.get("accent").cloned(),
@@ -3393,7 +3491,7 @@ fn render_path_keeps_button_and_text_field_inside_the_row() {
     let mut row_right = 0.0f32;
     let out = ctx.run_ui_headless(Default::default(), |ui| {
         row_right = ui.available_rect_before_wrap().right();
-        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh);
     });
 
     let (btn_l, btn_r) =
@@ -3448,7 +3546,7 @@ fn render_secret_hides_the_plaintext() {
     let mut stack = configen::state::UndoStack::new();
     let ctx = egui::Context::default();
     let out = ctx.run_ui_headless(Default::default(), |ui| {
-        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh);
     });
     assert!(
         text_span(&out, "sk-abcdefghijklmn").is_none(),
@@ -3498,7 +3596,7 @@ fn render_multi_enum_does_not_reorder_a_hand_written_value() {
     let mut stack = configen::state::UndoStack::new();
     let ctx = egui::Context::default();
     let _ = ctx.run_ui_headless(Default::default(), |ui| {
-        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh);
     });
     assert_eq!(state.get("features"), Some(&json!(["preview", "editor"])));
 }
@@ -3518,7 +3616,7 @@ fn clicking_a_multi_enum_chip_adds_it() {
             screen_rect: Some(screen),
             ..Default::default()
         },
-        |ui| configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None),
+        |ui| configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh),
     );
     let chip = text_rect(&first, "editor").expect("标签 editor 必须画出来");
     let at = chip.center();
@@ -3536,7 +3634,7 @@ fn clicking_a_multi_enum_chip_adds_it() {
             events: vec![egui::Event::PointerMoved(at), click(true), click(false)],
             ..Default::default()
         },
-        |ui| configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None),
+        |ui| configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh),
     );
 
     assert_eq!(
@@ -3568,7 +3666,7 @@ fn run_frame(
     input: egui::RawInput,
 ) -> egui::FullOutput {
     ctx.run_ui_headless(input, |ui| {
-        configen::ui::render_item(ui, state, stack, item, None, None);
+        configen::ui::render_item(ui, state, stack, item, None, None, Lang::Zh);
     })
 }
 
@@ -3949,7 +4047,7 @@ fn run_items_frame(
 ) -> egui::FullOutput {
     ctx.run_ui_headless(input, |ui| {
         for item in items {
-            configen::ui::render_item(ui, state, stack, item, None, None);
+            configen::ui::render_item(ui, state, stack, item, None, None, Lang::Zh);
         }
     })
 }
@@ -5172,7 +5270,7 @@ fn disabled_item_still_renders_its_label() {
     let mut stack = configen::state::UndoStack::new();
     let ctx = egui::Context::default();
     let out = ctx.run_ui_headless(raw_input(), |ui| {
-        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh);
     });
     assert!(
         painted_text(&out).contains("锁定标志"),
@@ -5187,7 +5285,7 @@ fn editable_item_renders_normally_without_the_locked_text() {
     let mut stack = configen::state::UndoStack::new();
     let ctx = egui::Context::default();
     let out = ctx.run_ui_headless(raw_input(), |ui| {
-        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh);
     });
     assert!(painted_text(&out).contains("锁定标志"));
 }
@@ -5230,7 +5328,7 @@ fn click_checkbox_of(disabled: bool) -> configen::state::AppState {
 
     // 复选框在 label 右侧:先画一帧量出 label 的位置.
     let first = ctx.run_ui_headless(raw_input(), |ui| {
-        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None);
+        configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh);
     });
     let label = text_rect(&first, "开关").expect("label 必须画出来");
     let at = egui::pos2(label.right() + 12.0, label.center().y);
@@ -5247,7 +5345,7 @@ fn click_checkbox_of(disabled: bool) -> configen::state::AppState {
             events: vec![egui::Event::PointerMoved(at), click(true), click(false)],
             ..Default::default()
         },
-        |ui| configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None),
+        |ui| configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh),
     );
     state
 }

@@ -242,7 +242,9 @@ impl<'de> serde::Deserialize<'de> for DividerKind {
                 if v {
                     Ok(DividerKind::Above)
                 } else {
-                    Err(E::custom("divider: false 等同于不画,直接省略字段"))
+                    Err(E::custom(
+                        "divider: false means \"do not draw\", so the field is omitted",
+                    ))
                 }
             }
             fn visit_str<E: de::Error>(self, s: &str) -> Result<Self::Value, E> {

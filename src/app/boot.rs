@@ -53,7 +53,7 @@ impl ConfigApp {
             }
         };
         if let Some(w) = &manifest_warning {
-            info!("[启动告警] manifest: {}", w.short());
+            info!("[启动告警] manifest: {}", w.short(crate::i18n::Lang::Zh));
         }
         timings.schema_load = t_schema_start.elapsed();
 
@@ -139,6 +139,10 @@ impl ConfigApp {
                 first_entry,
                 // 相对路径按 manifest 所在目录解析,见 `SchemaSession::from_manifest_entry`.
                 loaded_path.parent(),
+                // 界面语言有四个来源(storage / manifest / schema / 默认),这时只定得下默认那个 ——
+                // `ConfigApp::restore_lang` 在 `main.rs` 里拿到 storage 后才定得下,
+                // 定完发现不是中文就重跑一遍 lint.
+                crate::i18n::Lang::default(),
             );
             sessions.insert(id.clone(), session);
             open_tabs.insert(id.clone());
@@ -286,7 +290,7 @@ impl ConfigApp {
         let mut session = SchemaSession::new_with_state(schema, source, output_path, state);
         session.schema_load_warning = schema_load_warning;
         // 与 `from_manifest_entry` 同款:loader 把 raw 丢掉了,这里按 source 重读一次.
-        session.refresh_lint_from_source();
+        session.refresh_lint_from_source(crate::i18n::Lang::default());
         // legacy 启动同样要跑 `trigger = "load"`:这条路不经过
         // `from_manifest_entry`,漏接的话用户有没有 manifest 会拿到两种行为。
         // 启动期首次写盘在本函数末尾,晚于此处 —— load action 先跑、首次写盘后跑。
@@ -390,7 +394,7 @@ impl ConfigApp {
             && s.dirty
             && s.output_path.is_some()
         {
-            s.force_flush_now();
+            s.force_flush_now(crate::i18n::Lang::default());
         }
         timings.first_flush = t_flush_start.elapsed();
         app.startup_timings = *timings;

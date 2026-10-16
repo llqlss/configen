@@ -63,7 +63,7 @@ pub fn load_schema_for(path: &Path) -> (ConfigSchema, SchemaSource, Option<Schem
                 Some(SchemaLoadWarning {
                     kind: crate::schema::SchemaLoadWarningKind::Read,
                     path: Some(path.to_path_buf()),
-                    detail: format!("{e}"),
+                    detail: crate::schema::WarningDetail::Raw(format!("{e}")),
                 }),
             )
         }
@@ -123,11 +123,7 @@ fn load_schema_from_located(
             Some(SchemaLoadWarning {
                 kind: SchemaLoadWarningKind::NotFound,
                 path: None,
-                detail: format!(
-                    "已查找 {} 个位置,均未找到 schema.json / schema.toml:\n  {}",
-                    dirs.len(),
-                    dirs.join("\n  ")
-                ),
+                detail: crate::schema::WarningDetail::NotFound { tried_dirs: dirs },
             }),
         );
     };
@@ -148,7 +144,7 @@ fn load_schema_from_located(
                 Some(SchemaLoadWarning {
                     kind: SchemaLoadWarningKind::Read,
                     path: Some(path),
-                    detail: format!("{e}"),
+                    detail: crate::schema::WarningDetail::Raw(format!("{e}")),
                 }),
             )
         }
@@ -162,10 +158,12 @@ pub enum SchemaSource {
 }
 
 impl SchemaSource {
-    pub fn label(&self) -> String {
+    pub fn label(&self, lang: crate::i18n::Lang) -> String {
         match self {
             SchemaSource::File(p) => format!("schema: {}", p.display()),
-            SchemaSource::Builtin => "schema: 内置默认".into(),
+            SchemaSource::Builtin => {
+                format!("schema: {}", crate::i18n::t(lang, "source.builtin"))
+            }
         }
     }
 }
@@ -1092,7 +1090,13 @@ pub fn run_post_save_async(
 ) {
     let ctx = ActionContext::from_output_path(Some(&output_path));
     let mut plan = match ActionSpec::from_post_save(&cfg) {
-        Some(spec) => spec.plan(&ctx, &WhenEnv::without_state()),
+        // 语言取值在这条路径上用不上:`success_text` 由调用方覆盖(见下面几行),
+        // 而 `plan` 里唯一随语言走的就是那个默认成功文案.
+        Some(spec) => spec.plan(
+            &ctx,
+            &WhenEnv::without_state(),
+            crate::i18n::Lang::default(),
+        ),
         None => ActionPlan::empty(origin.clone()),
     };
     plan.origin = origin;
@@ -1468,7 +1472,9 @@ pub fn spawn_write_job(
                 let write_result = write_output(&path, &schema, &state, create_parents, format);
                 match write_result {
                     Ok(()) => Ok(read_mtime(&path)),
-                    Err(e) => Err(e.short()),
+                    // 语言在这里**取不到**:这条闭包跑在写盘线程上,而它只负责把
+                    // 结果送回 UI(那张 toast 走 `last_save_error`,语言在那边定).
+                    Err(e) => Err(e.short(crate::i18n::Lang::default())),
                 }
             }));
             let outcome = match caught {

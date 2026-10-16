@@ -54,14 +54,22 @@ pub fn compile_pattern(pattern: &str) -> Result<(), String> {
 ///
 /// 真需要"必填"的话应该加 `required` 字段,而不是让 pattern 兼职:后者会让每个
 /// 可选字段在填之前都显示成错误.
-pub fn pattern_match_error(pattern: &str, value: &str) -> Option<String> {
+pub fn pattern_match_error(pattern: &str, value: &str, lang: crate::i18n::Lang) -> Option<String> {
     if value.is_empty() {
         return None;
     }
     with_compiled(pattern, |c| match c {
         Ok(re) if re.is_match(value) => None,
-        Ok(_) => Some(format!("与格式不符:{pattern}")),
-        Err(e) => Some(format!("pattern 无法编译:{e}")),
+        Ok(_) => Some(crate::i18n::t_fmt(
+            lang,
+            "form.pattern_mismatch",
+            &[("pattern", pattern)],
+        )),
+        Err(e) => Some(crate::i18n::t_fmt(
+            lang,
+            "form.pattern_invalid",
+            &[("err", &e.to_string())],
+        )),
     })
 }
 
@@ -100,12 +108,12 @@ mod tests {
 
     #[test]
     fn matching_value_passes() {
-        assert!(pattern_match_error(r"^[a-z]+$", "abc").is_none());
+        assert!(pattern_match_error(r"^[a-z]+$", "abc", crate::i18n::Lang::Zh).is_none());
     }
 
     #[test]
     fn non_matching_value_is_reported() {
-        assert!(pattern_match_error(r"^[a-z]+$", "AB1").is_some());
+        assert!(pattern_match_error(r"^[a-z]+$", "AB1", crate::i18n::Lang::Zh).is_some());
     }
 
     /// 空值不算「格式不符」:字段还没填,不是填错了.
@@ -118,7 +126,7 @@ mod tests {
     fn empty_value_is_not_an_error() {
         for pattern in [r"^[a-z]+$", r"[a-z]", r"^$", "("] {
             assert!(
-                pattern_match_error(pattern, "").is_none(),
+                pattern_match_error(pattern, "", crate::i18n::Lang::Zh).is_none(),
                 "{pattern:?} 对空值不该报错 —— 空是还没填,不是填错了"
             );
         }
@@ -130,12 +138,12 @@ mod tests {
     /// 的校验行为,而且不会有人发现.
     #[test]
     fn matching_is_substring_not_full_match() {
-        assert!(pattern_match_error(r"\d+", "a1b").is_none());
+        assert!(pattern_match_error(r"\d+", "a1b", crate::i18n::Lang::Zh).is_none());
     }
 
     /// pattern 编译不了时,匹配一律判为不通过(而不是 panic).
     #[test]
     fn invalid_pattern_never_matches() {
-        assert!(pattern_match_error("((", "anything").is_some());
+        assert!(pattern_match_error("((", "anything", crate::i18n::Lang::Zh).is_some());
     }
 }

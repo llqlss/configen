@@ -13,6 +13,7 @@
 //! 所以断言要读 `value` 而不是 `label`.
 
 use configen::app::test_frame::RunUiHeadless;
+use configen::i18n::Lang;
 use configen::schema::parse_schema;
 use configen::state::{AppState, UndoStack};
 
@@ -103,7 +104,7 @@ fn label_relation(schema_json: &str, key: &str) -> Option<Vec<String>> {
             ..Default::default()
         },
         |ui| {
-            configen::ui::render_item(ui, &mut state, &mut undo, &item, None, None);
+            configen::ui::render_item(ui, &mut state, &mut undo, &item, None, None, Lang::Zh);
         },
     );
 

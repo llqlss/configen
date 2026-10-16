@@ -2,11 +2,11 @@ use configen::app::test_frame::RunUiHeadless;
 use std::fs;
 use std::time::SystemTime;
 
+use configen::i18n::Lang;
 use configen::io::{load_manifest_from, manifest_paths_from, save_manifest, write_output_from_cfg};
 use configen::schema::{
     ConfigSchema, MANIFEST_VERSION, Manifest, ManifestEntry, default_schema, parse_schema,
 };
-use configen::i18n::Lang;
 use configen::state::AppState;
 use tempfile::tempdir;
 
@@ -204,7 +204,7 @@ fn load_manifest_with_warning_returns_err_for_bad_json() {
     // 警告应明确指出是哪个文件出问题,避免用户机器上多个 manifest 候选时困惑
     let bad_path = configen_dir.join("manifest.json");
     assert_eq!(warn.path(), bad_path, "错误应携带出错的 manifest 路径");
-    let short = warn.short();
+    let short = warn.short(Lang::Zh);
     assert!(
         short.contains("解析失败") || short.contains("反序列化"),
         "警告描述应该是解析相关: {short}"
@@ -241,7 +241,7 @@ fn load_manifest_with_warning_detects_version_mismatch() {
     let w = warn.expect("version 不匹配应产生警告");
     let bad_path = configen_dir.join("manifest.json");
     assert_eq!(w.path(), bad_path, "错误应携带出错的 manifest 路径");
-    let short = w.short();
+    let short = w.short(Lang::Zh);
     assert!(short.contains("版本"), "警告描述应提及版本: {short}");
     assert!(
         short.contains(bad_path.to_str().unwrap()),
@@ -287,7 +287,9 @@ fn duplicate_ids_are_renamed_with_a_warning() {
     assert_eq!(m.schemas[1].name, "Beta");
     assert_eq!(m.schemas[1].path, std::path::PathBuf::from("/b.json"));
 
-    let short = warn.expect("改了用户写下的 id 就必须告警,不能静默").short();
+    let short = warn
+        .expect("改了用户写下的 id 就必须告警,不能静默")
+        .short(Lang::Zh);
     assert!(short.contains("重复"), "警告应说明原因: {short}");
     assert!(short.contains("alpha-2"), "警告应报出改成了什么: {short}");
     assert!(short.contains("2"), "警告应报出还有几处: {short}");
@@ -356,7 +358,8 @@ fn build_session(schema_json: &str, dir: &std::path::Path) -> configen::app::Sch
         name: "test".into(),
         path: schema_path,
     };
-    let (session, _warn) = configen::app::SchemaSession::from_manifest_entry(&entry, None);
+    let (session, _warn) =
+        configen::app::SchemaSession::from_manifest_entry(&entry, None, Lang::Zh);
     session
 }
 
@@ -381,7 +384,7 @@ fn relative_schema_path_resolves_against_manifest_dir() {
     };
 
     // 没有基准目录就无从解析相对路径 —— 只能按 CWD 找,读不到就回退内置示例.
-    let (no_base, _) = configen::app::SchemaSession::from_manifest_entry(&entry, None);
+    let (no_base, _) = configen::app::SchemaSession::from_manifest_entry(&entry, None, Lang::Zh);
     assert_ne!(
         no_base.schema.title.as_deref(),
         Some("相对路径测试"),
@@ -390,7 +393,7 @@ fn relative_schema_path_resolves_against_manifest_dir() {
 
     // 给了 manifest 所在目录 → 相对路径该在这里落地.
     let (session, warn) =
-        configen::app::SchemaSession::from_manifest_entry(&entry, Some(dir.path()));
+        configen::app::SchemaSession::from_manifest_entry(&entry, Some(dir.path()), Lang::Zh);
     assert_eq!(
         session.schema.title.as_deref(),
         Some("相对路径测试"),
@@ -495,7 +498,8 @@ fn run_action_failing_command_does_not_set_success_toast() {
         name: "test".into(),
         path: schema_path,
     };
-    let (mut session, _warn) = configen::app::SchemaSession::from_manifest_entry(&entry, None);
+    let (mut session, _warn) =
+        configen::app::SchemaSession::from_manifest_entry(&entry, None, Lang::Zh);
 
     session.run_action("enabled", 0, Lang::Zh).unwrap();
     // pending 仍然弹
@@ -539,6 +543,7 @@ fn configapp_run_action_drains_pending_toast_into_self_toast() {
             path: schema_path,
         },
         None,
+        Lang::Zh,
     );
     let _ = AppState::from_schema; // 保持 import 用到
 
@@ -1292,7 +1297,7 @@ fn manual_reload_rebuilds_the_style_view_cache() {
     app.sessions
         .get_mut("style-me")
         .unwrap()
-        .reload_schema_from_disk()
+        .reload_schema_from_disk(Lang::Zh)
         .expect("reload ok");
 
     let green = eframe::egui::Color32::from_rgb(0x00, 0xFF, 0x00);
@@ -1350,7 +1355,7 @@ fn reload_schema_from_disk_queues_command_if_size_changed() {
     fs::write(&schema_path, updated_json).unwrap();
 
     let s = app.sessions.get_mut("reload-me").unwrap();
-    s.reload_schema_from_disk().expect("reload ok");
+    s.reload_schema_from_disk(Lang::Zh).expect("reload ok");
     assert_eq!(
         s.schema.window,
         Some(WindowConfig {
@@ -1461,7 +1466,7 @@ fn reloading_background_session_does_not_touch_window() {
     app.sessions
         .get_mut("back")
         .unwrap()
-        .reload_schema_from_disk()
+        .reload_schema_from_disk(Lang::Zh)
         .expect("reload ok");
     app.handle_schema_reload("back");
 
@@ -1477,7 +1482,7 @@ fn reloading_background_session_does_not_touch_window() {
     app.sessions
         .get_mut("front")
         .unwrap()
-        .reload_schema_from_disk()
+        .reload_schema_from_disk(Lang::Zh)
         .expect("reload ok");
     app.handle_schema_reload("front");
     assert_eq!(app.previous_window_size, Some((700.0, 500.0)));
