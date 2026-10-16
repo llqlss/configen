@@ -140,5 +140,16 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
 
-    eframe::run_native("Configen", options, Box::new(|_cc| Ok(Box::new(app))))
+    // 界面语言的恢复只能在拿到 `CreationContext` 之后做:存档从它身上来,而
+    // `ConfigApp::new_with` 的签名不带它(离屏渲染测试与若干集成测试直接调那个
+    // 函数),为一条恢复路径改它会牵动一片.放在这里还保证语言在第一帧之前定下来.
+    eframe::run_native(
+        "Configen",
+        options,
+        Box::new(|cc| {
+            let mut app = app;
+            app.restore_lang(cc.storage);
+            Ok(Box::new(app))
+        }),
+    )
 }

@@ -231,6 +231,14 @@ pub struct ConfigApp {
     /// 字段 + 请求重绘,不需要任何通知机制;而进程级全局状态会让并行跑的测试互相污染
     /// (本仓库有二十来处断言直接钉中文文案).详见 [`crate::i18n`].
     pub lang: crate::i18n::Lang,
+    /// 上次启动时 manifest 里写的语言 —— 只用于回答"manifest 这次变了吗".
+    ///
+    /// 判定规则(见 [`crate::i18n::resolve_startup_lang`]):manifest 的值与它**相同**
+    /// → 说明用户改的是界面上的开关,听用户的;不同 → manifest 刚被人编辑过,
+    /// 按新的来.没有这个字段就分不清"manifest 一直写着 en"和"manifest 刚从 zh 改成 en".
+    ///
+    /// 跟着 [`Self::lang`] 一起存进 eframe 存档,重启时由 [`Self::restore_lang`] 读回.
+    pub lang_from_manifest: Option<crate::i18n::Lang>,
     /// 暗色主题(true = 暗,false = 亮;默认亮色)
     pub dark_theme: bool,
     /// theme 是否已应用过 ctx(启动后 apply 一次;schema reload 时重置 → 再 apply 一次)

@@ -240,9 +240,27 @@ mod tests {
                 En,
                 "manifest 新增 en —— 盖过用户上次选的 zh",
             ),
-            (Some(En), Some(En), Some(Zh), Zh, "manifest 没变 —— 听用户的"),
-            (Some(Zh), Some(En), Some(Zh), Zh, "manifest 从 en 改到 zh —— 复位"),
-            (None, Some(En), Some(Zh), Zh, "manifest 删掉 language —— 回到用户的选择"),
+            (
+                Some(En),
+                Some(En),
+                Some(Zh),
+                Zh,
+                "manifest 没变 —— 听用户的",
+            ),
+            (
+                Some(Zh),
+                Some(En),
+                Some(Zh),
+                Zh,
+                "manifest 从 en 改到 zh —— 复位",
+            ),
+            (
+                None,
+                Some(En),
+                Some(Zh),
+                Zh,
+                "manifest 删掉 language —— 回到用户的选择",
+            ),
         ];
 
         for (manifest, from_manifest, saved, want, why) in cases {

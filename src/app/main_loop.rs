@@ -9,6 +9,18 @@ use super::{
     tab_bar,
 };
 
+/// eframe 存档里放界面语言的键.
+///
+/// 带 `configen.` 前缀:整个存档是一张扁平 map,eframe 自己用 `egui_memory` /
+/// `window` 这类短键,前缀是这里唯一的命名空间.
+const LANG_STORAGE_KEY: &str = "configen.lang";
+
+/// eframe 存档里放"上次生效过的 manifest 语言"的键.
+///
+/// 不是给用户看的配置,只是回答"manifest 这次变了没有" —— 见
+/// [`ConfigApp::lang_from_manifest`].
+const LANG_FROM_MANIFEST_STORAGE_KEY: &str = "configen.lang_from_manifest";
+
 impl eframe::App for ConfigApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.last_repaint_at = Instant::now();
@@ -214,5 +226,54 @@ impl eframe::App for ConfigApp {
                 u.remember_ui_state
             })
         })
+    }
+
+    /// 退出 / 自动存档时,把界面语言写进 eframe 存档.
+    ///
+    /// **走这条而不用 `persist_egui_memory`**:那个开关由 schema 的
+    /// `remember_ui_state` 决定(缺省 false),管的是 egui `Memory` —— 滚动位置、
+    /// 分组折叠、内部窗口几何.语言是用户显式按下来的偏好,不该被一个"记住滚动
+    /// 位置"的开关捎带着关掉.eframe 调 `save()` 时并不看 `persist_egui_memory()`
+    /// (见 `eframe::native::epi_integration` 里 `Frame::save` 的两段),所以这里
+    /// 独立于它落盘.
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        storage.set_string(LANG_STORAGE_KEY, self.lang.code().to_string());
+        storage.set_string(
+            LANG_FROM_MANIFEST_STORAGE_KEY,
+            // 没有 manifest 语言时存空串 —— 读回来是 `None`,与"没存过"等价.
+            self.lang_from_manifest
+                .map(crate::i18n::Lang::code)
+                .unwrap_or_default()
+                .to_string(),
+        );
+    }
+}
+
+impl ConfigApp {
+    /// 从 eframe 存档恢复上次的界面语言.
+    ///
+    /// 在**第一帧画出来之前**调,否则会先闪一下中文再跳成英文.
+    ///
+    /// 谁说了算交给 [`crate::i18n::resolve_startup_lang`](manifest 变了听
+    /// manifest、没变听用户),这里只负责把它的三个输入凑齐:manifest 里现在写的、
+    /// 上次存下的用户选择、上次存下的 manifest 值.
+    ///
+    /// `storage` 为 `None`(eframe 拿不到存档目录)时等同于全新用户,走默认中文.
+    pub fn restore_lang(&mut self, storage: Option<&dyn eframe::Storage>) {
+        let read = |key: &str| storage.and_then(|s| s.get_string(key));
+        let manifest = crate::schema::ui_language_with_manifest(Some(&self.manifest));
+
+        self.lang = crate::i18n::resolve_startup_lang(
+            manifest,
+            read(LANG_STORAGE_KEY)
+                .as_deref()
+                .and_then(crate::i18n::Lang::from_code),
+            read(LANG_FROM_MANIFEST_STORAGE_KEY)
+                .as_deref()
+                .and_then(crate::i18n::Lang::from_code),
+        );
+        // 记下这一刻的 manifest 值:下次启动才分得清"manifest 一直写着 en"和
+        // "manifest 刚被人从 zh 改成 en" —— 前者听用户的,后者才复位.
+        self.lang_from_manifest = manifest;
     }
 }
