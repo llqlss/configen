@@ -19,6 +19,18 @@ impl ConfigApp {
         self.active_session_mut()
     }
 
+    /// 上面两个访问器命中的 session **id**(legacy 模式是 [`LEGACY_SCHEMA_ID`]).
+    ///
+    /// 给"出队时才需要找回是哪个 session"的场景用:ui 层的队列(`PATH_PICK_KEY` 等)
+    /// 只能带 item key —— 渲染函数拿不到 app.只有激活的 session 会被渲染,所以出队时
+    /// 的 active 就是用户按键 / 点击那一刻那个 tab.
+    pub fn active_or_legacy_id(&self) -> Option<String> {
+        if self.legacy_mode {
+            return Some(LEGACY_SCHEMA_ID.to_string());
+        }
+        self.active.clone()
+    }
+
     /// 懒创建 session.
     pub fn ensure_session(&mut self, id: &str) -> Result<(), String> {
         if self.sessions.contains_key(id) {
@@ -75,6 +87,35 @@ impl ConfigApp {
         self.queue_window_title_change(&self.current_window_title());
     }
 
+    /// 用户可见的关 tab 入口(tab 上的 ×、侧边栏右键、`Cmd/Ctrl+W`).
+    ///
+    /// 与 [`Self::close_tab`] 分开:那条是"把 session 从内存里摘掉",manifest 移除
+    /// schema 时也要用它 —— 那条路自己有二次确认,不能在这里再插一道.对用户可见的
+    /// 入口一律走这一条.
+    ///
+    /// 两件事:
+    /// 1. auto 模式先补上 debounce 还没到的那点尾巴(与 `handle_close_request` 同款);
+    /// 2. 还有没落盘的改动就问一句 —— 界面在 tab 上画了 `●`、状态栏写着"未保存",
+    ///    却在关掉时一声不吭,那是最难查的那种丢数据.
+    pub fn request_close_tab(&mut self, id: &str) {
+        if let Some(s) = self.sessions.get_mut(id)
+            && s.dirty
+            && !s.is_manual_mode()
+            && s.output_path.is_some()
+        {
+            s.force_flush_now();
+        }
+        let unsaved = self
+            .sessions
+            .get(id)
+            .is_some_and(|s| s.has_unsaved_changes() || s.last_save_error.is_some());
+        if unsaved {
+            self.pending_close_tab_confirm = Some(id.to_string());
+        } else {
+            self.close_tab(id);
+        }
+    }
+
     pub fn close_tab(&mut self, id: &str) {
         if self.legacy_mode {
             return;
@@ -104,8 +145,11 @@ impl ConfigApp {
     }
 
     /// 完全关闭一个 session:同时移除 tab / sessions / 注册的 watcher / 待处理 pending.
-    /// 与 [`Self::close_tab`] 的 UI 语义不同 — 后者只是隐藏 tab,保留 session 数据.
-    /// 测试与 lifecycle 用前者.
+    ///
+    /// 与 [`Self::close_tab`] 的区别是**也摘掉 watcher 与 pending**(那条只摘前两者);
+    /// 两者都是"session 从此消失",保留内存数据的是另一条路 —— 想留住用户输入就别调
+    /// 这里的任何一个,`activate` 只会懒创建一个从文件重新读的空 session.
+    /// 测试与 lifecycle 用这一条做彻底清理.
     pub fn close_session(&mut self, id: &str) {
         self.open_tabs.shift_remove(id);
         if let Some(s) = self.sessions.shift_remove(id) {

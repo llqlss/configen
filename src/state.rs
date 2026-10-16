@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -208,6 +209,13 @@ impl AppState {
 /// 并限制为 50 步,以较低且可预测的内存成本覆盖常见误操作.
 pub const UNDO_LIMIT: usize = 50;
 
+/// 同一字段两次 `record` 的间隔小于它 → 并成一步(见 [`UndoStack::record`]).
+///
+/// 800ms 的来由:会"一次操作 = 很多次写入"的控件有文本输入(每敲一个字符一帧)和
+/// 滑块 / DragValue(拖拽期间每帧一次),帧间隔都在 16ms 量级;而人真的停手去改别的
+/// 字段,间隔远大于 1 秒.所以这个窗口对前者恒命中、对后者恒不命中.
+const UNDO_COALESCE_WINDOW: Duration = Duration::from_millis(800);
+
 /// 单步 undo/redo 记录:`state.values[key]` 应恢复为 `old_value`.
 /// 撤销:取出 entry,把 state.values[key] 设回 old_value.
 /// 重做:redo 栈中的 old_value 保存撤销前的值,因此使用同一应用逻辑即可恢复.
@@ -220,6 +228,11 @@ pub struct UndoEntry {
 pub struct UndoStack {
     undo: Vec<UndoEntry>,
     redo: Vec<UndoEntry>,
+    /// 栈顶 delta 的 `(key, 压栈时刻)`,用于把同一字段的连续编辑并成一步.
+    ///
+    /// `None` = 没有可合并的前一条:刚构造,或刚 undo / redo 过 —— 撤销之后的那一笔
+    /// 必须是新的一步,否则它会被并进一个已经出栈的记录里,变成撤不回去.
+    coalesce: Option<(String, Instant)>,
 }
 
 impl UndoStack {
@@ -227,17 +240,41 @@ impl UndoStack {
         Self {
             undo: Vec::new(),
             redo: Vec::new(),
+            coalesce: None,
         }
     }
 
     /// 记录一次变更前的 delta(每次用户改一个字段前调用,内部由 set_with_undo 调用).
     /// 新改动会清空 redo 栈(标准 undo/redo 语义).
+    ///
+    /// **同一字段、[`UNDO_COALESCE_WINDOW`] 内的连续编辑只压一条**:栈顶那条记的是这轮
+    /// 连续编辑**开始前**的值,正好就是"一次连续输入 = 一步"要的语义.窗口每次命中都
+    /// 往后推,所以拖着不放的滑块(每帧一次)也只留一条.没有它的话,一个 60 字符的路径
+    /// 就是 60 条记录 —— 50 格容量当场填满,把之前每一步别的编辑挤出栈外.
     pub fn record(&mut self, key: String, old_value: Value) {
-        self.undo.push(UndoEntry { key, old_value });
+        self.record_at(key, old_value, Instant::now());
+    }
+
+    /// [`Self::record`] 的显式时刻版本 —— 合并窗口只有在这里才可测:
+    /// 走 `Instant::now()` 的话,"窗口过期"那格只能靠 sleep 触发.
+    #[doc(hidden)]
+    pub fn record_at(&mut self, key: String, old_value: Value, now: Instant) {
+        if let Some((last_key, at)) = &mut self.coalesce
+            && *last_key == key
+            && now.duration_since(*at) < UNDO_COALESCE_WINDOW
+        {
+            *at = now;
+            return;
+        }
+        self.undo.push(UndoEntry {
+            key: key.clone(),
+            old_value,
+        });
         if self.undo.len() > UNDO_LIMIT {
             self.undo.remove(0);
         }
         self.redo.clear();
+        self.coalesce = Some((key, now));
     }
 
     /// 撤销:pop 一个 entry,返回 (key, old_value) 给调用方 apply.
@@ -245,6 +282,8 @@ impl UndoStack {
     /// `state` 参数仅用于读当前值,不修改.
     pub fn undo(&mut self, state: &AppState) -> Option<UndoEntry> {
         let prev = self.undo.pop()?;
+        // 出栈即断开合并链:撤销后的下一笔必须是独立一步(见 `coalesce` 的文档).
+        self.coalesce = None;
         // 记录 redo entry:key 不变,old_value = 撤销前的当前值
         if let Some(current_value) = state.values.get(&prev.key).cloned() {
             self.redo.push(UndoEntry {
@@ -262,6 +301,7 @@ impl UndoStack {
     /// 同时把"当前 state.values[key]"记录回 undo 栈(支持再次 undo).
     pub fn redo(&mut self, state: &AppState) -> Option<UndoEntry> {
         let next = self.redo.pop()?;
+        self.coalesce = None;
         if let Some(current_value) = state.values.get(&next.key).cloned() {
             self.undo.push(UndoEntry {
                 key: next.key.clone(),

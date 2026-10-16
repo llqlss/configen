@@ -114,11 +114,16 @@ impl ConfigApp {
             });
         }
 
-        // 过滤条(搜索 + 只看已修改).放在 ScrollArea 之外,滚动时不跟着走.
+        // 过滤条(搜索 + 只看非默认值).放在 ScrollArea 之外,滚动时不跟着走.
         //
-        // "只看已修改" 是这条上的第二个条件,不是独立的开关:两者都会让字段凭空
+        // "只看非默认值" 是这条上的第二个条件,不是独立的开关:两者都会让字段凭空
         // 消失,而界面上没有任何提示是最糟的状态,所以必须共用同一条可见的过滤条,
         // 也共用同一个 × 一起关掉.
+        //
+        // `filter` 在这里算一次,下面 ScrollArea 里直接用同一份 —— 过滤条上要显示
+        // 命中数,而它排在 ScrollArea 之前.**必须在输入框之后算**:egui 在
+        // `ui.add(TextEdit)` 那一刻就把这一帧键入的字符落到查询词上了,先算会慢一帧.
+        let mut filter: Option<crate::schema::SearchFilter> = None;
         if self.search_query.is_some() {
             let mut close_all = false;
             ui.horizontal(|ui| {
@@ -126,7 +131,7 @@ impl ConfigApp {
                 if let Some(q) = self.search_query.as_mut() {
                     let resp = ui.add(
                         egui::TextEdit::singleline(q)
-                            .hint_text("字段名或 key")
+                            .hint_text("字段名 / key / 说明")
                             .desired_width(220.0),
                     );
                     if self.search_focus_pending {
@@ -134,7 +139,16 @@ impl ConfigApp {
                         self.search_focus_pending = false;
                     }
                 }
-                ui.checkbox(&mut self.only_modified, "只看已修改");
+                filter = (|| {
+                    let q = self.search_query.as_deref()?;
+                    crate::schema::SearchFilter::build(&self.sessions.get(&id)?.schema, q)
+                })();
+                ui.checkbox(&mut self.only_modified, "只看非默认值");
+                // 命中数.不显示 0:那一格由正文的「没有匹配的字段」说,而且
+                // "仅组 label 命中、组内一个字段都没命中"时这个数会是 0 却画着整组.
+                if let Some(n) = filter.as_ref().map(|f| f.hit_count()).filter(|n| *n > 0) {
+                    ui.label(egui::RichText::new(format!("命中 {n} 个字段")).weak());
+                }
                 // 用 `×`(U+00D7,Latin-1)而不是 `✕`(U+2715):后者在 configen 的
                 // 字体链里**没有字形**,画出来是豆腐块方框 —— 看起来像"有个控件坏了"
                 // 而不是"点这里关闭".`fonts::tests::ui_icon_glyphs_exist` 钉住这一点.
@@ -143,14 +157,13 @@ impl ConfigApp {
                 }
             });
             if close_all {
-                // 两个条件一起关:只关搜索的话,「只看已修改」会留在开着的状态
+                // 两个条件一起关:只关搜索的话,「只看非默认值」会留在开着的状态
                 // 而控制它的复选框已经随过滤条一起消失了.
                 self.search_query = None;
                 self.only_modified = false;
+                filter = None;
             }
         }
-        // 快照:下面 `s_ref` 要对 session 取 mut borrow,不能同时持有 `self` 的借用.
-        let search: Option<String> = self.search_query.clone();
         let only_modified: bool = self.only_modified;
 
         // 过滤条件一变,就把「命中所在的分组」强制展开.
@@ -167,7 +180,7 @@ impl ConfigApp {
         // 自己收回去;想收回去用「折叠全部分组」.
         //
         // 比快照而不是挂在输入框的 `changed()` 上:`search_query` 有三条改写路径
-        // (输入框本身、`Cmd/Ctrl+F` 开条、菜单里勾「只看已修改」),挂在其中一条上
+        // (输入框本身、`Cmd/Ctrl+F` 开条、菜单里勾「只看非默认值」),挂在其中一条上
         // 就会有两条漏网.
         let prev_query = self.filter_snapshot.0.as_deref();
         if prev_query != self.search_query.as_deref()
@@ -189,7 +202,7 @@ impl ConfigApp {
                 // 只展开还不够:命中埋在展开后的一长串字段里时,用户仍然得自己往下翻.
                 // 交付点是 `ui::render_item_enabled`,**它自己要求那一刻字段确实命中**
                 // (`search_hit`)才消费 —— 所以这里不必再判一次"有没有查询词":
-                // 「只看已修改」下发的那次会一直没人认领,下一帧照样什么都不做.
+                // 「只看非默认值」下发的那次会一直没人认领,下一帧照样什么都不做.
                 crate::ui::arm_scroll_to_first_hit(ui.ctx());
             }
         }
@@ -219,10 +232,7 @@ impl ConfigApp {
             .id_salt(("configen_form_scroll", id.as_str()))
             .show(ui, |ui| {
                 let s_ref: &mut SchemaSession = self.sessions.get_mut(&id).expect("checked above");
-                // 搜索过滤:算一次命中的 key 集合,渲染时只做 contains 查询.
-                let filter = search
-                    .as_deref()
-                    .and_then(|q| crate::schema::SearchFilter::build(&s_ref.schema, q));
+                // `filter` 在过滤条之前就算好了(那里要显示命中数),这里直接用同一份.
                 // 命中集合交给渲染层标 label(见 `ui::set_search_hits`).
                 // 每帧重设一次:没有搜索时传 None,把上一帧的命中清掉.
                 crate::ui::set_search_hits(ui.ctx(), filter.as_ref());
@@ -236,7 +246,7 @@ impl ConfigApp {
                         |u| u.show_modified_marker,
                     ),
                 );
-                // 「只看已修改」的命中集合(判定与遍历范围的取舍见 modified_keys 的文档).
+                // 「只看非默认值」的命中集合(判定与遍历范围的取舍见 modified_keys 的文档).
                 let (modified, modified_groups) = if only_modified {
                     crate::ui::modified_keys(&s_ref.schema, &s_ref.state)
                 } else {
@@ -675,6 +685,45 @@ mod tests {
         );
     }
 
+    /// 过滤条要报命中数 —— 光看下划线是数不出"一共命中了几个"的.
+    #[test]
+    fn the_filter_bar_reports_the_hit_count() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_schema(schema_with_collapsible_group());
+        app.apply_theme(&ctx);
+
+        app.search_query = Some("组内".to_string());
+        let texts = render_and_collect(&mut app, &ctx);
+        assert!(
+            shows(&texts, "命中 3 个字段"),
+            "过滤条没报命中数(该组三条都命中):{texts:?}"
+        );
+    }
+
+    /// 命中数为 0 时不报 0.
+    ///
+    /// 两个理由:`0 个字段`与正文那句「没有匹配的字段」重复;而且"仅组 label 命中、
+    /// 组内一个字段都没命中"时这个数会是 0,屏幕上却画着整组 —— 自相矛盾.
+    #[test]
+    fn the_filter_bar_hides_a_zero_hit_count() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_schema(schema_with_collapsible_group());
+        app.apply_theme(&ctx);
+
+        // 「分组」只命中组的 label,组内三条字段一条都不命中.
+        app.search_query = Some("分组".to_string());
+        let _ = render_and_collect(&mut app, &ctx);
+        let texts = render_and_collect(&mut app, &ctx);
+        assert!(
+            shows(&texts, "组内甲"),
+            "前提:仅组 label 命中时整组照常渲染(断言用的是组内字段,不是查询词本身)"
+        );
+        assert!(
+            !shows(&texts, "命中 0 个字段"),
+            "画着整组却报「命中 0 个字段」:{texts:?}"
+        );
+    }
+
     /// 对照组:`Cmd/Ctrl+F` 只是打开搜索条,不该把用户折叠的分组全弹开.
     ///
     /// 空查询词不过滤任何东西(`SearchFilter::build` 对它返回 `None`),这时下发
@@ -774,6 +823,60 @@ mod tests {
         assert!(
             offset > 500.0,
             "命中的字段在第 60 行,视野却几乎没动(offset={offset}) —— 展开与滚动只做了一半"
+        );
+    }
+
+    /// 撤销要把**被改的那个字段**滚进视野.
+    ///
+    /// toast 已经写出字段名与新旧值,但"看得见"比"读得到"快 —— 大 schema 里滚到
+    /// 下面改了两处再按 `Cmd+Z`,用户此刻唯一想知道的就是"改的是哪一条".
+    ///
+    /// 按键必须在**同一个 pass 里**注入:`arm_scroll_to_item` 只认同 pass 生效,而
+    /// 真实运行时 `handle_keyboard_input` 本来就在 `ui()` 里面跑.
+    #[test]
+    fn undo_scrolls_the_changed_field_into_view() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_schema(schema_with_tall_group());
+        app.apply_theme(&ctx);
+        // 分组默认折叠,先展开 —— 等同于用户点开它.折叠着的字段根本画不出来,
+        // 也就没有"滚过去"可言.
+        app.force_groups_open = Some(true);
+        let (a_id, _, _) = run_frame(&mut app, &ctx);
+        let _ = run_frame(&mut app, &ctx);
+        assert_eq!(offset_of(&ctx, a_id), 0.0, "前提:起始停在顶部");
+
+        // 改最长分组里的最后一条,入撤销栈.
+        {
+            let s = app.sessions.values_mut().next().unwrap();
+            s.state
+                .set_with_undo(&mut s.undo_stack, "a59", serde_json::json!("x"));
+        }
+
+        // Cmd+Z:同一个 pass 里处理按键 + 渲染表单.
+        let mut press = input();
+        press.events = vec![
+            egui::Event::ModifiersChanged(egui::Modifiers::COMMAND),
+            egui::Event::Key {
+                key: egui::Key::Z,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            },
+        ];
+        let _ = ctx.run_ui_headless(press, |ui| {
+            crate::app::keyboard::handle_keyboard_input(&mut app, ui.ctx());
+            app.render_active_form(ui);
+        });
+
+        // egui 按自己的时长(默认 0.1~0.3 s)把偏移补间过去,跑到它到位为止.
+        for _ in 0..40 {
+            run_frame(&mut app, &ctx);
+        }
+        let offset = offset_of(&ctx, a_id);
+        assert!(
+            offset > 500.0,
+            "撤销后视野没滚到被改的那条字段(offset={offset}) —— 用户还是得自己找"
         );
     }
 

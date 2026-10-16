@@ -85,7 +85,7 @@ impl ConfigApp {
                 // x86 Mac 上 FSEvents 推送 DataWrite 事件经常比 mpsc(后台写盘结果)更早
                 // 到达 UI 线程. 此时 session.output_mtime 还是 spawn 前的旧值,cur_mtime
                 // 是磁盘新值, mtime 一致判断失败 → 进入 dirty 分支 → 错误弹出
-                // "Reload from disk" 按钮. 解决:在 spawn_write_job() 设置
+                // 「从磁盘重载」按钮. 解决:在 spawn_write_job() 设置
                 // write_in_progress=true 后,任何 OutputChanged 事件都视为自写,
                 // 等 poll_write_results 回来再统一更新 output_mtime. 这个窗口覆盖
                 // fs::write 中、 fs::write 完成但 read_mtime 未到、 mpsc 未到达 UI
@@ -161,7 +161,7 @@ impl ConfigApp {
                 // 便于上线后排查 atomic save 风暴 / 权限问题。
                 // ROUND-3a BUG-1:`OutputFormat::default()` 会让 TOML output schema
                 //   的外部 reload 永远走 JSON 解析 → 失败 → 静默丢弃,用户看到的
-                //   "Reload from disk" 功能对 TOML 文件永远失效.改成读取 schema 自己的
+                //   「从磁盘重载」功能对 TOML 文件永远失效.改成读取 schema 自己的
                 //   `output.format`,与兄弟函数 `accept_external_output_for` 行为一致.
                 let output_format = schema_ref
                     .output
@@ -203,7 +203,7 @@ impl ConfigApp {
         }
     }
 
-    /// 用户在状态栏点 "Reload from disk" 时调用.把 `id` 对应的 pending change
+    /// 用户在状态栏点「从磁盘重载」时调用.把 `id` 对应的 pending change
     /// 强制应用到 state.无 pending 时返回 false.
     pub fn accept_external_output_for(&mut self, id: &str) -> bool {
         let Some(path) = self.pending_external_changes.remove(id) else {

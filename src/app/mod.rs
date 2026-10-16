@@ -269,6 +269,16 @@ pub struct ConfigApp {
     pub preview_cache: Option<preview::PreviewCache>,
     /// 关窗确认框是否开着.有「未应用的修改」时,关闭请求先退到这里.
     pub pending_close_confirm: bool,
+    /// 关**单个 tab** 的确认框:待关闭的 session id.`None` = 没在问.
+    ///
+    /// 与 `pending_close_confirm` 分开:那条问的是整个窗口,这条问的是一个 tab,
+    /// 而且多一个「应用并关闭」的出口.
+    pub pending_close_tab_confirm: Option<String>,
+    /// 「重置全部为默认」的确认框是否开着.
+    ///
+    /// 必须问一句:它会清空撤销栈,而 auto 模式下确认后不到 debounce 就把 schema
+    /// 默认值写进用户的配置文件 —— 一次误触 = 不可逆地毁掉那份配置.
+    pub pending_reset_all_confirm: bool,
     /// 用户已在关窗确认框里选了「丢弃并退出」.
     ///
     /// 必须与 `pending_close_confirm` 分开:否则发出 `ViewportCommand::Close` 之后,
@@ -289,7 +299,7 @@ pub struct ConfigApp {
     /// 那样三条提前 return 的分支也各自消费掉它,不会漏到下一帧去把用户手动折叠的
     /// 分组又弹开,也不需要 `main_loop` 那边再配一句清理.
     ///
-    /// 只影响**本帧真的被渲染出来的**分组:被搜索/「只看已修改」过滤掉的、以及
+    /// 只影响**本帧真的被渲染出来的**分组:被搜索/「只看非默认值」过滤掉的、以及
     /// 非 active tab 的分组都不在其列.这是有意为之 —— 一次点击不该改动用户看不见
     /// 的东西.代价是分组多时"全部展开"看起来只展开了一部分,所以菜单项在
     /// 过滤条开着时不做特殊提示,靠用户自己看.
@@ -331,7 +341,7 @@ pub struct ConfigApp {
     /// 内部用 [`notify::RecommendedWatcher`] 在后台线程推送事件.
     pub watcher: WatcherHub,
     /// output 文件被外部改动、但当前 session 处于 dirty 状态时,等待用户在状态栏点
-    /// "Reload from disk" 确认的 session 集合.键是 SchemaId,值是 output 文件路径(供后续读取).
+    /// "从磁盘重载" 确认的 session 集合.键是 SchemaId,值是 output 文件路径(供后续读取).
     pub pending_external_changes: std::collections::HashMap<SchemaId, PathBuf>,
     /// schema 5s mtime 兜底重载在飞任务:键是 SchemaId,值是后台线程的结果通道.
     /// mtime 变化 spawn 一路 → 收到结果后从 map 中移除,并把结果应用到对应 session.

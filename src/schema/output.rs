@@ -175,7 +175,7 @@ pub struct UiConfig {
     /// `Default::default()` 会给出相反的结果,迟早有人踩.
     ///
     /// 关掉只影响这个 `*`:右键「重置为默认」照常可用(只是少了指向它的视觉线索),
-    /// 「只看已修改」过滤也不受影响 —— 那两处走 `is_at_default`,与本开关无关.
+    /// 「只看非默认值」过滤也不受影响 —— 那两处走 `is_at_default`,与本开关无关.
     #[serde(default)]
     pub show_modified_marker: bool,
     /// 是否把界面状态落盘、下次启动恢复.缺省 `false` = **不落盘**.

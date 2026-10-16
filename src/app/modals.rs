@@ -2,9 +2,9 @@
 
 use eframe::egui;
 
-use crate::schema::SchemaLoadWarningKind;
+use super::{ConfigApp, notifications};
 
-use super::ConfigApp;
+use crate::schema::SchemaLoadWarningKind;
 
 impl ConfigApp {
     /// 有没有开着的「要用户做决定」模态弹窗(即本文件里那几个 [`egui::Modal`]).
@@ -18,6 +18,8 @@ impl ConfigApp {
     /// 症状是"Esc 一下关掉两个东西",只能靠真机发现.
     pub(super) fn any_decision_modal_open(&self) -> bool {
         self.pending_close_confirm
+            || self.pending_close_tab_confirm.is_some()
+            || self.pending_reset_all_confirm
             || !self.pending_action_confirms.is_empty()
             || !self.pending_schema_removals.is_empty()
             || self.manifest_warning.is_some()
@@ -166,11 +168,37 @@ pub fn render_manifest_warning(app: &mut ConfigApp, ctx: &egui::Context) {
 }
 
 pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
+    // 按**屏幕剩下的地方**给上限,不按内容的理想尺寸.
+    //
+    // 窗口是居中锚定的:内容一旦比窗口高/宽,上下(左右)两头会同时被切到屏幕外 ——
+    // 被切掉的恰好是首尾两组内容(顶上的快捷键表开头、底下的模式与关闭按钮),
+    // 而用户没有任何迹象知道自己少看了东西.小窗口下这几乎是必然:这张表有二十来行.
+    let screen = ctx.content_rect();
+    // 96 点留给标题栏与窗口四周的留白;下限 160 是"再挤也得能看见几行".
+    let max_h = (screen.height() - 96.0).max(160.0);
+    let max_w = (screen.width() - 48.0).max(240.0);
+    // 横着也塞不下时,给说明列一个宽度上限让它折行.
+    //
+    // `Grid` 的列宽上限**一旦有限**,egui 就切进"先量宽度再摆放"的折行模式,布局要
+    // 好几帧才收敛 —— 常见宽度下平白开这个模式,帮助窗口每开一次都先抖一下,而它
+    // 现在这 584 点本来就塞得进常见窗口.所以只在 `max_w` 真的撑不下时才开:那条路
+    // 的另一半是"右边整段被切掉",两害相权,折行好得多.
+    let grid = |id: &str| {
+        let g = egui::Grid::new(id).num_columns(2).spacing([18.0, 6.0]);
+        // 200 = 键位列(等宽字体,最长那条「Cmd + + / - / 0」约 150 点)加列间距.
+        if max_w < 520.0 {
+            g.max_col_width((max_w - 200.0).max(100.0))
+        } else {
+            g
+        }
+    };
     egui::Window::new("帮助")
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
+            // 窄屏时让长句子**换行**,而不是被窗口右边缘切掉.
+            ui.set_max_width(max_w);
             ui.vertical(|ui| {
                 let cmd = if cfg!(target_os = "macos") {
                     "Cmd"
@@ -193,57 +221,59 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
                     ui.end_row();
                 };
 
-                section(ui, "快捷键");
-                egui::Grid::new("help_shortcuts")
-                    .num_columns(2)
-                    .spacing([18.0, 6.0])
+                // 表格本体进滚动区:高度上限取自屏幕,**不设默认高度** —— 内容短时
+                // 窗口贴着内容(与「检查 schema」/「错误历史」两处同款写法).
+                // 横竖都用 `auto_shrink`:横向收窄到内容宽,窗口才不会永远占满全屏;
+                // 宽上限由上面那句 `set_max_width` 保证,长了就换行.
+                egui::ScrollArea::vertical()
+                    .max_height(max_h)
+                    .auto_shrink([true, true])
                     .show(ui, |ui| {
-                        keys(ui, &format!("{cmd} + Z"), "撤销");
-                        keys(ui, &format!("{cmd} + Shift + Z"), "重做");
-                        keys(ui, &format!("{cmd} + Shift + R"), "重置全部为默认");
-                        if app.is_manual_mode() {
+                        section(ui, "快捷键");
+                        grid("help_shortcuts").show(ui, |ui| {
+                            keys(ui, &format!("{cmd} + Z"), "撤销");
+                            keys(ui, &format!("{cmd} + Shift + Z"), "重做");
+                            keys(ui, &format!("{cmd} + Shift + R"), "重置全部为默认");
+                            if app.is_manual_mode() {
+                                keys(
+                                    ui,
+                                    &format!("{cmd} + S"),
+                                    "应用未保存的修改(等同 Apply 按钮)",
+                                );
+                            }
+                            keys(ui, &format!("{cmd} + F"), "搜索字段(再按一次回到搜索框)");
+                            // 焦点在字段里 / 有选中文字时该键归那一处(走系统复制).
                             keys(
                                 ui,
-                                &format!("{cmd} + S"),
-                                "应用未保存的修改(等同 Apply 按钮)",
+                                &format!("{cmd} + C"),
+                                "复制当前配置(有选中文字时复制选中的)",
                             );
-                        }
-                        keys(ui, &format!("{cmd} + F"), "搜索字段(再按一次回到搜索框)");
-                        // 焦点在字段里 / 有选中文字时该键归那一处(走系统复制).
-                        keys(
-                            ui,
-                            &format!("{cmd} + C"),
-                            "复制当前配置(有选中文字时复制选中的)",
-                        );
-                        keys(
-                            ui,
-                            &format!("{cmd} + W"),
-                            "关闭当前 tab;没有别的 tab 时就退出",
-                        );
-                        // 缩放由 egui 自带(`Options::zoom_with_keyboard` 默认开),configen 侧
-                        // 只有 View 菜单那三个按钮.列出来是因为键盘路径不走菜单就无从发现.
-                        keys(
-                            ui,
-                            &format!("{cmd} + + / - / 0"),
-                            "放大 / 缩小 / 重置界面缩放",
-                        );
-                        keys(ui, "?", "打开 / 关闭本帮助");
-                        keys(
-                            ui,
-                            "Esc",
-                            "关闭最上层弹窗(告警 / 确认框 / 帮助 / 生成结果预览)",
-                        );
-                    });
+                            keys(
+                                ui,
+                                &format!("{cmd} + W"),
+                                "关闭当前 tab;没有别的 tab 时就退出",
+                            );
+                            // 缩放由 egui 自带(`Options::zoom_with_keyboard` 默认开),configen 侧
+                            // 只有 View 菜单那三个按钮.列出来是因为键盘路径不走菜单就无从发现.
+                            keys(
+                                ui,
+                                &format!("{cmd} + + / - / 0"),
+                                "放大 / 缩小 / 重置界面缩放",
+                            );
+                            keys(ui, "?", "打开 / 关闭本帮助");
+                            keys(
+                                ui,
+                                "Esc",
+                                "关闭最上层弹窗(告警 / 确认框 / 帮助 / 生成结果预览)",
+                            );
+                        });
 
-                // 没有快捷键的入口只能靠这张表被发现:右键 / 双击这些手势在界面上
-                // 不留任何痕迹(「Show in Finder」按钮就是因此被换成双击路径的).
-                // 已经在屏幕上画着的控件(菜单项、侧边栏 + 按钮、tab 上的 ×)不列 ——
-                // 那些看得见,复述一遍只会把真正需要记的东西埋掉.
-                section(ui, "鼠标与菜单");
-                egui::Grid::new("help_mouse")
-                    .num_columns(2)
-                    .spacing([18.0, 6.0])
-                    .show(ui, |ui| {
+                        // 没有快捷键的入口只能靠这张表被发现:右键 / 双击这些手势在界面上
+                        // 不留任何痕迹(「Show in Finder」按钮就是因此被换成双击路径的).
+                        // 已经在屏幕上画着的控件(菜单项、侧边栏 + 按钮、tab 上的 ×)不列 ——
+                        // 那些看得见,复述一遍只会把真正需要记的东西埋掉.
+                        section(ui, "鼠标与菜单");
+                        grid("help_mouse").show(ui, |ui| {
                         keys(ui, "右键控件", "重置该字段为默认");
                         // 确认框 / 告警是模态的(`egui::Modal`):它们挡着的时候背景点不动,
                         // 而"点外面 = 取消"这条在这类弹窗上是通用预期,列出来免得用户
@@ -257,44 +287,52 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
                         keys(ui, &format!("{cmd} + 双击路径"), "在文件管理器中定位");
                         // 预览与「复制配置」是同一件事的"看一眼"与"拿走",都从菜单进.
                         keys(ui, "Edit → 预览生成结果", "不存盘就看这份配置会写成什么");
-                        keys(ui, "View → 只看已修改字段", "只留下值不等于 default 的字段");
+                        keys(
+                            ui,
+                            "View → 只看非默认值字段",
+                            "只留下值不等于 default 的字段",
+                        );
                     });
 
-                if !app.legacy_mode {
-                    ui.add_space(6.0);
-                    ui.label(
-                        egui::RichText::new(
-                            "侧边栏右键一行:重载 schema / 关闭 tab / 从 manifest 移除",
-                        )
-                        .weak(),
-                    );
-                }
-
-                ui.add_space(8.0);
-                ui.label(
-                    egui::RichText::new(format!(
-                        "当前模式:{}",
-                        if app.is_manual_mode() {
-                            "manual (Apply 触发写盘)"
-                        } else {
-                            "auto (实时写盘)"
+                        if !app.legacy_mode {
+                            ui.add_space(6.0);
+                            ui.label(
+                                egui::RichText::new(
+                                    "侧边栏右键一行:重载 schema / 关闭 tab / 从 manifest 移除",
+                                )
+                                .weak(),
+                            );
                         }
-                    ))
-                    .weak(),
-                );
-                ui.add_space(4.0);
-                ui.separator();
-                #[cfg(target_os = "macos")]
-                ui.label(
-                    egui::RichText::new(
-                        "提示:macOS 12.x 带 Touch Bar 的机型(MacBookPro14,x 等)上,\
+
+                        ui.add_space(8.0);
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "当前模式:{}",
+                                if app.is_manual_mode() {
+                                    "manual (Apply 触发写盘)"
+                                } else {
+                                    "auto (实时写盘)"
+                                }
+                            ))
+                            .weak(),
+                        );
+                        ui.add_space(4.0);
+                        ui.separator();
+                        #[cfg(target_os = "macos")]
+                        ui.label(
+                            egui::RichText::new(
+                                "提示:macOS 12.x 带 Touch Bar 的机型(MacBookPro14,x 等)上,\
                          点红点关闭会触发 AppKit 已知 Bug 而崩溃(不生成 .ips).\
                          推荐改用 ⌘Q 退出.",
-                    )
-                    .weak()
-                    .small(),
-                );
+                            )
+                            .weak()
+                            .small(),
+                        );
+                    });
+                // 「关闭」留在滚动区**外面**:它得永远看得见,滚到底才能找到的关闭
+                // 按钮比标题栏那个 × 还难找.
                 ui.add_space(8.0);
+                ui.separator();
                 ui.horizontal(|ui| {
                     if ui.button("关闭").clicked() {
                         app.show_help = false;
@@ -416,7 +454,7 @@ pub fn render_remove_schema_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
             ui.add_space(6.0);
             ui.label(
                 egui::RichText::new(
-                    "确认前建议先 Apply 或 Reload from disk;取消则保留 schema 与本地编辑.",
+                    "确认前建议先 Apply 或点状态栏的「从磁盘重载」;取消则保留 schema 与本地编辑.",
                 )
                 .weak()
                 .small(),
@@ -492,6 +530,144 @@ pub fn render_close_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     } else if modal.should_close() {
         // 返回按钮 / Esc / 点弹窗外,三条都是"不退出".
         app.pending_close_confirm = false;
+    }
+}
+
+/// 关单个 tab 的确认:这个 tab 还有没落盘的改动.
+///
+/// 「应用并关闭」是这里最常用的那一个 —— manual 模式下没有它,用户只能"返回 → 点
+/// Apply → 再关一次".写盘失败时**不关**:失败会留在弹窗后面(红了的状态栏 + toast),
+/// 用户还能改走「丢弃并关闭」.
+pub fn render_close_tab_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
+    let Some(id) = app.pending_close_tab_confirm.clone() else {
+        return;
+    };
+    // tab 可能已经被别的路径关掉了(manifest 移除 schema / 一记 `Cmd+Q` 之外的路),
+    // 那就没什么可确认的.
+    if !app.open_tabs.contains(&id) {
+        app.pending_close_tab_confirm = None;
+        return;
+    }
+    // tab 名取 manifest 里的名字,拿不到就退回 id —— 弹窗不能空着标题.
+    let name = app
+        .manifest
+        .find(&id)
+        .map(|e| e.name.clone())
+        .unwrap_or_else(|| id.clone());
+    let has_error = app
+        .sessions
+        .get(&id)
+        .is_some_and(|s| s.last_save_error.is_some());
+
+    let mut apply_and_close = false;
+    let mut discard_and_close = false;
+    let modal = egui::Modal::new(egui::Id::new("close_tab_confirm")).show(ctx, |ui| {
+        ui.set_width(420.0);
+        ui.heading("关闭前有未落盘的改动");
+        ui.add_space(4.0);
+        ui.label(format!("{name} 还有没写进文件的改动,直接关掉会丢掉它们."));
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new(if has_error {
+                "最近一次写盘失败了,那些改动只在内存里."
+            } else {
+                "当前是 manual 模式,点 Apply 才会写盘."
+            })
+            .weak(),
+        );
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if ui.button("返回").clicked() {
+                ui.close();
+            }
+            if ui.button("应用并关闭").clicked() {
+                apply_and_close = true;
+            }
+            if ui.button("丢弃并关闭").clicked() {
+                discard_and_close = true;
+            }
+        });
+    });
+
+    if apply_and_close {
+        let err = app.sessions.get_mut(&id).and_then(|s| {
+            s.force_flush_now();
+            s.last_save_error.clone()
+        });
+        match err {
+            None => {
+                app.pending_close_tab_confirm = None;
+                app.close_tab(&id);
+            }
+            Some(e) => notifications::show_toast_error(app, format!("保存失败:{e}")),
+        }
+    } else if discard_and_close {
+        app.pending_close_tab_confirm = None;
+        app.close_tab(&id);
+    } else if modal.should_close() {
+        // 返回 / Esc / 点弹窗外,三条都是"不关".
+        app.pending_close_tab_confirm = None;
+    }
+}
+
+/// 「重置全部为默认」的确认.
+///
+/// 文案要把三个后果都说清:改回默认值、撤销栈清空、auto 模式立刻落盘 —— 因为
+/// 确认之后没有任何回头路(撤销栈正是被这一步清掉的).
+pub fn render_reset_all_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
+    if !app.pending_reset_all_confirm {
+        return;
+    }
+    let count = app
+        .active_or_legacy_session()
+        .map(|s| {
+            s.schema
+                .all_items()
+                .into_iter()
+                .filter(|i| !crate::ui::is_at_default(&s.state, i))
+                .count()
+        })
+        .unwrap_or(0);
+    // 只有 auto 模式才需要提醒"立刻写盘":manual 模式重置后什么都不会落盘.
+    let auto_target = app.active_or_legacy_session().and_then(|s| {
+        (!s.is_manual_mode())
+            .then(|| s.output_path.clone())
+            .flatten()
+    });
+
+    let mut confirm = false;
+    let modal = egui::Modal::new(egui::Id::new("reset_all_confirm")).show(ctx, |ui| {
+        ui.set_width(420.0);
+        ui.heading("重置全部为默认?");
+        ui.add_space(4.0);
+        ui.label(format!(
+            "会把 {count} 个字段改回 schema 的默认值,并清空撤销历史"
+        ));
+        if let Some(p) = &auto_target {
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(format!(
+                    "当前是 auto 保存,确认后会立刻写入 {}.",
+                    p.display()
+                ))
+                .color(err_color(ui)),
+            );
+        }
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if ui.button("返回").clicked() {
+                ui.close();
+            }
+            if ui.button("重置为默认").clicked() {
+                confirm = true;
+            }
+        });
+    });
+
+    if confirm {
+        app.confirm_reset_all();
+    } else if modal.should_close() {
+        app.pending_reset_all_confirm = false;
     }
 }
 
@@ -913,6 +1089,149 @@ mod tests {
             "Esc 越过弹窗把后台的搜索条也收掉了 —— 一次按键关掉了两个东西"
         );
     }
+
+    // ---- 两个新确认弹窗的按钮接线 ----
+    //
+    // 关 tab / 重置全部的**决策**在 tests/close_guard_test.rs 里;这里钉的是另一半 ——
+    // 弹窗上那几个按钮按下去之后,到底有没有走到那段决策.按钮是手写的
+    // `if ui.button(..).clicked()`,把「应用并关闭」接成「丢弃并关闭」之类的错,光看
+    // 渲染出来的文字一个字都不会变.
+
+    /// 点弹窗里那个叫 `label` 的按钮(注入点击那套在 `test_support::click_label`).
+    fn click_modal_button(
+        app: &mut ConfigApp,
+        label: &str,
+        render: fn(&mut ConfigApp, &egui::Context),
+    ) {
+        let _ = crate::app::test_support::click_label(|ctx| render(app, ctx), label);
+    }
+
+    /// 内置 schema(legacy session)改成「一个 tab 有未落盘改动、另有一个 ghost tab」.
+    /// 关了前一个之后还得有落脚点,不然 `close_tab` 走的是退出那条路.
+    fn app_with_pending_close_tab() -> (ConfigApp, String) {
+        let mut app = ConfigApp::new_for_test();
+        app.legacy_mode = false; // legacy 模式里 `close_tab` 是空实现
+        let id = crate::app::LEGACY_SCHEMA_ID.to_string();
+        {
+            let s = app.sessions.get_mut(&id).expect("内置 schema 的 session");
+            s.state.set("enable_logging", serde_json::json!(false));
+            s.mark_dirty();
+        }
+        app.open_tabs.insert(id.clone());
+        app.open_tabs.insert("ghost".into());
+        app.active = Some(id.clone());
+        app.pending_close_tab_confirm = Some(id.clone());
+        (app, id)
+    }
+
+    #[test]
+    fn close_tab_confirms_discard_and_close_button() {
+        let (mut app, id) = app_with_pending_close_tab();
+
+        click_modal_button(&mut app, "丢弃并关闭", render_close_tab_confirm);
+
+        assert!(app.pending_close_tab_confirm.is_none(), "确认框该收了");
+        assert!(
+            !app.open_tabs.contains(&id) && !app.sessions.contains_key(&id),
+            "点了「丢弃并关闭」,tab 与 session 都该没了"
+        );
+    }
+
+    /// 「返回」= 什么都不做 —— 尤其是**不能**顺手把 tab 关掉.
+    #[test]
+    fn close_tab_confirm_back_button_keeps_the_tab() {
+        let (mut app, id) = app_with_pending_close_tab();
+
+        click_modal_button(&mut app, "返回", render_close_tab_confirm);
+
+        assert!(app.pending_close_tab_confirm.is_none(), "确认框该收了");
+        assert!(app.open_tabs.contains(&id), "「返回」不该关掉 tab");
+        assert!(app.sessions.contains_key(&id), "数据也得留着");
+    }
+
+    /// 「重置为默认」按下去要真的重置:字段回默认值 + 撤销栈清空(这一步不可逆).
+    #[test]
+    fn reset_all_confirm_button_resets_the_state() {
+        let mut app = ConfigApp::new_for_test();
+        {
+            let s = app.active_or_legacy_session_mut().expect("必有 session");
+            // 内置 schema 的 output 指向 `~/.config/configen/` —— 测试不碰真实文件.
+            s.output_path = None;
+            s.state.set("enable_logging", serde_json::json!(false));
+            s.undo_stack
+                .record("enable_logging".into(), serde_json::json!(true));
+            s.mark_dirty();
+        }
+        app.pending_reset_all_confirm = true;
+
+        click_modal_button(&mut app, "重置为默认", render_reset_all_confirm);
+
+        let s = app.sessions.values().next().expect("必有 session");
+        assert_eq!(
+            s.state.get("enable_logging"),
+            Some(&serde_json::json!(true)),
+            "没回到 schema 的默认值"
+        );
+        assert_eq!(s.undo_stack.undo_len(), 0, "撤销栈该一并清空");
+        assert!(!app.pending_reset_all_confirm, "确认框该收了");
+    }
+
+    /// 「返回」不能动 state —— 它旁边那个按钮是不可逆的,两个接反了就是灾难.
+    #[test]
+    fn reset_all_confirm_back_button_leaves_the_state_alone() {
+        let mut app = ConfigApp::new_for_test();
+        {
+            let s = app.active_or_legacy_session_mut().expect("必有 session");
+            s.output_path = None;
+            s.state.set("enable_logging", serde_json::json!(false));
+            s.mark_dirty();
+        }
+        app.pending_reset_all_confirm = true;
+
+        click_modal_button(&mut app, "返回", render_reset_all_confirm);
+
+        let s = app.sessions.values().next().expect("必有 session");
+        assert_eq!(
+            s.state.get("enable_logging"),
+            Some(&serde_json::json!(false)),
+            "「返回」把用户的改动重置掉了"
+        );
+        assert!(!app.pending_reset_all_confirm, "确认框该收了");
+    }
+
+    // ---- 帮助窗口比屏幕还大 ----
+
+    /// 帮助窗口必须塞得进屏幕:它是居中锚定的,超出去的部分(正好是首尾两组内容)
+    /// 会被切到屏幕外,而**用户看不出来自己少读了什么** —— 顶上的快捷键表从中间开始、
+    /// 底下那句「当前模式」和「关闭」直接不见.
+    ///
+    /// 三种屏幕各测一遍:竖着不够(1200×400)、横着不够(420×900)、都不够(640×520).
+    /// 竖着不够是最常见的 —— 应用窗口本来就不高.
+    #[test]
+    fn the_help_window_fits_a_small_screen() {
+        use crate::app::test_support::paint_two_frames_on;
+
+        for screen in [[640.0, 520.0], [1200.0, 400.0], [420.0, 900.0]] {
+            let mut app = ConfigApp::new_for_test();
+            let (_, rect) = paint_two_frames_on(screen, |ctx| render_help(&mut app, ctx));
+            let rect = rect.expect("屏幕正中探不到帮助窗口");
+
+            assert!(
+                rect.width() <= screen[0] && rect.height() <= screen[1],
+                "帮助窗口 {:.0}×{:.0} 塞不进 {:.0}×{:.0} 的屏幕 —— 超出去的部分会被切掉",
+                rect.width(),
+                rect.height(),
+                screen[0],
+                screen[1]
+            );
+            // 别只满足"塞得下":塌成一条也算塞得下,那和切掉一半是两种毛病.
+            assert!(
+                rect.height() > 100.0,
+                "帮助窗口只剩 {:.0} 点高,内容根本没画出来",
+                rect.height()
+            );
+        }
+    }
 }
 
 // =============================================================================
@@ -1193,5 +1512,68 @@ mod lint_window_tests {
         )
         .0;
         assert!(off.is_empty(), "窗口关掉了还在画:{off:?}");
+    }
+
+    // ---- 新增决策弹窗时的守卫 ----
+
+    /// [`ConfigApp::any_decision_modal_open`] 的清单必须跟着新弹窗一起长.
+    ///
+    /// 漏一条**不会 panic、也不会红别的测试**:症状是"Esc 一下关掉两个东西"
+    /// (弹窗关了,梯子上排在它后面的那层也顺手关了),只能靠真机发现.
+    /// 所以这里逐个字段点名 —— 加弹窗时这份清单就是唯一的提醒.
+    #[test]
+    fn every_decision_modal_is_listed() {
+        use crate::app::PendingActionConfirm;
+
+        /// 干净起步(否则"本来就 true"会让下面每一条断言都平凡成立).
+        fn baseline() -> ConfigApp {
+            let mut app = ConfigApp::new_for_test();
+            assert!(
+                !app.any_decision_modal_open(),
+                "初始状态就认为有决策弹窗开着,下面每条断言都不成立"
+            );
+            app.pending_close_confirm = false;
+            app.pending_close_tab_confirm = None;
+            app.pending_reset_all_confirm = false;
+            app.pending_action_confirms.clear();
+            app.pending_schema_removals.clear();
+            app.manifest_warning = None;
+            app
+        }
+
+        /// 只置位 `name` 指的那一个,断言它进了清单.
+        fn listed(name: &str, set_it: impl FnOnce(&mut ConfigApp)) {
+            let mut app = baseline();
+            set_it(&mut app);
+            assert!(
+                app.any_decision_modal_open(),
+                "{name} 没算进 any_decision_modal_open —— Esc 会一下关掉两层"
+            );
+        }
+
+        listed("pending_close_confirm", |a| a.pending_close_confirm = true);
+        listed("pending_close_tab_confirm", |a| {
+            a.pending_close_tab_confirm = Some("x".into())
+        });
+        listed("pending_reset_all_confirm", |a| {
+            a.pending_reset_all_confirm = true
+        });
+        listed("pending_action_confirms", |a| {
+            a.pending_action_confirms.push(PendingActionConfirm {
+                item_key: "k".into(),
+                action_idx: 0,
+                message: "m".into(),
+                action_label: "l".into(),
+            })
+        });
+        listed("pending_schema_removals", |a| {
+            a.pending_schema_removals.push("x".into())
+        });
+        listed("manifest_warning", |a| {
+            a.manifest_warning = Some(crate::schema::ManifestError::Io {
+                path: "p".into(),
+                detail: "d".into(),
+            })
+        });
     }
 }

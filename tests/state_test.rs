@@ -292,8 +292,10 @@ fn redo_on_empty_returns_none() {
 fn undo_caps_at_limit_delta() {
     use configen::state::UNDO_LIMIT;
     let mut s = UndoStack::new();
+    // 必须用**不同 key**:同 key 的连续 record 会被合并成一步(见 record 的文档),
+    // 那样这里量的是合并窗口而不是容量上限.
     for i in 0..UNDO_LIMIT + 10 {
-        s.record("a".into(), serde_json::json!(i.to_string()));
+        s.record(format!("k{i}"), serde_json::json!(i.to_string()));
     }
     // 容量限制后栈深度应 == UNDO_LIMIT
     let state = make_state(&[("a", "current")]);
@@ -305,6 +307,74 @@ fn undo_caps_at_limit_delta() {
         }
     }
     assert_eq!(count, UNDO_LIMIT, "60 次 record 后只能 undo 出 50 次");
+}
+
+// ============================================================================
+// 连续编辑合并(UNDO_COALESCE_WINDOW)
+// ============================================================================
+//
+// 背景:文本控件每敲一个字符、滑块每拖一帧都调一次 `set_with_undo`,无条件压栈的
+// 话"粘贴一个 60 字符路径"就填满 50 格容量,把之前的每一步编辑全挤出去.
+
+/// 同一字段、窗口内的连续写入只留一条 —— 且那条记的是**这轮编辑开始前**的值.
+#[test]
+fn repeated_edits_on_one_field_collapse_into_one_step() {
+    use std::time::{Duration, Instant};
+    let mut s = UndoStack::new();
+    let t0 = Instant::now();
+    for i in 1..=20 {
+        s.record_at(
+            "path".into(),
+            serde_json::json!(format!("v{i}")),
+            t0 + Duration::from_millis(i * 16),
+        );
+    }
+    assert_eq!(s.undo_len(), 1, "一次连续输入应当只有一步可撤销");
+    let state = make_state(&[("path", "v20")]);
+    let entry = s.undo(&state).unwrap();
+    assert_eq!(
+        entry.old_value,
+        serde_json::json!("v1"),
+        "合并后的那一步要回到这轮输入开始前的值"
+    );
+}
+
+/// 间隔超过窗口 → 两步.模拟"改完停手,过一会儿再改".
+#[test]
+fn edits_further_apart_than_the_window_stay_separate() {
+    use std::time::{Duration, Instant};
+    let mut s = UndoStack::new();
+    let t0 = Instant::now();
+    s.record_at("path".into(), serde_json::json!("v1"), t0);
+    // 不延长窗口去凑:必须真的越过窗口边界
+    s.record_at(
+        "path".into(),
+        serde_json::json!("v2"),
+        t0 + Duration::from_secs(2),
+    );
+    assert_eq!(s.undo_len(), 2);
+}
+
+/// 换字段就是换一步 —— 合并只对**连续同 key** 生效.
+#[test]
+fn alternating_fields_never_merge() {
+    let mut s = UndoStack::new();
+    for _ in 0..5 {
+        s.record("a".into(), serde_json::json!("1"));
+        s.record("b".into(), serde_json::json!("2"));
+    }
+    assert_eq!(s.undo_len(), 10);
+}
+
+/// 撤销之后的下一笔必须独立成步 —— 否则 `Cmd+Z` 一次之后接着输入会撤不回去.
+#[test]
+fn edit_after_undo_is_a_fresh_step() {
+    let mut s = UndoStack::new();
+    s.record("a".into(), serde_json::json!("1"));
+    let state = make_state(&[("a", "2")]);
+    assert!(s.undo(&state).is_some());
+    s.record("a".into(), serde_json::json!("1"));
+    assert_eq!(s.undo_len(), 1, "撤销后的新编辑不能被并进已出栈的那条");
 }
 
 #[test]
@@ -649,9 +719,10 @@ fn set_with_undo_delta_new_change_clears_redo() {
     assert!(!undo.can_redo(), "新改动后 redo 栈应清空");
 }
 
-/// 同样的 key 改 5 次后,undo 应能逐步回到 initial default
+/// 同一字段的**连续**写入在合并窗口内只留一步 —— 这是 `set_with_undo` 层面的
+/// 端到端版本(单元测试在 `UndoStack::record_at` 那一组).
 #[test]
-fn set_with_undo_delta_same_key_multi_changes() {
+fn set_with_undo_same_key_burst_is_one_step() {
     use configen::schema::parse_schema;
     use configen::state::{AppState, UndoStack};
     let schema =
@@ -663,16 +734,7 @@ fn set_with_undo_delta_same_key_multi_changes() {
     s.set_with_undo(&mut undo, "x", serde_json::json!(2));
     s.set_with_undo(&mut undo, "x", serde_json::json!(3));
     assert_eq!(s.get("x"), Some(&serde_json::json!(3)));
-
-    if let Some(e) = undo.undo(&s) {
-        s.apply_undo_entry(e);
-    }
-    assert_eq!(s.get("x"), Some(&serde_json::json!(2)), "undo 1 次 → 2");
-
-    if let Some(e) = undo.undo(&s) {
-        s.apply_undo_entry(e);
-    }
-    assert_eq!(s.get("x"), Some(&serde_json::json!(1)), "undo 2 次 → 1");
+    assert_eq!(undo.undo_len(), 1, "一次连续输入不该压满撤销栈");
 
     if let Some(e) = undo.undo(&s) {
         s.apply_undo_entry(e);
@@ -680,7 +742,46 @@ fn set_with_undo_delta_same_key_multi_changes() {
     assert_eq!(
         s.get("x"),
         Some(&serde_json::json!(0)),
-        "undo 3 次 → 0 (default)"
+        "undo 一次应回到这轮输入开始前的值(default)"
+    );
+}
+
+/// 交替改不同字段时,每一步都留着 —— 合并只对连续同 key 生效,
+/// 常规的逐步撤销没有被吃掉.
+#[test]
+fn set_with_undo_across_fields_undoes_step_by_step() {
+    use configen::schema::parse_schema;
+    use configen::state::{AppState, UndoStack};
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"x","label":"X","type":"integer","default":0},
+        {"key":"y","label":"Y","type":"integer","default":0}
+    ]}"#,
+    );
+    let mut s = AppState::from_schema(&schema);
+    let mut undo = UndoStack::new();
+
+    s.set_with_undo(&mut undo, "x", serde_json::json!(1));
+    s.set_with_undo(&mut undo, "y", serde_json::json!(2));
+    assert_eq!(undo.undo_len(), 2);
+
+    if let Some(e) = undo.undo(&s) {
+        s.apply_undo_entry(e);
+    }
+    assert_eq!(
+        s.get("y"),
+        Some(&serde_json::json!(0)),
+        "undo 1 次 → y 回默认"
+    );
+    assert_eq!(s.get("x"), Some(&serde_json::json!(1)), "x 不受影响");
+
+    if let Some(e) = undo.undo(&s) {
+        s.apply_undo_entry(e);
+    }
+    assert_eq!(
+        s.get("x"),
+        Some(&serde_json::json!(0)),
+        "undo 2 次 → x 回默认"
     );
 }
 
@@ -701,25 +802,29 @@ fn undo_stack_50_steps_deltas_only() {
     let mut s = AppState::from_schema(&schema);
     let mut undo = UndoStack::new();
 
-    // 改 60 次 a(超过 UNDO_LIMIT=50,验证截断)
+    // 轮着改 5 个字段共 60 次(超过 UNDO_LIMIT=50,验证截断).
+    // 必须**轮着**改:连续改同一个字段会被合并成一步,那样量的是合并窗口,不是容量.
+    let keys = ["a", "b", "c", "d", "e"];
     for i in 0..60 {
-        s.set_with_undo(&mut undo, "a", serde_json::json!(format!("a{}", i)));
+        let k = keys[i % keys.len()];
+        s.set_with_undo(&mut undo, k, serde_json::json!(format!("{k}{i}")));
     }
-    // 内部 Vec 长度应 <= 50(被截断)
-    assert!(
-        undo.undo_len() <= 50,
+    // 内部 Vec 长度应被截断
+    assert_eq!(
+        undo.undo_len(),
+        50,
         "超过 UNDO_LIMIT 后 Vec 长度应被截断,实际 {}",
         undo.undo_len()
     );
-    // 改 60 次,但只保留最后 50 次的 delta
-    // 第一次 undo 应回到 a49
+    // 只保留最后 50 步(即 i=10..60):最后一笔是 i=59 的 e="e59",
+    // 它上一次被改是 i=54 的 "e54",所以 undo 一次 → e54.
     if let Some(e) = undo.undo(&s) {
         s.apply_undo_entry(e);
     }
     assert_eq!(
-        s.get("a"),
-        Some(&serde_json::json!("a58")),
-        "60 步 record 后只保留最后 50 步(undo 栈容量限制),undo 1 次应回到倒数第 2 个值 a58"
+        s.get("e"),
+        Some(&serde_json::json!("e54")),
+        "undo 1 次应回到该字段上一次的写入值"
     );
 }
 

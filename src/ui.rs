@@ -43,6 +43,9 @@ pub const PATH_PICK_KEY: &str = "configen_path_picks";
 /// 一次路径选择请求:`(配置项 key, 行下标)`.
 ///
 /// 行下标只有 `type: "string_list"` 会填(表示"改第几行"),其余字段恒为 `None`.
+///
+/// 这里**不带 session id**:渲染函数拿不到 app,而只有激活的 session 会被渲染,
+/// 所以出队时(`ConfigApp::poll_path_picks`)取 active 就是用户点按钮那一刻那个 tab.
 pub type PathPick = (String, Option<usize>);
 
 // ============================================================================
@@ -401,7 +404,12 @@ fn render_item_row(
     //
     // 顺序不能反:`search_hit` 只是读,`take_scroll_to_hit` 有副作用(取到即清),
     // 先 take 的话,第一个**没命中**的字段就把标记吃掉了,后面真命中的反而滚不动.
-    if search_hit(ui, item) && take_scroll_to_hit(ui) {
+    // 撤销 / 重做指定的那一个优先于"搜索的下一个命中":前者是刚刚发生的事.
+    // 顺序同样不能反 —— 两个 `take` 都有副作用,先 take 掉搜索标记会被一个
+    // 不匹配的字段白白吃掉(同上面那段注释).
+    let scroll_to_undone = take_scroll_to_item(ui, &item.key);
+    let scroll_to_search_hit = !scroll_to_undone && search_hit(ui, item) && take_scroll_to_hit(ui);
+    if scroll_to_undone || scroll_to_search_hit {
         frame_response.scroll_to_me(Some(egui::Align::Center));
     }
 
@@ -1054,6 +1062,43 @@ pub fn arm_scroll_to_first_hit(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::new(SCROLL_TO_HIT_KEY), true));
 }
 
+/// 「把**指定的那个字段**滚进视野」的待办标记在 egui memory 里的 key.
+/// 见 [`arm_scroll_to_item`].
+const SCROLL_TO_ITEM_KEY: &str = "configen_scroll_to_item";
+
+/// 让渲染层把 `key` 这个字段滚进视野 —— **只在同一帧里有效**.
+///
+/// 撤销 / 重做用它:被改的那个字段很可能在视野之外,而"改了哪儿"正是用户此刻唯一想
+/// 知道的事(toast 里已经写了字段名与新旧值,但"看得见"比"读得到"快).
+///
+/// 与 [`arm_scroll_to_first_hit`] 分成两个槽,而不是合成一个:那个是"下一个命中",
+/// 这个是"指定的那一个",合成一个得塞进 `Option<Option<String>>` 之类的编码.
+///
+/// **只认同帧**,这与搜索那个标记"留到被消费掉为止"的策略相反,而两者各有理由:
+/// 搜索时命中的分组要等下一帧才被展开,标记留一帧就永远差一步;撤销这边不展开任何
+/// 东西,当帧就该画出来 —— 跨帧还留着的话,字段若正躺在**折叠**的分组里就一直不被
+/// 消费,用户哪天真展开那一组时会莫名其妙被滚过去.
+pub fn arm_scroll_to_item(ctx: &egui::Context, key: &str) {
+    // 先取帧号再进 `data_mut`:那个闭包持有 memory 的写锁,而 `cumulative_pass_nr`
+    // 要读另一把锁 —— 写在里面会死锁(实测:测试挂 10 秒后 `epaint::mutex` 报
+    // "Failed to acquire RwLock read after 10s").
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(SCROLL_TO_ITEM_KEY), (key.to_string(), pass)));
+}
+
+/// 取走"滚到指定 key"的标记(**取到即清**,无论那一帧是不是同一帧).
+fn take_scroll_to_item(ui: &Ui, key: &str) -> bool {
+    let id = egui::Id::new(SCROLL_TO_ITEM_KEY);
+    let Some((armed_key, pass)) = ui.ctx().data(|d| d.get_temp::<(String, u64)>(id)) else {
+        return false;
+    };
+    if armed_key != key {
+        return false;
+    }
+    ui.ctx().data_mut(|d| d.remove_temp::<(String, u64)>(id));
+    pass == ui.ctx().cumulative_pass_nr()
+}
+
 /// 取走滚动标记(取到即清).一次下发只滚一次 —— 否则用户搜索期间手动滚开,
 /// 下一帧又被拽回去.
 fn take_scroll_to_hit(ui: &Ui) -> bool {
@@ -1088,13 +1133,16 @@ fn take_scroll_to_hit(ui: &Ui) -> bool {
 ///
 /// **星号本身还受 `[ui] show_modified_marker` 控制,缺省关闭**(见
 /// [`modified_marker_on`]);关掉只影响这个字符,上面的 tooltip 与重置菜单照旧.
+///
+/// 返回 label 自己的 widget id —— 调用方拿它调 [`Response::labelled_by`],把字段名
+/// 挂成控件的无障碍名(见 [`attach_widget_relations`]).
 fn labelled_with_key(
     ui: &mut Ui,
     state: &AppState,
     item: &ConfigItem,
     label_color_fallback: Option<egui::Color32>,
     view: Option<&crate::schema::ItemResolvedView>,
-) {
+) -> egui::Id {
     let label_color = item.label_color(label_color_fallback);
     let explicit_size_for_text = |s: Option<f32>| -> Option<f32> { s.filter(|&v| v > 0.0) };
 
@@ -1213,6 +1261,8 @@ fn labelled_with_key(
         (None, true) => Some("已修改:右键可重置为默认".to_string()),
         (None, false) => None,
     };
+    // 先记下 id:`on_hover_text` / `on_disabled_hover_text` 都消费 `label_response`.
+    let label_id = label_response.id;
     if let Some(locked) = item.disabled_hover_text() {
         // 锁定说明**顶掉**常规 tooltip,不是并列追加:两条 tooltip 同时挂在一个
         // 控件上会同时显示,叠成两团.灰掉的字段最需要解释的是「为什么改不了」,
@@ -1221,6 +1271,7 @@ fn labelled_with_key(
     } else if let Some(tip) = tip {
         label_response.on_hover_text(tip);
     }
+    label_id
 }
 
 /// 渲染 `number_widget = slider` 的 egui 横向 slider.
@@ -1487,7 +1538,7 @@ pub fn render_post_divider(ui: &mut Ui, item: &ConfigItem) {
 /// 在 response 上挂"重置为默认"右键菜单.
 /// 仅在当前值与 default 不同时显示,并使用独立 popup id,
 /// 避免与 ComboBox 的 popup 共享 egui 内存槽.
-/// 「只看已修改」的判定集合:返回 `(值不等于 default 的字段 key, 含这类字段的组 key)`.
+/// 「只看非默认值」的判定集合:返回 `(值不等于 default 的字段 key, 含这类字段的组 key)`.
 ///
 /// 字段一侧走 [`ConfigSchema::all_items`],与渲染路径同一份遍历/去重逻辑 ——
 /// 自己再 chain 一遍 `configs + groups[].items` 的话,迟早和渲染看到的集合对不上
@@ -1538,12 +1589,28 @@ pub fn is_at_default(state: &AppState, item: &ConfigItem) -> bool {
         .unwrap_or(false)
 }
 
-fn attach_reset_menu(
+/// 把这一项的字段 label 挂成控件的无障碍名,并挂上「重置为默认」右键菜单.
+///
+/// 两件事收在同一处,是因为它们有同一个前提:调用方传进来的必须是这一项的**主控件**
+/// response.每个 renderer 恰好都在同一个位置两件都要做(18 个分支),分开写就是 18 份重复.
+///
+/// 无障碍名走 `labelled_by` **关系**而不是给控件塞一段文字:`ui.checkbox(&mut b, "")`
+/// 这类写法里 label 是旁边一个独立 `Label`,控件自己没有名字 —— VoiceOver 会念出一串
+/// 无名的复选框 / 输入框,`make dev-inspect` 那条通道也只能按坐标定位字段.
+/// egui 官方文档给的正是本项目的用法(独立 label + `resp.labelled_by(label.id)`).
+///
+/// 注意它在 `is_at_default` 那道 early-return **之前**,不是之后:值等于默认值时没有
+/// 「重置为默认」菜单,但无障碍名照样得有.
+fn attach_widget_relations(
     resp: &Response,
+    label_id: egui::Id,
     state: &mut AppState,
     undo_stack: &mut UndoStack,
     item: &ConfigItem,
 ) {
+    // `labelled_by` 消费 self,这里只要那个副作用(写在 `resp.id` 这个 widget 上),
+    // 所以 clone 一份;accesskit 没开时它是空操作.
+    resp.clone().labelled_by(label_id);
     if is_at_default(state, item) {
         return;
     }
@@ -1629,7 +1696,7 @@ fn render_bool(
         .unwrap_or(false);
     // label 在左,控件在右,与其他类型保持一致
     // (Checkbox widget 自带的 label 画在勾选框右侧,破坏布局对齐)
-    labelled_with_key(ui, state, item, label_color_fallback, view);
+    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view);
     let widget = view
         .map(|v| v.bool_widget)
         .unwrap_or_else(|| item.bool_widget_kind());
@@ -1640,7 +1707,7 @@ fn render_bool(
     if resp.changed() {
         state.set_with_undo(undo_stack, &item.key, Value::Bool(b));
     }
-    attach_reset_menu(&resp, state, undo_stack, item);
+    attach_widget_relations(&resp, label_id, state, undo_stack, item);
 }
 
 fn render_enum(
@@ -1670,7 +1737,7 @@ fn render_enum(
     };
     let mut cur = prev.clone();
 
-    labelled_with_key(ui, state, item, label_color_fallback, view);
+    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view);
 
     let style = view
         .map(|v| v.choices_style)
@@ -1694,7 +1761,7 @@ fn render_enum(
             if cur != prev {
                 state.set_with_undo(undo_stack, &item.key, item.resolve_value_for_label(&cur));
             }
-            attach_reset_menu(&resp.response, state, undo_stack, item);
+            attach_widget_relations(&resp.response, label_id, state, undo_stack, item);
         }
         crate::schema::ChoicesStyle::Radio => {
             // Radio 按钮组:水平排列,适合 <= 4 选项
@@ -1709,7 +1776,7 @@ fn render_enum(
             if cur != prev {
                 state.set_with_undo(undo_stack, &item.key, item.resolve_value_for_label(&cur));
             }
-            attach_reset_menu(&resp.response, state, undo_stack, item);
+            attach_widget_relations(&resp.response, label_id, state, undo_stack, item);
         }
         crate::schema::ChoicesStyle::Segmented => {
             // 分段按钮:SelectableLabel 水平排列
@@ -1723,7 +1790,7 @@ fn render_enum(
             if cur != prev {
                 state.set_with_undo(undo_stack, &item.key, item.resolve_value_for_label(&cur));
             }
-            attach_reset_menu(&resp.response, state, undo_stack, item);
+            attach_widget_relations(&resp.response, label_id, state, undo_stack, item);
         }
     }
 }
@@ -1738,7 +1805,7 @@ fn render_number(
 ) {
     let prev = state.get(&item.key).and_then(Value::as_f64).unwrap_or(0.0);
     let mut f = prev;
-    labelled_with_key(ui, state, item, label_color_fallback, view);
+    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view);
     use crate::schema::NumberWidget;
     let widget = view
         .map(|v| v.number_widget)
@@ -1759,19 +1826,19 @@ fn render_number(
             if resp.changed() {
                 state.set_with_undo(undo_stack, &item.key, serde_json::json!(f));
             }
-            attach_reset_menu(&resp, state, undo_stack, item);
+            attach_widget_relations(&resp, label_id, state, undo_stack, item);
         }
         NumberWidget::Slider => {
             let resp = render_slider_widget(ui, &mut f, item);
             if resp.changed() {
                 state.set_with_undo(undo_stack, &item.key, serde_json::json!(f));
             }
-            attach_reset_menu(&resp, state, undo_stack, item);
+            attach_widget_relations(&resp, label_id, state, undo_stack, item);
         }
         NumberWidget::Stepper => {
             let (resp, changed) = render_stepper_widget(ui, &mut f, item);
             commit_stepper_value(state, undo_stack, item, f, false, changed);
-            attach_reset_menu(&resp, state, undo_stack, item);
+            attach_widget_relations(&resp, label_id, state, undo_stack, item);
         }
     }
     // format hint:在控件旁显示格式化后的值(如 "5.0 MB").无值时跳过.
@@ -1789,7 +1856,7 @@ fn render_integer(
 ) {
     let prev = state.get(&item.key).and_then(Value::as_i64).unwrap_or(0);
     let mut i = prev;
-    labelled_with_key(ui, state, item, label_color_fallback, view);
+    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view);
     use crate::schema::NumberWidget;
     let widget = view
         .map(|v| v.number_widget)
@@ -1809,7 +1876,7 @@ fn render_integer(
             if resp.changed() {
                 state.set_with_undo(undo_stack, &item.key, serde_json::json!(i));
             }
-            attach_reset_menu(&resp, state, undo_stack, item);
+            attach_widget_relations(&resp, label_id, state, undo_stack, item);
         }
         NumberWidget::Slider => {
             // 直接传 &mut i64:egui 会走整数路径,显示 `8` 而不是 `8.0`.
@@ -1817,14 +1884,14 @@ fn render_integer(
             if resp.changed() {
                 state.set_with_undo(undo_stack, &item.key, serde_json::json!(i));
             }
-            attach_reset_menu(&resp, state, undo_stack, item);
+            attach_widget_relations(&resp, label_id, state, undo_stack, item);
         }
         NumberWidget::Stepper => {
             let mut f = i as f64;
             let (resp, changed) = render_stepper_widget(ui, &mut f, item);
             let new_i = f as i64;
             commit_stepper_value(state, undo_stack, item, f, true, changed);
-            attach_reset_menu(&resp, state, undo_stack, item);
+            attach_widget_relations(&resp, label_id, state, undo_stack, item);
             i = new_i;
         }
     }
@@ -1846,7 +1913,7 @@ fn render_string(
         .unwrap_or("")
         .to_string();
     let prev = s.clone();
-    labelled_with_key(ui, state, item, label_color_fallback, view);
+    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view);
     // 左侧 label 已说明字段含义,因此 TextEdit 不重复显示 placeholder.
     // text_width:
     //   - None(缺省)→ f32::INFINITY(占满行内剩余空间,响应式跟随窗口宽度).
@@ -1890,7 +1957,7 @@ fn render_string(
     if s != prev {
         state.set_with_undo(undo_stack, &item.key, Value::String(s));
     }
-    attach_reset_menu(&resp, state, undo_stack, item);
+    attach_widget_relations(&resp, label_id, state, undo_stack, item);
 }
 
 /// 掩码单行输入:密码框 + 右侧「显示 / 隐藏」切换.
@@ -1967,7 +2034,7 @@ fn render_color(
     }
     let before = rgba;
 
-    labelled_with_key(ui, state, item, label_color_fallback, view);
+    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view);
 
     // 文本缓冲放 egui 临时内存:用户敲 `#4A9` 这种半截 hex 时解析必然失败,
     // 若每帧都从 state 重算,输入框会被重置回旧值,一个字都敲不进去.
@@ -2001,7 +2068,7 @@ fn render_color(
             }
             resp
         };
-        attach_reset_menu(&swatch_resp, state, undo_stack, item);
+        attach_widget_relations(&swatch_resp, label_id, state, undo_stack, item);
 
         // 8 位 hex 才需要 ~88px;关掉 alpha 时 6 位就够,窄一点不挤走后面的 actions 按钮.
         let desired_width = item.text_width.unwrap_or(if alpha { 88.0 } else { 68.0 });
@@ -2015,7 +2082,7 @@ fn render_color(
         if !text_resp.has_focus() {
             buf = format_color_hex(rgba, alpha);
         }
-        attach_reset_menu(&text_resp, state, undo_stack, item);
+        attach_widget_relations(&text_resp, label_id, state, undo_stack, item);
     });
 
     ui.data_mut(|d| d.insert_temp(buf_id, buf));
@@ -2047,7 +2114,7 @@ fn render_path(
         .unwrap_or("")
         .to_string();
     let prev = s.clone();
-    labelled_with_key(ui, state, item, label_color_fallback, view);
+    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view);
 
     let kind = item.path_kind_value();
     let hint_text = item.placeholder.as_deref().map(str::to_string);
@@ -2090,7 +2157,7 @@ fn render_path(
     if s != prev {
         state.set_with_undo(undo_stack, &item.key, Value::String(s));
     }
-    attach_reset_menu(&resp, state, undo_stack, item);
+    attach_widget_relations(&resp, label_id, state, undo_stack, item);
 }
 
 /// 「选择文件…」/「选择目录…」按钮的固定宽度(像素).
@@ -2152,7 +2219,7 @@ fn render_multi_enum(
         .unwrap_or_default();
     let before = chosen.clone();
 
-    labelled_with_key(ui, state, item, label_color_fallback, view);
+    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view);
 
     let style = view
         .map(|v| v.choices_style)
@@ -2198,7 +2265,7 @@ fn render_multi_enum(
             .collect();
         state.set_with_undo(undo_stack, &item.key, Value::Array(ordered));
     }
-    attach_reset_menu(&resp, state, undo_stack, item);
+    attach_widget_relations(&resp, label_id, state, undo_stack, item);
 }
 
 /// `type: "string_list"` 的渲染:一行一个条目,行尾「删除」,底部「添加一项」.
@@ -2228,7 +2295,7 @@ fn render_string_list(
         .unwrap_or_default();
     let before = rows.clone();
 
-    labelled_with_key(ui, state, item, label_color_fallback, view);
+    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view);
 
     let hint_text = item.placeholder.as_deref().map(str::to_string);
     // 列表本身声明了 path_kind → 每一行都是路径,行尾长出「选择…」按钮.
@@ -2347,7 +2414,7 @@ fn render_string_list(
     }
     // 右键菜单挂在最后一行上 —— 每行都挂会让它们抢同一个 popup id.
     if let Some(r) = resp {
-        attach_reset_menu(&r, state, undo_stack, item);
+        attach_widget_relations(&r, label_id, state, undo_stack, item);
     }
 }
 
@@ -2376,7 +2443,7 @@ fn render_combo(
         .unwrap_or("")
         .to_string();
     let prev = s.clone();
-    labelled_with_key(ui, state, item, label_color_fallback, view);
+    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view);
 
     let options = item.options.clone().unwrap_or_default();
     let hint_text = item.placeholder.as_deref().map(str::to_string);
@@ -2421,7 +2488,7 @@ fn render_combo(
     if s != prev {
         state.set_with_undo(undo_stack, &item.key, Value::String(s));
     }
-    attach_reset_menu(&resp, state, undo_stack, item);
+    attach_widget_relations(&resp, label_id, state, undo_stack, item);
 }
 
 /// 「候选」下拉按钮的固定宽度(像素).
@@ -2448,7 +2515,7 @@ fn render_date(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    labelled_with_key(ui, state, item, label_color_fallback, view);
+    let label_id = labelled_with_key(ui, state, item, label_color_fallback, view);
 
     let resp = ui
         .horizontal(|ui| {
@@ -2490,7 +2557,7 @@ fn render_date(
             resp
         })
         .inner;
-    attach_reset_menu(&resp, state, undo_stack, item);
+    attach_widget_relations(&resp, label_id, state, undo_stack, item);
 }
 
 /// 今天(系统时区).
@@ -2559,7 +2626,10 @@ fn render_key_value(
         edit.seen = stored_rows.clone();
     }
 
-    labelled_with_key(ui, state, item, label_color_fallback, view);
+    // key_value 是"一行两个输入框 + 三个按钮"的行编辑器,没有**一个**主控件可挂,
+    // 这一路也一直没有「重置为默认」右键菜单(与模块头那句"每个控件都支持"不符,
+    // 属于既有状态,不在这次改动里动).所以字段名的无障碍关联在这里缺席.
+    let _label_id = labelled_with_key(ui, state, item, label_color_fallback, view);
 
     let placeholder = item.placeholder.as_deref().map(str::to_string);
     let mut remove_at: Option<usize> = None;

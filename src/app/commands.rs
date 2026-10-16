@@ -1,6 +1,27 @@
 use super::notifications;
 use super::{ConfigApp, DoWriteOutcome, ToastKind, default_write_debounce};
+use serde_json::Value;
 use std::time::Duration;
+
+/// 撤销 / 重做的方向.`undo_step` 两条路只差这一格,不写两份.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    Undo,
+    Redo,
+}
+
+/// 值在 toast 文案里的写法:紧凑 JSON,超过 24 个字符就截断.
+///
+/// 按**字符**而不是字节截断 —— 中文 / 路径里按字节切会切出半个字.
+/// 24 这个数:toast 只有一行,几百字符的路径会把整条撑满.
+fn toast_value(v: &Value) -> String {
+    const MAX_CHARS: usize = 24;
+    let raw = v.to_string();
+    if raw.chars().count() <= MAX_CHARS {
+        return raw;
+    }
+    format!("{}…", raw.chars().take(MAX_CHARS).collect::<String>())
+}
 
 impl ConfigApp {
     /// 代理层:per-session method 路由到当前激活 session.
@@ -84,6 +105,47 @@ impl ConfigApp {
             .map(|s| s.write_debounce())
             .unwrap_or(default_write_debounce())
     }
+    /// auto 模式下按 `Cmd/Ctrl+S`(或 `Cmd+Enter`):立刻把 debounce 还没到的那点改动
+    /// 写下去,并回一句.
+    ///
+    /// 此前这个键的判定里写着 `&& app.is_manual_mode()`,auto 模式连一个分支都没有 ——
+    /// 按下去是**绝对沉默**:没有 toast、菜单里没有对应项(Edit 里那条已移除)、状态栏
+    /// 也不动.而 `Cmd+S` 是条件反射,沉默只会让人怀疑自己漏了什么.
+    /// 按一下就立刻落盘,正好是他按这个键时想要的那件事.
+    ///
+    /// 没有待保存的改动时**不写盘**:`do_write` 不看 dirty 有没有变化就直接重写文件,
+    /// 而"写盘"还会触发 `trigger = "save"` 的 action —— 空按键不该惊动用户的脚本.
+    pub fn flush_auto_now(&mut self) {
+        let (has_output, has_unapplied) = {
+            let Some(s) = self.active_or_legacy_session() else {
+                return;
+            };
+            (s.output_path.is_some(), s.has_unsaved_changes())
+        };
+        if !has_output {
+            notifications::show_toast_error(
+                self,
+                "未设置 output 路径,改动无处可写 —— 在 schema 的 output.path 里指定",
+            );
+            return;
+        }
+        if !has_unapplied {
+            notifications::show_toast(self, "已是最新,没有待保存的改动", ToastKind::Info);
+            return;
+        }
+        let err = {
+            let Some(s) = self.active_or_legacy_session_mut() else {
+                return;
+            };
+            s.force_flush_now();
+            s.last_save_error.clone()
+        };
+        match err {
+            None => notifications::show_toast(self, "已保存", ToastKind::Success),
+            Some(e) => notifications::show_toast_error(self, format!("保存失败:{e}")),
+        }
+    }
+
     /// 把所有 session 的待写改动推到落盘(manual 模式只清 `dirty` 标志,不写).
     ///
     /// 覆盖**所有** session 而不是只 active 那个:后台 tab 停在 dirty 时,
@@ -157,29 +219,82 @@ impl ConfigApp {
             Err(e) => notifications::show_toast_error(self, format!("schema 重载失败:{e}")),
         }
     }
-    pub fn undo_via_menu(&mut self) {
-        if let Some(s) = self.active_or_legacy_session_mut() {
-            if !s.undo_stack.can_undo() {
-                return;
-            }
-            if let Some(prev) = s.undo_stack.undo(&s.state) {
-                s.state.apply_undo_entry(prev);
-                s.mark_dirty();
-                notifications::show_toast(self, "撤销", ToastKind::Info);
-            }
-        }
+    /// 「重置全部为默认」的入口(Edit 菜单 / `Cmd+Shift+R`):只挂上确认框,不动数据.
+    pub fn request_reset_all(&mut self) {
+        self.pending_reset_all_confirm = true;
     }
-    pub fn redo_via_menu(&mut self) {
+
+    /// 用户在确认框里点了「重置为默认」:整份 state 清成 schema 默认值.
+    ///
+    /// 撤销栈一并清空 —— 旧 delta 记的是"重置前那一刻某个字段的旧值",逐条回放只会
+    /// 得到"一个字段回到旧值、其余仍是默认"的混合态,那不是用户以为的那个"撤销重置".
+    /// 代价是这一步不可逆,所以两个入口都必须先过 [`Self::request_reset_all`].
+    pub fn confirm_reset_all(&mut self) {
+        self.pending_reset_all_confirm = false;
         if let Some(s) = self.active_or_legacy_session_mut() {
-            if !s.undo_stack.can_redo() {
-                return;
-            }
-            if let Some(next) = s.undo_stack.redo(&s.state) {
-                s.state.apply_undo_entry(next);
-                s.mark_dirty();
-                notifications::show_toast(self, "重做", ToastKind::Info);
-            }
+            s.state.reset(&s.schema);
+            s.undo_stack = crate::state::UndoStack::new();
+            s.mark_dirty();
         }
+        notifications::show_toast(self, "已重置全部为默认", ToastKind::Info);
+    }
+
+    pub fn undo_via_menu(&mut self, ctx: &eframe::egui::Context) {
+        self.undo_step(Direction::Undo, ctx);
+    }
+    pub fn redo_via_menu(&mut self, ctx: &eframe::egui::Context) {
+        self.undo_step(Direction::Redo, ctx);
+    }
+
+    /// 走一步撤销 / 重做,并把**改了哪个字段、从什么变成什么**说出来.
+    ///
+    /// 撤销的实际效果是"某个字段的值悄悄变了",而那个字段很可能在视野之外(大 schema
+    /// 里滚到下面改了两处,再按 `Cmd+Z`):此前只弹一句「撤销」,用户看到的是屏幕毫无
+    /// 变化 + 一个通用词,既不知道刚动了什么,也不知道该不该再按一次.
+    /// `UndoEntry` 里一直就有 `key` 与 `old_value`,label 也能从 schema 查出来 ——
+    /// 信息一直是齐的,只是没人用.
+    ///
+    /// 顺带把那个字段滚进视野(`ui::arm_scroll_to_item`):"看得见"比"读得到"快.
+    pub fn undo_step(&mut self, dir: Direction, ctx: &eframe::egui::Context) {
+        let Some(s) = self.active_or_legacy_session_mut() else {
+            return;
+        };
+        let entry = match dir {
+            Direction::Undo => s.undo_stack.undo(&s.state),
+            Direction::Redo => s.undo_stack.redo(&s.state),
+        };
+        let Some(entry) = entry else {
+            return;
+        };
+        // `apply_undo_entry` 消费 entry,而下面要拿 key 去查 label 和值.
+        let key = entry.key.clone();
+        let before = s.state.get(&key).cloned().unwrap_or(Value::Null);
+        s.state.apply_undo_entry(entry);
+        let after = s.state.get(&key).cloned().unwrap_or(Value::Null);
+        s.mark_dirty();
+        // label 查不到就退回 key(字段刚被 schema 重载删掉之类的边缘情况)——
+        // 报一个 key 也比报一个通用词强.
+        let name = s
+            .schema
+            .all_items()
+            .into_iter()
+            .find(|i| i.key == key)
+            .map(|i| i.label.clone())
+            .unwrap_or_else(|| key.clone());
+        let verb = match dir {
+            Direction::Undo => "撤销",
+            Direction::Redo => "重做",
+        };
+        crate::ui::arm_scroll_to_item(ctx, &key);
+        notifications::show_toast(
+            self,
+            format!(
+                "{verb} {name}:{} → {}",
+                toast_value(&before),
+                toast_value(&after)
+            ),
+            ToastKind::Info,
+        );
     }
     /// 跨 sessions 调用 [`SchemaSession::poll_write_results`].
     /// auto-save 成功的反馈通过 `last_save_at` 反映到状态栏;失败(后台 panic /

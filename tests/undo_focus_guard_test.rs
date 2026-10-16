@@ -38,3 +38,64 @@ fn global_undo_requires_both_the_key_and_history() {
     assert!(!should_apply_global_redo(false, false, true));
     assert!(!should_apply_global_redo(true, false, false));
 }
+
+// ============================================================================
+// 撤销 / 重做要把"改了哪个字段"说出来
+// ============================================================================
+//
+// 撤销的实际效果是"某个字段的值悄悄变了",而那个字段很可能在视野之外(大 schema 里
+// 滚到下面改了两处,再按 `Cmd+Z`)。此前只弹一句「撤销」,用户看到的是屏幕毫无变化
+// + 一个通用词,既不知道刚动了什么,也不知道该不该再按一次。
+
+use configen::app::ConfigApp;
+use configen::cli::StartupOptions;
+
+/// 一个字段 app,并把 `port` 从默认 8080 改成 9000(入撤销栈).
+fn app_with_one_undo_step() -> (ConfigApp, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let schema_path = dir.path().join("s.json");
+    std::fs::write(
+        &schema_path,
+        r#"{
+            "output":{"path":"ignored.json","save_mode":"manual"},
+            "configs":[{"key":"port","label":"端口","type":"integer","default":8080}]
+        }"#,
+    )
+    .unwrap();
+    let mut app = ConfigApp::new_with(StartupOptions {
+        schema: Some(schema_path),
+        output: Some(dir.path().join("out.json")),
+        ..Default::default()
+    });
+    let s = app.sessions.values_mut().next().expect("必有 session");
+    s.state
+        .set_with_undo(&mut s.undo_stack, "port", serde_json::json!(9000));
+    (app, dir)
+}
+
+#[test]
+fn undo_says_which_field_and_both_values() {
+    let (mut app, _dir) = app_with_one_undo_step();
+    // 传一个空 ctx:`undo_via_menu` 只用它的帧号武装"滚到那个字段"的标记,
+    // 这里不渲染,所以标记没人消费.
+    app.undo_via_menu(&egui::Context::default());
+    let t = app.toast.as_ref().expect("撤销必须有反馈");
+    assert!(t.text.starts_with("撤销"), "实际 toast:{}", t.text);
+    assert!(t.text.contains("端口"), "没说是哪个字段:{}", t.text);
+    assert!(
+        t.text.contains("9000") && t.text.contains("8080"),
+        "没说是从什么变成什么(用户据此判断该不该再按一次):{}",
+        t.text
+    );
+}
+
+#[test]
+fn redo_says_which_field_too() {
+    let (mut app, _dir) = app_with_one_undo_step();
+    let ctx = egui::Context::default();
+    app.undo_via_menu(&ctx);
+    app.redo_via_menu(&ctx);
+    let t = app.toast.as_ref().expect("重做必须有反馈");
+    assert!(t.text.starts_with("重做"), "实际 toast:{}", t.text);
+    assert!(t.text.contains("端口"), "没说是哪个字段:{}", t.text);
+}

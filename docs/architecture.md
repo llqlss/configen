@@ -164,6 +164,8 @@ field action button click
 
 单字段 delta 让每一步的内存开销与 schema 总字段数无关.栈容量固定为 50,避免高频编辑导致无界增长.
 
+**同一字段、800ms 内的连续改动并成一步**(`UNDO_COALESCE_WINDOW`):文本控件每敲一个字符、滑块每拖一帧都会写一次 state,不合并的话"粘一个长路径"就能把 50 格填满,把之前每一步别的编辑挤出栈外.合并后栈顶那条记的是这轮连续编辑**开始前**的值 —— 正好是"一次连续输入 = 一步".`undo` / `redo` 会断开合并链,撤销之后的那一笔必须是新的一步.
+
 ## Post Save
 
 post_save 只在 output 写入成功后启动.命令在后台线程顺序执行,执行汇总通过 mpsc channel 返回 UI.
@@ -257,7 +259,7 @@ v0.5.0 修复路径:
 
 ## 测试边界
 
-`tests/` 下每个文件是一个**独立的测试二进制**(当前 33 个),由 `make test` 并行跑.
+`tests/` 下每个文件是一个**独立的测试二进制**(当前 42 个),由 `make test` 并行跑.
 这里挑主要的列出来,完整清单以目录为准.
 
 | 测试 | 覆盖 |
@@ -277,6 +279,7 @@ v0.5.0 修复路径:
 | [`output_reload_test.rs`](../tests/output_reload_test.rs) | 反向 watch 的 session 级行为(干净 reseed / 脏则排队) |
 | [`docs_sync_test.rs`](../tests/docs_sync_test.rs) | **文档守卫** —— 盯住哪些东西见 [文档导航的「文档守卫」](./index.md#文档守卫) |
 | [`telemetry_test.rs`](../tests/telemetry_test.rs) | 启动统计格式 |
+| [`accesskit_label_test.rs`](../tests/accesskit_label_test.rs) | 每个控件的无障碍名 = 字段 label(`labelled_by` 关系) |
 
 以 `*_regression_test.rs` 结尾的每个文件都对应一个**曾经真实发生过**的缺陷,文件头的
 `//!` 注释里写着当时的现象与修法.改到那块代码前值得扫一眼.

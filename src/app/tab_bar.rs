@@ -55,7 +55,7 @@ fn render_tab(app: &mut ConfigApp, ui: &mut egui::Ui, id: &str) {
             .fill(egui::Color32::TRANSPARENT),
     );
     if close_resp.clicked() {
-        app.close_tab(id);
+        app.request_close_tab(id);
         return;
     }
     close_resp.on_hover_text(close_hint);

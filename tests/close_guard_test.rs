@@ -122,3 +122,110 @@ fn close_blocks_when_last_save_failed() {
         "上次写盘失败的数据只在内存里,不能静默关掉"
     );
 }
+
+// ============================================================================
+// 关**单个 tab**(不是关窗)
+// ============================================================================
+//
+// 背景:关 tab 走的是 `close_tab` —— 它把 session 从内存里整个摘掉.而界面又给这个
+// tab 画了 `●`、状态栏写着"未保存",关的时候一句不问:manual 模式改完没 Apply 就
+// `Cmd+W`,编辑与撤销历史一起消失,侧边栏点回去只会懒创建一个从文件重读的空 session.
+// 现在对用户可见的入口都走 `request_close_tab`:先补 auto 的尾巴,再按需问一句.
+
+/// 多 tab 模式的 app:一个**有 session 的** tab(激活中)+ 一个只有 tab 壳、没 session
+/// 的"ghost"(点它才会懒创建),用来验证关掉前者之后焦点能落到后者.
+///
+/// 返回那个有 session 的 tab id.
+fn app_with_two_tabs(dir: &std::path::Path) -> (ConfigApp, String) {
+    let mut app = app_with(dir, MANUAL_SCHEMA);
+    // 关 tab 只在多 session 模式下有意义:legacy 模式下 `close_tab` 是空实现.
+    app.legacy_mode = false;
+    let id = app.sessions.keys().next().cloned().expect("必有 session");
+    app.open_tabs.clear();
+    app.open_tabs.insert(id.clone());
+    app.open_tabs.insert("ghost".into());
+    app.active = Some(id.clone());
+    (app, id)
+}
+
+#[test]
+fn request_close_tab_asks_before_dropping_manual_edits() {
+    let dir = tempdir().unwrap();
+    let (mut app, id) = app_with_two_tabs(dir.path());
+    set_and_mark(&mut app);
+
+    app.request_close_tab(&id);
+
+    assert_eq!(
+        app.pending_close_tab_confirm.as_deref(),
+        Some(id.as_str()),
+        "有未落盘的改动时应当先问一句"
+    );
+    assert!(
+        app.open_tabs.contains(&id) && app.sessions.contains_key(&id),
+        "没确认之前 tab 与数据都得留着"
+    );
+}
+
+#[test]
+fn request_close_tab_without_changes_closes_immediately() {
+    let dir = tempdir().unwrap();
+    let (mut app, id) = app_with_two_tabs(dir.path());
+
+    app.request_close_tab(&id);
+
+    assert!(app.pending_close_tab_confirm.is_none(), "没改动就不该打扰");
+    assert!(!app.open_tabs.contains(&id), "应当已经关掉");
+    assert!(!app.sessions.contains_key(&id));
+    assert_eq!(
+        app.active.as_deref(),
+        Some("ghost"),
+        "焦点落到剩下的那个 tab"
+    );
+}
+
+/// auto 模式的 tab 关掉前要把 debounce 没到的那笔写下去,并且不弹确认.
+#[test]
+fn request_close_tab_flushes_auto_tail() {
+    let dir = tempdir().unwrap();
+    let (mut app, id) = app_with_two_tabs(dir.path());
+    // 同一份 schema 结构,只把 save_mode 换成 auto.
+    for s in app.sessions.values_mut() {
+        if let Some(o) = s.schema.output.as_mut() {
+            o.save_mode = configen::schema::SaveMode::Auto;
+        }
+    }
+    set_and_mark(&mut app);
+
+    app.request_close_tab(&id);
+
+    assert!(app.pending_close_tab_confirm.is_none(), "auto 模式不用问");
+    assert!(
+        dir.path().join("out.json").is_file(),
+        "关 tab 前应把 debounce 没到的改动写下去"
+    );
+}
+
+/// 「重置全部为默认」必须先问:它会清空撤销栈,auto 模式下随即落盘 —— 不可逆.
+#[test]
+fn reset_all_asks_first() {
+    let dir = tempdir().unwrap();
+    let mut app = app_with(dir.path(), AUTO_SCHEMA);
+    let s = app.sessions.values_mut().next().unwrap();
+    s.state.set("k", json!(true));
+    s.mark_dirty();
+
+    app.request_reset_all();
+    assert!(app.pending_reset_all_confirm, "应当挂上确认框");
+    assert_eq!(
+        app.sessions.values().next().unwrap().state.get("k"),
+        Some(&json!(true)),
+        "没确认之前 state 一个字都不能动"
+    );
+
+    app.confirm_reset_all();
+    assert!(!app.pending_reset_all_confirm);
+    let s = app.sessions.values().next().unwrap();
+    assert_eq!(s.state.get("k"), Some(&json!(false)), "确认后才清成默认值");
+    assert_eq!(s.undo_stack.undo_len(), 0, "撤销栈一并清空");
+}

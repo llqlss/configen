@@ -1,11 +1,9 @@
 //! 快捷键处理:每帧读取一次输入状态.
 
-use super::notifications;
 use eframe::egui;
 
-use crate::state;
-
-use super::{ConfigApp, ToastKind};
+use super::ConfigApp;
+use super::commands::Direction;
 
 /// 是否应切换帮助面板.
 ///
@@ -63,7 +61,7 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
             // 注意:输入框有焦点时,第一下 Esc 会被 egui 的 TextEdit 吃掉(失焦),
             // 第二下才走到这里.这是 egui 的既有行为,不额外处理.
             //
-            // 「只看已修改」必须一起清掉:过滤条是控制它的唯一入口,Esc 收掉过滤条
+            // 「只看非默认值」必须一起清掉:过滤条是控制它的唯一入口,Esc 收掉过滤条
             // 却留着这个开关,字段就会凭空消失而用户找不到恢复的地方.
             app.search_query = None;
             app.only_modified = false;
@@ -125,42 +123,31 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
         // `ViewportCommand::Close`,和点窗口红点完全同一条路,所以关窗前的
         // 未保存确认框照样会弹,这里不自己再做一遍确认.
         match app.active.clone() {
-            Some(id) if app.open_tabs.len() > 1 => app.close_tab(&id),
+            Some(id) if app.open_tabs.len() > 1 => app.request_close_tab(&id),
             _ => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }
-    if (save_pressed || legacy_apply_pressed) && app.is_manual_mode() {
+    if (save_pressed || legacy_apply_pressed) && !app.post_save_blocking_active() {
         // post_save blocking 模式下界面已禁用,忽略保存快捷键,避免并发触发第二个写盘.
-        if !app.post_save_blocking_active() {
+        if app.is_manual_mode() {
             app.apply_now();
+        } else {
+            // auto 模式也必须给个反应 —— 沉默是这个键最糟的回应(见 `flush_auto_now`).
+            app.flush_auto_now();
         }
     }
     if reset_all_pressed {
-        if let Some(s) = app.active_or_legacy_session_mut() {
-            s.state.reset(&s.schema);
-            s.undo_stack = state::UndoStack::new();
-            s.mark_dirty();
-        }
-        notifications::show_toast(app, "已重置全部为默认", ToastKind::Info);
+        // 不直接动手:这一步会清空撤销栈,auto 模式下 debounce 一到就把默认值写进
+        // 用户的配置文件 —— 确认框见 `modals::render_reset_all_confirm`.
+        app.request_reset_all();
     }
     let text_edit_focused = ctx.text_edit_focused();
-    if should_apply_global_undo(undo_pressed, text_edit_focused, true)
-        && let Some(s) = app.active_or_legacy_session_mut()
-        && s.undo_stack.can_undo()
-        && let Some(prev) = s.undo_stack.undo(&s.state)
-    {
-        s.state.apply_undo_entry(prev);
-        s.mark_dirty();
-        notifications::show_toast(app, "撤销", ToastKind::Info);
+    // 两条路都走 `undo_step`:它自己判"有没有可撤销的",并把改了哪个字段说出来.
+    if should_apply_global_undo(undo_pressed, text_edit_focused, true) {
+        app.undo_step(Direction::Undo, ctx);
     }
-    if should_apply_global_redo(redo_pressed, text_edit_focused, true)
-        && let Some(s) = app.active_or_legacy_session_mut()
-        && s.undo_stack.can_redo()
-        && let Some(next) = s.undo_stack.redo(&s.state)
-    {
-        s.state.apply_undo_entry(next);
-        s.mark_dirty();
-        notifications::show_toast(app, "重做", ToastKind::Info);
+    if should_apply_global_redo(redo_pressed, text_edit_focused, true) {
+        app.undo_step(Direction::Redo, ctx);
     }
 }
 

@@ -95,46 +95,54 @@ impl ConfigApp {
     ///
     /// 在这里(而不是 `render_path`)弹窗有两个原因:`render_item` 拿不到 session,
     /// 以及 rfd 的对话框是阻塞的 —— 放在渲染路径里会把一帧拉长到用户关闭对话框为止.
+    ///
+    /// **目标 session 取 active,不取"第一个声明了这个 key 的 session"**:只有激活的
+    /// session 会被渲染,所以出队时的 active 就是用户点按钮那一刻那个 tab.按 key 反查
+    /// 全表的话,manifest 里挂了两份共用 key 的 schema(基础版 / 完整版这类典型用法)
+    /// 时会写进**另一个** tab 的 state 与 output 文件,而用户眼前的字段一个字都不变.
     pub fn poll_path_picks(&mut self, ctx: &egui::Context) {
         for (item_key, row) in take_pending::<crate::ui::PathPick>(ctx, crate::ui::PATH_PICK_KEY) {
-            for session in self.sessions.values_mut() {
-                let Some(item) = session
-                    .schema
-                    .all_items()
-                    .into_iter()
-                    .find(|it| it.key == item_key)
-                else {
-                    continue;
-                };
-                let kind = item.path_kind_value();
-                let exts = item.path_filter_exts();
-                let stored = session.state.get(&item_key).cloned().unwrap_or_default();
-                let Some(current) = path_pick_seed(&stored, row) else {
-                    // 行下标越界(列表在点击与处理之间被改过)—— 静默丢弃.
-                    break;
-                };
-                let Some(picked) = pick_path(kind, &exts, &current) else {
-                    // 用户点了取消 —— 不动 state,不留撤销栈条目.
-                    break;
-                };
-                let picked = picked.to_string_lossy().into_owned();
-                let value = match row {
-                    None => serde_json::Value::String(picked),
-                    Some(i) => {
-                        // 只动第 i 行,其余行原样保留.
-                        let mut rows: Vec<serde_json::Value> = stored
-                            .as_array()
-                            .map(|a| a.iter().map(|v| v.as_str().unwrap_or("").into()).collect())
-                            .unwrap_or_default();
-                        rows[i] = serde_json::Value::String(picked);
-                        serde_json::Value::Array(rows)
-                    }
-                };
-                session
-                    .state
-                    .set_with_undo(&mut session.undo_stack, &item_key, value);
-                break;
-            }
+            let Some(id) = self.active_or_legacy_id() else {
+                continue;
+            };
+            let Some(session) = self.sessions.get_mut(&id) else {
+                continue;
+            };
+            let Some(item) = session
+                .schema
+                .all_items()
+                .into_iter()
+                .find(|it| it.key == item_key)
+            else {
+                continue;
+            };
+            let kind = item.path_kind_value();
+            let exts = item.path_filter_exts();
+            let stored = session.state.get(&item_key).cloned().unwrap_or_default();
+            let Some(current) = path_pick_seed(&stored, row) else {
+                // 行下标越界(列表在点击与处理之间被改过)—— 静默丢弃.
+                continue;
+            };
+            let Some(picked) = pick_path(kind, &exts, &current) else {
+                // 用户点了取消 —— 不动 state,不留撤销栈条目.
+                continue;
+            };
+            let picked = picked.to_string_lossy().into_owned();
+            let value = match row {
+                None => serde_json::Value::String(picked),
+                Some(i) => {
+                    // 只动第 i 行,其余行原样保留.
+                    let mut rows: Vec<serde_json::Value> = stored
+                        .as_array()
+                        .map(|a| a.iter().map(|v| v.as_str().unwrap_or("").into()).collect())
+                        .unwrap_or_default();
+                    rows[i] = serde_json::Value::String(picked);
+                    serde_json::Value::Array(rows)
+                }
+            };
+            session
+                .state
+                .set_with_undo(&mut session.undo_stack, &item_key, value);
         }
     }
 }

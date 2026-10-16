@@ -2,8 +2,7 @@
 
 use eframe::egui;
 
-use super::notifications;
-use super::{ConfigApp, ToastKind};
+use super::ConfigApp;
 use crate::io::SchemaSource;
 
 /// 渲染顶部菜单栏并处理点击事件.
@@ -37,7 +36,7 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 "撤销 (无可用)"
             };
             if ui.button(undo_label).clicked() {
-                app.undo_via_menu();
+                app.undo_via_menu(ui.ctx());
                 ui.close();
             }
             let redo_label = if can_redo {
@@ -46,7 +45,7 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 "重做 (无可用)"
             };
             if ui.button(redo_label).clicked() {
-                app.redo_via_menu();
+                app.redo_via_menu(ui.ctx());
                 ui.close();
             }
             ui.separator();
@@ -66,12 +65,9 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 ui.close();
             }
             if ui.button("重置全部为默认").clicked() {
-                if let Some(s) = app.active_or_legacy_session_mut() {
-                    s.state.reset(&s.schema);
-                    s.undo_stack = crate::state::UndoStack::new();
-                    s.mark_dirty();
-                }
-                notifications::show_toast(app, "已重置全部为默认", ToastKind::Info);
+                // 只挂确认框,真正动手在 `confirm_reset_all` —— 这条会清空撤销栈,
+                // auto 模式下 debounce 一到就把默认值写进用户的配置文件.
+                app.request_reset_all();
                 ui.close();
             }
         });
@@ -115,7 +111,7 @@ fn file_menu_contents(app: &mut ConfigApp, ui: &mut egui::Ui, has_file_source: b
 fn view_menu_contents(app: &mut ConfigApp, ui: &mut egui::Ui) {
     // 勾选态而不是普通按钮:这是「当前是否在过滤」的开关,用户需要一眼看出状态.
     if ui
-        .checkbox(&mut app.only_modified, "只看已修改字段")
+        .checkbox(&mut app.only_modified, "只看非默认值字段")
         .changed()
     {
         // 打开过滤时必须把过滤条一并显示出来 —— 它是关掉这个过滤的唯一入口,
@@ -261,7 +257,7 @@ mod tests {
         });
         let joined = rendered_texts(&out.shapes).join("\n");
         for label in [
-            "只看已修改字段",
+            "只看非默认值字段",
             "展开全部分组",
             "折叠全部分组",
             "放大",
