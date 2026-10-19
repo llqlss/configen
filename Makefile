@@ -26,6 +26,10 @@ BUNDLE_VERSION     ?= $(shell cat VERSION 2>/dev/null || echo "0.0.0")
 COPYRIGHT          ?= Copyright (c) 2026 llq
 OSX_MIN_VERSION    ?= 10.15
 ICON_ICNS          ?= icon/icon.icns
+# .dmg 安装器窗口背景:逻辑 660x400,文件按 2x 存(1320x800,Retina 下 1:1),
+# 箭头终点对准 x=495 的 Applications 快捷方式.
+# 换布局时图片尺寸、--window-size、--icon/--app-drop-link 坐标要一起改.
+DMG_BG             ?= icon/dmg-background.png
 # 烘进 .app/Contents/Info.plist 的 LSEnvironment:非空时让 launchd 把该路径注入到
 # 双击/启动进程,作为 manifest 查找的最高优先级. 空 = 现状(走 ~/configen/manifest.json).
 CONFIGEN_MANIFEST  ?= ~/Library/SampleApp/Customize/forConfigen/manifest.toml
@@ -125,7 +129,7 @@ install-tools: ## 一次性安装 lld + sccache(macOS 加速工具)
 #   3. lipo -create → 胖二进制 $(UNIVERSAL_BIN)
 #   4. 拼 .app 结构(手工 recipe,内嵌 binary + icns)
 #   5. codesign --force --deep --sign -  (ad-hoc,让 Apple Silicon 无障碍启动)
-#   6. 构造 .dmg(hdiutil,UDZO 压缩,拖拽 /Applications 安装)
+#   6. 构造 .dmg(vendored scripts/create-dmg:窗口布局 + 背景图 + /Applications 快捷方式)
 # =============================================================================
 
 # File rules: per-arch binaries are real file targets so anything below
@@ -191,18 +195,28 @@ endef
 
 # 共享 recipe 宏:把 .app 包成 .dmg(拖拽安装器).
 #   $1 = .dmg 路径
-#   $2 = .app 路径
+#   $2 = .app 路径(其父目录的整个内容会被拷进镜像)
 #   $3 = 横幅标题
+# 走 vendored scripts/create-dmg:窗口尺寸/图标坐标/背景图靠 AppleScript 驱动
+# Finder 写进 .DS_Store,hdiutil 本身没有这些参数. 代价是打包期间会弹一次
+# Finder 窗口,且必须有 GUI 会话(纯 SSH / 无头环境跑不了).
 define build_dmg_recipe
 	@echo ">> 构造 $3 ..."
 	@rm -rf $1
 	@mkdir -p $(dir $1)
-	@DMG_STAGE=$$(mktemp -d -t configen-dmg) && \
-	  cp -R $2 $$DMG_STAGE && \
-	  ln -s /Applications $$DMG_STAGE/Applications && \
-	  hdiutil create -volname "$(BUNDLE_NAME)" -srcfolder $$DMG_STAGE \
-	    -ov -format UDZO -imagekey zlib-level=9 $1 >/dev/null && \
-	  rm -rf $$DMG_STAGE
+	@scripts/create-dmg/create-dmg \
+	  --volname "$(BUNDLE_NAME)" \
+	  --volicon $(ICON_ICNS) \
+	  --background $(DMG_BG) \
+	  --window-pos 200 120 \
+	  --window-size 660 400 \
+	  --icon-size 128 \
+	  --icon "$(BUNDLE_NAME).app" 165 190 \
+	  --hide-extension "$(BUNDLE_NAME).app" \
+	  --app-drop-link 495 190 \
+	  --no-internet-enable \
+	  --overwrite \
+	  $1 $(dir $2)
 	@echo ""
 	@echo "✓ .dmg: $1"
 	@du -h $1
