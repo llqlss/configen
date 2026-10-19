@@ -813,7 +813,6 @@ fn undo_stack_50_steps_deltas_only() {
 // 改为枚举返回值后,加上 clear_all_dirty 的三态清空测试。
 
 use configen::schema::OutputFormat;
-use std::sync::mpsc;
 use std::time::SystemTime;
 
 fn build_test_session(output_path: std::path::PathBuf) -> configen::app::SchemaSession {
@@ -822,38 +821,19 @@ fn build_test_session(output_path: std::path::PathBuf) -> configen::app::SchemaS
         {"key":"flag","label":"F","type":"boolean","default":false}
     ]}"#,
     );
-    let (tx, rx) = mpsc::channel::<configen::io::PostSaveSummary>();
-    configen::app::SchemaSession {
-        schema,
-        state: AppState::from_schema(&parse_schema(
-            r#"{"configs":[
+    let state = AppState::from_schema(&parse_schema(
+        r#"{"configs":[
             {"key":"flag","label":"F","type":"boolean","default":false}
         ]}"#,
-        )),
-        source: configen::io::SchemaSource::File(output_path.clone()),
-        output_path: Some(output_path),
-        dirty: false,
-        manual_pending: false,
-        last_write: std::time::Instant::now(),
-        last_save_at: None,
-        last_save_error: None,
-        write_dropped_no_output: false,
-        undo_stack: configen::state::UndoStack::new(),
-        schema_mtime: None,
-        output_mtime: None,
-        schema_load_warning: None,
-        lint: None,
-        post_save_rx: rx,
-        post_save_tx: tx,
-        post_save_task_pending: false,
-        write_in_progress: false,
-        write_rx: None,
-        schema_reload_in_progress: false,
-        schema_epoch: 0,
-        pending_toast: None,
-        item_views: Default::default(),
-        group_views: Default::default(),
-    }
+    ));
+    let mut session = configen::app::SchemaSession::new_with_state(
+        schema,
+        configen::io::SchemaSource::File(output_path.clone()),
+        Some(output_path),
+        state,
+    );
+    session.last_write = std::time::Instant::now();
+    session
 }
 
 #[test]

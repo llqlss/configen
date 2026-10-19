@@ -80,33 +80,15 @@ fn build_app(schema_json: &str, output_path: &Path, id: &str) -> ConfigApp {
     let overrides: HashMap<String, Value> =
         configen::io::read_output(output_path, &schema, OutputFormat::Json).unwrap_or_default();
     let state = AppState::from_schema_with_overrides(&schema, &overrides);
-    let session = SchemaSession {
-        schema: schema.clone(),
+    let mut session = SchemaSession::new_with_state(
+        schema.clone(),
+        configen::io::SchemaSource::File(output_path.to_path_buf()),
+        Some(output_path.to_path_buf()),
         state,
-        source: configen::io::SchemaSource::File(output_path.to_path_buf()),
-        output_path: Some(output_path.to_path_buf()),
-        dirty: false,
-        manual_pending: false,
-        last_write: Instant::now(),
-        last_save_at: None,
-        last_save_error: None,
-        write_dropped_no_output: false,
-        undo_stack: configen::state::UndoStack::new(),
-        schema_mtime: Some(SystemTime::now()),
-        output_mtime: None,
-        schema_load_warning: None,
-        lint: None,
-        post_save_rx: std::sync::mpsc::channel::<configen::io::PostSaveSummary>().1,
-        post_save_tx: std::sync::mpsc::channel::<configen::io::PostSaveSummary>().0,
-        post_save_task_pending: false,
-        write_in_progress: false,
-        write_rx: None,
-        schema_reload_in_progress: false,
-        schema_epoch: 0,
-        pending_toast: None,
-        item_views: Default::default(),
-        group_views: Default::default(),
-    };
+    );
+    session.schema_mtime = Some(SystemTime::now());
+    session.output_mtime = None;
+    session.last_write = Instant::now();
     app.sessions.shift_remove(configen::app::LEGACY_SCHEMA_ID);
     app.sessions.insert(id.to_string(), session);
     app.open_tabs.shift_remove(configen::app::LEGACY_SCHEMA_ID);
