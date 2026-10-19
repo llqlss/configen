@@ -175,7 +175,7 @@ UI 上不提供切换按钮 —— 调用入口仅为 Rust API.
 |---|---|---|---|
 | `path` | string | 必填 | 绝对路径/相对工作目录的路径或 `~/...` |
 | `create_parents` | boolean | `true` | 写入前创建缺失的父目录 |
-| `save_mode` | string | `auto` | `auto` 实时保存,`manual` 由 Apply 触发 |
+| `save_mode` | string | `auto` | `auto` 实时保存;`manual` 由 Apply 触发;`on_blur` 文本输入框失焦时保存 |
 | `auto_save_interval_ms` | integer | `150` | auto 模式的最小写盘间隔,范围 `1..=60000` |
 | `reload_policy` | string | `none` | 反向 watch 外部对 output 文件的修改:`none` 完全不监听(opt-in);`on_change` 启用 FS 事件监听;未知字符串一律视作 `none` |
 
@@ -183,6 +183,10 @@ UI 上不提供切换按钮 —— 调用入口仅为 Rust API.
 
 配了带 `blocking` 的 save action 时,自动保存会在输入框持有焦点期间**推迟**,失焦后补写
 —— 否则每次写盘触发的 blocking 遮罩会清掉输入框焦点.
+
+`on_blur` 与 `auto` 的区别只在文本输入:同一个输入框里连续打字不写盘,焦点离开
+(换字段 / 点按钮 / 窗口失活)立刻写.带 `blocking` 的 save action 在输入框持有焦点
+期间攒住,离开后合并执行一次.`Cmd/Ctrl+S` 与关窗仍立即写盘并执行全部 action.
 
 #### `reload_policy` — 监听外部对 output 文件的修改
 

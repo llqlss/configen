@@ -5,6 +5,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`save_mode = "on_blur"`** —— 第三种保存模式:文本输入框失焦时写盘,同一个输入框里
+  连续打字不写盘.换字段、点按钮、窗口失去激活都算离开,立刻落盘,不等
+  `auto_save_interval_ms`.带 `blocking` 的 save action 在输入框持有焦点期间攒住,
+  离开后合并执行一次 —— 遮罩的 `ui.disable()` 会清掉用户刚点进的下一个输入框的焦点.
+  `Cmd/Ctrl+S` 与关窗仍立即写盘并执行全部 action.`examples/schema.actions-unified.toml`
+  已切到该模式作演示.
+
 ### Fixed
 
 - **带 blocking 保存钩子的 schema 不再"每敲一个字符就失焦"** —— 自动保存每

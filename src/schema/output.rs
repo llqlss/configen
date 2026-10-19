@@ -13,12 +13,23 @@ use super::*;
 ///
 /// - `Auto` (默认):控件变化 → 按 `auto_save_interval_ms` 节流自动写盘
 /// - `Manual`:控件变化只在状态栏显示"未应用";需要点 Apply 按钮才写盘
+/// - `OnBlur`:文本输入框失焦时立刻写盘;同一输入框内连续打字不写.
+///   带 `blocking` 的 save action 在文本输入焦点期间攒住,离开输入框后合并执行一次
+///   —— 遮罩的 `ui.disable()` 会清掉刚拿到的焦点,见 `ConfigApp::sync_text_focus`.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SaveMode {
     #[default]
     Auto,
     Manual,
+    OnBlur,
+}
+
+impl SaveMode {
+    /// 是否为"自动"一档(auto / on_blur):改动会自己落盘,不需要点 Apply.
+    pub fn is_auto(self) -> bool {
+        !matches!(self, Self::Manual)
+    }
 }
 
 /// 反向 watch 策略:外部程序修改 output 文件时,Configen 是否要重新载入

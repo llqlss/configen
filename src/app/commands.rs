@@ -165,11 +165,32 @@ impl ConfigApp {
     /// [`ConfigApp::autosave_deferred`]):否则写盘触发的 blocking 遮罩会清掉焦点.
     /// 失焦后的下一帧会照常写盘.
     pub fn flush_if_dirty(&mut self, ctx: &egui::Context) {
-        if self.autosave_deferred(ctx) {
+        // 仍在打字、且本帧没有"离开上一个输入框"的事件 → 不写.
+        // 换字段(A → B)时文本焦点仍在,但 A 的编辑已经结束,要写.
+        if self.autosave_deferred(ctx) && !self.text_focus_lost {
+            return;
+        }
+        // 文本焦点刚离开:on_blur 的改动不等 debounce,当帧就写.
+        let lost = self.text_focus_lost;
+        for s in self.sessions.values_mut() {
+            if lost && s.save_mode() == crate::schema::SaveMode::OnBlur {
+                s.last_write = std::time::Instant::now() - s.write_debounce();
+            }
+            s.flush_if_dirty();
+        }
+    }
+
+    /// 执行 `on_blur` 模式攒住的 blocking save action(离开输入框后合并跑一次).
+    pub fn fire_deferred_save_actions(&mut self, ctx: &egui::Context) {
+        if ctx.text_edit_focused() && ctx.input(|i| i.focused) {
             return;
         }
         for s in self.sessions.values_mut() {
-            s.flush_if_dirty();
+            // 写盘在飞:等结果回来,`trigger_action` 会带上欠下的 hook 一起跑.
+            if s.write_in_progress {
+                continue;
+            }
+            s.fire_deferred_save_actions();
         }
     }
     pub fn do_write(&mut self) {

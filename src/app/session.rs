@@ -49,7 +49,7 @@ impl SchemaSession {
             && schema
                 .output
                 .as_ref()
-                .map(|o| matches!(o.save_mode, SaveMode::Auto))
+                .map(|o| o.save_mode.is_auto())
                 .unwrap_or(false)
             && output_path.as_ref().is_none_or(|p| !p.exists());
         let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
@@ -85,6 +85,8 @@ impl SchemaSession {
             write_in_progress: false,
             write_rx: None,
             schema_reload_in_progress: false,
+            defer_blocking_save: false,
+            pending_blocking_save: false,
             schema_epoch: 0,
             pending_toast: None,
             item_views,
@@ -182,10 +184,16 @@ impl SchemaSession {
     }
 
     pub fn is_manual_mode(&self) -> bool {
-        matches!(
-            self.schema.output.as_ref().map(|o| o.save_mode),
-            Some(SaveMode::Manual)
-        )
+        self.save_mode() == SaveMode::Manual
+    }
+
+    /// 当前 session 的保存模式.没有 `output` 段时按缺省 `Auto`(与 serde 缺省一致).
+    pub fn save_mode(&self) -> SaveMode {
+        self.schema
+            .output
+            .as_ref()
+            .map(|o| o.save_mode)
+            .unwrap_or_default()
     }
 
     pub fn write_debounce(&self) -> Duration {
@@ -411,6 +419,9 @@ impl SchemaSession {
     }
 
     pub fn force_flush_now(&mut self, lang: crate::i18n::Lang) {
+        // 显式保存(Cmd/Ctrl+S、关窗前补写)不受 on_blur 的推迟规则约束:
+        // 用户明确要求现在写,blocking 钩子也一起跑.
+        self.defer_blocking_save = false;
         self.last_write = Instant::now() - self.write_debounce();
         self.do_write(lang);
     }
@@ -547,9 +558,26 @@ impl SchemaSession {
             TriggerSource::Save { output_path } => {
                 let specs = self.save_specs();
                 if specs.is_empty() {
+                    // 加载期只剩"上次攒住了 blocking hook、这次 schema 里已经没有了",
+                    // 不清的话会永远等一个不存在的 action.
+                    self.pending_blocking_save = false;
                     return Ok(0);
                 }
+                if self.defer_blocking_save {
+                    // 只推迟会锁界面的那几条:它们一旦执行,`ui.disable()` 就会把
+                    // 用户刚从 A 跳到 B 拿到的焦点清掉.非 blocking 的钩子照常跑.
+                    let (now, later): (Vec<_>, Vec<_>) =
+                        specs.into_iter().partition(|s| s.blocking.is_none());
+                    if !later.is_empty() {
+                        self.pending_blocking_save = true;
+                    }
+                    let ctx = self.action_context(None, Some(output_path));
+                    return Ok(self.submit_all(now, &ctx, crate::i18n::Lang::default()));
+                }
                 let ctx = self.action_context(None, Some(output_path));
+                // 不再推迟:当前这一次保存就带上之前欠下的 blocking hook,
+                // 合并成一次执行(否则失焦瞬间会先后跑两遍).
+                self.pending_blocking_save = false;
                 Ok(self.submit_all(specs, &ctx, crate::i18n::Lang::default()))
             }
             TriggerSource::Load => {
@@ -680,6 +708,27 @@ impl SchemaSession {
             Some(item) => ctx.with_item(&item.key, &item.label, self.state.get(&item.key)),
             None => ctx,
         }
+    }
+
+    /// 执行被推迟的 blocking save action(on_blur 模式下攒到离开输入框的那一次).
+    ///
+    /// 重新取一遍 specs 而不是把触发那一刻的列表存起来:攒住的这段时间里用户可能
+    /// 又改了别的字段,`when` 条件与占位符都该按"现在"求值.
+    pub fn fire_deferred_save_actions(&mut self) -> usize {
+        if !self.pending_blocking_save {
+            return 0;
+        }
+        self.pending_blocking_save = false;
+        let specs: Vec<ActionSpec> = self
+            .save_specs()
+            .into_iter()
+            .filter(|s| s.blocking.is_some())
+            .collect();
+        let Some(path) = self.output_path.clone() else {
+            return 0;
+        };
+        let ctx = self.action_context(None, Some(path.as_path()));
+        self.submit_all(specs, &ctx, crate::i18n::Lang::default())
     }
 
     /// 把一条 spec 冻结成计划。`None` 表示"这条不该跑"。

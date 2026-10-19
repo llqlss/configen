@@ -55,6 +55,15 @@ create_parents = true
 # TOML 输出是 read-modify-write:每次保存都会先读这个已有文件,以便保留你手写的
 # 注释和额外的表。因此它**必须已是合法 TOML**。如果同名路径上放着 JSON 内容
 # (或文件已损坏),保存会失败且原文件不会被改写 —— 修复或移走该文件后再保存。
+#
+# save_mode:
+#   auto    = 字段变更后自动保存(默认)
+#   manual  = 点 Apply 才保存
+#   on_blur = 文本输入框失焦时保存;同一输入框内连续打字不写盘。
+#             本文件的第 6 组带 blocking save action,打字期间它也会先攒住,
+#             离开输入框后再跑 —— 否则遮罩的 ui.disable() 会把你刚点进的下一个
+#             输入框的焦点清掉。
+save_mode = "on_blur"
 
 [font]
 family = "PingFang SC, Helvetica Neue, sans-serif"
@@ -95,7 +104,7 @@ item = "env_name"
 label = "切换"
 
 [[actions.switch_env.commands]]
-command = "echo switching to ${item_value}"
+command = "sleep 1; echo switching to ${item_value}"
 shell = true
 
 # ---- 1.2 同一字段挂多个按钮 ----
@@ -467,6 +476,11 @@ retry = { attempts = 5, delay_ms = 100, backoff = "linear" }   # 单条覆盖:10
 #
 # 命令仍在后台线程执行,不卡死事件循环;blocking 只控制界面是否锁定,与
 # `commands[].serial` 正交,两者可组合。
+#
+# 与 `save_mode = "on_blur"` 的配合(本文件顶部):在文本输入框里打字时,这条
+# blocking action 会被攒住;等你离开输入框,写盘与同步一起发生,遮罩才出现。
+# 没有这一层的话,每换一次字段都会弹一次遮罩,并把你刚点进的下一个输入框的
+# 焦点清掉。下面保留 `sleep 1`,让遮罩停得住、看得清。
 
 [[groups]]
 key = "save_and_block"
@@ -505,7 +519,9 @@ SYNC_OUT = "${output_file}"
 SYNC_TITLE = "${manifest_title}"
 
 [[actions.sync_after_save.commands]]
-command = "echo sync $SYNC_OUT of $SYNC_TITLE after ${output_path}"
+# `sleep 1` 是演示用:命令一闪而过时遮罩几乎看不见,也没法确认界面真的锁住了。
+# 真实项目里不要无谓等待 —— 遮罩只在这一秒内可见。
+command = "sleep 1; echo sync $SYNC_OUT of $SYNC_TITLE after ${output_path}"
 shell = true
 
 # =============================================================================
