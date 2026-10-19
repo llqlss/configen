@@ -68,6 +68,12 @@ pub struct SchemaSession {
     pub last_save_at: Option<SystemTime>,
     /// 上次写盘的错误消息.成功 → None.启动后未写盘 → None.
     pub last_save_error: Option<String>,
+    /// 已经弹过持久错误 toast 的那条错误文本(自动保存去重用).
+    ///
+    /// 写盘失败后 `dirty` 保留,自动保存会按 debounce 持续重试;若每次失败都
+    /// 弹一条新的持久 toast,用户点「关闭」后下一条重试又把它弹回来 —— 表现
+    /// 就是"关闭按钮点不了".同一条错误只弹一次,成功后清空.
+    pub last_save_error_notified: Option<String>,
     /// 有过改动因为**没有 output 路径**而没能落盘(auto 模式).
     ///
     /// 与 [`Self::last_save_error`] 分开是**必须**的,不是洁癖:`handle_close_request`

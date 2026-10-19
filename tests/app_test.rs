@@ -729,3 +729,75 @@ fn write_in_flight_triggers_short_poll() {
         "写盘在飞却要求立即重绘:这一帧除了再等一次什么也做不了"
     );
 }
+
+/// 写盘**失败**后必须按 debounce 节流重试,不能每帧重来。
+///
+/// 失败时 `dirty` 不会清(数据还没落盘),`last_write` 若仍停在很久以前,
+/// `flush_if_dirty` 每帧都会重新 spawn 一次写盘,而每次失败又会弹一条持久
+/// 错误 toast:CPU 满转,toast 每 150ms 重生一次,用户点「关闭」等于没点。
+#[test]
+fn failed_write_is_throttled_by_debounce() {
+    use configen::app::SchemaSession;
+    use configen::app::repaint::single_session_repaint_strategy;
+    use configen::io::SchemaSource;
+    use configen::schema::{OutputFormat, parse_schema_with_warnings};
+    use configen::state::AppState;
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.toml");
+    // 扩展名是 .toml、内容是 JSON —— TOML 的 read-modify-write 会在解析这一步失败.
+    std::fs::write(&out, "{\n  \"flag\": true\n}\n").unwrap();
+    let schema_path = dir.path().join("schema.toml");
+    let raw = format!(
+        "[output]\nformat = \"toml\"\npath = \"{}\"\nsave_mode = \"auto\"\n\n\
+         [[configs]]\nkey = \"flag\"\nlabel = \"F\"\ntype = \"boolean\"\ndefault = true\n",
+        out.display()
+    );
+    std::fs::write(&schema_path, &raw).unwrap();
+    let (schema, warnings) = parse_schema_with_warnings(&raw, Some(&schema_path));
+    assert!(warnings.is_empty(), "测试 schema 应零告警: {warnings:?}");
+    assert_eq!(schema.output.as_ref().unwrap().format, OutputFormat::Toml);
+    let state = AppState::from_schema(&schema);
+    let mut s =
+        SchemaSession::new_with_state(schema, SchemaSource::File(schema_path), Some(out), state);
+
+    // 造「有未落盘改动 + debounce 早过了」这一态,跑一次自动写盘并等结果.
+    s.dirty = true;
+    s.last_write = Instant::now() - Duration::from_secs(10);
+    s.flush_if_dirty();
+    assert!(s.write_in_progress, "debounce 早过了却没有 spawn 写盘");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while s.write_in_progress && Instant::now() < deadline {
+        s.poll_write_results();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!s.write_in_progress, "后台写盘未在 5s 内返回");
+    assert!(s.last_save_error.is_some(), "坏 TOML 应导致写盘失败");
+    assert!(s.dirty, "写盘失败必须保留 dirty,数据还没落盘");
+
+    // 失败后立刻再 flush:还在 debounce 窗口内,不该再 spawn.
+    let elapsed = s.last_write.elapsed();
+    assert!(
+        elapsed < s.write_debounce(),
+        "失败没有推进 last_write({elapsed:?}),下一帧会再次重试"
+    );
+    s.flush_if_dirty();
+    assert!(
+        !s.write_in_progress,
+        "失败后仍在 debounce 窗口内,却立刻重试了写盘"
+    );
+    assert_ne!(
+        single_session_repaint_strategy(&s),
+        Some(Duration::ZERO),
+        "失败后要求立即重绘 = 每帧重试一次写盘"
+    );
+
+    // 同一条错误只允许弹一次 toast:自动重试会反复拿到同一个失败.
+    let msg = s.last_save_error.clone().expect("失败应有错误信息");
+    assert!(s.should_notify_save_error(&msg), "首次失败应弹 toast");
+    assert!(
+        !s.should_notify_save_error(&msg),
+        "同一条错误重试不应再次弹 toast,否则用户关不掉"
+    );
+}

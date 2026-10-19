@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **自动保存持续失败不再拖死界面** —— 写盘失败时 `dirty` 必须保留(数据还没落盘),
+  但重试节流没有跟上:失败不推进 `last_write`,于是每一帧都重新 spawn 一次写盘,
+  重绘策略也一直返回 `ZERO`(立即重绘),失败 toast 每 150ms 重生一条.表现是 CPU
+  满转、界面像卡死,红色提示的「关闭」点了也没用(下一帧又弹回来).现在失败同样
+  推进 `last_write`,重试按 `auto_save_interval_ms` 节流;同一条错误只弹一次
+  persistent toast,关掉后不会在下次重试时弹回(状态栏仍持续显示错误).
+- **示例 `schema.actions-unified.toml`** —— 命令行示例统一显式写 `shell = true`
+  (缺省 `shell = false` 时 `command` 被当作可执行文件路径,`echo …` 必然启动失败),
+  并补充「命令怎么写」、TOML 输出 read-modify-write 等说明.
+
 ## [0.29.0] - 2026-10-19
 
 ### Changed

@@ -52,6 +52,9 @@ title = "统一 Action 表画廊 — Configen `[actions.*]` 参考"
 format = "toml"
 path = "~/.config/configen/actions-unified.toml"
 create_parents = true
+# TOML 输出是 read-modify-write:每次保存都会先读这个已有文件,以便保留你手写的
+# 注释和额外的表。因此它**必须已是合法 TOML**。如果同名路径上放着 JSON 内容
+# (或文件已损坏),保存会失败且原文件不会被改写 —— 修复或移走该文件后再保存。
 
 [font]
 family = "PingFang SC, Helvetica Neue, sans-serif"

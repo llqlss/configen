@@ -72,6 +72,7 @@ impl SchemaSession {
             last_write: Instant::now() - default_write_debounce(),
             last_save_at: None,
             last_save_error: None,
+            last_save_error_notified: None,
             write_dropped_no_output: false,
             undo_stack: UndoStack::new(),
             schema_mtime,
@@ -247,6 +248,19 @@ impl SchemaSession {
         self.write_in_progress = true;
     }
 
+    /// 自动保存失败时是否该再弹一条持久错误 toast.
+    ///
+    /// 同一条错误只弹一次:失败后自动保存会按 debounce 持续重试,不去重的话
+    /// 用户点「关闭」后下一条重试又弹回来(见 [`Self::last_save_error_notified`]).
+    /// 成功写盘后该字段被清空,之后同样文本的新失败会重新弹.
+    pub fn should_notify_save_error(&mut self, msg: &str) -> bool {
+        if self.last_save_error_notified.as_deref() == Some(msg) {
+            return false;
+        }
+        self.last_save_error_notified = Some(msg.to_string());
+        true
+    }
+
     /// 轮询后台写盘线程的完成事件.返回 `DoWriteOutcome`:
     /// - `NoPath` 表示当前没有在飞任务,或任务还在跑(没结果).
     /// - `Wrote` / `Failed` 表示任务已完成,状态已更新.
@@ -277,6 +291,9 @@ impl SchemaSession {
                 self.write_rx = None;
                 let msg = "写盘线程异常断开(后台未送出结果)".to_string();
                 self.last_save_error = Some(msg.clone());
+                // 失败同样要推进 last_write:否则 flush_if_dirty 每帧都会重试,
+                // 而每次失败都会重弹持久 toast —— 界面表现为卡死 + 关闭无效.
+                self.last_write = Instant::now();
                 return DoWriteOutcome::Failed(anyhow::anyhow!(msg));
             }
         };
@@ -302,6 +319,8 @@ impl SchemaSession {
                 "后台写盘已被新 schema 取代(epoch {} != {}),不覆盖磁盘",
                 result.schema_epoch, self.schema_epoch
             ));
+            // 与普通失败一样按 debounce 节流,避免每帧重试.
+            self.last_write = Instant::now();
             // ROUND-3a BUG-5:即使 epoch 不一致,后台的写盘本身已经成功落盘,
             //   磁盘上的 mtime 就是我们刚写入的版本.如果不更新 self.output_mtime,
             //   下一帧 check_output_reload_all_sessions 会发现磁盘 mtime != session.output_mtime
@@ -320,6 +339,7 @@ impl SchemaSession {
                 self.last_write = Instant::now();
                 self.last_save_at = Some(mtime.unwrap_or(now));
                 self.last_save_error = None;
+                self.last_save_error_notified = None;
                 self.output_mtime = mtime;
                 // 统一入口:save 触发的 action(旧 `[post_save]` 与新的
                 // `[actions.x] trigger = "save"`)都由它派发。
@@ -330,6 +350,8 @@ impl SchemaSession {
             }
             Err(msg) => {
                 self.last_save_error = Some(msg.clone());
+                // 同 Disconnected 分支:失败后按 debounce 节流重试,不要每帧重来.
+                self.last_write = Instant::now();
                 DoWriteOutcome::Failed(anyhow::anyhow!(msg))
             }
         }
@@ -353,6 +375,7 @@ impl SchemaSession {
                 self.last_write = Instant::now();
                 self.last_save_at = Some(SystemTime::now());
                 self.last_save_error = None;
+                self.last_save_error_notified = None;
                 // 写盘后立刻读 mtime,避免后续轮询误把"我们自己写的"当成"外部改动".
                 self.output_mtime = crate::io::read_mtime(&path);
                 // ROUND-3a BUG-4 续:首次写盘后文件才在磁盘上"真正存在",

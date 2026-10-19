@@ -338,11 +338,12 @@ impl ConfigApp {
         let lang = self.lang;
         for (_, s) in self.sessions.iter_mut() {
             if let DoWriteOutcome::Failed(err) = s.poll_write_results() {
-                failures.push(t_fmt(
-                    lang,
-                    "toast.save_failed",
-                    &[("err", &format!("{err:#}"))],
-                ));
+                let detail = format!("{err:#}");
+                // 自动保存会按 debounce 持续重试同一次失败:同一条错误只弹一次,
+                // 否则关闭 toast 后下一条重试立刻又弹回来(看起来关不掉).
+                if s.should_notify_save_error(&detail) {
+                    failures.push(t_fmt(lang, "toast.save_failed", &[("err", &detail)]));
+                }
             }
         }
         for msg in failures {
