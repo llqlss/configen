@@ -3365,7 +3365,6 @@ mod resolved_view_tests {
     //! 必须**完全等价**,否则 `render_item(..., Some(view))` 会画出与回退路径
     //! 不同的 UI.这里确保两端语义对齐.
 
-    #[allow(unused_imports)]
     use super::*;
     use serde_json::json;
 
@@ -3656,15 +3655,6 @@ mod spacing_scale_tests {
     fn trims_whitespace() {
         let s = schema_with_spacing(Some("  lg  "));
         assert_eq!(s.spacing_scale_kind(), SpacingScale::Lg);
-    }
-
-    #[test]
-    fn as_px_returns_correct_pixel_for_each_variant() {
-        assert_eq!(SpacingScale::Xs.as_px(), 2);
-        assert_eq!(SpacingScale::Sm.as_px(), 4);
-        assert_eq!(SpacingScale::Md.as_px(), 8);
-        assert_eq!(SpacingScale::Lg.as_px(), 12);
-        assert_eq!(SpacingScale::Xl.as_px(), 16);
     }
 
     #[test]

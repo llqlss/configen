@@ -5,7 +5,6 @@
 //! - [`theme_is_dark`] (在 [`crate::schema::view`]) / [`is_dark_theme`] — 主题识别底层.
 //! - [`ui_hide`] / [`ui_hide_with_manifest`] — UI 显隐开关.
 
-#[allow(unused_imports)]
 use super::*;
 
 use crate::i18n::Lang;

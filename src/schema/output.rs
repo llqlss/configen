@@ -8,7 +8,6 @@
 //! `effective_post_save_timeout_ms` / `effective_pending_*` 仍留在
 //! mod.rs 中(与本模块同源但调用链更长,本轮不拆,以避免 mod.rs 出现空洞).
 
-#[allow(unused_imports)]
 use super::*;
 
 ///

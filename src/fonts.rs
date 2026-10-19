@@ -1273,9 +1273,8 @@ mod tests {
         assert_eq!(&*bytes, b"hello");
     }
 
-    /// 安装字体后,egui 应具备中英文常用字符的 glyph.
-    #[test]
-    fn installed_font_supports_zh_en_glyphs() {
+    /// 建一个已装好字体、可查询字形的 headless Context.
+    fn ctx_with_fonts() -> Context {
         let ctx = Context::default();
         ctx.set_fonts(build_font_definitions(None));
         ctx.begin_pass(eframe::egui::RawInput {
@@ -1285,6 +1284,13 @@ mod tests {
             )),
             ..Default::default()
         });
+        ctx
+    }
+
+    /// 安装字体后,egui 应具备中英文常用字符的 glyph.
+    #[test]
+    fn installed_font_supports_zh_en_glyphs() {
+        let ctx = ctx_with_fonts();
 
         let font_id = FontId::new(14.0, FontFamily::Proportional);
         // 中英文 + 数字 + 标点(覆盖用户实际可能用到的所有 ASCII + 简中常用字)
@@ -1306,15 +1312,7 @@ mod tests {
     /// 回归保护,不用等截图才发现.
     #[test]
     fn ui_icon_glyphs_exist() {
-        let ctx = Context::default();
-        ctx.set_fonts(build_font_definitions(None));
-        ctx.begin_pass(eframe::egui::RawInput {
-            screen_rect: Some(eframe::egui::Rect::from_min_size(
-                Default::default(),
-                eframe::egui::vec2(800.0, 600.0),
-            )),
-            ..Default::default()
-        });
+        let ctx = ctx_with_fonts();
 
         let font_id = FontId::new(14.0, FontFamily::Proportional);
         let missing: Vec<String> = [
