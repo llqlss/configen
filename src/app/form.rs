@@ -1317,14 +1317,24 @@ mod tests {
         );
         app.active = Some(LEGACY_SCHEMA_ID.to_string());
 
-        let label = format!("output: {}", output.display());
         let at = {
             let out = ctx.run_ui_headless(input(), |ui| app.render_active_form(ui));
-            crate::app::test_support::center_of_label(
-                &crate::app::test_support::rendered_text_rects(&out.shapes),
-                &label,
-            )
-            .expect("没画出 output 行")
+            let rects = crate::app::test_support::rendered_text_rects(&out.shapes);
+            // 400 pt 画布放不下这条临时路径,显示的是「output: …/结尾」—— 按前缀找,
+            // 顺手钉住"从开头省略、保留结尾"这个行为.
+            let (shown, rect) = rects
+                .iter()
+                .find(|(t, _)| t.starts_with("output:"))
+                .expect("没画出 output 行");
+            assert!(
+                shown.starts_with("output: …"),
+                "路径过长时应从开头省略,实际:{shown}"
+            );
+            assert!(
+                shown.ends_with("configen-gesture-fixture.json"),
+                "省略开头后必须保留结尾的文件名,实际:{shown}"
+            );
+            rect.center()
         };
 
         // 两下点击,间隔 0.02 s(远小于 `max_double_click_delay`) —— 每帧都带上

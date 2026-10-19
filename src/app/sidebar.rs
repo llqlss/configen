@@ -37,12 +37,25 @@ pub fn render_sidebar(app: &mut ConfigApp, ui: &mut egui::Ui) {
             // 路径不归一化成 `~`:`schema:` / `output:` 两行和条目 tooltip 都是原样
             // 绝对路径,这里破例只会让"为什么单单这行带波浪号"变成新的困惑.
             //
-            // 超宽交给 `truncate()`:截断时 egui 自己会在 hover 出全文
-            // (`Label::show_tooltip_when_elided` 默认就是 true),不必手写 tooltip ——
-            // 手写的话那句 tooltip 和画出来的就成了两份各自维护的文本.
-            if let Some(label) = manifest_path_label(app.manifest_loaded_path.as_deref()) {
+            // 超宽时从**开头**省略路径、保留结尾(文件名才是有用的部分):
+            // `Label::truncate()` 只在结尾省略,这里先用 `truncate_path_start` 把开头
+            // 换掉.前缀 `manifest: ` 不动.文本变短后 egui 不再认为它 elided,所以
+            // 全文 tooltip 得自己挂 —— 不再是之前那条 `show_tooltip_when_elided` 默认路径.
+            let manifest_line = app.manifest_loaded_path.as_deref().map(|path| {
+                let full = manifest_path_label(Some(path)).expect("path is Some");
+                let path_text = path.display().to_string();
+                let (shown, truncated) = super::path_actions::truncate_path_start(
+                    ui,
+                    "manifest: ",
+                    &path_text,
+                    egui::TextStyle::Small.resolve(ui.style()),
+                    ui.available_width(),
+                );
+                (full, shown, truncated)
+            });
+            if let Some((full, shown, truncated)) = manifest_line {
                 let response = ui.add(
-                    egui::Label::new(egui::RichText::new(label).weak().small())
+                    egui::Label::new(egui::RichText::new(shown).weak().small())
                         .truncate()
                         // 不参与文字选中.与下面条目里那两行路径同款(`render_sidebar_text`)
                         // —— 默认的 `selectable_labels` 会让它变成可拖选的文本,而这是
@@ -56,6 +69,11 @@ pub fn render_sidebar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                         // 的话 sense 停在 `Sense::hover()`,`double_clicked()` 永远 false.
                         .sense(egui::Sense::click()),
                 );
+                let response = if truncated {
+                    response.on_hover_text(full)
+                } else {
+                    response
+                };
                 // 只在真双击那一帧 clone:`handle_path_gesture` 要 `&mut self`,
                 // 同时又要一条借用自 `self` 的路径,先把借用结束掉.
                 if response.double_clicked()
@@ -151,12 +169,21 @@ fn render_sidebar_text(
             .selectable(false)
             .sense(egui::Sense::empty()),
     );
+    // 路径超出内容宽度时从**开头**省略,保留结尾:父目录成片重复,文件名才是
+    // 辨认这一行的依据.全文本来就能从整行的 hover tooltip 看到,这里不必再挂.
+    let (sub_shown, _) = super::path_actions::truncate_path_start(
+        &content_ui,
+        "",
+        sub_text,
+        egui::TextStyle::Body.resolve(content_ui.style()),
+        content_rect.width(),
+    );
     content_ui.place(
         egui::Rect::from_min_size(
             content_rect.min + egui::vec2(0.0, line_height),
             egui::vec2(content_rect.width(), content_rect.height() - line_height),
         ),
-        egui::Label::new(egui::RichText::new(sub_text).color(path_color))
+        egui::Label::new(egui::RichText::new(sub_shown).color(path_color))
             .truncate()
             .selectable(false)
             .sense(egui::Sense::empty()),
@@ -250,7 +277,8 @@ fn render_entry(
         ui.visuals().text_color()
     };
 
-    // 文字只在高亮行的内容区域内布局.路径过长时由 Label 截断并显示省略号.
+    // 文字只在高亮行的内容区域内布局.路径过长时从开头省略(见
+    // `render_sidebar_text`),名字那行仍按 egui 默认在结尾省略.
     let content_rect = sidebar_content_rect(rect);
     let path_color = ui.visuals().weak_text_color();
     // render_sidebar_text 已改为 &str 入参,sub_text / label_text 不再需要 clone.
@@ -541,6 +569,39 @@ mod tests {
         }
     }
 
+    /// 条目里那行路径放不下时,省略的是**开头**、保留文件名 —— 父目录成片重复,
+    /// 文件名才是辨认这一行的依据.名字那行不受影响.
+    #[test]
+    fn entry_path_is_truncated_at_the_start() {
+        let full = "/a/very/long/path/to/schema.json";
+        let ctx = egui::Context::default();
+        let out = ctx.run_ui_headless(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(240.0, 100.0))),
+                ..Default::default()
+            },
+            |ui| {
+                let (row, _response) =
+                    ui.allocate_exact_size(vec2(200.0, SIDEBAR_ROW_HEIGHT), egui::Sense::click());
+                render_sidebar_text(
+                    ui,
+                    sidebar_content_rect(row),
+                    "schema name",
+                    full,
+                    egui::Color32::WHITE,
+                    egui::Color32::GRAY,
+                );
+            },
+        );
+        let texts = rendered_texts(&out.shapes);
+        let shown = texts
+            .iter()
+            .find(|t| t.ends_with("schema.json"))
+            .unwrap_or_else(|| panic!("没画出路径行:{texts:?}"));
+        assert!(shown.starts_with('…'), "应从开头省略,实际:{shown}");
+        assert!(!texts.iter().any(|t| t == full), "放不下时不该原样画出全文");
+    }
+
     /// 没有 manifest 文件时不画这一行.
     ///
     /// legacy 模式下侧边栏本来就不渲染,但那条判断在 `main_loop` 里 —— 单测这个函数
@@ -622,19 +683,14 @@ mod tests {
     /// 路径被截断时,hover 要能出全文.
     ///
     /// 侧边栏默认约 200 pt 宽,`manifest: ` 之后放不下几个字符 —— 真机上那行十有八九
-    /// 是截断的,全文只有 hover 一条路.这条链路断掉的话,这行就退化成"只显示个开头".
+    /// 是截断的,全文只有 hover 一条路.这条链路断掉的话,这行就退化成"只显示个结尾".
     ///
-    /// 没有自己画 tooltip(`Label::show_tooltip_when_elided` 默认就管这事),所以验的
-    /// 是这条默认路径**真的**接上了.会把它踩响的是这几类改动:把 `truncate()` 换成
-    /// 换行(不截断就没有 `elided`,也就不出提示)、关掉 `show_tooltip_when_elided`、
-    /// 或者把那段文本换短到放得下.
+    /// 截断是**我们自己**做的(`truncate_path_start`,从开头省略),文本因此真的变短,
+    /// `Label` 不会再把它标成 elided —— 所以 tooltip 也是自己挂的.会把它踩响的是:
+    /// 忘了挂 `on_hover_text`、把 `truncated` 判反、或者把那段文本换短到放得下.
     ///
-    /// 它**不**守 sense —— 实测把 `.selectable(false)` 换成 `Sense::empty()`,tooltip
-    /// 照样出(这条当时是假绿,查过才算数).
-    ///
-    /// 判据是**条目数**而不是"出现过完整路径":elide 只发生在排版层,`galley.text()`
-    /// 存的一直是原文,所以主行自己就能匹配上完整串 —— 直接 `contains` 的话,有没有
-    /// tooltip 都是绿的,等于没测.
+    /// 判据是**条目数**而不是"出现过完整路径":不截断时主行自己就能匹配上完整串,
+    /// 直接 `contains` 的话,有没有 tooltip 都是绿的,等于没测.
     #[test]
     fn elided_manifest_path_shows_the_full_path_on_hover() {
         let full = "/tmp/some/deep/workspace/manifest.json";
@@ -646,10 +702,10 @@ mod tests {
         // 200 pt 是侧边栏的默认宽度.取真机上的宽度 —— 画布放宽了就不会截断,
         // 那这条测的就成了"没截断时也没有 tooltip"这个相反的事实.
         let narrow = Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 400.0));
-        let label = format!("manifest: {full}");
         let count = |texts: &[String]| texts.iter().filter(|t| t.contains(full)).count();
 
-        // 帧 1:无指针.顺便量出那行画在哪(全等匹配,拿的是完整原文).
+        // 帧 1:无指针.顺便量出那行画在哪 —— 显示的已经是省略后的文本,只能按
+        // 前缀找.
         let out = ctx.run_ui_headless(
             egui::RawInput {
                 screen_rect: Some(narrow),
@@ -662,14 +718,14 @@ mod tests {
         );
         let baseline = count(&rendered_texts(&out.shapes));
         assert_eq!(
-            baseline, 1,
-            "前置:主行应当只画一次.不是 1 的话,下面的 +1 说明不了任何事"
+            baseline, 0,
+            "前置:主行应当是截断的(全文只在 tooltip 里).不是 0 的话,下面的 +1 说明不了任何事"
         );
-        let at = crate::app::test_support::center_of_label(
-            &crate::app::test_support::rendered_text_rects(&out.shapes),
-            &label,
-        )
-        .unwrap_or_else(|| panic!("侧边栏里没画出「{label}」"));
+        let at = crate::app::test_support::rendered_text_rects(&out.shapes)
+            .iter()
+            .find(|(t, _)| t.starts_with("manifest:"))
+            .map(|(_, r)| r.center())
+            .unwrap_or_else(|| panic!("侧边栏里没画出 manifest 行"));
 
         // 帧 2 起:把指针放到那行上,然后**停止注入事件、只推进时间**.
         //
@@ -721,12 +777,12 @@ mod tests {
         let at = {
             let out =
                 ctx.run_ui_headless(egui::RawInput::default(), |ui| render_sidebar(&mut app, ui));
-            let label = manifest_path_label(Some(&manifest)).expect("有路径就该有标签");
-            crate::app::test_support::center_of_label(
-                &crate::app::test_support::rendered_text_rects(&out.shapes),
-                &label,
-            )
-            .expect("侧边栏里没画出那行 manifest 路径")
+            // 默认侧边栏宽度下这行是截断的,画出来的文本不再是完整路径 —— 按前缀找.
+            crate::app::test_support::rendered_text_rects(&out.shapes)
+                .iter()
+                .find(|(t, _)| t.starts_with("manifest:"))
+                .map(|(_, r)| r.center())
+                .expect("侧边栏里没画出那行 manifest 路径")
         };
 
         // 两下点击,间隔 0.02 s(远小于 `max_double_click_delay`).
