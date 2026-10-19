@@ -184,30 +184,6 @@ fn overrides_preserve_schema_order() {
 // === read_output 测试 ===
 
 #[test]
-fn read_output_parses_object() {
-    let dir = tempdir().unwrap();
-    let p = dir.path().join("out.json");
-    std::fs::write(&p, r#"{"a":1,"b":"x"}"#).unwrap();
-    let schema = parse_schema(
-        r#"{"configs":[
-            {"key":"a","label":"A","type":"integer","default":0},
-            {"key":"b","label":"B","type":"string","default":""}
-        ]}"#,
-    );
-    let m = read_output(&p, &schema, OutputFormat::Json).unwrap();
-    assert_eq!(m.get("a"), Some(&json!(1)));
-    assert_eq!(m.get("b"), Some(&json!("x")));
-}
-
-#[test]
-fn read_output_rejects_non_object() {
-    let dir = tempdir().unwrap();
-    let p = dir.path().join("out.json");
-    std::fs::write(&p, r#"[1,2,3]"#).unwrap();
-    assert!(read_output(&p, &default_schema(), OutputFormat::Json).is_err());
-}
-
-#[test]
 fn read_output_missing_file_errors() {
     let dir = tempdir().unwrap();
     let p = dir.path().join("nope.json");

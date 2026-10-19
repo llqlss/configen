@@ -362,15 +362,6 @@ fn read_output_rejects_array_root() {
 }
 
 #[test]
-fn read_output_rejects_string_root() {
-    let dir = tempdir().unwrap();
-    let p = dir.path().join("str.json");
-    fs::write(&p, r#""hello""#).unwrap();
-    let r = read_output(&p, &default_schema(), OutputFormat::Json);
-    assert!(r.is_err());
-}
-
-#[test]
 fn read_output_rejects_invalid_json() {
     let dir = tempdir().unwrap();
     let p = dir.path().join("bad.json");

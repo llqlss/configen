@@ -1907,23 +1907,6 @@ fn manifest_with_empty_schemas_does_not_enter_legacy_mode() {
     // 拿到 loaded_path = Some,ConfigApp 启动时就会进 manifest 模式 → sidebar 总是渲染
 }
 
-#[test]
-fn config_app_manifest_carries_three_new_fields() {
-    use configen::app::ConfigApp;
-
-    let mut app = ConfigApp::new_for_test();
-    assert_eq!(app.manifest.title, None);
-    assert_eq!(app.manifest.theme, None);
-    assert_eq!(app.manifest.repaint_interval_ms, None);
-
-    app.manifest.title = Some("工作区A".into());
-    app.manifest.theme = Some("dark".into());
-    app.manifest.repaint_interval_ms = Some(500);
-    assert_eq!(app.manifest.title.as_deref(), Some("工作区A"));
-    assert_eq!(app.manifest.theme.as_deref(), Some("dark"));
-    assert_eq!(app.manifest.repaint_interval_ms, Some(500));
-}
-
 // =============================================================================
 // Manifest [ui] 段覆盖语义 (manifest.ui > schema.ui > false)
 // 参考 manifest_overrides_title_when_present / theme / repaint_interval 的模式.

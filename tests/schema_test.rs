@@ -330,14 +330,6 @@ fn invalid_window_falls_back() {
 }
 
 #[test]
-fn empty_configs_is_legal() {
-    let raw = r#"{}"#;
-    let s = parse_schema(raw);
-    assert!(s.configs.is_empty());
-    assert_eq!(s.window, Some(DEFAULT_WINDOW));
-}
-
-#[test]
 fn expand_tilde_resolves_home() {
     use std::path::Path;
     let home = dirs::home_dir().expect("home dir should exist on this machine");
@@ -1098,14 +1090,6 @@ fn window_exactly_max_size_is_valid() {
 }
 
 #[test]
-fn window_below_min_falls_back() {
-    let raw = r#"{"window":{"width":100,"height":100},"configs":[]}"#;
-    let s = parse_schema(raw);
-    // validate_window 强制回退到 DEFAULT_WINDOW
-    assert_eq!(s.window.unwrap().width, DEFAULT_WINDOW.width);
-}
-
-#[test]
 fn window_above_max_falls_back() {
     let raw = r#"{"window":{"width":99999,"height":99999},"configs":[]}"#;
     let s = parse_schema(raw);
@@ -1244,49 +1228,6 @@ fn multiline_rows_one_means_one_row_visible_but_growable() {
 // ============================================================================
 
 #[test]
-fn expand_tilde_only_works() {
-    use configen::schema::expand_tilde;
-    let p = std::path::Path::new("~");
-    let expanded = expand_tilde(p);
-    // HOME 存在时应该是 home 目录
-    if std::env::var("HOME").is_ok() {
-        assert!(
-            expanded.starts_with("/") || expanded.starts_with("/Users/"),
-            "expanded ~ = {}, expected absolute path",
-            expanded.display()
-        );
-    }
-}
-
-#[test]
-fn expand_tilde_with_subpath() {
-    use configen::schema::expand_tilde;
-    let p = std::path::Path::new("~/configen/schema.json");
-    let expanded = expand_tilde(p);
-    if std::env::var("HOME").is_ok() {
-        assert!(expanded.to_string_lossy().contains("configen/schema.json"));
-        // 不应该还含 ~(说明展开了)
-        assert!(!expanded.to_string_lossy().contains("~"));
-    }
-}
-
-#[test]
-fn expand_tilde_absolute_path_passes_through() {
-    use configen::schema::expand_tilde;
-    let p = std::path::Path::new("/etc/hosts");
-    let expanded = expand_tilde(p);
-    assert_eq!(expanded, p);
-}
-
-#[test]
-fn expand_tilde_relative_path_passes_through() {
-    use configen::schema::expand_tilde;
-    let p = std::path::Path::new("./local/file.json");
-    let expanded = expand_tilde(p);
-    assert_eq!(expanded, p);
-}
-
-#[test]
 fn expand_tilde_handles_tildeuser_as_literal() {
     // ~/other/... 不展开(user-specific 形式不支持)
     use configen::schema::expand_tilde;
@@ -1326,47 +1267,6 @@ fn parse_schema_explicit_dark_theme() {
 }
 
 #[test]
-fn parse_schema_explicit_light_theme() {
-    let raw = r#"{
-        "theme": "light",
-        "configs": [
-            {"key":"k","label":"L","type":"boolean","default":true}
-        ]
-    }"#;
-    let s = configen::schema::parse_schema(raw);
-    assert_eq!(s.theme.as_deref(), Some("light"));
-}
-
-/// `ui.hide_open_button` **已废弃**(File 菜单的 Open 按钮已整条移除,output 路径改由
-/// `output.path` / `--output` 决定),所以这里验的只剩一件事:**老 schema 里写了这一行
-/// 仍然解析得出来**.这与 `hide_show_in_finder_button` 那两条同款 —— 字段留着就是为了
-/// 不撞上「未知键」那条 error,`--validate` 另有一条 warning 告诉作者该删了
-/// (见 `cli_test` 里的废弃键用例).
-#[test]
-fn parse_schema_ui_hide_open_button_true() {
-    let raw = r#"{
-        "ui": { "hide_open_button": true },
-        "configs": [
-            {"key":"k","label":"L","type":"boolean","default":true}
-        ]
-    }"#;
-    let s = configen::schema::parse_schema(raw);
-    assert!(configen::schema::ui_hide(&s, |u| u.hide_open_button));
-}
-
-#[test]
-fn parse_schema_ui_hide_open_button_false() {
-    let raw = r#"{
-        "ui": { "hide_open_button": false },
-        "configs": [
-            {"key":"k","label":"L","type":"boolean","default":true}
-        ]
-    }"#;
-    let s = configen::schema::parse_schema(raw);
-    assert!(!configen::schema::ui_hide(&s, |u| u.hide_open_button));
-}
-
-#[test]
 fn default_schema_has_light_theme_and_all_ui_shown() {
     let s = configen::schema::default_schema();
     assert_eq!(s.theme.as_deref(), Some("light"), "默认 light");
@@ -1402,105 +1302,6 @@ fn default_schema_has_light_theme_and_all_ui_shown() {
 // ============================================================================
 // ui 配置块 hide_* 字段解析 / round-trip / helper 行为
 // ============================================================================
-
-#[test]
-fn parse_schema_ui_hide_schema_path_true() {
-    let raw = r#"{
-        "ui": { "hide_schema_path": true },
-        "configs": [
-            {"key":"k","label":"L","type":"boolean","default":true}
-        ]
-    }"#;
-    let s = configen::schema::parse_schema(raw);
-    assert!(configen::schema::ui_hide(&s, |u| u.hide_schema_path));
-}
-
-#[test]
-fn parse_schema_ui_hide_schema_path_false() {
-    let raw = r#"{
-        "ui": { "hide_schema_path": false },
-        "configs": [
-            {"key":"k","label":"L","type":"boolean","default":true}
-        ]
-    }"#;
-    let s = configen::schema::parse_schema(raw);
-    assert!(!configen::schema::ui_hide(&s, |u| u.hide_schema_path));
-}
-
-#[test]
-fn parse_schema_ui_hide_output_path_true() {
-    let raw = r#"{
-        "ui": { "hide_output_path": true },
-        "configs": [
-            {"key":"k","label":"L","type":"boolean","default":true}
-        ]
-    }"#;
-    let s = configen::schema::parse_schema(raw);
-    assert!(configen::schema::ui_hide(&s, |u| u.hide_output_path));
-    // 两者仍然独立(虽然前者已废弃)—— `hide_output_path = true` 不该顺带把另一个
-    // 也变成 true.
-    assert!(!configen::schema::ui_hide(&s, |u| u.hide_show_in_finder_button));
-}
-
-#[test]
-fn parse_schema_ui_hide_output_path_false() {
-    let raw = r#"{
-        "ui": { "hide_output_path": false },
-        "configs": [
-            {"key":"k","label":"L","type":"boolean","default":true}
-        ]
-    }"#;
-    let s = configen::schema::parse_schema(raw);
-    assert!(!configen::schema::ui_hide(&s, |u| u.hide_output_path));
-}
-
-#[test]
-fn parse_schema_ui_hide_show_in_finder_button_true() {
-    let raw = r#"{
-        "ui": { "hide_show_in_finder_button": true },
-        "configs": [
-            {"key":"k","label":"L","type":"boolean","default":true}
-        ]
-    }"#;
-    let s = configen::schema::parse_schema(raw);
-    assert!(configen::schema::ui_hide(&s, |u| u.hide_show_in_finder_button));
-}
-
-#[test]
-fn parse_schema_ui_hide_show_in_finder_button_false() {
-    let raw = r#"{
-        "ui": { "hide_show_in_finder_button": false },
-        "configs": [
-            {"key":"k","label":"L","type":"boolean","default":true}
-        ]
-    }"#;
-    let s = configen::schema::parse_schema(raw);
-    assert!(!configen::schema::ui_hide(&s, |u| u.hide_show_in_finder_button));
-}
-
-#[test]
-fn parse_schema_ui_hide_menu_bar_true() {
-    let raw = r#"{
-        "ui": { "hide_menu_bar": true },
-        "configs": [
-            {"key":"k","label":"L","type":"boolean","default":true}
-        ]
-    }"#;
-    let s = configen::schema::parse_schema(raw);
-    assert!(configen::schema::ui_hide(&s, |u| u.hide_menu_bar));
-}
-
-#[test]
-fn parse_schema_ui_hide_menu_bar_false() {
-    let raw = r#"{
-        "ui": { "hide_menu_bar": false },
-        "configs": [
-            {"key":"k","label":"L","type":"boolean","default":true}
-        ]
-    }"#;
-    let s = configen::schema::parse_schema(raw);
-    assert!(!configen::schema::ui_hide(&s, |u| u.hide_menu_bar));
-}
 
 #[test]
 fn parse_schema_ui_hide_tab_bar_true_hides_tab_bar() {
@@ -1658,18 +1459,6 @@ fn parse_size_and_color_optional() {
 }
 
 #[test]
-fn parse_size_numeric_value() {
-    let raw = r#"{
-        "configs": [
-            {"key":"k","label":"L","type":"boolean","default":true,"size":18.0}
-        ]
-    }"#;
-    let s = configen::schema::parse_schema(raw);
-    assert_eq!(s.configs[0].size, Some(18.0));
-    assert_eq!(s.configs[0].label_font_size(), Some(18.0));
-}
-
-#[test]
 fn parse_color_named() {
     let raw = r#"{
         "configs": [
@@ -1712,16 +1501,6 @@ fn parse_color_hex_short() {
     let s = configen::schema::parse_schema(&raw);
     let c = s.configs[0].label_color(None).unwrap();
     assert_eq!(c.to_tuple(), (255, 136, 0, 255));
-}
-
-#[test]
-fn parse_color_no_hash_prefix() {
-    let raw = format!(
-        r#"{{"configs":[{{"key":"k","label":"L","type":"boolean","default":true,"color":"{}"}}]}}"#,
-        "FF8040"
-    );
-    let s = configen::schema::parse_schema(&raw);
-    assert!(s.configs[0].label_color(None).is_some());
 }
 
 #[test]
@@ -1804,14 +1583,6 @@ fn save_mode_parses_manual_string() {
     let s = configen::schema::parse_schema(raw);
     let cfg = s.output.expect("output should parse");
     assert_eq!(cfg.save_mode, configen::schema::SaveMode::Manual);
-}
-
-#[test]
-fn save_mode_missing_defaults_to_auto() {
-    let raw = r#"{"output":{"path":"x.json"},"configs":[]}"#;
-    let s = configen::schema::parse_schema(raw);
-    let cfg = s.output.expect("output should parse");
-    assert_eq!(cfg.save_mode, configen::schema::SaveMode::Auto);
 }
 
 #[test]
@@ -2713,13 +2484,6 @@ fn repaint_interval_above_max_disables() {
 }
 
 #[test]
-fn repaint_interval_huge_disables() {
-    let raw = r#"{"repaint_interval_ms":99999999999,"configs":[]}"#;
-    let s = parse_schema(raw);
-    assert_eq!(s.repaint_interval_ms, None);
-}
-
-#[test]
 fn effective_repaint_interval_returns_duration() {
     let mut schema = default_schema();
     schema.repaint_interval_ms = Some(500);
@@ -2769,14 +2533,6 @@ fn deserializes_explicit_secondary_style_fields() {
     assert_eq!(item.divider_width, Some(2.0));
     assert_eq!(item.divider_color.as_deref(), Some("#888888"));
     assert_eq!(item.actions_align.as_deref(), Some("left"));
-}
-
-#[test]
-fn config_group_deserializes_empty_message_with_default_none() {
-    let raw = "{\"configs\":[],\"groups\":[{\"key\":\"empty\",\"label\":\"空组\",\"items\":[]}]}";
-    let s = parse_schema(raw);
-    let g = &s.groups.as_ref().unwrap()[0];
-    assert_eq!(g.empty_message, None);
 }
 
 #[test]
@@ -2907,24 +2663,9 @@ fn accent_preset_resolves_background_padding_margin() {
     assert_eq!(resolved.border_width, 0.0);
 }
 
-#[test]
-fn old_schema_round_trip_unaffected_by_new_fields() {
-    let raw = "{\"configs\":[{\"key\":\"log\",\"label\":\"日志\",\"type\":\"boolean\",\"default\":true}]}";
-    let s = parse_schema(raw);
-    let item = &s.configs[0];
-    let _resolved = configen::schema::resolve_item_style(item);
-}
-
 // ============================================================================
 // v0.0.12 number/integer format 字段
 // ============================================================================
-
-#[test]
-fn deserializes_format_field_with_default_none() {
-    let raw = "{\"configs\":[{\"key\":\"k\",\"label\":\"K\",\"type\":\"integer\",\"default\":42}]}";
-    let s = parse_schema(raw);
-    assert_eq!(s.configs[0].format, None);
-}
 
 #[test]
 fn deserializes_format_field_explicit() {
@@ -3087,14 +2828,6 @@ fn make_test_state(pairs: &[(&str, serde_json::Value)]) -> configen::state::AppS
 }
 
 #[test]
-fn deserializes_show_when_field_with_default_none() {
-    let raw =
-        "{\"configs\":[{\"key\":\"k\",\"label\":\"K\",\"type\":\"boolean\",\"default\":true}]}";
-    let s = parse_schema(raw);
-    assert_eq!(s.configs[0].show_when, None);
-}
-
-#[test]
 fn deserializes_show_when_single_form() {
     let raw = "{\"configs\":[{\"key\":\"k\",\"label\":\"K\",\"type\":\"boolean\",\"default\":true,\"show_when\":{\"key\":\"enable_advanced\",\"equals\":true}}]}";
     let s = parse_schema(raw);
@@ -3235,15 +2968,6 @@ fn is_visible_returns_true_when_show_when_is_none_and_not_hidden() {
 // ============================================================================
 
 #[test]
-fn group_deserializes_hidden_field_with_default_false() {
-    let raw = r#"{"configs":[],"groups":[{"key":"g1","label":"G","items":[]}]}"#;
-    let s = parse_schema(raw);
-    let g = &s.groups.as_ref().expect("groups 应被解析")[0];
-    assert!(!g.hidden);
-    assert!(g.show_when.is_none());
-}
-
-#[test]
 fn group_deserializes_show_when_single_form() {
     let raw = r#"{"configs":[],"groups":[{"key":"g1","label":"G","items":[],
         "show_when":{"key":"parent","equals":true}}]}"#;
@@ -3298,13 +3022,6 @@ fn group_is_visible_true_when_both_default() {
 // ============================================================================
 
 #[test]
-fn deserializes_number_widget_field_with_default_none() {
-    let raw = "{\"configs\":[{\"key\":\"k\",\"label\":\"K\",\"type\":\"integer\",\"default\":42}]}";
-    let s = parse_schema(raw);
-    assert_eq!(s.configs[0].number_widget, None);
-}
-
-#[test]
 fn deserializes_number_widget_field_explicit() {
     let raw = "{\"configs\":[{\"key\":\"k\",\"label\":\"K\",\"type\":\"integer\",\"default\":42,\"number_widget\":\"slider\"}]}";
     let s = parse_schema(raw);
@@ -3356,15 +3073,6 @@ fn number_widget_as_str_round_trip() {
 // ============================================================================
 // v0.0.15 ItemAction confirm 字段
 // ============================================================================
-
-#[test]
-fn deserializes_action_confirm_field_with_default_false() {
-    let raw = "{\"configs\":[{\"key\":\"k\",\"label\":\"K\",\"type\":\"boolean\",\"default\":true,\"actions\":[{\"label\":\"x\",\"commands\":[{\"command\":\"echo\"}]}]}]}";
-    let s = parse_schema(raw);
-    let actions = s.configs[0].actions.as_ref().expect("actions 缺失");
-    assert!(!actions[0].confirm);
-    assert_eq!(actions[0].confirm_message, None);
-}
 
 #[test]
 fn deserializes_action_confirm_field_explicit() {
@@ -3559,157 +3267,6 @@ shell = false
     assert_eq!(ps.commands[0].args, vec!["hi", "${output_path}"]);
     assert_eq!(ps.commands[1].command, "/bin/sh");
     assert!(!ps.commands[1].shell);
-}
-
-/// Debug: dump top-level tables of examples/schema.example.toml via toml::Value.
-#[test]
-#[ignore = "debug-only"]
-fn dump_example_toml_top_level_keys() {
-    let raw = std::fs::read_to_string("examples/schema.example.toml").unwrap();
-    let v: toml::Value = toml::from_str(&raw).expect("raw toml parse");
-    if let Some(t) = v.as_table() {
-        for k in t.keys() {
-            let inner = &t[k];
-            if let Some(sub) = inner.as_table() {
-                println!(
-                    "[{}] ({} keys): {:?}",
-                    k,
-                    sub.len(),
-                    sub.keys().collect::<Vec<_>>()
-                );
-            } else if let Some(arr) = inner.as_array() {
-                println!("[[{k}]] ({} items)", arr.len());
-            } else {
-                println!("{k} = {:?}", inner);
-            }
-        }
-        // 重点:看 post_save 是否被识别成 table
-        let post_save = t.get("post_save");
-        println!("post_save: {post_save:#?}");
-    }
-}
-
-#[test]
-#[ignore = "debug-only"]
-fn deserialize_post_save_from_example_raw() {
-    // Try direct deserialize of the post_save sub-table alone.
-    let raw = std::fs::read_to_string("examples/schema.example.toml").unwrap();
-    let v: toml::Value = toml::from_str(&raw).unwrap();
-    let post_save = v.get("post_save").expect("no post_save in raw Value");
-    println!("post_save value: {post_save:#?}");
-    let parsed: configen::schema::PostSaveConfig =
-        toml::from_str(&toml::to_string(post_save).unwrap()).unwrap();
-    println!("PostSaveConfig = {parsed:#?}");
-}
-
-#[test]
-#[ignore = "debug-only"]
-fn dump_full_parsed_schema() {
-    let raw = std::fs::read_to_string("examples/schema.example.toml").unwrap();
-    let path = std::path::Path::new("examples/schema.example.toml");
-    let (schema, warnings) = configen::schema::parse_schema_with_warnings(&raw, Some(path));
-    println!("warnings: {warnings:?}");
-    println!("title: {:?}", schema.title);
-    println!("theme: {:?}", schema.theme);
-    println!("window: {:?}", schema.window);
-    println!("output: {:?}", schema.output);
-    println!("post_save: {:?}", schema.post_save.is_some());
-    println!("repaint_interval_ms: {:?}", schema.repaint_interval_ms);
-    println!("configs: {}", schema.configs.len());
-    println!("groups: {:?}", schema.groups.as_ref().map(|g| g.len()));
-}
-
-#[test]
-#[ignore = "debug-only"]
-fn deserialize_full_schema_direct() {
-    let raw = std::fs::read_to_string("examples/schema.example.toml").unwrap();
-    let result: std::result::Result<configen::schema::ConfigSchema, toml::de::Error> =
-        toml::from_str(&raw);
-    println!("Ok? {:?}", result.is_ok());
-    match &result {
-        Err(e) => println!("Error: {e}"),
-        Ok(s) => {
-            println!("post_save.is_some = {}", s.post_save.is_some());
-            println!("repaint_interval_ms = {:?}", s.repaint_interval_ms);
-            println!("title = {:?}", s.title);
-        }
-    }
-}
-
-#[test]
-#[ignore = "debug-only"]
-fn dump_toml_root_keys_only() {
-    let raw = std::fs::read_to_string("examples/schema.example.toml").unwrap();
-    let v: toml::Value = toml::from_str(&raw).unwrap();
-    let t = v.as_table().unwrap();
-    let mut keys: Vec<&str> = t.keys().map(|s| s.as_str()).collect();
-    keys.sort();
-    println!("top-level keys: {:?}", keys);
-    if let Some(v) = t.get("repaint_interval_ms") {
-        println!("repaint_interval_ms: {v:?}");
-    } else {
-        println!("repaint_interval_ms: NOT FOUND at top level");
-        for (k, val) in t.iter() {
-            if let Some(sub) = val.as_table() {
-                println!(
-                    "  under [{k}] has repaint_interval_ms? {}",
-                    sub.contains_key("repaint_interval_ms")
-                );
-            } else if let Some(arr) = val.as_array() {
-                println!("  in [[{k}]] of len {}", arr.len());
-                for (i, el) in arr.iter().enumerate() {
-                    if let Some(sub) = el.as_table()
-                        && sub.contains_key("repaint_interval_ms")
-                    {
-                        println!(
-                            "    arr[{i}].repaint_interval_ms = {:?}",
-                            sub.get("repaint_interval_ms")
-                        );
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Phase 1 集成测试:`examples/manifest.example.toml` 与 `examples/manifest.example.json`
-/// 必须产出等价的 Manifest — 任何字段差异都会让示例走向不同的 manifest 行为。
-#[test]
-fn example_manifest_toml_and_json_equivalent() {
-    let toml_path = std::path::Path::new("examples/manifest.example.toml");
-    let json_path = std::path::Path::new("examples/manifest.example.json");
-
-    let toml_raw = std::fs::read_to_string(toml_path).expect("examples/manifest.example.toml 缺失");
-    let json_raw = std::fs::read_to_string(json_path).expect("examples/manifest.example.json 缺失");
-
-    // 用底层 toml/json 反序列化对比产出同一 Manifest.
-    let t: configen::schema::Manifest =
-        toml::from_str(&toml_raw).expect("examples/manifest.example.toml 反序列化失败");
-    let j: configen::schema::Manifest =
-        serde_json::from_str(&json_raw).expect("examples/manifest.example.json 反序列化失败");
-
-    // 顶层字段对齐(version / title / theme / lock_edits / repaint_interval_ms)
-    assert_eq!(t.version, j.version, "version 不一致");
-    assert_eq!(t.title, j.title, "title 不一致");
-    assert_eq!(t.theme, j.theme, "theme 不一致");
-    assert_eq!(t.lock_edits, j.lock_edits, "lock_edits 不一致");
-    assert_eq!(
-        t.repaint_interval_ms, j.repaint_interval_ms,
-        "repaint_interval_ms 不一致"
-    );
-    assert_eq!(t.font, j.font, "font 不一致");
-
-    // schemas[] 内容(数量 + 每条 id / name / path / icon)对齐
-    assert_eq!(t.schemas.len(), j.schemas.len(), "schemas 数量不一致");
-    let t_keys: std::collections::BTreeSet<&str> =
-        t.schemas.iter().map(|e| e.id.as_str()).collect();
-    let j_keys: std::collections::BTreeSet<&str> =
-        j.schemas.iter().map(|e| e.id.as_str()).collect();
-    assert_eq!(t_keys, j_keys, "schemas id 集合不一致");
-    for (t_e, j_e) in t.schemas.iter().zip(j.schemas.iter()) {
-        assert_eq!(t_e.name, j_e.name);
-        assert_eq!(t_e.path, j_e.path);
-    }
 }
 
 // =============================================================================

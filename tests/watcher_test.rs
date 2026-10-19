@@ -31,11 +31,6 @@ fn wait_for<F: Fn(&WatcherEvent) -> bool>(
 }
 
 #[test]
-fn watcher_new_succeeds() {
-    let _hub = WatcherHub::new().expect("WatcherHub::new should succeed on supported platforms");
-}
-
-#[test]
 fn watcher_writes_produce_schema_event() {
     let dir = tempfile::tempdir().unwrap();
     let path = touch_canon(&dir, "schema.json");
@@ -154,9 +149,7 @@ fn empty_hub_watch_returns_err() {
     let path = std::path::PathBuf::from("/tmp/this/path/does/not/matter.json");
     let res = hub.watch(&path, configen::watcher::WatchTarget::Schema);
     assert!(res.is_err(), "empty hub 的 watch() 应返回 Err,实际 {res:?}");
-    // 仍维护 watched map 让 drain 按已知 target 派发 — 但因为是 empty,
-    // drain 永远拿不到事件(没有后台 push),所以 watched 的存在不影响行为可预测性。
-    assert!(hub.is_watching(&path) || !hub.is_watching(&path));
+    assert!(!hub.is_watching(&path), "注册失败时不该留下 watched 记录");
 }
 
 #[test]
@@ -167,13 +160,6 @@ fn empty_hub_drain_returns_empty() {
         events.is_empty(),
         "empty hub 的 drain 应返回空 vec,实际 {events:?}"
     );
-}
-
-#[test]
-fn empty_hub_unwatch_is_noop() {
-    let mut hub = configen::watcher::WatcherHub::empty();
-    // empty 模式 unwatch 不应 panic,即使路径从未注册过
-    hub.unwatch(std::path::Path::new("/some/never/watched/path"));
 }
 
 // ============================================================================

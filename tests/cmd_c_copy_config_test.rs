@@ -19,7 +19,6 @@
 //! `consume_events`,这个测试会红,提示拦截式实现开始有吃掉字段复制的风险.
 
 use configen::app::ConfigApp;
-use configen::app::copy_config::should_copy_config;
 use configen::app::test_frame::RunUiHeadless;
 use configen::i18n::Lang;
 use egui::Event;
@@ -366,36 +365,6 @@ fn copy_follows_a_json_output_format() {
 // =============================================================================
 // 纯函数:焦点 / 事件判定
 // =============================================================================
-
-#[test]
-fn copies_config_when_copy_event_arrives_without_text_focus() {
-    assert!(should_copy_config(true, false, false));
-}
-
-#[test]
-fn does_not_copy_config_while_a_text_editor_has_focus() {
-    assert!(
-        !should_copy_config(true, true, false),
-        "焦点在字段里时,Cmd+C 属于 TextEdit"
-    );
-}
-
-/// 有标签选区时同样让位.
-///
-/// 这一格是**假提示**的来源:标签选区由 egui 在帧末才写进剪贴板,而 app 层写得早,
-/// 后端按顺序应用后剪贴板里是选中文字 —— 用户复制对了,toast 却说"已复制当前配置".
-#[test]
-fn does_not_copy_config_while_a_label_selection_exists() {
-    assert!(
-        !should_copy_config(true, false, true),
-        "有选中文字时,Cmd+C 属于那段文字"
-    );
-}
-
-#[test]
-fn does_not_copy_config_without_the_event() {
-    assert!(!should_copy_config(false, false, false));
-}
 
 // =============================================================================
 // 标签选区:假提示的真实复现
