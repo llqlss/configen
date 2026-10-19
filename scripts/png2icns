@@ -52,12 +52,20 @@ EOF
 }
 
 # ---- 工具函数 ----
+# 抠底 / padding / 透明检测要 Pillow(+ numpy). 有 uv 就让 uv 按需拉依赖,
+# 否则退回系统 python3(需自己装好 PIL, 否则 has_real_transparency 会静默返回空).
+if command -v uv >/dev/null 2>&1; then
+    PY=(uv run --quiet --with pillow --with numpy python)
+else
+    PY=(python3)
+fi
+
 has_alpha() {
     sips -g hasAlpha "$1" 2>/dev/null | tail -1 | awk -F': ' '{print $2}'
 }
 
 has_real_transparency() {
-    python3 - "$1" <<'PY' 2>/dev/null
+    "${PY[@]}" - "$1" <<'PY' 2>/dev/null
 from PIL import Image
 import sys
 img = Image.open(sys.argv[1]).convert('RGBA')
@@ -67,7 +75,7 @@ PY
 
 # 自动抠底: 从图像 4 条边 BFS, 抠 RGB>=200 的连通区域
 auto_trim_bg() {
-    python3 - "$1" "$2" <<'PY'
+    "${PY[@]}" - "$1" "$2" <<'PY'
 from PIL import Image
 import numpy as np
 from collections import deque
@@ -112,7 +120,7 @@ PY
 
 # 自动 padding: 把主体居中, 让主体占画布指定百分比
 auto_pad() {
-    python3 - "$1" "$2" "$3" <<'PY'
+    "${PY[@]}" - "$1" "$2" "$3" <<'PY'
 from PIL import Image
 import numpy as np
 import sys
@@ -196,7 +204,7 @@ fi
 if ! [[ "$PAD_RATIO" =~ ^[0-9]+(\.[0-9]+)?$ ]] || (( $(echo "$PAD_RATIO > 100" | bc -l) )); then
     echo -e "${RED}✗ --pad 必须是 0~100 的数字${NC}" >&2; exit 1
 fi
-for cmd in sips iconutil python3; do
+for cmd in sips iconutil "${PY[0]}"; do
     command -v "$cmd" >/dev/null 2>&1 || {
         echo -e "${RED}✗ 缺少依赖: $cmd${NC}" >&2; exit 1
     }
@@ -377,7 +385,7 @@ if iconutil -c iconset "$OUTPUT_ABS" -o "$VERIFY_DIR/verify.iconset" 2>/dev/null
     done
     echo -e "   解包验证: ${BOLD}$VERIFY_COUNT${NC} 个 PNG, ${BOLD}$VERIFY_RGBA${NC} 个带 alpha"
     if [[ -f "$VERIFY_DIR/verify.iconset/icon_512x512@2x.png" ]]; then
-        VERIFY_PCT=$(python3 - "$VERIFY_DIR/verify.iconset/icon_512x512@2x.png" <<'PY' 2>/dev/null
+        VERIFY_PCT=$("${PY[@]}" - "$VERIFY_DIR/verify.iconset/icon_512x512@2x.png" <<'PY' 2>/dev/null
 from PIL import Image
 import sys
 img = Image.open(sys.argv[1]).convert('RGBA')
