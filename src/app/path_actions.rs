@@ -40,6 +40,50 @@ pub fn classify_double_click(command: bool) -> PathGesture {
     }
 }
 
+/// 从开头截断路径:保留 `prefix` 与结尾,开头用 `…` 代替.
+///
+/// egui 的 `Label::truncate()` 只在结尾省略,而路径的可辨识信息在结尾(文件名),
+/// 长路径的开头往往是一串相同的父目录.返回 `(要显示的文本, 是否省略)` —— 后者为
+/// `true` 时调用方得自己补 tooltip:文本这时是**真的**变短了,`Label` 不会再把它
+/// 当成 elided,`show_tooltip_when_elided` 那条默认路径不会触发.
+///
+/// 二分按**字符边界**推进,不会切出半个 UTF-8 字符.宽度用与实际绘制相同的字体量,
+/// 所以判断口径就是 Label 自己的 `truncate()` 口径.
+pub fn truncate_path_start(
+    ui: &egui::Ui,
+    prefix: &str,
+    path: &str,
+    font_id: egui::FontId,
+    max_width: f32,
+) -> (String, bool) {
+    let full = format!("{prefix}{path}");
+    if !max_width.is_finite() {
+        return (full, false);
+    }
+    let width = |s: &str| {
+        ui.painter()
+            .layout_no_wrap(s.to_owned(), font_id.clone(), egui::Color32::PLACEHOLDER)
+            .size()
+            .x
+    };
+    if width(&full) <= max_width {
+        return (full, false);
+    }
+    let starts: Vec<usize> = path.char_indices().map(|(i, _)| i).collect();
+    let (mut lo, mut hi) = (0, starts.len());
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let candidate = format!("{prefix}…{}", &path[starts[mid]..]);
+        if width(&candidate) <= max_width {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    let suffix = starts.get(lo).map_or("", |&i| &path[i..]);
+    (format!("{prefix}…{suffix}"), true)
+}
+
 impl ConfigApp {
     /// 给一个刚画好的路径控件接上双击手势.返回 `true` = 这次双击被这里消费了.
     ///
@@ -108,21 +152,40 @@ impl ConfigApp {
 /// 不接手势 —— 内置 schema 没有源文件,output 未设置时那行写的是 `output: (未设置)`,
 /// 两者都没有路径可复制、也没有地方可定位.
 ///
-/// 这里加了 `.truncate()`:那两行以前不截断,长路径会换行占掉两行.而截断是 hover
-/// 出全文的前提 —— 不截断就没有 `elided`,egui 也就不会挂那条 tooltip,
-/// "悬浮查看完整路径"会变成一句空话.
+/// 这里加了 `.truncate()`:那两行以前不截断,长路径会换行占掉两行.截断前先按可用
+/// 宽度从**开头**省略路径(保留结尾),前缀 `schema:` / `output:` 不动 —— 见
+/// [`truncate_path_start`].省略后文本短了,`show_tooltip_when_elided` 不会触发,
+/// 所以 hover 的全文提示要自己挂.
 pub fn path_label(app: &mut ConfigApp, ui: &mut egui::Ui, text: &str, path: Option<&Path>) {
     let Some(path) = path else {
         ui.label(egui::RichText::new(text).weak());
         return;
     };
+    let path_text = path.display().to_string();
+    // 文本正常就是「前缀 + 路径」.对不上时(调用方传了别的文案)不猜前缀,
+    // 退回 Label 自己的结尾截断,至少不会把整段文本换成只剩尾巴.
+    let (shown, truncated) = match text.strip_suffix(&path_text) {
+        Some(prefix) => truncate_path_start(
+            ui,
+            prefix,
+            &path_text,
+            egui::TextStyle::Body.resolve(ui.style()),
+            ui.available_width(),
+        ),
+        None => (text.to_owned(), false),
+    };
     let response = ui.add(
-        egui::Label::new(egui::RichText::new(text).weak())
+        egui::Label::new(egui::RichText::new(shown).weak())
             .truncate()
             // 理由同侧边栏那行:不参与文字选中,但要收点击(双击靠它).
             .selectable(false)
             .sense(egui::Sense::click()),
     );
+    let response = if truncated {
+        response.on_hover_text(text)
+    } else {
+        response
+    };
     app.handle_path_gesture(ui, &response, path);
 }
 
@@ -284,6 +347,46 @@ mod tests {
             );
         }
         last
+    }
+
+    /// 在给定宽度下调用一次截断辅助函数(它要 `&Ui` 量字宽).
+    fn truncate_in(width: f32, prefix: &str, path: &str) -> (String, bool) {
+        let ctx = egui::Context::default();
+        let got = RefCell::new(None);
+        ctx.run_ui_headless(egui::RawInput::default(), |ui| {
+            *got.borrow_mut() = Some(truncate_path_start(
+                ui,
+                prefix,
+                path,
+                egui::TextStyle::Body.resolve(ui.style()),
+                width,
+            ));
+        });
+        got.into_inner().unwrap()
+    }
+
+    /// 放得下就原样返回,不要平白多个省略号.
+    #[test]
+    fn a_short_path_is_left_alone() {
+        assert_eq!(
+            truncate_in(10_000.0, "manifest: ", "/tmp/ws/m.json"),
+            ("manifest: /tmp/ws/m.json".to_owned(), false)
+        );
+    }
+
+    /// 放不下时省略的是**开头**,结尾的文件名与 `…` 前的空格外加前缀(若给)都在.
+    ///
+    /// 路径里放中文是为了顺带钉住字符边界:按字节二分会把 UTF-8 切坏(panic).
+    #[test]
+    fn a_long_path_keeps_the_tail() {
+        let (shown, truncated) = truncate_in(
+            200.0,
+            "manifest: ",
+            "/Users/someone/Local_Git/项目/很深的目录/config.json",
+        );
+        assert!(truncated);
+        assert!(shown.starts_with("manifest: …"), "实际:{shown}");
+        assert!(shown.ends_with("config.json"), "实际:{shown}");
     }
 
     /// 双击把路径写进剪贴板.
