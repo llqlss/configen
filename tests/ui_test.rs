@@ -2111,7 +2111,6 @@ mod resolved_view_cache_tests {
     //! `ItemResolvedView::for_item` 实时计算)画出**完全等价**的 UI.这是 view
     //! 缓存的正确性底线——一旦两条路径产生不同的 widget,缓存就成了隐藏 BUG.
 
-    #[allow(unused_imports)]
     use super::*;
     use configen::schema::ItemResolvedView;
 

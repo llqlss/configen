@@ -7,11 +7,6 @@
 
 use serde::{Deserialize, Serialize};
 
-// AppState 类型通过 evaluate_show_when 的参数访问, 不需要直接引用;
-// 但保留 use 以表明该文件依赖 state 模块, 方便后续添加 type 注解.
-#[allow(unused_imports)]
-use crate::state::AppState;
-
 /// `show_when` 条件的顶层包装.untagged enum 让 JSON 多种形态都被接受.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(untagged)]

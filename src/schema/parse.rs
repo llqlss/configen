@@ -11,7 +11,6 @@ use std::path::PathBuf;
 
 use crate::i18n::{Lang, t_fmt};
 
-#[allow(unused_imports)]
 use super::*; // parse 流程需要 schema 内的多个 helper (default_schema / validate_*)
 
 /// Schema 加载/解析过程中的告警(用于 UI 弹窗).

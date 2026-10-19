@@ -1,6 +1,5 @@
 use std::path::{Component, Path, PathBuf};
 
-use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 use super::font::FontConfig;
@@ -384,6 +383,3 @@ impl ManifestError {
         }
     }
 }
-
-/// 启动期按 id 索引 active sessions 的便利 alias.
-pub type SessionMap<V> = IndexMap<SchemaId, V>;

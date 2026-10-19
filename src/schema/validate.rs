@@ -8,7 +8,6 @@
 //!   [`take_at_path_toml`] — dotted-path 操作.
 //! - [`expand_tilde`] — `~/xxx` 路径展开.
 
-#[allow(unused_imports)]
 use super::*;
 
 use crate::i18n::{Lang, t, t_fmt};

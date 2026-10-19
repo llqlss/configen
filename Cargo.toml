@@ -45,7 +45,6 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 rfd = "0.17.2"
 anyhow = "1.0.104"
-thiserror = "2.0.21"
 # font-kit 在直接字体路径不可用时提供跨平台系统字体发现.
 font-kit = "0.14.3"
 # 只启用本地时间格式化所需功能,减少无关依赖.
@@ -87,10 +86,6 @@ tempfile = "3.27.0"
 # 这是 dev-dependency:`cargo build` 与 `make app-*` **根本不编译它**,
 # 发布产物(.app / .dmg)的体积、启动时间、运行时依赖一个字节都不变.
 egui_kittest = { version = "0.36.2", features = ["wgpu", "eframe"] }
-# Harness::render() 的返回值就是 image::RgbaImage,存 PNG 要能直接 use image.
-# 它本来就在依赖树里(eframe 带的),这里只是把它提到可以直接引用的位置.
-# 只要 png 一种编码 —— 其余格式我们用不到,没必要声明.
-image = { version = "0.25.10", default-features = false, features = ["png"] }
 
 # =============================================================================
 # 编译优化(减小 release 二进制体积)
