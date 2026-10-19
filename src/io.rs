@@ -270,6 +270,16 @@ pub fn read_mtime(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).ok().and_then(|m| m.modified().ok())
 }
 
+/// 对 path 指向的文件 / 目录做 `sync_all`,失败仅记 info 日志.
+/// 写盘已成功,fsync 失败不应再返 Err 给 UI,但要留日志便于排查磁盘/容器故障.
+fn fsync_quietly(path: &Path) {
+    if let Ok(file) = std::fs::File::open(path)
+        && let Err(e) = file.sync_all()
+    {
+        info!("fsync({}) 失败: {e}", path.display());
+    }
+}
+
 /// 单条命令执行结果.
 ///
 /// - `status` :退出状态

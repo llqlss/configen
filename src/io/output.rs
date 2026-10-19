@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::info;
 use crate::schema::{ConfigSchema, OutputConfig, OutputFormat};
 use crate::state::AppState;
 
@@ -328,12 +327,12 @@ pub(super) fn write_atomic(path: &Path, body: &[u8]) -> Result<(), OutputWriteEr
     };
     let result: Result<(), OutputWriteError> = (|| {
         fs::write(&tmp, body).map_err(io_err)?;
-        fsync_quietly(&tmp);
+        super::fsync_quietly(&tmp);
         fs::rename(&tmp, path).map_err(io_err)?;
         // rename 后 fsync 父目录,确保新文件名 entry 也持久化.
         // (空 path 在 read_output 等价路径里是 None.parent,这里跳过.)
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            fsync_quietly(parent);
+            super::fsync_quietly(parent);
         }
         Ok(())
     })();
@@ -358,15 +357,4 @@ fn unique_tmp_path(path: &Path) -> PathBuf {
         SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     PathBuf::from(os)
-}
-
-/// 对 path 指向的文件 / 目录做 `sync_all`,失败仅记 info 日志.
-/// 用于写盘 fsync 兜底:写盘已经成功,fsync 失败不应再返 Err 给 UI,
-/// 但要写日志便于排查磁盘/容器故障.
-fn fsync_quietly(path: &Path) {
-    if let Ok(file) = std::fs::File::open(path)
-        && let Err(e) = file.sync_all()
-    {
-        info!("fsync({}) 失败: {e}", path.display());
-    }
 }

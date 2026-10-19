@@ -579,6 +579,33 @@ fn post_save_warnings(lang: Lang, p: &PostSaveConfig) -> Vec<String> {
     out
 }
 
+/// `ui.hide_show_in_finder_button` / `ui.hide_open_button` 已废弃:它们控制的按钮
+/// 都已移除,字段保留只是为了让老 schema 不撞上未知键那条 error.
+/// 任何取值都不再生效 —— "写了一个不生效的键"正是 lint 存在的理由,不能静默.
+///
+/// manifest 顶层同样能写这两个键(它是工作区级覆盖层),两条路径共用这一份.
+fn deprecated_ui_key_warnings(
+    raw: &str,
+    format: crate::io::ConfigenFormat,
+    lang: Lang,
+    warnings: &mut Vec<String>,
+) {
+    for key in ["hide_show_in_finder_button", "hide_open_button"] {
+        if crate::schema::ui_section_key_present(raw, format, key) {
+            warnings.push(
+                t(
+                    lang,
+                    match key {
+                        "hide_show_in_finder_button" => "lint.deprecated.hide_show_in_finder",
+                        _ => "lint.deprecated.hide_open",
+                    },
+                )
+                .to_string(),
+            );
+        }
+    }
+}
+
 /// `--validate` 的报告.`errors` 非空 → 退出码 1.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LintReport {
@@ -711,20 +738,7 @@ pub fn lint_manifest(raw: &str, path: &Path, lang: Lang) -> LintReport {
     // 废弃的 `ui` 键:manifest 顶层一样能写(它是工作区级覆盖层),同一份说明在此复用.
     // 与 `font` / `theme` 那几条不同,这条查的不是"值写错了" —— 是"这个键整个不作数了",
     // 而用户从示例里抄下来时,键和值看上去都很正常.
-    for key in ["hide_show_in_finder_button", "hide_open_button"] {
-        if crate::schema::ui_section_key_present(raw, format, key) {
-            report.warnings.push(
-                t(
-                    lang,
-                    match key {
-                        "hide_show_in_finder_button" => "lint.deprecated.hide_show_in_finder",
-                        _ => "lint.deprecated.hide_open",
-                    },
-                )
-                .to_string(),
-            );
-        }
-    }
+    deprecated_ui_key_warnings(raw, format, lang, &mut report.warnings);
 
     // 条目上多写的键(`icon` 这种早年被删掉的字段).报 `schemas[N].key` —— 第几条
     // 是 raw 里的下标,与用户数 manifest 的顺序一致.
@@ -1133,20 +1147,7 @@ pub fn lint_schema(raw: &str, path: &Path, lang: Lang) -> LintReport {
     // 整条移除).字段本身保留(删掉的话老 schema 会撞上未知键那条 error),但任何取值
     // 都不再影响界面 —— 而"写了一个不生效的键"正是这个 lint 存在的理由,所以这里必须
     // 说话,不能让它静默失效.
-    for key in ["hide_show_in_finder_button", "hide_open_button"] {
-        if crate::schema::ui_section_key_present(raw, format, key) {
-            report.warnings.push(
-                t(
-                    lang,
-                    match key {
-                        "hide_show_in_finder_button" => "lint.deprecated.hide_show_in_finder",
-                        _ => "lint.deprecated.hide_open",
-                    },
-                )
-                .to_string(),
-            );
-        }
-    }
+    deprecated_ui_key_warnings(raw, format, lang, &mut report.warnings);
 
     // `ui.language` 在 schema 里**不生效** —— 与上面两个废弃键不同,这个键本身没有
     // 废弃、在 manifest 里写完全正常;不生效的只是"写在这儿"这一件事.
