@@ -690,7 +690,7 @@ fn schema_reload_in_flight_triggers_short_poll() {
     // 对照组:没有在飞的任务时,这个 session 不该拖住重绘(否则应用永远不会 idle).
     let idle = build();
     assert_eq!(
-        single_session_repaint_strategy(&idle),
+        single_session_repaint_strategy(&idle, false),
         None,
         "空闲 session 不该要求唤醒"
     );
@@ -698,7 +698,7 @@ fn schema_reload_in_flight_triggers_short_poll() {
     let mut reloading = build();
     reloading.schema_reload_in_progress = true;
     assert_eq!(
-        single_session_repaint_strategy(&reloading),
+        single_session_repaint_strategy(&reloading, false),
         Some(FAST_POLL_INTERVAL),
         "重载在飞却没要求短轮询:结果要等到下一次输入事件才收得到"
     );
@@ -724,7 +724,7 @@ fn write_in_flight_triggers_short_poll() {
     writing.write_in_progress = true;
 
     assert_eq!(
-        single_session_repaint_strategy(&writing),
+        single_session_repaint_strategy(&writing, false),
         Some(FAST_POLL_INTERVAL),
         "写盘在飞却要求立即重绘:这一帧除了再等一次什么也做不了"
     );
@@ -788,7 +788,7 @@ fn failed_write_is_throttled_by_debounce() {
         "失败后仍在 debounce 窗口内,却立刻重试了写盘"
     );
     assert_ne!(
-        single_session_repaint_strategy(&s),
+        single_session_repaint_strategy(&s, false),
         Some(Duration::ZERO),
         "失败后要求立即重绘 = 每帧重试一次写盘"
     );

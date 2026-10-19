@@ -160,7 +160,14 @@ impl ConfigApp {
     /// `single_session_repaint_strategy` 每帧都给 `ZERO`(立即重绘),却没人 flush
     /// —— 于是应用永久满帧重绘,而"auto 保存"对后台 tab 又名不副实
     /// (改动要等切回去或关窗才落盘).
-    pub fn flush_if_dirty(&mut self) {
+    ///
+    /// 用户正在输入框里打字、且保存会锁界面时本次跳过(见
+    /// [`ConfigApp::autosave_deferred`]):否则写盘触发的 blocking 遮罩会清掉焦点.
+    /// 失焦后的下一帧会照常写盘.
+    pub fn flush_if_dirty(&mut self, ctx: &egui::Context) {
+        if self.autosave_deferred(ctx) {
+            return;
+        }
         for s in self.sessions.values_mut() {
             s.flush_if_dirty();
         }

@@ -99,10 +99,14 @@ pub fn compute_repaint_strategy(
 /// 单 session 的 repaint 策略:`None` 表示该 session 当前无待办,可暂时 idle.
 /// 多 session 模式下,调用方遍历所有 session 取 min.
 ///
+/// `defer_write` 为 true 时(用户正在打字,而写盘会触发 blocking 遮罩),dirty
+/// 不再要求立即唤醒 —— 否则每帧醒来都无事可做,应用满帧空转.失焦那次输入事件
+/// 会自然带来下一帧,届时不带 defer,写盘照常发生.
+///
 /// `#[doc(hidden)] pub` 与 [`compute_repaint_strategy`] 同理:这个函数是 per-session
 /// 信号的收口处,单测要直接喂一个 session 进去,不必搭一整个 `ConfigApp`.
 #[doc(hidden)]
-pub fn single_session_repaint_strategy(s: &SchemaSession) -> Option<Duration> {
+pub fn single_session_repaint_strategy(s: &SchemaSession, defer_write: bool) -> Option<Duration> {
     let mut next: Option<Duration> = None;
     if s.post_save_task_pending {
         consider_min(&mut next, FAST_POLL_INTERVAL);
@@ -121,7 +125,7 @@ pub fn single_session_repaint_strategy(s: &SchemaSession) -> Option<Duration> {
         consider_min(&mut next, FAST_POLL_INTERVAL);
     } else if s.dirty && s.last_write.elapsed() < s.write_debounce() {
         consider_min(&mut next, s.write_debounce() - s.last_write.elapsed());
-    } else if s.dirty {
+    } else if s.dirty && !defer_write {
         return Some(Duration::ZERO);
     }
     // session 内不去管全局 toast / 字体 / schema mtime 节流 —— 均由 compute_next_repaint 顶层处理.
@@ -137,14 +141,14 @@ pub fn single_session_repaint_strategy(s: &SchemaSession) -> Option<Duration> {
 ///
 /// ⚠️ 优先级顺序与 [`compute_repaint_strategy`] **不一致**(见模块 doc),
 /// 改动此处前必须同步上面那个纯函数.
-pub fn compute_next_repaint(app: &ConfigApp) -> Option<Duration> {
+pub fn compute_next_repaint(app: &ConfigApp, defer_write: bool) -> Option<Duration> {
     if !app.cjk_loader.is_done() || app.any_post_save_pending {
         return Some(FAST_POLL_INTERVAL);
     }
     let mut next: Option<Duration> = None;
     // 取最早需要醒来的任意 session
     for s in app.sessions.values() {
-        if let Some(d) = single_session_repaint_strategy(s) {
+        if let Some(d) = single_session_repaint_strategy(s, defer_write) {
             consider_min(&mut next, d);
         }
     }
@@ -180,7 +184,7 @@ pub fn compute_next_repaint(app: &ConfigApp) -> Option<Duration> {
 
 /// 把聚合结果转成 eframe 的 repaint 命令.
 pub fn schedule_next_repaint(app: &ConfigApp, ctx: &egui::Context) {
-    match compute_next_repaint(app) {
+    match compute_next_repaint(app, app.autosave_deferred(ctx)) {
         Some(Duration::ZERO) => ctx.request_repaint(),
         Some(d) => ctx.request_repaint_after(d),
         None => {} // 完全 idle

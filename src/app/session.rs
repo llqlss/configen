@@ -169,6 +169,18 @@ impl SchemaSession {
         }
     }
 
+    /// 本 session 的保存是否会锁界面(存在带 `blocking` 的 save action).
+    ///
+    /// 自动保存遇到它时不能"边打字边写盘":写盘 → save action → blocking 遮罩的
+    /// `ui.disable()` 会让 egui 清掉 TextEdit 焦点,用户每敲一个字符就被踢出输入框.
+    pub fn has_blocking_save_action(&self) -> bool {
+        self.schema.actions.as_ref().is_some_and(|book| {
+            book.specs_for(ActionTrigger::Save)
+                .iter()
+                .any(|s| s.blocking.is_some())
+        })
+    }
+
     pub fn is_manual_mode(&self) -> bool {
         matches!(
             self.schema.output.as_ref().map(|o| o.save_mode),

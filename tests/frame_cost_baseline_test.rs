@@ -299,18 +299,24 @@ fn idle_repaint_interval() {
     harness.step();
 
     println!("\n下一次唤醒间隔(0 = 立即重绘,即满帧;None = 完全 idle)");
-    println!("静止\t\t{:?}", compute_next_repaint(harness.state()));
+    println!("静止\t\t{:?}", compute_next_repaint(harness.state(), false));
 
     // 只注入状态、不 step:`step` 一帧就会走 flush_if_dirty,把 dirty 消费掉.
     for s in harness.state_mut().sessions.values_mut() {
         s.dirty = true;
         s.last_write = Instant::now() - Duration::from_secs(60);
     }
-    println!("有 session 脏\t{:?}", compute_next_repaint(harness.state()));
+    println!(
+        "有 session 脏\t{:?}",
+        compute_next_repaint(harness.state(), false)
+    );
 
     for s in harness.state_mut().sessions.values_mut() {
         s.write_in_progress = true;
     }
-    println!("脏 + 写盘在飞\t{:?}", compute_next_repaint(harness.state()));
+    println!(
+        "脏 + 写盘在飞\t{:?}",
+        compute_next_repaint(harness.state(), false)
+    );
     println!();
 }

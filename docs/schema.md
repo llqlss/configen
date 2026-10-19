@@ -181,6 +181,9 @@ UI 上不提供切换按钮 —— 调用入口仅为 Rust API.
 
 `path` 为空时整段 output 配置无效.`auto_save_interval_ms` 为 `0`/缺失或超过上限时使用 `150`.
 
+配了带 `blocking` 的 save action 时,自动保存会在输入框持有焦点期间**推迟**,失焦后补写
+—— 否则每次写盘触发的 blocking 遮罩会清掉输入框焦点.
+
 #### `reload_policy` — 监听外部对 output 文件的修改
 
 应用写入 output 文件后,其他软件(脚本 / 同步工具 / 运维)可能也会改同一份文件.把

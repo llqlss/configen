@@ -7,6 +7,13 @@
 
 ### Fixed
 
+- **带 blocking 保存钩子的 schema 不再"每敲一个字符就失焦"** —— 自动保存每
+  `auto_save_interval_ms` 写一次盘,保存成功后跑带 `[actions.x.blocking]` /
+  `[post_save] blocking = true` 的 action 会用 `ui.disable()` 锁住整个界面,而 egui
+  在控件被禁用的那一帧会清掉 TextEdit 焦点,之后不还.表现是输入框里打一个字就跳出
+  输入框,后续字符进不去.现在这类 schema 在输入框持有焦点期间推迟自动保存,失焦后的
+  下一帧补写;没有 blocking 的 schema 保持 150ms 实时落盘.`Cmd/Ctrl+S` 与关窗的
+  强制写盘不受影响.
 - **自动保存持续失败不再拖死界面** —— 写盘失败时 `dirty` 必须保留(数据还没落盘),
   但重试节流没有跟上:失败不推进 `last_write`,于是每一帧都重新 spawn 一次写盘,
   重绘策略也一直返回 `ZERO`(立即重绘),失败 toast 每 150ms 重生一条.表现是 CPU

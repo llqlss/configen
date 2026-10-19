@@ -471,6 +471,12 @@ args = ["-a", "${output_path}", "nas:/backup/"]
 
 字段变化后按 `auto_save_interval_ms` 合并频繁写入.状态栏显示保存时间或失败原因.临时 IO 错误会保留 dirty 状态,下一次更新继续尝试写盘.
 
+**例外:保存会锁界面时,打字期间不写盘.** 如果 schema 配了带 `blocking` 的 save action
+(`[actions.x.blocking]` 或旧 `[post_save] blocking = true`),自动保存会推迟到焦点离开
+输入框之后 —— blocking 遮罩要 `ui.disable()` 整个界面,而禁用会让 egui 清掉输入框焦点,
+边打字边保存的表现就是"每敲一个字符输入框就失焦".没有 blocking 的 schema 不受影响,
+仍然是 150ms 实时落盘.失焦后的下一帧会立刻补写,Cmd/Ctrl+S 与关窗也照常强制写盘.
+
 **schema 里没写 `output.path` 时**,改动**不会**落盘 —— 因为根本没有可写的位置.
 状态栏会直接说 `● 未设置 output,改动不会写盘 —— 在 schema 的 output.path 里指定一个`.
 (manual 模式下这句话不会出现:那种模式本来就等你点 Apply,而 Apply 按钮有它自己的提示.)

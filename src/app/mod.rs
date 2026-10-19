@@ -449,6 +449,19 @@ impl ConfigApp {
         self.blocking_overlay().is_some()
     }
 
+    /// 自动保存是否应推迟到用户离开输入框.
+    ///
+    /// 只有"保存会锁界面"的 schema 才推迟(见 [`SchemaSession::has_blocking_save_action`]):
+    /// blocking 遮罩那一帧的 `ui.disable()` 会清掉 TextEdit 焦点,自动保存若在打字途中
+    /// 触发,用户每敲一个字符就被踢出输入框.没有 blocking 的 schema 保持实时落盘,
+    /// 150ms 的既有语义不变.
+    pub fn autosave_deferred(&self, ctx: &egui::Context) -> bool {
+        ctx.text_edit_focused()
+            && self
+                .active_or_legacy_session()
+                .is_some_and(|s| s.has_blocking_save_action())
+    }
+
     /// 本次触发的 blocking 遮罩参数。`None` → 不阻塞。
     ///
     /// 一个返回值同时回答两件事:"要不要 `ui.disable()`"与"居中画什么"。
