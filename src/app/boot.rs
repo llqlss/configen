@@ -1,16 +1,11 @@
 use super::{
     AppState, ConfigApp, IndexMap, IndexSet, LEGACY_SCHEMA_ID, SchemaSession, SchemaSource,
-    UndoStack, default_write_debounce,
 };
 use crate::cli::StartupOptions;
 use crate::fonts::FontLoader;
 use crate::info;
-use crate::io::{
-    PostSaveSummary, load_manifest_from, load_manifest_with_warning, load_schema_with_warning,
-};
-use crate::schema::{
-    Manifest, ManifestError, compute_group_views, compute_item_views, theme_is_dark,
-};
+use crate::io::{load_manifest_from, load_manifest_with_warning, load_schema_with_warning};
+use crate::schema::{Manifest, ManifestError, theme_is_dark};
 use crate::telemetry::StartupTimings;
 use crate::watcher::WatcherHub;
 use std::path::PathBuf;
@@ -176,56 +171,11 @@ impl ConfigApp {
             legacy_mode: false,
             manifest_warning,
             manifest_loaded_path: Some(loaded_path),
-            toast: None,
-            pending_action_confirms: Vec::new(),
-            pending_schema_removals: Vec::new(),
-            show_help: false,
-            lang: crate::i18n::Lang::default(),
-            lang_from_manifest: None,
-            dark_theme: false,
-            theme_applied: false,
-            last_repaint_at: Instant::now(),
-            last_global_schema_check: Instant::now(),
-            last_global_output_check: Instant::now(),
             cjk_loader,
             user_font,
             label_color_fallback,
-            post_save_errors: std::collections::VecDeque::new(),
-            show_post_save_errors_window: false,
-            show_lint_window: false,
-            lint_snapshot: None,
-            show_preview: false,
-            show_inspector: false,
-            preview_cache: None,
-            pending_close_confirm: false,
-            pending_close_tab_confirm: None,
-            pending_reset_all_confirm: false,
-            close_confirmed: false,
-            search_query: None,
-            search_focus_pending: false,
-            only_modified: false,
-            force_groups_open: None,
-            // 初值必须是"已经与当前过滤条件一致"的那个值,不能靠 `None` 表示"还没见过":
-            // 那样首帧会被判成"条件变了",一进应用就把所有 `default_open = false`
-            // 的分组弹开.
-            filter_snapshot: (None, false),
-            any_post_save_pending: false,
-            previous_window_size: None,
-            previous_min_size: None,
-            previous_resizable: None,
-            previous_always_on_top: None,
-            previous_title: None,
-            pending_viewport_cmds: Vec::new(),
-            startup_window_preset: None,
-            // 失败一律走 empty():不创建 notify 后台线程,所有 watch/unwatch 返回 Err,
-            // 但 UI 的 5s mtime 兜底轮询仍能 reload schema.
-            // 启动 watcher hub(失败退化到 empty 模式,5s mtime 兜底轮询接管).
-            watcher: WatcherHub::new_or_empty(),
-            pending_external_changes: std::collections::HashMap::new(),
-            schema_reload_rxs: std::collections::HashMap::new(),
-            reveal_executor: Box::new(crate::io::SystemReveal),
-            // manifest 模式构造时其他阶段已先并行填好;只有 struct_init 真正串行写入.
             startup_timings: *timings,
+            ..Self::skeleton()
         };
         timings.struct_init = t_struct_start.elapsed();
         // derived:dark_theme / window title 是从已构造好的 app 派生,放最后.
@@ -313,62 +263,17 @@ impl ConfigApp {
             .and_then(|f| f.default_color.as_deref())
             .and_then(crate::schema::parse_color);
         let app = Self {
-            manifest: Manifest::empty(),
             sessions,
             open_tabs,
             active: Some(LEGACY_SCHEMA_ID.to_string()),
             legacy_mode: true,
             manifest_warning,
-            manifest_loaded_path: None,
-            toast: None,
-            pending_action_confirms: Vec::new(),
-            pending_schema_removals: Vec::new(),
-            show_help: false,
-            lang: crate::i18n::Lang::default(),
-            lang_from_manifest: None,
             dark_theme,
-            theme_applied: false,
-            last_repaint_at: Instant::now(),
-            last_global_schema_check: Instant::now(),
-            last_global_output_check: Instant::now(),
             cjk_loader,
             user_font,
             label_color_fallback,
-            post_save_errors: std::collections::VecDeque::new(),
-            show_post_save_errors_window: false,
-            show_lint_window: false,
-            lint_snapshot: None,
-            show_preview: false,
-            show_inspector: false,
-            preview_cache: None,
-            pending_close_confirm: false,
-            pending_close_tab_confirm: None,
-            pending_reset_all_confirm: false,
-            close_confirmed: false,
-            search_query: None,
-            search_focus_pending: false,
-            only_modified: false,
-            force_groups_open: None,
-            // 初值必须是"已经与当前过滤条件一致"的那个值,不能靠 `None` 表示"还没见过":
-            // 那样首帧会被判成"条件变了",一进应用就把所有 `default_open = false`
-            // 的分组弹开.
-            filter_snapshot: (None, false),
-            any_post_save_pending: false,
-            previous_window_size: None,
-            previous_min_size: None,
-            previous_resizable: None,
-            previous_always_on_top: None,
-            previous_title: None,
-            pending_viewport_cmds: Vec::new(),
-            startup_window_preset: None,
-            // 失败一律走 empty():不创建 notify 后台线程,所有 watch/unwatch 返回 Err,
-            // 但 UI 的 5s mtime 兜底轮询仍能 reload schema.
-            // 启动 watcher hub(失败退化到 empty 模式,5s mtime 兜底轮询接管).
-            watcher: WatcherHub::new_or_empty(),
-            pending_external_changes: std::collections::HashMap::new(),
-            schema_reload_rxs: std::collections::HashMap::new(),
-            reveal_executor: Box::new(crate::io::SystemReveal),
             startup_timings: *timings,
+            ..Self::skeleton()
         };
         timings.struct_init = t_struct_start.elapsed();
         // legacy 模式下派生计算只有 dark_theme,已在 state_init 内一并完成,
@@ -405,48 +310,32 @@ impl ConfigApp {
     /// `#[cfg(test)]` 标注的方法,所以这里用 `#[doc(hidden)]` 暴露.
     #[doc(hidden)]
     pub fn new_for_test() -> Self {
-        let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
         let schema = crate::schema::default_schema();
         let state = AppState::from_schema(&schema);
         let dark_theme = theme_is_dark(&schema);
-        let item_views = compute_item_views(&schema);
-        let group_views = compute_group_views(&schema);
-        let session = SchemaSession {
-            schema,
-            state,
-            source: SchemaSource::Builtin,
-            output_path: None,
-            dirty: false,
-            manual_pending: false,
-            last_write: Instant::now() - default_write_debounce(),
-            last_save_at: None,
-            last_save_error: None,
-            write_dropped_no_output: false,
-            undo_stack: UndoStack::new(),
-            schema_mtime: None,
-            output_mtime: None,
-            schema_load_warning: None,
-            lint: None,
-            post_save_rx: rx,
-            post_save_tx: tx,
-            post_save_task_pending: false,
-            write_in_progress: false,
-            write_rx: None,
-            schema_reload_in_progress: false,
-            schema_epoch: 0,
-            pending_toast: None,
-            item_views,
-            group_views,
-        };
+        let session = SchemaSession::new_with_state(schema, SchemaSource::Builtin, None, state);
         let mut sessions = IndexMap::new();
         sessions.insert(LEGACY_SCHEMA_ID.to_string(), session);
         let mut open_tabs = IndexSet::new();
         open_tabs.insert(LEGACY_SCHEMA_ID.to_string());
         Self {
-            manifest: Manifest::empty(),
             sessions,
             open_tabs,
             active: Some(LEGACY_SCHEMA_ID.to_string()),
+            dark_theme,
+            theme_applied: true,
+            cjk_loader: FontLoader::done(),
+            ..Self::skeleton()
+        }
+    }
+
+    /// 三个构造入口共用的字段初值;与启动方式相关的字段由调用方的结构体字面量覆盖.
+    fn skeleton() -> Self {
+        Self {
+            manifest: Manifest::empty(),
+            sessions: IndexMap::new(),
+            open_tabs: IndexSet::new(),
+            active: None,
             legacy_mode: true,
             manifest_warning: None,
             manifest_loaded_path: None,
@@ -456,8 +345,8 @@ impl ConfigApp {
             show_help: false,
             lang: crate::i18n::Lang::default(),
             lang_from_manifest: None,
-            dark_theme,
-            theme_applied: true,
+            dark_theme: false,
+            theme_applied: false,
             last_repaint_at: Instant::now(),
             last_global_schema_check: Instant::now(),
             last_global_output_check: Instant::now(),
@@ -479,9 +368,7 @@ impl ConfigApp {
             search_focus_pending: false,
             only_modified: false,
             force_groups_open: None,
-            // 初值必须是"已经与当前过滤条件一致"的那个值,不能靠 `None` 表示"还没见过":
-            // 那样首帧会被判成"条件变了",一进应用就把所有 `default_open = false`
-            // 的分组弹开.
+            // 初值必须与当前过滤条件一致,否则首帧会把所有 `default_open = false` 的分组弹开.
             filter_snapshot: (None, false),
             any_post_save_pending: false,
             previous_window_size: None,
@@ -493,7 +380,6 @@ impl ConfigApp {
             startup_window_preset: None,
             // 失败一律走 empty():不创建 notify 后台线程,所有 watch/unwatch 返回 Err,
             // 但 UI 的 5s mtime 兜底轮询仍能 reload schema.
-            // 启动 watcher hub(失败退化到 empty 模式,5s mtime 兜底轮询接管).
             watcher: WatcherHub::new_or_empty(),
             pending_external_changes: std::collections::HashMap::new(),
             schema_reload_rxs: std::collections::HashMap::new(),
