@@ -157,7 +157,9 @@ fn render_sidebar_text(
             .max_rect(content_rect)
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
-    content_ui.set_clip_rect(content_rect);
+    // 必须与父级(ScrollArea 视口)求交:set_clip_rect 是**覆盖**不是追加,
+    // 只给 content_rect 会让滚动到视口外的半行文字画到状态栏上.
+    content_ui.set_clip_rect(content_rect.intersect(ui.clip_rect()));
     content_ui.place(
         egui::Rect::from_min_size(
             content_rect.min,
@@ -759,6 +761,49 @@ mod tests {
             "hover 到那行上之后没有多出全文 tooltip(条目数 {baseline} → {hovered}),\
              截断的路径就没有第二处能看到全文了"
         );
+    }
+
+    /// 列表滚出视口的那半行不许画到面板外面(真机上就是压在状态栏上).
+    ///
+    /// `render_sidebar_text` 里的 `set_clip_rect` 是**覆盖**语义:只给行内容矩形的话,
+    /// 半行会被放大到视口之外.判据是**裁剪矩形**,不是文字坐标 —— 文字本来就在
+    /// 行矩形里,出问题的是它允许画到哪里.
+    #[test]
+    fn rows_past_the_viewport_are_clipped_to_the_panel() {
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        app.legacy_mode = false;
+        app.manifest.schemas = (0..10)
+            .map(|i| crate::schema::ManifestEntry {
+                id: format!("s{i}"),
+                name: format!("schema-{i}.json"),
+                path: std::path::PathBuf::from(format!("/tmp/s{i}.json")),
+            })
+            .collect();
+
+        let bottom = 160.0;
+        let out = ctx.run_ui_headless(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, bottom))),
+                ..Default::default()
+            },
+            |ui| render_sidebar(&mut app, ui),
+        );
+
+        let texts = out
+            .shapes
+            .iter()
+            .filter(|s| matches!(s.shape, egui::Shape::Text(_)));
+        let mut checked = 0;
+        for shape in texts {
+            checked += 1;
+            assert!(
+                shape.clip_rect.max.y <= bottom,
+                "文字被允许画到 {:.1}(面板底部 {bottom}),越界部分会压到状态栏上",
+                shape.clip_rect.max.y
+            );
+        }
+        assert!(checked > 0, "这一帧没有画出任何文字,上面的断言等于没测");
     }
 
     /// 侧边栏顶部这行也接了双击 —— 双击它复制的就是这条 manifest 路径.
