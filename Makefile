@@ -26,7 +26,8 @@ BUNDLE_VERSION     ?= $(shell cat VERSION 2>/dev/null || echo "0.0.0")
 COPYRIGHT          ?= Copyright (c) 2026 llq
 OSX_MIN_VERSION    ?= 10.15
 ICON_ICNS          ?= icon/icon.icns
-# .dmg 安装器窗口背景:660x400,箭头指向 x=495 的 Applications 快捷方式.
+# .dmg 安装器窗口背景:逻辑 660x400,文件按 2x 存(1320x800,Retina 下 1:1),
+# 箭头终点对准 x=495 的 Applications 快捷方式.
 # 换布局时图片尺寸、--window-size、--icon/--app-drop-link 坐标要一起改.
 DMG_BG             ?= icon/dmg-background.png
 # 烘进 .app/Contents/Info.plist 的 LSEnvironment:非空时让 launchd 把该路径注入到
