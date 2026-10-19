@@ -471,6 +471,26 @@ args = ["-a", "${output_path}", "nas:/backup/"]
 
 字段变化后按 `auto_save_interval_ms` 合并频繁写入.状态栏显示保存时间或失败原因.临时 IO 错误会保留 dirty 状态,下一次更新继续尝试写盘.
 
+**例外:保存会锁界面时,打字期间不写盘.** 如果 schema 配了带 `blocking` 的 save action
+(`[actions.x.blocking]` 或旧 `[post_save] blocking = true`),自动保存会推迟到焦点离开
+输入框之后 —— blocking 遮罩要 `ui.disable()` 整个界面,而禁用会让 egui 清掉输入框焦点,
+边打字边保存的表现就是"每敲一个字符输入框就失焦".没有 blocking 的 schema 不受影响,
+仍然是 150ms 实时落盘.失焦后的下一帧会立刻补写,Cmd/Ctrl+S 与关窗也照常强制写盘.
+
+### OnBlur 模式
+
+`save_mode = "on_blur"`:文本输入框**失焦时**保存,同一个输入框里连续打字不写盘.
+
+- 从字段 A 点到字段 B、点到按钮或空白处、窗口失去激活 —— 都算离开,立刻写盘,
+  不等 `auto_save_interval_ms`.
+- 勾选框 / 下拉框 / 滑块没有"输入中"状态,改动仍按 `auto_save_interval_ms` 落盘.
+- 带 `blocking` 的 save action 在输入框持有焦点期间**攒住**,离开所有输入框后
+  合并执行**一次** —— 写盘本身不锁界面,数据已经落盘;攒住的是那把会抢焦点的遮罩.
+  不带 `blocking` 的 save action 照常每次写盘后执行.
+- `Cmd/Ctrl+S` 立即写盘并立即执行全部 save action;关窗同样强制补写.
+- 没有"最长不保存时限":长时间停在同一个输入框里连续输入期间不会落盘,
+  按 `Cmd/Ctrl+S` 或点出输入框即可.追求实时落盘请用 `auto`.
+
 **schema 里没写 `output.path` 时**,改动**不会**落盘 —— 因为根本没有可写的位置.
 状态栏会直接说 `● 未设置 output,改动不会写盘 —— 在 schema 的 output.path 里指定一个`.
 (manual 模式下这句话不会出现:那种模式本来就等你点 Apply,而 Apply 按钮有它自己的提示.)

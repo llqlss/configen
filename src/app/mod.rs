@@ -68,6 +68,12 @@ pub struct SchemaSession {
     pub last_save_at: Option<SystemTime>,
     /// 上次写盘的错误消息.成功 → None.启动后未写盘 → None.
     pub last_save_error: Option<String>,
+    /// 已经弹过持久错误 toast 的那条错误文本(自动保存去重用).
+    ///
+    /// 写盘失败后 `dirty` 保留,自动保存会按 debounce 持续重试;若每次失败都
+    /// 弹一条新的持久 toast,用户点「关闭」后下一条重试又把它弹回来 —— 表现
+    /// 就是"关闭按钮点不了".同一条错误只弹一次,成功后清空.
+    pub last_save_error_notified: Option<String>,
     /// 有过改动因为**没有 output 路径**而没能落盘(auto 模式).
     ///
     /// 与 [`Self::last_save_error`] 分开是**必须**的,不是洁癖:`handle_close_request`
@@ -120,6 +126,14 @@ pub struct SchemaSession {
     /// schema 5s mtime 兜底重载在飞标记.为 true 时不再 spawn 新 reload,
     /// 避免在同一个 mtime 变化点重复读盘 + parse.
     pub schema_reload_in_progress: bool,
+    /// `save_mode = "on_blur"` 且文本输入框持有焦点:写盘后要跑的 **blocking**
+    /// save action 先攒住,等离开输入框再合并执行.
+    ///
+    /// 遮罩的 `ui.disable()` 会清掉 TextEdit 焦点,若在用户从字段 A 点到字段 B 的
+    /// 那一刻执行,被清掉的就是刚拿到的 B.
+    pub defer_blocking_save: bool,
+    /// 有被攒住的 blocking save action,等文本焦点消失后执行一次.
+    pub pending_blocking_save: bool,
     /// H-IO-4:`schema` 被成功 update(从 disk reload / open_schema_with_path 等)时
     /// 自增.spawn_write_job 在 spawn 时快照当时的 `schema_epoch` 写进 WriteResult;
     /// poll_write_results 收到 WriteResult 时若发现 `schema_epoch` 与当前不一致,
@@ -314,6 +328,13 @@ pub struct ConfigApp {
     /// 与 `search_query` 是**并列**的两个过滤条件,可同时生效.
     /// 打开时一定会画出过滤条 —— 字段凭空消失而界面上没有任何提示是最糟的状态.
     pub only_modified: bool,
+    /// 上一帧结束时持有键盘焦点的控件(仅当它是文本编辑控件).
+    ///
+    /// 与当前帧比较得出"文本焦点刚离开"——`save_mode = "on_blur"` 靠它决定何时写盘.
+    /// 存 id 而不是 bool:从字段 A 点到字段 B 也是失焦,两者要区分开.
+    pub text_focus_prev: Option<egui::Id>,
+    /// 本帧开头检测到文本焦点离开(供同一帧末尾的 flush 使用).
+    pub text_focus_lost: bool,
     /// 一次性的「全部展开 / 全部折叠」请求:`Some(true)` 展开,`Some(false)` 折叠.
     ///
     /// 菜单写入,`render_active_form` **开头**就 `take()` 掉(不是渲染完再清)——
@@ -441,6 +462,44 @@ impl ConfigApp {
     /// 生效期间 UI 层禁用整个界面,键盘保存快捷键也短路,直到命令完成自动解锁.
     pub fn post_save_blocking_active(&self) -> bool {
         self.blocking_overlay().is_some()
+    }
+
+    /// 每帧开头同步文本焦点,并把 `on_blur` 的推迟标志分发给各 session.
+    ///
+    /// 必须在渲染之前调用:焦点状态是**上一帧**渲染的结果,而本帧末尾的
+    /// `flush_if_dirty` / action 派发要用它.
+    ///
+    /// 窗口失去激活(`i.focused == false`)也算离开输入框 —— 用户切到别的 app
+    /// 时 `memory` 里的焦点不一定被清掉,只看 `text_edit_focused()` 会漏掉这一半.
+    pub fn sync_text_focus(&mut self, ctx: &egui::Context) {
+        let window_focused = ctx.input(|i| i.focused);
+        let text_focused = ctx.text_edit_focused() && window_focused;
+        let focused_id = text_focused.then(|| ctx.memory(|m| m.focused())).flatten();
+
+        self.text_focus_lost = self.text_focus_prev.is_some() && focused_id != self.text_focus_prev;
+        self.text_focus_prev = focused_id;
+
+        let on_blur = self
+            .active_or_legacy_session()
+            .is_some_and(|s| s.save_mode() == crate::schema::SaveMode::OnBlur);
+        for s in self.sessions.values_mut() {
+            s.defer_blocking_save = on_blur && focused_id.is_some();
+        }
+    }
+
+    /// 当前是否应把自动写盘推迟(文本输入框持有焦点).
+    ///
+    /// 两种情况:
+    /// - `save_mode = "on_blur"` —— 本来就是这么设计的;
+    /// - auto 模式的 schema 带 blocking save action —— blocking 遮罩那一帧的
+    ///   `ui.disable()` 会清掉 TextEdit 焦点,边打字边保存就是把用户踢出输入框.
+    pub fn autosave_deferred(&self, ctx: &egui::Context) -> bool {
+        if !ctx.text_edit_focused() || !ctx.input(|i| i.focused) {
+            return false;
+        }
+        self.active_or_legacy_session().is_some_and(|s| {
+            s.save_mode() == crate::schema::SaveMode::OnBlur || s.has_blocking_save_action()
+        })
     }
 
     /// 本次触发的 blocking 遮罩参数。`None` → 不阻塞。

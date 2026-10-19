@@ -367,6 +367,8 @@ impl ConfigApp {
             search_query: None,
             search_focus_pending: false,
             only_modified: false,
+            text_focus_prev: None,
+            text_focus_lost: false,
             force_groups_open: None,
             // 初值必须与当前过滤条件一致,否则首帧会把所有 `default_open = false` 的分组弹开.
             filter_snapshot: (None, false),

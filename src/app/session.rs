@@ -49,7 +49,7 @@ impl SchemaSession {
             && schema
                 .output
                 .as_ref()
-                .map(|o| matches!(o.save_mode, SaveMode::Auto))
+                .map(|o| o.save_mode.is_auto())
                 .unwrap_or(false)
             && output_path.as_ref().is_none_or(|p| !p.exists());
         let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
@@ -72,6 +72,7 @@ impl SchemaSession {
             last_write: Instant::now() - default_write_debounce(),
             last_save_at: None,
             last_save_error: None,
+            last_save_error_notified: None,
             write_dropped_no_output: false,
             undo_stack: UndoStack::new(),
             schema_mtime,
@@ -84,6 +85,8 @@ impl SchemaSession {
             write_in_progress: false,
             write_rx: None,
             schema_reload_in_progress: false,
+            defer_blocking_save: false,
+            pending_blocking_save: false,
             schema_epoch: 0,
             pending_toast: None,
             item_views,
@@ -168,11 +171,29 @@ impl SchemaSession {
         }
     }
 
+    /// 本 session 的保存是否会锁界面(存在带 `blocking` 的 save action).
+    ///
+    /// 自动保存遇到它时不能"边打字边写盘":写盘 → save action → blocking 遮罩的
+    /// `ui.disable()` 会让 egui 清掉 TextEdit 焦点,用户每敲一个字符就被踢出输入框.
+    pub fn has_blocking_save_action(&self) -> bool {
+        self.schema.actions.as_ref().is_some_and(|book| {
+            book.specs_for(ActionTrigger::Save)
+                .iter()
+                .any(|s| s.blocking.is_some())
+        })
+    }
+
     pub fn is_manual_mode(&self) -> bool {
-        matches!(
-            self.schema.output.as_ref().map(|o| o.save_mode),
-            Some(SaveMode::Manual)
-        )
+        self.save_mode() == SaveMode::Manual
+    }
+
+    /// 当前 session 的保存模式.没有 `output` 段时按缺省 `Auto`(与 serde 缺省一致).
+    pub fn save_mode(&self) -> SaveMode {
+        self.schema
+            .output
+            .as_ref()
+            .map(|o| o.save_mode)
+            .unwrap_or_default()
     }
 
     pub fn write_debounce(&self) -> Duration {
@@ -247,6 +268,19 @@ impl SchemaSession {
         self.write_in_progress = true;
     }
 
+    /// 自动保存失败时是否该再弹一条持久错误 toast.
+    ///
+    /// 同一条错误只弹一次:失败后自动保存会按 debounce 持续重试,不去重的话
+    /// 用户点「关闭」后下一条重试又弹回来(见 [`Self::last_save_error_notified`]).
+    /// 成功写盘后该字段被清空,之后同样文本的新失败会重新弹.
+    pub fn should_notify_save_error(&mut self, msg: &str) -> bool {
+        if self.last_save_error_notified.as_deref() == Some(msg) {
+            return false;
+        }
+        self.last_save_error_notified = Some(msg.to_string());
+        true
+    }
+
     /// 轮询后台写盘线程的完成事件.返回 `DoWriteOutcome`:
     /// - `NoPath` 表示当前没有在飞任务,或任务还在跑(没结果).
     /// - `Wrote` / `Failed` 表示任务已完成,状态已更新.
@@ -277,6 +311,9 @@ impl SchemaSession {
                 self.write_rx = None;
                 let msg = "写盘线程异常断开(后台未送出结果)".to_string();
                 self.last_save_error = Some(msg.clone());
+                // 失败同样要推进 last_write:否则 flush_if_dirty 每帧都会重试,
+                // 而每次失败都会重弹持久 toast —— 界面表现为卡死 + 关闭无效.
+                self.last_write = Instant::now();
                 return DoWriteOutcome::Failed(anyhow::anyhow!(msg));
             }
         };
@@ -302,6 +339,8 @@ impl SchemaSession {
                 "后台写盘已被新 schema 取代(epoch {} != {}),不覆盖磁盘",
                 result.schema_epoch, self.schema_epoch
             ));
+            // 与普通失败一样按 debounce 节流,避免每帧重试.
+            self.last_write = Instant::now();
             // ROUND-3a BUG-5:即使 epoch 不一致,后台的写盘本身已经成功落盘,
             //   磁盘上的 mtime 就是我们刚写入的版本.如果不更新 self.output_mtime,
             //   下一帧 check_output_reload_all_sessions 会发现磁盘 mtime != session.output_mtime
@@ -320,6 +359,7 @@ impl SchemaSession {
                 self.last_write = Instant::now();
                 self.last_save_at = Some(mtime.unwrap_or(now));
                 self.last_save_error = None;
+                self.last_save_error_notified = None;
                 self.output_mtime = mtime;
                 // 统一入口:save 触发的 action(旧 `[post_save]` 与新的
                 // `[actions.x] trigger = "save"`)都由它派发。
@@ -330,6 +370,8 @@ impl SchemaSession {
             }
             Err(msg) => {
                 self.last_save_error = Some(msg.clone());
+                // 同 Disconnected 分支:失败后按 debounce 节流重试,不要每帧重来.
+                self.last_write = Instant::now();
                 DoWriteOutcome::Failed(anyhow::anyhow!(msg))
             }
         }
@@ -353,6 +395,7 @@ impl SchemaSession {
                 self.last_write = Instant::now();
                 self.last_save_at = Some(SystemTime::now());
                 self.last_save_error = None;
+                self.last_save_error_notified = None;
                 // 写盘后立刻读 mtime,避免后续轮询误把"我们自己写的"当成"外部改动".
                 self.output_mtime = crate::io::read_mtime(&path);
                 // ROUND-3a BUG-4 续:首次写盘后文件才在磁盘上"真正存在",
@@ -376,6 +419,9 @@ impl SchemaSession {
     }
 
     pub fn force_flush_now(&mut self, lang: crate::i18n::Lang) {
+        // 显式保存(Cmd/Ctrl+S、关窗前补写)不受 on_blur 的推迟规则约束:
+        // 用户明确要求现在写,blocking 钩子也一起跑.
+        self.defer_blocking_save = false;
         self.last_write = Instant::now() - self.write_debounce();
         self.do_write(lang);
     }
@@ -512,9 +558,26 @@ impl SchemaSession {
             TriggerSource::Save { output_path } => {
                 let specs = self.save_specs();
                 if specs.is_empty() {
+                    // 加载期只剩"上次攒住了 blocking hook、这次 schema 里已经没有了",
+                    // 不清的话会永远等一个不存在的 action.
+                    self.pending_blocking_save = false;
                     return Ok(0);
                 }
+                if self.defer_blocking_save {
+                    // 只推迟会锁界面的那几条:它们一旦执行,`ui.disable()` 就会把
+                    // 用户刚从 A 跳到 B 拿到的焦点清掉.非 blocking 的钩子照常跑.
+                    let (now, later): (Vec<_>, Vec<_>) =
+                        specs.into_iter().partition(|s| s.blocking.is_none());
+                    if !later.is_empty() {
+                        self.pending_blocking_save = true;
+                    }
+                    let ctx = self.action_context(None, Some(output_path));
+                    return Ok(self.submit_all(now, &ctx, crate::i18n::Lang::default()));
+                }
                 let ctx = self.action_context(None, Some(output_path));
+                // 不再推迟:当前这一次保存就带上之前欠下的 blocking hook,
+                // 合并成一次执行(否则失焦瞬间会先后跑两遍).
+                self.pending_blocking_save = false;
                 Ok(self.submit_all(specs, &ctx, crate::i18n::Lang::default()))
             }
             TriggerSource::Load => {
@@ -645,6 +708,27 @@ impl SchemaSession {
             Some(item) => ctx.with_item(&item.key, &item.label, self.state.get(&item.key)),
             None => ctx,
         }
+    }
+
+    /// 执行被推迟的 blocking save action(on_blur 模式下攒到离开输入框的那一次).
+    ///
+    /// 重新取一遍 specs 而不是把触发那一刻的列表存起来:攒住的这段时间里用户可能
+    /// 又改了别的字段,`when` 条件与占位符都该按"现在"求值.
+    pub fn fire_deferred_save_actions(&mut self) -> usize {
+        if !self.pending_blocking_save {
+            return 0;
+        }
+        self.pending_blocking_save = false;
+        let specs: Vec<ActionSpec> = self
+            .save_specs()
+            .into_iter()
+            .filter(|s| s.blocking.is_some())
+            .collect();
+        let Some(path) = self.output_path.clone() else {
+            return 0;
+        };
+        let ctx = self.action_context(None, Some(path.as_path()));
+        self.submit_all(specs, &ctx, crate::i18n::Lang::default())
     }
 
     /// 把一条 spec 冻结成计划。`None` 表示"这条不该跑"。

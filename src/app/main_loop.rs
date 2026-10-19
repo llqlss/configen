@@ -55,6 +55,8 @@ impl eframe::App for ConfigApp {
                 .send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
 
+        // 焦点快照必须最先更新:键盘 / 剪贴板处理与本帧末尾的 flush 都读它.
+        self.sync_text_focus(ui.ctx());
         keyboard::handle_keyboard_input(self, ui.ctx());
         // 系统剪贴板快捷键.必须与其它 keyboard 处理同段落 —— 它们都读本帧的
         // InputState 事件;焦点不在文本编辑器时 Cmd+C 复制整份配置 JSON.
@@ -157,7 +159,8 @@ impl eframe::App for ConfigApp {
         // 其它改动一起落盘,而不是等到下一次触发.
         self.poll_path_picks(ui.ctx());
         notifications::drain_post_save_summaries(self);
-        self.flush_if_dirty();
+        self.flush_if_dirty(ui.ctx());
+        self.fire_deferred_save_actions(ui.ctx());
         notifications::expire_toast_if_needed(self);
         notifications::render_toast(self, ui.ctx());
 

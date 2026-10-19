@@ -1549,7 +1549,9 @@ fn flush_if_dirty_covers_background_session() {
         s.mark_dirty();
         s.last_write = Instant::now() - Duration::from_secs(60);
     }
-    app.flush_if_dirty();
+    // 没有输入框持有焦点 → 不触发"打字时推迟保存"那条门控.
+    let ctx = eframe::egui::Context::default();
+    app.flush_if_dirty(&ctx);
 
     assert!(
         app.sessions["back"].write_in_progress,
