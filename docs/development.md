@@ -33,12 +33,13 @@
 - sccache,用于缓存 rustc 结果.
 - lld,用于缩短 Darwin 链接时间.
 - `codesign` + `hdiutil` + `lipo`,系统自带,无需额外安装.
+- `scripts/create-dmg/`,已 vendor 进仓库([create-dmg](https://github.com/create-dmg/create-dmg) v1.3.0,MIT),无需 `brew install`.
 
 ```bash
 brew install sccache lld
 ```
 
-> **不再需要 `cargo-bundle`**:早期版本依赖 `cargo install cargo-bundle` 做 host 架构打包,现已被本仓库 [`Makefile`](../Makefile) 的 `make app-{arm64,x86_64,universal}` 完全替代(走自写的 `scripts/write_info_plist.py` + `hdiutil`,可控 + 跨架构统一).本项目**仅离线打包**,不发布到 crates.io / 公网包仓库.
+> **不再需要 `cargo-bundle`**:早期版本依赖 `cargo install cargo-bundle` 做 host 架构打包,现已被本仓库 [`Makefile`](../Makefile) 的 `make app-{arm64,x86_64,universal}` 完全替代(走自写的 `scripts/write_info_plist.py` + vendored `scripts/create-dmg`,可控 + 跨架构统一).本项目**仅离线打包**,不发布到 crates.io / 公网包仓库.
 
 ## 日常命令
 
@@ -151,7 +152,9 @@ worktree 里"就以为安全了**。
 
 ## 离线打包(Makefile)
 
-本项目不联网发布,**所有分发产物通过 [`Makefile`](../Makefile) 在本地构建**.`make app-{arch}` 一站式产 `.app`(自写 `scripts/write_info_plist.py`)+ `.dmg`(`hdiutil` 拖拽安装器)+ ad-hoc codesign.
+本项目不联网发布,**所有分发产物通过 [`Makefile`](../Makefile) 在本地构建**.`make app-{arch}` 一站式产 `.app`(自写 `scripts/write_info_plist.py`)+ `.dmg`(vendored `scripts/create-dmg`:窗口尺寸 / 图标坐标 / 背景图 / Applications 快捷方式)+ ad-hoc codesign.
+
+`.dmg` 的窗口布局由 `Makefile` 里的 `build_dmg_recipe` 决定,背景图是 `icon/dmg-background.png`(660x400,箭头指向 `x=495`).改布局时三处要一起改:背景图尺寸、`--window-size`、`--icon` / `--app-drop-link` 坐标.这些参数靠 AppleScript 驱动 Finder 写进 `.DS_Store`,**所以打包需要 GUI 会话**:纯 SSH / 无头环境跑不了(`--skip-jenkins` 能出图,但布局全丢).
 
 ### 三架构 × 三系列 = 9 个核心目标
 
