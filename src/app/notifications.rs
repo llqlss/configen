@@ -140,24 +140,29 @@ pub fn render_toast(app: &mut ConfigApp, ctx: &egui::Context) {
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(egui::RichText::new(&toast.text).color(egui::Color32::WHITE));
-                        if toast.persistent {
-                            ui.add_space(8.0);
-                            let close_btn = egui::Button::new(
-                                egui::RichText::new("X")
-                                    .strong()
-                                    .color(egui::Color32::from_rgb(255, 255, 255)),
-                            )
-                            .frame(false)
-                            .fill(egui::Color32::TRANSPARENT);
-                            if ui
-                                .add(close_btn)
-                                .on_hover_text(t(app.lang, "common.close"))
-                                .clicked()
-                            {
-                                app.toast = None;
-                            }
-                        }
                     });
+                    if toast.persistent {
+                        // 关闭口单独一行、贴 toast 右缘:原来跟在正文末尾的 "X" 太不显眼.
+                        // 行宽取正文已经占出来的宽度,不能用 `with_layout` 直接铺开 ——
+                        // 那会把整个 toast 撑满屏幕宽度.
+                        let row_w = ui.min_rect().width();
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(row_w, 0.0),
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                let close_btn = egui::Button::new(
+                                    egui::RichText::new(t(app.lang, "common.close"))
+                                        .strong()
+                                        .color(egui::Color32::WHITE),
+                                )
+                                .frame(false)
+                                .fill(egui::Color32::TRANSPARENT);
+                                if ui.add(close_btn).clicked() {
+                                    app.toast = None;
+                                }
+                            },
+                        );
+                    }
                 });
         });
 }
@@ -506,6 +511,53 @@ mod tests {
             paint(&ctx, &mut app, t + dt) > 0,
             "淡出途中推的新 toast 被打断了 —— 它不该继承上一条的淡出进度"
         );
+    }
+
+    /// 常驻错误 toast 的关闭口是**带字的「关闭」**,在正文下方靠右.
+    ///
+    /// 原先的 "X" 跟在正文末尾 —— 正文一换行,它就跑到行的中间去了,真机上不好找.
+    #[test]
+    fn a_persistent_toast_has_a_labelled_close_button_at_the_bottom_right() {
+        use crate::app::test_support::{click_label, rendered_text_rects};
+
+        let close_label = t(crate::i18n::Lang::Zh, "common.close");
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        show_toast_error(&mut app, "make test 失败");
+        let input = |t: f64| egui::RawInput {
+            time: Some(t),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(800.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run_ui_headless(input(1.0), |ui| render_toast(&mut app, ui.ctx()));
+        let out = ctx.run_ui_headless(input(1.1), |ui| render_toast(&mut app, ui.ctx()));
+        let rects = rendered_text_rects(&out.shapes);
+        let close = rects
+            .iter()
+            .find(|(text, _)| text == close_label)
+            .expect("常驻 toast 上没有「关闭」按钮")
+            .1;
+        let body = rects
+            .iter()
+            .find(|(text, _)| text.contains("make test"))
+            .expect("正文没画出来")
+            .1;
+        assert!(close.center().y > body.bottom(), "关闭按钮还在正文那一行");
+        assert!(
+            close.right() >= body.right() - 1.0,
+            "关闭按钮没靠右:关闭右缘 x={} / 正文右缘 x={}",
+            close.right(),
+            body.right()
+        );
+
+        // 点了真能关.
+        let mut app = ConfigApp::new_for_test();
+        show_toast_error(&mut app, "make test 失败");
+        let _ = click_label(|ctx| render_toast(&mut app, ctx), close_label);
+        assert!(app.toast.is_none(), "点了「关闭」toast 还在");
     }
 
     /// 跑两帧画一次「错误历史」,返回(画出来的文字, 窗口外框).
