@@ -26,10 +26,11 @@ BUNDLE_VERSION     ?= $(shell cat VERSION 2>/dev/null || echo "0.0.0")
 COPYRIGHT          ?= Copyright (c) 2026 llq
 OSX_MIN_VERSION    ?= 10.15
 ICON_ICNS          ?= icon/icon.icns
-# .dmg 安装器窗口背景:逻辑 660x400,文件按 2x 存(1320x800,Retina 下 1:1),
-# 箭头终点对准 x=495 的 Applications 快捷方式.
+# .dmg 安装器窗口背景:逻辑 660x400 是**内容区**(不含标题栏),文件按 2x 存(1320x800,
+# Retina 下 1:1),箭头终点对准 x=495 的 Applications 快捷方式.
 # 换布局时图片尺寸、--window-size、--icon/--app-drop-link 坐标要一起改.
 # 图必须带 144 DPI(pHYs);按 72 DPI 存时 Finder 把它当 1320x800 点铺,只露出左上角.
+# --window-size 含标题栏(28pt),所以写 660 428 才能给背景留满 400pt 内容高度.
 DMG_BG             ?= icon/dmg-background.png
 # 烘进 .app/Contents/Info.plist 的 LSEnvironment:非空时让 launchd 把该路径注入到
 # 双击/启动进程,作为 manifest 查找的最高优先级. 空 = 现状(走 ~/configen/manifest.json).
@@ -210,7 +211,7 @@ define build_dmg_recipe
 	  --volicon $(ICON_ICNS) \
 	  --background $(DMG_BG) \
 	  --window-pos 200 120 \
-	  --window-size 660 400 \
+	  --window-size 660 428 \
 	  --icon-size 128 \
 	  --icon "$(BUNDLE_NAME).app" 165 190 \
 	  --hide-extension "$(BUNDLE_NAME).app" \
