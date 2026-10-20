@@ -29,6 +29,7 @@ ICON_ICNS          ?= icon/icon.icns
 # .dmg 安装器窗口背景:逻辑 660x400,文件按 2x 存(1320x800,Retina 下 1:1),
 # 箭头终点对准 x=495 的 Applications 快捷方式.
 # 换布局时图片尺寸、--window-size、--icon/--app-drop-link 坐标要一起改.
+# 图必须带 144 DPI(pHYs);按 72 DPI 存时 Finder 把它当 1320x800 点铺,只露出左上角.
 DMG_BG             ?= icon/dmg-background.png
 # 烘进 .app/Contents/Info.plist 的 LSEnvironment:非空时让 launchd 把该路径注入到
 # 双击/启动进程,作为 manifest 查找的最高优先级. 空 = 现状(走 ~/configen/manifest.json).
