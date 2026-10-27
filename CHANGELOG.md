@@ -5,6 +5,17 @@
 
 ## [Unreleased]
 
+## [0.30.1] - 2026-10-27
+
+### Changed
+
+- **`.dmg` 安装器改用 vendored `create-dmg` 生成** —— 不再需要 `brew install create-dmg`
+  (`scripts/create-dmg/`,v1.3.0,MIT).窗口尺寸、图标坐标与背景图由 `Makefile` 的
+  `build_dmg_recipe` 决定:背景图为 `icon/dmg-background.png`(极简白底 + 中英双语拖拽
+  提示),`.app` 与 Applications 快捷方式按设计位摆放.改布局时背景图尺寸、`--window-size`
+  (含 28pt 标题栏)、图标坐标三处要一起改;布局由 AppleScript 写入 `.DS_Store`,**打包需要
+  GUI 会话**.
+
 ## [0.30.0] - 2026-10-19
 
 ### Added
