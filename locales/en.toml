@@ -232,6 +232,7 @@
 "manifest.locked_remove" = "The manifest is locked (lock_edits=true); schemas cannot be removed"
 "manifest.not_loaded" = "The manifest is not loaded; cannot save"
 "manifest.added_schema" = "Added schema: {name}"
+"manifest.already_added" = "This schema is already in the workspace — switched to its tab: {name}"
 "manifest.removed_schema" = "Removed from the manifest"
 "manifest.save_failed" = "Could not save the manifest: {err}"
 "manifest.add_rejected" = "The schema failed to load ({kind}); refused to add it to the manifest: {err}"

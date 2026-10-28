@@ -964,6 +964,65 @@ configs = []
     );
 }
 
+/// 同一份 schema 添加两次只能有一条 manifest 条目.
+///
+/// 两条条目的 id 不同(`derive_id` 撞了就加后缀),但指向**同一个** output 文件:
+/// 两个 session 各写各的,谁最后保存谁赢,而另一边的界面只信自己的内存 ——
+/// 用户在 A 里改的字在 B 里看不到,下一次在 B 保存就静默没了.
+#[test]
+fn add_schema_path_twice_keeps_one_entry() {
+    use configen::app::ConfigApp;
+
+    let mut app = ConfigApp::new_for_test();
+    app.legacy_mode = false;
+    app.manifest = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![],
+        lock_edits: false,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
+        font: None,
+
+        log: None,
+        ui: None,
+    };
+
+    let dir = tempdir().unwrap();
+    let manifest_path = dir.path().join("manifest.json");
+    app.manifest_loaded_path = Some(manifest_path.clone());
+    let schema = dir.path().join("dup.toml");
+    fs::write(
+        &schema,
+        br#"title = "Dup"
+configs = []
+"#,
+    )
+    .unwrap();
+
+    app.add_schema_path(schema.clone());
+    let first_id = app.manifest.schemas[0].id.clone();
+    app.add_schema_path(schema);
+
+    assert_eq!(
+        app.manifest.schemas.len(),
+        1,
+        "同一路径不该出现两条条目, 实际: {:?}",
+        app.manifest.schemas
+    );
+    assert_eq!(
+        app.active.as_deref(),
+        Some(first_id.as_str()),
+        "重复添加应切回已有的 tab"
+    );
+    let raw = fs::read_to_string(&manifest_path).unwrap();
+    assert_eq!(
+        raw.matches("dup.toml").count(),
+        1,
+        "落盘 manifest 只应有一条该路径, 实际: {raw}"
+    );
+}
+
 #[test]
 fn manifest_lock_edits_persists_through_disk_roundtrip() {
     let dir = tempdir().unwrap();

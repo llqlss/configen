@@ -77,6 +77,22 @@ impl ConfigApp {
             .and_then(|s| s.to_str())
             .unwrap_or("schema")
             .to_string();
+        // 同一份 schema 已在 manifest 里:不再加第二条,直接把那个 tab 切出来.
+        //
+        // 加第二条的后果不是"多一个视图":两个 session 写**同一个** output 文件,
+        // 谁最后保存谁赢,而另一边界面上的值不会跟着变(它只信自己的内存)——
+        // 用户在 A 里改的字,在 B 里看不到,下一次在 B 保存就静默没了.
+        // 多出来的 tab 与侧栏条目还都叫同一个名字,更分不清谁是谁.
+        if let Some(existing) = self.manifest.schemas.iter().find(|e| e.path == abs) {
+            let id = existing.id.clone();
+            notifications::show_toast(
+                self,
+                t_fmt(self.lang, "manifest.already_added", &[("name", &name)]),
+                ToastKind::Info,
+            );
+            self.activate(&id);
+            return;
+        }
         let base_id = Manifest::derive_id(&abs, Some(&name));
         let id = self.manifest.unique_id(&base_id);
         let entry = ManifestEntry {
