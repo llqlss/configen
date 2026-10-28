@@ -312,3 +312,53 @@ fn closing_one_session_keeps_another_watching_the_shared_output() {
         "t 还指着这个文件,关掉 s 不该把它的监听一起摘掉"
     );
 }
+
+/// 两份 session 写同一个 output 文件时,外部改动要**两个**都收到.
+///
+/// `process_watcher_event` 原先 `find_map` 只挑一个 session,挑中哪个取决于 HashMap
+/// 迭代顺序 —— 另一个 tab 上的值永远是旧的,下一次在它里面保存就把外部改动盖回去.
+#[test]
+fn an_external_change_to_a_shared_output_reaches_every_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("shared.json");
+    let schema_a = dir.path().join("a.json");
+    let schema_b = dir.path().join("b.json");
+    write_schema(&schema_a, &shared);
+    write_schema(&schema_b, &shared);
+    std::fs::write(&shared, r#"{"x":true}"#).unwrap();
+
+    let mut app = app_for(&schema_a);
+    app.manifest = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![
+            ManifestEntry {
+                id: "s".into(),
+                name: "S".into(),
+                path: schema_a.clone(),
+            },
+            ManifestEntry {
+                id: "t".into(),
+                name: "T".into(),
+                path: schema_b.clone(),
+            },
+        ],
+        ..manifest_with(&schema_a)
+    };
+    app.ensure_session("t").unwrap();
+    for (_, s) in app.sessions.iter_mut() {
+        s.last_write = std::time::Instant::now() - Duration::from_secs(60);
+    }
+
+    std::fs::write(&shared, r#"{"x":false}"#).unwrap();
+    app.process_watcher_event(&configen::watcher::WatcherEvent::OutputChanged(
+        shared.clone(),
+    ));
+
+    for id in ["s", "t"] {
+        assert_eq!(
+            app.sessions[id].state.get("x"),
+            Some(&serde_json::json!(false)),
+            "{id} 没收到共享 output 的外部改动"
+        );
+    }
+}
