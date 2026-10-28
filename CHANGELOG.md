@@ -5,6 +5,23 @@
 
 ## [Unreleased]
 
+### Added
+
+- **原生窗口的尺寸与位置跨启动保留** —— schema **没写 `window` 段**时,窗口几何跟着
+  `[ui] remember_ui_state` 一起落盘,下次启动恢复.写了 `window` 段(哪怕只写一个
+  `resizable`)就整段归 schema,存档里那份不参与.恢复前会按当前显示器收一遍:尺寸缩到
+  最大那块屏,位置夹回可见范围,拔掉副屏后不会被恢复到一个够不着的坐标.
+- **`window` 段「没写」与「写了默认值」现在分得开** —— 解析阶段不再把缺省的 `window`
+  归一化成 `Some(DEFAULT_WINDOW)`,而是保持 `None`.需要缺省尺寸的地方自己
+  `validate_window(None)`.这是上面那条回退规则的前提;对既有的 schema 行为无变化.
+- `src/app/window_geometry.rs` + `tests/window_geometry_test.rs`.
+
+### Fixed
+
+- `docs/development.md` 里「`persist_window: false` 之后 eframe 既不写也不读」的说法
+  只对了一半:0.36.2 里这个开关只 gate 写,**读是无条件的**(`create_window` 在 app
+  构造之前就应用了 `app.ron` 里的 `window` 键).文档已改准;行为不变.
+
 ## [0.30.1] - 2026-10-27
 
 ### Changed

@@ -400,8 +400,36 @@ true:只要 `app.ron` 里有上次会话的窗口几何,eframe 就会拿它去
 `initialize_viewport_builder`,**压过** `NativeOptions.viewport` 里的
 `with_inner_size` / `with_position`。而本项目的窗口尺寸/位置是 schema 驱动的
 (`window.width/height/x/y`,ADR 0004)—— 不关这个开关,第二次启动起 schema 里那几行
-就再也不生效。关掉之后 eframe 既不写也不读 `window` 那个键(`epi_integration::save`
-的那道 gating),`app.ron` 里只剩 `egui` 一项。
+就再也不生效。
+
+注意 0.36.2 里这个开关**只 gate 写**(`epi_integration::save` 那一处),**读是无条件
+的**:`create_window` 里的 `load_window_settings` 不看 `persist_window`,`app.ron` 里
+只要有 `window` 键,窗口就会在 app 构造之前被它摆好,谁也没机会拒绝。所以现在没人写
+那个键(eframe 写不了、我们自己写的是另一个键),但别指望"按条件打开
+`persist_window`"能解决问题 —— 那种方案能让某个 schema 决定要不要写,却管不住下一个
+工作区读回它。
+
+### 原生窗口的尺寸与位置
+
+`schema` **没写 `window` 段**时,窗口几何(内框尺寸 + 外框位置)跟着
+`remember_ui_state` 一起存进 `configen.window` 这个键,下次启动首帧恢复.写了
+`window` 段(哪怕只写一个 `resizable`)就整段归 schema,存档里那份不参与.
+
+这是 `Option<WindowConfig>` 而非 `Some(validate_window(..))` 的原因:解析阶段一归一化,
+"没写"就永远和"写了默认值"分不开了.需要缺省尺寸的消费方自己
+`validate_window(None)`.
+
+两处约束写在 `src/app/window_geometry.rs`:
+
+- **位置要收进显示器**.存档记的是屏幕坐标,上次在副屏上的窗口拔了副屏就落在屏幕外,
+  而用户没有任何办法把它拖回来.首帧拿到 `available_monitors()` 之后,尺寸缩到最大
+  那块屏、位置夹进交集最大的那个显示器;与所有显示器都不相交时只恢复尺寸、位置交给
+  默认摆放.
+- **单位是逻辑点**,与 `ViewportCommand::{InnerSize, OuterPosition}` 一致,读回原样
+  发回去,不做缩放换算.
+
+另外两条与 UI 状态共用:按 app_id 全局一份(不按 manifest 分),且**只在写盘那一刻
+正常退出 / 30 s 自动存档**时才存 —— `kill` 或终端被关掉时,这一轮改动丢失.
 
 两个容易走偏的点:
 

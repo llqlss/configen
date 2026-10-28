@@ -379,6 +379,8 @@ impl ConfigApp {
             previous_always_on_top: None,
             previous_title: None,
             pending_viewport_cmds: Vec::new(),
+            pending_window_geometry: None,
+            last_window_geometry: None,
             startup_window_preset: None,
             // 失败一律走 empty():不创建 notify 后台线程,所有 watch/unwatch 返回 Err,
             // 但 UI 的 5s mtime 兜底轮询仍能 reload schema.

@@ -17,6 +17,7 @@
 | [0002](./0002-toml-preserve-on-rewrite.md) | TOML output 走 preserve-on-rewrite 而非全量重建 | Accepted | 2026-08-04 |
 | [0003](./0003-spacing-scale-and-motion.md) | 顶层样式 token 字段 `spacing_scale` / `motion` | Accepted | 2026-08-17 |
 | [0004](./0004-window-extensions.md) | `window` 顶层扩展(最小尺寸 / 可缩放 / 置顶 / 启动位置) | Accepted | 2026-08-18 |
+| [0005](./0005-remember-window-geometry.md) | 原生窗口几何的跨启动保留(schema 没写 `window` 段时) | Accepted | 2026-10-28 |
 
 ## 写作约定
 

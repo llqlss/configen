@@ -43,6 +43,7 @@ impl eframe::App for ConfigApp {
 
         // 把上一帧 / 切 tab 时累积的 viewport 命令一次性推给 eframe.
         // 必须在 ui 头部消费,因为发命令需要 `egui::Context`.
+        self.apply_pending_window_geometry(_frame);
         self.apply_pending_viewport_commands(ui.ctx());
         // 启动期 preset 位置:首帧 monitor_size 可用时把 preset 转 OuterPosition.
         // 注意要在 viewport cmd 消费之后,因为 startup_window_preset 走自己的入队路径.
@@ -216,13 +217,16 @@ impl eframe::App for ConfigApp {
         }
 
         repaint::schedule_next_repaint(self, ui.ctx());
+        self.capture_window_geometry(ui.ctx());
     }
 
     /// 界面状态是否落盘,由 `[ui] remember_ui_state` 决定(缺省不落盘).
     ///
-    /// 这条只影响 egui 的 `Memory`(滚动位置 / 折叠 / 内部窗口几何).原生窗口的
-    /// 尺寸与位置走另一条独立开关 —— `main.rs` 的 `persist_window: false`,它必须
-    /// 保持关闭,否则 eframe 存过的窗口几何会压过 schema 的 `window.*`(ADR 0004).
+    /// 这条同时管两份东西:egui 的 `Memory`(滚动位置 / 折叠 / 内部窗口几何),
+    /// 以及**原生窗口的尺寸与位置**(schema 没写 `window` 段时,见
+    /// [`super::window_geometry`]).窗口本身仍不走 eframe 的 `persist_window` ——
+    /// `main.rs` 把它关成 `false`,因为那条路**读**不受开关控制,会在 app 构造之前
+    /// 就用上次几何盖掉 schema 的 `window.*`.我们自己存,才控得住"谁说了算".
     fn persist_egui_memory(&self) -> bool {
         self.active_or_legacy_session().is_some_and(|s| {
             crate::schema::ui_show_with_manifest(Some(&self.manifest), &s.schema, |u| {
@@ -249,6 +253,16 @@ impl eframe::App for ConfigApp {
                 .unwrap_or_default()
                 .to_string(),
         );
+        // 窗口几何按本帧看到的存.拿不到(还没有一帧 / headless)就保持原样不动 ——
+        // 用默认值覆盖等于把用户上次摆好的窗口抹掉.
+        //
+        // **开关关着就不写**(与 `restore_window_geometry` 对称):`remember_ui_state`
+        // 缺省 false 的整个理由就是"别替所有人往用户目录写东西",只写不读同样违背它.
+        if eframe::App::persist_egui_memory(self)
+            && let Some(geo) = self.last_window_geometry
+        {
+            eframe::set_value(storage, super::window_geometry::WINDOW_GEOMETRY_KEY, &geo);
+        }
     }
 }
 
@@ -278,5 +292,26 @@ impl ConfigApp {
         // 记下这一刻的 manifest 值:下次启动才分得清"manifest 一直写着 en"和
         // "manifest 刚被人从 zh 改成 en" —— 前者听用户的,后者才复位.
         self.lang_from_manifest = manifest;
+    }
+
+    /// 从 eframe 存档恢复上次的窗口尺寸与位置(等首帧再发出去).
+    ///
+    /// 两个条件都满足才读:开了 `remember_ui_state`,且 schema **没写** `window` 段.
+    /// 后者是关键 —— 写了就整段归 schema,存档里那份不该插一脚.
+    ///
+    /// 与 [`Self::restore_lang`] 同一时机(`main.rs` 拿到 `CreationContext` 之后):
+    /// 那时还没出帧,存档里的 `egui` 记忆也刚被 eframe 应用过.
+    pub fn restore_window_geometry(&mut self, storage: Option<&dyn eframe::Storage>) {
+        if !eframe::App::persist_egui_memory(self) {
+            return;
+        }
+        if self
+            .active_or_legacy_session()
+            .is_some_and(|s| s.schema.window.is_some())
+        {
+            return;
+        }
+        self.pending_window_geometry =
+            storage.and_then(|s| eframe::get_value(s, super::window_geometry::WINDOW_GEOMETRY_KEY));
     }
 }
