@@ -1023,6 +1023,75 @@ configs = []
     );
 }
 
+/// 查重比的是**解析后**的路径,不是条目里的字面值.
+///
+/// 两种写法都会绕过朴素的 `entry.path == abs` 比较,而它们指的是同一个文件:
+/// - manifest 里常见 `./schema.toml`(相对 manifest 所在目录);
+/// - macOS 上 `/tmp/x` 与 `/private/tmp/x` 是同一份(`/tmp` 是符号链接).
+///
+/// 命中的话就会走到「两个 session 抢一个 output」那条老路.
+#[test]
+fn add_schema_path_dedupes_relative_and_symlinked_entries() {
+    use configen::app::ConfigApp;
+
+    let dir = tempdir().unwrap();
+    let manifest_path = dir.path().join("manifest.json");
+    let schema = dir.path().join("dup.toml");
+    fs::write(
+        &schema,
+        br#"title = "Dup"
+configs = []
+"#,
+    )
+    .unwrap();
+
+    let app_with = |entry_path: &std::path::Path| {
+        let mut app = ConfigApp::new_for_test();
+        app.legacy_mode = false;
+        app.manifest = Manifest {
+            version: MANIFEST_VERSION,
+            schemas: vec![ManifestEntry {
+                id: "a".into(),
+                name: "dup".into(),
+                path: entry_path.to_path_buf(),
+            }],
+            lock_edits: false,
+            title: None,
+            theme: None,
+            repaint_interval_ms: None,
+            font: None,
+
+            log: None,
+            ui: None,
+        };
+        app.manifest_loaded_path = Some(manifest_path.clone());
+        app
+    };
+
+    // 1. 条目写的是相对路径.
+    let mut app = app_with(std::path::Path::new("./dup.toml"));
+    app.add_schema_path(schema.clone());
+    assert_eq!(
+        app.manifest.schemas.len(),
+        1,
+        "相对路径条目应被认成同一个 schema, 实际: {:?}",
+        app.manifest.schemas
+    );
+
+    // 2. 条目写的是未解析符号链接的路径(`/var/...` vs `/private/var/...`).
+    let uncanonical = std::path::PathBuf::from(format!("/private{}", schema.display()));
+    if uncanonical.exists() {
+        let mut app = app_with(&schema);
+        app.add_schema_path(uncanonical);
+        assert_eq!(
+            app.manifest.schemas.len(),
+            1,
+            "symlink 两种写法应被认成同一个 schema, 实际: {:?}",
+            app.manifest.schemas
+        );
+    }
+}
+
 #[test]
 fn manifest_lock_edits_persists_through_disk_roundtrip() {
     let dir = tempdir().unwrap();
