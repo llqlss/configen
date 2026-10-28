@@ -93,9 +93,9 @@ help: ## 列出所有目标
 	@echo "  make clean-all      清空整个 target/"
 	@echo ""
 	@echo "配置 hook:"
-	@echo "  CONFIGEN_MANIFEST=/path/to/manifest.json  烘进 .app 启动 env(默认空)."
+	@echo "  CONFIGEN_MANIFEST=/path/to/manifest.json  烘进 .app 启动 env(默认见 Makefile CONFIGEN_MANIFEST)."
 	@echo "    例: make app-arm64 CONFIGEN_MANIFEST=/Users/example/configen/manifest.json"
-	@echo "    留空等价于现状(走 ~/configen/manifest.json)."
+	@echo "    留空等价于不烘(走 ~/configen/manifest.json)."
 	@echo ""
 	@echo "开发循环(从下方 ## 注释自动聚合):"
 	@grep -E '^[a-z][a-z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -467,7 +467,7 @@ check-version-sync: ## VERSION 文件与 Cargo.toml [package].version 一致性�
 #   make docs-render VERSION=0.5.2      # 临时指定 VERSION 覆盖
 #   make docs-render-to-dir             # 渲染到 target/docs-rendered/<file>(适合 release 流水线)
 DOCS_RENDER_VERSION ?= $(BUNDLE_VERSION)
-DOCS_FILES := README.md docs/index.md docs/development.md docs/architecture.md docs/style-guide.md
+DOCS_FILES := README.md docs/index.md docs/development.md docs/architecture.md docs/style-guide.md docs/schema.md
 DOCS_RENDER_OUTDIR ?= target/docs-rendered
 .PHONY: docs-render docs-render-to-dir check-docs-rendered
 docs-render: ## 渲染所有 docs 占位符 {{VERSION}} → $(VERSION) 字面到 stdout(源文件不动)

@@ -502,6 +502,59 @@ fn adr_numbers_are_contiguous_and_indexed() {
     }
 }
 
+/// 历史锚点写当时的版本字面,不用 `{{VERSION}}` 占位符.
+///
+/// 回归两批同类错误:
+///
+/// 1. `docs/decisions/0003` / `0004` 的修订块 —— 记录的是 `v0.16.0` 那次补正,却写成
+///    `修订(v{{VERSION}})`.
+/// 2. `docs/style-guide.md` 里七处「v{{VERSION}} 起 / 新增于 {{VERSION}} / ({{VERSION}}
+///    新增)」—— 占位符渲染的是*当前*版本,每 bump 一次,`bool_widget` 的引入版本、
+///    `date` 的加入版本、`section_order` 的渲染顺序变更全被改写成"最新版发生的".
+///
+/// 两者的共同点:占位符被当成了"某个版本"的简写,而它表达的是"**现在**的版本".
+/// 判断标准是**语义**而不是位置 —— 凡是 `v{{VERSION}}` 这种带 `v` 前缀的、
+/// 「新增于 / 始于 / 起」这类指明引入时刻的,都该是字面版本.
+///
+/// 指当前版本的占位符(README 顶部、`.dmg` 产物名)不受影响 —— 它们不带版本前缀.
+#[test]
+fn historical_version_anchors_use_literal_version() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files: Vec<std::path::PathBuf> =
+        USER_DOCS.iter().map(|(name, _)| root.join(name)).collect();
+    markdown_files(&root.join("docs/decisions"), &mut files);
+
+    let mut problems: Vec<String> = Vec::new();
+    for path in &files {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        let name = path
+            .strip_prefix(root)
+            .unwrap_or(path)
+            .display()
+            .to_string();
+        for (i, line) in text.lines().enumerate() {
+            let historical = line.contains("v{{VERSION}}")
+                || line.contains("新增于 {{VERSION}}")
+                || line.contains("({{VERSION}} 新增)")
+                || line.contains("{{VERSION}} 起");
+            if historical {
+                problems.push(format!(
+                    "{}:{} —— 引入版本要写当时的字面(如 v0.16.0),不写 {{{{VERSION}}}}",
+                    name,
+                    i + 1
+                ));
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "历史版本锚点用了当前版本占位符:\n  {}",
+        problems.join("\n  ")
+    );
+}
+
 /// 文档里的本地链接都要指得到东西.
 ///
 /// 回归的是 `CHANGELOG.md` 里三处:`0.5.0` 那节写着「新增示例:

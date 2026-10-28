@@ -64,7 +64,7 @@
 ## 后果
 
 - TOML 用户可以放心手写注释 / 自定义表,Configen 保存时只覆盖 schema 声明的 leaf.
-- 写盘逻辑分成 JSON / TOML 两条独立路径,`io.rs` 内部按 `OutputFormat` dispatch.
+- 写盘逻辑分成 JSON / TOML 两条独立路径,`io::output` 内部按 `OutputFormat` dispatch.
 - `OutputFormat` 与 `OutputWriteError` 成为公开 API,库使用者可以独立构造.
 - 测试需要覆盖:nested null / heterogeneous array / 嵌套保留 / 数组表 / 注释保留 / 顺序保留 / atomic write / 跨格式互操作.
 - 性能比 JSON 略差(每次要 parse 整文件),但用户的写盘频率通常 1-2 秒/次,可以接受.

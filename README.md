@@ -1,6 +1,6 @@
 # Configen
 
-**当前版本:`{{VERSION}}`** — 版本号单一来源为仓库根目录 [`VERSION`](./VERSION) 文件(由 [`Makefile`](./Makefile) `docs-render` 一键渲染);`Cargo.toml` 的 `[package].version` 与 `Makefile` 的 `BUNDLE_VERSION` 必须保持一致,由 `make check-version-sync` 强制校验(`make ci` 与 GitHub CI 都自动跑).
+**当前版本:`{{VERSION}}`**(由 [`Makefile`](./Makefile) 的 `docs-render` 渲染占位符得到).版本号单一来源是仓库根目录 [`VERSION`](./VERSION);`Cargo.toml` 的 `[package].version` 必须与它一致,由 `make check-version-sync` 强制校验.
 
 Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `schema.json`,动态生成表单,并将用户输入写入 schema 指定的 output 文件.
 
@@ -38,7 +38,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 
 ## 当前版本
 
-**`{{VERSION}}`** — 版本号单一来源是仓库根目录的 [`VERSION`](./VERSION) 文件(由 `make docs-render` 注入).
+**`{{VERSION}}`** — 版本号单一来源是仓库根目录的 [`VERSION`](./VERSION) 文件,文档里以占位符引用、由 `make docs-render` 渲染.
 
 | 位置 | 值 | 谁负责同步 |
 |---|---|---|
@@ -49,8 +49,8 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 
 **版本同步硬规则**(详见 [`docs/development.md` 「版本号同步」](docs/development.md#版本号同步)):
 
-1. 改 [`VERSION`](./VERSION) → 同步 [`Cargo.toml`](./Cargo.toml) 的 `[package].version` → 跑 `make docs-render`(把 README.md 内的花括号占位符渲染为 VERSION 当前内容).
-2. 跑 `make check-version-sync`(已并入 `make ci`)自动校验 `VERSION ↔ Cargo.toml` + 文档无未渲染占位符.
+1. 改 [`VERSION`](./VERSION) → 同步 [`Cargo.toml`](./Cargo.toml) 的 `[package].version`。文档源文件里**保留 `{{VERSION}}` 占位符**(占位符是源),不要手改成字面版本号.
+2. 跑 `make check-version-sync`(已并入 `make ci`):校验 `VERSION ↔ Cargo.toml` 一致,**并且** `docs` 里没有出现当前版本的字面值(那种写法每次 bump 都要全文替换,已被明令禁止).`make docs-render` 只把占位符渲染到 stdout / `target/docs-rendered/`,不改源文件.
 3. 遵循 [Semantic Versioning 2.0.0](https://semver.org/):不兼容 API → MAJOR,新功能(向后兼容) → MINOR,Bug 修复 → PATCH.
 
 **离线打包约束**:
@@ -103,7 +103,7 @@ cargo run
 
 Configen 把「找不到 schema」和「找到但读不出来」区别对待,UI 上能直观看到:
 
-- **4 个位置全部没有 `schema.json` / `schema.toml`** — 弹出告警说明「未找到 schema 文件」并列出查找过的目录;关掉弹窗后,面板顶部仍有常驻警示条.程序用内置示例 schema 继续运行(里面带 5 个示例配置项),但**启动时不会写盘** —— 内置示例没有「你的输出路径」可写.
+- **4 个位置全部没有 `schema.json` / `schema.toml`** — 弹出告警说明「未找到 schema 文件」并列出查找过的目录;关掉弹窗后,面板顶部仍有常驻警示条.程序用内置示例 schema 继续运行(演示字段类型 / 分组容器 / `show_when` / 样式字段,见 `default_schema()`),但**启动时不会写盘** —— 内置示例没有「你的输出路径」可写.
 - **找到 `schema.json` 但读盘失败(权限/IO)** — 状态栏右上的告警弹窗列出错误详情,程序用内置默认配置继续运行,用户修复后下次启动即可恢复.
 - **读出来了但 JSON 解析失败 / 关键字段缺失** — 同上弹告警,程序用内置默认配置继续运行.非法项会被静默丢弃,合法项继续加载.
 
@@ -307,7 +307,6 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
 - 显式 `CONFIGEN_MANIFEST` / `CONFIGEN_SCHEMA` 环境变量按其自身的扩展名解析,**不**参与"JSON 优先"回退。
 - 任何不可识别 / 缺扩展名的路径一律按 JSON 处理,最大化向后兼容。
 - Output 文件格式由 schema 中 `output.format` 字段决定:`"json"`(默认,与历史行为完全一致)/ `"toml"`。
-- UI 顶部 `schema: <path>` 行后追加 `(format: json)` / `(format: toml)` 标签,始终展示当前生效格式。
 
 ### TOML 输出保留语义
 
@@ -332,7 +331,7 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
 - 视觉样式画廊(`preset` / `accent` / `emphasis` / `divider` / `hover` + `spacing_scale` / `motion` 顶层 token):
   - [`examples/schema.style-gallery.toml`](examples/schema.style-gallery.toml) — 每组演示一个主题,样式 token + 顶层 spacing_scale / motion 一站式
 - Action 按钮画廊(单/多按钮 / `confirm` 二次确认 / `timeout` / `stop_on_error`):
-  - [`examples/schema.actions-gallery.toml`](examples/schema.actions-gallery.toml) — 7 组共 11 个动作按钮参考
+  - [`examples/schema.actions-gallery.toml`](examples/schema.actions-gallery.toml) — 7 组共 15 个动作按钮参考
 - [`examples/manifest.example.toml`](examples/manifest.example.toml)
 
 > 所有 `examples/schema.<topic>.{toml,json}` 都受 `gallery_*_parses_without_warnings` 测试守护 —
@@ -591,7 +590,10 @@ app 用别的工具打开这一条路,而 TOML 输出是 read-modify-write,存�
 把字号塞进配置文件,等于让一份 schema 在别人的机器上显示得不对.所以它没有对应的 schema
 字段,也不能被 schema 覆盖.
 
-> 缩放值是**进程内**的,关掉就没了,不会跨启动记忆.同理也不进 output 文件.
+> 缩放值是**进程内**的,不进 output 文件,也没有对应的 schema 字段.但它会被 egui 的
+> 界面存档一并带走:`zoom_factor` 存在 `egui::Memory.options` 里,而 `remember_ui_state`
+> 打开时整份 Memory 落盘 —— 于是下次启动会沿用上次的缩放.与同节的其它语义一样,
+> **写受开关控制、读不受控制**:存档里已经有值时,关掉开关也照样会读回来.
 
 ### 搜索字段
 
@@ -621,7 +623,7 @@ app 用别的工具打开这一条路,而 TOML 输出是 read-modify-write,存�
 |---|---|
 | 快速编译检查 | `cargo check` |
 | 运行应用 | `cargo run` |
-| 解析 schema,不启动 GUI | `cargo run -- schema.example.json`(parse_only 已移除,改用启动应用验证) |
+| 解析 schema,不启动 GUI | `cargo run -- --validate schema.json`(逐字段报告 + 退出码;无 `--validate` 时进程会在解析参数阶段因未知位置参数退出) |
 | 格式化 | `cargo fmt` |
 | 运行测试 | `cargo test` |
 | 完整开发检查 | `make dev` |
@@ -668,13 +670,13 @@ make run-universal   # = open target/universal/bundle/osx/Configen.app
 
 ```bash
 # 把某个 manifest 烘进 .app/Contents/Info.plist 的 LSEnvironment,
-# 让双击 / open 启动时优先用它(默认空 = 现状,走 ~/configen/manifest.json)
+# 让双击 / open 启动时优先用它.默认值是 Makefile 里的 CONFIGEN_MANIFEST,
+# 想用「不烘」的现状(回落到 ~/configen/manifest.json)就显式覆盖成空:
 make app-arm64 CONFIGEN_MANIFEST=/Users/example/configen/manifest.json
+make app-arm64 CONFIGEN_MANIFEST=          # 不烘任何路径
 ```
 
-机制:macOS 启动 `.app` 时 `launchd` 读 `Info.plist` 的 `LSEnvironment` 字典注入到子进程 env,Rust 端 `default_manifest_paths()` 把它作为 manifest 查找最高优先级.若该路径不存在,继续走 home/cwd 回退,等价未设置 env.
-
-`CONFIGEN_MANIFEST` 借助 macOS 的 `LSEnvironment` 机制生效:Finder 双击或 `open` 启动 `.app` 时,`launchd` 读取 `Info.plist` 的 `LSEnvironment` 字典注入到子进程 env,Rust 端 `default_manifest_paths()` 把它作为最高优先级. 应用运行时若该路径不存在,会继续走 home/cwd 回退,与未设置 env 时完全一致.
+机制:macOS 启动 `.app` 时 `launchd` 读 `Info.plist` 的 `LSEnvironment` 字典注入到子进程 env,`default_manifest_paths()` 把它作为 manifest 查找最高优先级.该路径不存在时继续走 home/cwd 回退,等价未设置 env.
 
 #### 改了 `CONFIGEN_MANIFEST` 没生效?用 `make repack-{arch}`
 

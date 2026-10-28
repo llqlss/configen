@@ -1,10 +1,10 @@
-# ADR0003: 顶层样式 token 字段 (`spacing_scale` / `motion`)
+# ADR 0003: 顶层样式 token 字段 (`spacing_scale` / `motion`)
 
 ## 状态
 
 Accepted (2026-08-17).
 
-> **修订(v{{VERSION}})**:`transition_ms` 与 `focus_ms` 的消费侧都已落地 —— 前者映射到
+> **修订(v0.16.0)**:`transition_ms` 与 `focus_ms` 的消费侧都已落地 —— 前者映射到
 > egui `Style::animation_time`(`ConfigApp::apply_theme`),后者作用于侧边栏选中行
 > 高亮(`sidebar::selected_row_fill`).下文「v0.2.0 仅读不消费」与
 > 「为什么 `motion.transition_ms` v0.2.0 不消费?」都是**当时**的记录,保留不改,
@@ -104,7 +104,7 @@ Accepted (2026-08-17).
 ## 实施
 
 - `src/schema/spacing.rs`(新):`SpacingScale` enum + `as_px` / `padding` / `margin`
-- `src/schema/motion.rs`(后续 PR):`MotionConfig` struct + `EasingKind` enum + `apply`
+- `src/schema/motion.rs`(后续 PR,已落地):`MotionConfig` struct + `EasingKind` enum + `apply`
 - `src/schema/style.rs`:`ItemResolvedView` 加 `spacing_scale` 字段 + `for_item_in_schema` /
   `for_group_in_schema` 重载 + `merge_item_with_spacing` / `merge_group_with_spacing`
 - `src/app/mod.rs`:`compute_item_views` / `compute_group_views` 接收 schema 并按

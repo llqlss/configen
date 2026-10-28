@@ -85,7 +85,7 @@ README 只留"从零上手到跑起来"需要的东西:简介 / 功能一览 / �
 - **新增执行外部命令的能力时**:一律加在 [docs/actions.md](./actions.md) 的 `[actions.*]` 上,并同步更新该文的字段表 / 占位符表;不要为旧写法 `[[configs.actions]]` / `[post_save]` 单独开字段 —— 它们只是别名,parse 之后没人再读.
 - **修改架构时**:更新 [docs/architecture.md](./architecture.md),并在 [docs/decisions/](./decisions/) 写一份 ADR 说明权衡.
 - **修改验证流程时**:更新 [docs/development.md](./development.md).
-- **修改版本号时**:重写为 **『跑一遍 `make docs-render` + `cargo build`』** — 见 [`docs/development.md` 「版本号同步」](./development.md#版本号同步).详细规则见 [[version-sync-rule]] 持久化记忆.
+- **修改版本号时**:只改 [`VERSION`](../VERSION) 与 `Cargo.toml` 的 `[package].version`,**不要**在文档里手写版本字面 —— 见 [`docs/development.md` 「版本号同步」](./development.md#版本号同步).
 
 ## 文档守卫
 
