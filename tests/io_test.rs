@@ -3433,3 +3433,45 @@ fn post_save_log_name_keeps_non_ascii_command_words() {
     );
     assert!(name.ends_with("_fail.log"), "{name}");
 }
+
+/// 保存**不能**偷偷放宽 output 文件的权限.
+///
+/// 原子写盘走 `tmp + rename`,tmp 是新文件(默认 0644),rename 后目标就换上了
+/// tmp 的权限 —— 用户把含 `secret` 字段的配置收紧成 0600,每保存一次被放宽一次,
+/// 而内容与界面都没有任何变化提示.
+#[cfg(unix)]
+#[test]
+fn saving_keeps_the_existing_output_file_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("secret.json");
+    fs::write(&path, r#"{"x":"old"}"#).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let schema =
+        parse_schema(r#"{"configs":[{"key":"x","label":"X","type":"string","default":"new"}]}"#);
+    let state = AppState::from_schema(&schema);
+    write_output(&path, &schema, &state, true, OutputFormat::Json).unwrap();
+
+    let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(
+        mode, 0o600,
+        "保存后权限被改成 {mode:o} —— 用户收紧过的权限被静默放宽了"
+    );
+}
+
+/// manifest 写盘同理.
+#[cfg(unix)]
+#[test]
+fn saving_keeps_the_existing_manifest_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("manifest.json");
+    fs::write(&path, "{}").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+
+    configen::io::save_manifest(&configen::schema::Manifest::empty(), &path).unwrap();
+
+    let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o640, "manifest 权限被改成 {mode:o}");
+}

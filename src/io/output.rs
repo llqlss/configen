@@ -318,6 +318,13 @@ pub(super) fn write_atomic(path: &Path, body: &[u8]) -> Result<(), OutputWriteEr
     };
     let result: Result<(), OutputWriteError> = (|| {
         fs::write(&tmp, body).map_err(io_err)?;
+        // 目标文件已存在时**沿用它的权限**,而不是让 rename 换上 tmp 的默认 0644.
+        // 配置文件里常有 `secret` 字段,用户把它手动收紧成 0600 之后,每保存一次
+        // 就被静默放宽一次 —— 这条修复不改变内容,只保住用户已经表达过的意图.
+        // 读不到旧权限(首次创建 / 平台不支持)就什么都不做,走系统默认.
+        if let Ok(meta) = fs::metadata(path) {
+            let _ = fs::set_permissions(&tmp, meta.permissions());
+        }
         super::fsync_quietly(&tmp);
         fs::rename(&tmp, path).map_err(io_err)?;
         // rename 后 fsync 父目录,确保新文件名 entry 也持久化.
