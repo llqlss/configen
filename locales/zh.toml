@@ -228,6 +228,7 @@
 "manifest.locked_remove" = "manifest 已锁定 (lock_edits=true),无法移除 schema"
 "manifest.not_loaded" = "manifest 未加载,无法保存"
 "manifest.added_schema" = "已添加 schema: {name}"
+"manifest.already_added" = "这份 schema 已经在工作区里了,已切到那个 tab: {name}"
 "manifest.removed_schema" = "已从 manifest 移除"
 "manifest.save_failed" = "保存 manifest 失败:{err}"
 "manifest.add_rejected" = "schema 加载失败 ({kind}), 已拒绝添加到 manifest: {err}"

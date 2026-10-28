@@ -250,6 +250,11 @@ pub fn save_manifest(m: &Manifest, raw_path: &Path) -> std::result::Result<(), M
     let tmp = std::path::PathBuf::from(tmp);
     // 写失败时报告目标 path(用户关心的是哪个 manifest 文件写失败了,tmp 只是中间产物)
     fs::write(&tmp, raw.as_bytes()).map_err(|e| io_err(e, &path))?;
+    // 与 `write_atomic` 同款:已存在的文件沿用原权限,别把用户收紧过的 0600
+    // 换成 tmp 的默认值.读不到就交给系统默认(首次创建).
+    if let Ok(meta) = fs::metadata(&path) {
+        let _ = fs::set_permissions(&tmp, meta.permissions());
+    }
     // fsync 兜底:与 write_atomic 对齐,断电/崩溃后 metadata 与内容错位防护.
     super::fsync_quietly(&tmp);
     fs::rename(&tmp, &path).map_err(|e| io_err(e, &path))?;

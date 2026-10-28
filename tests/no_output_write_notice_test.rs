@@ -88,6 +88,45 @@ fn repeated_edits_do_not_duplicate_the_notice() {
     );
 }
 
+/// output 回来了(改 schema 重载),那句提示必须消失.
+///
+/// 标志在构造之后只被置位,原本没有任何清除点 —— 一条 schema 先没写 output、
+/// 后来作者补上了,状态栏会永远停在「未设置 output」,而保存其实一直是好的.
+#[test]
+fn the_notice_goes_away_once_the_schema_has_an_output_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let schema_path = dir.path().join("s.json");
+    let out = dir.path().join("out.json");
+    std::fs::write(
+        &schema_path,
+        format!(
+            r#"{{"configs":[{{"key":"x","label":"X","type":"boolean","default":true}}],
+                 "output":{{"path":"{}","save_mode":"auto"}}}}"#,
+            out.display()
+        ),
+    )
+    .unwrap();
+
+    let mut app = ConfigApp::new_for_test();
+    let id = legacy_id();
+    edit_pulse(&mut app, &id);
+    assert!(
+        app.sessions[&id].write_dropped_no_output,
+        "前置:先得有这条提示"
+    );
+
+    let s = app.sessions.get_mut(&id).unwrap();
+    s.source = configen::io::SchemaSource::File(schema_path.clone());
+    s.reload_schema_from_disk(configen::i18n::Lang::Zh)
+        .expect("重载应成功");
+
+    assert!(s.output_path.is_some(), "前置:重载后 output_path 应已设上");
+    assert!(
+        !s.write_dropped_no_output,
+        "output 已经有了,提示却还挂着 —— 用户会一直以为自己在丢改动"
+    );
+}
+
 /// 这条提示**不能**长得像"保存失败".
 ///
 /// 复用 `last_save_error` 是最省事的写法,代价是 `handle_close_request` 会把它

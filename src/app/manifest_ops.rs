@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::ConfigApp;
 use super::notifications;
@@ -77,6 +77,32 @@ impl ConfigApp {
             .and_then(|s| s.to_str())
             .unwrap_or("schema")
             .to_string();
+        // 同一份 schema 已在 manifest 里:不再加第二条,直接把那个 tab 切出来.
+        //
+        // 加第二条的后果不是"多一个视图":两个 session 写**同一个** output 文件,
+        // 谁最后保存谁赢,而另一边界面上的值不会跟着变(它只信自己的内存)——
+        // 用户在 A 里改的字,在 B 里看不到,下一次在 B 保存就静默没了.
+        // 多出来的 tab 与侧栏条目还都叫同一个名字,更分不清谁是谁.
+        //
+        // 比的是**解析后**的路径,不是 `entry.path` 的字面值:manifest 里常写成
+        // `./schema.json`,而 `/tmp/x` 与 `/private/tmp/x`(macOS symlink)也是同一个文件.
+        // 按字面值比,这两种写法会绕过查重,又回到两个 session 抢一个 output.
+        let manifest_dir = self.manifest_loaded_path.as_deref().and_then(Path::parent);
+        let target = crate::watcher::canonicalize_path(&abs);
+        if let Some(existing) =
+            self.manifest.schemas.iter().find(|e| {
+                crate::watcher::canonicalize_path(&e.resolved_path(manifest_dir)) == target
+            })
+        {
+            let id = existing.id.clone();
+            notifications::show_toast(
+                self,
+                t_fmt(self.lang, "manifest.already_added", &[("name", &name)]),
+                ToastKind::Info,
+            );
+            self.activate(&id);
+            return;
+        }
         let base_id = Manifest::derive_id(&abs, Some(&name));
         let id = self.manifest.unique_id(&base_id);
         let entry = ManifestEntry {

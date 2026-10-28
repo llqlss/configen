@@ -3,7 +3,7 @@ use std::fs;
 use configen::i18n::Lang;
 use configen::io::{
     SchemaSource, load_schema_for, load_schema_with_warning_from, read_output, render_output_json,
-    write_output, write_output_from_cfg,
+    write_output,
 };
 use configen::schema::{
     ConfigSchema, OutputConfig, OutputFormat, SaveMode, SchemaLoadWarningKind, default_schema,
@@ -90,11 +90,14 @@ fn write_output_creates_parents() {
     assert!(path.is_file());
 }
 
+/// `write_output` 的 `create_parents` / `format` 直接来自调用方 —— 原先还有一个
+/// `write_output_from_cfg` 只是把 `OutputConfig` 拆成这两个参数再转调,生产侧没有
+/// 任何调用点,删掉之后这里直接用 `write_output` 守住同样的行为.
 #[test]
-fn write_output_from_cfg_works() {
+fn write_output_creates_missing_parents() {
     let dir = tempdir().unwrap();
-    let path = dir.path().join("out.json");
-    let cfg = OutputConfig {
+    let path = dir.path().join("nested").join("out.json");
+    let _cfg = OutputConfig {
         path: path.clone(),
         create_parents: true,
         reload_policy: configen::schema::ReloadPolicy::None,
@@ -108,9 +111,10 @@ fn write_output_from_cfg_works() {
     ]}"#,
     );
     let state = AppState::from_schema(&schema);
-    write_output_from_cfg(&cfg, &schema, &state).unwrap();
+    write_output(&path, &schema, &state, true, OutputFormat::Json).unwrap();
     let raw = fs::read_to_string(&path).unwrap();
     assert!(raw.contains("hello"));
+    assert!(path.parent().is_some_and(|p| p.is_dir()));
 }
 
 #[test]
@@ -455,7 +459,7 @@ fn load_schema_with_warning_reports_not_found_kind_when_no_file() {
 // post_save:保存成功后执行的 shell 命令
 // ============================================================================
 
-use configen::io::{CommandExecutor, PostSaveSummary, run_post_save_async, truncate_for_log};
+use configen::io::{CommandExecutor, PostSaveSummary, spawn_plan, truncate_for_log};
 use configen::schema::{
     ActionContext, ActionPlan, ActionSpec, ItemAction, PostSaveConfig, ShellCommand, WhenEnv,
 };
@@ -492,17 +496,27 @@ fn isolate_post_save_sink() {
 fn run_and_wait(cfg: PostSaveConfig) -> PostSaveSummary {
     isolate_post_save_sink();
     let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
-    run_post_save_async(
-        cfg,
-        PathBuf::from("/tmp/x.json"),
-        tx,
-        "post_save".to_string(),
-        None,
-        None,
-        None,
-    );
+    spawn_plan(plan_of_cfg(&cfg, Path::new("/tmp/x.json")), tx);
     rx.recv_timeout(Duration::from_secs(10))
         .expect("应在 10s 内收到 summary")
+}
+
+/// 把一份 `PostSaveConfig` 冻结成计划,
+/// 覆盖来源标签后丢给 [`spawn_plan`].
+///
+/// 生产侧早已只走 `SchemaSession::trigger_action`(它自己构造 `ActionSpec` 与
+/// `ActionPlan`),这个兼容壳没有任何生产调用点 —— 留着只会让人以为它支持
+/// `env` / `cwd` / `retry` / `when`(它不支持).
+fn submit_post_save(
+    cfg: PostSaveConfig,
+    origin: &str,
+    label: Option<String>,
+    tx: std::sync::mpsc::Sender<PostSaveSummary>,
+) {
+    let mut plan = plan_of_cfg(&cfg, Path::new("/tmp/x.json"));
+    plan.origin = origin.to_string();
+    plan.label = label;
+    spawn_plan(plan, tx);
 }
 
 /// 两条 `echo hello` / `echo world` 命令的配置(只用来断言计划,不执行)。
@@ -596,15 +610,7 @@ fn spawn_failure_is_reported_in_summary() {
         ..cfg_two_commands()
     };
     let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
-    run_post_save_async(
-        cfg,
-        PathBuf::from("/tmp/x.json"),
-        tx,
-        "post_save".to_string(),
-        None,
-        None,
-        None,
-    );
+    spawn_plan(plan_of_cfg(&cfg, Path::new("/tmp/x.json")), tx);
     let summary = rx
         .recv_timeout(Duration::from_secs(10))
         .expect("应收到 summary");
@@ -829,9 +835,9 @@ fn shell_mode_expands_tilde() {
 
 #[cfg(unix)]
 #[test]
-fn run_post_save_async_populates_error_details() {
+fn post_save_summary_populates_error_details() {
     isolate_post_save_sink();
-    // 真起一个 shell 跑失败的命令,验证 run_post_save_async 发回的 summary.errors
+    // 真起一个 shell 跑失败的命令,验证执行计划后发回的 summary.errors
     // 含完整的 command / exit_code / stderr
     use std::time::Duration;
     let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
@@ -851,15 +857,7 @@ fn run_post_save_async_populates_error_details() {
         blocking_color: None,
         blocking_size: None,
     };
-    run_post_save_async(
-        cfg,
-        PathBuf::from("/tmp/x.json"),
-        tx,
-        "post_save".to_string(),
-        None,
-        None,
-        None,
-    );
+    spawn_plan(plan_of_cfg(&cfg, Path::new("/tmp/x.json")), tx);
     let summary = rx
         .recv_timeout(Duration::from_secs(10))
         .expect("应在 10s 内收到 summary");
@@ -879,7 +877,7 @@ fn run_post_save_async_populates_error_details() {
 
 #[cfg(unix)]
 #[test]
-fn run_post_save_async_collects_multiple_failures() {
+fn post_save_summary_collects_multiple_failures() {
     isolate_post_save_sink();
     use std::time::Duration;
     let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
@@ -913,15 +911,7 @@ fn run_post_save_async_collects_multiple_failures() {
         blocking_color: None,
         blocking_size: None,
     };
-    run_post_save_async(
-        cfg,
-        PathBuf::from("/tmp/x.json"),
-        tx,
-        "post_save".to_string(),
-        None,
-        None,
-        None,
-    );
+    spawn_plan(plan_of_cfg(&cfg, Path::new("/tmp/x.json")), tx);
     let summary = rx
         .recv_timeout(Duration::from_secs(10))
         .expect("应在 10s 内收到 summary");
@@ -935,7 +925,7 @@ fn run_post_save_async_collects_multiple_failures() {
 
 #[cfg(unix)]
 #[test]
-fn run_post_save_async_success_has_empty_errors() {
+fn post_save_summary_success_has_empty_errors() {
     use std::time::Duration;
     let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
     let cfg = PostSaveConfig {
@@ -954,15 +944,7 @@ fn run_post_save_async_success_has_empty_errors() {
         blocking_color: None,
         blocking_size: None,
     };
-    run_post_save_async(
-        cfg,
-        PathBuf::from("/tmp/x.json"),
-        tx,
-        "post_save".to_string(),
-        None,
-        None,
-        None,
-    );
+    spawn_plan(plan_of_cfg(&cfg, Path::new("/tmp/x.json")), tx);
     let summary = rx
         .recv_timeout(Duration::from_secs(10))
         .expect("应在 10s 内收到 summary");
@@ -1015,6 +997,45 @@ fn with_log_file_writes_log_and_returns_path() {
     );
     assert!(body.contains("before the fail"), "应包含 stdout 内容");
     assert!(body.contains("--- end ---"), "应以 --- end --- 结尾");
+}
+
+/// 两段输出各自带标题、各占自己的行.
+///
+/// 修复前两个标题并排放在头部,正文里长这样:
+/// `--- stderr (8) ---\n--- stdout (8) ---\nERR-LINEOUT-LINE`.
+/// 按 `--- stderr` 往下看只能拿到空行,两段内容也粘成一行 ——
+/// 而这份文件的唯一用途就是发给别人排查.
+#[test]
+fn log_body_separates_stderr_from_stdout() {
+    use configen::io::{PostSaveError, with_log_file_in};
+    let dir = tempdir().unwrap();
+    let err = PostSaveError {
+        origin: "post_save".to_string(),
+        command: "demo.sh".into(),
+        exit_code: Some(3),
+        stderr: "ERR-LINE".into(),
+        stdout: "OUT-LINE".into(),
+        at: std::time::SystemTime::now(),
+        log_path: None,
+    };
+    let path = with_log_file_in(dir.path(), err)
+        .log_path
+        .expect("应写出日志路径");
+    let body = std::fs::read_to_string(&path).unwrap();
+
+    let stderr_at = body.find("--- stderr (8) ---").expect("应有 stderr 标题");
+    let stdout_at = body.find("--- stdout (8) ---").expect("应有 stdout 标题");
+    let err_at = body.find("ERR-LINE").expect("应有 stderr 内容");
+    let out_at = body.find("OUT-LINE").expect("应有 stdout 内容");
+
+    assert!(
+        stderr_at < err_at && err_at < stdout_at && stdout_at < out_at,
+        "顺序应是 stderr 标题 → stderr 内容 → stdout 标题 → stdout 内容,实际:\n{body}"
+    );
+    assert!(
+        body.contains("ERR-LINE\n"),
+        "stderr 之后要有换行,不能和下一段粘在一行:\n{body}"
+    );
 }
 
 /// 目录不存在时会现建 —— 首次失败的那台机器上 `~/.configen` 可能还没有.
@@ -1171,10 +1192,10 @@ fn writing_a_log_enforces_the_retention_limit() {
 
 #[cfg(unix)]
 #[test]
-fn run_post_save_async_attaches_log_path_to_errors() {
+fn post_save_summary_attaches_log_path_to_errors() {
     isolate_post_save_sink();
     // 端到端:真起一个失败的命令,验证发回的 PostSaveError 含 log_path
-    use configen::io::{PostSaveSummary, run_post_save_async};
+    use configen::io::PostSaveSummary;
     use std::time::Duration;
     let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
     let cfg = PostSaveConfig {
@@ -1193,15 +1214,7 @@ fn run_post_save_async_attaches_log_path_to_errors() {
         blocking_color: None,
         blocking_size: None,
     };
-    run_post_save_async(
-        cfg,
-        PathBuf::from("/tmp/x.json"),
-        tx,
-        "post_save".to_string(),
-        None,
-        None,
-        None,
-    );
+    spawn_plan(plan_of_cfg(&cfg, Path::new("/tmp/x.json")), tx);
     let summary = rx
         .recv_timeout(Duration::from_secs(10))
         .expect("应在 10s 内收到 summary");
@@ -1287,11 +1300,9 @@ fn item_action_timeout_falls_back_to_default_when_missing() {
 }
 
 #[test]
-fn run_post_save_async_propagates_origin_to_summary_and_errors() {
+fn post_save_summary_propagates_origin() {
     isolate_post_save_sink();
-    use configen::io::run_post_save_async;
     use configen::schema::{PostSaveConfig, ShellCommand};
-    use std::path::PathBuf;
     use std::sync::mpsc;
 
     // 起一个一定失败的命令,这样会同时有 summary.failed > 0 和一条 error.
@@ -1312,15 +1323,7 @@ fn run_post_save_async_propagates_origin_to_summary_and_errors() {
         blocking_size: None,
     };
     let (tx, rx) = mpsc::channel();
-    run_post_save_async(
-        cfg,
-        PathBuf::from("/tmp/x.json"),
-        tx,
-        "action:product_config.upload".to_string(),
-        None,
-        None,
-        None,
-    );
+    submit_post_save(cfg, "action:product_config.upload", None, tx);
     let summary = rx
         .recv_timeout(Duration::from_secs(10))
         .expect("应在 10s 内收到 summary");
@@ -1335,10 +1338,8 @@ fn run_post_save_async_propagates_origin_to_summary_and_errors() {
 }
 
 #[test]
-fn run_post_save_async_success_still_propagates_origin() {
-    use configen::io::run_post_save_async;
+fn post_save_summary_success_still_propagates_origin() {
     use configen::schema::{PostSaveConfig, ShellCommand};
-    use std::path::PathBuf;
     use std::sync::mpsc;
 
     // 跨平台成功的命令:echo 输出 0 退出码
@@ -1364,15 +1365,7 @@ fn run_post_save_async_success_still_propagates_origin() {
         blocking_size: None,
     };
     let (tx, rx) = mpsc::channel();
-    run_post_save_async(
-        cfg,
-        PathBuf::from("/tmp/x.json"),
-        tx,
-        "post_save".to_string(),
-        None,
-        None,
-        None,
-    );
+    spawn_plan(plan_of_cfg(&cfg, Path::new("/tmp/x.json")), tx);
     let summary = rx
         .recv_timeout(Duration::from_secs(10))
         .expect("应在 10s 内收到 summary");
@@ -1382,10 +1375,8 @@ fn run_post_save_async_success_still_propagates_origin() {
 }
 
 #[test]
-fn run_post_save_async_action_success_carries_label_to_summary() {
-    use configen::io::run_post_save_async;
+fn action_success_carries_label_to_summary() {
     use configen::schema::{PostSaveConfig, ShellCommand};
-    use std::path::PathBuf;
     use std::sync::mpsc;
 
     let cmd = if cfg!(target_os = "windows") {
@@ -1410,14 +1401,11 @@ fn run_post_save_async_action_success_carries_label_to_summary() {
         blocking_size: None,
     };
     let (tx, rx) = mpsc::channel();
-    run_post_save_async(
+    submit_post_save(
         cfg,
-        PathBuf::from("/tmp/x.json"),
-        tx,
-        "action:product_config.upload".to_string(),
+        "action:product_config.upload",
         Some("upload".to_string()),
-        None,
-        None,
+        tx,
     );
     let summary = rx
         .recv_timeout(Duration::from_secs(10))
@@ -1433,10 +1421,8 @@ fn run_post_save_async_action_success_carries_label_to_summary() {
 }
 
 #[test]
-fn run_post_save_async_post_save_success_has_none_label() {
-    use configen::io::run_post_save_async;
+fn post_save_success_has_none_label() {
     use configen::schema::{PostSaveConfig, ShellCommand};
-    use std::path::PathBuf;
     use std::sync::mpsc;
 
     let cmd = if cfg!(target_os = "windows") {
@@ -1461,15 +1447,7 @@ fn run_post_save_async_post_save_success_has_none_label() {
         blocking_size: None,
     };
     let (tx, rx) = mpsc::channel();
-    run_post_save_async(
-        cfg,
-        PathBuf::from("/tmp/x.json"),
-        tx,
-        "post_save".to_string(),
-        None,
-        None,
-        None,
-    );
+    spawn_plan(plan_of_cfg(&cfg, Path::new("/tmp/x.json")), tx);
     let summary = rx
         .recv_timeout(Duration::from_secs(10))
         .expect("应在 10s 内收到 summary");
@@ -2655,12 +2633,10 @@ serial = true
     assert!(action.commands[0].serial, "ItemAction 也应支持 serial");
 }
 
-/// 串行路径:serial=true 的命令通过 run_post_save_async 触发后,应能收到正常的
+/// 串行路径:serial=true 的命令经 `spawn_plan` 触发后,应能收到正常的
 /// PostSaveSummary(不丢失 summary 字段,语义与并发路径一致).
 #[test]
 fn serial_true_command_runs_through_serial_worker_and_emits_summary() {
-    use configen::io::run_post_save_async;
-    use std::path::PathBuf;
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -2681,15 +2657,7 @@ fn serial_true_command_runs_through_serial_worker_and_emits_summary() {
         blocking_size: None,
     };
     let (tx, rx) = mpsc::channel();
-    run_post_save_async(
-        cfg,
-        PathBuf::from("/tmp/unused.json"),
-        tx,
-        "post_save".into(),
-        None,
-        None,
-        None,
-    );
+    submit_post_save(cfg, "post_save", None, tx);
     // 等到 worker 处理完成(worker 在另一线程)
     let summary = rx
         .recv_timeout(Duration::from_secs(3))
@@ -2703,8 +2671,6 @@ fn serial_true_command_runs_through_serial_worker_and_emits_summary() {
 /// 串行路径:同一 command 字符串多次触发时,共享 worker → 总耗时 ≈ N × 单次.
 #[test]
 fn serial_commands_with_same_command_share_worker() {
-    use configen::io::run_post_save_async;
-    use std::path::PathBuf;
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
@@ -2732,15 +2698,7 @@ fn serial_commands_with_same_command_share_worker() {
     let (tx, rx) = mpsc::channel();
     let start = Instant::now();
     for _ in 0..N {
-        run_post_save_async(
-            cfg.clone(),
-            PathBuf::from("/tmp/unused.json"),
-            tx.clone(),
-            "post_save".into(),
-            None,
-            None,
-            None,
-        );
+        submit_post_save(cfg.clone(), "post_save", None, tx.clone());
     }
     for _ in 0..N {
         let _ = rx
@@ -2762,8 +2720,6 @@ fn serial_commands_with_same_command_share_worker() {
 /// 不同 command 字符串各自独立 worker:并发触发应并行,总耗时 ≈ 1 × 单次.
 #[test]
 fn serial_commands_with_different_command_run_in_parallel() {
-    use configen::io::run_post_save_async;
-    use std::path::PathBuf;
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
@@ -2791,15 +2747,7 @@ fn serial_commands_with_different_command_run_in_parallel() {
             blocking_color: None,
             blocking_size: None,
         };
-        run_post_save_async(
-            cfg,
-            PathBuf::from("/tmp/unused.json"),
-            tx.clone(),
-            "post_save".into(),
-            None,
-            None,
-            None,
-        );
+        submit_post_save(cfg, "post_save", None, tx.clone());
     }
     for _ in 0..N {
         let _ = rx
@@ -2822,8 +2770,6 @@ fn serial_commands_with_different_command_run_in_parallel() {
 /// 不允许本次重构把"并发"路径错误地串行化.
 #[test]
 fn serial_false_command_still_runs_concurrently_as_before() {
-    use configen::io::run_post_save_async;
-    use std::path::PathBuf;
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
@@ -2850,15 +2796,7 @@ fn serial_false_command_still_runs_concurrently_as_before() {
             blocking_color: None,
             blocking_size: None,
         };
-        run_post_save_async(
-            cfg,
-            PathBuf::from("/tmp/unused.json"),
-            tx.clone(),
-            "post_save".into(),
-            None,
-            None,
-            None,
-        );
+        submit_post_save(cfg, "post_save", None, tx.clone());
     }
     for _ in 0..N {
         let _ = rx
@@ -3494,4 +3432,46 @@ fn post_save_log_name_keeps_non_ascii_command_words() {
         "中文必须原样留在文件名里:{name}"
     );
     assert!(name.ends_with("_fail.log"), "{name}");
+}
+
+/// 保存**不能**偷偷放宽 output 文件的权限.
+///
+/// 原子写盘走 `tmp + rename`,tmp 是新文件(默认 0644),rename 后目标就换上了
+/// tmp 的权限 —— 用户把含 `secret` 字段的配置收紧成 0600,每保存一次被放宽一次,
+/// 而内容与界面都没有任何变化提示.
+#[cfg(unix)]
+#[test]
+fn saving_keeps_the_existing_output_file_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("secret.json");
+    fs::write(&path, r#"{"x":"old"}"#).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let schema =
+        parse_schema(r#"{"configs":[{"key":"x","label":"X","type":"string","default":"new"}]}"#);
+    let state = AppState::from_schema(&schema);
+    write_output(&path, &schema, &state, true, OutputFormat::Json).unwrap();
+
+    let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(
+        mode, 0o600,
+        "保存后权限被改成 {mode:o} —— 用户收紧过的权限被静默放宽了"
+    );
+}
+
+/// manifest 写盘同理.
+#[cfg(unix)]
+#[test]
+fn saving_keeps_the_existing_manifest_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("manifest.json");
+    fs::write(&path, "{}").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+
+    configen::io::save_manifest(&configen::schema::Manifest::empty(), &path).unwrap();
+
+    let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o640, "manifest 权限被改成 {mode:o}");
 }

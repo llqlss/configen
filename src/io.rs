@@ -11,9 +11,8 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result};
 
 use crate::schema::{
-    ActionContext, ActionPlan, ActionSpec, ConfigSchema, PostSaveConfig, ResolvedCommand,
-    SchemaLoadWarning, SchemaLoadWarningKind, ShellCommand, WhenEnv, default_schema,
-    parse_schema_with_warnings,
+    ActionPlan, ConfigSchema, ResolvedCommand, SchemaLoadWarning, SchemaLoadWarningKind,
+    ShellCommand, default_schema, parse_schema_with_warnings,
 };
 
 mod manifest;
@@ -25,10 +24,7 @@ pub use manifest::{
     load_manifest_with_warning, locate_legacy_schema, locate_legacy_schema_from,
     manifest_paths_from, save_manifest,
 };
-pub use output::{
-    OutputWriteError, read_output, render_output, render_output_json, write_output,
-    write_output_from_cfg,
-};
+pub use output::{OutputWriteError, read_output, render_output, render_output_json, write_output};
 
 /// 值得弹窗打断用户的 parse 期告警种类.
 ///
@@ -951,20 +947,26 @@ fn format_log_body(rec: &LogRecord, max_bytes: u64) -> String {
             .map(|c| c.to_string())
             .unwrap_or_else(|| "spawn_err".to_string())
     );
-    let _ = writeln!(head, "--- stderr ({}) ---", rec.stderr.len());
-    let _ = writeln!(head, "--- stdout ({}) ---", rec.stdout.len());
+    // 两段的标题**各自紧贴自己那段内容**,不并排放在头部:
+    // 并排时正文长这样 `--- stderr (8) ---\n--- stdout (8) ---\nERR-LINEOUT-LINE`,
+    // 读者按 `--- stderr` 找下一行只能拿到空行,两段内容也粘成一行.
+    // 这份文件唯一的用途是发给别人排查.
+    let stderr_head = format!("--- stderr ({}) ---\n", rec.stderr.len());
+    let stdout_head = format!("--- stdout ({}) ---\n", rec.stdout.len());
 
     let end_marker = "--- end ---\n";
     let mut s = head.clone();
+    s.push_str(&stderr_head);
     if rec.stderr.is_empty() {
         let _ = writeln!(s, "(empty)");
     } else {
-        let _ = write!(s, "{}", rec.stderr);
+        let _ = writeln!(s, "{}", rec.stderr.trim_end_matches('\n'));
     }
+    s.push_str(&stdout_head);
     if rec.stdout.is_empty() {
         let _ = writeln!(s, "(empty)");
     } else {
-        let _ = write!(s, "{}", rec.stdout);
+        let _ = writeln!(s, "{}", rec.stdout.trim_end_matches('\n'));
     }
     let _ = write!(s, "{end_marker}");
     if s.len() as u64 <= max_bytes {
@@ -972,11 +974,16 @@ fn format_log_body(rec: &LogRecord, max_bytes: u64) -> String {
     }
     // 超限:两个输出段各分一半预算(给头部与 end 标记留出位置),按字符边界切.
     let keep = max_bytes as usize;
-    let budget = keep.saturating_sub(head.len() + end_marker.len());
+    let budget =
+        keep.saturating_sub(head.len() + stderr_head.len() + stdout_head.len() + end_marker.len());
     let half = (budget / 2).max(1);
     let stderr = truncate_utf8(rec.stderr, half);
     let stdout = truncate_utf8(rec.stdout, half);
-    let body = format!("{head}{stderr}{stdout}{end_marker}");
+    let body = format!(
+        "{head}{stderr_head}{}\n{stdout_head}{}\n{end_marker}",
+        stderr.trim_end_matches('\n'),
+        stdout.trim_end_matches('\n')
+    );
     if body.len() as u64 <= max_bytes {
         return body;
     }
@@ -1076,44 +1083,6 @@ pub fn spawn_plan(plan: ActionPlan, tx: mpsc::Sender<PostSaveSummary>) {
             ));
         }
     }
-}
-
-/// 兼容壳:保持 0.5.x 的公开签名,内部转成 [`ActionPlan`] 后走 [`spawn_plan`]。
-///
-/// 新代码请直接用 [`spawn_plan`] —— 只有它能承载 `env` / `cwd` / `stdin` /
-/// `retry` / `when` / `parallel`(`PostSaveConfig` 里没有这些字段)。
-///
-/// `origin` / `action_label` / `success_text` / `success_background` 由调用方显式
-/// 覆盖:历史行为是 post_save 传 `None`,字段按钮传 label 与成功文案。
-///
-/// 注意:即使 `cfg` 未启用或命令为空,本函数**也会**回一条 `total = 0` 的 summary
-/// (走空计划)。UI 端只靠这条消息把 `post_save_task_pending` 拉回 false,
-/// 少回一条会让 `blocking = true` 的 session 永久锁死。
-pub fn run_post_save_async(
-    cfg: PostSaveConfig,
-    output_path: PathBuf,
-    tx: mpsc::Sender<PostSaveSummary>,
-    origin: String,
-    action_label: Option<String>,
-    success_text: Option<String>,
-    success_background: Option<String>,
-) {
-    let ctx = ActionContext::from_output_path(Some(&output_path));
-    let mut plan = match ActionSpec::from_post_save(&cfg) {
-        // 语言取值在这条路径上用不上:`success_text` 由调用方覆盖(见下面几行),
-        // 而 `plan` 里唯一随语言走的就是那个默认成功文案.
-        Some(spec) => spec.plan(
-            &ctx,
-            &WhenEnv::without_state(),
-            crate::i18n::Lang::default(),
-        ),
-        None => ActionPlan::empty(origin.clone()),
-    };
-    plan.origin = origin;
-    plan.label = action_label;
-    plan.success_text = success_text;
-    plan.success_background = success_background;
-    spawn_plan(plan, tx);
 }
 
 /// 把任意字符串安全截短到线程名最大长度 (15 字节, Rust std::thread::Builder 要求).
@@ -1442,29 +1411,46 @@ pub struct WriteResult {
     /// "spawn 写盘期间 schema 已被 reload",立即丢弃该 WriteResult —
     /// 这是修复"旧 schema state 在新 schema 期间回写磁盘 覆盖用户编辑"的核心机制.
     pub schema_epoch: u64,
+    /// spawn 时 `AppState::revision`.UI 端在成功分支里与当前版本比:不相等表示
+    /// "写盘这段时间用户又改过",这次落盘的只是旧值,不能把新的改动一并标成已保存.
+    pub state_revision: u64,
+}
+
+/// 一次后台写盘作业的全部输入.
+///
+/// 收进结构体而不是继续加参数:调用点(以及散在测试里的分支)已经排到 8 个位置参数,
+/// 其中两个 `u64` 紧邻 —— 谁把它们写反了都编得过,后果却是"写盘结果被当成另一份
+/// schema / 另一版 state 的".
+#[derive(Debug, Clone)]
+pub struct WriteJob {
+    pub path: PathBuf,
+    pub schema: ConfigSchema,
+    /// ROUND-4 PERF-3:`Arc<HashMap>`,clone 只加一次引用计数.
+    pub state_values: std::sync::Arc<std::collections::HashMap<String, serde_json::Value>>,
+    pub create_parents: bool,
+    pub format: crate::schema::OutputFormat,
+    /// H-IO-4:spawn 时的 schema 版本,回写到 [`WriteResult::schema_epoch`].
+    pub schema_epoch: u64,
+    /// spawn 时的 `AppState::revision`,回写到 [`WriteResult::state_revision`].
+    pub state_revision: u64,
 }
 
 /// 在后台线程跑一次 `write_output` + 读 mtime,通过 `tx` 把结果发回 UI 线程.
 ///
-/// - `schema` / `state_values` 都被 clone 后 move 进线程 — 调用方需要负责 clone 成本.
-///   状态对每个被写盘字段是一次 `serde_json::Value::clone`,O(总字节数).
-///   对典型 schema(< 100 字段)< 1ms;超大 schema 仍是同步 fs::write 的代替品,显著更好.
-/// - `tx` 关闭(UI 端 rx drop)时静默忽略,后台线程仍跑完,只丢结果.
-pub fn spawn_write_job(
-    path: PathBuf,
-    schema: ConfigSchema,
-    // ROUND-4 PERF-3:从 `HashMap<String, Value>` 改为 `Arc<HashMap<String, Value>>`,
-    //   与 AppState.values 类型一致,clone 仅一次原子引用计数.后台线程内
-    //   `AppState::from_values` 也接受 Arc,省去一次完整深拷贝.
-    state_values: std::sync::Arc<std::collections::HashMap<String, serde_json::Value>>,
-    create_parents: bool,
-    format: crate::schema::OutputFormat,
-    // H-IO-4:spawn 时的 schema 版本.回写到 [`WriteResult::schema_epoch`],
-    // 由 UI 端 `poll_write_results` 与当前 `SchemaSession::schema_epoch` 比对,
-    // 不一致则视为"spawn 写盘期间 schema 已被 reload",丢弃该 WriteResult.
-    schema_epoch: u64,
-    tx: mpsc::Sender<WriteResult>,
-) {
+/// `job` 里的 `schema` / `state_values` 被 move 进线程 — 调用方需要负责 clone 成本.
+/// 状态对每个被写盘字段是一次 `serde_json::Value::clone`,O(总字节数).
+/// 对典型 schema(< 100 字段)< 1ms;超大 schema 仍是同步 fs::write 的代替品,显著更好.
+/// `tx` 关闭(UI 端 rx drop)时静默忽略,后台线程仍跑完,只丢结果.
+pub fn spawn_write_job(job: WriteJob, tx: mpsc::Sender<WriteResult>) {
+    let WriteJob {
+        path,
+        schema,
+        state_values,
+        create_parents,
+        format,
+        schema_epoch,
+        state_revision,
+    } = job;
     // 名字进日志行的方括号 —— 后台写盘的日志与 UI 线程交错时靠它认领.
     thread::Builder::new()
         .name("configen-writer".to_string())
@@ -1498,6 +1484,7 @@ pub fn spawn_write_job(
                 path,
                 outcome,
                 schema_epoch,
+                state_revision,
             });
         })
         // spawn 结果本就被丢弃(改动前是裸 `thread::spawn`,同样是失败即丢).
@@ -1561,12 +1548,15 @@ mod write_job_tests {
         let values = std::sync::Arc::new(values);
         let (tx, rx) = mpsc::channel();
         spawn_write_job(
-            path.clone(),
-            schema,
-            values,
-            true,
-            OutputFormat::Json,
-            0,
+            WriteJob {
+                path: path.clone(),
+                schema,
+                state_values: values,
+                create_parents: true,
+                format: OutputFormat::Json,
+                schema_epoch: 0,
+                state_revision: 0,
+            },
             tx,
         );
         let result = rx
@@ -1630,6 +1620,7 @@ mod write_job_tests {
                 path: PathBuf::from("/tmp/never_written.json"),
                 outcome,
                 schema_epoch: 0,
+                state_revision: 0,
             });
         });
         let result = rx
@@ -1672,12 +1663,15 @@ mod write_job_tests {
         let values = std::sync::Arc::new(values);
         let (tx, rx) = mpsc::channel();
         spawn_write_job(
-            path.clone(),
-            schema,
-            values,
-            true,
-            OutputFormat::Json,
-            0,
+            WriteJob {
+                path: path.clone(),
+                schema,
+                state_values: values,
+                create_parents: true,
+                format: OutputFormat::Json,
+                schema_epoch: 0,
+                state_revision: 0,
+            },
             tx,
         );
         let result = rx

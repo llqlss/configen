@@ -156,10 +156,21 @@ impl ConfigApp {
         self.open_tabs.shift_remove(id);
         if let Some(s) = self.sessions.shift_remove(id) {
             // unwatch 注册过的路径,避免后台线程持续往已死 session 发事件.
-            if let SchemaSource::File(p) = &s.source {
+            //
+            // 摘之前先问一句:两份 schema 写同一个 output 是合法的(那是它们各自的
+            // 配置文件),而 watcher 注册表按路径记 —— 不看别人就会把另一份 session
+            // 的监听一起摘掉,它从此只剩 5s 兜底轮询.
+            if let SchemaSource::File(p) = &s.source
+                && !self
+                    .sessions
+                    .values()
+                    .any(|o| matches!(&o.source, SchemaSource::File(q) if q == p))
+            {
                 self.watcher.unwatch(p);
             }
-            if let Some(p) = &s.output_path {
+            if let Some(p) = &s.output_path
+                && !self.other_session_watches_output(id, p)
+            {
                 self.watcher.unwatch(p);
             }
         }

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::schema::{ConfigSchema, OutputConfig, OutputFormat};
+use crate::schema::{ConfigSchema, OutputFormat};
 use crate::state::AppState;
 
 use super::toml_output::{render_output_toml, write_output_toml};
@@ -30,15 +30,6 @@ pub fn write_output(
         OutputFormat::Json => write_output_json(path, schema, state),
         OutputFormat::Toml => write_output_toml(path, schema, state),
     }
-}
-
-/// 辅助:从 OutputConfig 直接调 write_output(`cfg.format` 决定 JSON / TOML).
-pub fn write_output_from_cfg(
-    cfg: &OutputConfig,
-    schema: &ConfigSchema,
-    state: &AppState,
-) -> Result<(), OutputWriteError> {
-    write_output(&cfg.path, schema, state, cfg.create_parents, cfg.format)
 }
 
 /// 把当前 state 渲染成 output JSON 文本(不写盘).
@@ -327,6 +318,13 @@ pub(super) fn write_atomic(path: &Path, body: &[u8]) -> Result<(), OutputWriteEr
     };
     let result: Result<(), OutputWriteError> = (|| {
         fs::write(&tmp, body).map_err(io_err)?;
+        // 目标文件已存在时**沿用它的权限**,而不是让 rename 换上 tmp 的默认 0644.
+        // 配置文件里常有 `secret` 字段,用户把它手动收紧成 0600 之后,每保存一次
+        // 就被静默放宽一次 —— 这条修复不改变内容,只保住用户已经表达过的意图.
+        // 读不到旧权限(首次创建 / 平台不支持)就什么都不做,走系统默认.
+        if let Ok(meta) = fs::metadata(path) {
+            let _ = fs::set_permissions(&tmp, meta.permissions());
+        }
         super::fsync_quietly(&tmp);
         fs::rename(&tmp, path).map_err(io_err)?;
         // rename 后 fsync 父目录,确保新文件名 entry 也持久化.

@@ -3,7 +3,7 @@ use std::fs;
 use std::time::SystemTime;
 
 use configen::i18n::Lang;
-use configen::io::{load_manifest_from, manifest_paths_from, save_manifest, write_output_from_cfg};
+use configen::io::{load_manifest_from, manifest_paths_from, save_manifest, write_output};
 use configen::schema::{
     ConfigSchema, MANIFEST_VERSION, Manifest, ManifestEntry, default_schema, parse_schema,
 };
@@ -58,31 +58,21 @@ fn multiple_schemas_produce_independent_outputs() {
     let mut state_b = AppState::from_schema(&schema_b);
     state_b.set("theme", serde_json::json!("light"));
 
-    write_output_from_cfg(
-        &configen::schema::OutputConfig {
-            path: out_a.clone(),
-            create_parents: true,
-            reload_policy: configen::schema::ReloadPolicy::None,
-            save_mode: configen::schema::SaveMode::Auto,
-            auto_save_interval_ms: None,
-            format: configen::schema::OutputFormat::Json,
-        },
+    write_output(
+        &out_a,
         &schema_a,
         &state_a,
+        true,
+        configen::schema::OutputFormat::Json,
     )
     .unwrap();
 
-    write_output_from_cfg(
-        &configen::schema::OutputConfig {
-            path: out_b.clone(),
-            create_parents: true,
-            reload_policy: configen::schema::ReloadPolicy::None,
-            save_mode: configen::schema::SaveMode::Auto,
-            auto_save_interval_ms: None,
-            format: configen::schema::OutputFormat::Json,
-        },
+    write_output(
+        &out_b,
         &schema_b,
         &state_b,
+        true,
+        configen::schema::OutputFormat::Json,
     )
     .unwrap();
 
@@ -972,6 +962,134 @@ configs = []
         raw.contains("good.toml"),
         "落盘 manifest 应含新 schema 路径, 实际: {raw}"
     );
+}
+
+/// 同一份 schema 添加两次只能有一条 manifest 条目.
+///
+/// 两条条目的 id 不同(`derive_id` 撞了就加后缀),但指向**同一个** output 文件:
+/// 两个 session 各写各的,谁最后保存谁赢,而另一边的界面只信自己的内存 ——
+/// 用户在 A 里改的字在 B 里看不到,下一次在 B 保存就静默没了.
+#[test]
+fn add_schema_path_twice_keeps_one_entry() {
+    use configen::app::ConfigApp;
+
+    let mut app = ConfigApp::new_for_test();
+    app.legacy_mode = false;
+    app.manifest = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![],
+        lock_edits: false,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
+        font: None,
+
+        log: None,
+        ui: None,
+    };
+
+    let dir = tempdir().unwrap();
+    let manifest_path = dir.path().join("manifest.json");
+    app.manifest_loaded_path = Some(manifest_path.clone());
+    let schema = dir.path().join("dup.toml");
+    fs::write(
+        &schema,
+        br#"title = "Dup"
+configs = []
+"#,
+    )
+    .unwrap();
+
+    app.add_schema_path(schema.clone());
+    let first_id = app.manifest.schemas[0].id.clone();
+    app.add_schema_path(schema);
+
+    assert_eq!(
+        app.manifest.schemas.len(),
+        1,
+        "同一路径不该出现两条条目, 实际: {:?}",
+        app.manifest.schemas
+    );
+    assert_eq!(
+        app.active.as_deref(),
+        Some(first_id.as_str()),
+        "重复添加应切回已有的 tab"
+    );
+    let raw = fs::read_to_string(&manifest_path).unwrap();
+    assert_eq!(
+        raw.matches("dup.toml").count(),
+        1,
+        "落盘 manifest 只应有一条该路径, 实际: {raw}"
+    );
+}
+
+/// 查重比的是**解析后**的路径,不是条目里的字面值.
+///
+/// 两种写法都会绕过朴素的 `entry.path == abs` 比较,而它们指的是同一个文件:
+/// - manifest 里常见 `./schema.toml`(相对 manifest 所在目录);
+/// - macOS 上 `/tmp/x` 与 `/private/tmp/x` 是同一份(`/tmp` 是符号链接).
+///
+/// 命中的话就会走到「两个 session 抢一个 output」那条老路.
+#[test]
+fn add_schema_path_dedupes_relative_and_symlinked_entries() {
+    use configen::app::ConfigApp;
+
+    let dir = tempdir().unwrap();
+    let manifest_path = dir.path().join("manifest.json");
+    let schema = dir.path().join("dup.toml");
+    fs::write(
+        &schema,
+        br#"title = "Dup"
+configs = []
+"#,
+    )
+    .unwrap();
+
+    let app_with = |entry_path: &std::path::Path| {
+        let mut app = ConfigApp::new_for_test();
+        app.legacy_mode = false;
+        app.manifest = Manifest {
+            version: MANIFEST_VERSION,
+            schemas: vec![ManifestEntry {
+                id: "a".into(),
+                name: "dup".into(),
+                path: entry_path.to_path_buf(),
+            }],
+            lock_edits: false,
+            title: None,
+            theme: None,
+            repaint_interval_ms: None,
+            font: None,
+
+            log: None,
+            ui: None,
+        };
+        app.manifest_loaded_path = Some(manifest_path.clone());
+        app
+    };
+
+    // 1. 条目写的是相对路径.
+    let mut app = app_with(std::path::Path::new("./dup.toml"));
+    app.add_schema_path(schema.clone());
+    assert_eq!(
+        app.manifest.schemas.len(),
+        1,
+        "相对路径条目应被认成同一个 schema, 实际: {:?}",
+        app.manifest.schemas
+    );
+
+    // 2. 条目写的是未解析符号链接的路径(`/var/...` vs `/private/var/...`).
+    let uncanonical = std::path::PathBuf::from(format!("/private{}", schema.display()));
+    if uncanonical.exists() {
+        let mut app = app_with(&schema);
+        app.add_schema_path(uncanonical);
+        assert_eq!(
+            app.manifest.schemas.len(),
+            1,
+            "symlink 两种写法应被认成同一个 schema, 实际: {:?}",
+            app.manifest.schemas
+        );
+    }
 }
 
 #[test]

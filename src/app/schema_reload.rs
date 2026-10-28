@@ -3,9 +3,7 @@ use std::time::Instant;
 
 use super::notifications;
 use super::repaint;
-use super::{
-    ConfigApp, ReloadPolicy, SchemaReloadResult, SchemaSource, ToastKind, WatchTarget, WatcherEvent,
-};
+use super::{ConfigApp, ReloadPolicy, SchemaReloadResult, SchemaSource, ToastKind, WatcherEvent};
 use crate::i18n::{t, t_fmt};
 
 impl ConfigApp {
@@ -26,35 +24,22 @@ impl ConfigApp {
                 .cloned();
             self.queue_window_config_change(&target_window);
         }
-        // 2. output.path 变更:如有,unwatch 旧路径 + watch 新路径(若 policy 仍为 OnChange).
-        let old_output = self
-            .sessions
-            .get(id)
-            .and_then(|s| s.output_path.clone())
-            .unwrap_or_default();
-        let new_output = self
-            .sessions
-            .get(id)
-            .and_then(|s| {
-                s.schema
-                    .output
-                    .as_ref()
-                    .map(|o| crate::schema::expand_tilde(&o.path))
-            })
-            .unwrap_or_default();
-        if old_output != new_output {
-            if !old_output.as_os_str().is_empty() {
-                self.watcher.unwatch(&old_output);
-            }
-            if !new_output.as_os_str().is_empty()
-                && let Some(s) = self.sessions.get(id)
-                && matches!(
-                    s.schema.output.as_ref().map(|o| o.reload_policy),
-                    Some(ReloadPolicy::OnChange)
-                )
-            {
-                let _ = self.watcher.watch(&new_output, WatchTarget::Output);
-            }
+        // 2. output 监听一律交给 `register_session_watchers`.
+        //
+        // 它比的是"上次实际装的那个路径"与"现在该装的",而不是"重载前 / 重载后" ——
+        // 后者在重载里已经写成同一个值了,那样比只会永远相等(见
+        // `SchemaSession::watched_output` 的文档).
+        self.register_session_watchers(id);
+        // 2b. 挂起的「外部改了 output」排队项,如果记的是**旧**路径就作废.
+        //
+        // 重载把 output 指到别处之后,那个路径已经不是本 session 的落点了:留着它,
+        // 用户在状态栏点「从磁盘重载」会读到旧文件的值,还顺手清掉 dirty ——
+        // 本地编辑就这么没了,而它连正确的目标文件都不是.
+        if let Some(s) = self.sessions.get(id)
+            && let Some(pending) = self.pending_external_changes.get(id)
+            && Some(pending.as_path()) != s.output_path.as_deref()
+        {
+            self.pending_external_changes.remove(id);
         }
         // 3. 顺手修复:schema 自动 reload 后重算 dark_theme(老主题标记不再生效).
         if self.active.as_deref() == Some(id)
@@ -209,6 +194,10 @@ impl ConfigApp {
                         .unwrap_or(false);
                     if let Some(s) = self.sessions.get_mut(&result.id) {
                         s.schema = new_schema;
+                        // output.path 跟着换代.漏了这一步,自动重载(外部编辑器改了
+                        // schema 的 output.path)之后:界面写着新路径、写盘还落旧文件,
+                        // 而 `handle_schema_reload` 去监听新路径 —— 一个永远不会动的位置.
+                        s.sync_output_path_from_schema();
                         // 与 `schema` 同时换代 —— 分成两步写会让界面有整整一帧
                         // 用新 schema 配旧报告(指示器上的数字说的是上一份文件).
                         s.lint = result.lint;

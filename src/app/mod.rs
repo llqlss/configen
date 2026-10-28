@@ -43,7 +43,6 @@ pub const MTIME_EQUAL_GRACE: Duration = Duration::from_secs(30);
 /// 避免硬编码两份白名单导致漂移(`pub(crate)` 在 integration test 里不可见).
 pub const SCHEMA_FILE_EXTS: &[&str] = &["json", "toml"];
 
-/// 状态栏右侧"错误历史"小红点保留的最大错误条数
 /// 实时保存默认最小间隔:避免 DragValue 拖动时每帧 IO.
 /// 实际间隔由 schema.output.auto_save_interval_ms 决定;缺省走 DEFAULT_AUTO_SAVE_INTERVAL_MS.
 fn default_write_debounce() -> Duration {
@@ -58,6 +57,13 @@ pub struct SchemaSession {
     pub source: SchemaSource,
     /// 当前输出文件路径(启动时从 schema 读,可被 "open" 按钮改)
     pub output_path: Option<PathBuf>,
+    /// 上一次为这个 session 装上监听的那个 output 路径.
+    ///
+    /// 与 [`Self::output_path`] 分开是**必须**的:重载 schema 时两者会一起变成新值,
+    /// 之后再比对"现在的 output_path 与刚才的"永远是同一个 —— 旧路径的监听就摘不掉,
+    /// 新路径也装不上(`handle_schema_reload` 曾因此变成一段空转).
+    /// 这里记的是"watcher 里实际有的那个",重载后由它决定该摘谁.
+    pub watched_output: Option<PathBuf>,
     /// 自动保存模式下:是否有未写盘的修改(trigger debounce flush)
     /// 手动保存模式下:忽略此字段
     pub dirty: bool,
@@ -123,6 +129,12 @@ pub struct SchemaSession {
     pub write_in_progress: bool,
     /// auto-save 后台写盘线程 → UI 线程的结果通道.None 表示无在飞任务.
     pub write_rx: Option<std::sync::mpsc::Receiver<crate::io::WriteResult>>,
+    /// 这一次后台写盘是什么时候开始的.
+    ///
+    /// 自己写盘产生的事件要靠时间窗与"外部修改"区分,而窗口量的必须是**这次写盘**
+    /// 持续了多久,不是"距上一次写盘多久" —— 后者在用户停手一分钟后敲第一个字时
+    /// 已经超过任何合理窗口,于是自己刚写的文件会被当成外部改动.
+    pub write_started_at: Instant,
     /// schema 5s mtime 兜底重载在飞标记.为 true 时不再 spawn 新 reload,
     /// 避免在同一个 mtime 变化点重复读盘 + parse.
     pub schema_reload_in_progress: bool,
@@ -262,9 +274,7 @@ pub struct ConfigApp {
     /// theme 是否已应用过 ctx(启动后 apply 一次;schema reload 时重置 → 再 apply 一次)
     pub theme_applied: bool,
     /// 上次实际绘制一帧的时间(Instant).
-    /// 用于 [`crate::app::repaint::compute_next_repaint`] 计算"距离下次固定重绘还剩多久"
-    /// (纯函数 [`crate::app::repaint::compute_repaint_strategy`] 是单测入口,
-    /// 接受同样的 elapsed 参数,不直接读 app 字段).
+    /// 用于 [`crate::app::repaint::compute_next_repaint`] 计算"距离下次固定重绘还剩多久".
     pub last_repaint_at: Instant,
     /// mtime 轮询节流:跨 session 共享一次 stat 频率.
     pub last_global_schema_check: Instant,
