@@ -30,6 +30,17 @@ impl ConfigApp {
         // 后者在重载里已经写成同一个值了,那样比只会永远相等(见
         // `SchemaSession::watched_output` 的文档).
         self.register_session_watchers(id);
+        // 2b. 挂起的「外部改了 output」排队项,如果记的是**旧**路径就作废.
+        //
+        // 重载把 output 指到别处之后,那个路径已经不是本 session 的落点了:留着它,
+        // 用户在状态栏点「从磁盘重载」会读到旧文件的值,还顺手清掉 dirty ——
+        // 本地编辑就这么没了,而它连正确的目标文件都不是.
+        if let Some(s) = self.sessions.get(id)
+            && let Some(pending) = self.pending_external_changes.get(id)
+            && Some(pending.as_path()) != s.output_path.as_deref()
+        {
+            self.pending_external_changes.remove(id);
+        }
         // 3. 顺手修复:schema 自动 reload 后重算 dark_theme(老主题标记不再生效).
         if self.active.as_deref() == Some(id)
             && let Some(s) = self.sessions.get(id)

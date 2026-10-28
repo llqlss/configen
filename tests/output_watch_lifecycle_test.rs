@@ -89,6 +89,63 @@ fn reloading_a_schema_moves_the_output_path_with_it() {
     assert!(!app.watcher.is_watching(&old_out), "旧路径该摘掉监听");
 }
 
+/// 重载把 output 指到别处后,挂在**旧**路径上的「外部改动」排队项要作废.
+///
+/// 留着它的后果:状态栏那个「从磁盘重载」按钮还在,点下去读的是旧文件的值,还把
+/// `dirty` 清掉 —— 用户本地的编辑就这么没了,而它连正确的目标文件都不是.
+#[test]
+fn a_pending_external_change_on_the_old_output_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let schema_path = dir.path().join("schema.json");
+    let old_out = dir.path().join("old.json");
+    let new_out = dir.path().join("new.json");
+    write_schema(&schema_path, &old_out);
+    std::fs::write(&old_out, r#"{"x":true}"#).unwrap();
+
+    let mut app = app_for(&schema_path);
+    // 本地有未落盘的编辑,同时旧 output 被外部改了 → 排队(不覆盖本地).
+    {
+        let s = app.sessions.get_mut("s").unwrap();
+        let mut stack = configen::state::UndoStack::new();
+        s.state
+            .set_with_undo(&mut stack, "x", serde_json::json!(false));
+        s.mark_dirty();
+        s.last_write = std::time::Instant::now() - Duration::from_secs(60);
+    }
+    std::fs::write(&old_out, r#"{"x":false}"#).unwrap();
+    app.process_watcher_event(&configen::watcher::WatcherEvent::OutputChanged(
+        old_out.clone(),
+    ));
+    assert!(
+        app.pending_external_changes.contains_key("s"),
+        "前置:脏 session 遇到外部改动应先排队"
+    );
+
+    write_schema(&schema_path, &new_out);
+    app.sessions
+        .get_mut("s")
+        .unwrap()
+        .reload_schema_from_disk(Lang::Zh)
+        .expect("重载应成功");
+    app.handle_schema_reload("s");
+
+    assert!(
+        !app.pending_external_changes.contains_key("s"),
+        "排队项记的是旧路径,重载后已经无效,不该继续挂着"
+    );
+    assert!(
+        !app.accept_external_output_for("s"),
+        "旧路径的排队项不该还能被接受"
+    );
+    let s = app.sessions.get("s").unwrap();
+    assert_eq!(
+        s.state.get("x"),
+        Some(&serde_json::json!(false)),
+        "本地编辑不能被旧文件的磁盘值顶掉"
+    );
+    assert!(s.has_unsaved_changes(), "改动作废了,但『未保存』的事实还在");
+}
+
 /// 用户没点重载、只是外部改了 schema 的 `output.path`(watch 事件 / 5s 兜底触发的那条路):
 /// 写盘目标与监听同样要跟过去.
 ///
