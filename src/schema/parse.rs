@@ -201,7 +201,9 @@ pub fn parse_schema_with_warnings(
             ReloadPolicy::NAMES.join(" / ")
         );
     }
-    schema.window = Some(validate_window(schema.window));
+    // `window` 没写就保持 `None` —— 那表示"窗口几何不归 schema 管",启动时沿用
+    // 上次会话的尺寸与位置.归一化成 `Some(DEFAULT_WINDOW)` 会把这条信息抹掉.
+    schema.window = schema.window.map(|w| validate_window(Some(w)));
     schema.output = validate_output(schema.output);
     let mut output_format_warning = schema.output.as_ref().and_then(output_format_path_warning);
     schema.post_save = validate_post_save(schema.post_save);

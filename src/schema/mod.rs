@@ -960,6 +960,13 @@ pub struct ConfigSchema {
     /// 应用标题(heading + 窗口标题);缺省时使用 DEFAULT_TITLE
     #[serde(default)]
     pub title: Option<String>,
+    /// 窗口几何.**文件里没写这一整段时保持 `None`** —— 那不是"用默认尺寸",而是
+    /// "这一项不由 schema 管",启动时沿用上次会话的窗口几何(见
+    /// `remember_ui_state`)。写了这段(哪怕只写一个 `resizable`)就整段归 schema.
+    ///
+    /// 解析阶段**不要**把它归一化成 `Some(DEFAULT_WINDOW)`:那会把"没写"抹成
+    /// "写了默认值",上面那条优先级就再也分不出来了.需要尺寸的消费方自己
+    /// `validate_window(None)` 拿默认值.
     #[serde(default)]
     pub window: Option<WindowConfig>,
     #[serde(default)]
@@ -1623,7 +1630,8 @@ pub fn default_schema() -> ConfigSchema {
         };
 
     // 内置配置与文件配置复用同一组归一化规则,保证路径展开和边界处理一致.
-    schema.window = Some(validate_window(schema.window));
+    // `window` 例外:没写就保持 `None`(= 交给上次会话的几何),见字段文档.
+    schema.window = schema.window.map(|w| validate_window(Some(w)));
     schema.output = validate_output(schema.output);
     schema.post_save = validate_post_save(schema.post_save);
     schema.repaint_interval_ms = validate_repaint_interval(schema.repaint_interval_ms);

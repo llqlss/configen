@@ -135,6 +135,76 @@ impl ConfigApp {
             .push(egui::ViewportCommand::OuterPosition(pos));
     }
 
+    /// 每帧记下窗口当前几何(逻辑点),退出时由 `App::save` 写进存档.
+    ///
+    /// 读的是 egui 上报的视口矩形,不是我们发过的命令 —— 用户手动拖过之后命令早
+    /// 就过期了,只有这一份是"真实窗口".
+    ///
+    /// **不该记的时候有两种**:窗口还没上过屏(`outer_rect` 是 `None`,首帧就可能
+    /// 这样),以及用户把窗口缩成了 Dock 图标(`minimized`).记下缩略尺寸再恢复,
+    /// 下次启动就是一个 90×120 的小窗口 —— 比不记更糟.
+    pub(super) fn capture_window_geometry(&mut self, ctx: &egui::Context) {
+        let (inner, outer, minimized) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.inner_rect, v.outer_rect, v.minimized)
+        });
+        let (Some(inner), Some(outer)) = (inner, outer) else {
+            return;
+        };
+        if minimized.unwrap_or(false) {
+            return;
+        }
+        let size = inner.size();
+        self.last_window_geometry = Some(super::window_geometry::WindowGeometry {
+            inner_size: (size.x, size.y),
+            position: (outer.min.x, outer.min.y),
+        });
+    }
+
+    /// 首帧把存档里的窗口几何收进显示器范围后发出去,然后清空.
+    ///
+    /// 只在 schema **没写 `window` 段**时执行:写了就整段归 schema,启动期已经由
+    /// `main.rs` 的 `NativeOptions` 定好,这里再发一遍只会把它盖掉.
+    pub(super) fn apply_pending_window_geometry(&mut self, frame: &eframe::Frame) {
+        let Some(geo) = self.pending_window_geometry.take() else {
+            return;
+        };
+        let schema_owns_window = self
+            .active_or_legacy_session()
+            .is_some_and(|s| s.schema.window.is_some());
+        if schema_owns_window {
+            return;
+        }
+        // 显示器信息拿不到(离屏测试 / 异常环境)时按"不判断"处理,原样恢复.
+        // 每块屏用自己的缩放比换算 —— 副屏与主屏 DPI 不同时,套用窗口自己那个
+        // 会把那块屏的矩形算错,进而误判"窗口在屏幕外".
+        let monitors: Vec<egui::Rect> = frame
+            .winit_window()
+            .map(|w| {
+                w.available_monitors()
+                    .map(|m| {
+                        let scale = m.scale_factor();
+                        let pos = m.position().to_logical::<f32>(scale);
+                        let size = m.size().to_logical::<f32>(scale);
+                        egui::Rect::from_min_size(
+                            egui::pos2(pos.x, pos.y),
+                            egui::vec2(size.width, size.height),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let Some((size, pos)) = super::window_geometry::fit_into_monitors(geo, &monitors) else {
+            return;
+        };
+        self.pending_viewport_cmds
+            .push(egui::ViewportCommand::InnerSize(size));
+        if let Some(pos) = pos {
+            self.pending_viewport_cmds
+                .push(egui::ViewportCommand::OuterPosition(pos));
+        }
+    }
+
     /// 运行时 API:设置窗口最小尺寸(像素).立刻发 MinInnerSize 命令,下次 ui() 帧消费.
     pub fn set_window_min_size(&mut self, w: f32, h: f32) {
         if w.is_finite() && h.is_finite() && w >= 0.0 && h >= 0.0 {

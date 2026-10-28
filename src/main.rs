@@ -149,6 +149,7 @@ fn main() -> eframe::Result<()> {
         Box::new(|cc| {
             let mut app = app;
             app.restore_lang(cc.storage);
+            app.restore_window_geometry(cc.storage);
             Ok(Box::new(app))
         }),
     )

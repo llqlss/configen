@@ -377,6 +377,13 @@ pub struct ConfigApp {
     /// 用于在切换 schema 时调整窗口大小,因为发命令需要 `egui::Context`,
     /// 但 `ConfigApp::activate()` 等方法只在 ui 上下文外被调用.
     pub pending_viewport_cmds: Vec<egui::ViewportCommand>,
+    /// 存档里读回来的窗口几何,等首帧用显示器信息夹一遍再发出去.
+    ///
+    /// 只在 schema 没写 `window` 段时有值 —— 写了就整段归 schema.见
+    /// [`window_geometry`] 模块文档.
+    pub pending_window_geometry: Option<window_geometry::WindowGeometry>,
+    /// 本帧看到的窗口几何(逻辑点),每次 `ui()` 覆盖,退出时写进存档.
+    pub last_window_geometry: Option<window_geometry::WindowGeometry>,
     /// 启动阶段各阶段耗时统计.普通用户不需要关心,主要用于性能回归对比.
     pub startup_timings: StartupTimings,
     /// [`WatcherHub`]:所有 FS 事件的唯一入口.持有一个 [`crate::watcher::WatcherHub`],
@@ -668,6 +675,7 @@ pub mod test_frame;
 mod test_support;
 mod viewport;
 mod watcher_dispatch;
+pub mod window_geometry;
 
 #[cfg(test)]
 mod tests {

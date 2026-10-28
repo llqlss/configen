@@ -88,7 +88,8 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | `src/app/manifest_ops.rs` | manifest 增删(侧边栏 `+` / 右键移除) |
 | `src/app/preview.rs` | 「生成结果预览」窗口 |
 | `src/app/inspector.rs` | 开发者检查器窗口(egui 的 `style_ui` / `inspection_ui` / `Style::debug` 叠加;仅 debug 构建) |
-| `src/app/viewport.rs` | 运行时窗口 API(最小尺寸 / 缩放 / 置顶 / 位置) |
+| `src/app/viewport.rs` | 运行时窗口 API(最小尺寸 / 缩放 / 置顶 / 位置),外加每帧记录窗口几何 / 首帧把存档里的几何发出去 |
+| `src/app/window_geometry.rs` | 窗口几何的存档结构与"收进显示器范围"的纯函数(schema 没写 `window` 段时才用) |
 | `src/app/keyboard.rs` | 快捷键分发(含 `Cmd/Ctrl+W`:关当前 tab,没有别的 tab 时退出) |
 | `src/app/menu.rs` | 顶部菜单 |
 | `src/app/modals.rs` | 帮助窗口 + 各决策弹窗(告警 / 确认框,`egui::Modal`) |

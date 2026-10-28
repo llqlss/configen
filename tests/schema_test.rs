@@ -26,7 +26,11 @@ fn parse_minimal_schema() {
     let s = parse_schema(raw);
     assert_eq!(s.configs.len(), 1);
     assert_eq!(s.configs[0].key, "a");
-    assert_eq!(s.window, Some(DEFAULT_WINDOW));
+    assert_eq!(
+        s.window, None,
+        "没写 window 段 → 保持 None(窗口几何交给上次会话);`validate_window(None)` \
+         才是缺省尺寸的来源"
+    );
 }
 
 #[test]
@@ -843,7 +847,11 @@ fn validation_error_display_messages_are_informative() {
 fn empty_schema_is_legal() {
     let s = parse_schema(r#"{}"#);
     assert!(s.configs.is_empty());
-    assert!(s.window.is_some()); // window 缺省回退
+    // 没写 `window` 段 → 保持 None:那表示"窗口几何不归 schema 管",启动时沿用
+    // 上次会话的尺寸与位置.注意 Default 那个内置 schema 仍然写了,见
+    // `default_schema_is_valid`.
+    assert!(s.window.is_none());
+    assert_eq!(validate_window(s.window), DEFAULT_WINDOW, "缺省尺寸照旧");
     assert!(s.title.is_none());
     assert!(s.output.is_none());
 }
