@@ -1442,29 +1442,46 @@ pub struct WriteResult {
     /// "spawn 写盘期间 schema 已被 reload",立即丢弃该 WriteResult —
     /// 这是修复"旧 schema state 在新 schema 期间回写磁盘 覆盖用户编辑"的核心机制.
     pub schema_epoch: u64,
+    /// spawn 时 `AppState::revision`.UI 端在成功分支里与当前版本比:不相等表示
+    /// "写盘这段时间用户又改过",这次落盘的只是旧值,不能把新的改动一并标成已保存.
+    pub state_revision: u64,
+}
+
+/// 一次后台写盘作业的全部输入.
+///
+/// 收进结构体而不是继续加参数:调用点(以及散在测试里的分支)已经排到 8 个位置参数,
+/// 其中两个 `u64` 紧邻 —— 谁把它们写反了都编得过,后果却是"写盘结果被当成另一份
+/// schema / 另一版 state 的".
+#[derive(Debug, Clone)]
+pub struct WriteJob {
+    pub path: PathBuf,
+    pub schema: ConfigSchema,
+    /// ROUND-4 PERF-3:`Arc<HashMap>`,clone 只加一次引用计数.
+    pub state_values: std::sync::Arc<std::collections::HashMap<String, serde_json::Value>>,
+    pub create_parents: bool,
+    pub format: crate::schema::OutputFormat,
+    /// H-IO-4:spawn 时的 schema 版本,回写到 [`WriteResult::schema_epoch`].
+    pub schema_epoch: u64,
+    /// spawn 时的 `AppState::revision`,回写到 [`WriteResult::state_revision`].
+    pub state_revision: u64,
 }
 
 /// 在后台线程跑一次 `write_output` + 读 mtime,通过 `tx` 把结果发回 UI 线程.
 ///
-/// - `schema` / `state_values` 都被 clone 后 move 进线程 — 调用方需要负责 clone 成本.
-///   状态对每个被写盘字段是一次 `serde_json::Value::clone`,O(总字节数).
-///   对典型 schema(< 100 字段)< 1ms;超大 schema 仍是同步 fs::write 的代替品,显著更好.
-/// - `tx` 关闭(UI 端 rx drop)时静默忽略,后台线程仍跑完,只丢结果.
-pub fn spawn_write_job(
-    path: PathBuf,
-    schema: ConfigSchema,
-    // ROUND-4 PERF-3:从 `HashMap<String, Value>` 改为 `Arc<HashMap<String, Value>>`,
-    //   与 AppState.values 类型一致,clone 仅一次原子引用计数.后台线程内
-    //   `AppState::from_values` 也接受 Arc,省去一次完整深拷贝.
-    state_values: std::sync::Arc<std::collections::HashMap<String, serde_json::Value>>,
-    create_parents: bool,
-    format: crate::schema::OutputFormat,
-    // H-IO-4:spawn 时的 schema 版本.回写到 [`WriteResult::schema_epoch`],
-    // 由 UI 端 `poll_write_results` 与当前 `SchemaSession::schema_epoch` 比对,
-    // 不一致则视为"spawn 写盘期间 schema 已被 reload",丢弃该 WriteResult.
-    schema_epoch: u64,
-    tx: mpsc::Sender<WriteResult>,
-) {
+/// `job` 里的 `schema` / `state_values` 被 move 进线程 — 调用方需要负责 clone 成本.
+/// 状态对每个被写盘字段是一次 `serde_json::Value::clone`,O(总字节数).
+/// 对典型 schema(< 100 字段)< 1ms;超大 schema 仍是同步 fs::write 的代替品,显著更好.
+/// `tx` 关闭(UI 端 rx drop)时静默忽略,后台线程仍跑完,只丢结果.
+pub fn spawn_write_job(job: WriteJob, tx: mpsc::Sender<WriteResult>) {
+    let WriteJob {
+        path,
+        schema,
+        state_values,
+        create_parents,
+        format,
+        schema_epoch,
+        state_revision,
+    } = job;
     // 名字进日志行的方括号 —— 后台写盘的日志与 UI 线程交错时靠它认领.
     thread::Builder::new()
         .name("configen-writer".to_string())
@@ -1498,6 +1515,7 @@ pub fn spawn_write_job(
                 path,
                 outcome,
                 schema_epoch,
+                state_revision,
             });
         })
         // spawn 结果本就被丢弃(改动前是裸 `thread::spawn`,同样是失败即丢).
@@ -1561,12 +1579,15 @@ mod write_job_tests {
         let values = std::sync::Arc::new(values);
         let (tx, rx) = mpsc::channel();
         spawn_write_job(
-            path.clone(),
-            schema,
-            values,
-            true,
-            OutputFormat::Json,
-            0,
+            WriteJob {
+                path: path.clone(),
+                schema,
+                state_values: values,
+                create_parents: true,
+                format: OutputFormat::Json,
+                schema_epoch: 0,
+                state_revision: 0,
+            },
             tx,
         );
         let result = rx
@@ -1630,6 +1651,7 @@ mod write_job_tests {
                 path: PathBuf::from("/tmp/never_written.json"),
                 outcome,
                 schema_epoch: 0,
+                state_revision: 0,
             });
         });
         let result = rx
@@ -1672,12 +1694,15 @@ mod write_job_tests {
         let values = std::sync::Arc::new(values);
         let (tx, rx) = mpsc::channel();
         spawn_write_job(
-            path.clone(),
-            schema,
-            values,
-            true,
-            OutputFormat::Json,
-            0,
+            WriteJob {
+                path: path.clone(),
+                schema,
+                state_values: values,
+                create_parents: true,
+                format: OutputFormat::Json,
+                schema_epoch: 0,
+                state_revision: 0,
+            },
             tx,
         );
         let result = rx

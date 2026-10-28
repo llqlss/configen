@@ -42,6 +42,13 @@ pub struct AppState {
     /// values 是否在载入或写盘后发生变化.
     /// 该标志只描述状态变化,写盘调度由 app 层负责,从而分离数据状态与保存策略.
     dirty: bool,
+    /// values 的单调递增版本号,每次写入 +1.
+    ///
+    /// 后台写盘线程拿的是 spawn 那一刻的 `Arc<HashMap>` 快照.它落地之后若用户又改过
+    /// 东西,只清 `dirty` 会把那笔改动一起标成"已保存" —— 盘上没有,内存里有,
+    /// 关窗也不会再问.写盘结果回来时比一下版本号,就能区分"这次写的正是当前值"
+    /// 与"写的是旧值,期间又改过".
+    revision: u64,
 }
 
 impl AppState {
@@ -52,6 +59,7 @@ impl AppState {
         Self {
             values: Arc::new(values),
             dirty: false,
+            revision: 0,
         }
     }
 
@@ -62,6 +70,7 @@ impl AppState {
         Self {
             values,
             dirty: false,
+            revision: 0,
         }
     }
 
@@ -73,6 +82,11 @@ impl AppState {
     /// 清 dirty 标志(写盘成功后由 app 调用)
     pub fn clear_dirty(&mut self) {
         self.dirty = false;
+    }
+
+    /// values 的版本号,见 [`AppState::revision`] 字段.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// 从 schema 重建:以合法项的 default 填充 values
@@ -94,6 +108,7 @@ impl AppState {
             // ROUND-4 PERF-3:见 AppState 字段注释.
             values: Arc::new(values),
             dirty: false,
+            revision: 0,
         }
     }
 
@@ -124,6 +139,7 @@ impl AppState {
             // ROUND-4 PERF-3:见 AppState 字段注释.
             values: Arc::new(values),
             dirty: false,
+            revision: 0,
         }
     }
 
@@ -137,6 +153,7 @@ impl AppState {
     pub fn set(&mut self, key: impl Into<String>, value: Value) {
         // ROUND-4 PERF-3:见 AppState 字段注释,Arc::make_mut 替换直接 insert.
         Arc::make_mut(&mut self.values).insert(key.into(), value);
+        self.revision = self.revision.wrapping_add(1);
     }
 
     /// 写入一个值,并在变化前把 `(key, old_value)` 记录到 undo 栈.
@@ -159,6 +176,7 @@ impl AppState {
         }
         // ROUND-4 PERF-3:Arc::make_mut 替换直接 insert.
         Arc::make_mut(&mut self.values).insert(key, value);
+        self.revision = self.revision.wrapping_add(1);
         // app 层据此决定自动保存或显示未应用状态.
         self.dirty = true;
     }
@@ -174,6 +192,7 @@ impl AppState {
         // ROUND-4 PERF-3:Arc::make_mut 替换原 `self.values.insert`,single owner
         //   时 0 拷贝,>1 owner 才 deep clone,与原 HashMap insert 行为等价.
         Arc::make_mut(&mut self.values).insert(entry.key, entry.old_value);
+        self.revision = self.revision.wrapping_add(1);
     }
 
     /// 取出某个 key 的当前值
@@ -185,6 +204,7 @@ impl AppState {
     ///   `Arc::make_mut(&mut self.values)`,为外部/测试代码提供一条「直接写
     ///   values」的便捷通道.单 owner 时 0 拷贝,多 owner 时触发 deep clone.
     pub fn values_mut(&mut self) -> &mut HashMap<String, Value> {
+        self.revision = self.revision.wrapping_add(1);
         Arc::make_mut(&mut self.values)
     }
 
@@ -348,5 +368,6 @@ impl AppState {
             .collect();
         // ROUND-4 PERF-3:Arc::make_mut 替换直接 retain,与 set / set_with_undo 路径一致.
         Arc::make_mut(&mut self.values).retain(|k, _| valid.contains(k.as_str()));
+        self.revision = self.revision.wrapping_add(1);
     }
 }

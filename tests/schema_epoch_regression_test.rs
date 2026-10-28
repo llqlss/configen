@@ -38,6 +38,7 @@ fn poll_write_results_accepts_write_result_with_matching_epoch() {
         path: std::path::PathBuf::from("/tmp/x.json"),
         outcome: Ok(None), // 无 mtime,但 `poll_write_results` 会用 now() fallback
         schema_epoch: 5,
+        state_revision: 0,
     })
     .unwrap();
     let outcome = app.sessions.get_mut(&id).unwrap().poll_write_results();
@@ -71,6 +72,7 @@ fn poll_write_results_discards_stale_epoch_result() {
         path: std::path::PathBuf::from("/tmp/x.json"),
         outcome: Ok(None),
         schema_epoch: 5, // <-- 与当前 6 不一致
+        state_revision: 0,
     })
     .unwrap();
     let outcome = app.sessions.get_mut(&id).unwrap().poll_write_results();

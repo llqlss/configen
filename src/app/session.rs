@@ -16,6 +16,12 @@ use crate::schema::{
     compute_item_views, evaluate_action_when, trimmed_or_default,
 };
 
+/// 同步写盘前等后台写盘落地的上限.
+///
+/// 正常后台写盘是毫秒级;等不到就说明它卡住了,此时**继续写**比不写安全 ——
+/// 用户点保存时想要的是"现在写进去",而不是"等一个可能永远不回来的线程".
+const WRITE_SETTLE_TIMEOUT: Duration = Duration::from_secs(5);
+
 impl SchemaSession {
     /// 同时清空 `state.dirty` / `Session.dirty` / `manual_pending` 三个标志。
     /// 在 do_write 成功、external reseed、accept_external_output_for
@@ -254,14 +260,20 @@ impl SchemaSession {
         // 若已被新 schema reload 顶掉则丢弃 WriteResult(防止旧 schema state
         // 写盘覆盖新 schema 期间的用户编辑).
         let schema_epoch = self.schema_epoch;
+        // 同上:写盘期间用户若继续编辑,版本号会往前走.结果回来时靠它判断
+        // 这次落盘的到底是不是"当前值".
+        let state_revision = self.state.revision();
         let (tx, rx) = std::sync::mpsc::channel();
         crate::io::spawn_write_job(
-            path,
-            schema,
-            state_values,
-            create_parents,
-            format,
-            schema_epoch,
+            crate::io::WriteJob {
+                path,
+                schema,
+                state_values,
+                create_parents,
+                format,
+                schema_epoch,
+                state_revision,
+            },
             tx,
         );
         self.write_rx = Some(rx);
@@ -319,6 +331,48 @@ impl SchemaSession {
         };
         self.write_in_progress = false;
         self.write_rx = None;
+        self.apply_write_result(result)
+    }
+
+    /// 同步写盘之前,把可能还在飞的后台写盘先收掉.
+    ///
+    /// 后台线程持有的是 spawn 那一刻的 values 快照,而它 `rename` 的时刻不受我们控制:
+    /// 同步写(Apply / `Cmd+S` / 关窗前补写)先落盘、后台线程随后把旧值 rename 上去,
+    /// 用户在磁盘上留下的就是旧值 —— 实测 60 次里 33 次。关窗前那一下尤其糟糕:
+    /// 用户明确点了保存,退出后盘上却是稍早的内容。
+    ///
+    /// 返回 `false` 表示等到超时还没落地(后台卡住)。调用方仍应继续写 ——
+    /// 那个写盘结果迟早会回来,而它带的是更旧的快照,由 `state_revision` 那套
+    /// 逻辑兜住;相比之下"因为后台卡住就不让用户保存"更糟。
+    fn settle_in_flight_write(&mut self, timeout: Duration) -> bool {
+        if !self.write_in_progress {
+            return true;
+        }
+        let Some(rx) = self.write_rx.as_ref() else {
+            self.write_in_progress = false;
+            return true;
+        };
+        match rx.recv_timeout(timeout) {
+            Ok(result) => {
+                self.write_in_progress = false;
+                self.write_rx = None;
+                let _ = self.apply_write_result(result);
+                true
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                crate::info!("同步写盘前等待后台写盘超时({timeout:?}),仍继续写盘");
+                false
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                self.write_in_progress = false;
+                self.write_rx = None;
+                true
+            }
+        }
+    }
+
+    /// 消化一条后台写盘结果并更新 session 状态(不碰 channel 字段)。
+    fn apply_write_result(&mut self, result: crate::io::WriteResult) -> DoWriteOutcome {
         let now = SystemTime::now();
         // H-IO-4 修复:schema epoch race.
         //   spawn_write_job 在 spawn 时快照 `self.schema_epoch` 写进 WriteResult.
@@ -355,7 +409,16 @@ impl SchemaSession {
         }
         match result.outcome {
             Ok(mtime) => {
-                self.clear_all_dirty();
+                // 写盘这段时间用户又改过东西(state 版本号往前走)时,**不能**清掉脏标记:
+                // 盘上落的是旧快照,新改动只在内存里.清了就等于告诉用户"都存好了",
+                // 关窗也不再确认 —— 这正是静默丢改动的那条路.
+                //
+                // 不立刻再写一次:让 `flush_if_dirty` 按 debounce 自己排下一次,
+                // 与其它改动走同一条节流.
+                let stale = result.state_revision != self.state.revision();
+                if !stale {
+                    self.clear_all_dirty();
+                }
                 self.last_write = Instant::now();
                 self.last_save_at = Some(mtime.unwrap_or(now));
                 self.last_save_error = None;
@@ -389,6 +452,10 @@ impl SchemaSession {
         // create_parents 而拼一个完整 OutputConfig 再丢掉,4 次 schema.output
         // map/unwrap_or 在每帧调用时浪费)。save_mode / auto_save_interval_ms
         // / reload_policy 在构造期已固化到 schema.output,无需再次读取。
+        //
+        // 先等后台那一路落地:两条路写同一个文件,顺序反了就是旧值盖新值
+        // (见 `settle_in_flight_write`).
+        self.settle_in_flight_write(WRITE_SETTLE_TIMEOUT);
         match write_output(&path, &self.schema, &self.state, create_parents, format) {
             Ok(()) => {
                 self.clear_all_dirty();
