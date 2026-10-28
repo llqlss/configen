@@ -277,7 +277,10 @@ fn process_watcher_event_does_not_skip_write_in_progress_past_grace() {
             .insert("name".into(), json!("local-edit"));
         s.dirty = true;
         s.write_in_progress = true;
-        // 模拟 "spawn 之后 31 秒"—— last_write 在很久以前.
+        // 模拟 "spawn 之后 31 秒"—— 这次写盘已经持续了很久(时间窗量的是它,
+        // 不是距上次写盘多久;见 `write_started_at` 的文档).
+        s.write_started_at =
+            Instant::now() - configen::app::WRITE_IN_PROGRESS_GRACE - Duration::from_secs(1);
         s.last_write =
             Instant::now() - configen::app::WRITE_IN_PROGRESS_GRACE - Duration::from_secs(1);
     }
@@ -333,5 +336,45 @@ fn process_watcher_event_does_not_skip_mtime_match_past_grace() {
         app.pending_external_changes.contains_key("s1"),
         "H-W-9 修复:mtime 相等但 last_write 已超 GRACE 后,事件不应再按'自写'跳过; \
          改进点是防止低精度 FS / 同秒内外部再写的外部修改被静默吞."
+    );
+}
+
+/// 停手一分钟后敲的第一下,写盘产生的事件仍要认成自写.
+///
+/// 时间窗此前量的是"距上次写盘多久"(`last_write`),于是任何超过 30 秒的空闲都会
+/// 让下一次写盘**立刻**被判成"早就过了窗口" —— 用户想一会儿再改,就会看到一条
+/// 来历不明的「output 被外部修改」,并把自己的编辑挂起待确认.
+/// 窗口该量的是**这次写盘**持续了多久.
+#[test]
+fn a_write_after_a_long_idle_is_still_recognised_as_our_own() {
+    let dir = tempdir().unwrap();
+    let (_schema_path, output_path) = make_schema_with_reload_policy(&dir, ReloadPolicy::OnChange);
+
+    let schema_json = format!(
+        r#"{{"title":"T","output":{{"path":"{}","create_parents":true,"save_mode":"auto","reload_policy":"on_change"}},"configs":[
+            {{"key":"name","label":"N","type":"string","default":"alpha"}}
+        ]}}"#,
+        output_path.display()
+    );
+
+    let mut app = build_app(&schema_json, &output_path, "s1");
+    {
+        let s = app.sessions.get_mut("s1").unwrap();
+        s.dirty = true;
+        s.write_in_progress = true;
+        // 用户停了 60 秒才敲第一个字符:上一次写盘是很久以前,但这次写盘刚开始.
+        s.last_write = Instant::now() - Duration::from_secs(60);
+        s.write_started_at = Instant::now();
+    }
+
+    // FSEvents 先到:磁盘 mtime 已变,但 mpsc 结果还没回来.
+    std::thread::sleep(Duration::from_millis(20));
+    fs::write(&output_path, r#"{"name":"ours"}"#).unwrap();
+
+    let handled = app.process_watcher_event(&WatcherEvent::OutputChanged(output_path.clone()));
+    assert!(handled, "事件应被路由到对应 session");
+    assert!(
+        !app.pending_external_changes.contains_key("s1"),
+        "自己刚写的文件不该被当成外部修改 —— 那会挂起用户编辑并弹一条假冲突"
     );
 }

@@ -130,6 +130,12 @@ pub struct SchemaSession {
     pub write_in_progress: bool,
     /// auto-save 后台写盘线程 → UI 线程的结果通道.None 表示无在飞任务.
     pub write_rx: Option<std::sync::mpsc::Receiver<crate::io::WriteResult>>,
+    /// 这一次后台写盘是什么时候开始的.
+    ///
+    /// 自己写盘产生的事件要靠时间窗与"外部修改"区分,而窗口量的必须是**这次写盘**
+    /// 持续了多久,不是"距上一次写盘多久" —— 后者在用户停手一分钟后敲第一个字时
+    /// 已经超过任何合理窗口,于是自己刚写的文件会被当成外部改动.
+    pub write_started_at: Instant,
     /// schema 5s mtime 兜底重载在飞标记.为 true 时不再 spawn 新 reload,
     /// 避免在同一个 mtime 变化点重复读盘 + parse.
     pub schema_reload_in_progress: bool,

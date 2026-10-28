@@ -1017,6 +1017,45 @@ fn with_log_file_writes_log_and_returns_path() {
     assert!(body.contains("--- end ---"), "应以 --- end --- 结尾");
 }
 
+/// 两段输出各自带标题、各占自己的行.
+///
+/// 修复前两个标题并排放在头部,正文里长这样:
+/// `--- stderr (8) ---\n--- stdout (8) ---\nERR-LINEOUT-LINE`.
+/// 按 `--- stderr` 往下看只能拿到空行,两段内容也粘成一行 ——
+/// 而这份文件的唯一用途就是发给别人排查.
+#[test]
+fn log_body_separates_stderr_from_stdout() {
+    use configen::io::{PostSaveError, with_log_file_in};
+    let dir = tempdir().unwrap();
+    let err = PostSaveError {
+        origin: "post_save".to_string(),
+        command: "demo.sh".into(),
+        exit_code: Some(3),
+        stderr: "ERR-LINE".into(),
+        stdout: "OUT-LINE".into(),
+        at: std::time::SystemTime::now(),
+        log_path: None,
+    };
+    let path = with_log_file_in(dir.path(), err)
+        .log_path
+        .expect("应写出日志路径");
+    let body = std::fs::read_to_string(&path).unwrap();
+
+    let stderr_at = body.find("--- stderr (8) ---").expect("应有 stderr 标题");
+    let stdout_at = body.find("--- stdout (8) ---").expect("应有 stdout 标题");
+    let err_at = body.find("ERR-LINE").expect("应有 stderr 内容");
+    let out_at = body.find("OUT-LINE").expect("应有 stdout 内容");
+
+    assert!(
+        stderr_at < err_at && err_at < stdout_at && stdout_at < out_at,
+        "顺序应是 stderr 标题 → stderr 内容 → stdout 标题 → stdout 内容,实际:\n{body}"
+    );
+    assert!(
+        body.contains("ERR-LINE\n"),
+        "stderr 之后要有换行,不能和下一段粘在一行:\n{body}"
+    );
+}
+
 /// 目录不存在时会现建 —— 首次失败的那台机器上 `~/.configen` 可能还没有.
 #[cfg(unix)]
 #[test]

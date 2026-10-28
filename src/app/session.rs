@@ -90,6 +90,7 @@ impl SchemaSession {
             post_save_tx: tx,
             post_save_task_pending: false,
             write_in_progress: false,
+            write_started_at: Instant::now(),
             write_rx: None,
             schema_reload_in_progress: false,
             defer_blocking_save: false,
@@ -279,6 +280,7 @@ impl SchemaSession {
         );
         self.write_rx = Some(rx);
         self.write_in_progress = true;
+        self.write_started_at = Instant::now();
     }
 
     /// 自动保存失败时是否该再弹一条持久错误 toast.

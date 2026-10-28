@@ -120,7 +120,7 @@ impl ConfigApp {
                 //
                 // 两阶段自写识别都是 immutable borrow, 后续 mut borrow(apply /
                 // reseed)才能编译过.
-                let (cur_mtime, prev_mtime, write_in_progress, last_write_elapsed) = {
+                let (cur_mtime, prev_mtime, write_in_progress, write_elapsed, last_write_elapsed) = {
                     let s = self
                         .sessions
                         .get(&id)
@@ -129,6 +129,7 @@ impl ConfigApp {
                         crate::io::read_mtime(&canonical),
                         s.output_mtime,
                         s.write_in_progress,
+                        s.write_started_at.elapsed(),
                         s.last_write.elapsed(),
                     )
                 };
@@ -143,11 +144,15 @@ impl ConfigApp {
                 // 修复:`WRITE_IN_PROGRESS_GRACE` / `MTIME_EQUAL_GRACE` 两个常量卡死
                 // 自写识别的有效期,超过时间窗的事件不再被默认跳过,而是走正常
                 // `apply_external_overrides` 路径 — 可能 roundtrip 一次用户编辑.
+                //
+                // 量的是**这次写盘**多久了(`write_started_at`),不是距上次写盘多久:
+                // 用户停手一分钟后敲第一个字,`last_write.elapsed()` 已经超过任何合理
+                // 窗口,于是自己刚写的文件会被当成外部修改,弹一条假冲突并挂起本地编辑.
                 let mtime_match_recent = cur_mtime.is_some()
                     && prev_mtime == cur_mtime
                     && last_write_elapsed < MTIME_EQUAL_GRACE;
                 let write_in_progress_recent =
-                    write_in_progress && last_write_elapsed < WRITE_IN_PROGRESS_GRACE;
+                    write_in_progress && write_elapsed < WRITE_IN_PROGRESS_GRACE;
                 if mtime_match_recent {
                     // 自写识别 1(mtime 相等 + 最近写盘):do_write 已成功 + output_mtime
                     // 已被 poll 更新 + 与磁盘 mtime 匹配 + 在最近写盘窗口内.把 mtime 同步
@@ -176,10 +181,10 @@ impl ConfigApp {
                 //   而不是无限期静默.
                 if write_in_progress {
                     crate::info!(
-                        "watcher: write_in_progress=true 但 elapsed={:?} 已超 GRACE,\
+                        "watcher: write_in_progress=true 已持续 {:?}(超 GRACE),\
                          本事件按外部修改处理 (id={}, path={}). \
                          后台写盘可能已被阻塞.",
-                        last_write_elapsed,
+                        write_elapsed,
                         id,
                         canonical.display(),
                     );

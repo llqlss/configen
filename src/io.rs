@@ -951,20 +951,26 @@ fn format_log_body(rec: &LogRecord, max_bytes: u64) -> String {
             .map(|c| c.to_string())
             .unwrap_or_else(|| "spawn_err".to_string())
     );
-    let _ = writeln!(head, "--- stderr ({}) ---", rec.stderr.len());
-    let _ = writeln!(head, "--- stdout ({}) ---", rec.stdout.len());
+    // 两段的标题**各自紧贴自己那段内容**,不并排放在头部:
+    // 并排时正文长这样 `--- stderr (8) ---\n--- stdout (8) ---\nERR-LINEOUT-LINE`,
+    // 读者按 `--- stderr` 找下一行只能拿到空行,两段内容也粘成一行.
+    // 这份文件唯一的用途是发给别人排查.
+    let stderr_head = format!("--- stderr ({}) ---\n", rec.stderr.len());
+    let stdout_head = format!("--- stdout ({}) ---\n", rec.stdout.len());
 
     let end_marker = "--- end ---\n";
     let mut s = head.clone();
+    s.push_str(&stderr_head);
     if rec.stderr.is_empty() {
         let _ = writeln!(s, "(empty)");
     } else {
-        let _ = write!(s, "{}", rec.stderr);
+        let _ = writeln!(s, "{}", rec.stderr.trim_end_matches('\n'));
     }
+    s.push_str(&stdout_head);
     if rec.stdout.is_empty() {
         let _ = writeln!(s, "(empty)");
     } else {
-        let _ = write!(s, "{}", rec.stdout);
+        let _ = writeln!(s, "{}", rec.stdout.trim_end_matches('\n'));
     }
     let _ = write!(s, "{end_marker}");
     if s.len() as u64 <= max_bytes {
@@ -972,11 +978,16 @@ fn format_log_body(rec: &LogRecord, max_bytes: u64) -> String {
     }
     // 超限:两个输出段各分一半预算(给头部与 end 标记留出位置),按字符边界切.
     let keep = max_bytes as usize;
-    let budget = keep.saturating_sub(head.len() + end_marker.len());
+    let budget =
+        keep.saturating_sub(head.len() + stderr_head.len() + stdout_head.len() + end_marker.len());
     let half = (budget / 2).max(1);
     let stderr = truncate_utf8(rec.stderr, half);
     let stdout = truncate_utf8(rec.stdout, half);
-    let body = format!("{head}{stderr}{stdout}{end_marker}");
+    let body = format!(
+        "{head}{stderr_head}{}\n{stdout_head}{}\n{end_marker}",
+        stderr.trim_end_matches('\n'),
+        stdout.trim_end_matches('\n')
+    );
     if body.len() as u64 <= max_bytes {
         return body;
     }
