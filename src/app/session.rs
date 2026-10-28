@@ -525,6 +525,12 @@ impl SchemaSession {
             .output
             .as_ref()
             .map(|o| crate::watcher::canonicalize_path(&o.path));
+        // 状态栏那句「未设置 output」说的是"你的改动不会落盘".output 回来了就不成立了
+        // —— 不清的话它会一直挂着(y 该标志在构造之后只被置位、别处没有清除点),
+        // 用户明明在正常保存,状态栏却永远在报警.
+        if self.output_path.is_some() {
+            self.write_dropped_no_output = false;
+        }
     }
 
     /// 从磁盘重载 schema 文件.仅 caller 确认 mtime 已变才调用.
