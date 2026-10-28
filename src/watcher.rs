@@ -51,9 +51,11 @@ pub enum WatchTarget {
 /// 所有 `watch`/`unwatch` 返回 `Err`,`drain` 永远返回空 vec。
 pub struct WatcherHub {
     /// 平台原生 watcher.所有 `watch` 操作最终落到它.
-    /// empty 模式下为虚拟 watcher,所有调用立即返回 Err。
-    _watcher: RecommendedWatcher,
-    /// 事件 recv 端.empty 模式下创建后立即 drop 写入端,任何 try_recv 都返回 Disconnected。
+    ///
+    /// `empty` 模式下是 `None`:连 notify 都建不出来的平台上,这里不该有一个假的
+    /// 句柄,更不该为了造它去 panic(见 [`WatcherHub::empty`])。
+    watcher: Option<RecommendedWatcher>,
+    /// 事件 recv 端.empty 模式下没有生产者,任何 try_recv 都返回 Disconnected。
     rx: Receiver<notify::Result<Event>>,
     /// 已注册路径 → target.事件来时从这里查 target.
     watched: HashMap<PathBuf, WatchTarget>,
@@ -74,10 +76,10 @@ impl WatcherHub {
     /// 创建一个新的 hub.失败通常只在 `notify` 完全不支持的平台上(macOS/Linux/Windows 都支持).
     pub fn new() -> Result<Self, String> {
         let (tx, rx) = mpsc::channel();
-        let _watcher =
+        let watcher =
             recommended_watcher(tx).map_err(|e| format!("创建文件系统 watcher 失败:{e}"))?;
         Ok(Self {
-            _watcher,
+            watcher: Some(watcher),
             rx,
             watched: HashMap::new(),
             registered: HashMap::new(),
@@ -93,31 +95,18 @@ impl WatcherHub {
     }
 
     /// 构造一个 no-op hub:`watch`/`unwatch` 一律返回 `Err`,`drain` 永远空 vec。
-    /// 替代之前的 panic fallback (`new().unwrap_or_else(|_| new().expect(...))`),
     /// 让 fs watcher 不可用时不破坏启动。
     ///
-    /// 实现:用一个**立即 drop 写入端的 mpsc channel** 喂 `recommended_watcher`,
-    /// 这样构造成功的 RecommendedWatcher 后台线程跑起来也无事可干
-    /// (tx 已 drop,handler 永不触发);`watch()` 由 `_empty` 标志先 gate 一次返回 Err,
-    /// 平台 watcher 不会被注册(避免不存在的 path 报错)。
+    /// 实现:不建平台 watcher(`watcher: None`),`watch` 由 `_empty` 标志先 gate 一次
+    /// 返回 Err。这样即便 notify 本身在这台机器上建不出来(权限 / 平台限制),启动也
+    /// 照常 —— 5s mtime 兜底轮询接管。
+    ///
+    /// 此前这里会**再试一次**并 `panic!`,而"watcher 不可用时不破坏启动"正是这个
+    /// 函数存在的唯一理由。
     pub fn empty() -> Self {
-        // 复用一对 channel:tx 喂给 watcher,rx 留作 self.rx.
-        // empty 模式下 `watch()` 被 `_empty` 拦截,watcher 不会真的注册任何路径,
-        // 即便后台线程触发也只会拿到 Disconnected 或 Empty,drain 循环 0 迭代.
-        let (tx, rx) = mpsc::channel();
-        let _watcher = match recommended_watcher(tx) {
-            Ok(w) => w,
-            Err(_) => {
-                // 极端情况:notify 在当前平台完全不可用。`_empty` 已门控 watch/unwatch,
-                // 这里重试一次并丢弃本分支的 rx(recommended_watcher 不消费 rx).
-                let (tx, _) = mpsc::channel();
-                recommended_watcher(tx).unwrap_or_else(|_| {
-                    panic!("notify::recommended_watcher 在已支持平台上不应失败")
-                })
-            }
-        };
+        let (_tx, rx) = mpsc::channel();
         Self {
-            _watcher,
+            watcher: None,
             rx,
             watched: HashMap::new(),
             registered: HashMap::new(),
@@ -158,8 +147,10 @@ impl WatcherHub {
                 _ => canonical.clone(),
             }
         };
-        let res = self
-            ._watcher
+        let Some(watcher) = self.watcher.as_mut() else {
+            return Err("watcher 处于 empty 模式(降级)".into());
+        };
+        let res = watcher
             .watch(&register_target, RecursiveMode::NonRecursive)
             .map_err(|e| format!("注册 watcher 失败:{}:{e}", register_target.display()));
         if res.is_ok() {
@@ -190,8 +181,9 @@ impl WatcherHub {
         // 别的被关注路径还挂在同一个父目录上时不撤 —— 那会把它们的监听一起带走.
         if let Some(registered) = self.registered.remove(&canonical)
             && !self.registered.values().any(|p| *p == registered)
+            && let Some(watcher) = self.watcher.as_mut()
         {
-            let _ = self._watcher.unwatch(&registered);
+            let _ = watcher.unwatch(&registered);
         }
     }
 
@@ -421,5 +413,30 @@ mod resolve_watched_tests {
         hub.watched.insert(canonical.clone(), WatchTarget::Output);
         // 事件路径直接用 canonical.直接命中(已有覆盖,但作为基线).
         assert!(hub.resolve_watched(&canonical).is_some());
+    }
+}
+
+#[cfg(test)]
+mod empty_hub_tests {
+    //! 降级模式的行为契约:**任何情况下都不 panic**.
+    //!
+    //! 这个 hub 存在的唯一理由就是"notify 不可用时不破坏启动",所以这里不能有
+    //! 会崩的路径 —— 以前 `empty()` 在极端分支上会 `panic!`,而那正是它要兜住的场景.
+
+    use super::*;
+
+    #[test]
+    fn an_empty_hub_refuses_to_watch_but_never_panics() {
+        let mut hub = WatcherHub::empty();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("out.json");
+
+        assert!(
+            hub.watch(&path, WatchTarget::Output).is_err(),
+            "降级模式下注册应当报错而不是假装成功"
+        );
+        assert!(!hub.is_watching(&path));
+        hub.unwatch(&path);
+        assert!(hub.drain().is_empty());
     }
 }

@@ -43,7 +43,6 @@ pub const MTIME_EQUAL_GRACE: Duration = Duration::from_secs(30);
 /// 避免硬编码两份白名单导致漂移(`pub(crate)` 在 integration test 里不可见).
 pub const SCHEMA_FILE_EXTS: &[&str] = &["json", "toml"];
 
-/// 状态栏右侧"错误历史"小红点保留的最大错误条数
 /// 实时保存默认最小间隔:避免 DragValue 拖动时每帧 IO.
 /// 实际间隔由 schema.output.auto_save_interval_ms 决定;缺省走 DEFAULT_AUTO_SAVE_INTERVAL_MS.
 fn default_write_debounce() -> Duration {
