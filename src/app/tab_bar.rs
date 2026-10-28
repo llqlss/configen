@@ -32,20 +32,9 @@ fn render_tab(app: &mut ConfigApp, ui: &mut egui::Ui, id: &str) {
         return; // 关闭过程中 / 找不到
     };
     let active = app.active.as_deref() == Some(id);
-    let dirty = app
-        .sessions
-        .get(id)
-        .map(|s| s.dirty || s.manual_pending)
-        .unwrap_or(false);
-    // 直接借用 entry.name,不再 .clone() 一份 `title` 中间变量.
-    let label = if dirty {
-        format!("● {}", entry.name)
-    } else {
-        entry.name.clone()
-    };
     let close_hint = t_fmt(app.lang, "tab.close_hint", &[("name", &entry.name)]);
 
-    let resp = ui.selectable_label(active, label);
+    let resp = ui.selectable_label(active, &entry.name);
     if resp.clicked() {
         app.activate(id);
     }

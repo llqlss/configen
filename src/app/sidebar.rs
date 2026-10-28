@@ -241,17 +241,6 @@ fn render_entry(
 ) {
     let lang = app.lang;
     let active = app.active.as_deref() == Some(id);
-    let dirty = app
-        .sessions
-        .get(id)
-        .map(|s| s.dirty || s.manual_pending)
-        .unwrap_or(false);
-
-    let label_text = if dirty {
-        format!("● {name}")
-    } else {
-        name.to_string()
-    };
     let sub_text = format!("{}", path.display());
 
     let row_height = SIDEBAR_ROW_HEIGHT;
@@ -283,11 +272,10 @@ fn render_entry(
     // `render_sidebar_text`),名字那行仍按 egui 默认在结尾省略.
     let content_rect = sidebar_content_rect(rect);
     let path_color = ui.visuals().weak_text_color();
-    // render_sidebar_text 已改为 &str 入参,sub_text / label_text 不再需要 clone.
     render_sidebar_text(
         ui,
         content_rect,
-        &label_text,
+        name,
         &sub_text,
         name_color,
         path_color,

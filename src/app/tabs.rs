@@ -97,8 +97,8 @@ impl ConfigApp {
     ///
     /// 两件事:
     /// 1. auto 模式先补上 debounce 还没到的那点尾巴(与 `handle_close_request` 同款);
-    /// 2. 还有没落盘的改动就问一句 —— 界面在 tab 上画了 `●`、状态栏写着"未保存",
-    ///    却在关掉时一声不吭,那是最难查的那种丢数据.
+    /// 2. 还有没落盘的改动就问一句 —— 状态栏写着"未保存",却在关掉时一声不吭,
+    ///    那是最难查的那种丢数据.
     pub fn request_close_tab(&mut self, id: &str) {
         if let Some(s) = self.sessions.get_mut(id)
             && s.dirty
