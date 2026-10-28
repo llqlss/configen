@@ -239,6 +239,14 @@ impl ConfigApp {
             // 加上盐之后语义变成「每个 tab 记住自己的位置」,切回来还回原位.
             // `tests::scroll_offset_does_not_leak_across_tabs` 钉住这两条.
             .id_salt(("configen_form_scroll", id.as_str()))
+            // 水平方向必须 `auto_shrink = false`.egui 缺省是 `(true, true)`,而垂直滚动区
+            // 在水平那一维走 `(false, true) => content_size.x`(egui 0.36
+            // `scroll_area.rs` 求 `inner_size` 那段)—— 滚动区宽度**完全跟随内容**,不撑满
+            // 可用宽度.字段全是 boolean 这种窄控件时内容自然宽只有窗口的一半,窗口再拉大
+            // 滚动区也不变:纵向滚动条钉在原位、右侧一大片空白(actions-gallery 就是这样,
+            // 它的 string 字段一加进来内容就够宽,症状反而消失)。竖直方向保持收缩,
+            // 内容不足一屏时滚动区不占满剩余高度.
+            .auto_shrink([false, true])
             .show(ui, |ui| {
                 let s_ref: &mut SchemaSession = self.sessions.get_mut(&id).expect("checked above");
                 // `filter` 在过滤条之前就算好了(那里要显示命中数),这里直接用同一份.
@@ -1213,6 +1221,65 @@ mod tests {
             offset_of(&ctx, a_id),
             250.0,
             "切回 A 应恢复 A 自己的滚动位置"
+        );
+    }
+
+    // =========================================================================
+    // 中央滚动区撑满可用宽度
+    // =========================================================================
+
+    /// 窗口变宽时,中央滚动区(连同它的纵向滚动条)必须跟着变宽.
+    ///
+    /// 钉住 `.auto_shrink([false, true])`:egui 缺省 `(true, true)` 会让垂直滚动区在**水平**
+    /// 那一维按内容宽走，字段全是 boolean 这种窄控件时内容自然宽只有窗口一半，窗口拉大
+    /// 滚动条也不动、右侧一片空白(`examples/schema.actions-gallery.toml` 当年就是这样,
+    /// 加进一个 string 字段反而"修好了"—— 那只是内容够宽了).所以这里**必须用 boolean**,
+    /// 用 `string` 会吃满整行,测试在缺了这行修复时照样绿.
+    ///
+    /// 量的是**滚动条把手的 x**:内容宽本身不随窗口变,只有滚动区的外框会变.
+    #[test]
+    fn the_central_scroll_area_fills_the_available_width() {
+        let items: Vec<String> = (0..30)
+            .map(|i| {
+                format!(r#"{{"key":"k{i}","label":"K {i}","type":"boolean","default":false}}"#)
+            })
+            .collect();
+        let mut app = app_with_schema(crate::schema::parse_schema(&format!(
+            r#"{{"configs":[{}]}}"#,
+            items.join(",")
+        )));
+        let ctx = egui::Context::default();
+        let mut bar_x = |width: f32| -> f32 {
+            let out = ctx.run_ui_headless(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 300.0))),
+                    ..Default::default()
+                },
+                |ui| app.render_active_form(ui),
+            );
+            let mut rects = Vec::new();
+            fn walk(shape: &egui::Shape, out: &mut Vec<egui::Rect>) {
+                match shape {
+                    egui::Shape::Rect(r) => out.push(r.rect),
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                    _ => {}
+                }
+            }
+            for c in &out.shapes {
+                walk(&c.shape, &mut rects);
+            }
+            rects
+                .iter()
+                .filter(|r| r.width() <= 12.0 && r.height() > 40.0)
+                .map(|r| r.center().x)
+                .reduce(f32::max)
+                .expect("内容高于视口时应当画出纵向滚动条")
+        };
+        let narrow = bar_x(400.0);
+        let wide = bar_x(900.0);
+        assert!(
+            wide - narrow > 400.0,
+            "窗口从 400 拉到 900 宽,滚动条应跟着右移 ~500 点,实际 {narrow} → {wide}"
         );
     }
 
