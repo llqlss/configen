@@ -3,7 +3,7 @@ use std::fs;
 use std::time::SystemTime;
 
 use configen::i18n::Lang;
-use configen::io::{load_manifest_from, manifest_paths_from, save_manifest, write_output_from_cfg};
+use configen::io::{load_manifest_from, manifest_paths_from, save_manifest, write_output};
 use configen::schema::{
     ConfigSchema, MANIFEST_VERSION, Manifest, ManifestEntry, default_schema, parse_schema,
 };
@@ -58,31 +58,21 @@ fn multiple_schemas_produce_independent_outputs() {
     let mut state_b = AppState::from_schema(&schema_b);
     state_b.set("theme", serde_json::json!("light"));
 
-    write_output_from_cfg(
-        &configen::schema::OutputConfig {
-            path: out_a.clone(),
-            create_parents: true,
-            reload_policy: configen::schema::ReloadPolicy::None,
-            save_mode: configen::schema::SaveMode::Auto,
-            auto_save_interval_ms: None,
-            format: configen::schema::OutputFormat::Json,
-        },
+    write_output(
+        &out_a,
         &schema_a,
         &state_a,
+        true,
+        configen::schema::OutputFormat::Json,
     )
     .unwrap();
 
-    write_output_from_cfg(
-        &configen::schema::OutputConfig {
-            path: out_b.clone(),
-            create_parents: true,
-            reload_policy: configen::schema::ReloadPolicy::None,
-            save_mode: configen::schema::SaveMode::Auto,
-            auto_save_interval_ms: None,
-            format: configen::schema::OutputFormat::Json,
-        },
+    write_output(
+        &out_b,
         &schema_b,
         &state_b,
+        true,
+        configen::schema::OutputFormat::Json,
     )
     .unwrap();
 

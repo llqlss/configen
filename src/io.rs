@@ -11,9 +11,8 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result};
 
 use crate::schema::{
-    ActionContext, ActionPlan, ActionSpec, ConfigSchema, PostSaveConfig, ResolvedCommand,
-    SchemaLoadWarning, SchemaLoadWarningKind, ShellCommand, WhenEnv, default_schema,
-    parse_schema_with_warnings,
+    ActionPlan, ConfigSchema, ResolvedCommand, SchemaLoadWarning, SchemaLoadWarningKind,
+    ShellCommand, default_schema, parse_schema_with_warnings,
 };
 
 mod manifest;
@@ -25,10 +24,7 @@ pub use manifest::{
     load_manifest_with_warning, locate_legacy_schema, locate_legacy_schema_from,
     manifest_paths_from, save_manifest,
 };
-pub use output::{
-    OutputWriteError, read_output, render_output, render_output_json, write_output,
-    write_output_from_cfg,
-};
+pub use output::{OutputWriteError, read_output, render_output, render_output_json, write_output};
 
 /// 值得弹窗打断用户的 parse 期告警种类.
 ///
@@ -1087,44 +1083,6 @@ pub fn spawn_plan(plan: ActionPlan, tx: mpsc::Sender<PostSaveSummary>) {
             ));
         }
     }
-}
-
-/// 兼容壳:保持 0.5.x 的公开签名,内部转成 [`ActionPlan`] 后走 [`spawn_plan`]。
-///
-/// 新代码请直接用 [`spawn_plan`] —— 只有它能承载 `env` / `cwd` / `stdin` /
-/// `retry` / `when` / `parallel`(`PostSaveConfig` 里没有这些字段)。
-///
-/// `origin` / `action_label` / `success_text` / `success_background` 由调用方显式
-/// 覆盖:历史行为是 post_save 传 `None`,字段按钮传 label 与成功文案。
-///
-/// 注意:即使 `cfg` 未启用或命令为空,本函数**也会**回一条 `total = 0` 的 summary
-/// (走空计划)。UI 端只靠这条消息把 `post_save_task_pending` 拉回 false,
-/// 少回一条会让 `blocking = true` 的 session 永久锁死。
-pub fn run_post_save_async(
-    cfg: PostSaveConfig,
-    output_path: PathBuf,
-    tx: mpsc::Sender<PostSaveSummary>,
-    origin: String,
-    action_label: Option<String>,
-    success_text: Option<String>,
-    success_background: Option<String>,
-) {
-    let ctx = ActionContext::from_output_path(Some(&output_path));
-    let mut plan = match ActionSpec::from_post_save(&cfg) {
-        // 语言取值在这条路径上用不上:`success_text` 由调用方覆盖(见下面几行),
-        // 而 `plan` 里唯一随语言走的就是那个默认成功文案.
-        Some(spec) => spec.plan(
-            &ctx,
-            &WhenEnv::without_state(),
-            crate::i18n::Lang::default(),
-        ),
-        None => ActionPlan::empty(origin.clone()),
-    };
-    plan.origin = origin;
-    plan.label = action_label;
-    plan.success_text = success_text;
-    plan.success_background = success_background;
-    spawn_plan(plan, tx);
 }
 
 /// 把任意字符串安全截短到线程名最大长度 (15 字节, Rust std::thread::Builder 要求).

@@ -999,7 +999,7 @@ fn do_write_preserves_values_when_clearing_dirty() {
 /// 断言必须落在**序列化结果**上,那才是真正落盘的东西.
 #[test]
 fn reordering_object_keys_is_not_treated_as_unchanged() {
-    let mut state = AppState::from_values(HashMap::new());
+    let mut state = AppState::from_arc_values(std::sync::Arc::new(HashMap::new()));
     let mut stack = configen::state::UndoStack::new();
 
     let before = json!({"PATH": "/usr/bin", "LANG": "zh_CN.UTF-8"});
@@ -1034,7 +1034,7 @@ fn reordering_object_keys_is_not_treated_as_unchanged() {
 /// 才退得回去 —— 所以必须有一条钉住短路仍然生效.
 #[test]
 fn an_actually_equal_value_still_short_circuits() {
-    let mut state = AppState::from_values(HashMap::new());
+    let mut state = AppState::from_arc_values(std::sync::Arc::new(HashMap::new()));
     let mut stack = configen::state::UndoStack::new();
 
     let v = json!({"PATH": "/usr/bin", "LANG": "zh_CN.UTF-8"});

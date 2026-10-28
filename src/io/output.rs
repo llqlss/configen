@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::schema::{ConfigSchema, OutputConfig, OutputFormat};
+use crate::schema::{ConfigSchema, OutputFormat};
 use crate::state::AppState;
 
 use super::toml_output::{render_output_toml, write_output_toml};
@@ -30,15 +30,6 @@ pub fn write_output(
         OutputFormat::Json => write_output_json(path, schema, state),
         OutputFormat::Toml => write_output_toml(path, schema, state),
     }
-}
-
-/// 辅助:从 OutputConfig 直接调 write_output(`cfg.format` 决定 JSON / TOML).
-pub fn write_output_from_cfg(
-    cfg: &OutputConfig,
-    schema: &ConfigSchema,
-    state: &AppState,
-) -> Result<(), OutputWriteError> {
-    write_output(&cfg.path, schema, state, cfg.create_parents, cfg.format)
 }
 
 /// 把当前 state 渲染成 output JSON 文本(不写盘).

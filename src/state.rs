@@ -52,20 +52,10 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// 构造一个只指定 values、dirty=false 的 AppState.
-    /// 主要用于后台线程构造"用于一次性写盘"的 state(不参与撤销/脏标记).
-    pub fn from_values(values: HashMap<String, Value>) -> Self {
-        // ROUND-4 PERF-3:把 HashMap 包进 Arc,与 AppState 字段类型保持一致.
-        Self {
-            values: Arc::new(values),
-            dirty: false,
-            revision: 0,
-        }
-    }
-
-    /// ROUND-4 PERF-3:从 `Arc<HashMap>` 直接构造 AppState,与 `from_values` 等价但
-    ///   省去 `Arc::new` 的一层包装 — 用于 [`crate::io::spawn_write_job`] 等已经把
-    ///   values 提前包成 Arc 的场景.
+    /// 从 `Arc<HashMap>` 构造一个 dirty=false 的 AppState.
+    ///
+    /// 主要给后台写盘线程用:调用方手里已经是 `Arc`(见 `spawn_write_job`),
+    /// 这里直接接下,不必先解包再包一层.
     pub fn from_arc_values(values: Arc<HashMap<String, Value>>) -> Self {
         Self {
             values,
