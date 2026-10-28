@@ -3,9 +3,7 @@ use std::time::Instant;
 
 use super::notifications;
 use super::repaint;
-use super::{
-    ConfigApp, ReloadPolicy, SchemaReloadResult, SchemaSource, ToastKind, WatchTarget, WatcherEvent,
-};
+use super::{ConfigApp, ReloadPolicy, SchemaReloadResult, SchemaSource, ToastKind, WatcherEvent};
 use crate::i18n::{t, t_fmt};
 
 impl ConfigApp {
@@ -26,36 +24,12 @@ impl ConfigApp {
                 .cloned();
             self.queue_window_config_change(&target_window);
         }
-        // 2. output.path 变更:如有,unwatch 旧路径 + watch 新路径(若 policy 仍为 OnChange).
-        let old_output = self
-            .sessions
-            .get(id)
-            .and_then(|s| s.output_path.clone())
-            .unwrap_or_default();
-        let new_output = self
-            .sessions
-            .get(id)
-            .and_then(|s| {
-                s.schema
-                    .output
-                    .as_ref()
-                    .map(|o| crate::schema::expand_tilde(&o.path))
-            })
-            .unwrap_or_default();
-        if old_output != new_output {
-            if !old_output.as_os_str().is_empty() {
-                self.watcher.unwatch(&old_output);
-            }
-            if !new_output.as_os_str().is_empty()
-                && let Some(s) = self.sessions.get(id)
-                && matches!(
-                    s.schema.output.as_ref().map(|o| o.reload_policy),
-                    Some(ReloadPolicy::OnChange)
-                )
-            {
-                let _ = self.watcher.watch(&new_output, WatchTarget::Output);
-            }
-        }
+        // 2. output 监听一律交给 `register_session_watchers`.
+        //
+        // 它比的是"上次实际装的那个路径"与"现在该装的",而不是"重载前 / 重载后" ——
+        // 后者在重载里已经写成同一个值了,那样比只会永远相等(见
+        // `SchemaSession::watched_output` 的文档).
+        self.register_session_watchers(id);
         // 3. 顺手修复:schema 自动 reload 后重算 dark_theme(老主题标记不再生效).
         if self.active.as_deref() == Some(id)
             && let Some(s) = self.sessions.get(id)

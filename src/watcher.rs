@@ -57,6 +57,13 @@ pub struct WatcherHub {
     rx: Receiver<notify::Result<Event>>,
     /// 已注册路径 → target.事件来时从这里查 target.
     watched: HashMap<PathBuf, WatchTarget>,
+    /// 我们关心的路径 → **实际注册到平台 watcher 的路径**.
+    ///
+    /// 两者通常相同;不同的唯一原因是被关心的文件**还不存在**(首次运行时的 output).
+    /// `notify` 对不存在的路径直接返回 `No path was found`,而那时退到父目录同样能收到
+    /// 这个文件的创建 / 修改事件(目录是非递归 watch 的).没有这张表,`unwatch` 会拿
+    /// 文件路径去撤一个从未注册过的东西,父目录上的注册就永远留在那儿.
+    registered: HashMap<PathBuf, PathBuf>,
     /// 累计待 drain 的事件(per path 合并)。
     pending: HashMap<PathBuf, WatchTarget>,
     /// true → empty 模式:`watch`/`unwatch` 一律返回 Err,不创建平台句柄。
@@ -73,6 +80,7 @@ impl WatcherHub {
             _watcher,
             rx,
             watched: HashMap::new(),
+            registered: HashMap::new(),
             pending: HashMap::new(),
             _empty: false,
         })
@@ -112,6 +120,7 @@ impl WatcherHub {
             _watcher,
             rx,
             watched: HashMap::new(),
+            registered: HashMap::new(),
             pending: HashMap::new(),
             _empty: true,
         }
@@ -130,13 +139,32 @@ impl WatcherHub {
             return Err("watcher 处于 empty 模式(降级)".into());
         }
         let canonical = canonicalize_path(path);
-        if self.watched.get(&canonical) == Some(&target) {
+        if self.watched.get(&canonical) == Some(&target) && self.registered.contains_key(&canonical)
+        {
             return Ok(());
         }
+        // 文件还不存在(首次运行:output 尚未写出)时 `notify` 会拒绝注册,而这时
+        // 退到父目录同样收得到它的创建事件 —— 目录是非递归 watch 的,只有这个层级.
+        //
+        // 不退的话,`watched` 会记下一个**从未真正注册**的路径,再被自己的幂等短路挡住,
+        // 于是本 session 生命周期里这个文件的外部修改永远收不到(只剩 5s mtime 兜底).
+        let register_target = if canonical.exists() {
+            canonical.clone()
+        } else {
+            match canonical.parent() {
+                Some(parent) if !parent.as_os_str().is_empty() && parent.is_dir() => {
+                    parent.to_path_buf()
+                }
+                _ => canonical.clone(),
+            }
+        };
         let res = self
             ._watcher
-            .watch(&canonical, RecursiveMode::NonRecursive)
-            .map_err(|e| format!("注册 watcher 失败:{}:{e}", canonical.display()));
+            .watch(&register_target, RecursiveMode::NonRecursive)
+            .map_err(|e| format!("注册 watcher 失败:{}:{e}", register_target.display()));
+        if res.is_ok() {
+            self.registered.insert(canonical.clone(), register_target);
+        }
         self.watched.insert(canonical, target);
         res
     }
@@ -155,7 +183,16 @@ impl WatcherHub {
         self.pending.remove(&canonical);
         // 平台 watcher 也一起撤掉 —— 底下是 notify 的引用计数,重复 watch / 漏
         // unwatch 都会让它失衡.失败不报错:路径可能本来就没注册成功.
-        let _ = self._watcher.unwatch(&canonical);
+        //
+        // 撤的是**当初真正注册的那个路径**:文件那时还不存在,注册落在父目录上
+        // (见 [`Self::watch`]).拿文件路径去撤只会撤掉一个不存在的东西,父目录
+        // 上的注册就永远留在那儿,而它会把整个目录的变动继续推进来.
+        // 别的被关注路径还挂在同一个父目录上时不撤 —— 那会把它们的监听一起带走.
+        if let Some(registered) = self.registered.remove(&canonical)
+            && !self.registered.values().any(|p| *p == registered)
+        {
+            let _ = self._watcher.unwatch(&registered);
+        }
     }
 
     /// 取走所有累计事件(快照语义),按 [`WatchTarget`] 分发到 [`WatcherEvent`] 变体.
@@ -246,14 +283,31 @@ impl WatcherHub {
 /// (当时是 `src/app::open_output_dialog` 在选完路径后立刻 canonicalize;那个入口
 /// 已随 File → Open 移除,现在同一件事发生在 session 构造期与写盘成功后.)
 pub fn canonicalize_path(p: &Path) -> PathBuf {
-    p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
+    if let Ok(c) = p.canonicalize() {
+        return c;
+    }
+    // 文件还不存在(首次运行,output 尚未写出)时整体 canonicalize 必然失败,
+    // 但**父目录**多半已经在.只解析父目录再拼回文件名,得到的路径与文件创建后
+    // 真正 canonicalize 出来的那份一致 —— 否则"注册时用的路径"和"事件带来的路径"
+    // 永远对不上(典型是 macOS 的 /var → /private/var),那之后同一份 output
+    // 既是脏的、又是没被监听的.
+    match (p.parent(), p.file_name()) {
+        (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => parent
+            .canonicalize()
+            .map(|c| c.join(name))
+            .unwrap_or_else(|_| p.to_path_buf()),
+        _ => p.to_path_buf(),
+    }
 }
 
 #[cfg(test)]
 mod canonicalize_path_tests {
-    //! ROUND-3a BUG-4 回归测试:`canonicalize_path` 是 BUG-4 修复的核心,
-    //!   必须保证"文件存在 → 真 canonical 路径;文件不存在 → 退回原路径"两端稳定.
-    //! 之前没有 pub,所以只能在 watcher 内部单测;现在 pub 后测试在 lib 单测里能跑.
+    //! ROUND-3a BUG-4 回归测试:`canonicalize_path` 是 BUG-4 修复的核心.
+    //!   文件存在 → 真 canonical 路径;文件不存在 → **父目录** canonical + 原名.
+    //!
+    //! 后半句后来改过一次:原先退回原路径,于是"首次运行还没写出 output"时注册的
+    //! 路径与文件创建后事件带来的 canonical 路径对不上(macOS 的 /tmp 与 /private/tmp),
+    //! 那份 output 从此既收不到事件、又被 `is_watching` 判成没注册.现在只解析父目录.
 
     use super::canonicalize_path;
     use std::os::unix::fs::MetadataExt;
@@ -273,12 +327,27 @@ mod canonicalize_path_tests {
     }
 
     #[test]
-    fn nonexistent_file_falls_back_to_original() {
-        // 用户在新建文件场景下,canonicalize 必然失败,要稳定退回原路径.
+    fn nonexistent_file_resolves_its_parent() {
+        // 文件还不存在时,父目录仍要解析——否则"注册时"与"文件出现后事件里"的路径
+        // 一个带 symlink、一个不带,永远匹配不上.
         let bogus = std::path::PathBuf::from("/tmp/configen_definitely_nonexistent_xyz_123.tmp");
         let result = canonicalize_path(&bogus);
-        // 退回策略:文件不存在 → 返回原 path 的 owned 版本(内容不变).
-        assert_eq!(result, bogus);
+        assert_eq!(
+            result,
+            std::path::Path::new("/tmp")
+                .canonicalize()
+                .unwrap()
+                .join("configen_definitely_nonexistent_xyz_123.tmp"),
+            "不存在的文件应解析父目录后拼回原名"
+        );
+        assert!(!result.exists());
+    }
+
+    /// 父目录也不存在(用户还没建过那个目录)时退回原路径,不能凭空造一个.
+    #[test]
+    fn nonexistent_parent_falls_back_to_original() {
+        let bogus = std::path::PathBuf::from("/tmp/configen_no_such_dir_xyz/deeper/out.json");
+        assert_eq!(canonicalize_path(&bogus), bogus);
     }
 }
 

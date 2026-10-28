@@ -73,6 +73,7 @@ impl SchemaSession {
             state,
             source,
             output_path,
+            watched_output: None,
             dirty: dirty_at_start,
             manual_pending: false,
             last_write: Instant::now() - default_write_debounce(),
@@ -535,6 +536,15 @@ impl SchemaSession {
         // 退化为 default_schema().详见 plan/schema-json-toml-bug.
         let new_schema = crate::schema::parse_schema_with_warnings(&raw, Some(&path)).0;
         self.schema = new_schema;
+        // output.path 可能被作者改了.不跟过来的话,`output_path` 与 `schema.output.path`
+        // 会长期不一致:界面显示的是新路径、实际写盘还在旧文件,而
+        // `handle_schema_reload` 又按新路径去装 watcher —— 监听一个永远不会动的位置.
+        // 文件此时可能还不存在,所以 canonicalize 失败就留原样(写盘成功后会再 canonicalize).
+        self.output_path = self
+            .schema
+            .output
+            .as_ref()
+            .map(|o| crate::watcher::canonicalize_path(&o.path));
         // 与 `schema` 同时换代.raw 就在手里,lint 直接吃它,不必再读一次盘.
         // 这条路径是手点的(File → 重载 schema),同步跑没问题 —— 它今天本来就
         // 在这同步读盘 + 全量 parse,lint 只是那笔开销的 1.15 倍.

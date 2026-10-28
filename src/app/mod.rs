@@ -58,6 +58,13 @@ pub struct SchemaSession {
     pub source: SchemaSource,
     /// 当前输出文件路径(启动时从 schema 读,可被 "open" 按钮改)
     pub output_path: Option<PathBuf>,
+    /// 上一次为这个 session 装上监听的那个 output 路径.
+    ///
+    /// 与 [`Self::output_path`] 分开是**必须**的:重载 schema 时两者会一起变成新值,
+    /// 之后再比对"现在的 output_path 与刚才的"永远是同一个 —— 旧路径的监听就摘不掉,
+    /// 新路径也装不上(`handle_schema_reload` 曾因此变成一段空转).
+    /// 这里记的是"watcher 里实际有的那个",重载后由它决定该摘谁.
+    pub watched_output: Option<PathBuf>,
     /// 自动保存模式下:是否有未写盘的修改(trigger debounce flush)
     /// 手动保存模式下:忽略此字段
     pub dirty: bool,

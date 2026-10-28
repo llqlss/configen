@@ -11,8 +11,10 @@ impl ConfigApp {
     /// 重复注册由 [`WatcherHub::watch`] 内部按 (path, target) 幂等吸收 —— 不在这里
     /// 按路径判重:同一个文件可能既是 schema 又是 output,按路径跳过会让后一个
     /// target 永远注册不上,事件被派发成错的变体.
-    /// 启动期或 reload_schema 后若 output.path 发生变化,应在本方法返回后
-    /// unwatch 旧 output path 再 watch 新 path.
+    ///
+    /// output 这一侧会**先摘掉上次装的那个**([`SchemaSession::watched_output`]),
+    /// 再装当前的.调用点因此不必自己判断"路径变了没有" —— 那条判断在重载时
+    /// 天然失效(重载已经把新旧写成同一个值了).
     pub fn register_session_watchers(&mut self, id: &str) {
         let Some(session) = self.sessions.get(id) else {
             return;
@@ -28,11 +30,36 @@ impl ConfigApp {
             .as_ref()
             .map(|o| o.reload_policy)
             .unwrap_or_default();
-        if matches!(policy, ReloadPolicy::OnChange)
-            && let Some(p) = &session.output_path
-        {
-            let _ = self.watcher.watch(p, WatchTarget::Output);
+        let desired = matches!(policy, ReloadPolicy::OnChange)
+            .then(|| session.output_path.clone())
+            .flatten();
+        let previous = session.watched_output.clone();
+
+        if previous != desired {
+            if let Some(old) = previous
+                && !self.other_session_watches_output(id, &old)
+            {
+                self.watcher.unwatch(&old);
+            }
+            if let Some(new) = &desired {
+                let _ = self.watcher.watch(new, WatchTarget::Output);
+            }
+            if let Some(s) = self.sessions.get_mut(id) {
+                s.watched_output = desired;
+            }
         }
+    }
+
+    /// 除 `id` 之外,是否还有 session 把这个 output 文件当成自己的落点.
+    ///
+    /// watcher 的注册表按路径记(两份配置写同一个文件是合法的),所以摘监听前
+    /// 得先问一句 —— 否则一份 schema 换路径会把另一份的监听一起摘掉.
+    pub(super) fn other_session_watches_output(&self, id: &str, path: &std::path::Path) -> bool {
+        self.sessions.iter().any(|(other, s)| {
+            other != id
+                && (s.output_path.as_deref() == Some(path)
+                    || s.watched_output.as_deref() == Some(path))
+        })
     }
 
     /// 处理一个 watcher 事件.返回 true 表示事件被路由到对应 session;
