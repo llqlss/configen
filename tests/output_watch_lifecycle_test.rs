@@ -268,3 +268,47 @@ fn changing_one_sessions_output_keeps_another_on_the_same_file() {
     );
     assert!(app.watcher.is_watching(&other));
 }
+
+/// 关掉一份 session 不能把另一份共享同一个 output 文件的监听一起摘掉.
+///
+/// `close_session` 原本无条件 `unwatch(output_path)`,而 watcher 注册表按路径记 ——
+/// 两份 schema 写同一个配置文件是合法的,被关掉的那份一走,另一份的外部改动
+/// 就只剩 5s mtime 兜底.
+#[test]
+fn closing_one_session_keeps_another_watching_the_shared_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("shared.json");
+    let schema_a = dir.path().join("a.json");
+    let schema_b = dir.path().join("b.json");
+    write_schema(&schema_a, &shared);
+    write_schema(&schema_b, &shared);
+
+    let mut app = app_for(&schema_a);
+    app.manifest = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![
+            ManifestEntry {
+                id: "s".into(),
+                name: "S".into(),
+                path: schema_a.clone(),
+            },
+            ManifestEntry {
+                id: "t".into(),
+                name: "T".into(),
+                path: schema_b.clone(),
+            },
+        ],
+        ..manifest_with(&schema_a)
+    };
+    app.ensure_session("t").unwrap();
+    let shared_canonical = configen::watcher::canonicalize_path(&shared);
+    assert!(app.watcher.is_watching(&shared_canonical));
+
+    app.close_session("s");
+
+    assert!(app.sessions.contains_key("t"));
+    assert!(
+        app.watcher.is_watching(&shared_canonical),
+        "t 还指着这个文件,关掉 s 不该把它的监听一起摘掉"
+    );
+}
