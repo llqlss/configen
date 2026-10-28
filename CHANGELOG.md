@@ -27,12 +27,43 @@
   的版本字面 `v0.16.0`.同时统一了 `0003`–`0005` 的标题格式(`ADR 000N:`),补齐
   `0004` 缺失的文件末尾换行,并给 `docs/decisions/README.md` 的写作约定补上
   「正文冻结但实施细节会漂移,确认现状请查代码」与「修订块用版本字面」两条,
-  后者由 `tests/docs_sync_test.rs::adr_revision_blocks_use_literal_version` 守护.
+  后者由 `tests/docs_sync_test.rs::historical_version_anchors_use_literal_version` 守护.
   `0004` 另加一块 `v0.20.0` 修订:当时担心的「egui 0.36 会把
   `with_always_on_top` 改成带参」并未发生,升级后一行未改.
 - `docs/schema.md` 同样含 `{{VERSION}}` 却没进 `DOCS_FILES`,渲染和分析都覆盖不到 ——
   已把它加进 `DOCS_FILES`,并把两处「废弃键从 `{{VERSION}}` 起 warning」改成实际
   版本 `v0.28.0`.
+
+### Docs
+
+- **全仓文档准确性核对** —— 逐条对着代码核了一遍,修掉这些会**主动误导**的说法:
+  - `README.md`:删掉「UI 顶部 `schema:` 行后追加 `(format: json)` 标签」——
+    那个标签在 `7e8f336`(v0.19.0)已按用户反馈移除,README 一直没跟着改.
+    版本同步步骤写的「跑 `make docs-render` 把占位符渲染进 README」与现行工作流
+    相反(源文件保留占位符,渲染只到 stdout / `target/docs-rendered/`).
+    「内置示例带 5 个配置项」实测是 25 个顶层项 + 4 个分组.`actions-gallery`
+    是 15 个按钮不是 11 个.开发命令表里 `cargo run -- schema.example.json` 如今
+    会在参数解析阶段直接报「未知选项」(parse_only 早已移除,也没有位置参数),
+    改成 `cargo run -- --validate …`.缩放「关掉就没了」不准确 —— `zoom_factor`
+    存在 `egui::Memory.options` 里,`remember_ui_state` 打开时会跟着落盘.
+    `CONFIGEN_MANIFEST` 的「默认空」也不对,`Makefile` 里有个非空默认值.
+  - `docs/index.md`:去掉了指向本机 Claude 记忆的 `[[version-sync-rule]]` 双链
+    (发布出去的仓库里那是死链),版本修改步骤改准.
+  - `docs/development.md`:版本同步章节重写成「指当前版本用占位符 / 指当时版本用
+    字面」两栏判定表,并写清 `docs-render` 不改源文件;`python3 -m json.tool
+    schema.example.json` 的路径少了 `examples/`(根目录没有这个文件).
+  - `docs/manifest.md`:删掉「从 Configen 0.3 开始」—— 版本序列里从没有过 0.3.0
+    (0.2.0 → 0.5.0;首个 tag 是 V0.5.2).`--validate` 的覆盖层从「就三个」补上
+    `ui.language` 与两个废弃键.
+  - `docs/schema.md` / `docs/style-guide.md`:egui 版本引用从 0.35 改成 0.36;
+    §38 两处「详见 README」改指 Schema 参考(细节那节早搬到 `docs/schema.md` 了);
+    字体「egui 当前栈不支持可变字体轴」不成立 —— 0.36 的 `FontTweak.coords`
+    支持,只是本项目没接.
+  - `docs/architecture.md`:去掉「测试二进制当前 42 个」(实测 46 且每次加测试都变).
+  - `docs/style-guide.md` 的七处历史版本锚点(`v{{VERSION}} 起` / `新增于
+    {{VERSION}}`)改回当时的字面版本 —— 占位符渲染的是*当前*版本,每 bump 一次
+    就篡改一次历史.新守卫 `historical_version_anchors_use_literal_version` 覆盖
+    `USER_DOCS` + `docs/decisions/`.
 
 ## [0.30.1] - 2026-10-27
 

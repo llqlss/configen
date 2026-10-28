@@ -34,7 +34,7 @@
 - 修订块的版本号写**当时的发布版本字面**(如 `v0.16.0`),**不要用
   `{{VERSION}}`**:占位符渲染的是*当前*版本,每 bump 一次都会把历史修订改写成
   "最新版发生的".当前版本只在 [`README.md`](../../README.md) 声明一次.
-  这条由 `adr_revision_blocks_use_literal_version` 拦.
+  这条由 `historical_version_anchors_use_literal_version` 拦.
 - 「实施」「后果」里登记的具体条目(测试条数、示例文件名、文档章节号、当时依赖的
   上游版本)只对**当时**成立,后续重构会漂移;要确认现状请看代码与 CHANGELOG,
   别以 ADR 为据 —— 正文冻结,这些描述不会跟着改.

@@ -253,7 +253,7 @@ v0.5.0 修复路径:
 
 `motion.transition_ms` 走同一条桥接思路,但签名是 `transition_ms_seconds() -> Option<f32>` —— **多一层 `Option` 是因为「没写」与「写了 0」必须区分**:前者要保持 egui 内置的 `Style::animation_time`(0.2 s),后者才设 0.合二为一会让所有老 schema 的 group 折叠动画从「有」变「无」.
 
-消费侧落在 [`src/app/mod.rs`](../src/app/mod.rs) 的 `apply_theme`(与 `set_visuals` 同一处,同样受 `theme_applied` 幂等开关控制,因此切 tab / schema reload 后会自动重跑).egui 0.35 里 `animation_time` 只有四个消费点 —— `collapsing_header.rs` / `panel.rs` / `scroll_area.rs` / `area.rs`,全是容器,正好对上「容器展开 / 折叠」的语义.
+消费侧落在 [`src/app/mod.rs`](../src/app/mod.rs) 的 `apply_theme`(与 `set_visuals` 同一处,同样受 `theme_applied` 幂等开关控制,因此切 tab / schema reload 后会自动重跑).`animation_time` 只被 egui 的容器动画读 —— 0.36 里是 `collapsing_header.rs` / `panel.rs` / `scroll_area.rs` / `area.rs` 四处,全是容器,正好对上「容器展开 / 折叠」的语义.
 
 `motion.focus_ms` 走同一条「configen 自己实现过渡」的路,但落点在 [`src/app/sidebar.rs`](../src/app/sidebar.rs) 的 `selected_row_fill`:侧边栏选中行高亮是 configen 自己 `rect_filled` 画的,所以能拿到 0→1 的中间态做 `lerp_color32`(那个 helper 与 `hover_ms` 共用,见 [`src/ui.rs`](../src/ui.rs)).`focus_ms_seconds()` 返回 `f32` 而不是 `Option` —— 这个字段此前从未被消费过,缺省瞬切就是既有观感,没有需要保留的外部值.
 
@@ -261,7 +261,7 @@ v0.5.0 修复路径:
 
 ## 测试边界
 
-`tests/` 下每个文件是一个**独立的测试二进制**(当前 42 个),由 `make test` 并行跑.
+`tests/` 下每个文件是一个**独立的测试二进制**,由 `make test` 并行跑.
 这里挑主要的列出来,完整清单以目录为准.
 
 | 测试 | 覆盖 |

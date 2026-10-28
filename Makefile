@@ -93,9 +93,9 @@ help: ## 列出所有目标
 	@echo "  make clean-all      清空整个 target/"
 	@echo ""
 	@echo "配置 hook:"
-	@echo "  CONFIGEN_MANIFEST=/path/to/manifest.json  烘进 .app 启动 env(默认空)."
+	@echo "  CONFIGEN_MANIFEST=/path/to/manifest.json  烘进 .app 启动 env(默认见 Makefile CONFIGEN_MANIFEST)."
 	@echo "    例: make app-arm64 CONFIGEN_MANIFEST=/Users/example/configen/manifest.json"
-	@echo "    留空等价于现状(走 ~/configen/manifest.json)."
+	@echo "    留空等价于不烘(走 ~/configen/manifest.json)."
 	@echo ""
 	@echo "开发循环(从下方 ## 注释自动聚合):"
 	@grep -E '^[a-z][a-z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \

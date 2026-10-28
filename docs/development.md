@@ -4,17 +4,29 @@
 
 ## 版本号同步
 
-版本号单一来源是仓库根目录 [`VERSION`](../VERSION) 文件.任何"vX.Y.Z 起 / 适用版本 / 本文档对应"的位置 **不写死字符串**,而以 `VERSION` 文件 + Makefile 的自动校验为准.
+版本号单一来源是仓库根目录 [`VERSION`](../VERSION) 文件.
 
 **变更流程**:
 
 1. 修改 [`VERSION`](../VERSION) **(手动唯一入口)**.
 2. 同步 [`Cargo.toml`](../Cargo.toml) 的 `[package].version`.`Makefile` 通过 `check-version-sync` 目标强制校验一致性,任何 `make ci` / `make app-*` / `make test` / `make lint` 都会隐式依赖.
-3. (可选) 跑一次 `make docs-render` 重新渲染文档占位符.
-4. 跑 `make ci` 全套验证.
-5. 在 [CHANGELOG.md](../CHANGELOG.md) 增/改对应版本小节.
+3. 跑 `make ci` 全套验证.
+4. 在 [CHANGELOG.md](../CHANGELOG.md) 增/改对应版本小节.
 
-> **「写死 X.Y.Z」反模式 — 引以为戒**:早期版本在 4-5 个文档中都重复了"当前版本:0.5.1"的字符串,每次 bump 都要全文替换.当前规则是 README.md 顶部[「当前版本」段](../README.md#当前版本)为**唯一显式声明**,其他文档以"见 `VERSION`"或相对链接替代.例外:`src/app/mod.rs` / `docs/style-guide.md §11` 等历史 anchor 描述特定版本引入行为,作为历史标记保留.
+**不写死 X.Y.Z** 是硬规则,分两种位置两种写法:
+
+| 位置 | 写法 | 为什么 |
+|---|---|---|
+| 指**当前**版本(README 顶部「当前版本」、`.dmg` 产物名) | `{{VERSION}}` 占位符 | 渲染的是当前版本,bump 后自动跟随 |
+| 指**当时**版本(「v0.14.0 起支持」「新增于 v0.17.0」、ADR 修订块) | **字面** `vX.Y.Z` | 写占位符会把它渲染成"最新版",每 bump 一次历史就被改写一遍 |
+
+`make docs-render` 只把占位符渲染到 stdout / `target/docs-rendered/`,**不改源文件** ——
+占位符本身就是入 git 的形态.`make check-docs-rendered`(经由 `check-version-sync`)反向
+拦「docs 里出现当前版本的字面值」:那种写法每次 bump 都要全文替换,是这套机制要消灭的反模式.
+
+> 早期版本在 4-5 个文档里都重复了"当前版本:0.5.1",每次 bump 全文替换.现在唯一显式声明
+> 在 README 顶部[「当前版本」段](../README.md#当前版本).`docs/decisions/` 与 `docs/schema.md`
+> 此前漏在 `DOCS_FILES` 之外(写占位符既不渲染也不检查),现已纳入.
 
 版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/):
 
@@ -543,8 +555,9 @@ let btn = |pressed| egui::Event::PointerButton { pos: at, /* Primary */ pressed,
 文档或示例修改:
 
 ```bash
-python3 -m json.tool schema.example.json >/dev/null
+python3 -m json.tool examples/schema.example.json >/dev/null
 cargo fmt --check
+cargo test --test docs_sync_test   # 链接 / 锚点 / 字段表 / ADR 索引
 ```
 
 源码注释修改通常不需要 release 构建.涉及行为时按以下顺序验证:

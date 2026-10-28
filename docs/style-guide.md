@@ -332,7 +332,7 @@ default = false
 - 老版本(无 `section_order`)会把 `enable_experimental` 渲染在
   `experimental_block` group **之前**(因为顶层 `configs` 永远在 groups
   之前渲染),阅读顺序与文件顺序相反.
-- v{{VERSION}} 起,渲染顺序与文件顺序对齐:整组在前、父开关在后,与"父→子"
+- v0.5.1 起,渲染顺序与文件顺序对齐:整组在前、父开关在后,与"父→子"
   的视觉顺序一致.
 
 **TOML**:天然顺序保留(`toml` crate 的 `[[a]]` 数组 + `preserve_order`
@@ -515,7 +515,7 @@ configen 没有「主题 JSON / IDE 配置 / 二套样式系统」.一份 schema
 不到用第二次的样式抽象不做,新依赖不引入:
 
 - 用户已经在用 `padding` 写裸像素 → 不会强推 `spacing_scale` 改造现有 schema.
-- egui 0.35 自带 `AnimationManager` 已经能算 0→1 进度 → 不引 tween 库.
+- egui 自带 `AnimationManager` 已经能算 0→1 进度 → 不引 tween 库.
 - `ItemResolvedView` 缓存是为了消除每帧字符串解析 → 不会再加一层泛型抽象.
 
 **判断标准**:如果一个抽象只服务一个调用点,先写裸的;等服务到第二个调用点再说.
@@ -813,7 +813,7 @@ egui 自带 `ThemePreference::System`(跟系统深浅色走),configen 不用它 
 
 > **版本提示(v0.5.0)**:v0.2.0 阶段仅消费 `hover_ms` + `easing`,`focus_ms` 与 `transition_ms` 仅写不消费.从 v0.5.0 起,`hover_ms` 已经经过 **`MotionConfig::hover_ms_seconds()` 桥接**(毫秒 → 秒),确保喂给 `animate_bool_with_time` 的单位与 egui 期望一致.
 >
-> **更新(v{{VERSION}})**:`transition_ms` 与 `focus_ms` 都已落地 —— 前者映射到 egui 的 `Style::animation_time`(group 折叠 / 侧边栏与面板收放 / 滚动条与浮层淡入),后者作用于侧边栏选中行的高亮过渡.三个时长现在全部有消费侧.
+> **更新(v0.16.0)**:`transition_ms` 与 `focus_ms` 都已落地 —— 前者映射到 egui 的 `Style::animation_time`(group 折叠 / 侧边栏与面板收放 / 滚动条与浮层淡入),后者作用于侧边栏选中行的高亮过渡.三个时长现在全部有消费侧.
 
 ### 11.1 字段定义
 
@@ -1038,7 +1038,7 @@ schema 在两个主题下都能用,就别拿它们当文字色.
 
 ### 12.4 屏幕阅读器
 
-egui 0.35 屏幕阅读器支持仍在演进.当前 configen:
+egui 屏幕阅读器支持仍在演进(0.36 仍走 AccessKit).当前 configen:
 
 - 所有控件都有可读的 `key` / `label`(用 `tooltip` 字段补全语义).
 - `description` / `prefix` / `suffix` 字段会被读屏软件一并念出.
@@ -1319,7 +1319,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 | `actions_align` | 否 | `"right"` | `"left"` / `"right"` |
 | **`format`**(v0.0.12 新增) | 否 | `"raw"` | `"raw"` / `"hex"` / `"bytes"` / `"si_bytes"` / `"duration_seconds"` / `"duration_ms"` / `"percentage"` / `"seconds"` |
 | **`number_widget`**(v0.0.14 新增) | 否 | `"drag"` | `"drag"` / `"slider"` / `"stepper"` |
-| **`bool_widget`**({{VERSION}} 新增) | 否 | `"checkbox"` | `"checkbox"` / `"switch"`(别名 `"toggle"`) |
+| **`bool_widget`**(v0.17.0 新增) | 否 | `"checkbox"` | `"checkbox"` / `"switch"`(别名 `"toggle"`) |
 | `tooltip` | 否 | `"key: <key>"` | string(空串关闭) |
 | **`disabled_tooltip`** | 否 | `null` | string。字段灰显时 hover 显示的说明,空串关闭这条 hover。**只在 `disabled = true` 时出现** |
 | `disabled` | 否 | `false` | bool |
@@ -2150,7 +2150,7 @@ state 中各 item 的值与 group 是否显示无关,output 仍写入全部 item
 - 建议提示文本明确说明操作后果，而不只是重复询问“是否确认”。
 - 同一帧产生的多条确认请求使用独立窗口 ID，不会因 action 同名而冲突。
 
-**等价的新写法**（[Action 参考](./actions.md)，v{{VERSION}} 起）：
+**等价的新写法**（[Action 参考](./actions.md)，v0.6.0 起）：
 
 ```toml
 [actions.reset]
@@ -2276,7 +2276,7 @@ shell = true
   `blocking_color` / `blocking_size` 自定义(背景 / 文字颜色支持 hex 或命名色,
   字号单位为 px);全部缺省时保持默认外观,向后兼容.
 
-**等价的新写法**（[Action 参考](./actions.md)，v{{VERSION}} 起）：
+**等价的新写法**（[Action 参考](./actions.md)，v0.6.0 起）：
 `blocking` 从 5 个平铺字段变成一个**子表**，子表**存在即生效**（不需要 `blocking = true`）：
 
 ```toml
@@ -2352,9 +2352,9 @@ shell = true
 
 ## 38. 新增字段类型(0.10.0)
 
-0.10.0 起把字段类型从 5 种扩到 11 种,{{VERSION}} 加入 `date` 到 12 种。完整说明
+0.10.0 起把字段类型从 5 种扩到 11 种,v0.14.0 加入 `date` 到 12 种。完整说明
 (含取舍理由与坑)在 [Schema 参考的「字段类型」](./schema.md#5-字段类型),
-这里只给速查表 —— **同一份内容写两遍就是漂移的开始**,细节以 README 为准。
+这里只给速查表 —— **同一份内容写两遍就是漂移的开始**,细节以 Schema 参考为准。
 
 | `type` | `default` | 控件 | 关键字段 |
 |---|---|---|---|
@@ -2365,7 +2365,7 @@ shell = true
 | `string_list` | string array | 每行一个输入框 + ↑ / ↓ / 删除,底部添加 | 不需要 `options`;`text_width` 控行宽 |
 | `key_value` | JSON object | 每行一对 `[键] = [值]` + ↑ / ↓ / 删除,底部添加 | 键与值都须是字符串;键非空且唯一;键序即落盘顺序 |
 | `combo` | string | 文本框 + 「候选」下拉 | `options` 只是建议,不校验;无 `options` 时退化成长文本框 |
-| `date` | string(`YYYY-MM-DD`) | 日期按钮 + 日历弹窗 | 无附加字段;严格解析 + 真实日历校验,详见 README |
+| `date` | string(`YYYY-MM-DD`) | 日期按钮 + 日历弹窗 | 无附加字段;严格解析 + 真实日历校验,见 §5.8 |
 
 另有 `string` 上的 `secret: true`:渲染成掩码输入框 + 「显示 / 隐藏」切换。
 **只防肩窥,不保密** —— 落盘仍是明文。
@@ -2390,7 +2390,7 @@ shell = true
 
 ## 39. 布尔字段控件类型(`bool_widget`)
 
-> 新增于 {{VERSION}}.
+> 新增于 v0.17.0.
 
 之前 `boolean` 只能渲染成 Checkbox.现在可以换成 iOS 风格的滑动开关.
 
@@ -2570,8 +2570,9 @@ shell = true
 { "family": "Maple Mono NF CN", "face": "Bold Italic" } // 命中 weight=700 + Italic
 ```
 
-**局限性**:egui 0.35 走 ab_glyph 静态光栅化,运行时不能再调 weight/width;`face` 是一次性加载
-选择.若要 OpenType Variable Fonts 运行时切 axes(更高级),egui 当前栈不支持.
+**局限性**:字体光栅化是**一次性**的,运行时不能再调 weight/width;`face` 只在加载时选一次.
+egui 的 `FontTweak.coords` 能覆盖可变字体的轴(egui 0.36 起),但 configen 没有把它接到 schema 字段上 ——
+要运行时切 axes 得自己改 `build_font_definitions`.
 
 ### 40.7 找不到字体时的行为
 

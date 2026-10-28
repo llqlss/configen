@@ -1,6 +1,6 @@
 # Configen 多 Schema 管理(manifest 模式)
 
-从 Configen 0.3 开始,可以在同一个实例里管理多份配置文件:写一份 `manifest.json` 注册它们,
+Configen 可以在同一个实例里管理多份配置文件:写一份 `manifest.json` 注册它们,
 左侧栏就会列出所有 schema,点击即可切换.
 
 - 不知道 manifest 该放哪:见 [启动查找顺序](#8-启动查找顺序).
@@ -215,15 +215,17 @@ configen --validate ~/configen/manifest.toml || exit 1
   解析这件事,光看文件内容是看不出来的.
 - **`version` 不是当前格式版本** → error(启动时会拒绝整个 manifest).
 - **重复 `id`** → warning(启动时后出现的那个会被改名).
-- **工作区级覆盖层写了不生效的值** → warning.覆盖层就三个:`theme` /
-  `repaint_interval_ms` / `font`,它们会盖住每个 schema 自己的同名设置 —— 同一个错
-  写在这里和写在 schema 里的后果不一样:写进 schema 只影响那一份,写进 manifest
-  影响全部,而改哪一份 schema 都没用.
+- **工作区级覆盖层写了不生效的值** → warning.覆盖层是 `theme` / `repaint_interval_ms` /
+  `font` / `ui.language`(以及已废弃的 `ui.hide_*` 两个键),它们会盖住每个 schema 自己的
+  同名设置 —— 同一个错写在这里和写在 schema 里的后果不一样:写进 schema 只影响那一份,
+  写进 manifest 影响全部,而改哪一份 schema 都没用.
   - `theme` 走"认不得就当浅色"的白名单匹配,`theme = "Dark"` 这种大小写错既不报错
     也不生效.
   - 越界的 `repaint_interval_ms` 是**整条禁用**固定重绘(不是夹到边界).
   - `font` 与 schema 侧同一份判据:`default_color` 在两个主题的面板底色上都要够看,
     `path` 指不到文件要报(见上一条).
+  - `ui.language` 认不出的值(`"jp"` 这类)报 warning —— 它是覆盖层里唯一一个
+    非 `bool` 的 `ui` 字段,也是唯一有"值写错了"这一档的.
 - **`font.default_color` 在某个主题下几乎看不见** → warning.两个主题的面板底色都查,
   因为主题可能来自另一份文件 —— 按浅色面板挑的 `#222222` 在深色面板 `#1B1B1B` 上
   只有 1.1:1.

@@ -502,35 +502,47 @@ fn adr_numbers_are_contiguous_and_indexed() {
     }
 }
 
-/// ADR 的修订块写当时的发布版本字面,不用 `{{VERSION}}` 占位符.
+/// 历史锚点写当时的版本字面,不用 `{{VERSION}}` 占位符.
 ///
-/// 回归的是 `0003` / `0004` 的修订块:它们记录的是 `v0.16.0` 那次补正,却跟着
-/// 全仓的占位符约定写成了 `v{{VERSION}}` —— 而 `docs/decisions/` 不在
-/// `Makefile` 的 `DOCS_FILES` 里,`check-docs-rendered` 也不扫它,所以这个
-/// 占位符既不会被渲染,又会误导任何读到原文的人:每 bump 一次,历史修订看起来
-/// 都像是"最新版"发生的.
+/// 回归两批同类错误:
 ///
-/// 判据只认「`修订(` / `更新(` 开头的那一行」,正文里直接引用的当前版本号不受限.
+/// 1. `docs/decisions/0003` / `0004` 的修订块 —— 记录的是 `v0.16.0` 那次补正,却写成
+///    `修订(v{{VERSION}})`.
+/// 2. `docs/style-guide.md` 里七处「v{{VERSION}} 起 / 新增于 {{VERSION}} / ({{VERSION}}
+///    新增)」—— 占位符渲染的是*当前*版本,每 bump 一次,`bool_widget` 的引入版本、
+///    `date` 的加入版本、`section_order` 的渲染顺序变更全被改写成"最新版发生的".
+///
+/// 两者的共同点:占位符被当成了"某个版本"的简写,而它表达的是"**现在**的版本".
+/// 判断标准是**语义**而不是位置 —— 凡是 `v{{VERSION}}` 这种带 `v` 前缀的、
+/// 「新增于 / 始于 / 起」这类指明引入时刻的,都该是字面版本.
+///
+/// 指当前版本的占位符(README 顶部、`.dmg` 产物名)不受影响 —— 它们不带版本前缀.
 #[test]
-fn adr_revision_blocks_use_literal_version() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/decisions");
+fn historical_version_anchors_use_literal_version() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files: Vec<std::path::PathBuf> =
+        USER_DOCS.iter().map(|(name, _)| root.join(name)).collect();
+    markdown_files(&root.join("docs/decisions"), &mut files);
+
     let mut problems: Vec<String> = Vec::new();
-    for entry in std::fs::read_dir(&dir).expect("读不到 docs/decisions") {
-        let path = entry.expect("目录项读取失败").path();
-        if path.extension().and_then(|e| e.to_str()) != Some("md") {
-            continue;
-        }
-        let Ok(text) = std::fs::read_to_string(&path) else {
+    for path in &files {
+        let Ok(text) = std::fs::read_to_string(path) else {
             continue;
         };
+        let name = path
+            .strip_prefix(root)
+            .unwrap_or(path)
+            .display()
+            .to_string();
         for (i, line) in text.lines().enumerate() {
-            let head = line.trim_start_matches(['>', ' ', '*']);
-            if (head.starts_with("修订(") || head.starts_with("更新("))
-                && head.contains("{{VERSION}}")
-            {
+            let historical = line.contains("v{{VERSION}}")
+                || line.contains("新增于 {{VERSION}}")
+                || line.contains("({{VERSION}} 新增)")
+                || line.contains("{{VERSION}} 起");
+            if historical {
                 problems.push(format!(
-                    "{}:{} —— 修订块要写当时的版本字面(如 v0.16.0),不写 {{{{VERSION}}}}",
-                    path.file_name().unwrap_or_default().to_string_lossy(),
+                    "{}:{} —— 引入版本要写当时的字面(如 v0.16.0),不写 {{{{VERSION}}}}",
+                    name,
                     i + 1
                 ));
             }
@@ -538,7 +550,7 @@ fn adr_revision_blocks_use_literal_version() {
     }
     assert!(
         problems.is_empty(),
-        "ADR 修订块用了版本占位符:\n  {}",
+        "历史版本锚点用了当前版本占位符:\n  {}",
         problems.join("\n  ")
     );
 }
