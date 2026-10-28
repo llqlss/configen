@@ -89,6 +89,43 @@ fn reloading_a_schema_moves_the_output_path_with_it() {
     assert!(!app.watcher.is_watching(&old_out), "旧路径该摘掉监听");
 }
 
+/// 用户没点重载、只是外部改了 schema 的 `output.path`(watch 事件 / 5s 兜底触发的那条路):
+/// 写盘目标与监听同样要跟过去.
+///
+/// 两条重载路径(手点 / 自动)都要做这件事,漏了自动那条的表现是"界面写着新路径、
+/// 保存却落旧文件",而且外部改新文件也没人监听.
+#[test]
+fn an_automatic_schema_reload_moves_the_output_path_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let schema_path = dir.path().join("schema.json");
+    let old_out = dir.path().join("old.json");
+    let new_out = dir.path().join("new.json");
+    write_schema(&schema_path, &old_out);
+
+    let mut app = app_for(&schema_path);
+    // 把 mtime 比对的记忆作废,等价于"文件刚被外部改过"(不依赖 FS 的 mtime 精度).
+    app.sessions.get_mut("s").unwrap().schema_mtime = None;
+
+    write_schema(&schema_path, &new_out);
+    app.last_global_schema_check =
+        std::time::Instant::now() - configen::app::repaint::SCHEMA_CHECK_INTERVAL;
+    app.check_schema_reload_all_sessions();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while app.sessions["s"].schema_reload_in_progress && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+        app.poll_schema_reload_results();
+    }
+
+    let s = app.sessions.get("s").unwrap();
+    assert_eq!(
+        s.output_path.as_deref(),
+        Some(configen::watcher::canonicalize_path(&new_out).as_path()),
+        "自动重载后 output_path 必须跟到新路径"
+    );
+    assert!(app.watcher.is_watching(&new_out), "新路径要装监听");
+    assert!(!app.watcher.is_watching(&old_out), "旧路径该摘掉监听");
+}
+
 /// 首次运行时 output 尚不存在也要能监听上:创建之后外部改它,事件要收得到.
 ///
 /// 修复前:`watch` 对不存在的路径直接失败,却仍把它记进注册表;之后既不重试、

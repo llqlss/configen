@@ -511,6 +511,22 @@ impl SchemaSession {
         ))
     }
 
+    /// 让 `output_path` 跟上 `schema.output.path`.
+    ///
+    /// 两条重载路径(手点 / watcher 自动)都必须调:不跟的话,`output_path` 与
+    /// `schema.output.path` 长期不一致 —— 界面显示新路径、实际写盘还落旧文件,
+    /// 而 `handle_schema_reload` 又按新路径去装 watcher,监听一个永远不会动的位置.
+    ///
+    /// 文件此时可能还不存在,`canonicalize_path` 会解析父目录兜住;写盘成功后还会再
+    /// canonicalize 一次.
+    pub fn sync_output_path_from_schema(&mut self) {
+        self.output_path = self
+            .schema
+            .output
+            .as_ref()
+            .map(|o| crate::watcher::canonicalize_path(&o.path));
+    }
+
     /// 从磁盘重载 schema 文件.仅 caller 确认 mtime 已变才调用.
     ///
     /// **必须与自动重载路径(`app::schema_reload`)做同样多的事** —— 两处漏掉任何一步,
@@ -538,15 +554,7 @@ impl SchemaSession {
         // 退化为 default_schema().详见 plan/schema-json-toml-bug.
         let new_schema = crate::schema::parse_schema_with_warnings(&raw, Some(&path)).0;
         self.schema = new_schema;
-        // output.path 可能被作者改了.不跟过来的话,`output_path` 与 `schema.output.path`
-        // 会长期不一致:界面显示的是新路径、实际写盘还在旧文件,而
-        // `handle_schema_reload` 又按新路径去装 watcher —— 监听一个永远不会动的位置.
-        // 文件此时可能还不存在,所以 canonicalize 失败就留原样(写盘成功后会再 canonicalize).
-        self.output_path = self
-            .schema
-            .output
-            .as_ref()
-            .map(|o| crate::watcher::canonicalize_path(&o.path));
+        self.sync_output_path_from_schema();
         // 与 `schema` 同时换代.raw 就在手里,lint 直接吃它,不必再读一次盘.
         // 这条路径是手点的(File → 重载 schema),同步跑没问题 —— 它今天本来就
         // 在这同步读盘 + 全量 parse,lint 只是那笔开销的 1.15 倍.

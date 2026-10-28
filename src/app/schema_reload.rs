@@ -183,6 +183,10 @@ impl ConfigApp {
                         .unwrap_or(false);
                     if let Some(s) = self.sessions.get_mut(&result.id) {
                         s.schema = new_schema;
+                        // output.path 跟着换代.漏了这一步,自动重载(外部编辑器改了
+                        // schema 的 output.path)之后:界面写着新路径、写盘还落旧文件,
+                        // 而 `handle_schema_reload` 去监听新路径 —— 一个永远不会动的位置.
+                        s.sync_output_path_from_schema();
                         // 与 `schema` 同时换代 —— 分成两步写会让界面有整整一帧
                         // 用新 schema 配旧报告(指示器上的数字说的是上一份文件).
                         s.lint = result.lint;
