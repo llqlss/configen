@@ -3,24 +3,16 @@
 //! 所有"多久之后需要醒一次"的信号都在这里汇总:
 //! - CJK 字体后台加载是否就绪
 //! - 任意 session 的 post_save 后台任务是否 in-flight
-//! - 任意 session 的 schema 后台重载是否 in-flight
+//! - 任意 session 的 schema 后台重载 / 写盘是否 in-flight
 //! - 顶层 toast 剩余有效时长
-//! - 任意 session 的 dirty / debounce / schema mtime
+//! - 任意 session 的 dirty / debounce
 //! - 顶层 fixed interval(manifest.repaint_interval_ms > schema.repaint_interval_ms)
 //! - 全局 schema mtime 轮询节流
 //!
-//! `compute_repaint_strategy` 是纯函数版本,所有参数都来自调用方,
-//! 便于单测覆盖优先级和边界分支.签名固定 9 参数 — tests/app_test.rs 26 处
-//! 测试用例按"单一信号来源"逐字段验证,不依赖 ConfigApp 状态.
-//!
-//! `compute_next_repaint` / `schedule_next_repaint` 是 `ConfigApp` 实例的代理,
-//! 负责从 app 状态聚合所有信号后决定下一次 `request_repaint` 时机.
-//!
-//! ⚠️ 两套优先级语义不同源:compute_repaint_strategy 检查顺序是
-//! `fixed → toast → dirty`(fixed 早返回 ZERO 胜过 toast 显示),
-//! compute_next_repaint 因为先走 per_session(dirty) → toast → fixed 聚合,
-//! 实际语义是 `dirty → toast → fixed`(dirty 早返回 ZERO 胜过 fixed 心跳).
-//! 改动任一侧优先级前必须同步另一侧 + 补全 tests/app_test.rs 覆盖.
+//! 只有一条实现:[`compute_next_repaint`](从真实 app 聚合)与它的
+//! [`schedule_next_repaint`](发出去)代理.此前另有一个 9 参数的纯函数版本,
+//! 检查顺序与生产实现相反、且生产从不调用 —— 测试守着一份不生效的代码.
+//! 现在用例直接喂 `compute_next_repaint`(见 `tests/repaint_schedule_test.rs`).
 
 use std::time::Duration;
 
@@ -43,59 +35,6 @@ fn consider_min(next: &mut Option<Duration>, d: Duration) {
     }
 }
 
-/// 纯函数:综合各路"时间依赖"信号,给出下一次唤醒时机.
-/// 所有参数都来自调用方的当前状态,函数本身无副作用,便于单测覆盖分支.
-///
-/// 优先级(取最早醒来的那个):
-/// 1. 字体未就绪 / 后台任务 in-flight → 100ms 短轮询.
-/// 2. 固定重绘间隔已到期 → ZERO(立即唤醒,周期性心跳).
-/// 3. toast 非 persistent → 剩余有效时长(`TOAST_DURATION - shown_at_elapsed`).
-/// 4. dirty 且未过 debounce → 剩余 debounce.
-/// 5. dirty 且已过 debounce → ZERO(立即唤醒让 flush 写盘).
-/// 6. schema mtime 节流剩余时间.
-/// 7. 固定重绘间隔未到期 → 剩余时长(与 toast/dirty/schema 取最早).
-#[doc(hidden)]
-#[allow(clippy::too_many_arguments)]
-pub fn compute_repaint_strategy(
-    cjk_loader_done: bool,
-    post_save_task_pending: bool,
-    toast: Option<(bool, Duration)>,
-    dirty: bool,
-    last_write_elapsed: Duration,
-    debounce: Duration,
-    last_schema_check_elapsed: Duration,
-    fixed_interval: Option<Duration>,
-    last_repaint_elapsed: Duration,
-) -> Option<Duration> {
-    if !cjk_loader_done || post_save_task_pending {
-        return Some(FAST_POLL_INTERVAL);
-    }
-    let mut next: Option<Duration> = None;
-    // 固定间隔已过期 → 必须立即唤醒(优先级高于 toast/dirty/schema).
-    // 已到期后下一帧 ui() 会更新 last_repaint_at,interval 重新开始计时.
-    if let Some(interval) = fixed_interval {
-        if last_repaint_elapsed >= interval {
-            return Some(Duration::ZERO);
-        }
-        consider_min(&mut next, interval - last_repaint_elapsed);
-    }
-    if let Some((persistent, shown_elapsed)) = toast
-        && !persistent
-    {
-        consider_min(&mut next, TOAST_DURATION.saturating_sub(shown_elapsed));
-    }
-    if dirty && last_write_elapsed < debounce {
-        consider_min(&mut next, debounce - last_write_elapsed);
-    } else if dirty {
-        return Some(Duration::ZERO);
-    }
-    consider_min(
-        &mut next,
-        SCHEMA_CHECK_INTERVAL.saturating_sub(last_schema_check_elapsed),
-    );
-    next
-}
-
 /// 单 session 的 repaint 策略:`None` 表示该 session 当前无待办,可暂时 idle.
 /// 多 session 模式下,调用方遍历所有 session 取 min.
 ///
@@ -103,8 +42,8 @@ pub fn compute_repaint_strategy(
 /// 不再要求立即唤醒 —— 否则每帧醒来都无事可做,应用满帧空转.失焦那次输入事件
 /// 会自然带来下一帧,届时不带 defer,写盘照常发生.
 ///
-/// `#[doc(hidden)] pub` 与 [`compute_repaint_strategy`] 同理:这个函数是 per-session
-/// 信号的收口处,单测要直接喂一个 session 进去,不必搭一整个 `ConfigApp`.
+/// `#[doc(hidden)] pub`:这个函数是 per-session 信号的收口处,单测要直接喂一个
+/// session 进去,不必搭一整个 `ConfigApp`.
 #[doc(hidden)]
 pub fn single_session_repaint_strategy(s: &SchemaSession, defer_write: bool) -> Option<Duration> {
     let mut next: Option<Duration> = None;
@@ -139,8 +78,6 @@ pub fn single_session_repaint_strategy(s: &SchemaSession, defer_write: bool) -> 
 /// - 顶层 toast 剩余时长
 /// - 任意 session 的 repaint_interval
 ///
-/// ⚠️ 优先级顺序与 [`compute_repaint_strategy`] **不一致**(见模块 doc),
-/// 改动此处前必须同步上面那个纯函数.
 pub fn compute_next_repaint(app: &ConfigApp, defer_write: bool) -> Option<Duration> {
     if !app.cjk_loader.is_done() || app.any_post_save_pending {
         return Some(FAST_POLL_INTERVAL);

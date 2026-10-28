@@ -275,9 +275,7 @@ pub struct ConfigApp {
     /// theme 是否已应用过 ctx(启动后 apply 一次;schema reload 时重置 → 再 apply 一次)
     pub theme_applied: bool,
     /// 上次实际绘制一帧的时间(Instant).
-    /// 用于 [`crate::app::repaint::compute_next_repaint`] 计算"距离下次固定重绘还剩多久"
-    /// (纯函数 [`crate::app::repaint::compute_repaint_strategy`] 是单测入口,
-    /// 接受同样的 elapsed 参数,不直接读 app 字段).
+    /// 用于 [`crate::app::repaint::compute_next_repaint`] 计算"距离下次固定重绘还剩多久".
     pub last_repaint_at: Instant,
     /// mtime 轮询节流:跨 session 共享一次 stat 频率.
     pub last_global_schema_check: Instant,
