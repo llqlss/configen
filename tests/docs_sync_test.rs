@@ -502,6 +502,47 @@ fn adr_numbers_are_contiguous_and_indexed() {
     }
 }
 
+/// ADR 的修订块写当时的发布版本字面,不用 `{{VERSION}}` 占位符.
+///
+/// 回归的是 `0003` / `0004` 的修订块:它们记录的是 `v0.16.0` 那次补正,却跟着
+/// 全仓的占位符约定写成了 `v{{VERSION}}` —— 而 `docs/decisions/` 不在
+/// `Makefile` 的 `DOCS_FILES` 里,`check-docs-rendered` 也不扫它,所以这个
+/// 占位符既不会被渲染,又会误导任何读到原文的人:每 bump 一次,历史修订看起来
+/// 都像是"最新版"发生的.
+///
+/// 判据只认「`修订(` / `更新(` 开头的那一行」,正文里直接引用的当前版本号不受限.
+#[test]
+fn adr_revision_blocks_use_literal_version() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/decisions");
+    let mut problems: Vec<String> = Vec::new();
+    for entry in std::fs::read_dir(&dir).expect("读不到 docs/decisions") {
+        let path = entry.expect("目录项读取失败").path();
+        if path.extension().and_then(|e| e.to_str()) != Some("md") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        for (i, line) in text.lines().enumerate() {
+            let head = line.trim_start_matches(['>', ' ', '*']);
+            if (head.starts_with("修订(") || head.starts_with("更新("))
+                && head.contains("{{VERSION}}")
+            {
+                problems.push(format!(
+                    "{}:{} —— 修订块要写当时的版本字面(如 v0.16.0),不写 {{{{VERSION}}}}",
+                    path.file_name().unwrap_or_default().to_string_lossy(),
+                    i + 1
+                ));
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "ADR 修订块用了版本占位符:\n  {}",
+        problems.join("\n  ")
+    );
+}
+
 /// 文档里的本地链接都要指得到东西.
 ///
 /// 回归的是 `CHANGELOG.md` 里三处:`0.5.0` 那节写着「新增示例:

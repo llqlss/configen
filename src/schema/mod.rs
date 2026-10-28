@@ -729,7 +729,8 @@ pub struct WindowConfig {
     pub resizable: bool,
     /// 窗口是否始终置顶.启动期通过 `ViewportBuilder::with_always_on_top`,
     /// 运行时通过 `ConfigApp::set_window_always_on_top` 走
-    /// [`egui::ViewportCommand::AlwaysOnTop`].
+    /// [`egui::ViewportCommand::WindowLevel`]
+    /// (egui 没有独立的 `AlwaysOnTop` 命令变体).
     pub always_on_top: bool,
     /// 启动期窗口位置预设.见 [`WindowPositionPreset`].
     /// 与 `x` / `y` 同时给出时,按需求以本字段为准,`x` / `y` 被忽略.

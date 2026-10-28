@@ -56,10 +56,10 @@ UI 开关集合.`hide_*` 缺省 `false` 是"显示",而 `show_modified_marker` �
 
 | 字段 | 类型 | 默认 | 说明 |
 |---|---|---|---|
-| `hide_open_button` | boolean | `false` | **已废弃** — 它控制的 File 菜单 "Open" 按钮(运行期另选一个 output 路径)已整条移除,output 路径改为启动期从 `output.path` / `--output` 读一次,该键不再有任何效果.保留只是为了让老 schema 不撞上"未知键"那条 error;`{{VERSION}}` 起 `--validate` 会就此报一条 warning |
+| `hide_open_button` | boolean | `false` | **已废弃** — 它控制的 File 菜单 "Open" 按钮(运行期另选一个 output 路径)已整条移除,output 路径改为启动期从 `output.path` / `--output` 读一次,该键不再有任何效果.保留只是为了让老 schema 不撞上"未知键"那条 error;`v0.28.0` 起 `--validate` 会就此报一条 warning |
 | `hide_schema_path` | boolean | `false` | 隐藏中央面板顶部的 `schema: <path>` 源码来源行 |
 | `hide_output_path` | boolean | `false` | 隐藏中央面板顶部的 `output: <path>` 路径行 |
-| `hide_show_in_finder_button` | boolean | `false` | **已废弃** — 它控制的 "Show in Finder" 按钮已移除,路径改用「双击复制 / `⌘` 双击在文件管理器中定位」,该键不再有任何效果.保留只是为了让老 schema 不撞上"未知键"那条 error;`{{VERSION}}` 起 `--validate` 会就此报一条 warning |
+| `hide_show_in_finder_button` | boolean | `false` | **已废弃** — 它控制的 "Show in Finder" 按钮已移除,路径改用「双击复制 / `⌘` 双击在文件管理器中定位」,该键不再有任何效果.保留只是为了让老 schema 不撞上"未知键"那条 error;`v0.28.0` 起 `--validate` 会就此报一条 warning |
 | `hide_menu_bar` | boolean | `false` | 隐藏整个顶部菜单栏(File / Edit / View).**快捷键仍然可用**(`Cmd+Z` 撤销、`Cmd+Shift+R` 重置全部、`Esc` 关闭弹窗等) |
 | `hide_tab_bar` | boolean | `false` | 隐藏顶部 tab 标签栏(仅 manifest 多 session 模式有效;legacy 模式本来就不渲染 tab bar) |
 | `show_modified_marker` | boolean | `false` | 值 ≠ `default` 的字段,label 末尾追加 `*`.缺省**关闭**;打开后悬停仍提示"已修改:右键可重置为默认" |

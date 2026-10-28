@@ -21,6 +21,18 @@
 - `docs/development.md` 里「`persist_window: false` 之后 eframe 既不写也不读」的说法
   只对了一半:0.36.2 里这个开关只 gate 写,**读是无条件的**(`create_window` 在 app
   构造之前就应用了 `app.ron` 里的 `window` 键).文档已改准;行为不变.
+- **ADR 目录自身的一致性**:`0003` / `0004` 的修订块把版本写成了 `{{VERSION}}`
+  占位符 —— 而 `docs/decisions/` 不在 `make docs-render` 的 `DOCS_FILES` 里,这个
+  占位符永远不会被渲染,每 bump 一次还会把历史修订读成"最新版发生的".已改回当时
+  的版本字面 `v0.16.0`.同时统一了 `0003`–`0005` 的标题格式(`ADR 000N:`),补齐
+  `0004` 缺失的文件末尾换行,并给 `docs/decisions/README.md` 的写作约定补上
+  「正文冻结但实施细节会漂移,确认现状请查代码」与「修订块用版本字面」两条,
+  后者由 `tests/docs_sync_test.rs::adr_revision_blocks_use_literal_version` 守护.
+  `0004` 另加一块 `v0.20.0` 修订:当时担心的「egui 0.36 会把
+  `with_always_on_top` 改成带参」并未发生,升级后一行未改.
+- `docs/schema.md` 同样含 `{{VERSION}}` 却没进 `DOCS_FILES`,渲染和分析都覆盖不到 ——
+  已把它加进 `DOCS_FILES`,并把两处「废弃键从 `{{VERSION}}` 起 warning」改成实际
+  版本 `v0.28.0`.
 
 ## [0.30.1] - 2026-10-27
 

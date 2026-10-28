@@ -467,7 +467,7 @@ check-version-sync: ## VERSION 文件与 Cargo.toml [package].version 一致性�
 #   make docs-render VERSION=0.5.2      # 临时指定 VERSION 覆盖
 #   make docs-render-to-dir             # 渲染到 target/docs-rendered/<file>(适合 release 流水线)
 DOCS_RENDER_VERSION ?= $(BUNDLE_VERSION)
-DOCS_FILES := README.md docs/index.md docs/development.md docs/architecture.md docs/style-guide.md
+DOCS_FILES := README.md docs/index.md docs/development.md docs/architecture.md docs/style-guide.md docs/schema.md
 DOCS_RENDER_OUTDIR ?= target/docs-rendered
 .PHONY: docs-render docs-render-to-dir check-docs-rendered
 docs-render: ## 渲染所有 docs 占位符 {{VERSION}} → $(VERSION) 字面到 stdout(源文件不动)
