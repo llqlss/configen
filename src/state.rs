@@ -219,6 +219,18 @@ impl AppState {
 /// 并限制为 50 步,以较低且可预测的内存成本覆盖常见误操作.
 pub const UNDO_LIMIT: usize = 50;
 
+/// 压入一步并维持容量上限:超出时丢掉最旧的一步,并记下"历史被截断".
+///
+/// 三个入栈点(record / undo 记 redo / redo 记 undo)共用 —— 各自写一遍时,漏掉
+/// `truncated` 的那一处就会让用户撤到底时毫无反应却得不到任何提示.
+fn push_capped(stack: &mut Vec<UndoEntry>, entry: UndoEntry, truncated: &mut bool) {
+    stack.push(entry);
+    if stack.len() > UNDO_LIMIT {
+        stack.remove(0);
+        *truncated = true;
+    }
+}
+
 /// 同一字段两次 `record` 的间隔小于它 → 并成一步(见 [`UndoStack::record`]).
 ///
 /// 800ms 的来由:会"一次操作 = 很多次写入"的控件有文本输入(每敲一个字符一帧)和
@@ -243,6 +255,12 @@ pub struct UndoStack {
     /// `None` = 没有可合并的前一条:刚构造,或刚 undo / redo 过 —— 撤销之后的那一笔
     /// 必须是新的一步,否则它会被并进一个已经出栈的记录里,变成撤不回去.
     coalesce: Option<(String, Instant)>,
+    /// 是否曾因超过 [`UNDO_LIMIT`] 丢掉过最旧的一步.
+    ///
+    /// 丢掉的是用户"还能撤回去"的那部分历史,而界面上唯一能看见的只有「撤销」按钮
+    /// 还亮着 —— 撤到底时毫无反应,像是按键坏了.这个标志让状态栏在第一次截断时
+    /// 说一句,把"撤不动了"变成"只保留了最近 50 步".
+    truncated: bool,
 }
 
 impl UndoStack {
@@ -251,7 +269,13 @@ impl UndoStack {
             undo: Vec::new(),
             redo: Vec::new(),
             coalesce: None,
+            truncated: false,
         }
+    }
+
+    /// 是否发生过撤销历史被截断.取一次即清(调用方拿到后负责提示一次).
+    pub fn take_truncated_notice(&mut self) -> bool {
+        std::mem::take(&mut self.truncated)
     }
 
     /// 记录一次变更前的 delta(每次用户改一个字段前调用,内部由 set_with_undo 调用).
@@ -276,13 +300,14 @@ impl UndoStack {
             *at = now;
             return;
         }
-        self.undo.push(UndoEntry {
-            key: key.clone(),
-            old_value,
-        });
-        if self.undo.len() > UNDO_LIMIT {
-            self.undo.remove(0);
-        }
+        push_capped(
+            &mut self.undo,
+            UndoEntry {
+                key: key.clone(),
+                old_value,
+            },
+            &mut self.truncated,
+        );
         self.redo.clear();
         self.coalesce = Some((key, now));
     }
@@ -296,13 +321,14 @@ impl UndoStack {
         self.coalesce = None;
         // 记录 redo entry:key 不变,old_value = 撤销前的当前值
         if let Some(current_value) = state.values.get(&prev.key).cloned() {
-            self.redo.push(UndoEntry {
-                key: prev.key.clone(),
-                old_value: current_value,
-            });
-            if self.redo.len() > UNDO_LIMIT {
-                self.redo.remove(0);
-            }
+            push_capped(
+                &mut self.redo,
+                UndoEntry {
+                    key: prev.key.clone(),
+                    old_value: current_value,
+                },
+                &mut self.truncated,
+            );
         }
         Some(prev)
     }
@@ -313,13 +339,14 @@ impl UndoStack {
         let next = self.redo.pop()?;
         self.coalesce = None;
         if let Some(current_value) = state.values.get(&next.key).cloned() {
-            self.undo.push(UndoEntry {
-                key: next.key.clone(),
-                old_value: current_value,
-            });
-            if self.undo.len() > UNDO_LIMIT {
-                self.undo.remove(0);
-            }
+            push_capped(
+                &mut self.undo,
+                UndoEntry {
+                    key: next.key.clone(),
+                    old_value: current_value,
+                },
+                &mut self.truncated,
+            );
         }
         Some(next)
     }

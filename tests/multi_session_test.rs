@@ -2267,3 +2267,38 @@ fn persist_egui_memory_follows_the_ui_switch() {
         "manifest.ui 整段接管 → 显式 false 压住 schema 里的 true"
     );
 }
+
+/// `close_tab` 之后重新打开同一个 id,不应继承上一次会话留下的「外部修改」排队项.
+///
+/// 关 tab 必须把该 session 的外部修改排队项一起清掉,重新打开同一个 id 时不能继承.
+/// (摘它的是 `close_session`).重新激活同一个 id 时 `ensure_session` 会懒创建一个
+/// 全新 session —— 状态栏却因为残留的排队项画出「从磁盘重载」按钮,用户点下去读到的
+/// 是关 tab 之前那份旧文件,还会顺手把新建 session 的 dirty 清掉.
+#[test]
+fn reopened_tab_does_not_inherit_stale_pending_external_change() {
+    let mut app = ConfigApp::new_for_test();
+    app.legacy_mode = false;
+    app.manifest = make_manifest_with_two_schemas();
+    app.ensure_session("tiny").unwrap();
+    app.open_tabs.insert("tiny".into());
+    app.active = Some("tiny".into());
+
+    // 模拟:磁盘上那份 output 被外部改了,而本地正好有未保存编辑 → 进入排队.
+    app.pending_external_changes.insert(
+        "tiny".into(),
+        std::path::PathBuf::from("/tmp/tiny-output.json"),
+    );
+
+    app.close_tab("tiny");
+    assert!(
+        !app.pending_external_changes.contains_key("tiny"),
+        "close_tab 应一并清掉该 session 的外部修改排队项"
+    );
+
+    // 重新打开同一个 id:这是一份全新的 session,不该带着旧排队项.
+    app.activate("tiny");
+    assert!(
+        !app.pending_external_changes.contains_key("tiny"),
+        "重新打开的 tab 不应继承关闭前的排队项"
+    );
+}

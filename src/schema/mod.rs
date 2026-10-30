@@ -1048,6 +1048,16 @@ pub struct ConfigSchema {
 }
 
 impl ConfigSchema {
+    /// 本 schema 的 output 文件格式;没写 `output` 段时按 JSON.
+    ///
+    /// 单独成方法是因为读 / 写 / 监听三条路径都要它,而它们此前各自拼
+    /// `schema.output.as_ref().map(|o| o.format).unwrap_or_default()`.其中一处
+    /// 曾误写成 `OutputFormat::default()`(ROUND-3a BUG-1),TOML 的外部重载于是
+    /// 永远走 JSON 解析 —— 收敛到一处就没法再只错一边.
+    pub fn output_format(&self) -> crate::schema::OutputFormat {
+        self.output.as_ref().map(|o| o.format).unwrap_or_default()
+    }
+
     /// 返回 schema 中所有"应该被 state 跟踪"的 ConfigItem,按声明顺序.
     ///
     /// 包含:

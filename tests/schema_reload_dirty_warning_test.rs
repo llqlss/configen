@@ -39,6 +39,7 @@ fn inject_reload(app: &mut ConfigApp, id: String, new_schema: ConfigSchema) {
     let result = SchemaReloadResult {
         id: id.clone(),
         path,
+        parsed_mtime: None,
         outcome: Ok(new_schema),
         // 直接注入的结果没有经过真线程,所以这里给不出 lint.这不是"查过且干净" ——
         // 要验 lint 真的被带回来,得走 `check_schema_reload_all_sessions` 那条真路径
@@ -108,4 +109,36 @@ fn poll_schema_reload_does_not_warn_when_no_local_edits() {
         );
     }
     let _ = Instant::now();
+}
+
+/// session 在后台 reload 飞行期间被关掉,结果回来时不该弹「schema 已重载」.
+///
+/// 走真正的 `close_tab`,而不是手工从 `sessions` 里摘:关 tab 必须顺带取消在飞的
+/// 重载并摘掉它的 receiver,否则结果回来时 session 已经没了,旧代码照样把 id 推进
+/// `reloaded` 并弹一条假成功 —— 界面一个字段都没变,用户却以为重载生效了.
+#[test]
+fn reload_result_for_a_closed_session_does_not_claim_success() {
+    let mut app = configen::app::ConfigApp::new_for_test();
+    // `close_tab` 在 legacy 模式下是空实现.
+    app.legacy_mode = false;
+    let id = configen::app::LEGACY_SCHEMA_ID.to_string();
+    inject_reload(&mut app, id.clone(), tiny_schema());
+
+    // 后台线程还在跑的时候,用户关掉了这个 tab.
+    app.close_tab(&id);
+    assert!(
+        !app.schema_reload_rxs.contains_key(&id),
+        "关 tab 应取消在飞的重载,否则陈旧结果会落到重新打开的同 id session 上"
+    );
+
+    app.poll_schema_reload_results();
+
+    match app.toast.as_ref() {
+        None => {}
+        Some(t) => assert!(
+            !t.text.contains("重新加载") && !t.text.contains("reloaded"),
+            "session 已关闭,不该报重载成功,实际:{:?}",
+            t.text
+        ),
+    }
 }

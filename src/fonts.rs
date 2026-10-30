@@ -1382,26 +1382,16 @@ mod tests {
         );
     }
 
-    /// 系统文件缓存命中时,直接读取应保持在 100ms 内.
-    /// 预热将磁盘速度差异排除在断言之外,使测试聚焦稳态路径开销.
+    /// fast path 必须真的命中系统字体文件(而不是悄悄回退到 font-kit 的慢路径).
+    ///
+    /// 这里**不断言耗时**:原来的 `< 100ms` 量的是 55MB 的 `fs::read`,取决于当时
+    /// 的机器负载,并行跑全套测试时实测 114ms —— 它抓不到任何真正的回归(fast path
+    /// 坏了会表现为 `expect` 失败),只在 CI 上制造假红.
     #[cfg(target_os = "macos")]
     #[test]
-    fn macos_fast_path_warm_under_100ms() {
-        use std::time::Instant;
-        // 热身:把文件读进 OS 文件缓存(结果丢弃)
-        let _ = try_load_stheiti_fast_path();
-        // 正式测:第二次读应该命中 page cache
-        let t0 = Instant::now();
+    fn macos_fast_path_hits_system_font() {
         let bytes = try_load_stheiti_fast_path().expect("fast path 应命中");
-        let dt = t0.elapsed();
-        eprintln!(
-            "[fast_path] warm cache 读 {} bytes 耗时 {dt:?}",
-            bytes.len()
-        );
-        assert!(
-            dt.as_millis() < 100,
-            "fast path warm cache 应 < 100ms(实测 {dt:?}),如果失败说明 OS 文件缓存退化了"
-        );
+        assert!(!bytes.is_empty(), "fast path 读到的字体字节不应为空");
     }
 
     /// FontLoader::spawn 应在 200ms 内返回,避免阻塞窗口创建.

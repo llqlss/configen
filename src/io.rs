@@ -276,6 +276,69 @@ fn fsync_quietly(path: &Path) {
     }
 }
 
+/// 原子写盘:唯一临时文件 → 沿用旧权限 → fsync → rename → fsync 父目录.
+///
+/// output 文件与 manifest 共用这一段.两处只差错误类型,临时文件都由
+/// [`unique_tmp_path`] 生成:固定 `<path>.tmp` 会在并发写时互相踩(两个实例 / 两次
+/// 保存先后拿同一个名字),而且失败清理可能删掉别人正在写的 tmp.
+///
+/// 权限:临时文件按 `0600` 建出来,写完再 chmod 成目标文件原有的权限.
+/// 顺序不能反 —— 先按 umask 默认建(通常 0644)再 chmod 的话,含 `secret` 字段的
+/// 配置在两步之间短暂可读;而 chmod 失败时文件停在 0600(更严),不会停在 0644
+/// (更松).读不到旧权限(首次创建 / 平台不支持)就保持 0600 直到 rename.
+///
+/// fsync 兜底:POSIX `rename(2)` 只保证文件名切换原子,不保证数据已落盘.
+/// 失败仅记日志,不阻塞写盘路径.
+pub(super) fn write_atomic_with_tmp(path: &Path, body: &[u8], tmp: &Path) -> std::io::Result<()> {
+    // 只有真的把 tmp 建出来,失败时才该删它:打开就失败(只读目录 / 权限不足)时
+    // 这个路径可能属于别的进程,删掉就是替别人清场.
+    let mut created = false;
+    let result = (|| {
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(tmp)?;
+        created = true;
+        file.write_all(body)?;
+        drop(file);
+        if let Ok(meta) = fs::metadata(path) {
+            let _ = fs::set_permissions(tmp, meta.permissions());
+        }
+        fsync_quietly(tmp);
+        fs::rename(tmp, path)?;
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fsync_quietly(parent);
+        }
+        Ok(())
+    })();
+    if result.is_err() && created {
+        let _ = fs::remove_file(tmp);
+    }
+    result
+}
+
+/// 每次写盘用**唯一**的临时文件名(output 与 manifest 共用).
+///
+/// 固定用 `<path>.tmp` 会在并发写时互相踩:auto-save 的后台写盘与
+/// `SchemaSession::do_write` 的前台写盘可能同时进行,先完成的一方已经把 tmp
+/// rename 走了,另一方 `fs::rename` 直接拿到 ENOENT —— 用户看到一条莫名其妙的
+/// "写入失败",而磁盘上的配置其实是好的.同一份文件被两个进程实例同时写亦然.
+/// 带上 pid 与进程内自增序号即可隔离.
+pub(super) fn unique_tmp_path(path: &Path) -> PathBuf {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut os = path.as_os_str().to_owned();
+    os.push(format!(
+        ".{}.{}.tmp",
+        std::process::id(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    PathBuf::from(os)
+}
+
 /// 单条命令执行结果.
 ///
 /// - `status` :退出状态
@@ -1065,9 +1128,16 @@ pub fn spawn_plan(plan: ActionPlan, tx: mpsc::Sender<PostSaveSummary>) {
             .spawn(move || serial_worker_loop(rx));
         tx
     });
-    match sender.send(SerialJob { plan, tx }) {
+    // 先把发送结果与 map 的可变借用分开:失败时要能从 map 里摘掉这个死 sender.
+    let send_result = sender.send(SerialJob { plan, tx });
+    match send_result {
         Ok(()) => {}
         Err(send_err) => {
+            // 死掉的 worker 必须从表里摘掉.不留这行,`key` 对应的裸 sender 会永远
+            // 留在 map 里:`entry` 每次命中同一个已断开的通道,之后**每一次**同一
+            // serial_key 的触发都失败 —— 一次瞬时的 spawn 失败(线程数上限 / 内存
+            // 紧张)就把这个 key 永久钉死,直到进程退出.
+            workers.remove(&key);
             // `std::sync::mpsc::SendError<T>` 会把未消费的 `SerialJob` 还给我们,
             // 可从中解构出 `tx` 给 UI 端发一条 `failed=1` summary,从而:
             // - 把 `post_save_task_pending` 拉回 false,blocking UI 解锁
@@ -1510,6 +1580,90 @@ pub(crate) fn panic_payload_to_string(payload: &Box<dyn std::any::Any + Send>) -
 // 后台写盘测试:验证 `spawn_write_job` 通过 mpsc 发回 `WriteResult` 后,
 // 文件确实被写出 + 状态字段与同步 do_write 一致.
 // =============================================================================
+// =============================================================================
+// 串行 worker 的失败恢复:`SERIAL_WORKERS` 里死掉的 sender 必须被摘掉,
+// 否则同一个 serial_key 会永久失败(见 `spawn_plan` 里的注释).
+// =============================================================================
+#[cfg(test)]
+mod serial_worker_tests {
+    use super::*;
+
+    /// 往 channel 写下一条 job:与 `spawn_plan` 里 `SerialJob { plan, tx }` 同形.
+    /// 返回是否发送成功 —— `SendError` 会带着整个 `SerialJob` 回来,体积大,
+    /// 不必往外传(clippy `result_large_err`).
+    fn try_send_job(sender: &mpsc::Sender<SerialJob>, origin: &str) -> bool {
+        let (tx, _rx) = mpsc::channel();
+        sender
+            .send(SerialJob {
+                plan: ActionPlan::empty(origin.to_string()),
+                tx,
+            })
+            .is_ok()
+    }
+
+    /// 通道接收端已断开(worker 死了 / 从没起来)时,`spawn_plan` 必须把这个 key
+    /// 从 `SERIAL_WORKERS` 里摘掉,让下一次触发能重建一个 worker.
+    ///
+    /// 不摘的话,一次瞬时的线程创建失败(线程数上限 / 内存紧张)会把这个 key 永久
+    /// 钉死:之后每次触发都命中同一个已断开的通道,永远失败到进程退出.
+    ///
+    /// 断言必须包含**第二次触发真的跑起来** —— 只查 map 里没有这个 key 的话,
+    /// "摘掉但再也建不出 worker"的回归照样能过.
+    #[test]
+    fn dead_serial_worker_is_evicted_so_next_trigger_can_recover() {
+        let key = "configen-test-dead-worker";
+        // 造一个"worker 已经死了"的现场:sender 在表里,但接收端已 drop.
+        {
+            let (tx, rx) = mpsc::channel::<SerialJob>();
+            drop(rx);
+            let mut workers = SERIAL_WORKERS.lock().unwrap_or_else(|p| p.into_inner());
+            workers.insert(key.to_string(), tx);
+            // 确认现场符合预期:发送必然失败.
+            assert!(
+                !try_send_job(&workers[key], "probe"),
+                "接收端已 drop,发送应失败"
+            );
+        }
+
+        // 第一次触发:应当失败并把死 sender 从表里摘掉.
+        let mut plan = ActionPlan::empty("test-eviction".to_string());
+        plan.serial_key = Some(key.to_string());
+        let (ui_tx, ui_rx) = mpsc::channel();
+        spawn_plan(plan, ui_tx);
+        let summary = ui_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("worker 已死,应立刻回一条 aborted summary");
+        assert_eq!(summary.failed, 1, "应报 1 条失败");
+
+        // 关键断言:死 sender 不在了,下一次同 key 的触发能重新建 worker.
+        {
+            let workers = SERIAL_WORKERS.lock().unwrap_or_else(|p| p.into_inner());
+            assert!(
+                !workers.contains_key(key),
+                "死掉的 serial worker 应被摘掉,否则同一 key 会永久失败"
+            );
+        }
+
+        // 第二次触发:空命令计划,worker 正常跑完后应回 failed=0 的 summary —
+        // 这条才真正证明"能恢复",而不只是"死条目没了".
+        let mut plan = ActionPlan::empty("test-recovery".to_string());
+        plan.serial_key = Some(key.to_string());
+        let (ui_tx, ui_rx) = mpsc::channel();
+        spawn_plan(plan, ui_tx);
+        let summary = ui_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("重建的 worker 应执行并回 summary");
+        assert_eq!(summary.failed, 0, "重建的 worker 应正常执行,不该再报失败");
+        assert_eq!(summary.origin, "test-recovery", "应跑的是第二次那条计划");
+
+        // 收拾:摘掉 sender,让空闲 worker 退出,别把这个 key 留给别的测试.
+        SERIAL_WORKERS
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(key);
+    }
+}
+
 #[cfg(test)]
 mod write_job_tests {
     use super::*;

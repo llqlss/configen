@@ -272,14 +272,7 @@ fn render_entry(
     // `render_sidebar_text`),名字那行仍按 egui 默认在结尾省略.
     let content_rect = sidebar_content_rect(rect);
     let path_color = ui.visuals().weak_text_color();
-    render_sidebar_text(
-        ui,
-        content_rect,
-        name,
-        &sub_text,
-        name_color,
-        path_color,
-    );
+    render_sidebar_text(ui, content_rect, name, &sub_text, name_color, path_color);
     let response = response.on_hover_text(&sub_text);
 
     // 双击:复制路径 / ⌘双击在文件管理器中定位.被它消费掉就不再激活 —— 否则双击
@@ -299,6 +292,8 @@ fn render_entry(
             ui.close();
         }
         if ui.button(t(lang, "sidebar.reload_schema")).clicked() {
+            // 同步重载之前先取消在飞的后台那一路,避免旧结果回来覆盖这次读到的版本.
+            app.cancel_schema_reload(id);
             if let Some(s) = app.sessions.get_mut(id) {
                 match s.reload_schema_from_disk(lang) {
                     Ok(()) => {

@@ -85,7 +85,7 @@ impl ConfigApp {
     pub(super) fn spawn_pending_schema_reloads(&mut self) {
         // Phase 1+2:收集 (id, path) 对 + 同步 mtime 比对.纯 fs::metadata,极快.
         // 已有 in-flight reload 的 session 跳过,避免同一个 mtime 变化点 spawn 多路.
-        let mut to_spawn: Vec<(String, std::path::PathBuf)> =
+        let mut to_spawn: Vec<(String, std::path::PathBuf, std::time::SystemTime)> =
             Vec::with_capacity(self.sessions.len());
         for (id, s) in self.sessions.iter() {
             if s.schema_reload_in_progress {
@@ -99,7 +99,7 @@ impl ConfigApp {
                 None => continue,
             };
             if Some(cur) != s.schema_mtime {
-                to_spawn.push((id.clone(), p.clone()));
+                to_spawn.push((id.clone(), p.clone(), cur));
             }
         }
         if to_spawn.is_empty() {
@@ -109,7 +109,7 @@ impl ConfigApp {
         // 语言在 spawn 时**快照**进线程:lint 报告是渲染用的字符串,而线程跑完之前
         // 用户可能已经切了语言 —— 那一份就按切之前的那次算,下次重载自然跟上.
         let lang = self.lang;
-        for (id, path) in to_spawn {
+        for (id, path, parsed_mtime) in to_spawn {
             let (tx, rx) = std::sync::mpsc::channel();
             self.schema_reload_rxs.insert(id.clone(), rx);
             if let Some(s) = self.sessions.get_mut(&id) {
@@ -141,10 +141,25 @@ impl ConfigApp {
                     let _ = tx.send(SchemaReloadResult {
                         id: id_for_thread,
                         path,
+                        parsed_mtime: Some(parsed_mtime),
                         outcome,
                         lint,
                     });
                 });
+        }
+    }
+
+    /// 取消某个 session 在飞的后台重载.
+    ///
+    /// 手动重载("File → 重载 schema" / 侧栏右键)是同步读盘的,它落地之后,更早
+    /// spawn 的那份后台结果就成了陈旧数据:若让它回来覆盖,`retain_for_schema` 会把
+    /// 新 schema 独有的字段丢掉,紧接着的 `mark_dirty` 还可能把这份旧状态写进 output.
+    /// 丢 receiver 即可 —— 后台线程 send 失败后自然结束.
+    pub fn cancel_schema_reload(&mut self, id: &str) {
+        if self.schema_reload_rxs.remove(id).is_some()
+            && let Some(s) = self.sessions.get_mut(id)
+        {
+            s.schema_reload_in_progress = false;
         }
     }
 
@@ -175,9 +190,14 @@ impl ConfigApp {
         }
         let mut reloaded: Vec<String> = Vec::with_capacity(completed.len());
         for result in completed {
-            if let Some(s) = self.sessions.get_mut(&result.id) {
-                s.schema_reload_in_progress = false;
-            }
+            // session 在后台 reload 飞行期间被关掉了(`close_tab` 会同时摘 session 与
+            // 在飞的重载).此时下面拿不到 session,若仍然把这个 id 推进 `reloaded`,
+            // 用户会看到一句"schema 已重新加载",而界面上一个字段都没变 ——
+            // 成功提示必须对应真的发生了的事.
+            let Some(s) = self.sessions.get_mut(&result.id) else {
+                continue;
+            };
+            s.schema_reload_in_progress = false;
             match result.outcome {
                 Ok(new_schema) => {
                     // 修复 H-IO-6:schema 重载前先检查用户是否有未保存编辑.
@@ -187,37 +207,33 @@ impl ConfigApp {
                     //   这里在 evict 前 snapshot dirty 状态,如有未保存编辑,apply schema 后
                     //   弹一条 persistent toast 明确告知用户"本地编辑已被 schema 覆盖".
                     //   不主动 defer apply(那会引入更复杂的确认 UI),但提示必须存在.
-                    let had_unsaved_edits = self
-                        .sessions
-                        .get(&result.id)
-                        .map(|s| s.state.is_dirty() || s.dirty || s.manual_pending)
-                        .unwrap_or(false);
-                    if let Some(s) = self.sessions.get_mut(&result.id) {
-                        s.schema = new_schema;
-                        // output.path 跟着换代.漏了这一步,自动重载(外部编辑器改了
-                        // schema 的 output.path)之后:界面写着新路径、写盘还落旧文件,
-                        // 而 `handle_schema_reload` 去监听新路径 —— 一个永远不会动的位置.
-                        s.sync_output_path_from_schema();
-                        // 与 `schema` 同时换代 —— 分成两步写会让界面有整整一帧
-                        // 用新 schema 配旧报告(指示器上的数字说的是上一份文件).
-                        s.lint = result.lint;
-                        // H-IO-4:`schema` 一变就 bump schema_epoch.
-                        // 后台飞行的 spawn_write_job 在 poll_write_results 会发现
-                        // WriteResult.schema_epoch 与当前不一致,自动丢弃结果,
-                        // 防止旧 schema state 覆盖回磁盘.
-                        s.schema_epoch = s.schema_epoch.wrapping_add(1);
-                        s.state.retain_for_schema(&s.schema);
-                        s.schema_mtime = crate::io::read_mtime(&result.path);
-                        // ROUND-3a PERF-6:`schema` 已替换,`item_views` / `group_views`
-                        //   的 key 集合与新 schema 不再匹配 — 新字段会走
-                        //   `ItemResolvedView::for_item` fallback,每帧重新 `parse_color`
-                        //   + 解析 preset.显式 refresh_views 让新字段立刻用上预设样式.
-                        s.refresh_views();
-                        s.mark_dirty();
-                        // schema 已换代 → 派发 `trigger = "load"`.与启动加载走同一条
-                        // 入口,所以外部编辑器改完 schema 重载后,初始化动作会重跑一遍。
-                        s.fire_load_actions();
-                    }
+                    let had_unsaved_edits = s.state.is_dirty() || s.dirty || s.manual_pending;
+                    s.schema = new_schema;
+                    // output.path 跟着换代.漏了这一步,自动重载(外部编辑器改了
+                    // schema 的 output.path)之后:界面写着新路径、写盘还落旧文件,
+                    // 而 `handle_schema_reload` 去监听新路径 —— 一个永远不会动的位置.
+                    s.sync_output_path_from_schema();
+                    // 与 `schema` 同时换代 —— 分成两步写会让界面有整整一帧
+                    // 用新 schema 配旧报告(指示器上的数字说的是上一份文件).
+                    s.lint = result.lint;
+                    // H-IO-4:`schema` 一变就 bump schema_epoch.
+                    // 后台飞行的 spawn_write_job 在 poll_write_results 会发现
+                    // WriteResult.schema_epoch 与当前不一致,自动丢弃结果,
+                    // 防止旧 schema state 覆盖回磁盘.
+                    s.schema_epoch = s.schema_epoch.wrapping_add(1);
+                    s.state.retain_for_schema(&s.schema);
+                    // 用**解析那份 raw 时**的 mtime,不要重新读盘:重新读会把"解析期间
+                    // 文件又被改过"一起盖掉,5s 兜底轮询从此看不到漂移.
+                    s.schema_mtime = result.parsed_mtime;
+                    // ROUND-3a PERF-6:`schema` 已替换,`item_views` / `group_views`
+                    //   的 key 集合与新 schema 不再匹配 — 新字段会走
+                    //   `ItemResolvedView::for_item` fallback,每帧重新 `parse_color`
+                    //   + 解析 preset.显式 refresh_views 让新字段立刻用上预设样式.
+                    s.refresh_views();
+                    s.mark_dirty();
+                    // schema 已换代 → 派发 `trigger = "load"`.与启动加载走同一条
+                    // 入口,所以外部编辑器改完 schema 重载后,初始化动作会重跑一遍。
+                    s.fire_load_actions();
                     if had_unsaved_edits {
                         let msg = t_fmt(
                             self.lang,

@@ -507,7 +507,7 @@ impl SchemaSession {
         Some((
             path,
             output.map(|o| o.create_parents).unwrap_or(true),
-            output.map(|o| o.format).unwrap_or_default(),
+            self.schema.output_format(),
         ))
     }
 

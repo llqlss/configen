@@ -142,8 +142,7 @@ impl ConfigApp {
                     output_mtime: s.output_path.as_deref().and_then(crate::io::read_mtime),
                     state_fingerprint: state_fingerprint(&s.state),
                 },
-                cfg.map(|o| o.format)
-                    .unwrap_or(crate::schema::OutputFormat::Json),
+                s.schema.output_format(),
                 // 没有 output 段时仍按 JSON 展示当前值 —— 字段值照样存在,看不到反而是藏着掖着.
                 s.output_path
                     .as_ref()
@@ -198,6 +197,13 @@ struct PreviewKey {
 pub struct PreviewCache {
     key: PreviewKey,
     rendered: Result<String, String>,
+}
+
+impl PreviewCache {
+    /// 这条缓存是否属于指定 session(关 tab 时据此作废).
+    pub fn belongs_to(&self, session_id: &str) -> bool {
+        self.key.session_id == session_id
+    }
 }
 
 /// `values` 的内容指纹。
