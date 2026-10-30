@@ -240,26 +240,13 @@ pub fn save_manifest(m: &Manifest, raw_path: &Path) -> std::result::Result<(), M
         path: path.clone(),
         detail,
     })?;
-    // tmp 后缀:用 OsString::push 直接追加 ".tmp".
-    // 之前的 path.with_extension("json.tmp") 语义上"替换 extension",
-    // 对 manifest.json 恰好产出 manifest.json.tmp,行为正确但读起来易误解;
-    // 对未来"多 extension"文件名(如 manifest.local.json)同样 OK,
-    // 但对无 extension 的文件名(如 /tmp/manifest)也 OK,行为一致.
+    // 临时名固定 `<path>.tmp`:与 output 的带 pid + 序号名字不同 —— manifest 没有
+    // 并发写同一份文件的路径,命名即格式反而更好排查.写盘序列(权限沿用 / fsync /
+    // rename / 失败清理)与 output 共用 `write_atomic_with_tmp`.
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = std::path::PathBuf::from(tmp);
     // 写失败时报告目标 path(用户关心的是哪个 manifest 文件写失败了,tmp 只是中间产物)
-    fs::write(&tmp, raw.as_bytes()).map_err(|e| io_err(e, &path))?;
-    // 与 `write_atomic` 同款:已存在的文件沿用原权限,别把用户收紧过的 0600
-    // 换成 tmp 的默认值.读不到就交给系统默认(首次创建).
-    if let Ok(meta) = fs::metadata(&path) {
-        let _ = fs::set_permissions(&tmp, meta.permissions());
-    }
-    // fsync 兜底:与 write_atomic 对齐,断电/崩溃后 metadata 与内容错位防护.
-    super::fsync_quietly(&tmp);
-    fs::rename(&tmp, &path).map_err(|e| io_err(e, &path))?;
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        super::fsync_quietly(parent);
-    }
+    super::write_atomic_with_tmp(&path, raw.as_bytes(), &tmp).map_err(|e| io_err(e, &path))?;
     Ok(())
 }

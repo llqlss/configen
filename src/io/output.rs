@@ -300,59 +300,17 @@ fn toml_value_to_json(v: &toml::Value) -> Option<serde_json::Value> {
 // 原子写盘 helper(原 io/atomic.rs 内容,合并到此文件以减少 module 数).
 // =============================================================================
 
-/// 原子写盘:`<path>.tmp` + `fs::rename` 为目标.
+/// 原子写盘:`<path>.<pid>.<seq>.tmp` + `fs::rename` 为目标.
 /// 任何一步失败:tmp 文件 best-effort 清理 + 返 Err(失败信息以 *目标* path 报,
 /// 因为用户关心的是 output 文件,不是中间产物).
 ///
-/// 与 save_manifest 的实现对齐,跨同 fs 时 POSIX 保证原子性;
+/// 与 save_manifest 共用 [`super::write_atomic_with_tmp`] 的写盘序列;
+/// output 这一侧只负责给出唯一临时名 + 把 io 错误包成 [`OutputWriteError`].
 /// JSON 末尾的 `\n` 由调用方负责拼接进 body.
-///
-/// **fsync 兜底**:写 tmp → fsync(tmp) → rename → fsync(parent).
-/// 应对"用户按 Apply 后立刻断电"导致的 metadata 与内容错位 — POSIX `rename(2)`
-/// 只保证文件名切换原子,不保证数据已落盘.失败仅记日志,不阻塞写盘路径.
 pub(super) fn write_atomic(path: &Path, body: &[u8]) -> Result<(), OutputWriteError> {
-    let tmp = unique_tmp_path(path);
-    let io_err = |source: std::io::Error| OutputWriteError::Io {
+    let tmp = super::unique_tmp_path(path);
+    super::write_atomic_with_tmp(path, body, &tmp).map_err(|source| OutputWriteError::Io {
         path: path.to_path_buf(),
         source,
-    };
-    let result: Result<(), OutputWriteError> = (|| {
-        fs::write(&tmp, body).map_err(io_err)?;
-        // 目标文件已存在时**沿用它的权限**,而不是让 rename 换上 tmp 的默认 0644.
-        // 配置文件里常有 `secret` 字段,用户把它手动收紧成 0600 之后,每保存一次
-        // 就被静默放宽一次 —— 这条修复不改变内容,只保住用户已经表达过的意图.
-        // 读不到旧权限(首次创建 / 平台不支持)就什么都不做,走系统默认.
-        if let Ok(meta) = fs::metadata(path) {
-            let _ = fs::set_permissions(&tmp, meta.permissions());
-        }
-        super::fsync_quietly(&tmp);
-        fs::rename(&tmp, path).map_err(io_err)?;
-        // rename 后 fsync 父目录,确保新文件名 entry 也持久化.
-        // (空 path 在 read_output 等价路径里是 None.parent,这里跳过.)
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            super::fsync_quietly(parent);
-        }
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result
-}
-
-/// 每次写盘用**唯一**的临时文件名.
-///
-/// 固定用 `<path>.tmp` 会在并发写时互相踩:auto-save 的后台写盘与
-/// `SchemaSession::do_write` 的前台写盘可能同时进行,先完成的一方已经把 tmp
-/// rename 走了,另一方 `fs::rename` 直接拿到 ENOENT —— 用户看到一条莫名其妙的
-/// "写入失败",而磁盘上的配置其实是好的。带上 pid 与进程内自增序号即可隔离。
-fn unique_tmp_path(path: &Path) -> PathBuf {
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let mut os = path.as_os_str().to_owned();
-    os.push(format!(
-        ".{}.{}.tmp",
-        std::process::id(),
-        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    PathBuf::from(os)
+    })
 }

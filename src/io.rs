@@ -276,6 +276,54 @@ fn fsync_quietly(path: &Path) {
     }
 }
 
+/// 原子写盘:唯一临时文件 → 沿用旧权限 → fsync → rename → fsync 父目录.
+///
+/// output 文件与 manifest 共用这一段.两处只差错误类型与临时文件命名,所以只收
+/// `tmp` 由调用方给:output 用带 pid + 序号的唯一名(并发写互不踩),manifest 用
+/// `<path>.tmp`(命名即格式,不存在并发写同一份 manifest).
+///
+/// 权限沿用:配置文件里常有 `secret` 字段,用户手动收紧成 0600 后,每保存一次就会
+/// 被 rename 静默放宽一次 —— 这行保住用户已经表达过的意图.读不到旧权限(首次创建 /
+/// 平台不支持)就走系统默认.
+///
+/// fsync 兜底:POSIX `rename(2)` 只保证文件名切换原子,不保证数据已落盘.
+/// 失败仅记日志,不阻塞写盘路径.
+pub(super) fn write_atomic_with_tmp(path: &Path, body: &[u8], tmp: &Path) -> std::io::Result<()> {
+    let result = (|| {
+        fs::write(tmp, body)?;
+        if let Ok(meta) = fs::metadata(path) {
+            let _ = fs::set_permissions(tmp, meta.permissions());
+        }
+        fsync_quietly(tmp);
+        fs::rename(tmp, path)?;
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fsync_quietly(parent);
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
+}
+
+/// output 专用:每次写盘用**唯一**的临时文件名.
+///
+/// 固定用 `<path>.tmp` 会在并发写时互相踩:auto-save 的后台写盘与
+/// `SchemaSession::do_write` 的前台写盘可能同时进行,先完成的一方已经把 tmp
+/// rename 走了,另一方 `fs::rename` 直接拿到 ENOENT —— 用户看到一条莫名其妙的
+/// "写入失败",而磁盘上的配置其实是好的.带上 pid 与进程内自增序号即可隔离.
+pub(super) fn unique_tmp_path(path: &Path) -> PathBuf {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut os = path.as_os_str().to_owned();
+    os.push(format!(
+        ".{}.{}.tmp",
+        std::process::id(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    PathBuf::from(os)
+}
+
 /// 单条命令执行结果.
 ///
 /// - `status` :退出状态

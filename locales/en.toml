@@ -206,6 +206,7 @@
 "toast.schema_reload_overwrote" = "Schema reloaded — local unsaved edits were overwritten (id={id})"
 "toast.reset_all" = "Reset everything to defaults"
 "toast.undo_step" = "{verb} {name}: {before} → {after}"
+"toast.undo_truncated" = "Nothing left to undo. Only the last {limit} steps are kept; earlier changes can't be undone"
 "toast.copied_path" = "Copied path {path}"
 "toast.revealed" = "Revealed {path} in the file manager"
 "toast.reveal_failed" = "Could not reveal it: {err}"

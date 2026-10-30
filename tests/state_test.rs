@@ -286,6 +286,23 @@ fn undo_caps_at_limit_delta() {
     assert_eq!(count, UNDO_LIMIT, "60 次 record 后只能 undo 出 50 次");
 }
 
+/// 容量截断要让界面知道:否则用户撤到底时毫无反应,以为按键坏了.
+/// 取一次即清,避免每按一次撤销都重复提示.
+#[test]
+fn undo_truncation_notice_fires_once_after_overflow() {
+    use configen::state::UNDO_LIMIT;
+    let mut s = UndoStack::new();
+    // 未溢出:不该提示.
+    s.record("k0".to_string(), serde_json::json!("v"));
+    assert!(!s.take_truncated_notice(), "没丢过历史就不该提示");
+
+    for i in 0..UNDO_LIMIT + 1 {
+        s.record(format!("k{i}"), serde_json::json!(i.to_string()));
+    }
+    assert!(s.take_truncated_notice(), "丢过最旧一步后应提示一次");
+    assert!(!s.take_truncated_notice(), "提示取过即清,不重复弹");
+}
+
 // ============================================================================
 // 连续编辑合并(UNDO_COALESCE_WINDOW)
 // ============================================================================

@@ -316,6 +316,19 @@ impl ConfigApp {
             Direction::Redo => s.undo_stack.redo(&s.state),
         };
         let Some(entry) = entry else {
+            // 撤到底了.若此前因容量上限丢过最旧的一步,这时候说一句,否则用户
+            // 按下去毫无反应,只会以为按键坏了(界面完全没变).
+            if dir == Direction::Undo && s.undo_stack.take_truncated_notice() {
+                notifications::show_toast(
+                    self,
+                    t_fmt(
+                        self.lang,
+                        "toast.undo_truncated",
+                        &[("limit", &crate::state::UNDO_LIMIT.to_string())],
+                    ),
+                    ToastKind::Info,
+                );
+            }
             return;
         };
         // `apply_undo_entry` 消费 entry,而下面要拿 key 去查 label 和值.

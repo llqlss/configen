@@ -203,6 +203,7 @@
 "toast.schema_reload_overwrote" = "schema 已重载,本地未保存编辑被覆盖 (id={id})"
 "toast.reset_all" = "已重置全部为默认"
 "toast.undo_step" = "{verb} {name}:{before} → {after}"
+"toast.undo_truncated" = "已撤到底。撤销历史只保留最近 {limit} 步,更早的改动无法再撤销"
 "toast.copied_path" = "已复制路径 {path}"
 "toast.revealed" = "已在文件管理器中定位 {path}"
 "toast.reveal_failed" = "定位失败:{err}"
