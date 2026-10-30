@@ -82,12 +82,7 @@ impl ConfigApp {
     pub fn copy_config(&mut self, ctx: &eframe::egui::Context) {
         let rendered = match self.active_or_legacy_session() {
             Some(s) => {
-                let format = s
-                    .schema
-                    .output
-                    .as_ref()
-                    .map(|o| o.format)
-                    .unwrap_or(crate::schema::OutputFormat::Json);
+                let format = s.schema.output_format();
                 crate::io::render_output(s.output_path.as_deref(), &s.schema, &s.state, format)
             }
             None => Err(t(self.lang, "toast.no_open_schema").to_string()),

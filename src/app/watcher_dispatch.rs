@@ -210,11 +210,7 @@ impl ConfigApp {
         //   的外部 reload 永远走 JSON 解析 → 失败 → 静默丢弃,用户看到的
         //   「从磁盘重载」功能对 TOML 文件永远失效.改成读取 schema 自己的
         //   `output.format`,与兄弟函数 `accept_external_output_for` 行为一致.
-        let output_format = schema_ref
-            .output
-            .as_ref()
-            .map(|o| o.format)
-            .unwrap_or_default();
+        let output_format = schema_ref.output_format();
         let overrides = match read_output(canonical, &schema_ref, output_format) {
             Ok(v) => v,
             Err(e) => {
@@ -261,12 +257,7 @@ impl ConfigApp {
         let overrides = match read_output(
             &path,
             &session.schema,
-            session
-                .schema
-                .output
-                .as_ref()
-                .map(|o| o.format)
-                .unwrap_or_default(),
+            session.schema.output_format(),
         ) {
             Ok(m) => m,
             Err(_) => return false,
