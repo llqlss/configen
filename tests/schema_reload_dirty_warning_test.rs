@@ -109,3 +109,30 @@ fn poll_schema_reload_does_not_warn_when_no_local_edits() {
     }
     let _ = Instant::now();
 }
+
+/// session 在后台 reload 飞行期间被关掉,结果回来时不该弹「schema 已重载」.
+///
+/// `close_tab` 摘掉 `sessions` 里的条目,但 `schema_reload_rxs` 与后台线程都还在.
+/// 结果到达时 `sessions.get_mut` 返回 `None`,什么也没应用 —— 而旧代码照样把 id
+/// 推进 `reloaded` 并弹一条成功的 toast.用户看到"已重载",界面却没有任何变化.
+#[test]
+fn reload_result_for_a_closed_session_does_not_claim_success() {
+    let mut app = configen::app::ConfigApp::new_for_test();
+    let id = configen::app::LEGACY_SCHEMA_ID.to_string();
+    inject_reload(&mut app, id.clone(), tiny_schema());
+
+    // 后台线程还在跑的时候,这个 session 被关掉了.
+    app.sessions.shift_remove(&id);
+    app.open_tabs.shift_remove(&id);
+
+    app.poll_schema_reload_results();
+
+    match app.toast.as_ref() {
+        None => {}
+        Some(t) => assert!(
+            !t.text.contains("重新加载") && !t.text.contains("reloaded"),
+            "session 已关闭,不该报重载成功,实际:{:?}",
+            t.text
+        ),
+    }
+}

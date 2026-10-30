@@ -175,6 +175,13 @@ impl ConfigApp {
         }
         let mut reloaded: Vec<String> = Vec::with_capacity(completed.len());
         for result in completed {
+            // session 在后台 reload 飞行期间被关掉了(`close_tab` 只摘 tab,session
+            // 可能已不在 sessions 里).此时下面那条 `if let Some(s)` 什么都不会应用,
+            // 若仍然把这个 id 推进 `reloaded`,用户会看到一句"schema 已重新加载",
+            // 而界面上一个字段都没变 —— 成功提示必须对应真的发生了的事.
+            if !self.sessions.contains_key(&result.id) {
+                continue;
+            }
             if let Some(s) = self.sessions.get_mut(&result.id) {
                 s.schema_reload_in_progress = false;
             }
