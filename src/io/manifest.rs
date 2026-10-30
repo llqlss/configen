@@ -240,12 +240,11 @@ pub fn save_manifest(m: &Manifest, raw_path: &Path) -> std::result::Result<(), M
         path: path.clone(),
         detail,
     })?;
-    // 临时名固定 `<path>.tmp`:与 output 的带 pid + 序号名字不同 —— manifest 没有
-    // 并发写同一份文件的路径,命名即格式反而更好排查.写盘序列(权限沿用 / fsync /
-    // rename / 失败清理)与 output 共用 `write_atomic_with_tmp`.
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let tmp = std::path::PathBuf::from(tmp);
+    // 临时名与 output 共用 `unique_tmp_path`:固定 `<path>.tmp` 在两个进程实例
+    // 同时保存时会互相踩(一个 rename 走,另一个拿到 ENOENT),失败清理也可能删掉
+    // 对方正在写的文件.写盘序列(权限 / fsync / rename / 失败清理)同样共用
+    // `write_atomic_with_tmp`.
+    let tmp = super::unique_tmp_path(&path);
     // 写失败时报告目标 path(用户关心的是哪个 manifest 文件写失败了,tmp 只是中间产物)
     super::write_atomic_with_tmp(&path, raw.as_bytes(), &tmp).map_err(|e| io_err(e, &path))?;
     Ok(())
