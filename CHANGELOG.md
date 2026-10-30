@@ -5,6 +5,29 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **撤销历史被容量截断时给出提示** —— 撤销栈只保留最近 50 步,超出时最旧的一步被
+  悄悄丢掉.撤到底时界面毫无反应,用户只会以为撤销键坏了.现在撤到底且此前丢过历史时
+  提示一次「撤销历史只保留最近 50 步」,取过即清不会重复弹.
+
+### Changed
+
+- **output 与 manifest 的原子写盘合并为一份实现** —— 两者原本各写一段"临时文件 →
+  沿用权限 → fsync → rename → fsync 父目录 → 失败清理",只有临时文件命名与错误类型
+  不同.现在共用 `io::write_atomic_with_tmp`,两侧各自负责临时名与错误转换.
+- **`ConfigSchema::output_format()`** —— 读 / 写 / 预览 / 监听四条路径此前各自拼
+  `output.as_ref().map(|o| o.format).unwrap_or_default()`.其中一处曾误写成
+  `OutputFormat::default()`,导致 TOML 的外部重载永远走 JSON 解析.收敛到一处后,
+  不会再只错一边.
+
+### Removed
+
+- **字体 fast path 测试里的耗时断言** —— `macos_fast_path_warm_under_100ms` 量的是
+  55MB 的 `fs::read`,取决于当时的机器负载;并行跑全套测试时实测 114ms 而单独跑稳定
+  通过.它抓不到真正的回归(fast path 坏了会表现为 `expect` 失败),只会在 CI 上制造
+  假红.改为断言读到非空字节.
+
 ## [0.30.2] - 2026-10-28
 
 ### Added
