@@ -393,6 +393,7 @@ shell = true
     tx.send(configen::app::SchemaReloadResult {
         id: id.clone(),
         path: dir.path().join("schema.toml"),
+        parsed_mtime: None,
         outcome: Ok(schema),
         // 这条测的是 `trigger = "load"` 在重载后重跑,与 lint 无关;
         // 直接注入的结果没有经过真线程,所以给不出报告(见

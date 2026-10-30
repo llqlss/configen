@@ -243,6 +243,11 @@ impl ConfigApp {
     pub fn reload_active_schema(&mut self) {
         let active_id_snapshot = self.active.clone();
         let lang = self.lang;
+        // 手动重载是同步的;先取消更早 spawn 的后台那一路,否则它回来时会用旧内容
+        // 覆盖这次刚读到的版本(见 `cancel_schema_reload`).
+        if let Some(id) = active_id_snapshot.as_deref() {
+            self.cancel_schema_reload(id);
+        }
         let r = if let Some(s) = self.active_or_legacy_session_mut() {
             s.reload_schema_from_disk(lang)
         } else {
@@ -303,6 +308,8 @@ impl ConfigApp {
     ///
     /// 顺带把那个字段滚进视野(`ui::arm_scroll_to_item`):"看得见"比"读得到"快.
     pub fn undo_step(&mut self, dir: Direction, ctx: &eframe::egui::Context) {
+        // 见下面截断提示那段:persistent 错误 toast 在屏时 `show_toast` 会丢消息.
+        let toast_blocks = self.toast.as_ref().is_some_and(|t| t.persistent);
         let Some(s) = self.active_or_legacy_session_mut() else {
             return;
         };
@@ -313,7 +320,12 @@ impl ConfigApp {
         let Some(entry) = entry else {
             // 撤到底了.若此前因容量上限丢过最旧的一步,这时候说一句,否则用户
             // 按下去毫无反应,只会以为按键坏了(界面完全没变).
-            if dir == Direction::Undo && s.undo_stack.take_truncated_notice() {
+            //
+            // `toast_blocks` 先探:persistent 错误 toast 在屏时 `show_toast` 会
+            // 直接丢弃消息(见 notifications::show_toast).若先 take 再 show,
+            // 标志被清掉、文案被吞掉,用户就永远收不到这条提示了 —— 保留标志,
+            // 等错误 toast 被关掉后的下一次撤销再提示.
+            if dir == Direction::Undo && !toast_blocks && s.undo_stack.take_truncated_notice() {
                 notifications::show_toast(
                     self,
                     t_fmt(

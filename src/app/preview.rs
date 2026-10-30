@@ -199,6 +199,13 @@ pub struct PreviewCache {
     rendered: Result<String, String>,
 }
 
+impl PreviewCache {
+    /// 这条缓存是否属于指定 session(关 tab 时据此作废).
+    pub fn belongs_to(&self, session_id: &str) -> bool {
+        self.key.session_id == session_id
+    }
+}
+
 /// `values` 的内容指纹。
 ///
 /// `HashMap` 的迭代顺序只在它被修改之后才可能变 —— 顺序变了只是让指纹不同、

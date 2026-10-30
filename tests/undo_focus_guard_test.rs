@@ -99,3 +99,34 @@ fn redo_says_which_field_too() {
     assert!(t.text.starts_with("重做"), "实际 toast:{}", t.text);
     assert!(t.text.contains("端口"), "没说是哪个字段:{}", t.text);
 }
+
+// ============================================================================
+// 撤销历史被容量截断时,撤到底要告诉用户一声
+// ============================================================================
+//
+// 撤销栈只保留最近 `UNDO_LIMIT` 步.超出的最旧一步被静默丢掉,用户撤到底时界面
+// 毫无反应 —— 看起来像按键坏了.提示必须真的弹出来,而不只是把一个内部标志置位.
+
+#[test]
+fn undo_past_the_cap_says_the_history_was_truncated() {
+    use configen::state::UNDO_LIMIT;
+    let mut app = ConfigApp::new_for_test();
+    let ctx = egui::Context::default();
+    {
+        let s = app.sessions.values_mut().next().expect("默认 session");
+        // 用不同 key 绕过同一字段的合并窗口,把栈真的压到容量上限之外.
+        for i in 0..UNDO_LIMIT + 5 {
+            s.undo_stack.record(format!("k{i}"), serde_json::json!(i));
+        }
+    }
+    // 撤到底(多按一次,触发"没有可撤销的"那条路径).
+    for _ in 0..UNDO_LIMIT + 6 {
+        app.undo_via_menu(&ctx);
+    }
+    let t = app.toast.as_ref().expect("撤到底应有截断提示");
+    assert!(
+        t.text.contains(&UNDO_LIMIT.to_string()),
+        "提示里应说明只保留了多少步,实际:{}",
+        t.text
+    );
+}

@@ -122,13 +122,7 @@ impl ConfigApp {
         if self.legacy_mode {
             return;
         }
-        self.open_tabs.shift_remove(id);
-        self.sessions.shift_remove(id);
-        // 排队项描述的是"这个 session 的 output 在磁盘上被外部改了".session 都没了,
-        // 它就不再指向任何东西;留着的话,重新打开同一个 id 时 `ensure_session` 会
-        // 懒创建一个全新 session,而状态栏会凭这条残留画出「从磁盘重载」按钮 ——
-        // 点下去读到的是关 tab 之前那份旧文件,还会顺手清掉新 session 的 dirty.
-        self.pending_external_changes.remove(id);
+        self.forget_session(id);
         if self.active.as_deref() == Some(id) {
             self.active = self.open_tabs.iter().next().cloned();
             if let Some(ref new_id) = self.active {
@@ -151,13 +145,14 @@ impl ConfigApp {
         }
     }
 
-    /// 完全关闭一个 session:同时移除 tab / sessions / 注册的 watcher / 待处理 pending.
+    /// 让一个 session 彻底消失:tab / session 本体 / watcher 注册 / 排队的外部修改 /
+    /// 在飞的 schema 重载 / 属于它的预览缓存与提示 toast.
     ///
-    /// 与 [`Self::close_tab`] 的区别是**也摘掉 watcher 与 pending**(那条只摘前两者);
-    /// 两者都是"session 从此消失",保留内存数据的是另一条路 —— 想留住用户输入就别调
-    /// 这里的任何一个,`activate` 只会懒创建一个从文件重新读的空 session.
-    /// 测试与 lifecycle 用这一条做彻底清理.
-    pub fn close_session(&mut self, id: &str) {
+    /// 关 tab 与移除 schema 都走这里.少摘一样都会留下能反咬的状态 —— 尤其是
+    /// `schema_reload_rxs`:后台重载回来时 session 已经没了,结果要么落到重新打开的
+    /// 同 id 新 session 上,要么被当成"已重载"弹一条假成功.而留着 watcher 注册会让
+    /// 进程生命周期内注册表只增不减,事件到了却没有 session 认领.
+    fn forget_session(&mut self, id: &str) {
         self.open_tabs.shift_remove(id);
         if let Some(s) = self.sessions.shift_remove(id) {
             // unwatch 注册过的路径,避免后台线程持续往已死 session 发事件.
@@ -179,6 +174,37 @@ impl ConfigApp {
                 self.watcher.unwatch(p);
             }
         }
+        // 排队项描述的是"这个 session 的 output 在磁盘上被外部改了".session 都没了,
+        // 它就不再指向任何东西;留着的话,重新打开同一个 id 时 `ensure_session` 会
+        // 懒创建一个全新 session,而状态栏会凭这条残留画出「从磁盘重载」按钮 ——
+        // 点下去读到的是关 tab 之前那份旧文件,还会顺手清掉新 session 的 dirty.
+        self.pending_external_changes.remove(id);
+        // 在飞的重载结果回来时已经没有归属,留着只会在重新打开时落到新 session 上.
+        self.schema_reload_rxs.remove(id);
+        // 预览缓存按 (session_id, schema_epoch) 记键,而新建 session 的 epoch 又从 0
+        // 开始 —— 不清的话重新打开同一个 tab 可能命中关闭前那份渲染结果(例如 schema
+        // 已把 output 格式从 json 改成 toml,预览里却还是旧格式的正文).
+        if self
+            .preview_cache
+            .as_ref()
+            .is_some_and(|c| c.belongs_to(id))
+        {
+            self.preview_cache = None;
+        }
+        // 和排队项一起生成的那条「output 被外部修改」提示,这时也已经没有可操作的对象.
+        let stale_output_toast = self.toast.as_ref().is_some_and(|t| {
+            !t.persistent && t.text == crate::i18n::t(self.lang, "toast.output_changed")
+        });
+        if stale_output_toast {
+            self.toast = None;
+        }
+    }
+
+    /// 完全关闭一个 session.与 [`Self::close_tab`] 现在做同一件事 —— 区别只在
+    /// 关闭后不为新激活的 tab 重排窗口尺寸.保留这个名字是因为 lifecycle / 测试
+    /// 用它表达"彻底清理"的意图.
+    pub fn close_session(&mut self, id: &str) {
+        self.forget_session(id);
         if self.active.as_deref() == Some(id) {
             self.active = self.open_tabs.iter().next().cloned();
             if let Some(new_id) = self.active.clone()
@@ -189,7 +215,6 @@ impl ConfigApp {
                 self.theme_applied = false;
             }
         }
-        self.pending_external_changes.remove(id);
     }
     /// 内部 helper:只读访问当前激活 session.legacy 模式命中.
     pub fn active_or_legacy_session(&self) -> Option<&SchemaSession> {

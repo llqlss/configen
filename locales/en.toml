@@ -210,6 +210,7 @@
 "toast.copied_path" = "Copied path {path}"
 "toast.revealed" = "Revealed {path} in the file manager"
 "toast.reveal_failed" = "Could not reveal it: {err}"
+"toast.reload_failed" = "Could not reload from disk; the external change is still queued: {err}"
 "toast.output_changed" = "The output was modified externally; your local edits need review"
 "toast.no_open_schema" = "No schema is open"
 "toast.no_active_session" = "No active session"

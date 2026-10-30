@@ -4,7 +4,10 @@ use super::{
     AppState, ConfigApp, MTIME_EQUAL_GRACE, ReloadPolicy, SchemaSource, WRITE_IN_PROGRESS_GRACE,
     WatchTarget, WatcherEvent,
 };
+use crate::i18n::t_fmt;
 use crate::io::read_output;
+
+use super::notifications;
 
 impl ConfigApp {
     /// 为一个 session 注册其 schema 文件 + output 文件的 watcher.
@@ -247,20 +250,29 @@ impl ConfigApp {
 
     /// 用户在状态栏点「从磁盘重载」时调用.把 `id` 对应的 pending change
     /// 强制应用到 state.无 pending 时返回 false.
+    ///
+    /// 排队项**读成功之后**才摘:编辑器可能正写到一半、权限也可能瞬时不可用,
+    /// 先摘再读的话,一次读失败就把这条外部改动和状态栏那个按钮一起悄悄丢掉,
+    /// 用户点了一下什么也没发生,之后也再没有入口去取它.
     pub fn accept_external_output_for(&mut self, id: &str) -> bool {
-        let Some(path) = self.pending_external_changes.remove(id) else {
+        let Some(path) = self.pending_external_changes.get(id).cloned() else {
             return false;
         };
+        let Some(session) = self.sessions.get(id) else {
+            return false;
+        };
+        let overrides = match read_output(&path, &session.schema, session.schema.output_format()) {
+            Ok(m) => m,
+            Err(e) => {
+                // 排队项保留,按钮继续在,用户稍后可以再点一次.
+                let msg = t_fmt(self.lang, "toast.reload_failed", &[("err", &e.to_string())]);
+                notifications::show_toast_error(self, msg);
+                return false;
+            }
+        };
+        self.pending_external_changes.remove(id);
         let Some(session) = self.sessions.get_mut(id) else {
             return false;
-        };
-        let overrides = match read_output(
-            &path,
-            &session.schema,
-            session.schema.output_format(),
-        ) {
-            Ok(m) => m,
-            Err(_) => return false,
         };
         // 强制 reseed(忽略 dirty)。统一清三态,避免下一次外部变更误判 dirty.
         session.state = AppState::from_schema_with_overrides(&session.schema, &overrides);

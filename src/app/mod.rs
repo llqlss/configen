@@ -215,6 +215,10 @@ pub enum TriggerSource<'a> {
 pub struct SchemaReloadResult {
     pub id: SchemaId,
     pub path: PathBuf,
+    /// spawn 那一刻从磁盘读到的 mtime.写回 `schema_mtime` 时**用这个**,不要重新读盘:
+    /// 重新读会把"解析期间文件又被改过"这件事一起盖掉,5s 兜底轮询再也看不到漂移,
+    /// 新内容要等到下一次文件变动才会被加载.
+    pub parsed_mtime: Option<std::time::SystemTime>,
     pub outcome: Result<ConfigSchema, String>,
     /// 对**同一份 raw** 跑 `lint_file` 的结果.搭这趟后台车算,UI 帧零开销
     /// (lint 会 stat 文件系统 —— 查 `font.path` 指不指得到文件 —— 放 UI 线程上
