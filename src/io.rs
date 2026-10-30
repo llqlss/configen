@@ -1113,9 +1113,16 @@ pub fn spawn_plan(plan: ActionPlan, tx: mpsc::Sender<PostSaveSummary>) {
             .spawn(move || serial_worker_loop(rx));
         tx
     });
-    match sender.send(SerialJob { plan, tx }) {
+    // 先把发送结果与 map 的可变借用分开:失败时要能从 map 里摘掉这个死 sender.
+    let send_result = sender.send(SerialJob { plan, tx });
+    match send_result {
         Ok(()) => {}
         Err(send_err) => {
+            // 死掉的 worker 必须从表里摘掉.不留这行,`key` 对应的裸 sender 会永远
+            // 留在 map 里:`entry` 每次命中同一个已断开的通道,之后**每一次**同一
+            // serial_key 的触发都失败 —— 一次瞬时的 spawn 失败(线程数上限 / 内存
+            // 紧张)就把这个 key 永久钉死,直到进程退出.
+            workers.remove(&key);
             // `std::sync::mpsc::SendError<T>` 会把未消费的 `SerialJob` 还给我们,
             // 可从中解构出 `tx` 给 UI 端发一条 `failed=1` summary,从而:
             // - 把 `post_save_task_pending` 拉回 false,blocking UI 解锁
@@ -1558,6 +1565,83 @@ pub(crate) fn panic_payload_to_string(payload: &Box<dyn std::any::Any + Send>) -
 // 后台写盘测试:验证 `spawn_write_job` 通过 mpsc 发回 `WriteResult` 后,
 // 文件确实被写出 + 状态字段与同步 do_write 一致.
 // =============================================================================
+// =============================================================================
+// 串行 worker 的失败恢复:`SERIAL_WORKERS` 里死掉的 sender 必须被摘掉,
+// 否则同一个 serial_key 会永久失败(见 `spawn_plan` 里的注释).
+// =============================================================================
+#[cfg(test)]
+mod serial_worker_tests {
+    use super::*;
+
+    /// 往 channel 写下一条 job 的 helper:与 `spawn_plan` 里 `SerialJob { plan, tx }` 同形.
+    fn empty_plan(origin: &str) -> ActionPlan {
+        ActionPlan {
+            origin: origin.to_string(),
+            label: None,
+            success_text: None,
+            success_background: None,
+            commands: Vec::new(),
+            parallel: false,
+            stop_on_error: false,
+            cwd: None,
+            env: BTreeMap::new(),
+            stdin: None,
+            serial_key: None,
+        }
+    }
+
+    /// 往 channel 写下一条 job:与 `spawn_plan` 里 `SerialJob { plan, tx }` 同形.
+    /// 返回是否发送成功 —— `SendError` 会带着整个 `SerialJob` 回来,体积大,
+    /// 不必往外传(clippy `result_large_err`).
+    fn try_send_job(sender: &mpsc::Sender<SerialJob>, origin: &str) -> bool {
+        let (tx, _rx) = mpsc::channel();
+        sender
+            .send(SerialJob {
+                plan: empty_plan(origin),
+                tx,
+            })
+            .is_ok()
+    }
+
+    /// 通道接收端已断开(worker 死了 / 从没起来)时,`spawn_plan` 必须把这个 key
+    /// 从 `SERIAL_WORKERS` 里摘掉,让下一次触发能重建一个 worker.
+    ///
+    /// 不摘的话,一次瞬时的线程创建失败(线程数上限 / 内存紧张)会把这个 key 永久
+    /// 钉死:之后每次触发都命中同一个已断开的通道,永远失败到进程退出.
+    #[test]
+    fn dead_serial_worker_is_evicted_so_next_trigger_can_recover() {
+        let key = "configen-test-dead-worker";
+        // 造一个"worker 已经死了"的现场:sender 在表里,但接收端已 drop.
+        {
+            let (tx, rx) = mpsc::channel::<SerialJob>();
+            drop(rx);
+            let mut workers = SERIAL_WORKERS
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            workers.insert(key.to_string(), tx);
+            // 确认现场符合预期:发送必然失败.
+            assert!(!try_send_job(&workers[key], "probe"), "接收端已 drop,发送应失败");
+        }
+
+        // 走一次真实触发:应当失败并把死 sender 从表里摘掉.
+        let mut plan = empty_plan("test-eviction");
+        plan.serial_key = Some(key.to_string());
+        let (ui_tx, ui_rx) = mpsc::channel();
+        spawn_plan(plan, ui_tx);
+        let summary = ui_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("worker 已死,应立刻回一条 aborted summary");
+        assert_eq!(summary.failed, 1, "应报 1 条失败");
+
+        // 关键断言:死 sender 不在了,下一次同 key 的触发能重新建 worker.
+        let workers = SERIAL_WORKERS.lock().unwrap_or_else(|p| p.into_inner());
+        assert!(
+            !workers.contains_key(key),
+            "死掉的 serial worker 应被摘掉,否则同一 key 会永久失败"
+        );
+    }
+}
+
 #[cfg(test)]
 mod write_job_tests {
     use super::*;
