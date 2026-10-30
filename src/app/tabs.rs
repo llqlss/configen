@@ -124,6 +124,11 @@ impl ConfigApp {
         }
         self.open_tabs.shift_remove(id);
         self.sessions.shift_remove(id);
+        // 排队项描述的是"这个 session 的 output 在磁盘上被外部改了".session 都没了,
+        // 它就不再指向任何东西;留着的话,重新打开同一个 id 时 `ensure_session` 会
+        // 懒创建一个全新 session,而状态栏会凭这条残留画出「从磁盘重载」按钮 ——
+        // 点下去读到的是关 tab 之前那份旧文件,还会顺手清掉新 session 的 dirty.
+        self.pending_external_changes.remove(id);
         if self.active.as_deref() == Some(id) {
             self.active = self.open_tabs.iter().next().cloned();
             if let Some(ref new_id) = self.active {
