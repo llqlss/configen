@@ -55,8 +55,8 @@ fn keys_json_is_an_array_of_objects() {
     assert_eq!(
         rows,
         serde_json::json!([
-            {"key":"name","label":"N","type":"string","default":"abc"},
-            {"key":"age","label":"A","type":"integer","default":1}
+            {"key":"name","label":"N","type":"string","default":"abc","group":null},
+            {"key":"age","label":"A","type":"integer","default":1,"group":null}
         ])
     );
 }
@@ -113,6 +113,11 @@ fn keys_includes_group_items() {
             ]}]}"#,
     );
     assert_eq!(keys_body(&s, false), "y\tboolean\tfalse\nx\tboolean\ttrue\n");
+
+    // JSON 里要能看出 x 属于哪个分组;顶层字段落到 null.
+    let rows: serde_json::Value = serde_json::from_str(&keys_body(&s, true)).unwrap();
+    assert_eq!(rows[0]["group"], serde_json::Value::Null, "{rows}");
+    assert_eq!(rows[1]["group"], "g", "{rows}");
 }
 
 /// `string_enum` + `option_values` 的默认值要显示**映射后的值**,不是 label.
