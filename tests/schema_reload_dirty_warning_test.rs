@@ -131,6 +131,12 @@ fn reload_result_for_a_closed_session_does_not_claim_success() {
         "关 tab 应取消在飞的重载,否则陈旧结果会落到重新打开的同 id session 上"
     );
 
+    // 竞态:后台线程可能赶在 receiver 被摘之前就把结果发进了 channel.只靠上面
+    // 那条摘除,断言"不报成功"是空转的 —— poll 根本收不到东西.这里手动把一条结果
+    // 塞回去,让下面真正走到"session 已不存在"那条分支;把 poll 里新加的
+    // `let Some(s) = ... else { continue }` 单独回退,这个测试就会变红.
+    inject_reload(&mut app, id.clone(), tiny_schema());
+
     app.poll_schema_reload_results();
 
     match app.toast.as_ref() {
