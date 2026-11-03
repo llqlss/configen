@@ -18,6 +18,7 @@
 # ── File ──
 "menu.file.reload_schema" = "重载 schema"
 "menu.file.check_schema" = "检查 schema…"
+"menu.file.check_config" = "检查配置文件…"
 
 # ── Edit ──
 "menu.edit.undo" = "撤销"
@@ -444,3 +445,12 @@
 "io.toml.nested_table_in_array" = "array 内 object 必须是 inline-table"
 "io.toml.nested_object_in_inline_table" = "array 内 object 必须是 scalar / array / inline object"
 "io.toml.non_scalar_array_element" = "array 元素必须是 scalar(bool / number / string)"
+
+# ── 检查配置文件(File 菜单 → 检查配置文件…)──
+"check.title" = "检查配置文件"
+"check.no_output" = "schema 没有 output 段,没有可检查的配置文件"
+"check.failed" = "检查没跑成:"
+"check.clean" = "没有不会生效的键"
+"check.count_unit" = "项不会生效"
+"check.unknown" = "「{key}」不在 schema 里"
+"check.wrong_type" = "「{key}」的值对不上 {type}"

@@ -21,6 +21,7 @@
 # ── File ──
 "menu.file.reload_schema" = "Reload Schema"
 "menu.file.check_schema" = "Check Schema…"
+"menu.file.check_config" = "Check Config File…"
 
 # ── Edit ──
 "menu.edit.undo" = "Undo"
@@ -453,3 +454,12 @@
 "io.toml.nested_table_in_array" = "an object inside an array must be an inline table"
 "io.toml.nested_object_in_inline_table" = "an object inside an array must be a scalar / array / inline object"
 "io.toml.non_scalar_array_element" = "array elements must be scalars (bool / number / string)"
+
+# ── Check config file (File → Check Config File…) ──
+"check.title" = "Check Config File"
+"check.no_output" = "This schema has no `output` section — nothing to check."
+"check.failed" = "The check could not run:"
+"check.clean" = "Nothing in this file would be ignored"
+"check.count_unit" = "entries would be ignored"
+"check.unknown" = "`{key}` is not in the schema"
+"check.wrong_type" = "`{key}` does not match type {type}"

@@ -1799,3 +1799,163 @@ mod lint_window_tests {
         });
     }
 }
+
+/// 打开「检查配置文件」窗口:查当前 session 的 output 文件里有没有不会生效的键 / 值.
+///
+/// 与「检查 schema」是两个对象:那个查 **schema 自己**写得对不对,这个查**配置文件**
+/// 与 schema 对不对得上.判定与 `configen check` 是同一份(`cli_query::check_body_at`),
+/// 不另写一套 —— 否则命令行说没问题、界面上却标红,用户不知道该信哪个.
+pub fn open_config_check(app: &mut ConfigApp) {
+    // 借用 session 的那一小段先算完,拿到自有结果再写回 app(否则可变/不可变借用打架).
+    let snapshot = {
+        let Some(session) = app.active_or_legacy_session() else {
+            return;
+        };
+        let schema = &session.schema;
+        let Some(cfg) = schema.output.as_ref() else {
+            // 没有 output 段:仍然开窗并说清楚,比"点了没反应"好.
+            let label = t(app.lang, "check.no_output").to_string();
+            app.config_check_snapshot = Some((label, Err(crate::cli_query::CheckError::NoOutput)));
+            app.show_config_check = true;
+            return;
+        };
+        let path = crate::schema::expand_tilde(&cfg.path);
+        let result = crate::cli_query::check_body_at(schema, &path, cfg.format);
+        (path.display().to_string(), result)
+    };
+    app.config_check_snapshot = Some(snapshot);
+    app.show_config_check = true;
+}
+
+/// 渲染「检查配置文件」窗口.没打开时是 no-op.
+pub fn render_config_check_window(app: &mut ConfigApp, ctx: &egui::Context) {
+    if !app.show_config_check {
+        return;
+    }
+    // take 而不是 clone:每帧 clone 一整个 Vec 只为读它.渲染完放回.
+    let Some((label, result)) = app.config_check_snapshot.take() else {
+        app.show_config_check = false;
+        return;
+    };
+    let lang = app.lang;
+    let mut open = true;
+    egui::Window::new(t(lang, "check.title"))
+        .collapsible(false)
+        .resizable(true)
+        .default_width(720.0)
+        // 高度只设上限,让短结果时窗口跟着内容收缩(与「检查 schema」窗口同一条理由).
+        .max_height(480.0)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .open(&mut open)
+        .show(ctx, |ui| {
+            ui.weak(&label);
+            ui.separator();
+            match &result {
+                Err(crate::cli_query::CheckError::NoOutput) => {
+                    ui.weak(t(lang, "check.no_output"));
+                }
+                Err(e) => {
+                    // 读不到 / 解析失败:给出原因,不能显示成"没有发现".
+                    ui.colored_label(
+                        err_color(ui),
+                        format!("{} {}", t(lang, "check.failed"), e.render_zh()),
+                    );
+                }
+                Ok(problems) if problems.is_empty() => {
+                    ui.label(t(lang, "check.clean"));
+                }
+                Ok(problems) => {
+                    ui.weak(format!(
+                        "{} {}",
+                        problems.len(),
+                        t(lang, "check.count_unit")
+                    ));
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            for p in problems {
+                                let text = match p {
+                                    crate::cli_query::CheckProblem::UnknownKey(key) => {
+                                        t_fmt(lang, "check.unknown", &[("key", key.as_str())])
+                                    }
+                                    crate::cli_query::CheckProblem::WrongType { key, expected } => {
+                                        t_fmt(
+                                            lang,
+                                            "check.wrong_type",
+                                            &[("key", key.as_str()), ("type", expected)],
+                                        )
+                                    }
+                                };
+                                ui.label(text);
+                            }
+                        });
+                }
+            }
+        });
+    app.show_config_check = open;
+    app.config_check_snapshot = Some((label, result));
+}
+
+#[cfg(test)]
+mod config_check_tests {
+    use super::*;
+    use crate::app::test_support::{paint_two_frames, shows};
+    use crate::cli_query::{CheckError, CheckProblem};
+
+    fn paint(snapshot: Option<(String, Result<Vec<CheckProblem>, CheckError>)>) -> Vec<String> {
+        let mut app = ConfigApp::new_for_test();
+        app.config_check_snapshot = snapshot;
+        app.show_config_check = true;
+        paint_two_frames(|ctx| render_config_check_window(&mut app, ctx)).0
+    }
+
+    /// 四条路各画各的文案:干净 / 有问题 / 跑不起来 / 根本没得查.
+    ///
+    /// 与「检查 schema」窗口同一条道理:数据填对不等于接到了渲染路径上.
+    #[test]
+    fn the_window_paints_every_outcome() {
+        let clean = paint(Some(("c.json".into(), Ok(Vec::new()))));
+        assert!(shows(&clean, "没有不会生效的键"), "{clean:?}");
+
+        let bad = paint(Some((
+            "c.json".into(),
+            Ok(vec![CheckProblem::UnknownKey("prot".into())]),
+        )));
+        assert!(shows(&bad, "prot"), "要画出是哪个键:{bad:?}");
+        assert!(shows(&bad, "1"), "要画出条数:{bad:?}");
+
+        let failed = paint(Some((
+            "c.json".into(),
+            Err(CheckError::Read("c.json:No such file".into())),
+        )));
+        assert!(shows(&failed, "No such file"), "要把原因说出来:{failed:?}");
+
+        let none = paint(Some(("x".into(), Err(CheckError::NoOutput))));
+        assert!(
+            shows(&none, "没有可检查的配置文件"),
+            "没有 output 段要说清楚:{none:?}"
+        );
+    }
+
+    /// 点菜单项之后快照一定被填上 —— 哪怕当前 schema 查不动,也要留下"为什么查不动".
+    #[test]
+    fn opening_always_leaves_a_snapshot() {
+        let mut app = ConfigApp::new_for_test();
+        open_config_check(&mut app);
+        assert!(app.show_config_check, "点了就要开窗");
+        assert!(
+            app.config_check_snapshot.is_some(),
+            "快照必须留下,否则窗口会当帧自己关掉"
+        );
+    }
+
+    /// 关掉之后不能再画:否则每次点 Close 都会留下一帧残影.
+    #[test]
+    fn nothing_is_painted_after_close() {
+        let mut app = ConfigApp::new_for_test();
+        app.show_config_check = false;
+        app.config_check_snapshot = Some(("c.json".into(), Ok(Vec::new())));
+        let (texts, _) = paint_two_frames(|ctx| render_config_check_window(&mut app, ctx));
+        assert!(!shows(&texts, "没有不会生效的键"), "{texts:?}");
+    }
+}

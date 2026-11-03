@@ -1,7 +1,8 @@
 //! `keys` / `dump` 的纯函数层测试(输出正文 + 退出码).
 
 use configen::cli_query::{
-    check_body, check_body_at, dump_body, dump_defaults_body, keys_body, run_dump, run_keys,
+    CheckProblem, check_body, check_body_at, dump_body, dump_defaults_body, keys_body, run_dump,
+    run_keys,
 };
 use configen::schema::{ConfigSchema, parse_schema_with_warnings};
 
@@ -317,11 +318,14 @@ fn check_reports_unknown_keys_and_wrong_types() {
     );
     let problems = check_body(&s).unwrap();
     assert!(
-        problems.iter().any(|p| p.contains("name")),
+        problems.contains(&CheckProblem::WrongType {
+            key: "name".to_string(),
+            expected: "string"
+        }),
         "类型对不上要报:{problems:?}"
     );
     assert!(
-        problems.iter().any(|p| p.contains("prot")),
+        problems.contains(&CheckProblem::UnknownKey("prot".to_string())),
         "未知键要报:{problems:?}"
     );
 }
@@ -343,7 +347,10 @@ fn check_walks_dotted_paths() {
     );
     let problems = check_body(&s).unwrap();
     assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(problems[0].contains("server.prot"), "{problems:?}");
+    assert_eq!(
+        problems[0],
+        CheckProblem::UnknownKey("server.prot".to_string())
+    );
 }
 
 /// `key_value` 的值本身是一张用户自定义的表:整体命中字段,里面的键名不该报.
@@ -449,7 +456,7 @@ fn check_can_target_an_explicit_file() {
     // schema 没有 output 段也能查:目标由调用方给.
     let problems = check_body_at(&s, &other, OutputFormat::Toml).unwrap();
     assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(problems[0].contains("prot"), "{problems:?}");
+    assert_eq!(problems[0], CheckProblem::UnknownKey("prot".to_string()));
 }
 
 /// `--defaults`:忽略 output 文件里的值,只给 schema 默认值模板.
