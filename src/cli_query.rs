@@ -113,6 +113,9 @@ pub fn keys_body(schema: &ConfigSchema, json: bool) -> String {
                     "label": item.label.as_str(),
                     "type": crate::cli::type_name(item.r#type),
                     "default": item.effective_default_value(),
+                    // 合法候选值:脚本要生成一份合规配置,光有 key 和默认值不够.
+                    // 只有 string_enum / multi_enum / combo 会带,其余落 null.
+                    "options": item.options,
                     "group": groups.get(item.key.as_str()).copied(),
                 })
             })
