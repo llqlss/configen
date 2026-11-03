@@ -270,31 +270,82 @@ fn walk_value(
 /// `configen check <schema>`:报告配置文件里不会生效的键 / 值.
 ///
 /// 退出码:0 没有发现问题 / 1 有 / 2 读不到 schema 或配置文件、schema 非法.
-pub fn run_check(path: &Path) -> i32 {
+///
+/// `--json` 的形状与 `validate --json` 对齐(`path` / `ok` + 明细),CI 不必解析
+/// 人类可读的中文行:`{"path":…,"ok":…,"problems":[…],"error":null}`.
+/// 检查本身跑不起来时 `ok=false`、`error` 带原因、`problems` 为空,退出码仍是 2.
+pub fn run_check(path: &Path, json: bool) -> i32 {
     let schema = match load_schema(path) {
         Ok(schema) => schema,
         Err(e) => {
-            crate::cli::write_stderr(&format!("{e}\n"));
+            if json {
+                crate::cli::write_stdout(&format!(
+                    "{}\n",
+                    check_payload(None, false, &[], Some(&e))
+                ));
+            } else {
+                crate::cli::write_stderr(&format!("{e}\n"));
+            }
             return 2;
         }
     };
+    let target = schema
+        .output
+        .as_ref()
+        .map(|cfg| crate::schema::expand_tilde(&cfg.path));
     match check_body(&schema) {
         Ok(problems) if problems.is_empty() => {
-            crate::cli::write_stdout(&format!("OK  {}\n", path.display()));
+            if json {
+                crate::cli::write_stdout(&format!(
+                    "{}\n",
+                    check_payload(target.as_deref(), true, &[], None)
+                ));
+            } else {
+                crate::cli::write_stdout(&format!("OK  {}\n", path.display()));
+            }
             0
         }
         Ok(problems) => {
-            let mut body = String::new();
-            for p in &problems {
-                body.push_str(&format!("{p}\n"));
+            if json {
+                crate::cli::write_stdout(&format!(
+                    "{}\n",
+                    check_payload(target.as_deref(), false, &problems, None)
+                ));
+            } else {
+                let mut body = String::new();
+                for p in &problems {
+                    body.push_str(&format!("{p}\n"));
+                }
+                body.push_str(&format!("{} 项不会生效\n", problems.len()));
+                crate::cli::write_stdout(&body);
             }
-            body.push_str(&format!("{} 项不会生效\n", problems.len()));
-            crate::cli::write_stdout(&body);
             1
         }
         Err(e) => {
-            crate::cli::write_stderr(&format!("{e}\n"));
+            if json {
+                crate::cli::write_stdout(&format!(
+                    "{}\n",
+                    check_payload(target.as_deref(), false, &[], Some(&e))
+                ));
+            } else {
+                crate::cli::write_stderr(&format!("{e}\n"));
+            }
             2
         }
     }
+}
+
+/// `check --json` 的载荷.`error` 恒在(没有就是 `null`),省得调用方判字段存在性.
+fn check_payload(
+    target: Option<&Path>,
+    ok: bool,
+    problems: &[String],
+    error: Option<&str>,
+) -> serde_json::Value {
+    serde_json::json!({
+        "path": target.map(|p| p.display().to_string()),
+        "ok": ok,
+        "problems": problems,
+        "error": error,
+    })
 }

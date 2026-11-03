@@ -80,6 +80,7 @@ pub enum CliCommand {
     /// 报告配置文件里不会生效的键 / 值(只读).
     Check {
         schema: PathBuf,
+        json: bool,
     },
 }
 /// clap 的命令树.`parse_args` 与 `main` 共用这一份定义.
@@ -203,6 +204,9 @@ struct DumpArgs {
 struct CheckArgs {
     /// schema 文件(JSON / TOML);检查的是它 output 段指向的配置文件
     schema: PathBuf,
+    /// 结果以一行 JSON 写到 stdout
+    #[arg(long)]
+    json: bool,
 }
 
 /// clap 命令树.`parse_args` 与 `main` 共用这一份定义.
@@ -311,7 +315,10 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
                 _ => OutputFormat::Json,
             }),
         },
-        Some(Cmd::Check(a)) => CliCommand::Check { schema: a.schema },
+        Some(Cmd::Check(a)) => CliCommand::Check {
+            schema: a.schema,
+            json: a.json,
+        },
         Some(Cmd::Version) => CliCommand::PrintVersion,
     })
 }
