@@ -118,6 +118,26 @@ fn dump_reads_existing_output_values() {
     assert!(body.contains("\"age\": 1"), "{body}");
 }
 
+/// dump 要的是**生效值**,不是带注释的原文 —— 原文里用户手写的注释与顺序不跟过来.
+/// 顺带锁住另一件事:点号路径的字段在 TOML 里展开成嵌套表,而不是键名带点的平铺.
+#[test]
+fn dump_renders_dotted_keys_as_nested_tables_without_comments() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.toml");
+    std::fs::write(&out, "# 用户手写的注释\nname = \"old\"\n").unwrap();
+    let raw = format!(
+        r#"{{"configs":[
+            {{"key":"name","label":"N","type":"string","default":"abc"}},
+            {{"key":"server.port","label":"P","type":"integer","default":8080}}
+        ],"output":{{"path":{},"format":"toml"}}}}"#,
+        serde_json::to_string(out.to_str().unwrap()).unwrap()
+    );
+    let body = dump_body(&schema(&raw), None).unwrap();
+    assert!(body.contains("name = \"old\""), "沿用文件里的值:\n{body}");
+    assert!(body.contains("[server]\nport = 8080"), "嵌套表:\n{body}");
+    assert!(!body.contains("手写的注释"), "dump 不带注释:\n{body}");
+}
+
 #[test]
 fn dump_format_flag_beats_schema_output_format() {
     use configen::schema::OutputFormat;
