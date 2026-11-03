@@ -28,7 +28,15 @@ fn help_lists_commands_and_flags() {
     let out = configen().arg("--help").output().unwrap();
     assert!(out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
-    for cmd in ["edit", "form", "validate", "completion"] {
+    for cmd in [
+        "edit",
+        "form",
+        "validate",
+        "completion",
+        "keys",
+        "dump",
+        "version",
+    ] {
         assert!(stdout.contains(cmd), "help 里缺 {cmd}:\n{stdout}");
     }
 
@@ -269,6 +277,60 @@ fn form_missing_schema_exits_two() {
         .args(["form", "/nonexistent/definitely-missing.json"])
         .output()
         .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn keys_prints_tsv_and_exits_zero() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("s.json");
+    std::fs::write(
+        &path,
+        r#"{"configs":[
+            {"key":"name","label":"N","type":"string","default":"abc"},
+            {"key":"age","label":"A","type":"integer","default":1}
+        ]}"#,
+    )
+    .unwrap();
+    let out = configen().arg("keys").arg(&path).output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "name\tstring\t\"abc\"\nage\tinteger\t1\n"
+    );
+}
+
+#[test]
+fn dump_merges_output_file_over_defaults() {
+    let dir = tempdir().unwrap();
+    let out_path = dir.path().join("out.json");
+    std::fs::write(&out_path, r#"{"name":"override"}"#).unwrap();
+    let schema = dir.path().join("s.json");
+    std::fs::write(
+        &schema,
+        format!(
+            r#"{{"configs":[
+                {{"key":"name","label":"N","type":"string","default":"abc"}},
+                {{"key":"age","label":"A","type":"integer","default":1}}
+            ],"output":{{"path":"{}"}}}}"#,
+            out_path.display()
+        ),
+    )
+    .unwrap();
+    let out = configen().arg("dump").arg(&schema).output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("\"name\": \"override\""), "{stdout}");
+    assert!(stdout.contains("\"age\": 1"), "{stdout}");
+}
+
+#[test]
+fn dump_rejects_manifest_with_exit_two() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("m.json");
+    std::fs::write(&path, r#"{"version":1,"schemas":[]}"#).unwrap();
+    let out = configen().arg("dump").arg(&path).output().unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
 }
