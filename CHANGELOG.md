@@ -3,6 +3,16 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [0.33.5] - 2026-11-04
+
+### Changed
+
+- **文档修正** —— 清理 rustdoc 断链与 doc 注释里未转义的 HTML 标签
+  (`<label>` / `<key>` / `<path>`),`make check-rustdoc` 现在全绿.新增独立目标
+  `make check-rustdoc`,不并入 `make ci`.
+- **release 体积基线** —— macOS arm64、strip 后 11.7 MB(`opt-level = "s"` +
+  `lto = "thin"`);补上计划里 clap / clap_complete 引入后的实测值.
+
 ## [0.33.4] - 2026-11-04
 
 ### Fixed
