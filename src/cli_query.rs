@@ -21,8 +21,9 @@ fn load_schema(path: &Path) -> Result<ConfigSchema, String> {
     let path = crate::schema::expand_tilde(path);
     let raw =
         std::fs::read_to_string(&path).map_err(|e| format!("无法读取 {}:{e}", path.display()))?;
-    if crate::schema::looks_like_manifest(&raw, crate::io::detect_format(&path)) {
-        return Err(format!("{} 是 manifest,不是 schema", path.display()));
+    let format = crate::io::detect_format(&path);
+    if crate::schema::looks_like_manifest(&raw, format) {
+        return Err(manifest_hint(&path, &raw, format));
     }
     let report = crate::cli::lint_file(&raw, &path, crate::i18n::Lang::Zh);
     if !report.errors.is_empty() {
@@ -30,6 +31,29 @@ fn load_schema(path: &Path) -> Result<ConfigSchema, String> {
     }
     let (schema, _warnings) = crate::schema::parse_schema_with_warnings(&raw, Some(&path));
     Ok(schema)
+}
+
+/// 把 manifest 当 schema 传进来时的报错:顺手列出里面声明的 schema,省得用户
+/// 再回去翻文件找路径.解析不出来就只保留前半句——报错的目的是指路,不是炫技.
+fn manifest_hint(path: &Path, raw: &str, format: crate::io::ConfigenFormat) -> String {
+    let mut out = format!("{} 是 manifest,不是 schema", path.display());
+    let manifest: Option<crate::schema::Manifest> = match format {
+        crate::io::ConfigenFormat::Json => serde_json::from_str(raw).ok(),
+        crate::io::ConfigenFormat::Toml => toml::from_str(raw).ok(),
+    };
+    let Some(manifest) = manifest.filter(|m| !m.schemas.is_empty()) else {
+        return out;
+    };
+    out.push_str(";换成下面某个 schema 的路径再试:");
+    let base = path.parent();
+    for entry in &manifest.schemas {
+        out.push_str(&format!(
+            "\n  {} → {}",
+            entry.id,
+            entry.resolved_path(base).display()
+        ));
+    }
+    out
 }
 
 /// output 文件存在就用它回填,否则纯默认值.读失败也回退默认——与 GUI 启动同一条

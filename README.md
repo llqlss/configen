@@ -139,7 +139,8 @@ configen version              # 打印版本号
 `keys` / `dump` 都是**只读**的:不写盘、不触发 action。`keys` 默认 TSV,`--json`
 输出 `[{"key","label","type","default","group"}]`。`dump` 的格式默认跟随 schema 的 `output.format`,
 没有 `output` 段时用 JSON;`--format json` / `--format toml` 可以覆盖它(例如 output
-是 TOML,但想直接喂给 `jq`)。schema 非法或文件读不到时退出码 `2`。
+是 TOML,但想直接喂给 `jq`)。schema 非法或文件读不到时退出码 `2`;传的是 manifest
+时会报错并**列出它声明的每个 schema 的路径**,换那条路径再跑即可。
 `output` 文件存在但读不出来时,`dump` 退回 schema 默认值并在 stderr 打一行
 `warning:` —— 退出码仍是 `0`,脚本不会误把默认值当成文件里的生效值而不自知。
 
