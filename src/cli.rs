@@ -2202,6 +2202,17 @@ pub fn report_form_action_failure(origin: &str, failed: usize, total: usize, det
     eprintln!("save action {origin} 失败({failed}/{total}):{detail}");
 }
 
+/// 写 stdout 并忽略 EPIPE。
+///
+/// `configen dump big.json | head` 是正常用法:读端提前关闭后,`println!` 会 panic
+/// (退出码 101 + stderr 刷一屏).命令行工具不该因为下游不读了就崩.
+pub(crate) fn write_stdout(body: &str) {
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    let _ = out.write_all(body.as_bytes());
+    let _ = out.flush();
+}
+
 /// `validate [--json]`:校验一个或多个文件,返回进程退出码.
 ///
 /// 退出码取最坏:0 全部通过 / 1 至少一个文件有 error / 2 至少一个文件读不到.
@@ -2250,7 +2261,7 @@ pub fn run_validate(paths: &[PathBuf], json: bool) -> i32 {
                 eprintln!("warning: {w}");
             }
             if ok {
-                println!("OK  {}", path.display());
+                write_stdout(&format!("OK  {}\n", path.display()));
             } else {
                 for e in &report.errors {
                     eprintln!("error: {e}");
@@ -2262,9 +2273,9 @@ pub fn run_validate(paths: &[PathBuf], json: bool) -> i32 {
     if json {
         // 单文件保持对象形状,避免打断已有脚本;多文件才是数组.
         if payloads.len() == 1 {
-            println!("{}", payloads[0]);
+            write_stdout(&format!("{}\n", payloads[0]));
         } else {
-            println!("{}", serde_json::Value::Array(payloads));
+            write_stdout(&format!("{}\n", serde_json::Value::Array(payloads)));
         }
     }
     worst

@@ -3,6 +3,14 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **`dump` / `keys` / `validate --json` 在管道提前关闭时 panic** —— `configen dump
+  x.json | head` 这类正常用法会让 `println!` 撞上 EPIPE,进程以 `101` 退出并刷一屏
+  panic.现在统一走 `write_stdout`,把 EPIPE 当成正常结束.
+
 ## [0.33.1] - 2026-11-03
 
 ### Fixed
