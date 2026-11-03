@@ -360,6 +360,7 @@ fn check_is_parsed_and_rejects_quiet() {
         CliCommand::Check {
             schema: "s.json".into(),
             json: false,
+            file: None,
         }
     );
     assert_eq!(
@@ -367,6 +368,15 @@ fn check_is_parsed_and_rejects_quiet() {
         CliCommand::Check {
             schema: "s.json".into(),
             json: true,
+            file: None,
+        }
+    );
+    assert_eq!(
+        parse_args(&args(&["check", "s.json", "--file", "c.toml"])).unwrap(),
+        CliCommand::Check {
+            schema: "s.json".into(),
+            json: false,
+            file: Some("c.toml".into()),
         }
     );
     assert!(parse_args(&args(&["check"])).is_err(), "schema 参数必填");

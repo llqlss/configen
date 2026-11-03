@@ -149,7 +149,9 @@ configen version              # 打印版本号
 `check` 反过来看**配置文件本身**:GUI 读盘时,认不得的键和类型对不上的值都是
 **静默丢掉**——用户手改配置写错一个键名(比如 `port` 写成 `prot`),界面上一切正常,
 那行却从来没生效过.`configen check schema.json` 把这些点出来,退出码 `0` / `1` / `2`
-(没有 / 有 / 读不到).它只看 schema 的 `output` 段指向的那个文件,不写盘.
+(没有 / 有 / 读不到).默认只看 schema 的 `output` 段指向的那个文件,不写盘;
+`--file <path>` 可以改查另一份配置(格式按扩展名判断,`.toml` 之外都按 JSON)——
+比如验一下已经部署出去的那份,而不必先改 schema.
 `--json` 给它一行机器可读的结果 `{"path":…,"ok":…,"problems":[…],"error":null}`,
 形状与 `validate --json` 对齐(`error` 只在检查本身跑不起来时有值).
 

@@ -559,3 +559,32 @@ fn schema_misuse_errors_name_the_file() {
         );
     }
 }
+
+/// `check --file`:schema 没有 output 段也能查一份外部配置.
+#[test]
+fn check_file_flag_targets_another_config() {
+    let dir = tempdir().unwrap();
+    let schema = dir.path().join("s.json");
+    std::fs::write(
+        &schema,
+        r#"{"configs":[{"key":"name","label":"N","type":"string","default":"abc"}]}"#,
+    )
+    .unwrap();
+    let other = dir.path().join("deployed.toml");
+    std::fs::write(&other, "nmae = \"x\"\n").unwrap();
+
+    let out = configen()
+        .args(["check"])
+        .arg(&schema)
+        .arg("--file")
+        .arg(&other)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("nmae"), "{stdout}");
+
+    // 不给 --file 且 schema 没有 output 段:没得查,退出码 2.
+    let bare = configen().arg("check").arg(&schema).output().unwrap();
+    assert_eq!(bare.status.code(), Some(2));
+}
