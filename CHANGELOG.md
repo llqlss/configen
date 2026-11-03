@@ -3,6 +3,13 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **`keys --json` 增加 `label` 字段** —— 输出变成
+  `[{"key","label","type","default"}]`;TSV 仍是三列,契约不变.
+
 ## [0.33.5] - 2026-11-04
 
 ### Changed

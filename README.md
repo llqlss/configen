@@ -137,7 +137,7 @@ configen version              # 打印版本号
 | `version` | 打印版本号(等价于 `-v` / `--version`) |
 
 `keys` / `dump` 都是**只读**的:不写盘、不触发 action。`keys` 默认 TSV,`--json`
-输出 `[{"key","type","default"}]`。`dump` 的格式默认跟随 schema 的 `output.format`,
+输出 `[{"key","label","type","default"}]`。`dump` 的格式默认跟随 schema 的 `output.format`,
 没有 `output` 段时用 JSON;`--format json` / `--format toml` 可以覆盖它(例如 output
 是 TOML,但想直接喂给 `jq`)。schema 非法或文件读不到时退出码 `2`。
 

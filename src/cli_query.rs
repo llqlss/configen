@@ -55,6 +55,7 @@ pub fn keys_body(schema: &ConfigSchema, json: bool) -> String {
             .map(|item| {
                 serde_json::json!({
                     "key": item.key.as_str(),
+                    "label": item.label.as_str(),
                     "type": crate::cli::type_name(item.r#type),
                     "default": item.effective_default_value(),
                 })

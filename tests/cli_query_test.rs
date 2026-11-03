@@ -55,8 +55,8 @@ fn keys_json_is_an_array_of_objects() {
     assert_eq!(
         rows,
         serde_json::json!([
-            {"key":"name","type":"string","default":"abc"},
-            {"key":"age","type":"integer","default":1}
+            {"key":"name","label":"N","type":"string","default":"abc"},
+            {"key":"age","label":"A","type":"integer","default":1}
         ])
     );
 }
