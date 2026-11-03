@@ -80,7 +80,10 @@ struct Cli {
     #[arg(short = 'v', long = "version", global = true, action = clap::ArgAction::SetTrue)]
     version: bool,
     /// 抑制启动期日志
-    #[arg(short = 'q', long = "quiet", global = true)]
+    ///
+    /// **不是** global:validate / completion 没有日志可抑制,global 会让 `--quiet`
+    /// 出现在它们的 `--help` 里、却在传参时报错.只有 edit / form 各自声明一份.
+    #[arg(short = 'q', long = "quiet")]
     quiet: bool,
     #[command(subcommand)]
     command: Option<Cmd>,
@@ -96,6 +99,8 @@ enum Cmd {
     Validate(ValidateArgs),
     /// 生成 shell 补全
     Completion(CompletionArgs),
+    /// 打印版本号
+    Version,
 }
 
 #[derive(Args, Debug)]
@@ -112,6 +117,9 @@ struct EditArgs {
     /// 运行日志落盘
     #[arg(long)]
     log: Option<PathBuf>,
+    /// 抑制启动期日志
+    #[arg(short = 'q', long)]
+    quiet: bool,
 }
 
 #[derive(Args, Debug)]
@@ -127,6 +135,9 @@ struct FormArgs {
     /// 运行日志落盘
     #[arg(long)]
     log: Option<PathBuf>,
+    /// 抑制启动期日志
+    #[arg(short = 'q', long)]
+    quiet: bool,
 }
 
 #[derive(Args, Debug)]
@@ -173,8 +184,14 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
         return Ok(CliCommand::PrintVersion);
     }
     let quiet = cli.quiet;
-    // `validate` / `completion` 没有日志可抑制 —— 收下不用就是"用户以为生效了"的坏模式.
-    if quiet && matches!(cli.command, Some(Cmd::Validate(_) | Cmd::Completion(_))) {
+    // 子命令后面的 `-q` 由 clap 在参数层拒绝(它只声明在 edit / form 上);这里
+    // 拦住写在子命令**前面**的那种.两处判据是同一句话.
+    if quiet
+        && matches!(
+            cli.command,
+            Some(Cmd::Validate(_) | Cmd::Completion(_) | Cmd::Version)
+        )
+    {
         return Err("-q/--quiet 只对 edit / form 有作用".to_string());
     }
     Ok(match cli.command {
@@ -190,7 +207,7 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
             log: a.log,
             form: false,
             json: false,
-            quiet,
+            quiet: quiet || a.quiet,
         }),
         Some(Cmd::Form(a)) => CliCommand::Run(StartupOptions {
             // form 自带 schema,强制 legacy;manifest 不参与.
@@ -200,13 +217,14 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
             log: a.log,
             form: true,
             json: a.json,
-            quiet,
+            quiet: quiet || a.quiet,
         }),
         Some(Cmd::Validate(a)) => CliCommand::Validate {
             paths: a.paths,
             json: a.json,
         },
         Some(Cmd::Completion(a)) => CliCommand::Completion { shell: a.shell },
+        Some(Cmd::Version) => CliCommand::PrintVersion,
     })
 }
 

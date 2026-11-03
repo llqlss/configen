@@ -12,9 +12,10 @@
   `trigger = "save"` 的 action(等**全部** action 结束再关窗,有 action 失败时退出码 `3`
   并在 stderr 留一条诊断);没有 `output` 段时只输出、不写盘.没改动也能提交;
   Esc / 关窗取消,退出码 `1`;启动 / 参数错误 `2`.
-- **多级子命令与 shell 补全** —— 新结构:`edit` / `form` / `validate` / `completion`.
-  `--help` 由 clap 生成,每个命令有自己的帮助;`configen completion <shell>`
-  输出 bash / zsh / fish / powershell 补全.
+- **多级子命令与 shell 补全** —— 新结构:`edit` / `form` / `validate` / `completion` /
+  `version`. `--help` 由 clap 生成,每个命令有自己的帮助;`configen completion <shell>`
+  输出 bash / zsh / fish / powershell 补全;`configen version` 与 `-v` / `--version`
+  并存.
 - **`validate` 支持一次校验多个文件** —— 退出码取最坏;`--json` 单文件保持原对象形状,
   多文件输出数组.
 
@@ -31,6 +32,10 @@
 
 - **BREAKING:`CONFIGEN_LOG` 环境变量移除** —— 改用 `--log` 或 `manifest.log.system`.
 - **`--log` 只属于 `edit` / `form`** —— `validate` 在参数层就不接受它.
+- **`-q` / `--quiet` 只在 `edit` / `form` 上声明** —— 此前它是全局 flag,于是
+  `validate --help` / `completion --help` 里能看到它,真传了却报「只对 edit / form
+  有作用」.现在这两个命令的 `--help` 不再展示一个会被拒绝的选项,写在子命令后面
+  由 clap 在参数层拒绝.
 - **新增依赖 `clap` + `clap_complete`** —— 多级帮助与补全的代价;release 体积增量
   在发布前实测.
 

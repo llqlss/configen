@@ -35,6 +35,15 @@ fn version_and_help_flags() {
         parse_args(&args(&["--version"])).unwrap(),
         CliCommand::PrintVersion
     );
+    // 子命令形态与旗标并存;`help version` 也要认得.
+    assert_eq!(
+        parse_args(&args(&["version"])).unwrap(),
+        CliCommand::PrintVersion
+    );
+    let CliCommand::PrintHelp(text) = parse_args(&args(&["version", "--help"])).unwrap() else {
+        panic!("version --help 应返回帮助文本");
+    };
+    assert!(text.contains("configen version"), "{text}");
     for flag in ["-h", "--help"] {
         let CliCommand::PrintHelp(text) = parse_args(&args(&[flag])).unwrap() else {
             panic!("{flag} 应返回帮助文本");
@@ -99,17 +108,40 @@ fn log_flag_parses_to_startup_options() {
 }
 
 #[test]
-fn quiet_command_is_global() {
-    let cmd = parse_args(&args(&["-q", "form", "s.json"])).unwrap();
-    let CliCommand::Run(opts) = cmd else {
-        panic!("应是 Run");
-    };
-    assert!(opts.quiet);
-    assert!(opts.form);
+fn quiet_is_accepted_only_by_edit_and_form() {
+    // 放子命令前面或后面都可以.
+    for argv in [
+        &["-q", "edit", "s.json"][..],
+        &["edit", "-q", "s.json"][..],
+        &["-q", "form", "s.json"][..],
+        &["form", "s.json", "-q"][..],
+    ] {
+        let CliCommand::Run(opts) = parse_args(&args(argv)).unwrap() else {
+            panic!("{argv:?} 应是 Run");
+        };
+        assert!(opts.quiet, "{argv:?}");
+    }
 
     // validate / completion 没有日志可抑制 —— 收下不用会让用户以为它生效了.
+    // 子命令后面那一种由 clap 在参数层拒绝,前面那一种由 parse_args 显式拒绝.
     assert!(parse_args(&args(&["-q", "validate", "s.json"])).is_err());
-    assert!(parse_args(&args(&["--quiet", "completion", "zsh"])).is_err());
+    assert!(parse_args(&args(&["validate", "-q", "s.json"])).is_err());
+    assert!(parse_args(&args(&["-q", "completion", "zsh"])).is_err());
+    assert!(parse_args(&args(&["completion", "zsh", "-q"])).is_err());
+    assert!(parse_args(&args(&["-q", "version"])).is_err());
+
+    // 被拒绝的 flag 不能出现在这两个命令的 --help 里,否则 help 在骗人.
+    for cmd in ["validate", "completion"] {
+        let CliCommand::PrintHelp(text) = parse_args(&args(&[cmd, "--help"])).unwrap() else {
+            panic!("{cmd} --help 应是帮助");
+        };
+        assert!(!text.contains("--quiet"), "{cmd} --help 不该展示 --quiet:\n{text}");
+    }
+    // 顶层仍然要有.
+    let CliCommand::PrintHelp(text) = parse_args(&args(&["--help"])).unwrap() else {
+        panic!("顶层 --help 应是帮助");
+    };
+    assert!(text.contains("--quiet"), "{text}");
 }
 
 #[test]
