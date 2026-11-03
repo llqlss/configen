@@ -58,8 +58,8 @@ fn keys_json_is_an_array_of_objects() {
     assert_eq!(
         rows,
         serde_json::json!([
-            {"key":"name","label":"N","type":"string","default":"abc","options":null,"group":null},
-            {"key":"age","label":"A","type":"integer","default":1,"options":null,"group":null}
+            {"key":"name","label":"N","type":"string","default":"abc","options":null,"group":null,"group_label":null},
+            {"key":"age","label":"A","type":"integer","default":1,"options":null,"group":null,"group_label":null}
         ])
     );
 }
@@ -173,6 +173,9 @@ fn keys_includes_group_items() {
     let rows: serde_json::Value = serde_json::from_str(&keys_body(&s, true)).unwrap();
     assert_eq!(rows[0]["group"], serde_json::Value::Null, "{rows}");
     assert_eq!(rows[1]["group"], "g", "{rows}");
+    // 光有分组 key 不够:脚本渲染分节标题要的是显示名.
+    assert_eq!(rows[1]["group_label"], "G", "{rows}");
+    assert_eq!(rows[0]["group_label"], serde_json::Value::Null, "{rows}");
 }
 
 /// 同一个 key 既在顶层写了 `group`,又在 `groups[].items` 里声明 —— `all_items()`

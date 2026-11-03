@@ -90,21 +90,30 @@ fn merged_state(schema: &ConfigSchema) -> (AppState, Option<String>) {
     }
 }
 
-/// 配置项 key → 所属分组 key.
+/// 配置项 key → (所属分组 key, 分组标题).
 ///
 /// 与 `all_items()` 的去重方向一致:同一个 key 在顶层 `group = Some(_)` 与
 /// `groups[].items` 两处声明时指向同一个分组,谁后写都一样.顶层无分组的项不进表,
 /// 输出时落到 `null`.
-fn group_map(schema: &ConfigSchema) -> std::collections::HashMap<&str, &str> {
+///
+/// 标题取不到(`group` 引用了一个 `groups[]` 里没声明的 key)时给 `None` ——
+/// 那种 schema 本来就会被 lint 拦下,这里不替它编一个.
+fn group_map(schema: &ConfigSchema) -> std::collections::HashMap<&str, (&str, Option<&str>)> {
+    let labels: std::collections::HashMap<&str, &str> = schema
+        .groups
+        .iter()
+        .flatten()
+        .map(|g| (g.key.as_str(), g.label.as_str()))
+        .collect();
     let mut map = std::collections::HashMap::new();
     for g in schema.groups.iter().flatten() {
         for item in &g.items {
-            map.insert(item.key.as_str(), g.key.as_str());
+            map.insert(item.key.as_str(), (g.key.as_str(), Some(g.label.as_str())));
         }
     }
     for item in &schema.configs {
         if let Some(g) = item.group.as_deref() {
-            map.insert(item.key.as_str(), g);
+            map.insert(item.key.as_str(), (g, labels.get(g).copied()));
         }
     }
     map
@@ -128,7 +137,11 @@ pub fn keys_body(schema: &ConfigSchema, json: bool) -> String {
                     // 合法候选值:脚本要生成一份合规配置,光有 key 和默认值不够.
                     // 只有 string_enum / multi_enum / combo 会带,其余落 null.
                     "options": item.options,
-                    "group": groups.get(item.key.as_str()).copied(),
+                    // 分组信息成对给:key 用于归属判断,label 用于渲染分节标题.
+                    "group": groups.get(item.key.as_str()).map(|(key, _)| *key),
+                    "group_label": groups
+                        .get(item.key.as_str())
+                        .and_then(|(_, label)| *label),
                 })
             })
             .collect();
