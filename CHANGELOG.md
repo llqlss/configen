@@ -3,6 +3,16 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [0.35.1] - 2026-11-04
+
+### Fixed
+
+- **`dump` 回退默认值时不再一声不吭** —— `output` 文件存在但解析不了时,`dump`
+  一直静默给出 schema 默认值,脚本无法区分「文件里的生效值」和「回退值」.
+  现在回退时 stderr 打一行 `warning: 读取 … 失败:…;输出的是 schema 默认值`,
+  退出码仍是 `0`(回退不是错误,不该拦住管道下游).
+- **rustfmt 漂移** —— 0.35.0 的 `main.rs` / `cli_test.rs` 未过 `cargo fmt`.
+
 ## [0.35.0] - 2026-11-04
 
 ### Added
