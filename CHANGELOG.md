@@ -3,6 +3,17 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [0.39.1] - 2026-11-04
+
+### Fixed
+
+- **误用报错不再让人猜是哪个文件、错在哪** —— `keys` / `dump` / `check` 的 lint 报错
+  行本身不带文件名,现在前置一行 `<path> 校验失败:`;目录被当成 schema 传进来时
+  不再直接甩 OS 的英文 `Is a directory (os error 21)`,改成「是目录,不是 schema 文件」.
+- **`edit` / `form` 的启动检查** —— `!is_file()` 对目录和「不存在」都是真,原本文案
+  一律说「文件不存在」;现在分开口径:「路径是目录,不是文件」 / 「路径不存在」——
+  两者该怎么修完全不同.
+
 ## [0.39.0] - 2026-11-04
 
 ### Added
