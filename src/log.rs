@@ -573,32 +573,26 @@ pub fn log_file_path() -> Option<PathBuf> {
     g.as_ref().map(|o| o.path.clone())
 }
 
-/// 把一行写进 sink。未开启 / 锁忙 / 写失败一律静默返回。
+/// 把一行写进 sink。未开启 / 写失败一律静默返回。
 ///
-/// **锁一律 `try_lock`**:写日志的线程可能正持有别的锁,而日志锁是所有线程都会碰的
-/// 那把 —— 阻塞在这里就是给死锁留门。日志锁的持有时间是一次 `write_all`(微秒级),
-/// 抢不到的代价只是丢一行,远比挂住好。
+/// **快路径 `try_lock`,抢不到才阻塞**:日志锁的持有时间是一次 `write_all`(微秒级),
+/// 绝大多数调用走不到慢路径;但后台线程(字体加载 / watcher)写日志时可能正好在
+/// `rotate_now` 的 fs 操作里,而启动期的「启动完成」这类锚点行丢了,诊断就分不清
+/// 日志断在哪。此前"抢不到就丢"在并行全量测试里实测会丢行。
 ///
-/// 抢不到时**重试几次**而不是立刻丢:后台线程(字体加载 / watcher)也会写日志,
-/// 而启动期的「启动完成」这类锚点行丢了,诊断就分不清日志断在哪。重试仍然不是
-/// 无限阻塞 —— 几次 `yield_now` 之后照样放弃,死锁红线不变。
+/// 死锁风险的边界:**持有日志锁的线程不得再调用 `info!`**。锁内只有字段赋值 /
+/// 一次 `write_all` / 轮换时的 rename,没有任何嵌套加锁 —— 改动这几处时保持这条。
+/// 锁中毒时取回内部值继续写:一行日志不值得让整个进程的日志通道永久变哑。
 pub fn write_line(args: std::fmt::Arguments<'_>) {
-    let mut guard = None;
-    for attempt in 0..4 {
-        match lock_sink().try_lock() {
-            Ok(g) => {
-                guard = Some(g);
-                break;
-            }
-            Err(std::sync::TryLockError::WouldBlock) if attempt < 3 => {
-                std::thread::yield_now();
-            }
-            Err(_) => return,
-        }
-    }
-    let Some(mut guard) = guard else {
-        return;
+    let guard = match lock_sink().try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::WouldBlock) => match lock_sink().lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        },
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
     };
+    let mut guard = guard;
     let Some(open) = guard.as_mut() else {
         return;
     };
