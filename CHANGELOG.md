@@ -3,6 +3,16 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [0.39.0] - 2026-11-04
+
+### Added
+
+- **`check --json`** —— 输出一行
+  `{"path":…,"ok":…,"problems":[…],"error":null}`,形状与 `validate --json` 对齐.
+  `check` 本来就是给 CI / pre-commit 用的,此前只有人类可读的中文行,脚本没法用.
+  检查本身跑不起来时 `ok=false`、原因在 `error` 里、`problems` 为空;退出码仍是
+  `0` / `1` / `2`,与不带 `--json` 一致.
+
 ## [0.38.0] - 2026-11-04
 
 ### Added
