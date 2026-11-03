@@ -129,7 +129,8 @@ configen completion <shell>   # 生成补全脚本
 | `form <schema>` | 一次性表单;提交后把渲染结果写到 stdout 并退出 |
 | `validate <path>...` | 校验一个或多个 schema / manifest 文件 |
 | `completion <shell>` | 输出 bash / zsh / fish / powershell 补全 |
-| `version` | 打印版本号 |
+
+`-v` / `--version` 打印版本号后退出;`-q` / `--quiet` 只对 `edit` / `form`(含无子命令的默认启动)有作用.
 
 `edit` / `form` 的选项:
 
@@ -149,11 +150,13 @@ name=$(configen form ./profile.toml --json | jq -r .name)
 ```
 
 - schema **有** `output` 段:启动时从 output 文件读回上次的值回填表单;提交时写盘,
-  并照常触发 `trigger = "save"` 的 action.写盘成功后会等 action 结束再关窗.
+  并照常触发 `trigger = "save"` 的 action.写盘成功后会等**全部** action 结束再关窗.
 - schema **没有** `output` 段:用默认值打开,提交只写 stdout,不写盘、不触发 action.
 - 没改动也能提交;取消(Esc / 关窗)不输出,退出码 `1`.
 - stdout **只有结果**,诊断全在 stderr.需要安静的脚本自己加 `2>/dev/null`.
 - `--json` 只强制 stdout 为 JSON,写盘仍按 `output.format`.
+- 退出码:`0` 成功 / `1` 取消 / `2` 启动或参数错误 / `3` 已输出但某条 save action 失败
+  (失败详情同时写到 stderr).
 
 #### `validate`
 

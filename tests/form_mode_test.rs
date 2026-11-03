@@ -37,7 +37,7 @@ fn app_for(schema_text: &str, form_json: bool) -> (tempfile::TempDir, ConfigApp)
 }
 
 fn slot_body(app: &ConfigApp) -> Option<String> {
-    app.form_result_slot()?.lock().unwrap().clone()
+    app.form_result_slot()?.body.lock().unwrap().clone()
 }
 
 #[test]
@@ -114,14 +114,109 @@ fn form_json_is_emitted_for_a_toml_output_schema() {
 
 #[test]
 fn form_result_maps_slot_to_exit_code() {
-    use std::sync::{Arc, Mutex};
-    let filled = Arc::new(Mutex::new(Some("body".to_string())));
+    use configen::cli::{FormResult, form_result};
+    let filled = FormResult::default();
+    *filled.body.lock().unwrap() = Some("body".to_string());
+    assert_eq!(form_result(&filled), (Some("body".to_string()), 0));
+
+    // 已输出但 save action 失败 → 3,正文照发.
+    let failed = FormResult::default();
+    *failed.body.lock().unwrap() = Some("body".to_string());
+    failed
+        .action_failed
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(form_result(&failed), (Some("body".to_string()), 3));
+
+    assert_eq!(form_result(&FormResult::default()), (None, 1));
+}
+
+/// output 文件已存在时,表单必须显示文件里的值,而不是 schema 默认值.
+///
+/// legacy 启动曾经不读 output:用户看到的是默认值,一点 Apply 就把现有配置改回去.
+#[test]
+fn form_reads_back_existing_output_values() {
+    let dir = tempdir().unwrap();
+    let out = dir.path().join("out.json");
+    std::fs::write(&out, r#"{"name":"from-file"}"#).unwrap();
+    let (dir2, mut app) = app_for(&schema_with_output(Some(&out)), false);
+
+    let session = app.sessions.values().next().expect("应有一个 session");
     assert_eq!(
-        configen::cli::form_result(&filled),
-        (Some("body".to_string()), 0)
+        session.state.get("name"),
+        Some(&serde_json::json!("from-file")),
+        "启动时该读回 output 里已有的值"
     );
-    let empty = Arc::new(Mutex::new(None));
-    assert_eq!(configen::cli::form_result(&empty), (None, 1));
+
+    // 没改动就提交:文件不该被默认值覆盖.
+    app.apply_now();
+    assert!(
+        std::fs::read_to_string(&out).unwrap().contains("from-file"),
+        "提交不该覆盖用户已有值"
+    );
+    drop((dir, dir2));
+}
+
+/// 一次提交可能派发多条 save action;要等**全部** summary 回来才能关窗.
+#[test]
+fn form_waits_for_every_save_action() {
+    let (_dir, mut app) = app_for(&schema_with_output(None), false);
+    app.apply_now();
+
+    let summary = || configen::io::PostSaveSummary {
+        origin: "a".to_string(),
+        action_label: None,
+        success_text: None,
+        success_background: None,
+        total: 1,
+        failed: 0,
+        first_failure: None,
+        errors: Vec::new(),
+    };
+    {
+        let s = app.sessions.values_mut().next().expect("应有一个 session");
+        s.post_save_in_flight = 2;
+        s.post_save_tx.send(summary()).unwrap();
+    }
+    configen::app::notifications::drain_post_save_summaries(&mut app);
+
+    // 收掉一条后还有一条在飞 → 不能关窗(旧 bool 这里就会误判成"全部结束").
+    let s = app.sessions.values().next().expect("应有一个 session");
+    assert_eq!(s.post_save_in_flight, 1);
+    assert!(!app.form_ready_to_close(), "还有 action 在飞时不能关窗");
+
+    {
+        let s = app.sessions.values_mut().next().expect("应有一个 session");
+        s.post_save_tx.send(summary()).unwrap();
+    }
+    configen::app::notifications::drain_post_save_summaries(&mut app);
+    assert!(app.form_ready_to_close());
+}
+
+/// save action 失败:关窗后 toast 看不到,必须留 stderr + 退出码 3.
+#[test]
+fn failed_save_action_marks_the_form_result() {
+    let (_dir, mut app) = app_for(&schema_with_output(None), false);
+    app.apply_now();
+    {
+        let s = app.sessions.values_mut().next().expect("应有一个 session");
+        s.post_save_in_flight = 1;
+        s.post_save_tx
+            .send(configen::io::PostSaveSummary::aborted(
+                "a", None, None, None, 1, "boom",
+            ))
+            .unwrap();
+    }
+    configen::app::notifications::drain_post_save_summaries(&mut app);
+
+    let slot = app.form_result_slot().expect("form 模式必有结果槽");
+    assert!(
+        slot.action_failed
+            .load(std::sync::atomic::Ordering::Relaxed),
+        "失败的 summary 必须落到结果槽"
+    );
+    let (body, code) = configen::cli::form_result(&slot);
+    assert!(body.is_some(), "已提交的正文照发");
+    assert_eq!(code, 3, "已输出但 action 失败 → 退出码 3");
 }
 
 /// egui 官方验收套件:Harness 跑真实帧循环,不开窗口.
@@ -158,6 +253,6 @@ fn pending_save_action_blocks_close() {
         .values_mut()
         .next()
         .expect("应有一个 session")
-        .post_save_task_pending = true;
+        .post_save_in_flight = 1;
     assert!(!app.form_ready_to_close(), "action 在飞时不能关窗");
 }

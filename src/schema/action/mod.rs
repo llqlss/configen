@@ -395,7 +395,7 @@ impl ActionPlan {
     /// 什么都不跑的空计划.
     ///
     /// 用在"未启用 / 命令为空时仍要回一条 summary"的场景:UI 端的
-    /// `post_save_task_pending` 只有收到 summary 才会拉回 false,少回一条
+    /// `post_save_in_flight` 只有收到 summary 才会归零,少回一条
     /// 就会让 `blocking = true` 的 session 永久锁死.
     pub fn empty(origin: String) -> Self {
         Self {

@@ -9,10 +9,11 @@
 
 - **`form` 模式:一次性表单** —— `configen form <schema>` 打开窗口,用户填完点 Apply,
   结果写到 stdout 后退出.有 `output` 段时启动回填上次的值、提交写盘并照常触发
-  `trigger = "save"` 的 action(等 action 结束再关窗);没有 `output` 段时只输出、不写盘.
-  没改动也能提交;取消退出码 `1`,启动 / 参数错误 `2`.
-- **多级子命令与 shell 补全** —— 新结构:`edit` / `form` / `validate` / `completion` /
-  `version`.`--help` 由 clap 生成,每个命令有自己的帮助;`configen completion <shell>`
+  `trigger = "save"` 的 action(等**全部** action 结束再关窗,有 action 失败时退出码 `3`
+  并在 stderr 留一条诊断);没有 `output` 段时只输出、不写盘.没改动也能提交;
+  Esc / 关窗取消,退出码 `1`;启动 / 参数错误 `2`.
+- **多级子命令与 shell 补全** —— 新结构:`edit` / `form` / `validate` / `completion`.
+  `--help` 由 clap 生成,每个命令有自己的帮助;`configen completion <shell>`
   输出 bash / zsh / fish / powershell 补全.
 - **`validate` 支持一次校验多个文件** —— 退出码取最坏;`--json` 单文件保持原对象形状,
   多文件输出数组.
@@ -35,6 +36,13 @@
 
 ### Fixed
 
+- **legacy 单 schema 启动会读回 output 里已有的值** —— `edit <schema>` / `form` 走这条
+  路径,而它此前只用 schema 默认值建状态:界面显示的是默认值,提交时把用户现有文件
+  覆盖成默认值.现在与 manifest 模式共用同一段读回逻辑(`output` 文件存在时优先用其中
+  的值),读失败才回落默认值.
+- **`form` 会等所有 save action 跑完再关窗** —— 在飞标记原本是 bool,一次提交派发多条
+  action 时收到第一条 summary 就归零,进程退出会截断后面的.改成计数后等全部结束;
+  有失败时退出码 `3`、诊断写 stderr(窗口关得太快,toast 来不及看).
 - **撤销历史被容量截断时给出提示** —— 撤销栈只保留最近 50 步,超出时最旧的一步被
   悄悄丢掉.撤到底时界面毫无反应,用户只会以为撤销键坏了.现在撤到底且此前丢过历史时
   提示一次「撤销历史只保留最近 50 步」,取过即清不会重复弹;若当时有常驻错误提示在屏,

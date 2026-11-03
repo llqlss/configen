@@ -65,7 +65,7 @@ impl Lang {
     ///
     /// 只按**第一段**判定(`-` / `_` 都算分隔符),所以 `zh-Hant-TW` 归中文、
     /// `en_US` 归英文.认不出时返回 `None` 而不是"默认中文"—— "写错了"和"没写"
-    /// 是两回事:前者要在 `--validate` 里报出来.
+    /// 是两回事:前者要在 `validate` 里报出来.
     pub fn from_code(raw: &str) -> Option<Lang> {
         match raw.trim().to_ascii_lowercase().split(['-', '_']).next()? {
             "zh" => Some(Lang::Zh),

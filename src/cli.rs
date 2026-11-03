@@ -72,7 +72,8 @@ pub enum CliCommand {
 #[command(
     name = "configen",
     about = "JSON schema 驱动的配置编辑器.",
-    disable_version_flag = true
+    disable_version_flag = true,
+    after_help = "环境变量:\n  CONFIGEN_SCHEMA / CONFIGEN_MANIFEST  指定 schema / manifest 路径(查找顺序第 1 级)\n  CONFIGEN_QUIET=1                     抑制启动期日志(等价 -q)\n\nschema / manifest 按 4 级查找:\n  $CONFIGEN_* → 当前目录 → 可执行文件同目录 → ~/configen/\n\n显式 schema 参数 / --output 强制 legacy 单 schema 模式(忽略 manifest).\n\n退出码:\n  validate: 0 全部通过 / 1 有错误 / 2 有文件读不到\n  form:     0 成功 / 1 取消 / 2 启动或参数错误 / 3 已输出但 save action 失败"
 )]
 struct Cli {
     /// 显示版本号
@@ -95,8 +96,6 @@ enum Cmd {
     Validate(ValidateArgs),
     /// 生成 shell 补全
     Completion(CompletionArgs),
-    /// 打印版本
-    Version,
 }
 
 #[derive(Args, Debug)]
@@ -166,7 +165,6 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
                 ErrorKind::DisplayHelp | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
                     Ok(CliCommand::PrintHelp(e.render().to_string()))
                 }
-                ErrorKind::DisplayVersion => Ok(CliCommand::PrintVersion),
                 _ => Err(e.render().to_string()),
             };
         }
@@ -175,6 +173,10 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
         return Ok(CliCommand::PrintVersion);
     }
     let quiet = cli.quiet;
+    // `validate` / `completion` 没有日志可抑制 —— 收下不用就是"用户以为生效了"的坏模式.
+    if quiet && matches!(cli.command, Some(Cmd::Validate(_) | Cmd::Completion(_))) {
+        return Err("-q/--quiet 只对 edit / form 有作用".to_string());
+    }
     Ok(match cli.command {
         // 无子命令 = 打开编辑器,保持既有「双击即 GUI」的行为.
         None => CliCommand::Run(StartupOptions {
@@ -205,7 +207,6 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
             json: a.json,
         },
         Some(Cmd::Completion(a)) => CliCommand::Completion { shell: a.shell },
-        Some(Cmd::Version) => CliCommand::PrintVersion,
     })
 }
 
@@ -689,18 +690,18 @@ fn deprecated_ui_key_warnings(
     }
 }
 
-/// `--validate` 的报告.`errors` 非空 → 退出码 1.
+/// `validate` 的报告.`errors` 非空 → 退出码 1.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LintReport {
     pub errors: Vec<String>,
     pub warnings: Vec<String>,
 }
 
-/// `--validate` 认文件类型,不认旗标:manifest 走 [`lint_manifest`],其余走 [`lint_schema`].
+/// `validate` 认文件类型,不认旗标:manifest 走 [`lint_manifest`],其余走 [`lint_schema`].
 ///
 /// 判据与运行时**同一份**(`looks_like_manifest`):文件里出现 `Manifest` 读而
 /// `ConfigSchema` 不读的键(`version` / `schemas` / `lock_edits`)就当 manifest.
-/// 合成一个入口是有意的 —— `--validate` 的语义是"检查这个文件",用户手里拿的是哪一份
+/// 合成一个入口是有意的 —— `validate` 的语义是"检查这个文件",用户手里拿的是哪一份
 /// 文件他自己清楚,没必要为此再记一个旗标.
 pub fn lint_file(raw: &str, path: &Path, lang: Lang) -> LintReport {
     if crate::schema::looks_like_manifest(raw, crate::io::detect_format(path)) {
@@ -718,7 +719,7 @@ pub fn lint_file(raw: &str, path: &Path, lang: Lang) -> LintReport {
 /// 就有一份)—— 加载一切正常,只是那一项少个图标,谁也不会往 manifest 上想.
 ///
 /// 另一类只有这里查得了:`path` 指不到文件.运行时那条路是"这个 tab 打不开内容,
-/// 回退内置默认 schema 并弹窗",用户看得见 —— 但 `--validate` 能在他开窗口之前就说,
+/// 回退内置默认 schema 并弹窗",用户看得见 —— 但 `validate` 能在他开窗口之前就说,
 /// 而且**它知道 manifest 在哪**,能把相对路径解析后的绝对路径一并打出来:相对路径按
 /// manifest 所在目录解析这件事,光看文件内容是看不出来的.
 pub fn lint_manifest(raw: &str, path: &Path, lang: Lang) -> LintReport {
@@ -776,7 +777,7 @@ pub fn lint_manifest(raw: &str, path: &Path, lang: Lang) -> LintReport {
 
     // 工作区级覆盖层:manifest 上的 `theme` / `repaint_interval_ms` / `font` 会**盖住**
     // 每个 schema 自己的同名设置.于是同一个错写在这些位置的后果不一样 ——
-    // 写进 schema 只影响那一份,写进 manifest 影响全部.而此前 `--validate` 只查
+    // 写进 schema 只影响那一份,写进 manifest 影响全部.而此前 `validate` 只查
     // schema 那一侧,manifest 这侧一个字都不说.
     //
     // 三个一起查,别只补其中一两个:`theme` 和 `repaint_interval_ms` 是分两轮补上的,
@@ -1590,7 +1591,7 @@ fn push_font_warnings(out: &mut Vec<String>, lang: Lang, font: &crate::schema::F
     // `font.path` 指不到文件时 `fonts::load_user_font` 只打一行 `info!` 就回落 ——
     // 屏幕上一个字不说.用户看到的是"配了字体但没变样",接着会去怀疑别的东西.
     //
-    // **只查绝对路径**.相对路径按进程 cwd 解析(`std::fs::read` 的语义),而 `--validate`
+    // **只查绝对路径**.相对路径按进程 cwd 解析(`std::fs::read` 的语义),而 `validate`
     // 未必从用户启动 app 的那个目录跑 —— 查了就是误报,而一条会误报的检查很快就会被
     // 人忽略.`FontConfig::path` 的文档本来就写着"绝对路径",所以这个取舍不误伤正常用法.
     if let Some(p) = font.path.as_deref() {
@@ -1885,7 +1886,7 @@ fn color_warnings(lang: Lang, schema: &crate::schema::ConfigSchema) -> Vec<Strin
     // 分组自己也有三个颜色字段,而且是**容器级**的:写错的话整个组的边框 / 底色 / 色条
     // 一起静默消失(`merge_group` 里解析失败即 `None`,那一段就不画).
     //
-    // 这三项一直没查,而 `--validate` 对外承诺的是「所有颜色字段都查」。漏掉的原因是
+    // 这三项一直没查,而 `validate` 对外承诺的是「所有颜色字段都查」。漏掉的原因是
     // 上面那张 `COLOR_FIELDS` 表签名收 `&ConfigItem`,group 套不进去 —— 上一轮补
     // `preset` / `width` 的 group 检查时(`group_style_warnings`)也没跟上颜色.
     //
@@ -1974,7 +1975,7 @@ fn action_when_state(
 ///
 /// 运行时把"key 不存在"当成 JSON `null` 来比([`crate::schema::show_when`] 里那条
 /// `unwrap_or_else`),于是 `equals = true` / `equals = "prod"` 这类子句**永远不成立**
-/// —— 字段永远不显示、按钮永远不出现、动作永远不执行,而在此之前 `--validate`
+/// —— 字段永远不显示、按钮永远不出现、动作永远不执行,而在此之前 `validate`
 /// 一个字都不说.
 ///
 /// 这与种子大小写拼错、颜色值拼错是同一类问题:作者以为生效了,实际静默按"没有值"
@@ -2067,7 +2068,7 @@ fn show_when_target_warnings(lang: Lang, schema: &crate::schema::ConfigSchema) -
     out
 }
 
-/// `--validate` 的 IO 层:读文件 → lint → 诊断打到 stderr.
+/// `validate` 的 IO 层:读文件 → lint → 诊断打到 stderr.
 ///
 /// 退出码:0 通过 / 1 文件非法 / 2 文件读不到.
 /// (用法错误的 2 由 `main` 在 `parse_args` 失败时返回,与这里同码但语义不同 ——
@@ -2084,16 +2085,40 @@ pub fn validate_payload(path: &Path, report: &LintReport) -> serde_json::Value {
     })
 }
 
+/// form 模式的共享结果:`main` 与 app 各持一份 `Arc`,提交与 action 结果都写这里.
+#[derive(Default)]
+pub struct FormResult {
+    /// 提交成功后的正文;`None` = 还没提交(取消 / 关窗).
+    pub body: std::sync::Mutex<Option<String>>,
+    /// 有 save action 失败过.提交后异步发生,所以与 `body` 分开.
+    pub action_failed: std::sync::atomic::AtomicBool,
+}
+
 /// form 收尾:从结果槽取正文并决定退出码.
 ///
-/// 写 stdout 留给 `main`;这里只做「有没有提交过」的判定,便于直接测退出码.
-pub fn form_result(
-    slot: &std::sync::Arc<std::sync::Mutex<Option<String>>>,
-) -> (Option<String>, i32) {
-    match slot.lock().unwrap_or_else(|p| p.into_inner()).take() {
+/// `0` 成功 / `1` 取消(没提交)/ `3` 已输出但 save action 失败.
+/// 写 stdout 留给 `main`;这里只做判定,便于直接测退出码.
+pub fn form_result(result: &FormResult) -> (Option<String>, i32) {
+    let body = result.body.lock().unwrap_or_else(|p| p.into_inner()).take();
+    match body {
+        Some(body)
+            if result
+                .action_failed
+                .load(std::sync::atomic::Ordering::Relaxed) =>
+        {
+            (Some(body), 3)
+        }
         Some(body) => (Some(body), 0),
         None => (None, 1),
     }
+}
+
+/// form 模式有 save action 失败时的 stderr 诊断.
+///
+/// 诊断固定中文:与 `validate` 一样属于命令行输出,不跟界面语言走.
+/// 放在 `cli.rs` 而不是 `notifications.rs`,是为了让"命令行输出"集中在一处.
+pub fn report_form_action_failure(origin: &str, failed: usize, total: usize, detail: &str) {
+    eprintln!("save action {origin} 失败({failed}/{total}):{detail}");
 }
 
 /// `validate [--json]`:校验一个或多个文件,返回进程退出码.
@@ -2235,7 +2260,7 @@ const TYPE_GATED_FIELDS: &[TypeGatedField] = &[
     ),
     // `min` / `max` / `step` 只被 `render_number` / `render_integer` 读(以及它们调用的
     // slider / stepper helper)。写在 `string` 上作者以为限了长度,实际输入框一个字符
-    // 都不拦 —— 实测 `--validate` 对 `{"type":"string","min":1,"max":9}` 一个字不说。
+    // 都不拦 —— 实测 `validate` 对 `{"type":"string","min":1,"max":9}` 一个字不说。
     (
         |i| i.range_min().is_some(),
         "min",

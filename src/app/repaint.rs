@@ -47,7 +47,7 @@ fn consider_min(next: &mut Option<Duration>, d: Duration) {
 #[doc(hidden)]
 pub fn single_session_repaint_strategy(s: &SchemaSession, defer_write: bool) -> Option<Duration> {
     let mut next: Option<Duration> = None;
-    if s.post_save_task_pending {
+    if s.post_save_in_flight > 0 {
         consider_min(&mut next, FAST_POLL_INTERVAL);
     }
     // schema 重载也是后台线程(见 `schema_reload::check_schema_reload_all_sessions`),

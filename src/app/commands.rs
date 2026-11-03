@@ -285,7 +285,7 @@ impl ConfigApp {
         match rendered {
             Ok(body) => {
                 if let Some(slot) = &self.form_slot {
-                    *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(body);
+                    *slot.body.lock().unwrap_or_else(|p| p.into_inner()) = Some(body);
                 }
                 self.form_submitted = true;
             }
@@ -296,11 +296,11 @@ impl ConfigApp {
         }
     }
 
-    /// form 提交后是否已经可以关窗(save action 全部结束).
+    /// form 提交后是否已经可以关窗(所有 save action 都跑完).
     pub fn form_ready_to_close(&self) -> bool {
         self.form_mode
             && self.form_submitted
-            && !self.sessions.values().any(|s| s.post_save_task_pending)
+            && !self.sessions.values().any(|s| s.post_save_in_flight > 0)
     }
 
     pub fn reload_active_schema(&mut self) {

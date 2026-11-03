@@ -651,7 +651,7 @@ shell = true
 #[test]
 fn empty_plan_sends_benign_summary() {
     // 兼容壳在"未启用 / 命令为空"时也要回一条 summary,否则 UI 端的
-    // post_save_task_pending 永远回不到 false,blocking session 会锁死。
+    // post_save_in_flight 永远回不到 0,blocking session 会锁死。
     let summary = run(ActionPlan::empty("post_save".into()));
     assert_eq!(summary.total, 0);
     assert_eq!(summary.failed, 0, "空计划不是失败");

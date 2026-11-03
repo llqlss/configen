@@ -127,7 +127,7 @@ impl ConfigApp {
                     // 完全感知不到,只会看到 UI 不更新.
                     //
                     // lint 与 parse 吃**同一份 raw**:`lint_file` 是纯函数(只用 path 判格式),
-                    // 结论与 `configen --validate` 逐字相同.它搭这趟车而不是另起一趟 ——
+                    // 结论与 `configen validate` 逐字相同.它搭这趟车而不是另起一趟 ——
                     // 这条线程本来就存在,而 lint 会 stat 文件系统(查 `font.path` 指不指得到
                     // 文件),放 UI 帧上在网络盘 / 慢盘会卡帧.
                     let (outcome, lint) = match std::fs::read_to_string(&path) {

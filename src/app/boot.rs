@@ -21,7 +21,7 @@ impl ConfigApp {
     }
 
     /// form 模式的结果槽.`main` 必须在 app 被 move 进 eframe 之前取走 clone.
-    pub fn form_result_slot(&self) -> Option<std::sync::Arc<std::sync::Mutex<Option<String>>>> {
+    pub fn form_result_slot(&self) -> Option<std::sync::Arc<crate::cli::FormResult>> {
         self.form_slot.clone()
     }
 
@@ -107,7 +107,7 @@ impl ConfigApp {
         if opts.form {
             app.form_mode = true;
             app.form_json = opts.json;
-            app.form_slot = Some(std::sync::Arc::new(std::sync::Mutex::new(None)));
+            app.form_slot = Some(std::sync::Arc::new(crate::cli::FormResult::default()));
             // legacy 启动分支已经设过;这里兜住所有构造路径.
             for s in app.sessions.values_mut() {
                 s.force_manual = true;
@@ -251,7 +251,7 @@ impl ConfigApp {
             .output
             .as_ref()
             .map(|o| crate::watcher::canonicalize_path(&o.path));
-        let state = AppState::from_schema(&schema);
+        let state = super::session::startup_state(&schema, &source);
         let mut session = SchemaSession::new_with_state(schema, source, output_path, state);
         session.schema_load_warning = schema_load_warning;
         // 与 `from_manifest_entry` 同款:loader 把 raw 丢掉了,这里按 source 重读一次.

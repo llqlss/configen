@@ -259,9 +259,9 @@
 "inspector.widget_hits" = "Mark the widget under the cursor"
 "inspector.focused" = "Mark the widget that currently has focus"
 
-# ── lint / --validate diagnostics ──
+# ── lint / validate diagnostics ──
 #
-# Read by whoever *writes* the schema: every `--validate` line in the terminal and
+# Read by whoever *writes* the schema: every `validate` line in the terminal and
 # every lint warning in the GUI modal comes from this block — the same finding told
 # two ways in two places is a matter of time, so both surfaces share one table.
 #
@@ -355,7 +355,7 @@
 # ── color contrast ──
 "lint.theme.light" = "light"
 "lint.theme.dark" = "dark"
-"lint.font.path_missing" = "{where} path = {path} does not point at a file — the font falls back to family or CJK with no hint at all in the UI (relative paths are skipped: they resolve against the startup directory, which is not necessarily the one `--validate` runs from)"
+"lint.font.path_missing" = "{where} path = {path} does not point at a file — the font falls back to family or CJK with no hint at all in the UI (relative paths are skipped: they resolve against the startup directory, which is not necessarily the one `validate` runs from)"
 "lint.color.unparsed" = "{where} {field} = {value} is not a valid color — it is ignored and the default is used"
 "lint.color.invisible_on_own_bg" = "{where} {field} = {value} is nearly invisible on its own background {bg} — contrast is only {ratio}:1 (minimum {min})"
 "lint.color.invisible_on_preset_bg" = "{where} {field} = {value} is nearly invisible on preset \"{preset}\"'s own background {bg} — contrast is only {ratio}:1 (minimum {min})"
@@ -375,7 +375,7 @@
 
 # ── a single invalid item ──
 # The offending item is *dropped* (everything else keeps working). This line shows up in
-# the "check schema" window and in `--validate`. The log always reads the Chinese copy;
+# the "check schema" window and in `validate`. The log always reads the Chinese copy;
 # the UI renders the current language — see `ValidationError::render`.
 "validate.err.empty_key" = "the key is empty"
 "validate.err.type_mismatch" = "default does not match type ({ty} expects a different kind of value)"

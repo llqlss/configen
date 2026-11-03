@@ -35,10 +35,6 @@ fn version_and_help_flags() {
         parse_args(&args(&["--version"])).unwrap(),
         CliCommand::PrintVersion
     );
-    assert_eq!(
-        parse_args(&args(&["version"])).unwrap(),
-        CliCommand::PrintVersion
-    );
     for flag in ["-h", "--help"] {
         let CliCommand::PrintHelp(text) = parse_args(&args(&[flag])).unwrap() else {
             panic!("{flag} 应返回帮助文本");
@@ -103,13 +99,17 @@ fn log_flag_parses_to_startup_options() {
 }
 
 #[test]
-fn quiet_flag_is_global() {
+fn quiet_command_is_global() {
     let cmd = parse_args(&args(&["-q", "form", "s.json"])).unwrap();
     let CliCommand::Run(opts) = cmd else {
         panic!("应是 Run");
     };
     assert!(opts.quiet);
     assert!(opts.form);
+
+    // validate / completion 没有日志可抑制 —— 收下不用会让用户以为它生效了.
+    assert!(parse_args(&args(&["-q", "validate", "s.json"])).is_err());
+    assert!(parse_args(&args(&["--quiet", "completion", "zsh"])).is_err());
 }
 
 #[test]
@@ -222,7 +222,7 @@ fn lint_toml(raw: &str) -> LintReport {
 ///
 /// `ConfigSchema` 每个字段都带 `#[serde(default)]`,于是**空文件 / 别人的 TOML /
 /// manifest / 顶层键全拼错的文档全都能解析成功**,然后下面每一条字段级检查都不触发 ——
-/// `--validate` 对着一个自己完全没看懂的文件说 `OK`,退出码 0.修之前实测这几类全是
+/// `validate` 对着一个自己完全没看懂的文件说 `OK`,退出码 0.修之前实测这几类全是
 /// `OK`,包括空的 schema 文件(编辑器清空过 / 写了一半崩掉),那种情况下作者会以为
 /// 校验通过 = 文件没错.
 ///
@@ -260,7 +260,7 @@ fn lint_rejects_documents_that_are_not_schemas() {
 /// `lint_schema` 时**,manifest 会落到"顶层键一个都不会被读取"上 —— 那句话对这种情况
 /// 同样成立(schema 确实一个键都没读懂),所以那里不再单独写一条"这不是 schema".
 ///
-/// `~/configen/manifest.toml` 就是这种文件:修之前 `--validate` 打到它身上输出
+/// `~/configen/manifest.toml` 就是这种文件:修之前 `validate` 打到它身上输出
 /// `OK` + 退出码 0,而校验器实际上一个字段都没看懂.
 #[test]
 fn lint_schema_called_directly_refuses_a_manifest() {
@@ -294,7 +294,7 @@ fn lint_schema_called_directly_refuses_a_manifest() {
     );
 }
 
-/// `--validate` 认**文件内容**,不认旗标:manifest 走 manifest 的检查.
+/// `validate` 认**文件内容**,不认旗标:manifest 走 manifest 的检查.
 ///
 /// 这条同时钉住相对路径的解析基准:`path = "./s.json"` 是相对 **manifest 所在目录**
 /// 而不是进程 CWD —— 判错的后果是干净的 manifest 被报成"指不到文件".
@@ -400,7 +400,7 @@ fn lint_manifest_reports_version_mismatch_and_duplicate_ids() {
 }
 
 /// manifest 上的 `theme` / `repaint_interval_ms` 会**盖住**每个 schema 自己的同名设置 ——
-/// 同一个错写在这两个位置后果不一样,而 `--validate` 此前只查 schema 那一侧.
+/// 同一个错写在这两个位置后果不一样,而 `validate` 此前只查 schema 那一侧.
 ///
 /// `theme` 走的是"认不得就当浅色"(`is_dark_theme` 是个白名单匹配),所以
 /// `theme = "Dark"` 这种大小写错**既不报错也不生效**:作者以为切了深色,看到的是浅色,
@@ -536,7 +536,7 @@ fn lint_reports_font_path_that_points_at_nothing() {
     );
 
     // **相对路径有意不查**:它按进程 cwd 解析(`std::fs::read` 的语义),而
-    // `--validate` 未必从用户启动 app 的那个目录跑.查了就是误报,而一条会误报的
+    // `validate` 未必从用户启动 app 的那个目录跑.查了就是误报,而一条会误报的
     // 检查很快会被人忽略.`FontConfig::path` 的文档本来就写着"绝对路径".
     let r = lint_toml(&schema_with("fonts/definitely-nope.ttf"));
     assert!(
@@ -546,7 +546,7 @@ fn lint_reports_font_path_that_points_at_nothing() {
     );
 }
 
-/// 随仓库发出去的两份 manifest 示例,过 `--validate` 要**一点声音都没有**.
+/// 随仓库发出去的两份 manifest 示例,过 `validate` 要**一点声音都没有**.
 ///
 /// 这条是上一组的反向:`lint_manifest` 的每一条检查都有可能误报,而示例是仓库里
 /// 唯一一份"确定正确"的 manifest —— 它们开始冒警告,就说明判据抄错了.
@@ -813,7 +813,7 @@ fn struct_pub_fields(src: &str, name: &str) -> (Vec<String>, Vec<String>) {
 /// 配置项 / 分组自己的键名拼错 —— serde 默默忽略,界面上什么都看不出来.
 ///
 /// 这是作者最容易碰上的那一类:字段多(`ConfigItem` 61 个键),而且要写好几遍.
-/// 别处都有兜底(`--validate` 报值不认识、报写在错类型上),唯独**键名本身**拼错
+/// 别处都有兜底(`validate` 报值不认识、报写在错类型上),唯独**键名本身**拼错
 /// 谁都不说话:那一项照常渲染,只是少了你写的东西.
 ///
 /// 报 **error**:这一条比同类的"值写错"更该拦住 CI —— 值写错还有个缺省值兜着,
@@ -1205,7 +1205,7 @@ fn lone_window_coordinate_warns_that_it_takes_two() {
 /// 这个字段只有 raw 文本救得回来:`WindowConfig::position` 是
 /// `Option<WindowPositionPreset>`,认不出的串和"压根没写"都是 `None`,解析完就分不出来了.
 /// 示例文件自己的注释一度写着 `top_right`(合法值是 `topright`),照着抄的人不会得到
-/// 任何反馈 —— `--validate` 说 OK,窗口默默居中.
+/// 任何反馈 —— `validate` 说 OK,窗口默默居中.
 #[test]
 fn unknown_window_position_string_is_reported() {
     let r = lint(r#"{"window":{"position":"top_right"}}"#);
@@ -1365,7 +1365,7 @@ fn toml_schema_is_linted_too() {
 /// 这条是**被漏报逼出来的**.原先那份清单是手写常量,注释写着「`ConfigItem` 增删字段时
 /// 同步维护」—— 实测漏了 8 个:`alpha` / `bool_widget` / `disabled_tooltip` /
 /// `monospace` / `option_values` / `path_filter` / `path_kind` / `secret`.作者把
-/// `secret = true` 写在组上,界面照常打开、掩码没生效、`--validate` 一个字都不说.
+/// `secret = true` 写在组上,界面照常打开、掩码没生效、`validate` 一个字都不说.
 ///
 /// 判据**不抄清单**:逐个喂 `group_misuse_fields()` 自己算出来的键.以后 `ConfigItem`
 /// 加了新字段,只要它不在 `ConfigGroup` 上,这条测试自动跟着覆盖 —— 不需要有人记得
@@ -1549,7 +1549,7 @@ fn log_flag_does_not_force_legacy_mode() {
 }
 
 /// `alpha` 只被 `type: "color"` 的渲染路径读取.写在 boolean 上 serde 照样收下,
-/// 于是作者以为开了透明度,实际什么都没发生 —— 正是 `--validate` 该报的那一类.
+/// 于是作者以为开了透明度,实际什么都没发生 —— 正是 `validate` 该报的那一类.
 #[test]
 fn lint_reports_alpha_on_non_color_item() {
     let r = lint(
@@ -1577,7 +1577,7 @@ fn lint_does_not_flag_alpha_on_color_item() {
     );
 }
 
-/// 非法颜色 default 必须让 `--validate` 退出码非 0 ——
+/// 非法颜色 default 必须让 `validate` 退出码非 0 ——
 /// 否则作者在 CI 里看不到,只能等打开 GUI 才发现控件显示的是兜底色.
 #[test]
 fn lint_reports_invalid_color_default_as_error() {
@@ -1747,7 +1747,7 @@ fn lint_does_not_flag_options_on_enum_types() {
 ///
 /// 这三条原先不在 `TYPE_GATED_FIELDS` 里:`options` / `alpha` 那一批是"同一个字段
 /// 被多条渲染路径共享",而它们是"字段只属于某几个控件" —— 同一种漏法换了个来源.
-/// 实测确认过:写在错类型上 `--validate` 一个字都不说,界面也如实按缺省渲染.
+/// 实测确认过:写在错类型上 `validate` 一个字都不说,界面也如实按缺省渲染.
 #[test]
 fn lint_reports_number_and_enum_widget_fields_on_wrong_types() {
     // (字段片段, 不生效的 type, 生效的 type)
@@ -1803,11 +1803,11 @@ fn lint_reports_number_and_enum_widget_fields_on_wrong_types() {
     }
 }
 
-/// `--validate` 的覆盖面必须跟解析路径跑的归一化清单逐条对齐.
+/// `validate` 的覆盖面必须跟解析路径跑的归一化清单逐条对齐.
 ///
 /// `lint_schema` 的文档注释里就写着这句话,而它已经漂过一次:`post_save` 曾经被漏掉
-/// (解析时 `validate_post_save` 照跑,`--validate` 一个字都不查).这种漂移两边各自
-/// 都自洽 —— 解析路径不管谁在检查它,`--validate` 也不知道自己少了一条 —— 只有把
+/// (解析时 `validate_post_save` 照跑,`validate` 一个字都不查).这种漂移两边各自
+/// 都自洽 —— 解析路径不管谁在检查它,`validate` 也不知道自己少了一条 —— 只有把
 /// 两份清单摆在一起才看得出来.
 ///
 /// 判据只到「名字在不在」这一层:从 `parse.rs` 里提取所有 `validate_*` / `normalize_*`
@@ -1851,7 +1851,7 @@ fn validate_names_every_normalizer_the_parse_path_runs() {
         .collect();
     assert!(
         missing.is_empty(),
-        "这些归一化解析时照跑,`--validate` 一个字都不查:{missing:?}\n\
+        "这些归一化解析时照跑,`validate` 一个字都不查:{missing:?}\n\
          要么在 `lint_schema` 里补上对应检查,要么(确实是组合函数)加进 COMPOSITES 并写清理由"
     );
 }
@@ -2314,7 +2314,7 @@ default = true
     );
 }
 
-/// `examples/` 下的每份 schema 都必须零告警通过 `--validate`.
+/// `examples/` 下的每份 schema 都必须零告警通过 `validate`.
 ///
 /// 这是覆盖面最广的一条:示例文件用到了全部 11 种字段类型和几乎所有修饰字段,
 /// 是别人照着抄的模板。任何一处「只对某类型生效的字段写错类型」都会在这里炸出来
@@ -2346,7 +2346,7 @@ fn every_example_schema_passes_validate_cleanly() {
 ///
 /// `actions-gallery` 的「重置为默认」就这么隐形过,而它的描述还写着「灰底轻量按钮」
 /// —— 描述与渲染对不上。示例是别人照着抄的模板,这种「照抄就得到隐形按钮」的取值
-/// 必须在这一层拦住(GUI 里不报错、`--validate` 也查不出,只能靠这条)。
+/// 必须在这一层拦住(GUI 里不报错、`validate` 也查不出,只能靠这条)。
 #[test]
 fn example_action_backgrounds_are_not_panel_colored() {
     // egui Visuals::light().panel_fill == Color32::from_gray(248).
@@ -2418,7 +2418,7 @@ fn example_schema_paths() -> Vec<std::path::PathBuf> {
 ///
 /// 实测漏过两次.第一次是 `bool_widget` 落地时忘了进门控表;第二次是 `min` / `max` /
 /// `step` / `multiline_rows` / `text_width` / `placeholder` 六个字段从来没进过表 ——
-/// 作者给 `{"type":"string","min":1,"max":9}` 写上限,`--validate` 一个字都不说,
+/// 作者给 `{"type":"string","min":1,"max":9}` 写上限,`validate` 一个字都不说,
 /// 而那个输入框一个字符都不拦.
 /// 这类漏法没有任何机制会报出来,清单本身也不该由人记着去补.
 const UNIVERSAL_ITEM_FIELDS: &[&str] = &[
@@ -2511,7 +2511,7 @@ fn every_config_item_key_is_classified_as_gated_or_universal() {
 
 /// 新补进门控表的六个字段:写在不适用的类型上必须报出来.
 ///
-/// 每一条都是「作者写了,以为生效了,实际渲染路径根本不读」.修之前 `--validate`
+/// 每一条都是「作者写了,以为生效了,实际渲染路径根本不读」.修之前 `validate`
 /// 对这六种写法一个字都不说.
 #[test]
 fn lint_reports_the_newly_gated_fields_on_wrong_types() {
@@ -2621,7 +2621,7 @@ fn every_color_named_item_key_is_in_the_color_table() {
         assert!(
             registered.contains(&k.as_str()),
             "`{k}` 是个颜色字段,却没进 `COLOR_FIELDS` —— \
-             `--validate` 不会看它一眼(写 `#GGGGGG` 也当没事)"
+             `validate` 不会看它一眼(写 `#GGGGGG` 也当没事)"
         );
     }
     // 反向:表里不能有 `ConfigItem` 没有的字段(改名 / 删字段留下的化石).
@@ -2633,7 +2633,7 @@ fn every_color_named_item_key_is_in_the_color_table() {
     }
 }
 
-/// 解析不了的颜色必须点名.修之前 `--validate` 对这三个值一个字都不说.
+/// 解析不了的颜色必须点名.修之前 `validate` 对这三个值一个字都不说.
 #[test]
 fn lint_flags_colors_it_cannot_parse() {
     for bad in ["#GGGGGG", "notacolor", "#12345", "rgb(1,2)"] {
@@ -3143,7 +3143,7 @@ shell = true
 ///
 /// 运行时把"取不到值"当成 JSON `null` 去比(`show_when.rs` 里那句
 /// `unwrap_or_else(|| c.equals.is_null())`),`equals = true` 于是恒为 false.
-/// 在此之前 `--validate` 一个字都不说:作者拼错一个 key,界面上就凭空少一个字段,
+/// 在此之前 `validate` 一个字都不说:作者拼错一个 key,界面上就凭空少一个字段,
 /// 没有任何地方能告诉他为什么.
 #[test]
 fn lint_flags_show_when_pointing_at_a_missing_key() {

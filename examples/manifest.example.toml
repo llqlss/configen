@@ -92,7 +92,7 @@ remember_ui_state = true
 # 工作区级覆盖,而各个 schema 自己的 theme 可能不一样 —— 用户切到深色那份时,
 # 按浅色面板挑的色会一起跟过去.写 "#222222" 在深色面板(#1B1B1B)上只有 1.1:1,
 # 等于没写;这里取 #767676,两边都在 3.8:1 以上.
-# 忘了挑的话 `configen --validate` 会替你查这一条(两个主题都查).
+# 忘了挑的话 `configen validate` 会替你查这一条(两个主题都查).
 [font]
 family = "PingFang SC, Helvetica Neue, Helvetica, Arial, sans-serif"
 style = "normal"

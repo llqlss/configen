@@ -1461,9 +1461,9 @@ mod tests {
 
 /// 跑一次 schema 检查,把结果摊在窗口里.
 ///
-/// `--validate` 那一整套检查此前只活在命令行里:作者在界面上改 schema、保存、看界面
+/// `validate` 那一整套检查此前只活在命令行里:作者在界面上改 schema、保存、看界面
 /// 长得对不对,而「有个字段名拼错了」「这个颜色在深色主题下看不见」这类话他一句都
-/// 看不到 —— 得另开一个终端跑 `configen --validate`.这里复用的就是同一个入口
+/// 看不到 —— 得另开一个终端跑 `configen validate`.这里复用的就是同一个入口
 /// ([`crate::cli::lint_file`]),所以两边给的结论逐字相同,连刚加的行号也一样.
 pub fn open_lint_window(app: &mut ConfigApp) {
     let lang = app.lang;

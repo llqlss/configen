@@ -185,7 +185,7 @@ pub fn post_save_error_count(app: &ConfigApp) -> usize {
 ///   (资源耗尽,JoinHandle 拿不到,closure 没运行,tx 直接 drop)和
 ///   串行 worker panic 后通道 Send 失败的链式 fallback.
 /// - 之前 while-let-Ok 把 Disconnected 当 "Empty" 静默放过,留下
-///   `post_save_task_pending = true` 与一个永远不会到的 summary,
+///   `post_save_in_flight > 0` 与一个永远不会到的 summary,
 ///   `post_save.blocking = true` 的 session 因此永久 UI 锁定.
 pub fn drain_post_save_summaries(app: &mut ConfigApp) {
     // 循环里借了 `app.sessions`,循环外这段借的是 `app` —— 先把语言取出来,
@@ -203,13 +203,14 @@ pub fn drain_post_save_summaries(app: &mut ConfigApp) {
             match s.post_save_rx.try_recv() {
                 Ok(summary) => {
                     summaries.push(summary);
-                    s.post_save_task_pending = false;
+                    s.post_save_in_flight = s.post_save_in_flight.saturating_sub(1);
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     // 后台线程已死(panic / 提前退出 / spawn 失败).
-                    // 清 pending 并补发一条 "未知" summary 让 UI 端能解锁 blocking.
-                    if s.post_save_task_pending {
+                    // 清在飞计数并补发一条 "未知" summary 让 UI 端能解锁 blocking.
+                    // 通道断开 = 所有 tx clone 都已 drop,即在飞任务一条都不会再回来.
+                    if s.post_save_in_flight > 0 {
                         disconnects += 1;
                         summaries.push(PostSaveSummary::aborted(
                             "post_save",
@@ -219,13 +220,13 @@ pub fn drain_post_save_summaries(app: &mut ConfigApp) {
                             0,
                             t(lang, "errors.worker_gone"),
                         ));
-                        s.post_save_task_pending = false;
+                        s.post_save_in_flight = 0;
                     }
                     break;
                 }
             }
         }
-        any_pending |= s.post_save_task_pending;
+        any_pending |= s.post_save_in_flight > 0;
     }
     app.any_post_save_pending = any_pending;
     if disconnects > 0 {
@@ -242,6 +243,23 @@ pub fn drain_post_save_summaries(app: &mut ConfigApp) {
     }
     // Phase 2:处理每条 summary(touch self.toast / post_save_errors)
     for summary in summaries {
+        // form 模式提交后立刻关窗,toast 来不及看 —— 失败必须留一份在 stderr,
+        // 并让 main 用非 0 退出码把"输出有效但 action 失败"告诉脚本调用方.
+        if app.form_mode && summary.failed > 0 {
+            if let Some(form) = &app.form_slot {
+                form.action_failed
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            crate::cli::report_form_action_failure(
+                &summary.origin,
+                summary.failed,
+                summary.total,
+                summary
+                    .first_failure
+                    .as_deref()
+                    .unwrap_or(t(lang, "errors.unknown")),
+            );
+        }
         apply_summary_toast(app, &summary);
     }
 }

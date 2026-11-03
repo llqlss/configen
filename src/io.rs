@@ -1110,7 +1110,7 @@ pub fn spawn_plan(plan: ActionPlan, tx: mpsc::Sender<PostSaveSummary>) {
     //    落到 case 1.这里把 spawn 改为 `Builder::spawn().ok()`(显式吞掉 spawn 错,
     //    仅在 spawn 真正成功时才插入 sender),即便失败也不会 panic 出去.
     // 3. `sender.send(...)` 静默 return `_` 在 worker 死后导致 UI 端锁死 +
-    //    `post_save_task_pending` 永远 true;现在 send 失败时主动发一条
+    //    `post_save_in_flight` 永远不归零;现在 send 失败时主动发一条
     //    `failed=1` summary 给 caller 的 tx,UI 端能解锁 + 看到错误.
     let mut workers = SERIAL_WORKERS.lock().unwrap_or_else(|p| {
         info!("SERIAL_WORKERS mutex 被 poison, 用 into_inner 恢复");
@@ -1140,7 +1140,7 @@ pub fn spawn_plan(plan: ActionPlan, tx: mpsc::Sender<PostSaveSummary>) {
             workers.remove(&key);
             // `std::sync::mpsc::SendError<T>` 会把未消费的 `SerialJob` 还给我们,
             // 可从中解构出 `tx` 给 UI 端发一条 `failed=1` summary,从而:
-            // - 把 `post_save_task_pending` 拉回 false,blocking UI 解锁
+            // - 把 `post_save_in_flight` 归零,blocking UI 解锁
             // - 让错误历史窗口记录 worker 死亡事件
             let SerialJob { plan, tx: ui_tx } = send_err.0;
             let _ = ui_tx.send(PostSaveSummary::aborted(

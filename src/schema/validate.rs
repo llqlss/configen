@@ -432,7 +432,7 @@ fn validate_string_enum(item: &ConfigItem) -> Result<(), ValidationError> {
 /// 多选枚举:`default` 是字符串数组,每个元素都得在 `options` 里且互不重复.
 ///
 /// 不支持 `option_values` —— 那需要把每个选中项映射成任意 scalar,而落盘值是
-/// 数组,读回时还得反查,收益不抵复杂度.写在 multi_enum 上会被 `--validate` 报出来.
+/// 数组,读回时还得反查,收益不抵复杂度.写在 multi_enum 上会被 `validate` 报出来.
 fn validate_multi_enum(item: &ConfigItem) -> Result<(), ValidationError> {
     let opts = non_empty_unique_options(item)?;
     let Some(values) = item.default.as_array() else {

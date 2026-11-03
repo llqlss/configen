@@ -3,7 +3,8 @@
 //! 纯函数层在 `cli_test.rs`.这一层测的是 `main.rs` 的**接线** —— 参数解析对了
 //! 但接线错了(比如 `validate` 忘了提前 return),只有真跑进程才看得出来.
 //!
-//! 这里刻意不测 Run 分支(那会真的打开窗口).
+//! 这里刻意不测 Run 分支的成功路径(那会真的打开窗口);`form` 的启动期错误路径
+//! 在开窗之前就退出,所以照测.
 
 use std::process::Command;
 
@@ -15,12 +16,10 @@ fn configen() -> Command {
 
 #[test]
 fn version_flag_prints_name_and_exits_zero() {
-    for args in [["--version"], ["version"]] {
-        let out = configen().args(args).output().unwrap();
-        assert!(out.status.success());
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(stdout.contains("configen"), "{stdout}");
-    }
+    let out = configen().arg("--version").output().unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("configen"), "{stdout}");
 }
 
 /// 根 help 必须列出全部子命令;子命令自己的 flags 在各自的 `--help` 里.
@@ -29,7 +28,7 @@ fn help_lists_commands_and_flags() {
     let out = configen().arg("--help").output().unwrap();
     assert!(out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
-    for cmd in ["edit", "form", "validate", "completion", "version"] {
+    for cmd in ["edit", "form", "validate", "completion"] {
         assert!(stdout.contains(cmd), "help 里缺 {cmd}:\n{stdout}");
     }
 
@@ -238,4 +237,38 @@ fn completion_prints_a_script() {
     assert!(out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("configen"), "{stdout}");
+}
+
+/// form 的闸门:坏 schema 必须在**开窗前**就以 2 退出,否则脚本会拿到示例表单.
+#[test]
+fn form_bad_schema_exits_two_without_stdout() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("bad.json");
+    std::fs::write(
+        &path,
+        r#"{"configs":[{"key":"bad","label":"B","type":"string_enum","default":"x","options":[]}]}"#,
+    )
+    .unwrap();
+
+    let out = configen()
+        .args(["form", path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty(), "坏 schema 不该有输出");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("error"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn form_missing_schema_exits_two() {
+    let out = configen()
+        .args(["form", "/nonexistent/definitely-missing.json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
 }

@@ -198,7 +198,7 @@ fn poll_action_confirms_uses_default_message_and_drops_stale_request() {
     );
 }
 
-/// schema 后台重载在飞的时候必须短轮询 —— 与 `post_save_task_pending` 同一档。
+/// schema 后台重载在飞的时候必须短轮询 —— 与 `post_save_in_flight` 同一档。
 ///
 /// 重载跑在后台线程里(见 `schema_reload::check_schema_reload_all_sessions`),
 /// 结果靠每帧 poll 回收。少了这个信号,下一次醒来只可能是「用户碰了键鼠」

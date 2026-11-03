@@ -69,7 +69,7 @@ repaint_interval_ms = 1000
 #                            top / center / centre / bottom / topright / right / bottomright);
 #                            同时给 position + x/y 时,以 position 为准.
 #                            写成 top_left / top-right 之类不报错也**不生效** —— 会被静默忽略
-#                            (--validate 会提示一句,但运行时不打断)
+#                            (validate 会提示一句,但运行时不打断)
 #   * x / y               : 屏幕坐标精确位置(像素);负数或非有限值视为非法,自动改为 None
 #                          TOML 无 null 字面量 — 字段缺失即 None
 #
@@ -80,7 +80,7 @@ repaint_interval_ms = 1000
 #   * position 字符串不识别 → 该句被忽略(位置回退 Center;若同时写了 x/y,则改用坐标)
 #   * x / y 负数或非有限值 → 改写为 None
 # 这些 fallback 在 demo 故意触发时不会被 warning 打断,而是悄悄回到默认值
-# (--validate 会逐条报出来,连同改成了什么).
+# (validate 会逐条报出来,连同改成了什么).
 [window]
 width = 1000.0
 height = 800.0
@@ -600,7 +600,7 @@ text_width = 480.0
 #   * choices_style  :"radio" → 纵向 checkbox 列表(选项多、标签长时更合适)
 #                     其余 / 缺省 → 横向 toggle 标签
 #   * 不支持 option_values:落盘是数组,再逐项映射成 scalar 读回时还要反查,
-#     收益不抵复杂度;写了会被 --validate 报出来.
+#     收益不抵复杂度;写了会被 validate 报出来.
 # 落盘数组的顺序恒与 options 一致,而不是点击顺序 —— 否则同一组选择在不同人
 # 手里会写出不同顺序的数组,git diff 看着像改了配置.
 [[configs]]
@@ -680,7 +680,7 @@ placeholder = "America/New_York"
 #     schema 与 output 都是给人读的文本,字符串自解释,git diff 也干净
 #   * 解析**严格**:只认 YYYY-MM-DD。`2027/01/01`、`27-1-1`、带时间的都不接受,
 #     免得 schema 里写的格式和 output 里落的格式长得不一样
-#   * 日期合法性由日历判定:`2027-02-30` 会被 --validate 拒绝
+#   * 日期合法性由日历判定:`2027-02-30` 会被 validate 拒绝
 [[configs]]
 key = "license_expires_at"
 label = "许可证到期日"
