@@ -2238,9 +2238,10 @@ pub fn write_stderr(body: &str) {
 ///
 /// `json = true` 时单文件走 **stdout 的一行 JSON**(保持旧的
 /// `{"path":…,"ok":…,"errors":[…],"warnings":[…]}` 契约);多文件走同样对象组成的
-/// JSON 数组.人类读的那版照旧走 stderr.
+/// JSON 数组.人类读的那版照旧走 stderr,多文件时最后在 stdout 补一行总账.
 pub fn run_validate(paths: &[PathBuf], json: bool, strict: bool) -> i32 {
     let mut worst = 0;
+    let (mut passed, mut failed, mut unreadable) = (0usize, 0usize, 0usize);
     let mut payloads = Vec::with_capacity(paths.len());
     for raw_path in paths {
         // `validate "~/x.json"`:带引号的 `~` shell 不会展开,这里补上.
@@ -2260,6 +2261,7 @@ pub fn run_validate(paths: &[PathBuf], json: bool, strict: bool) -> i32 {
                     write_stderr(&format!("无法读取 {}:{e}\n", path.display()));
                 }
                 worst = 2;
+                unreadable += 1;
                 continue;
             }
         };
@@ -2270,6 +2272,11 @@ pub fn run_validate(paths: &[PathBuf], json: bool, strict: bool) -> i32 {
         // 那份输出本就无语言问题.
         let report = lint_file(&raw, &path, Lang::Zh);
         let ok = report.errors.is_empty() && (report.warnings.is_empty() || !strict);
+        if ok {
+            passed += 1;
+        } else {
+            failed += 1;
+        }
         if !ok && worst < 1 {
             worst = 1;
         }
@@ -2312,6 +2319,20 @@ pub fn run_validate(paths: &[PathBuf], json: bool, strict: bool) -> i32 {
         } else {
             write_stdout(&format!("{}\n", serde_json::Value::Array(payloads)));
         }
+    } else if paths.len() > 1 {
+        // 一次校验十来个文件时,零散的行读到最后不知道整体过了没有 —— 给一行收尾.
+        let mut parts = vec![format!("{passed} 通过")];
+        if failed > 0 {
+            parts.push(format!("{failed} 失败"));
+        }
+        if unreadable > 0 {
+            parts.push(format!("{unreadable} 读不到"));
+        }
+        write_stdout(&format!(
+            "共 {} 个文件:{}\n",
+            paths.len(),
+            parts.join(" / ")
+        ));
     }
     worst
 }
