@@ -3,6 +3,16 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [0.36.0] - 2026-11-04
+
+### Added
+
+- **`keys --json` 增加 `options` 字段** —— 输出变成
+  `[{"key","label","type","default","options","group"}]`;枚举类字段
+  (`string_enum` / `multi_enum` / `combo`)给出候选值数组,其余为 `null`.
+  此前脚本能拿到字段名和默认值,却不知道哪些值合法,生成配置时只能猜.
+  TSV 仍是三列,契约不变.
+
 ## [0.35.2] - 2026-11-04
 
 ### Fixed
