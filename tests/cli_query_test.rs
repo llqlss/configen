@@ -15,7 +15,26 @@ fn keys_lists_key_type_and_default() {
             {"key":"age","label":"A","type":"integer","default":1}
         ]}"#,
     );
-    assert_eq!(keys_body(&s), "name\tstring\t\"abc\"\nage\tinteger\t1\n");
+    assert_eq!(keys_body(&s, false), "name\tstring\t\"abc\"\nage\tinteger\t1\n");
+}
+
+#[test]
+fn keys_json_is_an_array_of_objects() {
+    let s = schema(
+        r#"{"configs":[
+            {"key":"name","label":"N","type":"string","default":"abc"},
+            {"key":"age","label":"A","type":"integer","default":1}
+        ]}"#,
+    );
+    let text = keys_body(&s, true);
+    let rows: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        rows,
+        serde_json::json!([
+            {"key":"name","type":"string","default":"abc"},
+            {"key":"age","type":"integer","default":1}
+        ])
+    );
 }
 
 #[test]
@@ -64,6 +83,6 @@ fn run_rejects_manifest_and_missing_file() {
     let dir = tempfile::tempdir().unwrap();
     let manifest = dir.path().join("m.json");
     std::fs::write(&manifest, r#"{"version":1,"schemas":[]}"#).unwrap();
-    assert_eq!(run_keys(&manifest), 2);
+    assert_eq!(run_keys(&manifest, false), 2);
     assert_eq!(run_dump(&dir.path().join("nope.json"), None), 2);
 }

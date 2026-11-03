@@ -9,6 +9,8 @@
 
 - **`dump --format json|toml`** —— 覆盖 stdout 格式,不影响写盘;不传时仍跟随
   schema 的 `output.format`.
+- **`keys --json`** —— 默认仍是 TSV;加 `--json` 输出 `[{"key","type","default"}]`,
+  给需要一次解析整表的脚本用.
 
 ## [0.32.0] - 2026-11-03
 

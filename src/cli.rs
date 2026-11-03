@@ -68,6 +68,7 @@ pub enum CliCommand {
     /// 列出 schema 字段(只读).
     Keys {
         schema: PathBuf,
+        json: bool,
     },
     /// 输出合并后的完整配置(只读).
     Dump {
@@ -111,7 +112,7 @@ enum Cmd {
     /// 生成 shell 补全
     Completion(CompletionArgs),
     /// 列出字段 key / 类型 / 默认值
-    Keys(QueryArgs),
+    Keys(KeysArgs),
     /// 输出合并后的完整配置
     Dump(DumpArgs),
     /// 打印版本号
@@ -172,9 +173,12 @@ struct CompletionArgs {
 }
 
 #[derive(Args, Debug)]
-struct QueryArgs {
+struct KeysArgs {
     /// schema 文件(JSON / TOML)
     schema: PathBuf,
+    /// 结果以 JSON 数组写到 stdout(默认是 TSV)
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Args, Debug)]
@@ -272,7 +276,10 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
             json: a.json,
         },
         Some(Cmd::Completion(a)) => CliCommand::Completion { shell: a.shell },
-        Some(Cmd::Keys(a)) => CliCommand::Keys { schema: a.schema },
+        Some(Cmd::Keys(a)) => CliCommand::Keys {
+            schema: a.schema,
+            json: a.json,
+        },
         Some(Cmd::Dump(a)) => CliCommand::Dump {
             schema: a.schema,
             format: a.format.map(|s| match s.as_str() {
