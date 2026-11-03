@@ -1,5 +1,6 @@
 pub mod app;
 pub mod cli;
+pub mod cli_query;
 pub mod fonts;
 pub mod i18n;
 pub mod info;

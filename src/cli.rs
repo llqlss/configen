@@ -65,6 +65,14 @@ pub enum CliCommand {
     Completion {
         shell: clap_complete::Shell,
     },
+    /// 列出 schema 字段(只读).
+    Keys {
+        schema: PathBuf,
+    },
+    /// 输出合并后的完整配置(只读).
+    Dump {
+        schema: PathBuf,
+    },
 }
 
 /// clap 的命令树.`parse_args` 与 `main` 共用这一份定义.
@@ -100,6 +108,10 @@ enum Cmd {
     Validate(ValidateArgs),
     /// 生成 shell 补全
     Completion(CompletionArgs),
+    /// 列出字段 key / 类型 / 默认值
+    Keys(QueryArgs),
+    /// 输出合并后的完整配置
+    Dump(QueryArgs),
     /// 打印版本号
     Version,
 }
@@ -157,6 +169,12 @@ struct CompletionArgs {
     shell: clap_complete::Shell,
 }
 
+#[derive(Args, Debug)]
+struct QueryArgs {
+    /// schema 文件(JSON / TOML)
+    schema: PathBuf,
+}
+
 /// clap 命令树.`parse_args` 与 `main` 共用这一份定义.
 ///
 /// 统一在这里改内置文案:`parse_args` 若直接用 `Cli::command()`,补全那边看到的
@@ -208,7 +226,7 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
     if quiet
         && matches!(
             cli.command,
-            Some(Cmd::Validate(_) | Cmd::Completion(_) | Cmd::Version)
+            Some(Cmd::Validate(_) | Cmd::Completion(_) | Cmd::Keys(_) | Cmd::Dump(_) | Cmd::Version)
         )
     {
         return Err("-q/--quiet 只对 edit / form 有作用".to_string());
@@ -243,6 +261,8 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
             json: a.json,
         },
         Some(Cmd::Completion(a)) => CliCommand::Completion { shell: a.shell },
+        Some(Cmd::Keys(a)) => CliCommand::Keys { schema: a.schema },
+        Some(Cmd::Dump(a)) => CliCommand::Dump { schema: a.schema },
         Some(Cmd::Version) => CliCommand::PrintVersion,
     })
 }
@@ -2360,7 +2380,7 @@ pub fn type_gated_field_names() -> Vec<&'static str> {
 }
 
 /// [`ConfigType`] 在 schema 里写的字面量(与 `#[serde(rename_all = "snake_case")]` 一致).
-fn type_name(ty: ConfigType) -> &'static str {
+pub(crate) fn type_name(ty: ConfigType) -> &'static str {
     match ty {
         ConfigType::Boolean => "boolean",
         ConfigType::StringEnum => "string_enum",

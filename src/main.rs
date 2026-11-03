@@ -20,6 +20,12 @@ fn main() -> eframe::Result<()> {
             clap_complete::generate(shell, &mut build_cli(), NAME, &mut std::io::stdout());
             return Ok(());
         }
+        Ok(CliCommand::Keys { schema }) => {
+            std::process::exit(configen::cli_query::run_keys(&schema))
+        }
+        Ok(CliCommand::Dump { schema }) => {
+            std::process::exit(configen::cli_query::run_dump(&schema))
+        }
         Err(e) => {
             eprintln!("{e}");
             std::process::exit(2);

@@ -1,0 +1,53 @@
+//! `keys` / `dump` 的纯函数层测试(输出正文 + 退出码).
+
+use configen::cli_query::{dump_body, keys_body, run_dump, run_keys};
+use configen::schema::{ConfigSchema, parse_schema_with_warnings};
+
+fn schema(raw: &str) -> ConfigSchema {
+    parse_schema_with_warnings(raw, None).0
+}
+
+#[test]
+fn keys_lists_key_type_and_default() {
+    let s = schema(
+        r#"{"configs":[
+            {"key":"name","label":"N","type":"string","default":"abc"},
+            {"key":"age","label":"A","type":"integer","default":1}
+        ]}"#,
+    );
+    assert_eq!(keys_body(&s), "name\tstring\t\"abc\"\nage\tinteger\t1\n");
+}
+
+#[test]
+fn dump_uses_defaults_without_output() {
+    let s = schema(
+        r#"{"configs":[{"key":"flag","label":"F","type":"boolean","default":false}]}"#,
+    );
+    assert_eq!(dump_body(&s).unwrap(), "{\n  \"flag\": false\n}\n");
+}
+
+#[test]
+fn dump_reads_existing_output_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.json");
+    std::fs::write(&out, r#"{"name":"override"}"#).unwrap();
+    let raw = format!(
+        r#"{{"configs":[
+            {{"key":"name","label":"N","type":"string","default":"abc"}},
+            {{"key":"age","label":"A","type":"integer","default":1}}
+        ],"output":{{"path":{}}}}}"#,
+        serde_json::to_string(out.to_str().unwrap()).unwrap()
+    );
+    let body = dump_body(&schema(&raw)).unwrap();
+    assert!(body.contains("\"name\": \"override\""), "{body}");
+    assert!(body.contains("\"age\": 1"), "{body}");
+}
+
+#[test]
+fn run_rejects_manifest_and_missing_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = dir.path().join("m.json");
+    std::fs::write(&manifest, r#"{"version":1,"schemas":[]}"#).unwrap();
+    assert_eq!(run_keys(&manifest), 2);
+    assert_eq!(run_dump(&dir.path().join("nope.json")), 2);
+}

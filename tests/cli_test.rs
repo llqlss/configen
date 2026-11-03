@@ -235,6 +235,25 @@ fn completion_is_parsed() {
     assert_eq!(shell, clap_complete::Shell::Zsh);
 }
 
+#[test]
+fn keys_and_dump_parse() {
+    assert_eq!(
+        parse_args(&args(&["keys", "s.json"])).unwrap(),
+        CliCommand::Keys {
+            schema: "s.json".into()
+        }
+    );
+    assert_eq!(
+        parse_args(&args(&["dump", "s.json"])).unwrap(),
+        CliCommand::Dump {
+            schema: "s.json".into()
+        }
+    );
+    // 只读命令没有日志可抑制,与 validate / completion 同一条规则.
+    assert!(parse_args(&args(&["-q", "keys", "s.json"])).is_err());
+    assert!(parse_args(&args(&["keys", "s.json", "-q"])).is_err());
+}
+
 /// `--json` 的字段名是给 pre-commit / CI 读的契约:改名或改 `ok` 的语义都是破坏兼容.
 #[test]
 fn validate_json_payload_shape() {
