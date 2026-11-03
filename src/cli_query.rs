@@ -45,7 +45,25 @@ fn merged_state(schema: &ConfigSchema) -> AppState {
 }
 
 /// `keys` 的正文.抽成纯函数是为了让测试直接断言输出,不必捕获取进程 stdout.
-pub fn keys_body(schema: &ConfigSchema) -> String {
+///
+/// 默认 TSV(脚本可直接 `cut`),`--json` 给需要一次性解析整表的调用方.
+pub fn keys_body(schema: &ConfigSchema, json: bool) -> String {
+    if json {
+        let rows: Vec<serde_json::Value> = schema
+            .all_items()
+            .iter()
+            .map(|item| {
+                serde_json::json!({
+                    "key": item.key.as_str(),
+                    "type": crate::cli::type_name(item.r#type),
+                    "default": item.effective_default_value(),
+                })
+            })
+            .collect();
+        let mut out = serde_json::to_string_pretty(&rows).unwrap_or_else(|_| "[]".to_string());
+        out.push('\n');
+        return out;
+    }
     let mut out = String::new();
     for item in schema.all_items() {
         let default = serde_json::to_string(&item.effective_default_value()).unwrap_or_default();
@@ -75,7 +93,7 @@ pub fn dump_body(
 /// `configen keys <schema>`:每行一个字段.
 ///
 /// 退出码:0 成功 / 2 读不到或 schema 非法.
-pub fn run_keys(path: &Path) -> i32 {
+pub fn run_keys(path: &Path, json: bool) -> i32 {
     let schema = match load_schema(path) {
         Ok(schema) => schema,
         Err(e) => {
@@ -83,7 +101,7 @@ pub fn run_keys(path: &Path) -> i32 {
             return 2;
         }
     };
-    print!("{}", keys_body(&schema));
+    print!("{}", keys_body(&schema, json));
     0
 }
 

@@ -240,7 +240,15 @@ fn keys_and_dump_parse() {
     assert_eq!(
         parse_args(&args(&["keys", "s.json"])).unwrap(),
         CliCommand::Keys {
-            schema: "s.json".into()
+            schema: "s.json".into(),
+            json: false,
+        }
+    );
+    assert_eq!(
+        parse_args(&args(&["keys", "s.json", "--json"])).unwrap(),
+        CliCommand::Keys {
+            schema: "s.json".into(),
+            json: true,
         }
     );
     assert_eq!(
