@@ -3,7 +3,7 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.34.0] - 2026-11-04
 
 ### Added
 
