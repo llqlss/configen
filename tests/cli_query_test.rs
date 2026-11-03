@@ -58,10 +58,21 @@ fn keys_json_is_an_array_of_objects() {
     assert_eq!(
         rows,
         serde_json::json!([
-            {"key":"name","label":"N","type":"string","default":"abc","group":null},
-            {"key":"age","label":"A","type":"integer","default":1,"group":null}
+            {"key":"name","label":"N","type":"string","default":"abc","options":null,"group":null},
+            {"key":"age","label":"A","type":"integer","default":1,"options":null,"group":null}
         ])
     );
+}
+
+/// 枚举的候选值要能拿到 —— 脚本据此才知道哪些值合法.
+#[test]
+fn keys_json_exposes_enum_options() {
+    let s = schema(
+        r#"{"configs":[{"key":"level","label":"L","type":"string_enum","default":"info",
+            "options":["info","warn"]}]}"#,
+    );
+    let rows: serde_json::Value = serde_json::from_str(&keys_body(&s, true)).unwrap();
+    assert_eq!(rows[0]["options"], serde_json::json!(["info", "warn"]));
 }
 
 #[test]
