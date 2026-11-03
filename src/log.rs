@@ -682,7 +682,10 @@ pub fn post_save_sink() -> PostSaveSink {
 macro_rules! info {
     ($($arg:tt)*) => {{
         if !$crate::log::is_quiet() {
-            eprintln!("[configen] {}", format_args!($($arg)*));
+            // 不用 eprintln!:stderr 被关掉或下游 `2>&1 | head` 读端先走时它会 panic,
+            // 日志没打出来不该让进程崩.
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "[configen] {}", format_args!($($arg)*));
         }
         // 与 stderr 正交:QUIET 管的是"别刷终端",文件是另一件事.
         // 未开启日志时这是一次 OnceLock::get + 判空,参数连格式化都不会发生.
