@@ -144,3 +144,29 @@ fn run_rejects_manifest_and_missing_file() {
     assert_eq!(run_keys(&manifest, false), 2);
     assert_eq!(run_dump(&dir.path().join("nope.json"), None), 2);
 }
+
+/// 仓库里每个示例 schema 都必须能被 keys / dump 消费.
+///
+/// 示例是用户最先抄的东西,也是 actions / groups / TOML 这些真实结构的集合;
+/// 新命令在它们身上跑不通,文档写得再好也没用.示例增删时这条会跟着覆盖.
+#[test]
+fn every_example_schema_works_with_keys_and_dump() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let mut checked = 0;
+    for entry in std::fs::read_dir(&dir).expect("examples/ 必须存在").flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !name.starts_with("schema.") {
+            continue;
+        }
+        assert_eq!(run_keys(&path, false), 0, "keys 失败:{}", path.display());
+        assert_eq!(run_dump(&path, None), 0, "dump 失败:{}", path.display());
+        checked += 1;
+    }
+    assert!(
+        checked >= 6,
+        "只检查到 {checked} 个示例,examples/ 是不是没同步过来?"
+    );
+}
