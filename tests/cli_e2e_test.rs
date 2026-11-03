@@ -152,6 +152,12 @@ fn validate_multiple_files_takes_the_worst_exit_code() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
+    // 多文件时最后要给一行总账,否则逐文件的 OK / 失败行读到末尾也没有结论.
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("共 2 个文件:1 通过 / 1 失败"),
+        "缺总账行:{stdout}"
+    );
 
     // 读不到优先于内容非法.
     let out = configen()
@@ -159,6 +165,11 @@ fn validate_multiple_files_takes_the_worst_exit_code() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("1 通过 / 1 读不到"),
+        "读不到也要进总账:{stdout}"
+    );
 }
 
 #[test]
