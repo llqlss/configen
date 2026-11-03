@@ -3,6 +3,13 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [0.41.0] - 2026-11-04
+
+### Added
+
+- **`keys --json` 增加 `description`** —— 字段自带的辅助说明(就是界面上显示在控件
+  下方的那段文字).agent / 脚本面对一份陌生 schema 时,只有 key 名和类型经常不够.
+
 ## [0.40.0] - 2026-11-04
 
 ### Added
