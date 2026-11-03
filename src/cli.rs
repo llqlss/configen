@@ -81,6 +81,7 @@ pub enum CliCommand {
     Check {
         schema: PathBuf,
         json: bool,
+        file: Option<PathBuf>,
     },
 }
 /// clap 的命令树.`parse_args` 与 `main` 共用这一份定义.
@@ -202,8 +203,11 @@ struct DumpArgs {
 
 #[derive(Args, Debug)]
 struct CheckArgs {
-    /// schema 文件(JSON / TOML);检查的是它 output 段指向的配置文件
+    /// schema 文件(JSON / TOML);默认检查它 output 段指向的配置文件
     schema: PathBuf,
+    /// 改查指定的配置文件(格式按扩展名判断)
+    #[arg(long, value_name = "PATH")]
+    file: Option<PathBuf>,
     /// 结果以一行 JSON 写到 stdout
     #[arg(long)]
     json: bool,
@@ -318,6 +322,7 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
         Some(Cmd::Check(a)) => CliCommand::Check {
             schema: a.schema,
             json: a.json,
+            file: a.file,
         },
         Some(Cmd::Version) => CliCommand::PrintVersion,
     })

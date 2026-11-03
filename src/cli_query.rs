@@ -240,10 +240,18 @@ pub fn check_body(schema: &ConfigSchema) -> Result<Vec<String>, String> {
     let Some(cfg) = schema.output.as_ref() else {
         return Err("schema 没有 output 段,没有可检查的配置文件".to_string());
     };
-    let path = crate::schema::expand_tilde(&cfg.path);
+    check_body_at(schema, &crate::schema::expand_tilde(&cfg.path), cfg.format)
+}
+
+/// 指定文件版的正文.格式由调用方给(CLI 传 `--file` 时按扩展名判).
+pub fn check_body_at(
+    schema: &ConfigSchema,
+    path: &Path,
+    format: crate::schema::OutputFormat,
+) -> Result<Vec<String>, String> {
     let raw =
-        std::fs::read_to_string(&path).map_err(|e| format!("无法读取 {}:{e}", path.display()))?;
-    let parsed = match cfg.format {
+        std::fs::read_to_string(path).map_err(|e| format!("无法读取 {}:{e}", path.display()))?;
+    let parsed = match format {
         crate::schema::OutputFormat::Json => serde_json::from_str::<serde_json::Value>(&raw)
             .map_err(|e| format!("解析 {} 失败:{e}", path.display()))?,
         crate::schema::OutputFormat::Toml => {
@@ -300,7 +308,7 @@ fn walk_value(
 /// `--json` 的形状与 `validate --json` 对齐(`path` / `ok` + 明细),CI 不必解析
 /// 人类可读的中文行:`{"path":…,"ok":…,"problems":[…],"error":null}`.
 /// 检查本身跑不起来时 `ok=false`、`error` 带原因、`problems` 为空,退出码仍是 2.
-pub fn run_check(path: &Path, json: bool) -> i32 {
+pub fn run_check(path: &Path, json: bool, file: Option<&Path>) -> i32 {
     let schema = match load_schema(path) {
         Ok(schema) => schema,
         Err(e) => {
@@ -315,16 +323,32 @@ pub fn run_check(path: &Path, json: bool) -> i32 {
             return 2;
         }
     };
-    let target = schema
-        .output
-        .as_ref()
-        .map(|cfg| crate::schema::expand_tilde(&cfg.path));
-    match check_body(&schema) {
+    // 给了 `--file` 就查它(格式按扩展名),否则查 schema 的 output 段指向的那个.
+    let target: Option<(std::path::PathBuf, crate::schema::OutputFormat)> = match file {
+        Some(f) => {
+            let f = crate::schema::expand_tilde(f);
+            let format = match crate::io::detect_format(&f) {
+                crate::io::ConfigenFormat::Toml => crate::schema::OutputFormat::Toml,
+                crate::io::ConfigenFormat::Json => crate::schema::OutputFormat::Json,
+            };
+            Some((f, format))
+        }
+        None => schema
+            .output
+            .as_ref()
+            .map(|cfg| (crate::schema::expand_tilde(&cfg.path), cfg.format)),
+    };
+    let target_path = target.as_ref().map(|(p, _)| p.as_path());
+    let result = match &target {
+        Some((p, format)) => check_body_at(&schema, p, *format),
+        None => check_body(&schema),
+    };
+    match result {
         Ok(problems) if problems.is_empty() => {
             if json {
                 crate::cli::write_stdout(&format!(
                     "{}\n",
-                    check_payload(target.as_deref(), true, &[], None)
+                    check_payload(target_path, true, &[], None)
                 ));
             } else {
                 crate::cli::write_stdout(&format!("OK  {}\n", path.display()));
@@ -335,7 +359,7 @@ pub fn run_check(path: &Path, json: bool) -> i32 {
             if json {
                 crate::cli::write_stdout(&format!(
                     "{}\n",
-                    check_payload(target.as_deref(), false, &problems, None)
+                    check_payload(target_path, false, &problems, None)
                 ));
             } else {
                 let mut body = String::new();
@@ -351,7 +375,7 @@ pub fn run_check(path: &Path, json: bool) -> i32 {
             if json {
                 crate::cli::write_stdout(&format!(
                     "{}\n",
-                    check_payload(target.as_deref(), false, &[], Some(&e))
+                    check_payload(target_path, false, &[], Some(&e))
                 ));
             } else {
                 crate::cli::write_stderr(&format!("{e}\n"));

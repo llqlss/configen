@@ -1,6 +1,6 @@
 //! `keys` / `dump` 的纯函数层测试(输出正文 + 退出码).
 
-use configen::cli_query::{check_body, dump_body, keys_body, run_dump, run_keys};
+use configen::cli_query::{check_body, check_body_at, dump_body, keys_body, run_dump, run_keys};
 use configen::schema::{ConfigSchema, parse_schema_with_warnings};
 
 fn schema(raw: &str) -> ConfigSchema {
@@ -423,4 +423,24 @@ fn keys_json_exposes_description() {
     );
     let rows: serde_json::Value = serde_json::from_str(&keys_body(&s, true)).unwrap();
     assert_eq!(rows[0]["description"], "监听端口");
+}
+
+/// `--file`:查 schema 的 output 之外的那份配置,格式按扩展名判(不动 schema 本身).
+#[test]
+fn check_can_target_an_explicit_file() {
+    use configen::schema::OutputFormat;
+
+    let dir = tempfile::tempdir().unwrap();
+    let other = dir.path().join("deployed.toml");
+    std::fs::write(&other, "name = \"x\"\nprot = 1\n").unwrap();
+    let s = schema(
+        r#"{"configs":[
+            {"key":"name","label":"N","type":"string","default":"abc"},
+            {"key":"port","label":"P","type":"integer","default":1}
+        ]}"#,
+    );
+    // schema 没有 output 段也能查:目标由调用方给.
+    let problems = check_body_at(&s, &other, OutputFormat::Toml).unwrap();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("prot"), "{problems:?}");
 }
