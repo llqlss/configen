@@ -239,7 +239,7 @@ fn push_capped(stack: &mut Vec<UndoEntry>, entry: UndoEntry, truncated: &mut boo
 const UNDO_COALESCE_WINDOW: Duration = Duration::from_millis(800);
 
 /// 单步 undo/redo 记录:`state.values[key]` 应恢复为 `old_value`.
-/// 撤销:取出 entry,把 state.values[key] 设回 old_value.
+/// 撤销:取出 entry,把 `state.values[key]` 设回 old_value.
 /// 重做:redo 栈中的 old_value 保存撤销前的值,因此使用同一应用逻辑即可恢复.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UndoEntry {
@@ -281,7 +281,7 @@ impl UndoStack {
     /// 记录一次变更前的 delta(每次用户改一个字段前调用,内部由 set_with_undo 调用).
     /// 新改动会清空 redo 栈(标准 undo/redo 语义).
     ///
-    /// **同一字段、[`UNDO_COALESCE_WINDOW`] 内的连续编辑只压一条**:栈顶那条记的是这轮
+    /// **同一字段、`UNDO_COALESCE_WINDOW` 内的连续编辑只压一条**:栈顶那条记的是这轮
     /// 连续编辑**开始前**的值,正好就是"一次连续输入 = 一步"要的语义.窗口每次命中都
     /// 往后推,所以拖着不放的滑块(每帧一次)也只留一条.没有它的话,一个 60 字符的路径
     /// 就是 60 条记录 —— 50 格容量当场填满,把之前每一步别的编辑挤出栈外.
@@ -313,7 +313,7 @@ impl UndoStack {
     }
 
     /// 撤销:pop 一个 entry,返回 (key, old_value) 给调用方 apply.
-    /// 同时把"当前 state.values[key]"记录到 redo 栈(供后续 redo 恢复).
+    /// 同时把"当前 `state.values[key]`"记录到 redo 栈(供后续 redo 恢复).
     /// `state` 参数仅用于读当前值,不修改.
     pub fn undo(&mut self, state: &AppState) -> Option<UndoEntry> {
         let prev = self.undo.pop()?;
@@ -334,7 +334,7 @@ impl UndoStack {
     }
 
     /// 重做:从 redo 栈 pop,返回 entry 供调用方 apply.
-    /// 同时把"当前 state.values[key]"记录回 undo 栈(支持再次 undo).
+    /// 同时把"当前 `state.values[key]`"记录回 undo 栈(支持再次 undo).
     pub fn redo(&mut self, state: &AppState) -> Option<UndoEntry> {
         let next = self.redo.pop()?;
         self.coalesce = None;

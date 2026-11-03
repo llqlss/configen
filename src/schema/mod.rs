@@ -280,7 +280,7 @@ pub struct ConfigItem {
     ///   非法字符串静默忽略,等价于 None.
     #[serde(default)]
     pub preset: Option<String>,
-    /// 自定义 hover tooltip 文案.为 None 时沿用默认"key: <key>".
+    /// 自定义 hover tooltip 文案.为 None 时沿用默认"key: `<key>`".
     /// 设置空字符串 → 关闭 hover 提示.
     #[serde(default)]
     pub tooltip: Option<String>,
@@ -340,7 +340,7 @@ pub struct ConfigItem {
     /// - `true` → 画分隔线(主题默认样式)
     /// - `"above"` → 在该字段上方画分隔线(等价 true,语义明确)
     /// - `"below"` → 在该字段下方画分隔线(下一个字段渲染后画一条线)
-    ///   分隔线颜色 / 宽度可在 [`ItemResolvedStyle::divider_color`] / `divider_width` 上覆盖,但目前走主题默认,只在用户希望"清晰分组"时用.
+    ///   分隔线颜色 / 宽度可在 `ItemResolvedStyle::divider_color` / `divider_width` 上覆盖,但目前走主题默认,只在用户希望"清晰分组"时用.
     #[serde(default)]
     pub divider: Option<DividerKind>,
     #[serde(default)]
@@ -489,13 +489,13 @@ pub struct ItemAction {
     pub timeout_ms: Option<u64>,
     #[serde(default)]
     pub stop_on_error: bool,
-    /// 点击瞬间 toast 文案;None → "正在执行: <label>"
+    /// 点击瞬间 toast 文案;None → "正在执行: `<label>`"
     #[serde(default)]
     pub pending_text: Option<String>,
     /// 点击瞬间 toast 背景色(hex / named color);None → [DEFAULT_PENDING_BACKGROUND]
     #[serde(default)]
     pub pending_background: Option<String>,
-    /// 全部成功 toast 文案;None → "已完成: <label>"
+    /// 全部成功 toast 文案;None → "已完成: `<label>`"
     #[serde(default)]
     pub success_text: Option<String>,
     /// 全部成功 toast 背景色(hex / named color);None → [DEFAULT_SUCCESS_BACKGROUND]
@@ -506,7 +506,7 @@ pub struct ItemAction {
     /// 默认 false(点击立即执行,与历史行为一致).
     #[serde(default)]
     pub confirm: bool,
-    /// 确认弹窗的提示文本.None → "确认要执行: <label> 吗?"
+    /// 确认弹窗的提示文本.None → "确认要执行: `<label>` 吗?"
     /// 推荐用一句话说明这个操作的**后果**,而不是"是否要执行?".
     #[serde(default)]
     pub confirm_message: Option<String>,

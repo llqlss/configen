@@ -1,8 +1,8 @@
 //! Schema 校验与路径处理:
 //! - [`validate_item`] / [`validate_window`] / [`validate_actions`] /
-//!   [`validate_string_enum`] / [`validate_config_paths`] / [`validate_output`] —
+//!   `validate_string_enum` / [`validate_config_paths`] / [`validate_output`] —
 //!   schema / item / action / output 各自的合法性校验.
-//! - [`matches_type`] / [`value_matches_item_type`] — 类型匹配判定.
+//! - `matches_type` / [`value_matches_item_type`] — 类型匹配判定.
 //! - [`ValidationError`] / [`SchemaPathError`] — 校验失败的 typed 错误.
 //! - [`key_segments`] / [`insert_at_path`] / [`take_at_path`] /
 //!   [`take_at_path_toml`] — dotted-path 操作.
@@ -162,7 +162,7 @@ impl std::fmt::Display for SchemaPathError {
 
 impl std::error::Error for SchemaPathError {}
 
-/// 把配置 key 按 `.` 拆分成层级段.`host` → [`host`];`server.host` → [`server`, `host`].
+/// 把配置 key 按 `.` 拆分成层级段.`host` → `["host"]`;`server.host` → `["server", "host"]`.
 ///
 /// 空 key 直接返空 Vec,由调用方按 EmptyKey 处理.
 pub fn key_segments(key: &str) -> Vec<&str> {

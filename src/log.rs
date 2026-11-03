@@ -4,7 +4,7 @@
 //!
 //! # 两条正交通道
 //!
-//! [`info!`] 一次调用写两个**正交**的通道:stderr(默认开,`CONFIGEN_QUIET=1` 关)
+//! `info!` 一次调用写两个**正交**的通道:stderr(默认开,`CONFIGEN_QUIET=1` 关)
 //! 与文件 sink(opt-in)。两者互不影响 —— `QUIET` 管的是"别刷终端",落盘是另一件事。
 //! 这也决定了行格式刻意不对称:文件那侧带 `YYYY-MM-DD HH:MM:SS.mmm+ZZ:ZZ [线程名]`
 //! 前缀,stderr 那侧只有 `[configen] 正文`(终端看的是"刚才发生了什么",绝对时间是噪音)。
@@ -354,7 +354,7 @@ pub fn format_local_time(t: std::time::SystemTime) -> String {
 ///
 /// 与 [`format_local_time`] 分开写而不是切那个字符串:切法靠的是"第 11 个字符是空格"
 /// 这种没写进类型里的约定,改一处格式串就静默错位 —— 而错位的表现是文件名安静地变成
-/// 垃圾.两者共用 [`local_datetime`],日期不会各说各的.
+/// 垃圾.两者共用 `local_datetime`,日期不会各说各的.
 ///
 /// 分隔符换成 `_`:文件名里有空格就要处处加引号,`:` 在部分工具链上是路径分隔符.
 /// 拿不到时间(早于 1970 / 超出 `time` 表示范围)时返回空串,由调用方退回 unix 秒命名.
@@ -608,7 +608,7 @@ pub fn write_line(args: std::fmt::Arguments<'_>) {
 /// 测试直接用它,绕开"`OnceLock` 只能初始化一次"的限制。
 ///
 /// 返回真正写出去的字节数(含前缀与换行),供 [`write_line`] 累加计数决定何时轮换。
-/// 调用方要复刻这个计数(见 [`open_log_file`] 的调用点)时以返回值为准 ——
+/// 调用方要复刻这个计数(见 `open_log_file` 的调用点)时以返回值为准 ——
 /// 时间戳取不到时行会短一截,自己算长度会算错。
 pub fn write_line_to(
     open: &mut OpenLog,

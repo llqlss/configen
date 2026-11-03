@@ -141,7 +141,7 @@ fn format_seconds_hms(value: f64) -> String {
     }
 }
 
-/// preset 解析结果.见 [`ConfigItem::preset_kind`].
+/// preset 解析结果.见 `ConfigItem::preset_kind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PresetKind {
     /// 不应用预设(细粒度属性优先).
@@ -191,7 +191,7 @@ impl PresetKind {
         Self::Accented,
     ];
 
-    /// 与 [`ConfigItem::preset_kind`] 对照:已知预设字符串(小写).
+    /// 与 `ConfigItem::preset_kind` 对照:已知预设字符串(小写).
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::None => "none",
@@ -259,7 +259,7 @@ impl<'de> serde::Deserialize<'de> for DividerKind {
     }
 }
 
-/// 行间分隔线的视觉样式.见 [`ConfigItem::divider_style`].
+/// 行间分隔线的视觉样式.见 `ConfigItem::divider_style`.
 ///
 /// 与 [`DividerKind`] 不同:本枚举只控制"长什么样",不影响"画在哪".
 /// 字符串宽容接受 `"solid"` / `"dashed"` / `"thick"` / `"double"` / `"dotted"`,
@@ -280,7 +280,7 @@ pub enum DividerStyleKind {
 }
 
 impl DividerStyleKind {
-    /// 字符串表示(小写),与 [ConfigItem::divider_style] 反序列化输入对齐.
+    /// 字符串表示(小写),与 `ConfigItem::divider_style` 反序列化输入对齐.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Solid => "solid",
@@ -307,7 +307,7 @@ impl DividerStyleKind {
     }
 }
 
-/// 计算 divider 最终宽度:先看字段级 [ConfigItem::divider_width_value],
+/// 计算 divider 最终宽度:先看字段级 `ConfigItem::divider_width_value`,
 /// 否则用 [DividerStyleKind::default_width] 推导.整个结果限定为 `> 0.0`.
 pub fn resolve_divider_width(explicit: Option<f32>, style: DividerStyleKind) -> f32 {
     explicit

@@ -307,7 +307,7 @@ impl ConfigItem {
     }
 
     /// 设置 string_enum 的 option_values 映射;调用方保证 keys == options
-    /// (由 [`crate::schema::validate::validate_string_enum`] 在解析阶段校验).
+    /// (由 `crate::schema::validate::validate_string_enum` 在解析阶段校验).
     pub fn with_option_values(
         mut self,
         m: std::collections::BTreeMap<String, serde_json::Value>,

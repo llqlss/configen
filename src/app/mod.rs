@@ -160,7 +160,7 @@ pub struct SchemaSession {
     /// 视为"重载 race"——丢弃该 WriteResult(不更新 `last_save_at` / `output_mtime` /
     /// 不跑 post_save),防止旧 schema state 把新 schema 期间用户编辑覆盖回磁盘.
     pub schema_epoch: u64,
-    /// run_action 弹出的 pending toast(浅蓝 Info,"正在执行: <label>").
+    /// run_action 弹出的 pending toast(浅蓝 Info,"正在执行: `<label>`").
     /// SchemaSession 没有顶层 toast 字段,由 ConfigApp::run_action 包装层
     /// 取走这个值后 push 到 self.toast,避免和 success toast 抢.
     pub pending_toast: Option<Toast>,

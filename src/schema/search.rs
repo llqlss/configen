@@ -7,7 +7,7 @@
 //! 逐项过滤.理由是那一层要改 `render_group` 的签名(它已经有 7 个参数),而收益
 //! 只是少看几行.
 //!
-//! 代价是「整组都画出来」之后分不清是哪个字段命中的,所以 [`SearchFilter::hits`]
+//! 代价是「整组都画出来」之后分不清是哪个字段命中的,所以 `SearchFilter::hits`
 //! 把组内命中的 key 也记下来,渲染层据此给命中的 label 加下划线.
 
 use std::collections::HashSet;

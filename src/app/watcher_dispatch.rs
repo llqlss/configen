@@ -11,11 +11,11 @@ use super::notifications;
 
 impl ConfigApp {
     /// 为一个 session 注册其 schema 文件 + output 文件的 watcher.
-    /// 重复注册由 [`WatcherHub::watch`] 内部按 (path, target) 幂等吸收 —— 不在这里
+    /// 重复注册由 `WatcherHub::watch` 内部按 (path, target) 幂等吸收 —— 不在这里
     /// 按路径判重:同一个文件可能既是 schema 又是 output,按路径跳过会让后一个
     /// target 永远注册不上,事件被派发成错的变体.
     ///
-    /// output 这一侧会**先摘掉上次装的那个**([`SchemaSession::watched_output`]),
+    /// output 这一侧会**先摘掉上次装的那个**(`SchemaSession::watched_output`),
     /// 再装当前的.调用点因此不必自己判断"路径变了没有" —— 那条判断在重载时
     /// 天然失效(重载已经把新旧写成同一个值了).
     pub fn register_session_watchers(&mut self, id: &str) {

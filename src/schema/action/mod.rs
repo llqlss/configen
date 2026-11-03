@@ -375,7 +375,7 @@ pub struct ResolvedCommand {
 pub struct ActionPlan {
     /// 日志与错误历史里的来源标签.见 [`ActionSpec::plan`] 的合成规则。
     pub origin: String,
-    /// 展示名.非 None 时执行成功会弹"已完成: <label>"。
+    /// 展示名.非 None 时执行成功会弹"已完成: `<label>`"。
     pub label: Option<String>,
     pub success_text: Option<String>,
     pub success_background: Option<String>,

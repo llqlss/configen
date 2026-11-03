@@ -71,7 +71,7 @@ pub fn load_schema_for(path: &Path) -> (ConfigSchema, SchemaSource, Option<Schem
 /// 已定位文件但解析或读取失败时返回具体错误,便于 UI 指导用户修正.
 ///
 /// 薄壳:环境读取集中在 [`locate_legacy_schema`],真正逻辑在
-/// [`load_schema_with_warning_from`](测试注入参数,不改进程环境).
+/// `load_schema_with_warning_from`(测试注入参数,不改进程环境).
 pub fn load_schema_with_warning() -> (ConfigSchema, SchemaSource, Option<SchemaLoadWarning>) {
     let (path_opt, tried) = locate_legacy_schema();
     load_schema_from_located(path_opt, &tried)
@@ -407,7 +407,7 @@ pub trait CommandExecutor {
 
 /// 默认执行器:用 `std::process::Command` 真实 fork 子进程.
 ///
-/// - stdout / stderr 都 pipe 住并由**独立 reader 线程**消费(见 [`spawn_pipe_readers`])
+/// - stdout / stderr 都 pipe 住并由**独立 reader 线程**消费(见 `spawn_pipe_readers`)
 /// - 通过 try_wait 轮询实现 timeout(10ms poll):到时强制 kill 子进程并返回 timeout 错误
 /// - 支持注入环境变量 / 工作目录 / stdin
 pub struct SystemCommandExecutor;
@@ -701,7 +701,7 @@ struct LogRecord<'a> {
 /// 按 mtime 保留最新 `keep` 份日志,返回删除份数.
 ///
 /// 只碰**本模块写出的**文件(名字形如 `<时间>_<命令>_<结果>.log`,见
-/// [`is_post_save_log_name`]),同目录下别的东西一律不动 —— 那是别人放的,不归这个函数管.
+/// `is_post_save_log_name`),同目录下别的东西一律不动 —— 那是别人放的,不归这个函数管.
 /// 删除失败只记日志:清理是附带动作,不能让它把"日志已经写好了"这件事变成失败.
 pub fn prune_post_save_logs(dir: &Path, keep: usize) -> usize {
     let Ok(entries) = fs::read_dir(dir) else {
@@ -908,7 +908,7 @@ fn write_record(sink: &crate::log::PostSaveSink, rec: &LogRecord) -> Option<Path
 /// - stderr / stdout (前后带分隔符,空内容标注 "(empty)")
 /// - 文件末尾一行 `--- end ---` 方便 grep
 ///
-/// 正文超过 `max_size_kb` 时按 UTF-8 字符边界截断(见 [`truncate_utf8`]),
+/// 正文超过 `max_size_kb` 时按 UTF-8 字符边界截断(见 `truncate_utf8`),
 /// 末尾仍是 `--- end ---`.
 ///
 /// 命令**执行成功**时不留记录,除非开了 `manifest.log.post_save.log_on_success`
@@ -1077,12 +1077,12 @@ fn truncate_utf8(s: &str, max: usize) -> String {
 /// 把一份执行计划丢到后台,结果通过 `tx` 发回 UI 线程.
 ///
 /// **全仓库唯一的 action 执行入口** —— 按钮点击 / 保存钩子(以及将来的加载钩子)
-/// 全都汇到这里。旧的 [`run_post_save_async`] 只是它的兼容壳。
+/// 全都汇到这里。旧的 `run_post_save_async` 只是它的兼容壳。
 ///
 /// ## 串行 worker 模式
 ///
 /// 若 `plan.serial_key` 有值(计划里存在 `serial: true` 的命令),整批 job 会通过
-/// [`SERIAL_WORKERS`] 按 `command` 字符串路由到对应 worker,**保证同一时刻只有
+/// `SERIAL_WORKERS` 按 `command` 字符串路由到对应 worker,**保证同一时刻只有
 /// 一个该命令的实例在运行**;其余情况走 fire-and-forget `thread::spawn`。
 pub fn spawn_plan(plan: ActionPlan, tx: mpsc::Sender<PostSaveSummary>) {
     let Some(key) = plan.serial_key.clone() else {

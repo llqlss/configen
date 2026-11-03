@@ -9,7 +9,7 @@
 //! - 任何字段默认值变更都集中在一处,便于追责与 review.
 //! - 后续新增默认尺寸常量时不再污染 `schema/mod.rs` 主体.
 //!
-//! preset 字符串的字面量故意留在 [`crate::schema::impl_shared_style_accessors!`] macro
+//! preset 字符串的字面量故意留在 `crate::schema::impl_shared_style_accessors!` macro
 //! 内部 —— 用户实际输入的字符串就是该字面量,抽到常量反而引入 indirection 且
 //! 容易让"宏 body vs 常量"两者 drift.
 

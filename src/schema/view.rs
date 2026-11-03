@@ -20,7 +20,7 @@ pub fn theme_is_dark(schema: &ConfigSchema) -> bool {
 /// 推导每个 item 的 [`ItemResolvedView`] (含 spacing token + motion token).
 ///
 /// spacing token:仅当 schema 顶层显式写 `spacing_scale` 时才应用工作区级 token.
-/// 未设置(字段为 None)时用 `Md`(= 8 px)占位,但通过 [`parse_spacing_scale`]
+/// 未设置(字段为 None)时用 `Md`(= 8 px)占位,但通过 `parse_spacing_scale`
 /// 把它降级为 `None` 走旧 `for_item` 路径,保持 `[0,0,0,0]` 历史行为,
 /// 避免零配置用户的默认渲染突然被 8 px padding 撑开.
 ///

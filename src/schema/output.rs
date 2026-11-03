@@ -151,10 +151,10 @@ pub struct UiConfig {
     /// 于是 `true` 与 `false` 现在的结果完全相同.`validate` 会就此报一条 warning.
     #[serde(default)]
     pub hide_open_button: bool,
-    /// 中央面板顶部是否隐藏 "schema: <path>" 源码来源行.缺省 false.
+    /// 中央面板顶部是否隐藏 "schema: `<path>`" 源码来源行.缺省 false.
     #[serde(default)]
     pub hide_schema_path: bool,
-    /// 中央面板顶部是否隐藏 "output: <path>" 路径行.缺省 false.
+    /// 中央面板顶部是否隐藏 "output: `<path>`" 路径行.缺省 false.
     #[serde(default)]
     pub hide_output_path: bool,
     /// **已废弃,不再有任何效果** —— 保留只是为了让老 schema 不撞上"未知键"那条 error.

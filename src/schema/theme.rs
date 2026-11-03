@@ -2,7 +2,7 @@
 //! - [`effective_title`] / [`effective_repaint_interval`] — 从 schema 派生运行时标题与重绘间隔.
 //! - [`effective_title_with_manifest`] / [`effective_repaint_with_manifest`] /
 //!   [`theme_is_dark_with_manifest`] — 合并 manifest 后的覆盖语义.
-//! - [`theme_is_dark`] (在 [`crate::schema::view`]) / [`is_dark_theme`] — 主题识别底层.
+//! - [`theme_is_dark`] (在 [`crate::schema::view`]) / `is_dark_theme` — 主题识别底层.
 //! - [`ui_hide`] / [`ui_hide_with_manifest`] — UI 显隐开关.
 
 use super::*;
@@ -82,7 +82,7 @@ pub(crate) fn is_dark_theme(theme: &str) -> bool {
     THEMES.iter().any(|(name, dark)| *dark && *name == theme)
 }
 
-/// 计算当前生效的主题(深 / 浅).manifest 字段 `Some(t)` → 按 [`is_dark_theme`] 解析;
+/// 计算当前生效的主题(深 / 浅).manifest 字段 `Some(t)` → 按 `is_dark_theme` 解析;
 /// None → 走 schema.theme(同样白名单).无法识别字符串 → 浅色(用户默认).
 pub fn theme_is_dark_with_manifest(manifest: Option<&Manifest>, schema: &ConfigSchema) -> bool {
     if let Some(m) = manifest
