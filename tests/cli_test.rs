@@ -35,46 +35,50 @@ fn version_and_help_flags() {
         parse_args(&args(&["--version"])).unwrap(),
         CliCommand::PrintVersion
     );
-    assert_eq!(parse_args(&args(&["-h"])).unwrap(), CliCommand::PrintHelp);
     assert_eq!(
-        parse_args(&args(&["--help"])).unwrap(),
-        CliCommand::PrintHelp
+        parse_args(&args(&["version"])).unwrap(),
+        CliCommand::PrintVersion
     );
+    for flag in ["-h", "--help"] {
+        let CliCommand::PrintHelp(text) = parse_args(&args(&[flag])).unwrap() else {
+            panic!("{flag} 应返回帮助文本");
+        };
+        assert!(text.contains("Usage:"), "{text}");
+    }
 }
 
-/// `--help` 与其他旗标同给时帮助优先(与多数 CLI 一致).
+/// 子命令帮助也走同一个 PrintHelp 通道,文本必须是对应命令的.
 #[test]
-fn help_wins_over_other_flags() {
-    assert_eq!(
-        parse_args(&args(&["--schema", "x.json", "--help"])).unwrap(),
-        CliCommand::PrintHelp
-    );
+fn subcommand_help_is_contextual() {
+    let CliCommand::PrintHelp(text) = parse_args(&args(&["form", "--help"])).unwrap() else {
+        panic!("应是帮助");
+    };
+    assert!(text.contains("configen form"), "{text}");
 }
 
 #[test]
-fn path_flags_fill_startup_options() {
+fn edit_positional_schema_and_output() {
     assert_eq!(
-        parse_args(&args(&["--schema", "a.json", "--output", "b.toml"])).unwrap(),
+        parse_args(&args(&["edit", "a.json", "--output", "b.toml"])).unwrap(),
         CliCommand::Run(StartupOptions {
             schema: Some("a.json".into()),
-            manifest: None,
             output: Some("b.toml".into()),
-            log: None,
+            ..Default::default()
         })
     );
 }
 
 #[test]
 fn flag_order_does_not_matter() {
-    let a = parse_args(&args(&["--schema", "a.json", "--output", "b.json"])).unwrap();
-    let b = parse_args(&args(&["--output", "b.json", "--schema", "a.json"])).unwrap();
+    let a = parse_args(&args(&["edit", "a.json", "--output", "b.json"])).unwrap();
+    let b = parse_args(&args(&["edit", "--output", "b.json", "a.json"])).unwrap();
     assert_eq!(a, b);
 }
 
 #[test]
 fn missing_flag_value_is_an_error() {
-    let err = parse_args(&args(&["--schema"])).unwrap_err();
-    assert!(err.contains("--schema"), "错误信息要点明是哪个旗标:{err}");
+    let err = parse_args(&args(&["edit", "--log"])).unwrap_err();
+    assert!(err.contains("--log"), "错误信息要点明是哪个旗标:{err}");
 }
 
 #[test]
@@ -85,13 +89,13 @@ fn unknown_flag_is_an_error() {
 
 #[test]
 fn conflicting_flags_are_rejected() {
-    assert!(parse_args(&args(&["--schema", "a", "--manifest", "b"])).is_err());
-    assert!(parse_args(&args(&["--manifest", "m", "--output", "o"])).is_err());
+    assert!(parse_args(&args(&["edit", "a", "--manifest", "b"])).is_err());
+    assert!(parse_args(&args(&["edit", "--manifest", "m", "--output", "o"])).is_err());
 }
 
 #[test]
 fn log_flag_parses_to_startup_options() {
-    let cmd = parse_args(&args(&["--log", "/tmp/a.log"])).unwrap();
+    let cmd = parse_args(&args(&["edit", "--log", "/tmp/a.log"])).unwrap();
     let CliCommand::Run(opts) = cmd else {
         panic!("应是 Run");
     };
@@ -99,42 +103,72 @@ fn log_flag_parses_to_startup_options() {
 }
 
 #[test]
-fn log_flag_without_value_is_an_error() {
-    let err = parse_args(&args(&["--log"])).unwrap_err();
-    assert!(err.contains("--log"), "{err}");
-}
-
-/// `--log` 与 `--validate` 互斥:后者返回的 `CliCommand::Validate` 不带 `opts`,
-/// 支持它只能靠静默忽略 —— 正是"用户以为生效了"的坏模式,直接报错最诚实.
-#[test]
-fn log_flag_conflicts_with_validate() {
-    let err = parse_args(&args(&["--log", "/tmp/a.log", "--validate", "/tmp/s.json"])).unwrap_err();
-    assert!(err.contains("--log"), "{err}");
+fn quiet_flag_is_global() {
+    let cmd = parse_args(&args(&["-q", "form", "s.json"])).unwrap();
+    let CliCommand::Run(opts) = cmd else {
+        panic!("应是 Run");
+    };
+    assert!(opts.quiet);
+    assert!(opts.form);
 }
 
 #[test]
-fn validate_carries_its_own_path() {
+fn validate_carries_its_own_paths() {
     assert_eq!(
-        parse_args(&args(&["--validate", "s.json"])).unwrap(),
+        parse_args(&args(&["validate", "s.json"])).unwrap(),
         CliCommand::Validate {
-            schema: "s.json".into(),
+            paths: vec!["s.json".into()],
             json: false,
         }
     );
 }
 
 #[test]
-fn json_flag_only_means_something_with_validate() {
+fn validate_supports_multiple_paths() {
     assert_eq!(
-        parse_args(&args(&["--validate", "s.json", "--json"])).unwrap(),
+        parse_args(&args(&["validate", "a.json", "b.toml"])).unwrap(),
         CliCommand::Validate {
-            schema: "s.json".into(),
+            paths: vec!["a.json".into(), "b.toml".into()],
+            json: false,
+        }
+    );
+}
+
+#[test]
+fn validate_json_flag() {
+    assert_eq!(
+        parse_args(&args(&["validate", "s.json", "--json"])).unwrap(),
+        CliCommand::Validate {
+            paths: vec!["s.json".into()],
             json: true,
         }
     );
-    // 单独给 `--json` 是用户以为它生效了 —— 报错而不是静默忽略.
+    // 根命令不接受 `--json`:它是命令自己的选项.
     let err = parse_args(&args(&["--json"])).unwrap_err();
     assert!(err.contains("--json"), "{err}");
+}
+
+#[test]
+fn form_parses_to_legacy_run_with_form_flag() {
+    assert_eq!(
+        parse_args(&args(&["form", "s.toml", "--json", "-o", "out.json"])).unwrap(),
+        CliCommand::Run(StartupOptions {
+            schema: Some("s.toml".into()),
+            output: Some("out.json".into()),
+            form: true,
+            json: true,
+            ..Default::default()
+        })
+    );
+}
+
+#[test]
+fn completion_is_parsed() {
+    let CliCommand::Completion { shell } = parse_args(&args(&["completion", "zsh"])).unwrap()
+    else {
+        panic!("应是 Completion");
+    };
+    assert_eq!(shell, clap_complete::Shell::Zsh);
 }
 
 /// `--json` 的字段名是给 pre-commit / CI 读的契约:改名或改 `ok` 的语义都是破坏兼容.

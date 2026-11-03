@@ -62,7 +62,7 @@
 "status.save_failed" = "● 保存失败"
 "status.saved" = "● 已保存"
 "status.not_yet_saved" = "○ 尚未保存"
-"status.lint.tip" = "与 configen --validate 是同一套检查;点开可重新检查.数字来自最近一次加载 / 重载"
+"status.lint.tip" = "与 configen validate 是同一套检查;点开可重新检查.数字来自最近一次加载 / 重载"
 "status.lint.unit" = "项警告"
 
 # ── 弹窗通用按钮 ──

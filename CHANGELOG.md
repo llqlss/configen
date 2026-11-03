@@ -5,6 +5,34 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`form` 模式:一次性表单** —— `configen form <schema>` 打开窗口,用户填完点 Apply,
+  结果写到 stdout 后退出.有 `output` 段时启动回填上次的值、提交写盘并照常触发
+  `trigger = "save"` 的 action(等 action 结束再关窗);没有 `output` 段时只输出、不写盘.
+  没改动也能提交;取消退出码 `1`,启动 / 参数错误 `2`.
+- **多级子命令与 shell 补全** —— 新结构:`edit` / `form` / `validate` / `completion` /
+  `version`.`--help` 由 clap 生成,每个命令有自己的帮助;`configen completion <shell>`
+  输出 bash / zsh / fish / powershell 补全.
+- **`validate` 支持一次校验多个文件** —— 退出码取最坏;`--json` 单文件保持原对象形状,
+  多文件输出数组.
+
+### Changed
+
+- **BREAKING:命令行改为子命令结构** —— 旧写法全部移除:
+
+  | 旧 | 新 |
+  |---|---|
+  | `configen --validate x` | `configen validate x` |
+  | `configen --schema x --output y` | `configen edit x --output y` |
+  | `configen --manifest m` | `configen edit --manifest m` |
+  | `configen --log l --schema x` | `configen edit --log l x` |
+
+- **BREAKING:`CONFIGEN_LOG` 环境变量移除** —— 改用 `--log` 或 `manifest.log.system`.
+- **`--log` 只属于 `edit` / `form`** —— `validate` 在参数层就不接受它.
+- **新增依赖 `clap` + `clap_complete`** —— 多级帮助与补全的代价;release 体积增量
+  在发布前实测.
+
 ### Fixed
 
 - **撤销历史被容量截断时给出提示** —— 撤销栈只保留最近 50 步,超出时最旧的一步被

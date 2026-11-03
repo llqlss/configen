@@ -239,9 +239,9 @@ Cargo.toml [package].version   ──► cargo 内嵌 --version 输出 + rustc �
    (`ui.horizontal` / `ui.vertical` / 单个 widget)。连排多个兄弟控件会顺着同一行
    流出屏幕,egui 只按 `clip_rect` 裁掉,不 panic 也不警告。见 `render_string_list`
    的注释与 `tests/ui_test.rs` 的 `assert_painted_inside_screen`。
-5. **`--validate`**:若该字段「只对某些类型生效」,往 `src/cli.rs` 的
+5. **`validate`**:若该字段「只对某些类型生效」,往 `src/cli.rs` 的
    `TYPE_GATED_FIELDS` 加一行。凡是 serde 收得下、渲染路径却读不到的字段都要加 ——
-   这类「写了等于没写」正是 `--validate` 存在的理由。
+   这类「写了等于没写」正是 `validate` 存在的理由。
 6. **`type_name`**:`src/cli.rs` 的 `type_name` 加分支(漏了编译不过,会提醒)。
 7. **三份示例必须同步**:`default_schema()`(`src/schema/mod.rs`)、
    `examples/schema.example.json`、`examples/schema.example.toml`。
@@ -335,8 +335,8 @@ shell 解析行为、并发、重试等需要真实进程的语义放在 `tests/
 `info!`(`src/log.rs`)默认只写 stderr,**落盘是 opt-in 的**:
 
 1. **开关**:`manifest.log.system` > 关闭;`--log <路径>` 覆盖路径并强制开启
-   (其余参数照常从 manifest 合并)。`CONFIGEN_LOG` 环境变量**已废弃**,启动时会给
-   一行提示。默认不设时不建目录、不开文件、不碰磁盘。
+   (其余参数照常从 manifest 合并)。`CONFIGEN_LOG` 环境变量已在 `{{VERSION}}` 移除,
+   设置它不再有任何效果。默认不设时不建目录、不开文件、不碰磁盘。
 2. **为什么配置只在 manifest、不在 schema**:sink 开得越早能落的日志越多。manifest 模式
    下顺序是「读 manifest → **开 sink** → 加载 schema」,所以 schema 解析告警
    (全部 `info!` 里最大的一类)能落盘;配置放 schema 里就必须等首个 session 读完才知道
@@ -379,8 +379,7 @@ shell 解析行为、并发、重试等需要真实进程的语义放在 `tests/
 - **`OpenLog.written` 的计数必须用 `write_line_to` 的返回值累加**,不要自己按输入长度
   算:时间戳取不到时那一行短一截,算多了会提前轮换、算少了会涨过上限不轮换。
 
-`--log` 与 `--validate` 互斥(`CliCommand::Validate` 不带 `opts`,支持它只能靠
-静默忽略)。`resolve_system` / `resolve_post_save` 是纯函数内核(外部输入全是参数),
+`--log` 只属于 `edit` / `form`;`validate` 在 clap 参数层就不接受它。`resolve_system` / `resolve_post_save` 是纯函数内核(外部输入全是参数),
 单测直接注入参数即可,不碰进程环境 —— 改动**进程级 sink** 的端到端验证独占
 `tests/log_config_e2e_test.rs` / `tests/log_config_cli_test.rs`(两个文件,因为
 `LOG_SINK` 只能开一次,两条测试放一起会抢那个单例)。

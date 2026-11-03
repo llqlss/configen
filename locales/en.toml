@@ -65,7 +65,7 @@
 "status.save_failed" = "● Save failed"
 "status.saved" = "● Saved"
 "status.not_yet_saved" = "○ Not saved yet"
-"status.lint.tip" = "Same checks as configen --validate; click to re-check. Counts come from the most recent load / reload"
+"status.lint.tip" = "Same checks as configen validate; click to re-check. Counts come from the most recent load / reload"
 "status.lint.unit" = "warning(s)"
 
 # ── Dialogs — shared buttons ──

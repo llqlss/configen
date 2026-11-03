@@ -16,7 +16,7 @@
 2. [docs/schema.md](./schema.md) — **写 schema 的主要参考**:顶层字段 / `window` / `output` / 12 种字段类型 / 点号路径 / 过滤字段.
 3. [docs/style-guide.md](./style-guide.md) — `configs[].*` / `groups[].*` 全部样式字段(含 `emphasis` / `accent` / `preset` / `divider` / `actions`)+ 全局字体配置(§40).**设计系统入门推荐先读 §6–§13**:设计原则 / 推荐调色板 / 字号梯度 / 间距栅格 / 暗色模式 / 动画 / 可访问性 / 快速入门.
 4. [docs/actions.md](./actions.md) — **执行外部命令**:`[actions.<name>]` 是三种触发时机(click / save / load)的唯一参考文档.旧写法 [`[[configs.actions]]`](./actions.md#configsactions-字段命令按钮) 与 [`[post_save]`](./actions.md#post_save-保存后钩子) 是它的别名,字段语义完全相同,迁移对照在该文 §12.
-5. [docs/manifest.md](./manifest.md) — 一个进程管多份配置:manifest 字段 / 工作区级覆盖 / `--validate` 能查出什么.
+5. [docs/manifest.md](./manifest.md) — 一个进程管多份配置:manifest 字段 / 工作区级覆盖 / `validate` 能查出什么.
 6. [examples/](../examples/) — 复制可改的例子:
    - **主参考**: `schema.example.json` / `schema.example.toml`(覆盖全部字段类型 + UI 属性 + 顶层 `window` 9 字段).
    - **场景化**: `schema.scenario-gallery.toml`(CLI 工具 + 本地服务器两个场景合并).
@@ -50,7 +50,7 @@
 | [docs/schema.md](./schema.md) | schema 编写参考:顶层字段 / `window` / `output` / 12 种字段类型 / 点号路径 / 过滤字段 | schema 作者 |
 | [docs/style-guide.md](./style-guide.md) | UI 样式定制完整手册(§1–§39)+ 全局字体配置(§40) | schema 作者 / 二次开发者 |
 | [docs/actions.md](./actions.md) | 执行外部命令:统一 Action 表 / 条件 / 重试 / 占位符 + 旧写法迁移 | schema 作者 |
-| [docs/manifest.md](./manifest.md) | 多 schema 管理:manifest 字段 / 工作区级覆盖 / `--validate` | schema 作者 |
+| [docs/manifest.md](./manifest.md) | 多 schema 管理:manifest 字段 / 工作区级覆盖 / `validate` | schema 作者 |
 | [docs/architecture.md](./architecture.md) | 模块边界 / 数据流 / 设计约束 | 二次开发者 |
 | [docs/development.md](./development.md) | 开发环境 / 验证顺序 / 修改同步要求 / **多会话并行 worktree** / **版本同步 + 离线打包** | 二次开发者 / 打包人员 |
 | [docs/decisions/](./decisions/) | 重要设计决策记录(ADR) | 二次开发者 |

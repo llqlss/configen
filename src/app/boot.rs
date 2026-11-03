@@ -20,10 +20,15 @@ impl ConfigApp {
         Self::new_with(StartupOptions::default())
     }
 
-    /// 带启动选项的构造入口(CLI 旗标走这里).
+    /// form 模式的结果槽.`main` 必须在 app 被 move 进 eframe 之前取走 clone.
+    pub fn form_result_slot(&self) -> Option<std::sync::Arc<std::sync::Mutex<Option<String>>>> {
+        self.form_slot.clone()
+    }
+
+    /// 带启动选项的构造入口(CLI 参数走这里).
     ///
-    /// `--schema` / `--output` 会**强制 legacy 单 schema 模式**:显式旗标必须权威,
-    /// 否则 cwd 里存在 manifest.json 时 `--schema` 会被静默盖掉,用户看到的是
+    /// `edit <schema>` / `edit --output` 会**强制 legacy 单 schema 模式**:显式参数必须权威,
+    /// 否则 cwd 里存在 manifest.json 时 `edit <schema>` 会被静默盖掉,用户看到的是
     /// 「我传了参数却没生效」.
     ///
     /// 注意这与 `CONFIGEN_SCHEMA` 环境变量的语义不同 —— 后者保留旧的「不强制」
@@ -98,6 +103,16 @@ impl ConfigApp {
         };
         timings.total = t_total_start.elapsed();
         app.startup_timings = timings;
+
+        if opts.form {
+            app.form_mode = true;
+            app.form_json = opts.json;
+            app.form_slot = Some(std::sync::Arc::new(std::sync::Mutex::new(None)));
+            // legacy 启动分支已经设过;这里兜住所有构造路径.
+            for s in app.sessions.values_mut() {
+                s.force_manual = true;
+            }
+        }
 
         info!(
             "[启动] legacy_mode={} tabs={} sessions={} timings=[{}]",
@@ -295,7 +310,13 @@ impl ConfigApp {
         // 白白重写一遍用户的文件.
         // 内置 schema 不会走到这里:它的 `dirty_at_start` 是 false,见 `new_with_state`.
         let t_flush_start = Instant::now();
-        if let Some(s) = app.sessions.get_mut(LEGACY_SCHEMA_ID)
+        if opts.form {
+            // form 模式强制 manual:启动不写盘,等用户点 Apply.
+            if let Some(s) = app.sessions.get_mut(LEGACY_SCHEMA_ID) {
+                s.force_manual = true;
+                s.dirty = false;
+            }
+        } else if let Some(s) = app.sessions.get_mut(LEGACY_SCHEMA_ID)
             && s.dirty
             && s.output_path.is_some()
         {
@@ -364,6 +385,10 @@ impl ConfigApp {
             pending_close_tab_confirm: None,
             pending_reset_all_confirm: false,
             close_confirmed: false,
+            form_mode: false,
+            form_json: false,
+            form_slot: None,
+            form_submitted: false,
             search_query: None,
             search_focus_pending: false,
             only_modified: false,

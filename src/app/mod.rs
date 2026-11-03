@@ -67,6 +67,11 @@ pub struct SchemaSession {
     /// 自动保存模式下:是否有未写盘的修改(trigger debounce flush)
     /// 手动保存模式下:忽略此字段
     pub dirty: bool,
+    /// `form` 模式:无论 schema 写的是不是 `auto`,都按 manual 处理.
+    ///
+    /// 一次性表单必须有一个明确的「提交」动作;auto 模式下输入即写盘,
+    /// 没有「保存按钮」可言.
+    pub force_manual: bool,
     /// 手动保存模式下:是否有"未应用"修改
     pub manual_pending: bool,
     pub last_write: Instant,
@@ -333,6 +338,14 @@ pub struct ConfigApp {
     /// 必须与 `pending_close_confirm` 分开:否则发出 `ViewportCommand::Close` 之后,
     /// 下一帧的 `close_requested` 会重新触发检查、又把这次关闭取消掉.
     pub close_confirmed: bool,
+    /// `form` 模式:一次性表单,提交后把结果写到 stdout 并退出.
+    pub form_mode: bool,
+    /// `form --json`:stdout 强制 JSON(不改变写盘格式).
+    pub form_json: bool,
+    /// 提交成功后的渲染结果.`main` 在 eframe 返回后读取.
+    pub form_slot: Option<std::sync::Arc<std::sync::Mutex<Option<String>>>>,
+    /// 已提交,等 save action 结束后关窗.
+    pub form_submitted: bool,
     /// 字段搜索词.`None` = 搜索没激活(不画搜索条,也不过滤任何项).
     pub search_query: Option<String>,
     /// 搜索条本帧刚打开,需要抢一次键盘焦点.

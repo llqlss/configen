@@ -614,7 +614,7 @@ configen 不强制你用哪套颜色.但如果你刚入门,推荐先从下面 5 
 
 **亮度不是均匀的**:`green` / `yellow` / `orange` 偏亮,当**文字**色用在浅色面板
 (#F8F8F8)上只有 1.6~2.5:1;`black` / `white` 各自只在一个主题下成立.它们当
-`accent`(色条)都没问题,当文字色 `--validate` 会报出来 —— 详见
+`accent`(色条)都没问题,当文字色 `validate` 会报出来 —— 详见
 [§12.3](#123-对比度建议).
 
 ---
@@ -739,7 +739,7 @@ configen 暗色模式是 **二元切换**(light / dark),由 `theme = "dark"` / `
   下都读得清.写死一个(比如浅色面板上惯用的 `#333333`)等于赌用户不会换主题 ——
   而 manifest 的 `theme` 优先级在你之上.真要钉死,请**同时**钉死 `theme`.
   实测 `#333333` 对深色面板 `#1B1B1B` 只有 1.4:1,整屏字段标签会糊成一片.
-  `--validate` 会把这个报出来并点名是哪个主题(见 §12.3).
+  `validate` 会把这个报出来并点名是哪个主题(见 §12.3).
 
 #### 铁律 2:toast / 状态栏 / 错误历史硬编码色不随主题切换
 
@@ -950,9 +950,9 @@ egui 的 Tab 焦点顺序 = schema 声明顺序.所以:
 
 「避免」行典型场景:浅蓝文字配白底看不清、深灰文字配白底对比度不足.推荐要么加深文字颜色,要么加深背景.
 
-#### 底线:3:1,由 `--validate` 自动查
+#### 底线:3:1,由 `validate` 自动查
 
-上面 4.5:1 是**推荐值**(你按它调色最好);`--validate` 拦截的**底线**是 **3:1**.
+上面 4.5:1 是**推荐值**(你按它调色最好);`validate` 拦截的**底线**是 **3:1**.
 两者不是一回事 —— 校验器只在"真的看不清"时才出声,一条在正常配色上也会响的检查
 等于是噪音.所以:
 
@@ -960,7 +960,7 @@ egui 的 Tab 焦点顺序 = schema 声明顺序.所以:
 |---|---|
 | ≥ 4.5:1 | 推荐.正文级可读性. |
 | 3:1 ~ 4.5:1 | 能读,但偏淡.校验器**不报**. |
-| < 3:1 | `--validate` 报警告,并点名是**哪个主题**下出问题. |
+| < 3:1 | `validate` 报警告,并点名是**哪个主题**下出问题. |
 
 被查的是**文字**色(`font.default_color` 与 `color` / `description_color` /
 `prefix_color` / `suffix_color`),基准是**两个主题各自的面板底色**(浅色 `#F8F8F8` /
@@ -1029,7 +1029,7 @@ egui 的 Tab 焦点顺序 = schema 声明顺序.所以:
 
 `red` / `green` / `blue` / `yellow` / `orange` / `purple` / `gray` / `black` / `white`
 (§7.3)是 configen 内置的色表.其中 **`green` / `yellow` / `orange` 偏亮**,
-当**文字**色用在浅色面板上只有 1.6~2.5:1 —— 会如实被 `--validate` 报出来.
+当**文字**色用在浅色面板上只有 1.6~2.5:1 —— 会如实被 `validate` 报出来.
 它们当 `accent`(色条)没问题,当文字色建议改用 hex 自己挑一个深一档的.
 
 `black` / `white` 各自只在一个主题下成立(纯黑对深色面板 1.2:1,纯白对浅色面板
@@ -1269,8 +1269,8 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 | `label` | 是 | — | string |
 | `type` | 是 | — | `boolean` / `string_enum` / `number` / `integer` / `string` / `color` / `path` / `multi_enum` / `string_list` / `key_value` / `combo` / `date`(见 [§ 38](#38-新增字段类型0100)) |
 | `default` | 是 | — | JSON 值(匹配 type) |
-| `options` | `string_enum` / `multi_enum` 必填 | `null` | string array(非空且无重复);`combo` 用它当**建议**(不校验);`string_list` **不需要**。写在其余类型上会被 `--validate` 报出来 |
-| `option_values` | 否 | `null` | `string_enum` 可选:label → value 的 inline table;keys 须与 `options` 严格相等;value 可为任意 JSON scalar(number/string/bool/null)。**只对 `string_enum` 生效**,写在别的类型上会被 `--validate` 报出来 |
+| `options` | `string_enum` / `multi_enum` 必填 | `null` | string array(非空且无重复);`combo` 用它当**建议**(不校验);`string_list` **不需要**。写在其余类型上会被 `validate` 报出来 |
+| `option_values` | 否 | `null` | `string_enum` 可选:label → value 的 inline table;keys 须与 `options` 严格相等;value 可为任意 JSON scalar(number/string/bool/null)。**只对 `string_enum` 生效**,写在别的类型上会被 `validate` 报出来 |
 | **`choices_style`** | 否 | `"dropdown"` | `"dropdown"` / `"radio"` / `"segmented"`。`string_enum` / `multi_enum` 生效;大小写不敏感,未知值静默回退 `dropdown`(见 [§22](#22-控件样式选择choices_style)) |
 | `size` | 否 | `null` | number(pt) |
 | `color` | 否 | `null` | hex / named color |
@@ -1408,7 +1408,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
   填之前都显示成错误.)
 - **不阻断保存** —— 与 `min`/`max` 只夹紧、`theme` 非法回退浅色同属「提示但不阻断」
   的契约.想阻止落盘请在 action 里自己加校验脚本.
-- 正则本身非法会让**该配置项被丢弃**(与 `min > max` 等的处理一致),`--validate`
+- 正则本身非法会让**该配置项被丢弃**(与 `min > max` 等的处理一致),`validate`
   可以提前发现.
 
 ### 19.4 `description` + `pattern` 拼接
@@ -2044,7 +2044,7 @@ UI 会回到内置默认并弹告警.
 
   > **拼错 key 不会有任何提示,只会少一个字段** —— `equals = true` 的 `show_when`
   > 指向一个不存在的 key 时,那个字段**永远不显示**,而界面上看不出为什么.
-  > `configen --validate` 会把这类 key 逐个点名(字段 / 分组 / 动作的 `when.state` /
+  > `configen validate` 会把这类 key 逐个点名(字段 / 分组 / 动作的 `when.state` /
   > 每条命令的 `when.state` 四处都查).写 schema 时带上它,尤其是复制粘贴改 key 之后.
 
 ### 33.5 Group 级别的 `show_when`
@@ -2373,7 +2373,7 @@ shell = true
 另有 `monospace: true`:让 `string` / `string_list` 用等宽字体渲染(代码、路径、正则
 这类「按字符对齐才有用」的内容)。只改字体,不改内容与落盘格式。
 
-`--validate` 会报出这些字段写在错误类型上的情况(`alpha` 仅 `color`、`secret` 仅
+`validate` 会报出这些字段写在错误类型上的情况(`alpha` 仅 `color`、`secret` 仅
 `string`、`monospace` 仅 `string` / `string_list`、`path_kind` / `path_filter` 仅
 `path` / `string_list`、`option_values` 仅 `string_enum`、`options` 仅 `string_enum` /
 `multi_enum` / `combo`、`format` / `number_widget` 仅 `number` / `integer`、
@@ -2383,8 +2383,8 @@ shell = true
 
 **值写错**是另一类:字符串枚举(本文件里那些「非法值静默 → 缺省」的字段,以及
 `theme` / `spacing_scale` / `output.reload_policy`)拼错时一律回退缺省值,界面上完全
-看不出来 —— 所以 `--validate` 会把每个写错的字段点名、说明回退成什么、并列出合法值.
-覆盖范围见 README 的「`--validate` 会报什么」清单,不在本文件里再抄一份.
+看不出来 —— 所以 `validate` 会把每个写错的字段点名、说明回退成什么、并列出合法值.
+覆盖范围见 README 的「`validate` 会报什么」清单,不在本文件里再抄一份.
 
 ---
 

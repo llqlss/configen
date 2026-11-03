@@ -78,6 +78,7 @@ fn render_app_to_png() {
         // 覆盖 schema 里的真实 output 路径,这是本文件顶部说的那条硬规则。
         output: Some(tmp.path().join("render-output.json")),
         log: None,
+        ..Default::default()
     };
 
     let mut harness = Harness::builder()

@@ -37,18 +37,26 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use crate::schema::{PostSaveLogConfig, SystemLogConfig};
 
 static QUIET: OnceLock<bool> = OnceLock::new();
+/// `--quiet` 的 CLI 覆盖.解析参数后、`init` 之前由 `main` 写入.
+static QUIET_CLI: AtomicBool = AtomicBool::new(false);
+
+pub fn set_quiet(quiet: bool) {
+    QUIET_CLI.store(quiet, Ordering::Relaxed);
+}
 
 pub fn is_quiet() -> bool {
-    *QUIET.get_or_init(|| {
-        std::env::var("CONFIGEN_QUIET")
-            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-            .unwrap_or(false)
-    })
+    QUIET_CLI.load(Ordering::Relaxed)
+        || *QUIET.get_or_init(|| {
+            std::env::var("CONFIGEN_QUIET")
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .unwrap_or(false)
+        })
 }
 
 /// 默认日志位置的相对部分(`$HOME/<这个>`)。单独抽成常量而不是在函数里内联字符串:

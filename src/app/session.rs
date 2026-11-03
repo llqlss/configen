@@ -75,6 +75,7 @@ impl SchemaSession {
             output_path,
             watched_output: None,
             dirty: dirty_at_start,
+            force_manual: false,
             manual_pending: false,
             last_write: Instant::now() - default_write_debounce(),
             last_save_at: None,
@@ -197,6 +198,10 @@ impl SchemaSession {
 
     /// 当前 session 的保存模式.没有 `output` 段时按缺省 `Auto`(与 serde 缺省一致).
     pub fn save_mode(&self) -> SaveMode {
+        // form 模式必须有一个明确的提交动作,不跟随 schema 的 auto.
+        if self.force_manual {
+            return SaveMode::Manual;
+        }
         self.schema
             .output
             .as_ref()

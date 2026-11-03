@@ -160,6 +160,10 @@ impl eframe::App for ConfigApp {
         // 其它改动一起落盘,而不是等到下一次触发.
         self.poll_path_picks(ui.ctx());
         notifications::drain_post_save_summaries(self);
+        // form 模式:提交后等 save action 跑完再关窗,否则进程退出会截断后台线程.
+        if self.form_ready_to_close() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         self.flush_if_dirty(ui.ctx());
         self.fire_deferred_save_actions(ui.ctx());
         notifications::expire_toast_if_needed(self);

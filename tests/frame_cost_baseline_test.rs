@@ -151,6 +151,7 @@ fn measure_schema(schema_text: &str, expected_items: usize) -> (Duration, Durati
         // 硬规则:必须覆盖 output,否则 schema 里那个相对路径会写进仓库根目录。
         output: Some(dir.path().join("out.json")),
         log: None,
+        ..Default::default()
     };
 
     let mut harness = Harness::builder()
@@ -280,6 +281,7 @@ fn idle_repaint_interval() {
         manifest: None,
         output: Some(dir.path().join("out.json")),
         log: None,
+        ..Default::default()
     };
     let mut harness = Harness::builder()
         .wgpu()
