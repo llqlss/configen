@@ -3,6 +3,14 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **日志在并发写入时偶尔丢行** —— `write_line` 抢不到日志锁就直接丢弃,而字体加载 /
+  watcher 等后台线程也会写日志;启动期的「启动完成」这类锚点行一旦被丢,诊断就分不清
+  日志断在哪.现在锁忙时重试几次再放弃(仍是 `try_lock`,不做无限阻塞).
+
 ## [0.33.0] - 2026-11-03
 
 ### Added

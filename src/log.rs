@@ -578,8 +578,25 @@ pub fn log_file_path() -> Option<PathBuf> {
 /// **锁一律 `try_lock`**:写日志的线程可能正持有别的锁,而日志锁是所有线程都会碰的
 /// 那把 —— 阻塞在这里就是给死锁留门。日志锁的持有时间是一次 `write_all`(微秒级),
 /// 抢不到的代价只是丢一行,远比挂住好。
+///
+/// 抢不到时**重试几次**而不是立刻丢:后台线程(字体加载 / watcher)也会写日志,
+/// 而启动期的「启动完成」这类锚点行丢了,诊断就分不清日志断在哪。重试仍然不是
+/// 无限阻塞 —— 几次 `yield_now` 之后照样放弃,死锁红线不变。
 pub fn write_line(args: std::fmt::Arguments<'_>) {
-    let Ok(mut guard) = lock_sink().try_lock() else {
+    let mut guard = None;
+    for attempt in 0..4 {
+        match lock_sink().try_lock() {
+            Ok(g) => {
+                guard = Some(g);
+                break;
+            }
+            Err(std::sync::TryLockError::WouldBlock) if attempt < 3 => {
+                std::thread::yield_now();
+            }
+            Err(_) => return,
+        }
+    }
+    let Some(mut guard) = guard else {
         return;
     };
     let Some(open) = guard.as_mut() else {
