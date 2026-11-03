@@ -1070,3 +1070,22 @@ fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
         }
     }
 }
+
+/// 新增 CLI 子命令时 README 必须同步.
+///
+/// 命令树是唯一事实源,README 只检查"有没有"——不把命令列表在测试里再抄一遍,
+/// 否则守卫自己又变成一份会过期的副本.
+#[test]
+fn readme_lists_every_cli_subcommand() {
+    let readme = include_str!("../README.md");
+    for cmd in configen::cli::build_cli().get_subcommands() {
+        let name = cmd.get_name();
+        if name == "help" {
+            continue;
+        }
+        assert!(
+            readme.contains(&format!("configen {name}")),
+            "README 里找不到 `configen {name}` —— 新增子命令要同步命令行章节"
+        );
+    }
+}
