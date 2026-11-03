@@ -92,6 +92,10 @@ cargo run
 
 应用会根据 `schema.json` 生成表单,并将配置写入 `output.path`.
 
+> ⚠️ 示例里的 `output.path` 指向的是 `~/.config/configen/…` 下的**真实路径**.
+> 直接对着 `examples/` 跑 `edit` / `form` 会写这些文件——想拿示例试手,先 `cp` 一份、
+> 把 `output.path` 改成临时位置再跑.
+
 ### Schema 查找顺序
 
 1. `$CONFIGEN_SCHEMA` 指定的文件.
