@@ -588,3 +588,34 @@ fn check_file_flag_targets_another_config() {
     let bare = configen().arg("check").arg(&schema).output().unwrap();
     assert_eq!(bare.status.code(), Some(2));
 }
+
+/// `dump --defaults`:给的是干净模板,不受 output 文件里已有值影响.
+#[test]
+fn dump_defaults_prints_a_clean_template() {
+    let dir = tempdir().unwrap();
+    let out = dir.path().join("out.json");
+    std::fs::write(&out, r#"{"name":"override"}"#).unwrap();
+    let schema = dir.path().join("s.json");
+    std::fs::write(
+        &schema,
+        format!(
+            r#"{{"configs":[{{"key":"name","label":"N","type":"string","default":"abc"}}],
+                "output":{{"path":"{}"}}}}"#,
+            out.display()
+        ),
+    )
+    .unwrap();
+
+    let merged = configen().arg("dump").arg(&schema).output().unwrap();
+    assert!(String::from_utf8_lossy(&merged.stdout).contains("override"));
+
+    let clean = configen()
+        .args(["dump", "--defaults"])
+        .arg(&schema)
+        .output()
+        .unwrap();
+    assert_eq!(clean.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&clean.stdout);
+    assert!(stdout.contains("\"abc\""), "{stdout}");
+    assert!(!stdout.contains("override"), "{stdout}");
+}

@@ -1,6 +1,8 @@
 //! `keys` / `dump` 的纯函数层测试(输出正文 + 退出码).
 
-use configen::cli_query::{check_body, check_body_at, dump_body, keys_body, run_dump, run_keys};
+use configen::cli_query::{
+    check_body, check_body_at, dump_body, dump_defaults_body, keys_body, run_dump, run_keys,
+};
 use configen::schema::{ConfigSchema, parse_schema_with_warnings};
 
 fn schema(raw: &str) -> ConfigSchema {
@@ -229,13 +231,13 @@ fn run_rejects_manifest_and_missing_file() {
     let manifest = dir.path().join("m.json");
     std::fs::write(&manifest, r#"{"version":1,"schemas":[]}"#).unwrap();
     assert_eq!(run_keys(&manifest, false), 2);
-    assert_eq!(run_dump(&dir.path().join("nope.json"), None), 2);
+    assert_eq!(run_dump(&dir.path().join("nope.json"), None, false), 2);
 
     // manifest 也要按**内容**认,不能只看扩展名.
     let toml_manifest = dir.path().join("m.toml");
     std::fs::write(&toml_manifest, "version = 1\nschemas = []\n").unwrap();
     assert_eq!(run_keys(&toml_manifest, false), 2);
-    assert_eq!(run_dump(&toml_manifest, None), 2);
+    assert_eq!(run_dump(&toml_manifest, None, false), 2);
 }
 
 /// 仓库里每个示例 schema 都必须能被 keys / dump 消费.
@@ -258,7 +260,12 @@ fn every_example_schema_works_with_keys_and_dump() {
             continue;
         }
         assert_eq!(run_keys(&path, false), 0, "keys 失败:{}", path.display());
-        assert_eq!(run_dump(&path, None), 0, "dump 失败:{}", path.display());
+        assert_eq!(
+            run_dump(&path, None, false),
+            0,
+            "dump 失败:{}",
+            path.display()
+        );
         checked += 1;
     }
     assert!(
@@ -443,4 +450,20 @@ fn check_can_target_an_explicit_file() {
     let problems = check_body_at(&s, &other, OutputFormat::Toml).unwrap();
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].contains("prot"), "{problems:?}");
+}
+
+/// `--defaults`:忽略 output 文件里的值,只给 schema 默认值模板.
+#[test]
+fn dump_defaults_ignores_the_output_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.json");
+    std::fs::write(&out, r#"{"name":"override"}"#).unwrap();
+    let raw = format!(
+        r#"{{"configs":[{{"key":"name","label":"N","type":"string","default":"abc"}}],
+            "output":{{"path":{}}}}}"#,
+        serde_json::to_string(out.to_str().unwrap()).unwrap()
+    );
+    let s = schema(&raw);
+    assert!(dump_body(&s, None).unwrap().contains("\"override\""));
+    assert!(dump_defaults_body(&s, None).unwrap().contains("\"abc\""));
 }

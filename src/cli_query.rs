@@ -173,15 +173,31 @@ pub fn dump_body(
     schema: &ConfigSchema,
     format: Option<crate::schema::OutputFormat>,
 ) -> Result<String, String> {
-    render_dump(schema, format).map(|(body, _)| body)
+    render_dump(schema, format, false).map(|(body, _)| body)
+}
+
+/// 只取 schema 默认值的正文(`--defaults`):不读 output 文件,也谈不上回退警告.
+///
+/// 用途是拿一份干净模板(`configen dump s.json --defaults > config.toml`);
+/// 想看成"当前生效值"就该用 [`dump_body`].
+pub fn dump_defaults_body(
+    schema: &ConfigSchema,
+    format: Option<crate::schema::OutputFormat>,
+) -> Result<String, String> {
+    render_dump(schema, format, true).map(|(body, _)| body)
 }
 
 /// 正文 + 回退警告(读 output 文件失败时).分开是因为纯函数层不该往 stderr 说话.
 fn render_dump(
     schema: &ConfigSchema,
     format: Option<crate::schema::OutputFormat>,
+    defaults: bool,
 ) -> Result<(String, Option<String>), String> {
-    let (state, warning) = merged_state(schema);
+    let (state, warning) = if defaults {
+        (AppState::from_schema(schema), None)
+    } else {
+        merged_state(schema)
+    };
     let format = format.unwrap_or_else(|| schema.output_format());
     let body = crate::io::render_output(None, schema, &state, format)?;
     Ok((body, warning))
@@ -205,7 +221,7 @@ pub fn run_keys(path: &Path, json: bool) -> i32 {
 /// `configen dump <schema>`:把合并后的完整配置写到 stdout.
 ///
 /// 退出码:0 成功 / 1 渲染失败 / 2 读不到或 schema 非法.
-pub fn run_dump(path: &Path, format: Option<crate::schema::OutputFormat>) -> i32 {
+pub fn run_dump(path: &Path, format: Option<crate::schema::OutputFormat>, defaults: bool) -> i32 {
     let schema = match load_schema(path) {
         Ok(schema) => schema,
         Err(e) => {
@@ -213,7 +229,7 @@ pub fn run_dump(path: &Path, format: Option<crate::schema::OutputFormat>) -> i32
             return 2;
         }
     };
-    match render_dump(&schema, format) {
+    match render_dump(&schema, format, defaults) {
         Ok((body, warning)) => {
             if let Some(w) = warning {
                 crate::cli::write_stderr(&format!("warning: {w}\n"));

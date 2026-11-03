@@ -31,9 +31,11 @@ fn main() -> eframe::Result<()> {
         Ok(CliCommand::Keys { schema, json }) => {
             std::process::exit(configen::cli_query::run_keys(&schema, json))
         }
-        Ok(CliCommand::Dump { schema, format }) => {
-            std::process::exit(configen::cli_query::run_dump(&schema, format))
-        }
+        Ok(CliCommand::Dump {
+            schema,
+            format,
+            defaults,
+        }) => std::process::exit(configen::cli_query::run_dump(&schema, format, defaults)),
         Ok(CliCommand::Check { schema, json, file }) => std::process::exit(
             configen::cli_query::run_check(&schema, json, file.as_deref()),
         ),
