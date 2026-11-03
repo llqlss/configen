@@ -80,12 +80,19 @@ fn top_level_help_is_clean_and_accurate() {
             text.contains("打印帮助,或某个子命令的帮助"),
             "{flag}:\n{text}"
         );
+        // 退出码是脚本唯一能依赖的契约,能返回非 0 的子命令都要写明.
+        for cmd in ["validate", "form", "keys", "dump"] {
+            assert!(
+                text.contains(&format!("  {cmd}:")),
+                "{flag} 缺 {cmd} 的退出码说明:\n{text}"
+            );
+        }
     }
 }
 
 #[test]
 fn subcommand_help_flag_is_chinese() {
-    for cmd in ["edit", "form", "validate", "completion", "version"] {
+    for cmd in ["edit", "form", "validate", "completion", "version", "keys", "dump"] {
         let CliCommand::PrintHelp(text) = parse_args(&args(&[cmd, "--help"])).unwrap() else {
             panic!("{cmd} --help 应是帮助");
         };
