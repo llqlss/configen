@@ -3,6 +3,16 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [0.36.1] - 2026-11-04
+
+### Fixed
+
+- **stderr 被关闭或读端提前退出时不再 panic** —— `configen validate 坏文件 2>&1 | head`
+  这类用法里,`eprintln!` 在管道读端走掉后写失败会 panic(退出码 `101`),把真正的
+  校验结论盖掉.现在所有 CLI 诊断走 `write_stderr`(忽略写失败),`validate` 的多行
+  诊断攒成一段一次写出;`log` 的 `info!` 控制台输出同样改为忽略写错误.
+  stdout 侧的同类问题此前已由 `write_stdout` 修过.
+
 ## [0.36.0] - 2026-11-04
 
 ### Added
