@@ -554,7 +554,7 @@ fn serialized_keys<T: serde::Serialize>(value: T) -> std::collections::BTreeSet<
 
 /// `ConfigItem` **会读**的键名.
 ///
-/// 比 [`serialized_keys`] 多一个:`option_values` 带 `skip_serializing_if`(它默认是
+/// 比 `serialized_keys` 多一个:`option_values` 带 `skip_serializing_if`(它默认是
 /// `None`,而 TOML 表达不了 `None`,所以序列化时必须跳过),但 serde **照样会读它** ——
 /// 它是 README 里 `string_enum` 一节的正式字段.直接拿序列化结果当"合法键"的话,
 /// 写这个字段的人会被报成未知键.

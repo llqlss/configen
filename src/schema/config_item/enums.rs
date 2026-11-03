@@ -166,7 +166,7 @@ impl ConfigItem {
         }
     }
 
-    /// hover tooltip 文本. None → 默认 "key: <key>";Some("") → 关闭;Some(s) → 用 s.
+    /// hover tooltip 文本. None → 默认 "key: `<key>`";Some("") → 关闭;Some(s) → 用 s.
     pub fn tooltip_text(&self) -> Option<String> {
         match &self.tooltip {
             None => Some(format!("key: {}", self.key)),
@@ -348,7 +348,7 @@ impl ConfigItem {
             _ => DividerStyleKind::Solid,
         }
     }
-    /// divider 宽度 (像素). None → 走 [resolve_divider_width] 推导.
+    /// divider 宽度 (像素). None → 走 `resolve_divider_width` 推导.
     pub fn divider_width_value(&self) -> Option<f32> {
         self.divider_width.filter(|&w| w > 0.0)
     }

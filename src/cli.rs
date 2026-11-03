@@ -210,7 +210,7 @@ pub fn build_cli() -> clap::Command {
         .mut_subcommand("help", |h| h.about("打印帮助,或某个子命令的帮助"))
 }
 
-/// 纯函数:argv(不含 argv[0])→ 命令.不读环境、不做 IO.
+/// 纯函数:argv(不含 `argv[0]`)→ 命令.不读环境、不做 IO.
 ///
 /// 文件存在性检查不在这里(那要 IO),放在 `main` 里启动前做 —— 这样本函数
 /// 可以纯表驱动测试.
@@ -1620,7 +1620,7 @@ const COLOR_FIELDS: &[ColorField] = &[
     (|i| i.divider_color.as_deref(), "divider_color", false),
 ];
 
-/// [`COLOR_FIELDS`] 里所有字段名.给"新增 `*color` 字段没归类"那条守卫用.
+/// `COLOR_FIELDS` 里所有字段名.给"新增 `*color` 字段没归类"那条守卫用.
 pub fn color_field_names() -> Vec<&'static str> {
     COLOR_FIELDS.iter().map(|(_, name, _)| *name).collect()
 }
@@ -2405,7 +2405,7 @@ const TYPE_GATED_FIELDS: &[TypeGatedField] = &[
     ),
 ];
 
-/// [`TYPE_GATED_FIELDS`] 里那些字段的名字.
+/// `TYPE_GATED_FIELDS` 里那些字段的名字.
 ///
 /// 给守卫测试用:`tests/cli_test.rs` 要求每个 `ConfigItem` 键要么在这张表里、要么在
 /// 测试自己那张「对**所有**类型都生效」的清单里 —— 新加字段时必须做个决定.

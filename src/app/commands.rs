@@ -438,7 +438,7 @@ impl ConfigApp {
             ToastKind::Info,
         );
     }
-    /// 跨 sessions 调用 [`SchemaSession::poll_write_results`].
+    /// 跨 sessions 调用 `SchemaSession::poll_write_results`.
     /// auto-save 成功的反馈通过 `last_save_at` 反映到状态栏;失败(后台 panic /
     /// fs::write err / spawn WriteResult 被 drop)现在会通过 `show_toast_error`
     /// 弹一条 persistent 红色提示 — 与手动 Apply 路径行为对齐.

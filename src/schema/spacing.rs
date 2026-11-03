@@ -1,6 +1,6 @@
 //! 间距栅格 token.
 //!
-//! 提供 [`SpacingScale`] 枚举与 [`SpacingScaleKind::from_str_kind`] 解析器,
+//! 提供 [`SpacingScale`] 枚举与 `SpacingScaleKind::from_str_kind` 解析器,
 //! 配合 `ConfigSchema.spacing_scale` 字段,把工作区级「一行开启整套间距」
 //! 落到底层 padding / margin 数值.
 //!

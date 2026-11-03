@@ -9,8 +9,8 @@
 //! - 顶层 fixed interval(manifest.repaint_interval_ms > schema.repaint_interval_ms)
 //! - 全局 schema mtime 轮询节流
 //!
-//! 只有一条实现:[`compute_next_repaint`](从真实 app 聚合)与它的
-//! [`schedule_next_repaint`](发出去)代理.此前另有一个 9 参数的纯函数版本,
+//! 只有一条实现:`compute_next_repaint`(从真实 app 聚合)与它的
+//! `schedule_next_repaint`(发出去)代理.此前另有一个 9 参数的纯函数版本,
 //! 检查顺序与生产实现相反、且生产从不调用 —— 测试守着一份不生效的代码.
 //! 现在用例直接喂 `compute_next_repaint`(见 `tests/repaint_schedule_test.rs`).
 

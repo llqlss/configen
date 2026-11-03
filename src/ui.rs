@@ -66,7 +66,7 @@ pub type PathPick = (String, Option<usize>);
 /// 4. `align` → 水平对齐
 /// 5. `disabled == true` → 控件整体灰显(语义对齐 egui::Ui::disable)
 /// 6. `accent` → 行左侧色条
-/// 7. `tooltip` → 替换默认 "key: <key>" hover
+/// 7. `tooltip` → 替换默认 "key: `<key>`" hover
 ///
 /// 渲染一个配置项;`disabled = true` 时整个控件在禁用作用域里画.
 ///
@@ -788,7 +788,7 @@ fn layout_for_align(align: AlignKind) -> Layout {
 }
 
 /// 渲染一个 [`ConfigGroup`]:CollapsingHeader 包裹的子项集合.
-/// group 容器自身走 [`build_group_frame`] 的样式;items 内部走 [`render_item`].
+/// group 容器自身走 `build_group_frame` 的样式;items 内部走 [`render_item`].
 /// `view` 是 [`ConfigGroup`] 的预解析结果(`accent_color` + preset 合并后的样式),
 /// None 时按 group 实时解析.
 ///
@@ -1676,7 +1676,7 @@ pub fn render_post_divider(ui: &mut Ui, item: &ConfigItem) {
 /// 避免与 ComboBox 的 popup 共享 egui 内存槽.
 /// 「只看非默认值」的判定集合:返回 `(值不等于 default 的字段 key, 含这类字段的组 key)`.
 ///
-/// 字段一侧走 [`ConfigSchema::all_items`],与渲染路径同一份遍历/去重逻辑 ——
+/// 字段一侧走 `ConfigSchema::all_items`,与渲染路径同一份遍历/去重逻辑 ——
 /// 自己再 chain 一遍 `configs + groups[].items` 的话,迟早和渲染看到的集合对不上
 /// (比如漏掉顶层 `configs` 里 `group = Some(_)` 但不在任何 `group.items` 中的孤儿项).
 pub fn modified_keys<'a>(

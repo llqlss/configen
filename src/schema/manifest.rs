@@ -204,7 +204,7 @@ impl Manifest {
     /// session 是按 id 索引的,而侧栏会列出 manifest 里**每一条** entry —— 两个条目同 id
     /// 时,后一条永远打不开(点它命中第一个 session),两行还会一起高亮.
     /// 手写 manifest 复制粘贴时很容易撞上,所以加载期直接修掉并告警.
-    /// 编号规则与 UI 里 `+` 新增走的 [`Self::unique_id`] 同源(都是 [`unique_suffixed`]).
+    /// 编号规则与 UI 里 `+` 新增走的 [`Self::unique_id`] 同源(都是 `unique_suffixed`).
     pub fn dedupe_ids(&mut self) -> Vec<(SchemaId, SchemaId)> {
         let mut taken: std::collections::HashSet<SchemaId> = std::collections::HashSet::new();
         let mut renames = Vec::new();
