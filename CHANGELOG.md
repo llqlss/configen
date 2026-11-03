@@ -3,6 +3,16 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [0.40.0] - 2026-11-04
+
+### Added
+
+- **`keys --json` 增加 `group_label`** —— 输出变成
+  `[{"key","label","type","default","options","group","group_label"}]`.
+  此前只有 `group`(分组 id),脚本要渲染分节标题还得自己回去解析 schema.
+  `group` 引用了一个 `groups[]` 里不存在(或被 lint 拦下)的 key 时,`group_label`
+  为 `null`——不替坏 schema 编一个标题. TSV 仍是三列,契约不变.
+
 ## [0.39.1] - 2026-11-04
 
 ### Fixed
