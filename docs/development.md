@@ -623,3 +623,10 @@ cargo clippy --all-targets -- -D warnings
 能过 clippy 就必然能过 check,所以不必再单独跑一遍 `cargo check`.)
 
 只有准备分发包时才运行 release 或 universal 打包目标.
+
+**`cargo test --release` 是可选的一档**,不进 `make ci`:2026-11-04 实测全量
+1593 passed / 4 ignored(debug 是 1595 —— 少的那 2 条是 `#[cfg(debug_assertions)]`
+的检查器用例),但它要为几十个测试目标各做一次 LTO,**编译约 20 分钟、跑完 12 秒**.
+所以它只在"改动了可能受优化影响的东西"(溢出、`debug_assert!` 之外的假设、
+`unsafe`、浮点)时手动跑一次.`[profile.release]` 里的 `panic = "abort"` 不挡测试 ——
+cargo 对测试目标自动改用 unwind,不必为此单独开 profile.
