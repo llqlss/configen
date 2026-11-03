@@ -76,7 +76,10 @@ fn top_level_help_is_clean_and_accurate() {
         );
         // 中文项目,内置 help flag 的文案也走中文.
         assert!(text.contains("打印帮助"), "{flag}:\n{text}");
-        assert!(text.contains("打印帮助,或某个子命令的帮助"), "{flag}:\n{text}");
+        assert!(
+            text.contains("打印帮助,或某个子命令的帮助"),
+            "{flag}:\n{text}"
+        );
     }
 }
 
@@ -167,7 +170,10 @@ fn quiet_is_accepted_only_by_edit_and_form() {
         let CliCommand::PrintHelp(text) = parse_args(&args(&[cmd, "--help"])).unwrap() else {
             panic!("{cmd} --help 应是帮助");
         };
-        assert!(!text.contains("--quiet"), "{cmd} --help 不该展示 --quiet:\n{text}");
+        assert!(
+            !text.contains("--quiet"),
+            "{cmd} --help 不该展示 --quiet:\n{text}"
+        );
     }
     // 顶层仍然要有.
     let CliCommand::PrintHelp(text) = parse_args(&args(&["--help"])).unwrap() else {

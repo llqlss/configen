@@ -196,7 +196,8 @@ struct DumpArgs {
 /// 和帮助里显示的就是两棵不同的树.
 pub fn build_cli() -> clap::Command {
     // 内置 `--help` / `help` 子命令是 build 时才注入的,所以先 build 再改.
-    let chinese_help = |c: clap::Command| c.mut_arg("help", |a| a.help("打印帮助").long_help("打印帮助"));
+    let chinese_help =
+        |c: clap::Command| c.mut_arg("help", |a| a.help("打印帮助").long_help("打印帮助"));
     let mut cmd = Cli::command();
     cmd.build();
     chinese_help(cmd)
@@ -241,7 +242,9 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
     if quiet
         && matches!(
             cli.command,
-            Some(Cmd::Validate(_) | Cmd::Completion(_) | Cmd::Keys(_) | Cmd::Dump(_) | Cmd::Version)
+            Some(
+                Cmd::Validate(_) | Cmd::Completion(_) | Cmd::Keys(_) | Cmd::Dump(_) | Cmd::Version
+            )
         )
     {
         return Err("-q/--quiet 只对 edit / form 有作用".to_string());

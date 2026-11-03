@@ -19,8 +19,8 @@ use crate::state::AppState;
 /// 当 schema 传进来的情况——它 lint 得过,但一个字段都没有.
 fn load_schema(path: &Path) -> Result<ConfigSchema, String> {
     let path = crate::schema::expand_tilde(path);
-    let raw = std::fs::read_to_string(&path)
-        .map_err(|e| format!("无法读取 {}:{e}", path.display()))?;
+    let raw =
+        std::fs::read_to_string(&path).map_err(|e| format!("无法读取 {}:{e}", path.display()))?;
     if crate::schema::looks_like_manifest(&raw, crate::io::detect_format(&path)) {
         return Err(format!("{} 是 manifest,不是 schema", path.display()));
     }

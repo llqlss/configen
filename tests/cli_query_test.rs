@@ -39,7 +39,10 @@ fn keys_lists_key_type_and_default() {
             {"key":"age","label":"A","type":"integer","default":1}
         ]}"#,
     );
-    assert_eq!(keys_body(&s, false), "name\tstring\t\"abc\"\nage\tinteger\t1\n");
+    assert_eq!(
+        keys_body(&s, false),
+        "name\tstring\t\"abc\"\nage\tinteger\t1\n"
+    );
 }
 
 #[test]
@@ -63,9 +66,7 @@ fn keys_json_is_an_array_of_objects() {
 
 #[test]
 fn dump_uses_defaults_without_output() {
-    let s = schema(
-        r#"{"configs":[{"key":"flag","label":"F","type":"boolean","default":false}]}"#,
-    );
+    let s = schema(r#"{"configs":[{"key":"flag","label":"F","type":"boolean","default":false}]}"#);
     assert_eq!(dump_body(&s, None).unwrap(), "{\n  \"flag\": false\n}\n");
 }
 
@@ -112,7 +113,10 @@ fn keys_includes_group_items() {
                 {"key":"x","label":"X","type":"boolean","default":true}
             ]}]}"#,
     );
-    assert_eq!(keys_body(&s, false), "y\tboolean\tfalse\nx\tboolean\ttrue\n");
+    assert_eq!(
+        keys_body(&s, false),
+        "y\tboolean\tfalse\nx\tboolean\ttrue\n"
+    );
 
     // JSON 里要能看出 x 属于哪个分组;顶层字段落到 null.
     let rows: serde_json::Value = serde_json::from_str(&keys_body(&s, true)).unwrap();
@@ -138,7 +142,10 @@ fn dump_renders_toml_when_output_format_is_toml() {
         r#"{"configs":[{"key":"flag","label":"F","type":"boolean","default":true}],
             "output":{"path":"out.toml","format":"toml"}}"#,
     );
-    assert_eq!(dump_body(&s, Some(OutputFormat::Toml)).unwrap(), "flag = true\n");
+    assert_eq!(
+        dump_body(&s, Some(OutputFormat::Toml)).unwrap(),
+        "flag = true\n"
+    );
 }
 
 #[test]
@@ -158,7 +165,10 @@ fn run_rejects_manifest_and_missing_file() {
 fn every_example_schema_works_with_keys_and_dump() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
     let mut checked = 0;
-    for entry in std::fs::read_dir(&dir).expect("examples/ 必须存在").flatten() {
+    for entry in std::fs::read_dir(&dir)
+        .expect("examples/ 必须存在")
+        .flatten()
+    {
         let path = entry.path();
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
