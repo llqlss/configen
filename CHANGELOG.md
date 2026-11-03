@@ -3,6 +3,16 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [0.35.0] - 2026-11-04
+
+### Added
+
+- **`validate --strict`** —— 警告也算失败:退出码 `1`、`--json` 的 `ok` 为 `false`,
+  警告本身仍原样留在 `warnings` 里.此前警告只打到 stderr、不影响退出码,CI 根本
+  无法用它们拦门禁.不带 `--strict` 时行为完全不变.
+- **顶层帮助补齐 `keys` / `dump` 的退出码** —— 脚本只能依赖帮助里写明的契约,
+  这两个子命令的 `0 / 1 / 2` 此前只在各自的 `--help` 里隐约可推.
+
 ## [0.34.0] - 2026-11-04
 
 ### Added
