@@ -19,7 +19,8 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | 模块 | 职责 |
 |---|---|
 | `src/main.rs` | 进程入口:CLI 分发 / 窗口尺寸 / eframe 启动;`form` 模式在 eframe 返回后写 stdout 并决定退出码 |
-| `src/cli.rs` | 命令行参数解析(clap 多级子命令:`edit` / `form` / `validate` / `completion` / `version`)与无 GUI 子命令的 IO.`parse_args` / `lint_schema` 是纯函数,便于表驱动测试 |
+| `src/cli.rs` | 命令行参数解析(clap 多级子命令:`edit` / `form` / `validate` / `completion` / `keys` / `dump` / `version`)与无 GUI 子命令的 IO.`parse_args` / `lint_schema` 是纯函数,便于表驱动测试 |
+| `src/cli_query.rs` | 只读查询命令 `keys` / `dump`:复用 GUI 的「默认值 + output 回填」合并逻辑,不写盘、不触发 action |
 | `src/lib.rs` | 公共 API + re-export,供 examples / 集成测试引用 |
 | `src/i18n.rs` | 界面文案的中英查表:`Lang` 枚举 + `t()`,文案在 [`locales/*.toml`](../locales/) 里 **编译期嵌入**(无运行期文件 IO)。语言是 `ConfigApp` 的字段而不是全局状态,理由见模块头 |
 | `src/info.rs` | 由 [`build.rs`](../build.rs) 编译期注入版本号 / BUNDLE_ID 等元信息 |

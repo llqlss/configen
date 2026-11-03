@@ -121,6 +121,8 @@ configen edit [schema]        # 显式子命令;可给 schema 路径
 configen form <schema>        # 一次性表单:填完提交,结果写到 stdout
 configen validate <path>...   # 只校验 schema / manifest,不开窗口
 configen completion <shell>   # 生成补全脚本
+configen keys <schema>        # 列出字段 key / 类型 / 默认值(TSV)
+configen dump <schema>        # 输出合并后的完整配置(默认值 + output 文件)
 configen version              # 打印版本号
 ```
 
@@ -130,7 +132,12 @@ configen version              # 打印版本号
 | `form <schema>` | 一次性表单;提交后把渲染结果写到 stdout 并退出 |
 | `validate <path>...` | 校验一个或多个 schema / manifest 文件 |
 | `completion <shell>` | 输出 bash / zsh / fish / powershell 补全 |
+| `keys <schema>` | 列出字段:每行 `key<TAB>类型<TAB>默认值`,给脚本发现字段用 |
+| `dump <schema>` | 输出合并后的完整配置(默认值 + output 文件回填),不写盘 |
 | `version` | 打印版本号(等价于 `-v` / `--version`) |
+
+`keys` / `dump` 都是**只读**的:不写盘、不触发 action。`dump` 的格式跟随
+schema 的 `output.format`,没有 `output` 段时用 JSON;schema 非法或文件读不到时退出码 `2`。
 
 `-v` / `--version` / `version` 打印版本号后退出;`-q` / `--quiet` 只对 `edit` / `form`
 (含无子命令的默认启动)有作用,写在 `validate` / `completion` 上会直接报错.

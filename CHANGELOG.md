@@ -3,6 +3,15 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **`keys` / `dump` 只读查询命令** —— `configen keys <schema>` 每行输出
+  `key<TAB>类型<TAB>默认值`,给脚本 / agent 发现字段;`configen dump <schema>` 输出
+  「schema 默认值 + output 文件回填」后的完整配置,格式跟随 `output.format`,没有
+  `output` 段时用 JSON.两者都不写盘、不触发 action;schema 非法或文件读不到时退出码 `2`.
+
 ## [0.31.1] - 2026-11-03
 
 ### Fixed
