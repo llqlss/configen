@@ -134,6 +134,7 @@ configen version              # 打印版本号
 | `completion <shell>` | 输出 bash / zsh / fish / powershell 补全 |
 | `keys <schema>` | 列出字段:默认 `key<TAB>类型<TAB>默认值`;`--json` 输出对象数组 |
 | `dump <schema>` | 输出合并后的完整配置(默认值 + output 文件回填),不写盘;`--format json\|toml` 覆盖输出格式 |
+| `check <schema>` | 检查 schema 的 `output` 段指向的配置文件:哪些键 / 值**不会生效** |
 | `version` | 打印版本号(等价于 `-v` / `--version`) |
 
 `keys` / `dump` 都是**只读**的:不写盘、不触发 action。`keys` 默认 TSV,`--json`
@@ -144,6 +145,11 @@ configen version              # 打印版本号
 时会报错并**列出它声明的每个 schema 的路径**,换那条路径再跑即可。
 `output` 文件存在但读不出来时,`dump` 退回 schema 默认值并在 stderr 打一行
 `warning:` —— 退出码仍是 `0`,脚本不会误把默认值当成文件里的生效值而不自知。
+
+`check` 反过来看**配置文件本身**:GUI 读盘时,认不得的键和类型对不上的值都是
+**静默丢掉**——用户手改配置写错一个键名(比如 `port` 写成 `prot`),界面上一切正常,
+那行却从来没生效过.`configen check schema.json` 把这些点出来,退出码 `0` / `1` / `2`
+(没有 / 有 / 读不到).它只看 schema 的 `output` 段指向的那个文件,不写盘.
 
 `-v` / `--version` / `version` 打印版本号后退出;`-q` / `--quiet` 只对 `edit` / `form`
 (含无子命令的默认启动)有作用,写在 `validate` / `completion` 上会直接报错.

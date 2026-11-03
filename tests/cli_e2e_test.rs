@@ -446,3 +446,39 @@ fn closed_stdout_pipe_does_not_panic() {
     let status = child.wait().unwrap();
     assert_eq!(status.code(), Some(0), "EPIPE 不该让进程以非 0 退出");
 }
+
+/// `check` 的三种结局:没问题 / 有问题 / 压根没得查.
+#[test]
+fn check_reports_problems_with_exit_codes() {
+    let dir = tempdir().unwrap();
+    let out = dir.path().join("out.json");
+    let schema = dir.path().join("s.json");
+    std::fs::write(
+        &schema,
+        format!(
+            r#"{{"configs":[{{"key":"name","label":"N","type":"string","default":"abc"}}],
+                "output":{{"path":"{}"}}}}"#,
+            out.display()
+        ),
+    )
+    .unwrap();
+
+    // 干净:退出码 0,stdout 只有 OK 行.
+    std::fs::write(&out, r#"{"name":"x"}"#).unwrap();
+    let clean = configen().arg("check").arg(&schema).output().unwrap();
+    assert_eq!(clean.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&clean.stdout).starts_with("OK"));
+
+    // 键名写错:退出码 1,并且要把那个键名点出来.
+    std::fs::write(&out, r#"{"nmae":"x"}"#).unwrap();
+    let bad = configen().arg("check").arg(&schema).output().unwrap();
+    assert_eq!(bad.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&bad.stdout);
+    assert!(stdout.contains("nmae"), "{stdout}");
+    assert!(stdout.contains("1 项不会生效"), "{stdout}");
+
+    // 配置文件还不存在:没得查,退出码 2.
+    std::fs::remove_file(&out).unwrap();
+    let missing = configen().arg("check").arg(&schema).output().unwrap();
+    assert_eq!(missing.status.code(), Some(2));
+}

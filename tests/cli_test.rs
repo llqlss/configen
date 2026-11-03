@@ -81,7 +81,7 @@ fn top_level_help_is_clean_and_accurate() {
             "{flag}:\n{text}"
         );
         // 退出码是脚本唯一能依赖的契约,能返回非 0 的子命令都要写明.
-        for cmd in ["validate", "form", "keys", "dump"] {
+        for cmd in ["validate", "form", "keys", "dump", "check"] {
             assert!(
                 text.contains(&format!("  {cmd}:")),
                 "{flag} 缺 {cmd} 的退出码说明:\n{text}"
@@ -306,6 +306,7 @@ fn shell_completion_covers_every_subcommand() {
             "completion",
             "keys",
             "dump",
+            "check",
             "version",
         ] {
             assert!(
@@ -350,6 +351,18 @@ fn keys_and_dump_parse() {
     // 只读命令没有日志可抑制,与 validate / completion 同一条规则.
     assert!(parse_args(&args(&["-q", "keys", "s.json"])).is_err());
     assert!(parse_args(&args(&["keys", "s.json", "-q"])).is_err());
+}
+
+#[test]
+fn check_is_parsed_and_rejects_quiet() {
+    assert_eq!(
+        parse_args(&args(&["check", "s.json"])).unwrap(),
+        CliCommand::Check {
+            schema: "s.json".into(),
+        }
+    );
+    assert!(parse_args(&args(&["check"])).is_err(), "schema 参数必填");
+    assert!(parse_args(&args(&["-q", "check", "s.json"])).is_err());
 }
 
 /// `--json` 的字段名是给 pre-commit / CI 读的契约:改名或改 `ok` 的语义都是破坏兼容.

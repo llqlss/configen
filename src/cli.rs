@@ -77,8 +77,11 @@ pub enum CliCommand {
         /// None = 跟随 schema 的 `output.format`.
         format: Option<OutputFormat>,
     },
+    /// 报告配置文件里不会生效的键 / 值(只读).
+    Check {
+        schema: PathBuf,
+    },
 }
-
 /// clap 的命令树.`parse_args` 与 `main` 共用这一份定义.
 #[derive(Parser, Debug)]
 #[command(
@@ -86,7 +89,7 @@ pub enum CliCommand {
     about = "JSON schema 驱动的配置编辑器.",
     disable_version_flag = true,
     override_usage = "configen [OPTIONS] [COMMAND]\n       configen [OPTIONS]          无 COMMAND 时打开编辑器(等同 edit)",
-    after_help = "环境变量:\n  CONFIGEN_SCHEMA / CONFIGEN_MANIFEST  指定 schema / manifest 路径(查找顺序第 1 级)\n  CONFIGEN_QUIET=1                     抑制启动期日志(等价 -q)\n\nschema / manifest 按 4 级查找:\n  $CONFIGEN_* → 当前目录 → 可执行文件同目录 → ~/configen/\n\n显式 schema 参数 / --output 强制 legacy 单 schema 模式(忽略 manifest).\n\n退出码:\n  validate: 0 全部通过 / 1 有错误(或 --strict 下有警告) / 2 有文件读不到\n  form:     0 成功 / 1 取消 / 2 启动或参数错误 / 3 已输出但 save action 失败\n  keys:     0 成功 / 2 读不到或 schema 非法\n  dump:     0 成功 / 1 渲染失败 / 2 读不到或 schema 非法"
+    after_help = "环境变量:\n  CONFIGEN_SCHEMA / CONFIGEN_MANIFEST  指定 schema / manifest 路径(查找顺序第 1 级)\n  CONFIGEN_QUIET=1                     抑制启动期日志(等价 -q)\n\nschema / manifest 按 4 级查找:\n  $CONFIGEN_* → 当前目录 → 可执行文件同目录 → ~/configen/\n\n显式 schema 参数 / --output 强制 legacy 单 schema 模式(忽略 manifest).\n\n退出码:\n  validate: 0 全部通过 / 1 有错误(或 --strict 下有警告) / 2 有文件读不到\n  form:     0 成功 / 1 取消 / 2 启动或参数错误 / 3 已输出但 save action 失败\n  keys:     0 成功 / 2 读不到或 schema 非法\n  dump:     0 成功 / 1 渲染失败 / 2 读不到或 schema 非法\n  check:    0 没有不会生效的键 / 1 有 / 2 读不到 schema 或配置文件"
 )]
 struct Cli {
     /// 显示版本号
@@ -116,6 +119,8 @@ enum Cmd {
     Keys(KeysArgs),
     /// 输出合并后的完整配置
     Dump(DumpArgs),
+    /// 报告配置文件里不会生效的键 / 值
+    Check(CheckArgs),
     /// 打印版本号
     Version,
 }
@@ -194,6 +199,12 @@ struct DumpArgs {
     format: Option<String>,
 }
 
+#[derive(Args, Debug)]
+struct CheckArgs {
+    /// schema 文件(JSON / TOML);检查的是它 output 段指向的配置文件
+    schema: PathBuf,
+}
+
 /// clap 命令树.`parse_args` 与 `main` 共用这一份定义.
 ///
 /// 统一在这里改内置文案:`parse_args` 若直接用 `Cli::command()`,补全那边看到的
@@ -247,7 +258,12 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
         && matches!(
             cli.command,
             Some(
-                Cmd::Validate(_) | Cmd::Completion(_) | Cmd::Keys(_) | Cmd::Dump(_) | Cmd::Version
+                Cmd::Validate(_)
+                    | Cmd::Completion(_)
+                    | Cmd::Keys(_)
+                    | Cmd::Dump(_)
+                    | Cmd::Check(_)
+                    | Cmd::Version
             )
         )
     {
@@ -295,6 +311,7 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
                 _ => OutputFormat::Json,
             }),
         },
+        Some(Cmd::Check(a)) => CliCommand::Check { schema: a.schema },
         Some(Cmd::Version) => CliCommand::PrintVersion,
     })
 }

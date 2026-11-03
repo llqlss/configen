@@ -1,11 +1,13 @@
-//! 只读的 `keys` / `dump` 子命令.
+//! 只读的 `keys` / `dump` / `check` 子命令.
 //!
-//! 两者都**不写盘、不触发 action**:它们只是把 GUI 打开时那份「schema 默认值 +
-//! output 文件回填」的合并状态拿出来看.复用 [`AppState::from_schema_with_overrides`]
+//! 三者都**不写盘、不触发 action**:`keys` / `dump` 把 GUI 打开时那份「schema 默认值 +
+//! output 文件回填」的合并状态拿出来看,复用 [`AppState::from_schema_with_overrides`]
 //! 而不是另写一套合并逻辑,否则同一份配置在 GUI 和 CLI 里会出现两种值.
 //!
 //! `keys` 输出 TSV(`key<TAB>类型<TAB>默认值`),给脚本 / agent 发现字段用;
-//! `dump` 输出完整配置,格式跟随 `schema.output.format`,没有 output 段时用 JSON.
+//! `dump` 输出完整配置,格式跟随 `schema.output.format`,没有 output 段时用 JSON;
+//! `check` 反过来看**配置文件本身** —— GUI 读盘时认不得的键和类型对不上的值都是
+//! 静默丢掉,用户不会知道自己写的那行没生效.
 
 use std::path::Path;
 
@@ -196,6 +198,103 @@ pub fn run_dump(path: &Path, format: Option<crate::schema::OutputFormat>) -> i32
         Err(e) => {
             crate::cli::write_stderr(&format!("{e}\n"));
             1
+        }
+    }
+}
+
+/// `configen check <schema>` 的正文:配置文件里那些**不会生效**的东西.
+///
+/// 只报两类,都是 GUI 读盘时静默丢掉的:
+/// - 类型对不上的值(`read_output` 拿 `value_matches_item_type` 过滤,不匹配就不用);
+/// - schema 里没有的键(压根没人去看).
+///
+/// 走树而不是平铺比对,是为了照顾 `key_value`:它的值本身是个对象,里面的键名由用户
+/// 随便起 —— 一条路径只要**整体**是 schema 里的字段,就不再往下看它的子键.
+pub fn check_body(schema: &ConfigSchema) -> Result<Vec<String>, String> {
+    let Some(cfg) = schema.output.as_ref() else {
+        return Err("schema 没有 output 段,没有可检查的配置文件".to_string());
+    };
+    let path = crate::schema::expand_tilde(&cfg.path);
+    let raw =
+        std::fs::read_to_string(&path).map_err(|e| format!("无法读取 {}:{e}", path.display()))?;
+    let parsed = match cfg.format {
+        crate::schema::OutputFormat::Json => serde_json::from_str::<serde_json::Value>(&raw)
+            .map_err(|e| format!("解析 {} 失败:{e}", path.display()))?,
+        crate::schema::OutputFormat::Toml => {
+            let value: toml::Value =
+                toml::from_str(&raw).map_err(|e| format!("解析 {} 失败:{e}", path.display()))?;
+            crate::io::toml_value_to_json(&value)
+                .ok_or_else(|| format!("{} 里有无法转换的值", path.display()))?
+        }
+    };
+    let serde_json::Value::Object(map) = parsed else {
+        return Err(format!("{} 顶层必须是对象", path.display()));
+    };
+
+    let items = schema.all_items();
+    let by_key: std::collections::HashMap<&str, &crate::schema::ConfigItem> =
+        items.iter().map(|i| (i.key.as_str(), *i)).collect();
+    let mut problems = Vec::new();
+    for (key, value) in &map {
+        walk_value(key, value, &by_key, &mut problems);
+    }
+    Ok(problems)
+}
+
+/// 递归比对一条路径.见 [`check_body`]:整体命中字段就不再往下看子键.
+fn walk_value(
+    path: &str,
+    value: &serde_json::Value,
+    items: &std::collections::HashMap<&str, &crate::schema::ConfigItem>,
+    problems: &mut Vec<String>,
+) {
+    if let Some(item) = items.get(path) {
+        if !crate::schema::value_matches_item_type(value, item) {
+            problems.push(format!(
+                "「{path}」的值对不上字段类型 {},读盘时会被忽略",
+                crate::cli::type_name(item.r#type)
+            ));
+        }
+        return;
+    }
+    match value {
+        serde_json::Value::Object(map) if !map.is_empty() => {
+            for (k, v) in map {
+                walk_value(&format!("{path}.{k}"), v, items, problems);
+            }
+        }
+        _ => problems.push(format!("「{path}」不在 schema 里,这行不会生效")),
+    }
+}
+
+/// `configen check <schema>`:报告配置文件里不会生效的键 / 值.
+///
+/// 退出码:0 没有发现问题 / 1 有 / 2 读不到 schema 或配置文件、schema 非法.
+pub fn run_check(path: &Path) -> i32 {
+    let schema = match load_schema(path) {
+        Ok(schema) => schema,
+        Err(e) => {
+            crate::cli::write_stderr(&format!("{e}\n"));
+            return 2;
+        }
+    };
+    match check_body(&schema) {
+        Ok(problems) if problems.is_empty() => {
+            crate::cli::write_stdout(&format!("OK  {}\n", path.display()));
+            0
+        }
+        Ok(problems) => {
+            let mut body = String::new();
+            for p in &problems {
+                body.push_str(&format!("{p}\n"));
+            }
+            body.push_str(&format!("{} 项不会生效\n", problems.len()));
+            crate::cli::write_stdout(&body);
+            1
+        }
+        Err(e) => {
+            crate::cli::write_stderr(&format!("{e}\n"));
+            2
         }
     }
 }
