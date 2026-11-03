@@ -229,6 +229,31 @@ Cargo.toml [package].version   ──► cargo 内嵌 --version 输出 + rustc �
 
 `check-version-sync` 保证 `VERSION` 与 `Cargo.toml` 完全一致;`Makefile` 与 `Info.plist` / `.dmg` 文件名均从 `VERSION` 自动派生,无需手动同步.
 
+### 打包产物验收清单
+
+`make app-universal` 之后**看退出码再验产物**。2026-11-04 实测过一次:`recipe` 收尾的
+`@echo "✓ $(UNIVERSAL_DMG)` 少一个右引号,`/bin/sh` 报 `unexpected EOF`,**产物全都建出来了**
+但 make 以 `Error 2` 结束 —— 脚本里 `make app-universal || exit` 会把一次成功的打包判成失败.
+
+```bash
+make app-universal                       # 退出码必须是 0
+
+lipo -info target/Configen-universal      # 必须同时含 x86_64 与 arm64
+/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" \
+  target/universal/bundle/osx/Configen.app/Contents/Info.plist   # 必须等于 VERSION
+codesign -dv --verbose=2 target/universal/bundle/osx/Configen.app 2>&1 | grep Signature
+                                          # 必须是 Signature=adhoc
+target/universal/bundle/osx/Configen.app/Contents/MacOS/Configen --version
+                                          # 必须打出同一版本号(产物不是空壳)
+
+hdiutil attach -nobrowse -readonly target/universal/bundle/dmg/Configen_V<VERSION>_universal.dmg
+ls /Volumes/Configen                      # 必须有 Configen.app 与 Applications 软链
+hdiutil detach /Volumes/Configen
+```
+
+挂载这一步验的是用户真正拿到手的那一层:`.dmg` 是 Finder 布局 + HFS 镜像,`create-dmg`
+出过事的情况下前面几项都还是绿的.整个过程不打开窗口,不打扰正在用机的人.
+
 ## 修改 Schema 模型
 
 增加或调整 schema 字段时,同步检查:
