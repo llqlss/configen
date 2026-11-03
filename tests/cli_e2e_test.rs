@@ -107,6 +107,28 @@ fn validate_missing_file_exits_two() {
 }
 
 #[test]
+fn validate_strict_fails_on_warnings_only() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("s.json");
+    // `hide_open_button` 已废弃:只出 warning,不出 error.
+    std::fs::write(
+        &path,
+        r#"{"configs":[{"key":"a","label":"A","type":"boolean","default":true}],
+            "ui":{"hide_open_button":true}}"#,
+    )
+    .unwrap();
+    let lenient = configen().arg("validate").arg(&path).output().unwrap();
+    assert_eq!(lenient.status.code(), Some(0), "默认警告不拦");
+    let strict = configen()
+        .args(["validate", "--strict"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert_eq!(strict.status.code(), Some(1), "--strict 下警告算失败");
+    assert!(String::from_utf8_lossy(&strict.stdout).is_empty(), "不该再报 OK");
+}
+
+#[test]
 fn validate_multiple_files_takes_the_worst_exit_code() {
     let dir = tempdir().unwrap();
     let good = dir.path().join("good.json");

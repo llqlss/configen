@@ -196,6 +196,7 @@ fn validate_carries_its_own_paths() {
         CliCommand::Validate {
             paths: vec!["s.json".into()],
             json: false,
+            strict: false,
         }
     );
 }
@@ -207,6 +208,7 @@ fn validate_supports_multiple_paths() {
         CliCommand::Validate {
             paths: vec!["a.json".into(), "b.toml".into()],
             json: false,
+            strict: false,
         }
     );
 }
@@ -218,11 +220,32 @@ fn validate_json_flag() {
         CliCommand::Validate {
             paths: vec!["s.json".into()],
             json: true,
+            strict: false,
         }
     );
     // 根命令不接受 `--json`:它是命令自己的选项.
     let err = parse_args(&args(&["--json"])).unwrap_err();
     assert!(err.contains("--json"), "{err}");
+}
+
+#[test]
+fn validate_strict_turns_warnings_into_failure() {
+    assert_eq!(
+        parse_args(&args(&["validate", "s.json", "--strict"])).unwrap(),
+        CliCommand::Validate {
+            paths: vec!["s.json".into()],
+            json: false,
+            strict: true,
+        }
+    );
+    // 只有警告:不带 --strict 是 ok,带了就不是.
+    let warn_only = configen::cli::LintReport {
+        errors: Vec::new(),
+        warnings: vec!["废弃字段".into()],
+    };
+    let path = std::path::Path::new("/tmp/s.json");
+    assert_eq!(configen::cli::validate_payload(path, &warn_only, false)["ok"], true);
+    assert_eq!(configen::cli::validate_payload(path, &warn_only, true)["ok"], false);
 }
 
 #[test]
@@ -290,7 +313,7 @@ fn validate_json_payload_shape() {
     use configen::cli::{LintReport, validate_payload};
     use std::path::Path;
 
-    let clean = validate_payload(Path::new("/tmp/s.json"), &LintReport::default());
+    let clean = validate_payload(Path::new("/tmp/s.json"), &LintReport::default(), false);
     assert_eq!(clean["path"], "/tmp/s.json");
     assert_eq!(clean["ok"], true);
     assert_eq!(clean["errors"].as_array().unwrap().len(), 0);
@@ -302,6 +325,7 @@ fn validate_json_payload_shape() {
             errors: vec!["坏字段".into()],
             warnings: vec!["废弃字段".into()],
         },
+        false,
     );
     assert_eq!(
         bad["ok"], false,

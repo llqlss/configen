@@ -15,7 +15,9 @@ fn main() -> eframe::Result<()> {
             configen::cli::write_stdout(&text);
             return Ok(());
         }
-        Ok(CliCommand::Validate { paths, json }) => std::process::exit(run_validate(&paths, json)),
+        Ok(CliCommand::Validate { paths, json, strict }) => {
+            std::process::exit(run_validate(&paths, json, strict))
+        }
         Ok(CliCommand::Completion { shell }) => {
             // 先生成到内存再写:让补全也走 `write_stdout`,与其他 stdout 出口同一条
             // EPIPE 防御(输出变大时不会再踩 `print!` 的 panic).

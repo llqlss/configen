@@ -61,6 +61,7 @@ pub enum CliCommand {
     Validate {
         paths: Vec<PathBuf>,
         json: bool,
+        strict: bool,
     },
     Completion {
         shell: clap_complete::Shell,
@@ -85,7 +86,7 @@ pub enum CliCommand {
     about = "JSON schema 驱动的配置编辑器.",
     disable_version_flag = true,
     override_usage = "configen [OPTIONS] [COMMAND]\n       configen [OPTIONS]          无 COMMAND 时打开编辑器(等同 edit)",
-    after_help = "环境变量:\n  CONFIGEN_SCHEMA / CONFIGEN_MANIFEST  指定 schema / manifest 路径(查找顺序第 1 级)\n  CONFIGEN_QUIET=1                     抑制启动期日志(等价 -q)\n\nschema / manifest 按 4 级查找:\n  $CONFIGEN_* → 当前目录 → 可执行文件同目录 → ~/configen/\n\n显式 schema 参数 / --output 强制 legacy 单 schema 模式(忽略 manifest).\n\n退出码:\n  validate: 0 全部通过 / 1 有错误 / 2 有文件读不到\n  form:     0 成功 / 1 取消 / 2 启动或参数错误 / 3 已输出但 save action 失败\n  keys:     0 成功 / 2 读不到或 schema 非法\n  dump:     0 成功 / 1 渲染失败 / 2 读不到或 schema 非法"
+    after_help = "环境变量:\n  CONFIGEN_SCHEMA / CONFIGEN_MANIFEST  指定 schema / manifest 路径(查找顺序第 1 级)\n  CONFIGEN_QUIET=1                     抑制启动期日志(等价 -q)\n\nschema / manifest 按 4 级查找:\n  $CONFIGEN_* → 当前目录 → 可执行文件同目录 → ~/configen/\n\n显式 schema 参数 / --output 强制 legacy 单 schema 模式(忽略 manifest).\n\n退出码:\n  validate: 0 全部通过 / 1 有错误(或 --strict 下有警告) / 2 有文件读不到\n  form:     0 成功 / 1 取消 / 2 启动或参数错误 / 3 已输出但 save action 失败\n  keys:     0 成功 / 2 读不到或 schema 非法\n  dump:     0 成功 / 1 渲染失败 / 2 读不到或 schema 非法"
 )]
 struct Cli {
     /// 显示版本号
@@ -164,6 +165,9 @@ struct ValidateArgs {
     /// 结果以一行 JSON 写到 stdout
     #[arg(long)]
     json: bool,
+    /// 有警告也算失败(warning 默认只打印,不影响退出码)
+    #[arg(long)]
+    strict: bool,
 }
 
 #[derive(Args, Debug)]
@@ -277,6 +281,7 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
         Some(Cmd::Validate(a)) => CliCommand::Validate {
             paths: a.paths,
             json: a.json,
+            strict: a.strict,
         },
         Some(Cmd::Completion(a)) => CliCommand::Completion { shell: a.shell },
         Some(Cmd::Keys(a)) => CliCommand::Keys {
@@ -2160,10 +2165,10 @@ fn show_when_target_warnings(lang: Lang, schema: &crate::schema::ConfigSchema) -
 /// `--json` 写成 stdout 的那一行.字段名是给脚本 / pre-commit 读的**契约**,
 /// 改名就是破坏兼容 —— 所以单独抽出来,由测试钉住.
 #[doc(hidden)]
-pub fn validate_payload(path: &Path, report: &LintReport) -> serde_json::Value {
+pub fn validate_payload(path: &Path, report: &LintReport, strict: bool) -> serde_json::Value {
     serde_json::json!({
         "path": path.display().to_string(),
-        "ok": report.errors.is_empty(),
+        "ok": report.errors.is_empty() && !(strict && !report.warnings.is_empty()),
         "errors": report.errors,
         "warnings": report.warnings,
     })
@@ -2223,7 +2228,7 @@ pub fn write_stdout(body: &str) {
 /// `json = true` 时单文件走 **stdout 的一行 JSON**(保持旧的
 /// `{"path":…,"ok":…,"errors":[…],"warnings":[…]}` 契约);多文件走同样对象组成的
 /// JSON 数组.人类读的那版照旧走 stderr.
-pub fn run_validate(paths: &[PathBuf], json: bool) -> i32 {
+pub fn run_validate(paths: &[PathBuf], json: bool, strict: bool) -> i32 {
     let mut worst = 0;
     let mut payloads = Vec::with_capacity(paths.len());
     for raw_path in paths {
@@ -2253,18 +2258,25 @@ pub fn run_validate(paths: &[PathBuf], json: bool) -> i32 {
         // `lint_file` 的另一个调用点,传的是当前语言).脚本用户读的是 `--json`,
         // 那份输出本就无语言问题.
         let report = lint_file(&raw, &path, Lang::Zh);
-        let ok = report.errors.is_empty();
+        let ok = report.errors.is_empty() && !(strict && !report.warnings.is_empty());
         if !ok && worst < 1 {
             worst = 1;
         }
         if json {
-            payloads.push(validate_payload(&path, &report));
+            payloads.push(validate_payload(&path, &report, strict));
         } else {
             for w in &report.warnings {
                 eprintln!("warning: {w}");
             }
             if ok {
                 write_stdout(&format!("OK  {}\n", path.display()));
+            } else if report.errors.is_empty() {
+                // --strict 才可能走到这里:没有 error,但警告按失败算.
+                eprintln!(
+                    "{} 校验失败:{} 项警告(--strict)",
+                    path.display(),
+                    report.warnings.len()
+                );
             } else {
                 for e in &report.errors {
                     eprintln!("error: {e}");
