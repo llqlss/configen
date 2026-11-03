@@ -334,3 +334,30 @@ fn dump_rejects_manifest_with_exit_two() {
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
 }
+
+/// `configen keys big.json | head` 是正常用法:读端提前关闭后,进程不能 panic.
+#[test]
+fn closed_stdout_pipe_does_not_panic() {
+    use std::io::Read;
+    use std::process::Stdio;
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("s.json");
+    let items: Vec<String> = (0..20000)
+        .map(|i| format!(r#"{{"key":"k{i}","label":"L","type":"string","default":"v"}}"#))
+        .collect();
+    std::fs::write(&path, format!(r#"{{"configs":[{}]}}"#, items.join(","))).unwrap();
+
+    let mut child = configen()
+        .arg("keys")
+        .arg(&path)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let mut buf = [0u8; 64];
+    let _ = stdout.read(&mut buf);
+    drop(stdout);
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(0), "EPIPE 不该让进程以非 0 退出");
+}

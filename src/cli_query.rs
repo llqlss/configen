@@ -101,7 +101,7 @@ pub fn run_keys(path: &Path, json: bool) -> i32 {
             return 2;
         }
     };
-    print!("{}", keys_body(&schema, json));
+    crate::cli::write_stdout(&keys_body(&schema, json));
     0
 }
 
@@ -118,7 +118,7 @@ pub fn run_dump(path: &Path, format: Option<crate::schema::OutputFormat>) -> i32
     };
     match dump_body(&schema, format) {
         Ok(body) => {
-            print!("{body}");
+            crate::cli::write_stdout(&body);
             0
         }
         Err(e) => {
