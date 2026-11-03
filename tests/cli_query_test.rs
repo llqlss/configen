@@ -58,8 +58,8 @@ fn keys_json_is_an_array_of_objects() {
     assert_eq!(
         rows,
         serde_json::json!([
-            {"key":"name","label":"N","type":"string","default":"abc","options":null,"group":null,"group_label":null},
-            {"key":"age","label":"A","type":"integer","default":1,"options":null,"group":null,"group_label":null}
+            {"key":"name","label":"N","type":"string","default":"abc","options":null,"description":null,"group":null,"group_label":null},
+            {"key":"age","label":"A","type":"integer","default":1,"options":null,"description":null,"group":null,"group_label":null}
         ])
     );
 }
@@ -412,4 +412,15 @@ fn dump_output_always_passes_check() {
         checked += 1;
     }
     assert!(checked >= 6, "只检查到 {checked} 个示例");
+}
+
+/// 陌生 schema 光靠 key 名和类型看不懂,`description` 是字段自带的说明.
+#[test]
+fn keys_json_exposes_description() {
+    let s = schema(
+        r#"{"configs":[{"key":"port","label":"P","type":"integer","default":1,
+            "description":"监听端口"}]}"#,
+    );
+    let rows: serde_json::Value = serde_json::from_str(&keys_body(&s, true)).unwrap();
+    assert_eq!(rows[0]["description"], "监听端口");
 }

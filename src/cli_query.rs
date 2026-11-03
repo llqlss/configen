@@ -137,6 +137,9 @@ pub fn keys_body(schema: &ConfigSchema, json: bool) -> String {
                     // 合法候选值:脚本要生成一份合规配置,光有 key 和默认值不够.
                     // 只有 string_enum / multi_enum / combo 会带,其余落 null.
                     "options": item.options,
+                    // 字段下方的辅助说明.agent / 脚本要理解一个陌生 schema 时,
+                    // 只靠 key 名和类型经常不够.
+                    "description": item.description,
                     // 分组信息成对给:key 用于归属判断,label 用于渲染分节标题.
                     "group": groups.get(item.key.as_str()).map(|(key, _)| *key),
                     "group_label": groups
