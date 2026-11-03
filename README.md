@@ -138,8 +138,8 @@ configen version              # 打印版本号
 | `version` | 打印版本号(等价于 `-v` / `--version`) |
 
 `keys` / `dump` 都是**只读**的:不写盘、不触发 action。`keys` 默认 TSV,`--json`
-输出 `[{"key","label","type","default","options","group","group_label"}]`(`options` 是
-枚举候选值,`group` / `group_label` 是分组 id 与显示名,没有的字段一律为 `null`)。`dump` 的格式默认跟随 schema 的 `output.format`,
+输出 `[{"key","label","type","default","options","description","group","group_label"}]`
+(`options` 是枚举候选值,`group` / `group_label` 是分组 id 与显示名,没有的字段一律为 `null`)。`dump` 的格式默认跟随 schema 的 `output.format`,
 没有 `output` 段时用 JSON;`--format json` / `--format toml` 可以覆盖它(例如 output
 是 TOML,但想直接喂给 `jq`)。schema 非法或文件读不到时退出码 `2`;传的是 manifest
 时会报错并**列出它声明的每个 schema 的路径**,换那条路径再跑即可。
