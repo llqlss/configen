@@ -78,6 +78,40 @@ fn dump_format_flag_beats_schema_output_format() {
     );
 }
 
+/// 分组里的字段也要出现 —— `all_items()` 的红线是「顶层 + groups[].items 两层都覆盖」,
+/// keys 一旦改成只遍历 `schema.configs`,分组字段会静默消失.
+#[test]
+fn keys_includes_group_items() {
+    let s = schema(
+        r#"{"configs":[{"key":"y","label":"Y","type":"boolean","default":false}],
+            "groups":[{"key":"g","label":"G","items":[
+                {"key":"x","label":"X","type":"boolean","default":true}
+            ]}]}"#,
+    );
+    assert_eq!(keys_body(&s, false), "y\tboolean\tfalse\nx\tboolean\ttrue\n");
+}
+
+/// `string_enum` + `option_values` 的默认值要显示**映射后的值**,不是 label.
+#[test]
+fn keys_uses_mapped_default_for_string_enum() {
+    let s = schema(
+        r#"{"configs":[{"key":"level","label":"L","type":"string_enum","default":"info",
+            "options":["info","warn"],"option_values":{"info":1,"warn":2}}]}"#,
+    );
+    assert_eq!(keys_body(&s, false), "level\tstring_enum\t1\n");
+}
+
+/// `dump` 的 TOML 分支也要能走通(此前只测了 JSON).
+#[test]
+fn dump_renders_toml_when_output_format_is_toml() {
+    use configen::schema::OutputFormat;
+    let s = schema(
+        r#"{"configs":[{"key":"flag","label":"F","type":"boolean","default":true}],
+            "output":{"path":"out.toml","format":"toml"}}"#,
+    );
+    assert_eq!(dump_body(&s, Some(OutputFormat::Toml)).unwrap(), "flag = true\n");
+}
+
 #[test]
 fn run_rejects_manifest_and_missing_file() {
     let dir = tempfile::tempdir().unwrap();
