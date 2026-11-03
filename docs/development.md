@@ -74,6 +74,10 @@ cargo run
 
 `make dev` 顺序执行 fmt / lint 和 test(clippy 已含 `cargo check`,不重复跑).`make help` 可查看构建与打包目标.
 
+改公开 API 或发版前跑一次 `make check-rustdoc`:它用 `-D warnings` 生成文档,能抓住
+intra-doc 断链和 doc 注释里未转义的 `<tag>`.不并入 `make ci` —— 要重编一遍文档,
+日常改代码时没必要.
+
 ### 让 agent 驱动运行中的 app(`make dev-inspect`)
 
 `make dev-inspect` 用 egui 0.36 自带的 inspection 协议打开 app:app 在 `127.0.0.1:5719`

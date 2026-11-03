@@ -70,7 +70,7 @@ BUNDLE_BUILD       := $(shell date -u +%Y%m%d.%H%M%S)
         run-arm64 run-x86_64 run-universal \
         repack-arm64 repack-x86_64 repack-universal \
         clean-arm64 clean-x86_64 clean-all \
-        check-version-sync \
+        check-version-sync check-rustdoc \
         test lint fmt fmt-check check ci dev quiet dev-inspect doctor
 
 help: ## 列出所有目标
@@ -447,6 +447,14 @@ check-version-sync: ## VERSION 文件与 Cargo.toml [package].version 一致性�
 	    exit 1; \
 	  fi; \
 	  echo "✓ VERSION ($$V) == Cargo.toml ($$CV)"
+
+# rustdoc 检查:断链 + doc 注释里未转义的 HTML 标签.
+#
+# 独立目标,**不并入 `make ci`**:它要重编一遍文档(半分钟级),而日常改代码时
+# 这类问题一次 `cargo doc` 就能看完.发版前 / 改公开 API 时跑一次即可.
+check-rustdoc: ## rustdoc 断链与 HTML 标签检查(不并入 ci)
+	@RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -q
+	@echo "✓ rustdoc 无警告"
 
 # 文档占位符 {{VERSION}} 处理 (2026-08-31 工作流反转).
 #
