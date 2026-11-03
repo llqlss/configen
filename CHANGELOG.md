@@ -3,6 +3,14 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **日志读路径也会把「锁忙」误判为「未开启」** —— `is_enabled` / `log_file_path`
+  此前同样只做 `try_lock`,后台线程持锁时 `report_active_sink` 会整行不写.现在读、
+  写共用 `lock_sink_when_busy`(`try_lock` 快路径 + 慢路径阻塞,中毒锁取回内部值).
+
 ## [0.33.3] - 2026-11-03
 
 ### Fixed

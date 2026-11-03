@@ -560,17 +560,30 @@ fn open_log_file(path: &Path) -> Option<File> {
 }
 
 pub fn is_enabled() -> bool {
-    lock_sink()
-        .try_lock()
-        .ok()
-        .map(|g| g.is_some())
-        .unwrap_or(false)
+    lock_sink_when_busy().is_some()
 }
 
 /// 实际打开的日志文件路径(未开启时为 `None`)。
 pub fn log_file_path() -> Option<PathBuf> {
-    let g = lock_sink().try_lock().ok()?;
-    g.as_ref().map(|o| o.path.clone())
+    lock_sink_when_busy().as_ref().map(|o| o.path.clone())
+}
+
+/// 取日志锁:`try_lock` 快路径,抢不到再阻塞。
+///
+/// 读(`is_enabled` / `log_file_path`)与写(`write_line`)共用这一条:此前读路径也
+/// 是"抢不到就当未开启",于是后台线程持锁时 `report_active_sink` 会误判并整行不写。
+///
+/// **持有者不得再调用日志函数**(`Mutex` 不可重入)。目前锁内只有字段赋值 /
+/// `write_all` / 轮换时的 fs 操作,没有嵌套调用。
+fn lock_sink_when_busy() -> std::sync::MutexGuard<'static, Option<OpenLog>> {
+    match lock_sink().try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::WouldBlock) => match lock_sink().lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        },
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+    }
 }
 
 /// 把一行写进 sink。未开启 / 写失败一律静默返回。
@@ -584,15 +597,7 @@ pub fn log_file_path() -> Option<PathBuf> {
 /// 一次 `write_all` / 轮换时的 rename,没有任何嵌套加锁 —— 改动这几处时保持这条。
 /// 锁中毒时取回内部值继续写:一行日志不值得让整个进程的日志通道永久变哑。
 pub fn write_line(args: std::fmt::Arguments<'_>) {
-    let guard = match lock_sink().try_lock() {
-        Ok(g) => g,
-        Err(std::sync::TryLockError::WouldBlock) => match lock_sink().lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        },
-        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
-    };
-    let mut guard = guard;
+    let mut guard = lock_sink_when_busy();
     let Some(open) = guard.as_mut() else {
         return;
     };
