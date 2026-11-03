@@ -387,6 +387,28 @@ fn dump_rejects_manifest_with_exit_two() {
     assert!(out.stdout.is_empty());
 }
 
+/// 报错要顺手指路:用户拿 manifest 来跑 keys/dump,下一步一定是去找里面某个
+/// schema 的路径.只丢一句「不是 schema」等于把人晾在原地.
+#[test]
+fn manifest_error_lists_the_declared_schemas() {
+    let dir = tempdir().unwrap();
+    let manifest = dir.path().join("m.json");
+    std::fs::write(
+        &manifest,
+        r#"{"version":1,"schemas":[
+            {"id":"main","name":"Main","path":"schema.main.json"},
+            {"id":"dev","name":"Dev","path":"schema.dev.json"}
+        ]}"#,
+    )
+    .unwrap();
+    let out = configen().arg("keys").arg(&manifest).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    for needle in ["main", "dev", "schema.main.json", "schema.dev.json"] {
+        assert!(stderr.contains(needle), "stderr 缺 {needle}:{stderr}");
+    }
+}
+
 /// `configen keys big.json | head` 是正常用法:读端提前关闭后,进程不能 panic.
 #[test]
 fn closed_stdout_pipe_does_not_panic() {

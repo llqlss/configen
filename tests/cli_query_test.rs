@@ -144,6 +144,27 @@ fn keys_includes_group_items() {
     assert_eq!(rows[1]["group"], "g", "{rows}");
 }
 
+/// 同一个 key 既在顶层写了 `group`,又在 `groups[].items` 里声明 —— `all_items()`
+/// 只吐一次,`keys` 也必须只吐一行(输出重复会被脚本当两个字段).
+#[test]
+fn keys_dedupes_items_declared_in_both_places() {
+    let s = schema(
+        r#"{"configs":[
+            {"key":"x","label":"X","type":"boolean","default":true,"group":"g"},
+            {"key":"y","label":"Y","type":"boolean","default":false}
+        ],"groups":[{"key":"g","label":"G","items":[
+            {"key":"x","label":"X","type":"boolean","default":true}
+        ]}]}"#,
+    );
+    assert_eq!(
+        keys_body(&s, false),
+        "y\tboolean\tfalse\nx\tboolean\ttrue\n"
+    );
+    let rows: serde_json::Value = serde_json::from_str(&keys_body(&s, true)).unwrap();
+    assert_eq!(rows.as_array().unwrap().len(), 2, "不能重复:{rows}");
+    assert_eq!(rows[1]["group"], "g");
+}
+
 /// `string_enum` + `option_values` 的默认值要显示**映射后的值**,不是 label.
 #[test]
 fn keys_uses_mapped_default_for_string_enum() {
