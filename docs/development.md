@@ -85,6 +85,7 @@ cargo run
 ```bash
 cargo install egui_mcp --locked   # 一次性,装出 egui-mcp
 make dev-inspect                  # 起 app(等价于 EGUI_INSPECTION=1 + eframe/inspection)
+make dev-inspect ARGS="form examples/basic.json"   # ARGS 原样透传给 configen
 ```
 
 两条红线:

@@ -357,8 +357,8 @@ quiet: check-version-sync ## CONFIGEN_QUIET=1 跑一遍(验证 log 抑制, 走 $
 # 顺带的红线:握手只有 magic + 版本号,**没有鉴权**。默认绑 127.0.0.1 是安全的,
 # **别为了远程调试改成 0.0.0.0**(那等于把输入注入开给整个网络)。
 # =============================================================================
-dev-inspect: check-version-sync ## 带 inspection 通道启动(供 agent 驱动;仅本机, 不进打包产物)
-	@EGUI_INSPECTION=1 cargo run --features eframe/inspection
+dev-inspect: check-version-sync ## 带 inspection 通道启动(供 agent 驱动;仅本机, 不进打包产物;ARGS 透传给 configen)
+	@EGUI_INSPECTION=1 cargo run --features eframe/inspection -- $(ARGS)
 
 # =============================================================================
 # doctor —— 环境体检
