@@ -44,11 +44,32 @@ fn merged_state(schema: &ConfigSchema) -> AppState {
     }
 }
 
+/// 配置项 key → 所属分组 key.
+///
+/// 与 `all_items()` 的去重方向一致:同一个 key 在顶层 `group = Some(_)` 与
+/// `groups[].items` 两处声明时指向同一个分组,谁后写都一样.顶层无分组的项不进表,
+/// 输出时落到 `null`.
+fn group_map(schema: &ConfigSchema) -> std::collections::HashMap<&str, &str> {
+    let mut map = std::collections::HashMap::new();
+    for g in schema.groups.iter().flatten() {
+        for item in &g.items {
+            map.insert(item.key.as_str(), g.key.as_str());
+        }
+    }
+    for item in &schema.configs {
+        if let Some(g) = item.group.as_deref() {
+            map.insert(item.key.as_str(), g);
+        }
+    }
+    map
+}
+
 /// `keys` 的正文.抽成纯函数是为了让测试直接断言输出,不必捕获取进程 stdout.
 ///
 /// 默认 TSV(脚本可直接 `cut`),`--json` 给需要一次性解析整表的调用方.
 pub fn keys_body(schema: &ConfigSchema, json: bool) -> String {
     if json {
+        let groups = group_map(schema);
         let rows: Vec<serde_json::Value> = schema
             .all_items()
             .iter()
@@ -58,6 +79,7 @@ pub fn keys_body(schema: &ConfigSchema, json: bool) -> String {
                     "label": item.label.as_str(),
                     "type": crate::cli::type_name(item.r#type),
                     "default": item.effective_default_value(),
+                    "group": groups.get(item.key.as_str()).copied(),
                 })
             })
             .collect();
