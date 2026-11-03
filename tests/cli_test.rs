@@ -359,6 +359,14 @@ fn check_is_parsed_and_rejects_quiet() {
         parse_args(&args(&["check", "s.json"])).unwrap(),
         CliCommand::Check {
             schema: "s.json".into(),
+            json: false,
+        }
+    );
+    assert_eq!(
+        parse_args(&args(&["check", "s.json", "--json"])).unwrap(),
+        CliCommand::Check {
+            schema: "s.json".into(),
+            json: true,
         }
     );
     assert!(parse_args(&args(&["check"])).is_err(), "schema 参数必填");

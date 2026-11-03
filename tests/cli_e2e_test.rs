@@ -482,3 +482,47 @@ fn check_reports_problems_with_exit_codes() {
     let missing = configen().arg("check").arg(&schema).output().unwrap();
     assert_eq!(missing.status.code(), Some(2));
 }
+
+/// `check --json`:形状与 `validate --json` 对齐,CI 不必解析中文行.
+#[test]
+fn check_json_reports_problems_and_errors() {
+    let dir = tempdir().unwrap();
+    let out = dir.path().join("out.json");
+    let schema = dir.path().join("s.json");
+    std::fs::write(
+        &schema,
+        format!(
+            r#"{{"configs":[{{"key":"name","label":"N","type":"string","default":"abc"}}],
+                "output":{{"path":"{}"}}}}"#,
+            out.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(&out, r#"{"nmae":"x"}"#).unwrap();
+
+    let bad = configen()
+        .args(["check", "--json"])
+        .arg(&schema)
+        .output()
+        .unwrap();
+    assert_eq!(bad.status.code(), Some(1));
+    let payload: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&bad.stdout).trim()).unwrap();
+    assert_eq!(payload["ok"], false);
+    assert_eq!(payload["error"], serde_json::Value::Null);
+    assert_eq!(payload["problems"].as_array().unwrap().len(), 1);
+
+    // 检查本身跑不起来(配置文件不存在):仍是 JSON,退出码 2.
+    std::fs::remove_file(&out).unwrap();
+    let missing = configen()
+        .args(["check", "--json"])
+        .arg(&schema)
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(2));
+    let payload: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&missing.stdout).trim()).unwrap();
+    assert_eq!(payload["ok"], false);
+    assert!(payload["error"].as_str().unwrap().contains("读取"));
+    assert_eq!(payload["problems"].as_array().unwrap().len(), 0);
+}
