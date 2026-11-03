@@ -3,6 +3,15 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [0.37.0] - 2026-11-04
+
+### Added
+
+- **`validate` 多文件时末尾输出一行总账** —— `共 4 个文件:2 通过 / 1 失败 / 1 读不到`.
+  逐文件的 `OK` / `error:` 行读到最后看不出整体结论,文件一多就得自己数.
+  只在**不带 `--json`** 且文件数 > 1 时输出,`--json` 的数组契约与退出码都不变;
+  零计数的分段(`0 失败`)不写,免得噪声.
+
 ## [0.36.1] - 2026-11-04
 
 ### Fixed
