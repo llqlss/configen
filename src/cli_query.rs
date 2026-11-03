@@ -166,7 +166,7 @@ pub fn run_keys(path: &Path, json: bool) -> i32 {
     let schema = match load_schema(path) {
         Ok(schema) => schema,
         Err(e) => {
-            eprintln!("{e}");
+            crate::cli::write_stderr(&format!("{e}\n"));
             return 2;
         }
     };
@@ -181,20 +181,20 @@ pub fn run_dump(path: &Path, format: Option<crate::schema::OutputFormat>) -> i32
     let schema = match load_schema(path) {
         Ok(schema) => schema,
         Err(e) => {
-            eprintln!("{e}");
+            crate::cli::write_stderr(&format!("{e}\n"));
             return 2;
         }
     };
     match render_dump(&schema, format) {
         Ok((body, warning)) => {
             if let Some(w) = warning {
-                eprintln!("warning: {w}");
+                crate::cli::write_stderr(&format!("warning: {w}\n"));
             }
             crate::cli::write_stdout(&body);
             0
         }
         Err(e) => {
-            eprintln!("{e}");
+            crate::cli::write_stderr(&format!("{e}\n"));
             1
         }
     }

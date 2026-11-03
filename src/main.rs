@@ -35,7 +35,7 @@ fn main() -> eframe::Result<()> {
             std::process::exit(configen::cli_query::run_dump(&schema, format))
         }
         Err(e) => {
-            eprintln!("{e}");
+            configen::cli::write_stderr(&format!("{e}\n"));
             std::process::exit(2);
         }
     };
@@ -55,7 +55,7 @@ fn main() -> eframe::Result<()> {
         if let Some(p) = path
             && !p.is_file()
         {
-            eprintln!("{what} 文件不存在: {}", p.display());
+            configen::cli::write_stderr(&format!("{what} 文件不存在: {}\n", p.display()));
             std::process::exit(2);
         }
     }
@@ -67,17 +67,23 @@ fn main() -> eframe::Result<()> {
             Ok(raw) => {
                 let report = configen::cli::lint_file(&raw, path, configen::i18n::Lang::Zh);
                 if !report.errors.is_empty() {
+                    let mut diag = String::new();
                     for e in &report.errors {
-                        eprintln!("error: {e}");
+                        diag.push_str(&format!("error: {e}\n"));
                     }
+                    configen::cli::write_stderr(&diag);
                     std::process::exit(2);
                 }
-                for w in &report.warnings {
-                    eprintln!("warning: {w}");
+                if !report.warnings.is_empty() {
+                    let mut diag = String::new();
+                    for w in &report.warnings {
+                        diag.push_str(&format!("warning: {w}\n"));
+                    }
+                    configen::cli::write_stderr(&diag);
                 }
             }
             Err(e) => {
-                eprintln!("无法读取 {}:{e}", path.display());
+                configen::cli::write_stderr(&format!("无法读取 {}:{e}\n", path.display()));
                 std::process::exit(2);
             }
         }
@@ -156,7 +162,7 @@ fn main() -> eframe::Result<()> {
                 std::process::exit(code);
             }
             Err(e) => {
-                eprintln!("{e}");
+                configen::cli::write_stderr(&format!("{e}\n"));
                 std::process::exit(2);
             }
         }

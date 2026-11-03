@@ -2207,7 +2207,9 @@ pub fn form_result(result: &FormResult) -> (Option<String>, i32) {
 /// 诊断固定中文:与 `validate` 一样属于命令行输出,不跟界面语言走.
 /// 放在 `cli.rs` 而不是 `notifications.rs`,是为了让"命令行输出"集中在一处.
 pub fn report_form_action_failure(origin: &str, failed: usize, total: usize, detail: &str) {
-    eprintln!("save action {origin} 失败({failed}/{total}):{detail}");
+    write_stderr(&format!(
+        "save action {origin} 失败({failed}/{total}):{detail}\n"
+    ));
 }
 
 /// 写 stdout 并忽略 EPIPE。
@@ -2219,6 +2221,15 @@ pub fn write_stdout(body: &str) {
     let mut out = std::io::stdout();
     let _ = out.write_all(body.as_bytes());
     let _ = out.flush();
+}
+
+/// 写 stderr 并忽略写失败.`eprintln!` 在管道读端提前关闭时会 panic
+/// (`failed printing to stderr`),诊断信息再多也不该让工具崩掉——下游不读就算了.
+pub fn write_stderr(body: &str) {
+    use std::io::Write;
+    let mut err = std::io::stderr();
+    let _ = err.write_all(body.as_bytes());
+    let _ = err.flush();
 }
 
 /// `validate [--json]`:校验一个或多个文件,返回进程退出码.
@@ -2246,7 +2257,7 @@ pub fn run_validate(paths: &[PathBuf], json: bool, strict: bool) -> i32 {
                         "warnings": [],
                     }));
                 } else {
-                    eprintln!("无法读取 {}:{e}", path.display());
+                    write_stderr(&format!("无法读取 {}:{e}\n", path.display()));
                 }
                 worst = 2;
                 continue;
@@ -2265,23 +2276,32 @@ pub fn run_validate(paths: &[PathBuf], json: bool, strict: bool) -> i32 {
         if json {
             payloads.push(validate_payload(&path, &report, strict));
         } else {
+            // 诊断攒成一段一次写:既少几次系统调用,也避免半路 EPIPE 把后面的行吞掉.
+            let mut diag = String::new();
             for w in &report.warnings {
-                eprintln!("warning: {w}");
+                diag.push_str(&format!("warning: {w}\n"));
             }
             if ok {
                 write_stdout(&format!("OK  {}\n", path.display()));
             } else if report.errors.is_empty() {
                 // --strict 才可能走到这里:没有 error,但警告按失败算.
-                eprintln!(
-                    "{} 校验失败:{} 项警告(--strict)",
+                diag.push_str(&format!(
+                    "{} 校验失败:{} 项警告(--strict)\n",
                     path.display(),
                     report.warnings.len()
-                );
+                ));
             } else {
                 for e in &report.errors {
-                    eprintln!("error: {e}");
+                    diag.push_str(&format!("error: {e}\n"));
                 }
-                eprintln!("{} 校验失败:{} 项错误", path.display(), report.errors.len());
+                diag.push_str(&format!(
+                    "{} 校验失败:{} 项错误\n",
+                    path.display(),
+                    report.errors.len()
+                ));
+            }
+            if !diag.is_empty() {
+                write_stderr(&diag);
             }
         }
     }
