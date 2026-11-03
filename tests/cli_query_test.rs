@@ -70,6 +70,26 @@ fn dump_uses_defaults_without_output() {
     assert_eq!(dump_body(&s, None).unwrap(), "{\n  \"flag\": false\n}\n");
 }
 
+/// output 文件坏了不报错,回退 schema 默认 —— 与 GUI 启动同一条路径
+/// (`startup_state` 也是 info 一句就用默认值).dump 是只读视图,不该比 GUI 更严.
+#[test]
+fn dump_falls_back_to_defaults_when_output_is_unreadable() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.json");
+    std::fs::write(&out, "{ 这不是 JSON").unwrap();
+    let raw = format!(
+        r#"{{"configs":[{{"key":"name","label":"N","type":"string","default":"abc"}}],
+            "output":{{"path":{}}}}}"#,
+        serde_json::to_string(out.to_str().unwrap()).unwrap()
+    );
+    assert!(
+        dump_body(&schema(&raw), None)
+            .unwrap()
+            .contains("\"name\": \"abc\""),
+        "读不出来时用默认值"
+    );
+}
+
 #[test]
 fn dump_reads_existing_output_values() {
     let dir = tempfile::tempdir().unwrap();
@@ -155,6 +175,12 @@ fn run_rejects_manifest_and_missing_file() {
     std::fs::write(&manifest, r#"{"version":1,"schemas":[]}"#).unwrap();
     assert_eq!(run_keys(&manifest, false), 2);
     assert_eq!(run_dump(&dir.path().join("nope.json"), None), 2);
+
+    // manifest 也要按**内容**认,不能只看扩展名.
+    let toml_manifest = dir.path().join("m.toml");
+    std::fs::write(&toml_manifest, "version = 1\nschemas = []\n").unwrap();
+    assert_eq!(run_keys(&toml_manifest, false), 2);
+    assert_eq!(run_dump(&toml_manifest, None), 2);
 }
 
 /// 仓库里每个示例 schema 都必须能被 keys / dump 消费.

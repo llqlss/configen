@@ -92,7 +92,15 @@ fn top_level_help_is_clean_and_accurate() {
 
 #[test]
 fn subcommand_help_flag_is_chinese() {
-    for cmd in ["edit", "form", "validate", "completion", "version", "keys", "dump"] {
+    for cmd in [
+        "edit",
+        "form",
+        "validate",
+        "completion",
+        "version",
+        "keys",
+        "dump",
+    ] {
         let CliCommand::PrintHelp(text) = parse_args(&args(&[cmd, "--help"])).unwrap() else {
             panic!("{cmd} --help 应是帮助");
         };
@@ -244,8 +252,14 @@ fn validate_strict_turns_warnings_into_failure() {
         warnings: vec!["废弃字段".into()],
     };
     let path = std::path::Path::new("/tmp/s.json");
-    assert_eq!(configen::cli::validate_payload(path, &warn_only, false)["ok"], true);
-    assert_eq!(configen::cli::validate_payload(path, &warn_only, true)["ok"], false);
+    assert_eq!(
+        configen::cli::validate_payload(path, &warn_only, false)["ok"],
+        true
+    );
+    assert_eq!(
+        configen::cli::validate_payload(path, &warn_only, true)["ok"],
+        false
+    );
 }
 
 #[test]
