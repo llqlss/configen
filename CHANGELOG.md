@@ -3,6 +3,15 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [0.35.2] - 2026-11-04
+
+### Fixed
+
+- **把 manifest 传给了 `keys` / `dump` 时,报错顺手指路** —— 此前只有一句
+  「是 manifest,不是 schema」,用户下一步还得回去翻文件找路径.现在直接列出
+  manifest 里声明的每个 schema(`id → 解析后的绝对路径`),换那条路径即可.
+  退出码仍是 `2`.
+
 ## [0.35.1] - 2026-11-04
 
 ### Fixed
