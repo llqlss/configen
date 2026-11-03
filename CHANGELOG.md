@@ -3,6 +3,14 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [0.43.0] - 2026-11-04
+
+### Added
+
+- **`dump --defaults`** —— 只输出 schema 默认值,**不读** output 文件.用途是拿一份
+  干净模板:`configen dump s.json --defaults > config.toml`.此前 `dump` 永远给
+  「默认值 + 文件回填」的合并结果,想要模板只能手动删掉已有值.
+
 ## [0.42.0] - 2026-11-04
 
 ### Added
