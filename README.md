@@ -151,6 +151,10 @@ configen version              # 打印版本号
 那行却从来没生效过.`configen check schema.json` 把这些点出来,退出码 `0` / `1` / `2`
 (没有 / 有 / 读不到).它只看 schema 的 `output` 段指向的那个文件,不写盘.
 
+界面**不会**主动提示这类问题,这是有意的:同一个配置文件可能被别的工具共写,
+多出来的键是合法的,每次启动都弹一屏「不认识的键」会变成噪音.要查就显式跑
+`configen check`.
+
 `-v` / `--version` / `version` 打印版本号后退出;`-q` / `--quiet` 只对 `edit` / `form`
 (含无子命令的默认启动)有作用,写在 `validate` / `completion` 上会直接报错.
 
