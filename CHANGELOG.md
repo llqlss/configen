@@ -3,6 +3,18 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [0.38.0] - 2026-11-04
+
+### Added
+
+- **`configen check <schema>`** —— 报告 `output` 段指向的配置文件里**不会生效**的
+  东西:GUI 读盘时认不得的键、以及类型对不上的值都是**静默丢掉**,用户手改配置
+  写错一个键名(比如 `port` 写成 `prot`),界面上一切正常,那行却从来没生效过.
+  - 判定与读盘同源(`value_matches_item_type`),不另写一套规则;
+  - 按路径树比对:点号路径逐层走,`key_value` 这类值本身是用户自定义表的字段
+    整体命中后不再看子键,不会把正常的键值对报成未知键;
+  - 退出码 `0` 没有 / `1` 有 / `2` 读不到 schema 或配置文件(含 `output` 文件尚未生成).
+
 ## [0.37.0] - 2026-11-04
 
 ### Added
