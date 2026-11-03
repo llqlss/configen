@@ -2206,7 +2206,7 @@ pub fn report_form_action_failure(origin: &str, failed: usize, total: usize, det
 ///
 /// `configen dump big.json | head` 是正常用法:读端提前关闭后,`println!` 会 panic
 /// (退出码 101 + stderr 刷一屏).命令行工具不该因为下游不读了就崩.
-pub(crate) fn write_stdout(body: &str) {
+pub fn write_stdout(body: &str) {
     use std::io::Write;
     let mut out = std::io::stdout();
     let _ = out.write_all(body.as_bytes());
