@@ -1089,3 +1089,41 @@ fn readme_lists_every_cli_subcommand() {
         );
     }
 }
+
+/// 发布节奏快的时候,`CHANGELOG.md` 顶部那一节与 `VERSION` 很容易错位:版本 bump 了
+/// 日志忘了加,或者反过来。两种都是「对外说的话与实际版本不符」,而且不会有任何东西报出来。
+///
+/// 只查**最新一节**与顺序,不碰历史条目的内容 —— 那部分记的是当时的实情,见
+/// [`USER_DOCS`] 上面的说明.
+#[test]
+fn changelog_top_entry_matches_version_and_versions_descend() {
+    let version = include_str!("../VERSION").trim();
+    let changelog = include_str!("../CHANGELOG.md");
+    let versions: Vec<&str> = changelog
+        .lines()
+        .filter_map(|line| line.strip_prefix("## ["))
+        .filter_map(|rest| rest.split(']').next())
+        .filter(|v| *v != "Unreleased")
+        .collect();
+    assert!(!versions.is_empty(), "CHANGELOG 里一个版本节都没有");
+    assert_eq!(versions[0], version, "CHANGELOG 顶部那一节必须是最新版本");
+    for pair in versions.windows(2) {
+        assert!(
+            semver_key(pair[0]) > semver_key(pair[1]),
+            "版本节必须严格递减:{} 之后出现了 {}",
+            pair[0],
+            pair[1]
+        );
+    }
+}
+
+/// `x.y.z` → 三段数字.`Vec<u32>` 的字典序就是 semver 这三段的比较顺序.
+fn semver_key(version: &str) -> Vec<u32> {
+    version
+        .split('.')
+        .map(|p| {
+            p.parse()
+                .unwrap_or_else(|_| panic!("版本节标题不是 x.y.z:{version}"))
+        })
+        .collect()
+}
