@@ -1032,7 +1032,13 @@ fn no_bare_chinese_literals_outside_the_locale_tables() {
     /// `main.rs` 是用说明文本,`cli.rs` 是参数错误与 `validate` 的输出.
     /// 存文件名而不是逐条串:这两个文件的中文是**成片**的,逐条登记只会变成
     /// 一份永远跟不上原文的抄本.
-    const CLI_ONLY: &[&str] = &["main.rs", "cli.rs", "log.rs", "fonts.rs"];
+    const CLI_ONLY: &[&str] = &[
+        "main.rs",
+        "cli.rs",
+        "cli_query.rs",
+        "log.rs",
+        "fonts.rs",
+    ];
     /// 内置示例 schema 的**内容**(`default_schema()`)—— 按决定 1A 原样不翻.
     ///
     /// 按路径而不是文件名:叫 `mod.rs` 的文件不止一个,`app/mod.rs` 是要扫的.
