@@ -8,16 +8,20 @@ fn main() -> eframe::Result<()> {
     let opts = match parse_args(&args) {
         Ok(CliCommand::Run(opts)) => expand_option_paths(opts),
         Ok(CliCommand::PrintVersion) => {
-            println!("{NAME} {VERSION}");
+            configen::cli::write_stdout(&format!("{NAME} {VERSION}\n"));
             return Ok(());
         }
         Ok(CliCommand::PrintHelp(text)) => {
-            print!("{text}");
+            configen::cli::write_stdout(&text);
             return Ok(());
         }
         Ok(CliCommand::Validate { paths, json }) => std::process::exit(run_validate(&paths, json)),
         Ok(CliCommand::Completion { shell }) => {
-            clap_complete::generate(shell, &mut build_cli(), NAME, &mut std::io::stdout());
+            // 先生成到内存再写:让补全也走 `write_stdout`,与其他 stdout 出口同一条
+            // EPIPE 防御(输出变大时不会再踩 `print!` 的 panic).
+            let mut buf = Vec::new();
+            clap_complete::generate(shell, &mut build_cli(), NAME, &mut buf);
+            configen::cli::write_stdout(&String::from_utf8_lossy(&buf));
             return Ok(());
         }
         Ok(CliCommand::Keys { schema, json }) => {

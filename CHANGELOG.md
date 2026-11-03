@@ -3,6 +3,14 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- **CLI 的 stdout 出口统一走 `write_stdout`** —— `--help` / `--version` / `completion`
+  也忽略 EPIPE,与 `dump` / `keys` / `validate --json` 同一条防御;补全先生成到内存
+  再写出,不再直接写 `std::io::stdout()`.
+
 ## [0.33.2] - 2026-11-03
 
 ### Fixed
