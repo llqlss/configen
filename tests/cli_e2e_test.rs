@@ -526,3 +526,36 @@ fn check_json_reports_problems_and_errors() {
     assert!(payload["error"].as_str().unwrap().contains("读取"));
     assert_eq!(payload["problems"].as_array().unwrap().len(), 0);
 }
+
+/// 误用时的报错要自己说清楚是哪个文件、错在哪 —— 目录当成 schema、文件根本不是 JSON.
+#[test]
+fn schema_misuse_errors_name_the_file() {
+    let dir = tempdir().unwrap();
+
+    // 目录:不能把 OS 的英文 "Is a directory" 直接甩给用户.
+    let out = configen().args(["keys"]).arg(dir.path()).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("是目录"), "{stderr}");
+
+    // edit / form 的启动检查同样要分清「目录」和「不存在」.
+    let out = configen().args(["form"]).arg(dir.path()).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("是目录"),
+        "form 对目录要说清楚"
+    );
+
+    // 坏文件:lint 的行文本身不带文件名,报错开头要补上.
+    let junk = dir.path().join("junk.json");
+    std::fs::write(&junk, "not json at all").unwrap();
+    for cmd in ["keys", "dump", "check"] {
+        let out = configen().arg(cmd).arg(&junk).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{cmd}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("junk.json"),
+            "{cmd} 报错没点明文件:{stderr}"
+        );
+    }
+}

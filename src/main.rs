@@ -58,7 +58,13 @@ fn main() -> eframe::Result<()> {
         if let Some(p) = path
             && !p.is_file()
         {
-            configen::cli::write_stderr(&format!("{what} 文件不存在: {}\n", p.display()));
+            // 目录和「不存在」分开说:`is_file` 对两者都是 false,而它们该怎么修完全不同.
+            let why = if p.is_dir() {
+                "路径是目录,不是文件"
+            } else {
+                "路径不存在"
+            };
+            configen::cli::write_stderr(&format!("{what} {why}: {}\n", p.display()));
             std::process::exit(2);
         }
     }

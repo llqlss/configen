@@ -21,6 +21,10 @@ use crate::state::AppState;
 /// 当 schema 传进来的情况——它 lint 得过,但一个字段都没有.
 fn load_schema(path: &Path) -> Result<ConfigSchema, String> {
     let path = crate::schema::expand_tilde(path);
+    // 拿目录当 schema 传进来时 OS 只给一句英文 "Is a directory",不说人话.
+    if path.is_dir() {
+        return Err(format!("{} 是目录,不是 schema 文件", path.display()));
+    }
     let raw =
         std::fs::read_to_string(&path).map_err(|e| format!("无法读取 {}:{e}", path.display()))?;
     let format = crate::io::detect_format(&path);
@@ -29,7 +33,13 @@ fn load_schema(path: &Path) -> Result<ConfigSchema, String> {
     }
     let report = crate::cli::lint_file(&raw, &path, crate::i18n::Lang::Zh);
     if !report.errors.is_empty() {
-        return Err(report.errors.join("\n"));
+        // 这些是 lint 的行文(`配置项 "x":…`),本身不带文件名;命令只处理一个文件,
+        // 但仍要在开头点明是哪个,免得把多终端里的一次报错记到别的文件头上.
+        return Err(format!(
+            "{} 校验失败:\n{}",
+            path.display(),
+            report.errors.join("\n")
+        ));
     }
     let (schema, _warnings) = crate::schema::parse_schema_with_warnings(&raw, Some(&path));
     Ok(schema)
