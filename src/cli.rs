@@ -72,6 +72,8 @@ pub enum CliCommand {
     /// 输出合并后的完整配置(只读).
     Dump {
         schema: PathBuf,
+        /// None = 跟随 schema 的 `output.format`.
+        format: Option<OutputFormat>,
     },
 }
 
@@ -111,7 +113,7 @@ enum Cmd {
     /// 列出字段 key / 类型 / 默认值
     Keys(QueryArgs),
     /// 输出合并后的完整配置
-    Dump(QueryArgs),
+    Dump(DumpArgs),
     /// 打印版本号
     Version,
 }
@@ -173,6 +175,15 @@ struct CompletionArgs {
 struct QueryArgs {
     /// schema 文件(JSON / TOML)
     schema: PathBuf,
+}
+
+#[derive(Args, Debug)]
+struct DumpArgs {
+    /// schema 文件(JSON / TOML)
+    schema: PathBuf,
+    /// stdout 格式;不传则跟随 schema 的 output.format
+    #[arg(long, value_parser = ["json", "toml"])]
+    format: Option<String>,
 }
 
 /// clap 命令树.`parse_args` 与 `main` 共用这一份定义.
@@ -262,7 +273,13 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
         },
         Some(Cmd::Completion(a)) => CliCommand::Completion { shell: a.shell },
         Some(Cmd::Keys(a)) => CliCommand::Keys { schema: a.schema },
-        Some(Cmd::Dump(a)) => CliCommand::Dump { schema: a.schema },
+        Some(Cmd::Dump(a)) => CliCommand::Dump {
+            schema: a.schema,
+            format: a.format.map(|s| match s.as_str() {
+                "toml" => OutputFormat::Toml,
+                _ => OutputFormat::Json,
+            }),
+        },
         Some(Cmd::Version) => CliCommand::PrintVersion,
     })
 }

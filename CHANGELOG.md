@@ -3,6 +3,13 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **`dump --format json|toml`** —— 覆盖 stdout 格式,不影响写盘;不传时仍跟随
+  schema 的 `output.format`.
+
 ## [0.32.0] - 2026-11-03
 
 ### Added

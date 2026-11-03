@@ -61,9 +61,15 @@ pub fn keys_body(schema: &ConfigSchema) -> String {
 
 /// `dump` 的正文.`render_output(None, …)` 让 TOML 走「目标文件还不存在」的纯渲染,
 /// 不去读 output 文件里的注释——dump 要的是生效值,不是带注释的原文.
-pub fn dump_body(schema: &ConfigSchema) -> Result<String, String> {
+///
+/// `format` 为 `None` 时跟随 schema 的 `output.format`.
+pub fn dump_body(
+    schema: &ConfigSchema,
+    format: Option<crate::schema::OutputFormat>,
+) -> Result<String, String> {
     let state = merged_state(schema);
-    crate::io::render_output(None, schema, &state, schema.output_format())
+    let format = format.unwrap_or_else(|| schema.output_format());
+    crate::io::render_output(None, schema, &state, format)
 }
 
 /// `configen keys <schema>`:每行一个字段.
@@ -84,7 +90,7 @@ pub fn run_keys(path: &Path) -> i32 {
 /// `configen dump <schema>`:把合并后的完整配置写到 stdout.
 ///
 /// 退出码:0 成功 / 1 渲染失败 / 2 读不到或 schema 非法.
-pub fn run_dump(path: &Path) -> i32 {
+pub fn run_dump(path: &Path, format: Option<crate::schema::OutputFormat>) -> i32 {
     let schema = match load_schema(path) {
         Ok(schema) => schema,
         Err(e) => {
@@ -92,7 +98,7 @@ pub fn run_dump(path: &Path) -> i32 {
             return 2;
         }
     };
-    match dump_body(&schema) {
+    match dump_body(&schema, format) {
         Ok(body) => {
             print!("{body}");
             0

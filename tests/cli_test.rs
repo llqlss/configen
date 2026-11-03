@@ -246,9 +246,18 @@ fn keys_and_dump_parse() {
     assert_eq!(
         parse_args(&args(&["dump", "s.json"])).unwrap(),
         CliCommand::Dump {
-            schema: "s.json".into()
+            schema: "s.json".into(),
+            format: None,
         }
     );
+    assert_eq!(
+        parse_args(&args(&["dump", "s.json", "--format", "toml"])).unwrap(),
+        CliCommand::Dump {
+            schema: "s.json".into(),
+            format: Some(configen::schema::OutputFormat::Toml),
+        }
+    );
+    assert!(parse_args(&args(&["dump", "s.json", "--format", "yaml"])).is_err());
     // 只读命令没有日志可抑制,与 validate / completion 同一条规则.
     assert!(parse_args(&args(&["-q", "keys", "s.json"])).is_err());
     assert!(parse_args(&args(&["keys", "s.json", "-q"])).is_err());

@@ -23,8 +23,8 @@ fn main() -> eframe::Result<()> {
         Ok(CliCommand::Keys { schema }) => {
             std::process::exit(configen::cli_query::run_keys(&schema))
         }
-        Ok(CliCommand::Dump { schema }) => {
-            std::process::exit(configen::cli_query::run_dump(&schema))
+        Ok(CliCommand::Dump { schema, format }) => {
+            std::process::exit(configen::cli_query::run_dump(&schema, format))
         }
         Err(e) => {
             eprintln!("{e}");

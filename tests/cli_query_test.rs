@@ -23,7 +23,7 @@ fn dump_uses_defaults_without_output() {
     let s = schema(
         r#"{"configs":[{"key":"flag","label":"F","type":"boolean","default":false}]}"#,
     );
-    assert_eq!(dump_body(&s).unwrap(), "{\n  \"flag\": false\n}\n");
+    assert_eq!(dump_body(&s, None).unwrap(), "{\n  \"flag\": false\n}\n");
 }
 
 #[test]
@@ -38,9 +38,25 @@ fn dump_reads_existing_output_values() {
         ],"output":{{"path":{}}}}}"#,
         serde_json::to_string(out.to_str().unwrap()).unwrap()
     );
-    let body = dump_body(&schema(&raw)).unwrap();
+    let body = dump_body(&schema(&raw), None).unwrap();
     assert!(body.contains("\"name\": \"override\""), "{body}");
     assert!(body.contains("\"age\": 1"), "{body}");
+}
+
+#[test]
+fn dump_format_flag_beats_schema_output_format() {
+    use configen::schema::OutputFormat;
+    let s = schema(
+        r#"{"configs":[{"key":"flag","label":"F","type":"boolean","default":false}],
+            "output":{"path":"out.toml","format":"toml"}}"#,
+    );
+    // 不传 --format:跟随 schema 的 output.format.
+    assert!(dump_body(&s, None).unwrap().contains("flag = false"));
+    // 传 --format json:stdout 走 JSON,不受 output.format 影响.
+    assert_eq!(
+        dump_body(&s, Some(OutputFormat::Json)).unwrap(),
+        "{\n  \"flag\": false\n}\n"
+    );
 }
 
 #[test]
@@ -49,5 +65,5 @@ fn run_rejects_manifest_and_missing_file() {
     let manifest = dir.path().join("m.json");
     std::fs::write(&manifest, r#"{"version":1,"schemas":[]}"#).unwrap();
     assert_eq!(run_keys(&manifest), 2);
-    assert_eq!(run_dump(&dir.path().join("nope.json")), 2);
+    assert_eq!(run_dump(&dir.path().join("nope.json"), None), 2);
 }
