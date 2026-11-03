@@ -7,6 +7,30 @@ fn schema(raw: &str) -> ConfigSchema {
     parse_schema_with_warnings(raw, None).0
 }
 
+/// 带路径的版本:格式按扩展名判断,TOML schema 必须走这条.
+fn schema_at(raw: &str, name: &str) -> ConfigSchema {
+    parse_schema_with_warnings(raw, Some(std::path::Path::new(name))).0
+}
+
+#[test]
+fn keys_and_dump_work_with_a_toml_schema() {
+    let s = schema_at(
+        r#"
+[[configs]]
+key = "name"
+label = "N"
+type = "string"
+default = "abc"
+"#,
+        "s.toml",
+    );
+    assert_eq!(keys_body(&s, false), "name\tstring\t\"abc\"\n");
+    assert!(
+        dump_body(&s, None).unwrap().contains("\"name\": \"abc\""),
+        "无 output 段时 dump 用 JSON"
+    );
+}
+
 #[test]
 fn keys_lists_key_type_and_default() {
     let s = schema(
