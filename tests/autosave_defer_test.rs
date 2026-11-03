@@ -136,7 +136,7 @@ fn deferred_dirty_session_does_not_busy_repaint() {
     {
         let session = app.sessions.values_mut().next().unwrap();
         // 启动期那次写盘 already 触发了 save action,等它不算本测试的信号.
-        session.post_save_task_pending = false;
+        session.post_save_in_flight = 0;
         session.write_in_progress = false;
         session.dirty = true;
         session.last_write = Instant::now() - Duration::from_secs(60);

@@ -63,6 +63,7 @@ fn legacy_startup_watches_schema_and_output() {
         output: None,
         manifest: None,
         log: None,
+        ..Default::default()
     });
 
     assert!(
@@ -90,6 +91,7 @@ fn manifest_startup_watches_first_session() {
         schema: None,
         output: None,
         log: None,
+        ..Default::default()
     });
 
     assert!(
@@ -118,6 +120,7 @@ fn activating_another_tab_registers_its_watchers() {
         schema: None,
         output: None,
         log: None,
+        ..Default::default()
     });
     assert!(!app.watcher.is_watching(&b), "b 还没被打开过");
 

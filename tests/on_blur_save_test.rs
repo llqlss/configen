@@ -62,7 +62,7 @@ fn wait_until_idle(app: &mut ConfigApp) {
             let _ = s.poll_write_results();
             // 启动写盘 / 手动写盘都会派发 save action;排空 summary 才能看到干净的 pending.
             while s.post_save_rx.try_recv().is_ok() {}
-            s.post_save_task_pending = false;
+            s.post_save_in_flight = 0;
         }
         if !app.sessions.values().any(|s| s.write_in_progress) {
             return;
@@ -195,7 +195,7 @@ fn blocking_save_action_waits_until_focus_leaves() {
         "blocking 钩子应攒住,而不是在用户刚从 A 点到 B 时弹遮罩抢焦点"
     );
     assert!(
-        !s.post_save_task_pending,
+        s.post_save_in_flight == 0,
         "攒住期间不应有命令在跑 —— 一跑就会锁界面"
     );
 
@@ -205,7 +205,7 @@ fn blocking_save_action_waits_until_focus_leaves() {
     app.fire_deferred_save_actions(&ctx);
     assert!(!session(&app).pending_blocking_save);
     assert!(
-        session(&app).post_save_task_pending,
+        session(&app).post_save_in_flight > 0,
         "离开输入框后攒住的 blocking 钩子应当执行"
     );
 }
@@ -227,7 +227,7 @@ fn plain_save_action_runs_immediately() {
     let s = session(&app);
     assert!(!s.pending_blocking_save, "不锁界面的钩子没有推迟的必要");
     assert!(
-        s.post_save_task_pending,
+        s.post_save_in_flight > 0,
         "非 blocking 的 save action 照常每次写盘后执行"
     );
 }
@@ -254,7 +254,7 @@ fn pending_blocking_action_is_merged_into_the_next_save() {
         s.dirty = true;
         s.do_write(lang);
         assert!(!s.pending_blocking_save, "合并后欠账要清掉");
-        assert!(s.post_save_task_pending);
+        assert!(s.post_save_in_flight > 0);
     }
 }
 
@@ -275,7 +275,7 @@ fn explicit_save_ignores_the_deferral() {
     assert!(!s.defer_blocking_save, "显式保存要清掉推迟标志");
     assert!(!s.pending_blocking_save);
     assert!(
-        s.post_save_task_pending,
+        s.post_save_in_flight > 0,
         "用户明确要求保存时,blocking 钩子也一起跑"
     );
 }

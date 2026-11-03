@@ -50,7 +50,7 @@ pub enum ReloadPolicy {
 }
 
 impl ReloadPolicy {
-    /// 认得的写法(与序列化写出的字符串同一份).`--validate` 拿它区分"写错"和"写对",
+    /// 认得的写法(与序列化写出的字符串同一份).`validate` 拿它区分"写错"和"写对",
     /// 扫描见 `schema::parse::find_unknown_reload_policy`.
     ///
     /// 反序列化本身是宽容的(认不得照样回退 `None`,不阻塞启动),这份清单**不**
@@ -148,7 +148,7 @@ pub struct UiConfig {
     /// 那个动作的真实含义是"把写盘目标换到另一个文件",而 output 路径本就该由 schema
     /// 声明,菜单里挑一个文件既不声明什么也留不下来.现在路径只在启动期从
     /// `output.path` / `--output` 读一次.
-    /// 于是 `true` 与 `false` 现在的结果完全相同.`--validate` 会就此报一条 warning.
+    /// 于是 `true` 与 `false` 现在的结果完全相同.`validate` 会就此报一条 warning.
     #[serde(default)]
     pub hide_open_button: bool,
     /// 中央面板顶部是否隐藏 "schema: <path>" 源码来源行.缺省 false.
@@ -161,7 +161,7 @@ pub struct UiConfig {
     ///
     /// 它控制的 "Show in Finder" 按钮已从中央面板移除,路径改走四处通用的手势:
     /// 双击复制 / `⌘` 双击在文件管理器中定位(见 `app::path_actions`).
-    /// 于是 `true` 与 `false` 现在的结果完全相同.`--validate` 会就此报一条 warning.
+    /// 于是 `true` 与 `false` 现在的结果完全相同.`validate` 会就此报一条 warning.
     #[serde(default)]
     pub hide_show_in_finder_button: bool,
     /// 是否隐藏整个顶部菜单栏(File / Edit / View).缺省 false.
@@ -207,7 +207,7 @@ pub struct UiConfig {
     /// (解析见 [`crate::i18n::Lang::from_code`]).缺省 `None` = 中文.
     ///
     /// **只有 `manifest.ui.language` 会生效.** schema 里写它不报错(免得老文件撞上
-    /// "未知键"那条 error),但一个字都不会被读 —— `--validate` 会就此报一条 warning.
+    /// "未知键"那条 error),但一个字都不会被读 —— `validate` 会就此报一条 warning.
     ///
     /// 为什么语言不像 `hide_*` 那样按 schema 走:菜单栏是**全局的**,不属于任何
     /// session.若各 schema 各写一门语言,切 tab 时整条菜单栏会跟着跳;而 `hide_*`

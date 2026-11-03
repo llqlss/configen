@@ -45,7 +45,7 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
     // Apply 住在右端,而它的可点性来自 snapshot —— 在 snapshot 被消费之前先取出这几格.
     // 元组里那几位在 `if let` 里用不上(它们只服务于按钮),所以下面按 `_` 忽略.
     let is_manual = snapshot.as_ref().is_some_and(|s| s.0);
-    let apply_enabled = snapshot.as_ref().is_some_and(|s| s.0 && s.2 && s.3);
+    let apply_enabled = app.form_mode || snapshot.as_ref().is_some_and(|s| s.0 && s.2 && s.3);
     let apply_disabled_hint = if snapshot.as_ref().is_some_and(|s| s.3) {
         t(lang, "status.apply_disabled.no_pending")
     } else {

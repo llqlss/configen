@@ -22,6 +22,36 @@ use crate::schema::{
 /// 用户点保存时想要的是"现在写进去",而不是"等一个可能永远不回来的线程".
 const WRITE_SETTLE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// 启动期状态:output 文件已存在就沿用里面已保存的值,否则用 schema 默认.
+///
+/// manifest 与 legacy 两条启动路径共用 —— legacy 曾经漏了这一步,于是 `edit <schema>`
+/// 和 `form` 拿默认值显示,提交时把用户现有文件覆盖成默认值.
+pub(super) fn startup_state(schema: &ConfigSchema, source: &SchemaSource) -> AppState {
+    let output = match source {
+        SchemaSource::File(p) if p.is_file() => {
+            schema.output.as_ref().filter(|cfg| cfg.path.is_file())
+        }
+        _ => None,
+    };
+    let Some(cfg) = output else {
+        return AppState::from_schema(schema);
+    };
+    match crate::io::read_output(&cfg.path, schema, cfg.format) {
+        Ok(overrides) => {
+            info!(
+                "从 {} 读取已有 values({} 个 key)",
+                cfg.path.display(),
+                overrides.len()
+            );
+            AppState::from_schema_with_overrides(schema, &overrides)
+        }
+        Err(e) => {
+            info!("读取 {} 失败: {e},使用 schema default", cfg.path.display());
+            AppState::from_schema(schema)
+        }
+    }
+}
+
 impl SchemaSession {
     /// 同时清空 `state.dirty` / `Session.dirty` / `manual_pending` 三个标志。
     /// 在 do_write 成功、external reseed、accept_external_output_for
@@ -75,6 +105,7 @@ impl SchemaSession {
             output_path,
             watched_output: None,
             dirty: dirty_at_start,
+            force_manual: false,
             manual_pending: false,
             last_write: Instant::now() - default_write_debounce(),
             last_save_at: None,
@@ -88,7 +119,7 @@ impl SchemaSession {
             lint: None,
             post_save_rx: rx,
             post_save_tx: tx,
-            post_save_task_pending: false,
+            post_save_in_flight: 0,
             write_in_progress: false,
             write_started_at: Instant::now(),
             write_rx: None,
@@ -128,28 +159,7 @@ impl SchemaSession {
             .as_ref()
             .map(|o| crate::watcher::canonicalize_path(&o.path));
         // state 计算:在磁盘存在 output 时优先用其 values,否则走 schema default.
-        let state = match &source {
-            SchemaSource::File(p) if p.is_file() => match &schema.output {
-                Some(cfg) if cfg.path.is_file() => {
-                    match crate::io::read_output(&cfg.path, &schema, cfg.format) {
-                        Ok(overrides) => {
-                            info!(
-                                "从 {} 读取已有 values({} 个 key)",
-                                cfg.path.display(),
-                                overrides.len()
-                            );
-                            AppState::from_schema_with_overrides(&schema, &overrides)
-                        }
-                        Err(e) => {
-                            info!("读取 {} 失败: {e},使用 schema default", cfg.path.display());
-                            AppState::from_schema(&schema)
-                        }
-                    }
-                }
-                _ => AppState::from_schema(&schema),
-            },
-            _ => AppState::from_schema(&schema),
-        };
+        let state = startup_state(&schema, &source);
         let mut session = Self::new_with_state(schema, source, output_path, state);
         session.schema_load_warning = warn.clone();
         // 加载期的那份 raw 在 `load_schema_for` 里就丢掉了(它返回的是解析好的
@@ -197,6 +207,10 @@ impl SchemaSession {
 
     /// 当前 session 的保存模式.没有 `output` 段时按缺省 `Auto`(与 serde 缺省一致).
     pub fn save_mode(&self) -> SaveMode {
+        // form 模式必须有一个明确的提交动作,不跟随 schema 的 auto.
+        if self.force_manual {
+            return SaveMode::Manual;
+        }
         self.schema
             .output
             .as_ref()
@@ -844,10 +858,12 @@ impl SchemaSession {
         Some(plan)
     }
 
-    /// 把已冻结的计划交给后台。**这是 `spawn_plan` 的唯一生产调用点。**
+    /// 把已冻结的计划交给后台.每提交一条就 +1,summary 回来时 -1.
+    ///
+    /// **这是 `spawn_plan` 的唯一生产调用点.**
     fn submit(&mut self, plan: ActionPlan) {
         spawn_plan(plan, self.post_save_tx.clone());
-        self.post_save_task_pending = true;
+        self.post_save_in_flight += 1;
     }
 
     /// `lang` 只在 Click 那条路上有用:`plan` 里唯一随语言走的是那个默认成功文案,

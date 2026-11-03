@@ -62,7 +62,7 @@
 "status.save_failed" = "● 保存失败"
 "status.saved" = "● 已保存"
 "status.not_yet_saved" = "○ 尚未保存"
-"status.lint.tip" = "与 configen --validate 是同一套检查;点开可重新检查.数字来自最近一次加载 / 重载"
+"status.lint.tip" = "与 configen validate 是同一套检查;点开可重新检查.数字来自最近一次加载 / 重载"
 "status.lint.unit" = "项警告"
 
 # ── 弹窗通用按钮 ──
@@ -255,9 +255,9 @@
 "inspector.widget_hits" = "标出光标下的控件"
 "inspector.focused" = "标出当前持有焦点的控件"
 
-# ── lint / --validate 诊断 ──
+# ── lint / validate 诊断 ──
 #
-# 读这些文案的是**写 schema 的人**:他在终端上看到 `--validate` 的每一句,和界面上
+# 读这些文案的是**写 schema 的人**:他在终端上看到 `validate` 的每一句,和界面上
 # 弹窗里看到的是同一批 key —— 同一条结论在两处说成两句话是迟早的事,索性共用一张表.
 #
 # 位置前缀(`lint.where.*`)只到表项名为止,不带"的"字 —— 同一个前缀既要能拼进
@@ -348,7 +348,7 @@
 # ── 颜色对比度 ──
 "lint.theme.light" = "浅色"
 "lint.theme.dark" = "深色"
-"lint.font.path_missing" = "{where} 的 path = {path} 指不到文件 —— 字体回落到 family 或 CJK,界面上不会有任何提示(相对路径不做这项检查:它按启动时的目录解析,--validate 的目录未必一致)"
+"lint.font.path_missing" = "{where} 的 path = {path} 指不到文件 —— 字体回落到 family 或 CJK,界面上不会有任何提示(相对路径不做这项检查:它按启动时的目录解析,validate 的目录未必一致)"
 "lint.color.unparsed" = "{where} 的 {field} = {value} 不是合法颜色 —— 会被忽略,按缺省处理"
 "lint.color.invisible_on_own_bg" = "{where} 的 {field} = {value} 在它自己的 background {bg} 上几乎看不见 —— 对比度只有 {ratio}:1(下限 {min})"
 "lint.color.invisible_on_preset_bg" = "{where} 的 {field} = {value} 在 preset \"{preset}\" 自带的背景 {bg} 上几乎看不见 —— 对比度只有 {ratio}:1(下限 {min})"
@@ -367,7 +367,7 @@
 
 # ── 单个配置项非法 ──
 # 写坏的那一项会被**丢掉**(其余配置照常工作),这行字出现在「检查 schema」窗口和
-# `--validate` 里.日志固定读中文那一份,界面按当前语言渲染 —— 见 `ValidationError::render`.
+# `validate` 里.日志固定读中文那一份,界面按当前语言渲染 —— 见 `ValidationError::render`.
 "validate.err.empty_key" = "key 为空"
 "validate.err.type_mismatch" = "default 与 type 不匹配({ty} 期望的值类型不对)"
 "validate.err.no_options" = "string_enum 必须有非空 options"

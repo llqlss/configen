@@ -1029,7 +1029,7 @@ fn no_bare_chinese_literals_outside_the_locale_tables() {
     ];
     /// 命令行输出,与界面语言无关(决定 4A).
     ///
-    /// `main.rs` 是用说明文本,`cli.rs` 是参数错误与 `--validate` 的输出.
+    /// `main.rs` 是用说明文本,`cli.rs` 是参数错误与 `validate` 的输出.
     /// 存文件名而不是逐条串:这两个文件的中文是**成片**的,逐条登记只会变成
     /// 一份永远跟不上原文的抄本.
     const CLI_ONLY: &[&str] = &["main.rs", "cli.rs", "log.rs", "fonts.rs"];
@@ -1171,7 +1171,7 @@ fn schema_example_demonstrates_ui_block() {
         "schema.example.json 必须包含 ui 块演示"
     );
     // `hide_show_in_finder_button` / `hide_open_button` 都不在这个名单里:它们已废弃,
-    // 示例里**不该**再出现 —— 示例是给人照抄的模板,而这两个键现在会被 `--validate`
+    // 示例里**不该**再出现 —— 示例是给人照抄的模板,而这两个键现在会被 `validate`
     // 报一条废弃 warning(见 `cli_test::every_example_schema_passes_validate_cleanly`
     // 与 `cli_test::deprecated_*_ui_key_warns_in_schema`).两条测试一推一拉,
     // 把这些键夹在中间:示例里既不能少生效的,也不能多废弃的.
@@ -4434,7 +4434,7 @@ fn switch_aliases_parse_and_unknown_values_fall_back() {
     assert_eq!(
         bool_item(Some("swtich"), false).bool_widget_kind(),
         BoolWidget::Checkbox,
-        "拼错的值静默回退 checkbox(由 --validate 负责报出来)"
+        "拼错的值静默回退 checkbox(由 validate 负责报出来)"
     );
     assert_eq!(
         bool_item(None, false).bool_widget_kind(),

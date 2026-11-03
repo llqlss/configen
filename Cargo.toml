@@ -3,7 +3,7 @@
 
 [package]
 name = "configen"
-version = "0.30.2"
+version = "0.31.0"
 edition = "2024"
 description = "JSON-driven configuration editor built with egui"
 license = "MIT OR Apache-2.0"
@@ -70,6 +70,8 @@ notify = "8.2.0"
 # pattern 字段的正则校验(此前只检查非空,是个名不副实的字段).
 # 每个 pattern 只编译一次,见 schema/pattern.rs 的进程级 memo.
 regex = "1.13.1"
+clap = { version = "4.6.7", features = ["derive"] }
+clap_complete = "4.6.11"
 
 [dev-dependencies]
 tempfile = "3.27.0"

@@ -47,7 +47,7 @@ fn consider_min(next: &mut Option<Duration>, d: Duration) {
 #[doc(hidden)]
 pub fn single_session_repaint_strategy(s: &SchemaSession, defer_write: bool) -> Option<Duration> {
     let mut next: Option<Duration> = None;
-    if s.post_save_task_pending {
+    if s.post_save_in_flight > 0 {
         consider_min(&mut next, FAST_POLL_INTERVAL);
     }
     // schema 重载也是后台线程(见 `schema_reload::check_schema_reload_all_sessions`),
@@ -79,6 +79,14 @@ pub fn single_session_repaint_strategy(s: &SchemaSession, defer_write: bool) -> 
 /// - 任意 session 的 repaint_interval
 ///
 pub fn compute_next_repaint(app: &ConfigApp, defer_write: bool) -> Option<Duration> {
+    // form 模式提交后必须再醒一次才能发 Close;有 action 在飞时按短轮询等它结束.
+    if app.form_mode && app.form_submitted {
+        return Some(if app.form_ready_to_close() {
+            Duration::ZERO
+        } else {
+            FAST_POLL_INTERVAL
+        });
+    }
     if !app.cjk_loader.is_done() || app.any_post_save_pending {
         return Some(FAST_POLL_INTERVAL);
     }

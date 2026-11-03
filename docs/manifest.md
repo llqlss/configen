@@ -4,7 +4,7 @@ Configen 可以在同一个实例里管理多份配置文件:写一份 `manifest
 左侧栏就会列出所有 schema,点击即可切换.
 
 - 不知道 manifest 该放哪:见 [启动查找顺序](#8-启动查找顺序).
-- 想确认写对了:`configen --validate ~/configen/manifest.toml`,见 [用 `--validate` 检查 manifest](#7-用---validate-检查-manifest).
+- 想确认写对了:`configen validate ~/configen/manifest.toml`,见 [用 `validate` 检查 manifest](#7-用-validate-检查-manifest).
 - 想直接抄一份:见 [`examples/manifest.example.json`](../examples/manifest.example.json) 与
   [`examples/manifest.example.toml`](../examples/manifest.example.toml).
 
@@ -103,7 +103,7 @@ JSON 与 TOML 两种写法都支持,且**完全等价** —— 仓库里两份�
 - `ui` — 工作区级 UI 开关,结构与 schema 的 `ui` 相同
 - `ui.language` — 界面语言:`"zh"`(默认)或 `"en"`,也认 `zh-CN` / `en-US` 这类带地区码的写法.
   这是 `ui` 段里**唯一只在 manifest 生效**的字段:schema 里写它不报错、不起作用,
-  `--validate` 会点名(菜单栏是全局的,跟着某个 schema 换语言会让它随 tab 跳).
+  `validate` 会点名(菜单栏是全局的,跟着某个 schema 换语言会让它随 tab 跳).
   判定只在**启动时**做一次,规则是「manifest 里这个值**变了**就听 manifest,没变就听
   用户上次在菜单栏选的那个」—— 于是作者改配置,下次启动就能看到;而平时也不会被它
   反复拽回去.
@@ -112,7 +112,7 @@ JSON 与 TOML 两种写法都支持,且**完全等价** —— 仓库里两份�
 > 上面三条"认不到就回落"的规则意味着**拼错等于没写**,而且盖住所有 schema 自己的值 ——
 > `theme = "Dark"` 不报错、不生效、还让所有 schema 的 `theme` 一起作废;
 > `language = "jp"` 同理(回落到中文).
-> `configen --validate` 会把这几个字段点名(见 [用 `--validate` 检查 manifest](#7-用---validate-检查-manifest)).
+> `configen validate` 会把这几个字段点名(见 [用 `validate` 检查 manifest](#7-用-validate-检查-manifest)).
 
 后三个(`theme` / `font` / `ui`)**整段接管**:manifest 里写了就以它为准,各 session
 的 schema 里写的那一段被整段忽略 —— 不是逐字段合并.
@@ -196,13 +196,13 @@ JSON 与 TOML 两种写法都支持,且**完全等价** —— 仓库里两份�
 `[configen-serial-*]` 串行 worker / `[configen-reload]` schema 重载 /
 `[configen-font-loader]` 字体加载),交错输出时靠它认领。
 
-## 7. 用 `--validate` 检查 manifest
+## 7. 用 `validate` 检查 manifest
 
 ```bash
-configen --validate ~/configen/manifest.toml || exit 1
+configen validate ~/configen/manifest.toml || exit 1
 ```
 
-`--validate` 传的是 schema 还是 manifest **由文件内容决定**(顶层出现 `version` /
+`validate` 传的是 schema 还是 manifest **由文件内容决定**(顶层出现 `version` /
 `schemas` / `lock_edits` 就当 manifest).检查项:
 
 - **顶层或条目上写了不存在的键** → error.`ManifestEntry` 同样没有
@@ -211,7 +211,7 @@ configen --validate ~/configen/manifest.toml || exit 1
   这类键**没有"写对了但当前不该写"这一档** —— 要么是拼错,要么是历史遗留,
   都该清掉;报 warning 的话它能在 CI 一路绿灯的情况下潜伏好几年,正是因为没人在意过它.
 - **`path` 指不到文件** → error.运行时那一项会退回内置示例 schema 并弹窗,而
-  `--validate` 能提前说,并且**报出解析后的绝对路径** —— 相对路径按 manifest 所在目录
+  `validate` 能提前说,并且**报出解析后的绝对路径** —— 相对路径按 manifest 所在目录
   解析这件事,光看文件内容是看不出来的.
 - **`version` 不是当前格式版本** → error(启动时会拒绝整个 manifest).
 - **重复 `id`** → warning(启动时后出现的那个会被改名).
@@ -231,7 +231,7 @@ configen --validate ~/configen/manifest.toml || exit 1
   只有 1.1:1.
 - **`font.path` 指不到文件** → warning.运行时 `load_user_font` 只打一行日志就回落,
   屏幕上没有任何提示,用户看到的是"配了字体但没变样".**只查绝对路径** —— 相对路径
-  按进程当前目录解析,而 `--validate` 未必从你启动应用的目录跑.
+  按进程当前目录解析,而 `validate` 未必从你启动应用的目录跑.
 
 ## 8. 启动查找顺序
 

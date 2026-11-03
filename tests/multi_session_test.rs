@@ -425,9 +425,9 @@ fn run_action_sets_pending_toast_with_overrides() {
     assert_eq!(summary.success_text.as_deref(), Some("上传完成!"));
     assert_eq!(summary.success_background.as_deref(), Some("#4FA85F"));
     assert_eq!(summary.failed, 0);
-    // 字段命令按钮成功 → `post_save_task_pending` 在 drain 后会被清掉
+    // 字段命令按钮成功 → `post_save_in_flight` 在 drain 后会被清掉
     // (但当前 run_action 路径是 thread 投递,session 上仍记 true 直到下次 drain).
-    assert!(session.post_save_task_pending);
+    assert!(session.post_save_in_flight > 0);
 }
 
 #[test]

@@ -113,33 +113,68 @@ Configen 把「找不到 schema」和「找到但读不出来」区别对待,UI 
 > 不提示的话他会以为自己编辑的就是自己的配置,而实际上改的是一个内置示例,也不知道
 > 该把 `schema.json` 放到哪去.
 
-### 命令行选项
+### 命令行
+
+```bash
+configen                      # 打开编辑器(等同于 configen edit)
+configen edit [schema]        # 显式子命令;可给 schema 路径
+configen form <schema>        # 一次性表单:填完提交,结果写到 stdout
+configen validate <path>...   # 只校验 schema / manifest,不开窗口
+configen completion <shell>   # 生成补全脚本
+```
+
+| 命令 | 作用 |
+|---|---|
+| `edit [schema]` | 打开 GUI 编辑器;不传 schema 时按 4 级顺序查找 |
+| `form <schema>` | 一次性表单;提交后把渲染结果写到 stdout 并退出 |
+| `validate <path>...` | 校验一个或多个 schema / manifest 文件 |
+| `completion <shell>` | 输出 bash / zsh / fish / powershell 补全 |
+
+`-v` / `--version` 打印版本号后退出;`-q` / `--quiet` 只对 `edit` / `form`(含无子命令的默认启动)有作用.
+
+`edit` / `form` 的选项:
 
 | 选项 | 作用 |
 |---|---|
-| `-v` / `--version` | 打印版本号后退出 |
-| `-h` / `--help` | 打印帮助后退出 |
-| `--schema <路径>` | 指定 schema 文件(JSON / TOML) |
-| `--manifest <路径>` | 指定 manifest 文件 |
-| `--output <路径>` | 覆盖 schema 里写的 output 路径,格式由扩展名决定 |
-| `--validate <路径>` | 只校验 schema,不开窗口 |
-| `--json` | 配合 `--validate`:结果以一行 JSON 写到 stdout |
+| `-m` / `--manifest <路径>` | (仅 `edit`)指定 manifest 文件 |
+| `-o` / `--output <路径>` | 覆盖 schema 里写的 output 路径,格式由扩展名决定 |
 | `--log <路径>` | 把启动/运行期日志同时写入该文件.覆盖 manifest 里的 `log.system.path` 并强制开启,`max_size_kb` / `keep_archives` 仍从 manifest 合并 |
+| `-q` / `--quiet` | 抑制启动期日志(等价于 `CONFIGEN_QUIET=1`,优先级更高) |
+| `-v` / `--version` | 打印版本号后退出 |
+| `-h` / `--help` | 打印帮助后退出;`configen <命令> --help` 看该命令的选项 |
 
-`--validate` 的退出码:`0` 通过 / `1` schema 非法(含「这根本不是 schema」)/ `2` 读不到文件.
-适合放进 CI:
+#### `form`:一次性表单
 
 ```bash
-configen --validate my-schema.json || exit 1
+name=$(configen form ./profile.toml --json | jq -r .name)
+```
+
+- schema **有** `output` 段:启动时从 output 文件读回上次的值回填表单;提交时写盘,
+  并照常触发 `trigger = "save"` 的 action.写盘成功后会等**全部** action 结束再关窗.
+- schema **没有** `output` 段:用默认值打开,提交只写 stdout,不写盘、不触发 action.
+- 没改动也能提交;取消(Esc / 关窗)不输出,退出码 `1`.
+- stdout **只有结果**,诊断全在 stderr.需要安静的脚本自己加 `2>/dev/null`.
+- `--json` 只强制 stdout 为 JSON,写盘仍按 `output.format`.
+- 退出码:`0` 成功 / `1` 取消 / `2` 启动或参数错误 / `3` 已输出但某条 save action 失败
+  (失败详情同时写到 stderr).
+
+#### `validate`
+
+`validate` 的退出码:`0` 全部通过 / `1` 至少一个文件非法(含「这根本不是 schema」)/
+`2` 至少一个文件读不到.适合放进 CI:
+
+```bash
+configen validate my-schema.json || exit 1
 ```
 
 要**读到**错在哪、有哪几条警告(而不只是"过没过"),加 `--json`:
 
 ```bash
-configen --validate --json my-schema.json
+configen validate --json my-schema.json
 # {"path":"my-schema.json","ok":false,"errors":["…"],"warnings":["…"]}
 ```
 
+单文件保持上面的对象形状;一次校验多个文件时输出同样对象组成的数组.
 `ok` 只看 `errors` —— 只有警告时仍是 `true`、退出码仍是 `0`(与不带 `--json` 时一致).
 
 > 同样的这套检查也在**界面里**:schema 有问题时状态栏左端会显示
@@ -181,7 +216,7 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
   那一行:`[font] 里的 faimly 不会被读取`.键集是**从 struct 自己现取的**,不是手抄
   一份会过期的清单 —— `skip_serializing_if` 会让现取漏掉字段,那条由一条守卫测试
   逐字段核对钉住.
-- **manifest 的同类问题** —— `--validate` 传的是哪一份文件**由内容决定**:顶层出现
+- **manifest 的同类问题** —— `validate` 传的是哪一份文件**由内容决定**:顶层出现
   `version` / `schemas` / `lock_edits` 就当 manifest 校验,检查项见下面「多 Schema
   管理」一节末尾.
 <!-- -->
@@ -195,7 +230,7 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
 - **`alpha` 写在非 `color` 类型上** —— 只有 `color` 的渲染路径会读它,其余类型上写了等于没写.
 - **颜色值解析不了 / 跟面板糊在一起** —— 前者(拼成 `#GGGGGG` / `notacolor` / 少一位的
   `#12345`)会被 `parse_color_rgba` 判 None,渲染路径拿不到颜色就**按没写处理**;
-  修之前 `--validate` 对这种值一个字都不说.后者是**两个主题都查**:`font.default_color`
+  修之前 `validate` 对这种值一个字都不说.后者是**两个主题都查**:`font.default_color`
   与 `color` / `description_color` / `prefix_color` / `suffix_color` 是文字色,对不上
   面板底色的 3:1 就点名是哪个主题 —— 实测示例里写死的 `#333333` 在深色面板
   (`#1B1B1B`)上只有 1.4:1,整屏文字糊成一片.之所以两个主题都查,是因为
@@ -207,7 +242,7 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
   按钮上的颜色(`[actions.x]` 与旧写法 `[[configs.actions]]` 两条路各查各的)同理.
 - **`font.path` 指不到文件** —— 运行时 `load_user_font` 只打一行日志就回落到
   family / CJK,屏幕上没有任何提示,用户看到的是"配了字体但没变样".
-  **只查绝对路径**:相对路径按进程当前目录解析,而 `--validate` 未必从你启动应用的
+  **只查绝对路径**:相对路径按进程当前目录解析,而 `validate` 未必从你启动应用的
   那个目录跑 —— 查了就是误报,而会误报的检查很快会被忽略.
 - **`secret` 写在非 `string` 类型上** —— 同上,掩码只对单行 string 输入框有意义.
 - **`option_values` 写在非 `string_enum` 类型上** —— 只有 `string_enum` 会读它.
@@ -219,7 +254,7 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
 - **字符串枚举写了不认识的值** —— `preset` / `emphasis` / `align` / `actions_align` /
   `width` / `divider_style` / `choices_style` / `number_widget` / `bool_widget` /
   `format` / `path_kind` / `theme` / `spacing_scale` / `output.reload_policy` 共用一套
-  「认不得就用缺省值」的解析器:界面照常打开,只是长得跟你想的不一样.`--validate`
+  「认不得就用缺省值」的解析器:界面照常打开,只是长得跟你想的不一样.`validate`
   逐个报出来并列出合法值(分组自己也能写 `preset` / `width`,一并会报).两处写法值得
   单记:`theme` 逐字符比较(写 `"Dark"` 不算 `dark`,会按浅色走),`output.reload_policy`
   更是认不得就当 `none` —— 监听没生效,而你在界面上找不到任何痕迹.
@@ -232,7 +267,7 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
 - **`min` / `max` / `step` 写在非 `number` / `integer` 的类型上,`multiline_rows` 写在非
   `string` 的类型上,`text_width` / `placeholder` 写在"没有输入框"的类型上** ——
   这一组只被对应控件的渲染路径读.实测最坑的是 `{"type":"string","min":1,"max":9}`:
-  作者以为限了长度,实际 `--validate` 一个字不说、输入框一个字符都不拦.
+  作者以为限了长度,实际 `validate` 一个字不说、输入框一个字符都不拦.
   `text_width` 只在 `string` / `color` / `path` / `string_list` / `combo` / `key_value`
   六条路径被读,`placeholder` 只在其中五条(没有 `color` —— hex 框不挂 hint).
 - **actions 条目被丢弃**(空 label / 空命令)—— 按钮照常渲染,但永远不跑.
@@ -260,8 +295,8 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
 它**不会**报「没写的字段被填上了默认值」那一类 —— 那只是默认值填充,报了会让警告
 变成噪音.校验器只在真的有东西被丢掉时才出声.
 
-**`--schema` / `--output` 会强制走 legacy 单 schema 模式并忽略 manifest** —— 显式旗标
-必须权威,否则工作目录里存在 `manifest.json` 时 `--schema` 会被静默忽略.`CONFIGEN_SCHEMA`
+**`edit <schema>` / `edit --output` 会强制走 legacy 单 schema 模式并忽略 manifest** —— 显式参数
+必须权威,否则工作目录里存在 `manifest.json` 时位置参数会被静默忽略.`CONFIGEN_SCHEMA`
 环境变量没有这个强制语义(manifest 仍然优先),这是为向后兼容保留的差异.
 
 ### 环境变量
@@ -289,7 +324,7 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
 ```
 
 完整字段表(含 `title` / `theme` / `font` / `ui` 等工作区级覆盖、`log` 日志配置与
-`lock_edits`)、启动查找顺序、`--validate` 能提前查出什么,见 **[多 Schema 管理](docs/manifest.md)**.
+`lock_edits`)、启动查找顺序、`validate` 能提前查出什么,见 **[多 Schema 管理](docs/manifest.md)**.
 
 ---
 
@@ -502,7 +537,7 @@ schema 文件自己有毛病时(键名拼错、值认不得、颜色在某个主
 ⚠ schema: 1 项错误 / 2 项警告
 ```
 
-点一下打开「检查 schema」窗口看完整报告 —— 与 `configen --validate` 是**同一套检查**,
+点一下打开「检查 schema」窗口看完整报告 —— 与 `configen validate` 是**同一套检查**,
 结论逐字相同.只有警告时用灰不用红:那一档是"能用,但有些写法没生效",拿告警色喊它
 会让正常的配色 / 调参工作满屏是"问题".
 
@@ -623,7 +658,7 @@ app 用别的工具打开这一条路,而 TOML 输出是 read-modify-write,存�
 |---|---|
 | 快速编译检查 | `cargo check` |
 | 运行应用 | `cargo run` |
-| 解析 schema,不启动 GUI | `cargo run -- --validate schema.json`(逐字段报告 + 退出码;无 `--validate` 时进程会在解析参数阶段因未知位置参数退出) |
+| 解析 schema,不启动 GUI | `cargo run -- validate schema.json`(逐字段报告 + 退出码) |
 | 格式化 | `cargo fmt` |
 | 运行测试 | `cargo test` |
 | 完整开发检查 | `make dev` |

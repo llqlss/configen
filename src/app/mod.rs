@@ -67,6 +67,11 @@ pub struct SchemaSession {
     /// 自动保存模式下:是否有未写盘的修改(trigger debounce flush)
     /// 手动保存模式下:忽略此字段
     pub dirty: bool,
+    /// `form` 模式:无论 schema 写的是不是 `auto`,都按 manual 处理.
+    ///
+    /// 一次性表单必须有一个明确的「提交」动作;auto 模式下输入即写盘,
+    /// 没有「保存按钮」可言.
+    pub force_manual: bool,
     /// 手动保存模式下:是否有"未应用"修改
     pub manual_pending: bool,
     pub last_write: Instant,
@@ -121,8 +126,11 @@ pub struct SchemaSession {
     pub post_save_rx: std::sync::mpsc::Receiver<PostSaveSummary>,
     /// 给后台线程 clone 的 Sender.
     pub post_save_tx: std::sync::mpsc::Sender<PostSaveSummary>,
-    /// 该 session 是否有尚未消化完的后台任务在飞.
-    pub post_save_task_pending: bool,
+    /// 该 session 还有几条后台任务没消化完(summary 没回来).
+    ///
+    /// 必须是计数而不是 bool:一次保存可能提交多条 action,`form` 要等**全部**
+    /// 跑完才关窗,否则进程退出会截断后几条.
+    pub post_save_in_flight: usize,
     /// auto-save 后台写盘任务在飞标记.为 true 时 `flush_if_dirty` 直接跳过,
     /// 等待 `poll_write_results` 消化完当前任务;同时 `last_write` 等
     /// 状态字段在结果回来前不会被修改,避免连续触发重复写盘.
@@ -333,6 +341,14 @@ pub struct ConfigApp {
     /// 必须与 `pending_close_confirm` 分开:否则发出 `ViewportCommand::Close` 之后,
     /// 下一帧的 `close_requested` 会重新触发检查、又把这次关闭取消掉.
     pub close_confirmed: bool,
+    /// `form` 模式:一次性表单,提交后把结果写到 stdout 并退出.
+    pub form_mode: bool,
+    /// `form --json`:stdout 强制 JSON(不改变写盘格式).
+    pub form_json: bool,
+    /// form 模式:提交结果与失败标记.`main` 在 eframe 返回后读取.
+    pub form_slot: Option<std::sync::Arc<crate::cli::FormResult>>,
+    /// 已提交,等 save action 结束后关窗.
+    pub form_submitted: bool,
     /// 字段搜索词.`None` = 搜索没激活(不画搜索条,也不过滤任何项).
     pub search_query: Option<String>,
     /// 搜索条本帧刚打开,需要抢一次键盘焦点.
@@ -534,7 +550,7 @@ impl ConfigApp {
     /// (parse 阶段已把旧 `PostSaveConfig.blocking` 归一成 `ActionSpec.blocking`)。
     pub fn blocking_overlay(&self) -> Option<BlockingOverlayView> {
         let session = self.active_or_legacy_session()?;
-        if !session.post_save_task_pending {
+        if session.post_save_in_flight == 0 {
             return None;
         }
         let spec = session
@@ -748,7 +764,7 @@ mod tests {
     /// `apply_theme` 必须在**两套主题**下都把次级文字色换成过线的那一个.
     ///
     /// egui 默认的 `weak_text_color()` 落地后是浅色 2.89:1 / 深色 2.70:1(真机截图
-    /// 里量的像素值),都低于本仓库给作者定的 3:1 —— 而 `--validate` 会拦住作者显式
+    /// 里量的像素值),都低于本仓库给作者定的 3:1 —— 而 `validate` 会拦住作者显式
     /// 写下的同色值.这条钉住"界面自己也不能破自己定的规矩".
     ///
     /// 走 `ctx` 而不是直接调 `secondary_text_color`:真正要保证的是**它被接上了**,

@@ -50,6 +50,10 @@ impl ConfigApp {
     /// 没在这里特殊处理 —— 「写盘就触发 save action」是一致语义,为关窗开例外反而
     /// 更难解释.
     pub fn handle_close_request(&mut self) -> bool {
+        // form 模式:关窗 = 取消.不弹「未保存」确认 —— 用户已经明确放弃这次填写.
+        if self.form_mode {
+            return false;
+        }
         if self.close_confirmed {
             return false;
         }
@@ -201,6 +205,11 @@ impl ConfigApp {
         }
     }
     pub fn apply_now(&mut self) {
+        // form 模式:Apply = 提交并输出,不看 dirty(没改动也能提交).
+        if self.form_mode {
+            self.submit_form();
+            return;
+        }
         // 第 1 步:只读快照,避免嵌套 mut borrow.
         // H-IO-5:`has_unapplied` 之前用 `s.manual_pending || s.dirty`,
         // 漏掉了 `s.state.is_dirty()`(用户在同一帧内编辑 TextEdit + 按 Cmd+S 时,
@@ -240,6 +249,60 @@ impl ConfigApp {
             }
         }
     }
+    /// form 模式的提交:有 output 就同步写盘(顺带触发 save action),再渲染结果.
+    ///
+    /// 渲染结果先放进 slot,由 `main_loop` 等 save action 结束后再关窗;
+    /// 这里不直接发 `Close`,否则后台 action 线程会被进程退出截断.
+    fn submit_form(&mut self) {
+        let lang = self.lang;
+        let force_json = self.form_json;
+        let rendered = {
+            let Some(s) = self.active_or_legacy_session_mut() else {
+                return;
+            };
+            // 没改动也提交:用户点 Apply 就是明确的提交动作,不看 dirty.
+            let wrote = if s.output_path.is_some() {
+                match s.do_write(lang) {
+                    DoWriteOutcome::Failed(e) => Err(format!("{e:#}")),
+                    _ => Ok(()),
+                }
+            } else {
+                Ok(())
+            };
+            wrote.and_then(|()| {
+                if force_json {
+                    crate::io::render_output_json(&s.schema, &s.state)
+                } else {
+                    crate::io::render_output(
+                        s.output_path.as_deref(),
+                        &s.schema,
+                        &s.state,
+                        s.schema.output_format(),
+                    )
+                }
+            })
+        };
+        match rendered {
+            Ok(body) => {
+                if let Some(slot) = &self.form_slot {
+                    *slot.body.lock().unwrap_or_else(|p| p.into_inner()) = Some(body);
+                }
+                self.form_submitted = true;
+            }
+            Err(detail) => {
+                let msg = t_fmt(lang, "toast.save_failed", &[("err", &detail)]);
+                notifications::show_toast_error(self, msg);
+            }
+        }
+    }
+
+    /// form 提交后是否已经可以关窗(所有 save action 都跑完).
+    pub fn form_ready_to_close(&self) -> bool {
+        self.form_mode
+            && self.form_submitted
+            && !self.sessions.values().any(|s| s.post_save_in_flight > 0)
+    }
+
     pub fn reload_active_schema(&mut self) {
         let active_id_snapshot = self.active.clone();
         let lang = self.lang;

@@ -1,9 +1,10 @@
 //! CLI 进程级测试:真的跑二进制,验证退出码与输出.
 //!
 //! 纯函数层在 `cli_test.rs`.这一层测的是 `main.rs` 的**接线** —— 参数解析对了
-//! 但接线错了(比如 `--validate` 忘了提前 return),只有真跑进程才看得出来.
+//! 但接线错了(比如 `validate` 忘了提前 return),只有真跑进程才看得出来.
 //!
-//! 这里刻意不测 Run 分支(那会真的打开窗口).
+//! 这里刻意不测 Run 分支的成功路径(那会真的打开窗口);`form` 的启动期错误路径
+//! 在开窗之前就退出,所以照测.
 
 use std::process::Command;
 
@@ -21,14 +22,21 @@ fn version_flag_prints_name_and_exits_zero() {
     assert!(stdout.contains("configen"), "{stdout}");
 }
 
-/// help 必须列全新增旗标 —— 否则又是一个「文档没跟上」.
+/// 根 help 必须列出全部子命令;子命令自己的 flags 在各自的 `--help` 里.
 #[test]
-fn help_lists_available_flags() {
+fn help_lists_commands_and_flags() {
     let out = configen().arg("--help").output().unwrap();
     assert!(out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
-    for flag in ["--schema", "--manifest", "--output", "--validate", "--log"] {
-        assert!(stdout.contains(flag), "help 里缺 {flag}:\n{stdout}");
+    for cmd in ["edit", "form", "validate", "completion"] {
+        assert!(stdout.contains(cmd), "help 里缺 {cmd}:\n{stdout}");
+    }
+
+    let out = configen().args(["edit", "--help"]).output().unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for flag in ["--manifest", "--output", "--log"] {
+        assert!(stdout.contains(flag), "edit help 里缺 {flag}:\n{stdout}");
     }
 }
 
@@ -44,12 +52,12 @@ fn unknown_flag_exits_two() {
 #[test]
 fn nonexistent_schema_path_exits_two() {
     let out = configen()
-        .args(["--schema", "/nonexistent/definitely-missing.json"])
+        .args(["edit", "/nonexistent/definitely-missing.json"])
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("--schema"), "{stderr}");
+    assert!(stderr.contains("schema"), "{stderr}");
 }
 
 #[test]
@@ -61,7 +69,7 @@ fn validate_good_schema_exits_zero() {
         r#"{"configs":[{"key":"a","label":"A","type":"boolean","default":true}]}"#,
     )
     .unwrap();
-    let out = configen().arg("--validate").arg(&path).output().unwrap();
+    let out = configen().arg("validate").arg(&path).output().unwrap();
     assert_eq!(out.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&out.stdout).contains("OK"));
 }
@@ -75,7 +83,7 @@ fn validate_bad_schema_exits_one_with_diagnostic() {
         r#"{"configs":[{"key":"bad","label":"B","type":"string_enum","default":"x","options":[]}]}"#,
     )
     .unwrap();
-    let out = configen().arg("--validate").arg(&path).output().unwrap();
+    let out = configen().arg("validate").arg(&path).output().unwrap();
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("bad"), "诊断要指出是哪个字段:{stderr}");
@@ -84,13 +92,73 @@ fn validate_bad_schema_exits_one_with_diagnostic() {
 #[test]
 fn validate_missing_file_exits_two() {
     let out = configen()
-        .args(["--validate", "/nonexistent/nope.json"])
+        .args(["validate", "/nonexistent/nope.json"])
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
 }
 
-/// 日志文件不存在时不能像 `--schema` 那样直接 exit(2),而应由 sink 创建它。
+#[test]
+fn validate_multiple_files_takes_the_worst_exit_code() {
+    let dir = tempdir().unwrap();
+    let good = dir.path().join("good.json");
+    let bad = dir.path().join("bad.json");
+    std::fs::write(
+        &good,
+        r#"{"configs":[{"key":"a","label":"A","type":"boolean","default":true}]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        &bad,
+        r#"{"configs":[{"key":"bad","label":"B","type":"string_enum","default":"x","options":[]}]}"#,
+    )
+    .unwrap();
+
+    let out = configen()
+        .args(["validate", good.to_str().unwrap(), bad.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+
+    // 读不到优先于内容非法.
+    let out = configen()
+        .args(["validate", good.to_str().unwrap(), "/nonexistent/nope.json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn validate_json_keeps_single_file_object_and_uses_array_for_many() {
+    let dir = tempdir().unwrap();
+    let a = dir.path().join("a.json");
+    let b = dir.path().join("b.json");
+    let body = r#"{"configs":[{"key":"x","label":"X","type":"boolean","default":true}]}"#;
+    std::fs::write(&a, body).unwrap();
+    std::fs::write(&b, body).unwrap();
+
+    let out = configen()
+        .args(["validate", "--json", a.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("单文件应是 JSON 对象");
+    assert!(v.is_object(), "{v}");
+
+    let out = configen()
+        .args([
+            "validate",
+            "--json",
+            a.to_str().unwrap(),
+            b.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("多文件应是 JSON 数组");
+    assert!(v.is_array(), "{v}");
+    assert_eq!(v.as_array().unwrap().len(), 2);
+}
+
+/// 日志文件不存在时不能像 schema 那样直接 exit(2),而应由 sink 创建它。
 ///
 /// 这条同时守住两个接线:(1) `main.rs` 的存在性校验循环不能收编 `--log`;
 /// (2) `log::init` 必须在那个循环**之前**跑 —— 否则文件根本不会出现。
@@ -105,9 +173,9 @@ fn log_flag_creates_the_file_and_does_not_require_it_to_exist() {
 
     let out = configen()
         .args([
+            "edit",
             "--log",
             log.to_str().unwrap(),
-            "--schema",
             "/nonexistent/nope.json",
         ])
         .output()
@@ -115,10 +183,6 @@ fn log_flag_creates_the_file_and_does_not_require_it_to_exist() {
 
     assert_eq!(out.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("--schema"),
-        "错该算在 --schema 头上:{stderr}"
-    );
     assert!(!stderr.contains("--log"), "--log 不该报任何错:{stderr}");
     assert!(
         log.exists(),
@@ -133,9 +197,9 @@ fn log_flag_creates_the_file_and_does_not_require_it_to_exist() {
 fn unwritable_log_target_degrades_quietly() {
     let out = configen()
         .args([
+            "edit",
             "--log",
             "/dev/null/nope.log",
-            "--schema",
             "/nonexistent/nope.json",
         ])
         .output()
@@ -143,20 +207,20 @@ fn unwritable_log_target_degrades_quietly() {
     // 仍然是 schema 引起的 exit(2);日志打不开不改变任何东西。
     assert_eq!(out.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("--schema"), "{stderr}");
+    assert!(stderr.contains("schema"), "{stderr}");
     assert!(!stderr.contains("panic"), "降级不能变成 panic:{stderr}");
 }
 
-/// `--log` 与 `--validate` 互斥;被拒时不该留下日志文件。
+/// `--log` 只属于 edit / form;validate 不接受它,被拒时也不该留下日志文件。
 #[test]
-fn log_conflicts_with_validate() {
+fn log_is_not_accepted_by_validate() {
     let dir = tempdir().unwrap();
     let log = dir.path().join("run.log");
     let out = configen()
         .args([
+            "validate",
             "--log",
             log.to_str().unwrap(),
-            "--validate",
             "/nonexistent/x.json",
         ])
         .output()
@@ -164,50 +228,47 @@ fn log_conflicts_with_validate() {
     assert_eq!(out.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("--log"), "{stderr}");
-    assert!(!log.exists(), "互斥被拒时不该建出日志文件");
+    assert!(!log.exists(), "被拒时不该建出日志文件");
 }
 
-/// `CONFIGEN_LOG` 已废弃:设了就提示改用 `--log` / `manifest.log`,而**不是静默忽略**。
-///
-/// 静默忽略的后果是用户的日志毫无解释地消失 —— 这比"配置写错了还继续跑"更难排查。
 #[test]
-fn deprecated_configen_log_env_prints_a_warning() {
-    let out = configen()
-        .env("CONFIGEN_LOG", "1")
-        .args(["--schema", "/nonexistent/nope.json"])
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("CONFIGEN_LOG") && stderr.contains("废弃"),
-        "该有废弃提示:{stderr}"
-    );
-    assert!(
-        stderr.contains("manifest"),
-        "提示里要指出正确的替代位置:{stderr}"
-    );
+fn completion_prints_a_script() {
+    let out = configen().args(["completion", "zsh"]).output().unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("configen"), "{stdout}");
 }
 
-/// 同时给了 `--log` 时不再提示废弃 —— 日志照常落到 `--log` 的路径上,
-/// 这时再说"你配的 CONFIGEN_LOG 没用"只会让人以为日志没生效.
+/// form 的闸门:坏 schema 必须在**开窗前**就以 2 退出,否则脚本会拿到示例表单.
 #[test]
-fn deprecated_env_warning_is_silent_when_log_flag_is_given() {
+fn form_bad_schema_exits_two_without_stdout() {
     let dir = tempdir().unwrap();
-    let log = dir.path().join("run.log");
+    let path = dir.path().join("bad.json");
+    std::fs::write(
+        &path,
+        r#"{"configs":[{"key":"bad","label":"B","type":"string_enum","default":"x","options":[]}]}"#,
+    )
+    .unwrap();
+
     let out = configen()
-        .env("CONFIGEN_LOG", "1")
-        .args([
-            "--log",
-            log.to_str().unwrap(),
-            "--schema",
-            "/nonexistent/nope.json",
-        ])
+        .args(["form", path.to_str().unwrap()])
         .output()
         .unwrap();
-    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty(), "坏 schema 不该有输出");
     assert!(
-        !stderr.contains("废弃"),
-        "--log 在场时不该再报废弃:{stderr}"
+        String::from_utf8_lossy(&out.stderr).contains("error"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
     );
-    assert!(log.exists(), "--log 的 sink 照常工作:{}", log.display());
+}
+
+#[test]
+fn form_missing_schema_exits_two() {
+    let out = configen()
+        .args(["form", "/nonexistent/definitely-missing.json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
 }

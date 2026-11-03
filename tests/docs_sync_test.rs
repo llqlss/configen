@@ -663,7 +663,7 @@ fn markdown_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
 
 /// 文档里说「`ConfigItem` N 个键」时,N 必须等于 `config_item_keys().len()`.
 ///
-/// 这个数被写进了两处正文(README 的「`--validate` 会报什么」与 `cli_test.rs` 的注释),
+/// 这个数被写进了两处正文(README 的「`validate` 会报什么」与 `cli_test.rs` 的注释),
 /// 而它每加一个 schema 字段就变一次 —— 加 `bool_widget` 那次就是 60 → 61,没有任何
 /// 东西会报出来.与 `preset_counts_in_user_docs_match_the_code` 同一个毛病、同一副药:
 /// **数不手抄,现算**.

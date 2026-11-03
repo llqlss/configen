@@ -155,7 +155,7 @@ pub fn parse_schema_with_warnings(
     };
     // 解析成功后再扫一遍 raw:group 顶层出现 item 专属字段时,发 info! 警告.
     // 软警告不进 SchemaLoadWarning(后者会触发回退默认 schema,过重);
-    // `--validate` 走 find_group_field_misuse 直接报给作者.
+    // `validate` 走 find_group_field_misuse 直接报给作者.
     for m in find_group_field_misuse(raw, format) {
         info!(
             "schema group 顶层误用 item 专属字段: group={:?} (index {}) 字段={:?} (path={:?}); \
@@ -184,7 +184,7 @@ pub fn parse_schema_with_warnings(
         info!("schema 的 {at} 里的 {key} 不会被读取 (path={source_path:?}); 这个字段名不被识别");
     }
     // 同一类软警告:`window.position` 写了不认识的字符串.同样是"解析成功但用户写的
-    // 东西没生效",同样只打日志,`--validate` 走同一个扫描函数报给作者.
+    // 东西没生效",同样只打日志,`validate` 走同一个扫描函数报给作者.
     if let Some(bad) = find_unknown_window_position(raw, format) {
         info!(
             "schema 的 window.position={bad:?} 不是已知预设位置 (path={source_path:?}); \
@@ -389,7 +389,7 @@ pub struct GroupFieldMisuse {
 /// 原先是一份手写常量,注释写着「`ConfigItem` 增删字段时同步维护此列表」——
 /// 实测它漏了 8 个:`alpha` / `bool_widget` / `disabled_tooltip` / `monospace` /
 /// `option_values` / `path_filter` / `path_kind` / `secret`.作者把 `secret = true`
-/// 写在 `[[groups]]` 顶层,界面照常打开、掩码没生效,而 `--validate` 一个字都不说.
+/// 写在 `[[groups]]` 顶层,界面照常打开、掩码没生效,而 `validate` 一个字都不说.
 /// 这类「加了新字段忘了往清单里补一条」的漏法**没有任何机制会报出来**,而清单本身
 /// 就是两个字段集合的差 —— 那就现算.
 ///
@@ -405,7 +405,7 @@ pub fn group_misuse_fields() -> std::collections::HashSet<String> {
 ///
 /// serde 默认会静默忽略 group 不识别的字段 —— 作者写出 `show_when = { ... }` 后
 /// 以为生效,实际毫无作用,排错成本很高.这件事有两个消费者:运行时打 `info!` 日志、
-/// `--validate` 报给作者(他可能只在 CI 里看得到),所以实现只有这一处.
+/// `validate` 报给作者(他可能只在 CI 里看得到),所以实现只有这一处.
 ///
 /// 解析失败(raw 不合法)/ 没有 groups 时返回空 vec.
 pub fn find_group_field_misuse(
@@ -483,10 +483,10 @@ pub fn find_group_field_misuse(
 /// - 作者写成 `"top_right"`(带下划线,而合法值是 `topright`)时窗口默默居中;要是
 ///   同时还写了 `x` / `y`,`position: None` 反倒**激活了坐标模式**,实际效果与
 ///   README 承诺的「以 position 为准,`x`/`y` 被忽略」正好相反.
-/// - `--validate` 说 OK —— 它拿到的 `WindowConfig` 里 `position` 就是 `None`.
+/// - `validate` 说 OK —— 它拿到的 `WindowConfig` 里 `position` 就是 `None`.
 ///
 /// 所以只能在 raw 文本上扫:解析后的类型已经分不出这两种情况了.同一件事有两个
-/// 消费者(运行时 `info!` 日志、`--validate` 报给作者 —— 他可能只在 CI 里看得到),
+/// 消费者(运行时 `info!` 日志、`validate` 报给作者 —— 他可能只在 CI 里看得到),
 /// 实现只有这一处.
 ///
 /// 返回第一个不认识的原文;解析失败 / 没写 / 写的是合法值(含 `centre` 别名)时返回 `None`.
@@ -507,7 +507,7 @@ pub fn find_unknown_window_position(
 ///
 /// 宽容的代价落在作者身上:`reload_policy: "onchange"`(漏了下划线)会静静地什么都不
 /// 监听,而 README 只说"未知字符串一律视作 `none`",作者读到的是"合法",不是"你写错了".
-/// `--validate` 报一句就够 —— 回退本身仍然照旧,不阻塞启动这条设计不变.
+/// `validate` 报一句就够 —— 回退本身仍然照旧,不阻塞启动这条设计不变.
 pub fn find_unknown_reload_policy(raw: &str, format: crate::io::ConfigenFormat) -> Option<String> {
     let s = raw_string_at(raw, format, &["output", "reload_policy"])?;
     // trim 只用来判断"是不是空串",**不能**拿 trim 后的串去比对:`ReloadPolicy` 的
@@ -735,7 +735,7 @@ pub fn unknown_manifest_entry_keys(
 /// 分组里还多一层下标.
 ///
 /// 这是作者最容易碰上的那一类:字段名拼错(`lable` / `defualt`)在别处都有兜底
-/// (`--validate` 报类型不对、报值不认识),唯独**键名本身**拼错了谁都不说话 ——
+/// (`validate` 报类型不对、报值不认识),唯独**键名本身**拼错了谁都不说话 ——
 /// serde 对认不得的键一律默默忽略,界面照常渲染,只是那一项少了你写的东西.
 pub fn unknown_item_and_group_keys(
     raw: &str,
@@ -1152,7 +1152,7 @@ mod tests {
     ///
     /// 这件事只有 raw 文本做得到:`WindowConfig::position` 是
     /// `Option<WindowPositionPreset>`,写错了和没写都是 `None`,解析之后分不出来 ——
-    /// 所以 `--validate` 拿到 schema 也没法报,只能看原始字符串.
+    /// 所以 `validate` 拿到 schema 也没法报,只能看原始字符串.
     #[test]
     fn unknown_window_position_is_reported_from_raw() {
         let json = |pos: &str| {

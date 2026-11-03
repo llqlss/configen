@@ -373,7 +373,7 @@ pub struct ConfigItem {
     /// 适合 `enabled` / `auto_save` 这类"整个功能开不开"的总闸,
     /// 而勾选框在一列同类选项里更省纵向空间。
     ///
-    /// 非法值静默回退 `checkbox`,由 `--validate` 报出来.
+    /// 非法值静默回退 `checkbox`,由 `validate` 报出来.
     #[serde(default)]
     pub bool_widget: Option<String>,
     #[serde(default)]
@@ -390,7 +390,7 @@ pub struct ConfigItem {
     #[serde(default)]
     pub alpha: Option<bool>,
     /// 「浏览…」按钮打开哪种原生对话框:`"file"`(默认)/ `"directory"` / `"save_file"`.
-    /// 非法值静默回退 `file`,由 `--validate` 报出来.
+    /// 非法值静默回退 `file`,由 `validate` 报出来.
     ///
     /// 适用于 `type: "path"`(整个字段一个路径)与 `type: "string_list"`
     /// (列表的每一行都是路径,行尾同样长出「选择…」按钮).
@@ -1771,7 +1771,7 @@ pub fn trimmed_or_default<F: FnOnce() -> String>(s: Option<&str>, fallback: F) -
 /// output 的显式格式与路径扩展名对不上.
 ///
 /// 存结构而不是成品文本:`output_format_path_warning` 有两条消费者 —— 弹窗(要按界面
-/// 语言渲染)和 `--validate`(固定中文).渲染成字符串再交出去,两者只能满足一个.
+/// 语言渲染)和 `validate`(固定中文).渲染成字符串再交出去,两者只能满足一个.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormatPathMismatch {
     /// 显式配置的格式,大写(`JSON` / `TOML`).

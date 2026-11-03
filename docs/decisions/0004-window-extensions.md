@@ -20,12 +20,12 @@ Accepted (2026-08-18).
 > `position: None, x: Some(_), y: None` 这种没有任何消费者能用的中间态
 > (`main.rs` 要 `(Some, Some)` 才发 `with_position`,preset 路径又要求 `position`
 > 是 `Some`),窗口位置于是听凭系统 —— 而字段表写的缺省是 `center`.现在缺一半就
-> 整段回退 `center`,`configen --validate` 也会提示.
+> 整段回退 `center`,`configen validate` 也会提示.
 >
 > **再补一条(同批)**:下面「中性」里那句「`WindowPositionPreset::ALL` …
 > 本 PR 暂不消费,后续可以加 `info!` 提示」已经兑现 —— 认不出的 `position` 字符串
 > 现在会由 `find_unknown_window_position` 从 raw 文本里捞出来,启动期打 `info!`,
-> `--validate` 报给作者(含合法值清单).那个建议的文案「已回退 center」也改准了:
+> `validate` 报给作者(含合法值清单).那个建议的文案「已回退 center」也改准了:
 > `position` 落空**不等于**回退 center —— 要是 `x` / `y` 也在,落空反倒激活坐标模式,
 > 与被忽略的正好相反.
 >

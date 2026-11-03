@@ -67,7 +67,7 @@ pub fn effective_title_with_manifest(manifest: Option<&Manifest>, schema: &Confi
 }
 
 /// 认得的主题名,以及它是不是深色.**唯一一份清单**:「哪个名字算深色」与「有哪些
-/// 名字」都从这里读,`--validate` 的拼写检查也从这里读 —— 分头写就会分头漏.
+/// 名字」都从这里读,`validate` 的拼写检查也从这里读 —— 分头写就会分头漏.
 pub const THEMES: &[(&str, bool)] = &[("light", false), ("dark", true), ("night", true)];
 
 /// 判断主题字符串是否代表深色主题.
@@ -77,7 +77,7 @@ pub const THEMES: &[(&str, bool)] = &[("light", false), ("dark", true), ("night"
 /// **逐字符比较,不 trim、不转小写** —— 这是全项目唯一一个不归一的字符串枚举
 /// (其余十来个都先 `trim().to_ascii_lowercase()`),所以 `theme: "Dark"` 落在浅色上.
 /// 这里不去"顺手改成不敏感":行为变更会让现存配置换个主题,只该由用户决定;
-/// 但**不能继续不吭声** —— `--validate` 会把这种写法报出来,见 `cli::lint_schema`.
+/// 但**不能继续不吭声** —— `validate` 会把这种写法报出来,见 `cli::lint_schema`.
 pub(crate) fn is_dark_theme(theme: &str) -> bool {
     THEMES.iter().any(|(name, dark)| *dark && *name == theme)
 }
@@ -171,10 +171,10 @@ pub fn ui_show_with_manifest(
 /// 若各 schema 各写一门语言,切 tab 时整条菜单栏会跟着跳.
 ///
 /// [`UiConfig::language`] 在 schema 里仍然写得下(不留这个字段的话,老文件会撞上
-/// "未知键"那条 error),只是不会被读 —— schema 里写了会有 `--validate` warning 提醒.
+/// "未知键"那条 error),只是不会被读 —— schema 里写了会有 `validate` warning 提醒.
 ///
 /// 返回 `None` 有三种来源:没有 manifest、manifest 没有 `ui` 段、值认不出来.
-/// 前两种是"没人提要求",第三种是"写错了" —— 区分它们由 `--validate` 负责,
+/// 前两种是"没人提要求",第三种是"写错了" —— 区分它们由 `validate` 负责,
 /// 这里只管"读得出就读,读不出就没有".
 pub fn ui_language_with_manifest(manifest: Option<&Manifest>) -> Option<Lang> {
     let raw = manifest?.ui.as_ref()?.language.as_deref()?;

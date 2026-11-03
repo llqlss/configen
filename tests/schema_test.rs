@@ -4054,7 +4054,7 @@ fn color_default_rejects_non_string() {
 
 #[test]
 fn color_item_survives_schema_roundtrip() {
-    // alpha 字段必须能序列化回去,否则 --validate / manifest 往返会丢配置.
+    // alpha 字段必须能序列化回去,否则 validate / manifest 往返会丢配置.
     let item =
         ConfigItem::new("k", "K", ConfigType::Color, serde_json::json!("#4A90E2")).with_alpha(true);
     let json = serde_json::to_string(&item).expect("serialize");

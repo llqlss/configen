@@ -39,7 +39,7 @@ fn settle_startup_write(session: &mut SchemaSession) {
 /// 若在这里直接返回,启动期那次 action 仍在后台跑,会与测试自己触发的那一次
 /// 并发写同一个输出文件:`recv` 拿到先完成那次的 summary 后立刻读文件,而另一
 /// 次刚执行完 shell 的 `>` 截断、尚未写入 → 读到空内容。约 10~17% 概率复现。
-/// 因此必须显式等到 `post_save_task_pending` 归位。
+/// 因此必须显式等到 `post_save_in_flight` 归位。
 fn build_session(schema_toml: &str, dir: &Path) -> SchemaSession {
     let schema_path = dir.join("schema.toml");
     fs::write(&schema_path, schema_toml).unwrap();
@@ -50,14 +50,14 @@ fn build_session(schema_toml: &str, dir: &Path) -> SchemaSession {
     };
     let (mut session, _warn) = SchemaSession::from_manifest_entry(&entry, None, Lang::Zh);
     settle_startup_write(&mut session);
-    // 每条 save action 完成时送一条 summary;`post_save_task_pending` 只有收到
+    // 每条 save action 完成时送一条 summary;`post_save_in_flight` 只有收到
     // summary 才会被拉回 false(生产中由 `drain_post_save_summaries` 做)。
-    while session.post_save_task_pending {
+    while session.post_save_in_flight > 0 {
         session
             .post_save_rx
             .recv_timeout(Duration::from_secs(10))
             .expect("启动期 save action 未在 10s 内完成");
-        session.post_save_task_pending = false;
+        session.post_save_in_flight = 0;
     }
     // 收尾 drain:消掉等待期间可能多送来的 summary(一条 action 一个 shell 命令)。
     while session.post_save_rx.try_recv().is_ok() {}
@@ -144,13 +144,13 @@ shell = true
         ),
     );
     let mut session = build_session(&session_toml, dir.path());
-    assert!(!session.post_save_task_pending);
+    assert!(session.post_save_in_flight == 0);
 
     let n = session
         .trigger_action(TriggerSource::Save { output_path: &out })
         .expect("Save 触发不应出错");
     assert_eq!(n, 1, "应提交 1 条 action");
-    assert!(session.post_save_task_pending);
+    assert!(session.post_save_in_flight > 0);
 
     let summary = recv(&session);
     assert_eq!(summary.failed, 0, "{summary:?}");
@@ -206,7 +206,7 @@ fn save_trigger_with_nothing_configured_is_a_noop() {
         0
     );
     assert!(
-        !session.post_save_task_pending,
+        session.post_save_in_flight == 0,
         "没东西可跑时不该置 pending(否则 blocking 会锁死)"
     );
 }
@@ -240,7 +240,7 @@ shell = true
         0,
         "when 不满足 → 不提交"
     );
-    assert!(!session.post_save_task_pending);
+    assert!(session.post_save_in_flight == 0);
     assert!(!marker.exists());
 }
 
@@ -423,7 +423,7 @@ fn app_with_schema(schema_toml: &str) -> configen::app::ConfigApp {
     let mut app = configen::app::ConfigApp::new_for_test();
     let session = app.sessions.values_mut().next().expect("默认 session");
     session.schema = schema;
-    session.post_save_task_pending = true;
+    session.post_save_in_flight = 1;
     app
 }
 
@@ -499,7 +499,7 @@ command = "echo"
 
     // 没有在飞任务 → 不阻塞
     for s in app.sessions.values_mut() {
-        s.post_save_task_pending = false;
+        s.post_save_in_flight = 0;
     }
     assert!(app.blocking_overlay().is_none());
     assert!(!app.post_save_blocking_active());
@@ -570,7 +570,7 @@ shell = true
         .expect("按钮应能跑");
     let pending = session.pending_toast.as_ref().expect("pending toast");
     assert_eq!(pending.text, "正在执行: Ping");
-    assert!(session.post_save_task_pending);
+    assert!(session.post_save_in_flight > 0);
 
     let summary = recv(&session);
     assert_eq!(summary.failed, 0, "{summary:?}");
@@ -739,7 +739,7 @@ command = "echo"
     session
         .run_action("k", 0, Lang::Zh)
         .expect("点击本身不该报错");
-    assert!(!session.post_save_task_pending, "没提交就不该置 pending");
+    assert!(session.post_save_in_flight == 0, "没提交就不该置 pending");
     let toast = session.pending_toast.as_ref().expect("应给出可见反馈");
     assert!(
         toast.text.contains("条件不满足"),

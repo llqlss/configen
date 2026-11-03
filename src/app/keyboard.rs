@@ -65,6 +65,10 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
             // 却留着这个开关,字段就会凭空消失而用户找不到恢复的地方.
             app.search_query = None;
             app.only_modified = false;
+        } else if app.form_mode && !app.form_submitted {
+            // form 模式:Esc = 取消(关窗),与点标题栏关闭同义.文档承诺了这个入口.
+            // 提交后不接:那一侧在等 save action 跑完,提前关会截断后台线程.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 

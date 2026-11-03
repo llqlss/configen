@@ -56,15 +56,15 @@ UI 开关集合.`hide_*` 缺省 `false` 是"显示",而 `show_modified_marker` �
 
 | 字段 | 类型 | 默认 | 说明 |
 |---|---|---|---|
-| `hide_open_button` | boolean | `false` | **已废弃** — 它控制的 File 菜单 "Open" 按钮(运行期另选一个 output 路径)已整条移除,output 路径改为启动期从 `output.path` / `--output` 读一次,该键不再有任何效果.保留只是为了让老 schema 不撞上"未知键"那条 error;`v0.28.0` 起 `--validate` 会就此报一条 warning |
+| `hide_open_button` | boolean | `false` | **已废弃** — 它控制的 File 菜单 "Open" 按钮(运行期另选一个 output 路径)已整条移除,output 路径改为启动期从 `output.path` / `--output` 读一次,该键不再有任何效果.保留只是为了让老 schema 不撞上"未知键"那条 error;`v0.28.0` 起 `validate` 会就此报一条 warning |
 | `hide_schema_path` | boolean | `false` | 隐藏中央面板顶部的 `schema: <path>` 源码来源行 |
 | `hide_output_path` | boolean | `false` | 隐藏中央面板顶部的 `output: <path>` 路径行 |
-| `hide_show_in_finder_button` | boolean | `false` | **已废弃** — 它控制的 "Show in Finder" 按钮已移除,路径改用「双击复制 / `⌘` 双击在文件管理器中定位」,该键不再有任何效果.保留只是为了让老 schema 不撞上"未知键"那条 error;`v0.28.0` 起 `--validate` 会就此报一条 warning |
+| `hide_show_in_finder_button` | boolean | `false` | **已废弃** — 它控制的 "Show in Finder" 按钮已移除,路径改用「双击复制 / `⌘` 双击在文件管理器中定位」,该键不再有任何效果.保留只是为了让老 schema 不撞上"未知键"那条 error;`v0.28.0` 起 `validate` 会就此报一条 warning |
 | `hide_menu_bar` | boolean | `false` | 隐藏整个顶部菜单栏(File / Edit / View).**快捷键仍然可用**(`Cmd+Z` 撤销、`Cmd+Shift+R` 重置全部、`Esc` 关闭弹窗等) |
 | `hide_tab_bar` | boolean | `false` | 隐藏顶部 tab 标签栏(仅 manifest 多 session 模式有效;legacy 模式本来就不渲染 tab bar) |
 | `show_modified_marker` | boolean | `false` | 值 ≠ `default` 的字段,label 末尾追加 `*`.缺省**关闭**;打开后悬停仍提示"已修改:右键可重置为默认" |
 | `remember_ui_state` | boolean | `false` | 界面状态(各滚动位置 / 分组折叠 / 内部窗口的尺寸与位置 / 界面缩放)落盘,下次启动恢复.缺省**不落盘**;打开后应用会往 `~/Library/Application Support/Configen/app.ron` 写这份状态.它只管**写** —— 已存在的那份仍会被读回(eframe 在 app 构造之前就加载了 Memory),要从零开始就删掉那个文件.**原生窗口**的尺寸与位置也归它管,但**只在 schema 没写 `window` 段时**:写了就整段归 schema(见 [窗口扩展](./decisions/0004-window-extensions.md)),存档里那份不参与 |
-| `language` | string | 无(中文) | 界面语言:`"zh"` / `"en"`,也认 `zh-CN` / `en-US` 这类带地区码的写法(大小写不敏感).**只在 manifest 的 `[ui]` 段生效** —— 写在 schema 里不会有任何效果,`--validate` 会就此报一条 warning,见下方说明 |
+| `language` | string | 无(中文) | 界面语言:`"zh"` / `"en"`,也认 `zh-CN` / `en-US` 这类带地区码的写法(大小写不敏感).**只在 manifest 的 `[ui]` 段生效** —— 写在 schema 里不会有任何效果,`validate` 会就此报一条 warning,见下方说明 |
 
 各字段独立判断,可任意组合.
 
@@ -122,7 +122,7 @@ session、同一时刻只有一条;若各 schema 各自声明语言,切换 tab �
 | `min_height` | number | `150` | 用户拖拽时允许的最小高度.范围 `[150, height]`,越界 → 默认 150 |
 | `resizable` | boolean | `true` | 用户能否通过拖拽窗口边缘/角改变大小.`false` 时窗口固定为初始尺寸;最大化按钮由 OS 决定 |
 | `always_on_top` | boolean | `false` | 窗口是否始终置顶.启动期生效;运行时通过 `ConfigApp::set_window_always_on_top` 切换 |
-| `position` | string \| null | `"center"` | 预设位置字符串(`topleft` / `left` / `bottomleft` / `top` / `center` / `centre` / `bottom` / `topright` / `right` / `bottomright`),**全小写无分隔** —— 写成 `top_right` 这类不报错,但也不生效.不认识的串会被整句忽略:`--validate` 会列出来运行时只打日志.与 `x` / `y` 同时给出时以本字段为准,`x` / `y` 被忽略 |
+| `position` | string \| null | `"center"` | 预设位置字符串(`topleft` / `left` / `bottomleft` / `top` / `center` / `centre` / `bottom` / `topright` / `right` / `bottomright`),**全小写无分隔** —— 写成 `top_right` 这类不报错,但也不生效.不认识的串会被整句忽略:`validate` 会列出来运行时只打日志.与 `x` / `y` 同时给出时以本字段为准,`x` / `y` 被忽略 |
 | `x` | number \| null | `null` | 启动期窗口左上角 X 屏幕坐标(像素).负数或非有限值视为非法,自动改为 `null`.仅在 `position` 为 `null` 时生效 |
 | `y` | number \| null | `null` | 启动期窗口左上角 Y 屏幕坐标(像素).同 `x` |
 
@@ -137,9 +137,9 @@ session、同一时刻只有一条;若各 schema 各自声明语言,切换 tab �
 >
 > - 只写 `position`(或不写)→ 按预设摆放;启动期要等第一帧拿到显示器尺寸才发位置命令.
 > - 只写 `x` / `y` → 直接按屏幕坐标摆放,`NativeOptions` 阶段就发,不需要等.
-> - 两个都写 → 以 `position` 为准,`x` / `y` 被忽略.`configen --validate` 会提示这一点
+> - 两个都写 → 以 `position` 为准,`x` / `y` 被忽略.`configen validate` 会提示这一点
 >   ——**前提是 `position` 写对了**:串要是不认识,`position` 会被当成没写,反倒轮到
->   `x` / `y` 生效,`--validate` 报的是这一条.
+>   `x` / `y` 生效,`validate` 报的是这一条.
 >
 > ```json
 > { "window": { "width": 720, "height": 560, "x": 120, "y": 120 } }
@@ -315,7 +315,7 @@ schema 结构非法,程序回退到内置默认 schema 并在启动告警弹窗�
 | `label` | string | 是 | UI 显示名称 |
 | `type` | string | 是 | 控件类型 |
 | `default` | JSON value | 是 | 默认值,类型必须匹配 `type` |
-| `options` | string array | `string_enum` / `multi_enum` 必填 | 枚举候选项;`combo` 用它当**建议**(不校验),`string_list` / `key_value` 不需要。写在其余类型上会被 `--validate` 报出来 |
+| `options` | string array | `string_enum` / `multi_enum` 必填 | 枚举候选项;`combo` 用它当**建议**(不校验),`string_list` / `key_value` 不需要。写在其余类型上会被 `validate` 报出来 |
 | `option_values` | JSON object | 否 | `string_enum` 可选:label → 落盘值的映射表,keys 须与 `options` 严格相等;value 可为任意 JSON scalar。**只对 `string_enum` 生效** |
 | `size` / `color` | number / string | 否 | label 和控件字号 / 颜色 |
 | `text_width` / `multiline_rows` | number / integer | 否 | 编辑器宽度 / 多行行数(含义随类型变化,见下)。`text_width` 只对有输入框的六种类型生效,`multiline_rows` 只对 `string` 的多行分支生效 |
@@ -339,8 +339,8 @@ schema 结构非法,程序回退到内置默认 schema 并在启动告警弹窗�
 | `monospace` | bool | 否 | `string` / `string_list` 用等宽字体渲染(代码、路径、正则) |
 | `pattern` | string | 否 | string 字段的正则校验(**子串匹配**,要整串匹配请自己写 `^...$`)。不匹配时字段下方标红,**只提示、不阻断保存**;值为**空串时不校验** —— 空是"还没填",不是"填错了" |
 
-> 带 `**只对 X 生效**` 的字段写在别的类型上:字段被忽略,`--validate` 会告警.完整的
-> 「哪个字段吃哪种 type」清单由 `cli.rs` 的 `TYPE_GATED_FIELDS` 定义,也是 `--validate` 的判据.
+> 带 `**只对 X 生效**` 的字段写在别的类型上:字段被忽略,`validate` 会告警.完整的
+> 「哪个字段吃哪种 type」清单由 `cli.rs` 的 `TYPE_GATED_FIELDS` 定义,也是 `validate` 的判据.
 
 `text_width` 的含义随类型变化,都是像素:
 
@@ -358,7 +358,7 @@ schema 结构非法,程序回退到内置默认 schema 并在启动告警弹窗�
 - **不匹配不阻断保存**:项目对非法值的统一契约是「提示但不阻断」(`min`/`max` 只夹紧、
   `theme` 非法回退浅色、`window` 非法回退默认).想阻止落盘请在 action 里自己加校验脚本.
 - 正则本身写错(如 `((`)会让**该配置项被丢弃**并记入日志,与 `min`/`max` 非法的处理
-  一致;`--validate` 能直接报出来.
+  一致;`validate` 能直接报出来.
 - 提示文本显示为 `正则: <pattern>`,与 `description` 一起出现在字段下方.
 
 鼠标悬停 label 会显示字段 key(或自定义 `tooltip`).
@@ -445,7 +445,7 @@ schema 结构非法,程序回退到内置默认 schema 并在启动告警弹窗�
 
 `default` 接受与样式字段的 `color` 相同的写法:`#RRGGBB` / `#RGB` / 不带 `#` 的 hex,以及
 `red` / `green` / `blue` / `yellow` / `orange` / `purple` / `gray` / `black` / `white`.
-写法不合法 → 该项被丢弃,`--validate` 会直接报出来.
+写法不合法 → 该项被丢弃,`validate` 会直接报出来.
 
 **落盘值与编辑值的关系**:
 
@@ -475,7 +475,7 @@ schema 结构非法,程序回退到内置默认 schema 并在启动告警弹窗�
 > (例如 `#4990C801` 往返后会变成 `#0000FF01`)。需要「颜色固定 + 透明度可变」时,
 > 拆成两个字段比放在一个 8 位 hex 里更稳妥。
 
-`alpha` 写在非 `color` 类型上不会生效,`--validate` 会告警.
+`alpha` 写在非 `color` 类型上不会生效,`validate` 会告警.
 
 ### 5.2 路径控件(`type: "path"`)
 
@@ -510,7 +510,7 @@ schema 结构非法,程序回退到内置默认 schema 并在启动告警弹窗�
 ```
 
 两个字段的别名:`path_kind` 还接受 `dir` / `folder`(`directory`)与 `save`(`save_file`),
-大小写不敏感.写到无法识别的值会静默回退 `file`,`--validate` 会告警.
+大小写不敏感.写到无法识别的值会静默回退 `file`,`validate` 会告警.
 
 **落盘值原样保留你写的内容** —— 不展开 `~`、不转绝对路径.对话框选中的路径则是系统给出的
 绝对路径,直接写入.这条与 TOML 的「schema-managed 范围外不动」是同一条原则:
@@ -542,7 +542,7 @@ schema 结构非法,程序回退到内置默认 schema 并在启动告警弹窗�
 
 要真保密(比如存进钥匙串),请用 action 把值交给外部命令处理,别指望这个开关.
 
-`secret` 写在非 `string` 类型上不会生效,`--validate` 会告警.
+`secret` 写在非 `string` 类型上不会生效,`validate` 会告警.
 
 ### 5.4 多选枚举(`type: "multi_enum"`)
 
@@ -569,7 +569,7 @@ schema 结构非法,程序回退到内置默认 schema 并在启动告警弹窗�
   两个都选中,只有你**真的再点一次**才会被规范化成 `options` 顺序 —— 与「不擅自改写
   用户没碰过的字段」是同一条原则.
 
-`options` 里没有的元素、重复元素、非字符串元素都会让该配置项被丢弃,`--validate` 会
+`options` 里没有的元素、重复元素、非字符串元素都会让该配置项被丢弃,`validate` 会
 直接报出来.空数组是合法状态(表示一个都不选).
 
 ### 5.5 字符串列表(`type: "string_list"`)
@@ -647,10 +647,10 @@ schema 结构非法,程序回退到内置默认 schema 并在启动告警弹窗�
 所以要「只能选这些」用 `string_enum`,要「推荐这些但允许自己写」用 `combo`.
 
 不支持 `option_values`:自由输入的值没有 label → value 的映射可言,写在 `combo` 上
-会被 `--validate` 报出来.
+会被 `validate` 报出来.
 
 > `multi_enum` **不支持** `option_values`:落盘是数组,再逐项映射成 scalar、读回时
-> 还得反查,收益不抵复杂度.写在 `multi_enum` 上会被 `--validate` 报出来
+> 还得反查,收益不抵复杂度.写在 `multi_enum` 上会被 `validate` 报出来
 > (同理,`option_values` 用在 `string_enum` 以外的类型上现在也会告警).
 
 ### 5.8 日期控件(`type: "date"`)
@@ -698,12 +698,12 @@ schema 结构非法,程序回退到内置默认 schema 并在启动告警弹窗�
 ```
 
 auto 模式下这次回退会**落盘**:打开程序就等于把非法值修正成了 `default`.想先
-确认再改,用 `--validate` 或手动模式.
+确认再改,用 `validate` 或手动模式.
 
-`--validate` 只校验 schema 定义(`default` 必须是合法日期),**不读 output**:
+`validate` 只校验 schema 定义(`default` 必须是合法日期),**不读 output**:
 
 ```
-$ configen --validate s.json
+$ configen validate s.json
 error: 配置项 "license_expires_at":type: "date" 的 default "2027/12/31" 不是合法日期(需要 YYYY-MM-DD,且该日期真实存在)
 s.json 校验失败:1 项错误
 $ echo $?
@@ -711,7 +711,7 @@ $ echo $?
 ```
 
 `date` 用不上 `options` / `option_values` —— 日历本身就是候选集合,再叠一层枚举
-没有意义.写在它上面 `--validate` 都会告警并忽略.
+没有意义.写在它上面 `validate` 都会告警并忽略.
 
 ### 5.9 字符串枚举与 `option_values`
 

@@ -6,7 +6,7 @@
 //!
 //! 这组测试锁住三件事:
 //! 1. 非法正则在加载期丢弃该配置项(与 min/max/step 同级的「单项非法」契约);
-//! 2. `--validate` 能报出来 —— 否则 schema 作者在 CI 里发现不了;
+//! 2. `validate` 能报出来 —— 否则 schema 作者在 CI 里发现不了;
 //! 3. **不匹配不阻断写盘** —— 这是一个有意的设计决定,理由见下.
 
 use std::path::Path;
@@ -49,7 +49,7 @@ fn valid_regex_keeps_item_and_pattern() {
     assert_eq!(token.pattern.as_deref(), Some(TOKEN_PATTERN));
 }
 
-/// `--validate` 必须报得出来 —— 这是 schema 作者在 CI 里唯一的发现渠道.
+/// `validate` 必须报得出来 —— 这是 schema 作者在 CI 里唯一的发现渠道.
 #[test]
 fn lint_reports_invalid_regex() {
     let raw =
