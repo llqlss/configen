@@ -76,6 +76,7 @@ pub enum CliCommand {
         schema: PathBuf,
         /// None = 跟随 schema 的 `output.format`.
         format: Option<OutputFormat>,
+        defaults: bool,
     },
     /// 报告配置文件里不会生效的键 / 值(只读).
     Check {
@@ -199,6 +200,9 @@ struct DumpArgs {
     /// stdout 格式;不传则跟随 schema 的 output.format
     #[arg(long, value_parser = ["json", "toml"])]
     format: Option<String>,
+    /// 只输出 schema 默认值,不读 output 文件(拿干净模板用)
+    #[arg(long)]
+    defaults: bool,
 }
 
 #[derive(Args, Debug)]
@@ -318,6 +322,7 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
                 "toml" => OutputFormat::Toml,
                 _ => OutputFormat::Json,
             }),
+            defaults: a.defaults,
         },
         Some(Cmd::Check(a)) => CliCommand::Check {
             schema: a.schema,
