@@ -1,6 +1,6 @@
 //! `keys` / `dump` 的纯函数层测试(输出正文 + 退出码).
 
-use configen::cli_query::{dump_body, keys_body, run_dump, run_keys};
+use configen::cli_query::{check_body, dump_body, keys_body, run_dump, run_keys};
 use configen::schema::{ConfigSchema, parse_schema_with_warnings};
 
 fn schema(raw: &str) -> ConfigSchema {
@@ -262,4 +262,96 @@ fn every_example_schema_works_with_keys_and_dump() {
         checked >= 6,
         "只检查到 {checked} 个示例,examples/ 是不是没同步过来?"
     );
+}
+
+/// 造一份「schema 的 output 指向 dir/out.文件」的组合,返回 schema.
+fn schema_pointing_at(
+    dir: &std::path::Path,
+    config_name: &str,
+    items: &str,
+    format: &str,
+) -> ConfigSchema {
+    let out = dir.join(config_name);
+    let raw = format!(
+        r#"{{"configs":[{items}],"output":{{"path":{},"format":"{format}"}}}}"#,
+        serde_json::to_string(out.to_str().unwrap()).unwrap()
+    );
+    schema(&raw)
+}
+
+#[test]
+fn check_reports_nothing_on_a_clean_config() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("out.json"), r#"{"name":"x","age":3}"#).unwrap();
+    let s = schema_pointing_at(
+        dir.path(),
+        "out.json",
+        r#"{"key":"name","label":"N","type":"string","default":"abc"},
+           {"key":"age","label":"A","type":"integer","default":1}"#,
+        "json",
+    );
+    assert!(check_body(&s).unwrap().is_empty());
+}
+
+/// 键名写错是这里最值钱的一条:GUI 读盘时静默丢掉,用户以为改了生效了.
+#[test]
+fn check_reports_unknown_keys_and_wrong_types() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("out.json"), r#"{"name":123,"prot":8080}"#).unwrap();
+    let s = schema_pointing_at(
+        dir.path(),
+        "out.json",
+        r#"{"key":"name","label":"N","type":"string","default":"abc"},
+           {"key":"port","label":"P","type":"integer","default":1}"#,
+        "json",
+    );
+    let problems = check_body(&s).unwrap();
+    assert!(
+        problems.iter().any(|p| p.contains("name")),
+        "类型对不上要报:{problems:?}"
+    );
+    assert!(
+        problems.iter().any(|p| p.contains("prot")),
+        "未知键要报:{problems:?}"
+    );
+}
+
+/// 点号路径:嵌套表里的已知键不能当成未知键,未知的才报.
+#[test]
+fn check_walks_dotted_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("out.toml"),
+        "[server]\nport = 8080\nprot = 1\n",
+    )
+    .unwrap();
+    let s = schema_pointing_at(
+        dir.path(),
+        "out.toml",
+        r#"{"key":"server.port","label":"P","type":"integer","default":1}"#,
+        "toml",
+    );
+    let problems = check_body(&s).unwrap();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("server.prot"), "{problems:?}");
+}
+
+/// `key_value` 的值本身是一张用户自定义的表:整体命中字段,里面的键名不该报.
+#[test]
+fn check_does_not_report_children_of_key_value() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("out.json"), r#"{"env":{"A":"1","B":"2"}}"#).unwrap();
+    let s = schema_pointing_at(
+        dir.path(),
+        "out.json",
+        r#"{"key":"env","label":"E","type":"key_value","default":{}}"#,
+        "json",
+    );
+    assert!(check_body(&s).unwrap().is_empty());
+}
+
+#[test]
+fn check_needs_an_output_section() {
+    let s = schema(r#"{"configs":[{"key":"a","label":"A","type":"boolean","default":true}]}"#);
+    assert!(check_body(&s).is_err(), "没有 output 段就没得检查");
 }

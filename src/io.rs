@@ -24,6 +24,7 @@ pub use manifest::{
     load_manifest_with_warning, locate_legacy_schema, locate_legacy_schema_from,
     manifest_paths_from, save_manifest,
 };
+pub(crate) use output::toml_value_to_json;
 pub use output::{OutputWriteError, read_output, render_output, render_output_json, write_output};
 
 /// 值得弹窗打断用户的 parse 期告警种类.

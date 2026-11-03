@@ -271,7 +271,7 @@ fn read_output_toml(
 }
 
 /// `toml::Value` → `serde_json::Value`.出现 datetime 等不兼容形态返回 None.
-fn toml_value_to_json(v: &toml::Value) -> Option<serde_json::Value> {
+pub(crate) fn toml_value_to_json(v: &toml::Value) -> Option<serde_json::Value> {
     use toml::Value as TV;
     Some(match v {
         TV::Boolean(b) => serde_json::Value::Bool(*b),
