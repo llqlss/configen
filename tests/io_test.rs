@@ -3436,9 +3436,9 @@ fn post_save_log_name_keeps_non_ascii_command_words() {
 
 /// 保存**不能**偷偷放宽 output 文件的权限.
 ///
-/// 原子写盘走 `tmp + rename`,tmp 是新文件(默认 0644),rename 后目标就换上了
-/// tmp 的权限 —— 用户把含 `secret` 字段的配置收紧成 0600,每保存一次被放宽一次,
-/// 而内容与界面都没有任何变化提示.
+/// 原子写盘走 `tmp + rename`,tmp 是新文件(权限由创建方式决定),rename 后目标就
+/// 换上了 tmp 的权限 —— 用户把含 `secret` 字段的配置收紧成 0600,每保存一次被放宽
+/// 一次,而内容与界面都没有任何变化提示.
 #[cfg(unix)]
 #[test]
 fn saving_keeps_the_existing_output_file_permissions() {
@@ -3474,4 +3474,30 @@ fn saving_keeps_the_existing_manifest_permissions() {
 
     let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o640, "manifest 权限被改成 {mode:o}");
+}
+
+/// **首次创建**的文件必须落在 0600:含 `secret` 的配置不该对同机其他用户可读.
+///
+/// 上面两条测的是"沿用旧权限",目标不存在时没有旧权限可抄 —— 临时文件的创建模式
+/// 就是最终权限.删掉 `io::write_atomic_with_tmp` 里的 `opts.mode(0o600)`(它看起来
+/// 像冗余,后面反正要 chmod),上面两条仍然全绿,新建文件却回到 umask 默认的 0644,
+/// 而这个测试会变红.
+#[cfg(unix)]
+#[test]
+fn new_output_file_is_created_as_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("fresh.json");
+    assert!(!path.exists(), "前提:目标是首次创建");
+
+    let schema =
+        parse_schema(r#"{"configs":[{"key":"x","label":"X","type":"string","default":"new"}]}"#);
+    let state = AppState::from_schema(&schema);
+    write_output(&path, &schema, &state, true, OutputFormat::Json).unwrap();
+
+    let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(
+        mode, 0o600,
+        "新建文件权限是 {mode:o},应只有属主可读写(0600)"
+    );
 }

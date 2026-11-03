@@ -2271,9 +2271,9 @@ fn persist_egui_memory_follows_the_ui_switch() {
 /// `close_tab` 之后重新打开同一个 id,不应继承上一次会话留下的「外部修改」排队项.
 ///
 /// 关 tab 必须把该 session 的外部修改排队项一起清掉,重新打开同一个 id 时不能继承.
-/// (摘它的是 `close_session`).重新激活同一个 id 时 `ensure_session` 会懒创建一个
-/// 全新 session —— 状态栏却因为残留的排队项画出「从磁盘重载」按钮,用户点下去读到的
-/// 是关 tab 之前那份旧文件,还会顺手把新建 session 的 dirty 清掉.
+/// 重新激活同一个 id 时 `ensure_session` 会懒创建一个全新 session —— 状态栏却因为
+/// 残留的排队项画出「从磁盘重载」按钮,用户点下去读到的是关 tab 之前那份旧文件,
+/// 还会顺手把新建 session 的 dirty 清掉.
 #[test]
 fn reopened_tab_does_not_inherit_stale_pending_external_change() {
     let mut app = ConfigApp::new_for_test();
@@ -2301,4 +2301,47 @@ fn reopened_tab_does_not_inherit_stale_pending_external_change() {
         !app.pending_external_changes.contains_key("tiny"),
         "重新打开的 tab 不应继承关闭前的排队项"
     );
+}
+
+/// 关掉一个**无关** tab 不能吞掉另一个 tab 的「output 被外部修改」提示.
+///
+/// toast 槽是全局的、文案里没有 session id.只按文案匹配就清的话,用户关 tab B 时
+/// 会把 tab A 还没来得及看的警告一起吞掉(而 A 的排队项还在,状态栏那个「从磁盘
+/// 重载」按钮只对激活 session 显示).只有关掉**有排队项的那个** tab 才该清.
+#[test]
+fn closing_an_unrelated_tab_keeps_the_external_change_toast() {
+    let mut app = ConfigApp::new_for_test();
+    app.legacy_mode = false;
+    app.manifest = make_manifest_with_two_schemas();
+    app.ensure_session("tiny").unwrap();
+    app.ensure_session("wide").unwrap();
+    app.open_tabs.insert("tiny".into());
+    app.open_tabs.insert("wide".into());
+    app.active = Some("tiny".into());
+
+    app.pending_external_changes.insert(
+        "tiny".into(),
+        std::path::PathBuf::from("/tmp/tiny-output.json"),
+    );
+    app.toast = Some(configen::app::Toast {
+        text: configen::i18n::t(app.lang, "toast.output_changed").into(),
+        kind: configen::app::ToastKind::Info,
+        shown_at: std::time::Instant::now(),
+        persistent: false,
+        background: None,
+    });
+
+    app.close_tab("wide");
+    assert!(
+        app.toast.is_some(),
+        "关无关 tab 不该吞掉另一个 tab 的外部修改提示"
+    );
+    assert!(
+        app.pending_external_changes.contains_key("tiny"),
+        "tiny 的排队项不该被动到"
+    );
+
+    // 关掉真正有排队项的那个 tab:提示已没有可操作对象,应清掉.
+    app.close_tab("tiny");
+    assert!(app.toast.is_none(), "排队项清空后提示也该清掉");
 }

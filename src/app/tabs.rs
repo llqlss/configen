@@ -178,7 +178,7 @@ impl ConfigApp {
         // 它就不再指向任何东西;留着的话,重新打开同一个 id 时 `ensure_session` 会
         // 懒创建一个全新 session,而状态栏会凭这条残留画出「从磁盘重载」按钮 ——
         // 点下去读到的是关 tab 之前那份旧文件,还会顺手清掉新 session 的 dirty.
-        self.pending_external_changes.remove(id);
+        let had_pending = self.pending_external_changes.remove(id).is_some();
         // 在飞的重载结果回来时已经没有归属,留着只会在重新打开时落到新 session 上.
         self.schema_reload_rxs.remove(id);
         // 预览缓存按 (session_id, schema_epoch) 记键,而新建 session 的 epoch 又从 0
@@ -192,10 +192,16 @@ impl ConfigApp {
             self.preview_cache = None;
         }
         // 和排队项一起生成的那条「output 被外部修改」提示,这时也已经没有可操作的对象.
-        let stale_output_toast = self.toast.as_ref().is_some_and(|t| {
-            !t.persistent && t.text == crate::i18n::t(self.lang, "toast.output_changed")
-        });
-        if stale_output_toast {
+        // 但 toast 槽是全局的、文案里没有 session id —— 按文案匹配就清会误伤:关掉一个
+        // 无关 tab 时,另一个 tab 还没看完的警告会被一起吞掉(排队项却还在,而状态栏
+        // 按钮只对激活 session 显示).只有"删的确实是本 session 的排队项、且删完再没有
+        // 任何 session 排队"时才清.
+        if had_pending
+            && self.pending_external_changes.is_empty()
+            && self.toast.as_ref().is_some_and(|t| {
+                !t.persistent && t.text == crate::i18n::t(self.lang, "toast.output_changed")
+            })
+        {
             self.toast = None;
         }
     }
