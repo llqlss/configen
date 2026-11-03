@@ -3,6 +3,18 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **CLI 帮助泄露内部设计说明** —— `-q` 字段的多段文档注释被 clap 当成 long help,
+  `configen --help` 里直接打出了「为什么它不是 global」的内部理由.现在帮助只保留
+  对外可见的作用范围.
+- **顶层 usage 没说清无子命令时的行为** —— 补一行说明无 `COMMAND` 时打开编辑器,
+  不再是只有 `[COMMAND]` 一个可选占位符.
+- **内置 help 文案仍是英文** —— `help` 子命令与 `-h/--help` 统一为中文;`parse_args`
+  与补全共用同一棵命令树(`build_cli`),两处看到的帮助不会再各说各的.
+
 ## [0.31.0] - 2026-11-03
 
 ### Added

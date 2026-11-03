@@ -12,7 +12,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use clap::{Args, CommandFactory, Parser, Subcommand};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 
 use crate::i18n::{Lang, t, t_fmt};
 use crate::io::ConfigenFormat;
@@ -73,16 +73,17 @@ pub enum CliCommand {
     name = "configen",
     about = "JSON schema 驱动的配置编辑器.",
     disable_version_flag = true,
+    override_usage = "configen [OPTIONS] [COMMAND]\n       configen [OPTIONS]          无 COMMAND 时打开编辑器(等同 edit)",
     after_help = "环境变量:\n  CONFIGEN_SCHEMA / CONFIGEN_MANIFEST  指定 schema / manifest 路径(查找顺序第 1 级)\n  CONFIGEN_QUIET=1                     抑制启动期日志(等价 -q)\n\nschema / manifest 按 4 级查找:\n  $CONFIGEN_* → 当前目录 → 可执行文件同目录 → ~/configen/\n\n显式 schema 参数 / --output 强制 legacy 单 schema 模式(忽略 manifest).\n\n退出码:\n  validate: 0 全部通过 / 1 有错误 / 2 有文件读不到\n  form:     0 成功 / 1 取消 / 2 启动或参数错误 / 3 已输出但 save action 失败"
 )]
 struct Cli {
     /// 显示版本号
     #[arg(short = 'v', long = "version", global = true, action = clap::ArgAction::SetTrue)]
     version: bool,
-    /// 抑制启动期日志
-    ///
-    /// **不是** global:validate / completion 没有日志可抑制,global 会让 `--quiet`
-    /// 出现在它们的 `--help` 里、却在传参时报错.只有 edit / form 各自声明一份.
+    /// 抑制启动期日志(仅对默认启动 / edit / form 有效)
+    //
+    // 不是 global:validate / completion 没有日志可抑制,global 会让 --quiet
+    // 出现在它们的 --help 里、却在传参时报错.只有 edit / form 各自声明一份.
     #[arg(short = 'q', long = "quiet")]
     quiet: bool,
     #[command(subcommand)]
@@ -156,9 +157,24 @@ struct CompletionArgs {
     shell: clap_complete::Shell,
 }
 
-/// clap 命令树.`main` 用它渲染帮助 / 生成补全.
+/// clap 命令树.`parse_args` 与 `main` 共用这一份定义.
+///
+/// 统一在这里改内置文案:`parse_args` 若直接用 `Cli::command()`,补全那边看到的
+/// 和帮助里显示的就是两棵不同的树.
 pub fn build_cli() -> clap::Command {
-    Cli::command()
+    // 内置 `--help` / `help` 子命令是 build 时才注入的,所以先 build 再改.
+    let chinese_help = |c: clap::Command| c.mut_arg("help", |a| a.help("打印帮助").long_help("打印帮助"));
+    let mut cmd = Cli::command();
+    cmd.build();
+    chinese_help(cmd)
+        .mut_subcommands(|sub| {
+            if sub.get_name() == "help" {
+                sub
+            } else {
+                chinese_help(sub)
+            }
+        })
+        .mut_subcommand("help", |h| h.about("打印帮助,或某个子命令的帮助"))
 }
 
 /// 纯函数:argv(不含 argv[0])→ 命令.不读环境、不做 IO.
@@ -167,8 +183,11 @@ pub fn build_cli() -> clap::Command {
 /// 可以纯表驱动测试.
 pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
     let argv = std::iter::once("configen".to_string()).chain(args.iter().cloned());
-    let cli = match Cli::try_parse_from(argv) {
-        Ok(cli) => cli,
+    let cli = match build_cli().try_get_matches_from(argv) {
+        Ok(m) => match Cli::from_arg_matches(&m) {
+            Ok(cli) => cli,
+            Err(e) => return Err(e.render().to_string()),
+        },
         Err(e) => {
             use clap::error::ErrorKind;
             return match e.kind() {

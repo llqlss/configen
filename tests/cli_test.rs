@@ -61,6 +61,38 @@ fn subcommand_help_is_contextual() {
     assert!(text.contains("configen form"), "{text}");
 }
 
+/// 顶层 `--help` 是对外文案:内部设计说明(比如为什么 -q 不是 global)不能漏进来.
+#[test]
+fn top_level_help_is_clean_and_accurate() {
+    for flag in ["-h", "--help"] {
+        let CliCommand::PrintHelp(text) = parse_args(&args(&[flag])).unwrap() else {
+            panic!("{flag} 应返回帮助文本");
+        };
+        assert!(!text.contains("**不是**"), "{flag} 泄露了内部注释:\n{text}");
+        // 无子命令时打开编辑器这件事要写在 usage 里,不能只藏在 edit 的说明里.
+        assert!(
+            text.contains("无 COMMAND 时打开编辑器"),
+            "{flag} 的 usage 没说明默认行为:\n{text}"
+        );
+        // 中文项目,内置 help flag 的文案也走中文.
+        assert!(text.contains("打印帮助"), "{flag}:\n{text}");
+        assert!(text.contains("打印帮助,或某个子命令的帮助"), "{flag}:\n{text}");
+    }
+}
+
+#[test]
+fn subcommand_help_flag_is_chinese() {
+    for cmd in ["edit", "form", "validate", "completion", "version"] {
+        let CliCommand::PrintHelp(text) = parse_args(&args(&[cmd, "--help"])).unwrap() else {
+            panic!("{cmd} --help 应是帮助");
+        };
+        assert!(
+            !text.contains("Print help"),
+            "{cmd} 的 help flag 文案未中文化:\n{text}"
+        );
+    }
+}
+
 #[test]
 fn edit_positional_schema_and_output() {
     assert_eq!(
