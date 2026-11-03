@@ -3,6 +3,17 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [0.44.0] - 2026-11-04
+
+### Added
+
+- **界面:`File → 检查配置文件…`** —— 查当前 schema 的 `output` 文件里有没有
+  **不会生效**的键 / 值,与 `configen check` 是同一套判定.按需触发而不是每次启动
+  都提示:配置文件可能被别的工具共写,多出来的键是合法的,自动弹提示会变成噪音.
+- 为此把 `check` 的判定改成**结构化**输出(`CheckProblem` / `CheckError`),命令行在
+  自己的边界上渲染中文,界面按当前语言渲染.此前底层直接拼死中文句子,界面在英文
+  模式下也只能说中文.
+
 ## [0.43.0] - 2026-11-04
 
 ### Added
