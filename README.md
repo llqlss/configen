@@ -121,6 +121,7 @@ configen edit [schema]        # 显式子命令;可给 schema 路径
 configen form <schema>        # 一次性表单:填完提交,结果写到 stdout
 configen validate <path>...   # 只校验 schema / manifest,不开窗口
 configen completion <shell>   # 生成补全脚本
+configen version              # 打印版本号
 ```
 
 | 命令 | 作用 |
@@ -129,8 +130,10 @@ configen completion <shell>   # 生成补全脚本
 | `form <schema>` | 一次性表单;提交后把渲染结果写到 stdout 并退出 |
 | `validate <path>...` | 校验一个或多个 schema / manifest 文件 |
 | `completion <shell>` | 输出 bash / zsh / fish / powershell 补全 |
+| `version` | 打印版本号(等价于 `-v` / `--version`) |
 
-`-v` / `--version` 打印版本号后退出;`-q` / `--quiet` 只对 `edit` / `form`(含无子命令的默认启动)有作用.
+`-v` / `--version` / `version` 打印版本号后退出;`-q` / `--quiet` 只对 `edit` / `form`
+(含无子命令的默认启动)有作用,写在 `validate` / `completion` 上会直接报错.
 
 `edit` / `form` 的选项:
 
