@@ -103,7 +103,13 @@ make dev-inspect ARGS="form examples/basic.json"   # ARGS 原样透传给 config
 全部照常,而且截图是活帧(后台点一下控件,前后两张 PNG 的 md5 不同)。反过来,app 一旦停止出帧
 整条通道就死掉 —— 实测确认的是**隐藏(Cmd+H)**这一档:5 个调用全失败,连 `attach` 都失败并报
 `request timed out — the app is not painting`(app 侧 20s 超时,`plugin.rs` 的 `REQUEST_TIMEOUT`)。
-最小化 / 被完全遮挡按同一机制推断同类,未单独实测。
+
+2026-11-04 又实测到一个更细的分界:**窗口可见但被遮挡 / 不在前台时,读树和点击是可用的,
+`screenshot` 会超时**.那次点 File → 检查配置文件…,菜单项与弹窗内容(`「prot」不在 schema 里`)
+都是靠 `query_tree` 读到的,元素坐标也对;随后 `screenshot` 报
+`the app is not painting`.原因不是"被遮挡就不能用",而是 **egui 按需重绘**:空闲窗口不产生新帧,
+而 `screenshot` 要的是新帧;读树 / 点击读的是最近一帧的合成结果,所以还能用.
+**别为了截图去把窗口调到前台** —— 验收菜单 / 弹窗内容读 AccessKit 树就够了.
 所以"把窗口藏起来悄悄验收"这件事仍然归离屏渲染(`tests/offscreen_render_test.rs`)那条路。
 
 ### 命令「莫名变慢」时先跑 `make doctor`
