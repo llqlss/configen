@@ -377,6 +377,8 @@ impl ConfigApp {
             post_save_errors: std::collections::VecDeque::new(),
             show_post_save_errors_window: false,
             show_lint_window: false,
+            show_config_check: false,
+            config_check_snapshot: None,
             lint_snapshot: None,
             show_preview: false,
             show_inspector: false,

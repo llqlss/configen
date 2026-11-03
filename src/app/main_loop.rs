@@ -209,6 +209,9 @@ impl eframe::App for ConfigApp {
         if self.show_lint_window {
             modals::render_lint_window(self, ui.ctx());
         }
+        if self.show_config_check {
+            modals::render_config_check_window(self, ui.ctx());
+        }
 
         // 开发者检查器(仅 debug 构建,菜单入口同款门禁).
         #[cfg(debug_assertions)]

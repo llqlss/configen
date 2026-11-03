@@ -316,6 +316,17 @@ pub struct ConfigApp {
     /// 报告是 `Option`:内置 schema 是从字符串编出来的,没有源文件可查 ——
     /// 那时是 `None`,与"查了,没问题"是**两回事**,渲染时要分得开.
     pub lint_snapshot: Option<(String, Option<crate::cli::LintReport>)>,
+    /// 「检查配置文件」窗口是否打开(File 菜单里那一项).
+    ///
+    /// 与 [`Self::lint_snapshot`] 是两件事:那个查 **schema**,这个查 output 文件里
+    /// 有没有不会生效的键 / 值(与 `configen check` 同一套判定).
+    pub show_config_check: bool,
+    /// 那一次检查的快照:`(被检查的文件, 结果)`.同样存快照而不是每帧重跑.
+    /// `Err` = 检查根本没跑成(没有 output 段、文件读不到),与"查了没问题"要分得开.
+    pub config_check_snapshot: Option<(
+        String,
+        Result<Vec<crate::cli_query::CheckProblem>, crate::cli_query::CheckError>,
+    )>,
     /// 「生成结果预览」窗口是否打开
     pub show_preview: bool,
     /// 开发者检查器窗口是否打开(View 菜单里那一项,仅 debug 构建有入口).

@@ -244,6 +244,51 @@ pub fn run_dump(path: &Path, format: Option<crate::schema::OutputFormat>, defaul
     }
 }
 
+/// `check` 发现的一条问题.存**结构化**数据而不是拼好的中文句子:同一套判定要同时
+/// 喂给命令行(固定中文)和界面(跟随语言),在底层拼死中文就只能在一种语言里成立.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckProblem {
+    /// 键在 schema 里不存在 —— 这一行永远不会生效.
+    UnknownKey(String),
+    /// 值与字段类型对不上 —— 读盘时会被静默忽略.
+    WrongType {
+        key: String,
+        /// 字段类型的名字(`string_enum` 这类 schema 词汇,不翻译).
+        expected: &'static str,
+    },
+}
+
+impl CheckProblem {
+    /// 命令行 / `--json` 用的中文句子(脚本靠 `--json` 的字段结构,不靠文案).
+    pub fn render_zh(&self) -> String {
+        match self {
+            CheckProblem::UnknownKey(key) => format!("「{key}」不在 schema 里,这行不会生效"),
+            CheckProblem::WrongType { key, expected } => {
+                format!("「{key}」的值对不上字段类型 {expected},读盘时会被忽略")
+            }
+        }
+    }
+}
+
+/// 检查本身跑不起来的原因.同样分类型,理由见 [`CheckProblem`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckError {
+    /// schema 没写 `output` 段,又没有显式给文件.
+    NoOutput,
+    Read(String),
+    Parse(String),
+}
+
+impl CheckError {
+    pub fn render_zh(&self) -> String {
+        match self {
+            CheckError::NoOutput => "schema 没有 output 段,没有可检查的配置文件".to_string(),
+            CheckError::Read(detail) => format!("无法读取 {detail}"),
+            CheckError::Parse(detail) => format!("解析失败:{detail}"),
+        }
+    }
+}
+
 /// `configen check <schema>` 的正文:配置文件里那些**不会生效**的东西.
 ///
 /// 只报两类,都是 GUI 读盘时静默丢掉的:
@@ -252,9 +297,9 @@ pub fn run_dump(path: &Path, format: Option<crate::schema::OutputFormat>, defaul
 ///
 /// 走树而不是平铺比对,是为了照顾 `key_value`:它的值本身是个对象,里面的键名由用户
 /// 随便起 —— 一条路径只要**整体**是 schema 里的字段,就不再往下看它的子键.
-pub fn check_body(schema: &ConfigSchema) -> Result<Vec<String>, String> {
+pub fn check_body(schema: &ConfigSchema) -> Result<Vec<CheckProblem>, CheckError> {
     let Some(cfg) = schema.output.as_ref() else {
-        return Err("schema 没有 output 段,没有可检查的配置文件".to_string());
+        return Err(CheckError::NoOutput);
     };
     check_body_at(schema, &crate::schema::expand_tilde(&cfg.path), cfg.format)
 }
@@ -264,21 +309,24 @@ pub fn check_body_at(
     schema: &ConfigSchema,
     path: &Path,
     format: crate::schema::OutputFormat,
-) -> Result<Vec<String>, String> {
-    let raw =
-        std::fs::read_to_string(path).map_err(|e| format!("无法读取 {}:{e}", path.display()))?;
+) -> Result<Vec<CheckProblem>, CheckError> {
+    let raw = std::fs::read_to_string(path)
+        .map_err(|e| CheckError::Read(format!("{}:{e}", path.display())))?;
     let parsed = match format {
         crate::schema::OutputFormat::Json => serde_json::from_str::<serde_json::Value>(&raw)
-            .map_err(|e| format!("解析 {} 失败:{e}", path.display()))?,
+            .map_err(|e| CheckError::Parse(format!("{}:{e}", path.display())))?,
         crate::schema::OutputFormat::Toml => {
-            let value: toml::Value =
-                toml::from_str(&raw).map_err(|e| format!("解析 {} 失败:{e}", path.display()))?;
+            let value: toml::Value = toml::from_str(&raw)
+                .map_err(|e| CheckError::Parse(format!("{}:{e}", path.display())))?;
             crate::io::toml_value_to_json(&value)
-                .ok_or_else(|| format!("{} 里有无法转换的值", path.display()))?
+                .ok_or_else(|| CheckError::Parse(format!("{} 里有无法转换的值", path.display())))?
         }
     };
     let serde_json::Value::Object(map) = parsed else {
-        return Err(format!("{} 顶层必须是对象", path.display()));
+        return Err(CheckError::Parse(format!(
+            "{} 顶层必须是对象",
+            path.display()
+        )));
     };
 
     let items = schema.all_items();
@@ -296,14 +344,14 @@ fn walk_value(
     path: &str,
     value: &serde_json::Value,
     items: &std::collections::HashMap<&str, &crate::schema::ConfigItem>,
-    problems: &mut Vec<String>,
+    problems: &mut Vec<CheckProblem>,
 ) {
     if let Some(item) = items.get(path) {
         if !crate::schema::value_matches_item_type(value, item) {
-            problems.push(format!(
-                "「{path}」的值对不上字段类型 {},读盘时会被忽略",
-                crate::cli::type_name(item.r#type)
-            ));
+            problems.push(CheckProblem::WrongType {
+                key: path.to_string(),
+                expected: crate::cli::type_name(item.r#type),
+            });
         }
         return;
     }
@@ -313,7 +361,7 @@ fn walk_value(
                 walk_value(&format!("{path}.{k}"), v, items, problems);
             }
         }
-        _ => problems.push(format!("「{path}」不在 schema 里,这行不会生效")),
+        _ => problems.push(CheckProblem::UnknownKey(path.to_string())),
     }
 }
 
@@ -373,14 +421,15 @@ pub fn run_check(path: &Path, json: bool, file: Option<&Path>) -> i32 {
         }
         Ok(problems) => {
             if json {
+                let rendered: Vec<String> = problems.iter().map(|p| p.render_zh()).collect();
                 crate::cli::write_stdout(&format!(
                     "{}\n",
-                    check_payload(target_path, false, &problems, None)
+                    check_payload(target_path, false, &rendered, None)
                 ));
             } else {
                 let mut body = String::new();
                 for p in &problems {
-                    body.push_str(&format!("{p}\n"));
+                    body.push_str(&format!("{}\n", p.render_zh()));
                 }
                 body.push_str(&format!("{} 项不会生效\n", problems.len()));
                 crate::cli::write_stdout(&body);
@@ -388,13 +437,14 @@ pub fn run_check(path: &Path, json: bool, file: Option<&Path>) -> i32 {
             1
         }
         Err(e) => {
+            let detail = e.render_zh();
             if json {
                 crate::cli::write_stdout(&format!(
                     "{}\n",
-                    check_payload(target_path, false, &[], Some(&e))
+                    check_payload(target_path, false, &[], Some(&detail))
                 ));
             } else {
-                crate::cli::write_stderr(&format!("{e}\n"));
+                crate::cli::write_stderr(&format!("{detail}\n"));
             }
             2
         }

@@ -111,6 +111,11 @@ fn file_menu_contents(app: &mut ConfigApp, ui: &mut egui::Ui, has_file_source: b
         super::modals::open_lint_window(app);
         ui.close();
     }
+    // 紧挨着放:同样是把"当前这份文件"交给程序看一眼,只是对象换成配置文件.
+    if ui.button(t(lang, "menu.file.check_config")).clicked() {
+        super::modals::open_config_check(app);
+        ui.close();
+    }
 }
 
 /// View 子菜单的内容.
@@ -238,6 +243,21 @@ mod tests {
         ctx.run_ui_headless(egui::RawInput::default(), |ui| {
             file_menu_contents(app, ui, has_file_source);
         })
+    }
+
+    /// 「检查配置文件…」不依赖有没有 schema 源文件 —— 有 output 段就查得动,
+    /// 而内置 schema 也有 output 段(内置示例 schema 就配了一个).
+    #[test]
+    fn file_menu_always_offers_the_config_check() {
+        let mut app = ConfigApp::new_for_test();
+        for has_source in [true, false] {
+            let out = render_file_menu(&mut app, has_source);
+            let joined = rendered_texts(&out.shapes).join("\n");
+            assert!(
+                joined.contains("检查配置文件…"),
+                "has_file_source={has_source} 时少了「检查配置文件…」:\n{joined}"
+            );
+        }
     }
 
     /// File 子菜单:两项画得出来,而且**分隔线的条数跟着上面那一项走**.
