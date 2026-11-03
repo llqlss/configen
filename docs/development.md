@@ -116,6 +116,23 @@ make dev-inspect ARGS="form examples/basic.json"   # ARGS 原样透传给 config
 `make doctor` 几秒内报出每个 `target/*/deps` 的条目数、增量编译是否被打开、磁盘余量;
 超阈值时直接给出清理命令。阈值可用 `make doctor DEPS_WARN_THRESHOLD=20000` 覆盖。
 
+### CLI 子命令的耗时基线
+
+「`configen` 怎么这么慢」十个里有九个是拿了 **debug** 构建在跑。2000 个字段的 schema
+(2026-11-04 实测,本机):
+
+| 命令 | debug | release |
+|---|---|---|
+| `validate`(只 lint) | ~200 ms | ~30 ms |
+| `keys`(lint + 再解析一次) | ~350 ms | ~45 ms |
+
+两处值得记住:
+
+- `keys` / `dump` / `check` 比 `validate` 多出来的那截是**第二次解析**(`load_schema`
+  先 lint 再 `parse_schema_with_warnings`)。这两次解析**不是**重复劳动:lint 走的是
+  严格 serde,parse 那一侧还会做归一化,合并会改变结论 —— 所以别为了这点时间把它们并成一个。
+- 同一份 schema 在 release 下只要几十毫秒,凡是将近一秒的「卡顿」先确认跑的是哪个构建。
+
 ## 多任务并行:什么时候开 worktree
 
 两个会话同时改这个仓库会互相踩:`git checkout` 动到对方的文件、`git status` 里冒出不属于
