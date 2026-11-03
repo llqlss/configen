@@ -285,6 +285,37 @@ fn completion_is_parsed() {
     assert_eq!(shell, clap_complete::Shell::Zsh);
 }
 
+/// 补全脚本由 `build_cli()` 的命令树生成 —— 一旦那里被过滤掉某个子命令,
+/// 表现是用户按 Tab 少了这条,命令行本身却照常能用,很容易一直没人发现.
+/// 每个提交了的新子命令都要能在脚本里找到.
+#[test]
+fn shell_completion_covers_every_subcommand() {
+    for shell in [
+        clap_complete::Shell::Zsh,
+        clap_complete::Shell::Bash,
+        clap_complete::Shell::Fish,
+    ] {
+        let mut cmd = configen::cli::build_cli();
+        let mut buf = Vec::new();
+        clap_complete::generate(shell, &mut cmd, "configen", &mut buf);
+        let script = String::from_utf8(buf).unwrap();
+        for sub in [
+            "edit",
+            "form",
+            "validate",
+            "completion",
+            "keys",
+            "dump",
+            "version",
+        ] {
+            assert!(
+                script.contains(sub),
+                "{shell:?} 补全缺子命令 {sub}:\n{script}"
+            );
+        }
+    }
+}
+
 #[test]
 fn keys_and_dump_parse() {
     assert_eq!(
