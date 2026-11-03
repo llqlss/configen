@@ -2168,7 +2168,7 @@ fn show_when_target_warnings(lang: Lang, schema: &crate::schema::ConfigSchema) -
 pub fn validate_payload(path: &Path, report: &LintReport, strict: bool) -> serde_json::Value {
     serde_json::json!({
         "path": path.display().to_string(),
-        "ok": report.errors.is_empty() && !(strict && !report.warnings.is_empty()),
+        "ok": report.errors.is_empty() && (report.warnings.is_empty() || !strict),
         "errors": report.errors,
         "warnings": report.warnings,
     })
@@ -2258,7 +2258,7 @@ pub fn run_validate(paths: &[PathBuf], json: bool, strict: bool) -> i32 {
         // `lint_file` 的另一个调用点,传的是当前语言).脚本用户读的是 `--json`,
         // 那份输出本就无语言问题.
         let report = lint_file(&raw, &path, Lang::Zh);
-        let ok = report.errors.is_empty() && !(strict && !report.warnings.is_empty());
+        let ok = report.errors.is_empty() && (report.warnings.is_empty() || !strict);
         if !ok && worst < 1 {
             worst = 1;
         }

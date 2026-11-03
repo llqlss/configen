@@ -32,15 +32,25 @@ fn load_schema(path: &Path) -> Result<ConfigSchema, String> {
     Ok(schema)
 }
 
-/// output 文件存在就用它回填,否则纯默认值.读失败也静默回退默认——与 GUI 启动
-/// 同一条路径(`startup_state`)。
-fn merged_state(schema: &ConfigSchema) -> AppState {
+/// output 文件存在就用它回填,否则纯默认值.读失败也回退默认——与 GUI 启动同一条
+/// 路径(`startup_state`)。回退时带上原因,由调用方决定要不要说出去:GUI 写日志,
+/// `dump` 打到 stderr —— 否则下游拿到的是默认值,却以为是文件里的生效值.
+fn merged_state(schema: &ConfigSchema) -> (AppState, Option<String>) {
     let Some(cfg) = schema.output.as_ref().filter(|c| c.path.is_file()) else {
-        return AppState::from_schema(schema);
+        return (AppState::from_schema(schema), None);
     };
     match crate::io::read_output(&cfg.path, schema, cfg.format) {
-        Ok(overrides) => AppState::from_schema_with_overrides(schema, &overrides),
-        Err(_) => AppState::from_schema(schema),
+        Ok(overrides) => (
+            AppState::from_schema_with_overrides(schema, &overrides),
+            None,
+        ),
+        Err(e) => (
+            AppState::from_schema(schema),
+            Some(format!(
+                "读取 {} 失败:{e};输出的是 schema 默认值",
+                cfg.path.display()
+            )),
+        ),
     }
 }
 
@@ -108,9 +118,18 @@ pub fn dump_body(
     schema: &ConfigSchema,
     format: Option<crate::schema::OutputFormat>,
 ) -> Result<String, String> {
-    let state = merged_state(schema);
+    render_dump(schema, format).map(|(body, _)| body)
+}
+
+/// 正文 + 回退警告(读 output 文件失败时).分开是因为纯函数层不该往 stderr 说话.
+fn render_dump(
+    schema: &ConfigSchema,
+    format: Option<crate::schema::OutputFormat>,
+) -> Result<(String, Option<String>), String> {
+    let (state, warning) = merged_state(schema);
     let format = format.unwrap_or_else(|| schema.output_format());
-    crate::io::render_output(None, schema, &state, format)
+    let body = crate::io::render_output(None, schema, &state, format)?;
+    Ok((body, warning))
 }
 
 /// `configen keys <schema>`:每行一个字段.
@@ -139,8 +158,11 @@ pub fn run_dump(path: &Path, format: Option<crate::schema::OutputFormat>) -> i32
             return 2;
         }
     };
-    match dump_body(&schema, format) {
-        Ok(body) => {
+    match render_dump(&schema, format) {
+        Ok((body, warning)) => {
+            if let Some(w) = warning {
+                eprintln!("warning: {w}");
+            }
             crate::cli::write_stdout(&body);
             0
         }

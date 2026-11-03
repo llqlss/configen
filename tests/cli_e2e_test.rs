@@ -125,7 +125,10 @@ fn validate_strict_fails_on_warnings_only() {
         .output()
         .unwrap();
     assert_eq!(strict.status.code(), Some(1), "--strict 下警告算失败");
-    assert!(String::from_utf8_lossy(&strict.stdout).is_empty(), "不该再报 OK");
+    assert!(
+        String::from_utf8_lossy(&strict.stdout).is_empty(),
+        "不该再报 OK"
+    );
 }
 
 #[test]
@@ -345,6 +348,33 @@ fn dump_merges_output_file_over_defaults() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("\"name\": \"override\""), "{stdout}");
     assert!(stdout.contains("\"age\": 1"), "{stdout}");
+}
+
+/// output 文件坏了:stdout 给默认值,但必须在 stderr 说一声 —— 否则脚本会把
+/// 默认值当成文件里的生效值,一句话都不响.
+#[test]
+fn dump_warns_on_stderr_when_output_is_unreadable() {
+    let dir = tempdir().unwrap();
+    let out_path = dir.path().join("out.json");
+    std::fs::write(&out_path, "{ 这不是 JSON").unwrap();
+    let schema = dir.path().join("s.json");
+    std::fs::write(
+        &schema,
+        format!(
+            r#"{{"configs":[{{"key":"name","label":"N","type":"string","default":"abc"}}],
+                "output":{{"path":"{}"}}}}"#,
+            out_path.display()
+        ),
+    )
+    .unwrap();
+    let out = configen().arg("dump").arg(&schema).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "回退默认不算失败");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("\"name\": \"abc\""));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("warning:"),
+        "回退要说出来:{:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 #[test]

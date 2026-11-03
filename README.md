@@ -140,6 +140,8 @@ configen version              # 打印版本号
 输出 `[{"key","label","type","default","group"}]`。`dump` 的格式默认跟随 schema 的 `output.format`,
 没有 `output` 段时用 JSON;`--format json` / `--format toml` 可以覆盖它(例如 output
 是 TOML,但想直接喂给 `jq`)。schema 非法或文件读不到时退出码 `2`。
+`output` 文件存在但读不出来时,`dump` 退回 schema 默认值并在 stderr 打一行
+`warning:` —— 退出码仍是 `0`,脚本不会误把默认值当成文件里的生效值而不自知。
 
 `-v` / `--version` / `version` 打印版本号后退出;`-q` / `--quiet` 只对 `edit` / `form`
 (含无子命令的默认启动)有作用,写在 `validate` / `completion` 上会直接报错.
