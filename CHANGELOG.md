@@ -3,6 +3,16 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [0.41.1] - 2026-11-04
+
+### Fixed
+
+- **`make app-universal` 必然以 Error 2 结束** —— recipe 收尾那句
+  `@echo "✓ $(UNIVERSAL_DMG)` 少一个右引号,`/bin/sh` 报 `unexpected EOF`,
+  产物其实**都建出来了**,但 make 退出码是 2. 脚本里 `make app-universal || exit`
+  会把一次成功的打包当成失败. 校验过的还剩两件事:`PlistBuddy` 读到的
+  `CFBundleShortVersionString` 是 `VERSION` 的值、`codesign -dv` 是 ad-hoc 签名.
+
 ## [0.41.0] - 2026-11-04
 
 ### Added
