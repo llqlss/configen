@@ -3,6 +3,15 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [0.42.0] - 2026-11-04
+
+### Added
+
+- **`check --file <path>`** —— 校验任意一份配置文件,而不只是 schema 的 `output` 段
+  指向的那个.典型场景:验已经部署出去的那份,或者 schema 压根没写 `output` 时临时
+  查一下.格式按扩展名判断(`.toml` 之外都按 JSON).不给 `--file` 时行为不变;
+  不带 `--file` 且 schema 没有 `output` 段,仍是退出码 `2`.
+
 ## [0.41.1] - 2026-11-04
 
 ### Fixed
