@@ -355,3 +355,58 @@ fn check_needs_an_output_section() {
     let s = schema(r#"{"configs":[{"key":"a","label":"A","type":"boolean","default":true}]}"#);
     assert!(check_body(&s).is_err(), "没有 output 段就没得检查");
 }
+
+/// **往返不变量**:`dump` 渲染出来的内容写回文件后,`check` 必须一条问题都不报.
+///
+/// 这是渲染侧(`render_output`)与读盘侧(`read_output`)唯一的直接对称性断言:
+/// 点号路径、`key_value`、`string_enum` 的 `option_values` 映射,只要有一侧走偏,
+/// 这里就会红.示例是真实结构最全的集合,拿它们跑比自己拼一堆 case 更有说服力.
+#[test]
+fn dump_output_always_passes_check() {
+    use configen::schema::OutputConfig;
+
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let tmp = tempfile::tempdir().unwrap();
+    let mut checked = 0;
+    for entry in std::fs::read_dir(&examples)
+        .expect("examples/ 必须存在")
+        .flatten()
+    {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !name.starts_with("schema.") {
+            continue;
+        }
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let (schema, _) = parse_schema_with_warnings(&raw, Some(&path));
+        let body = dump_body(&schema, None).unwrap();
+        // 渲染格式跟着 schema 走;文件名后缀要与格式一致,读盘才按对的路径解析.
+        let ext = match schema.output_format() {
+            configen::schema::OutputFormat::Toml => "toml",
+            configen::schema::OutputFormat::Json => "json",
+        };
+        let out = tmp.path().join(format!("{name}.roundtrip.{ext}"));
+        std::fs::write(&out, body).unwrap();
+
+        let mut written = schema.clone();
+        let base = written.output.clone().unwrap_or(OutputConfig {
+            path: out.clone(),
+            create_parents: true,
+            save_mode: Default::default(),
+            auto_save_interval_ms: None,
+            reload_policy: Default::default(),
+            format: schema.output_format(),
+        });
+        written.output = Some(OutputConfig { path: out, ..base });
+
+        let problems = check_body(&written).unwrap();
+        assert!(
+            problems.is_empty(),
+            "{name} 的 dump 输出自己通不过 check:{problems:?}"
+        );
+        checked += 1;
+    }
+    assert!(checked >= 6, "只检查到 {checked} 个示例");
+}
