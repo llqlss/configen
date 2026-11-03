@@ -269,7 +269,7 @@ app-x86_64: check-version-sync $(X86_APP) $(X86_DMG) ## x86_64-only .app + .dmg(
 
 app-universal: check-version-sync $(UNIVERSAL_APP) $(UNIVERSAL_DMG) ## 双架构 .app + .dmg(单架构发布一站式,推荐分发)
 	@echo "✓ $(UNIVERSAL_APP)"
-	@echo "✓ $(UNIVERSAL_DMG)
+	@echo "✓ $(UNIVERSAL_DMG)"
 
 run-arm64: check-version-sync app-arm64 ## 构建 + 关闭旧实例 + 启动 arm64 .app
 	$(call close_and_open_recipe,$(ARM64_APP))
