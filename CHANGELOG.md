@@ -3,6 +3,15 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **`combo` 补全在光标不在结尾时会拼接出错误的值** —— 0.37 的 `CompletionPopup`
+  只替换「光标之前那段」,于是把光标放在值中间再采用候选会留下后半截
+  (`Gra|nular` 选 `Granular` → `Granularnular`).现在只在光标位于结尾(整值可被
+  完整替换)时给候选.
+
 ## [0.45.0] - 2026-11-04
 
 ### Added
