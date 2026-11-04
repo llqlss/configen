@@ -14,13 +14,13 @@
 //! 为了**跑真实启动路径**:`ConfigApp::new_with(StartupOptions)` 是与 `main.rs`
 //! 完全同一个构造函数,字体装配(`FontLoader`)、theme、样式全部走生产代码。
 //! 它不吃 `eframe::CreationContext`(全仓 grep 零引用),所以不存在
-//! "测试替身与真机不一致"的坑。eframe 0.36 的 `App` trait 正好是
+//! "测试替身与真机不一致"的坑。eframe 0.37 的 `App` trait 正好是
 //! `ui(&mut Ui, &mut Frame)` 形态,与 `Harness` 的驱动方式天然对齐。
 //!
 //! # 为什么默认 `#[ignore]`
 //!
 //! 它要初始化 wgpu(几百毫秒),而且**没有任何可失败的断言** —— 出图的目的是给人看,
-//! 不是自动判定。放进默认 `cargo test` 只会白拖慢 1407 条测试。`cargo test` 仍会编译
+//! 不是自动判定。放进默认 `cargo test` 只会白拖慢整套测试。`cargo test` 仍会编译
 //! 它,所以 `clippy --all-targets -D warnings` 照样覆盖得到。
 //!
 //! # 用法

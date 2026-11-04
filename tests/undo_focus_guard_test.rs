@@ -1,7 +1,7 @@
 //! 撤销/重做的焦点让位回归.
 //!
 //! 背景:egui 的 `TextEdit` **自带一个 undoer** 并监听 `Cmd/Ctrl+Z`
-//! (`egui-0.35.0/src/widgets/text_edit/builder.rs:1147` 处理 `Key::Z` + COMMAND),
+//! (`egui-0.37.0/src/widgets/text_edit/builder.rs:1352-1368` 处理 `Key::Z` + COMMAND),
 //! 而 configen 自己也有一个全局撤销栈。两边都只读 `InputState`(谁都不消费事件),
 //! 所以同一个按键会**同时**被两边处理。
 //!

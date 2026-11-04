@@ -205,7 +205,6 @@ fn bug1_real_external_modification_still_triggers_toast() {
             "write should succeed"
         );
     }
-    let mtime_before_external = app.sessions.get("s1").unwrap().output_mtime;
 
     // 让 mtime 推进:等待 50ms 或直接修改文件触发 mtime 改变
     std::thread::sleep(std::time::Duration::from_millis(50));
@@ -234,7 +233,6 @@ fn bug1_real_external_modification_still_triggers_toast() {
         app.pending_external_changes.contains_key("s1"),
         "真实外部修改应排队到 pending_external_changes"
     );
-    let _ = mtime_before_external; // 仅用于表明 mtime 是变化的起点
 }
 
 // 端到端测试:examples/schema.example.json 中 groups 内的 server.host / server.port 应能正确加载.

@@ -1017,7 +1017,6 @@ fn when_top_level_fields_are_anded() {
 
     let state = minimal_state();
     let ctx = ActionContext::default();
-    let env_ctx = WhenEnv::new(&state).with_base(Some(dir.path()));
 
     let both_ok = ActionWhen {
         file_exists: Some("a.txt".into()),
@@ -1042,7 +1041,6 @@ fn when_top_level_fields_are_anded() {
             .with_env(&none)
             .with_base(Some(dir.path()))
     ));
-    let _ = env_ctx;
 }
 
 #[test]

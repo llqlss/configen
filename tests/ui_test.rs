@@ -1615,13 +1615,13 @@ fn render_item_does_not_render_label_twice() {
 #[test]
 fn render_item_center_auto_does_not_render_label_twice() {
     // BUG3 回归测试:align="center" + width="auto" 走的是两-pass 布局路径
-    // (src/ui.rs:175-225).修复前,measure Ui 仅调 .sizing_pass() 而没有
+    // (src/ui.rs:308-390).修复前,measure Ui 仅调 .sizing_pass() 而没有
     // .invisible(),导致 measure 阶段的 ui.label(...) 把 TextShape 写到了
     // 同一个 painter 上 — 结果在可视输出中看到一行 label 的两份:
     // 一份在 row 真正的居中位置,另一份在父 ui 的 (avail.left, row.top),
     // 视觉上是"靠左的重复居中标签".
     //
-    // see egui 0.35 containers/area.rs:623-625 是 Area 自身 measure-pass
+    // see egui 0.37 containers/area.rs:692 是 Area 自身 measure-pass
     // 调 .sizing_pass().invisible() 的同款模式.
     //
     // 验证:和 BUG2 测试同形态 — count=TextShape 出现且 galley.text()
@@ -1885,7 +1885,6 @@ fn render_accented_preset_renders_without_panic() {
 
 #[test]
 fn render_number_with_format_does_not_panic() {
-    use configen::schema::NumberFormat;
     for (fmt, expected_display) in [
         ("bytes", "5 MB"),
         ("si_bytes", "1.50 MB"),
@@ -1935,8 +1934,6 @@ fn render_number_with_format_does_not_panic() {
             item.format_kind(),
         );
         assert_eq!(display, expected_display, "format={fmt} value mismatch");
-        // 防止未使用变量警告.
-        let _ = NumberFormat::Raw;
     }
 }
 
