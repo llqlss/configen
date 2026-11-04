@@ -14,6 +14,9 @@
 
 ### Fixed
 
+- **`validate` / `check --file` 收到目录时只报 OS 的英文原话** —— `validate adir`
+  打出来是「Is a directory」.现在与 `keys` / `dump` 读 schema 时的判据同源,
+  说「是目录,不是文件」.
 - **`combo` 补全在光标不在结尾时会拼接出错误的值** —— 0.37 的 `CompletionPopup`
   只替换「光标之前那段」,于是把光标放在值中间再采用候选会留下后半截
   (`Gra|nular` 选 `Granular` → `Granularnular`).现在只在光标位于结尾(整值可被

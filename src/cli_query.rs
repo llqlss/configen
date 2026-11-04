@@ -359,8 +359,15 @@ pub fn check_body_at(
     path: &Path,
     format: crate::schema::OutputFormat,
 ) -> Result<Vec<CheckProblem>, CheckError> {
-    let raw = std::fs::read_to_string(path)
-        .map_err(|e| CheckError::Read(format!("{}:{e}", path.display())))?;
+    let raw = std::fs::read_to_string(path).map_err(|e| {
+        // `check --file <目录>` 同样是手滑重灾区,OS 只给一句英文 "Is a directory".
+        let why = if path.is_dir() {
+            "是目录,不是文件".to_string()
+        } else {
+            e.to_string()
+        };
+        CheckError::Read(format!("{}:{why}", path.display()))
+    })?;
     let parsed = match format {
         crate::schema::OutputFormat::Json => serde_json::from_str::<serde_json::Value>(&raw)
             .map_err(|e| CheckError::Parse(format!("{}:{e}", path.display())))?,
