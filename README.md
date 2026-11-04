@@ -289,7 +289,8 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
 - **`secret` 写在非 `string` 类型上** —— 同上,掩码只对单行 string 输入框有意义.
 - **`option_values` 写在非 `string_enum` 类型上** —— 只有 `string_enum` 会读它.
 - **`options` 写在非 `string_enum` / `multi_enum` / `combo` 的类型上** ——
-  只有这三条渲染路径会读它(`combo` 只当作输入建议,不做约束).给 `boolean` 配一组
+  只有这三条渲染路径会读它(`combo` 只当作输入建议:下拉可选,输入时也按前缀补全,
+  不做约束).给 `boolean` 配一组
   「是 / 否」候选是常见误解,界面照样渲染成勾选框.
 - **`path_kind` / `path_filter` 写在既非 `path` 也非 `string_list` 的类型上** ——
   写了等于没写;`path_filter` 用在目录选择器上同样不生效.

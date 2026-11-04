@@ -2364,7 +2364,7 @@ shell = true
 | `multi_enum` | string array | toggle 标签行 / checkbox 列表 | `options` 必填;落盘顺序恒与 `options` 一致 |
 | `string_list` | string array | 每行一个输入框 + ↑ / ↓ / 删除,底部添加 | 不需要 `options`;`text_width` 控行宽 |
 | `key_value` | JSON object | 每行一对 `[键] = [值]` + ↑ / ↓ / 删除,底部添加 | 键与值都须是字符串;键非空且唯一;键序即落盘顺序 |
-| `combo` | string | 文本框 + 「候选」下拉 | `options` 只是建议,不校验;无 `options` 时退化成长文本框 |
+| `combo` | string | 文本框(输入时按前缀补全)+ 「候选」下拉 | `options` 只是建议,不校验;无 `options` 时退化成长文本框 |
 | `date` | string(`YYYY-MM-DD`) | 日期按钮 + 日历弹窗 | 无附加字段;严格解析 + 真实日历校验,见 §5.8 |
 
 另有 `string` 上的 `secret: true`:渲染成掩码输入框 + 「显示 / 隐藏」切换。

@@ -3832,6 +3832,78 @@ fn combo_keeps_a_free_form_value_untouched() {
     );
 }
 
+/// 0.37 的 `CompletionPopup`:输入前缀过滤候选,回车采用.
+#[test]
+fn combo_completion_filters_candidates_and_accepts_with_enter() {
+    let item =
+        ConfigItem::new("timezone", "时区", ConfigType::Combo, json!("")).with_options(vec![
+            "UTC".into(),
+            "Asia/Tokyo".into(),
+            "Europe/Berlin".into(),
+        ]);
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+
+    // 1) 点标签右侧的输入框获得焦点.
+    let first = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let label = text_rect(&first, "时区").expect("label 应画出来");
+    click_at(
+        &ctx,
+        &mut state,
+        &mut stack,
+        &item,
+        screen(),
+        egui::pos2(label.right() + 20.0, label.center().y),
+    );
+
+    // 2) 输入 "as":只剩 Asia/Tokyo.
+    let typed = run_frame(
+        &ctx,
+        &mut state,
+        &mut stack,
+        &item,
+        egui::RawInput {
+            screen_rect: Some(screen()),
+            events: vec![egui::Event::Text("as".to_owned())],
+            ..Default::default()
+        },
+    );
+    assert!(
+        text_rect(&typed, "Asia/Tokyo").is_some(),
+        "输入前缀后应出现补全候选"
+    );
+    assert!(
+        text_rect(&typed, "UTC").is_none(),
+        "不匹配前缀的候选应被过滤掉"
+    );
+
+    // 3) 弹窗已打开(状态在上一帧末尾写入),回车采用当前候选.
+    let _ = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let _ = run_frame(
+        &ctx,
+        &mut state,
+        &mut stack,
+        &item,
+        egui::RawInput {
+            screen_rect: Some(screen()),
+            events: vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        state.get("timezone"),
+        Some(&json!("Asia/Tokyo")),
+        "回车应采用补全候选并写回 state"
+    );
+}
+
 // =============================================================================
 // 「已修改」标记
 // =============================================================================

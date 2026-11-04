@@ -2581,11 +2581,15 @@ const REMOVE_BUTTON_WIDTH: f32 = 56.0;
 /// 列表行尾「↑」/「↓」按钮的固定宽度(像素).单字符 + 边距.
 const MOVE_BUTTON_WIDTH: f32 = 28.0;
 
-/// `type: "combo"` 的渲染:文本框 + 右侧候选下拉.
+/// `type: "combo"` 的渲染:文本框(0.37 补全弹窗)+ 右侧候选下拉.
 ///
 /// 与 `string_enum` 的区别:**候选只是建议**.用户可以把候选全忽略、自己敲一个,
 /// 也可以从下拉里挑一个填进去.所以 `options` 里没有的值不会被拒绝,也不会让
 /// 配置项在加载时被丢弃.
+///
+/// 输入时由 [`egui::CompletionPopup`](0.37 新增)按前缀过滤候选,回车 / Tab / 点击
+/// 采用;右侧下拉保留 —— 补全弹窗只在输入框获得焦点后才出现,不能替代"看看有哪些
+/// 候选"的入口.
 fn render_combo(
     ui: &mut Ui,
     state: &mut AppState,
@@ -2624,7 +2628,19 @@ fn render_combo(
             if let Some(h) = hint_text.clone() {
                 te = te.hint_text(h);
             }
-            let text_resp = ui.add(apply_monospace(te, item));
+            // 整个值当成一个"词":combo 的候选是完整取值,不是句中某个单词.
+            let completion_id = ui.make_persistent_id(("combo_completion", item.key.as_str()));
+            let ctx = ui.ctx().clone();
+            let completion = egui::CompletionPopup::new(completion_id)
+                .word_boundary(|_| false)
+                .show(ui, apply_monospace(te, item), |q| {
+                    // 未聚焦时弹窗不可能打开,不必每帧为每个 combo 克隆一遍候选字符串.
+                    if !ctx.memory(|m| m.has_focus(completion_id)) {
+                        return Vec::new();
+                    }
+                    combo_suggestions(&options, q.word)
+                });
+            let text_resp = completion.text_edit.response.response.clone();
 
             if !options.is_empty() {
                 // 用带选中标记的下拉:让用户一眼看出当前值是不是某个候选.
@@ -2647,6 +2663,19 @@ fn render_combo(
         state.set_with_undo(undo_stack, &item.key, Value::String(s));
     }
     attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
+}
+
+/// combo 的补全候选:大小写不敏感的前缀过滤;空输入给全部候选.
+///
+/// 空输入返回全部是刻意的 —— 输入框一获得焦点就能看见有哪些可选值,与右侧
+/// 「候选」下拉一致;敲了字以后才收窄.
+fn combo_suggestions(options: &[String], word: &str) -> Vec<egui::Suggestion> {
+    let word = word.trim().to_lowercase();
+    options
+        .iter()
+        .filter(|opt| word.is_empty() || opt.to_lowercase().starts_with(&word))
+        .map(|opt| egui::Suggestion::new(opt.as_str()))
+        .collect()
 }
 
 /// 「候选」下拉按钮的固定宽度(像素).
