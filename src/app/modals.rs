@@ -84,7 +84,10 @@ fn warning_footer(kind: SchemaLoadWarningKind, lang: Lang) -> String {
     }
 }
 
-/// 渲染 active session 的 schema 加载告警弹窗.
+/// 渲染 schema 加载告警弹窗:取**第一个**带告警的 session,关掉后下一帧轮到下一个.
+///
+/// 不限于 active session:告警可能来自后台打开的 tab,而用户当时正在看别的 tab ——
+/// 不弹出来就永远没人知道那个 schema 没读进来.弹窗里带路径,能认出手上这份是哪个.
 pub fn render_schema_warning(app: &mut ConfigApp, ctx: &egui::Context) {
     let lang = app.lang;
     // 找第一个有 warning 的 session

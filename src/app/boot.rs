@@ -159,7 +159,8 @@ impl ConfigApp {
             active = Some(id);
         }
         timings.state_init = t_state_start.elapsed();
-        // §40.2 的优先级:`manifest.font` > 首个 session 的 `schema.font` > CJK fallback.
+        // §40.2 的优先级:`manifest.font` > 首个 session 的 `schema.font`.
+        // (都没配时保留 egui 内置字体;缺字形由 egui 的系统字体兜底,不在这里预加载.)
         // 两处来源到这里才**都**存在 —— manifest 是启动第一步读的,schema 文件
         // 则是上面那个 `from_manifest_entry` 刚读的.
         //

@@ -75,7 +75,7 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | 模块 | 职责 |
 |---|---|
 | `src/ui.rs` | 单个配置项的控件渲染 / 样式作用域和字段命令按钮 |
-| `src/fonts.rs` | CJK 字体发现 / 后台构建和主线程安装 |
+| `src/fonts.rs` | 用户字体(`schema.font` / `manifest.font`)的后台解析与主线程安装;缺字形交给 egui 系统字体兜底 |
 | `src/app/mod.rs` | `ConfigApp` 本体与共享类型(`SchemaSession` / `TriggerSource` / `Toast` / `BlockingOverlayView`) |
 | `src/app/boot.rs` | 启动构造(`new` / `new_with` / `new_for_test`) |
 | `src/app/main_loop.rs` | `impl eframe::App`:每帧 `ui()` 的调用顺序 |
@@ -214,7 +214,7 @@ Toast 颜色与文案传递:
 
 每帧按以下顺序处理:
 
-1. 安装已完成的 CJK 字体.
+1. 安装已完成的用户字体.
 2. 处理文件对话框请求.
 3. 处理快捷键.
 4. 应用 schema 主题.
@@ -229,9 +229,14 @@ egui 要求 Panel 在 CentralPanel 之前创建.字体 `set_fonts` 也由主线�
 
 ## 字体策略
 
-macOS 直接读取 `/System/Library/Fonts/STHeiti Medium.ttc` 的简体中文 face.该字体提供 ab_glyph 可读取的轮廓,并避免完整系统字体匹配开销.
+只管**用户声明的字体**(`manifest.font` > 首个 session 的 `schema.font`):`path` 直接读文件,
+`family` 走 `font-kit` 的系统字体匹配.构建发生在后台线程,窗口可以先显示;结果到达后由
+update loop 安装到 egui Context.都没配时保留 egui 内置字体.
 
-直接路径不可用时,font-kit 按候选顺序发现系统字体.构建发生在后台线程,窗口可以先显示;结果到达后由 update loop 安装到 egui Context.
+缺字形(CJK / 彩色 emoji / 非拉丁文字)不在 configen 侧预加载:egui 0.37 的
+`system_fonts` provider 在渲染时按需从系统字体兜底(`eframe` 默认开启).旧版的
+STHeiti 快速路径与 CJK 候选链已随 0.37 升级删除 —— 它们只是把同一件事提前到启动期做,
+还要自己维护候选表.
 
 ## 样式与设计系统
 
