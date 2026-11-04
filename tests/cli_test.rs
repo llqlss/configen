@@ -423,9 +423,9 @@ fn validate_json_payload_shape() {
 
 #[test]
 fn validate_rejects_gui_only_flags() {
-    assert!(parse_args(&args(&["--validate", "s.json", "--schema", "x"])).is_err());
-    assert!(parse_args(&args(&["--validate", "s.json", "--manifest", "m"])).is_err());
-    assert!(parse_args(&args(&["--validate", "s.json", "--output", "o"])).is_err());
+    assert!(parse_args(&args(&["validate", "s.json", "--schema", "x"])).is_err());
+    assert!(parse_args(&args(&["validate", "s.json", "--manifest", "m"])).is_err());
+    assert!(parse_args(&args(&["validate", "s.json", "--output", "o"])).is_err());
 }
 
 // ---------------------------------------------------------------------------

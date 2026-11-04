@@ -317,7 +317,7 @@ clean-all: ## 清空整个 target/(universal + host default build 也一起删)
 # 现在那两个测试各自改成不动全局状态(io_test 把 HOME= 写进 shell 命令串;app_test 那条
 # 挪进 tests/env_isolated_test.rs,独占一个进程),所以限制可以去掉.
 # 若将来又要加进程级 env/cwd 的测试:给它单开一个 tests/*.rs(每个文件是独立进程),
-# **不要**把 `--test-threads=1` 加回来 —— 那会让全部 ~1300 条测试陪跑.
+# **不要**把 `--test-threads=1` 加回来 —— 那会让整套测试陪跑.
 test: check-version-sync ## 跑全套测试(并行)
 	@cargo test
 

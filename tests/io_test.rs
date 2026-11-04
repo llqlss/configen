@@ -311,11 +311,10 @@ fn read_output_with_nested_objects_keeps_them() {
 }
 
 #[test]
-fn read_output_preserves_key_order() {
+fn read_output_returns_all_keys() {
     use std::collections::HashMap;
     let dir = tempdir().unwrap();
     let p = dir.path().join("order.json");
-    // serde_json with preserve_order feature preserves insertion order
     fs::write(&p, r#"{"z":1,"a":2,"m":3}"#).unwrap();
     let schema = parse_schema(
         r#"{"configs":[
@@ -325,9 +324,6 @@ fn read_output_preserves_key_order() {
         ]}"#,
     );
     let v = read_output(&p, &schema, OutputFormat::Json).unwrap();
-    let keys: Vec<&String> = v.keys().collect();
-    // HashMap doesn't preserve order; but v is a HashMap so this is implementation-defined
-    // We just check all keys are present
     let mut expected: HashMap<String, i64> = HashMap::new();
     expected.insert("z".into(), 1);
     expected.insert("a".into(), 2);
@@ -335,7 +331,6 @@ fn read_output_preserves_key_order() {
     for (k, _) in v.iter() {
         assert!(expected.contains_key(k));
     }
-    let _ = keys; // silence warning
 }
 
 #[test]
@@ -2452,7 +2447,6 @@ fn read_output_json_picks_up_groups_items_nested_keys() {
     }"#;
     let schema: ConfigSchema = serde_json::from_str(schema_raw).unwrap();
     let v = read_output(&path, &schema, OutputFormat::Json).unwrap();
-    eprintln!("overrides = {:#?}", v);
 
     // 顶层 + groups.items 都被读到
     assert_eq!(v.get("top.a"), Some(&serde_json::json!("alpha")));
@@ -2490,7 +2484,6 @@ diode = "2"
     }"#;
     let schema: ConfigSchema = serde_json::from_str(schema_raw).unwrap();
     let v = read_output(&path, &schema, OutputFormat::Toml).unwrap();
-    eprintln!("overrides = {:#?}", v);
 
     assert_eq!(v.get("top.a"), Some(&serde_json::json!("alpha")));
     assert_eq!(v.get("part_number.color"), Some(&serde_json::json!("3")));
@@ -2518,7 +2511,6 @@ fn read_output_json_picks_up_groups_items_with_option_values() {
     }"#;
     let schema: ConfigSchema = serde_json::from_str(schema_raw).unwrap();
     let v = read_output(&path, &schema, OutputFormat::Json).unwrap();
-    eprintln!("overrides = {:#?}", v);
 
     // value_matches_item_type 在 option_values 场景下检查 map.values() 集合;
     // map.values() = ["1","4","3"],"3" ∈ 该集合 → 通过校验

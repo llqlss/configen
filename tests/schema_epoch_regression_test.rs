@@ -12,8 +12,6 @@
 //! - poll_write_results 在 epoch 一致时正常 apply
 //! - schema_epoch bump 路径(poll_schema_reload_results 改 schema 时)被覆盖
 
-use std::time::Instant;
-
 use configen::app::{ConfigApp, DoWriteOutcome};
 use configen::io::WriteResult;
 
@@ -47,7 +45,6 @@ fn poll_write_results_accepts_write_result_with_matching_epoch() {
         matches!(outcome, DoWriteOutcome::Wrote(_)),
         "epoch 一致时应正常 apply Wrote,实际:{outcome:?}"
     );
-    let _ = tx;
 }
 
 /// epoch 不一致(典型 race:spawn 时 epoch=5,期间 schema 被 reload → epoch=6):
@@ -98,5 +95,4 @@ fn poll_write_results_discards_stale_epoch_result() {
         s.write_rx.is_none(),
         "stale WriteResult 路径必须清 write_rx"
     );
-    let _ = Instant::now();
 }

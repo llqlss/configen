@@ -1,12 +1,9 @@
 use configen::app::test_frame::RunUiHeadless;
 use std::fs;
-use std::time::SystemTime;
 
 use configen::i18n::Lang;
 use configen::io::{load_manifest_from, manifest_paths_from, save_manifest, write_output};
-use configen::schema::{
-    ConfigSchema, MANIFEST_VERSION, Manifest, ManifestEntry, default_schema, parse_schema,
-};
+use configen::schema::{MANIFEST_VERSION, Manifest, ManifestEntry, default_schema, parse_schema};
 use configen::state::AppState;
 use tempfile::tempdir;
 
@@ -292,9 +289,6 @@ fn duplicate_ids_are_renamed_with_a_warning() {
 fn default_schema_still_loads() {
     let d = default_schema();
     assert!(!d.configs.is_empty(), "默认 schema 应至少有 1 个 item");
-    let _: &ConfigSchema = &d;
-    // 任意 item 的 default 与已声明类型应当匹配
-    let _ = SystemTime::now(); // suppress unused
 }
 
 // -----------------------------------------------------------------------------
@@ -512,7 +506,6 @@ fn run_action_failing_command_does_not_set_success_toast() {
 #[test]
 fn configapp_run_action_drains_pending_toast_into_self_toast() {
     use configen::app::{ConfigApp, SchemaSession};
-    use configen::state::AppState;
 
     let dir = tempdir().unwrap();
     let output_path = dir.path().join("output.json");
@@ -535,7 +528,6 @@ fn configapp_run_action_drains_pending_toast_into_self_toast() {
         None,
         Lang::Zh,
     );
-    let _ = AppState::from_schema; // 保持 import 用到
 
     let mut app = ConfigApp::new_for_test();
     // 替换默认 legacy session 为我们这个带 action 的 schema
@@ -798,7 +790,6 @@ fn remove_schema_from_manifest_unlocked_removes_entry() {
     // 旁路 save_manifest:write 到一个隔离的临时路径上以避免污染用户 home.
     // 这里直接构造 entry 测 *逻辑*,不让函数落盘 — 它走到 save_manifest 之前已经 retain.
     // 我们只验证 schemas 被修改 + tab 列表相应变化 + toast 提示成功.
-    let _ = app.manifest.schemas.iter().position(|e| e.id == "alpha");
     // 不调用 remove_schema_from_manifest(它会写盘);用更轻量的替代:直接测 edits_allowed 路径.
     assert!(app.manifest.edits_allowed(), "lock=false 应允许编辑");
     assert_eq!(app.manifest.schemas.len(), 2);

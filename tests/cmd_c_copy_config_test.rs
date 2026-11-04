@@ -1,11 +1,11 @@
 //! 「系统默认 Cmd+C」这条链路的边界测试.
 //!
-//! 设计依据(egui 0.35 上游源码):
+//! 设计依据(egui 0.37 上游源码):
 //!
 //! ```text
 //! 系统 Cmd+C
 //!   -> winit 翻译成 egui::Event::Copy
-//!      (egui-winit-0.35.0/src/lib.rs:1000-1015 —— 那里是 `return`,所以
+//!      (egui-winit-0.37.0/src/lib.rs:1129-1135 —— 那里是 `return`,所以
 //!       `Key::C` 的键击事件根本不会产生,监听 key_pressed(Key::C) 永远不触发)
 //!   -> TextEdit 用 `ui.input(|i| i.filtered_events(..))` **非破坏性**读到它
 //!   -> `ctx.copy_text(..)` -> `PlatformOutput::commands` 出现 `OutputCommand::CopyText`

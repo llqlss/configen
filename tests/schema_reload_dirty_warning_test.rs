@@ -13,7 +13,6 @@
 //! - dirty 为 true → 弹 dirty 警告 toast(persistent error,用户必须看到).
 
 use std::path::PathBuf;
-use std::time::Instant;
 
 use configen::app::{ConfigApp, SchemaReloadResult};
 use configen::schema::{ConfigSchema, ConfigType};
@@ -108,7 +107,6 @@ fn poll_schema_reload_does_not_warn_when_no_local_edits() {
             t.text
         );
     }
-    let _ = Instant::now();
 }
 
 /// session 在后台 reload 飞行期间被关掉,结果回来时不该弹「schema 已重载」.
