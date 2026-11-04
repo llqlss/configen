@@ -331,3 +331,33 @@ fn failed_write_is_throttled_by_debounce() {
         "同一条错误重试不应再次弹 toast,否则用户关不掉"
     );
 }
+
+// =============================================================================
+// Esc 梯子
+// =============================================================================
+
+/// Esc 关掉「检查配置文件」窗口.
+///
+/// 帮助与结果预览都在那条梯子上,只有 0.44.0 新加的检查窗口漏了 —— 开着它按 Esc
+/// 毫无反应,用户只能去点标题栏的 ×.
+#[test]
+fn esc_closes_the_config_check_window() {
+    use configen::app::keyboard::handle_keyboard_input;
+    use configen::app::test_frame::RunUiHeadless;
+
+    let mut app = ConfigApp::new_for_test();
+    app.show_config_check = true;
+    let mut input = egui::RawInput::default();
+    input.events.push(egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::default(),
+    });
+    let ctx = egui::Context::default();
+    let _ = ctx.run_ui_headless(input, |ui| {
+        handle_keyboard_input(&mut app, ui.ctx());
+    });
+    assert!(!app.show_config_check, "Esc 应关掉检查配置文件窗口");
+}
