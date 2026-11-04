@@ -11,6 +11,10 @@
   只替换「光标之前那段」,于是把光标放在值中间再采用候选会留下后半截
   (`Gra|nular` 选 `Granular` → `Granularnular`).现在只在光标位于结尾(整值可被
   完整替换)时给候选.
+- **action 确认弹窗可能描述另一个 tab 的 action** —— manifest 里挂两份共用同一个
+  key 的 schema(基础版 / 完整版)时,确认框的 label / `confirm_message` 取自
+  「第一个声明了这个 key 的 session」,而确认后执行的是 active session 那条.
+  现在只按 active session 解析,与 `run_action` 的执行目标一致.
 
 ## [0.45.0] - 2026-11-04
 

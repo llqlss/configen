@@ -569,6 +569,75 @@ fn configapp_run_action_drains_pending_toast_into_self_toast() {
     assert_eq!(summary.success_background.as_deref(), Some("#4FA85F"));
 }
 
+/// action 确认弹窗只能按 **active session** 解析.
+///
+/// 回归:旧实现跨 session 扫「第一个声明了这个 key 的」.manifest 里挂两份共用
+/// key 的 schema(基础版 / 完整版)时,弹窗的 label / message 可能来自另一个 tab,
+/// 而确认后 `run_action` 执行的是 active 那份 —— 描述的与实际执行的不是同一条.
+///
+/// 取 `action_idx = 2`:active 只有一条 action,另一个 tab 有三条,于是判据与
+/// HashMap 的迭代顺序无关.
+#[test]
+fn action_confirm_is_resolved_against_the_active_session_only() {
+    use configen::app::{ConfigApp, SchemaSession};
+
+    let dir = tempdir().unwrap();
+    let schema = |actions: &str| {
+        format!(
+            r#"{{"configs":[{{"key":"enabled","label":"Enabled","type":"boolean","default":true,
+                "actions":[{actions}]}}]}}"#
+        )
+    };
+    let one = schema(r#"{"label":"apply","commands":[{"command":"true","shell":false}]}"#);
+    let three = schema(
+        r#"{"label":"apply","commands":[{"command":"true","shell":false}]},
+           {"label":"check","commands":[{"command":"true","shell":false}]},
+           {"label":"reset","confirm_message":"会删掉全部数据",
+            "commands":[{"command":"true","shell":false}]}"#,
+    );
+
+    let session = |id: &str, json: &str| {
+        let path = dir.path().join(format!("{id}.json"));
+        fs::write(&path, json).unwrap();
+        let entry = ManifestEntry {
+            id: id.into(),
+            name: id.into(),
+            path,
+        };
+        SchemaSession::from_manifest_entry(&entry, None, Lang::Zh).0
+    };
+    let mut app = ConfigApp::new_for_test();
+    app.legacy_mode = false;
+    app.sessions.clear();
+    app.sessions.insert("a".into(), session("a", &one));
+    app.sessions.insert("b".into(), session("b", &three));
+    app.active = Some("a".into());
+
+    let ctx = egui::Context::default();
+    let queue = |idx: usize| {
+        ctx.memory_mut(|m| {
+            m.data.insert_temp(
+                egui::Id::unique(configen::ui::ACTION_CONFIRM_KEY),
+                vec![("enabled".to_string(), idx)],
+            );
+        });
+    };
+
+    // active tab 没有第 3 条 action → 不该拿另一个 tab 的弹窗顶上.
+    queue(2);
+    app.poll_action_confirms(&ctx);
+    assert!(
+        app.pending_action_confirms.is_empty(),
+        "弹窗描述的是另一个 tab 的 action"
+    );
+
+    // 对照组:active 确实有这条 action → 正常弹窗.
+    queue(0);
+    app.poll_action_confirms(&ctx);
+    assert_eq!(app.pending_action_confirms.len(), 1);
+    assert_eq!(app.pending_action_confirms[0].action_label, "apply");
+}
+
 // -----------------------------------------------------------------------------
 // manifest lock_edits 行为
 // -----------------------------------------------------------------------------
