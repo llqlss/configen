@@ -160,6 +160,14 @@ fn measure_schema(schema_text: &str, expected_items: usize) -> (Duration, Durati
         // 镶嵌 + GPU 单独在下面的 `render()` 里量一次。
         .with_render_every_step(false)
         .with_size(SIZE)
+        // 与生产一致:CJK 字形走系统字体 provider,否则量的是豆腐块的排版成本.
+        .with_context_setup(|ctx| {
+            ctx.add_font_provider(std::sync::Arc::new(
+                egui_system_font_provider::SystemFontProvider::new(),
+            ));
+        })
+        // 无头 harness 不装系统字体,中文标签缺字形;0.37 起默认会因此 panic.
+        .allow_missing_glyphs()
         .build_eframe(|_cc| ConfigApp::new_with(opts));
 
     // 字体没装进 ctx 之前,中文标签会走另一套字形度量 —— 那量的是"字体还没好"的帧。
@@ -287,6 +295,14 @@ fn idle_repaint_interval() {
         .wgpu()
         .with_render_every_step(false)
         .with_size(SIZE)
+        // 与生产一致:CJK 字形走系统字体 provider,否则量的是豆腐块的排版成本.
+        .with_context_setup(|ctx| {
+            ctx.add_font_provider(std::sync::Arc::new(
+                egui_system_font_provider::SystemFontProvider::new(),
+            ));
+        })
+        // 无头 harness 不装系统字体,中文标签缺字形;0.37 起默认会因此 panic.
+        .allow_missing_glyphs()
         .build_eframe(|_cc| ConfigApp::new_with(opts));
     // 字体没好时所有信号都被 100ms 短轮询压住,会盖掉下面要看的那几个数.
     let deadline = Instant::now() + FONT_TIMEOUT;

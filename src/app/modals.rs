@@ -106,24 +106,25 @@ pub fn render_schema_warning(app: &mut ConfigApp, ctx: &egui::Context) {
     let title = warning_title(warning.kind, lang);
     let detail = warning.detail.render(lang);
     let path_display = warning.path.as_ref().map(|p| p.display().to_string());
-    let modal = egui::Modal::new(egui::Id::new(("schema_warning", &target_id))).show(ctx, |ui| {
-        ui.set_width(420.0);
-        ui.heading(title);
-        ui.add_space(8.0);
-        ui.label(egui::RichText::new(&detail).color(err_color(ui)));
-        if let Some(p) = &path_display {
-            ui.add_space(4.0);
-            ui.label(egui::RichText::new(p).weak());
-        }
-        ui.add_space(6.0);
-        ui.label(egui::RichText::new(warning_footer(warning.kind, lang)).weak());
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if ui.button("OK").clicked() {
-                ui.close();
+    let modal =
+        egui::Modal::new(egui::Id::unique(("schema_warning", &target_id))).show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.heading(title);
+            ui.add_space(8.0);
+            ui.label(egui::RichText::new(&detail).color(err_color(ui)));
+            if let Some(p) = &path_display {
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(p).weak());
             }
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new(warning_footer(warning.kind, lang)).weak());
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("OK").clicked() {
+                    ui.close();
+                }
+            });
         });
-    });
     if modal.should_close()
         && let Some(s) = app.sessions.get_mut(&target_id)
     {
@@ -152,7 +153,7 @@ pub fn render_manifest_warning(app: &mut ConfigApp, ctx: &egui::Context) {
     } else {
         t(lang, "manifest_warn.hint.fixed")
     };
-    let modal = egui::Modal::new(egui::Id::new("manifest_warning")).show(ctx, |ui| {
+    let modal = egui::Modal::new(egui::Id::unique("manifest_warning")).show(ctx, |ui| {
         ui.set_width(420.0);
         ui.heading(title);
         ui.add_space(8.0);
@@ -389,7 +390,7 @@ pub fn render_action_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     let mut cancelled: Vec<usize> = Vec::new();
     for (i, label, message, item_key) in pending_snapshot {
         let modal =
-            egui::Modal::new(egui::Id::new(("action_confirm", &item_key, i))).show(ctx, |ui| {
+            egui::Modal::new(egui::Id::unique(("action_confirm", &item_key, i))).show(ctx, |ui| {
                 ui.set_width(420.0);
                 ui.heading(t_fmt(lang, "confirm.action.title", &[("label", &label)]));
                 ui.add_space(4.0);
@@ -461,7 +462,7 @@ pub fn render_remove_schema_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     let mut confirmed: Vec<String> = Vec::new();
     let mut cancelled: Vec<String> = Vec::new();
     for (id, name) in snapshot {
-        let modal = egui::Modal::new(egui::Id::new(("remove_schema", &id))).show(ctx, |ui| {
+        let modal = egui::Modal::new(egui::Id::unique(("remove_schema", &id))).show(ctx, |ui| {
             ui.set_width(420.0);
             ui.heading(t_fmt(
                 lang,
@@ -524,7 +525,7 @@ pub fn render_close_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     let manual = app.is_manual_mode();
 
     let mut discard = false;
-    let modal = egui::Modal::new(egui::Id::new("close_confirm")).show(ctx, |ui| {
+    let modal = egui::Modal::new(egui::Id::unique("close_confirm")).show(ctx, |ui| {
         ui.set_width(420.0);
         ui.heading(t(lang, "confirm.close.title"));
         ui.add_space(4.0);
@@ -589,7 +590,7 @@ pub fn render_close_tab_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
 
     let mut apply_and_close = false;
     let mut discard_and_close = false;
-    let modal = egui::Modal::new(egui::Id::new("close_tab_confirm")).show(ctx, |ui| {
+    let modal = egui::Modal::new(egui::Id::unique("close_tab_confirm")).show(ctx, |ui| {
         ui.set_width(420.0);
         ui.heading(t(lang, "confirm.close_tab.title"));
         ui.add_space(4.0);
@@ -668,7 +669,7 @@ pub fn render_reset_all_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     });
 
     let mut confirm = false;
-    let modal = egui::Modal::new(egui::Id::new("reset_all_confirm")).show(ctx, |ui| {
+    let modal = egui::Modal::new(egui::Id::unique("reset_all_confirm")).show(ctx, |ui| {
         ui.set_width(420.0);
         ui.heading(t(lang, "confirm.reset.title"));
         ui.add_space(4.0);

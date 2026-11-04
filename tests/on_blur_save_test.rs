@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 fn probe_id() -> egui::Id {
-    egui::Id::new("on_blur_probe")
+    egui::Id::unique("on_blur_probe")
 }
 
 /// 写一份 on_blur schema.`save_action` 是追加在 `output` 后面的顶层 TOML 片段.
@@ -144,7 +144,7 @@ fn switching_between_two_text_fields_counts_as_leaving() {
     assert!(!out.exists());
 
     // A → B:焦点换了 id,仍然在文本输入里,但 A 的编辑已经结束.
-    let other = egui::Id::new("on_blur_probe_b");
+    let other = egui::Id::unique("on_blur_probe_b");
     let mut scratch = String::new();
     let _ = ctx.run_ui_headless(Default::default(), |ui| {
         ui.add(egui::TextEdit::singleline(&mut scratch).id(other))

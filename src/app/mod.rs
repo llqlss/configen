@@ -295,7 +295,8 @@ pub struct ConfigApp {
     /// 抢走 `check_output_reload_all_sessions` 的 mtime 比对窗口.
     pub last_global_output_check: Instant,
     /// 后台加载字体的句柄(启动期异步,update() 开头 poll).
-    /// 字段名沿用 `cjk_loader` 以最小化 git diff,内部实际承载用户字体 + CJK fallback.
+    /// 字段名沿用 `cjk_loader` 以最小化 git diff;现在只承载用户字体(缺字形由 egui
+    /// 的系统字体 provider 兜底,不经这里).
     pub cjk_loader: FontLoader,
     /// 启动期从 `manifest.font` / 首个 schema 的 `schema.font` 解析出的用户字体配置.
     /// 同步用于传给 `FontLoader` 和在主循环里应用 `default_size` / `default_color`.

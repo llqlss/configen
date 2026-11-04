@@ -49,7 +49,7 @@ fn copy_texts(commands: &[OutputCommand]) -> Vec<String> {
 
 /// 前置:给一个 TextEdit 拿到焦点,并返回那个 id.
 fn focus_a_text_edit(ctx: &egui::Context, scratch: &mut String) -> egui::Id {
-    let id = egui::Id::new("focus_probe");
+    let id = egui::Id::unique("focus_probe");
     let _ = ctx.run_ui_headless(Default::default(), |ui| {
         ui.add(egui::TextEdit::singleline(scratch).id(id))
             .request_focus();

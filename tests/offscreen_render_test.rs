@@ -84,6 +84,14 @@ fn render_app_to_png() {
     let mut harness = Harness::builder()
         .wgpu()
         .with_size(SIZE)
+        // 与 eframe 原生端一致:系统字体 provider 负责 CJK 字形兜底,否则出图全是豆腐块.
+        .with_context_setup(|ctx| {
+            ctx.add_font_provider(std::sync::Arc::new(
+                egui_system_font_provider::SystemFontProvider::new(),
+            ));
+        })
+        // 首帧字体还没装上,中文必然缺字形;0.37 起默认会因此 panic.
+        .allow_missing_glyphs()
         .build_eframe(|_cc| ConfigApp::new_with(opts));
 
     // 字体没装进 ctx 之前,中文会渲染成一排豆腐块 —— 那样的 PNG 验收不了任何东西。

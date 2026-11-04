@@ -11,7 +11,7 @@ use super::{PendingActionConfirm, Toast};
 /// 付这个代价),确认非空才 `remove_temp` 取走。
 /// action 点击队列(`(item_key, action_idx)`)与路径选择队列(纯 `item_key`)共用。
 fn take_pending<T: Clone + Send + Sync + 'static>(ctx: &egui::Context, key: &str) -> Vec<T> {
-    let id = egui::Id::new(key);
+    let id = egui::Id::unique(key);
     let has_pending = ctx.memory(|m| m.data.get_temp::<Vec<T>>(id).is_some_and(|v| !v.is_empty()));
     if !has_pending {
         return Vec::new();

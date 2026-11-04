@@ -161,7 +161,11 @@ impl ConfigApp {
                 // 用 `×`(U+00D7,Latin-1)而不是 `✕`(U+2715):后者在 configen 的
                 // 字体链里**没有字形**,画出来是豆腐块方框 —— 看起来像"有个控件坏了"
                 // 而不是"点这里关闭".`fonts::tests::ui_icon_glyphs_exist` 钉住这一点.
-                if ui.button("×").clicked() {
+                if ui
+                    .button("×")
+                    .accessible_name(t(lang, "form.clear_search"))
+                    .clicked()
+                {
                     close_all = true;
                 }
             });
@@ -507,6 +511,24 @@ mod tests {
         }
     }
 
+    /// 在视口中心滚一格.0.37 起 `scroll_area::State.offset` 私有,滚动位置只能通过
+    /// 真实滚轮事件改变 —— 这也是更接近用户行为的测法.
+    fn wheel(delta_y: f32) -> egui::RawInput {
+        egui::RawInput {
+            events: vec![
+                egui::Event::PointerMoved(pos2(200.0, 150.0)),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, delta_y),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers: egui::Modifiers::default(),
+                },
+            ],
+            ..input()
+        }
+    }
+
     /// n 个 string 字段的 schema —— 保证内容高于 300 px 视口,滚动才有意义.
     fn tall_schema(n: usize) -> crate::schema::ConfigSchema {
         let items: Vec<String> = (0..n)
@@ -533,8 +555,17 @@ mod tests {
 
     /// 跑一帧 `render_active_form`,并把 A / B / 缺省共享槽三个 Id 带出来.
     fn run_frame(app: &mut ConfigApp, ctx: &egui::Context) -> (egui::Id, egui::Id, egui::Id) {
+        run_frame_with(app, ctx, input())
+    }
+
+    /// 同 [`run_frame`],但可以注入输入事件(滚动位置现在只能通过真实输入改变).
+    fn run_frame_with(
+        app: &mut ConfigApp,
+        ctx: &egui::Context,
+        raw: egui::RawInput,
+    ) -> (egui::Id, egui::Id, egui::Id) {
         let mut ids = None;
-        let _ = ctx.run_ui_headless(input(), |ui| {
+        let _ = ctx.run_ui_headless(raw, |ui| {
             ids = Some((
                 form_scroll_id(ui, form_scroll_salt(LEGACY_SCHEMA_ID)),
                 form_scroll_id(ui, form_scroll_salt("other")),
@@ -1011,12 +1042,11 @@ mod tests {
         }
         assert!(offset_of(&ctx, a_id) > 500.0, "前提:搜索确实把视野滚下去了");
 
-        // 用户自己滚回顶部.
-        let mut st = ScrollState::load(&ctx, a_id).expect("有滚动状态");
-        st.offset.y = 0.0;
-        st.store(&ctx, a_id);
-
-        run_frame(&mut app, &ctx);
+        // 用户自己滚回顶部(正向滚轮把偏移推小,到底即 0).
+        run_frame_with(&mut app, &ctx, wheel(5000.0));
+        for _ in 0..40 {
+            run_frame(&mut app, &ctx);
+        }
         assert_eq!(
             offset_of(&ctx, a_id),
             0.0,
@@ -1177,7 +1207,7 @@ mod tests {
     fn offset_of(ctx: &egui::Context, id: egui::Id) -> f32 {
         ScrollState::load(ctx, id)
             .unwrap_or_else(|| panic!("{id:?} 上没有滚动状态"))
-            .offset
+            .clamped_offset()
             .y
     }
 
@@ -1200,10 +1230,13 @@ mod tests {
             "中央滚动区不该再用 egui 的缺省共享槽位 —— 那就是所有 tab 串台的成因"
         );
 
-        // 把 A 滚到 250 px.
-        let mut st = ScrollState::load(&ctx, a_id).expect("checked above");
-        st.offset.y = 250.0;
-        st.store(&ctx, a_id);
+        // 把 A 滚下去一段.
+        run_frame_with(&mut app, &ctx, wheel(-300.0));
+        for _ in 0..40 {
+            run_frame(&mut app, &ctx);
+        }
+        assert!(offset_of(&ctx, a_id) > 0.0, "前提:A 确实滚下去了");
+        let a_offset = offset_of(&ctx, a_id);
 
         // 切到 B.
         app.active = Some("other".to_string());
@@ -1219,7 +1252,7 @@ mod tests {
         run_frame(&mut app, &ctx);
         assert_eq!(
             offset_of(&ctx, a_id),
-            250.0,
+            a_offset,
             "切回 A 应恢复 A 自己的滚动位置"
         );
     }

@@ -80,7 +80,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 - 保存成功后可在后台顺序执行多条命令.
 - **统一 Action 表**(`[actions.<name>]`):按钮点击 / 保存后 / 加载后三种触发时机共用一张表,支持执行条件(`when`)/ 失败重试 / 注入环境变量 / 指定工作目录 / 写 stdin / 批内并行 / 单条覆盖超时,11 个占位符.旧的 `[[configs.actions]]` 与 `[post_save]` 是它的别名,完全兼容.
 - post_save 失败时保留常驻 toast/错误列表和完整日志文件(日志名带可读日期时间与 `_fail` 后缀;想要成功也留记录,开 `manifest.log.post_save.log_on_success`).
-- macOS 后台加载 CJK 字体,避免字体发现阻塞窗口创建.
+- 系统字体(CJK / 彩色 emoji)由 egui 在渲染时按需兜底,不阻塞窗口创建.
 
 
 ## 快速开始
@@ -283,13 +283,14 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
   满屏假警告;它们只在**跟面板一模一样**时报一句(那个颜色等于没写).
   按钮上的颜色(`[actions.x]` 与旧写法 `[[configs.actions]]` 两条路各查各的)同理.
 - **`font.path` 指不到文件** —— 运行时 `load_user_font` 只打一行日志就回落到
-  family / CJK,屏幕上没有任何提示,用户看到的是"配了字体但没变样".
+  family / 系统字体兜底,屏幕上没有任何提示,用户看到的是"配了字体但没变样".
   **只查绝对路径**:相对路径按进程当前目录解析,而 `validate` 未必从你启动应用的
   那个目录跑 —— 查了就是误报,而会误报的检查很快会被忽略.
 - **`secret` 写在非 `string` 类型上** —— 同上,掩码只对单行 string 输入框有意义.
 - **`option_values` 写在非 `string_enum` 类型上** —— 只有 `string_enum` 会读它.
 - **`options` 写在非 `string_enum` / `multi_enum` / `combo` 的类型上** ——
-  只有这三条渲染路径会读它(`combo` 只当作输入建议,不做约束).给 `boolean` 配一组
+  只有这三条渲染路径会读它(`combo` 只当作输入建议:下拉可选,输入时也按前缀补全,
+  不做约束).给 `boolean` 配一组
   「是 / 否」候选是常见误解,界面照样渲染成勾选框.
 - **`path_kind` / `path_filter` 写在既非 `path` 也非 `string_list` 的类型上** ——
   写了等于没写;`path_filter` 用在目录选择器上同样不生效.

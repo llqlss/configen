@@ -25,6 +25,8 @@ pub fn render_sidebar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                         && ui
                             .button("+")
                             .on_hover_text(t(app.lang, "sidebar.add_schema"))
+                            // tooltip 只是视觉提示;屏幕阅读器要的是控件名.
+                            .accessible_name(t(app.lang, "sidebar.add_schema"))
                             .clicked()
                     {
                         app.add_schema_via_dialog();

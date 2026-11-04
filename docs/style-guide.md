@@ -1567,7 +1567,7 @@ UI 会回到内置默认并弹告警.
 
 - 字符串大小写不敏感:`"RADIO"` / `"Radio"` 都识别.
 - 非法字符串(未在表中)静默回退 `"dropdown"`.
-- 三种样式都支持右键"重置为默认"菜单.
+- 三种样式都支持整行右键(任意位置)的"重置为默认"菜单.
 
 ### 22.2 选择建议
 
@@ -2364,7 +2364,7 @@ shell = true
 | `multi_enum` | string array | toggle 标签行 / checkbox 列表 | `options` 必填;落盘顺序恒与 `options` 一致 |
 | `string_list` | string array | 每行一个输入框 + ↑ / ↓ / 删除,底部添加 | 不需要 `options`;`text_width` 控行宽 |
 | `key_value` | JSON object | 每行一对 `[键] = [值]` + ↑ / ↓ / 删除,底部添加 | 键与值都须是字符串;键非空且唯一;键序即落盘顺序 |
-| `combo` | string | 文本框 + 「候选」下拉 | `options` 只是建议,不校验;无 `options` 时退化成长文本框 |
+| `combo` | string | 文本框(输入时按前缀补全)+ 「候选」下拉 | `options` 只是建议,不校验;无 `options` 时退化成长文本框 |
 | `date` | string(`YYYY-MM-DD`) | 日期按钮 + 日历弹窗 | 无附加字段;严格解析 + 真实日历校验,见 §5.8 |
 
 另有 `string` 上的 `secret: true`:渲染成掩码输入框 + 「显示 / 隐藏」切换。
@@ -2447,11 +2447,11 @@ shell = true
 
 ### 40.2 优先级
 
-`manifest.font` > 首个 active session 的 `schema.font` > 现有默认 CJK fallback.
+`manifest.font` > 首个 active session 的 `schema.font` > egui 内置字体(缺字形由系统字体兜底).
 
 - manifest 模式下:`manifest.font` 存在则直接生效,无视所有 schema 的 `font`.
 - legacy 模式或 manifest 未声明 `font`:取首个加载的 schema 的 `schema.font`.
-- 都没有:维持 Configen 既有 CJK 字体自动加载行为(无需任何改动).
+- 都没有:使用 egui 内置字体(无需任何改动).
 
 ### 40.3 示例
 
@@ -2497,7 +2497,7 @@ shell = true
 
 - 解析时按 `,` 拆分、trim 空白、跳过空段
 - 用户声明顺序即尝试顺序;前面的字体优先
-- 链中所有 family 都找不到时,等同于单 family 找不到 → 自动 fallback 到 CJK,不阻断启动
+- 链中所有 family 都找不到时,等同于单 family 找不到 → 自动回落到系统字体兜底,不阻断启动
 - 含空格的字体名无需额外引号(JSON 字符串已在外层引用):
 
 ```json
@@ -2507,7 +2507,7 @@ shell = true
 ### 40.5 经典系统字体 family 示例
 
 下表汇总各平台常用、好用的系统字体,可以直接拷贝对应的 `family` 字符串填进去.font-kit 会按
-声明顺序尝试,链中任一命中即用,全部找不到时自动 fallback 到 CJK.
+声明顺序尝试,链中任一命中即用,全部找不到时自动回落到系统字体兜底.
 
 | 场景 | family 链 |
 |---|---|
@@ -2579,8 +2579,8 @@ egui 的 `FontTweak.coords` 能覆盖可变字体的轴(egui 0.36 起),但 confi
 按 Configen 既有契约:
 
 - 启动期日志打 warn(不阻断启动).
-- 自动 fallback:CJK 字体仍会加载到 Proportional / Monospace 的尾部作为兜底.
-- 中文 label 仍然能正常显示(由 CJK fallback 提供 glyph).
+- 自动回落:保留 egui 内置字体,不额外安装用户字体.
+- 中文 / emoji 等缺字形仍能正常显示(由 egui 的系统字体 provider 在渲染时兜底).
 
 ### 40.8 字段级覆盖仍然生效
 

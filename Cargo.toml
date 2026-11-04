@@ -24,8 +24,8 @@ authors = ["llq <llq@abc.com>"]
 # —— 窗口几何归 schema 管(ADR 0004),不归上次会话管.
 #
 # 代价是多一个 `ron` 依赖(eframe 的 persistence feature 直接需要的).
-eframe = { version = "0.36.2", features = ["persistence"] }
-egui = "0.36.2"
+eframe = { version = "0.37.0", features = ["persistence"] }
+egui = "0.37.0"
 # egui 的一方姊妹 crate(与 egui 同属 emilk/egui workspace).
 # 只开 datepicker:`type: "date"` 用官方 DatePickerButton,而不是自己糊一个日历网格.
 # 该 feature 会带进 jiff —— 代价换来的是一方维护的年/月下拉、周末高亮与键盘支持.
@@ -35,7 +35,7 @@ egui = "0.36.2"
 # 下要求类型可序列化(egui 的 `SerializableAny`),而 egui_extras 只在 `serde` feature
 # 里给这些状态 derive.少了它整个 crate 编不过 —— `serde = ["egui/serde", …]`,
 # 与 persistence 走的是同一个 `egui/serde`,没有额外依赖进来.
-egui_extras = { version = "0.36.2", default-features = false, features = ["datepicker", "serde"] }
+egui_extras = { version = "0.37.0", default-features = false, features = ["datepicker", "serde"] }
 # 日期类型.虽然 egui_extras 的 datepicker 会把它带进来,但 `schema::parse_date` 的
 # 返回值就是 `jiff::civil::Date`,它出现在我们的公开 API 里 —— 这种依赖必须显式声明,
 # 否则 egui_extras 哪天换掉 jiff,我们就断在一个自己没写过的依赖上.
@@ -66,7 +66,7 @@ toml = { version = "1.1.8", features = ["preserve_order"] }
 # "includes semver metadata which will be ignored".toml-rs 用它标注"本版本实现的是
 # TOML 1.1.0 规范" —— 那是给人看的注释,不是约束的一部分,写进来只会骗到读的人.
 toml_edit = "0.25.17"
-notify = "8.2.0"
+notify = "8.2.1"
 # pattern 字段的正则校验(此前只检查非空,是个名不副实的字段).
 # 每个 pattern 只编译一次,见 schema/pattern.rs 的进程级 memo.
 regex = "1.13.1"
@@ -87,7 +87,10 @@ tempfile = "3.27.0"
 #
 # 这是 dev-dependency:`cargo build` 与 `make app-*` **根本不编译它**,
 # 发布产物(.app / .dmg)的体积、启动时间、运行时依赖一个字节都不变.
-egui_kittest = { version = "0.36.2", features = ["wgpu", "eframe"] }
+egui_kittest = { version = "0.37.0", features = ["wgpu", "eframe"] }
+# 测试里复刻 eframe 原生端的字体兜底链路:CJK / emoji 字形由系统字体 provider 提供.
+# 生产构建里它由 eframe 的 `system_fonts`(默认开启)自动装上,不进我们的依赖图.
+egui_system_font_provider = "0.37.0"
 
 # =============================================================================
 # 编译优化(减小 release 二进制体积)

@@ -133,7 +133,7 @@ impl eframe::App for ConfigApp {
             }
             self.render_active_form(ui);
             if let Some(b) = blocking {
-                egui::Area::new(egui::Id::new("post_save_blocking"))
+                egui::Area::new(egui::Id::unique("post_save_blocking"))
                     .order(egui::Order::Foreground)
                     .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                     .show(ui.ctx(), |ui| {
