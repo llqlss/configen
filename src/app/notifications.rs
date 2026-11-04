@@ -81,7 +81,7 @@ pub fn render_toast(app: &mut ConfigApp, ctx: &egui::Context) {
     // **内容要比 `app.toast` 多活一会儿**。过期或点关闭的那一刻 `app.toast` 就成
     // `None` 了,若照着 `None` 直接 return,淡出根本没有机会发生 —— 屏幕上还是瞬切,
     // 等于白写。所以把最后画过的那条留在 egui 的临时内存里,淡出期间拿它继续画。
-    let last_id = egui::Id::new("configen_toast_last");
+    let last_id = egui::Id::unique("configen_toast_last");
     // 叫 `toast` 而不是 `t`:本模块 import 了文案函数 `t()`,同名会让下面那句
     // `t(app.lang, ...)` 解析成对这个结构体的调用.
     let Some(toast) = app
@@ -113,7 +113,7 @@ pub fn render_toast(app: &mut ConfigApp, ctx: &egui::Context) {
         .map(|s| s.schema.motion_config().easing_kind())
         .unwrap_or(crate::schema::EasingKind::Linear);
     let opacity = easing.apply(ctx.animate_bool_with_time(
-        egui::Id::new("configen_toast_fade"),
+        egui::Id::unique("configen_toast_fade"),
         visible,
         secs,
     ));
@@ -127,7 +127,7 @@ pub fn render_toast(app: &mut ConfigApp, ctx: &egui::Context) {
         ToastKind::Info => egui::Color32::from_rgb(60, 100, 180),
     });
     let max_w = (ctx.viewport_rect().width() - 40.0).max(200.0);
-    egui::Area::new(egui::Id::new("configen_toast"))
+    egui::Area::new(egui::Id::unique("configen_toast"))
         .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -40.0))
         .show(ctx, |ui| {
             ui.set_max_width(max_w);
@@ -150,6 +150,9 @@ pub fn render_toast(app: &mut ConfigApp, ctx: &egui::Context) {
                             egui::vec2(row_w, 0.0),
                             egui::Layout::right_to_left(egui::Align::Center),
                             |ui| {
+                                // 0.37 的按钮即使 frame(false) 也保留 button_padding.x,
+                                // 会让文字离右缘 8px;这里只去水平内边距,保持贴边.
+                                ui.spacing_mut().button_padding.x = 0.0;
                                 let close_btn = egui::Button::new(
                                     egui::RichText::new(t(app.lang, "common.close"))
                                         .strong()

@@ -795,7 +795,7 @@ fn render_item_without_actions_does_not_panic() {
     // 渲染后 memory 队列应为 None/空
     let pending: Option<Vec<(String, usize)>> = ctx.memory(|m| {
         m.data
-            .get_temp(egui::Id::new(configen::ui::ACTION_CLICK_KEY))
+            .get_temp(egui::Id::unique(configen::ui::ACTION_CLICK_KEY))
     });
     assert!(
         pending.as_deref().unwrap_or_default().is_empty(),
@@ -2296,8 +2296,10 @@ fn render_path_does_not_dirty_state_or_enqueue_on_pure_display() {
         Some(&json!("~/.config/configen/cert.pem")),
         "路径必须原样保留,不展开 ~、不转绝对路径"
     );
-    let pending: Option<Vec<String>> =
-        ctx.memory(|m| m.data.get_temp(egui::Id::new(configen::ui::PATH_PICK_KEY)));
+    let pending: Option<Vec<String>> = ctx.memory(|m| {
+        m.data
+            .get_temp(egui::Id::unique(configen::ui::PATH_PICK_KEY))
+    });
     assert!(
         pending.unwrap_or_default().is_empty(),
         "没有点击就不该有待处理的选择请求 —— 否则每帧都会弹一个原生对话框"

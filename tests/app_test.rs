@@ -135,7 +135,7 @@ fn poll_action_confirms_builds_modal_request_without_running_action() {
     }]);
 
     let ctx = egui::Context::default();
-    let id = egui::Id::new(configen::ui::ACTION_CONFIRM_KEY);
+    let id = egui::Id::unique(configen::ui::ACTION_CONFIRM_KEY);
     ctx.memory_mut(|m| m.data.insert_temp(id, vec![(item_key.clone(), 0usize)]));
 
     assert!(app.toast.is_none());
@@ -182,7 +182,7 @@ fn poll_action_confirms_uses_default_message_and_drops_stale_request() {
     }]);
 
     let ctx = egui::Context::default();
-    let id = egui::Id::new(configen::ui::ACTION_CONFIRM_KEY);
+    let id = egui::Id::unique(configen::ui::ACTION_CONFIRM_KEY);
     ctx.memory_mut(|m| {
         m.data.insert_temp(
             id,

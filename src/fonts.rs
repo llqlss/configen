@@ -1,20 +1,17 @@
-//! 字体加载:用户配置的全局字体 + CJK fallback.
+//! 字体加载:用户配置的全局字体.
 //!
-//! 启动时通过 [`FontLoader::spawn`] 在后台线程构建 `FontDefinitions`,主线程
-//! 在 `App::ui` 里 `try_take` 后调 `ctx.set_fonts(...)` 安装.用户可在 schema
-//! 或 manifest 顶层声明 [`crate::schema::FontConfig`];`fonts` 模块按
-//! 「用户字体(最高优先级) → CJK 自动 fallback」合并.字体文件本身通过
-//! `font-kit`(`family` 路径)或直接 `std::fs::read`(`path` 路径)读取.
+//! 启动时通过 [`FontLoader::spawn`] 在后台线程解析用户字体,主线程在 `App::ui`
+//! 里 `try_take` 后调 `ctx.set_fonts(...)` 安装.用户可在 schema 或 manifest 顶层
+//! 声明 [`crate::schema::FontConfig`];未配置用户字体时保留 egui 内置字体.
 //!
-//! macOS 直接读取 `/System/Library/Fonts/STHeiti Medium.ttc` 的简体中文
-//! face,以缩短字体发现时间;其他平台或直接读取失败时由 font-kit 选择
-//! 系统字体.整个字体构建放在后台线程,主线程只负责 `set_fonts`,兼顾启动
-//! 响应和 egui 的线程约束.
+//! 缺字形(CJK、彩色 emoji 等)交给 egui 0.37 的 `system_fonts` provider 在渲染时
+//! 从系统字体自动兜底(`eframe` 默认开启),本模块不再预加载 CJK 字体.
+//! 用户字体文件本身通过 `font-kit`(`family` 路径)或直接 `std::fs::read`
+//! (`path` 路径)读取.
 
 use crate::info;
 use crate::schema::FontConfig;
 use std::sync::Arc;
-use std::time::Instant;
 
 use eframe::egui::{Context, FontData, FontDefinitions, FontFamily, Theme};
 use font_kit::{
@@ -26,65 +23,12 @@ use font_kit::{
 };
 
 // =============================================================================
-// CJK 自动发现(保留 macOS 快速路径 + 通用 fallback).
-// =============================================================================
-
-/// 直接读取 STHeiti Medium.ttc 的简体中文 face.
-/// 该 face 提供 ab_glyph 可读取的标准轮廓,且绕过 CoreText 全量字体匹配;
-/// 路径不可用时返回 None,由 font-kit fallback 保证程序继续运行.
-#[cfg(target_os = "macos")]
-fn try_load_stheiti_fast_path() -> Option<Arc<Vec<u8>>> {
-    const STHEITI_TTC: &str = "/System/Library/Fonts/STHeiti Medium.ttc";
-    const FACE_INDEX: u32 = 1; // Heiti SC Medium
-    let t0 = Instant::now();
-    match std::fs::read(STHEITI_TTC) {
-        Ok(bytes) if !bytes.is_empty() => {
-            info!(
-                "macOS 快速路径命中: STHeiti Medium.ttc face {FACE_INDEX} (Heiti SC Medium, {} bytes, {:?})",
-                bytes.len(),
-                t0.elapsed()
-            );
-            Some(Arc::new(bytes))
-        }
-        Ok(_) => {
-            info!("macOS 快速路径读到空文件,fallback 到 font-kit");
-            None
-        }
-        Err(e) => {
-            info!("macOS 快速路径失败 ({e}),fallback 到 font-kit");
-            None
-        }
-    }
-}
-
-/// 非 macOS 平台交由 font-kit 发现字体.
-#[cfg(not(target_os = "macos"))]
-fn try_load_stheiti_fast_path() -> Option<Arc<Vec<u8>>> {
-    None
-}
-
-/// 按具体字体到通用字体的顺序返回候选项.
-/// OnceLock 用于容纳无法在 const 上下文构造的 `FamilyName::Title`.
-fn cjk_families() -> &'static [FamilyName] {
-    static CJK: std::sync::OnceLock<Vec<FamilyName>> = std::sync::OnceLock::new();
-    CJK.get_or_init(|| {
-        // 较短的候选链可控制字体匹配和复制成本.
-        vec![
-            // macOS 简体中文主力(覆盖 CJK Unified Ideographs 大部分 + 简中专用字 + 英文字符)
-            FamilyName::Title("PingFang SC".into()),
-            // 通用兜底:font-kit 内部映射到系统默认无衬线
-            FamilyName::SansSerif,
-        ]
-    })
-}
-
-// =============================================================================
 // 用户字体加载.
 // =============================================================================
 
 /// 加载用户在 `FontConfig` 里指定的字体.
 /// 优先级:`path` > `family`(font-kit 系统匹配).
-/// 找不到 / 路径不可读时按 Configen 契约 warn + 返回 `None`,由调用方继续 CJK fallback.
+/// 找不到 / 路径不可读时按 Configen 契约 warn + 返回 `None`,调用方保留内置字体.
 /// 返回 `(key, FontData)`,`key` 用作 `FontDefinitions::font_data` 的键,并会被
 /// 放到 `Proportional` / `Monospace` 的首位.
 pub fn load_user_font(cfg: &FontConfig) -> Option<(String, FontData)> {
@@ -117,7 +61,7 @@ pub fn load_user_font(cfg: &FontConfig) -> Option<(String, FontData)> {
                     }
                     Err(e) => {
                         info!(
-                            "用户字体路径读取失败(非有效字体): {} ({e},fallback 到 family 或 CJK)",
+                            "用户字体路径读取失败(非有效字体): {} ({e},回落到 family 或系统字体)",
                             path.display()
                         );
                         return None;
@@ -131,13 +75,13 @@ pub fn load_user_font(cfg: &FontConfig) -> Option<(String, FontData)> {
             }
             Ok(_) => {
                 info!(
-                    "用户字体路径存在但为空: {} (fallback 到 family 或 CJK)",
+                    "用户字体路径存在但为空: {} (回落到 family 或系统字体)",
                     path.display()
                 );
             }
             Err(e) => {
                 info!(
-                    "用户字体路径读取失败: {} ({e},fallback 到 family 或 CJK)",
+                    "用户字体路径读取失败: {} ({e},回落到 family 或系统字体)",
                     path.display()
                 );
             }
@@ -371,92 +315,23 @@ fn handle_real_name(handle: &Handle, fallback: &str) -> String {
 // FontDefinitions 装配.
 // =============================================================================
 
-/// 构建合并后的 `FontDefinitions`.在后台线程调用,无 `egui::Context` 依赖.
+/// 构建 `FontDefinitions`:egui 内置字体 + 可选的用户字体.
+/// 在后台线程调用,无 `egui::Context` 依赖.
 ///
-/// 优先级(从高到低):
-/// 1. `user_cfg` 用户字体(`family` / `path`,可能 None).
-/// 2. macOS 快速路径 STHeiti Medium.ttc(若用户字体未命中).
-/// 3. `cjk_families` font-kit 系统 fallback(若快速路径不可用).
-///
-/// 所有命中的字体依次放入 `Proportional` / `Monospace`;用户字体放在
-/// 首位(最高优先级),CJK 始终作为尾部兜底,保证字符永不出现方块.
+/// 用户字体命中时放到 `Proportional` / `Monospace` 首位(英文也走用户字体);
+/// 未配置/未命中时原样返回内置字体,缺字形由 egui 的 `system_fonts` provider 兜底.
 pub fn build_font_definitions(user_cfg: Option<&FontConfig>) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
-    let mut inserted: Vec<String> = Vec::new();
-
-    // 1) 用户字体(若命中则放到首位;不命中时 CJK 仍按原 extend 追加到末尾)
-    let mut user_inserted: Option<String> = None;
-    if let Some(cfg) = user_cfg
-        && let Some((key, font_data)) = load_user_font(cfg)
-    {
-        // key 只在 inserted.push 时用;后面不再读,所以不必 clone
-        fonts.font_data.insert(key.clone(), Arc::new(font_data));
-        user_inserted = Some(key.clone());
-        inserted.push(key);
-    }
-
-    // 2) macOS 快速路径 / CJK fallback(与原 build_cjk_font_definitions 行为一致)
-    if let Some(bytes) = try_load_stheiti_fast_path() {
-        const KEY: &str = "stheiti-sc-medium";
-        const FACE_INDEX: u32 = 1;
-        let font_data = FontData {
-            font: std::borrow::Cow::Owned((*bytes).clone()),
-            index: FACE_INDEX,
-            tweak: Default::default(),
-        };
-        fonts.font_data.insert(KEY.into(), Arc::new(font_data));
-        inserted.push(KEY.into());
-    } else {
-        let source = SystemSource::new();
-        for fam in cjk_families() {
-            if let Some((name, real, bytes)) = load_font_info(&source, fam) {
-                if bytes.is_empty() {
-                    continue;
-                }
-                fonts.font_data.insert(
-                    name.clone(),
-                    Arc::new(FontData::from_owned((*bytes).clone())),
-                );
-                inserted.push(name.clone());
-                info!("CJK 字体命中: {real} ({} bytes)", bytes.len());
-            }
-        }
-    }
-
-    if inserted.is_empty() {
-        info!(
-            "警告:未找到任何字体(用户 + {} 个 CJK 候选),label 可能显示为方块",
-            cjk_families().len()
-        );
+    let Some((key, font_data)) = user_cfg.and_then(load_user_font) else {
         return fonts;
-    }
-
-    // 把所有命中的字体放进 Proportional / Monospace.
-    // - 用户字体命中 → prepend_unique 到最前,覆盖 egui 内置字体(英文也走用户字体)
-    // - 用户未命中 / 未设置 → extend 追加到末尾(原行为),英文仍走 egui 内置
-    //   (Ubuntu-Light),CJK 字符缺字时 fallback 到 STHeiti / font-kit 系统字体
-    if user_inserted.is_some() {
-        if let Some(prop) = fonts.families.get_mut(&FontFamily::Proportional) {
-            prepend_unique(prop, &inserted);
-        }
-        if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
-            prepend_unique(mono, &inserted);
-        }
-    } else {
-        if let Some(prop) = fonts.families.get_mut(&FontFamily::Proportional) {
-            prop.extend(inserted.iter().cloned());
-        }
-        if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
-            mono.extend(inserted.iter().cloned());
+    };
+    fonts.font_data.insert(key.clone(), Arc::new(font_data));
+    for family in [FontFamily::Proportional, FontFamily::Monospace] {
+        if let Some(chain) = fonts.families.get_mut(&family) {
+            prepend_unique(chain, std::slice::from_ref(&key));
         }
     }
-    info!(
-        "字体已构建(用户={}, CJK fallback={})",
-        if user_inserted.is_some() { 1 } else { 0 },
-        inserted
-            .len()
-            .saturating_sub(if user_inserted.is_some() { 1 } else { 0 })
-    );
+    info!("用户字体已安装: {key}");
     fonts
 }
 
@@ -507,9 +382,7 @@ pub fn apply_default_size(ctx: &Context, size: Option<f32>) {
 // 后台加载器.
 // =============================================================================
 
-/// 后台加载字体的句柄.`spawn` 后立刻返回;用 `try_take` 轮询结果.
-/// 内部仍然兼容老的 CJK fallback 路径,但已重命名为 `FontLoader` 以反映
-/// 「用户字体 + CJK 兜底」双重职责.
+/// 后台加载用户字体的句柄.`spawn` 后立刻返回;用 `try_take` 轮询结果.
 pub struct FontLoader {
     /// 后台线程完成的 FontDefinitions 一次性投递到这里
     receiver: std::sync::mpsc::Receiver<FontDefinitions>,
@@ -529,7 +402,7 @@ pub struct FontLoader {
 impl FontLoader {
     /// 启动后台字体构建并立即返回.主线程应通过 `try_take` 非阻塞轮询.
     ///
-    /// `user_cfg` 为 `None` 时按 CJK 默认行为加载;`Some` 时合并用户字体到
+    /// `user_cfg` 为 `None` 时直接返回 egui 内置字体;`Some` 时把用户字体放到
     /// `FontDefinitions` 的最高优先级.
     pub fn spawn(user_cfg: Option<FontConfig>) -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -618,43 +491,8 @@ impl FontLoader {
 }
 
 // =============================================================================
-// font-kit 辅助函数(原 build_cjk_font_definitions 内部使用).
+// font-kit 辅助函数.
 // =============================================================================
-
-/// 纯函数:从 SystemSource 找一个 family 的字节.
-/// 找不到返回 None;调用方应继续链里下一个.
-pub fn load_font_info(
-    source: &SystemSource,
-    fam: &FamilyName,
-) -> Option<(String, String, Arc<Vec<u8>>)> {
-    let handle = source
-        .select_best_match(std::slice::from_ref(fam), &Properties::new())
-        .ok()?;
-    let registered = format!("{fam:?}");
-
-    // 主路径:load + copy_font_data(font-kit 解析后零拷贝返回 Arc)
-    if let Ok(font) = handle.load() {
-        let real = {
-            let n = font.family_name();
-            if n.is_empty() {
-                "<unknown>".to_string()
-            } else {
-                n
-            }
-        };
-        if let Some(bytes) = font.copy_font_data() {
-            return Some((registered, real, bytes));
-        }
-    }
-
-    // 兜底:从 Handle::Path 读文件
-    let bytes = load_handle_bytes(&handle)?;
-    // 原 load_font_info 是从已加载的 font 取 family_name 失败后才到这里,
-    // 统一成 handle_real_name 后只是对 Memory 走了一次 (大概率失败的) load
-    // 重试 — 若仍失败则按 Path file_stem / "<unknown>" 兜底,行为兼容.
-    let real = handle_real_name(&handle, "<unknown>");
-    Some((registered, real, bytes))
-}
 
 fn load_handle_bytes(handle: &Handle) -> Option<Arc<Vec<u8>>> {
     match handle {
@@ -685,7 +523,7 @@ mod tests {
     /// 顺带把"5s"这件事收成一份:三处各写一个数字,改的时候只会改掉一处.
     const BACKGROUND_LOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
-    /// 用户字体 family 不存在 → load_user_font 返回 None(走 CJK fallback).
+    /// 用户字体 family 不存在 → load_user_font 返回 None(保留内置字体).
     #[test]
     fn user_font_missing_family_returns_none() {
         let cfg = FontConfig {
@@ -754,45 +592,18 @@ mod tests {
         );
     }
 
-    /// build_font_definitions 接受 None 时仍能返回有效结果(走 CJK fallback).
+    /// 没设字体时不做任何改动:内置字体链原样保留,缺字形交给 system_fonts provider.
     #[test]
-    fn build_font_definitions_with_none_uses_cjk_fallback() {
-        let fonts = build_font_definitions(None);
-        // macOS 上至少有一个字体;非 macOS 上由 font-kit 提供;最差为空但不应 panic.
-        eprintln!(
-            "[build_none] font_data keys: {:?}",
-            fonts.font_data.keys().collect::<Vec<_>>()
-        );
-    }
-
-    /// 回归测试:没设字体时(`user_cfg=None`),CJK fallback 应追加到 Proportional 末尾,
-    /// 不覆盖 egui 内置字体(避免破坏原始视觉).
-    /// 这是重构时容易踩坑的点 — 用户没设字体时,英文应仍走 egui 内置的 Ubuntu-Light,
-    /// 中文字符 fallback 到 STHeiti 兜底.
-    #[test]
-    fn no_user_font_preserves_builtin_proportional_order() {
+    fn no_user_font_preserves_builtin_fonts() {
         let fonts = build_font_definitions(None);
         let prop = fonts
             .families
             .get(&FontFamily::Proportional)
             .expect("Proportional 必须存在");
-        eprintln!("[no_user] prop={prop:?}");
-        // egui 内置字体应排在 STHeiti 之前;若 STHeiti 在首位,说明 prepend 错误地作用于 CJK fallback
-        if let Some(stheiti_pos) = prop.iter().position(|k| k == "stheiti-sc-medium") {
-            // STHeiti 应该不是 Proportional 的首位
-            assert!(
-                stheiti_pos > 0,
-                "STHeiti 不应排在 Proportional 首位(用户未设字体时);prop={prop:?}"
-            );
-        }
-        // 至少有一个 egui 内置字体在 Proportional 里(前提:font_data 中应有)
-        let builtin_keys: Vec<&String> = prop
-            .iter()
-            .filter(|k| !k.starts_with("user_") && *k != "stheiti-sc-medium")
-            .collect();
+        assert!(!prop.is_empty(), "内置 Proportional 不应为空");
         assert!(
-            !builtin_keys.is_empty(),
-            "没设字体时,egui 内置字体应在 Proportional 中;prop={prop:?}"
+            prop.iter().all(|k| !k.starts_with("user_")),
+            "没设用户字体时不应出现 user_* key;prop={prop:?}"
         );
     }
 
@@ -863,7 +674,7 @@ mod tests {
         );
     }
 
-    /// chain 中所有 family 都找不到时,font-kit 返回 None,函数走 CJK fallback.
+    /// chain 中所有 family 都找不到时,font-kit 返回 None,函数保留内置字体.
     #[test]
     fn user_font_multi_family_all_missing() {
         let cfg = FontConfig {
@@ -871,7 +682,7 @@ mod tests {
             ..Default::default()
         };
         let fonts = build_font_definitions(Some(&cfg));
-        // 不会 panic;fonts 可以为空或仅含 CJK fallback
+        // 不会 panic;失败时保留内置字体
         eprintln!(
             "[multi_missing] keys={:?}",
             fonts.font_data.keys().collect::<Vec<_>>()
@@ -1064,7 +875,7 @@ mod tests {
     }
 
     /// 用户字体 family 命中时,应被放到 families[Proportional] 的首位.
-    /// 跨平台:用确实存在的 family(macOS Helvetica),其它平台用 CJK 兜底并跳过.
+    /// 跨平台:用确实存在的 family(macOS Helvetica),其它平台跳过.
     #[test]
     fn user_font_prepended_to_proportional_family() {
         // macOS 几乎都有 Helvetica;其它平台用 SansSerif 兜底.
@@ -1198,37 +1009,6 @@ mod tests {
         ctx.set_fonts(build_font_definitions(None));
     }
 
-    /// macOS 上应能找到至少一个 CJK 字体.
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn macos_finds_cjk_font() {
-        let source = SystemSource::new();
-        for fam in cjk_families() {
-            if let Some((_, real, bytes)) = load_font_info(&source, fam) {
-                assert!(!bytes.is_empty(), "{real} 字节不应为空");
-                assert!(
-                    bytes.len() > 100_000,
-                    "{real} 应 > 100KB(实际 {} bytes)",
-                    bytes.len()
-                );
-                eprintln!("[macos] 命中 {real} ({} bytes)", bytes.len());
-                return;
-            }
-        }
-        eprintln!("[skip] macOS 上未在前 5 个候选中找到 CJK 字体");
-    }
-
-    /// 不存在的 family 返回 None,允许调用方继续尝试候选项.
-    #[test]
-    fn load_font_info_returns_none_for_missing_family() {
-        let source = SystemSource::new();
-        let result = load_font_info(
-            &source,
-            &FamilyName::Title("Definitely-Not-A-Font-XYZ".into()),
-        );
-        assert!(result.is_none());
-    }
-
     /// 路径字体名取自 file_stem;Memory handle 在 load 失败时走 fallback.
     #[test]
     fn handle_real_name_extracts_from_path_or_falls_back() {
@@ -1274,8 +1054,12 @@ mod tests {
     }
 
     /// 建一个已装好字体、可查询字形的 headless Context.
+    /// 加上与 eframe 原生端相同的系统字体 provider —— CJK / 图标字形靠它兜底.
     fn ctx_with_fonts() -> Context {
         let ctx = Context::default();
+        ctx.add_font_provider(Arc::new(
+            egui_system_font_provider::SystemFontProvider::new(),
+        ));
         ctx.set_fonts(build_font_definitions(None));
         ctx.begin_pass(eframe::egui::RawInput {
             screen_rect: Some(eframe::egui::Rect::from_min_size(
@@ -1350,48 +1134,6 @@ mod tests {
             has_cjk,
             "macOS 上 build_font_definitions 应至少返回 1 个字体"
         );
-    }
-
-    /// macOS 直接路径应返回有效的 TTC 数据.
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn macos_fast_path_hits_stheiti_directly() {
-        let bytes =
-            try_load_stheiti_fast_path().expect("macOS 快速路径应能直接读到 STHeiti Medium.ttc");
-        // .ttc magic: 'ttcf' (0x74746366)
-        assert_eq!(&bytes[..4], b"ttcf", "文件应以 .ttc magic 开头");
-        // STHeiti Medium.ttc 实测 53MB 左右
-        assert!(
-            bytes.len() > 10_000_000,
-            "STHeiti Medium.ttc 应 > 10MB(实际 {} bytes),否则可能读错文件",
-            bytes.len()
-        );
-        eprintln!("[fast_path] 直接读取 {} bytes ✓", bytes.len());
-    }
-
-    /// macOS 字体定义应注册简体中文 face 的稳定 key.
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn macos_build_uses_fast_path_key() {
-        let fonts = build_font_definitions(None);
-        let keys: Vec<&String> = fonts.font_data.keys().collect();
-        eprintln!("[build_cjk] font_data keys: {keys:?}");
-        assert!(
-            keys.contains(&&"stheiti-sc-medium".to_string()),
-            "macOS 上应使用 fast path 加载 STHeiti Medium.ttc,预期 key='stheiti-sc-medium',实际 keys={keys:?}"
-        );
-    }
-
-    /// fast path 必须真的命中系统字体文件(而不是悄悄回退到 font-kit 的慢路径).
-    ///
-    /// 这里**不断言耗时**:原来的 `< 100ms` 量的是 55MB 的 `fs::read`,取决于当时
-    /// 的机器负载,并行跑全套测试时实测 114ms —— 它抓不到任何真正的回归(fast path
-    /// 坏了会表现为 `expect` 失败),只在 CI 上制造假红.
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn macos_fast_path_hits_system_font() {
-        let bytes = try_load_stheiti_fast_path().expect("fast path 应命中");
-        assert!(!bytes.is_empty(), "fast path 读到的字体字节不应为空");
     }
 
     /// FontLoader::spawn 应在 200ms 内返回,避免阻塞窗口创建.

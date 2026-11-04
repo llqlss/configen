@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 fn probe_id() -> egui::Id {
-    egui::Id::new("autosave_defer_probe")
+    egui::Id::unique("autosave_defer_probe")
 }
 
 /// 写一份 auto 模式 schema;`blocking` 决定保存后是否锁界面.

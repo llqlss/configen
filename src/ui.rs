@@ -147,7 +147,7 @@ fn render_item_enabled(
     // `animate_bool` 的 `None` 分支返回 `end`),所以打开应用不会看到所有
     // show_when 字段一起"长出来"。
     let anim_id = ui
-        .id()
+        .scope_id()
         .with(("configen_item_visibility", item.key.as_str()));
     let t = ui.ctx().animate_bool_responsive(anim_id, visible);
     if t <= 0.0 {
@@ -470,7 +470,7 @@ fn render_item_row(
     // 与 `render_item_enabled` 对 `show_when` 的早退同款,大 schema 下这是每帧
     // 上千次的固定开销.
     let progress = if has_hover_bg || has_hover_border {
-        let hover_anim_id = ui.id().with("hover_anim").with(item.key.as_str());
+        let hover_anim_id = ui.scope_id().with("hover_anim").with(item.key.as_str());
         let raw_progress = ui.ctx().animate_bool_with_time(
             hover_anim_id,
             hover_target,
@@ -1022,8 +1022,8 @@ fn render_actions(ui: &mut Ui, item: &ConfigItem, after_control: bool) {
 /// `ItemAction.confirm = true` 时,点击走 `ACTION_CONFIRM_KEY` 队列,等待用户在
 /// 弹窗里点"确认"后才真正执行;`confirm = false` 走 `ACTION_CLICK_KEY` 立即执行.
 fn render_action_buttons(ui: &mut Ui, item: &ConfigItem, actions: &[crate::schema::ItemAction]) {
-    let click_id = egui::Id::new(ACTION_CLICK_KEY);
-    let confirm_id = egui::Id::new(ACTION_CONFIRM_KEY);
+    let click_id = egui::Id::unique(ACTION_CLICK_KEY);
+    let confirm_id = egui::Id::unique(ACTION_CONFIRM_KEY);
     for (idx, action) in actions.iter().enumerate() {
         let mut text = RichText::new(&action.label);
         if let Some(sz) = action.size {
@@ -1143,14 +1143,14 @@ pub fn set_search_hits(ctx: &egui::Context, filter: Option<&crate::schema::Searc
             .map(|f| f.hit_keys().cloned().collect())
             .unwrap_or_default(),
     );
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new(SEARCH_HITS_KEY), hits));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(SEARCH_HITS_KEY), hits));
 }
 
 /// 这个字段是否命中了本帧的搜索词.见 [`set_search_hits`].
 fn search_hit(ui: &Ui, item: &ConfigItem) -> bool {
     type Hits = std::sync::Arc<std::collections::HashSet<String>>;
     ui.ctx()
-        .data(|d| d.get_temp::<Hits>(egui::Id::new(SEARCH_HITS_KEY)))
+        .data(|d| d.get_temp::<Hits>(egui::Id::unique(SEARCH_HITS_KEY)))
         .is_some_and(|hits| hits.contains(&item.key))
 }
 
@@ -1162,7 +1162,7 @@ const MODIFIED_MARKER_KEY: &str = "configen_show_modified_marker";
 /// **每帧渲染前重设一次**:manifest 多 session 模式下各 tab 的 schema 可以带着不同的
 /// 开关,不重设就会沿用上一帧那个 tab 的值 —— 与 [`set_search_hits`] 同一个理由.
 pub fn set_modified_marker(ctx: &egui::Context, on: bool) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new(MODIFIED_MARKER_KEY), on));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(MODIFIED_MARKER_KEY), on));
 }
 
 /// 这帧要不要在改过的字段后面画 `*`.
@@ -1175,7 +1175,7 @@ pub fn set_modified_marker(ctx: &egui::Context, on: bool) {
 /// [`labelled_with_key`],只为 label 尾巴上一个字符再占一个参数不划算.
 fn modified_marker_on(ui: &Ui) -> bool {
     ui.ctx()
-        .data(|d| d.get_temp::<bool>(egui::Id::new(MODIFIED_MARKER_KEY)))
+        .data(|d| d.get_temp::<bool>(egui::Id::unique(MODIFIED_MARKER_KEY)))
         .unwrap_or(false)
 }
 
@@ -1193,7 +1193,7 @@ const SCROLL_TO_HIT_KEY: &str = "configen_scroll_to_first_hit";
 /// 被画出来.只活一帧的话,「展开」和「滚动」永远差一步 —— 组展开了,视野还停在
 /// 组标题上方,用户照样得自己往下找.
 pub fn arm_scroll_to_first_hit(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new(SCROLL_TO_HIT_KEY), true));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(SCROLL_TO_HIT_KEY), true));
 }
 
 /// 「把**指定的那个字段**滚进视野」的待办标记在 egui memory 里的 key.
@@ -1217,12 +1217,17 @@ pub fn arm_scroll_to_item(ctx: &egui::Context, key: &str) {
     // 要读另一把锁 —— 写在里面会死锁(实测:测试挂 10 秒后 `epaint::mutex` 报
     // "Failed to acquire RwLock read after 10s").
     let pass = ctx.cumulative_pass_nr();
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new(SCROLL_TO_ITEM_KEY), (key.to_string(), pass)));
+    ctx.data_mut(|d| {
+        d.insert_temp(
+            egui::Id::unique(SCROLL_TO_ITEM_KEY),
+            (key.to_string(), pass),
+        )
+    });
 }
 
 /// 取走"滚到指定 key"的标记(**取到即清**,无论那一帧是不是同一帧).
 fn take_scroll_to_item(ui: &Ui, key: &str) -> bool {
-    let id = egui::Id::new(SCROLL_TO_ITEM_KEY);
+    let id = egui::Id::unique(SCROLL_TO_ITEM_KEY);
     let Some((armed_key, pass)) = ui.ctx().data(|d| d.get_temp::<(String, u64)>(id)) else {
         return false;
     };
@@ -1236,7 +1241,7 @@ fn take_scroll_to_item(ui: &Ui, key: &str) -> bool {
 /// 取走滚动标记(取到即清).一次下发只滚一次 —— 否则用户搜索期间手动滚开,
 /// 下一帧又被拽回去.
 fn take_scroll_to_hit(ui: &Ui) -> bool {
-    let id = egui::Id::new(SCROLL_TO_HIT_KEY);
+    let id = egui::Id::unique(SCROLL_TO_HIT_KEY);
     if !ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
         return false;
     }
@@ -1785,9 +1790,8 @@ fn render_switch_widget(ui: &mut Ui, on: &mut bool) -> egui::Response {
         *on = !*on;
         response.mark_changed();
     }
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *on, "")
-    });
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), *on, ""));
     if ui.is_rect_visible(rect) {
         let how_on = ui.ctx().animate_bool_responsive(response.id, *on);
         let visuals = ui.style().interact_selectable(&response, *on);
@@ -2114,7 +2118,7 @@ fn render_masked_singleline(
     hint_text: Option<String>,
     lang: Lang,
 ) -> Response {
-    let reveal_id = egui::Id::new(("configen_secret_reveal", item.key.as_str()));
+    let reveal_id = egui::Id::unique(("configen_secret_reveal", item.key.as_str()));
     let revealed = ui.data(|d| d.get_temp::<bool>(reveal_id).unwrap_or(false));
 
     ui.horizontal(|ui| {
@@ -2186,7 +2190,9 @@ fn render_color(
 
     // 文本缓冲放 egui 临时内存:用户敲 `#4A9` 这种半截 hex 时解析必然失败,
     // 若每帧都从 state 重算,输入框会被重置回旧值,一个字都敲不进去.
-    let buf_id = ui.id().with(("configen_color_text", item.key.as_str()));
+    let buf_id = ui
+        .scope_id()
+        .with(("configen_color_text", item.key.as_str()));
     let mut buf: String = ui.data_mut(|d| {
         d.get_temp_mut_or_insert_with(buf_id, || format_color_hex(rgba, alpha))
             .clone()
@@ -2764,7 +2770,7 @@ fn render_key_value(
     // `serialize_fn`(egui `IdTypeMap::new_temp` 那份是 `None`),`Memory` 落盘时
     // 整批跳过.所以半截输入不会跟着上次会话回来 —— 下面那条 `seen != stored_rows`
     // 只管会话内的外部变更(撤销 / 重置 / 重载),不是跨会话的兜底.
-    let buf_id = egui::Id::new(("configen_kv_edit", item.key.as_str()));
+    let buf_id = egui::Id::unique(("configen_kv_edit", item.key.as_str()));
     let mut edit: KeyValueEdit = ui.data_mut(|d| {
         d.get_temp_mut_or_insert_with(buf_id, || KeyValueEdit {
             rows: stored_rows.clone(),
@@ -2949,7 +2955,7 @@ fn key_value_problem(rows: &[(String, String)], lang: Lang) -> Option<String> {
 
 /// 把一个路径选择请求追加进 [`PATH_PICK_KEY`] 队列.
 fn push_path_pick(ui: &Ui, item_key: &str, row: Option<usize>) {
-    let id = egui::Id::new(PATH_PICK_KEY);
+    let id = egui::Id::unique(PATH_PICK_KEY);
     let mut pending: Vec<PathPick> = ui.ctx().memory(|m| m.data.get_temp(id).unwrap_or_default());
     pending.push((item_key.to_string(), row));
     ui.ctx().memory_mut(|m| {

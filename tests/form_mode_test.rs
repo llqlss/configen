@@ -227,6 +227,9 @@ fn harness_submits_then_becomes_ready_to_close() {
     let (_dir, app) = app_for(&schema_with_output(None), false);
     let mut harness = Harness::builder()
         .with_size([600.0, 400.0])
+        // 无头 harness 不装系统字体,CJK 标签必然缺字形;0.37 起默认会因此 panic.
+        // 字形覆盖由 src/fonts.rs 里带 system_fonts provider 的测试单独保证.
+        .allow_missing_glyphs()
         .build_eframe(|_cc| app);
 
     harness.step();
