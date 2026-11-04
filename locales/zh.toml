@@ -450,6 +450,8 @@
 "check.title" = "检查配置文件"
 "check.no_output" = "schema 没有 output 段,没有可检查的配置文件"
 "check.failed" = "检查没跑成:"
+"check.error_read" = "无法读取 {detail}"
+"check.error_parse" = "解析失败:{detail}"
 "check.clean" = "没有不会生效的键"
 "check.count_unit" = "项不会生效"
 "check.unknown" = "「{key}」不在 schema 里"

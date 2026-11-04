@@ -127,6 +127,7 @@ configen validate <path>...   # 只校验 schema / manifest,不开窗口
 configen completion <shell>   # 生成补全脚本
 configen keys <schema>        # 列出字段 key / 类型 / 默认值(TSV)
 configen dump <schema>        # 输出合并后的完整配置(默认值 + output 文件)
+configen check <schema>       # 检查配置文件里哪些键 / 值不会生效
 configen version              # 打印版本号
 ```
 

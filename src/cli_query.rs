@@ -289,12 +289,21 @@ pub enum CheckError {
 }
 
 impl CheckError {
-    pub fn render_zh(&self) -> String {
+    /// 命令行固定中文;界面按当前语言渲染(与 [`CheckProblem`] 同一条理由).
+    pub fn render(&self, lang: crate::i18n::Lang) -> String {
         match self {
-            CheckError::NoOutput => "schema 没有 output 段,没有可检查的配置文件".to_string(),
-            CheckError::Read(detail) => format!("无法读取 {detail}"),
-            CheckError::Parse(detail) => format!("解析失败:{detail}"),
+            CheckError::NoOutput => crate::i18n::t(lang, "check.no_output").to_string(),
+            CheckError::Read(detail) => {
+                crate::i18n::t_fmt(lang, "check.error_read", &[("detail", detail)])
+            }
+            CheckError::Parse(detail) => {
+                crate::i18n::t_fmt(lang, "check.error_parse", &[("detail", detail)])
+            }
         }
+    }
+
+    pub fn render_zh(&self) -> String {
+        self.render(crate::i18n::Lang::Zh)
     }
 }
 

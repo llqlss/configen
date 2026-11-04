@@ -1814,8 +1814,9 @@ pub fn open_config_check(app: &mut ConfigApp) {
         let schema = &session.schema;
         let Some(cfg) = schema.output.as_ref() else {
             // 没有 output 段:仍然开窗并说清楚,比"点了没反应"好.
-            let label = t(app.lang, "check.no_output").to_string();
-            app.config_check_snapshot = Some((label, Err(crate::cli_query::CheckError::NoOutput)));
+            // label 留空 —— 那句提示属于渲染期文案,按当前语言画一次就够.
+            app.config_check_snapshot =
+                Some((String::new(), Err(crate::cli_query::CheckError::NoOutput)));
             app.show_config_check = true;
             return;
         };
@@ -1848,8 +1849,10 @@ pub fn render_config_check_window(app: &mut ConfigApp, ctx: &egui::Context) {
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .open(&mut open)
         .show(ctx, |ui| {
-            ui.weak(&label);
-            ui.separator();
+            if !label.is_empty() {
+                ui.weak(&label);
+                ui.separator();
+            }
             match &result {
                 Err(crate::cli_query::CheckError::NoOutput) => {
                     ui.weak(t(lang, "check.no_output"));
@@ -1858,7 +1861,7 @@ pub fn render_config_check_window(app: &mut ConfigApp, ctx: &egui::Context) {
                     // 读不到 / 解析失败:给出原因,不能显示成"没有发现".
                     ui.colored_label(
                         err_color(ui),
-                        format!("{} {}", t(lang, "check.failed"), e.render_zh()),
+                        format!("{} {}", t(lang, "check.failed"), e.render(lang)),
                     );
                 }
                 Ok(problems) if problems.is_empty() => {
@@ -1938,15 +1941,53 @@ mod config_check_tests {
     }
 
     /// 点菜单项之后快照一定被填上 —— 哪怕当前 schema 查不动,也要留下"为什么查不动".
+    ///
+    /// 摘掉 output 段再点:否则查的是内置 schema 指向的**开发机上真实文件**,
+    /// 测试结果取决于本机有没有那个文件.
     #[test]
     fn opening_always_leaves_a_snapshot() {
         let mut app = ConfigApp::new_for_test();
+        if let Some(s) = app.active_or_legacy_session_mut() {
+            s.schema.output = None;
+        }
         open_config_check(&mut app);
         assert!(app.show_config_check, "点了就要开窗");
         assert!(
             app.config_check_snapshot.is_some(),
             "快照必须留下,否则窗口会当帧自己关掉"
         );
+    }
+
+    /// 没有 output 段时那句话只画一次;它属于渲染期文案,不能在打开窗口时按当时的
+    /// 语言钉死再画一遍.
+    #[test]
+    fn no_output_sentence_is_painted_once() {
+        let mut app = ConfigApp::new_for_test();
+        if let Some(s) = app.active_or_legacy_session_mut() {
+            s.schema.output = None;
+        }
+        open_config_check(&mut app);
+        let (texts, _) = paint_two_frames(|ctx| render_config_check_window(&mut app, ctx));
+        let hits = texts
+            .iter()
+            .filter(|t| t.contains("没有可检查的配置文件"))
+            .count();
+        assert_eq!(hits, 1, "同一句不能画两遍:{texts:?}");
+    }
+
+    /// 跑不起来的原因也要跟随界面语言 —— `CheckError` 不能固定拼中文.
+    #[test]
+    fn errors_follow_the_ui_language() {
+        let mut app = ConfigApp::new_for_test();
+        app.lang = crate::i18n::Lang::En;
+        app.config_check_snapshot = Some((
+            "c.json".into(),
+            Err(CheckError::Read("c.json: No such file".into())),
+        ));
+        app.show_config_check = true;
+        let (texts, _) = paint_two_frames(|ctx| render_config_check_window(&mut app, ctx));
+        assert!(shows(&texts, "Cannot read"), "{texts:?}");
+        assert!(!shows(&texts, "无法读取"), "英文界面不能混中文:{texts:?}");
     }
 
     /// 关掉之后不能再画:否则每次点 Close 都会留下一帧残影.
