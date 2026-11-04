@@ -331,3 +331,75 @@ fn failed_write_is_throttled_by_debounce() {
         "同一条错误重试不应再次弹 toast,否则用户关不掉"
     );
 }
+
+// =============================================================================
+// Esc 梯子
+// =============================================================================
+
+/// Esc 关掉「检查配置文件」窗口.
+///
+/// 帮助与结果预览都在那条梯子上,只有 0.44.0 新加的检查窗口漏了 —— 开着它按 Esc
+/// 毫无反应,用户只能去点标题栏的 ×.
+#[test]
+fn esc_closes_the_config_check_window() {
+    use configen::app::keyboard::handle_keyboard_input;
+    use configen::app::test_frame::RunUiHeadless;
+
+    let mut app = ConfigApp::new_for_test();
+    app.show_config_check = true;
+    let mut input = egui::RawInput::default();
+    input.events.push(egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::default(),
+    });
+    let ctx = egui::Context::default();
+    let _ = ctx.run_ui_headless(input, |ui| {
+        handle_keyboard_input(&mut app, ui.ctx());
+    });
+    assert!(!app.show_config_check, "Esc 应关掉检查配置文件窗口");
+}
+
+/// 同步写盘(`force_flush_now` / ⌘S)失败后同样要按 debounce 节流.
+///
+/// 它先把 `last_write` 拨到 debounce 之前来强行写一次;失败分支若不把它拨回来,
+/// 下一帧 `flush_if_dirty` 会立刻再 spawn 一次——同一个磁盘错误重试两遍.
+#[test]
+fn failed_sync_write_also_throttles_the_next_retry() {
+    use configen::app::SchemaSession;
+    use configen::io::SchemaSource;
+    use configen::schema::parse_schema_with_warnings;
+    use configen::state::AppState;
+
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.toml");
+    // 扩展名 .toml、内容是 JSON:TOML 的 read-modify-write 在解析这一步失败.
+    std::fs::write(&out, "{\n  \"flag\": true\n}\n").unwrap();
+    let schema_path = dir.path().join("schema.toml");
+    let raw = format!(
+        "[output]\nformat = \"toml\"\npath = \"{}\"\nsave_mode = \"auto\"\n\n\
+         [[configs]]\nkey = \"flag\"\nlabel = \"F\"\ntype = \"boolean\"\ndefault = true\n",
+        out.display()
+    );
+    std::fs::write(&schema_path, &raw).unwrap();
+    let (schema, _warnings) = parse_schema_with_warnings(&raw, Some(&schema_path));
+    let state = AppState::from_schema(&schema);
+    let mut s =
+        SchemaSession::new_with_state(schema, SchemaSource::File(schema_path), Some(out), state);
+
+    s.dirty = true;
+    s.force_flush_now(configen::i18n::Lang::Zh);
+    assert!(s.last_save_error.is_some(), "坏 TOML 应导致同步写盘失败");
+    assert!(s.dirty, "失败必须保留 dirty");
+    assert!(
+        s.last_write.elapsed() < s.write_debounce(),
+        "同步写失败没有推进 last_write,下一帧会立刻再试一次"
+    );
+    s.flush_if_dirty();
+    assert!(
+        !s.write_in_progress,
+        "失败后仍在 debounce 窗口内,却立刻重试了写盘"
+    );
+}

@@ -326,9 +326,9 @@ pub struct ConfigItem {
     /// label 前缀文本.常用于 `[!]` / `[实验]` / `[必填]` 等视觉标记.
     /// 与 label 之间留 1 个空格(若 prefix 不为空).None → 无前缀.
     ///
-    /// **别拿 emoji 当标记**:configen 的字体链(egui 内置字体 + 系统 CJK)不含 emoji
-    /// 字形,`🔒` 这类字符会渲染成空心方框.ASCII 与中文标点安全;已验证可用的符号
-    /// 见 `fonts::tests::ui_icon_glyphs_exist`.
+    /// **别拿 emoji 当标记**:缺字形由系统字体兜底,能不能画出彩色 emoji 取决于
+    /// 目标机器装了什么字体,换个平台就可能变成空心方框.ASCII 与中文标点安全;
+    /// 已验证可用的符号见 `fonts::tests::ui_icon_glyphs_exist`.
     #[serde(default)]
     pub prefix: Option<String>,
     /// label 后缀文本.常用于 `(只读)` / `(重启生效)` 等状态提示.

@@ -96,7 +96,7 @@
 "help.key.close_tab" = "关闭当前 tab;没有别的 tab 时就退出"
 "help.key.zoom" = "放大 / 缩小 / 重置界面缩放"
 "help.key.help" = "打开 / 关闭本帮助"
-"help.key.esc" = "关闭最上层弹窗(告警 / 确认框 / 帮助 / 生成结果预览)"
+"help.key.esc" = "关闭最上层弹窗(告警 / 确认框 / 帮助 / 生成结果预览 / 检查配置文件)"
 "help.mouse.right_click.keys" = "右键控件"
 "help.mouse.right_click" = "重置该字段为默认"
 "help.mouse.click_outside.keys" = "点弹窗外"
@@ -459,3 +459,4 @@
 "check.count_unit" = "项不会生效"
 "check.unknown" = "「{key}」不在 schema 里"
 "check.wrong_type" = "「{key}」的值对不上 {type}"
+"check.value_rejected" = "「{key}」的值不在 {type} 允许的取值里"

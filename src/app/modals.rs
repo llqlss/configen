@@ -84,7 +84,10 @@ fn warning_footer(kind: SchemaLoadWarningKind, lang: Lang) -> String {
     }
 }
 
-/// 渲染 active session 的 schema 加载告警弹窗.
+/// 渲染 schema 加载告警弹窗:取**第一个**带告警的 session,关掉后下一帧轮到下一个.
+///
+/// 不限于 active session:告警可能来自后台打开的 tab,而用户当时正在看别的 tab ——
+/// 不弹出来就永远没人知道那个 schema 没读进来.弹窗里带路径,能认出手上这份是哪个.
 pub fn render_schema_warning(app: &mut ConfigApp, ctx: &egui::Context) {
     let lang = app.lang;
     // 找第一个有 warning 的 session
@@ -1889,6 +1892,14 @@ pub fn render_config_check_window(app: &mut ConfigApp, ctx: &egui::Context) {
                                             &[("key", key.as_str()), ("type", expected)],
                                         )
                                     }
+                                    crate::cli_query::CheckProblem::ValueRejected {
+                                        key,
+                                        expected,
+                                    } => t_fmt(
+                                        lang,
+                                        "check.value_rejected",
+                                        &[("key", key.as_str()), ("type", expected)],
+                                    ),
                                 };
                                 ui.label(text);
                             }
@@ -1933,6 +1944,19 @@ mod config_check_tests {
             Err(CheckError::Read("c.json:No such file".into())),
         )));
         assert!(shows(&failed, "No such file"), "要把原因说出来:{failed:?}");
+
+        // 取值被拒与类型不符是两句话 —— 枚举越界时不能报「对不上类型」.
+        let rejected = paint(Some((
+            "c.json".into(),
+            Ok(vec![CheckProblem::ValueRejected {
+                key: "log_level".into(),
+                expected: "string_enum",
+            }]),
+        )));
+        assert!(
+            shows(&rejected, "不在 string_enum 允许的取值里"),
+            "取值被拒要走自己的文案:{rejected:?}"
+        );
 
         let none = paint(Some(("x".into(), Err(CheckError::NoOutput))));
         assert!(

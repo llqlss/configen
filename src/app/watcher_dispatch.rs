@@ -185,9 +185,10 @@ impl ConfigApp {
             // 的写盘. 不需要现在更新 cur_mtime, 因为兜底轮询比较的是 session.output_mtime
             crate::info!(
                 "watcher: 跳过 write_in_progress 中的 output 事件 \
-                 (id={}, path={}, elapsed={:?})",
+                 (id={}, path={}, 本次写盘已持续={:?}, 距上次写盘={:?})",
                 id,
                 canonical.display(),
+                write_elapsed,
                 last_write_elapsed
             );
             return true;

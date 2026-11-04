@@ -99,7 +99,7 @@
 "help.key.close_tab" = "Close the current tab; quits when it is the last one"
 "help.key.zoom" = "Zoom in / out / reset the UI zoom"
 "help.key.help" = "Open / close this help"
-"help.key.esc" = "Close the topmost dialog (warnings / confirmations / help / output preview)"
+"help.key.esc" = "Close the topmost dialog (warnings / confirmations / help / output preview / config check)"
 "help.mouse.right_click.keys" = "right-click a control"
 "help.mouse.right_click" = "Reset that field to its default"
 "help.mouse.click_outside.keys" = "click outside a dialog"
@@ -468,3 +468,4 @@
 "check.count_unit" = "entry(s) would be ignored"
 "check.unknown" = "`{key}` is not in the schema"
 "check.wrong_type" = "`{key}` does not match type {type}"
+"check.value_rejected" = "`{key}` is not an allowed {type} value"

@@ -105,7 +105,7 @@ pub struct Manifest {
     #[serde(default)]
     pub repaint_interval_ms: Option<u64>,
     /// 工作区级字体配置覆盖:`Some(_)` → 所有 session 用此 font 配置,无视 schema.font.
-    /// `None` → 走首个 active session 的 schema.font,都没有则维持 CJK fallback.
+    /// `None` → 走首个 active session 的 schema.font,都没有则保留 egui 内置字体.
     /// 与 `title` / `theme` / `repaint_interval_ms` 同样的工作区级覆盖语义.
     #[serde(default)]
     pub font: Option<FontConfig>,

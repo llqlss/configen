@@ -19,9 +19,10 @@ authors = ["llq <llq@abc.com>"]
 # 内部窗口(预览 / 错误历史 / 帮助)的尺寸与位置,存到 `eframe::storage_dir` 下的
 # `app.ron`(macOS:`~/Library/Application Support/Configen/`).
 #
-# **必须与 `main.rs` 的 `persist_window: false` 一起看**:`persistence` 默认会把**原生
-# 窗口**的几何也存下来并在下次启动时优先采用,那会盖掉 schema 的 `window.width/height/x/y`
-# —— 窗口几何归 schema 管(ADR 0004),不归上次会话管.
+# **必须与 `main.rs` 的 `persist_window: false` 一起看**:eframe 的 persistence 会存
+# **原生窗口**几何,而 `persist_window` 只 gate **写** —— 读是无条件的、发生在 app
+# 构造之前.所以「窗口几何归 schema 管」(ADR 0004/0005)靠的是**没人往 `window`
+# 键里写**,而不是指望读被挡住.
 #
 # 代价是多一个 `ron` 依赖(eframe 的 persistence feature 直接需要的).
 eframe = { version = "0.37.0", features = ["persistence"] }

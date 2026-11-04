@@ -138,8 +138,9 @@ impl AppState {
         *self = Self::from_schema(schema);
     }
 
-    /// 写入一个值(覆盖式).仅修改 state,不记录撤销.
-    /// 想支持撤销请用 `set_with_undo`.
+    /// 写入一个值(覆盖式).仅修改 state,不记录撤销,也**不置 dirty** —— 它给
+    /// 测试 / 载入路径播种数据用.用户操作产生的修改走 `set_with_undo`,那条路才
+    /// 负责把 dirty 和撤销栈一起维护.
     pub fn set(&mut self, key: impl Into<String>, value: Value) {
         // ROUND-4 PERF-3:见 AppState 字段注释,Arc::make_mut 替换直接 insert.
         Arc::make_mut(&mut self.values).insert(key.into(), value);

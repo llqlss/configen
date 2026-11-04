@@ -38,15 +38,63 @@ fn render_tab(app: &mut ConfigApp, ui: &mut egui::Ui, id: &str) {
     if resp.clicked() {
         app.activate(id);
     }
-    // 关闭 × 按钮 — 紧贴 tab 右侧
-    let close_resp = ui.add(
-        egui::Button::new("X")
-            .frame(false)
-            .fill(egui::Color32::TRANSPARENT),
-    );
+    // 关闭 × 按钮 — 紧贴 tab 右侧.
+    //
+    // 可访问名复用 hover 提示("关闭 <名字>"):按钮画的是字母 `X`,读屏念出来只是一个
+    // 孤零零的 "X".0.45.0 给 `↑` / `↓` / `×` / `+` 补可访问名时漏了这一个.
+    let close_resp = ui
+        .add(
+            egui::Button::new("X")
+                .frame(false)
+                .fill(egui::Color32::TRANSPARENT),
+        )
+        .accessible_name(close_hint.clone());
     if close_resp.clicked() {
         app.request_close_tab(id);
         return;
     }
     close_resp.on_hover_text(close_hint);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::test_frame::RunUiHeadless;
+
+    /// 关闭按钮画的是字母 `X`,读屏念出来只剩一个 "X" —— 可访问名要说清关的是哪个 tab.
+    #[test]
+    fn close_button_names_the_tab_it_closes() {
+        let mut app = ConfigApp::new_for_test();
+        app.legacy_mode = false;
+        app.manifest.schemas = vec![crate::schema::ManifestEntry {
+            id: "alpha".into(),
+            name: "Alpha".into(),
+            path: std::path::PathBuf::from("/tmp/configen-missing-schema.json"),
+        }];
+        app.open_tabs.clear();
+        app.open_tabs.insert("alpha".into());
+        app.active = Some("alpha".into());
+
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let out = ctx.run_ui_headless(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(800.0, 600.0),
+                )),
+                ..Default::default()
+            },
+            |ui| render_tab_bar(&mut app, ui),
+        );
+        let update = out
+            .platform_output
+            .accesskit_update
+            .expect("enable_accesskit 之后应当有树");
+        let labels: Vec<&str> = update.nodes.iter().filter_map(|(_, n)| n.label()).collect();
+        assert!(
+            labels.contains(&"关闭 Alpha"),
+            "关闭按钮的可访问名里应带上 tab 名:{labels:?}"
+        );
+    }
 }

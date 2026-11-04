@@ -447,7 +447,6 @@ fn render_item_row(
     // 右键「重置为默认」挂在**整行**上:0.37 的 `container_context_menu` 在指针落在
     // 子控件(label / 输入框 / 按钮)或空白处右键都会触发;旧写法挂在主控件上,
     // `key_value` 这种"一行多个控件、没有单一主控件"的字段则完全弹不出来.
-    // 值等于默认值时没有菜单.
     // 值等于默认值时没有菜单;disabled 的字段不接受交互,也不给重置入口.
     if ui.is_enabled() && !is_at_default(state, item) {
         frame_response.container_context_menu(|ui| {
@@ -2623,7 +2622,7 @@ fn render_combo(
                     if !ctx.memory(|m| m.has_focus(completion_id)) {
                         return Vec::new();
                     }
-                    combo_suggestions(&options, q.word)
+                    combo_candidates(&options, q.text, q.word)
                 });
             let text_resp = completion.text_edit.response.response.clone();
 
@@ -2650,6 +2649,17 @@ fn render_combo(
     attach_widget_relations(&resp, label_id);
 }
 
+/// 补全弹窗的候选.候选是**整值替换**,所以只在光标位于结尾时给出 ——
+/// 0.37 的 `CompletionPopup` 只替换「光标之前的那个词」,光标停在中间时采用候选
+/// 会把后半段留在原位(`Gra|nular` 选 `Granular` → `Granularnular`).
+fn combo_candidates(options: &[String], text: &str, word: &str) -> Vec<egui::Suggestion> {
+    // word 恒为 text 的前缀(word_boundary 恒 false),字节长度即可判「到结尾了」.
+    if word.len() != text.len() {
+        return Vec::new();
+    }
+    combo_suggestions(options, word)
+}
+
 /// combo 的补全候选:大小写不敏感的前缀过滤;空输入给全部候选.
 ///
 /// 空输入返回全部是刻意的 —— 输入框一获得焦点就能看见有哪些可选值,与右侧
@@ -2665,6 +2675,20 @@ fn combo_suggestions(options: &[String], word: &str) -> Vec<egui::Suggestion> {
 
 /// 「候选」下拉按钮的固定宽度(像素).
 const MENU_BUTTON_WIDTH: f32 = 56.0;
+
+#[cfg(test)]
+mod combo_tests {
+    use super::combo_candidates;
+
+    #[test]
+    fn completion_only_fires_when_the_whole_value_can_be_replaced() {
+        let options = vec!["Granular".to_string()];
+        // 光标在结尾:整值就是那个词,给候选.
+        assert_eq!(combo_candidates(&options, "Gra", "Gra").len(), 1);
+        // 光标在中间(word 只是前缀):给了候选就会把后半段留下,所以不给.
+        assert!(combo_candidates(&options, "GraX", "Gra").is_empty());
+    }
+}
 
 /// `type: "date"` 的渲染.
 ///
@@ -2714,10 +2738,10 @@ fn render_date(
                     Value::String(crate::schema::format_date(date)),
                 );
             }
-            // 可点提示.`DatePickerButton` 的日历 emoji 用不了 —— 实测 `📆` 在
-            // configen 的字体链里没有字形(内置字体与系统 CJK 都没有),开了会画成
-            // 豆腐块,所以那边留着 `show_icon(false)`.但去掉之后按钮只剩一行浅灰底
-            // 日期,与只读文本几乎无异.`▼` 实测有字形,且与 combo / string_enum 的
+            // 可点提示.`DatePickerButton` 自带的日历图标是 emoji:`📆` 在 0.37 之前的
+            // 字体链里没有字形(画成豆腐块),所以那边一直 `show_icon(false)`.
+            // 0.37 起系统字体能兜底出字形(实测 `📆` 已通过 `has_glyphs`),但换回
+            // 彩色 emoji 属于观感改动,没做;现在用右侧 `▼`,与 combo / string_enum 的
             // 「可展开」语义一致.
             let marker_size = ui
                 .style()

@@ -3,6 +3,43 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- **`check` 把「取值不被接受」和「类型对不上」分开报** —— 枚举值写了个不在候选里的
+  (或 `color` 写成解析不了的串),此前报的是「值对不上字段类型 string_enum」,
+  会把用户引去查类型,而他要改的是取值.现在单独报「值不在 … 允许的取值里」,
+  命令行与界面(含英文)同一套判定.
+
+### Fixed
+
+- **`validate` / `check --file` 收到目录时只报 OS 的英文原话** —— `validate adir`
+  打出来是「Is a directory」.现在与 `keys` / `dump` 读 schema 时的判据同源,
+  说「是目录,不是文件」.
+- **`combo` 补全在光标不在结尾时会拼接出错误的值** —— 0.37 的 `CompletionPopup`
+  只替换「光标之前那段」,于是把光标放在值中间再采用候选会留下后半截
+  (`Gra|nular` 选 `Granular` → `Granularnular`).现在只在光标位于结尾(整值可被
+  完整替换)时给候选.
+- **action 确认弹窗可能描述另一个 tab 的 action** —— manifest 里挂两份共用同一个
+  key 的 schema(基础版 / 完整版)时,确认框的 label / `confirm_message` 取自
+  「第一个声明了这个 key 的 session」,而确认后执行的是 active session 那条.
+  现在只按 active session 解析,与 `run_action` 的执行目标一致.
+- **`form` 的结果写 stdout 失败时静默退出 0** —— 它自己手写了一段 `write_all` 并吞掉
+  所有错误,与 `keys` / `dump` / `check` 走的 `write_stdout` 不是同一套.现在共用:
+  管道下游提前关闭(EPIPE)照旧忽略,满盘之类的真失败会报出来.
+- **`format: "hex"` 的数值格式化在极端值上会 panic** —— `-9.22e18` 显示时对
+  `i64::MIN` 取负,debug 构建直接溢出 panic(release 静默绕成自身).改用
+  `unsigned_abs`.
+- **「检查配置文件」窗口按 Esc 不关** —— 帮助 / 生成结果预览都在 Esc 梯子上,0.44.0
+  新加的这个窗口漏了,开着它按 Esc 毫无反应.
+- **同步写盘失败后立刻自动重试一次** —— `force_flush_now`(⌘S / 关窗前补写)会先把
+  `last_write` 拨到 debounce 之前强行写一次;失败分支没把它拨回来,下一帧
+  `flush_if_dirty` 会再 spawn 一遍,同一个磁盘错误重试两次.现在与两条后台失败路径
+  一致地推进 `last_write`.
+- **tab 上的关闭按钮在无障碍树里只叫 `X`** —— 0.45.0 给 `↑` / `↓` / `×` / `+` 补
+  可访问名时漏了这一个.现在读作「关闭 <tab 名>」,复用 hover 提示那句文案.
+
 ## [0.45.0] - 2026-11-04
 
 ### Added

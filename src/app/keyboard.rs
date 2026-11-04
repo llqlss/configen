@@ -57,6 +57,10 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
             app.show_help = false;
         } else if app.show_preview {
             app.show_preview = false;
+        } else if app.show_config_check {
+            // 0.44.0 加的「检查配置文件」窗口漏进了这条梯子:帮助 / 预览都能 Esc 关,
+            // 唯独它只能去点标题栏的 ×.
+            app.show_config_check = false;
         } else if app.search_query.is_some() {
             // 注意:输入框有焦点时,第一下 Esc 会被 egui 的 TextEdit 吃掉(失焦),
             // 第二下才走到这里.这是 egui 的既有行为,不额外处理.

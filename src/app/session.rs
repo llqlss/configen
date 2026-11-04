@@ -497,6 +497,10 @@ impl SchemaSession {
             }
             Err(e) => {
                 self.last_save_error = Some(e.short(lang));
+                // 与 `apply_write_result` / Disconnected 两条失败路径一致:失败也推进
+                // `last_write`,否则 `force_flush_now` 刚把它拨回 debounce 之前,
+                // 下一帧 `flush_if_dirty` 立刻再 spawn 一次 —— 同一份磁盘错误重试两遍.
+                self.last_write = Instant::now();
                 DoWriteOutcome::Failed(anyhow::anyhow!(e.short(lang)))
             }
         }

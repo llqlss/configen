@@ -345,6 +345,44 @@ fn check_reports_unknown_keys_and_wrong_types() {
     );
 }
 
+/// 枚举值不在候选里:要说「取值不被接受」,不能说「类型对不上」—— 后者会把用户
+/// 引去查字段类型,而他要改的是取值.类型真写错的仍走 WrongType.
+#[test]
+fn check_separates_out_of_list_values_from_wrong_types() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("out.json"),
+        r#"{"level":"verbose","color":"not-a-color","age":"x"}"#,
+    )
+    .unwrap();
+    let s = schema_pointing_at(
+        dir.path(),
+        "out.json",
+        r##"{"key":"level","label":"L","type":"string_enum","default":"info",
+            "options":["info","debug"]},
+           {"key":"color","label":"C","type":"color","default":"#FFFFFF"},
+           {"key":"age","label":"A","type":"integer","default":1}"##,
+        "json",
+    );
+    let problems = check_body(&s).unwrap();
+    for (key, expected) in [("level", "string_enum"), ("color", "color")] {
+        assert!(
+            problems.contains(&CheckProblem::ValueRejected {
+                key: key.to_string(),
+                expected
+            }),
+            "{key} 应报取值不被接受:{problems:?}"
+        );
+    }
+    assert!(
+        problems.contains(&CheckProblem::WrongType {
+            key: "age".to_string(),
+            expected: "integer"
+        }),
+        "字符串写进 integer 仍是类型问题:{problems:?}"
+    );
+}
+
 /// 点号路径:嵌套表里的已知键不能当成未知键,未知的才报.
 #[test]
 fn check_walks_dotted_paths() {

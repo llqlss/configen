@@ -13,7 +13,7 @@ use std::time::Duration;
 /// 启动阶段及总耗时.所有字段使用 `Duration`,便于保持测量精度.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct StartupTimings {
-    /// 后台 CJK 字体加载线程的 spawn 耗时.异步,与其他阶段并行.
+    /// 后台用户字体加载线程的 spawn 耗时.异步,与其他阶段并行.
     pub cjk_font_spawn: Duration,
     /// 读取/解析 manifest 或 schema(根据 manifest 是否存在分流).
     pub schema_load: Duration,

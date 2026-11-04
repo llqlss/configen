@@ -159,7 +159,8 @@ impl ConfigApp {
             active = Some(id);
         }
         timings.state_init = t_state_start.elapsed();
-        // §40.2 的优先级:`manifest.font` > 首个 session 的 `schema.font` > CJK fallback.
+        // §40.2 的优先级:`manifest.font` > 首个 session 的 `schema.font`.
+        // (都没配时保留 egui 内置字体;缺字形由 egui 的系统字体兜底,不在这里预加载.)
         // 两处来源到这里才**都**存在 —— manifest 是启动第一步读的,schema 文件
         // 则是上面那个 `from_manifest_entry` 刚读的.
         //
@@ -326,7 +327,7 @@ impl ConfigApp {
         app.startup_timings = *timings;
         app
     }
-    /// 测试 / 集成测试用构造函数:不启动 CJK 字体后台线程,默认 inline legacy 模式 + 空 manifest.
+    /// 测试 / 集成测试用构造函数:不启动用户字体后台线程,默认 inline legacy 模式 + 空 manifest.
     /// 集成测试在 `tests/` 下作为独立 crate 编译,无法使用
     /// `#[cfg(test)]` 标注的方法,所以这里用 `#[doc(hidden)]` 暴露.
     #[doc(hidden)]

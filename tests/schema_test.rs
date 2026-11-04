@@ -2753,6 +2753,11 @@ fn number_format_display_hex_handles_negative() {
     assert_eq!(number_format_display(255.0, NumberFormat::Hex), "0xFF");
     assert_eq!(number_format_display(4096.0, NumberFormat::Hex), "0x1000");
     assert_eq!(number_format_display(-1.0, NumberFormat::Hex), "-0x1");
+    // i64::MIN:取负会溢出,旧写法在 debug 构建里直接 panic(release 绕成自身).
+    assert_eq!(
+        number_format_display(-9_223_372_036_854_775_808.0, NumberFormat::Hex),
+        "-0x8000000000000000"
+    );
 }
 
 #[test]

@@ -2291,16 +2291,23 @@ pub fn run_validate(paths: &[PathBuf], json: bool, strict: bool) -> i32 {
         let raw = match std::fs::read_to_string(&path) {
             Ok(raw) => raw,
             Err(e) => {
+                // `validate <目录>` 是常见手滑,而 OS 只给一句英文 "Is a directory";
+                // 与 `cli_query::load_schema` 对目录的判据同一句话.
+                let why = if path.is_dir() {
+                    "是目录,不是文件".to_string()
+                } else {
+                    e.to_string()
+                };
                 // 读不到也吐一份合法 JSON:调用方只看 stdout 的话,空输出比错误信息更难查.
                 if json {
                     payloads.push(serde_json::json!({
                         "path": path.display().to_string(),
                         "ok": false,
-                        "errors": [format!("无法读取:{e}")],
+                        "errors": [format!("无法读取:{why}")],
                         "warnings": [],
                     }));
                 } else {
-                    write_stderr(&format!("无法读取 {}:{e}\n", path.display()));
+                    write_stderr(&format!("无法读取 {}:{why}\n", path.display()));
                 }
                 worst = 2;
                 unreadable += 1;

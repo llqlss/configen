@@ -1,7 +1,7 @@
 //! 重绘调度策略.
 //!
 //! 所有"多久之后需要醒一次"的信号都在这里汇总:
-//! - CJK 字体后台加载是否就绪
+//! - 用户字体的后台加载是否就绪(`cjk_loader` 这个字段名是历史包袱,见 `app::mod`)
 //! - 任意 session 的 post_save 后台任务是否 in-flight
 //! - 任意 session 的 schema 后台重载 / 写盘是否 in-flight
 //! - 顶层 toast 剩余有效时长
@@ -73,7 +73,7 @@ pub fn single_session_repaint_strategy(s: &SchemaSession, defer_write: bool) -> 
 
 /// 计算所有 session 中最早需要醒来的时刻.
 /// 综合:
-/// - 顶层 CJK loader 是否就绪
+/// - 顶层用户字体 loader 是否就绪
 /// - 任意 session 的 dirty / debounce / schema mtime
 /// - 顶层 toast 剩余时长
 /// - 任意 session 的 repaint_interval

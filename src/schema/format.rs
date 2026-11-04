@@ -34,8 +34,11 @@ pub fn number_format_display(value: f64, format: NumberFormat) -> String {
         }
         Hex => {
             let v = value as i64;
+            // `unsigned_abs` 而不是 `-v`:v = i64::MIN 时 `-v` 在 debug 构建里直接 panic
+            // (release 静默绕成自身).溢出值只可能来自手写的极端配置,但显示函数不该因为
+            // 它把整帧画崩.
             if v < 0 {
-                format!("-0x{:X}", (-v) as u64)
+                format!("-0x{:X}", v.unsigned_abs())
             } else {
                 format!("0x{:X}", v as u64)
             }
