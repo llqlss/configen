@@ -26,12 +26,12 @@ impl ConfigenFormat {
     }
 }
 
-/// 按文件扩展名判定格式.
+/// 按文件扩展名判定格式(大小写不敏感,与 `parse_schema_with_warnings` 一致).
 /// - `.toml` → TOML
 /// - 其它(含 `.json` / 无扩展 / 全部不匹配)→ JSON
 pub fn detect_format(path: &Path) -> ConfigenFormat {
     match path.extension().and_then(|s| s.to_str()) {
-        Some("toml") => ConfigenFormat::Toml,
+        Some(ext) if ext.eq_ignore_ascii_case("toml") => ConfigenFormat::Toml,
         _ => ConfigenFormat::Json,
     }
 }

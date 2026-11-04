@@ -2253,17 +2253,25 @@ pub fn report_form_action_failure(origin: &str, failed: usize, total: usize, det
 pub fn write_stdout(body: &str) {
     use std::io::Write;
     let mut out = std::io::stdout();
-    let _ = out.write_all(body.as_bytes());
-    let _ = out.flush();
+    ignore_broken_pipe(out.write_all(body.as_bytes()).and_then(|()| out.flush()));
 }
 
-/// 写 stderr 并忽略写失败.`eprintln!` 在管道读端提前关闭时会 panic
+/// 写 stderr 并对 EPIPE 免疫.`eprintln!` 在管道读端提前关闭时会 panic
 /// (`failed printing to stderr`),诊断信息再多也不该让工具崩掉——下游不读就算了.
 pub fn write_stderr(body: &str) {
     use std::io::Write;
     let mut err = std::io::stderr();
-    let _ = err.write_all(body.as_bytes());
-    let _ = err.flush();
+    ignore_broken_pipe(err.write_all(body.as_bytes()).and_then(|()| err.flush()));
+}
+
+/// 只吞 EPIPE;其余写失败(满盘、stdout 已关闭)必须报错,否则命令退出 0,
+/// 调用方会以为产物已经写出来了.
+fn ignore_broken_pipe(result: std::io::Result<()>) {
+    match result {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
+        Err(e) => panic!("写输出失败:{e}"),
+    }
 }
 
 /// `validate [--json]`:校验一个或多个文件,返回进程退出码.
@@ -2519,5 +2527,21 @@ pub(crate) fn type_name(ty: ConfigType) -> &'static str {
         ConfigType::KeyValue => "key_value",
         ConfigType::Combo => "combo",
         ConfigType::Date => "date",
+    }
+}
+
+#[cfg(test)]
+mod write_helpers_tests {
+    use super::ignore_broken_pipe;
+
+    /// 只放行 EPIPE(读端提前关闭是正常用法);满盘之类的写失败不能被当成成功.
+    #[test]
+    fn only_broken_pipe_is_ignored() {
+        ignore_broken_pipe(Ok(()));
+        ignore_broken_pipe(Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe)));
+        let panicked = std::panic::catch_unwind(|| {
+            ignore_broken_pipe(Err(std::io::Error::other("disk full")))
+        });
+        assert!(panicked.is_err(), "非 EPIPE 的写失败要报错,不能静默退出 0");
     }
 }
