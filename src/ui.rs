@@ -55,7 +55,7 @@ pub type PathPick = (String, Option<usize>);
 
 /// 渲染单个配置项.
 /// 控件变更时通过 `set_with_undo` 记录单字段撤销数据(无变化不入栈).
-/// 每个控件都支持右键菜单"重置为默认".
+/// 每个配置项整行任意位置右键都能"重置为默认".
 /// 若 item 配置了 `actions`,在控件右侧追加命令按钮,与 `with_size` 作用域
 /// 内其他控件共用同一字号栈,保证行内视觉一致.
 ///
@@ -443,6 +443,22 @@ fn render_item_row(
     let frame_response = prepared.allocate_space(ui);
     let content_rect = frame_response.rect;
     let is_hovered = frame_response.hovered();
+
+    // 右键「重置为默认」挂在**整行**上:0.37 的 `container_context_menu` 在指针落在
+    // 子控件(label / 输入框 / 按钮)或空白处右键都会触发;旧写法挂在主控件上,
+    // `key_value` 这种"一行多个控件、没有单一主控件"的字段则完全弹不出来.
+    // 值等于默认值时没有菜单.
+    // 值等于默认值时没有菜单;disabled 的字段不接受交互,也不给重置入口.
+    if ui.is_enabled() && !is_at_default(state, item) {
+        frame_response.container_context_menu(|ui| {
+            if ui.button(t(lang, "form.reset_to_default")).clicked() {
+                // 走 effective_default_value:option_values 场景要落 mapped scalar 而不是
+                // label 字符串;boolean / number / key_value 等非字符串默认值也才不会被
+                // 误写成空串(`default.as_str()` 在这些类型上是 None).
+                state.set_with_undo(undo_stack, &item.key, item.effective_default_value());
+            }
+        });
+    }
 
     // 搜索命中就把它滚进视野.渲染是自上而下的,所以**第一个走到这儿的命中**就是
     // 文档里的第一条命中 —— 不用先在 form.rs 里按 section_order 算一遍"谁是第一",
@@ -1676,9 +1692,6 @@ pub fn render_post_divider(ui: &mut Ui, item: &ConfigItem) {
     }
 }
 
-/// 在 response 上挂"重置为默认"右键菜单.
-/// 仅在当前值与 default 不同时显示,并使用独立 popup id,
-/// 避免与 ComboBox 的 popup 共享 egui 内存槽.
 /// 「只看非默认值」的判定集合:返回 `(值不等于 default 的字段 key, 含这类字段的组 key)`.
 ///
 /// 字段一侧走 `ConfigSchema::all_items`,与渲染路径同一份遍历/去重逻辑 ——
@@ -1710,7 +1723,7 @@ pub fn modified_keys<'a>(
 
 /// 该字段的当前值是否等于 schema 里的 `default`.
 ///
-/// [`attach_reset_menu`](右键「重置为默认」)与 label 上的 `*` 标记共用这一份判断 ——
+/// 整行右键「重置为默认」与 label 上的 `*` 标记共用这一份判断 ——
 /// 两处各写一份的话,迟早会出现"标了 `*` 却没有重置菜单"这种自相矛盾的界面.
 ///
 /// `option_values` 存在时,stored value 是 mapped scalar(数字 / 布尔 / ...),
@@ -1730,42 +1743,20 @@ pub fn is_at_default(state: &AppState, item: &ConfigItem) -> bool {
         .unwrap_or(false)
 }
 
-/// 把这一项的字段 label 挂成控件的无障碍名,并挂上「重置为默认」右键菜单.
+/// 把这一项的字段 label 挂成控件的无障碍名.
 ///
-/// 两件事收在同一处,是因为它们有同一个前提:调用方传进来的必须是这一项的**主控件**
-/// response.每个 renderer 恰好都在同一个位置两件都要做(18 个分支),分开写就是 18 份重复.
+/// 每个 renderer 都在同一个位置做这件事(18 个分支),所以收在一处.
+/// 「重置为默认」右键菜单不在这里:它挂在整行的 frame response 上,
+/// 见 `render_item` 里对 `frame_response` 的 `container_context_menu`.
 ///
 /// 无障碍名走 `labelled_by` **关系**而不是给控件塞一段文字:`ui.checkbox(&mut b, "")`
 /// 这类写法里 label 是旁边一个独立 `Label`,控件自己没有名字 —— VoiceOver 会念出一串
 /// 无名的复选框 / 输入框,`make dev-inspect` 那条通道也只能按坐标定位字段.
 /// egui 官方文档给的正是本项目的用法(独立 label + `resp.labelled_by(label.id)`).
-///
-/// 注意它在 `is_at_default` 那道 early-return **之前**,不是之后:值等于默认值时没有
-/// 「重置为默认」菜单,但无障碍名照样得有.
-fn attach_widget_relations(
-    resp: &Response,
-    label_id: egui::Id,
-    state: &mut AppState,
-    undo_stack: &mut UndoStack,
-    item: &ConfigItem,
-    lang: Lang,
-) {
+fn attach_widget_relations(resp: &Response, label_id: egui::Id) {
     // `labelled_by` 消费 self,这里只要那个副作用(写在 `resp.id` 这个 widget 上),
     // 所以 clone 一份;accesskit 没开时它是空操作.
     resp.clone().labelled_by(label_id);
-    if is_at_default(state, item) {
-        return;
-    }
-    // 独立 salt 保证右键菜单和下拉列表可同时正确管理开关状态.
-    let menu_id = resp.id.with("__configen_reset_menu");
-    egui::Popup::context_menu(resp).id(menu_id).show(|ui| {
-        if ui.button(t(lang, "form.reset_to_default")).clicked() {
-            // 必须走 resolve_value_for_label,否则 option_values 场景下会写入
-            // label 字符串而非 mapped value,落盘类型与 schema 声明不一致.
-            let label = item.default.as_str().unwrap_or("");
-            state.set_with_undo(undo_stack, &item.key, item.resolve_value_for_label(label));
-        }
-    });
 }
 
 /// 渲染 iOS 风格的滑动开关,供 `bool_widget = "switch"` 使用.
@@ -1849,7 +1840,7 @@ fn render_bool(
     if resp.changed() {
         state.set_with_undo(undo_stack, &item.key, Value::Bool(b));
     }
-    attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
+    attach_widget_relations(&resp, label_id);
 }
 
 fn render_enum(
@@ -1904,7 +1895,7 @@ fn render_enum(
             if cur != prev {
                 state.set_with_undo(undo_stack, &item.key, item.resolve_value_for_label(&cur));
             }
-            attach_widget_relations(&resp.response, label_id, state, undo_stack, item, lang);
+            attach_widget_relations(&resp.response, label_id);
         }
         crate::schema::ChoicesStyle::Radio => {
             // Radio 按钮组:水平排列,适合 <= 4 选项
@@ -1919,7 +1910,7 @@ fn render_enum(
             if cur != prev {
                 state.set_with_undo(undo_stack, &item.key, item.resolve_value_for_label(&cur));
             }
-            attach_widget_relations(&resp.response, label_id, state, undo_stack, item, lang);
+            attach_widget_relations(&resp.response, label_id);
         }
         crate::schema::ChoicesStyle::Segmented => {
             // 分段按钮:SelectableLabel 水平排列
@@ -1933,7 +1924,7 @@ fn render_enum(
             if cur != prev {
                 state.set_with_undo(undo_stack, &item.key, item.resolve_value_for_label(&cur));
             }
-            attach_widget_relations(&resp.response, label_id, state, undo_stack, item, lang);
+            attach_widget_relations(&resp.response, label_id);
         }
     }
 }
@@ -1970,19 +1961,19 @@ fn render_number(
             if resp.changed() {
                 state.set_with_undo(undo_stack, &item.key, serde_json::json!(f));
             }
-            attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
+            attach_widget_relations(&resp, label_id);
         }
         NumberWidget::Slider => {
             let resp = render_slider_widget(ui, &mut f, item);
             if resp.changed() {
                 state.set_with_undo(undo_stack, &item.key, serde_json::json!(f));
             }
-            attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
+            attach_widget_relations(&resp, label_id);
         }
         NumberWidget::Stepper => {
             let (resp, changed) = render_stepper_widget(ui, &mut f, item);
             commit_stepper_value(state, undo_stack, item, f, false, changed);
-            attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
+            attach_widget_relations(&resp, label_id);
         }
     }
     // format hint:在控件旁显示格式化后的值(如 "5.0 MB").无值时跳过.
@@ -2021,7 +2012,7 @@ fn render_integer(
             if resp.changed() {
                 state.set_with_undo(undo_stack, &item.key, serde_json::json!(i));
             }
-            attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
+            attach_widget_relations(&resp, label_id);
         }
         NumberWidget::Slider => {
             // 直接传 &mut i64:egui 会走整数路径,显示 `8` 而不是 `8.0`.
@@ -2029,14 +2020,14 @@ fn render_integer(
             if resp.changed() {
                 state.set_with_undo(undo_stack, &item.key, serde_json::json!(i));
             }
-            attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
+            attach_widget_relations(&resp, label_id);
         }
         NumberWidget::Stepper => {
             let mut f = i as f64;
             let (resp, changed) = render_stepper_widget(ui, &mut f, item);
             let new_i = f as i64;
             commit_stepper_value(state, undo_stack, item, f, true, changed);
-            attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
+            attach_widget_relations(&resp, label_id);
             i = new_i;
         }
     }
@@ -2103,7 +2094,7 @@ fn render_string(
     if s != prev {
         state.set_with_undo(undo_stack, &item.key, Value::String(s));
     }
-    attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
+    attach_widget_relations(&resp, label_id);
 }
 
 /// 掩码单行输入:密码框 + 右侧「显示 / 隐藏」切换.
@@ -2222,7 +2213,7 @@ fn render_color(
             }
             resp
         };
-        attach_widget_relations(&swatch_resp, label_id, state, undo_stack, item, lang);
+        attach_widget_relations(&swatch_resp, label_id);
 
         // 8 位 hex 才需要 ~88px;关掉 alpha 时 6 位就够,窄一点不挤走后面的 actions 按钮.
         let desired_width = item.text_width.unwrap_or(if alpha { 88.0 } else { 68.0 });
@@ -2236,7 +2227,7 @@ fn render_color(
         if !text_resp.has_focus() {
             buf = format_color_hex(rgba, alpha);
         }
-        attach_widget_relations(&text_resp, label_id, state, undo_stack, item, lang);
+        attach_widget_relations(&text_resp, label_id);
     });
 
     ui.data_mut(|d| d.insert_temp(buf_id, buf));
@@ -2312,7 +2303,7 @@ fn render_path(
     if s != prev {
         state.set_with_undo(undo_stack, &item.key, Value::String(s));
     }
-    attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
+    attach_widget_relations(&resp, label_id);
 }
 
 /// 「选择文件…」/「选择目录…」按钮的固定宽度(像素).
@@ -2421,7 +2412,7 @@ fn render_multi_enum(
             .collect();
         state.set_with_undo(undo_stack, &item.key, Value::Array(ordered));
     }
-    attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
+    attach_widget_relations(&resp, label_id);
 }
 
 /// `type: "string_list"` 的渲染:一行一个条目,行尾「删除」,底部「添加一项」.
@@ -2509,24 +2500,18 @@ fn render_string_list(
                             // 没有它用户只能删了重加.首行禁用「上移」、末行禁用「下移」,
                             // 比"点了没反应"更清楚.
                             let h = ui.spacing().interact_size.y;
-                            if ui
-                                .add_enabled(
-                                    i > 0,
-                                    egui::Button::new("↑")
-                                        .min_size(egui::vec2(MOVE_BUTTON_WIDTH, h)),
-                                )
-                                .clicked()
-                            {
+                            let up = ui.add_enabled(
+                                i > 0,
+                                egui::Button::new("↑").min_size(egui::vec2(MOVE_BUTTON_WIDTH, h)),
+                            );
+                            if up.accessible_name(t(lang, "form.move_up")).clicked() {
                                 move_row = Some((i, -1));
                             }
-                            if ui
-                                .add_enabled(
-                                    i + 1 < total,
-                                    egui::Button::new("↓")
-                                        .min_size(egui::vec2(MOVE_BUTTON_WIDTH, h)),
-                                )
-                                .clicked()
-                            {
+                            let down = ui.add_enabled(
+                                i + 1 < total,
+                                egui::Button::new("↓").min_size(egui::vec2(MOVE_BUTTON_WIDTH, h)),
+                            );
+                            if down.accessible_name(t(lang, "form.move_down")).clicked() {
                                 move_row = Some((i, 1));
                             }
                             let btn = egui::Button::new(t(lang, "form.remove"));
@@ -2571,7 +2556,7 @@ fn render_string_list(
     }
     // 右键菜单挂在最后一行上 —— 每行都挂会让它们抢同一个 popup id.
     if let Some(r) = resp {
-        attach_widget_relations(&r, label_id, state, undo_stack, item, lang);
+        attach_widget_relations(&r, label_id);
     }
 }
 
@@ -2662,7 +2647,7 @@ fn render_combo(
     if s != prev {
         state.set_with_undo(undo_stack, &item.key, Value::String(s));
     }
-    attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
+    attach_widget_relations(&resp, label_id);
 }
 
 /// combo 的补全候选:大小写不敏感的前缀过滤;空输入给全部候选.
@@ -2745,7 +2730,7 @@ fn render_date(
             resp
         })
         .inner;
-    attach_widget_relations(&resp, label_id, state, undo_stack, item, lang);
+    attach_widget_relations(&resp, label_id);
 }
 
 /// 今天(系统时区).
@@ -2816,8 +2801,8 @@ fn render_key_value(
     }
 
     // key_value 是"一行两个输入框 + 三个按钮"的行编辑器,没有**一个**主控件可挂,
-    // 这一路也一直没有「重置为默认」右键菜单(与模块头那句"每个控件都支持"不符,
-    // 属于既有状态,不在这次改动里动).所以字段名的无障碍关联在这里缺席.
+    // 所以字段名的无障碍关联在这里缺席(整行的「重置为默认」右键菜单由 `render_item`
+    // 挂在 frame 上,不依赖主控件).
     let _label_id = labelled_with_key(ui, state, item, label_color_fallback, view, lang);
 
     let placeholder = item.placeholder.as_deref().map(str::to_string);
@@ -2869,22 +2854,18 @@ fn render_key_value(
                     // `rows_survive_a_round_trip_in_declaration_order`),挪一个键原本
                     // 只能删了重加 —— 值还得重新敲一遍.首行禁用「上移」、末行禁用
                     // 「下移」,与 `string_list` 一致.
-                    if ui
-                        .add_enabled(
-                            i > 0,
-                            egui::Button::new("↑").min_size(egui::vec2(MOVE_BUTTON_WIDTH, h)),
-                        )
-                        .clicked()
-                    {
+                    let up = ui.add_enabled(
+                        i > 0,
+                        egui::Button::new("↑").min_size(egui::vec2(MOVE_BUTTON_WIDTH, h)),
+                    );
+                    if up.accessible_name(t(lang, "form.move_up")).clicked() {
                         move_row = Some((i, -1));
                     }
-                    if ui
-                        .add_enabled(
-                            i + 1 < total,
-                            egui::Button::new("↓").min_size(egui::vec2(MOVE_BUTTON_WIDTH, h)),
-                        )
-                        .clicked()
-                    {
+                    let down = ui.add_enabled(
+                        i + 1 < total,
+                        egui::Button::new("↓").min_size(egui::vec2(MOVE_BUTTON_WIDTH, h)),
+                    );
+                    if down.accessible_name(t(lang, "form.move_down")).clicked() {
                         move_row = Some((i, 1));
                     }
 

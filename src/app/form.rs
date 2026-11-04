@@ -161,7 +161,11 @@ impl ConfigApp {
                 // 用 `×`(U+00D7,Latin-1)而不是 `✕`(U+2715):后者在 configen 的
                 // 字体链里**没有字形**,画出来是豆腐块方框 —— 看起来像"有个控件坏了"
                 // 而不是"点这里关闭".`fonts::tests::ui_icon_glyphs_exist` 钉住这一点.
-                if ui.button("×").clicked() {
+                if ui
+                    .button("×")
+                    .accessible_name(t(lang, "form.clear_search"))
+                    .clicked()
+                {
                     close_all = true;
                 }
             });

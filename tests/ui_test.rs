@@ -205,7 +205,7 @@ fn parse_schema_preserves_string_enum_options() {
     );
 }
 
-/// 端到端验证:value 变成非 default 后,attach_reset_menu 的早返回逻辑
+/// 端到端验证:value 变成非 default 后,整行右键菜单的早返回逻辑
 /// 不会让非 default 值"漏过去"被遗忘.
 #[test]
 fn non_default_string_enum_value_is_preserved_across_reset() {
@@ -233,7 +233,7 @@ fn non_default_string_enum_value_is_preserved_across_reset() {
     state.set(&item.key, warn.clone());
     assert_eq!(state.get(&item.key), Some(&warn));
 
-    // 验证 attach_reset_menu 逻辑:非 default → 会创建 context menu
+    // 验证整行右键菜单逻辑:非 default → 会创建 context menu
     let current = state.get(&item.key);
     let is_default = current.map(|v| v == &item.default).unwrap_or(false);
     assert!(
@@ -2617,6 +2617,47 @@ fn click_at(
     );
 }
 
+/// 在 `at` 处注入一次完整的右键点击,返回**点击那一帧**的输出。
+///
+/// `container_*` 系列依赖上一帧的命中测试,所以先补一帧只移动指针,再点。
+fn secondary_click_at(
+    ctx: &egui::Context,
+    state: &mut AppState,
+    stack: &mut configen::state::UndoStack,
+    item: &configen::schema::ConfigItem,
+    screen: egui::Rect,
+    at: egui::Pos2,
+) -> egui::FullOutput {
+    let _ = run_frame(
+        ctx,
+        state,
+        stack,
+        item,
+        egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![egui::Event::PointerMoved(at)],
+            ..Default::default()
+        },
+    );
+    let btn = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    run_frame(
+        ctx,
+        state,
+        stack,
+        item,
+        egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![egui::Event::PointerMoved(at), btn(true), btn(false)],
+            ..Default::default()
+        },
+    )
+}
+
 fn screen() -> egui::Rect {
     egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0))
 }
@@ -3902,6 +3943,108 @@ fn combo_completion_filters_candidates_and_accepts_with_enter() {
         Some(&json!("Asia/Tokyo")),
         "回车应采用补全候选并写回 state"
     );
+}
+
+// =============================================================================
+// 整行右键「重置为默认」
+// =============================================================================
+
+/// 右键菜单属于整行:指针落在 label(非交互)上也要弹出来.
+///
+/// 覆盖 `key_value`:它一行有多个控件、没有单一主控件,旧实现完全弹不出菜单.
+#[test]
+fn reset_menu_opens_from_anywhere_on_the_row() {
+    for (item, label, non_default) in [
+        (make_combo_item(), "时区", json!("UTC")),
+        (make_kv_item(), "环境变量", json!({"PATH": "/bin"})),
+    ] {
+        let mut state = make_minimal_state(item.clone());
+        state.set(&item.key, non_default);
+        let mut stack = configen::state::UndoStack::new();
+        let ctx = egui::Context::default();
+
+        let first = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+        let at = text_rect(&first, label)
+            .unwrap_or_else(|| panic!("{:?} 的 label 没画出来", item.key))
+            .center();
+
+        let _ = secondary_click_at(&ctx, &mut state, &mut stack, &item, screen(), at);
+        // 菜单在右键的下一帧才画出来(egui 的弹窗打开状态在帧末落盘).
+        let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+        assert!(
+            text_rect(&out, "重置为默认").is_some(),
+            "{:?} 行内右键没有弹出「重置为默认」",
+            item.key
+        );
+
+        let reset = text_rect(&out, "重置为默认").expect("checked above");
+        click_at(
+            &ctx,
+            &mut state,
+            &mut stack,
+            &item,
+            screen(),
+            reset.center(),
+        );
+        assert_eq!(
+            state.get(&item.key),
+            Some(&item.default),
+            "{:?} 点「重置为默认」后没有回到 default",
+            item.key
+        );
+    }
+}
+
+/// disabled 的字段不接受交互:整行右键也不该给重置入口.
+#[test]
+fn disabled_item_has_no_reset_menu() {
+    let mut item = make_combo_item();
+    item.disabled = true;
+    let mut state = make_minimal_state(item.clone());
+    state.set(&item.key, json!("UTC"));
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+
+    let first = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let at = text_rect(&first, "时区").expect("label").center();
+    let _ = secondary_click_at(&ctx, &mut state, &mut stack, &item, screen(), at);
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert!(
+        text_rect(&out, "重置为默认").is_none(),
+        "disabled 字段不该弹出重置菜单"
+    );
+}
+
+// =============================================================================
+// 图标按钮的无障碍名
+// =============================================================================
+
+/// 纯符号按钮(↑ / ↓)在无障碍树里必须有可读的名字,否则屏幕阅读器只能念符号.
+#[test]
+fn icon_buttons_have_accessible_names() {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    for item in [make_list_item(), make_kv_item()] {
+        let mut state = make_minimal_state(item.clone());
+        let mut stack = configen::state::UndoStack::new();
+        let mut harness = Harness::builder()
+            .with_size([800.0, 600.0])
+            .allow_missing_glyphs()
+            // 只查图标按钮的名字;行内输入框本来没有 label 关联,别让默认检查抢跑.
+            .with_accessibility_check(false)
+            .build_ui(|ui| {
+                configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh);
+            });
+        harness.run();
+        for name in ["上移", "下移"] {
+            assert!(
+                harness.query_all_by_label(name).count() > 0,
+                "{:?} 的图标按钮缺少无障碍名 {name:?}",
+                item.key
+            );
+        }
+    }
 }
 
 // =============================================================================
