@@ -447,7 +447,6 @@ fn render_item_row(
     // 右键「重置为默认」挂在**整行**上:0.37 的 `container_context_menu` 在指针落在
     // 子控件(label / 输入框 / 按钮)或空白处右键都会触发;旧写法挂在主控件上,
     // `key_value` 这种"一行多个控件、没有单一主控件"的字段则完全弹不出来.
-    // 值等于默认值时没有菜单.
     // 值等于默认值时没有菜单;disabled 的字段不接受交互,也不给重置入口.
     if ui.is_enabled() && !is_at_default(state, item) {
         frame_response.container_context_menu(|ui| {
