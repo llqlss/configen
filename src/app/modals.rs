@@ -1945,6 +1945,19 @@ mod config_check_tests {
         )));
         assert!(shows(&failed, "No such file"), "要把原因说出来:{failed:?}");
 
+        // 取值被拒与类型不符是两句话 —— 枚举越界时不能报「对不上类型」.
+        let rejected = paint(Some((
+            "c.json".into(),
+            Ok(vec![CheckProblem::ValueRejected {
+                key: "log_level".into(),
+                expected: "string_enum",
+            }]),
+        )));
+        assert!(
+            shows(&rejected, "不在 string_enum 允许的取值里"),
+            "取值被拒要走自己的文案:{rejected:?}"
+        );
+
         let none = paint(Some(("x".into(), Err(CheckError::NoOutput))));
         assert!(
             shows(&none, "没有可检查的配置文件"),
