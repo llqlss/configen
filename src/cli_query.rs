@@ -98,9 +98,10 @@ fn merged_state(schema: &ConfigSchema) -> (AppState, Option<String>) {
 
 /// 配置项 key → (所属分组 key, 分组标题).
 ///
-/// 与 `all_items()` 的去重方向一致:同一个 key 在顶层 `group = Some(_)` 与
-/// `groups[].items` 两处声明时指向同一个分组,谁后写都一样.顶层无分组的项不进表,
-/// 输出时落到 `null`.
+/// 与 `all_items()` 的去重方向一致(两层都按同一条优先级):顶层无分组的项优先,
+/// 其次是 `groups[].items`,最后才是有分组但没进 `group.items` 的顶层项.同一个 key
+/// 在 `groups[].items` 与顶层 `configs` 两处声明时,label 与 group 必须来自同一份 ——
+/// 否则输出的那一行不属于任何一处声明.顶层无分组的项不进表,输出时落到 `null`.
 ///
 /// 标题取不到(`group` 引用了一个 `groups[]` 里没声明的 key)时给 `None` ——
 /// 那种 schema 本来就会被 lint 拦下,这里不替它编一个.
@@ -111,16 +112,38 @@ fn group_map(schema: &ConfigSchema) -> std::collections::HashMap<&str, (&str, Op
         .flatten()
         .map(|g| (g.key.as_str(), g.label.as_str()))
         .collect();
+    // 顶层无分组的 key:渲染上不属于任何分组,组内同名声明要让位.
+    let ungrouped: std::collections::HashSet<&str> = schema
+        .configs
+        .iter()
+        .filter(|i| i.group.is_none())
+        .map(|i| i.key.as_str())
+        .collect();
     let mut map = std::collections::HashMap::new();
     for g in schema.groups.iter().flatten() {
         for item in &g.items {
-            map.insert(item.key.as_str(), (g.key.as_str(), Some(g.label.as_str())));
+            if !ungrouped.contains(item.key.as_str()) {
+                // 与 all_items 一样:同名项以先出现的为准.
+                map.entry(item.key.as_str())
+                    .or_insert((g.key.as_str(), Some(g.label.as_str())));
+            }
         }
     }
+    let grouped_keys: std::collections::HashSet<&str> = schema
+        .groups
+        .iter()
+        .flatten()
+        .flat_map(|g| g.items.iter().map(|i| i.key.as_str()))
+        .collect();
     for item in &schema.configs {
-        if let Some(g) = item.group.as_deref() {
-            map.insert(item.key.as_str(), (g, labels.get(g).copied()));
+        let Some(g) = item.group.as_deref() else {
+            continue;
+        };
+        if grouped_keys.contains(item.key.as_str()) || ungrouped.contains(item.key.as_str()) {
+            continue;
         }
+        map.entry(item.key.as_str())
+            .or_insert((g, labels.get(g).copied()));
     }
     map
 }

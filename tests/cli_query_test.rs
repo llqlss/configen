@@ -576,3 +576,38 @@ fn run_uses_the_same_format_for_lint_and_parse() {
     .unwrap();
     assert_eq!(run_keys(&toml_upper, false), 0);
 }
+
+/// 同一个 key 在 `group.items` 与顶层 `configs` 各声明一次时,`keys --json` 的
+/// label 与 group 必须来自**同一份声明** —— 也就是 `all_items()` 选中的那份.
+#[test]
+fn keys_json_group_matches_the_item_that_wins_dedup() {
+    let s = schema(
+        r#"{"configs":[
+            {"key":"x","label":"顶层","type":"boolean","default":true,"group":"g2"},
+            {"key":"y","label":"顶层 Y","type":"boolean","default":true}
+        ],"groups":[
+            {"key":"g1","label":"G1","items":[
+                {"key":"x","label":"组内","type":"boolean","default":true}
+            ]},
+            {"key":"g2","label":"G2","items":[
+                {"key":"y","label":"组内 Y","type":"boolean","default":true}
+            ]}
+        ]}"#,
+    );
+    let rows: serde_json::Value = serde_json::from_str(&keys_body(&s, true)).unwrap();
+    let row = |key: &str| {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["key"] == key)
+            .unwrap_or_else(|| panic!("缺 {key}:{rows}"))
+            .clone()
+    };
+
+    // x:group.items 那份胜出(all_items 先收 group.items,顶层的同名项被跳过).
+    assert_eq!(row("x")["label"], "组内");
+    assert_eq!(row("x")["group"], "g1");
+    // y:顶层无分组的那份胜出,渲染上不属于任何分组.
+    assert_eq!(row("y")["label"], "顶层 Y");
+    assert_eq!(row("y")["group"], serde_json::Value::Null);
+}
