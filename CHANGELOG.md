@@ -25,6 +25,9 @@
 - **`form` 的结果写 stdout 失败时静默退出 0** —— 它自己手写了一段 `write_all` 并吞掉
   所有错误,与 `keys` / `dump` / `check` 走的 `write_stdout` 不是同一套.现在共用:
   管道下游提前关闭(EPIPE)照旧忽略,满盘之类的真失败会报出来.
+- **`format: "hex"` 的数值格式化在极端值上会 panic** —— `-9.22e18` 显示时对
+  `i64::MIN` 取负,debug 构建直接溢出 panic(release 静默绕成自身).改用
+  `unsigned_abs`.
 
 ## [0.45.0] - 2026-11-04
 
