@@ -3,6 +3,32 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [0.45.0] - 2026-11-04
+
+### Added
+
+- **`combo` 字段输入补全** —— 输入框获得焦点后按前缀过滤候选,回车 / Tab / 点击采用;
+  右侧「候选」下拉保留.底层用 egui 0.37 的 `CompletionPopup`;未聚焦时不生成候选,
+  不增加每帧开销.
+- **整行右键「重置为默认」** —— 指针落在字段 label、输入框、按钮或行内空白处右键都能弹;
+  `key_value` 这类没有单一主控件的字段第一次有了重置入口.`disabled` 字段不给入口.
+- **图标按钮可访问名** —— `↑` / `↓` / `×` / `+` 在无障碍树里有可读名称,不再是符号本身.
+
+### Changed
+
+- 升级 egui / eframe / egui_extras / egui_kittest 到 0.37,notify 8.2.1;迁移
+  `Id::unique`、`Ui::scope_id`、`Role`、`scroll_area::State` 等 0.37 破坏性变更.
+- 缺字形(CJK / 彩色 emoji / 非拉丁文字)改由 egui 0.37 的系统字体 provider 在渲染时
+  兜底,删除自研的 STHeiti 快速路径与 CJK 候选链;用户字体配置(`font.path` / `family` /
+  `face` / `weight` / `style`)行为不变.
+- 界面外观跟随 0.37 默认样式(按钮更宽松、圆角更大、滚动带橡皮筋).
+
+### Fixed
+
+- 右键「重置为默认」对非字符串默认值(bool / number / key_value / array)会写入空字符串;
+  现在统一写 schema 的真实 default.
+- kittest 测试适配 0.37 的缺字形 panic 与无障碍检查.
+
 ## [0.44.0] - 2026-11-04
 
 ### Added
