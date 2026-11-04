@@ -22,6 +22,9 @@
   key 的 schema(基础版 / 完整版)时,确认框的 label / `confirm_message` 取自
   「第一个声明了这个 key 的 session」,而确认后执行的是 active session 那条.
   现在只按 active session 解析,与 `run_action` 的执行目标一致.
+- **`form` 的结果写 stdout 失败时静默退出 0** —— 它自己手写了一段 `write_all` 并吞掉
+  所有错误,与 `keys` / `dump` / `check` 走的 `write_stdout` 不是同一套.现在共用:
+  管道下游提前关闭(EPIPE)照旧忽略,满盘之类的真失败会报出来.
 
 ## [0.45.0] - 2026-11-04
 

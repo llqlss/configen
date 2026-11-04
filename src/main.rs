@@ -165,10 +165,9 @@ fn main() -> eframe::Result<()> {
             Ok(()) => {
                 let (body, code) = configen::cli::form_result(&slot);
                 if let Some(body) = body {
-                    use std::io::Write;
-                    let mut out = std::io::stdout();
-                    let _ = out.write_all(body.as_bytes());
-                    let _ = out.flush();
+                    // 与其他 stdout 出口同一条 EPIPE 防御:管道下游提前关闭不算失败,
+                    // 其余写失败必须报出来 —— 静默吞掉等于让脚本拿着空结果当成功.
+                    configen::cli::write_stdout(&body);
                 }
                 std::process::exit(code);
             }
