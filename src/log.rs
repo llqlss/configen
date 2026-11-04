@@ -400,6 +400,10 @@ pub fn current_log_tag() -> String {
 /// 用 `Mutex<Option<OpenLog>>` 而不是 `BufWriter`:release profile 是 `panic = "abort"`,
 /// 缓冲里的内容在 abort 时直接没了 —— 而崩溃前那几行恰恰是最值钱的。
 /// 每行一次 `write_all`,量级是"一次启动十几行",不值得为它引入缓冲或异步。
+///
+/// 取锁策略见 [`lock_sink_when_busy`]:抢不到会**阻塞**而不是丢行,所以慢盘上轮换
+/// (rename + open)会拖住调用线程.代价换来的是诊断锚点行不丢;唯一不可越的红线是
+/// **持锁期间不得再调用任何日志函数**(`Mutex` 不可重入,会直接死锁).
 static LOG_SINK: OnceLock<Mutex<Option<OpenLog>>> = OnceLock::new();
 
 /// 取(必要时创建)那把锁。

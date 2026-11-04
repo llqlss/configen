@@ -89,7 +89,7 @@ intra-doc 断链和 doc 注释里未转义的 `<tag>`.不并入 `make ci` ——
 ```bash
 cargo install egui_mcp --locked   # 一次性,装出 egui-mcp
 make dev-inspect                  # 起 app(等价于 EGUI_INSPECTION=1 + eframe/inspection)
-make dev-inspect ARGS="form examples/basic.json"   # ARGS 原样透传给 configen
+make dev-inspect ARGS="form examples/schema.example.json"   # ARGS 原样透传给 configen
 ```
 
 两条红线:

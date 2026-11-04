@@ -72,7 +72,13 @@ fn manifest_hint(path: &Path, raw: &str, format: crate::io::ConfigenFormat) -> S
 /// 路径(`startup_state`)。回退时带上原因,由调用方决定要不要说出去:GUI 写日志,
 /// `dump` 打到 stderr —— 否则下游拿到的是默认值,却以为是文件里的生效值.
 fn merged_state(schema: &ConfigSchema) -> (AppState, Option<String>) {
-    let Some(cfg) = schema.output.as_ref().filter(|c| c.path.is_file()) else {
+    // 目录也要走「读失败 → warning」那一支:`is_file()` 会把它当成"没有文件",
+    // 于是 dump 静默输出默认值,与 check 对同一份 schema 的结论相反.
+    let Some(cfg) = schema
+        .output
+        .as_ref()
+        .filter(|c| c.path.is_file() || c.path.is_dir())
+    else {
         return (AppState::from_schema(schema), None);
     };
     match crate::io::read_output(&cfg.path, schema, cfg.format) {
@@ -137,6 +143,9 @@ pub fn keys_body(schema: &ConfigSchema, json: bool) -> String {
                     // 合法候选值:脚本要生成一份合规配置,光有 key 和默认值不够.
                     // 只有 string_enum / multi_enum / combo 会带,其余落 null.
                     "options": item.options,
+                    // label → 落盘值的映射.有它时 `default` 是映射后的值,只给 label
+                    // 会让脚本写出读盘不认的值.
+                    "option_values": item.option_values,
                     // 字段下方的辅助说明.agent / 脚本要理解一个陌生 schema 时,
                     // 只靠 key 名和类型经常不够.
                     "description": item.description,
@@ -280,12 +289,21 @@ pub enum CheckError {
 }
 
 impl CheckError {
-    pub fn render_zh(&self) -> String {
+    /// 命令行固定中文;界面按当前语言渲染(与 [`CheckProblem`] 同一条理由).
+    pub fn render(&self, lang: crate::i18n::Lang) -> String {
         match self {
-            CheckError::NoOutput => "schema 没有 output 段,没有可检查的配置文件".to_string(),
-            CheckError::Read(detail) => format!("无法读取 {detail}"),
-            CheckError::Parse(detail) => format!("解析失败:{detail}"),
+            CheckError::NoOutput => crate::i18n::t(lang, "check.no_output").to_string(),
+            CheckError::Read(detail) => {
+                crate::i18n::t_fmt(lang, "check.error_read", &[("detail", detail)])
+            }
+            CheckError::Parse(detail) => {
+                crate::i18n::t_fmt(lang, "check.error_parse", &[("detail", detail)])
+            }
         }
+    }
+
+    pub fn render_zh(&self) -> String {
+        self.render(crate::i18n::Lang::Zh)
     }
 }
 
@@ -318,35 +336,80 @@ pub fn check_body_at(
         crate::schema::OutputFormat::Toml => {
             let value: toml::Value = toml::from_str(&raw)
                 .map_err(|e| CheckError::Parse(format!("{}:{e}", path.display())))?;
-            crate::io::toml_value_to_json(&value)
-                .ok_or_else(|| CheckError::Parse(format!("{} 里有无法转换的值", path.display())))?
+            toml_to_json_for_check(&value)
         }
     };
-    let serde_json::Value::Object(map) = parsed else {
+    if !parsed.is_object() {
         return Err(CheckError::Parse(format!(
             "{} 顶层必须是对象",
             path.display()
         )));
-    };
+    }
 
     let items = schema.all_items();
-    let by_key: std::collections::HashMap<&str, &crate::schema::ConfigItem> =
-        items.iter().map(|i| (i.key.as_str(), *i)).collect();
     let mut problems = Vec::new();
-    for (key, value) in &map {
-        walk_value(key, value, &by_key, &mut problems);
-    }
+    walk_value(&KeyNode::build(&items), "", &parsed, &mut problems);
     Ok(problems)
+}
+
+/// 检查用的 TOML → JSON:datetime / nan / inf 在 JSON 里没有对应形态,换成 `null`.
+///
+/// 这些值本来就写不进配置(读盘时 `toml_value_to_json` 返回 `None`,整项跳过),
+/// 报「不生效」是对的;但不能因此让整份检查变成「解析失败」,旁边的拼写错误也得报.
+fn toml_to_json_for_check(v: &toml::Value) -> serde_json::Value {
+    use toml::Value as TV;
+    match v {
+        TV::Boolean(b) => (*b).into(),
+        TV::Integer(i) => (*i).into(),
+        TV::Float(f) => serde_json::Number::from_f64(*f)
+            .map_or(serde_json::Value::Null, serde_json::Value::Number),
+        TV::String(s) => s.clone().into(),
+        TV::Datetime(_) => serde_json::Value::Null,
+        TV::Array(items) => {
+            serde_json::Value::Array(items.iter().map(toml_to_json_for_check).collect())
+        }
+        TV::Table(map) => serde_json::Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), toml_to_json_for_check(v)))
+                .collect(),
+        ),
+    }
+}
+
+/// schema 键的嵌套树.
+///
+/// `check` 必须像 `read_output` 的 `take_at_path` 那样**逐段**走配置:配置里字面写着
+/// `"ui.volume"` 与 schema 的 `ui.volume` 只是字符串相同,读盘时永远取不到 ——
+/// 按拼出来的完整路径查表会把它判成 OK.
+#[derive(Default)]
+struct KeyNode<'a> {
+    item: Option<&'a crate::schema::ConfigItem>,
+    children: std::collections::HashMap<&'a str, KeyNode<'a>>,
+}
+
+impl<'a> KeyNode<'a> {
+    fn build(items: &[&'a crate::schema::ConfigItem]) -> Self {
+        let mut root = Self::default();
+        for item in items {
+            let item: &'a crate::schema::ConfigItem = item;
+            let mut node = &mut root;
+            for seg in crate::schema::key_segments(&item.key) {
+                node = node.children.entry(seg).or_default();
+            }
+            node.item = Some(item);
+        }
+        root
+    }
 }
 
 /// 递归比对一条路径.见 [`check_body`]:整体命中字段就不再往下看子键.
 fn walk_value(
+    node: &KeyNode<'_>,
     path: &str,
     value: &serde_json::Value,
-    items: &std::collections::HashMap<&str, &crate::schema::ConfigItem>,
     problems: &mut Vec<CheckProblem>,
 ) {
-    if let Some(item) = items.get(path) {
+    if let Some(item) = node.item {
         if !crate::schema::value_matches_item_type(value, item) {
             problems.push(CheckProblem::WrongType {
                 key: path.to_string(),
@@ -355,13 +418,20 @@ fn walk_value(
         }
         return;
     }
-    match value {
-        serde_json::Value::Object(map) if !map.is_empty() => {
-            for (k, v) in map {
-                walk_value(&format!("{path}.{k}"), v, items, problems);
-            }
+    let serde_json::Value::Object(map) = value else {
+        problems.push(CheckProblem::UnknownKey(path.to_string()));
+        return;
+    };
+    for (k, v) in map {
+        let child_path = if path.is_empty() {
+            k.clone()
+        } else {
+            format!("{path}.{k}")
+        };
+        match node.children.get(k.as_str()) {
+            Some(child) => walk_value(child, &child_path, v, problems),
+            None => problems.push(CheckProblem::UnknownKey(child_path)),
         }
-        _ => problems.push(CheckProblem::UnknownKey(path.to_string())),
     }
 }
 
@@ -415,7 +485,10 @@ pub fn run_check(path: &Path, json: bool, file: Option<&Path>) -> i32 {
                     check_payload(target_path, true, &[], None)
                 ));
             } else {
-                crate::cli::write_stdout(&format!("OK  {}\n", path.display()));
+                crate::cli::write_stdout(&format!(
+                    "OK  {}\n",
+                    target_path.unwrap_or(path).display()
+                ));
             }
             0
         }

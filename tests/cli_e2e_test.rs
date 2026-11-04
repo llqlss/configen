@@ -619,3 +619,59 @@ fn dump_defaults_prints_a_clean_template() {
     assert!(stdout.contains("\"abc\""), "{stdout}");
     assert!(!stdout.contains("override"), "{stdout}");
 }
+
+/// `check` 的 OK 行必须指向**被检查的配置文件**,不是 schema —— 看日志的人靠这行
+/// 判断哪份文件验过了.
+#[test]
+fn check_ok_line_names_the_file_it_checked() {
+    let dir = tempdir().unwrap();
+    let schema = dir.path().join("s.json");
+    std::fs::write(
+        &schema,
+        r#"{"configs":[{"key":"name","label":"N","type":"string","default":"abc"}]}"#,
+    )
+    .unwrap();
+    let other = dir.path().join("deployed.toml");
+    std::fs::write(&other, "name = \"x\"\n").unwrap();
+
+    let out = configen()
+        .args(["check"])
+        .arg(&schema)
+        .arg("--file")
+        .arg(&other)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("deployed.toml"),
+        "OK 行要指向配置文件:{stdout}"
+    );
+    assert!(
+        !stdout.contains("s.json"),
+        "OK 行不能拿 schema 顶替:{stdout}"
+    );
+}
+
+/// `output.path` 是目录:不能当成「文件不存在」静默输出默认值 —— `check` 对同一份
+/// schema 会报读不出来,`dump` 也得在 stderr 说一声.
+#[test]
+fn dump_warns_when_output_path_is_a_directory() {
+    let dir = tempdir().unwrap();
+    let schema = dir.path().join("s.json");
+    std::fs::write(
+        &schema,
+        format!(
+            r#"{{"configs":[{{"key":"name","label":"N","type":"string","default":"abc"}}],
+                "output":{{"path":{}}}}}"#,
+            serde_json::to_string(dir.path().to_str().unwrap()).unwrap()
+        ),
+    )
+    .unwrap();
+
+    let out = configen().arg("dump").arg(&schema).output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("\"abc\""));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("warning:"), "目录读不出来要警告:{stderr}");
+}

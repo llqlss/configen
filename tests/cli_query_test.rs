@@ -61,8 +61,8 @@ fn keys_json_is_an_array_of_objects() {
     assert_eq!(
         rows,
         serde_json::json!([
-            {"key":"name","label":"N","type":"string","default":"abc","options":null,"description":null,"group":null,"group_label":null},
-            {"key":"age","label":"A","type":"integer","default":1,"options":null,"description":null,"group":null,"group_label":null}
+            {"key":"name","label":"N","type":"string","default":"abc","options":null,"option_values":null,"description":null,"group":null,"group_label":null},
+            {"key":"age","label":"A","type":"integer","default":1,"options":null,"option_values":null,"description":null,"group":null,"group_label":null}
         ])
     );
 }
@@ -210,6 +210,21 @@ fn keys_uses_mapped_default_for_string_enum() {
             "options":["info","warn"],"option_values":{"info":1,"warn":2}}]}"#,
     );
     assert_eq!(keys_body(&s, false), "level\tstring_enum\t1\n");
+}
+
+/// 有 `option_values` 时 `default` 是映射后的值,只给 `options`(label)不够:
+/// 脚本照 `options` 写配置,写进去的是读盘不认的 label.
+#[test]
+fn keys_json_exposes_option_value_mapping() {
+    let s = schema(
+        r#"{"configs":[{"key":"level","label":"L","type":"string_enum","default":"info",
+            "options":["info","warn"],"option_values":{"info":1,"warn":2}}]}"#,
+    );
+    let rows: serde_json::Value = serde_json::from_str(&keys_body(&s, true)).unwrap();
+    assert_eq!(
+        rows[0]["option_values"],
+        serde_json::json!({"info": 1, "warn": 2})
+    );
 }
 
 /// `dump` 的 TOML 分支也要能走通(此前只测了 JSON).
@@ -473,4 +488,91 @@ fn dump_defaults_ignores_the_output_file() {
     let s = schema(&raw);
     assert!(dump_body(&s, None).unwrap().contains("\"override\""));
     assert!(dump_defaults_body(&s, None).unwrap().contains("\"abc\""));
+}
+
+/// 字面点号键:JSON 里写 `"ui.volume": 80` 看起来和 schema key 一模一样,但读盘走的是
+/// 嵌套 `ui → volume`,这一行永远不会生效 —— check 不能靠拼出来的字符串放行.
+#[test]
+fn check_reports_literal_dotted_key_as_unknown() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("out.json"), r#"{"ui.volume":80}"#).unwrap();
+    let s = schema_pointing_at(
+        dir.path(),
+        "out.json",
+        r#"{"key":"ui.volume","label":"V","type":"integer","default":70}"#,
+        "json",
+    );
+    assert_eq!(
+        check_body(&s).unwrap(),
+        vec![CheckProblem::UnknownKey("ui.volume".to_string())]
+    );
+
+    // 中间层同理:`a.b` 这个字面键下面挂 `c`,也取不到 schema 的 `a → b → c`.
+    std::fs::write(dir.path().join("out.json"), r#"{"a.b":{"c":9}}"#).unwrap();
+    let s = schema_pointing_at(
+        dir.path(),
+        "out.json",
+        r#"{"key":"a.b.c","label":"C","type":"integer","default":1}"#,
+        "json",
+    );
+    assert_eq!(
+        check_body(&s).unwrap(),
+        vec![CheckProblem::UnknownKey("a.b".to_string())]
+    );
+}
+
+/// TOML 里的 datetime / nan 转不成 JSON,但那是**这一行**不生效,不是整份检查失败:
+/// 旁边的拼写错误照样要报出来.
+#[test]
+fn check_toml_datetime_does_not_abort_the_whole_check() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("out.toml"),
+        "created = 2024-01-01\nprot = 1\n",
+    )
+    .unwrap();
+    let s = schema_pointing_at(
+        dir.path(),
+        "out.toml",
+        r#"{"key":"created","label":"C","type":"string","default":""},
+           {"key":"port","label":"P","type":"integer","default":1}"#,
+        "toml",
+    );
+    let problems = check_body(&s).unwrap();
+    assert!(
+        problems.contains(&CheckProblem::WrongType {
+            key: "created".to_string(),
+            expected: "string"
+        }),
+        "datetime 写进 string 字段要报不生效:{problems:?}"
+    );
+    assert!(
+        problems.contains(&CheckProblem::UnknownKey("prot".to_string())),
+        "整份检查不能因为 datetime 就退出:{problems:?}"
+    );
+}
+
+/// 扩展名大小写:lint 与 parse 必须按同一个格式判定,否则一个放行、一个回退内置
+/// 默认 schema,命令会拿示例字段冒充用户的 schema.
+#[test]
+fn run_uses_the_same_format_for_lint_and_parse() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // 内容是 JSON、扩展名是 `.Toml`:两端都按 TOML 看 → 报错,不能静默输出默认 schema.
+    let json_in_toml = dir.path().join("s.Toml");
+    std::fs::write(
+        &json_in_toml,
+        r#"{"configs":[{"key":"a","label":"A","type":"boolean","default":true}]}"#,
+    )
+    .unwrap();
+    assert_eq!(run_keys(&json_in_toml, false), 2);
+
+    // 反过来:合法 TOML + 大写扩展名要能正常读.
+    let toml_upper = dir.path().join("t.TOML");
+    std::fs::write(
+        &toml_upper,
+        "[[configs]]\nkey = \"a\"\nlabel = \"A\"\ntype = \"boolean\"\ndefault = true\n",
+    )
+    .unwrap();
+    assert_eq!(run_keys(&toml_upper, false), 0);
 }
