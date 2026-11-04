@@ -468,3 +468,4 @@
 "check.count_unit" = "entry(s) would be ignored"
 "check.unknown" = "`{key}` is not in the schema"
 "check.wrong_type" = "`{key}` does not match type {type}"
+"check.value_rejected" = "`{key}` is not an allowed {type} value"

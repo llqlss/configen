@@ -288,6 +288,11 @@ pub enum CheckProblem {
         /// 字段类型的名字(`string_enum` 这类 schema 词汇,不翻译).
         expected: &'static str,
     },
+    /// 形状对了,但取值不被该字段接受(枚举候选之外 / 颜色解析不了).
+    ///
+    /// 与 [`Self::WrongType`] 分开报:写了个不在候选里的枚举值时,告诉用户
+    /// 「对不上字段类型 string_enum」会把他引去查类型,而他要改的是取值.
+    ValueRejected { key: String, expected: &'static str },
 }
 
 impl CheckProblem {
@@ -297,6 +302,9 @@ impl CheckProblem {
             CheckProblem::UnknownKey(key) => format!("「{key}」不在 schema 里,这行不会生效"),
             CheckProblem::WrongType { key, expected } => {
                 format!("「{key}」的值对不上字段类型 {expected},读盘时会被忽略")
+            }
+            CheckProblem::ValueRejected { key, expected } => {
+                format!("「{key}」的值不在 {expected} 允许的取值里,读盘时会被忽略")
             }
         }
     }
@@ -425,6 +433,21 @@ impl<'a> KeyNode<'a> {
     }
 }
 
+/// 值的 JSON 形状与该字段类型相符,只是取值不被接受.
+///
+/// 只覆盖「形状对、取值错」的三种:`string_enum` / `multi_enum` 的候选表,以及
+/// `color` 的色值解析.其余类型对不上就是类型问题.
+fn value_shape_matches(value: &serde_json::Value, ty: crate::schema::ConfigType) -> bool {
+    use crate::schema::ConfigType as T;
+    match ty {
+        T::StringEnum | T::Color => value.is_string(),
+        T::MultiEnum => value
+            .as_array()
+            .is_some_and(|items| items.iter().all(|v| v.is_string())),
+        _ => false,
+    }
+}
+
 /// 递归比对一条路径.见 [`check_body`]:整体命中字段就不再往下看子键.
 fn walk_value(
     node: &KeyNode<'_>,
@@ -434,9 +457,17 @@ fn walk_value(
 ) {
     if let Some(item) = node.item {
         if !crate::schema::value_matches_item_type(value, item) {
-            problems.push(CheckProblem::WrongType {
-                key: path.to_string(),
-                expected: crate::cli::type_name(item.r#type),
+            let expected = crate::cli::type_name(item.r#type);
+            problems.push(if value_shape_matches(value, item.r#type) {
+                CheckProblem::ValueRejected {
+                    key: path.to_string(),
+                    expected,
+                }
+            } else {
+                CheckProblem::WrongType {
+                    key: path.to_string(),
+                    expected,
+                }
             });
         }
         return;

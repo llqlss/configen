@@ -1892,6 +1892,14 @@ pub fn render_config_check_window(app: &mut ConfigApp, ctx: &egui::Context) {
                                             &[("key", key.as_str()), ("type", expected)],
                                         )
                                     }
+                                    crate::cli_query::CheckProblem::ValueRejected {
+                                        key,
+                                        expected,
+                                    } => t_fmt(
+                                        lang,
+                                        "check.value_rejected",
+                                        &[("key", key.as_str()), ("type", expected)],
+                                    ),
                                 };
                                 ui.label(text);
                             }

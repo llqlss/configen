@@ -459,3 +459,4 @@
 "check.count_unit" = "项不会生效"
 "check.unknown" = "「{key}」不在 schema 里"
 "check.wrong_type" = "「{key}」的值对不上 {type}"
+"check.value_rejected" = "「{key}」的值不在 {type} 允许的取值里"
