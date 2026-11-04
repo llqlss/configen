@@ -327,7 +327,7 @@ impl ConfigApp {
         app.startup_timings = *timings;
         app
     }
-    /// 测试 / 集成测试用构造函数:不启动 CJK 字体后台线程,默认 inline legacy 模式 + 空 manifest.
+    /// 测试 / 集成测试用构造函数:不启动用户字体后台线程,默认 inline legacy 模式 + 空 manifest.
     /// 集成测试在 `tests/` 下作为独立 crate 编译,无法使用
     /// `#[cfg(test)]` 标注的方法,所以这里用 `#[doc(hidden)]` 暴露.
     #[doc(hidden)]

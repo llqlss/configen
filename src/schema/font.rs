@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 // =============================================================================
 // FontConfig: 全局字体配置(用户可在 schema / manifest 顶层声明).
 // -----------------------------------------------------------------------------
-// 字段都可选,所有字段缺失时等价于未配置字体,系统走 CJK 自动 fallback.
+// 字段都可选,所有字段缺失时等价于未配置字体,保留 egui 内置字体(缺字形由系统字体兜底).
 // 与 [`ConfigItem`] 上的 `size` / `color` 不同:本配置是「全局默认」,字段级
 // 覆盖仍然生效;与 [`Manifest::theme`] / [`Manifest::title`] 一样属于
 // 工作区级覆盖,manifest 优先于 schema.
@@ -69,7 +69,7 @@ pub struct FontConfig {
 
 impl FontConfig {
     /// 是否所有字段都是 `None`/`0`/空,即视为「未配置字体」.
-    /// 用于运行时判定是否需要走 CJK fallback.
+    /// 用于运行时判定是否需要加载用户字体.
     /// `family` 字段按 `family_list()` 判断 — 即 trim 后非空段才算配置.
     /// `face` 字段按 trim 后非空字符串判断.
     pub fn is_empty(&self) -> bool {

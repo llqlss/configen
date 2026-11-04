@@ -2738,10 +2738,10 @@ fn render_date(
                     Value::String(crate::schema::format_date(date)),
                 );
             }
-            // 可点提示.`DatePickerButton` 的日历 emoji 用不了 —— 实测 `📆` 在
-            // configen 的字体链里没有字形(内置字体与系统 CJK 都没有),开了会画成
-            // 豆腐块,所以那边留着 `show_icon(false)`.但去掉之后按钮只剩一行浅灰底
-            // 日期,与只读文本几乎无异.`▼` 实测有字形,且与 combo / string_enum 的
+            // 可点提示.`DatePickerButton` 自带的日历图标是 emoji:`📆` 在 0.37 之前的
+            // 字体链里没有字形(画成豆腐块),所以那边一直 `show_icon(false)`.
+            // 0.37 起系统字体能兜底出字形(实测 `📆` 已通过 `has_glyphs`),但换回
+            // 彩色 emoji 属于观感改动,没做;现在用右侧 `▼`,与 combo / string_enum 的
             // 「可展开」语义一致.
             let marker_size = ui
                 .style()
