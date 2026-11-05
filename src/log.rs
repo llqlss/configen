@@ -344,22 +344,10 @@ pub fn resolve_post_save_from_env(manifest: Option<&PostSaveLogConfig>) -> PostS
 /// 时间戳超出 `time` 的表示范围时返回空串,调用方照常写这一行(宁可少个前缀,
 /// 也不能因为时间戳异常把整条日志吞掉)。
 pub fn format_local_time(t: std::time::SystemTime) -> String {
-    use std::fmt::Write;
-    let Some(dt) = local_datetime(t) else {
+    let Some(zoned) = local_zoned(t) else {
         return String::new();
     };
-    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
-    let fmt = time::macros::format_description!(
-        "[year]-[month]-[day] [hour]:[minute]:[second].[subsecond digits:3]\
-         [offset_hour sign:mandatory]:[offset_minute]"
-    );
-    let mut s = String::with_capacity(29);
-    let _ = write!(
-        s,
-        "{}",
-        dt.to_offset(offset).format(&fmt).unwrap_or_default()
-    );
-    s
+    zoned.strftime("%Y-%m-%d %H:%M:%S%.3f%:z").to_string()
 }
 
 /// 文件名用的紧凑时间戳 `YYYY-MM-DD_HHMMSS`(本地时区,16 字符)。
@@ -371,20 +359,23 @@ pub fn format_local_time(t: std::time::SystemTime) -> String {
 /// 分隔符换成 `_`:文件名里有空格就要处处加引号,`:` 在部分工具链上是路径分隔符.
 /// 拿不到时间(早于 1970 / 超出 `time` 表示范围)时返回空串,由调用方退回 unix 秒命名.
 pub fn format_local_stamp(t: std::time::SystemTime) -> String {
-    let Some(dt) = local_datetime(t) else {
+    let Some(zoned) = local_zoned(t) else {
         return String::new();
     };
-    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
-    let fmt = time::macros::format_description!("[year]-[month]-[day]_[hour][minute][second]");
-    dt.to_offset(offset).format(&fmt).unwrap_or_default()
+    zoned.strftime("%Y-%m-%d_%H%M%S").to_string()
 }
 
-/// `SystemTime` → 本地时区视角的 `OffsetDateTime`(还带着 UTC 偏移,由调用方
-/// `to_offset` 换过去)。早于 1970 或超出 `time` 表示范围时 `None`。
-fn local_datetime(t: std::time::SystemTime) -> Option<time::OffsetDateTime> {
+/// `SystemTime` → 本地时区的 [`jiff::Zoned`].早于 1970 或超出 jiff 表示范围时 `None`.
+///
+/// 时区用 [`std::sync::OnceLock`] 缓存:每行日志 / 每帧状态栏都取一次
+/// `TimeZone::system()` 会重复读 TZ(Unix 上是 fopen `/etc/localtime`).
+/// TZ 在进程启动后不会改变,缓存安全.
+pub(crate) fn local_zoned(t: std::time::SystemTime) -> Option<jiff::Zoned> {
+    static ZONE: std::sync::OnceLock<jiff::tz::TimeZone> = std::sync::OnceLock::new();
     let d = t.duration_since(std::time::UNIX_EPOCH).ok()?;
     let nanos = i128::from(d.as_secs()) * 1_000_000_000 + i128::from(d.subsec_nanos());
-    time::OffsetDateTime::from_unix_timestamp_nanos(nanos).ok()
+    let ts = jiff::Timestamp::from_nanosecond(nanos).ok()?;
+    Some(ts.to_zoned(ZONE.get_or_init(jiff::tz::TimeZone::system).clone()))
 }
 
 /// 日志行的方括号标签 = 当前线程名,主线程显示 `"configen"`。

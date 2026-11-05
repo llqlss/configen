@@ -478,26 +478,15 @@ pub enum ToastKind {
 }
 
 /// 把 SystemTime 格式化为 "YYYY-MM-DD HH:MM:SS"(本地时区).
-/// 失败回退 "?" 字符串.状态栏专用,体积小.
+/// 失败回退 "?" 字符串.状态栏专用.
 ///
-/// 本地时区偏移通过 [`std::sync::OnceLock`] 缓存,避免每帧调
-/// `current_local_offset()`(macOS/Linux 上是 fopen /etc/localtime 的 syscall).
-/// TZ 在 app 启动后不会改变,缓存安全.
+/// 时区与转换复用 [`crate::log::local_zoned`] 的缓存,别在这里另取一次系统时区.
 fn format_save_time(t: SystemTime) -> String {
-    use time::OffsetDateTime;
-    use time::macros::format_description;
-    let dur = t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-    let Ok(dt) = OffsetDateTime::from_unix_timestamp(dur.as_secs() as i64) else {
+    let Some(zoned) = crate::log::local_zoned(t) else {
         return "?".into();
     };
-    let offset = *LOCAL_OFFSET
-        .get_or_init(|| time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC));
-    let local = dt.to_offset(offset);
-    let fmt = format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
-    local.format(&fmt).unwrap_or_else(|_| "?".into())
+    zoned.strftime("%Y-%m-%d %H:%M:%S").to_string()
 }
-
-static LOCAL_OFFSET: std::sync::OnceLock<time::UtcOffset> = std::sync::OnceLock::new();
 
 /// legacy_id:SchemaSession 唯一标识.manifest 模式下未启用.
 pub const LEGACY_SCHEMA_ID: &str = "legacy";
@@ -740,6 +729,17 @@ mod tests {
     use crate::app::test_frame::RunUiHeadless;
     use crate::schema::{MotionConfig, parse_schema};
     use crate::state::AppState;
+
+    /// 状态栏保存时间只用到秒;形状固定成 `YYYY-MM-DD HH:MM:SS`(19 字符).
+    #[test]
+    fn format_save_time_has_expected_shape() {
+        let s = format_save_time(std::time::SystemTime::now());
+        assert_eq!(s.len(), 19, "YYYY-MM-DD HH:MM:SS 应为 19 字符:{s}");
+        let b = s.as_bytes();
+        for (i, c) in [(4, b'-'), (7, b'-'), (10, b' '), (13, b':'), (16, b':')] {
+            assert_eq!(b[i], c, "位置 {i} 应是 {}:{s}", c as char);
+        }
+    }
 
     /// 只有一个 boolean 字段的 schema —— 本模块的测试只看 `motion`,不看渲染.
     fn schema_with_transition(transition_ms: Option<u32>) -> crate::schema::ConfigSchema {
