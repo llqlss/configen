@@ -147,7 +147,10 @@ fn two_path_lists_do_not_write_the_same_keystroke_twice() {
     focus_first_input(&mut harness);
 
     // 在第一个列表第 0 行追加一个字符.
-    harness.input_mut().events.push(egui::Event::Text("x".into()));
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::Text("x".into()));
     harness.run();
 
     let session = harness.state().sessions.values().next().expect("session");

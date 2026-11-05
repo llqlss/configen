@@ -2645,10 +2645,8 @@ fn render_string_list(
                                 // string_list 字段的第 i 行拿到同一个 TextEdit id
                                 // (egui 的两个同 id TextEdit 都认为有焦点,一次按键
                                 // 同时写进两个字段).
-                                let id = ui.make_persistent_id((
-                                    "path_completion",
-                                    item.key.as_str(),
-                                ));
+                                let id =
+                                    ui.make_persistent_id(("path_completion", item.key.as_str()));
                                 path_completion_text_edit(ui, apply_monospace(te, item), id, kind)
                             } else {
                                 ui.add(apply_monospace(te, item))
