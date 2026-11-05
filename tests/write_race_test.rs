@@ -113,28 +113,33 @@ fn edit_made_while_a_write_is_in_flight_stays_unsaved() {
 /// 旧实现里后台线程的 `rename` 晚到就把新值盖掉 —— 用户刚点过保存,退出后盘上是旧内容.
 #[test]
 fn a_synchronous_write_is_not_overwritten_by_an_older_background_write() {
+    use std::sync::atomic::Ordering;
+
     let dir = tempfile::tempdir().unwrap();
     let (schema_path, out) = write_schema(dir.path());
     let (mut app, id) = app_for(&schema_path, &out);
 
-    // 单次就可能撞上;跑若干轮把"偶尔撞上"变成稳定复现.
-    for i in 0..20 {
-        let old = format!("old{i}");
-        let new = format!("new{i}");
-        edit(&mut app, &id, &old);
-        spawn_background_write(&mut app, &id);
-        // 用户紧接着按了保存 —— 同步写新值.
-        edit(&mut app, &id, &new);
-        {
-            let s = app.sessions.get_mut(&id).unwrap();
-            s.do_write(Lang::Zh);
-            let _ = s.poll_write_results();
-        }
-        let body = std::fs::read_to_string(&out).unwrap();
-        assert!(
-            !body.contains(&old),
-            "第 {i} 轮:同步写之后磁盘不该再出现旧值 {old},实际: {body}"
-        );
-        assert!(body.contains(&new), "第 {i} 轮:磁盘应留下新值 {new}");
+    // 让后台写盘停在飞行中:同步写若不先等它落地,500ms 后旧值一定盖掉新值.
+    // 之前跑 20 轮靠调度概率,删掉 settle_in_flight_write 也可能全绿.
+    configen::io::WRITE_JOB_DELAY_MS.store(500, Ordering::Relaxed);
+
+    edit(&mut app, &id, "old");
+    spawn_background_write(&mut app, &id);
+    // 用户紧接着按了保存 —— 同步写新值.
+    edit(&mut app, &id, "new");
+    {
+        let s = app.sessions.get_mut(&id).unwrap();
+        s.do_write(Lang::Zh);
+        let _ = s.poll_write_results();
     }
+    // 等后台线程的 500ms 延迟走完,让它的 rename 有机会落到磁盘上.
+    std::thread::sleep(Duration::from_millis(800));
+    let body = std::fs::read_to_string(&out).unwrap();
+    configen::io::WRITE_JOB_DELAY_MS.store(0, Ordering::Relaxed);
+
+    assert!(
+        !body.contains("old"),
+        "同步写之后磁盘不该再出现旧值,实际: {body}"
+    );
+    assert!(body.contains("new"), "磁盘应留下新值,实际: {body}");
 }

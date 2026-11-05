@@ -1502,6 +1502,13 @@ pub struct WriteJob {
 /// 状态对每个被写盘字段是一次 `serde_json::Value::clone`,O(总字节数).
 /// 对典型 schema(< 100 字段)< 1ms;超大 schema 仍是同步 fs::write 的代替品,显著更好.
 /// `tx` 关闭(UI 端 rx drop)时静默忽略,后台线程仍跑完,只丢结果.
+/// 测试专用:后台写盘线程在真正写文件前额外等待的毫秒数.
+///
+/// 生产恒为 0.集成测试用它把"后台写盘在飞"变成确定时序 —— 否则只能靠
+/// 反复跑碰调度概率,删掉 `settle_in_flight_write` 也可能照样全绿.
+#[doc(hidden)]
+pub static WRITE_JOB_DELAY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 pub fn spawn_write_job(job: WriteJob, tx: mpsc::Sender<WriteResult>) {
     let WriteJob {
         path,
@@ -1516,6 +1523,10 @@ pub fn spawn_write_job(job: WriteJob, tx: mpsc::Sender<WriteResult>) {
     thread::Builder::new()
         .name("configen-writer".to_string())
         .spawn(move || {
+            let delay = WRITE_JOB_DELAY_MS.load(std::sync::atomic::Ordering::Relaxed);
+            if delay > 0 {
+                thread::sleep(Duration::from_millis(delay));
+            }
             // 兜底 catch_unwind:
             // 之前后台线程内任何 panic(OOM / 极端序列化失败 / 栈溢出等)都会让 tx 在 drop
             // 后变成 Disconnected,UI 端 `poll_write_results` 把 Disconnected 当写盘失败但
