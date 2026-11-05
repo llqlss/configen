@@ -356,7 +356,8 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
 ## 多 Schema 管理(manifest 模式)
 
 一个实例里管多份配置:写一份 `manifest.json` 注册所有 schema,左侧栏点选切换,各 session
-的 output / 撤销栈 / 后台任务完全隔离.
+的 output / 撤销栈 / 后台任务完全隔离.手动保存模式下,还有未应用修改的 tab 会带一个
+黄色圆点 —— 不必切过去就知道哪份配置没落盘.
 
 ```json
 {

@@ -17,6 +17,10 @@ use indexmap::{IndexMap, IndexSet};
 /// 顶层 toast 屏幕停留时长(常驻错误 toast 由 `persistent=true` 单独标记,不受此限制).
 pub const TOAST_DURATION: Duration = Duration::from_secs(3);
 
+/// 「有东西没落盘」的统一黄色:状态栏的「● 未保存 / ● 未设置 output」与 tab 上的
+/// 未应用圆点同色,用户不必分别学两套颜色.
+pub(crate) const UNSAVED_COLOR: egui::Color32 = egui::Color32::from_rgb(220, 170, 50);
+
 /// H-W-9 修复:`process_watcher_event` 中"自写识别"两个分支的最长保护窗口.
 /// 之前 `write_in_progress=true` 期间任何 OutputChanged 事件都被无条件跳过 ——
 /// 如果磁盘慢/文件大让 spawn_write 持续超过 30 秒,期间用户在外部编辑器里改 output

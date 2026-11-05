@@ -178,6 +178,7 @@
 
 # ── tab 栏 ──
 "tab.close_hint" = "关闭 {name}"
+"tab.unsaved_hint" = "有未应用的修改(点 Apply 写盘)"
 
 # ── 错误历史 / post_save 通知 ──
 "errors.title" = "错误历史(共 {n} 条)"

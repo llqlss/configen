@@ -2,8 +2,8 @@
 
 use eframe::egui;
 
-use super::ConfigApp;
-use crate::i18n::t_fmt;
+use super::{ConfigApp, UNSAVED_COLOR};
+use crate::i18n::{t, t_fmt};
 
 /// 渲染顶部 tab 条.
 pub fn render_tab_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
@@ -33,6 +33,17 @@ fn render_tab(app: &mut ConfigApp, ui: &mut egui::Ui, id: &str) {
     };
     let active = app.active.as_deref() == Some(id);
     let close_hint = t_fmt(app.lang, "tab.close_hint", &[("name", &entry.name)]);
+
+    // 未应用的修改用状态栏同款黄色圆点标出来:多 tab + 手动保存时,
+    // 不切过去也要知道哪个 tab 还有东西没落盘.
+    if app
+        .sessions
+        .get(id)
+        .is_some_and(|s| s.has_unapplied_edits())
+    {
+        ui.label(egui::RichText::new("●").color(UNSAVED_COLOR).small())
+            .on_hover_text(t(app.lang, "tab.unsaved_hint"));
+    }
 
     let resp = ui.selectable_label(active, &entry.name);
     if resp.clicked() {
@@ -95,6 +106,81 @@ mod tests {
         assert!(
             labels.contains(&"关闭 Alpha"),
             "关闭按钮的可访问名里应带上 tab 名:{labels:?}"
+        );
+    }
+
+    /// 多 tab + 手动保存模式:哪个 tab 有未应用的修改,不切过去也要看得出来.
+    fn app_with_alpha(force_manual: bool, manual_pending: bool) -> ConfigApp {
+        let mut app = ConfigApp::new_for_test();
+        app.legacy_mode = false;
+        app.manifest.schemas = vec![crate::schema::ManifestEntry {
+            id: "alpha".into(),
+            name: "Alpha".into(),
+            path: std::path::PathBuf::from("/tmp/configen-missing-schema.json"),
+        }];
+        app.open_tabs.clear();
+        app.open_tabs.insert("alpha".into());
+        app.active = Some("alpha".into());
+        let schema = crate::schema::default_schema();
+        let state = crate::state::AppState::from_schema(&schema);
+        let mut session = crate::app::SchemaSession::new_with_state(
+            schema,
+            crate::io::SchemaSource::Builtin,
+            None,
+            state,
+        );
+        session.force_manual = force_manual;
+        session.manual_pending = manual_pending;
+        app.sessions.insert("alpha".into(), session);
+        app
+    }
+
+    fn tab_texts(app: &mut ConfigApp) -> Vec<String> {
+        let ctx = egui::Context::default();
+        let out = ctx.run_ui_headless(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(800.0, 600.0),
+                )),
+                ..Default::default()
+            },
+            |ui| render_tab_bar(app, ui),
+        );
+        crate::app::test_support::rendered_texts(&out.shapes)
+    }
+
+    #[test]
+    fn a_tab_with_unapplied_edits_shows_a_dot() {
+        let mut app = app_with_alpha(true, true);
+        let texts = tab_texts(&mut app);
+        assert!(
+            texts.iter().any(|t| t == "●"),
+            "有未应用修改的 tab 应带一个圆点:{texts:?}"
+        );
+    }
+
+    /// 没有待应用的修改就不该有圆点 —— 否则它只是每个 tab 上的一个装饰,
+    /// 用户再也不会看第二眼.
+    #[test]
+    fn a_tab_with_nothing_pending_has_no_dot() {
+        let mut app = app_with_alpha(true, false);
+        let texts = tab_texts(&mut app);
+        assert!(
+            !texts.iter().any(|t| t == "●"),
+            "没有待应用修改的 tab 不该带圆点:{texts:?}"
+        );
+    }
+
+    /// auto 模式的 `dirty` 只是 debounce 窗口(≈150ms),标成圆点会变成打字时闪烁.
+    #[test]
+    fn auto_mode_dirty_is_not_marked() {
+        let mut app = app_with_alpha(false, false);
+        app.sessions.get_mut("alpha").unwrap().dirty = true;
+        let texts = tab_texts(&mut app);
+        assert!(
+            !texts.iter().any(|t| t == "●"),
+            "auto 模式的 debounce 不该让 tab 闪一个小圆点:{texts:?}"
         );
     }
 }
