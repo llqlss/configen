@@ -449,11 +449,12 @@ impl<'de> serde::Deserialize<'de> for AccentPosition {
             }
             fn visit_str<E: de::Error>(self, s: &str) -> Result<Self::Value, E> {
                 match s.trim().to_ascii_lowercase().as_str() {
-                    "left" => Ok(AccentPosition::Left),
                     "right" => Ok(AccentPosition::Right),
                     "top" => Ok(AccentPosition::Top),
                     "bottom" => Ok(AccentPosition::Bottom),
-                    other => Err(E::custom(format!("unknown accent_position value: {other}"))),
+                    // 文档承诺「缺省 / 非法值 → Left」:纯样式字段写错不该让
+                    // 整份 schema 解析失败、界面回退内置示例.
+                    _ => Ok(AccentPosition::Left),
                 }
             }
         }

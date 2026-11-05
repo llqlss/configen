@@ -856,6 +856,48 @@ fn empty_schema_is_legal() {
     assert!(s.output.is_none());
 }
 
+/// 一个纯样式枚举写错,不该让整份 schema 回退内置示例.
+///
+/// `accent_position` 的字段文档与枚举文档都写「非法值 → Left」,但自定义
+/// Deserialize 返回 Err → `parse_schema` 整体失败,用户看到的是示例表单.
+#[test]
+fn an_unknown_accent_position_does_not_sink_the_whole_schema() {
+    let raw = r#"{"configs":[
+        {"key":"a","label":"A","type":"boolean","default":true,"accent_position":"top_right"},
+        {"key":"b","label":"B","type":"boolean","default":false}
+    ]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(
+        s.configs.len(),
+        2,
+        "样式字段写错不该让整份 schema 回退内置示例"
+    );
+    assert_eq!(s.configs[0].accent_position_kind(), AccentPosition::Left);
+}
+
+/// `divider = false` 是文档写明的合法写法(不画线),不能被当成解析错误.
+#[test]
+fn divider_false_means_no_divider() {
+    let item: ConfigItem = serde_json::from_str(
+        r#"{"key":"k","label":"K","type":"boolean","default":false,"divider":false}"#,
+    )
+    .expect("false 应当可解析");
+    assert_eq!(item.divider_kind(), None);
+
+    let item: ConfigItem = serde_json::from_str(
+        r#"{"key":"k","label":"K","type":"boolean","default":false,"divider":"below"}"#,
+    )
+    .unwrap();
+    assert_eq!(item.divider_kind(), Some(DividerKind::Below));
+
+    // 拼错的字符串同样按"不画线"处理,而不是整份 schema 解析失败.
+    let item: ConfigItem = serde_json::from_str(
+        r#"{"key":"k","label":"K","type":"boolean","default":false,"divider":"beloww"}"#,
+    )
+    .expect("未知字符串不该让解析失败");
+    assert_eq!(item.divider_kind(), None);
+}
+
 #[test]
 fn duplicate_full_path_fails_whole_schema_load() {
     // 同一完整路径重复时,parse_schema_with_warnings 视为整个 schema 结构非法,

@@ -341,7 +341,7 @@ pub struct ConfigItem {
     /// - `"above"` → 在该字段上方画分隔线(等价 true,语义明确)
     /// - `"below"` → 在该字段下方画分隔线(下一个字段渲染后画一条线)
     ///   分隔线颜色 / 宽度可在 `ItemResolvedStyle::divider_color` / `divider_width` 上覆盖,但目前走主题默认,只在用户希望"清晰分组"时用.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "format::deserialize_divider")]
     pub divider: Option<DividerKind>,
     #[serde(default)]
     pub min: Option<f64>,
@@ -3006,10 +3006,11 @@ mod style_extension_tests {
     }
 
     #[test]
-    fn accent_position_unknown_string_fails_serde() {
+    fn accent_position_unknown_string_falls_back_to_left() {
         let json = r#"{"key":"k","label":"K","type":"boolean","default":false,"accent_position":"diagonal"}"#;
-        let res: Result<ConfigItem, _> = serde_json::from_str(json);
-        assert!(res.is_err(), "非法 accent_position 必须触发 serde 错误");
+        let item: ConfigItem = serde_json::from_str(json)
+            .expect("纯样式字段的非法值不该让整项(乃至整份 schema)解析失败");
+        assert_eq!(item.accent_position_kind(), AccentPosition::Left);
     }
 
     #[test]
