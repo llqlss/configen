@@ -33,6 +33,11 @@ pub enum ValidationError {
         options: Vec<String>,
         keys: Vec<String>,
     },
+    OptionValuesDuplicateValue {
+        value: String,
+        first: String,
+        second: String,
+    },
     InvalidTextWidth {
         value: f32,
     },
@@ -84,6 +89,15 @@ impl ValidationError {
                     ("options", &format!("{options:?}")),
                     ("keys", &format!("{keys:?}")),
                 ],
+            ),
+            Self::OptionValuesDuplicateValue {
+                value,
+                first,
+                second,
+            } => t_fmt(
+                lang,
+                "validate.err.option_values_duplicate_value",
+                &[("value", value), ("first", first), ("second", second)],
             ),
             Self::InvalidTextWidth { value } => t_fmt(
                 lang,
@@ -415,6 +429,18 @@ fn validate_string_enum(item: &ConfigItem) -> Result<(), ValidationError> {
                 options: opts.to_vec(),
                 keys: map.keys().cloned().collect(),
             });
+        }
+        // 两个 label 映射到同一个落盘值时,`resolve_label_for_value` 反查只能取第一个,
+        // 界面会把用户选中的另一个 label 悄悄换掉.
+        let mut seen: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
+        for (label, value) in map {
+            if let Some(first) = seen.insert(value.to_string(), label.as_str()) {
+                return Err(ValidationError::OptionValuesDuplicateValue {
+                    value: value.to_string(),
+                    first: first.to_string(),
+                    second: label.clone(),
+                });
+            }
         }
     }
     if !opts

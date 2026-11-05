@@ -334,6 +334,21 @@ fn invalid_window_falls_back() {
 }
 
 #[test]
+fn option_values_mapping_to_the_same_value_is_rejected() {
+    use configen::schema::{ConfigItem, ConfigType, validate_item};
+    use std::collections::BTreeMap;
+
+    let mut map = BTreeMap::new();
+    map.insert("甲".to_string(), serde_json::json!(1));
+    map.insert("乙".to_string(), serde_json::json!(1));
+    let item = ConfigItem::new("k", "K", ConfigType::StringEnum, serde_json::json!("甲"))
+        .with_options(vec!["甲".into(), "乙".into()])
+        .with_option_values(map);
+    let err = validate_item(&item).expect_err("重复映射必须被拒绝");
+    assert!(err.to_string().contains("歧义"), "{err}");
+}
+
+#[test]
 fn schema_with_top_level_version_is_not_mistaken_for_manifest() {
     use configen::io::ConfigenFormat;
     use configen::schema::looks_like_manifest;

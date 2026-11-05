@@ -1125,11 +1125,29 @@ pub fn lint_schema(raw: &str, path: &Path, lang: Lang) -> LintReport {
     // 分组**自己**的字段(只有 `preset` / `width` 两个共享样式字段)在这条循环外,
     // 因为 `all_items_with_scope` 迭代的是配置项 —— 见下面的 `group_style_warnings`.
     let preset_names: Vec<&str> = PresetKind::ALL.iter().map(|k| k.as_str()).collect();
+    // TOML 没有 null:option_values 里映射成 null 的值一旦被选中,写盘必然失败
+    // (`json_to_toml_item` 的 UnsupportedType::Null).validate 要在这里提前报.
+    let toml_output = schema.output.as_ref().map(|o| o.format) == Some(OutputFormat::Toml);
     for (item, group) in all_items_with_scope(&schema) {
         if let Err(e) = validate_item(item) {
             report
                 .errors
                 .push(scoped_label(lang, group, &item.key, &e.to_string()));
+        }
+        if toml_output
+            && let Some(map) = &item.option_values
+            && let Some(label) = map.iter().find(|(_, v)| v.is_null()).map(|(k, _)| k)
+        {
+            report.errors.push(scoped_label(
+                lang,
+                group,
+                &item.key,
+                &t_fmt(
+                    lang,
+                    "lint.option_values.null_toml",
+                    &[("label", label.as_str())],
+                ),
+            ));
         }
         if let Some(w) = clamped_default_warning(lang, item, group) {
             report.warnings.push(w);

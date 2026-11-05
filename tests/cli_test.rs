@@ -453,6 +453,45 @@ fn validate_rejects_gui_only_flags() {
     assert!(parse_args(&args(&["validate", "s.json", "--output", "o"])).is_err());
 }
 
+/// TOML 没有 null:option_values 映射成 null 时 validate 必须报错,
+/// 而不是让它每次保存都失败在 `UnsupportedType::Null`.
+#[test]
+fn lint_rejects_null_option_values_when_output_is_toml() {
+    let r = lint(
+        r#"{
+          "output": {"path": "x.toml", "format": "toml"},
+          "configs": [{
+            "key": "m", "label": "M", "type": "string_enum", "default": "a",
+            "options": ["a", "b"], "option_values": {"a": null, "b": 1}
+          }]
+        }"#,
+    );
+    assert!(
+        r.errors.iter().any(|e| e.contains("null")),
+        "TOML 输出 + null 映射应报错:{:?}",
+        r.errors
+    );
+}
+
+/// 同样的 null 映射在 JSON 输出下是合法的.
+#[test]
+fn lint_allows_null_option_values_when_output_is_json() {
+    let r = lint(
+        r#"{
+          "output": {"path": "x.json", "format": "json"},
+          "configs": [{
+            "key": "m", "label": "M", "type": "string_enum", "default": "a",
+            "options": ["a", "b"], "option_values": {"a": null, "b": 1}
+          }]
+        }"#,
+    );
+    assert!(
+        r.errors.iter().all(|e| !e.contains("null")),
+        "JSON 输出允许 null 映射:{:?}",
+        r.errors
+    );
+}
+
 // ---------------------------------------------------------------------------
 // lint_schema
 // ---------------------------------------------------------------------------
