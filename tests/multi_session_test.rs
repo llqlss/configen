@@ -347,6 +347,41 @@ fn build_session(schema_json: &str, dir: &std::path::Path) -> configen::app::Sch
     session
 }
 
+/// `${manifest_title}` 的数据源:懒创建的 session 也要继承 manifest 顶层 `title`.
+///
+/// `start_with_manifest` 只为第一个 entry 建 session,其余在切 tab 时走
+/// `ensure_session`;两处都灌一次,`${manifest_title}` 才不会在第二个 tab 上
+/// 悄悄退回 schema 标题.
+#[test]
+fn manifest_title_is_inherited_by_lazily_created_sessions() {
+    let dir = tempdir().unwrap();
+    fs::write(
+        dir.path().join("titled.json"),
+        r#"{"title":"Schema 标题","configs":[]}"#,
+    )
+    .unwrap();
+
+    let mut app = configen::app::ConfigApp::new_for_test();
+    app.legacy_mode = false;
+    app.manifest.title = Some("工作区标题".into());
+    app.manifest.schemas = vec![ManifestEntry {
+        id: "titled".into(),
+        name: "titled".into(),
+        path: dir.path().join("titled.json"),
+    }];
+    app.manifest_loaded_path = Some(dir.path().join("manifest.json"));
+
+    app.ensure_session("titled").unwrap();
+    assert_eq!(
+        app.sessions
+            .get("titled")
+            .expect("ensure_session 该建出 session")
+            .manifest_title
+            .as_deref(),
+        Some("工作区标题")
+    );
+}
+
 /// manifest 里的相对路径要按 **manifest 所在目录** 解析,不是进程的 CWD.
 ///
 /// 示例注释承诺的正是前者(`./` 表示 examples/ 目录),但实现只做 `expand_tilde`,

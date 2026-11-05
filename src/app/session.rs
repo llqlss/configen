@@ -102,6 +102,7 @@ impl SchemaSession {
             schema,
             state,
             source,
+            manifest_title: None,
             output_path,
             watched_output: None,
             dirty: dirty_at_start,
@@ -829,15 +830,15 @@ impl SchemaSession {
 
     /// 构造触发上下文(那一刻的 output 路径 / 字段值 / 标题)。
     ///
-    /// `manifest_title` 目前恒为 `None` —— 它的落点(`SchemaSession` 加字段)排在
-    /// 下一轮,届时 `${manifest_title}` 会自动回退到 schema 标题。
+    /// `${manifest_title}` 取 session 上的工作区标题,缺席时回退 `schema.title`
+    /// (回退规则集中在 [`ActionContext::token`])。
     fn action_context(
         &self,
         item: Option<&crate::schema::ConfigItem>,
         output_path: Option<&std::path::Path>,
     ) -> ActionContext {
         let ctx = ActionContext::from_output_path(output_path)
-            .with_titles(None, self.schema.title.as_deref());
+            .with_titles(self.manifest_title.as_deref(), self.schema.title.as_deref());
         match item {
             Some(item) => ctx.with_item(&item.key, &item.label, self.state.get(&item.key)),
             None => ctx,
@@ -941,5 +942,31 @@ impl SchemaSession {
             lang,
         })
         .map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `${manifest_title}` 的来源是 session 上的工作区标题,缺席才回退 schema 标题.
+    #[test]
+    fn action_context_prefers_the_workspace_title() {
+        let schema = crate::schema::parse_schema(r#"{"title":"Schema 标题","configs":[]}"#);
+        let state = AppState::from_schema(&schema);
+        let mut session = SchemaSession::new_with_state(schema, SchemaSource::Builtin, None, state);
+        session.manifest_title = Some("工作区标题".into());
+
+        let ctx = session.action_context(None, None);
+        assert_eq!(ctx.resolve("${manifest_title}"), "工作区标题");
+        assert_eq!(ctx.resolve("${schema_title}"), "Schema 标题");
+
+        session.manifest_title = None;
+        let ctx = session.action_context(None, None);
+        assert_eq!(
+            ctx.resolve("${manifest_title}"),
+            "Schema 标题",
+            "没有 manifest 标题时该回退到 schema 标题"
+        );
     }
 }

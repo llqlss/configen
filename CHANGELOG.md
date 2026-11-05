@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **`${manifest_title}` 在 manifest 模式下拉到的其实是 schema 标题** —— 文档承诺该占位符取 manifest 顶层 `title`、缺席才回退 schema 的 `title`,但 session 构造时从未带上 manifest 标题,于是 manifest 明明写了 `title` 时 action 里拿到的仍是各 schema 自己的标题.现在首个 session(启动)与懒创建的 session(切 tab)都会继承 manifest 标题,回退规则不变.
+
 ## [0.46.0] - 2026-11-05
 
 ### Added

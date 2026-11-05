@@ -137,7 +137,7 @@ impl ConfigApp {
         let mut active = None;
         if let Some(first_entry) = manifest.schemas.first() {
             let id = first_entry.id.clone();
-            let (session, _warn) = SchemaSession::from_manifest_entry(
+            let (mut session, _warn) = SchemaSession::from_manifest_entry(
                 first_entry,
                 // 相对路径按 manifest 所在目录解析,见 `SchemaSession::from_manifest_entry`.
                 loaded_path.parent(),
@@ -146,6 +146,7 @@ impl ConfigApp {
                 // 定完发现不是中文就重跑一遍 lint.
                 crate::i18n::Lang::default(),
             );
+            session.manifest_title = manifest.title.clone();
             sessions.insert(id.clone(), session);
             open_tabs.insert(id.clone());
             active = Some(id);
