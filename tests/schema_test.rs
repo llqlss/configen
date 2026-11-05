@@ -1907,7 +1907,11 @@ fn post_save_parses_minimal_with_defaults() {
     let s = parse_schema(raw);
     let ps = s.post_save.expect("post_save 应被解析");
     assert!(ps.enabled);
-    assert!(ps.timeout_ms.is_none() || ps.timeout_ms.is_some()); // validate 一定会 clamp 到默认
+    // validate_post_save 把 timeout None / 0 / 越界统一成 DEFAULT,所以缺省也会被填默认.
+    assert_eq!(
+        ps.timeout_ms,
+        Some(configen::schema::DEFAULT_POST_SAVE_TIMEOUT_MS)
+    );
     // validate_post_save 把 timeout None / 0 / 越界统一成 DEFAULT,所以这里 None 会被填默认
     assert!(!ps.stop_on_error);
     assert_eq!(ps.commands.len(), 1);
