@@ -281,6 +281,10 @@ impl ConfigApp {
         // 静默覆盖刚刚接受的外部修改.
         session.undo_stack = crate::state::UndoStack::new();
         session.clear_all_dirty();
+        // 与 `do_write` / `apply_output_changed` / `sync_output_path_from_schema` 同一个
+        // 理由:接受之后这份磁盘内容就是"已同步"的.不记 mtime 的话,5s 兜底会把同一次
+        // 外部修改当新变更再处理一遍 —— 用户此时若已开始编辑,就会收到一条假冲突提示.
+        session.output_mtime = crate::io::read_mtime(&path);
         // 顺手修复:重算 dark_theme + 让 ui() 下帧重 apply.
         if self.active.as_deref() == Some(id) {
             self.dark_theme =

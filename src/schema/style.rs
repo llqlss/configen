@@ -165,13 +165,14 @@ impl ItemResolvedStyle {
         if let Some(c) = item.border_color_value() {
             out.border_color = Some(c);
         }
-        let bw = item.border_width_value();
-        if bw > 0.0 {
-            out.border_width = bw;
+        // 显式 0 必须能关掉 preset 的边框 / 圆角:用 `> 0.0` 判断会把 `Some(0)` 与
+        // `None`(未写)混成同一档,于是 `preset="card" + border_width=0` 仍画着 1px
+        // (docs/style-guide §2.2 承诺「border_width <= 0 等同无边框」).负值按 0 处理.
+        if let Some(w) = item.border_width {
+            out.border_width = w.max(0.0);
         }
-        let r = item.radius_value();
-        if r > 0.0 {
-            out.radius = r;
+        if let Some(r) = item.radius {
+            out.radius = r.max(0.0);
         }
         if item.padding.is_some() {
             out.padding = item.padding_lr_tb();
@@ -200,13 +201,14 @@ impl ItemResolvedStyle {
         if let Some(c) = item.border_color_value() {
             out.border_color = Some(c);
         }
-        let bw = item.border_width_value();
-        if bw > 0.0 {
-            out.border_width = bw;
+        // 显式 0 必须能关掉 preset 的边框 / 圆角:用 `> 0.0` 判断会把 `Some(0)` 与
+        // `None`(未写)混成同一档,于是 `preset="card" + border_width=0` 仍画着 1px
+        // (docs/style-guide §2.2 承诺「border_width <= 0 等同无边框」).负值按 0 处理.
+        if let Some(w) = item.border_width {
+            out.border_width = w.max(0.0);
         }
-        let r = item.radius_value();
-        if r > 0.0 {
-            out.radius = r;
+        if let Some(r) = item.radius {
+            out.radius = r.max(0.0);
         }
         if item.padding.is_some() {
             out.padding = item.padding_lr_tb();
@@ -232,13 +234,12 @@ impl ItemResolvedStyle {
         if let Some(c) = g.border_color_value() {
             out.border_color = Some(c);
         }
-        let bw = g.border_width_value();
-        if bw > 0.0 {
-            out.border_width = bw;
+        // 同 [`Self::merge_item`]:显式 0 要能关掉 preset 的边框 / 圆角.
+        if let Some(w) = g.border_width {
+            out.border_width = w.max(0.0);
         }
-        let r = g.radius_value();
-        if r > 0.0 {
-            out.radius = r;
+        if let Some(r) = g.radius {
+            out.radius = r.max(0.0);
         }
         if g.padding.is_some() {
             out.padding = g.padding_lr_tb();
@@ -258,13 +259,12 @@ impl ItemResolvedStyle {
         if let Some(c) = g.border_color_value() {
             out.border_color = Some(c);
         }
-        let bw = g.border_width_value();
-        if bw > 0.0 {
-            out.border_width = bw;
+        // 同 [`Self::merge_item`]:显式 0 要能关掉 preset 的边框 / 圆角.
+        if let Some(w) = g.border_width {
+            out.border_width = w.max(0.0);
         }
-        let r = g.radius_value();
-        if r > 0.0 {
-            out.radius = r;
+        if let Some(r) = g.radius {
+            out.radius = r.max(0.0);
         }
         if g.padding.is_some() {
             out.padding = g.padding_lr_tb();

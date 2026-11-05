@@ -109,8 +109,14 @@ fn format_duration_secs(value: f64) -> String {
         return "n/a".into();
     }
     let secs = value.max(0.0);
-    let total_ms = (secs.fract() * 1000.0).round() as u64;
-    let total_s = secs as u64;
+    // 小数部分四舍五入后可能是 1000(如 0.9996s):折进整秒,否则毫秒位会印出
+    // ".1000s" —— 读起来像 0.1 秒,比实际小一个数量级.
+    let rounded_ms = (secs.fract() * 1000.0).round() as u64;
+    let (total_s, total_ms) = if rounded_ms >= 1000 {
+        ((secs as u64).saturating_add(1), 0)
+    } else {
+        (secs as u64, rounded_ms)
+    };
     let h = total_s / 3600;
     let m = (total_s % 3600) / 60;
     let s = total_s % 60;
