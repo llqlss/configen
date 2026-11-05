@@ -1887,7 +1887,7 @@ mod write_job_tests {
 #[cfg(test)]
 mod manifest_io_tests {
     use super::*;
-    use crate::schema::{MANIFEST_VERSION, Manifest};
+    use crate::schema::{MANIFEST_VERSION, Manifest, ManifestEntry};
 
     fn fresh_dir() -> tempfile::TempDir {
         tempfile::tempdir().expect("tempdir")
@@ -2063,6 +2063,42 @@ mod manifest_io_tests {
         let loaded_path = loaded_path.expect("应返回加载成功的路径");
         assert_eq!(loaded_path, env_path, "env 优先,应加载 env_path");
         assert!(loaded.is_some());
+    }
+
+    #[test]
+    fn load_manifest_drops_duplicate_resolved_schema_paths() {
+        // 同一份 schema 写两条(./s.json 与 s.json):两个 session 会写同一个
+        // output,谁最后保存谁赢,另一边界面不会跟着变.加载期只保留第一条.
+        let dir = fresh_dir();
+        std::fs::write(dir.path().join("s.json"), r#"{"configs":[]}"#).unwrap();
+        let manifest_path = dir.path().join("manifest.json");
+        let m = Manifest {
+            schemas: vec![
+                ManifestEntry {
+                    id: "a".into(),
+                    name: "A".into(),
+                    path: PathBuf::from("s.json"),
+                },
+                ManifestEntry {
+                    id: "b".into(),
+                    name: "B".into(),
+                    path: PathBuf::from("./s.json"),
+                },
+            ],
+            ..Manifest::empty()
+        };
+        save_manifest(&m, &manifest_path).unwrap();
+
+        let (loaded, err, _) = load_manifest_from(std::slice::from_ref(&manifest_path));
+        assert!(err.is_none(), "重复 path 不应让整个 manifest 失败:{err:?}");
+        let loaded = loaded.expect("应加载成功");
+        assert_eq!(
+            loaded.schemas.len(),
+            1,
+            "指向同一 schema 文件的重复条目应只留一条:{:?}",
+            loaded.schemas
+        );
+        assert_eq!(loaded.schemas[0].id, "a", "保留先出现的那条");
     }
 
     #[test]

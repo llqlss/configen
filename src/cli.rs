@@ -984,12 +984,26 @@ pub fn lint_manifest(raw: &str, path: &Path, lang: Lang) -> LintReport {
     }
 
     let base = path.parent();
+    // 重复指向同一 schema 文件的条目:两个 session 写同一个 output,谁最后保存
+    // 谁赢,另一边界面不会跟着变.加载期会忽略后出现的条目,但作者应当改源头.
+    let mut seen_paths: std::collections::HashSet<std::path::PathBuf> =
+        std::collections::HashSet::new();
     for e in &manifest.schemas {
         let p = crate::schema::expand_tilde(&e.path);
         let p = match base {
             Some(dir) if p.is_relative() => dir.join(&p),
             _ => p,
         };
+        if !seen_paths.insert(crate::watcher::canonicalize_path(&p)) {
+            report.errors.push(t_fmt(
+                lang,
+                "lint.manifest.duplicate_path",
+                &[
+                    ("id", e.id.as_str()),
+                    ("path", p.display().to_string().as_str()),
+                ],
+            ));
+        }
         if !p.is_file() {
             report.errors.push(t_fmt(
                 lang,

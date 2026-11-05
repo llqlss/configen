@@ -311,6 +311,7 @@
 "lint.manifest.language_unknown" = "ui.language = {value} is not a known language (zh / en, region codes like en-US also work) — anything unrecognized falls back to Chinese, and it overrides every schema's own ui section"
 "lint.manifest.entry_unknown_key" = "schemas[{i}].{key} will not be read — there is no such field on this entry"
 "lint.manifest.duplicate_id" = "Two entries in schemas share id = {id} — at startup the later one is renamed (the id keys the session, it cannot repeat)"
+"lint.manifest.duplicate_path" = "Entry {id} points at the same schema file as an earlier entry: {path} — two sessions would write the same output and the last save wins"
 "lint.manifest.path_missing" = "schemas[{id}].path does not point at a file: {path} — that entry falls back to the built-in example schema"
 
 # ── deprecated ui keys ──

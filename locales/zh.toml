@@ -304,6 +304,7 @@
 "lint.manifest.language_unknown" = "ui.language = {value} 不是已知语言(认 zh / en,也认 en-US 这种带地区码的写法)—— 认不出的值一律按中文走,而且它会盖住所有 schema 自己的 ui 段"
 "lint.manifest.entry_unknown_key" = "schemas[{i}].{key} 不会被读取 —— 这一项上没有这个字段"
 "lint.manifest.duplicate_id" = "schemas 里有两个 id = {id} —— 启动时后出现的那个会被改名(id 是 session 的键,不能重)"
+"lint.manifest.duplicate_path" = "schemas 里的 {id} 与前面的条目指向同一个 schema 文件:{path} —— 两个 session 会写同一个 output,谁最后保存谁赢"
 "lint.manifest.path_missing" = "schemas[{id}].path 指不到文件:{path} —— 那一项会退回内置示例 schema"
 
 # ── 已废弃的 ui 键 ──

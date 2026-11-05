@@ -636,6 +636,25 @@ fn lint_manifest_reports_a_path_that_points_at_nothing() {
     );
 }
 
+/// 两条 entry 指向同一份 schema 文件(写法不同也算):它们会写同一个 output.
+#[test]
+fn lint_manifest_reports_duplicate_resolved_schema_paths() {
+    let dir = tempdir().unwrap();
+    std::fs::write(dir.path().join("s.json"), r#"{"configs":[]}"#).unwrap();
+    let raw = "version = 1\n\
+               [[schemas]]\nid = \"a\"\nname = \"A\"\npath = \"s.json\"\n\
+               \n\
+               [[schemas]]\nid = \"b\"\nname = \"B\"\npath = \"./s.json\"\n";
+    let r = lint_file(raw, &dir.path().join("m.toml"), Lang::Zh);
+    assert!(
+        r.errors
+            .iter()
+            .any(|e| e.contains('b') && e.contains("同一个 schema 文件")),
+        "重复指向同一 schema 文件的条目该报 error:{:?}",
+        r.errors
+    );
+}
+
 /// 版本不符与重复 id —— 两个都在运行时被处理(拒绝 / 改名),但作者拿不到汇总.
 #[test]
 fn lint_manifest_reports_version_mismatch_and_duplicate_ids() {
