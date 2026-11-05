@@ -2640,7 +2640,15 @@ fn render_string_list(
                             }
                             // 列表声明了 path_kind 时每一行都是路径,同样接补全.
                             let text_resp = if browse {
-                                let id = ui.make_persistent_id(("path_completion",));
+                                // salt 必须带 item.key:行号由外层 `push_id(i)` 带,
+                                // 只留 `"path_completion"` 会让同一帧里两个
+                                // string_list 字段的第 i 行拿到同一个 TextEdit id
+                                // (egui 的两个同 id TextEdit 都认为有焦点,一次按键
+                                // 同时写进两个字段).
+                                let id = ui.make_persistent_id((
+                                    "path_completion",
+                                    item.key.as_str(),
+                                ));
                                 path_completion_text_edit(ui, apply_monospace(te, item), id, kind)
                             } else {
                                 ui.add(apply_monospace(te, item))
