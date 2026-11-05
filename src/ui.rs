@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::i18n::{Lang, t, t_fmt};
 use crate::schema::{
-    AlignKind, ConfigGroup, ConfigItem, ConfigType, ItemResolvedStyle, WidthStrategy,
+    AlignKind, ConfigGroup, ConfigItem, ConfigType, ItemResolvedStyle, PathKind, WidthStrategy,
     format_color_hex, parse_color, parse_color_rgba, resolve_group_style,
 };
 use crate::state::{AppState, UndoStack};
@@ -2309,7 +2309,37 @@ fn render_path(
             if let Some(h) = hint_text {
                 te = te.hint_text(h);
             }
-            let text_resp = ui.add(te);
+            // 路径补全:与 combo 同一套「整值替换」规则 —— 候选是完整路径,
+            // 只在光标位于结尾时给(见 [`path_candidates`]).
+            let completion_id = ui.make_persistent_id(("path_completion", item.key.as_str()));
+            let ctx = ui.ctx().clone();
+            let completion = egui::CompletionPopup::new(completion_id)
+                .word_boundary(|_| false)
+                .show(ui, apply_monospace(te, item), |q| {
+                    // 未聚焦时弹窗不可能打开:省掉每帧的目录读盘.
+                    if q.text.is_empty()
+                        || q.word.len() != q.text.len()
+                        || !ctx.memory(|m| m.has_focus(completion_id))
+                    {
+                        return Vec::new();
+                    }
+                    let (dir_part, _) = split_path_prefix(q.text);
+                    let dir = if dir_part.is_empty() {
+                        std::path::PathBuf::from(".")
+                    } else {
+                        crate::schema::expand_tilde(std::path::Path::new(dir_part))
+                    };
+                    ctx.data_mut(|d| {
+                        let cache =
+                            d.get_temp_mut_or_default::<PathDirCache>(completion_id.with("dir"));
+                        if cache.dir.as_deref() != Some(dir.as_path()) {
+                            cache.dir = Some(dir.clone());
+                            cache.entries = list_dir(&dir);
+                        }
+                        path_candidates(q.text, &cache.entries, kind)
+                    })
+                });
+            let text_resp = completion.text_edit.response.response.clone();
             // 定宽按钮:各行按钮左右边界对齐,也省掉一次字体测量去猜宽度.
             let btn = egui::Button::new(kind.button_label(lang));
             if ui
@@ -2326,6 +2356,98 @@ fn render_path(
         state.set_with_undo(undo_stack, &item.key, Value::String(s));
     }
     attach_widget_relations(&resp, label_id);
+}
+
+/// 补全候选的上限.目录很大时(比如 `/usr/bin`)只展示前 N 条 ——
+/// 用户多敲一个字符就能收窄,比在一千条里滚动快.
+const MAX_PATH_SUGGESTIONS: usize = 50;
+
+/// 目录里的一个条目.只留补全需要的两个事实:叫什么、是不是目录.
+#[derive(Clone)]
+struct PathEntry {
+    name: String,
+    is_dir: bool,
+}
+
+/// 路径补全的目录列表缓存.
+///
+/// 弹窗打开期间每帧都会要一次候选;只缓存**一个目录**,因为同一时间只有一个
+/// 补全弹窗在输入 —— 换目录就是换缓存,不需要多级缓存.
+#[derive(Clone, Default)]
+struct PathDirCache {
+    dir: Option<std::path::PathBuf>,
+    entries: Vec<PathEntry>,
+}
+
+/// 按最后一个分隔符把输入切成「目录部分(含分隔符)」和「末段前缀」.
+///
+/// 目录部分保留用户原来的写法(比如 `~/`),补全插入时原样拼回去 ——
+/// 用户敲的是 `~`,弹窗就不该把它改写成 `/Users/...`.
+fn split_path_prefix(text: &str) -> (&str, &str) {
+    match text.rfind(['/', '\\']) {
+        Some(i) => text.split_at(i + 1),
+        None => ("", text),
+    }
+}
+
+/// 读一个目录.读不到(不存在 / 没权限)时返回空 —— 用户正在打字,半截路径
+/// 本来就还不存在,不该让补全弹窗每帧报错.
+fn list_dir(dir: &std::path::Path) -> Vec<PathEntry> {
+    let Ok(read_dir) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    read_dir
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            Some(PathEntry {
+                name: entry.file_name().to_string_lossy().into_owned(),
+                // 用 path().is_dir() 而不是 file_type():前者跟随符号链接,
+                // `~/` 下指向目录的链接才能接着往下补全.
+                is_dir: entry.path().is_dir(),
+            })
+        })
+        .collect()
+}
+
+/// 路径补全候选.插入值是**完整路径**,规则与 [`combo_candidates`] 一致:
+/// 只在光标位于结尾时给(`word` 覆盖整段文本),否则替换会把后半段留下.
+///
+/// - 目录补一个分隔符,选中后可以直接接着敲下一层.
+/// - `path_kind = "directory"` 只给目录;文件 / 另存为两种也给文件.
+/// - 以 `.` 开头的条目不进候选,除非用户自己敲了 `.` —— 否则 `~/` 一展开
+///   全是 `.DS_Store` / `.git` 这类噪声.
+/// - 目录排在前:它们才是「继续往下走」的入口.
+fn path_candidates(text: &str, entries: &[PathEntry], kind: PathKind) -> Vec<egui::Suggestion> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let (dir_part, prefix) = split_path_prefix(text);
+    // 插入时沿用用户敲的分隔符:Windows 上 `C:\` 比 `C:/` 更像本机写法.
+    let sep = if dir_part.contains('\\') { '\\' } else { '/' };
+    let mut hits: Vec<&PathEntry> = entries
+        .iter()
+        .filter(|e| kind != PathKind::Directory || e.is_dir)
+        .filter(|e| prefix.starts_with('.') || !e.name.starts_with('.'))
+        .filter(|e| starts_with_ignore_ascii_case(&e.name, prefix))
+        .collect();
+    hits.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
+    hits.into_iter()
+        .take(MAX_PATH_SUGGESTIONS)
+        .map(|e| {
+            let mut insert = format!("{dir_part}{}", e.name);
+            if e.is_dir {
+                insert.push(sep);
+            }
+            egui::Suggestion::new(insert)
+        })
+        .collect()
+}
+
+/// ASCII 大小写不敏感的前缀判断(不分配).非 ASCII 的按字节精确比较 ——
+/// 文件名的大小写差异几乎都是 ASCII,不值得为它每帧分配小写副本.
+fn starts_with_ignore_ascii_case(name: &str, prefix: &str) -> bool {
+    name.len() >= prefix.len()
+        && name.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
 }
 
 /// 「选择文件…」/「选择目录…」按钮的固定宽度(像素).
@@ -2710,6 +2832,106 @@ mod combo_tests {
         assert_eq!(combo_candidates(&options, "Gra", "Gra").len(), 1);
         // 光标在中间(word 只是前缀):给了候选就会把后半段留下,所以不给.
         assert!(combo_candidates(&options, "GraX", "Gra").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod path_completion_tests {
+    use super::{MAX_PATH_SUGGESTIONS, PathEntry, list_dir, path_candidates, split_path_prefix};
+    use crate::schema::PathKind;
+
+    fn dir(name: &str) -> PathEntry {
+        PathEntry {
+            name: name.to_owned(),
+            is_dir: true,
+        }
+    }
+
+    fn file(name: &str) -> PathEntry {
+        PathEntry {
+            name: name.to_owned(),
+            is_dir: false,
+        }
+    }
+
+    fn inserts(text: &str, entries: &[PathEntry], kind: PathKind) -> Vec<String> {
+        path_candidates(text, entries, kind)
+            .into_iter()
+            .map(|s| s.insert)
+            .collect()
+    }
+
+    #[test]
+    fn splits_at_the_last_separator_and_keeps_it_in_the_directory_part() {
+        assert_eq!(split_path_prefix("~/Doc"), ("~/", "Doc"));
+        assert_eq!(split_path_prefix("a/b/"), ("a/b/", ""));
+        assert_eq!(split_path_prefix("plain"), ("", "plain"));
+        assert_eq!(split_path_prefix("/"), ("/", ""));
+    }
+
+    #[test]
+    fn directories_get_a_trailing_separator_and_sort_before_files() {
+        let entries = [file("notes.txt"), dir("Users"), dir("usr")];
+        assert_eq!(
+            inserts("/t/", &entries, PathKind::File),
+            vec!["/t/Users/", "/t/usr/", "/t/notes.txt"]
+        );
+    }
+
+    #[test]
+    fn directory_only_fields_hide_files() {
+        let entries = [dir("src"), file("README.md")];
+        assert_eq!(
+            inserts("/t/", &entries, PathKind::Directory),
+            vec!["/t/src/"]
+        );
+    }
+
+    #[test]
+    fn prefix_filter_ignores_case_and_keeps_the_users_own_spelling() {
+        let entries = [dir("Documents"), dir("Downloads"), dir("Music")];
+        assert_eq!(
+            inserts("~/do", &entries, PathKind::File),
+            vec!["~/Documents/", "~/Downloads/"]
+        );
+    }
+
+    #[test]
+    fn empty_input_suggests_nothing() {
+        assert!(inserts("", &[dir("Documents")], PathKind::File).is_empty());
+    }
+
+    #[test]
+    fn dotfiles_only_show_up_when_the_prefix_starts_with_a_dot() {
+        let entries = [dir(".git"), dir("src")];
+        assert_eq!(inserts("/t/", &entries, PathKind::File), vec!["/t/src/"]);
+        assert_eq!(inserts("/t/.", &entries, PathKind::File), vec!["/t/.git/"]);
+    }
+
+    #[test]
+    fn suggestions_are_capped() {
+        let entries: Vec<_> = (0..80).map(|i| dir(&format!("d{i:02}"))).collect();
+        assert_eq!(
+            inserts("/t/", &entries, PathKind::File).len(),
+            MAX_PATH_SUGGESTIONS
+        );
+    }
+
+    #[test]
+    fn list_dir_reports_directories_and_files_and_stays_quiet_on_errors() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("sub")).unwrap();
+        std::fs::write(tmp.path().join("f.txt"), "").unwrap();
+        let mut entries: Vec<_> = list_dir(tmp.path())
+            .into_iter()
+            .map(|e| (e.name, e.is_dir))
+            .collect();
+        entries.sort();
+        assert_eq!(
+            entries,
+            vec![("f.txt".to_owned(), false), ("sub".to_owned(), true)]
+        );
+        assert!(list_dir(&tmp.path().join("does-not-exist")).is_empty());
     }
 }
 
