@@ -5,9 +5,9 @@ use eframe::egui;
 use super::{ConfigApp, SAVE_ERROR_COLOR, SchemaSession, UNSAVED_COLOR};
 use crate::i18n::{t, t_fmt};
 
-/// tab 名前的状态点.
+/// session 的状态点(tab 与侧边栏共用).
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
-enum TabMarker {
+pub(super) enum TabMarker {
     /// 上次写盘失败(状态栏的「保存失败」).
     SaveFailed,
     /// 手动模式下有没 Apply 的修改.
@@ -15,7 +15,7 @@ enum TabMarker {
 }
 
 /// 一个 session 该标哪种点.写盘失败优先 —— 它需要用户处理,而未应用只是提醒.
-fn tab_marker(s: &SchemaSession) -> Option<TabMarker> {
+pub(super) fn tab_marker(s: &SchemaSession) -> Option<TabMarker> {
     if s.last_save_error.is_some() {
         Some(TabMarker::SaveFailed)
     } else if s.has_unapplied_edits() {
