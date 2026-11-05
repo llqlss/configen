@@ -1699,15 +1699,6 @@ pub(crate) fn normalize_timeout_ms(ms: Option<u64>, default: u64, max: u64) -> u
     }
 }
 
-/// 解析后的 post_save 单条命令超时(>= 1,<= MAX).
-pub fn effective_post_save_timeout_ms(p: &PostSaveConfig) -> u64 {
-    clamp_ms(
-        p.timeout_ms,
-        DEFAULT_POST_SAVE_TIMEOUT_MS,
-        MAX_POST_SAVE_TIMEOUT_MS,
-    )
-}
-
 /// 校验并归一化 [`ConfigItem`] 的命令按钮列表.
 ///
 /// - `None` / 空 Vec → 返回 `None`(等同未配置,不渲染按钮)
@@ -1738,15 +1729,6 @@ pub fn validate_actions(actions: Option<Vec<ItemAction>>) -> Option<Vec<ItemActi
         out.push(a);
     }
     if out.is_empty() { None } else { Some(out) }
-}
-
-/// 解析后的 item action 单条命令超时.
-pub fn effective_item_action_timeout_ms(a: &ItemAction) -> u64 {
-    clamp_ms(
-        a.timeout_ms,
-        DEFAULT_POST_SAVE_TIMEOUT_MS,
-        MAX_POST_SAVE_TIMEOUT_MS,
-    )
 }
 
 /// 点击瞬间 toast 默认背景色:浅蓝色,白字可读.

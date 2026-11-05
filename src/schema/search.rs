@@ -39,18 +39,6 @@ fn group_hits(group: &ConfigGroup, normalized: &str) -> bool {
         || group.items.iter().any(|i| item_hits(i, normalized))
 }
 
-/// 字段是否命中查询词.空查询词视为全部命中.
-pub fn item_matches_query(item: &ConfigItem, query: &str) -> bool {
-    let q = normalize(query);
-    q.is_empty() || item_hits(item, &q)
-}
-
-/// 组是否命中查询词:组自身的 label / key 命中,或组内任一字段命中.
-pub fn group_matches_query(group: &ConfigGroup, query: &str) -> bool {
-    let q = normalize(query);
-    q.is_empty() || group_hits(group, &q)
-}
-
 /// 一次搜索的过滤结果:哪些字段 key / 组 key 该渲染.
 ///
 /// 由 [`SearchFilter::build`] 算一次,渲染循环里只做 `contains` —— 否则每个判断点
@@ -139,23 +127,10 @@ mod tests {
     }
 
     #[test]
-    fn empty_query_matches_everything() {
-        assert!(item_matches_query(&item("host", "主机"), ""));
-        assert!(item_matches_query(&item("host", "主机"), "   "));
-    }
-
-    #[test]
     fn matches_label_and_key() {
         let it = item("server.host", "服务器主机");
-        assert!(item_matches_query(&it, "主机"));
-        assert!(item_matches_query(&it, "server"));
-    }
-
-    #[test]
-    fn matching_is_case_insensitive() {
-        let it = item("HostName", "Host Label");
-        assert!(item_matches_query(&it, "hostname"));
-        assert!(item_matches_query(&it, "HOST LABEL"));
+        assert!(item_hits(&it, "主机"));
+        assert!(item_hits(&it, "server"));
     }
 
     /// 说明文字参与匹配 —— 作者写它的用意就是"让人按里面的词找到它".
@@ -164,17 +139,14 @@ mod tests {
         let mut it = item("timeout", "超时");
         it.description = Some("单位秒,超过后连接断开".into());
         it.tooltip = Some("留空表示不超时".into());
-        assert!(
-            item_matches_query(&it, "单位秒"),
-            "description 里的词该命中"
-        );
-        assert!(item_matches_query(&it, "留空"), "tooltip 里的词该命中");
-        assert!(!item_matches_query(&it, "重试"));
+        assert!(item_hits(&it, "单位秒"), "description 里的词该命中");
+        assert!(item_hits(&it, "留空"), "tooltip 里的词该命中");
+        assert!(!item_hits(&it, "重试"));
     }
 
     #[test]
     fn non_matching_query_is_excluded() {
-        assert!(!item_matches_query(&item("host", "主机"), "端口"));
+        assert!(!item_hits(&item("host", "主机"), "端口"));
     }
 
     /// 组内任一字段命中 → 整组命中(有意不做组内逐项过滤).
@@ -186,8 +158,8 @@ mod tests {
             items: vec![item("host", "主机"), item("port", "端口")],
             ..Default::default()
         };
-        assert!(group_matches_query(&g, "端口"));
-        assert!(!group_matches_query(&g, "日志"));
+        assert!(group_hits(&g, "端口"));
+        assert!(!group_hits(&g, "日志"));
     }
 
     #[test]
@@ -198,7 +170,15 @@ mod tests {
             items: vec![item("host", "主机")],
             ..Default::default()
         };
-        assert!(group_matches_query(&g, "网络"));
+        assert!(group_hits(&g, "网络"));
+    }
+
+    /// 大小写与首尾空白由 [`SearchFilter::build`] 统一归一化.
+    #[test]
+    fn filter_matching_is_case_insensitive() {
+        let s = schema(vec![item("HostName", "Host Label")], None);
+        let f = SearchFilter::build(&s, "  HOST LABEL  ").expect("非空查询应产生过滤");
+        assert!(f.item_hit("HostName"));
     }
 
     fn group(key: &str, label: &str, items: &[(&str, &str)]) -> ConfigGroup {
@@ -210,7 +190,7 @@ mod tests {
         }
     }
 
-    fn schema_with_groups() -> ConfigSchema {
+    fn schema(configs: Vec<ConfigItem>, groups: Option<Vec<ConfigGroup>>) -> ConfigSchema {
         ConfigSchema {
             title: None,
             window: None,
@@ -221,15 +201,22 @@ mod tests {
             repaint_interval_ms: None,
             spacing_scale: None,
             motion: None,
-            configs: vec![item("theme", "主题")],
-            groups: Some(vec![
-                group("net", "网络", &[("host", "主机"), ("port", "端口")]),
-                group("log", "日志", &[("level", "级别")]),
-            ]),
+            configs,
+            groups,
             section_order: None,
             actions: None,
             font: None,
         }
+    }
+
+    fn schema_with_groups() -> ConfigSchema {
+        schema(
+            vec![item("theme", "主题")],
+            Some(vec![
+                group("net", "网络", &[("host", "主机"), ("port", "端口")]),
+                group("log", "日志", &[("level", "级别")]),
+            ]),
+        )
     }
 
     #[test]

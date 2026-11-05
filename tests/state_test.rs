@@ -1065,3 +1065,39 @@ fn an_actually_equal_value_still_short_circuits() {
     assert_eq!(stack.undo_len(), depth, "值没变就不该新增撤销记录");
     assert!(!state.is_dirty(), "值没变就不该标脏");
 }
+
+/// schema 热重载:删掉的 key 清掉,新增的 key 补 default,改类型的 key 回 default.
+///
+/// 只删不补时,新字段在 state 里没有值:界面按类型零值画、写盘时
+/// `ordered_pairs` 跳过它 —— 热重载加进来的字段永远不会进 output 文件.
+#[test]
+fn retain_for_schema_seeds_defaults_for_new_and_retyped_keys() {
+    let old = parse_schema(
+        r#"{"configs":[
+        {"key":"a","label":"A","type":"boolean","default":false},
+        {"key":"gone","label":"Gone","type":"string","default":"x"},
+        {"key":"n","label":"N","type":"string","default":"old"}
+    ]}"#,
+    );
+    let mut state = AppState::from_schema(&old);
+    // 重载前 n 已经被用户改成字符串,重载后 schema 把它改成了整数.
+    state.set("n", json!("用户填的字符串"));
+
+    let new = parse_schema(
+        r#"{"configs":[
+        {"key":"a","label":"A","type":"boolean","default":false},
+        {"key":"n","label":"N","type":"integer","default":42},
+        {"key":"b","label":"B","type":"boolean","default":true}
+    ]}"#,
+    );
+    state.retain_for_schema(&new);
+
+    assert_eq!(state.get("a"), Some(&json!(false)), "仍存在的 key 保持原值");
+    assert_eq!(state.get("gone"), None, "已删除的 key 必须清掉");
+    assert_eq!(
+        state.get("n"),
+        Some(&json!(42)),
+        "类型不匹配的旧值要回 default,不能原样写出去"
+    );
+    assert_eq!(state.get("b"), Some(&json!(true)), "新增 key 补 default");
+}

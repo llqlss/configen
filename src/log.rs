@@ -621,6 +621,11 @@ pub fn write_line_to(
     args: std::fmt::Arguments<'_>,
 ) -> std::io::Result<usize> {
     use std::io::Write;
+    // 上一次轮换归档成功、重开却失败时 `file` 会是 None.没有这句的话计数已被清零,
+    // `rotate_now` 不会再进来,这个 sink 就永久哑了 —— 每次写入都重试一次打开.
+    if open.file.is_none() {
+        open.file = open_log_file(&open.path);
+    }
     // 写之前看一眼:累计超限就当场归档。`rotate_on_write == false` 时只在启动时查过,
     // 这正是那个开关的语义(长跑期间的刷屏不再被兜住)。
     if open.rotate_on_write {
@@ -1110,6 +1115,30 @@ mod tests {
         let live = body_of(&open);
         assert!(live.ends_with("[configen] after\n"), "{live:?}");
         assert!(!live.contains(&big), "归档之后活动文件必须是干净的");
+    }
+
+    /// 轮换时重开失败(这里模拟成 `file: None`)后,下一次写入要自己把句柄开回来.
+    ///
+    /// 否则归档已经把计数清零,`rotate_now` 不再触发,这个 sink 会永久静音 ——
+    /// 连 post_save 的记录也一起消失.
+    #[test]
+    fn a_lost_handle_is_reopened_on_the_next_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.log");
+        let mut open = test_sink(&path, 0, 3, false);
+        open.file = None;
+        std::fs::remove_file(&path).unwrap();
+
+        let n = write_line_to(
+            &mut open,
+            std::time::SystemTime::now(),
+            "configen",
+            format_args!("back"),
+        )
+        .unwrap();
+        assert!(n > 0, "重开后应真的写出去");
+        assert!(open.file.is_some(), "句柄必须被重新打开");
+        assert!(body_of(&open).contains("back"));
     }
 
     /// `rotate_on_write: false` = 只在启动时查一次 —— 长跑期间涨过上限也**不**轮换。

@@ -1144,6 +1144,52 @@ pub fn lint_schema(raw: &str, path: &Path, lang: Lang) -> LintReport {
                 &[("keys", dup.join(", ").as_str())],
             ));
         }
+        // 同一配置项 key 在 group.items 里重复声明(同一个组内或跨组).
+        // 顶层重复由下面 `validate_config_paths(&schema.configs)` 报 error;group 内
+        // 的那一份在收集冲突时也按 key 去重了,所以只能单独扫.
+        //
+        // 只在**类型或默认值不一致**时报:两份声明相同时,同一个值在两组里展示
+        // (示例 schema 里的 `cache_dir`)是可用写法;不一致时运行期 `all_items()`
+        // 只保留第一份,后面的 default / type 被静默忽略 —— 作者从界面上看不出.
+        let mut first_item: HashMap<&str, &ConfigItem> = HashMap::new();
+        let mut first_group: HashMap<&str, &str> = HashMap::new();
+        let mut dup_items: Vec<(String, String)> = Vec::new();
+        let mut reported: HashSet<&str> = HashSet::new();
+        for g in groups {
+            for item in &g.items {
+                match first_item.get(item.key.as_str()) {
+                    None => {
+                        first_item.insert(item.key.as_str(), item);
+                        first_group.insert(item.key.as_str(), g.key.as_str());
+                    }
+                    Some(first) => {
+                        // 比 effective_default_value 而不是裸 default:`option_values`
+                        // 会把标签映射成落盘值,两处 default 标签相同、映射不同时
+                        // 后一份的默认值仍然会被忽略.
+                        if (first.r#type != item.r#type
+                            || first.effective_default_value() != item.effective_default_value())
+                            && reported.insert(item.key.as_str())
+                        {
+                            let first_g = first_group[item.key.as_str()];
+                            let at = if first_g == g.key.as_str() {
+                                first_g.to_string()
+                            } else {
+                                format!("{first_g} / {}", g.key)
+                            };
+                            dup_items.push((item.key.clone(), at));
+                        }
+                    }
+                }
+            }
+        }
+        dup_items.sort();
+        for (key, at) in dup_items {
+            report.warnings.push(t_fmt(
+                lang,
+                "lint.duplicate_group_item",
+                &[("key", key.as_str()), ("at", at.as_str())],
+            ));
+        }
     }
 
     // 路径冲突.收集方式必须与 `parse_schema_with_warnings` 一致,否则同一份 schema

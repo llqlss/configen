@@ -373,19 +373,31 @@ impl Default for UndoStack {
 }
 
 impl AppState {
-    /// 重载 schema 后仅保留仍被声明的 key,避免已删除字段重新进入输出.
+    /// 重载 schema 后只保留仍被声明的 key,并给新增 / 改类型的 key 补默认值.
+    ///
+    /// 只删不补的话,热重载新增的字段在 state 里没有值:界面按类型零值画
+    /// (boolean 恒为 false,不是 schema 写的 default),`ordered_pairs` 又会跳过
+    /// 缺失的 key —— 新字段永远不会出现在 output 文件里.同名 key 改了类型时
+    /// 旧值也会原样保留并被写出,所以类型不匹配的一并回默认.
     ///
     /// 使用 [`ConfigSchema::all_items`] 同时覆盖顶层 `configs` 与所有
     /// `groups[*].items`;否则 schema reload 后 group 内字段会被错误地清掉.
     pub fn retain_for_schema(&mut self, schema: &ConfigSchema) {
         use std::collections::HashSet;
-        let valid: HashSet<&str> = schema
-            .all_items()
-            .into_iter()
-            .map(|i| i.key.as_str())
-            .collect();
+        let items = schema.all_items();
+        let valid: HashSet<&str> = items.iter().map(|i| i.key.as_str()).collect();
         // ROUND-4 PERF-3:Arc::make_mut 替换直接 retain,与 set / set_with_undo 路径一致.
-        Arc::make_mut(&mut self.values).retain(|k, _| valid.contains(k.as_str()));
+        let values = Arc::make_mut(&mut self.values);
+        values.retain(|k, _| valid.contains(k.as_str()));
+        for item in items {
+            if validate_item(item).is_ok()
+                && !values
+                    .get(&item.key)
+                    .is_some_and(|v| crate::schema::value_matches_item_type(v, item))
+            {
+                values.insert(item.key.clone(), item.effective_default_value());
+            }
+        }
         self.revision = self.revision.wrapping_add(1);
     }
 }

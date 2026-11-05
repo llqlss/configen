@@ -622,16 +622,40 @@ pub fn render_close_tab_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     });
 
     if apply_and_close {
-        let err = app.sessions.get_mut(&id).and_then(|s| {
-            s.force_flush_now(app.lang);
-            s.last_save_error.clone()
-        });
-        match err {
-            None => {
+        enum ApplyOutcome {
+            SessionGone,
+            NoOutput,
+            Ok,
+            Failed(String),
+        }
+        // 「应用并关闭」不能只看 `last_save_error`:`do_write` 在没有 output 路径时
+        // 会 `clear_all_dirty()` 后返回 `NoPath`,error 仍是 None —— 于是"应用"
+        // 变成了静默丢弃.先判有没有可写目标,与 Cmd+S / Apply 两条路一致.
+        let outcome = match app.sessions.get_mut(&id) {
+            None => ApplyOutcome::SessionGone,
+            Some(s) if s.output_path.is_none() => ApplyOutcome::NoOutput,
+            Some(s) => {
+                s.force_flush_now(app.lang);
+                match s.last_save_error.clone() {
+                    None => ApplyOutcome::Ok,
+                    Some(e) => ApplyOutcome::Failed(e),
+                }
+            }
+        };
+        match outcome {
+            ApplyOutcome::SessionGone => {
                 app.pending_close_tab_confirm = None;
                 app.close_tab(&id);
             }
-            Some(e) => {
+            ApplyOutcome::NoOutput => {
+                // 弹窗留着:用户还能选「丢弃并关闭」或先设置 output.
+                notifications::show_toast_error(app, t(lang, "toast.no_output"));
+            }
+            ApplyOutcome::Ok => {
+                app.pending_close_tab_confirm = None;
+                app.close_tab(&id);
+            }
+            ApplyOutcome::Failed(e) => {
                 let msg = t_fmt(lang, "toast.save_failed", &[("err", &e)]);
                 notifications::show_toast_error(app, msg)
             }
@@ -1344,6 +1368,56 @@ mod tests {
         assert!(app.pending_close_tab_confirm.is_none(), "确认框该收了");
         assert!(app.open_tabs.contains(&id), "「返回」不该关掉 tab");
         assert!(app.sessions.contains_key(&id), "数据也得留着");
+    }
+
+    /// 没有 output 路径时,「应用并关闭」不能变成静默丢弃.
+    ///
+    /// `do_write` 在这种状态下只 `clear_all_dirty()` 然后返回 `NoPath`,
+    /// `last_save_error` 仍是 None —— 旧代码据此认为保存成功并关掉标签.
+    #[test]
+    fn close_tab_apply_without_output_keeps_the_tab() {
+        let (mut app, id) = app_with_pending_close_tab();
+        assert!(
+            app.sessions[&id].output_path.is_none(),
+            "前提:这个 session 没有可写目标"
+        );
+
+        click_modal_button(&mut app, "应用并关闭", render_close_tab_confirm);
+
+        assert!(
+            app.pending_close_tab_confirm.is_some(),
+            "没有可写目标时应留着弹窗,让用户改选「丢弃并关闭」"
+        );
+        assert!(app.open_tabs.contains(&id), "不能关标签");
+        assert!(app.sessions.contains_key(&id), "改动必须还在内存里");
+        assert!(
+            app.sessions[&id].last_save_error.is_none(),
+            "这不是写盘失败,不能留下保存错误"
+        );
+        let toast = app.toast.as_ref().expect("该弹「没有 output」的提示");
+        assert!(
+            toast.text.contains("output"),
+            "提示文案该指出缺 output,实际:{:?}",
+            toast.text
+        );
+    }
+
+    /// 对照组:有 output 路径时「应用并关闭」真的写盘并关标签.
+    #[test]
+    fn close_tab_apply_with_output_writes_and_closes() {
+        let (mut app, id) = app_with_pending_close_tab();
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out.json");
+        app.sessions.get_mut(&id).unwrap().output_path = Some(out.clone());
+
+        click_modal_button(&mut app, "应用并关闭", render_close_tab_confirm);
+
+        assert!(out.exists(), "点「应用并关闭」必须真的写出来");
+        assert!(
+            !app.open_tabs.contains(&id) && !app.sessions.contains_key(&id),
+            "写盘成功后才关标签"
+        );
+        assert!(app.pending_close_tab_confirm.is_none(), "确认框该收了");
     }
 
     /// 「重置为默认」按下去要真的重置:字段回默认值 + 撤销栈清空(这一步不可逆).

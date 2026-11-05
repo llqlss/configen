@@ -1969,9 +1969,12 @@ fn post_save_timeout_none_uses_default() {
 }
 
 #[test]
-fn effective_post_save_timeout_clamps_to_min_one() {
-    use configen::schema::{PostSaveConfig, ShellCommand, effective_post_save_timeout_ms};
-    let cfg = PostSaveConfig {
+fn validate_post_save_normalizes_timeout() {
+    use configen::schema::{
+        DEFAULT_POST_SAVE_TIMEOUT_MS, MAX_POST_SAVE_TIMEOUT_MS, PostSaveConfig, ShellCommand,
+        validate_post_save,
+    };
+    let cfg = |ms: Option<u64>| PostSaveConfig {
         enabled: true,
         commands: vec![ShellCommand {
             command: "x".into(),
@@ -1979,7 +1982,7 @@ fn effective_post_save_timeout_clamps_to_min_one() {
             shell: false,
             serial: false,
         }],
-        timeout_ms: Some(0),
+        timeout_ms: ms,
         stop_on_error: false,
         blocking: false,
         blocking_text: None,
@@ -1987,8 +1990,19 @@ fn effective_post_save_timeout_clamps_to_min_one() {
         blocking_color: None,
         blocking_size: None,
     };
-    // 即使 schema 校验后这里不会是 0,effective 仍要做最小保护
-    assert!(effective_post_save_timeout_ms(&cfg) >= 1);
+    let timeout = |ms| {
+        validate_post_save(Some(cfg(ms)))
+            .expect("enabled + 非空命令应保留")
+            .timeout_ms
+    };
+    // 0 / None / 越界都回默认 —— 这是运行期语义(不是夹到上限).
+    assert_eq!(timeout(Some(0)), Some(DEFAULT_POST_SAVE_TIMEOUT_MS));
+    assert_eq!(timeout(None), Some(DEFAULT_POST_SAVE_TIMEOUT_MS));
+    assert_eq!(
+        timeout(Some(MAX_POST_SAVE_TIMEOUT_MS + 1)),
+        Some(DEFAULT_POST_SAVE_TIMEOUT_MS)
+    );
+    assert_eq!(timeout(Some(15_000)), Some(15_000));
 }
 
 #[test]
@@ -2276,8 +2290,11 @@ fn validate_actions_trims_label_whitespace() {
 }
 
 #[test]
-fn effective_item_action_timeout_clamps_to_min_one() {
-    use configen::schema::{ItemAction, ShellCommand, effective_item_action_timeout_ms};
+fn validate_actions_normalizes_timeout() {
+    use configen::schema::{
+        DEFAULT_POST_SAVE_TIMEOUT_MS, ItemAction, MAX_POST_SAVE_TIMEOUT_MS, ShellCommand,
+        validate_actions,
+    };
     let mk = |ms: Option<u64>| ItemAction {
         label: "x".into(),
         size: None,
@@ -2298,9 +2315,14 @@ fn effective_item_action_timeout_clamps_to_min_one() {
         success_text: None,
         success_background: None,
     };
-    assert!(effective_item_action_timeout_ms(&mk(Some(0))) >= 1);
-    assert!(effective_item_action_timeout_ms(&mk(None)) >= 1);
-    assert_eq!(effective_item_action_timeout_ms(&mk(Some(15000))), 15000);
+    let timeout = |ms| validate_actions(Some(vec![mk(ms)])).expect("合法按钮应保留")[0].timeout_ms;
+    assert_eq!(timeout(Some(0)), Some(DEFAULT_POST_SAVE_TIMEOUT_MS));
+    assert_eq!(timeout(None), Some(DEFAULT_POST_SAVE_TIMEOUT_MS));
+    assert_eq!(
+        timeout(Some(MAX_POST_SAVE_TIMEOUT_MS + 1)),
+        Some(DEFAULT_POST_SAVE_TIMEOUT_MS)
+    );
+    assert_eq!(timeout(Some(15_000)), Some(15_000));
 }
 
 #[test]
@@ -4545,4 +4567,28 @@ fn example_schemas_date_item_is_present() {
         .expect("default_schema 该有一个 date 演示项");
     assert_eq!(item.key, "license_expires_at");
     assert!(validate_item(item).is_ok());
+}
+
+/// 派生 id 去首尾 `-_` 时必须把 drain 掉的长度算进去.
+///
+/// 旧实现用 drain 前的下标做 truncate:前导有空格的名称会留下多余尾横线
+/// (`"  my schema  "` → `my-schema---<hash>`).id 只用来索引,不影响功能,
+/// 但它会原样写进 manifest,用户看到的就是一串难看的名字.
+#[test]
+fn derive_id_trims_leading_and_trailing_separators() {
+    use configen::schema::Manifest;
+    use std::path::Path;
+
+    let id = Manifest::derive_id(Path::new("/tmp/x.json"), Some("  my schema  "));
+    let (name, hash) = id.rsplit_once('-').expect("id 形如 <name>-<hash>");
+    assert_eq!(name, "my-schema", "id 里不该留尾部横线:{id}");
+    assert_eq!(hash.len(), 8, "hash 段长度不变:{id}");
+
+    let id = Manifest::derive_id(Path::new("/tmp/x.json"), Some(" -_x_- "));
+    let (name, _) = id.rsplit_once('-').expect("id 形如 <name>-<hash>");
+    assert_eq!(name, "x", "首尾的 - / _ 都要去掉:{id}");
+
+    // 全是分隔符 → 回退成 "schema"(与旧行为一致).
+    let id = Manifest::derive_id(Path::new("/tmp/x.json"), Some("  "));
+    assert!(id.starts_with("schema-"), "空名该回退:{id}");
 }

@@ -262,8 +262,10 @@ fn sanitize_id(raw: &str) -> String {
         .map(|i| i + 1)
         .unwrap_or(0);
     // 原地 drain + truncate,避免 trim_matches().to_string() 多一次分配.
+    // `end` 是按 drain **之前**的串算的,左移了 start 位之后要同步减掉,
+    // 否则前导有非法字符时会留下多余的尾部 `-` / `_`.
     let _ = out.drain(..start);
-    out.truncate(end);
+    out.truncate(end.saturating_sub(start));
     if out.is_empty() {
         "schema".to_string()
     } else {

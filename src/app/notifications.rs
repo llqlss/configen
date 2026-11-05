@@ -182,14 +182,9 @@ pub fn post_save_error_count(app: &ConfigApp) -> usize {
 /// 跨所有 session 的 post_save 通道 drain.
 /// `any_post_save_pending` 用于 schedule_next_repaint 决定是否需要继续短轮询.
 ///
-/// `post_save_rx` 现在也会处理 `Err(Disconnected)` 兜底:
-/// - `run_post_save_blocking` 已用 catch_unwind 把 panic 转成 summary,
-///   但仍存在两个会 Disconnected 的路径:`thread::spawn` 自身失败
-///   (资源耗尽,JoinHandle 拿不到,closure 没运行,tx 直接 drop)和
-///   串行 worker panic 后通道 Send 失败的链式 fallback.
-/// - 之前 while-let-Ok 把 Disconnected 当 "Empty" 静默放过,留下
-///   `post_save_in_flight > 0` 与一个永远不会到的 summary,
-///   `post_save.blocking = true` 的 session 因此永久 UI 锁定.
+/// 这里不处理 `Disconnected`:每个 session 自己持有一个 `post_save_tx` 克隆
+/// (`SchemaSession` 的生命周期内不释放),只要 session 还在 map 里,通道就不可能
+/// 断开.防 worker 早退的是 `spawn_plan` 里的 catch_unwind + aborted summary.
 pub fn drain_post_save_summaries(app: &mut ConfigApp) {
     // 循环里借了 `app.sessions`,循环外这段借的是 `app` —— 先把语言取出来,
     // 免得两句借用在同一段代码里缠在一起.
@@ -198,52 +193,15 @@ pub fn drain_post_save_summaries(app: &mut ConfigApp) {
     // 省掉一次单独的 sessions.values().any() 全表扫描.
     let mut summaries: Vec<PostSaveSummary> = Vec::new();
     let mut any_pending = false;
-    let mut disconnects: usize = 0;
     for s in app.sessions.values_mut() {
-        // 一次循环最多消化一个 Disconnected;UI 线程下一帧继续 drain
-        // 时若该 session 已重新 spawn,会走 Ok 分支正常路径.
-        loop {
-            match s.post_save_rx.try_recv() {
-                Ok(summary) => {
-                    summaries.push(summary);
-                    s.post_save_in_flight = s.post_save_in_flight.saturating_sub(1);
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    // 后台线程已死(panic / 提前退出 / spawn 失败).
-                    // 清在飞计数并补发一条 "未知" summary 让 UI 端能解锁 blocking.
-                    // 通道断开 = 所有 tx clone 都已 drop,即在飞任务一条都不会再回来.
-                    if s.post_save_in_flight > 0 {
-                        disconnects += 1;
-                        summaries.push(PostSaveSummary::aborted(
-                            "post_save",
-                            None,
-                            None,
-                            None,
-                            0,
-                            t(lang, "errors.worker_gone"),
-                        ));
-                        s.post_save_in_flight = 0;
-                    }
-                    break;
-                }
-            }
+        // 通道不会 Disconnected(原因见函数文档),所以只关心 Ok / 空.
+        while let Ok(summary) = s.post_save_rx.try_recv() {
+            summaries.push(summary);
+            s.post_save_in_flight = s.post_save_in_flight.saturating_sub(1);
         }
         any_pending |= s.post_save_in_flight > 0;
     }
     app.any_post_save_pending = any_pending;
-    if disconnects > 0 {
-        // 至少有一个 session 的 worker 异常断开 — 弹一条 persistent toast
-        // (多个 session 共用一条,避免抖动).
-        show_toast_error(
-            app,
-            t_fmt(
-                lang,
-                "errors.worker_disconnect_toast",
-                &[("n", &disconnects.to_string())],
-            ),
-        );
-    }
     // Phase 2:处理每条 summary(touch self.toast / post_save_errors)
     for summary in summaries {
         // form 模式提交后立刻关窗,toast 来不及看 —— 失败必须留一份在 stderr,
