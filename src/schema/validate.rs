@@ -48,6 +48,15 @@ pub enum ValidationError {
     InvalidStep {
         step: f64,
     },
+    /// 数值约束字段(`min` / `max` / `step`)写成 NaN / Infinity.
+    ///
+    /// JSON 表达不了这些值,但 TOML 可以(`min = nan`).放进运行时的话,
+    /// egui 的 clamp 会算出非有限值,`serde_json` 再把它写成 `null` ——
+    /// 用户一拖数字字段,配置里就多出一个 null.
+    NonFiniteNumber {
+        /// 出问题的字段名(`min` / `max` / `step`).
+        field: &'static str,
+    },
     InvalidPattern {
         detail: String,
     },
@@ -111,6 +120,9 @@ impl ValidationError {
             ),
             Self::InvalidStep { step } => {
                 t_fmt(lang, "validate.err.step", &[("step", &step.to_string())])
+            }
+            Self::NonFiniteNumber { field } => {
+                t_fmt(lang, "validate.err.non_finite", &[("field", field)])
             }
             Self::InvalidPattern { detail } => {
                 t_fmt(lang, "validate.err.pattern", &[("detail", detail)])
@@ -372,15 +384,24 @@ pub fn validate_item(item: &ConfigItem) -> Result<(), ValidationError> {
         }
     }?;
     // text_width 校验:负数没意义(0.0 表示尽可能小,正数表示固定像素,
-    // f32::INFINITY 表示占满可用空间,都合法)
+    // f32::INFINITY 表示占满可用空间,都合法).NaN 同样非法 —— 它既不 >= 0,
+    // 又会让 egui 的宽度计算出非有限值.
     if let Some(w) = item.text_width
-        && w < 0.0
+        && (w.is_nan() || w < 0.0)
     {
         return Err(ValidationError::InvalidTextWidth { value: w });
     }
-    // min / max / step 校验:min <= max;step > 0
+    // min / max / step 校验:必须有限,min <= max,step > 0
     // (这些字段对其他类型无意义,但不阻断启动 —— 只在 number/integer 校验)
     if matches!(item.r#type, ConfigType::Number | ConfigType::Integer) {
+        // 非有限值只有 TOML 写得出来(`min = nan` / `step = inf`),JSON 表达不了.
+        // 放过去的话 DragValue 的 clamp 会得到 ±inf,`json!` 再把它变成 null ——
+        // 用户拖一下滑块,数字字段就被写成 null 且界面上显示回 0.
+        for (field, value) in [("min", item.min), ("max", item.max), ("step", item.step)] {
+            if value.is_some_and(|v| !v.is_finite()) {
+                return Err(ValidationError::NonFiniteNumber { field });
+            }
+        }
         if let (Some(lo), Some(hi)) = (item.min, item.max)
             && lo > hi
         {

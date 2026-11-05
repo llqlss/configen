@@ -396,6 +396,7 @@
 "validate.err.text_width" = "text_width is invalid: {value} (must be >= 0; a negative width is meaningless)"
 "validate.err.range" = "min must be <= max (currently min={min}, max={max})"
 "validate.err.step" = "step must be > 0 (currently {step})"
+"validate.err.non_finite" = "{field} must be a finite number (NaN / Infinity makes the runtime write null for this field)"
 "validate.err.pattern" = "the pattern is not a valid regular expression: {detail}"
 "validate.err.color_default" = "the default {value} for type: \"color\" is not a valid color (use #RGB / #RRGGBB / #RRGGBBAA or a color name)"
 "validate.err.duplicate_selection" = "the multi_enum default contains duplicates: {value} (a checkbox has two states, it cannot express a repeat)"

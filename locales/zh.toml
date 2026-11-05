@@ -387,6 +387,7 @@
 "validate.err.text_width" = "text_width 非法:{value}(必须 >= 0;负数没意义)"
 "validate.err.range" = "min 必须 <= max(当前 min={min}, max={max})"
 "validate.err.step" = "step 必须 > 0(当前 step={step})"
+"validate.err.non_finite" = "{field} 必须是有限数(NaN / Infinity 会让运行时把该字段写成 null)"
 "validate.err.pattern" = "pattern 不是合法正则表达式:{detail}"
 "validate.err.color_default" = "type: \"color\" 的 default {value} 不是合法颜色(可用 #RGB / #RRGGBB / #RRGGBBAA 或颜色名)"
 "validate.err.duplicate_selection" = "multi_enum 的 default 含重复项 {value}(勾选框只有开 / 关两态,表达不了重复)"

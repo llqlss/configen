@@ -3104,6 +3104,59 @@ mod validation_extension_tests {
         assert_eq!(item.range_step(), Some(2.0));
     }
 
+    /// TOML 能写 `nan` / `inf`,JSON 不能.这些值不能让运行时算出非有限数,
+    /// 否则 serde_json 会把它写成 `null`.
+    #[test]
+    fn validate_item_rejects_non_finite_number_bounds() {
+        for (which, field) in [(0u8, "min"), (1, "max"), (2, "step")] {
+            let mut item = make_int_item(json!(0));
+            match which {
+                0 => item.min = Some(f64::NAN),
+                1 => item.max = Some(f64::INFINITY),
+                _ => item.step = Some(f64::INFINITY),
+            }
+            assert!(
+                matches!(
+                    validate_item(&item),
+                    Err(ValidationError::NonFiniteNumber { field: f }) if f == field
+                ),
+                "{field} 写成非有限数应被拒绝"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_item_rejects_nan_text_width() {
+        let mut item = ConfigItem::new("k", "K", ConfigType::String, json!(""));
+        item.text_width = Some(f32::NAN);
+        assert!(matches!(
+            validate_item(&item),
+            Err(ValidationError::InvalidTextWidth { .. })
+        ));
+    }
+
+    /// 端到端:TOML 里的 `min = nan` 只丢弃那一项,兄弟项照常加载.
+    #[test]
+    fn toml_nan_bound_drops_only_that_item() {
+        let raw = r#"
+[[configs]]
+key = "bad"
+label = "Bad"
+type = "number"
+default = 1.0
+min = nan
+
+[[configs]]
+key = "good"
+label = "Good"
+type = "number"
+default = 1.0
+"#;
+        let (schema, _warn) = parse_schema_with_warnings(raw, Some(std::path::Path::new("t.toml")));
+        assert_eq!(schema.configs.len(), 1);
+        assert_eq!(schema.configs[0].key, "good");
+    }
+
     #[test]
     fn full_hint_concatenates_description_and_pattern() {
         let mut item = ConfigItem::new("k", "K", ConfigType::String, json!(""));
