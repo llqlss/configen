@@ -253,6 +253,10 @@
 "inspector.expand_height" = "标出撑高父级的控件"
 "inspector.widget_hits" = "标出光标下的控件"
 "inspector.focused" = "标出当前持有焦点的控件"
+"inspector.repaint" = "重绘原因"
+"inspector.repaint.tip" = "上一趟 pass 里谁请求了重绘(file:line + 理由).空 = 上一趟没人请求,应用可以睡过去."
+"inspector.repaint.none" = "上一帧没有请求重绘"
+"inspector.repaint.more" = "还有 {n} 条"
 
 # ── lint / validate 诊断 ──
 #

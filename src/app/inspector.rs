@@ -14,7 +14,7 @@
 use eframe::egui;
 
 use super::ConfigApp;
-use crate::i18n::{Lang, t};
+use crate::i18n::{Lang, t, t_fmt};
 
 /// 渲染开发者检查器.没打开时是 no-op.
 pub fn render(app: &mut ConfigApp, ctx: &egui::Context) {
@@ -42,6 +42,12 @@ pub fn render(app: &mut ConfigApp, ctx: &egui::Context) {
                     ui.separator();
                     ui.label(egui::RichText::new(t(lang, "inspector.debug_overlay")).strong());
                     debug_overlays(lang, ctx, ui);
+
+                    ui.add_space(6.0);
+                    ui.separator();
+                    ui.label(egui::RichText::new(t(lang, "inspector.repaint")).strong());
+                    ui.weak(t(lang, "inspector.repaint.tip"));
+                    repaint_causes(lang, ctx, ui);
 
                     ui.add_space(6.0);
                     ui.separator();
@@ -87,6 +93,53 @@ fn debug_overlays(lang: Lang, ctx: &egui::Context, ui: &mut egui::Ui) {
     }
 }
 
+/// 上一趟 pass 里「谁请求了重绘」.
+///
+/// egui 的 `request_repaint` 带 `#[track_caller]`,记下调用点的 `file:line` 与理由 ——
+/// 「为什么一直在重绘」最直接的答案就在这里.读的是**上一趟**:本趟的请求要等下一趟
+/// 才汇总,而检查器看的本来就是"刚刚发生了什么".
+/// 重绘原因最多列几条.egui 每趟可能记下十几条(动画、悬停、主题重建各占一条),
+/// 全画出来会把下面的段落挤出窗口 —— 检查器自己不该成为"看不到底下"的原因.
+const MAX_REPAINT_CAUSES: usize = 5;
+
+fn repaint_causes(lang: Lang, ctx: &egui::Context, ui: &mut egui::Ui) {
+    let causes = ctx.repaint_causes();
+    if causes.is_empty() {
+        ui.weak(t(lang, "inspector.repaint.none"));
+        return;
+    }
+    for cause in causes.iter().take(MAX_REPAINT_CAUSES) {
+        // 路径只留末两段:registry 里的绝对路径有一百多字符,原样画会把窗口撑宽,
+        // 而真正有用的是「哪个文件的哪一行」.全文进 tooltip.
+        let mut segs = cause.file.rsplit('/');
+        let file = segs.next().unwrap_or(cause.file);
+        let dir = segs.next().unwrap_or("");
+        let where_ = if dir.is_empty() {
+            format!("{file}:{}", cause.line)
+        } else {
+            format!("{dir}/{file}:{}", cause.line)
+        };
+        let short = if cause.reason.is_empty() {
+            where_
+        } else {
+            format!("{where_} {}", cause.reason)
+        };
+        ui.add(
+            egui::Label::new(egui::RichText::new(short).monospace().small())
+                .truncate()
+                .selectable(false),
+        )
+        .on_hover_text(cause.to_string());
+    }
+    if causes.len() > MAX_REPAINT_CAUSES {
+        ui.weak(t_fmt(
+            lang,
+            "inspector.repaint.more",
+            &[("n", &(causes.len() - MAX_REPAINT_CAUSES).to_string())],
+        ));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,5 +174,29 @@ mod tests {
         let out = ctx.run_ui_headless(egui::RawInput::default(), |_ui| render(&mut app, &ctx));
         assert!(rendered_texts(&out.shapes).is_empty());
         assert!(!app.show_inspector, "关着的检查器被渲染路径自己打开了");
+    }
+
+    /// 「为什么一直在重绘」是这个窗口该回答的问题之一.egui 0.37 的
+    /// `Context::repaint_causes` 记着**上一趟 pass** 的请求来源(`#[track_caller]`
+    /// 记下的 file:line),检查器把它摆出来.
+    #[test]
+    fn the_inspector_lists_the_previous_pass_repaint_causes() {
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        app.show_inspector = true;
+        // 头两趟:布局稳定 + 在**上一趟**留下一条「本文件请求了重绘」的记录.
+        // 检查器读的是上一趟的 `prev_causes`,所以断言要等第三趟.
+        for _ in 0..2 {
+            let _ = ctx.run_ui_headless(egui::RawInput::default(), |ui| {
+                ui.ctx().request_repaint();
+                render(&mut app, &ctx);
+            });
+        }
+        let out = ctx.run_ui_headless(egui::RawInput::default(), |_ui| render(&mut app, &ctx));
+        let joined = rendered_texts(&out.shapes).join("\n");
+        assert!(
+            joined.contains("inspector.rs"),
+            "重绘原因里应指出请求来自哪个文件:{joined}"
+        );
     }
 }
