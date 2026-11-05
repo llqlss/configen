@@ -1080,6 +1080,10 @@ fn no_bare_chinese_literals_outside_the_locale_tables() {
         // → `ValidationError::InvalidPattern` 的 `{detail}`,外壳是「pattern 不是合法
         //    正则表达式:{detail}」.
         "pattern 不能为空字符串",
+        // → `OutputWriteError::Parse { detail }`,外壳是「解析失败:{path}:{detail}」
+        //    (io.output.parse_failed / io.output.parse_failed 的英文版).
+        "现有文件顶层不是 object",
+        "现有文件无法解析",
     ];
 
     fn collect(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {

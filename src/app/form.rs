@@ -7,6 +7,11 @@ use crate::ui::{render_group, render_horizontal_separator, render_item};
 use super::path_actions::path_label;
 use super::{ConfigApp, SchemaSession};
 
+/// 表单内容的 session 作用域盐.生产与测试共用同一对字面量,避免 id 推导漂移.
+fn form_scope_salt(session: &str) -> (&'static str, &str) {
+    ("configen_form", session)
+}
+
 impl ConfigApp {
     /// 渲染当前 active session 的中央面板内容;多 session 中,菜单只显示 active session 操作.
     /// 注意:不能持有 &mut SchemaSession 横跨 ui callback,因为 callback 内需要再 &mut self.
@@ -237,126 +242,190 @@ impl ConfigApp {
         // 但 release 实测 ~4.8 µs/项,本仓最大的示例 schema 85 项 ≈ 0.4 ms/帧,占 16.7 ms
         // 预算不到 3%;悬崖在 2000 项上下.量具是 `tests/frame_cost_baseline_test.rs` ——
         // 真要管几千项配置,先重跑它拿当次的数,别照着这段注释推.
-        egui::ScrollArea::vertical()
-            // 必须按 session 分盐.egui 的 `ScrollArea` 把滚动偏移存在
-            // `ui.make_persistent_id(id_salt)` 上,盐缺省是常量 `"scroll_area"` ——
-            // **只由父 `Ui` 决定**.中央面板对所有 tab 恰好是同一个父 `Ui`,不区分的话
-            // 所有 tab 共用一个偏移槽:从长 tab 滚到一半切到隔壁,对方也停在半截.
-            // 加上盐之后语义变成「每个 tab 记住自己的位置」,切回来还回原位.
-            // `tests::scroll_offset_does_not_leak_across_tabs` 钉住这两条.
-            .id_salt(("configen_form_scroll", id.as_str()))
-            // 水平方向必须 `auto_shrink = false`.egui 缺省是 `(true, true)`,而垂直滚动区
-            // 在水平那一维走 `(false, true) => content_size.x`(egui 0.36
-            // `scroll_area.rs` 求 `inner_size` 那段)—— 滚动区宽度**完全跟随内容**,不撑满
-            // 可用宽度.字段全是 boolean 这种窄控件时内容自然宽只有窗口的一半,窗口再拉大
-            // 滚动区也不变:纵向滚动条钉在原位、右侧一大片空白(actions-gallery 就是这样,
-            // 它的 string 字段一加进来内容就够宽,症状反而消失)。竖直方向保持收缩,
-            // 内容不足一屏时滚动区不占满剩余高度.
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                let s_ref: &mut SchemaSession = self.sessions.get_mut(&id).expect("checked above");
-                // `filter` 在过滤条之前就算好了(那里要显示命中数),这里直接用同一份.
-                // 命中集合交给渲染层标 label(见 `ui::set_search_hits`).
-                // 每帧重设一次:没有搜索时传 None,把上一帧的命中清掉.
-                crate::ui::set_search_hits(ui.ctx(), filter.as_ref());
-                // 「已修改 `*`」是 opt-in 的 schema 开关(见 `ui::set_modified_marker`).
-                // 同样每帧重设:manifest 多 session 下各 tab 的 schema 可以带着不同的值.
-                crate::ui::set_modified_marker(
-                    ui.ctx(),
-                    crate::schema::ui_show_with_manifest(
-                        Some(&self.manifest),
-                        &s_ref.schema,
-                        |u| u.show_modified_marker,
-                    ),
-                );
-                // 「只看非默认值」的命中集合(判定与遍历范围的取舍见 modified_keys 的文档).
-                let (modified, modified_groups) = if only_modified {
-                    crate::ui::modified_keys(&s_ref.schema, &s_ref.state)
-                } else {
-                    Default::default()
-                };
-                let item_ok = |key: &str| {
-                    filter.as_ref().is_none_or(|f| f.item_hit(key))
-                        && (!only_modified || modified.contains(key))
-                };
-                let group_ok = |key: &str| {
-                    filter.as_ref().is_none_or(|f| f.group_ok(key))
-                        && (!only_modified || modified_groups.contains(key))
-                };
-                let nothing_matches = filter.as_ref().is_some_and(|f| f.is_empty())
-                    || (only_modified && modified.is_empty() && modified_groups.is_empty());
-                let total = s_ref.schema.configs.len()
-                    + s_ref.schema.groups.as_ref().map(|g| g.len()).unwrap_or(0);
-                if total == 0 {
-                    ui.weak(t(lang, "form.no_items"));
-                } else if nothing_matches {
-                    ui.weak(if only_modified {
-                        t(lang, "form.no_modified")
+        // 给整个表单再套一层 session 作用域.`ScrollArea` 的 `id_salt` 只作用于
+        // 滚动状态,不改内容 Ui 的 scope(见 ui.rs `set_render_scope` 的注释);
+        // 不套的话 path / combo 等显式 id 在两个 tab 里完全相同,egui 按 Id 保留的
+        // 焦点会把切 tab 后继续敲的字符送进另一个 tab,auto 模式还会立刻落盘.
+        let _ = ui.push_id(form_scope_salt(id.as_str()), |ui| {
+            egui::ScrollArea::vertical()
+                // 必须按 session 分盐.egui 的 `ScrollArea` 把滚动偏移存在
+                // `ui.make_persistent_id(id_salt)` 上,盐缺省是常量 `"scroll_area"` ——
+                // **只由父 `Ui` 决定**.中央面板对所有 tab 恰好是同一个父 `Ui`,不区分的话
+                // 所有 tab 共用一个偏移槽:从长 tab 滚到一半切到隔壁,对方也停在半截.
+                // 加上盐之后语义变成「每个 tab 记住自己的位置」,切回来还回原位.
+                // `tests::scroll_offset_does_not_leak_across_tabs` 钉住这两条.
+                .id_salt(("configen_form_scroll", id.as_str()))
+                // 水平方向必须 `auto_shrink = false`.egui 缺省是 `(true, true)`,而垂直滚动区
+                // 在水平那一维走 `(false, true) => content_size.x`(egui 0.36
+                // `scroll_area.rs` 求 `inner_size` 那段)—— 滚动区宽度**完全跟随内容**,不撑满
+                // 可用宽度.字段全是 boolean 这种窄控件时内容自然宽只有窗口的一半,窗口再拉大
+                // 滚动区也不变:纵向滚动条钉在原位、右侧一大片空白(actions-gallery 就是这样,
+                // 它的 string 字段一加进来内容就够宽,症状反而消失)。竖直方向保持收缩,
+                // 内容不足一屏时滚动区不占满剩余高度.
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    let s_ref: &mut SchemaSession =
+                        self.sessions.get_mut(&id).expect("checked above");
+                    // `filter` 在过滤条之前就算好了(那里要显示命中数),这里直接用同一份.
+                    // 命中集合交给渲染层标 label(见 `ui::set_search_hits`).
+                    // 每帧重设一次:没有搜索时传 None,把上一帧的命中清掉.
+                    crate::ui::set_search_hits(ui.ctx(), filter.as_ref());
+                    // 「已修改 `*`」是 opt-in 的 schema 开关(见 `ui::set_modified_marker`).
+                    // 同样每帧重设:manifest 多 session 下各 tab 的 schema 可以带着不同的值.
+                    crate::ui::set_modified_marker(
+                        ui.ctx(),
+                        crate::schema::ui_show_with_manifest(
+                            Some(&self.manifest),
+                            &s_ref.schema,
+                            |u| u.show_modified_marker,
+                        ),
+                    );
+                    // 「只看非默认值」的命中集合(判定与遍历范围的取舍见 modified_keys 的文档).
+                    let (modified, modified_groups) = if only_modified {
+                        crate::ui::modified_keys(&s_ref.schema, &s_ref.state)
                     } else {
-                        t(lang, "form.no_match")
-                    });
-                } else {
-                    // source-order 渲染:parse 阶段从 raw 文本扫描顶层 configs /
-                    // groups 的相对出现顺序,渲染按此顺序交错.仅当 `section_order`
-                    // 被设置(从 raw 文件解析得到)时走新路径;`None` 时走既有
-                    // legacy 3 阶段(原代码逐位搬过来),保证 default_schema() 与
-                    // 程序构造的 schema 行为不变.
-                    if let Some(section_order) = s_ref.schema.section_order.as_ref() {
-                        // 每个 section 都线性扫一遍 configs / groups 是 O(N²) ——
-                        // 量具实测 N=2000 时成本已经从 4.76 µs/项 抬到 8.40 µs/项。
-                        // 先建两张索引表,查找降 O(1)。
-                        let configs_by_key: std::collections::HashMap<
-                            &str,
-                            &crate::schema::ConfigItem,
-                        > = s_ref
-                            .schema
-                            .configs
-                            .iter()
-                            .map(|i| (i.key.as_str(), i))
-                            .collect();
-                        let groups_by_key: std::collections::HashMap<
-                            &str,
-                            &crate::schema::ConfigGroup,
-                        > = s_ref
-                            .schema
-                            .groups
-                            .as_ref()
-                            .map(|gs| gs.iter().map(|g| (g.key.as_str(), g)).collect())
-                            .unwrap_or_default();
-                        for sec in section_order {
-                            match sec {
-                                SectionKind::Config(key) => {
-                                    let Some(item) = configs_by_key.get(key.as_str()).copied()
-                                    else {
-                                        info!("section_order 跳过缺失的顶层 config:key={key}");
-                                        continue;
-                                    };
-                                    if !item_ok(&item.key) {
-                                        continue;
+                        Default::default()
+                    };
+                    let item_ok = |key: &str| {
+                        filter.as_ref().is_none_or(|f| f.item_hit(key))
+                            && (!only_modified || modified.contains(key))
+                    };
+                    let group_ok = |key: &str| {
+                        filter.as_ref().is_none_or(|f| f.group_ok(key))
+                            && (!only_modified || modified_groups.contains(key))
+                    };
+                    let nothing_matches = filter.as_ref().is_some_and(|f| f.is_empty())
+                        || (only_modified && modified.is_empty() && modified_groups.is_empty());
+                    let total = s_ref.schema.configs.len()
+                        + s_ref.schema.groups.as_ref().map(|g| g.len()).unwrap_or(0);
+                    if total == 0 {
+                        ui.weak(t(lang, "form.no_items"));
+                    } else if nothing_matches {
+                        ui.weak(if only_modified {
+                            t(lang, "form.no_modified")
+                        } else {
+                            t(lang, "form.no_match")
+                        });
+                    } else {
+                        // source-order 渲染:parse 阶段从 raw 文本扫描顶层 configs /
+                        // groups 的相对出现顺序,渲染按此顺序交错.仅当 `section_order`
+                        // 被设置(从 raw 文件解析得到)时走新路径;`None` 时走既有
+                        // legacy 3 阶段(原代码逐位搬过来),保证 default_schema() 与
+                        // 程序构造的 schema 行为不变.
+                        if let Some(section_order) = s_ref.schema.section_order.as_ref() {
+                            // 每个 section 都线性扫一遍 configs / groups 是 O(N²) ——
+                            // 量具实测 N=2000 时成本已经从 4.76 µs/项 抬到 8.40 µs/项。
+                            // 先建两张索引表,查找降 O(1)。
+                            let configs_by_key: std::collections::HashMap<
+                                &str,
+                                &crate::schema::ConfigItem,
+                            > = s_ref
+                                .schema
+                                .configs
+                                .iter()
+                                .map(|i| (i.key.as_str(), i))
+                                .collect();
+                            let groups_by_key: std::collections::HashMap<
+                                &str,
+                                &crate::schema::ConfigGroup,
+                            > = s_ref
+                                .schema
+                                .groups
+                                .as_ref()
+                                .map(|gs| gs.iter().map(|g| (g.key.as_str(), g)).collect())
+                                .unwrap_or_default();
+                            for sec in section_order {
+                                match sec {
+                                    SectionKind::Config(key) => {
+                                        let Some(item) = configs_by_key.get(key.as_str()).copied()
+                                        else {
+                                            info!("section_order 跳过缺失的顶层 config:key={key}");
+                                            continue;
+                                        };
+                                        if !item_ok(&item.key) {
+                                            continue;
+                                        }
+                                        // 顶层 configs 中 group=Some 但 key 不在 group.items
+                                        // 的项(orphan)在 source 位置渲染;同 key 已在
+                                        // group.items 内的项在 parse 阶段已被 dedup,不会
+                                        // 出现在 section_order 中.
+                                        render_item(
+                                            ui,
+                                            &mut s_ref.state,
+                                            &mut s_ref.undo_stack,
+                                            item,
+                                            self.label_color_fallback,
+                                            s_ref.item_views.get(&item.key),
+                                            self.lang,
+                                        );
+                                        // ROUND-4 PERF-4:内联判断,省一次 fn call + matches!.
+                                        if matches!(item.divider_kind(), Some(DividerKind::Below)) {
+                                            render_horizontal_separator(ui, item);
+                                        }
                                     }
-                                    // 顶层 configs 中 group=Some 但 key 不在 group.items
-                                    // 的项(orphan)在 source 位置渲染;同 key 已在
-                                    // group.items 内的项在 parse 阶段已被 dedup,不会
-                                    // 出现在 section_order 中.
-                                    render_item(
-                                        ui,
-                                        &mut s_ref.state,
-                                        &mut s_ref.undo_stack,
-                                        item,
-                                        self.label_color_fallback,
-                                        s_ref.item_views.get(&item.key),
-                                        self.lang,
-                                    );
-                                    // ROUND-4 PERF-4:内联判断,省一次 fn call + matches!.
-                                    if matches!(item.divider_kind(), Some(DividerKind::Below)) {
-                                        render_horizontal_separator(ui, item);
+                                    SectionKind::Group(key) => {
+                                        let Some(g) = groups_by_key.get(key.as_str()).copied()
+                                        else {
+                                            info!("section_order 跳过缺失的 group:key={key}");
+                                            continue;
+                                        };
+                                        if !group_ok(&g.key) {
+                                            continue;
+                                        }
+                                        render_group(
+                                            ui,
+                                            &mut s_ref.state,
+                                            &mut s_ref.undo_stack,
+                                            g,
+                                            &s_ref.item_views,
+                                            self.label_color_fallback,
+                                            s_ref.group_views.get(&g.key),
+                                            force_open,
+                                            self.lang,
+                                        );
                                     }
                                 }
-                                SectionKind::Group(key) => {
-                                    let Some(g) = groups_by_key.get(key.as_str()).copied() else {
-                                        info!("section_order 跳过缺失的 group:key={key}");
-                                        continue;
-                                    };
+                            }
+                        } else {
+                            // Legacy 3 阶段:从 v0.5.0 行为逐位搬过来,作为 fallback.
+                            // 仅在 section_order 为 None(default_schema / 程序构造 /
+                            // raw 解析失败)时执行.
+
+                            // 收集所有 group.items 已包含的 key,用于顶层 configs 去重.
+                            let grouped_keys: std::collections::HashSet<&str> = s_ref
+                                .schema
+                                .groups
+                                .as_ref()
+                                .map(|gs| {
+                                    gs.iter()
+                                        .flat_map(|g| g.items.iter().map(|i| i.key.as_str()))
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+
+                            // 1) 顶层 configs 中无 group 归属的项
+                            for item in s_ref.schema.configs.iter().filter(|i| i.group.is_none()) {
+                                if !item_ok(&item.key) {
+                                    continue;
+                                }
+                                render_item(
+                                    ui,
+                                    &mut s_ref.state,
+                                    &mut s_ref.undo_stack,
+                                    item,
+                                    self.label_color_fallback,
+                                    s_ref.item_views.get(&item.key),
+                                    self.lang,
+                                );
+                                // ROUND-4 PERF-4:内联判断,省一次 fn call + matches!.
+                                if matches!(item.divider_kind(), Some(DividerKind::Below)) {
+                                    render_horizontal_separator(ui, item);
+                                }
+                            }
+
+                            // 2) groups(按数组顺序)
+                            if let Some(groups) = s_ref.schema.groups.as_ref() {
+                                for g in groups {
                                     if !group_ok(&g.key) {
                                         continue;
                                     }
@@ -373,102 +442,46 @@ impl ConfigApp {
                                     );
                                 }
                             }
-                        }
-                    } else {
-                        // Legacy 3 阶段:从 v0.5.0 行为逐位搬过来,作为 fallback.
-                        // 仅在 section_order 为 None(default_schema / 程序构造 /
-                        // raw 解析失败)时执行.
 
-                        // 收集所有 group.items 已包含的 key,用于顶层 configs 去重.
-                        let grouped_keys: std::collections::HashSet<&str> = s_ref
-                            .schema
-                            .groups
-                            .as_ref()
-                            .map(|gs| {
-                                gs.iter()
-                                    .flat_map(|g| g.items.iter().map(|i| i.key.as_str()))
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-
-                        // 1) 顶层 configs 中无 group 归属的项
-                        for item in s_ref.schema.configs.iter().filter(|i| i.group.is_none()) {
-                            if !item_ok(&item.key) {
-                                continue;
-                            }
-                            render_item(
-                                ui,
-                                &mut s_ref.state,
-                                &mut s_ref.undo_stack,
-                                item,
-                                self.label_color_fallback,
-                                s_ref.item_views.get(&item.key),
-                                self.lang,
-                            );
-                            // ROUND-4 PERF-4:内联判断,省一次 fn call + matches!.
-                            if matches!(item.divider_kind(), Some(DividerKind::Below)) {
-                                render_horizontal_separator(ui, item);
-                            }
-                        }
-
-                        // 2) groups(按数组顺序)
-                        if let Some(groups) = s_ref.schema.groups.as_ref() {
-                            for g in groups {
-                                if !group_ok(&g.key) {
+                            // 3) 顶层 configs 中带 group 字段但未在任何 group.items 出现的项:
+                            //    作为该 group 的"末尾补充项"渲染,保持 schema 文件声明顺序.
+                            //    当前实现仅按文件顺序追加到所有 group 之后;若用户用 group 字段
+                            //    想精确控制位置,推荐把项直接放进 group.items.
+                            let orphan_grouped: Vec<&crate::schema::ConfigItem> = s_ref
+                                .schema
+                                .configs
+                                .iter()
+                                .filter(|i| i.group.is_some())
+                                .filter(|i| !grouped_keys.contains(i.key.as_str()))
+                                .collect();
+                            for item in orphan_grouped {
+                                if !item_ok(&item.key) {
                                     continue;
                                 }
-                                render_group(
+                                // 用一个"无容器"的标记渲染(调用方不会复用 orphan 的样式,但
+                                // item 自身的 preset/style 仍生效).
+                                render_item(
                                     ui,
                                     &mut s_ref.state,
                                     &mut s_ref.undo_stack,
-                                    g,
-                                    &s_ref.item_views,
+                                    item,
                                     self.label_color_fallback,
-                                    s_ref.group_views.get(&g.key),
-                                    force_open,
+                                    s_ref.item_views.get(&item.key),
                                     self.lang,
                                 );
-                            }
-                        }
-
-                        // 3) 顶层 configs 中带 group 字段但未在任何 group.items 出现的项:
-                        //    作为该 group 的"末尾补充项"渲染,保持 schema 文件声明顺序.
-                        //    当前实现仅按文件顺序追加到所有 group 之后;若用户用 group 字段
-                        //    想精确控制位置,推荐把项直接放进 group.items.
-                        let orphan_grouped: Vec<&crate::schema::ConfigItem> = s_ref
-                            .schema
-                            .configs
-                            .iter()
-                            .filter(|i| i.group.is_some())
-                            .filter(|i| !grouped_keys.contains(i.key.as_str()))
-                            .collect();
-                        for item in orphan_grouped {
-                            if !item_ok(&item.key) {
-                                continue;
-                            }
-                            // 用一个"无容器"的标记渲染(调用方不会复用 orphan 的样式,但
-                            // item 自身的 preset/style 仍生效).
-                            render_item(
-                                ui,
-                                &mut s_ref.state,
-                                &mut s_ref.undo_stack,
-                                item,
-                                self.label_color_fallback,
-                                s_ref.item_views.get(&item.key),
-                                self.lang,
-                            );
-                            // ROUND-4 PERF-4:内联判断,省一次 fn call + matches!.
-                            if matches!(item.divider_kind(), Some(DividerKind::Below)) {
-                                render_horizontal_separator(ui, item);
+                                // ROUND-4 PERF-4:内联判断,省一次 fn call + matches!.
+                                if matches!(item.divider_kind(), Some(DividerKind::Below)) {
+                                    render_horizontal_separator(ui, item);
+                                }
                             }
                         }
                     }
-                }
-                if s_ref.state.is_dirty() {
-                    s_ref.mark_dirty();
-                    s_ref.state.clear_dirty();
-                }
-            });
+                    if s_ref.state.is_dirty() {
+                        s_ref.mark_dirty();
+                        s_ref.state.clear_dirty();
+                    }
+                });
+        });
     }
     pub(super) fn any_schema_load_warning(&self) -> bool {
         self.sessions
@@ -492,6 +505,14 @@ mod tests {
         ("configen_form_scroll", session)
     }
 
+    /// 表单内容 Ui 的 scope(生产代码用 `ui.push_id(form_scope_salt(id))` 创建).
+    ///
+    /// `push_id` → `UiBuilder::id_salt` 先包一层 `IdSalt::new`,`Id::with` 内部
+    /// 再包一层 —— 与下面 ScrollArea 同样的双层哈希,测试必须照抄.
+    fn form_scope_id(ui: &egui::Ui, session: &str) -> egui::Id {
+        ui.scope_id().with(IdSalt::new(form_scope_salt(session)))
+    }
+
     /// 复现 `ScrollArea` 落在哪个状态 Id 上.
     ///
     /// 这里有个 egui 0.35 的坑:`ScrollArea` 拿到盐后**先**包一层
@@ -500,8 +521,8 @@ mod tests {
     /// **又**包一层 —— 是双层哈希.所以测试里必须照抄这层包裹:
     /// `ui.make_persistent_id("scroll_area")` 与真正无盐 `ScrollArea` 的 Id
     /// **不相等**(探针实测),差的就是这一层.
-    fn form_scroll_id(ui: &egui::Ui, salt: impl egui::AsIdSalt) -> egui::Id {
-        ui.make_persistent_id(IdSalt::new(salt))
+    fn form_scroll_id(ui: &egui::Ui, session: &str) -> egui::Id {
+        form_scope_id(ui, session).with(IdSalt::new(form_scroll_salt(session)))
     }
 
     /// 显式给视口 —— `RawInput::screen_rect` 缺省是"无限大",任何内容都塞得下,
@@ -569,11 +590,11 @@ mod tests {
         let mut ids = None;
         let _ = ctx.run_ui_headless(raw, |ui| {
             ids = Some((
-                form_scroll_id(ui, form_scroll_salt(LEGACY_SCHEMA_ID)),
-                form_scroll_id(ui, form_scroll_salt("other")),
+                form_scroll_id(ui, LEGACY_SCHEMA_ID),
+                form_scroll_id(ui, "other"),
                 // egui `ScrollArea` 不给盐时用的缺省盐(见 scroll_area.rs
                 // `id_salt.unwrap_or_else(|| IdSalt::new("scroll_area"))`).
-                form_scroll_id(ui, "scroll_area"),
+                ui.make_persistent_id(IdSalt::new("scroll_area")),
             ));
             app.render_active_form(ui);
         });
