@@ -36,6 +36,47 @@ fn write_output_creates_file_with_schema_keys_only() {
     assert_eq!(v.as_object().unwrap().len(), 2);
 }
 
+/// 写盘 → 读回:string_list 里的逗号/引号/空串、i64 极值、极大浮点、
+/// key_value 空值都不能在往返中变形;键顺序仍按 schema 声明.
+#[test]
+fn json_round_trip_preserves_field_shapes_and_extremes() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("out.json");
+    let schema = parse_schema(
+        r#"{"configs":[
+            {"key":"hosts","label":"H","type":"string_list","default":[]},
+            {"key":"big","label":"B","type":"integer","default":0},
+            {"key":"ratio","label":"R","type":"number","default":1.0},
+            {"key":"env","label":"E","type":"key_value","default":{}},
+            {"key":"tags","label":"T","type":"multi_enum","default":[],"options":["a","b"]}
+        ]}"#,
+    );
+    let mut state = AppState::from_schema(&schema);
+    state.set("hosts", serde_json::json!(["a,b", "say \"hi\"", ""]));
+    state.set("big", serde_json::json!(i64::MAX));
+    state.set("ratio", serde_json::json!(1e308));
+    state.set("env", serde_json::json!({"EMPTY": "", "lower": "x"}));
+    state.set("tags", serde_json::json!(["a", "b"]));
+
+    write_output(&path, &schema, &state, true, OutputFormat::Json).unwrap();
+    let back = read_output(&path, &schema, OutputFormat::Json).unwrap();
+
+    // 写盘顺序跟随 schema 声明 —— 脚本会依赖这个稳定顺序.
+    let raw = fs::read_to_string(&path).unwrap();
+    let pos: Vec<usize> = ["hosts", "big", "ratio", "env", "tags"]
+        .iter()
+        .map(|k| raw.find(&format!("\"{k}\"")).expect("key 缺失"))
+        .collect();
+    assert!(
+        pos.windows(2).all(|w| w[0] < w[1]),
+        "写盘顺序应跟随 schema:{pos:?}"
+    );
+
+    for key in ["hosts", "big", "ratio", "env", "tags"] {
+        assert_eq!(back.get(key), state.get(key), "{key} 往返后变了");
+    }
+}
+
 #[test]
 fn write_output_overwrites_existing() {
     let dir = tempdir().unwrap();
