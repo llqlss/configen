@@ -510,7 +510,7 @@ fn load_schema_with_warning_reports_not_found_kind_when_no_file() {
 // post_save:保存成功后执行的 shell 命令
 // ============================================================================
 
-use configen::io::{CommandExecutor, PostSaveSummary, spawn_plan, truncate_for_log};
+use configen::io::{CommandRequest, PostSaveSummary, spawn_plan, truncate_for_log};
 use configen::schema::{
     ActionContext, ActionPlan, ActionSpec, ItemAction, PostSaveConfig, ShellCommand, WhenEnv,
 };
@@ -1705,7 +1705,7 @@ fn fast_command_exit_returns_quickly_with_10ms_poll() {
         serial: false,
     };
     let out = exec
-        .run(&cmd, Duration::from_secs(2))
+        .run_with(&CommandRequest::bare(&cmd, Duration::from_secs(2)))
         .expect("run should succeed");
     let elapsed = start.elapsed();
     assert!(out.status.success(), "true 应成功退出");
@@ -1730,7 +1730,7 @@ fn system_command_executor_kills_child_on_timeout() {
         shell: true,
         serial: false,
     };
-    let result = exec.run(&cmd, Duration::from_millis(100));
+    let result = exec.run_with(&CommandRequest::bare(&cmd, Duration::from_millis(100)));
     let elapsed = start.elapsed();
     assert!(
         result.is_err(),
@@ -1760,7 +1760,7 @@ fn system_command_executor_timeout_zero_kills_immediately() {
         shell: true,
         serial: false,
     };
-    let result = exec.run(&cmd, Duration::from_millis(0));
+    let result = exec.run_with(&CommandRequest::bare(&cmd, Duration::from_millis(0)));
     let elapsed = start.elapsed();
     assert!(
         result.is_err(),

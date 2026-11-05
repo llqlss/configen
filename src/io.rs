@@ -390,21 +390,6 @@ const MAX_CAPTURE_BYTES: u64 = 8 * 1024 * 1024;
 /// 正常情况 pipe 随子进程退出立即 EOF,几乎不消耗;只有孙进程持有写端时才等满.
 const READER_GRACE: Duration = Duration::from_millis(200);
 
-/// 命令执行器抽象,便于测试参数/超时和失败分支而不启动真实子进程.
-pub trait CommandExecutor {
-    /// 旧签名.保留为 required method,让既有 mock(如 `RecordingExecutor`)
-    /// 一行不改就能继续编译.
-    fn run(&mut self, command: &ShellCommand, timeout: Duration) -> Result<CommandOutput>;
-
-    /// 新签名:额外承载 env / cwd / stdin.
-    ///
-    /// 默认实现丢弃这三者转调 [`CommandExecutor::run`] —— mock 不必实现它,
-    /// 只有真实执行器才需要关心.
-    fn run_with(&mut self, req: &CommandRequest<'_>) -> Result<CommandOutput> {
-        self.run(req.command, req.timeout)
-    }
-}
-
 /// 默认执行器:用 `std::process::Command` 真实 fork 子进程.
 ///
 /// - stdout / stderr 都 pipe 住并由**独立 reader 线程**消费(见 `spawn_pipe_readers`)
@@ -412,12 +397,8 @@ pub trait CommandExecutor {
 /// - 支持注入环境变量 / 工作目录 / stdin
 pub struct SystemCommandExecutor;
 
-impl CommandExecutor for SystemCommandExecutor {
-    fn run(&mut self, command: &ShellCommand, timeout: Duration) -> Result<CommandOutput> {
-        self.run_with(&CommandRequest::bare(command, timeout))
-    }
-
-    fn run_with(&mut self, req: &CommandRequest<'_>) -> Result<CommandOutput> {
+impl SystemCommandExecutor {
+    pub fn run_with(&mut self, req: &CommandRequest<'_>) -> Result<CommandOutput> {
         let command = req.command;
         // shell 模式由平台 shell 解析 command 字符串,args 不参与执行.
         let mut cmd = if command.shell {
