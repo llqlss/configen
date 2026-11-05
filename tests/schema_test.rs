@@ -334,6 +334,28 @@ fn invalid_window_falls_back() {
 }
 
 #[test]
+fn schema_with_top_level_version_is_not_mistaken_for_manifest() {
+    use configen::io::ConfigenFormat;
+    use configen::schema::looks_like_manifest;
+
+    // `version` 是 Manifest 的键,但用户手写 schema 时也可能顺手写一个.
+    // 文件里有 schema 独有键(configs / output / window ...)就该按 schema 读.
+    assert!(!looks_like_manifest(
+        r#"{"version":1,"configs":[{"key":"k","label":"K","type":"string","default":"v"}]}"#,
+        ConfigenFormat::Json,
+    ));
+    assert!(!looks_like_manifest(
+        "version = 1\n[output]\npath = \"a.json\"\n",
+        ConfigenFormat::Toml,
+    ));
+    // 真正的 manifest 仍然要认得出来.
+    assert!(looks_like_manifest(
+        r#"{"version":1,"schemas":[{"id":"a","name":"A","path":"./a.json"}]}"#,
+        ConfigenFormat::Json,
+    ));
+}
+
+#[test]
 fn expand_tilde_resolves_home() {
     use std::path::Path;
     let home = dirs::home_dir().expect("home dir should exist on this machine");

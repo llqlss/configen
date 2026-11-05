@@ -757,15 +757,6 @@ fn table_keys_at(raw: &str, format: crate::io::ConfigenFormat, section: &str) ->
     }
 }
 
-/// `Manifest` 读、而 `ConfigSchema` 不读的顶层键名(判"这是不是 manifest"用).
-pub fn manifest_only_top_level_keys() -> std::collections::BTreeSet<String> {
-    let schema = schema_top_level_keys();
-    manifest_top_level_keys()
-        .into_iter()
-        .filter(|k| !schema.contains(k))
-        .collect()
-}
-
 /// `Manifest` **会读**的顶层键名(现取,理由同 [`schema_top_level_keys`]).
 pub fn manifest_top_level_keys() -> std::collections::BTreeSet<String> {
     serialized_keys(Manifest::default())
@@ -1033,14 +1024,25 @@ pub fn ui_section_key_present(raw: &str, format: crate::io::ConfigenFormat, key:
 
 /// 这份文档更像 manifest 还是更像 schema.
 ///
-/// 判据是"**出现了 `Manifest` 读而 `ConfigSchema` 不读的键**"(`version` /
-/// `schemas` / `lock_edits`)—— 两边共享的 `title` / `theme` 之流不算数,只写了个
-/// `title` 的 manifest 会被当成 schema,这是可接受的:那种文件两边读出来都不报错.
+/// `schemas` / `lock_edits` 只有 `Manifest` 会读,看到就直接判 manifest.
+/// `version` 是弱信号 —— 用户手写 schema 时也可能顺手写一个,所以只有当文件里
+/// **没有任何 schema 独有键**(`configs` / `output` / `window` ...)时才把它当 manifest.
+/// 两边共享的 `title` / `theme` 之流不算数,只写了个 `title` 的 manifest 会被当成
+/// schema,这是可接受的:那种文件两边读出来都不报错.
 pub fn looks_like_manifest(raw: &str, format: crate::io::ConfigenFormat) -> bool {
-    let only_manifest = manifest_only_top_level_keys();
-    top_level_keys(raw, format)
-        .iter()
-        .any(|k| only_manifest.contains(k))
+    let keys = top_level_keys(raw, format);
+    if keys.iter().any(|k| k == "schemas" || k == "lock_edits") {
+        return true;
+    }
+    if !keys.iter().any(|k| k == "version") {
+        return false;
+    }
+    let manifest_keys = manifest_top_level_keys();
+    let schema_only: std::collections::BTreeSet<String> = schema_top_level_keys()
+        .into_iter()
+        .filter(|k| !manifest_keys.contains(k))
+        .collect();
+    !keys.iter().any(|k| schema_only.contains(k))
 }
 
 /// 从**原始文本**里取一个嵌套的字符串字段.
