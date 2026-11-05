@@ -727,10 +727,8 @@ pub struct WindowConfig {
     /// 用户是否可以通过拖拽窗口边缘/角改变窗口大小.
     /// `false` 时窗口固定初始大小;最大化/还原按钮不受本字段影响(由 OS 决定).
     pub resizable: bool,
-    /// 窗口是否始终置顶.启动期通过 `ViewportBuilder::with_always_on_top`,
-    /// 运行时通过 `ConfigApp::set_window_always_on_top` 走
-    /// [`egui::ViewportCommand::WindowLevel`]
-    /// (egui 没有独立的 `AlwaysOnTop` 命令变体).
+    /// 窗口是否始终置顶.启动期通过 `ViewportBuilder::with_always_on_top`
+    /// 交给 OS(egui 没有独立的 `AlwaysOnTop` 命令变体).
     pub always_on_top: bool,
     /// 启动期窗口位置预设.见 [`WindowPositionPreset`].
     /// 与 `x` / `y` 同时给出时,按需求以本字段为准,`x` / `y` 被忽略.
@@ -835,18 +833,6 @@ impl WindowPositionPreset {
             _ => return None,
         })
     }
-}
-
-/// 运行时窗口位置变更请求.见
-/// [`crate::app::ConfigApp::set_window_position`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum WindowPositionUpdate {
-    /// 让 OS / WM 决定(等价不调用 ViewportCommand::OuterPosition).
-    MonitorDefault,
-    /// 屏幕坐标.
-    Coords(f32, f32),
-    /// 按 preset 推导(需要 monitor_size).
-    Preset(WindowPositionPreset),
 }
 
 /// 单条保存后命令.

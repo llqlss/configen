@@ -139,6 +139,9 @@ egui 0.35 在 `run_native` 调用前拿不到 monitor 信息,preset 模式无法
 
 ### 运行时 API(`ConfigApp` 4 个公开方法)
 
+> **后记(2026-11-05)**:这 4 个方法在仓库内没有任何调用方,已删除,
+> `WindowPositionUpdate` 一并移除.本节保留为历史决策记录.
+
 走与 `queue_window_size_change` 相同的 `pending_viewport_cmds` 机制,下次
 `ui()` 帧消费:
 
