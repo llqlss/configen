@@ -382,6 +382,10 @@ impl<'a> CommandRequest<'a> {
     }
 }
 
+/// 子进程退出轮询间隔.10ms 而非 50ms 是性能契约:快速命令的端到端延迟
+/// 由它决定,测试断言里也钉住这个值.
+const COMMAND_POLL_INTERVAL: Duration = Duration::from_millis(10);
+
 /// 单条命令 stdout / stderr 的捕获上限(每个流各 8 MiB).
 /// 防止 runaway 输出把内存吃光;超出部分被丢弃,不影响退出码判定.
 const MAX_CAPTURE_BYTES: u64 = 8 * 1024 * 1024;
@@ -451,9 +455,8 @@ impl SystemCommandExecutor {
         let (out_buf, err_buf, done_rx, readers) = spawn_pipe_readers(&mut child);
 
         // 10ms poll:快速命令(/bin/sh -c "true")在 ~10~20ms 内拿到 exit status,
-        // 慢命令(timeout 路径)在超时后最多再睡 10ms 就 kill.旧 50ms 让 fast_command_exit
-        // 测试在 CI 满载时 flaky(0~50ms 随机落到 >80ms 阈值).
-        let poll = Duration::from_millis(10);
+        // 慢命令(timeout 路径)在超时后最多再睡 10ms 就 kill.
+        let poll = COMMAND_POLL_INTERVAL;
         let start = Instant::now();
         loop {
             match child.try_wait() {
@@ -1859,6 +1862,17 @@ mod write_job_tests {
     #[test]
     fn truncate_for_thread_name_keeps_underscores_and_dashes() {
         assert_eq!(truncate_for_thread_name("a-b_c"), "a-b_c");
+    }
+}
+
+#[cfg(test)]
+mod command_executor_tests {
+    use super::*;
+
+    /// 10ms 是性能契约:改为 50ms 会让快速命令的端到端延迟翻几倍.
+    #[test]
+    fn poll_interval_is_10ms() {
+        assert_eq!(COMMAND_POLL_INTERVAL, Duration::from_millis(10));
     }
 }
 
