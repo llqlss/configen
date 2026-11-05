@@ -260,6 +260,10 @@
 "inspector.expand_height" = "Mark widgets that force their parent taller"
 "inspector.widget_hits" = "Mark the widget under the cursor"
 "inspector.focused" = "Mark the widget that currently has focus"
+"inspector.repaint" = "Repaint causes"
+"inspector.repaint.tip" = "Who requested a repaint during the previous pass (file:line + reason). Empty = nobody did, so the app can sleep."
+"inspector.repaint.none" = "No repaint was requested last pass"
+"inspector.repaint.more" = "{n} more"
 
 # ── lint / validate diagnostics ──
 #
