@@ -87,11 +87,37 @@ fn write_output_json(
     schema: &ConfigSchema,
     state: &AppState,
 ) -> Result<(), OutputWriteError> {
+    // 已有文件读不懂时拒绝覆盖:启动期读失败只会回退默认值(用户看不到内容),
+    // 而 JSON 写盘是全量重建 —— 一编辑就会把读不懂的那份内容整个销毁.
+    // TOML 那条路由 read-modify-write 的 parse 失败天然拦住,这里补齐 JSON.
+    if let Some(detail) = existing_json_problem(path) {
+        return Err(OutputWriteError::Parse {
+            path: path.to_path_buf(),
+            detail,
+        });
+    }
     let body = render_output_json(schema, state).map_err(|detail| OutputWriteError::Parse {
         path: path.to_path_buf(),
         detail,
     })?;
     write_atomic(path, body.as_bytes())
+}
+
+/// 现有 JSON 文件是否"有内容但读不懂".空文件 / 只有空白 → `None`(可以照常写).
+///
+/// 顶层不是 object 也算读不懂:启动期 `read_output_json` 会拒绝它,写盘这边
+/// 若放行,同样是一次静默覆盖.
+fn existing_json_problem(path: &Path) -> Option<String> {
+    let raw = fs::read_to_string(path).ok()?;
+    let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+    if raw.trim().is_empty() {
+        return None;
+    }
+    match serde_json::from_str::<serde_json::Value>(raw) {
+        Ok(serde_json::Value::Object(_)) => None,
+        Ok(_) => Some("现有文件顶层不是 object".to_string()),
+        Err(e) => Some(format!("现有文件无法解析:{e}")),
+    }
 }
 
 /// output 文件写盘错误.Phase 2 引入 TOML 写盘后统一返回.
@@ -211,9 +237,12 @@ pub fn read_output(
     format: OutputFormat,
 ) -> Result<std::collections::HashMap<String, serde_json::Value>> {
     let raw = fs::read_to_string(path).with_context(|| format!("读取 {} 失败", path.display()))?;
+    // 带 UTF-8 BOM 的文件很常见(Windows 编辑器 / 脚本),而 serde_json 与 toml
+    // 都不会跳过它 —— 不剥掉就会被当成语法错误,启动期回退默认值.
+    let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
     match format {
-        OutputFormat::Json => read_output_json(&raw, schema),
-        OutputFormat::Toml => read_output_toml(&raw, schema),
+        OutputFormat::Json => read_output_json(raw, schema),
+        OutputFormat::Toml => read_output_toml(raw, schema),
     }
 }
 

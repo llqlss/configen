@@ -68,6 +68,9 @@ pub(super) fn render_output_toml(
                 path: path.to_path_buf(),
                 source: e,
             })?;
+            // 与 read_output 一致:带 BOM 的现有文件也要能参与 read-modify-write,
+            // 否则每次保存都会报解析失败,而且 BOM 永远留在文件里.
+            let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
             raw.parse::<DocumentMut>()
                 .map_err(|e| OutputWriteError::Parse {
                     path: path.to_path_buf(),

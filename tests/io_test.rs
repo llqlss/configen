@@ -267,6 +267,59 @@ fn read_output_empty_object_returns_empty_map() {
     assert!(v.is_empty());
 }
 
+/// 带 UTF-8 BOM 的文件要能读 —— 某些编辑器会写 BOM,serde_json / toml 都不跳它.
+#[test]
+fn read_output_strips_utf8_bom() {
+    let dir = tempdir().unwrap();
+    let schema = parse_schema(
+        r#"{"configs":[{"key":"alpha","label":"A","type":"string","default":""}]}"#,
+    );
+
+    let json_path = dir.path().join("bom.json");
+    fs::write(&json_path, "\u{feff}{\"alpha\":\"x\"}").unwrap();
+    let v = read_output(&json_path, &schema, OutputFormat::Json).expect("JSON 带 BOM 应能读");
+    assert_eq!(v.get("alpha").and_then(|v| v.as_str()), Some("x"));
+
+    let toml_path = dir.path().join("bom.toml");
+    fs::write(&toml_path, "\u{feff}alpha = \"y\"\n").unwrap();
+    let v = read_output(&toml_path, &schema, OutputFormat::Toml).expect("TOML 带 BOM 应能读");
+    assert_eq!(v.get("alpha").and_then(|v| v.as_str()), Some("y"));
+}
+
+/// 已有 JSON 文件解析不了时,写盘必须拒绝而不是整文件覆盖 —— 否则用户改一个
+/// 字段就会把读不懂的那份内容全部销毁(TOML 那条路早已是拒绝语义).
+#[test]
+fn write_output_refuses_to_overwrite_unparseable_json() {
+    let dir = tempdir().unwrap();
+    let p = dir.path().join("broken.json");
+    let broken = "{\"alpha\": \"x\", // 尾逗号不是合法 JSON\n";
+    fs::write(&p, broken).unwrap();
+
+    let schema = parse_schema(
+        r#"{"configs":[{"key":"alpha","label":"A","type":"string","default":"default"}]}"#,
+    );
+    let state = AppState::from_schema(&schema);
+    let result = write_output(&p, &schema, &state, true, OutputFormat::Json);
+
+    assert!(result.is_err(), "解析不了的现有文件不该被覆盖");
+    assert_eq!(fs::read_to_string(&p).unwrap(), broken, "原文件必须原样保留");
+}
+
+/// 空文件(或只有空白)没有内容可丢,照常写入.
+#[test]
+fn write_output_overwrites_empty_json_file() {
+    let dir = tempdir().unwrap();
+    let p = dir.path().join("empty.json");
+    fs::write(&p, "  \n").unwrap();
+
+    let schema = parse_schema(
+        r#"{"configs":[{"key":"alpha","label":"A","type":"string","default":"default"}]}"#,
+    );
+    let state = AppState::from_schema(&schema);
+    write_output(&p, &schema, &state, true, OutputFormat::Json).expect("空文件应可写入");
+    assert!(fs::read_to_string(&p).unwrap().contains("default"));
+}
+
 #[test]
 fn read_output_with_null_values_parses_correctly() {
     let dir = tempdir().unwrap();
