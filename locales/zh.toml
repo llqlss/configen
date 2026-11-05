@@ -94,6 +94,7 @@
 "help.key.search" = "搜索字段(再按一次回到搜索框)"
 "help.key.copy" = "复制当前配置(有选中文字时复制选中的)"
 "help.key.close_tab" = "关闭当前 tab;没有别的 tab 时就退出"
+"help.key.switch_tab" = "切到第 n 个 tab;9 是最后一个"
 "help.key.zoom" = "放大 / 缩小 / 重置界面缩放"
 "help.key.help" = "打开 / 关闭本帮助"
 "help.key.esc" = "关闭最上层弹窗(告警 / 确认框 / 帮助 / 生成结果预览 / 检查配置文件)"

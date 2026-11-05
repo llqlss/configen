@@ -97,6 +97,7 @@
 "help.key.search" = "Search fields (press again to return to the search box)"
 "help.key.copy" = "Copy the current config (copies the selection when text is selected)"
 "help.key.close_tab" = "Close the current tab; quits when it is the last one"
+"help.key.switch_tab" = "Switch to tab n; 9 is the last one"
 "help.key.zoom" = "Zoom in / out / reset the UI zoom"
 "help.key.help" = "Open / close this help"
 "help.key.esc" = "Close the topmost dialog (warnings / confirmations / help / output preview / config check)"

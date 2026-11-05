@@ -268,6 +268,13 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
                             // 焦点在字段里 / 有选中文字时该键归那一处(走系统复制).
                             keys(ui, &format!("{cmd} + C"), t(lang, "help.key.copy"));
                             keys(ui, &format!("{cmd} + W"), t(lang, "help.key.close_tab"));
+                            // 9 恒为最后一个,与浏览器一致 —— 多 schema(manifest)用户
+                            // 不用数自己开到了第几个.
+                            keys(
+                                ui,
+                                &format!("{cmd} + 1 … 9"),
+                                t(lang, "help.key.switch_tab"),
+                            );
                             // 缩放由 egui 自带(`Options::zoom_with_keyboard` 默认开),configen 侧
                             // 只有 View 菜单那三个按钮.列出来是因为键盘路径不走菜单就无从发现.
                             keys(ui, &format!("{cmd} + + / - / 0"), t(lang, "help.key.zoom"));

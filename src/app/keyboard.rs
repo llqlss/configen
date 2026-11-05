@@ -92,6 +92,7 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
         help_pressed,
         search_pressed,
         close_tab_pressed,
+        tab_number,
         modifiers,
     ) = ctx.input(|i| {
         let ctrl = i.modifiers.contains(cmd_or_ctrl);
@@ -109,6 +110,22 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
             // Cmd/Ctrl+W 关当前 tab / 退出.`!shift` 让出 Cmd+Shift+W
             // (macOS 上那是"关掉全部窗口",留给系统语义).
             ctrl && i.key_pressed(egui::Key::W) && !i.modifiers.shift,
+            // Cmd/Ctrl+1..9 切 tab:数字键按下的那一个,1 起.
+            // `!shift` 的理由同上:带 Shift 的数字键留给别的用途.
+            [
+                egui::Key::Num1,
+                egui::Key::Num2,
+                egui::Key::Num3,
+                egui::Key::Num4,
+                egui::Key::Num5,
+                egui::Key::Num6,
+                egui::Key::Num7,
+                egui::Key::Num8,
+                egui::Key::Num9,
+            ]
+            .iter()
+            .position(|k| ctrl && !i.modifiers.shift && i.key_pressed(*k))
+            .map(|n| n + 1),
             i.modifiers,
         )
     });
@@ -134,6 +151,9 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
             Some(id) if app.open_tabs.len() > 1 => app.request_close_tab(&id),
             _ => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
+    }
+    if let Some(n) = tab_number {
+        app.activate_tab_number(n);
     }
     if (save_pressed || legacy_apply_pressed) && !app.post_save_blocking_active() {
         // post_save blocking 模式下界面已禁用,忽略保存快捷键,避免并发触发第二个写盘.
