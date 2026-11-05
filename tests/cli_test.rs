@@ -1241,6 +1241,53 @@ fn duplicate_group_key_reported_once_per_key() {
     assert_eq!(r.errors.len(), 1, "{:?}", r.errors);
 }
 
+/// 同一个配置项 key 在两个 group 里重复声明:运行时只保留第一份,后面的默认值/类型
+/// 不生效.顶层重复由路径冲突报 error;group 里的这一份在收集冲突时被按 key 去重了,
+/// 所以校验器得单独报.
+#[test]
+fn lint_reports_item_key_duplicated_across_groups() {
+    let raw = r#"{"groups":[
+        {"key":"net","label":"网络","items":[
+          {"key":"host","label":"主机","type":"string","default":"a"}]},
+        {"key":"db","label":"数据库","items":[
+          {"key":"host","label":"主机","type":"string","default":"b"}]}]}"#;
+    let r = lint(raw);
+    assert_eq!(r.errors.len(), 0, "{:?}", r.errors);
+    assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
+    assert!(r.warnings[0].contains("host"), "{:?}", r.warnings);
+    assert!(r.warnings[0].contains("net / db"), "{:?}", r.warnings);
+}
+
+/// 同一个组内重复声明、且默认值不一致时也只报一条,分组名不要重复写成 "g / g".
+#[test]
+fn conflicting_duplicate_item_in_the_same_group_is_reported_once() {
+    let raw = r#"{"groups":[{"key":"g","label":"G","items":[
+        {"key":"x","label":"X","type":"string","default":"a"},
+        {"key":"x","label":"X2","type":"string","default":"b"}]}]}"#;
+    let r = lint(raw);
+    assert_eq!(r.errors.len(), 0, "{:?}", r.errors);
+    assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
+    assert!(r.warnings[0].contains("重复声明"), "{:?}", r.warnings);
+    assert!(!r.warnings[0].contains("g / g"), "{:?}", r.warnings);
+}
+
+/// 两份声明完全一致 = 同一个值在两处展示,运行期没有东西被忽略,不该报警.
+/// (`examples/schema.actions-unified.toml` 的 `cache_dir` 就是这种写法.)
+#[test]
+fn identical_duplicate_item_is_not_reported() {
+    let raw = r#"{"groups":[
+        {"key":"a","label":"A","items":[
+          {"key":"x","label":"X","type":"string","default":"same"}]},
+        {"key":"b","label":"B","items":[
+          {"key":"x","label":"X","type":"string","default":"same"}]}]}"#;
+    let r = lint(raw);
+    assert!(
+        !r.warnings.iter().any(|w| w.contains("重复声明")),
+        "{:?}",
+        r.warnings
+    );
+}
+
 /// 越界 `default` 会被运行时就地 clamp —— 作者写进文件的值不作数,校验器要说.
 ///
 /// **顶层与 group.items 都要查**:归一化曾经只跑顶层,同一份字段定义放进分组就不

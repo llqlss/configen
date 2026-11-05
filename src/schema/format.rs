@@ -25,6 +25,13 @@ pub fn number_format_display(value: f64, format: NumberFormat) -> String {
             } else {
                 let s = format!("{:.6}", value);
                 let trimmed = s.trim_end_matches('0').trim_end_matches('.');
+                // 绝对值小于 5e-7 的值会被 6 位小数抹成 0.000000 —— 实际值不是 0,
+                // 显示成 "0"/"-0" 就是说谎.回退到 Rust 的最短往返表示.
+                if (trimmed.is_empty() || trimmed == "-" || trimmed == "0" || trimmed == "-0")
+                    && value != 0.0
+                {
+                    return format!("{value}");
+                }
                 if trimmed.is_empty() || trimmed == "-" {
                     "0".to_string()
                 } else {

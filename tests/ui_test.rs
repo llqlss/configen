@@ -1937,6 +1937,21 @@ fn render_number_with_format_does_not_panic() {
     }
 }
 
+/// `raw` 格式下很小的值不能被 6 位小数抹成 0 —— 提示文本说的必须是真实值.
+///
+/// 旧实现 `{:.6}` 之后裁尾零:1e-9 → "0",-1e-7 → "-0",而字段里的值不是 0.
+#[test]
+fn raw_number_format_keeps_tiny_values() {
+    use configen::schema::{NumberFormat, number_format_display};
+    for v in [1e-9_f64, -1e-7, 4.9e-7] {
+        let s = number_format_display(v, NumberFormat::Raw);
+        assert_ne!(s, "0", "{v:e} 被显示成 0");
+        assert_ne!(s, "-0", "{v:e} 被显示成 -0");
+        assert_eq!(s.parse::<f64>().unwrap(), v, "显示文本要能还原原值:{s}");
+    }
+    assert_eq!(number_format_display(0.0, NumberFormat::Raw), "0");
+}
+
 // ============================================================================
 // v0.0.13 show_when 渲染测试
 // ============================================================================

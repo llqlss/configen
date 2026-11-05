@@ -8,7 +8,7 @@
 //! 不跑 post_save),让新 schema 期间的后续编辑触发新的 spawn.
 //!
 //! 这些测试验证:
-//! - poll_write_results 收到 stale WriteResult 时返回 Failed
+//! - poll_write_results 收到 stale WriteResult 时丢弃,且不把它报成保存失败
 //! - poll_write_results 在 epoch 一致时正常 apply
 //! - schema_epoch bump 路径(poll_schema_reload_results 改 schema 时)被覆盖
 
@@ -48,7 +48,11 @@ fn poll_write_results_accepts_write_result_with_matching_epoch() {
 }
 
 /// epoch 不一致(典型 race:spawn 时 epoch=5,期间 schema 被 reload → epoch=6):
-/// `poll_write_results` 必须丢弃该 WriteResult,返回 Failed,且 last_save_error 写入提示.
+/// `poll_write_results` 必须丢弃该 WriteResult —— 不 apply、不清 dirty、不记成功.
+///
+/// 但它**不是**一次保存失败:后台那次写盘已经成功落盘,重载本身会把 session
+/// 标脏并在 debounce 后按新 schema 再写一次.报成 Failed 会在界面上弹一条持久
+/// 的「保存失败」toast,而用户什么都没做错.
 #[test]
 fn poll_write_results_discards_stale_epoch_result() {
     let mut app = ConfigApp::new_for_test();
@@ -74,18 +78,16 @@ fn poll_write_results_discards_stale_epoch_result() {
     .unwrap();
     let outcome = app.sessions.get_mut(&id).unwrap().poll_write_results();
     assert!(
-        matches!(outcome, DoWriteOutcome::Failed(_)),
-        "H-IO-4 修复:WriteResult.schema_epoch 与当前不一致必须返回 Failed,实际:{outcome:?}"
+        matches!(outcome, DoWriteOutcome::NoPath),
+        "stale WriteResult 应被丢弃(没有可 apply 的结果),实际:{outcome:?}"
     );
     let s = app.sessions.get(&id).unwrap();
-    let err = s
-        .last_save_error
-        .as_ref()
-        .expect("stale epoch 路径必须写 last_save_error");
     assert!(
-        err.contains("schema 已被新版本取代") || err.contains("epoch"),
-        "last_save_error 必须明确指出 schema epoch race,实际:{err}"
+        s.last_save_error.is_none(),
+        "丢弃不是失败,不能给用户报保存失败:{:?}",
+        s.last_save_error
     );
+    assert!(s.last_save_at.is_none(), "stale 结果不能记成一次成功保存");
     // write_in_progress 与 write_rx 必须清掉(否则下次 spawn 进不去).
     assert!(
         !s.write_in_progress,

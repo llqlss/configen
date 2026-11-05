@@ -1139,6 +1139,30 @@ pub fn apply_size_to_style(style: &mut egui::Style, sz: f32) {
     spacing.icon_spacing *= scale;
 }
 
+/// 本帧正在渲染的 session 作用域在 egui memory 里的 key.见 [`set_render_scope`].
+const RENDER_SCOPE_KEY: &str = "configen_render_scope";
+
+/// 告诉渲染层这一帧在画哪个 session.**每帧渲染前重设一次**.
+///
+/// 编辑缓冲(颜色文本 / key_value 行)必须按 session 分开:同名 `item.key` 在多个
+/// tab 里会重名,而 `ui.scope_id()` 在中央面板里对所有 tab 是同一个值 ——
+/// `ScrollArea` 只把 `id_salt` 用在滚动状态上,不改内容 Ui 的 scope.没有这一层时,
+/// 在 A 里输入到一半切到 B,B 会读到 A 的草稿,补全后写进的就是 B 的文件.
+///
+/// 走 memory 的理由同 [`set_search_hits`]:缓冲 id 在 `render_key_value` /
+/// `render_color` 里生成,给整条 `render_item` 调用链加参数不值得.
+pub fn set_render_scope(ctx: &egui::Context, session_id: &str) {
+    let scope = egui::Id::unique(("configen_render_scope", session_id));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(RENDER_SCOPE_KEY), scope));
+}
+
+/// 当前 session 的渲染作用域.没有设置时(直接调用 `render_item` 的测试 / 预览路径)
+/// 退回一个固定 id —— 同一帧内所有直接调用仍然共享缓冲,与旧行为一致.
+fn render_scope(ctx: &egui::Context) -> egui::Id {
+    ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::unique(RENDER_SCOPE_KEY)))
+        .unwrap_or_else(|| egui::Id::unique(RENDER_SCOPE_KEY))
+}
+
 /// 本帧搜索命中集合在 egui memory 里的 key.见 [`set_search_hits`].
 const SEARCH_HITS_KEY: &str = "configen_search_hits";
 
@@ -2180,9 +2204,8 @@ fn render_color(
 
     // 文本缓冲放 egui 临时内存:用户敲 `#4A9` 这种半截 hex 时解析必然失败,
     // 若每帧都从 state 重算,输入框会被重置回旧值,一个字都敲不进去.
-    let buf_id = ui
-        .scope_id()
-        .with(("configen_color_text", item.key.as_str()));
+    // 与 key_value 一样按 session 分作用域,否则同名字段会在 tab 之间串草稿.
+    let buf_id = render_scope(ui.ctx()).with(("configen_color_text", item.key.as_str()));
     let mut buf: String = ui.data_mut(|d| {
         d.get_temp_mut_or_insert_with(buf_id, || format_color_hex(rgba, alpha))
             .clone()
@@ -2808,7 +2831,9 @@ fn render_key_value(
     // `serialize_fn`(egui `IdTypeMap::new_temp` 那份是 `None`),`Memory` 落盘时
     // 整批跳过.所以半截输入不会跟着上次会话回来 —— 下面那条 `seen != stored_rows`
     // 只管会话内的外部变更(撤销 / 重置 / 重载),不是跨会话的兜底.
-    let buf_id = egui::Id::unique(("configen_kv_edit", item.key.as_str()));
+    // 必须按 session 分作用域:`item.key` 在多 session 下会重名,全局 id 会让两个
+    // 标签页共用同一份半截输入 —— 在 A 改到非法状态,切到 B 会看到 A 的草稿.
+    let buf_id = render_scope(ui.ctx()).with(("configen_kv_edit", item.key.as_str()));
     let mut edit: KeyValueEdit = ui.data_mut(|d| {
         d.get_temp_mut_or_insert_with(buf_id, || KeyValueEdit {
             rows: stored_rows.clone(),

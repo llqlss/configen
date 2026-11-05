@@ -311,7 +311,8 @@ impl SchemaSession {
     }
 
     /// 轮询后台写盘线程的完成事件.返回 `DoWriteOutcome`:
-    /// - `NoPath` 表示当前没有在飞任务,或任务还在跑(没结果).
+    /// - `NoPath` 表示当前没有在飞任务、任务还在跑(没结果),或结果因 schema
+    ///   换代被丢弃(没有可 apply 的东西).
     /// - `Wrote` / `Failed` 表示任务已完成,状态已更新.
     ///
     /// 调用方在 UI 帧里 poll 一次即可.同一 session 同一时刻最多一个在飞任务.
@@ -406,10 +407,10 @@ impl SchemaSession {
                 result.schema_epoch,
                 self.schema_epoch,
             );
-            self.last_save_error = Some(format!(
-                "后台写盘已被新 schema 取代(epoch {} != {}),不覆盖磁盘",
-                result.schema_epoch, self.schema_epoch
-            ));
+            // 这不是失败:后台那次写盘已经成功落盘,重载本身又把 session 标脏、
+            // 会在 debounce 后按新 schema 再写一次.报成 Failed 会让
+            // `poll_write_results_all_sessions` 弹一条持久「保存失败」toast,
+            // 而用户其实什么都没做错 —— 这里只记上面的日志,返回 NoPath.
             // 与普通失败一样按 debounce 节流,避免每帧重试.
             self.last_write = Instant::now();
             // ROUND-3a BUG-5:即使 epoch 不一致,后台的写盘本身已经成功落盘,
@@ -420,9 +421,7 @@ impl SchemaSession {
             if let Ok(Some(mtime)) = result.outcome.as_ref() {
                 self.output_mtime = Some(*mtime);
             }
-            return DoWriteOutcome::Failed(anyhow::anyhow!(
-                "schema 已被新版本取代,后台写盘不覆盖磁盘"
-            ));
+            return DoWriteOutcome::NoPath;
         }
         match result.outcome {
             Ok(mtime) => {
@@ -538,11 +537,21 @@ impl SchemaSession {
     /// 文件此时可能还不存在,`canonicalize_path` 会解析父目录兜住;写盘成功后还会再
     /// canonicalize 一次.
     pub fn sync_output_path_from_schema(&mut self) {
-        self.output_path = self
+        let new_path = self
             .schema
             .output
             .as_ref()
             .map(|o| crate::watcher::canonicalize_path(&o.path));
+        // 只在路径真的换了时刷新 mtime.旧文件的时间戳对新文件没有意义 ——
+        // 留着它,5s 兜底轮询会把"换了个文件"误报成"output 被外部修改".
+        // 路径没变时不能刷新:那会把重载期间真正的外部改动吞掉.
+        if new_path != self.output_path {
+            self.output_path = new_path;
+            self.output_mtime = self
+                .output_path
+                .as_ref()
+                .and_then(|p| crate::io::read_mtime(p));
+        }
         // 状态栏那句「未设置 output」说的是"你的改动不会落盘".output 回来了就不成立了
         // —— 不清的话它会一直挂着(y 该标志在构造之后只被置位、别处没有清除点),
         // 用户明明在正常保存,状态栏却永远在报警.
@@ -652,12 +661,10 @@ impl SchemaSession {
 
     // 这里曾经有个 `open_output_dialog` —— 弹原生保存框让用户另选一个 output 路径.
     //
-    // 它随 File → Open 菜单项一起移除.它是**运行期唯一**能改 `output_path` 的入口,
-    // 所以移除之后这个字段在构造完成后就不再变化:`from_manifest_entry` / legacy 启动
-    // 各按 schema 的 `output.path` 定一次,`poll_write_results` 里那次赋值只是把同一个
-    // 路径换成 canonical 形式,不是"改到别处去".
-    //
-    // 直接后果见 `write_dropped_no_output`:那个标志失去了唯一的清除点.
+    // 它随 File → Open 菜单项一起移除,但 `output_path` **不是**构造后就不变:
+    // schema 重载换了 `output.path` 时会经 `sync_output_path_from_schema` 改到新文件
+    // (那里必须同时刷新 `output_mtime`,否则 5s 兜底会把换文件误报成外部修改);
+    // `poll_write_results` 里那次赋值只是把同一个路径换成 canonical 形式.
 
     /// 触发一次 action。
     ///

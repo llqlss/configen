@@ -4,8 +4,7 @@
 //! - [`UiConfig`] — schema 级 UI 显隐开关(隐藏 Open / schema 路径 / 菜单栏等).
 //! - 与 output 写入相关的常量、validate 函数后续可在此扩展.
 //!
-//! 注: ShellCommand / PostSaveConfig / `validate_post_save` /
-//! `effective_post_save_timeout_ms` / `effective_pending_*` 仍留在
+//! 注: ShellCommand / PostSaveConfig / `validate_post_save` 仍留在
 //! mod.rs 中(与本模块同源但调用链更长,本轮不拆,以避免 mod.rs 出现空洞).
 
 use super::*;

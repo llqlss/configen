@@ -48,6 +48,8 @@ impl ConfigApp {
             });
             return;
         }
+        // 编辑缓冲按 session 分作用域(ui.scope_id() 在所有 tab 里是同一个值).
+        crate::ui::set_render_scope(ui.ctx(), &id);
         // 一次性快照:把同一帧内所需的所有只读 session 字段(包括 ui hide 三态)
         // 收集到一个 tuple,避免 4 次 self.active_or_legacy_session() 重复查询。
         let (
@@ -1255,6 +1257,97 @@ mod tests {
             a_offset,
             "切回 A 应恢复 A 自己的滚动位置"
         );
+    }
+
+    /// 两个 session,同名 `key_value` 且当前值相同 —— 编辑缓冲最容易串台的形状.
+    fn app_with_two_kv_sessions() -> ConfigApp {
+        let mut app = ConfigApp::new_for_test();
+        for id in [LEGACY_SCHEMA_ID, "other"] {
+            let schema = crate::schema::parse_schema(
+                r#"{"configs":[{"key":"env","label":"环境变量","type":"key_value",
+                    "default":{"PATH":"/usr/bin"}}]}"#,
+            );
+            let state = AppState::from_schema(&schema);
+            app.sessions.insert(
+                id.to_string(),
+                SchemaSession::new_with_state(schema, SchemaSource::Builtin, None, state),
+            );
+        }
+        app.open_tabs.insert("other".to_string());
+        app.active = Some(LEGACY_SCHEMA_ID.to_string());
+        app
+    }
+
+    fn run_ui(app: &mut ConfigApp, ctx: &egui::Context, raw: egui::RawInput) -> egui::FullOutput {
+        ctx.run_ui_headless(raw, |ui| app.render_active_form(ui))
+    }
+
+    fn at_time(t: f64, events: Vec<egui::Event>) -> egui::RawInput {
+        egui::RawInput {
+            time: Some(t),
+            events,
+            ..input()
+        }
+    }
+
+    fn delete_buttons(out: &egui::FullOutput) -> usize {
+        crate::app::test_support::rendered_text_rects(&out.shapes)
+            .iter()
+            .filter(|(t, _)| t == "删除")
+            .count()
+    }
+
+    /// **回归主线**:key_value 的半截输入缓冲不得跨 tab 共享.
+    ///
+    /// 缓冲 id 原先是 `Id::unique(("configen_kv_edit", item.key))`,所有 session
+    /// 共用一个槽.在 A 里加一行空键(非法 → 不提交),切到 B 时 B 会读到 A 的草稿:
+    /// 用户在 B 里把它补全,写进去的就是 A 的输入.
+    #[test]
+    fn key_value_edit_buffer_does_not_leak_across_tabs() {
+        let mut app = app_with_two_kv_sessions();
+        let ctx = egui::Context::default();
+
+        // 两帧铺底,量出「+ 添加一项」的位置.
+        let _ = run_ui(&mut app, &ctx, at_time(1.0, vec![]));
+        let out = run_ui(&mut app, &ctx, at_time(1.1, vec![]));
+        let at = crate::app::test_support::center_of_label(
+            &crate::app::test_support::rendered_text_rects(&out.shapes),
+            "+ 添加一项",
+        )
+        .expect("添加按钮必须画出来");
+        let btn = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let _ = run_ui(
+            &mut app,
+            &ctx,
+            at_time(
+                1.2,
+                vec![egui::Event::PointerMoved(at), btn(true), btn(false)],
+            ),
+        );
+        // 点完的下一帧才画出新行.
+        let out = run_ui(&mut app, &ctx, at_time(1.3, vec![]));
+        assert_eq!(delete_buttons(&out), 2, "A 里加了一行,应看到两个删除按钮");
+        // 空键 → 整批非法 → 不提交,只有 A 的缓冲里多了这一行.
+        assert_eq!(
+            app.sessions[LEGACY_SCHEMA_ID].state.get("env"),
+            Some(&serde_json::json!({"PATH": "/usr/bin"})),
+            "非法行不该写进 state"
+        );
+
+        app.active = Some("other".to_string());
+        for t in [1.4, 1.5] {
+            let out = run_ui(&mut app, &ctx, at_time(t, vec![]));
+            assert_eq!(
+                delete_buttons(&out),
+                1,
+                "B 只有自己的一行;A 的半截编辑不该跟过来"
+            );
+        }
     }
 
     // =========================================================================
