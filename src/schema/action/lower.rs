@@ -124,10 +124,16 @@ pub fn build_action_book(schema: &mut ConfigSchema) {
 /// 不一致的话,同一 key 在顶层与 group.items 里重复声明时,`all_items()` 取的那份
 /// 和这里改的那份会不是同一个,按钮就渲染不出来。
 fn find_item_mut<'a>(schema: &'a mut ConfigSchema, key: &str) -> Option<&'a mut ConfigItem> {
-    if let Some(pos) = schema
-        .configs
-        .iter()
-        .position(|i| i.key == key && i.group.is_none())
+    // 与 `all_items()` 同一优先级:group.items 里已经声明过的 key,顶层那份让位.
+    let grouped = schema
+        .groups
+        .as_ref()
+        .is_some_and(|groups| groups.iter().any(|g| g.items.iter().any(|i| i.key == key)));
+    if !grouped
+        && let Some(pos) = schema
+            .configs
+            .iter()
+            .position(|i| i.key == key && i.group.is_none())
     {
         return schema.configs.get_mut(pos);
     }

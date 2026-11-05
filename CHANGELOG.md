@@ -7,6 +7,7 @@
 
 ### Fixed
 
+- **同一 key 同时写在顶层与 `group.items` 时,DSL `click` 按钮会挂到不渲染的那一份** —— 这类重复 key 的约定是「group 版本赢」(渲染 / state / 落盘都取 group 那份),但按钮降级按「先找顶层」定位,于是按钮被追加到被忽略的顶层字段上,界面上看不见.降级阶段的定位现在与 `all_items()` 同一优先级.
 - **action 顶层 `when` 里的相对路径没有按该 action 的 `cwd` 解释** —— `file_exists` / `file_missing` 写成相对路径时,挂在某条命令下的 `when` 会以 action 的 `cwd` 为基准,而写在 action 顶层的同一条件却按进程 CWD 判断,于是 `cwd = "/backup"` + `when = { file_exists = "marker" }` 可能被判成不成立(或反之).现在两处统一以 action 的 `cwd` 为基准.
 - **`${manifest_title}` 在 manifest 模式下拉到的其实是 schema 标题** —— 文档承诺该占位符取 manifest 顶层 `title`、缺席才回退 schema 的 `title`,但 session 构造时从未带上 manifest 标题,于是 manifest 明明写了 `title` 时 action 里拿到的仍是各 schema 自己的标题.现在首个 session(启动)与懒创建的 session(切 tab)都会继承 manifest 标题,回退规则不变.
 
