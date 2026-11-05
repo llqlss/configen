@@ -171,6 +171,7 @@ fn form_waits_for_every_save_action() {
         failed: 0,
         first_failure: None,
         errors: Vec::new(),
+        blocking_save: false,
     };
     {
         let s = app.sessions.values_mut().next().expect("应有一个 session");
@@ -202,7 +203,7 @@ fn failed_save_action_marks_the_form_result() {
         s.post_save_in_flight = 1;
         s.post_save_tx
             .send(configen::io::PostSaveSummary::aborted(
-                "a", None, None, None, 1, "boom",
+                "a", None, None, None, 1, "boom", false,
             ))
             .unwrap();
     }

@@ -642,10 +642,10 @@ fn keys_json_group_matches_the_item_that_wins_dedup() {
             .clone()
     };
 
-    // x:group.items 那份胜出(all_items 先收 group.items,顶层的同名项被跳过).
+    // x / y 都是「顶层 configs 与 group.items 同名」:三处(state / 渲染 / keys)
+    // 统一按 **group 版本赢** —— 此前 y 走的是顶层那份(state 与界面各取一份).
     assert_eq!(row("x")["label"], "组内");
     assert_eq!(row("x")["group"], "g1");
-    // y:顶层无分组的那份胜出,渲染上不属于任何分组.
-    assert_eq!(row("y")["label"], "顶层 Y");
-    assert_eq!(row("y")["group"], serde_json::Value::Null);
+    assert_eq!(row("y")["label"], "组内 Y");
+    assert_eq!(row("y")["group"], "g2");
 }

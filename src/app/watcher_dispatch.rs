@@ -277,6 +277,9 @@ impl ConfigApp {
         };
         // 强制 reseed(忽略 dirty)。统一清三态,避免下一次外部变更误判 dirty.
         session.state = AppState::from_schema_with_overrides(&session.schema, &overrides);
+        // 旧 undo 条目指向 reseed 前的值;留着的话 Cmd+Z 会把旧值写回磁盘,
+        // 静默覆盖刚刚接受的外部修改.
+        session.undo_stack = crate::state::UndoStack::new();
         session.clear_all_dirty();
         // 顺手修复:重算 dark_theme + 让 ui() 下帧重 apply.
         if self.active.as_deref() == Some(id) {

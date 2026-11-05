@@ -120,6 +120,7 @@ impl SchemaSession {
             post_save_rx: rx,
             post_save_tx: tx,
             post_save_in_flight: 0,
+            blocking_save_in_flight: 0,
             write_in_progress: false,
             write_started_at: Instant::now(),
             write_rx: None,
@@ -603,6 +604,9 @@ impl SchemaSession {
         self.lint_raw(&raw, &path, lang);
         self.schema_epoch = self.schema_epoch.wrapping_add(1);
         self.state.retain_for_schema(&self.schema);
+        // 旧 undo 条目可能指向被 evict 的字段,或字段改名/改类型前的值.
+        // 与「重置全部为默认」一致:整体换代的入口一并清空撤销栈.
+        self.undo_stack = crate::state::UndoStack::new();
         self.schema_mtime = crate::io::read_mtime(&path);
         self.refresh_views();
         self.mark_dirty();
@@ -663,6 +667,9 @@ impl SchemaSession {
             return false;
         }
         self.state = AppState::from_schema_with_overrides(&self.schema, overrides);
+        // state 被另一份数据整体替换,旧 undo 条目指向替换前的值:留着的话
+        // 一次 Cmd+Z 会把旧值写回磁盘,静默覆盖外部刚写入的新值.
+        self.undo_stack = crate::state::UndoStack::new();
         // Reseed 视为"已同步到磁盘",统一清三态避免下次外部变更误判 dirty.
         self.clear_all_dirty();
         true
@@ -882,8 +889,12 @@ impl SchemaSession {
     ///
     /// **这是 `spawn_plan` 的唯一生产调用点.**
     fn submit(&mut self, plan: ActionPlan) {
+        let blocking_save = plan.blocking_save;
         spawn_plan(plan, self.post_save_tx.clone());
         self.post_save_in_flight += 1;
+        if blocking_save {
+            self.blocking_save_in_flight += 1;
+        }
     }
 
     /// `lang` 只在 Click 那条路上有用:`plan` 里唯一随语言走的是那个默认成功文案,

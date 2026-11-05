@@ -9,6 +9,9 @@ on:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
+  # 仓库的 .cargo/config.toml 把 rustc-wrapper 设成 sccache(本地已装).
+  # runner 上没有 sccache,不清空的话 cargo 在启动包装器时就失败,而不是验代码.
+  RUSTC_WRAPPER: ""
 
 jobs:
   test:
@@ -20,6 +23,8 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
+      - name: Format check
+        run: cargo fmt --all -- --check
       - name: Build (dev)
         run: cargo build --locked --all-targets
       - name: Build (release)
@@ -52,4 +57,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Configen.app
-          path: target/release/bundle/osx/Configen.app
+          # make app-* 的产物在 target/<target>/<profile>/bundle/osx/ 下,
+          # 不是 target/release/ (默认 CARGO_PROFILE=release-dev).
+          path: target/*/release-dev/bundle/osx/Configen.app
+          # 找不到产物时直接失败 —— 默认的 warn 会让 job 绿着但没有 artifact.
+          if-no-files-found: error

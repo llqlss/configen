@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::info;
 use crate::schema::{MANIFEST_VERSION, Manifest, ManifestError, expand_tilde};
 
 /// 配置文件格式识别.
@@ -15,15 +16,6 @@ use crate::schema::{MANIFEST_VERSION, Manifest, ManifestError, expand_tilde};
 pub enum ConfigenFormat {
     Json,
     Toml,
-}
-
-impl ConfigenFormat {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ConfigenFormat::Json => "json",
-            ConfigenFormat::Toml => "toml",
-        }
-    }
 }
 
 /// 按文件扩展名判定格式(大小写不敏感,与 `parse_schema_with_warnings` 一致).
@@ -202,8 +194,33 @@ pub fn load_manifest_from(
                 None,
             );
         }
-        // 重复 id:非致命,照常加载,但把后出现的改名并告警.
-        // 不改名的话这些条目在侧栏里列得出来却点不开(见 `Manifest::dedupe_ids`).
+        // 同一份 schema 文件被写了两条(如 `./a.toml` 与 `a.toml`):两个 session
+        // 会写同一个 output,谁最后保存谁赢,另一边界面不会跟着变.加载期只保留
+        // 先出现的那条(判据与 UI「添加 schema」的 canonical path 查重一致);
+        // `lint_manifest` 另外会把重复路径报成 error,让作者改源头.
+        let base = path.parent();
+        let mut seen_paths: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+        let before = m.schemas.len();
+        m.schemas.retain(|e| {
+            let resolved = crate::watcher::canonicalize_path(&e.resolved_path(base));
+            if seen_paths.insert(resolved) {
+                true
+            } else {
+                info!(
+                    "manifest 忽略重复的 schema path: id={} path={}",
+                    e.id,
+                    e.path.display()
+                );
+                false
+            }
+        });
+        if m.schemas.len() != before {
+            info!(
+                "manifest 里有 {} 条重复指向同一 schema 文件的条目,已忽略后出现的那几条",
+                before - m.schemas.len()
+            );
+        }
+        // 去重要在路径去重之后:被丢掉的那几条不该再出现在 id 改名告警里.
         let renames = m.dedupe_ids();
         let warn = renames
             .first()

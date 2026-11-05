@@ -8,11 +8,7 @@ use crate::i18n::{t, t_fmt};
 
 impl ConfigApp {
     /// schema 重载后,由 caller 主动通知 app 重新评估窗口尺寸 / 主题 / output watcher.
-    /// legacy 模式 no-op.
     pub fn handle_schema_reload(&mut self, id: &str) {
-        if self.legacy_mode {
-            return;
-        }
         // 1. window size —— 只对激活 session 生效:后台 schema 的 `window` 字段不该动
         //    前台窗口(否则外部改一下后台那份 schema,当前窗口就按它弹一下).
         //    切回该 tab 时 `activate` 会自己按新 schema 重排队.
@@ -48,6 +44,11 @@ impl ConfigApp {
             self.dark_theme =
                 crate::schema::theme_is_dark_with_manifest(Some(&self.manifest), &s.schema);
             self.theme_applied = false;
+            // 4. 标题也归 schema 管.此前只有 activate / close_tab 会比对下发,
+            //    重载路径漏了 —— 改了 schema.title 后标题栏一直是旧的,直到切一次 tab.
+            let title =
+                crate::schema::effective_title_with_manifest(Some(&self.manifest), &s.schema);
+            self.queue_window_title_change(&title);
         }
     }
 
@@ -222,6 +223,9 @@ impl ConfigApp {
                     // 防止旧 schema state 覆盖回磁盘.
                     s.schema_epoch = s.schema_epoch.wrapping_add(1);
                     s.state.retain_for_schema(&s.schema);
+                    // 与同步重载同一处理:旧 undo 条目可能指向被 evict 的字段
+                    // 或改类型前的值,一键撤销会把旧值写回.
+                    s.undo_stack = crate::state::UndoStack::new();
                     // 用**解析那份 raw 时**的 mtime,不要重新读盘:重新读会把"解析期间
                     // 文件又被改过"一起盖掉,5s 兜底轮询从此看不到漂移.
                     s.schema_mtime = result.parsed_mtime;

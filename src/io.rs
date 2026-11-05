@@ -382,6 +382,10 @@ impl<'a> CommandRequest<'a> {
     }
 }
 
+/// 子进程退出轮询间隔.10ms 而非 50ms 是性能契约:快速命令的端到端延迟
+/// 由它决定,测试断言里也钉住这个值.
+const COMMAND_POLL_INTERVAL: Duration = Duration::from_millis(10);
+
 /// 单条命令 stdout / stderr 的捕获上限(每个流各 8 MiB).
 /// 防止 runaway 输出把内存吃光;超出部分被丢弃,不影响退出码判定.
 const MAX_CAPTURE_BYTES: u64 = 8 * 1024 * 1024;
@@ -390,21 +394,6 @@ const MAX_CAPTURE_BYTES: u64 = 8 * 1024 * 1024;
 /// 正常情况 pipe 随子进程退出立即 EOF,几乎不消耗;只有孙进程持有写端时才等满.
 const READER_GRACE: Duration = Duration::from_millis(200);
 
-/// 命令执行器抽象,便于测试参数/超时和失败分支而不启动真实子进程.
-pub trait CommandExecutor {
-    /// 旧签名.保留为 required method,让既有 mock(如 `RecordingExecutor`)
-    /// 一行不改就能继续编译.
-    fn run(&mut self, command: &ShellCommand, timeout: Duration) -> Result<CommandOutput>;
-
-    /// 新签名:额外承载 env / cwd / stdin.
-    ///
-    /// 默认实现丢弃这三者转调 [`CommandExecutor::run`] —— mock 不必实现它,
-    /// 只有真实执行器才需要关心.
-    fn run_with(&mut self, req: &CommandRequest<'_>) -> Result<CommandOutput> {
-        self.run(req.command, req.timeout)
-    }
-}
-
 /// 默认执行器:用 `std::process::Command` 真实 fork 子进程.
 ///
 /// - stdout / stderr 都 pipe 住并由**独立 reader 线程**消费(见 `spawn_pipe_readers`)
@@ -412,12 +401,8 @@ pub trait CommandExecutor {
 /// - 支持注入环境变量 / 工作目录 / stdin
 pub struct SystemCommandExecutor;
 
-impl CommandExecutor for SystemCommandExecutor {
-    fn run(&mut self, command: &ShellCommand, timeout: Duration) -> Result<CommandOutput> {
-        self.run_with(&CommandRequest::bare(command, timeout))
-    }
-
-    fn run_with(&mut self, req: &CommandRequest<'_>) -> Result<CommandOutput> {
+impl SystemCommandExecutor {
+    pub fn run_with(&mut self, req: &CommandRequest<'_>) -> Result<CommandOutput> {
         let command = req.command;
         // shell 模式由平台 shell 解析 command 字符串,args 不参与执行.
         let mut cmd = if command.shell {
@@ -470,9 +455,8 @@ impl CommandExecutor for SystemCommandExecutor {
         let (out_buf, err_buf, done_rx, readers) = spawn_pipe_readers(&mut child);
 
         // 10ms poll:快速命令(/bin/sh -c "true")在 ~10~20ms 内拿到 exit status,
-        // 慢命令(timeout 路径)在超时后最多再睡 10ms 就 kill.旧 50ms 让 fast_command_exit
-        // 测试在 CI 满载时 flaky(0~50ms 随机落到 >80ms 阈值).
-        let poll = Duration::from_millis(10);
+        // 慢命令(timeout 路径)在超时后最多再睡 10ms 就 kill.
+        let poll = COMMAND_POLL_INTERVAL;
         let start = Instant::now();
         loop {
             match child.try_wait() {
@@ -648,6 +632,8 @@ pub struct PostSaveSummary {
     pub first_failure: Option<String>,
     /// 每条失败命令的完整信息(用于错误历史窗口).全成功时为空 Vec.
     pub errors: Vec<PostSaveError>,
+    /// 这份计划来自带 blocking 的保存钩子 —— UI 据此只在真正该锁界面时解锁遮罩.
+    pub blocking_save: bool,
 }
 
 impl PostSaveSummary {
@@ -665,6 +651,7 @@ impl PostSaveSummary {
         success_background: Option<String>,
         total: usize,
         reason: impl Into<String>,
+        blocking_save: bool,
     ) -> Self {
         Self {
             origin: origin.into(),
@@ -675,6 +662,7 @@ impl PostSaveSummary {
             failed: total.max(1),
             first_failure: Some(reason.into()),
             errors: Vec::new(),
+            blocking_save,
         }
     }
 }
@@ -1150,6 +1138,7 @@ pub fn spawn_plan(plan: ActionPlan, tx: mpsc::Sender<PostSaveSummary>) {
                 plan.success_background.clone(),
                 plan.total(),
                 format!("串行 worker '{key}' 发送失败 (worker 已死或未启动)"),
+                plan.blocking_save,
             ));
         }
     }
@@ -1188,6 +1177,7 @@ fn run_plan(plan: ActionPlan) -> PostSaveSummary {
                 "post_save worker panic: {}",
                 panic_payload_to_string(&payload)
             ),
+            plan.blocking_save,
         ),
     }
 }
@@ -1421,6 +1411,7 @@ fn summarize(plan: &ActionPlan, outcomes: &[CommandOutcome]) -> PostSaveSummary 
         failed,
         first_failure,
         errors,
+        blocking_save: plan.blocking_save,
     }
 }
 
@@ -1511,6 +1502,13 @@ pub struct WriteJob {
 /// 状态对每个被写盘字段是一次 `serde_json::Value::clone`,O(总字节数).
 /// 对典型 schema(< 100 字段)< 1ms;超大 schema 仍是同步 fs::write 的代替品,显著更好.
 /// `tx` 关闭(UI 端 rx drop)时静默忽略,后台线程仍跑完,只丢结果.
+/// 测试专用:后台写盘线程在真正写文件前额外等待的毫秒数.
+///
+/// 生产恒为 0.集成测试用它把"后台写盘在飞"变成确定时序 —— 否则只能靠
+/// 反复跑碰调度概率,删掉 `settle_in_flight_write` 也可能照样全绿.
+#[doc(hidden)]
+pub static WRITE_JOB_DELAY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 pub fn spawn_write_job(job: WriteJob, tx: mpsc::Sender<WriteResult>) {
     let WriteJob {
         path,
@@ -1525,6 +1523,10 @@ pub fn spawn_write_job(job: WriteJob, tx: mpsc::Sender<WriteResult>) {
     thread::Builder::new()
         .name("configen-writer".to_string())
         .spawn(move || {
+            let delay = WRITE_JOB_DELAY_MS.load(std::sync::atomic::Ordering::Relaxed);
+            if delay > 0 {
+                thread::sleep(Duration::from_millis(delay));
+            }
             // 兜底 catch_unwind:
             // 之前后台线程内任何 panic(OOM / 极端序列化失败 / 栈溢出等)都会让 tx 在 drop
             // 后变成 Disconnected,UI 端 `poll_write_results` 把 Disconnected 当写盘失败但
@@ -1874,13 +1876,24 @@ mod write_job_tests {
     }
 }
 
+#[cfg(test)]
+mod command_executor_tests {
+    use super::*;
+
+    /// 10ms 是性能契约:改为 50ms 会让快速命令的端到端延迟翻几倍.
+    #[test]
+    fn poll_interval_is_10ms() {
+        assert_eq!(COMMAND_POLL_INTERVAL, Duration::from_millis(10));
+    }
+}
+
 // =============================================================================
 // Manifest 加载 / 原子写测试
 // =============================================================================
 #[cfg(test)]
 mod manifest_io_tests {
     use super::*;
-    use crate::schema::{MANIFEST_VERSION, Manifest};
+    use crate::schema::{MANIFEST_VERSION, Manifest, ManifestEntry};
 
     fn fresh_dir() -> tempfile::TempDir {
         tempfile::tempdir().expect("tempdir")
@@ -1901,9 +1914,22 @@ mod manifest_io_tests {
         let path = dir.path().join("manifest.json");
         let m = Manifest::empty();
         save_manifest(&m, &path).unwrap();
-        // 中途清理掉的 .tmp 不应残留
-        let tmp = path.with_extension("json.tmp");
-        assert!(!tmp.is_file(), "rename 完成后不应剩 .tmp 文件");
+        // 临时名是 `<path>.<pid>.<seq>.tmp`(见 `unique_tmp_path`),固定名
+        // `manifest.json.tmp` 永远匹配不到 —— 必须按后缀扫描目录.
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| {
+                let p = e.ok()?.path();
+                p.file_name()
+                    .map(|n| n.to_string_lossy().ends_with(".tmp"))
+                    .unwrap_or(false)
+                    .then_some(p)
+            })
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "rename 完成后不应剩 .tmp 文件:{leftovers:?}"
+        );
     }
 
     #[test]
@@ -2043,6 +2069,42 @@ mod manifest_io_tests {
         let loaded_path = loaded_path.expect("应返回加载成功的路径");
         assert_eq!(loaded_path, env_path, "env 优先,应加载 env_path");
         assert!(loaded.is_some());
+    }
+
+    #[test]
+    fn load_manifest_drops_duplicate_resolved_schema_paths() {
+        // 同一份 schema 写两条(./s.json 与 s.json):两个 session 会写同一个
+        // output,谁最后保存谁赢,另一边界面不会跟着变.加载期只保留第一条.
+        let dir = fresh_dir();
+        std::fs::write(dir.path().join("s.json"), r#"{"configs":[]}"#).unwrap();
+        let manifest_path = dir.path().join("manifest.json");
+        let m = Manifest {
+            schemas: vec![
+                ManifestEntry {
+                    id: "a".into(),
+                    name: "A".into(),
+                    path: PathBuf::from("s.json"),
+                },
+                ManifestEntry {
+                    id: "b".into(),
+                    name: "B".into(),
+                    path: PathBuf::from("./s.json"),
+                },
+            ],
+            ..Manifest::empty()
+        };
+        save_manifest(&m, &manifest_path).unwrap();
+
+        let (loaded, err, _) = load_manifest_from(std::slice::from_ref(&manifest_path));
+        assert!(err.is_none(), "重复 path 不应让整个 manifest 失败:{err:?}");
+        let loaded = loaded.expect("应加载成功");
+        assert_eq!(
+            loaded.schemas.len(),
+            1,
+            "指向同一 schema 文件的重复条目应只留一条:{:?}",
+            loaded.schemas
+        );
+        assert_eq!(loaded.schemas[0].id, "a", "保留先出现的那条");
     }
 
     #[test]

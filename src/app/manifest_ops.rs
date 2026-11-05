@@ -203,32 +203,37 @@ impl ConfigApp {
         }
     }
 
-    /// 实际执行 schema 移除:close_tab → retain → save_manifest → toast.
+    /// 实际执行 schema 移除:retain → save_manifest → close_tab → toast.
+    /// 写盘失败时把 entry 插回原位置,内存与磁盘都不动;tab 也不关.
     /// `remove_schema_from_manifest` 与 `confirm_remove_schema_from_manifest` 共用.
     fn do_remove_schema_from_manifest(&mut self, id: &str) {
-        if self.open_tabs.contains(id) {
-            self.close_tab(id);
-        }
-        let before = self.manifest.schemas.len();
-        self.manifest.schemas.retain(|e| e.id != id);
-        if self.manifest.schemas.len() == before {
+        let Some(pos) = self.manifest.schemas.iter().position(|e| e.id == id) else {
             notifications::show_toast_error(
                 self,
                 t_fmt(self.lang, "manifest.id_not_found", &[("id", id)]),
             );
             return;
-        }
+        };
         let Some(write_path) = self.manifest_loaded_path.clone() else {
             notifications::show_toast_error(self, t(self.lang, "manifest.not_loaded"));
             return;
         };
+        let entry = self.manifest.schemas.remove(pos);
         match save_manifest(&self.manifest, &write_path) {
-            Ok(()) => notifications::show_toast(
-                self,
-                t(self.lang, "manifest.removed_schema"),
-                ToastKind::Info,
-            ),
+            Ok(()) => {
+                if self.open_tabs.contains(id) {
+                    self.close_tab(id);
+                }
+                notifications::show_toast(
+                    self,
+                    t(self.lang, "manifest.removed_schema"),
+                    ToastKind::Info,
+                );
+            }
             Err(e) => {
+                // 回滚:磁盘没删成,内存里也不能少 —— 否则下次成功写 manifest
+                // 会把这笔没生效的移除真正写进去.
+                self.manifest.schemas.insert(pos, entry);
                 let msg = t_fmt(
                     self.lang,
                     "manifest.save_failed",

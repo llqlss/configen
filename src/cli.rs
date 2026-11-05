@@ -345,6 +345,9 @@ pub fn expand_option_paths(mut opts: StartupOptions) -> StartupOptions {
     if let Some(p) = opts.schema.take() {
         opts.schema = Some(crate::schema::expand_tilde(&p));
     }
+    if let Some(p) = opts.manifest.take() {
+        opts.manifest = Some(crate::schema::expand_tilde(&p));
+    }
     if let Some(p) = opts.log.take() {
         opts.log = Some(crate::schema::expand_tilde(&p));
     }
@@ -887,6 +890,16 @@ pub fn lint_manifest(raw: &str, path: &Path, lang: Lang) -> LintReport {
             .push(t_fmt(lang, "lint.top_keys_unknown", &[("keys", &listed)]));
     }
 
+    // `[font]` / `[ui]` / `[log.*]` 段内的键名:serde 同样默默忽略,而 schema 侧
+    // 早就报了 —— manifest 这边此前是明确的缺口(`[font] faimly` 拿到 OK).
+    for (at, key) in crate::schema::unknown_manifest_section_keys(raw, format) {
+        report.errors.push(t_fmt(
+            lang,
+            "lint.unknown_field_in_section",
+            &[("at", at.as_str()), ("key", key.as_str())],
+        ));
+    }
+
     if manifest.version != MANIFEST_VERSION {
         report.errors.push(t_fmt(
             lang,
@@ -974,12 +987,26 @@ pub fn lint_manifest(raw: &str, path: &Path, lang: Lang) -> LintReport {
     }
 
     let base = path.parent();
+    // 重复指向同一 schema 文件的条目:两个 session 写同一个 output,谁最后保存
+    // 谁赢,另一边界面不会跟着变.加载期会忽略后出现的条目,但作者应当改源头.
+    let mut seen_paths: std::collections::HashSet<std::path::PathBuf> =
+        std::collections::HashSet::new();
     for e in &manifest.schemas {
         let p = crate::schema::expand_tilde(&e.path);
         let p = match base {
             Some(dir) if p.is_relative() => dir.join(&p),
             _ => p,
         };
+        if !seen_paths.insert(crate::watcher::canonicalize_path(&p)) {
+            report.errors.push(t_fmt(
+                lang,
+                "lint.manifest.duplicate_path",
+                &[
+                    ("id", e.id.as_str()),
+                    ("path", p.display().to_string().as_str()),
+                ],
+            ));
+        }
         if !p.is_file() {
             report.errors.push(t_fmt(
                 lang,
@@ -1098,11 +1125,29 @@ pub fn lint_schema(raw: &str, path: &Path, lang: Lang) -> LintReport {
     // 分组**自己**的字段(只有 `preset` / `width` 两个共享样式字段)在这条循环外,
     // 因为 `all_items_with_scope` 迭代的是配置项 —— 见下面的 `group_style_warnings`.
     let preset_names: Vec<&str> = PresetKind::ALL.iter().map(|k| k.as_str()).collect();
+    // TOML 没有 null:option_values 里映射成 null 的值一旦被选中,写盘必然失败
+    // (`json_to_toml_item` 的 UnsupportedType::Null).validate 要在这里提前报.
+    let toml_output = schema.output.as_ref().map(|o| o.format) == Some(OutputFormat::Toml);
     for (item, group) in all_items_with_scope(&schema) {
         if let Err(e) = validate_item(item) {
             report
                 .errors
                 .push(scoped_label(lang, group, &item.key, &e.to_string()));
+        }
+        if toml_output
+            && let Some(map) = &item.option_values
+            && let Some(label) = map.iter().find(|(_, v)| v.is_null()).map(|(k, _)| k)
+        {
+            report.errors.push(scoped_label(
+                lang,
+                group,
+                &item.key,
+                &t_fmt(
+                    lang,
+                    "lint.option_values.null_toml",
+                    &[("label", label.as_str())],
+                ),
+            ));
         }
         if let Some(w) = clamped_default_warning(lang, item, group) {
             report.warnings.push(w);

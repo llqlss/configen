@@ -341,7 +341,7 @@ pub struct ConfigItem {
     /// - `"above"` → 在该字段上方画分隔线(等价 true,语义明确)
     /// - `"below"` → 在该字段下方画分隔线(下一个字段渲染后画一条线)
     ///   分隔线颜色 / 宽度可在 `ItemResolvedStyle::divider_color` / `divider_width` 上覆盖,但目前走主题默认,只在用户希望"清晰分组"时用.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "format::deserialize_divider")]
     pub divider: Option<DividerKind>,
     #[serde(default)]
     pub min: Option<f64>,
@@ -727,10 +727,8 @@ pub struct WindowConfig {
     /// 用户是否可以通过拖拽窗口边缘/角改变窗口大小.
     /// `false` 时窗口固定初始大小;最大化/还原按钮不受本字段影响(由 OS 决定).
     pub resizable: bool,
-    /// 窗口是否始终置顶.启动期通过 `ViewportBuilder::with_always_on_top`,
-    /// 运行时通过 `ConfigApp::set_window_always_on_top` 走
-    /// [`egui::ViewportCommand::WindowLevel`]
-    /// (egui 没有独立的 `AlwaysOnTop` 命令变体).
+    /// 窗口是否始终置顶.启动期通过 `ViewportBuilder::with_always_on_top`
+    /// 交给 OS(egui 没有独立的 `AlwaysOnTop` 命令变体).
     pub always_on_top: bool,
     /// 启动期窗口位置预设.见 [`WindowPositionPreset`].
     /// 与 `x` / `y` 同时给出时,按需求以本字段为准,`x` / `y` 被忽略.
@@ -835,18 +833,6 @@ impl WindowPositionPreset {
             _ => return None,
         })
     }
-}
-
-/// 运行时窗口位置变更请求.见
-/// [`crate::app::ConfigApp::set_window_position`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum WindowPositionUpdate {
-    /// 让 OS / WM 决定(等价不调用 ViewportCommand::OuterPosition).
-    MonitorDefault,
-    /// 屏幕坐标.
-    Coords(f32, f32),
-    /// 按 preset 推导(需要 monitor_size).
-    Preset(WindowPositionPreset),
 }
 
 /// 单条保存后命令.
@@ -1077,20 +1063,15 @@ impl ConfigSchema {
     /// - `AppState::ordered_pairs` 写盘顺序
     /// - `AppState::retain_for_schema` schema 切换后的清理
     ///
-    /// 重复 key(同一 key 出现在顶层 configs 与某 group.items)在初始化阶段由
-    /// `parse_schema` 校验阶段归一化:顶层那一份 group=Some(_)+ 出现在 group.items
-    /// 中的 key 会被忽略,只有 group.items 内的那一份进入 values.
+    /// 重复 key(同一 key 出现在顶层 configs 与某 group.items)按 **group 版本赢**
+    /// 归一化:顶层那一份被忽略,只有 group.items 内的那一份进入 values.这与
+    /// `section_order` 的渲染优先级、以及 parse 阶段的路径校验去重方向一致 ——
+    /// 三处必须取同一份,否则界面画的和 state / 落盘的不是同一个 item.
     pub fn all_items(&self) -> Vec<&ConfigItem> {
         use std::collections::HashSet;
         let mut out: Vec<&ConfigItem> = Vec::new();
         let mut seen: HashSet<&str> = HashSet::new();
-        // 1) 顶层 configs 中无 group 归属的项
-        for item in self.configs.iter().filter(|i| i.group.is_none()) {
-            if seen.insert(item.key.as_str()) {
-                out.push(item);
-            }
-        }
-        // 收集 group.items 已声明的 key(用于第 3 步去重)
+        // group.items 已声明的 key:顶层同 key 一律让位(group 赢).
         let grouped_keys: HashSet<&str> = self
             .groups
             .as_ref()
@@ -1100,6 +1081,15 @@ impl ConfigSchema {
                     .collect()
             })
             .unwrap_or_default();
+        // 1) 顶层 configs 中无 group 归属的项(已在 group.items 声明的跳过)
+        for item in self.configs.iter().filter(|i| i.group.is_none()) {
+            if grouped_keys.contains(item.key.as_str()) {
+                continue;
+            }
+            if seen.insert(item.key.as_str()) {
+                out.push(item);
+            }
+        }
         // 2) 所有 group.items(去重避免 group 内部自身重复)
         if let Some(groups) = self.groups.as_ref() {
             for g in groups {
@@ -2397,43 +2387,6 @@ mod manifest_tests {
     }
 
     #[test]
-    fn manifest_next_after_prefers_right() {
-        let m = Manifest {
-            version: MANIFEST_VERSION,
-            schemas: vec![
-                ManifestEntry {
-                    id: "a".into(),
-                    name: "A".into(),
-                    path: PathBuf::from("/a.json"),
-                },
-                ManifestEntry {
-                    id: "b".into(),
-                    name: "B".into(),
-                    path: PathBuf::from("/b.json"),
-                },
-                ManifestEntry {
-                    id: "c".into(),
-                    name: "C".into(),
-                    path: PathBuf::from("/c.json"),
-                },
-            ],
-            lock_edits: false,
-            title: None,
-            theme: None,
-            repaint_interval_ms: None,
-            font: None,
-
-            log: None,
-            ui: None,
-        };
-        // 关闭 b → 优先切到右侧 c,再回退左侧 a.
-        assert_eq!(m.next_after("b").unwrap(), "c");
-        assert_eq!(m.next_after("a").unwrap(), "b");
-        assert_eq!(m.next_after("c").unwrap(), "b");
-        assert!(Manifest::empty().next_after("x").is_none());
-    }
-
-    #[test]
     fn manifest_lock_edits_defaults_to_false() {
         let raw = r#"{"version":1,"schemas":[]}"#;
         let m: Manifest = serde_json::from_str(raw).unwrap();
@@ -3002,10 +2955,11 @@ mod style_extension_tests {
     }
 
     #[test]
-    fn accent_position_unknown_string_fails_serde() {
+    fn accent_position_unknown_string_falls_back_to_left() {
         let json = r#"{"key":"k","label":"K","type":"boolean","default":false,"accent_position":"diagonal"}"#;
-        let res: Result<ConfigItem, _> = serde_json::from_str(json);
-        assert!(res.is_err(), "非法 accent_position 必须触发 serde 错误");
+        let item: ConfigItem = serde_json::from_str(json)
+            .expect("纯样式字段的非法值不该让整项(乃至整份 schema)解析失败");
+        assert_eq!(item.accent_position_kind(), AccentPosition::Left);
     }
 
     #[test]
@@ -3275,21 +3229,6 @@ mod option_values_tests {
         )
         .with_options(vec!["灰色".into(), "蓝色".into(), "绿色".into()])
         .with_option_values(m)
-    }
-
-    #[test]
-    fn option_values_map_exposes_inner_btreemap() {
-        let item = item_with_mapping();
-        let map = item.option_values_map().expect("应存在");
-        assert_eq!(map.get("蓝色"), Some(&json!(4)));
-        assert_eq!(map.len(), 3);
-    }
-
-    #[test]
-    fn option_values_map_returns_none_when_unset() {
-        let item = ConfigItem::new("k", "K", ConfigType::StringEnum, json!("a"))
-            .with_options(vec!["a".into(), "b".into()]);
-        assert!(item.option_values_map().is_none());
     }
 
     #[test]

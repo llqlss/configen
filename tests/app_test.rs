@@ -25,6 +25,7 @@ fn success_summary_does_not_override_persistent_error_toast() {
         failed: 0,
         first_failure: None,
         errors: vec![],
+        blocking_save: false,
     };
     configen::app::notifications::apply_summary_toast(&mut app, &success);
 
@@ -52,6 +53,7 @@ fn failure_summary_overrides_success_toast() {
         failed: 1,
         first_failure: Some("命令退出码 1".into()),
         errors: vec![],
+        blocking_save: false,
     };
     configen::app::notifications::apply_summary_toast(&mut app, &failure);
 
@@ -83,6 +85,7 @@ fn failure_summary_appends_to_post_save_errors() {
             at: std::time::SystemTime::now(),
             log_path: None,
         }],
+        blocking_save: false,
     };
     configen::app::notifications::apply_summary_toast(&mut app, &failure);
     assert_eq!(
@@ -280,7 +283,8 @@ fn failed_write_is_throttled_by_debounce() {
     std::fs::write(&out, "{\n  \"flag\": true\n}\n").unwrap();
     let schema_path = dir.path().join("schema.toml");
     let raw = format!(
-        "[output]\nformat = \"toml\"\npath = \"{}\"\nsave_mode = \"auto\"\n\n\
+        "[output]\nformat = \"toml\"\npath = \"{}\"\nsave_mode = \"auto\"\n\
+         auto_save_interval_ms = 60000\n\n\
          [[configs]]\nkey = \"flag\"\nlabel = \"F\"\ntype = \"boolean\"\ndefault = true\n",
         out.display()
     );
@@ -294,7 +298,8 @@ fn failed_write_is_throttled_by_debounce() {
 
     // 造「有未落盘改动 + debounce 早过了」这一态,跑一次自动写盘并等结果.
     s.dirty = true;
-    s.last_write = Instant::now() - Duration::from_secs(10);
+    s.last_write = Instant::now() - Duration::from_secs(120);
+    let before = s.last_write;
     s.flush_if_dirty();
     assert!(s.write_in_progress, "debounce 早过了却没有 spawn 写盘");
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -307,10 +312,11 @@ fn failed_write_is_throttled_by_debounce() {
     assert!(s.dirty, "写盘失败必须保留 dirty,数据还没落盘");
 
     // 失败后立刻再 flush:还在 debounce 窗口内,不该再 spawn.
-    let elapsed = s.last_write.elapsed();
+    // 比 Instant 而不是 elapsed < debounce():后者在慢机器/并行测试下,
+    // 断言执行前被抢占一次就假红.
     assert!(
-        elapsed < s.write_debounce(),
-        "失败没有推进 last_write({elapsed:?}),下一帧会再次重试"
+        s.last_write > before,
+        "失败没有推进 last_write,下一帧会再次重试"
     );
     s.flush_if_dirty();
     assert!(
@@ -379,7 +385,8 @@ fn failed_sync_write_also_throttles_the_next_retry() {
     std::fs::write(&out, "{\n  \"flag\": true\n}\n").unwrap();
     let schema_path = dir.path().join("schema.toml");
     let raw = format!(
-        "[output]\nformat = \"toml\"\npath = \"{}\"\nsave_mode = \"auto\"\n\n\
+        "[output]\nformat = \"toml\"\npath = \"{}\"\nsave_mode = \"auto\"\n\
+         auto_save_interval_ms = 60000\n\n\
          [[configs]]\nkey = \"flag\"\nlabel = \"F\"\ntype = \"boolean\"\ndefault = true\n",
         out.display()
     );
@@ -390,11 +397,12 @@ fn failed_sync_write_also_throttles_the_next_retry() {
         SchemaSession::new_with_state(schema, SchemaSource::File(schema_path), Some(out), state);
 
     s.dirty = true;
+    let before = s.last_write;
     s.force_flush_now(configen::i18n::Lang::Zh);
     assert!(s.last_save_error.is_some(), "坏 TOML 应导致同步写盘失败");
     assert!(s.dirty, "失败必须保留 dirty");
     assert!(
-        s.last_write.elapsed() < s.write_debounce(),
+        s.last_write > before,
         "同步写失败没有推进 last_write,下一帧会立刻再试一次"
     );
     s.flush_if_dirty();

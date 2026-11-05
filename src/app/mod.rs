@@ -138,6 +138,11 @@ pub struct SchemaSession {
     /// 必须是计数而不是 bool:一次保存可能提交多条 action,`form` 要等**全部**
     /// 跑完才关窗,否则进程退出会截断后几条.
     pub post_save_in_flight: usize,
+    /// 在飞计划里来自「带 blocking 的 save 钩子」的条数.
+    ///
+    /// 阻塞遮罩只认这一种。`post_save_in_flight` 统计**所有** action(含字段
+    /// 按钮的 click),拿它做遮罩会让普通按钮把整个界面锁住。
+    pub blocking_save_in_flight: usize,
     /// auto-save 后台写盘任务在飞标记.为 true 时 `flush_if_dirty` 直接跳过,
     /// 等待 `poll_write_results` 消化完当前任务;同时 `last_write` 等
     /// 状态字段在结果回来前不会被修改,避免连续触发重复写盘.
@@ -473,26 +478,15 @@ pub enum ToastKind {
 }
 
 /// 把 SystemTime 格式化为 "YYYY-MM-DD HH:MM:SS"(本地时区).
-/// 失败回退 "?" 字符串.状态栏专用,体积小.
+/// 失败回退 "?" 字符串.状态栏专用.
 ///
-/// 本地时区偏移通过 [`std::sync::OnceLock`] 缓存,避免每帧调
-/// `current_local_offset()`(macOS/Linux 上是 fopen /etc/localtime 的 syscall).
-/// TZ 在 app 启动后不会改变,缓存安全.
+/// 时区与转换复用 [`crate::log::local_zoned`] 的缓存,别在这里另取一次系统时区.
 fn format_save_time(t: SystemTime) -> String {
-    use time::OffsetDateTime;
-    use time::macros::format_description;
-    let dur = t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-    let Ok(dt) = OffsetDateTime::from_unix_timestamp(dur.as_secs() as i64) else {
+    let Some(zoned) = crate::log::local_zoned(t) else {
         return "?".into();
     };
-    let offset = *LOCAL_OFFSET
-        .get_or_init(|| time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC));
-    let local = dt.to_offset(offset);
-    let fmt = format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
-    local.format(&fmt).unwrap_or_else(|_| "?".into())
+    zoned.strftime("%Y-%m-%d %H:%M:%S").to_string()
 }
-
-static LOCAL_OFFSET: std::sync::OnceLock<time::UtcOffset> = std::sync::OnceLock::new();
 
 /// legacy_id:SchemaSession 唯一标识.manifest 模式下未启用.
 pub const LEGACY_SCHEMA_ID: &str = "legacy";
@@ -569,7 +563,10 @@ impl ConfigApp {
     /// (parse 阶段已把旧 `PostSaveConfig.blocking` 归一成 `ActionSpec.blocking`)。
     pub fn blocking_overlay(&self) -> Option<BlockingOverlayView> {
         let session = self.active_or_legacy_session()?;
-        if session.post_save_in_flight == 0 {
+        // 只认「带 blocking 的 save 钩子」在飞.`post_save_in_flight` 统计所有
+        // action(含字段按钮的普通 click),拿它做遮罩会让点一个普通按钮就把
+        // 整个界面锁住.
+        if session.blocking_save_in_flight == 0 {
             return None;
         }
         let spec = session
@@ -732,6 +729,17 @@ mod tests {
     use crate::app::test_frame::RunUiHeadless;
     use crate::schema::{MotionConfig, parse_schema};
     use crate::state::AppState;
+
+    /// 状态栏保存时间只用到秒;形状固定成 `YYYY-MM-DD HH:MM:SS`(19 字符).
+    #[test]
+    fn format_save_time_has_expected_shape() {
+        let s = format_save_time(std::time::SystemTime::now());
+        assert_eq!(s.len(), 19, "YYYY-MM-DD HH:MM:SS 应为 19 字符:{s}");
+        let b = s.as_bytes();
+        for (i, c) in [(4, b'-'), (7, b'-'), (10, b' '), (13, b':'), (16, b':')] {
+            assert_eq!(b[i], c, "位置 {i} 应是 {}:{s}", c as char);
+        }
+    }
 
     /// 只有一个 boolean 字段的 schema —— 本模块的测试只看 `motion`,不看渲染.
     fn schema_with_transition(transition_ms: Option<u32>) -> crate::schema::ConfigSchema {

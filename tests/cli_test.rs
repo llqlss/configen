@@ -4,13 +4,38 @@
 
 use std::path::{Path, PathBuf};
 
-use configen::cli::{CliCommand, LintReport, StartupOptions, lint_file, lint_schema, parse_args};
+use configen::cli::{
+    CliCommand, LintReport, StartupOptions, expand_option_paths, lint_file, lint_schema, parse_args,
+};
 use configen::i18n::Lang;
 use configen::schema::parse_schema_with_warnings;
 use tempfile::tempdir;
 
 fn args(list: &[&str]) -> Vec<String> {
     list.iter().map(|s| s.to_string()).collect()
+}
+
+// ---------------------------------------------------------------------------
+// expand_option_paths
+// ---------------------------------------------------------------------------
+
+/// `--manifest '~/x'`(带引号的 ~,shell 不展开)也必须按 `~` 展开.
+///
+/// 加载器内部会 expand_tilde,但 main.rs 的存在性检查在加载器之前;漏了 manifest
+/// 就会把一份真实存在的文件报成「路径不存在」并 exit 2.
+#[test]
+fn expand_option_paths_expands_tilde_for_schema_manifest_and_log() {
+    let opts = StartupOptions {
+        schema: Some(PathBuf::from("~/s.json")),
+        manifest: Some(PathBuf::from("~/m.toml")),
+        log: Some(PathBuf::from("~/l.log")),
+        ..Default::default()
+    };
+    let got = expand_option_paths(opts);
+    let expand = |p: &str| configen::schema::expand_tilde(Path::new(p));
+    assert_eq!(got.schema, Some(expand("~/s.json")));
+    assert_eq!(got.manifest, Some(expand("~/m.toml")));
+    assert_eq!(got.log, Some(expand("~/l.log")));
 }
 
 // ---------------------------------------------------------------------------
@@ -428,6 +453,45 @@ fn validate_rejects_gui_only_flags() {
     assert!(parse_args(&args(&["validate", "s.json", "--output", "o"])).is_err());
 }
 
+/// TOML 没有 null:option_values 映射成 null 时 validate 必须报错,
+/// 而不是让它每次保存都失败在 `UnsupportedType::Null`.
+#[test]
+fn lint_rejects_null_option_values_when_output_is_toml() {
+    let r = lint(
+        r#"{
+          "output": {"path": "x.toml", "format": "toml"},
+          "configs": [{
+            "key": "m", "label": "M", "type": "string_enum", "default": "a",
+            "options": ["a", "b"], "option_values": {"a": null, "b": 1}
+          }]
+        }"#,
+    );
+    assert!(
+        r.errors.iter().any(|e| e.contains("null")),
+        "TOML 输出 + null 映射应报错:{:?}",
+        r.errors
+    );
+}
+
+/// 同样的 null 映射在 JSON 输出下是合法的.
+#[test]
+fn lint_allows_null_option_values_when_output_is_json() {
+    let r = lint(
+        r#"{
+          "output": {"path": "x.json", "format": "json"},
+          "configs": [{
+            "key": "m", "label": "M", "type": "string_enum", "default": "a",
+            "options": ["a", "b"], "option_values": {"a": null, "b": 1}
+          }]
+        }"#,
+    );
+    assert!(
+        r.errors.iter().all(|e| !e.contains("null")),
+        "JSON 输出允许 null 映射:{:?}",
+        r.errors
+    );
+}
+
 // ---------------------------------------------------------------------------
 // lint_schema
 // ---------------------------------------------------------------------------
@@ -579,6 +643,40 @@ fn lint_manifest_reports_entry_keys_nobody_reads() {
     );
 }
 
+/// `[font]` / `[ui]` / `[log.*]` 段内的拼写错误此前完全不报,`validate` 假绿.
+///
+/// 与 schema 侧的 `[font] faimly` 是同一类失效:serde 默默忽略,那一行等于没写.
+#[test]
+fn lint_manifest_reports_misspelled_keys_inside_sections() {
+    let toml = r#"version = 1
+
+[font]
+faimly = "Helvetica"
+
+[ui]
+hide_menu_br = true
+
+[log.system]
+enable = true
+path = "/tmp/x.log"
+"#;
+    let r = lint_file(toml, Path::new("m.toml"), Lang::Zh);
+    for needle in [
+        "[font]",
+        "faimly",
+        "[ui]",
+        "hide_menu_br",
+        "[log.system]",
+        "enable",
+    ] {
+        assert!(
+            r.errors.iter().any(|e| e.contains(needle)),
+            "缺少对 {needle} 的报错:{:?}",
+            r.errors
+        );
+    }
+}
+
 /// `path` 指不到文件 —— 只有校验器能在开窗口之前说,而且它报得出**解析后**的路径.
 #[test]
 fn lint_manifest_reports_a_path_that_points_at_nothing() {
@@ -598,6 +696,25 @@ fn lint_manifest_reports_a_path_that_points_at_nothing() {
             .iter()
             .any(|e| e.contains(&dir.path().display().to_string())),
         "报的该是解析后的绝对路径(相对路径按 manifest 所在目录解析):{:?}",
+        r.errors
+    );
+}
+
+/// 两条 entry 指向同一份 schema 文件(写法不同也算):它们会写同一个 output.
+#[test]
+fn lint_manifest_reports_duplicate_resolved_schema_paths() {
+    let dir = tempdir().unwrap();
+    std::fs::write(dir.path().join("s.json"), r#"{"configs":[]}"#).unwrap();
+    let raw = "version = 1\n\
+               [[schemas]]\nid = \"a\"\nname = \"A\"\npath = \"s.json\"\n\
+               \n\
+               [[schemas]]\nid = \"b\"\nname = \"B\"\npath = \"./s.json\"\n";
+    let r = lint_file(raw, &dir.path().join("m.toml"), Lang::Zh);
+    assert!(
+        r.errors
+            .iter()
+            .any(|e| e.contains('b') && e.contains("同一个 schema 文件")),
+        "重复指向同一 schema 文件的条目该报 error:{:?}",
         r.errors
     );
 }

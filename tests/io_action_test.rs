@@ -1,6 +1,6 @@
 //! Round 8 阶段 2:统一执行层的测试。
 //!
-//! 覆盖 `spawn_plan` / `ActionPlan` / `CommandExecutor::run_with`:
+//! 覆盖 `spawn_plan` / `ActionPlan` / `SystemCommandExecutor::run_with`:
 //! pipe 死锁修复、env / cwd / stdin 注入、retry、parallel、when 跳过。
 //!
 //! 大部分用真实子进程(不走 mock)—— 这一层的 bug 恰恰只在真进程上才暴露。
@@ -77,6 +77,7 @@ fn plan_with(commands: Vec<ResolvedCommand>) -> ActionPlan {
         env: BTreeMap::new(),
         stdin: None,
         serial_key: None,
+        blocking_save: false,
     }
 }
 

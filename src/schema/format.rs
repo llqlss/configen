@@ -91,13 +91,14 @@ fn format_bytes(value: f64, base: f64) -> String {
         }
     };
     // 智能精度:接近整数 → 0 位小数;>= 100 → 1 位;>= 10 → 2 位;否则 2 位.
+    // 用绝对值格式化:负号已由 `sign` 负责,否则会得到 "--1.50 KB".
     let abs_n = n.abs();
-    let formatted = if (n - n.round()).abs() < 0.005 {
-        format!("{}", n.round() as i64)
+    let formatted = if (abs_n - abs_n.round()).abs() < 0.005 {
+        format!("{}", abs_n.round() as i64)
     } else if abs_n >= 100.0 {
-        format!("{:.1}", n)
+        format!("{:.1}", abs_n)
     } else {
-        format!("{:.2}", n)
+        format!("{:.2}", abs_n)
     };
     format!("{}{} {}", sign, formatted, unit)
 }
@@ -220,7 +221,8 @@ impl PresetKind {
 
 /// 行间分隔线位置.
 /// 序列化仅输出小写字符串 `"above"` / `"below"`,反序列化宽容接受 `true` / `"above"` / `"below"`.
-/// `false` / 空字符串 / 数字等不合规输入会触发 serde 错误,由上层 schema 解析静默丢弃.
+/// **字段层**(`ConfigItem::divider`)走 [`deserialize_divider`]:`false` / null /
+/// 未知字符串一律当成"不画线",不会让整份 schema 解析失败.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DividerKind {
     /// 在字段上方画分隔线(`true` / `"above"`).
@@ -269,6 +271,36 @@ impl<'de> serde::Deserialize<'de> for DividerKind {
     }
 }
 
+/// `divider` 字段的宽容反序列化.
+///
+/// 字段文档写的是「`None` 或 `false` → 不画分隔线」,而 [`DividerKind`] 自身
+/// 没有"无"这一档;直接 `Option<DividerKind>` 会让 `divider = false` 变成
+/// **整份 schema 解析失败**(界面回退内置示例).这里在字段层接住:
+/// `false` / null / 未知字符串 → `None`,其余按原语义映射.
+pub(crate) fn deserialize_divider<'de, D>(d: D) -> Result<Option<DividerKind>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Raw {
+        Bool(bool),
+        Str(String),
+    }
+
+    let raw = <Option<Raw> as serde::Deserialize>::deserialize(d)?;
+    Ok(match raw {
+        None => None,
+        Some(Raw::Bool(true)) => Some(DividerKind::Above),
+        Some(Raw::Bool(false)) => None,
+        Some(Raw::Str(s)) => match s.trim().to_ascii_lowercase().as_str() {
+            "above" | "true" | "yes" | "1" => Some(DividerKind::Above),
+            "below" => Some(DividerKind::Below),
+            _ => None,
+        },
+    })
+}
+
 /// 行间分隔线的视觉样式.见 `ConfigItem::divider_style`.
 ///
 /// 与 [`DividerKind`] 不同:本枚举只控制"长什么样",不影响"画在哪".
@@ -290,17 +322,6 @@ pub enum DividerStyleKind {
 }
 
 impl DividerStyleKind {
-    /// 字符串表示(小写),与 `ConfigItem::divider_style` 反序列化输入对齐.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Solid => "solid",
-            Self::Dashed => "dashed",
-            Self::Thick => "thick",
-            Self::Double => "double",
-            Self::Dotted => "dotted",
-        }
-    }
-
     /// 该样式对应的"默认"像素宽度.
     /// - `Solid` → 1 px(主题 separator 默认)
     /// - `Thick` → 3 px(加粗实线)

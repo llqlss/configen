@@ -89,7 +89,7 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | `src/app/manifest_ops.rs` | manifest 增删(侧边栏 `+` / 右键移除) |
 | `src/app/preview.rs` | 「生成结果预览」窗口 |
 | `src/app/inspector.rs` | 开发者检查器窗口(egui 的 `style_ui` / `inspection_ui` / `Style::debug` 叠加;仅 debug 构建) |
-| `src/app/viewport.rs` | 运行时窗口 API(最小尺寸 / 缩放 / 置顶 / 位置),外加每帧记录窗口几何 / 首帧把存档里的几何发出去 |
+| `src/app/viewport.rs` | 把 schema / 存档的窗口设置翻译成 `ViewportCommand`,外加每帧记录窗口几何 / 首帧把存档里的几何发出去 |
 | `src/app/window_geometry.rs` | 窗口几何的存档结构与"收进显示器范围"的纯函数(schema 没写 `window` 段时才用) |
 | `src/app/keyboard.rs` | 快捷键分发(含 `Cmd/Ctrl+W`:关当前 tab,没有别的 tab 时退出) |
 | `src/app/menu.rs` | 顶部菜单 |
@@ -280,7 +280,6 @@ v0.5.0 修复路径:
 | [`cli_e2e_test.rs`](../tests/cli_e2e_test.rs) | CLI 进程级:真跑二进制,验退出码与输出 |
 | [`multi_session_test.rs`](../tests/multi_session_test.rs) | manifest 多 session:独立 output / round-trip / 重复 id 改名 |
 | [`window_config.rs`](../tests/window_config.rs) | `window` 字段校验(尺寸范围 / preset 位置 / 坐标优先级) |
-| [`window_runtime_api.rs`](../tests/window_runtime_api.rs) | 4 个运行时窗口 API 的 viewport 命令生成 |
 | [`schema_action_test.rs`](../tests/schema_action_test.rs) | 统一 action:占位符 / DSL 解析 / 归一化 / `when` 条件 |
 | [`action_trigger_test.rs`](../tests/action_trigger_test.rs) | 触发点收敛:`SchemaSession::trigger_action` 的集成测试 |
 | [`io_action_test.rs`](../tests/io_action_test.rs) | 统一执行层(计划冻结 / 串行 worker / 重试) |

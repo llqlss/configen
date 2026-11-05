@@ -7,7 +7,6 @@
 //!   `NumberWidget`)
 //! - `AccentPosition` 的 serde 自定义序列化/反序列化(serde derive 无法处理
 //!   "非法值宽容"语义,所以手写 `Visitor`)
-//! - `NumberFormat` / `NumberWidget` 的 `as_str()` 方法
 //!
 //! 这些 enum 都是 schema 反序列化层的"语料",原本散落在 mod.rs 8 处,
 //! Round 6 集中到一处,便于一次性理解"哪些字段有强类型表示".
@@ -127,13 +126,6 @@ impl ConfigItem {
     /// 文本框是否用等宽字体. 缺省 / `None` → false.
     pub fn monospace_enabled(&self) -> bool {
         self.monospace.unwrap_or(false)
-    }
-
-    /// 暴露 `option_values` 字段供外部模块读取;缺省返回 None.
-    pub fn option_values_map(
-        &self,
-    ) -> Option<&std::collections::BTreeMap<String, serde_json::Value>> {
-        self.option_values.as_ref()
     }
 
     /// 给定 UI 标签,返回其在 option_values 中的映射值;
@@ -449,11 +441,12 @@ impl<'de> serde::Deserialize<'de> for AccentPosition {
             }
             fn visit_str<E: de::Error>(self, s: &str) -> Result<Self::Value, E> {
                 match s.trim().to_ascii_lowercase().as_str() {
-                    "left" => Ok(AccentPosition::Left),
                     "right" => Ok(AccentPosition::Right),
                     "top" => Ok(AccentPosition::Top),
                     "bottom" => Ok(AccentPosition::Bottom),
-                    other => Err(E::custom(format!("unknown accent_position value: {other}"))),
+                    // 文档承诺「缺省 / 非法值 → Left」:纯样式字段写错不该让
+                    // 整份 schema 解析失败、界面回退内置示例.
+                    _ => Ok(AccentPosition::Left),
                 }
             }
         }
@@ -507,22 +500,6 @@ pub enum NumberFormat {
     Seconds,
 }
 
-impl NumberFormat {
-    /// 字符串表示,用于序列化 (`"hex"` / `"bytes"` 等).
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Raw => "raw",
-            Self::Hex => "hex",
-            Self::Bytes => "bytes",
-            Self::SiBytes => "si_bytes",
-            Self::DurationSeconds => "duration_seconds",
-            Self::DurationMs => "duration_ms",
-            Self::Percentage => "percentage",
-            Self::Seconds => "seconds",
-        }
-    }
-}
-
 /// 数字字段在 UI 上的控件类型.见 [`ConfigItem::number_widget_kind`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NumberWidget {
@@ -535,17 +512,6 @@ pub enum NumberWidget {
     Stepper,
 }
 
-impl NumberWidget {
-    /// 字符串表示 (小写),与 `number_widget` 字段反序列化输入对齐.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Drag => "drag",
-            Self::Slider => "slider",
-            Self::Stepper => "stepper",
-        }
-    }
-}
-
 /// 布尔字段在 UI 上的控件类型.见 [`ConfigItem::bool_widget_kind`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BoolWidget {
@@ -554,16 +520,6 @@ pub enum BoolWidget {
     Checkbox,
     /// iOS 风格的滑动开关.
     Switch,
-}
-
-impl BoolWidget {
-    /// 字符串表示 (小写),与 `bool_widget` 字段反序列化输入对齐.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Checkbox => "checkbox",
-            Self::Switch => "switch",
-        }
-    }
 }
 
 /// `type: "path"` 的「浏览…」按钮打开哪种原生对话框.

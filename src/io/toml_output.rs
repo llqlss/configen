@@ -68,6 +68,9 @@ pub(super) fn render_output_toml(
                 path: path.to_path_buf(),
                 source: e,
             })?;
+            // 与 read_output 一致:带 BOM 的现有文件也要能参与 read-modify-write,
+            // 否则每次保存都会报解析失败,而且 BOM 永远留在文件里.
+            let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
             raw.parse::<DocumentMut>()
                 .map_err(|e| OutputWriteError::Parse {
                     path: path.to_path_buf(),
@@ -165,8 +168,15 @@ fn prune_table_recursive(item: &mut Item, path_prefix: &[String], footprint: &Sc
                 prune_table_recursive(sub, &new_path, footprint);
             }
             // else: schema-management 范围外的 sub-table,保留不碰.
-        } else if !sub_is_table_or_inline && !footprint.contains_leaf(&new_path) {
-            // leaf 不在 schema footprint 内 -> 删除 stale leaf
+        } else if !path_prefix.is_empty()
+            && !sub_is_table_or_inline
+            && !footprint.contains_leaf(&new_path)
+        {
+            // leaf 不在 schema footprint 内 -> 删除 stale leaf.
+            //
+            // 只删 schema-managed table **内部**的 stale leaf.根层(`path_prefix`
+            // 为空)不是 schema 管理的表:README 承诺"顶层 key 全部保留",把这里的
+            // 根级标量也删掉会让用户手写的 `custom_flag = true` 每次保存都消失.
             item.as_table_like_mut().map(|t| t.remove(&k));
         }
     }
@@ -335,7 +345,10 @@ fn json_to_toml_item(
                     let inner = json_to_toml_item(v, &child_path, false)?;
                     t.insert(k, inner);
                 }
-                t.set_implicit(true);
+                // 这里**不能** set_implicit(true):implicit 且没有直接子值的表
+                // 会被 toml_edit 整个省略(`is_visible_std_table`),空对象 leaf
+                // (用户把 key_value 所有行删光)就从文件里消失了,重启又回退默认值.
+                // 路径中间段的 implicit 由 `set_dotted_path` 自己设置.
                 Item::Table(t)
             }
         }

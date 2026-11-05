@@ -19,12 +19,12 @@
 | `window` | object | `560 x 460` | 窗口尺寸 / 可缩放 / 置顶 / 启动位置,见 [`window`](#12-window) |
 | `ui` | object | 全部显示 | UI 显隐开关,见 [`ui`](#11-ui) |
 | `font` | object | 无 | 全局默认字体(可被字段级 `size` / `color` 覆盖),见 [样式手册 §40](./style-guide.md#40-全局字体配置font) |
-| `output` | object | 无 | 输出路径与保存策略,见 [`output`](#14-output) |
+| `output` | object | 无 | 输出路径与保存策略,见 [`output`](#13-output) |
 | `configs` | array | `[]` | 配置项列表,按数组顺序渲染和输出 |
 | `groups` | array | `[]` | 分组容器,把若干配置项包成可折叠的卡片,见 [样式手册 §3](./style-guide.md#3-分组容器-groups) |
 | `post_save` | object | 禁用 | 保存成功后的命令列表(旧写法),见 [Action 参考的迁移对照](./actions.md#12-旧写法迁移) |
 | `actions` | table | 无 | 统一 Action 表,见 [Action 参考](./actions.md) |
-| `repaint_interval_ms` | integer | 禁用 | 固定重绘间隔(ms);`0` / 缺省 = 不做固定周期重绘,见 [`repaint_interval_ms`](#15-repaint_interval_ms) |
+| `repaint_interval_ms` | integer | 禁用 | 固定重绘间隔(ms);`0` / 缺省 = 不做固定周期重绘,见 [`repaint_interval_ms`](#14-repaint_interval_ms) |
 | `spacing_scale` | table | 无 | 工作区级间距梯度(`xs` / `sm` / `md` / `lg` / `xl`),见 [样式手册 §9](./style-guide.md#9-间距栅格-spacing-scale) |
 | `motion` | table | 无 | 工作区级动画 token(`hover_ms` / `focus_ms` / `transition_ms` / `easing`),见 [样式手册 §11](./style-guide.md#11-动画原则-motion) |
 
@@ -121,7 +121,7 @@ session、同一时刻只有一条;若各 schema 各自声明语言,切换 tab �
 | `min_width` | number | `200` | 用户拖拽时允许的最小宽度.范围 `[200, width]`,越界 → 默认 200 |
 | `min_height` | number | `150` | 用户拖拽时允许的最小高度.范围 `[150, height]`,越界 → 默认 150 |
 | `resizable` | boolean | `true` | 用户能否通过拖拽窗口边缘/角改变大小.`false` 时窗口固定为初始尺寸;最大化按钮由 OS 决定 |
-| `always_on_top` | boolean | `false` | 窗口是否始终置顶.启动期生效;运行时通过 `ConfigApp::set_window_always_on_top` 切换 |
+| `always_on_top` | boolean | `false` | 窗口是否始终置顶.启动期生效 |
 | `position` | string \| null | `"center"` | 预设位置字符串(`topleft` / `left` / `bottomleft` / `top` / `center` / `centre` / `bottom` / `topright` / `right` / `bottomright`),**全小写无分隔** —— 写成 `top_right` 这类不报错,但也不生效.不认识的串会被整句忽略:`validate` 会列出来运行时只打日志.与 `x` / `y` 同时给出时以本字段为准,`x` / `y` 被忽略 |
 | `x` | number \| null | `null` | 启动期窗口左上角 X 屏幕坐标(像素).负数或非有限值视为非法,自动改为 `null`.仅在 `position` 为 `null` 时生效 |
 | `y` | number \| null | `null` | 启动期窗口左上角 Y 屏幕坐标(像素).同 `x` |
@@ -147,21 +147,7 @@ session、同一时刻只有一条;若各 schema 各自声明语言,切换 tab �
 >
 > 上面这份会把窗口摆在离屏幕左上角 (120, 120) 处.注意**不要**顺手写上 `"position": "center"` —— 那会让 `x` / `y` 失效.
 
-### 1.3 运行时窗口 API(ConfigApp)
-
-Schema 是**启动期配置**;运行时(ConfigApp 已构造后)需要修改窗口行为,可调用 4 个公开方法,
-内部走与 `queue_window_size_change` 相同的 `pending_viewport_cmds` 机制,在下一次 `ui()` 帧消费:
-
-| 方法 | 说明 |
-|---|---|
-| `set_window_min_size(&mut self, w: f32, h: f32)` | 设置最小尺寸;非法值(负数 / 非有限)静默忽略 |
-| `set_window_resizable(&mut self, resizable: bool)` | 切换用户拖拽缩放权限 |
-| `set_window_always_on_top(&mut self, on_top: bool)` | 切换置顶;egui 0.36 通过 `ViewportCommand::WindowLevel(AlwaysOnTop/Normal)` 实现 |
-| `set_window_position(&mut self, pos: WindowPositionUpdate)` | 移动窗口.`MonitorDefault` / `Coords(x, y)` / `Preset(p)` 三种形式,详见 [`docs/decisions/0004-window-extensions.md`](./decisions/0004-window-extensions.md) |
-
-UI 上不提供切换按钮 —— 调用入口仅为 Rust API.
-
-### 1.4 `output`
+### 1.3 `output`
 
 ```json
 {
@@ -212,7 +198,7 @@ markdown 文件(隐含的 last-resort)同步覆盖 schema 与 output 两端,所�
 程序按 schema 顺序输出 key,使用 2 空格缩进,并只写入 schema 声明的字段.这样可保持稳定
 diff,也不会把已移除字段重新写入文件.
 
-### 1.5 `repaint_interval_ms`
+### 1.4 `repaint_interval_ms`
 
 egui 默认只在收到输入事件时才重绘.但有些 UI(状态栏时钟、轮询某个外部文件、loading 旋转)
 在用户不动鼠标时也需要刷新.开启 `repaint_interval_ms` 后,应用会按固定间隔强制唤醒一帧.

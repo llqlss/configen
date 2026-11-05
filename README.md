@@ -504,7 +504,7 @@ schema 顶层的每个字段、`configs[]` 里每一项能写什么、12 种字�
 | 想查什么 | 去哪 |
 |---|---|
 | schema 顶层能写哪些字段 | [顶层字段](docs/schema.md#1-顶层字段) |
-| `output` 路径与保存策略 / 反向监听外部改动 | [`output`](docs/schema.md#14-output) |
+| `output` 路径与保存策略 / 反向监听外部改动 | [`output`](docs/schema.md#13-output) |
 | 窗口尺寸 / 置顶 / 启动位置 | [`window`](docs/schema.md#12-window) |
 | 哪些 UI 部件可以隐藏 | [`ui`](docs/schema.md#11-ui) |
 | `server.host` 这样带点的 key 怎么落成嵌套 JSON | [点号路径](docs/schema.md#2-配置项-key-的点号路径嵌套-json) |

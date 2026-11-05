@@ -114,3 +114,64 @@ fn path_rows_inside_a_string_list_complete_too() {
         "列表行也是路径,补全弹窗里应出现 {documents}"
     );
 }
+
+/// 两个 `string_list` + `path_kind` 字段的同一行不能共用 TextEdit id ——
+/// 共用时一次按键会同时写进两个字段(egui 的两个同 id TextEdit 都认为有焦点).
+#[test]
+fn two_path_lists_do_not_write_the_same_keystroke_twice() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let pick = tmp.path().join("pick");
+    std::fs::create_dir_all(pick.join("Documents")).unwrap();
+    let seed = format!("{}/", pick.display());
+
+    let schema = serde_json::json!({
+        "title": "两个路径列表",
+        "configs": [
+            {
+                "key": "include_dirs",
+                "label": "包含目录",
+                "type": "string_list",
+                "path_kind": "directory",
+                "default": [seed.clone()],
+            },
+            {
+                "key": "exclude_dirs",
+                "label": "排除目录",
+                "type": "string_list",
+                "path_kind": "directory",
+                "default": [seed],
+            },
+        ],
+    });
+    let mut harness = build_harness(tmp.path(), schema);
+    focus_first_input(&mut harness);
+
+    // 在第一个列表第 0 行追加一个字符.
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::Text("x".into()));
+    harness.run();
+
+    let session = harness.state().sessions.values().next().expect("session");
+    let row = |key: &str| -> String {
+        session
+            .state
+            .get(key)
+            .and_then(|v| v.as_array())
+            .and_then(|a| a.first())
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert!(
+        row("include_dirs").ends_with('x'),
+        "第一个列表应收到输入:{:?}",
+        row("include_dirs")
+    );
+    assert!(
+        !row("exclude_dirs").ends_with('x'),
+        "第二个列表不该收到同一个按键:{:?}",
+        row("exclude_dirs")
+    );
+}

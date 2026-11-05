@@ -218,24 +218,24 @@ fn end_to_end_fs_change_drives_app_state_reseed() {
     app.register_session_watchers("s1");
 
     // 真实修改磁盘文件, 让 notify 后台线程推送事件.
-    // macOS FSEvents / Linux inotify 一般需要 100~200ms 完成路径注册.
-    std::thread::sleep(Duration::from_millis(200));
-    fs::write(&output_path, r#"{"name":"delta"}"#).unwrap();
-
-    // 轮询 watcher drain, 最多等 5s 等 OutputChanged 事件.
+    // 不用"睡 200ms 等注册"这种固定等待:慢机器上不够、快机器上白等.
+    // 改成反复写 + 轮询, 由事件本身证明监听已就绪.
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut got_event = false;
     while Instant::now() < deadline && !got_event {
-        let events = app.watcher.drain();
-        for ev in &events {
-            if matches!(ev, configen::watcher::WatcherEvent::OutputChanged(_)) {
-                // 把事件喂给 app 处理 (走 ui() 同样的 drain 路径).
-                app.process_watcher_event(ev);
-                got_event = true;
+        fs::write(&output_path, r#"{"name":"delta"}"#).unwrap();
+        let poll_until = Instant::now() + Duration::from_millis(100);
+        while Instant::now() < poll_until && !got_event {
+            for ev in app.watcher.drain() {
+                if matches!(ev, configen::watcher::WatcherEvent::OutputChanged(_)) {
+                    // 把事件喂给 app 处理 (走 ui() 同样的 drain 路径).
+                    app.process_watcher_event(&ev);
+                    got_event = true;
+                }
             }
-        }
-        if !got_event {
-            std::thread::sleep(Duration::from_millis(50));
+            if !got_event {
+                std::thread::sleep(Duration::from_millis(10));
+            }
         }
     }
 

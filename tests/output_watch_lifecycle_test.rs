@@ -15,6 +15,35 @@ use configen::schema::{MANIFEST_VERSION, Manifest, ManifestEntry};
 use std::path::Path;
 use std::time::Duration;
 
+/// 反复写文件直到 watcher 收到该路径的 OutputChanged.
+///
+/// 注册是异步的:固定 sleep 在慢机器上不够、在快机器上又白等.
+fn write_until_output_changed(
+    app: &mut ConfigApp,
+    path: &Path,
+    body: &str,
+    timeout: Duration,
+) -> bool {
+    use configen::watcher::WatcherEvent;
+    let deadline = std::time::Instant::now() + timeout;
+    while std::time::Instant::now() < deadline {
+        std::fs::write(path, body).unwrap();
+        let poll_until = std::time::Instant::now() + Duration::from_millis(100);
+        while std::time::Instant::now() < poll_until {
+            if app
+                .watcher
+                .drain()
+                .iter()
+                .any(|e| matches!(e, WatcherEvent::OutputChanged(p) if p == path))
+            {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    false
+}
+
 fn manifest_with(schema_path: &Path) -> Manifest {
     Manifest {
         version: MANIFEST_VERSION,
@@ -210,14 +239,14 @@ fn an_output_file_created_after_start_is_still_watched() {
     );
 
     // 把之前攒下的事件清掉,再看一次真正的外部修改.
-    std::thread::sleep(Duration::from_millis(300));
-    let _ = app.watcher.drain();
-    std::fs::write(&canonical, r#"{"x":false}"#).unwrap();
-    std::thread::sleep(Duration::from_millis(800));
-    let events = app.watcher.drain();
     assert!(
-        !events.is_empty(),
-        "外部改了 output,watcher 应当收到事件;实际什么都没收到"
+        write_until_output_changed(
+            &mut app,
+            &canonical,
+            r#"{"x":false}"#,
+            Duration::from_secs(5)
+        ),
+        "外部改了 output,watcher 应当收到事件"
     );
 }
 

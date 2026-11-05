@@ -332,20 +332,18 @@ fn render_entry(
             ui.close();
         }
         if ui.button(t(lang, "sidebar.reload_schema")).clicked() {
-            // 同步重载之前先取消在飞的后台那一路,避免旧结果回来覆盖这次读到的版本.
-            app.cancel_schema_reload(id);
-            if let Some(s) = app.sessions.get_mut(id) {
-                match s.reload_schema_from_disk(lang) {
-                    Ok(()) => {
-                        // 先把文案算出来再传给 `show_toast`:两个参数都要 `app`,
-                        // 一个读 `app.lang`、一个可变借用整个 `app`,同一次调用里会打架.
-                        let msg = t_fmt(lang, "sidebar.reloaded", &[("name", name)]);
-                        notifications::show_toast(app, msg, ToastKind::Info)
-                    }
-                    Err(e) => {
-                        let msg = t_fmt(lang, "sidebar.reload_failed", &[("err", &e)]);
-                        notifications::show_toast_error(app, msg)
-                    }
+            // 与菜单入口共用同一条路:重载成功后还要应用窗口 / 主题 / watcher /
+            // 标题.此前这里只调 `reload_schema_from_disk`,这些副作用全漏掉了.
+            match app.reload_schema_for(id, lang) {
+                Ok(()) => {
+                    // 先把文案算出来再传给 `show_toast`:两个参数都要 `app`,
+                    // 一个读 `app.lang`、一个可变借用整个 `app`,同一次调用里会打架.
+                    let msg = t_fmt(lang, "sidebar.reloaded", &[("name", name)]);
+                    notifications::show_toast(app, msg, ToastKind::Info)
+                }
+                Err(e) => {
+                    let msg = t_fmt(lang, "sidebar.reload_failed", &[("err", &e)]);
+                    notifications::show_toast_error(app, msg)
                 }
             }
             ui.close();

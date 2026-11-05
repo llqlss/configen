@@ -334,6 +334,43 @@ fn invalid_window_falls_back() {
 }
 
 #[test]
+fn option_values_mapping_to_the_same_value_is_rejected() {
+    use configen::schema::{ConfigItem, ConfigType, validate_item};
+    use std::collections::BTreeMap;
+
+    let mut map = BTreeMap::new();
+    map.insert("甲".to_string(), serde_json::json!(1));
+    map.insert("乙".to_string(), serde_json::json!(1));
+    let item = ConfigItem::new("k", "K", ConfigType::StringEnum, serde_json::json!("甲"))
+        .with_options(vec!["甲".into(), "乙".into()])
+        .with_option_values(map);
+    let err = validate_item(&item).expect_err("重复映射必须被拒绝");
+    assert!(err.to_string().contains("歧义"), "{err}");
+}
+
+#[test]
+fn schema_with_top_level_version_is_not_mistaken_for_manifest() {
+    use configen::io::ConfigenFormat;
+    use configen::schema::looks_like_manifest;
+
+    // `version` 是 Manifest 的键,但用户手写 schema 时也可能顺手写一个.
+    // 文件里有 schema 独有键(configs / output / window ...)就该按 schema 读.
+    assert!(!looks_like_manifest(
+        r#"{"version":1,"configs":[{"key":"k","label":"K","type":"string","default":"v"}]}"#,
+        ConfigenFormat::Json,
+    ));
+    assert!(!looks_like_manifest(
+        "version = 1\n[output]\npath = \"a.json\"\n",
+        ConfigenFormat::Toml,
+    ));
+    // 真正的 manifest 仍然要认得出来.
+    assert!(looks_like_manifest(
+        r#"{"version":1,"schemas":[{"id":"a","name":"A","path":"./a.json"}]}"#,
+        ConfigenFormat::Json,
+    ));
+}
+
+#[test]
 fn expand_tilde_resolves_home() {
     use std::path::Path;
     let home = dirs::home_dir().expect("home dir should exist on this machine");
@@ -856,6 +893,48 @@ fn empty_schema_is_legal() {
     assert!(s.output.is_none());
 }
 
+/// 一个纯样式枚举写错,不该让整份 schema 回退内置示例.
+///
+/// `accent_position` 的字段文档与枚举文档都写「非法值 → Left」,但自定义
+/// Deserialize 返回 Err → `parse_schema` 整体失败,用户看到的是示例表单.
+#[test]
+fn an_unknown_accent_position_does_not_sink_the_whole_schema() {
+    let raw = r#"{"configs":[
+        {"key":"a","label":"A","type":"boolean","default":true,"accent_position":"top_right"},
+        {"key":"b","label":"B","type":"boolean","default":false}
+    ]}"#;
+    let s = parse_schema(raw);
+    assert_eq!(
+        s.configs.len(),
+        2,
+        "样式字段写错不该让整份 schema 回退内置示例"
+    );
+    assert_eq!(s.configs[0].accent_position_kind(), AccentPosition::Left);
+}
+
+/// `divider = false` 是文档写明的合法写法(不画线),不能被当成解析错误.
+#[test]
+fn divider_false_means_no_divider() {
+    let item: ConfigItem = serde_json::from_str(
+        r#"{"key":"k","label":"K","type":"boolean","default":false,"divider":false}"#,
+    )
+    .expect("false 应当可解析");
+    assert_eq!(item.divider_kind(), None);
+
+    let item: ConfigItem = serde_json::from_str(
+        r#"{"key":"k","label":"K","type":"boolean","default":false,"divider":"below"}"#,
+    )
+    .unwrap();
+    assert_eq!(item.divider_kind(), Some(DividerKind::Below));
+
+    // 拼错的字符串同样按"不画线"处理,而不是整份 schema 解析失败.
+    let item: ConfigItem = serde_json::from_str(
+        r#"{"key":"k","label":"K","type":"boolean","default":false,"divider":"beloww"}"#,
+    )
+    .expect("未知字符串不该让解析失败");
+    assert_eq!(item.divider_kind(), None);
+}
+
 #[test]
 fn duplicate_full_path_fails_whole_schema_load() {
     // 同一完整路径重复时,parse_schema_with_warnings 视为整个 schema 结构非法,
@@ -876,6 +955,52 @@ fn duplicate_full_path_fails_whole_schema_load() {
         warnings[0].detail.render(Lang::Zh).contains("x"),
         "告警 detail 应包含冲突路径 'x': {}",
         warnings[0].detail
+    );
+}
+
+#[test]
+fn orphan_path_conflict_with_group_item_fails_whole_schema_load() {
+    // orphan(顶层带 group 字段、但没进任何 group.items)此前完全不参与路径
+    // 结构校验:它和 group 内的点号子路径冲突时 schema 照常加载,写盘时
+    // `a` 会把 `{a:{b:...}}` 整个覆盖掉.现在必须判为整体非法.
+    let raw = r#"{"configs":[
+        {"key":"a","label":"A","type":"string","default":"x","group":"g"}
+    ],"groups":[{"key":"g","label":"G","items":[
+        {"key":"a.b","label":"B","type":"string","default":"y"}
+    ]}]}"#;
+    let (s, warnings) = parse_schema_with_warnings(raw, None);
+    assert_eq!(
+        s.configs.len(),
+        default_schema().configs.len(),
+        "路径冲突应让整个 schema 回退默认"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.kind == SchemaLoadWarningKind::PathConflict),
+        "应给出 PathConflict 告警:{warnings:?}"
+    );
+}
+
+#[test]
+fn duplicate_key_across_scopes_keeps_the_group_definition() {
+    // 同一 key 同时出现在顶层 configs 与 group.items:代码注释与文档都说
+    // 「group 版本赢」,但 all_items 阶段 1 先收顶层、把 group 那份挡掉了,
+    // 而渲染端走 section_order 时又是 group 赢 —— 两边各取一份.
+    let raw = r#"{"configs":[
+        {"key":"x","label":"Top","type":"integer","default":1}
+    ],"groups":[{"key":"g","label":"G","items":[
+        {"key":"x","label":"Group","type":"string","default":"hello"}
+    ]}]}"#;
+    let s = parse_schema(raw);
+    let items = s.all_items();
+    assert_eq!(items.len(), 1, "同一 key 在 state 里只能有一份");
+    assert_eq!(items[0].r#type, ConfigType::String, "应保留 group 那份");
+    let state = configen::state::AppState::from_schema(&s);
+    assert_eq!(
+        state.get("x"),
+        Some(&serde_json::json!("hello")),
+        "state 必须与渲染端取同一份(group)"
     );
 }
 
@@ -1782,7 +1907,11 @@ fn post_save_parses_minimal_with_defaults() {
     let s = parse_schema(raw);
     let ps = s.post_save.expect("post_save 应被解析");
     assert!(ps.enabled);
-    assert!(ps.timeout_ms.is_none() || ps.timeout_ms.is_some()); // validate 一定会 clamp 到默认
+    // validate_post_save 把 timeout None / 0 / 越界统一成 DEFAULT,所以缺省也会被填默认.
+    assert_eq!(
+        ps.timeout_ms,
+        Some(configen::schema::DEFAULT_POST_SAVE_TIMEOUT_MS)
+    );
     // validate_post_save 把 timeout None / 0 / 越界统一成 DEFAULT,所以这里 None 会被填默认
     assert!(!ps.stop_on_error);
     assert_eq!(ps.commands.len(), 1);
@@ -2755,6 +2884,20 @@ fn number_format_display_bytes_binary_units() {
 }
 
 #[test]
+fn number_format_display_bytes_negative_value_has_single_minus() {
+    use configen::schema::{NumberFormat, number_format_display};
+    // 负数只该有一个符号:格式化内部已经带负号,外面不能再拼一个.
+    assert_eq!(
+        number_format_display(-1536.0, NumberFormat::Bytes),
+        "-1.50 KB"
+    );
+    assert_eq!(
+        number_format_display(-1_500_000.0, NumberFormat::SiBytes),
+        "-1.50 MB"
+    );
+}
+
+#[test]
 fn number_format_display_bytes_si_units() {
     use configen::schema::{NumberFormat, number_format_display};
     // si_bytes: 1000^n
@@ -3095,14 +3238,6 @@ fn number_widget_kind_uses_default_when_field_missing() {
     use configen::schema::NumberWidget;
     let item = ConfigItem::new("k", "K", ConfigType::Integer, serde_json::json!(0));
     assert_eq!(item.number_widget_kind(), NumberWidget::Drag);
-}
-
-#[test]
-fn number_widget_as_str_round_trip() {
-    use configen::schema::NumberWidget;
-    assert_eq!(NumberWidget::Drag.as_str(), "drag");
-    assert_eq!(NumberWidget::Slider.as_str(), "slider");
-    assert_eq!(NumberWidget::Stepper.as_str(), "stepper");
 }
 
 // ============================================================================

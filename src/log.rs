@@ -240,10 +240,25 @@ pub fn resolve_system(
     );
     let rotate_on_write = manifest.and_then(|m| m.rotate_on_write).unwrap_or(true);
 
-    // 显式路径:CLI 优先,其次 manifest。两者都走 expand_tilde,`~` 在两边都能用。
-    if let Some(p) = cli
-        .map(Path::to_path_buf)
-        .or_else(|| manifest.and_then(|m| m.path.clone()))
+    // CLI `--log` 是显式请求:无条件开启,路径优先于 manifest.
+    if let Some(p) = cli {
+        return Some(SystemSink {
+            path: crate::schema::expand_tilde(p),
+            max_bytes,
+            keep,
+            rotate_on_write,
+        });
+    }
+    // manifest 的 `enabled` 是总开关(缺省 false),`path` 只决定"开到哪里".
+    // 先判 path 再判 enabled 会让「enabled=false + path=...」照样落盘 ——
+    // 仓库自带的 examples/manifest.example.toml 正是这个组合.
+    if manifest.and_then(|m| m.enabled) != Some(true) {
+        return None;
+    }
+    // 空串按文档视为"未设"(落到默认位置),而不是拿去 open("") 后静默关闭.
+    if let Some(p) = manifest
+        .and_then(|m| m.path.clone())
+        .filter(|p| !p.as_os_str().is_empty())
     {
         return Some(SystemSink {
             path: crate::schema::expand_tilde(&p),
@@ -251,9 +266,6 @@ pub fn resolve_system(
             keep,
             rotate_on_write,
         });
-    }
-    if manifest.and_then(|m| m.enabled) != Some(true) {
-        return None;
     }
     // 开了但没给路径 → 默认位置;拿不到 home 就关(见函数注释)。
     Some(SystemSink {
@@ -332,22 +344,10 @@ pub fn resolve_post_save_from_env(manifest: Option<&PostSaveLogConfig>) -> PostS
 /// 时间戳超出 `time` 的表示范围时返回空串,调用方照常写这一行(宁可少个前缀,
 /// 也不能因为时间戳异常把整条日志吞掉)。
 pub fn format_local_time(t: std::time::SystemTime) -> String {
-    use std::fmt::Write;
-    let Some(dt) = local_datetime(t) else {
+    let Some(zoned) = local_zoned(t) else {
         return String::new();
     };
-    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
-    let fmt = time::macros::format_description!(
-        "[year]-[month]-[day] [hour]:[minute]:[second].[subsecond digits:3]\
-         [offset_hour sign:mandatory]:[offset_minute]"
-    );
-    let mut s = String::with_capacity(29);
-    let _ = write!(
-        s,
-        "{}",
-        dt.to_offset(offset).format(&fmt).unwrap_or_default()
-    );
-    s
+    zoned.strftime("%Y-%m-%d %H:%M:%S%.3f%:z").to_string()
 }
 
 /// 文件名用的紧凑时间戳 `YYYY-MM-DD_HHMMSS`(本地时区,16 字符)。
@@ -359,20 +359,23 @@ pub fn format_local_time(t: std::time::SystemTime) -> String {
 /// 分隔符换成 `_`:文件名里有空格就要处处加引号,`:` 在部分工具链上是路径分隔符.
 /// 拿不到时间(早于 1970 / 超出 `time` 表示范围)时返回空串,由调用方退回 unix 秒命名.
 pub fn format_local_stamp(t: std::time::SystemTime) -> String {
-    let Some(dt) = local_datetime(t) else {
+    let Some(zoned) = local_zoned(t) else {
         return String::new();
     };
-    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
-    let fmt = time::macros::format_description!("[year]-[month]-[day]_[hour][minute][second]");
-    dt.to_offset(offset).format(&fmt).unwrap_or_default()
+    zoned.strftime("%Y-%m-%d_%H%M%S").to_string()
 }
 
-/// `SystemTime` → 本地时区视角的 `OffsetDateTime`(还带着 UTC 偏移,由调用方
-/// `to_offset` 换过去)。早于 1970 或超出 `time` 表示范围时 `None`。
-fn local_datetime(t: std::time::SystemTime) -> Option<time::OffsetDateTime> {
+/// `SystemTime` → 本地时区的 [`jiff::Zoned`].早于 1970 或超出 jiff 表示范围时 `None`.
+///
+/// 时区用 [`std::sync::OnceLock`] 缓存:每行日志 / 每帧状态栏都取一次
+/// `TimeZone::system()` 会重复读 TZ(Unix 上是 fopen `/etc/localtime`).
+/// TZ 在进程启动后不会改变,缓存安全.
+pub(crate) fn local_zoned(t: std::time::SystemTime) -> Option<jiff::Zoned> {
+    static ZONE: std::sync::OnceLock<jiff::tz::TimeZone> = std::sync::OnceLock::new();
     let d = t.duration_since(std::time::UNIX_EPOCH).ok()?;
     let nanos = i128::from(d.as_secs()) * 1_000_000_000 + i128::from(d.subsec_nanos());
-    time::OffsetDateTime::from_unix_timestamp_nanos(nanos).ok()
+    let ts = jiff::Timestamp::from_nanosecond(nanos).ok()?;
+    Some(ts.to_zoned(ZONE.get_or_init(jiff::tz::TimeZone::system).clone()))
 }
 
 /// 日志行的方括号标签 = 当前线程名,主线程显示 `"configen"`。
@@ -829,6 +832,37 @@ mod tests {
         assert_eq!(s.path, home.join("x.log"));
         let c = resolve_system(Some(Path::new("~/y.log")), None, None).unwrap();
         assert_eq!(c.path, home.join("y.log"));
+    }
+
+    /// manifest 的 `path` 只是"开到哪里",不是开关本身:enabled 缺省 false 时
+    /// 即使写了 path 也不能开日志(自带示例 manifest 正是 `enabled = false` + path).
+    #[test]
+    fn manifest_path_does_not_enable_logging_by_itself() {
+        let home = Path::new("/home/u");
+        for enabled in [None, Some(false)] {
+            let m = SystemLogConfig {
+                enabled,
+                path: Some(PathBuf::from("/tmp/x.log")),
+                ..Default::default()
+            };
+            assert!(
+                resolve_system(None, Some(&m), Some(home)).is_none(),
+                "enabled={enabled:?} 时写了 path 也不该开启"
+            );
+        }
+    }
+
+    /// 空串 path 按文档视为"未设":enabled=true 时落到默认位置,而不是 open("").
+    #[test]
+    fn empty_manifest_path_falls_back_to_the_default_location() {
+        let home = Path::new("/home/u");
+        let m = SystemLogConfig {
+            enabled: Some(true),
+            path: Some(PathBuf::from("")),
+            ..Default::default()
+        };
+        let s = resolve_system(None, Some(&m), Some(home)).expect("应当开启");
+        assert_eq!(s.path, home.join(DEFAULT_LOG_RELATIVE));
     }
 
     /// 越界值回退默认,不 panic、不阻断启动。

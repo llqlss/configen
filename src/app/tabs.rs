@@ -130,8 +130,10 @@ impl ConfigApp {
     /// 2. 还有没落盘的改动就问一句 —— 状态栏写着"未保存",却在关掉时一声不吭,
     ///    那是最难查的那种丢数据.
     pub fn request_close_tab(&mut self, id: &str) {
+        // 与 `handle_close_request` 同款:`state.dirty` 可能还没转移到 `session.dirty`
+        // (路径选择在渲染之后写 state),只看后者会漏写并弹一个多余的确认框.
         if let Some(s) = self.sessions.get_mut(id)
-            && s.dirty
+            && s.has_unsaved_changes()
             && !s.is_manual_mode()
             && s.output_path.is_some()
         {

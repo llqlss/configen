@@ -196,6 +196,11 @@ pub fn drain_post_save_summaries(app: &mut ConfigApp) {
     for s in app.sessions.values_mut() {
         // 通道不会 Disconnected(原因见函数文档),所以只关心 Ok / 空.
         while let Ok(summary) = s.post_save_rx.try_recv() {
+            // 遮罩只认带 blocking 的 save 计划;普通 click action 的 summary
+            // 只减少总在飞数,不碰 blocking 计数.
+            if summary.blocking_save {
+                s.blocking_save_in_flight = s.blocking_save_in_flight.saturating_sub(1);
+            }
             summaries.push(summary);
             s.post_save_in_flight = s.post_save_in_flight.saturating_sub(1);
         }

@@ -208,6 +208,10 @@ pub fn parse_schema_with_warnings(
     let mut output_format_warning = schema.output.as_ref().and_then(output_format_path_warning);
     schema.post_save = validate_post_save(schema.post_save);
     schema.repaint_interval_ms = validate_repaint_interval(schema.repaint_interval_ms);
+    // `section_order` 的 ConfigIdx 按 raw 数组下标记;retain 会丢掉非法项,之后再用
+    // 同一个下标查 schema.configs 就会错位(后面的字段被挪到前面 / 直接跳过).
+    // 先把原始 key 列表拍下来,order 始终按 raw 下标查这份快照.
+    let raw_config_keys: Vec<String> = schema.configs.iter().map(|i| i.key.clone()).collect();
     schema.configs.retain(|item| match validate_item(item) {
         Ok(()) => true,
         Err(err) => {
@@ -274,21 +278,22 @@ pub fn parse_schema_with_warnings(
             }
         }
         // 收集 group 内所有 key,与顶层 configs 一起做路径冲突校验.
-        // 收集顺序与 [`ConfigSchema::all_items`] 一致(顶层 group==None 优先,然后
-        // group.items),相同 key 跳过,保证 validate 与运行时去重语义对齐 —
-        // 避免出现 "default_schema() 自身违反 validate_config_paths" 的回退自相矛盾.
+        // 去重优先级与 [`ConfigSchema::all_items`] / `section_order` 一致:**group 赢**.
+        // 顶层 `group=Some(_)` 但没进任何 group.items 的 orphan 也要参与 ——
+        // 否则它与 group 内的点号子路径(如 `a` vs `a.b`)冲突时会照常加载,
+        // 写盘时 `a` 把 `{a:{b:...}}` 整个覆盖掉.
         let mut seen_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut all_paths: Vec<ConfigItem> = Vec::with_capacity(schema.configs.len());
-        for item in schema.configs.iter().filter(|i| i.group.is_none()).cloned() {
-            if seen_keys.insert(item.key.clone()) {
-                all_paths.push(item);
-            }
-        }
         for g in groups.iter() {
             for item in g.items.iter().cloned() {
                 if seen_keys.insert(item.key.clone()) {
                     all_paths.push(item);
                 }
+            }
+        }
+        for item in schema.configs.iter().cloned() {
+            if seen_keys.insert(item.key.clone()) {
+                all_paths.push(item);
             }
         }
         if let Err(err) = validate_config_paths(&all_paths) {
@@ -314,7 +319,7 @@ pub fn parse_schema_with_warnings(
     // 解析成功后,从 raw 文本扫描顶层 configs / groups 数组的相对出现顺序,
     // 渲染时按此顺序交错渲染(orphan 不再单独后置).`#[serde(skip)]` 字段,
     // 不影响序列化输出.失败 / 不可解析 → None → render 走 legacy fallback.
-    schema.section_order = compute_section_order(&schema, raw, format);
+    schema.section_order = compute_section_order(&schema, &raw_config_keys, raw, format);
     // 把每个非空 pattern 编译一次,省掉首次渲染时现编.
     // 纯优化:编译走 schema::pattern 的惰性 memo,不预热结果也一样.
     warm_pattern_cache(&schema);
@@ -644,7 +649,101 @@ pub fn unknown_section_keys(raw: &str, format: crate::io::ConfigenFormat) -> Vec
     out
 }
 
-/// 文档顶层 `section` 那一层的键名.该段不存在 / 不是表 / 整个文档解析不了 → 空.
+/// manifest 顶层表段的键名:`[font]` / `[ui]` / `[log]`.
+///
+/// 与 [`schema_section_keys`] 同一个理由:键集现取,不手抄.`log` 的子段
+/// (`system` / `post_save`)另见 [`manifest_log_section_keys`].
+pub fn manifest_section_keys() -> Vec<(&'static str, std::collections::BTreeSet<String>)> {
+    use serde_json::json;
+    vec![
+        ("font", default_instance_keys::<FontConfig>(json!({}))),
+        ("ui", default_instance_keys::<UiConfig>(json!({}))),
+        ("log", serialized_keys(LogConfig::default())),
+    ]
+}
+
+/// manifest `log` 的子段键名:`[log.system]` / `[log.post_save]`.
+pub fn manifest_log_section_keys()
+-> Vec<(&'static [&'static str], std::collections::BTreeSet<String>)> {
+    use serde_json::json;
+    vec![
+        (
+            &["log", "system"],
+            default_instance_keys::<SystemLogConfig>(json!({})),
+        ),
+        (
+            &["log", "post_save"],
+            default_instance_keys::<PostSaveLogConfig>(json!({})),
+        ),
+    ]
+}
+
+/// manifest 表段内部写着、而对应 struct **读都不会读**的键.
+///
+/// 返回 `(段路径, 键名)`,段路径已经带方括号(如 `"[log.system]"`),可直接拼进
+/// `lint.unknown_field_in_section`.此前 `lint_manifest` 只查顶层键与 `schemas[]`
+/// 条目键,`[font] faimly` / `[log.system] enable` 会让 `validate` 输出 OK ——
+/// 同一类错误写在 schema 里却会被报出来.
+pub fn unknown_manifest_section_keys(
+    raw: &str,
+    format: crate::io::ConfigenFormat,
+) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (section, known) in manifest_section_keys() {
+        for key in table_keys_at(raw, format, section) {
+            if !known.contains(&key) {
+                out.push((format!("[{section}]"), key));
+            }
+        }
+    }
+    for (path, known) in manifest_log_section_keys() {
+        let at = format!("[{}]", path.join("."));
+        for key in table_keys_at_path(raw, format, path) {
+            if !known.contains(&key) {
+                out.push((at.clone(), key));
+            }
+        }
+    }
+    out
+}
+
+/// 沿 `path` 取嵌套表那一层的键名.段不存在 / 不是表 / 文档解析不了 → 空.
+fn table_keys_at_path(raw: &str, format: crate::io::ConfigenFormat, path: &[&str]) -> Vec<String> {
+    match format {
+        crate::io::ConfigenFormat::Json => {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) else {
+                return Vec::new();
+            };
+            let mut cur = &v;
+            for seg in path {
+                let Some(next) = cur.get(*seg) else {
+                    return Vec::new();
+                };
+                cur = next;
+            }
+            cur.as_object()
+                .map(|o| o.keys().cloned().collect())
+                .unwrap_or_default()
+        }
+        crate::io::ConfigenFormat::Toml => {
+            let Ok(v) = toml::from_str::<toml::Value>(raw) else {
+                return Vec::new();
+            };
+            let mut cur = &v;
+            for seg in path {
+                let Some(next) = cur.get(*seg) else {
+                    return Vec::new();
+                };
+                cur = next;
+            }
+            cur.as_table()
+                .map(|t| t.keys().cloned().collect())
+                .unwrap_or_default()
+        }
+    }
+}
+
+/// manifest 顶层 `section` 那一层的键名.该段不存在 / 不是表 / 整个文档解析不了 → 空.
 fn table_keys_at(raw: &str, format: crate::io::ConfigenFormat, section: &str) -> Vec<String> {
     match format {
         crate::io::ConfigenFormat::Json => serde_json::from_str::<serde_json::Value>(raw)
@@ -656,15 +755,6 @@ fn table_keys_at(raw: &str, format: crate::io::ConfigenFormat, section: &str) ->
             .and_then(|v| Some(v.get(section)?.as_table()?.keys().cloned().collect()))
             .unwrap_or_default(),
     }
-}
-
-/// `Manifest` 读、而 `ConfigSchema` 不读的顶层键名(判"这是不是 manifest"用).
-pub fn manifest_only_top_level_keys() -> std::collections::BTreeSet<String> {
-    let schema = schema_top_level_keys();
-    manifest_top_level_keys()
-        .into_iter()
-        .filter(|k| !schema.contains(k))
-        .collect()
 }
 
 /// `Manifest` **会读**的顶层键名(现取,理由同 [`schema_top_level_keys`]).
@@ -934,14 +1024,25 @@ pub fn ui_section_key_present(raw: &str, format: crate::io::ConfigenFormat, key:
 
 /// 这份文档更像 manifest 还是更像 schema.
 ///
-/// 判据是"**出现了 `Manifest` 读而 `ConfigSchema` 不读的键**"(`version` /
-/// `schemas` / `lock_edits`)—— 两边共享的 `title` / `theme` 之流不算数,只写了个
-/// `title` 的 manifest 会被当成 schema,这是可接受的:那种文件两边读出来都不报错.
+/// `schemas` / `lock_edits` 只有 `Manifest` 会读,看到就直接判 manifest.
+/// `version` 是弱信号 —— 用户手写 schema 时也可能顺手写一个,所以只有当文件里
+/// **没有任何 schema 独有键**(`configs` / `output` / `window` ...)时才把它当 manifest.
+/// 两边共享的 `title` / `theme` 之流不算数,只写了个 `title` 的 manifest 会被当成
+/// schema,这是可接受的:那种文件两边读出来都不报错.
 pub fn looks_like_manifest(raw: &str, format: crate::io::ConfigenFormat) -> bool {
-    let only_manifest = manifest_only_top_level_keys();
-    top_level_keys(raw, format)
-        .iter()
-        .any(|k| only_manifest.contains(k))
+    let keys = top_level_keys(raw, format);
+    if keys.iter().any(|k| k == "schemas" || k == "lock_edits") {
+        return true;
+    }
+    if !keys.iter().any(|k| k == "version") {
+        return false;
+    }
+    let manifest_keys = manifest_top_level_keys();
+    let schema_only: std::collections::BTreeSet<String> = schema_top_level_keys()
+        .into_iter()
+        .filter(|k| !manifest_keys.contains(k))
+        .collect();
+    !keys.iter().any(|k| schema_only.contains(k))
 }
 
 /// 从**原始文本**里取一个嵌套的字符串字段.
@@ -1005,14 +1106,15 @@ enum RawSectionMarker {
 /// 被丢弃 —— group.items 赢;与既有 `all_items()` 阶段 1→2 的优先级对齐.
 fn compute_section_order(
     schema: &ConfigSchema,
+    raw_config_keys: &[String],
     raw: &str,
     format: crate::io::ConfigenFormat,
 ) -> Option<SectionOrder> {
     use std::collections::HashSet;
 
     // 中间表示:扫描阶段只记"第 N 个顶层 [[configs]] / [[groups]]",
-    // 再用索引从 schema 里查 key.这样既不依赖 `toml::Value` 的容器顺序,
-    // 又能让后续 dedup / skip 逻辑保持稳定.
+    // 再用索引从 **raw 快照** 里查 key(retain 之前拍的,非法项被丢掉也不会漂移).
+    // 这样既不依赖 `toml::Value` 的容器顺序,又能让后续 dedup / skip 逻辑保持稳定.
     let markers: Vec<RawSectionMarker> = match format {
         crate::io::ConfigenFormat::Json => {
             let v: serde_json::Value = serde_json::from_str(raw).ok()?;
@@ -1056,15 +1158,23 @@ fn compute_section_order(
                 .collect()
         })
         .unwrap_or_default();
+    // retain 之后真正留下的顶层 key:被 validate_item 丢掉的不该再出现在 order 里.
+    let kept_keys: HashSet<&str> = schema.configs.iter().map(|c| c.key.as_str()).collect();
 
     let mut order: SectionOrder = Vec::with_capacity(markers.len());
     for m in markers {
         match m {
             RawSectionMarker::ConfigIdx(i) => {
-                let Some(item) = schema.configs.get(i) else {
+                // 按 **raw** 下标查快照,不查 retain 之后的 schema.configs ——
+                // 非法项被丢掉后下标会漂移,后面的字段会被挪到前面或直接跳过.
+                let Some(key) = raw_config_keys.get(i).cloned() else {
                     continue;
                 };
-                let key = item.key.clone();
+                if !kept_keys.contains(key.as_str()) {
+                    // 这一项是 raw 里有、但被 validate_item 丢掉的 —— 保持既有契约:
+                    // section_order 不引用已经不存在的 key.
+                    continue;
+                }
                 if group_item_keys.contains(&key) {
                     info!(
                         "section_order 跳过顶层 configs 条目:key={key} 已在 group.items 内声明,group 版本优先"
@@ -1080,6 +1190,40 @@ fn compute_section_order(
                 order.push(SectionKind::Group(g.key.clone()));
             }
         }
+    }
+
+    // 只有覆盖**全部**字段的 order 才可用.渲染端只遍历 order、没有兜底:
+    // 扫描器漏掉一段(TOML 根级 `configs = [...]` 内联数组、字符串/注释里的
+    // `'''` 打乱多行计数、非法项下标漂移……)就会让整块字段从界面消失,
+    // 而它们仍然参与写盘.覆盖不全时退回 legacy 三阶段渲染,宁可顺序不完美.
+    let mut covered: HashSet<&str> = HashSet::new();
+    for sec in &order {
+        match sec {
+            SectionKind::Config(key) => {
+                covered.insert(key.as_str());
+            }
+            SectionKind::Group(key) => {
+                if let Some(g) = schema
+                    .groups
+                    .as_ref()
+                    .and_then(|gs| gs.iter().find(|g| &g.key == key))
+                {
+                    for item in &g.items {
+                        covered.insert(item.key.as_str());
+                    }
+                }
+            }
+        }
+    }
+    let missing: Vec<&str> = schema
+        .all_items()
+        .into_iter()
+        .map(|i| i.key.as_str())
+        .filter(|k| !covered.contains(k))
+        .collect();
+    if !missing.is_empty() {
+        info!("section_order 只覆盖了部分字段(section_order 缺失 {missing:?}),退回 legacy 渲染");
+        return None;
     }
 
     if order.is_empty() { None } else { Some(order) }
@@ -1427,6 +1571,108 @@ items = []
         assert!(matches!(&order[0], SectionKind::Group(k) if k == "g1"));
         assert!(matches!(&order[1], SectionKind::Config(k) if k == "c1"));
         assert!(matches!(&order[2], SectionKind::Group(k) if k == "g2"));
+    }
+
+    /// 覆盖不全的 order 必须退回 legacy,而不是只渲染扫描到的那几段.
+    ///
+    /// 触发 A:TOML 用合法的内联数组写 `configs = [...]`,扫描器只认
+    /// `[[configs]]` 头 —— 顶层字段会整块从界面消失(仍然写盘).
+    #[test]
+    fn inline_configs_array_with_a_group_falls_back_to_legacy_order() {
+        let raw = r#"
+configs = [
+  { key = "c1", label = "C1", type = "boolean", default = false }
+]
+
+[[groups]]
+key = "g1"
+label = "G1"
+items = []
+"#;
+        let (schema, _warn) =
+            parse_schema_with_warnings(raw, Some(std::path::Path::new("inline.toml")));
+        assert!(
+            schema.section_order.is_none(),
+            "只覆盖 group 的 order 不该被采用:{:?}",
+            schema.section_order
+        );
+    }
+
+    /// 触发 B:普通字符串里出现奇数次 `'''` 会让扫描器误以为进入多行字符串,
+    /// 后面的 section 全部被跳过;覆盖校验要能发现并回退.
+    #[test]
+    fn odd_triple_quotes_in_a_string_do_not_hide_later_sections() {
+        let raw = r#"
+[[configs]]
+key = "c1"
+label = "C1"
+type = "string"
+default = "x"
+description = "use ''' for multiline"
+
+[[groups]]
+key = "g1"
+label = "G1"
+[[groups.items]]
+key = "g1.a"
+label = "A"
+type = "string"
+default = ""
+"#;
+        let (schema, _warn) =
+            parse_schema_with_warnings(raw, Some(std::path::Path::new("quotes.toml")));
+        assert!(
+            schema.section_order.is_none(),
+            "漏掉 group 的 order 不该被采用:{:?}",
+            schema.section_order
+        );
+    }
+
+    /// 触发 C:非法 `[[configs]]` 被 retain 丢掉后,后面的 section 下标不能漂移.
+    ///
+    /// 修复前 order 会变成 [Config(want), Group(g1)] —— 源序明明是 g1 在前.
+    #[test]
+    fn invalid_config_before_a_group_keeps_source_order() {
+        let raw = r#"
+[[configs]]
+key = "bad"
+label = "Bad"
+type = "string"
+default = 1
+
+[[groups]]
+key = "g1"
+label = "G1"
+[[groups.items]]
+key = "g1.a"
+label = "A"
+type = "string"
+default = ""
+
+[[configs]]
+key = "want"
+label = "Want"
+type = "boolean"
+default = false
+"#;
+        let (schema, _warn) =
+            parse_schema_with_warnings(raw, Some(std::path::Path::new("shift.toml")));
+        let order = schema
+            .section_order
+            .as_ref()
+            .expect("覆盖完整,应保留 source order");
+        let keys: Vec<&str> = order
+            .iter()
+            .map(|s| match s {
+                SectionKind::Config(k) | SectionKind::Group(k) => k.as_str(),
+            })
+            .collect();
+        assert_eq!(
+            keys,
+            vec!["g1", "want"],
+            "section_order 必须按源序且不含被丢弃的 key: {:?}",
+            order
+        );
     }
 
     #[test]

@@ -17,6 +17,7 @@
 import os
 import plistlib
 import sys
+import tempfile
 
 
 def get(name: str, default: str = "") -> str:
@@ -108,11 +109,31 @@ def selftest() -> int:
     plistlib.loads(raw)
     print("✓ plistlib dumps/loads 序列化往返无误")
 
+    # 裸文件名(无目录部分)不能崩:脚本头部用法就允许直接传 Info.plist.
+    with tempfile.TemporaryDirectory() as d:
+        cwd = os.getcwd()
+        os.chdir(d)
+        try:
+            write_plist("Info.plist")
+        finally:
+            os.chdir(cwd)
+        assert os.path.isfile(os.path.join(d, "Info.plist"))
+    print("✓ 裸文件名输出路径可用")
+
     if failed:
         print(f"\n✗ FAILED ({failed}/{len(cases)})", file=sys.stderr)
         return 1
     print(f"\n✓ LSEnvironment 注入:全部 {len(cases)} 个 case 通过")
     return 0
+
+
+def write_plist(out_path: str) -> None:
+    """把 plist 写到 out_path;裸文件名没有目录部分,跳过 makedirs."""
+    out_dir = os.path.dirname(out_path)
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+    with open(out_path, "wb") as f:
+        plistlib.dump(build_plist(), f)
 
 
 def main() -> int:
@@ -125,11 +146,7 @@ def main() -> int:
         return 2
 
     out_path = sys.argv[1]
-    os.makedirs(os.path.dirname(out_path), exist_ok=True)
-
-    plist = build_plist()
-    with open(out_path, "wb") as f:
-        plistlib.dump(plist, f)
+    write_plist(out_path)
     print(f"✓ Info.plist: {out_path}")
     return 0
 

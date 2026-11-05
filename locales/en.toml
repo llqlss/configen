@@ -285,6 +285,7 @@
 "lint.duplicate_group_item" = "Config key {key} is declared more than once in groups {at} with a different type/default — the runtime keeps only the first one"
 "lint.path_conflict" = "Conflicting config path: {detail}"
 "lint.output.empty_path" = "output.path is empty, the whole output block is ignored"
+"lint.option_values.null_toml" = "option_values[\"{label}\"] maps to null, which cannot be written to TOML — use JSON output or a non-null value"
 "lint.output.autosave_range" = "output.auto_save_interval_ms = {raw} is out of range (valid 1..={max}) and will be reset to the default {default}ms"
 "lint.schema.repaint_range" = "repaint_interval_ms is out of range, so the fixed repaint is switched off at runtime"
 "lint.actions.dropped" = "{n} entries in the actions table were dropped (empty label / empty command)"
@@ -311,6 +312,7 @@
 "lint.manifest.language_unknown" = "ui.language = {value} is not a known language (zh / en, region codes like en-US also work) — anything unrecognized falls back to Chinese, and it overrides every schema's own ui section"
 "lint.manifest.entry_unknown_key" = "schemas[{i}].{key} will not be read — there is no such field on this entry"
 "lint.manifest.duplicate_id" = "Two entries in schemas share id = {id} — at startup the later one is renamed (the id keys the session, it cannot repeat)"
+"lint.manifest.duplicate_path" = "Entry {id} points at the same schema file as an earlier entry: {path} — two sessions would write the same output and the last save wins"
 "lint.manifest.path_missing" = "schemas[{id}].path does not point at a file: {path} — that entry falls back to the built-in example schema"
 
 # ── deprecated ui keys ──
@@ -390,6 +392,7 @@
 "validate.err.duplicate_options" = "string_enum options contains duplicates"
 "validate.err.default_not_in_options" = "string_enum default {default} is not among the options (options = {options})"
 "validate.err.option_values_keys" = "string_enum option_values keys must match options exactly (options = {options}, option_values keys = {keys})"
+"validate.err.option_values_duplicate_value" = "string_enum option_values maps both {first} and {second} to {value}; the reverse label lookup is ambiguous, use distinct values"
 "validate.err.text_width" = "text_width is invalid: {value} (must be >= 0; a negative width is meaningless)"
 "validate.err.range" = "min must be <= max (currently min={min}, max={max})"
 "validate.err.step" = "step must be > 0 (currently {step})"

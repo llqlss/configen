@@ -35,9 +35,12 @@ pub fn load_user_font(cfg: &FontConfig) -> Option<(String, FontData)> {
     if cfg.is_empty() {
         return None;
     }
-    // path 路径优先:用户显式给文件胜过 family 推断
-    if let Some(path) = cfg.path.as_deref() {
-        match std::fs::read(path) {
+    // path 路径优先:用户显式给文件胜过 family 推断.
+    // 与 lint 同源地展开 `~`:schema 里写 `~/Library/Fonts/X.ttf` 时 lint 放行,
+    // 运行期若读字面量就会静默回落内置字体.
+    if let Some(raw_path) = cfg.path.as_deref() {
+        let path = crate::schema::expand_tilde(raw_path);
+        match std::fs::read(&path) {
             Ok(bytes) if !bytes.is_empty() => {
                 // 用 font-kit 的 handle.load() 验证字节是有效字体;
                 // 任意 .ttf/.otf magic 缺失或结构损坏都会在这里失败.
@@ -58,20 +61,19 @@ pub fn load_user_font(cfg: &FontConfig) -> Option<(String, FontData)> {
                             path.display(),
                             bytes.len()
                         );
+                        let key = format!(
+                            "user_path_{}",
+                            sanitize_key_component(path.to_string_lossy().as_ref())
+                        );
+                        return Some((key, FontData::from_owned(bytes)));
                     }
                     Err(e) => {
                         info!(
                             "用户字体路径读取失败(非有效字体): {} ({e},回落到 family 或系统字体)",
                             path.display()
                         );
-                        return None;
                     }
                 }
-                let key = format!(
-                    "user_path_{}",
-                    sanitize_key_component(path.to_string_lossy().as_ref())
-                );
-                return Some((key, FontData::from_owned(bytes)));
             }
             Ok(_) => {
                 info!(
@@ -570,6 +572,26 @@ mod tests {
             ..Default::default()
         };
         assert!(load_user_font(&cfg).is_none(), "非字体字节应返回 None");
+    }
+
+    /// path 文件存在但内容损坏时,仍应尝试配置的 family 兜底,而不是直接放弃.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn corrupt_font_path_falls_back_to_configured_family() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("garbage.ttf");
+        std::fs::write(&path, b"not a real font file").expect("write garbage");
+        let cfg = FontConfig {
+            path: Some(path),
+            family: Some("Helvetica".into()),
+            ..Default::default()
+        };
+        let loaded = load_user_font(&cfg).expect("损坏的 path 应回落到 family");
+        assert!(
+            loaded.0.starts_with("user_family_"),
+            "回落应走 family 路径,实际 key={}",
+            loaded.0
+        );
     }
 
     /// is_empty 判断:全 None → 空;任意字段非 None → 非空.

@@ -83,3 +83,27 @@ fn a_plain_digit_does_not_switch_tabs() {
 
     assert_eq!(app.active.as_deref(), Some("a"));
 }
+
+/// 决策弹窗开着时,快捷键必须冻结 —— 否则「在 A 上弹出重置确认 → Cmd+2 切到 B
+/// → 点确认」会把 B 重置掉,而弹窗问的是 A.
+#[test]
+fn a_decision_modal_freezes_tab_shortcuts() {
+    let mut app = app_with_tabs(&["a", "b"], "a");
+    app.pending_reset_all_confirm = true;
+
+    press(egui::Key::Num2, egui::Modifiers::COMMAND, &mut app);
+
+    assert_eq!(app.active.as_deref(), Some("a"), "弹窗期间不该切 tab");
+}
+
+/// 同理:弹窗开着时 Cmd+W 不能把底下的 tab 关掉.
+#[test]
+fn a_decision_modal_freezes_close_tab_shortcut() {
+    let mut app = app_with_tabs(&["a", "b"], "a");
+    app.pending_reset_all_confirm = true;
+
+    press(egui::Key::W, egui::Modifiers::COMMAND, &mut app);
+
+    assert!(app.open_tabs.contains("a"), "弹窗期间不该关 tab");
+    assert_eq!(app.open_tabs.len(), 2);
+}

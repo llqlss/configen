@@ -64,7 +64,7 @@ repaint_interval_ms = 1000
 #   * width / height      : 初始窗口尺寸,范围 [320, 8000],单位 px
 #   * min_width / min_height: 最小尺寸约束,范围 [200, width] / [150, height]
 #   * resizable           : 用户能否拖拽边缘缩放;false = 固定窗口
-#   * always_on_top       : 窗口是否始终置顶;运行时由 ConfigApp::set_window_always_on_top 切换
+#   * always_on_top       : 窗口是否始终置顶;启动期生效
 #   * position            : 9 种预设之一,**全小写无分隔**(topleft / left / bottomleft /
 #                            top / center / centre / bottom / topright / right / bottomright);
 #                            同时给 position + x/y 时,以 position 为准.

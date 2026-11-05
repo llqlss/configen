@@ -1,13 +1,14 @@
 use egui::{
-    Align, ComboBox, DragValue, Frame, Layout, Margin, Response, RichText, Stroke, StrokeKind,
-    TextEdit, Ui, Vec2,
+    Align, ComboBox, DragValue, Layout, Margin, Response, RichText, Stroke, StrokeKind, TextEdit,
+    Ui, Vec2,
 };
 use serde_json::Value;
 
 use crate::i18n::{Lang, t, t_fmt};
 use crate::schema::{
-    AlignKind, ConfigGroup, ConfigItem, ConfigType, ItemResolvedStyle, PathKind, WidthStrategy,
-    format_color_hex, parse_color, parse_color_rgba, resolve_group_style,
+    AlignKind, ConfigGroup, ConfigItem, ConfigType, PathKind, WidthStrategy,
+    build_item_frame_from_style, format_color_hex, parse_color, parse_color_rgba,
+    resolve_group_style,
 };
 use crate::state::{AppState, UndoStack};
 
@@ -803,7 +804,7 @@ fn layout_for_align(align: AlignKind) -> Layout {
 }
 
 /// 渲染一个 [`ConfigGroup`]:CollapsingHeader 包裹的子项集合.
-/// group 容器自身走 `build_group_frame` 的样式;items 内部走 [`render_item`].
+/// group 容器自身走 `build_item_frame_from_style` 的样式;items 内部走 [`render_item`].
 /// `view` 是 [`ConfigGroup`] 的预解析结果(`accent_color` + preset 合并后的样式),
 /// None 时按 group 实时解析.
 ///
@@ -832,7 +833,7 @@ pub fn render_group(
         Some(v) => v.style,
         None => resolve_group_style(group),
     };
-    let frame = build_group_frame(resolved);
+    let frame = build_item_frame_from_style(&resolved);
     let outer = Margin {
         left: 0,
         right: 0,
@@ -971,42 +972,11 @@ fn render_group_items(
             lang,
         );
         // ROUND-4 PERF-4:上提 divider_kind 判断,免一次 fn call + matches!.
-        //   大多数 item 没配 divider(None),短路后连 render_post_divider 函数
-        //   都不会进入.
+        //   大多数 item 没配 divider(None),短路后连分隔线都画不到.
         if matches!(item.divider_kind(), Some(crate::schema::DividerKind::Below)) {
             render_horizontal_separator(ui, item);
         }
     }
-}
-
-fn build_group_frame(resolved: ItemResolvedStyle) -> Frame {
-    let mut frame = Frame::new();
-    if let Some(bg) = resolved.background {
-        frame = frame.fill(bg);
-    }
-    if resolved.border_sides == crate::schema::BorderSides::All && resolved.border_width > 0.0 {
-        let color = resolved
-            .border_color
-            .unwrap_or_else(|| egui::Color32::from_rgb(200, 200, 200));
-        frame = frame.stroke(Stroke::new(resolved.border_width, color));
-    } else {
-        // 见 build_item_frame 的注释:All 以外的 border_sides 必须显式
-        // 关掉 stroke,否则 egui 主题默认 1px 灰边会漏出来.
-        frame = frame.stroke(Stroke::NONE);
-    }
-    if resolved.radius > 0.0 {
-        frame = frame.corner_radius(resolved.radius);
-    }
-    let [pl, pr, pt, pb] = resolved.padding;
-    if pl != 0 || pr != 0 || pt != 0 || pb != 0 {
-        frame = frame.inner_margin(Margin {
-            left: pl,
-            right: pr,
-            top: pt,
-            bottom: pb,
-        });
-    }
-    frame
 }
 
 // ============================================================================
@@ -1662,7 +1632,7 @@ fn render_description(ui: &mut Ui, item: &ConfigItem, lang: Lang) {
 /// 颜色 / 宽度 / 样式全部可由 item 上的 [ConfigItem::divider_color] / [ConfigItem::divider_width_value] /
 /// [ConfigItem::divider_style_kind] 控制.缺省走主题 separator(1 px solid).
 // ROUND-4 PERF-4:从 private 提到 pub(crate),让 app/mod.rs 顶层循环
-//   hot-path 可以直接内联"判断 + 调用"避免 render_post_divider 那一层 fn call.
+//   hot-path 可以直接内联"判断 + 调用",省掉一层 fn call.
 pub(crate) fn render_horizontal_separator(ui: &mut Ui, item: &ConfigItem) {
     let rect = ui.available_rect_before_wrap();
     let style = item.divider_style_kind();
@@ -1705,14 +1675,6 @@ pub(crate) fn render_horizontal_separator(ui: &mut Ui, item: &ConfigItem) {
         }
     }
     ui.add_space(8.0);
-}
-
-/// 在 render_item 之后调用:若 item 配置了 `divider=Below`,画一条分隔线.
-/// 由 app/mod.rs 的渲染循环在两次 render_item 之间调用.
-pub fn render_post_divider(ui: &mut Ui, item: &ConfigItem) {
-    if matches!(item.divider_kind(), Some(crate::schema::DividerKind::Below)) {
-        render_horizontal_separator(ui, item);
-    }
 }
 
 /// 「只看非默认值」的判定集合:返回 `(值不等于 default 的字段 key, 含这类字段的组 key)`.
@@ -2640,7 +2602,13 @@ fn render_string_list(
                             }
                             // 列表声明了 path_kind 时每一行都是路径,同样接补全.
                             let text_resp = if browse {
-                                let id = ui.make_persistent_id(("path_completion",));
+                                // salt 必须带 item.key:行号由外层 `push_id(i)` 带,
+                                // 只留 `"path_completion"` 会让同一帧里两个
+                                // string_list 字段的第 i 行拿到同一个 TextEdit id
+                                // (egui 的两个同 id TextEdit 都认为有焦点,一次按键
+                                // 同时写进两个字段).
+                                let id =
+                                    ui.make_persistent_id(("path_completion", item.key.as_str()));
                                 path_completion_text_edit(ui, apply_monospace(te, item), id, kind)
                             } else {
                                 ui.add(apply_monospace(te, item))

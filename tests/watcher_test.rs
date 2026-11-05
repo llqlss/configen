@@ -11,21 +11,29 @@ fn touch_canon(dir: &tempfile::TempDir, name: &str) -> std::path::PathBuf {
     raw.canonicalize().unwrap()
 }
 
-/// drain 上最多等到 timeout,返回第一个符合 pred 的事件;超时 None.
-fn wait_for<F: Fn(&WatcherEvent) -> bool>(
+/// 反复写同一文件直到 watcher 收到匹配事件.
+///
+/// `watch()` 返回不代表平台 watcher 已经就绪;固定 sleep 在慢机器上不够、
+/// 在快机器上又白等.改成"写一次 → 短轮询 → 没收到再写",由事件本身证明就绪.
+fn write_until_event<F: Fn(&WatcherEvent) -> bool>(
     hub: &mut WatcherHub,
+    path: &std::path::Path,
+    body: &str,
     timeout: Duration,
     pred: F,
 ) -> Option<WatcherEvent> {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
-        let drained = hub.drain();
-        for ev in drained {
-            if pred(&ev) {
-                return Some(ev);
+        fs::write(path, body).unwrap();
+        let poll_until = Instant::now() + Duration::from_millis(100);
+        while Instant::now() < poll_until {
+            for ev in hub.drain() {
+                if pred(&ev) {
+                    return Some(ev);
+                }
             }
+            std::thread::sleep(Duration::from_millis(10));
         }
-        std::thread::sleep(Duration::from_millis(20));
     }
     None
 }
@@ -36,10 +44,7 @@ fn watcher_writes_produce_schema_event() {
     let path = touch_canon(&dir, "schema.json");
     let mut hub = WatcherHub::new().unwrap();
     hub.watch(&path, WatchTarget::Schema).unwrap();
-    // 让平台 watcher 真正完成注册
-    std::thread::sleep(Duration::from_millis(150));
-    fs::write(&path, r#"{"x":1}"#).unwrap();
-    let ev = wait_for(&mut hub, Duration::from_secs(5), |e| {
+    let ev = write_until_event(&mut hub, &path, r#"{"x":1}"#, Duration::from_secs(5), |e| {
         matches!(e, WatcherEvent::SchemaChanged(_))
     });
     assert!(
@@ -54,9 +59,7 @@ fn watcher_writes_produce_output_event() {
     let path = touch_canon(&dir, "output.json");
     let mut hub = WatcherHub::new().unwrap();
     hub.watch(&path, WatchTarget::Output).unwrap();
-    std::thread::sleep(Duration::from_millis(150));
-    fs::write(&path, r#"{"v":2}"#).unwrap();
-    let ev = wait_for(&mut hub, Duration::from_secs(5), |e| {
+    let ev = write_until_event(&mut hub, &path, r#"{"v":2}"#, Duration::from_secs(5), |e| {
         matches!(e, WatcherEvent::OutputChanged(_))
     });
     assert!(
@@ -71,12 +74,14 @@ fn watcher_unwatch_stops_events() {
     let path = touch_canon(&dir, "u.json");
     let mut hub = WatcherHub::new().unwrap();
     hub.watch(&path, WatchTarget::Schema).unwrap();
-    std::thread::sleep(Duration::from_millis(150));
-    fs::write(&path, r#"{"a":1}"#).unwrap();
     assert!(
-        wait_for(&mut hub, Duration::from_secs(5), |e| {
-            matches!(e, WatcherEvent::SchemaChanged(_))
-        })
+        write_until_event(
+            &mut hub,
+            &path,
+            r#"{"a":1}"#,
+            Duration::from_secs(5),
+            |e| matches!(e, WatcherEvent::SchemaChanged(_)),
+        )
         .is_some(),
         "watch 没生效"
     );
@@ -100,10 +105,10 @@ fn watcher_drain_is_idempotent() {
     let path = touch_canon(&dir, "drain.json");
     let mut hub = WatcherHub::new().unwrap();
     hub.watch(&path, WatchTarget::Output).unwrap();
-    std::thread::sleep(Duration::from_millis(150));
-    fs::write(&path, r#"{"v":3}"#).unwrap();
-    let first = wait_for(
+    let first = write_until_event(
         &mut hub,
+        &path,
+        r#"{"v":3}"#,
         Duration::from_secs(5),
         |e| matches!(e, WatcherEvent::OutputChanged(p) if p == &path),
     );
@@ -122,20 +127,39 @@ fn watcher_coalesces_rapid_writes_to_same_path() {
     let path = touch_canon(&dir, "burst.json");
     let mut hub = WatcherHub::new().unwrap();
     hub.watch(&path, WatchTarget::Output).unwrap();
-    std::thread::sleep(Duration::from_millis(150));
-    for i in 0..5 {
+    // 先确认 watcher 真的收到了事件 —— 0 个事件时 `output_count <= 1` 也成立,
+    // 这条测试在 watcher 完全失效时照样绿.
+    let first = write_until_event(
+        &mut hub,
+        &path,
+        r#"{"i":0}"#,
+        Duration::from_secs(5),
+        |e| matches!(e, WatcherEvent::OutputChanged(p) if p == &path),
+    );
+    assert!(first.is_some(), "watcher 完全没收到 OutputChanged");
+
+    for i in 1..5 {
         fs::write(&path, format!(r#"{{"i":{i}}}"#)).unwrap();
     }
-    let _ = wait_for(&mut hub, Duration::from_secs(5), |_| true);
-    std::thread::sleep(Duration::from_millis(150));
-    let events: Vec<WatcherEvent> = hub.drain();
-    let output_count = events
-        .iter()
-        .filter(|e| matches!(e, WatcherEvent::OutputChanged(p) if p == &path))
-        .count();
+    // 等事件流安静下来再数:固定 sleep 在慢机器上可能把迟到的事件漏在窗口外.
+    let mut output_count = 0;
+    let mut last_event = Instant::now();
+    while last_event.elapsed() < Duration::from_millis(500) {
+        let n = hub
+            .drain()
+            .iter()
+            .filter(|e| matches!(e, WatcherEvent::OutputChanged(p) if p == &path))
+            .count();
+        if n > 0 {
+            output_count += n;
+            last_event = Instant::now();
+        } else {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
     assert!(
         output_count <= 1,
-        "rapid writes 没有合并:同一路径收到 {output_count} 个 OutputChanged"
+        "rapid writes 没有合并:同一路径又收到 {output_count} 个 OutputChanged"
     );
 }
 

@@ -267,6 +267,62 @@ fn read_output_empty_object_returns_empty_map() {
     assert!(v.is_empty());
 }
 
+/// 带 UTF-8 BOM 的文件要能读 —— 某些编辑器会写 BOM,serde_json / toml 都不跳它.
+#[test]
+fn read_output_strips_utf8_bom() {
+    let dir = tempdir().unwrap();
+    let schema =
+        parse_schema(r#"{"configs":[{"key":"alpha","label":"A","type":"string","default":""}]}"#);
+
+    let json_path = dir.path().join("bom.json");
+    fs::write(&json_path, "\u{feff}{\"alpha\":\"x\"}").unwrap();
+    let v = read_output(&json_path, &schema, OutputFormat::Json).expect("JSON 带 BOM 应能读");
+    assert_eq!(v.get("alpha").and_then(|v| v.as_str()), Some("x"));
+
+    let toml_path = dir.path().join("bom.toml");
+    fs::write(&toml_path, "\u{feff}alpha = \"y\"\n").unwrap();
+    let v = read_output(&toml_path, &schema, OutputFormat::Toml).expect("TOML 带 BOM 应能读");
+    assert_eq!(v.get("alpha").and_then(|v| v.as_str()), Some("y"));
+}
+
+/// 已有 JSON 文件解析不了时,写盘必须拒绝而不是整文件覆盖 —— 否则用户改一个
+/// 字段就会把读不懂的那份内容全部销毁(TOML 那条路早已是拒绝语义).
+#[test]
+fn write_output_refuses_to_overwrite_unparseable_json() {
+    let dir = tempdir().unwrap();
+    let p = dir.path().join("broken.json");
+    let broken = "{\"alpha\": \"x\", // 尾逗号不是合法 JSON\n";
+    fs::write(&p, broken).unwrap();
+
+    let schema = parse_schema(
+        r#"{"configs":[{"key":"alpha","label":"A","type":"string","default":"default"}]}"#,
+    );
+    let state = AppState::from_schema(&schema);
+    let result = write_output(&p, &schema, &state, true, OutputFormat::Json);
+
+    assert!(result.is_err(), "解析不了的现有文件不该被覆盖");
+    assert_eq!(
+        fs::read_to_string(&p).unwrap(),
+        broken,
+        "原文件必须原样保留"
+    );
+}
+
+/// 空文件(或只有空白)没有内容可丢,照常写入.
+#[test]
+fn write_output_overwrites_empty_json_file() {
+    let dir = tempdir().unwrap();
+    let p = dir.path().join("empty.json");
+    fs::write(&p, "  \n").unwrap();
+
+    let schema = parse_schema(
+        r#"{"configs":[{"key":"alpha","label":"A","type":"string","default":"default"}]}"#,
+    );
+    let state = AppState::from_schema(&schema);
+    write_output(&p, &schema, &state, true, OutputFormat::Json).expect("空文件应可写入");
+    assert!(fs::read_to_string(&p).unwrap().contains("default"));
+}
+
 #[test]
 fn read_output_with_null_values_parses_correctly() {
     let dir = tempdir().unwrap();
@@ -454,7 +510,7 @@ fn load_schema_with_warning_reports_not_found_kind_when_no_file() {
 // post_save:保存成功后执行的 shell 命令
 // ============================================================================
 
-use configen::io::{CommandExecutor, PostSaveSummary, spawn_plan, truncate_for_log};
+use configen::io::{CommandRequest, PostSaveSummary, spawn_plan, truncate_for_log};
 use configen::schema::{
     ActionContext, ActionPlan, ActionSpec, ItemAction, PostSaveConfig, ShellCommand, WhenEnv,
 };
@@ -1454,45 +1510,115 @@ fn post_save_success_has_none_label() {
 // write_output 原子写入测试
 // =============================================================================
 
-/// 模拟 "先有旧文件,写入中途失败" 场景:
-/// 旧文件必须保持完整可读,不能被截断.
+/// 模拟 "写入中途失败":rename 失败时旧目标必须保持完整,tmp 必须清理.
 ///
-/// 实现方式:让目标 path 实际指向一个目录,这会让 fs::rename 失败
-/// (rename 不能把文件替换为一个非空目录).
-/// 由于 tmp 已经先 fsync 写入,所以 tmp 也会被主动清理.
+/// 让目标 path 实际指向一个非空目录 → `fs::rename` 必失败.与旧版本不同:
+/// 不再自己把旧内容写回去再断言(那断言恒真),而是直接检查目标目录与其中的
+/// placeholder 原样还在;tmp 清理也改成扫描父目录里的 `*.tmp`,而不是查一个
+/// 实现根本不会用的固定名字.
 #[test]
-fn write_output_keeps_old_file_on_rename_failure() {
+fn write_output_keeps_target_intact_and_cleans_tmp_on_rename_failure() {
     let dir = tempdir().expect("tempdir");
     let path = dir.path().join("output.json");
-    let old_content = r#"{"existing":"old"}"#;
-    fs::write(&path, old_content).expect("write old");
-
-    // 把目标 path 替换为目录,让 rename 失败.
-    fs::remove_file(&path).expect("remove file");
     fs::create_dir(&path).expect("create dir at target path");
-    // 在 target 目录里放一个文件,确保它不是空目录 → rename 必然失败.
     fs::write(path.join("placeholder"), "x").expect("write placeholder");
 
     let cfg = default_schema();
     let state = AppState::from_schema(&cfg);
     let result = write_output(&path, &cfg, &state, false, OutputFormat::Json);
 
-    // 不论成功失败,把目录还原成文件再读旧内容.
-    fs::remove_dir_all(&path).expect("remove dir");
-    fs::write(&path, old_content).expect("restore old");
-
     assert!(
         result.is_err(),
-        "当目标 path 是目录时,rename 必须失败,write_output 应返回 Err"
+        "当目标 path 是非空目录时,rename 必须失败,write_output 应返回 Err"
     );
-    let still_there = fs::read_to_string(&path).expect("旧文件应仍可读");
+    assert!(path.is_dir(), "失败后目标目录必须原样保留");
     assert_eq!(
-        still_there, old_content,
-        "写入失败后旧文件必须保持完整,不能被截断为损坏状态"
+        fs::read_to_string(path.join("placeholder")).unwrap(),
+        "x",
+        "目标目录里的内容不能被写盘过程破坏"
+    );
+    let leftovers = tmp_files(dir.path());
+    assert!(
+        leftovers.is_empty(),
+        "写入失败后必须清掉自己的临时文件,实际残留:{leftovers:?}"
     );
 }
 
-/// 写入成功后,不应残留 `.json.tmp` 临时文件.
+/// 目录不可写(连 tmp 都建不出来)时,已有文件必须原样保留.
+#[test]
+fn write_output_keeps_existing_file_when_tmp_cannot_be_created() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("output.json");
+    let old = r#"{"existing":"old"}"#;
+    fs::write(&path, old).expect("write old");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).expect("chmod");
+    }
+
+    let cfg = default_schema();
+    let state = AppState::from_schema(&cfg);
+    let result = write_output(&path, &cfg, &state, false, OutputFormat::Json);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).expect("chmod back");
+    }
+
+    assert!(result.is_err(), "目录不可写时应当报错");
+    assert_eq!(
+        fs::read_to_string(&path).expect("旧文件应仍可读"),
+        old,
+        "写入失败后旧文件必须保持完整"
+    );
+    let leftovers = tmp_files(dir.path());
+    assert!(leftovers.is_empty(), "不该留下临时文件:{leftovers:?}");
+}
+
+/// 原子写盘的可观察证据:成功写是 **rename 换 inode**,不是原地截断.
+///
+/// 没有这条,把实现换成 `fs::write(path, body)` 时其余用例都能通过 ——
+/// 它们只看得见"最终内容对不对".inode 变化是"新文件整体换上去"的最小证据.
+#[cfg(unix)]
+#[test]
+fn write_output_replaces_the_target_by_rename_not_in_place() {
+    use std::os::unix::fs::MetadataExt;
+
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("output.json");
+    fs::write(&path, r#"{"a":1}"#).expect("seed");
+    let before = fs::metadata(&path).expect("metadata").ino();
+
+    let cfg = default_schema();
+    let state = AppState::from_schema(&cfg);
+    write_output(&path, &cfg, &state, false, OutputFormat::Json).expect("write");
+
+    let after = fs::metadata(&path).expect("metadata").ino();
+    assert_ne!(
+        before, after,
+        "目标文件的 inode 没变 —— 这是原地截断,不是 tmp + rename 的原子替换"
+    );
+}
+
+/// 目录里所有以 `.tmp` 结尾的文件.
+///
+/// 实现的临时名是 `<path>.<pid>.<seq>.tmp`(见 `unique_tmp_path`),固定名
+/// `<path>.json.tmp` 永远匹配不到 —— 旧测试就是这样在清理逻辑删空后仍然全绿.
+fn tmp_files(dir: &std::path::Path) -> Vec<PathBuf> {
+    fs::read_dir(dir)
+        .expect("read_dir")
+        .filter_map(|e| {
+            let p = e.ok()?.path();
+            let name = p.file_name()?.to_string_lossy().into_owned();
+            name.ends_with(".tmp").then_some(p)
+        })
+        .collect()
+}
+
+/// 写入成功后,不应残留任何 `*.tmp` 临时文件.
 #[test]
 fn write_output_cleans_up_tmp_after_success() {
     let dir = tempdir().expect("tempdir");
@@ -1501,11 +1627,10 @@ fn write_output_cleans_up_tmp_after_success() {
     let state = AppState::from_schema(&cfg);
 
     write_output(&path, &cfg, &state, false, OutputFormat::Json).expect("write should succeed");
-    let tmp = path.with_extension("json.tmp");
+    let leftovers = tmp_files(dir.path());
     assert!(
-        !tmp.is_file(),
-        "成功 rename 后不应残留 .json.tmp 文件,实际: {}",
-        tmp.display()
+        leftovers.is_empty(),
+        "成功 rename 后不应残留临时文件,实际:{leftovers:?}"
     );
     assert!(path.is_file(), "目标文件应当存在");
 }
@@ -1580,13 +1705,16 @@ fn fast_command_exit_returns_quickly_with_10ms_poll() {
         serial: false,
     };
     let out = exec
-        .run(&cmd, Duration::from_secs(2))
+        .run_with(&CommandRequest::bare(&cmd, Duration::from_secs(2)))
         .expect("run should succeed");
     let elapsed = start.elapsed();
     assert!(out.status.success(), "true 应成功退出");
+    // 只验"没等到 2s 超时/没有 50ms 级轮询";进程创建 + sh 启动在 debug /
+    // 并行测试下波动很大,80ms 这种紧上界会假红.10ms 轮询本身由
+    // src/io.rs 的单测 `poll_interval_is_10ms` 钉住.
     assert!(
-        elapsed < Duration::from_millis(80),
-        "fast command 应在 80ms 内完成(10ms poll × ~2-3 次迭代),实际:{elapsed:?}"
+        elapsed < Duration::from_secs(1),
+        "fast command 应在 1s 内完成,实际:{elapsed:?}"
     );
 }
 
@@ -1605,7 +1733,7 @@ fn system_command_executor_kills_child_on_timeout() {
         shell: true,
         serial: false,
     };
-    let result = exec.run(&cmd, Duration::from_millis(100));
+    let result = exec.run_with(&CommandRequest::bare(&cmd, Duration::from_millis(100)));
     let elapsed = start.elapsed();
     assert!(
         result.is_err(),
@@ -1635,7 +1763,7 @@ fn system_command_executor_timeout_zero_kills_immediately() {
         shell: true,
         serial: false,
     };
-    let result = exec.run(&cmd, Duration::from_millis(0));
+    let result = exec.run_with(&CommandRequest::bare(&cmd, Duration::from_millis(0)));
     let elapsed = start.elapsed();
     assert!(
         result.is_err(),
@@ -1951,6 +2079,79 @@ foo = "bar"
     assert!(content.contains("foo = \"bar\""));
 }
 
+/// 根级(不在任何表里)的用户 key 也必须保留 —— README 承诺"顶层 key 全部保留".
+///
+/// 回归:prune 从文档根开始递归,把根层不在 schema footprint 里的标量 / 数组
+/// 当成 stale leaf 删掉了(自定义**表**反而没事,所以很容易漏).
+#[test]
+fn write_output_with_format_toml_preserves_root_level_user_keys() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("out.toml");
+    fs::write(
+        &path,
+        r#"custom_flag = true
+tags = ["a", "b"]
+
+[server]
+host = "x"
+"#,
+    )
+    .unwrap();
+
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"server.host","label":"H","type":"string","default":"x"}
+    ]}"#,
+    );
+    let mut state = AppState::from_schema(&schema);
+    state.set("server.host", serde_json::json!("changed"));
+
+    write_output(&path, &schema, &state, true, OutputFormat::Toml).expect("write should succeed");
+
+    let content = fs::read_to_string(&path).unwrap();
+    assert!(content.contains("changed"));
+    assert!(
+        content.contains("custom_flag = true"),
+        "根级标量被删了:\n{content}"
+    );
+    assert!(
+        content.contains(r#"tags = ["a", "b"]"#),
+        "根级数组被删了:\n{content}"
+    );
+}
+
+/// 空对象 leaf(例如把 `key_value` 的所有行删光)必须写出来,不能整个 key 消失.
+///
+/// 对象值被标成 `implicit = true` 时,toml_edit 对"没有子值的 implicit table"
+/// 不输出任何内容 —— 文件里 key 没了,重启读不到又回退默认值,用户的清空操作被撤销.
+#[test]
+fn write_output_with_format_toml_keeps_empty_object_leaf() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("out.toml");
+
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"env","label":"E","type":"key_value","default":{"A":"1"}}
+    ]}"#,
+    );
+    let mut state = AppState::from_schema(&schema);
+    state.set("env", serde_json::json!({}));
+
+    write_output(&path, &schema, &state, true, OutputFormat::Toml).expect("write should succeed");
+
+    let content = fs::read_to_string(&path).unwrap();
+    assert!(
+        content.contains("env"),
+        "空对象 leaf 被整个省略了:\n{content}"
+    );
+    let read = read_output(&path, &schema, OutputFormat::Toml).expect("read back");
+    assert_eq!(
+        read.get("env"),
+        Some(&serde_json::json!({})),
+        "读回应是空对象,而不是缺失(缺失会回退默认值)"
+    );
+}
+
 /// TOML 拒绝 null 字段.检查错误信息含 item.key.
 #[test]
 fn write_output_with_format_toml_rejects_null_field_with_item_key() {
@@ -2168,14 +2369,11 @@ fn write_output_with_format_toml_rejects_mixed_object_scalar_in_array() {
 
 /// TOML 写盘也走原子写.把 target 改成目录后,rename 会失败,旧文件应保留不动.
 #[test]
-fn write_output_with_format_toml_keeps_old_file_on_rename_failure() {
+fn write_output_with_format_toml_cleans_tmp_on_rename_failure() {
     let dir = tempdir().expect("tempdir");
     let path = dir.path().join("out.toml");
-    let old_content = "# old comment\n[kept]\nfoo = 1\n";
-    fs::write(&path, old_content).expect("write old");
 
-    // 把目标 path 替换为非空目录 → rename 必然失败(目录有 placeholder 文件).
-    fs::remove_file(&path).expect("remove file");
+    // 让目标是非空目录 → rename 必然失败(目录里有 placeholder).
     fs::create_dir(&path).expect("create dir at target path");
     fs::write(path.join("placeholder"), "x").expect("write placeholder");
 
@@ -2183,24 +2381,18 @@ fn write_output_with_format_toml_keeps_old_file_on_rename_failure() {
     let state = AppState::from_schema(&cfg);
     let result = write_output(&path, &cfg, &state, false, OutputFormat::Toml);
 
-    // 不论成功失败,把目录还原回文件再读旧内容.
-    fs::remove_dir_all(&path).expect("remove dir");
-    fs::write(&path, old_content).expect("restore old");
-
     assert!(result.is_err(), "rename 失败应让 write_output 报错");
-    let restored = fs::read_to_string(&path).expect("read restored");
+    assert!(path.is_dir(), "失败后目标目录必须原样保留");
     assert_eq!(
-        restored, old_content,
-        "原子写失败后,旧文件内容必须完整保留(注释 + table)"
+        fs::read_to_string(path.join("placeholder")).unwrap(),
+        "x",
+        "目标目录里的内容不能被写盘过程破坏"
     );
-
-    // 残留 .tmp 应被清理(best-effort,失败不阻断测试).
-    let tmp = {
-        let mut s = path.as_os_str().to_owned();
-        s.push(".tmp");
-        std::path::PathBuf::from(s)
-    };
-    assert!(!tmp.is_file(), ".tmp 残留应已被清理");
+    let leftovers = tmp_files(dir.path());
+    assert!(
+        leftovers.is_empty(),
+        "TOML 写盘失败后必须清理自己的临时文件:{leftovers:?}"
+    );
 }
 
 /// atomic 路径正常时,用户手写注释与自定义表应仍在(沿用 preserve-on-rewrite).

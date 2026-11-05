@@ -693,6 +693,10 @@ fn cancelling_one_removal_while_confirming_another_still_dequeues() {
 
     let mut app = ConfigApp::new_for_test();
     app.legacy_mode = false;
+    // 移除要真正落盘才算数;给一个可写的临时 manifest 路径.
+    let dir = tempdir().unwrap();
+    let manifest_path = dir.path().join("manifest.json");
+    app.manifest_loaded_path = Some(manifest_path.clone());
     app.manifest = Manifest {
         version: MANIFEST_VERSION,
         schemas: vec![
@@ -732,6 +736,7 @@ fn cancelling_one_removal_while_confirming_another_still_dequeues() {
     // 反过来的顺序:取消靠前、确认靠后.原写法下碰巧是对的,一并钉住.
     let mut app2 = ConfigApp::new_for_test();
     app2.legacy_mode = false;
+    app2.manifest_loaded_path = Some(manifest_path);
     app2.manifest = app.manifest.clone();
     app2.manifest.schemas.insert(
         0,
@@ -798,6 +803,51 @@ fn remove_schema_from_manifest_unlocked_removes_entry() {
     app.manifest.schemas.retain(|e| e.id != "alpha");
     assert_eq!(app.manifest.schemas.len(), 1);
     assert_eq!(app.manifest.schemas[0].id, "beta");
+}
+
+/// manifest 写盘失败时,移除操作必须回滚:entry 留在原位(不能只弹 toast).
+#[test]
+fn manifest_save_failure_rolls_back_schema_removal() {
+    use configen::app::{ConfigApp, ToastKind};
+
+    let dir = tempdir().unwrap();
+    // 目标路径故意建成目录:save_manifest 的 rename 一定失败.
+    let blocked = dir.path().join("manifest.json");
+    fs::create_dir(&blocked).unwrap();
+
+    let mut app = ConfigApp::new_for_test();
+    app.legacy_mode = false;
+    app.manifest_loaded_path = Some(blocked);
+    app.manifest = Manifest {
+        version: MANIFEST_VERSION,
+        schemas: vec![
+            ManifestEntry {
+                id: "alpha".into(),
+                name: "Alpha".into(),
+                path: std::path::PathBuf::from("/some/alpha.json"),
+            },
+            ManifestEntry {
+                id: "beta".into(),
+                name: "Beta".into(),
+                path: std::path::PathBuf::from("/some/beta.json"),
+            },
+        ],
+        lock_edits: false,
+        title: None,
+        theme: None,
+        repaint_interval_ms: None,
+        font: None,
+
+        log: None,
+        ui: None,
+    };
+
+    app.remove_schema_from_manifest("alpha");
+
+    let ids: Vec<&str> = app.manifest.schemas.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(ids, vec!["alpha", "beta"], "写盘失败必须把 entry 放回原位");
+    let toast = app.toast.as_ref().expect("写盘失败应弹错误 toast");
+    assert_eq!(toast.kind, ToastKind::Error);
 }
 
 #[test]
@@ -1556,8 +1606,8 @@ fn reload_schema_from_disk_queues_command_if_size_changed() {
     let cmds = std::mem::take(&mut app.pending_viewport_cmds);
     assert_eq!(
         cmds.len(),
-        4,
-        "expected 4 viewport cmds (size + min_size + resizable + always_on_top), got {cmds:?}"
+        5,
+        "expected 5 viewport cmds (size + min_size + resizable + always_on_top + title), got {cmds:?}"
     );
     // 第一个是 InnerSize.
     match cmds.first().expect("queued cmd") {
@@ -1579,6 +1629,11 @@ fn reload_schema_from_disk_queues_command_if_size_changed() {
     assert!(matches!(
         cmds.get(3).expect("window level cmd"),
         ViewportCommand::WindowLevel(_)
+    ));
+    // 第 5 个是标题:重载路径也要更新标题栏(此前只有 activate / close_tab 会做).
+    assert!(matches!(
+        cmds.get(4).expect("title cmd"),
+        ViewportCommand::Title(_)
     ));
     assert_eq!(app.previous_window_size, Some((800.0, 600.0)));
     assert_eq!(app.previous_min_size, Some((200.0, 150.0)));

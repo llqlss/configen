@@ -279,6 +279,7 @@
 "lint.duplicate_group_item" = "配置项 {key} 在分组 {at} 里重复声明且类型/默认值不一致 —— 运行时只保留第一份,后面的默认值/类型不会生效"
 "lint.path_conflict" = "配置路径冲突:{detail}"
 "lint.output.empty_path" = "output.path 为空,整段 output 配置会被忽略"
+"lint.option_values.null_toml" = "option_values[\"{label}\"] 映射为 null,无法写入 TOML 输出 —— 改用 JSON 输出或换一个非 null 值"
 "lint.output.autosave_range" = "output.auto_save_interval_ms = {raw} 越界(合法范围 1..={max}),会被改成默认 {default}ms"
 "lint.schema.repaint_range" = "repaint_interval_ms 越界,运行时会禁用固定重绘"
 "lint.actions.dropped" = "actions 表里有 {n} 条被丢弃(空 label / 空命令)"
@@ -304,6 +305,7 @@
 "lint.manifest.language_unknown" = "ui.language = {value} 不是已知语言(认 zh / en,也认 en-US 这种带地区码的写法)—— 认不出的值一律按中文走,而且它会盖住所有 schema 自己的 ui 段"
 "lint.manifest.entry_unknown_key" = "schemas[{i}].{key} 不会被读取 —— 这一项上没有这个字段"
 "lint.manifest.duplicate_id" = "schemas 里有两个 id = {id} —— 启动时后出现的那个会被改名(id 是 session 的键,不能重)"
+"lint.manifest.duplicate_path" = "schemas 里的 {id} 与前面的条目指向同一个 schema 文件:{path} —— 两个 session 会写同一个 output,谁最后保存谁赢"
 "lint.manifest.path_missing" = "schemas[{id}].path 指不到文件:{path} —— 那一项会退回内置示例 schema"
 
 # ── 已废弃的 ui 键 ──
@@ -381,6 +383,7 @@
 "validate.err.duplicate_options" = "string_enum options 含重复值"
 "validate.err.default_not_in_options" = "string_enum default {default} 不在 options 中(options = {options})"
 "validate.err.option_values_keys" = "string_enum option_values 的 keys 必须与 options 严格一致(options = {options}, option_values keys = {keys})"
+"validate.err.option_values_duplicate_value" = "string_enum option_values 中 {first} 和 {second} 都映射到 {value} —— 反查 label 会有歧义,请改用不同的值"
 "validate.err.text_width" = "text_width 非法:{value}(必须 >= 0;负数没意义)"
 "validate.err.range" = "min 必须 <= max(当前 min={min}, max={max})"
 "validate.err.step" = "step 必须 > 0(当前 step={step})"

@@ -329,15 +329,15 @@ fmt: check-version-sync ## 自动格式化所有 .rs
 
 fmt-check: check-version-sync ## 仅检查格式不修改(CI 用)
 	@cargo fmt --all -- --check
-
 check: check-version-sync ## 快速过编译错误(clippy 已含这一步, 只想要编译结果时用它)
+	@cargo check
 
 # `check` 不在这两条链路里:clippy 跑的是同一个 rustc 前端 + 额外 lint, 是 `cargo check`
 # 的严格超集 —— 能过 clippy 就必然能过 check.而 `cargo clippy` 是 RUSTC_WORKSPACE_WRAPPER,
 # 指纹跟 `cargo check` 不同,两者不共享缓存,串起来 = 把同一遍类型检查跑两次.
 # 实测(2026-09-21, target/debug/deps 清理后): check 1.5s + clippy 2.4s,
 # 省掉的是纯重复的一遍.
-ci: check-version-sync lint test ## CI 风格:lint + test(clippy 已含 check)
+ci: check-version-sync fmt-check lint test ## CI 风格:fmt-check + lint + test(clippy 已含 check)
 
 dev: fmt check-version-sync lint test ## 本地开发循环:fmt + lint + test(clippy 已含 check)
 
