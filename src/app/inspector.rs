@@ -102,40 +102,67 @@ fn debug_overlays(lang: Lang, ctx: &egui::Context, ui: &mut egui::Ui) {
 /// 全画出来会把下面的段落挤出窗口 —— 检查器自己不该成为"看不到底下"的原因.
 const MAX_REPAINT_CAUSES: usize = 5;
 
+/// 把重复的请求合并成一条并计数(保持首次出现的顺序).
+///
+/// egui 会把同一处请求记多次(动画、主题重建每帧都请求),展示名额不该被同一条占满
+/// —— 实测一帧 4 条原因里有 2 条是同一个 `src/context.rs:4570`.
+fn dedup_causes(causes: &[egui::RepaintCause]) -> Vec<(&egui::RepaintCause, usize)> {
+    let mut out: Vec<(&egui::RepaintCause, usize)> = Vec::new();
+    for cause in causes {
+        match out.iter_mut().find(|(seen, _)| {
+            seen.file == cause.file && seen.line == cause.line && seen.reason == cause.reason
+        }) {
+            Some((_, count)) => *count += 1,
+            None => out.push((cause, 1)),
+        }
+    }
+    out
+}
+
+/// 一条原因画成一行:路径只留末两段(registry 里的绝对路径一百多字符,原样画会把
+/// 窗口撑宽),理由跟在后面.
+fn short_cause(cause: &egui::RepaintCause) -> String {
+    let mut segs = cause.file.rsplit('/');
+    let file = segs.next().unwrap_or(cause.file);
+    let dir = segs.next().unwrap_or("");
+    let where_ = if dir.is_empty() {
+        format!("{file}:{}", cause.line)
+    } else {
+        format!("{dir}/{file}:{}", cause.line)
+    };
+    if cause.reason.is_empty() {
+        where_
+    } else {
+        format!("{where_} {}", cause.reason)
+    }
+}
+
 fn repaint_causes(lang: Lang, ctx: &egui::Context, ui: &mut egui::Ui) {
     let causes = ctx.repaint_causes();
     if causes.is_empty() {
         ui.weak(t(lang, "inspector.repaint.none"));
         return;
     }
-    for cause in causes.iter().take(MAX_REPAINT_CAUSES) {
-        // 路径只留末两段:registry 里的绝对路径有一百多字符,原样画会把窗口撑宽,
-        // 而真正有用的是「哪个文件的哪一行」.全文进 tooltip.
-        let mut segs = cause.file.rsplit('/');
-        let file = segs.next().unwrap_or(cause.file);
-        let dir = segs.next().unwrap_or("");
-        let where_ = if dir.is_empty() {
-            format!("{file}:{}", cause.line)
+    let distinct = dedup_causes(&causes);
+    for (cause, count) in distinct.iter().take(MAX_REPAINT_CAUSES) {
+        let short = short_cause(cause);
+        let text = if *count > 1 {
+            format!("{short} ×{count}")
         } else {
-            format!("{dir}/{file}:{}", cause.line)
-        };
-        let short = if cause.reason.is_empty() {
-            where_
-        } else {
-            format!("{where_} {}", cause.reason)
+            short
         };
         ui.add(
-            egui::Label::new(egui::RichText::new(short).monospace().small())
+            egui::Label::new(egui::RichText::new(text).monospace().small())
                 .truncate()
                 .selectable(false),
         )
         .on_hover_text(cause.to_string());
     }
-    if causes.len() > MAX_REPAINT_CAUSES {
+    if distinct.len() > MAX_REPAINT_CAUSES {
         ui.weak(t_fmt(
             lang,
             "inspector.repaint.more",
-            &[("n", &(causes.len() - MAX_REPAINT_CAUSES).to_string())],
+            &[("n", &(distinct.len() - MAX_REPAINT_CAUSES).to_string())],
         ));
     }
 }
@@ -164,6 +191,29 @@ mod tests {
             app.show_inspector,
             "画了一帧就把自己关掉了 —— 这个窗口会一闪而过"
         );
+    }
+
+    /// egui 会把同一处请求记多次(动画 / 主题重建每帧都请求).展示名额不该被
+    /// 同一条占满 —— 实测一帧 4 条原因里就有 2 条是同一个 `src/context.rs:4570`.
+    #[test]
+    fn repeated_repaint_causes_collapse_into_one_row() {
+        let same = || egui::RepaintCause {
+            file: "src/app/x.rs",
+            line: 7,
+            reason: "anim".into(),
+        };
+        let three = [same(), same(), same()];
+        let merged = dedup_causes(&three);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].1, 3);
+
+        let other = egui::RepaintCause {
+            file: "src/app/x.rs",
+            line: 8,
+            reason: "anim".into(),
+        };
+        let pair = [same(), other];
+        assert_eq!(dedup_causes(&pair).len(), 2);
     }
 
     /// 没打开时一帧都不画,而且不会把开关自己打开.
