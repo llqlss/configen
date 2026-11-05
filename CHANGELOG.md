@@ -22,6 +22,8 @@
 
 ### Fixed
 
+- **`path` 字段此前忽略 `monospace`** —— 其余文本类控件都认这个开关,唯独路径输入框
+  直接 `ui.add(TextEdit)`.接补全时顺带改成与 `string` / `combo` 同一个 `apply_monospace`.
 - **`validate` / `check --file` 收到目录时只报 OS 的英文原话** —— `validate adir`
   打出来是「Is a directory」.现在与 `keys` / `dump` 读 schema 时的判据同源,
   说「是目录,不是文件」.
