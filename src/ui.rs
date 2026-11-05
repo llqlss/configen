@@ -1536,12 +1536,29 @@ fn commit_stepper_value(
     if !changed {
         return;
     }
-    let value = if integer {
-        serde_json::json!(value as i64)
+    if integer {
+        state.set_with_undo(undo_stack, &item.key, serde_json::json!(value as i64));
     } else {
-        serde_json::json!(value)
-    };
-    state.set_with_undo(undo_stack, &item.key, value);
+        commit_number_value(state, undo_stack, item, value);
+    }
+}
+
+/// 把用户输入产生的数值写回 state —— **只接受有限值**.
+///
+/// `DragValue` 的文本输入走 `str::parse::<f64>()`,而它接受 `"inf"` / `"NaN"` /
+/// `"1e999"`.非有限值一旦进 state,`serde_json` 序列化时会变成 `null`
+/// (`Value::from(f64)` 对非有限数给 null)—— 用户只是往数字框里粘了个大数,
+/// 配置里就多出一个 `null`,界面上又显示回 0.宁可忽略这次输入,保留原值.
+fn commit_number_value(
+    state: &mut AppState,
+    undo_stack: &mut UndoStack,
+    item: &ConfigItem,
+    value: f64,
+) {
+    if !value.is_finite() {
+        return;
+    }
+    state.set_with_undo(undo_stack, &item.key, serde_json::json!(value));
 }
 
 /// 在数值控件旁显示 `format` 字段决定的人类可读 hint(如 `(= 5.0 MB)`).
@@ -1944,14 +1961,14 @@ fn render_number(
             }
             let resp = ui.add(dv);
             if resp.changed() {
-                state.set_with_undo(undo_stack, &item.key, serde_json::json!(f));
+                commit_number_value(state, undo_stack, item, f);
             }
             attach_widget_relations(&resp, label_id);
         }
         NumberWidget::Slider => {
             let resp = render_slider_widget(ui, &mut f, item);
             if resp.changed() {
-                state.set_with_undo(undo_stack, &item.key, serde_json::json!(f));
+                commit_number_value(state, undo_stack, item, f);
             }
             attach_widget_relations(&resp, label_id);
         }
@@ -3435,5 +3452,32 @@ mod stepper_tests {
 
         assert_eq!(state.get("timeout"), Some(&serde_json::json!(5000)));
         assert!(!undo.can_undo());
+    }
+
+    /// 非有限值不能写回:`serde_json` 会把它序列化成 `null`.
+    ///
+    /// 两个来源都真实存在:`DragValue` 的文本解析(`str::parse::<f64>`)接受
+    /// `"inf"` / `"1e999"`,stepper 的 `value + step` 也能溢出成 `inf`.
+    #[test]
+    fn non_finite_values_are_not_written_back() {
+        let schema = crate::schema::parse_schema(
+            r#"{"configs":[{"key":"ratio","label":"Ratio","type":"number","default":1.5}]}"#,
+        );
+        let item = schema.configs[0].clone();
+        let mut state = AppState::from_schema(&schema);
+        let mut undo = UndoStack::new();
+
+        commit_number_value(&mut state, &mut undo, &item, f64::INFINITY);
+        commit_number_value(&mut state, &mut undo, &item, f64::NAN);
+        assert_eq!(
+            state.get("ratio"),
+            Some(&serde_json::json!(1.5)),
+            "非有限值进 state 后会被写成 null"
+        );
+        assert!(!undo.can_undo(), "被忽略的输入不该产生撤销记录");
+
+        commit_number_value(&mut state, &mut undo, &item, 2.5);
+        assert_eq!(state.get("ratio"), Some(&serde_json::json!(2.5)));
+        assert!(undo.can_undo());
     }
 }
