@@ -240,10 +240,25 @@ pub fn resolve_system(
     );
     let rotate_on_write = manifest.and_then(|m| m.rotate_on_write).unwrap_or(true);
 
-    // 显式路径:CLI 优先,其次 manifest。两者都走 expand_tilde,`~` 在两边都能用。
-    if let Some(p) = cli
-        .map(Path::to_path_buf)
-        .or_else(|| manifest.and_then(|m| m.path.clone()))
+    // CLI `--log` 是显式请求:无条件开启,路径优先于 manifest.
+    if let Some(p) = cli {
+        return Some(SystemSink {
+            path: crate::schema::expand_tilde(p),
+            max_bytes,
+            keep,
+            rotate_on_write,
+        });
+    }
+    // manifest 的 `enabled` 是总开关(缺省 false),`path` 只决定"开到哪里".
+    // 先判 path 再判 enabled 会让「enabled=false + path=...」照样落盘 ——
+    // 仓库自带的 examples/manifest.example.toml 正是这个组合.
+    if manifest.and_then(|m| m.enabled) != Some(true) {
+        return None;
+    }
+    // 空串按文档视为"未设"(落到默认位置),而不是拿去 open("") 后静默关闭.
+    if let Some(p) = manifest
+        .and_then(|m| m.path.clone())
+        .filter(|p| !p.as_os_str().is_empty())
     {
         return Some(SystemSink {
             path: crate::schema::expand_tilde(&p),
@@ -251,9 +266,6 @@ pub fn resolve_system(
             keep,
             rotate_on_write,
         });
-    }
-    if manifest.and_then(|m| m.enabled) != Some(true) {
-        return None;
     }
     // 开了但没给路径 → 默认位置;拿不到 home 就关(见函数注释)。
     Some(SystemSink {
@@ -829,6 +841,37 @@ mod tests {
         assert_eq!(s.path, home.join("x.log"));
         let c = resolve_system(Some(Path::new("~/y.log")), None, None).unwrap();
         assert_eq!(c.path, home.join("y.log"));
+    }
+
+    /// manifest 的 `path` 只是"开到哪里",不是开关本身:enabled 缺省 false 时
+    /// 即使写了 path 也不能开日志(自带示例 manifest 正是 `enabled = false` + path).
+    #[test]
+    fn manifest_path_does_not_enable_logging_by_itself() {
+        let home = Path::new("/home/u");
+        for enabled in [None, Some(false)] {
+            let m = SystemLogConfig {
+                enabled,
+                path: Some(PathBuf::from("/tmp/x.log")),
+                ..Default::default()
+            };
+            assert!(
+                resolve_system(None, Some(&m), Some(home)).is_none(),
+                "enabled={enabled:?} 时写了 path 也不该开启"
+            );
+        }
+    }
+
+    /// 空串 path 按文档视为"未设":enabled=true 时落到默认位置,而不是 open("").
+    #[test]
+    fn empty_manifest_path_falls_back_to_the_default_location() {
+        let home = Path::new("/home/u");
+        let m = SystemLogConfig {
+            enabled: Some(true),
+            path: Some(PathBuf::from("")),
+            ..Default::default()
+        };
+        let s = resolve_system(None, Some(&m), Some(home)).expect("应当开启");
+        assert_eq!(s.path, home.join(DEFAULT_LOG_RELATIVE));
     }
 
     /// 越界值回退默认,不 panic、不阻断启动。
