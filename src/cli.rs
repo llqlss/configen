@@ -887,6 +887,16 @@ pub fn lint_manifest(raw: &str, path: &Path, lang: Lang) -> LintReport {
             .push(t_fmt(lang, "lint.top_keys_unknown", &[("keys", &listed)]));
     }
 
+    // `[font]` / `[ui]` / `[log.*]` 段内的键名:serde 同样默默忽略,而 schema 侧
+    // 早就报了 —— manifest 这边此前是明确的缺口(`[font] faimly` 拿到 OK).
+    for (at, key) in crate::schema::unknown_manifest_section_keys(raw, format) {
+        report.errors.push(t_fmt(
+            lang,
+            "lint.unknown_field_in_section",
+            &[("at", at.as_str()), ("key", key.as_str())],
+        ));
+    }
+
     if manifest.version != MANIFEST_VERSION {
         report.errors.push(t_fmt(
             lang,

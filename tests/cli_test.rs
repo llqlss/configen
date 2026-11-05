@@ -579,6 +579,40 @@ fn lint_manifest_reports_entry_keys_nobody_reads() {
     );
 }
 
+/// `[font]` / `[ui]` / `[log.*]` 段内的拼写错误此前完全不报,`validate` 假绿.
+///
+/// 与 schema 侧的 `[font] faimly` 是同一类失效:serde 默默忽略,那一行等于没写.
+#[test]
+fn lint_manifest_reports_misspelled_keys_inside_sections() {
+    let toml = r#"version = 1
+
+[font]
+faimly = "Helvetica"
+
+[ui]
+hide_menu_br = true
+
+[log.system]
+enable = true
+path = "/tmp/x.log"
+"#;
+    let r = lint_file(toml, Path::new("m.toml"), Lang::Zh);
+    for needle in [
+        "[font]",
+        "faimly",
+        "[ui]",
+        "hide_menu_br",
+        "[log.system]",
+        "enable",
+    ] {
+        assert!(
+            r.errors.iter().any(|e| e.contains(needle)),
+            "缺少对 {needle} 的报错:{:?}",
+            r.errors
+        );
+    }
+}
+
 /// `path` 指不到文件 —— 只有校验器能在开窗口之前说,而且它报得出**解析后**的路径.
 #[test]
 fn lint_manifest_reports_a_path_that_points_at_nothing() {

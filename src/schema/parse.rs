@@ -649,7 +649,101 @@ pub fn unknown_section_keys(raw: &str, format: crate::io::ConfigenFormat) -> Vec
     out
 }
 
-/// 文档顶层 `section` 那一层的键名.该段不存在 / 不是表 / 整个文档解析不了 → 空.
+/// manifest 顶层表段的键名:`[font]` / `[ui]` / `[log]`.
+///
+/// 与 [`schema_section_keys`] 同一个理由:键集现取,不手抄.`log` 的子段
+/// (`system` / `post_save`)另见 [`manifest_log_section_keys`].
+pub fn manifest_section_keys() -> Vec<(&'static str, std::collections::BTreeSet<String>)> {
+    use serde_json::json;
+    vec![
+        ("font", default_instance_keys::<FontConfig>(json!({}))),
+        ("ui", default_instance_keys::<UiConfig>(json!({}))),
+        ("log", serialized_keys(LogConfig::default())),
+    ]
+}
+
+/// manifest `log` 的子段键名:`[log.system]` / `[log.post_save]`.
+pub fn manifest_log_section_keys()
+-> Vec<(&'static [&'static str], std::collections::BTreeSet<String>)> {
+    use serde_json::json;
+    vec![
+        (
+            &["log", "system"],
+            default_instance_keys::<SystemLogConfig>(json!({})),
+        ),
+        (
+            &["log", "post_save"],
+            default_instance_keys::<PostSaveLogConfig>(json!({})),
+        ),
+    ]
+}
+
+/// manifest 表段内部写着、而对应 struct **读都不会读**的键.
+///
+/// 返回 `(段路径, 键名)`,段路径已经带方括号(如 `"[log.system]"`),可直接拼进
+/// `lint.unknown_field_in_section`.此前 `lint_manifest` 只查顶层键与 `schemas[]`
+/// 条目键,`[font] faimly` / `[log.system] enable` 会让 `validate` 输出 OK ——
+/// 同一类错误写在 schema 里却会被报出来.
+pub fn unknown_manifest_section_keys(
+    raw: &str,
+    format: crate::io::ConfigenFormat,
+) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (section, known) in manifest_section_keys() {
+        for key in table_keys_at(raw, format, section) {
+            if !known.contains(&key) {
+                out.push((format!("[{section}]"), key));
+            }
+        }
+    }
+    for (path, known) in manifest_log_section_keys() {
+        let at = format!("[{}]", path.join("."));
+        for key in table_keys_at_path(raw, format, path) {
+            if !known.contains(&key) {
+                out.push((at.clone(), key));
+            }
+        }
+    }
+    out
+}
+
+/// 沿 `path` 取嵌套表那一层的键名.段不存在 / 不是表 / 文档解析不了 → 空.
+fn table_keys_at_path(raw: &str, format: crate::io::ConfigenFormat, path: &[&str]) -> Vec<String> {
+    match format {
+        crate::io::ConfigenFormat::Json => {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) else {
+                return Vec::new();
+            };
+            let mut cur = &v;
+            for seg in path {
+                let Some(next) = cur.get(*seg) else {
+                    return Vec::new();
+                };
+                cur = next;
+            }
+            cur.as_object()
+                .map(|o| o.keys().cloned().collect())
+                .unwrap_or_default()
+        }
+        crate::io::ConfigenFormat::Toml => {
+            let Ok(v) = toml::from_str::<toml::Value>(raw) else {
+                return Vec::new();
+            };
+            let mut cur = &v;
+            for seg in path {
+                let Some(next) = cur.get(*seg) else {
+                    return Vec::new();
+                };
+                cur = next;
+            }
+            cur.as_table()
+                .map(|t| t.keys().cloned().collect())
+                .unwrap_or_default()
+        }
+    }
+}
+
+/// manifest 顶层 `section` 那一层的键名.该段不存在 / 不是表 / 整个文档解析不了 → 空.
 fn table_keys_at(raw: &str, format: crate::io::ConfigenFormat, section: &str) -> Vec<String> {
     match format {
         crate::io::ConfigenFormat::Json => serde_json::from_str::<serde_json::Value>(raw)
