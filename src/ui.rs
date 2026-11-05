@@ -2312,34 +2312,8 @@ fn render_path(
             // 路径补全:与 combo 同一套「整值替换」规则 —— 候选是完整路径,
             // 只在光标位于结尾时给(见 [`path_candidates`]).
             let completion_id = ui.make_persistent_id(("path_completion", item.key.as_str()));
-            let ctx = ui.ctx().clone();
-            let completion = egui::CompletionPopup::new(completion_id)
-                .word_boundary(|_| false)
-                .show(ui, apply_monospace(te, item), |q| {
-                    // 未聚焦时弹窗不可能打开:省掉每帧的目录读盘.
-                    if q.text.is_empty()
-                        || q.word.len() != q.text.len()
-                        || !ctx.memory(|m| m.has_focus(completion_id))
-                    {
-                        return Vec::new();
-                    }
-                    let (dir_part, _) = split_path_prefix(q.text);
-                    let dir = if dir_part.is_empty() {
-                        std::path::PathBuf::from(".")
-                    } else {
-                        crate::schema::expand_tilde(std::path::Path::new(dir_part))
-                    };
-                    ctx.data_mut(|d| {
-                        let cache =
-                            d.get_temp_mut_or_default::<PathDirCache>(completion_id.with("dir"));
-                        if cache.dir.as_deref() != Some(dir.as_path()) {
-                            cache.dir = Some(dir.clone());
-                            cache.entries = list_dir(&dir);
-                        }
-                        path_candidates(q.text, &cache.entries, kind)
-                    })
-                });
-            let text_resp = completion.text_edit.response.response.clone();
+            let text_resp =
+                path_completion_text_edit(ui, apply_monospace(te, item), completion_id, kind);
             // 定宽按钮:各行按钮左右边界对齐,也省掉一次字体测量去猜宽度.
             let btn = egui::Button::new(kind.button_label(lang));
             if ui
@@ -2356,6 +2330,43 @@ fn render_path(
         state.set_with_undo(undo_stack, &item.key, Value::String(s));
     }
     attach_widget_relations(&resp, label_id);
+}
+
+/// 给一个路径输入框接上「按目录补全」弹窗,返回文本框的 [`Response`].
+///
+/// `id` 同时是弹窗状态与目录缓存的键 —— 同一个字段 / 同一个列表行必须复用
+/// 同一个 id,否则弹窗的选中项与缓存每帧都会被重置.
+fn path_completion_text_edit(
+    ui: &mut Ui,
+    te: TextEdit<'_>,
+    id: egui::Id,
+    kind: PathKind,
+) -> Response {
+    let ctx = ui.ctx().clone();
+    let completion = egui::CompletionPopup::new(id)
+        .word_boundary(|_| false)
+        .show(ui, te, |q| {
+            // 未聚焦时弹窗不可能打开:省掉每帧的目录读盘.
+            if q.text.is_empty() || q.word.len() != q.text.len() || !ctx.memory(|m| m.has_focus(id))
+            {
+                return Vec::new();
+            }
+            let (dir_part, _) = split_path_prefix(q.text);
+            let dir = if dir_part.is_empty() {
+                std::path::PathBuf::from(".")
+            } else {
+                crate::schema::expand_tilde(std::path::Path::new(dir_part))
+            };
+            ctx.data_mut(|d| {
+                let cache = d.get_temp_mut_or_default::<PathDirCache>(id.with("dir"));
+                if cache.dir.as_deref() != Some(dir.as_path()) {
+                    cache.dir = Some(dir.clone());
+                    cache.entries = list_dir(&dir);
+                }
+                path_candidates(q.text, &cache.entries, kind)
+            })
+        });
+    completion.text_edit.response.response.clone()
 }
 
 /// 补全候选的上限.目录很大时(比如 `/usr/bin`)只展示前 N 条 ——
@@ -2627,7 +2638,13 @@ fn render_string_list(
                             if let Some(h) = hint_text.clone() {
                                 te = te.hint_text(h);
                             }
-                            let text_resp = ui.add(apply_monospace(te, item));
+                            // 列表声明了 path_kind 时每一行都是路径,同样接补全.
+                            let text_resp = if browse {
+                                let id = ui.make_persistent_id(("path_completion",));
+                                path_completion_text_edit(ui, apply_monospace(te, item), id, kind)
+                            } else {
+                                ui.add(apply_monospace(te, item))
+                            };
                             if browse {
                                 let btn = egui::Button::new(kind.button_label(lang));
                                 if ui
