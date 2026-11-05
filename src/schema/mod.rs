@@ -1077,20 +1077,15 @@ impl ConfigSchema {
     /// - `AppState::ordered_pairs` 写盘顺序
     /// - `AppState::retain_for_schema` schema 切换后的清理
     ///
-    /// 重复 key(同一 key 出现在顶层 configs 与某 group.items)在初始化阶段由
-    /// `parse_schema` 校验阶段归一化:顶层那一份 group=Some(_)+ 出现在 group.items
-    /// 中的 key 会被忽略,只有 group.items 内的那一份进入 values.
+    /// 重复 key(同一 key 出现在顶层 configs 与某 group.items)按 **group 版本赢**
+    /// 归一化:顶层那一份被忽略,只有 group.items 内的那一份进入 values.这与
+    /// `section_order` 的渲染优先级、以及 parse 阶段的路径校验去重方向一致 ——
+    /// 三处必须取同一份,否则界面画的和 state / 落盘的不是同一个 item.
     pub fn all_items(&self) -> Vec<&ConfigItem> {
         use std::collections::HashSet;
         let mut out: Vec<&ConfigItem> = Vec::new();
         let mut seen: HashSet<&str> = HashSet::new();
-        // 1) 顶层 configs 中无 group 归属的项
-        for item in self.configs.iter().filter(|i| i.group.is_none()) {
-            if seen.insert(item.key.as_str()) {
-                out.push(item);
-            }
-        }
-        // 收集 group.items 已声明的 key(用于第 3 步去重)
+        // group.items 已声明的 key:顶层同 key 一律让位(group 赢).
         let grouped_keys: HashSet<&str> = self
             .groups
             .as_ref()
@@ -1100,6 +1095,15 @@ impl ConfigSchema {
                     .collect()
             })
             .unwrap_or_default();
+        // 1) 顶层 configs 中无 group 归属的项(已在 group.items 声明的跳过)
+        for item in self.configs.iter().filter(|i| i.group.is_none()) {
+            if grouped_keys.contains(item.key.as_str()) {
+                continue;
+            }
+            if seen.insert(item.key.as_str()) {
+                out.push(item);
+            }
+        }
         // 2) 所有 group.items(去重避免 group 内部自身重复)
         if let Some(groups) = self.groups.as_ref() {
             for g in groups {

@@ -880,6 +880,52 @@ fn duplicate_full_path_fails_whole_schema_load() {
 }
 
 #[test]
+fn orphan_path_conflict_with_group_item_fails_whole_schema_load() {
+    // orphan(顶层带 group 字段、但没进任何 group.items)此前完全不参与路径
+    // 结构校验:它和 group 内的点号子路径冲突时 schema 照常加载,写盘时
+    // `a` 会把 `{a:{b:...}}` 整个覆盖掉.现在必须判为整体非法.
+    let raw = r#"{"configs":[
+        {"key":"a","label":"A","type":"string","default":"x","group":"g"}
+    ],"groups":[{"key":"g","label":"G","items":[
+        {"key":"a.b","label":"B","type":"string","default":"y"}
+    ]}]}"#;
+    let (s, warnings) = parse_schema_with_warnings(raw, None);
+    assert_eq!(
+        s.configs.len(),
+        default_schema().configs.len(),
+        "路径冲突应让整个 schema 回退默认"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.kind == SchemaLoadWarningKind::PathConflict),
+        "应给出 PathConflict 告警:{warnings:?}"
+    );
+}
+
+#[test]
+fn duplicate_key_across_scopes_keeps_the_group_definition() {
+    // 同一 key 同时出现在顶层 configs 与 group.items:代码注释与文档都说
+    // 「group 版本赢」,但 all_items 阶段 1 先收顶层、把 group 那份挡掉了,
+    // 而渲染端走 section_order 时又是 group 赢 —— 两边各取一份.
+    let raw = r#"{"configs":[
+        {"key":"x","label":"Top","type":"integer","default":1}
+    ],"groups":[{"key":"g","label":"G","items":[
+        {"key":"x","label":"Group","type":"string","default":"hello"}
+    ]}]}"#;
+    let s = parse_schema(raw);
+    let items = s.all_items();
+    assert_eq!(items.len(), 1, "同一 key 在 state 里只能有一份");
+    assert_eq!(items[0].r#type, ConfigType::String, "应保留 group 那份");
+    let state = configen::state::AppState::from_schema(&s);
+    assert_eq!(
+        state.get("x"),
+        Some(&serde_json::json!("hello")),
+        "state 必须与渲染端取同一份(group)"
+    );
+}
+
+#[test]
 fn leaf_and_parent_conflict_fails_whole_schema_load() {
     // 'server' 与 'server.host' 互为严格前缀 → 整个 schema 加载失败.
     let raw = r#"{"configs":[

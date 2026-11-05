@@ -404,7 +404,12 @@ impl ConfigApp {
                                 .unwrap_or_default();
 
                             // 1) 顶层 configs 中无 group 归属的项
+                            //    已在 group.items 声明的 key 跳过:group 版本赢,
+                            //    否则同一字段会画两遍,state 却只有一份.
                             for item in s_ref.schema.configs.iter().filter(|i| i.group.is_none()) {
+                                if grouped_keys.contains(item.key.as_str()) {
+                                    continue;
+                                }
                                 if !item_ok(&item.key) {
                                     continue;
                                 }

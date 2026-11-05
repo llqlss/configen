@@ -278,21 +278,22 @@ pub fn parse_schema_with_warnings(
             }
         }
         // 收集 group 内所有 key,与顶层 configs 一起做路径冲突校验.
-        // 收集顺序与 [`ConfigSchema::all_items`] 一致(顶层 group==None 优先,然后
-        // group.items),相同 key 跳过,保证 validate 与运行时去重语义对齐 —
-        // 避免出现 "default_schema() 自身违反 validate_config_paths" 的回退自相矛盾.
+        // 去重优先级与 [`ConfigSchema::all_items`] / `section_order` 一致:**group 赢**.
+        // 顶层 `group=Some(_)` 但没进任何 group.items 的 orphan 也要参与 ——
+        // 否则它与 group 内的点号子路径(如 `a` vs `a.b`)冲突时会照常加载,
+        // 写盘时 `a` 把 `{a:{b:...}}` 整个覆盖掉.
         let mut seen_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut all_paths: Vec<ConfigItem> = Vec::with_capacity(schema.configs.len());
-        for item in schema.configs.iter().filter(|i| i.group.is_none()).cloned() {
-            if seen_keys.insert(item.key.clone()) {
-                all_paths.push(item);
-            }
-        }
         for g in groups.iter() {
             for item in g.items.iter().cloned() {
                 if seen_keys.insert(item.key.clone()) {
                     all_paths.push(item);
                 }
+            }
+        }
+        for item in schema.configs.iter().cloned() {
+            if seen_keys.insert(item.key.clone()) {
+                all_paths.push(item);
             }
         }
         if let Err(err) = validate_config_paths(&all_paths) {
