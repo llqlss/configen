@@ -443,7 +443,13 @@ impl SchemaSession {
                 // 不立刻再写一次:让 `flush_if_dirty` 按 debounce 自己排下一次,
                 // 与其它改动走同一条节流.
                 let stale = result.state_revision != self.state.revision();
-                if !stale {
+                if stale {
+                    // 落盘的是旧快照 → 磁盘可能已经被它改回旧值(同步写等待后台
+                    // 超时后,迟到的 rename 正是这条路径).只"不清 dirty"不够:
+                    // 同步写刚清过,这里必须重新标脏,才能让 `flush_if_dirty`
+                    // 把当前值再写一遍;否则内存新值 / 盘上旧值,关窗还不提示.
+                    self.mark_dirty();
+                } else {
                     self.clear_all_dirty();
                 }
                 self.last_write = Instant::now();
@@ -1019,6 +1025,55 @@ mod tests {
         assert!(
             session.plan_for(spec, &ctx, Lang::Zh).is_none(),
             "marker 删掉后 when 该不成立"
+        );
+    }
+
+    /// 迟到的旧快照写盘结果必须让 session 重新标脏.
+    ///
+    /// `settle_in_flight_write` 超时(后台写盘 > 5s)后同步写仍会继续,并清掉 dirty.
+    /// 后台那次随后才 rename 上去,磁盘就回到旧值;若此时只按 `state_revision`
+    /// 判断"不要清 dirty",dirty 已经是 false,不会再有下一次写盘 —— 用户内存里
+    /// 是新值、盘上是旧值,关窗也不再提示.
+    #[test]
+    fn a_stale_background_write_re_marks_the_session_dirty() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out.json");
+        let schema = crate::schema::parse_schema(
+            &serde_json::json!({
+                "configs": [{"key": "x", "label": "X", "type": "string", "default": "a"}],
+                "output": {"path": out, "save_mode": "auto"}
+            })
+            .to_string(),
+        );
+        let state = AppState::from_schema(&schema);
+        let mut session = SchemaSession::new_with_state(
+            schema,
+            SchemaSource::Builtin,
+            Some(dir.path().join("out.json")),
+            state,
+        );
+        session.clear_all_dirty();
+        assert!(!session.has_unsaved_changes(), "前提:干净起步");
+
+        // 一个更旧的后台写盘结果:快照 revision 落后于当前 state.
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(crate::io::WriteResult {
+            path: session.output_path.clone().expect("output"),
+            outcome: Ok(None),
+            schema_epoch: session.schema_epoch,
+            state_revision: session.state.revision().wrapping_sub(1),
+        })
+        .unwrap();
+        session.write_in_progress = true;
+        session.write_rx = Some(rx);
+
+        assert!(matches!(
+            session.poll_write_results(),
+            DoWriteOutcome::Wrote(_)
+        ));
+        assert!(
+            session.has_unsaved_changes(),
+            "旧快照落盘后磁盘可能已是旧值,必须重新标脏让当前值再写一遍"
         );
     }
 }
