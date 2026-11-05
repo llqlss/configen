@@ -165,8 +165,15 @@ fn prune_table_recursive(item: &mut Item, path_prefix: &[String], footprint: &Sc
                 prune_table_recursive(sub, &new_path, footprint);
             }
             // else: schema-management 范围外的 sub-table,保留不碰.
-        } else if !sub_is_table_or_inline && !footprint.contains_leaf(&new_path) {
-            // leaf 不在 schema footprint 内 -> 删除 stale leaf
+        } else if !path_prefix.is_empty()
+            && !sub_is_table_or_inline
+            && !footprint.contains_leaf(&new_path)
+        {
+            // leaf 不在 schema footprint 内 -> 删除 stale leaf.
+            //
+            // 只删 schema-managed table **内部**的 stale leaf.根层(`path_prefix`
+            // 为空)不是 schema 管理的表:README 承诺"顶层 key 全部保留",把这里的
+            // 根级标量也删掉会让用户手写的 `custom_flag = true` 每次保存都消失.
             item.as_table_like_mut().map(|t| t.remove(&k));
         }
     }

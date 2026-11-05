@@ -1951,6 +1951,47 @@ foo = "bar"
     assert!(content.contains("foo = \"bar\""));
 }
 
+/// 根级(不在任何表里)的用户 key 也必须保留 —— README 承诺"顶层 key 全部保留".
+///
+/// 回归:prune 从文档根开始递归,把根层不在 schema footprint 里的标量 / 数组
+/// 当成 stale leaf 删掉了(自定义**表**反而没事,所以很容易漏).
+#[test]
+fn write_output_with_format_toml_preserves_root_level_user_keys() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("out.toml");
+    fs::write(
+        &path,
+        r#"custom_flag = true
+tags = ["a", "b"]
+
+[server]
+host = "x"
+"#,
+    )
+    .unwrap();
+
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"server.host","label":"H","type":"string","default":"x"}
+    ]}"#,
+    );
+    let mut state = AppState::from_schema(&schema);
+    state.set("server.host", serde_json::json!("changed"));
+
+    write_output(&path, &schema, &state, true, OutputFormat::Toml).expect("write should succeed");
+
+    let content = fs::read_to_string(&path).unwrap();
+    assert!(content.contains("changed"));
+    assert!(
+        content.contains("custom_flag = true"),
+        "根级标量被删了:\n{content}"
+    );
+    assert!(
+        content.contains(r#"tags = ["a", "b"]"#),
+        "根级数组被删了:\n{content}"
+    );
+}
+
 /// TOML 拒绝 null 字段.检查错误信息含 item.key.
 #[test]
 fn write_output_with_format_toml_rejects_null_field_with_item_key() {
