@@ -31,6 +31,14 @@
   (或 `color` 写成解析不了的串),此前报的是「值对不上字段类型 string_enum」,
   会把用户引去查类型,而他要改的是取值.现在单独报「值不在 … 允许的取值里」,
   命令行与界面(含英文)同一套判定.
+- **样式枚举字段写错不再拖垮整份 schema** —— `accent_position` / `divider` 这类纯展示
+  字段写了不认识的值时,按文档回退默认值;此前会让整个 schema 解析失败、界面退回内置示例.
+- **表单控件 ID 按 session 隔离** —— 切 tab 后焦点不会跟着 Id 跑到另一份 schema 的同名
+  控件;同一 schema 里两个 `string_list` 路径字段也不再共用补全状态.
+- **决策弹窗打开期间冻结快捷键** —— `Cmd+1…9` / `Cmd+W` / `Cmd+Shift+R` 等在确认框开着时
+  不再切换或关闭 tab,避免确认操作落到另一个 tab.
+- **精简内部 API 与依赖** —— 删除仓库内零调用的运行时窗口 API、`ConfigApp::new` 等公开项;
+  日志时间格式化改用已有的 `jiff`,去掉 `time` 直接依赖.
 
 ### Fixed
 
@@ -61,6 +69,27 @@
   一致地推进 `last_write`.
 - **tab 上的关闭按钮在无障碍树里只叫 `X`** —— 0.45.0 给 `↑` / `↓` / `×` / `+` 补
   可访问名时漏了这一个.现在读作「关闭 <tab 名>」,复用 hover 提示那句文案.
+- **TOML 保存会删掉根级用户 key** —— read-modify-write 现在只递归 schema 管理的表,
+  根级自定义标量 / 数组原样保留.
+- **TOML 空对象 leaf 整段消失** —— 清空 `key_value` 后保存不再把 `[env]` 连 key 一起省略.
+- **output 读取失败后首次编辑会覆盖整份文件** —— 读取容忍 UTF-8 BOM;现有 JSON 无法解析
+  或顶层不是 object 时拒绝覆盖并报错,不再静默重建.
+- **外部 reseed / schema 重载后 `Cmd+Z` 会把旧值写回磁盘** —— 这些整体替换 state 的入口
+  现在清空撤销栈.
+- **侧边栏「重载 schema」不更新窗口 / 主题 / watcher / 标题** —— 两个入口现在走同一套
+  运行期副作用;legacy 模式同样生效.
+- **manifest 移除 schema 写盘失败时不回滚** —— 失败时 entry 放回原位、tab 保留;加载期
+  忽略指向同一 schema 的重复条目,`lint` 会报出来.
+- **`--manifest '~/...'` 被判为不存在;`font.path` 的 `~` lint 放行、运行期打不开** ——
+  两处都按 `~` 展开;字体文件损坏时继续尝试配置的 `family`.
+- **顶层 `version` 让 schema 被误判成 manifest** —— 只有出现 `schemas` / `lock_edits`,
+  或 `version` 且没有任何 schema 独有键时才按 manifest 处理.
+- **`option_values` 的 null / 重复映射静默失效** —— TOML 输出下映射为 null 会在
+  `validate` 提前报错;两个 label 映射到同一个值也会被判非法.
+- **日志 `[log.system] enabled = false` 被 `path` 覆盖** —— `enabled` 现在是总开关,
+  空路径按文档走默认位置.
+- **`format_bytes` 负数显示成 `--1.50 KB`**.
+- **`write_info_plist.py` 传裸文件名时崩溃** —— 无目录部分时跳过 `makedirs`.
 
 ## [0.45.0] - 2026-11-04
 
