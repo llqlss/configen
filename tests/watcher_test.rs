@@ -126,7 +126,14 @@ fn watcher_coalesces_rapid_writes_to_same_path() {
     for i in 0..5 {
         fs::write(&path, format!(r#"{{"i":{i}}}"#)).unwrap();
     }
-    let _ = wait_for(&mut hub, Duration::from_secs(5), |_| true);
+    // 先确认 watcher 真的收到了事件 —— 旧写法把返回值丢掉,0 个事件时
+    // `output_count <= 1` 也成立,这条测试在 watcher 完全失效时照样绿.
+    let first = wait_for(
+        &mut hub,
+        Duration::from_secs(5),
+        |e| matches!(e, WatcherEvent::OutputChanged(p) if p == &path),
+    );
+    assert!(first.is_some(), "watcher 完全没收到 OutputChanged");
     std::thread::sleep(Duration::from_millis(150));
     let events: Vec<WatcherEvent> = hub.drain();
     let output_count = events
@@ -135,7 +142,7 @@ fn watcher_coalesces_rapid_writes_to_same_path() {
         .count();
     assert!(
         output_count <= 1,
-        "rapid writes 没有合并:同一路径收到 {output_count} 个 OutputChanged"
+        "rapid writes 没有合并:同一路径又收到 {output_count} 个 OutputChanged"
     );
 }
 

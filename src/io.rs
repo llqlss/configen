@@ -1908,9 +1908,22 @@ mod manifest_io_tests {
         let path = dir.path().join("manifest.json");
         let m = Manifest::empty();
         save_manifest(&m, &path).unwrap();
-        // 中途清理掉的 .tmp 不应残留
-        let tmp = path.with_extension("json.tmp");
-        assert!(!tmp.is_file(), "rename 完成后不应剩 .tmp 文件");
+        // 临时名是 `<path>.<pid>.<seq>.tmp`(见 `unique_tmp_path`),固定名
+        // `manifest.json.tmp` 永远匹配不到 —— 必须按后缀扫描目录.
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| {
+                let p = e.ok()?.path();
+                p.file_name()
+                    .map(|n| n.to_string_lossy().ends_with(".tmp"))
+                    .unwrap_or(false)
+                    .then_some(p)
+            })
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "rename 完成后不应剩 .tmp 文件:{leftovers:?}"
+        );
     }
 
     #[test]
