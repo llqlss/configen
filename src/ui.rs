@@ -1,13 +1,14 @@
 use egui::{
-    Align, ComboBox, DragValue, Frame, Layout, Margin, Response, RichText, Stroke, StrokeKind,
-    TextEdit, Ui, Vec2,
+    Align, ComboBox, DragValue, Layout, Margin, Response, RichText, Stroke, StrokeKind, TextEdit,
+    Ui, Vec2,
 };
 use serde_json::Value;
 
 use crate::i18n::{Lang, t, t_fmt};
 use crate::schema::{
-    AlignKind, ConfigGroup, ConfigItem, ConfigType, ItemResolvedStyle, PathKind, WidthStrategy,
-    format_color_hex, parse_color, parse_color_rgba, resolve_group_style,
+    AlignKind, ConfigGroup, ConfigItem, ConfigType, PathKind, WidthStrategy,
+    build_item_frame_from_style, format_color_hex, parse_color, parse_color_rgba,
+    resolve_group_style,
 };
 use crate::state::{AppState, UndoStack};
 
@@ -803,7 +804,7 @@ fn layout_for_align(align: AlignKind) -> Layout {
 }
 
 /// 渲染一个 [`ConfigGroup`]:CollapsingHeader 包裹的子项集合.
-/// group 容器自身走 `build_group_frame` 的样式;items 内部走 [`render_item`].
+/// group 容器自身走 `build_item_frame_from_style` 的样式;items 内部走 [`render_item`].
 /// `view` 是 [`ConfigGroup`] 的预解析结果(`accent_color` + preset 合并后的样式),
 /// None 时按 group 实时解析.
 ///
@@ -832,7 +833,7 @@ pub fn render_group(
         Some(v) => v.style,
         None => resolve_group_style(group),
     };
-    let frame = build_group_frame(resolved);
+    let frame = build_item_frame_from_style(&resolved);
     let outer = Margin {
         left: 0,
         right: 0,
@@ -976,36 +977,6 @@ fn render_group_items(
             render_horizontal_separator(ui, item);
         }
     }
-}
-
-fn build_group_frame(resolved: ItemResolvedStyle) -> Frame {
-    let mut frame = Frame::new();
-    if let Some(bg) = resolved.background {
-        frame = frame.fill(bg);
-    }
-    if resolved.border_sides == crate::schema::BorderSides::All && resolved.border_width > 0.0 {
-        let color = resolved
-            .border_color
-            .unwrap_or_else(|| egui::Color32::from_rgb(200, 200, 200));
-        frame = frame.stroke(Stroke::new(resolved.border_width, color));
-    } else {
-        // 见 build_item_frame 的注释:All 以外的 border_sides 必须显式
-        // 关掉 stroke,否则 egui 主题默认 1px 灰边会漏出来.
-        frame = frame.stroke(Stroke::NONE);
-    }
-    if resolved.radius > 0.0 {
-        frame = frame.corner_radius(resolved.radius);
-    }
-    let [pl, pr, pt, pb] = resolved.padding;
-    if pl != 0 || pr != 0 || pt != 0 || pb != 0 {
-        frame = frame.inner_margin(Margin {
-            left: pl,
-            right: pr,
-            top: pt,
-            bottom: pb,
-        });
-    }
-    frame
 }
 
 // ============================================================================
