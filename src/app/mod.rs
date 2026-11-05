@@ -21,6 +21,9 @@ pub const TOAST_DURATION: Duration = Duration::from_secs(3);
 /// 未应用圆点同色,用户不必分别学两套颜色.
 pub(crate) const UNSAVED_COLOR: egui::Color32 = egui::Color32::from_rgb(220, 170, 50);
 
+/// 写盘失败的红:状态栏「保存失败」与 tab 上那个红点同色.
+pub(crate) const SAVE_ERROR_COLOR: egui::Color32 = egui::Color32::from_rgb(200, 70, 70);
+
 /// H-W-9 修复:`process_watcher_event` 中"自写识别"两个分支的最长保护窗口.
 /// 之前 `write_in_progress=true` 期间任何 OutputChanged 事件都被无条件跳过 ——
 /// 如果磁盘慢/文件大让 spawn_write 持续超过 30 秒,期间用户在外部编辑器里改 output

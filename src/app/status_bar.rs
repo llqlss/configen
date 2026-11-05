@@ -1,7 +1,7 @@
 //! 底部状态栏.
 
 use super::notifications;
-use super::{ConfigApp, SchemaSession, UNSAVED_COLOR, format_save_time};
+use super::{ConfigApp, SAVE_ERROR_COLOR, SchemaSession, UNSAVED_COLOR, format_save_time};
 use crate::i18n::{Lang, t};
 use eframe::egui;
 
@@ -181,7 +181,7 @@ fn status_summary_for(s: &SchemaSession, lang: Lang) -> (String, egui::Color32) 
             .unwrap_or_default();
         return (
             format!("{}({time}):{err}", t(lang, "status.save_failed")),
-            egui::Color32::from_rgb(200, 70, 70),
+            SAVE_ERROR_COLOR,
         );
     }
     // 绑成 `at` 而不是历史上那个 `t`:这个模块现在从 `crate::i18n` 导入了同名函数,

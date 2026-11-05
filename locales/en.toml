@@ -182,6 +182,7 @@
 # ── Tab bar ──
 "tab.close_hint" = "Close {name}"
 "tab.unsaved_hint" = "Has unapplied edits (press Apply to save)"
+"tab.save_failed_hint" = "Last write failed: {err}"
 
 # ── Error history / post_save notifications ──
 "errors.title" = "Error History ({n})"

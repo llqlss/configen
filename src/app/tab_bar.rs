@@ -2,8 +2,28 @@
 
 use eframe::egui;
 
-use super::{ConfigApp, UNSAVED_COLOR};
+use super::{ConfigApp, SAVE_ERROR_COLOR, SchemaSession, UNSAVED_COLOR};
 use crate::i18n::{t, t_fmt};
+
+/// tab 名前的状态点.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum TabMarker {
+    /// 上次写盘失败(状态栏的「保存失败」).
+    SaveFailed,
+    /// 手动模式下有没 Apply 的修改.
+    Unapplied,
+}
+
+/// 一个 session 该标哪种点.写盘失败优先 —— 它需要用户处理,而未应用只是提醒.
+fn tab_marker(s: &SchemaSession) -> Option<TabMarker> {
+    if s.last_save_error.is_some() {
+        Some(TabMarker::SaveFailed)
+    } else if s.has_unapplied_edits() {
+        Some(TabMarker::Unapplied)
+    } else {
+        None
+    }
+}
 
 /// 渲染顶部 tab 条.
 pub fn render_tab_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
@@ -34,15 +54,25 @@ fn render_tab(app: &mut ConfigApp, ui: &mut egui::Ui, id: &str) {
     let active = app.active.as_deref() == Some(id);
     let close_hint = t_fmt(app.lang, "tab.close_hint", &[("name", &entry.name)]);
 
-    // 未应用的修改用状态栏同款黄色圆点标出来:多 tab + 手动保存时,
-    // 不切过去也要知道哪个 tab 还有东西没落盘.
-    if app
-        .sessions
-        .get(id)
-        .is_some_and(|s| s.has_unapplied_edits())
-    {
-        ui.label(egui::RichText::new("●").color(UNSAVED_COLOR).small())
-            .on_hover_text(t(app.lang, "tab.unsaved_hint"));
+    // 状态点:写盘失败(红)优先于未应用的修改(黄).
+    // 多 tab 下状态栏只讲激活的那一个 —— 别的 tab 出问题只能靠这里看见.
+    if let Some(marker) = app.sessions.get(id).and_then(tab_marker) {
+        let (color, hint) = match marker {
+            TabMarker::SaveFailed => {
+                let err = app
+                    .sessions
+                    .get(id)
+                    .and_then(|s| s.last_save_error.as_deref())
+                    .unwrap_or_default();
+                (
+                    SAVE_ERROR_COLOR,
+                    t_fmt(app.lang, "tab.save_failed_hint", &[("err", err)]),
+                )
+            }
+            TabMarker::Unapplied => (UNSAVED_COLOR, t(app.lang, "tab.unsaved_hint").to_string()),
+        };
+        ui.label(egui::RichText::new("●").color(color).small())
+            .on_hover_text(hint);
     }
 
     let resp = ui.selectable_label(active, &entry.name);
@@ -182,5 +212,22 @@ mod tests {
             !texts.iter().any(|t| t == "●"),
             "auto 模式的 debounce 不该让 tab 闪一个小圆点:{texts:?}"
         );
+    }
+
+    /// 写盘失败比"有未应用的修改"更需要用户处理 —— 两种同时存在时标红的那个.
+    #[test]
+    fn a_failed_write_outranks_the_unapplied_dot() {
+        let mut app = app_with_alpha(true, true);
+        app.sessions.get_mut("alpha").unwrap().last_save_error = Some("disk full".into());
+        assert_eq!(
+            tab_marker(app.sessions.get("alpha").unwrap()),
+            Some(TabMarker::SaveFailed)
+        );
+    }
+
+    #[test]
+    fn a_clean_tab_has_no_marker() {
+        let app = app_with_alpha(true, false);
+        assert_eq!(tab_marker(app.sessions.get("alpha").unwrap()), None);
     }
 }
