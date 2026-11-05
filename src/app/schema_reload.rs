@@ -223,6 +223,9 @@ impl ConfigApp {
                     // 防止旧 schema state 覆盖回磁盘.
                     s.schema_epoch = s.schema_epoch.wrapping_add(1);
                     s.state.retain_for_schema(&s.schema);
+                    // 与同步重载同一处理:旧 undo 条目可能指向被 evict 的字段
+                    // 或改类型前的值,一键撤销会把旧值写回.
+                    s.undo_stack = crate::state::UndoStack::new();
                     // 用**解析那份 raw 时**的 mtime,不要重新读盘:重新读会把"解析期间
                     // 文件又被改过"一起盖掉,5s 兜底轮询从此看不到漂移.
                     s.schema_mtime = result.parsed_mtime;
