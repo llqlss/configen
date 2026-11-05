@@ -4,13 +4,38 @@
 
 use std::path::{Path, PathBuf};
 
-use configen::cli::{CliCommand, LintReport, StartupOptions, lint_file, lint_schema, parse_args};
+use configen::cli::{
+    CliCommand, LintReport, StartupOptions, expand_option_paths, lint_file, lint_schema, parse_args,
+};
 use configen::i18n::Lang;
 use configen::schema::parse_schema_with_warnings;
 use tempfile::tempdir;
 
 fn args(list: &[&str]) -> Vec<String> {
     list.iter().map(|s| s.to_string()).collect()
+}
+
+// ---------------------------------------------------------------------------
+// expand_option_paths
+// ---------------------------------------------------------------------------
+
+/// `--manifest '~/x'`(带引号的 ~,shell 不展开)也必须按 `~` 展开.
+///
+/// 加载器内部会 expand_tilde,但 main.rs 的存在性检查在加载器之前;漏了 manifest
+/// 就会把一份真实存在的文件报成「路径不存在」并 exit 2.
+#[test]
+fn expand_option_paths_expands_tilde_for_schema_manifest_and_log() {
+    let opts = StartupOptions {
+        schema: Some(PathBuf::from("~/s.json")),
+        manifest: Some(PathBuf::from("~/m.toml")),
+        log: Some(PathBuf::from("~/l.log")),
+        ..Default::default()
+    };
+    let got = expand_option_paths(opts);
+    let expand = |p: &str| configen::schema::expand_tilde(Path::new(p));
+    assert_eq!(got.schema, Some(expand("~/s.json")));
+    assert_eq!(got.manifest, Some(expand("~/m.toml")));
+    assert_eq!(got.log, Some(expand("~/l.log")));
 }
 
 // ---------------------------------------------------------------------------

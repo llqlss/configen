@@ -345,6 +345,9 @@ pub fn expand_option_paths(mut opts: StartupOptions) -> StartupOptions {
     if let Some(p) = opts.schema.take() {
         opts.schema = Some(crate::schema::expand_tilde(&p));
     }
+    if let Some(p) = opts.manifest.take() {
+        opts.manifest = Some(crate::schema::expand_tilde(&p));
+    }
     if let Some(p) = opts.log.take() {
         opts.log = Some(crate::schema::expand_tilde(&p));
     }
