@@ -873,7 +873,13 @@ impl SchemaSession {
         ctx: &ActionContext,
         lang: crate::i18n::Lang,
     ) -> Option<ActionPlan> {
-        let env_ctx = WhenEnv::new(&self.state);
+        // action 级 `when` 里的相对路径也按本 action 的 cwd 解释 ——
+        // 与命令级 `when`(`resolve_commands` 里同一份 base)保持一致.
+        let base = spec.resolve_cwd(ctx);
+        let env_ctx = match base.as_deref() {
+            Some(b) => WhenEnv::new(&self.state).with_base(Some(b)),
+            None => WhenEnv::new(&self.state),
+        };
         if !evaluate_action_when(spec.policy.when.as_ref(), ctx, &env_ctx) {
             info!("action {} 的 when 不满足,跳过", spec.name);
             return None;
@@ -967,6 +973,52 @@ mod tests {
             ctx.resolve("${manifest_title}"),
             "Schema 标题",
             "没有 manifest 标题时该回退到 schema 标题"
+        );
+    }
+
+    /// action 级 `when` 里的相对路径按该 action 的 `cwd` 解释.
+    ///
+    /// 命令级 `when` 一直这么做(`resolve_commands` 里注入 base),action 级却
+    /// 只看进程 CWD —— 同一份文档语法,写成顶层还是挂在某条命令下,基准目录不同.
+    #[test]
+    fn action_level_when_uses_the_action_cwd_as_base() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("here.txt");
+        std::fs::write(&marker, b"x").unwrap();
+        let schema = crate::schema::parse_schema(
+            &serde_json::json!({
+                "configs": [{"key": "k", "label": "K", "type": "boolean", "default": true}],
+                "actions": {"x": {
+                    "trigger": "click",
+                    "item": "k",
+                    "label": "Run",
+                    "cwd": dir.path(),
+                    "when": {"file_exists": "here.txt"},
+                    "commands": [{"command": "true", "shell": false}]
+                }}
+            })
+            .to_string(),
+        );
+        let state = AppState::from_schema(&schema);
+        let session = SchemaSession::new_with_state(schema, SchemaSource::Builtin, None, state);
+        let spec = session
+            .schema
+            .actions
+            .as_ref()
+            .expect("actions 该在解析期归一化")
+            .get("x")
+            .expect("x 该被保留");
+        let ctx = session.action_context(None, None);
+
+        assert!(
+            session.plan_for(spec, &ctx, Lang::Zh).is_some(),
+            "here.txt 相对 action.cwd 存在,when 该成立"
+        );
+
+        std::fs::remove_file(&marker).unwrap();
+        assert!(
+            session.plan_for(spec, &ctx, Lang::Zh).is_none(),
+            "marker 删掉后 when 该不成立"
         );
     }
 }
