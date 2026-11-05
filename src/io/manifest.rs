@@ -18,15 +18,6 @@ pub enum ConfigenFormat {
     Toml,
 }
 
-impl ConfigenFormat {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ConfigenFormat::Json => "json",
-            ConfigenFormat::Toml => "toml",
-        }
-    }
-}
-
 /// 按文件扩展名判定格式(大小写不敏感,与 `parse_schema_with_warnings` 一致).
 /// - `.toml` → TOML
 /// - 其它(含 `.json` / 无扩展 / 全部不匹配)→ JSON

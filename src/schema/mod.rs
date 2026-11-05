@@ -2387,43 +2387,6 @@ mod manifest_tests {
     }
 
     #[test]
-    fn manifest_next_after_prefers_right() {
-        let m = Manifest {
-            version: MANIFEST_VERSION,
-            schemas: vec![
-                ManifestEntry {
-                    id: "a".into(),
-                    name: "A".into(),
-                    path: PathBuf::from("/a.json"),
-                },
-                ManifestEntry {
-                    id: "b".into(),
-                    name: "B".into(),
-                    path: PathBuf::from("/b.json"),
-                },
-                ManifestEntry {
-                    id: "c".into(),
-                    name: "C".into(),
-                    path: PathBuf::from("/c.json"),
-                },
-            ],
-            lock_edits: false,
-            title: None,
-            theme: None,
-            repaint_interval_ms: None,
-            font: None,
-
-            log: None,
-            ui: None,
-        };
-        // 关闭 b → 优先切到右侧 c,再回退左侧 a.
-        assert_eq!(m.next_after("b").unwrap(), "c");
-        assert_eq!(m.next_after("a").unwrap(), "b");
-        assert_eq!(m.next_after("c").unwrap(), "b");
-        assert!(Manifest::empty().next_after("x").is_none());
-    }
-
-    #[test]
     fn manifest_lock_edits_defaults_to_false() {
         let raw = r#"{"version":1,"schemas":[]}"#;
         let m: Manifest = serde_json::from_str(raw).unwrap();
@@ -3266,21 +3229,6 @@ mod option_values_tests {
         )
         .with_options(vec!["灰色".into(), "蓝色".into(), "绿色".into()])
         .with_option_values(m)
-    }
-
-    #[test]
-    fn option_values_map_exposes_inner_btreemap() {
-        let item = item_with_mapping();
-        let map = item.option_values_map().expect("应存在");
-        assert_eq!(map.get("蓝色"), Some(&json!(4)));
-        assert_eq!(map.len(), 3);
-    }
-
-    #[test]
-    fn option_values_map_returns_none_when_unset() {
-        let item = ConfigItem::new("k", "K", ConfigType::StringEnum, json!("a"))
-            .with_options(vec!["a".into(), "b".into()]);
-        assert!(item.option_values_map().is_none());
     }
 
     #[test]

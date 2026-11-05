@@ -971,8 +971,7 @@ fn render_group_items(
             lang,
         );
         // ROUND-4 PERF-4:上提 divider_kind 判断,免一次 fn call + matches!.
-        //   大多数 item 没配 divider(None),短路后连 render_post_divider 函数
-        //   都不会进入.
+        //   大多数 item 没配 divider(None),短路后连分隔线都画不到.
         if matches!(item.divider_kind(), Some(crate::schema::DividerKind::Below)) {
             render_horizontal_separator(ui, item);
         }
@@ -1662,7 +1661,7 @@ fn render_description(ui: &mut Ui, item: &ConfigItem, lang: Lang) {
 /// 颜色 / 宽度 / 样式全部可由 item 上的 [ConfigItem::divider_color] / [ConfigItem::divider_width_value] /
 /// [ConfigItem::divider_style_kind] 控制.缺省走主题 separator(1 px solid).
 // ROUND-4 PERF-4:从 private 提到 pub(crate),让 app/mod.rs 顶层循环
-//   hot-path 可以直接内联"判断 + 调用"避免 render_post_divider 那一层 fn call.
+//   hot-path 可以直接内联"判断 + 调用",省掉一层 fn call.
 pub(crate) fn render_horizontal_separator(ui: &mut Ui, item: &ConfigItem) {
     let rect = ui.available_rect_before_wrap();
     let style = item.divider_style_kind();
@@ -1705,14 +1704,6 @@ pub(crate) fn render_horizontal_separator(ui: &mut Ui, item: &ConfigItem) {
         }
     }
     ui.add_space(8.0);
-}
-
-/// 在 render_item 之后调用:若 item 配置了 `divider=Below`,画一条分隔线.
-/// 由 app/mod.rs 的渲染循环在两次 render_item 之间调用.
-pub fn render_post_divider(ui: &mut Ui, item: &ConfigItem) {
-    if matches!(item.divider_kind(), Some(crate::schema::DividerKind::Below)) {
-        render_horizontal_separator(ui, item);
-    }
 }
 
 /// 「只看非默认值」的判定集合:返回 `(值不等于 default 的字段 key, 含这类字段的组 key)`.

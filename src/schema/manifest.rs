@@ -156,18 +156,6 @@ impl Manifest {
         self.schemas.iter().find(|e| e.id == id)
     }
 
-    /// 找下一个相邻 id(右侧优先,其次左侧);用于关闭 active tab 时回退目标.
-    pub fn next_after(&self, id: &str) -> Option<&SchemaId> {
-        let pos = self.schemas.iter().position(|e| e.id == id)?;
-        if pos + 1 < self.schemas.len() {
-            Some(&self.schemas[pos + 1].id)
-        } else if pos > 0 {
-            Some(&self.schemas[pos - 1].id)
-        } else {
-            None
-        }
-    }
-
     /// 按 id 计算稳定派生 id:使用 schema 文件路径哈希 + 名称,重复时追加序号.
     /// 嵌入 schema 里 `"id"` 字段优先(允许用户自定义稳定标识).
     pub fn derive_id(path: &Path, name: Option<&str>) -> SchemaId {

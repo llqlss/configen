@@ -321,17 +321,6 @@ pub enum DividerStyleKind {
 }
 
 impl DividerStyleKind {
-    /// 字符串表示(小写),与 `ConfigItem::divider_style` 反序列化输入对齐.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Solid => "solid",
-            Self::Dashed => "dashed",
-            Self::Thick => "thick",
-            Self::Double => "double",
-            Self::Dotted => "dotted",
-        }
-    }
-
     /// 该样式对应的"默认"像素宽度.
     /// - `Solid` → 1 px(主题 separator 默认)
     /// - `Thick` → 3 px(加粗实线)

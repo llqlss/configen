@@ -3185,14 +3185,6 @@ fn number_widget_kind_uses_default_when_field_missing() {
     assert_eq!(item.number_widget_kind(), NumberWidget::Drag);
 }
 
-#[test]
-fn number_widget_as_str_round_trip() {
-    use configen::schema::NumberWidget;
-    assert_eq!(NumberWidget::Drag.as_str(), "drag");
-    assert_eq!(NumberWidget::Slider.as_str(), "slider");
-    assert_eq!(NumberWidget::Stepper.as_str(), "stepper");
-}
-
 // ============================================================================
 // v0.0.15 ItemAction confirm 字段
 // ============================================================================

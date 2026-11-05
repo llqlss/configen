@@ -96,7 +96,7 @@ pub enum OutputFormat {
 }
 
 impl OutputFormat {
-    /// 字符串表示,与 ConfigenFormat::as_str 风格一致;UI 标签 / 日志用.
+    /// 字符串表示;UI 标签 / 日志用.
     pub fn as_str(self) -> &'static str {
         match self {
             OutputFormat::Json => "json",

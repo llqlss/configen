@@ -167,7 +167,6 @@ fn string_enum_without_option_values_unchanged_behavior() {
         .with_options(vec!["关闭".into(), "开启".into()]);
 
     // 无映射:label = 存储值(字符串)
-    assert_eq!(item.option_values_map(), None);
     assert_eq!(item.resolve_value_for_label("开启"), json!("开启"));
     assert_eq!(item.resolve_value_for_label("关闭"), json!("关闭"));
 

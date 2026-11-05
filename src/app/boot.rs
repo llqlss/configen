@@ -12,14 +12,6 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 impl ConfigApp {
-    /// 启动入口.
-    /// 1. 优先尝试加载 manifest.json:成功 → 多 session 模式(本次启动创建首个 tab).
-    /// 2. manifest 不存在 → legacy 模式:沿用老的 4 级回退查找 schema.json.
-    /// 3. manifest 损坏 → legacy 模式 + 弹告警(让用户修复后再次启动).
-    pub fn new() -> Self {
-        Self::new_with(StartupOptions::default())
-    }
-
     /// form 模式的结果槽.`main` 必须在 app 被 move 进 eframe 之前取走 clone.
     pub fn form_result_slot(&self) -> Option<std::sync::Arc<crate::cli::FormResult>> {
         self.form_slot.clone()
