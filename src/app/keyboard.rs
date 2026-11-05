@@ -76,6 +76,13 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
         }
     }
 
+    // 决策弹窗开着时冻结其余快捷键.`egui::Modal` 只消费 Esc,而这段处理跑在渲染
+    // 之前、读的是原始 InputState —— 不拦的话,Cmd+1..9 / Cmd+W 会在弹窗背后生效:
+    // 在 A 上弹出「重置全部为默认」,切到 B 再点确认,被重置的是 B,而弹窗问的是 A.
+    if app.any_decision_modal_open() {
+        return;
+    }
+
     let cmd_or_ctrl = if cfg!(target_os = "macos") {
         egui::Modifiers::COMMAND
     } else {
