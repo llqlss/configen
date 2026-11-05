@@ -59,7 +59,7 @@ fn close_without_changes_is_allowed() {
     assert!(!app.pending_close_confirm, "也不该弹确认框");
 }
 
-/// auto 模式:关窗时把 debounce 还没到的那点尾巴同步写下去.
+/// auto 模式:关窗时应把 debounce 还没到的那点尾巴同步写下去.
 #[test]
 fn close_writes_pending_auto_changes() {
     let dir = tempdir().unwrap();
@@ -76,6 +76,34 @@ fn close_writes_pending_auto_changes() {
     let written: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
     assert_eq!(written["k"], json!(true), "写下去的应是关窗那一刻的值");
+}
+
+/// `state.dirty` 还没来得及转移到 `session.dirty` 时,关窗也必须补写.
+///
+/// 「选择…」路径在渲染**之后**才 `set_with_undo`;下一帧若直接关窗,
+/// `session.dirty` 仍是 false,而 `has_unsaved_changes()` 已经是 true ——
+/// 旧条件只认前者,于是不写盘,却弹出一个没有保存出口的确认框.
+#[test]
+fn close_flushes_state_dirty_without_session_dirty() {
+    let dir = tempdir().unwrap();
+    let mut app = app_with(dir.path(), AUTO_SCHEMA);
+    {
+        let s = app.sessions.values_mut().next().unwrap();
+        s.state.set_with_undo(&mut s.undo_stack, "k", json!(true));
+        assert!(s.state.is_dirty(), "前提:state 已脏");
+        assert!(!s.dirty, "前提:session.dirty 尚未转移");
+    }
+
+    assert!(
+        !app.handle_close_request(),
+        "auto 模式下 state 脏就必须补写,不该拦关窗"
+    );
+    assert!(!app.pending_close_confirm, "也不该弹确认框");
+    let out = dir.path().join("out.json");
+    assert!(out.is_file(), "关窗时应把未保存的改动写下去");
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    assert_eq!(written["k"], json!(true));
 }
 
 /// manual 模式:未 Apply 的修改不能替用户丢,必须拦下来问一次.
@@ -204,6 +232,29 @@ fn request_close_tab_flushes_auto_tail() {
         dir.path().join("out.json").is_file(),
         "关 tab 前应把 debounce 没到的改动写下去"
     );
+}
+
+/// 同一条竞态在关单个 tab 上的版本:state 脏、session 还没转移时也要补写.
+#[test]
+fn request_close_tab_flushes_state_dirty_only() {
+    let dir = tempdir().unwrap();
+    let (mut app, id) = app_with_two_tabs(dir.path());
+    for s in app.sessions.values_mut() {
+        if let Some(o) = s.schema.output.as_mut() {
+            o.save_mode = configen::schema::SaveMode::Auto;
+        }
+    }
+    {
+        let s = app.sessions.get_mut(&id).unwrap();
+        s.state.set_with_undo(&mut s.undo_stack, "k", json!(true));
+    }
+
+    app.request_close_tab(&id);
+
+    assert!(app.pending_close_tab_confirm.is_none(), "auto 模式不用问");
+    let out = dir.path().join("out.json");
+    assert!(out.is_file(), "关 tab 前应把 state 里的改动写下去");
+    assert!(!app.open_tabs.contains(&id), "补写后应当直接关闭");
 }
 
 /// 「重置全部为默认」必须先问:它会清空撤销栈,auto 模式下随即落盘 —— 不可逆.

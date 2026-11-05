@@ -58,8 +58,13 @@ impl ConfigApp {
             return false;
         }
         // auto 模式:把 debounce 还没到的那点尾巴补上.
+        //
+        // 用 `has_unsaved_changes()` 而不是 `dirty`:路径选择等操作在渲染**之后**
+        // 才 `set_with_undo`,下一帧关窗时 `state.dirty` 已置位而 `session.dirty`
+        // 还没转移 —— 只看后者会漏写,随后又因为 state 脏弹出一个没有保存出口
+        // 的确认框.
         for s in self.sessions.values_mut() {
-            if s.dirty && !s.is_manual_mode() && s.output_path.is_some() {
+            if s.has_unsaved_changes() && !s.is_manual_mode() && s.output_path.is_some() {
                 s.force_flush_now(self.lang);
             }
         }
