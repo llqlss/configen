@@ -1556,8 +1556,8 @@ fn reload_schema_from_disk_queues_command_if_size_changed() {
     let cmds = std::mem::take(&mut app.pending_viewport_cmds);
     assert_eq!(
         cmds.len(),
-        4,
-        "expected 4 viewport cmds (size + min_size + resizable + always_on_top), got {cmds:?}"
+        5,
+        "expected 5 viewport cmds (size + min_size + resizable + always_on_top + title), got {cmds:?}"
     );
     // 第一个是 InnerSize.
     match cmds.first().expect("queued cmd") {
@@ -1579,6 +1579,11 @@ fn reload_schema_from_disk_queues_command_if_size_changed() {
     assert!(matches!(
         cmds.get(3).expect("window level cmd"),
         ViewportCommand::WindowLevel(_)
+    ));
+    // 第 5 个是标题:重载路径也要更新标题栏(此前只有 activate / close_tab 会做).
+    assert!(matches!(
+        cmds.get(4).expect("title cmd"),
+        ViewportCommand::Title(_)
     ));
     assert_eq!(app.previous_window_size, Some((800.0, 600.0)));
     assert_eq!(app.previous_min_size, Some((200.0, 150.0)));

@@ -303,31 +303,34 @@ impl ConfigApp {
             && !self.sessions.values().any(|s| s.post_save_in_flight > 0)
     }
 
-    pub fn reload_active_schema(&mut self) {
-        let active_id_snapshot = self.active.clone();
-        let lang = self.lang;
-        // 手动重载是同步的;先取消更早 spawn 的后台那一路,否则它回来时会用旧内容
-        // 覆盖这次刚读到的版本(见 `cancel_schema_reload`).
-        if let Some(id) = active_id_snapshot.as_deref() {
-            self.cancel_schema_reload(id);
+    /// 同步重载指定 session 的 schema.成功后来时要连同运行期副作用一起应用
+    /// (窗口 / 主题 / watcher / 标题) —— 菜单与侧边栏两个入口共用这一条.
+    pub fn reload_schema_for(&mut self, id: &str, lang: crate::i18n::Lang) -> Result<(), String> {
+        // 先取消更早 spawn 的后台那一路,否则它回来时会用旧内容覆盖这次读到的版本.
+        self.cancel_schema_reload(id);
+        let result = self
+            .sessions
+            .get_mut(id)
+            .ok_or_else(|| t(lang, "toast.no_active_session").to_string())?
+            .reload_schema_from_disk(lang);
+        if result.is_ok() {
+            self.handle_schema_reload(id);
         }
-        let r = if let Some(s) = self.active_or_legacy_session_mut() {
-            s.reload_schema_from_disk(lang)
-        } else {
-            Err(t(lang, "toast.no_active_session").into())
+        result
+    }
+
+    pub fn reload_active_schema(&mut self) {
+        let lang = self.lang;
+        let r = match self.active_or_legacy_id() {
+            Some(id) => self.reload_schema_for(&id, lang),
+            None => Err(t(lang, "toast.no_active_session").to_string()),
         };
         match r {
-            Ok(()) => {
-                // 重载后,如果新 schema 的 window 与旧的不同,需要按新尺寸调整窗口.
-                if let Some(id) = active_id_snapshot.as_deref() {
-                    self.handle_schema_reload(id);
-                }
-                notifications::show_toast(
-                    self,
-                    t(self.lang, "toast.schema_reloaded"),
-                    ToastKind::Info,
-                )
-            }
+            Ok(()) => notifications::show_toast(
+                self,
+                t(self.lang, "toast.schema_reloaded"),
+                ToastKind::Info,
+            ),
             Err(e) => {
                 let msg = t_fmt(self.lang, "toast.schema_reload_failed", &[("err", &e)]);
                 notifications::show_toast_error(self, msg)
