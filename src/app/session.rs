@@ -205,6 +205,15 @@ impl SchemaSession {
         self.save_mode() == SaveMode::Manual
     }
 
+    /// 磁盘上还没有这次编辑 —— 手动模式在等 Apply.
+    ///
+    /// auto 模式的 `dirty` **不算**:它只代表 debounce 窗口(≈150ms),拿它做标记
+    /// 会变成打字时闪烁.状态栏的「● 未保存」与 tab 上的圆点共用这一份判定,
+    /// 免得两处各说各话.
+    pub fn has_unapplied_edits(&self) -> bool {
+        self.is_manual_mode() && self.manual_pending
+    }
+
     /// 当前 session 的保存模式.没有 `output` 段时按缺省 `Auto`(与 serde 缺省一致).
     pub fn save_mode(&self) -> SaveMode {
         // form 模式必须有一个明确的提交动作,不跟随 schema 的 auto.

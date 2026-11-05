@@ -11,6 +11,10 @@ use crate::schema::EasingKind;
 const SIDEBAR_ROW_HEIGHT: f32 = 48.0;
 const SIDEBAR_ROW_HORIZONTAL_PADDING: f32 = 8.0;
 const SIDEBAR_ROW_VERTICAL_PADDING: f32 = 4.0;
+/// 状态点的半径(像素).
+const DOT_RADIUS: f32 = 3.5;
+/// 状态点占用的左侧宽度(像素):圆点 + 与名字的间距.名字与路径整体右移这么多.
+const DOT_INSET: f32 = 14.0;
 
 /// 渲染侧边栏.必须在 ui() 中调用,且 panel 顺序早于 CentralPanel.
 pub fn render_sidebar(app: &mut ConfigApp, ui: &mut egui::Ui) {
@@ -272,10 +276,44 @@ fn render_entry(
 
     // 文字只在高亮行的内容区域内布局.路径过长时从开头省略(见
     // `render_sidebar_text`),名字那行仍按 egui 默认在结尾省略.
-    let content_rect = sidebar_content_rect(rect);
+    let marker = app.sessions.get(id).and_then(super::tab_bar::tab_marker);
+    let marker_err = app.sessions.get(id).and_then(|s| s.last_save_error.clone());
+    let mut content_rect = sidebar_content_rect(rect);
+    if let Some(marker) = marker {
+        // 与 tab 上那个点同色同义:状态栏只讲激活的 session,其余行只能靠这里看见.
+        let color = match marker {
+            super::tab_bar::TabMarker::SaveFailed => super::SAVE_ERROR_COLOR,
+            super::tab_bar::TabMarker::Unapplied => super::UNSAVED_COLOR,
+        };
+        let line_height = content_rect.height() / 2.0;
+        ui.painter().circle_filled(
+            egui::pos2(
+                content_rect.min.x + DOT_RADIUS + 1.0,
+                content_rect.min.y + line_height / 2.0,
+            ),
+            DOT_RADIUS,
+            color,
+        );
+        // 名字与路径整体右移,别压在圆点上.
+        content_rect.min.x += DOT_INSET;
+    }
     let path_color = ui.visuals().weak_text_color();
     render_sidebar_text(ui, content_rect, name, &sub_text, name_color, path_color);
-    let response = response.on_hover_text(&sub_text);
+    // 没有解释的圆点只能靠猜 —— 悬停提示把原因补上(路径本身也在这里).
+    let response = response.on_hover_text(match marker {
+        Some(super::tab_bar::TabMarker::SaveFailed) => format!(
+            "{sub_text}\n{}",
+            t_fmt(
+                lang,
+                "tab.save_failed_hint",
+                &[("err", marker_err.as_deref().unwrap_or_default())]
+            )
+        ),
+        Some(super::tab_bar::TabMarker::Unapplied) => {
+            format!("{sub_text}\n{}", t(lang, "tab.unsaved_hint"))
+        }
+        None => sub_text.clone(),
+    });
 
     // 双击:复制路径 / ⌘双击在文件管理器中定位.被它消费掉就不再激活 —— 否则双击
     // 同一行时那一记会顺手再切一次.**双击的第一击仍然会激活本行**,那是 egui 双击
@@ -844,6 +882,86 @@ mod tests {
             copied,
             vec![manifest.display().to_string()],
             "双击 manifest 行应当把该路径复制到剪贴板"
+        );
+    }
+
+    /// 侧边栏里所有圆形填充的颜色 —— 状态点是侧边栏唯一的圆.
+    fn circle_fills(shapes: &[egui::epaint::ClippedShape]) -> Vec<egui::Color32> {
+        fn collect(shape: &egui::Shape, out: &mut Vec<egui::Color32>) {
+            match shape {
+                egui::Shape::Circle(c) => out.push(c.fill),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for clipped in shapes {
+            collect(&clipped.shape, &mut out);
+        }
+        out
+    }
+
+    /// 一行 schema + 一个 session;`manual_pending` 决定它有没有未应用的修改.
+    fn app_with_one_entry(manual_pending: bool) -> ConfigApp {
+        let mut app = ConfigApp::new_for_test();
+        app.legacy_mode = false;
+        app.manifest.schemas = vec![crate::schema::ManifestEntry {
+            id: "alpha".into(),
+            name: "Alpha".into(),
+            path: std::path::PathBuf::from("/tmp/configen-missing-schema.json"),
+        }];
+        app.open_tabs.clear();
+        app.open_tabs.insert("alpha".into());
+        app.active = Some("alpha".into());
+        let schema = crate::schema::default_schema();
+        let state = crate::state::AppState::from_schema(&schema);
+        let mut session = crate::app::SchemaSession::new_with_state(
+            schema,
+            crate::io::SchemaSource::Builtin,
+            None,
+            state,
+        );
+        session.force_manual = true;
+        session.manual_pending = manual_pending;
+        app.sessions.insert("alpha".into(), session);
+        app
+    }
+
+    /// 侧边栏是 manifest 模式下的主切换入口:状态栏只讲激活的那个 session,
+    /// 其余行的「没落盘 / 写盘失败」只能靠这里看见.
+    #[test]
+    fn a_pending_session_gets_a_dot_in_the_sidebar() {
+        let mut app = app_with_one_entry(true);
+        let ctx = egui::Context::default();
+        let out = ctx.run_ui_headless(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(320.0, 200.0))),
+                ..Default::default()
+            },
+            |ui| render_sidebar(&mut app, ui),
+        );
+        assert!(
+            circle_fills(&out.shapes).contains(&crate::app::UNSAVED_COLOR),
+            "有未应用修改的 schema 行应带一个黄点:{:?}",
+            circle_fills(&out.shapes)
+        );
+    }
+
+    #[test]
+    fn a_clean_session_has_no_dot_in_the_sidebar() {
+        let mut app = app_with_one_entry(false);
+        let ctx = egui::Context::default();
+        let out = ctx.run_ui_headless(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(320.0, 200.0))),
+                ..Default::default()
+            },
+            |ui| render_sidebar(&mut app, ui),
+        );
+        assert!(
+            circle_fills(&out.shapes).is_empty(),
+            "没有待应用修改的行不该带圆点:{:?}",
+            circle_fills(&out.shapes)
         );
     }
 }

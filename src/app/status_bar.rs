@@ -1,7 +1,7 @@
 //! 底部状态栏.
 
 use super::notifications;
-use super::{ConfigApp, SchemaSession, format_save_time};
+use super::{ConfigApp, SAVE_ERROR_COLOR, SchemaSession, UNSAVED_COLOR, format_save_time};
 use crate::i18n::{Lang, t};
 use eframe::egui;
 
@@ -160,11 +160,8 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
 }
 
 fn status_summary_for(s: &SchemaSession, lang: Lang) -> (String, egui::Color32) {
-    if s.is_manual_mode() && s.manual_pending {
-        return (
-            t(lang, "status.unsaved").to_string(),
-            egui::Color32::from_rgb(220, 170, 50),
-        );
+    if s.has_unapplied_edits() {
+        return (t(lang, "status.unsaved").to_string(), UNSAVED_COLOR);
     }
     // auto 模式 + 没有 output 路径:改动**不会**落盘,而用户以为在自动保存.
     // 用黄而不是灰 —— 它顶掉的正是下面那句 `○ 尚未保存`,而那些改动作废了.
@@ -174,10 +171,7 @@ fn status_summary_for(s: &SchemaSession, lang: Lang) -> (String, egui::Color32) 
     // 与 `manual_pending` 互补:manual 模式走的是 `apply_now` 那条路
     // (`flush_if_dirty` 对它早返回,根本不会走到置位点).
     if s.write_dropped_no_output {
-        return (
-            t(lang, "status.no_output").to_string(),
-            egui::Color32::from_rgb(220, 170, 50),
-        );
+        return (t(lang, "status.no_output").to_string(), UNSAVED_COLOR);
     }
     if let Some(err) = &s.last_save_error {
         let time = s
@@ -187,7 +181,7 @@ fn status_summary_for(s: &SchemaSession, lang: Lang) -> (String, egui::Color32) 
             .unwrap_or_default();
         return (
             format!("{}({time}):{err}", t(lang, "status.save_failed")),
-            egui::Color32::from_rgb(200, 70, 70),
+            SAVE_ERROR_COLOR,
         );
     }
     // 绑成 `at` 而不是历史上那个 `t`:这个模块现在从 `crate::i18n` 导入了同名函数,
