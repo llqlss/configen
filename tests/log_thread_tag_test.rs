@@ -60,6 +60,7 @@ fn action_thread_logs_carry_the_thread_tag() {
         env: BTreeMap::new(),
         stdin: None,
         serial_key: None,
+        blocking_save: false,
     };
 
     let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();

@@ -77,6 +77,7 @@ fn plan_with(commands: Vec<ResolvedCommand>) -> ActionPlan {
         env: BTreeMap::new(),
         stdin: None,
         serial_key: None,
+        blocking_save: false,
     }
 }
 

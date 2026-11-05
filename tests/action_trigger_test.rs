@@ -423,7 +423,10 @@ fn app_with_schema(schema_toml: &str) -> configen::app::ConfigApp {
     let mut app = configen::app::ConfigApp::new_for_test();
     let session = app.sessions.values_mut().next().expect("默认 session");
     session.schema = schema;
+    // 模拟「一条 blocking save 计划在飞」:两个计数都要置位,
+    // 遮罩只认 blocking_save_in_flight.
     session.post_save_in_flight = 1;
+    session.blocking_save_in_flight = 1;
     app
 }
 
@@ -448,6 +451,46 @@ command = "echo"
     assert_eq!(overlay.text, "旧写法阻塞中");
     assert_eq!(overlay.background, configen::schema::parse_color("#112233"));
     assert!(app.post_save_blocking_active());
+}
+
+#[test]
+fn a_click_action_in_flight_does_not_show_the_blocking_overlay() {
+    // schema 里有一个 blocking save 钩子,但当前在飞的是字段按钮的普通 click
+    // action —— 它不该把整个界面锁住(旧实现只看 post_save_in_flight).
+    let dir = tempdir().unwrap();
+    let out = dir.path().join("out.json");
+    let mut app = app_with_schema(&schema_with_output(
+        &out,
+        r##"
+[actions.slow_sync]
+trigger = "save"
+
+[actions.slow_sync.blocking]
+text = "保存钩子执行中"
+
+[[actions.slow_sync.commands]]
+command = "echo"
+
+[actions.upload]
+trigger = "click"
+label = "上传"
+
+[[actions.upload.commands]]
+command = "echo"
+"##,
+    ));
+    {
+        let s = app.sessions.values_mut().next().expect("session");
+        // clicking 的 action 在飞:总计数 1,但没有 blocking save 在飞.
+        s.post_save_in_flight = 1;
+        s.blocking_save_in_flight = 0;
+    }
+
+    assert!(
+        app.blocking_overlay().is_none(),
+        "普通 click action 不该触发保存钩子的阻塞遮罩"
+    );
+    assert!(!app.post_save_blocking_active());
 }
 
 #[test]
@@ -500,6 +543,7 @@ command = "echo"
     // 没有在飞任务 → 不阻塞
     for s in app.sessions.values_mut() {
         s.post_save_in_flight = 0;
+        s.blocking_save_in_flight = 0;
     }
     assert!(app.blocking_overlay().is_none());
     assert!(!app.post_save_blocking_active());

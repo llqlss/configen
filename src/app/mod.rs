@@ -138,6 +138,11 @@ pub struct SchemaSession {
     /// 必须是计数而不是 bool:一次保存可能提交多条 action,`form` 要等**全部**
     /// 跑完才关窗,否则进程退出会截断后几条.
     pub post_save_in_flight: usize,
+    /// 在飞计划里来自「带 blocking 的 save 钩子」的条数.
+    ///
+    /// 阻塞遮罩只认这一种。`post_save_in_flight` 统计**所有** action(含字段
+    /// 按钮的 click),拿它做遮罩会让普通按钮把整个界面锁住。
+    pub blocking_save_in_flight: usize,
     /// auto-save 后台写盘任务在飞标记.为 true 时 `flush_if_dirty` 直接跳过,
     /// 等待 `poll_write_results` 消化完当前任务;同时 `last_write` 等
     /// 状态字段在结果回来前不会被修改,避免连续触发重复写盘.
@@ -569,7 +574,10 @@ impl ConfigApp {
     /// (parse 阶段已把旧 `PostSaveConfig.blocking` 归一成 `ActionSpec.blocking`)。
     pub fn blocking_overlay(&self) -> Option<BlockingOverlayView> {
         let session = self.active_or_legacy_session()?;
-        if session.post_save_in_flight == 0 {
+        // 只认「带 blocking 的 save 钩子」在飞.`post_save_in_flight` 统计所有
+        // action(含字段按钮的普通 click),拿它做遮罩会让点一个普通按钮就把
+        // 整个界面锁住.
+        if session.blocking_save_in_flight == 0 {
             return None;
         }
         let spec = session

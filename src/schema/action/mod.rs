@@ -389,6 +389,11 @@ pub struct ActionPlan {
     pub stdin: Option<String>,
     /// 第一条 `serial: true` 命令的 `command` 字符串;`None` → 不走串行 worker。
     pub serial_key: Option<String>,
+    /// 这份计划来自 `trigger = "save"` 且声明了 `blocking` 块.
+    ///
+    /// UI 的阻塞遮罩只认这一种在飞计划;字段按钮的普通 click action 不该把
+    /// 整个界面锁住(它只是"正在上传"之类,不是保存钩子)。
+    pub blocking_save: bool,
 }
 
 impl ActionPlan {
@@ -410,6 +415,7 @@ impl ActionPlan {
             env: BTreeMap::new(),
             stdin: None,
             serial_key: None,
+            blocking_save: false,
         }
     }
 
@@ -644,6 +650,9 @@ impl ActionSpec {
             env: self.resolve_env(ctx),
             stdin: self.resolve_stdin(ctx),
             serial_key: self.serial_key(),
+            // 只有保存钩子 + 声明了 blocking 的计划才该锁界面。字段按钮的
+            // click action 走同一个在飞计数,不能把整个 UI 一起禁掉。
+            blocking_save: self.trigger == ActionTrigger::Save && self.blocking.is_some(),
         }
     }
 

@@ -25,6 +25,7 @@ fn success_summary_does_not_override_persistent_error_toast() {
         failed: 0,
         first_failure: None,
         errors: vec![],
+        blocking_save: false,
     };
     configen::app::notifications::apply_summary_toast(&mut app, &success);
 
@@ -52,6 +53,7 @@ fn failure_summary_overrides_success_toast() {
         failed: 1,
         first_failure: Some("命令退出码 1".into()),
         errors: vec![],
+        blocking_save: false,
     };
     configen::app::notifications::apply_summary_toast(&mut app, &failure);
 
@@ -83,6 +85,7 @@ fn failure_summary_appends_to_post_save_errors() {
             at: std::time::SystemTime::now(),
             log_path: None,
         }],
+        blocking_save: false,
     };
     configen::app::notifications::apply_summary_toast(&mut app, &failure);
     assert_eq!(

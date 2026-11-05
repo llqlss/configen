@@ -648,6 +648,8 @@ pub struct PostSaveSummary {
     pub first_failure: Option<String>,
     /// 每条失败命令的完整信息(用于错误历史窗口).全成功时为空 Vec.
     pub errors: Vec<PostSaveError>,
+    /// 这份计划来自带 blocking 的保存钩子 —— UI 据此只在真正该锁界面时解锁遮罩.
+    pub blocking_save: bool,
 }
 
 impl PostSaveSummary {
@@ -665,6 +667,7 @@ impl PostSaveSummary {
         success_background: Option<String>,
         total: usize,
         reason: impl Into<String>,
+        blocking_save: bool,
     ) -> Self {
         Self {
             origin: origin.into(),
@@ -675,6 +678,7 @@ impl PostSaveSummary {
             failed: total.max(1),
             first_failure: Some(reason.into()),
             errors: Vec::new(),
+            blocking_save,
         }
     }
 }
@@ -1150,6 +1154,7 @@ pub fn spawn_plan(plan: ActionPlan, tx: mpsc::Sender<PostSaveSummary>) {
                 plan.success_background.clone(),
                 plan.total(),
                 format!("串行 worker '{key}' 发送失败 (worker 已死或未启动)"),
+                plan.blocking_save,
             ));
         }
     }
@@ -1188,6 +1193,7 @@ fn run_plan(plan: ActionPlan) -> PostSaveSummary {
                 "post_save worker panic: {}",
                 panic_payload_to_string(&payload)
             ),
+            plan.blocking_save,
         ),
     }
 }
@@ -1421,6 +1427,7 @@ fn summarize(plan: &ActionPlan, outcomes: &[CommandOutcome]) -> PostSaveSummary 
         failed,
         first_failure,
         errors,
+        blocking_save: plan.blocking_save,
     }
 }
 

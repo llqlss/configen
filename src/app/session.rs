@@ -120,6 +120,7 @@ impl SchemaSession {
             post_save_rx: rx,
             post_save_tx: tx,
             post_save_in_flight: 0,
+            blocking_save_in_flight: 0,
             write_in_progress: false,
             write_started_at: Instant::now(),
             write_rx: None,
@@ -882,8 +883,12 @@ impl SchemaSession {
     ///
     /// **这是 `spawn_plan` 的唯一生产调用点.**
     fn submit(&mut self, plan: ActionPlan) {
+        let blocking_save = plan.blocking_save;
         spawn_plan(plan, self.post_save_tx.clone());
         self.post_save_in_flight += 1;
+        if blocking_save {
+            self.blocking_save_in_flight += 1;
+        }
     }
 
     /// `lang` 只在 Click 那条路上有用:`plan` 里唯一随语言走的是那个默认成功文案,
