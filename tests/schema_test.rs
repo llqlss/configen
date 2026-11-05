@@ -2843,6 +2843,20 @@ fn number_format_display_bytes_binary_units() {
 }
 
 #[test]
+fn number_format_display_bytes_negative_value_has_single_minus() {
+    use configen::schema::{NumberFormat, number_format_display};
+    // 负数只该有一个符号:格式化内部已经带负号,外面不能再拼一个.
+    assert_eq!(
+        number_format_display(-1536.0, NumberFormat::Bytes),
+        "-1.50 KB"
+    );
+    assert_eq!(
+        number_format_display(-1_500_000.0, NumberFormat::SiBytes),
+        "-1.50 MB"
+    );
+}
+
+#[test]
 fn number_format_display_bytes_si_units() {
     use configen::schema::{NumberFormat, number_format_display};
     // si_bytes: 1000^n

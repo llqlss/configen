@@ -91,13 +91,14 @@ fn format_bytes(value: f64, base: f64) -> String {
         }
     };
     // 智能精度:接近整数 → 0 位小数;>= 100 → 1 位;>= 10 → 2 位;否则 2 位.
+    // 用绝对值格式化:负号已由 `sign` 负责,否则会得到 "--1.50 KB".
     let abs_n = n.abs();
-    let formatted = if (n - n.round()).abs() < 0.005 {
-        format!("{}", n.round() as i64)
+    let formatted = if (abs_n - abs_n.round()).abs() < 0.005 {
+        format!("{}", abs_n.round() as i64)
     } else if abs_n >= 100.0 {
-        format!("{:.1}", n)
+        format!("{:.1}", abs_n)
     } else {
-        format!("{:.2}", n)
+        format!("{:.2}", abs_n)
     };
     format!("{}{} {}", sign, formatted, unit)
 }
