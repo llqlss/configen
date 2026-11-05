@@ -271,9 +271,8 @@ fn read_output_empty_object_returns_empty_map() {
 #[test]
 fn read_output_strips_utf8_bom() {
     let dir = tempdir().unwrap();
-    let schema = parse_schema(
-        r#"{"configs":[{"key":"alpha","label":"A","type":"string","default":""}]}"#,
-    );
+    let schema =
+        parse_schema(r#"{"configs":[{"key":"alpha","label":"A","type":"string","default":""}]}"#);
 
     let json_path = dir.path().join("bom.json");
     fs::write(&json_path, "\u{feff}{\"alpha\":\"x\"}").unwrap();
@@ -302,7 +301,11 @@ fn write_output_refuses_to_overwrite_unparseable_json() {
     let result = write_output(&p, &schema, &state, true, OutputFormat::Json);
 
     assert!(result.is_err(), "解析不了的现有文件不该被覆盖");
-    assert_eq!(fs::read_to_string(&p).unwrap(), broken, "原文件必须原样保留");
+    assert_eq!(
+        fs::read_to_string(&p).unwrap(),
+        broken,
+        "原文件必须原样保留"
+    );
 }
 
 /// 空文件(或只有空白)没有内容可丢,照常写入.
@@ -2042,6 +2045,38 @@ host = "x"
     assert!(
         content.contains(r#"tags = ["a", "b"]"#),
         "根级数组被删了:\n{content}"
+    );
+}
+
+/// 空对象 leaf(例如把 `key_value` 的所有行删光)必须写出来,不能整个 key 消失.
+///
+/// 对象值被标成 `implicit = true` 时,toml_edit 对"没有子值的 implicit table"
+/// 不输出任何内容 —— 文件里 key 没了,重启读不到又回退默认值,用户的清空操作被撤销.
+#[test]
+fn write_output_with_format_toml_keeps_empty_object_leaf() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("out.toml");
+
+    let schema = parse_schema(
+        r#"{"configs":[
+        {"key":"env","label":"E","type":"key_value","default":{"A":"1"}}
+    ]}"#,
+    );
+    let mut state = AppState::from_schema(&schema);
+    state.set("env", serde_json::json!({}));
+
+    write_output(&path, &schema, &state, true, OutputFormat::Toml).expect("write should succeed");
+
+    let content = fs::read_to_string(&path).unwrap();
+    assert!(
+        content.contains("env"),
+        "空对象 leaf 被整个省略了:\n{content}"
+    );
+    let read = read_output(&path, &schema, OutputFormat::Toml).expect("read back");
+    assert_eq!(
+        read.get("env"),
+        Some(&serde_json::json!({})),
+        "读回应是空对象,而不是缺失(缺失会回退默认值)"
     );
 }
 

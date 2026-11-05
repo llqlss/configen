@@ -345,7 +345,10 @@ fn json_to_toml_item(
                     let inner = json_to_toml_item(v, &child_path, false)?;
                     t.insert(k, inner);
                 }
-                t.set_implicit(true);
+                // 这里**不能** set_implicit(true):implicit 且没有直接子值的表
+                // 会被 toml_edit 整个省略(`is_visible_std_table`),空对象 leaf
+                // (用户把 key_value 所有行删光)就从文件里消失了,重启又回退默认值.
+                // 路径中间段的 implicit 由 `set_dotted_path` 自己设置.
                 Item::Table(t)
             }
         }
