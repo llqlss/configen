@@ -89,6 +89,36 @@ impl ConfigApp {
         self.queue_window_title_change(&self.current_window_title());
     }
 
+    /// `Cmd/Ctrl+1..9`:切到第 `number` 个 tab(1 起);9 恒为最后一个(浏览器惯例).
+    ///
+    /// 越界什么都不做 —— 切换 tab 是"顺手"的动作,按错了不该有副作用:不弹 toast,
+    /// 也不把超出的数字当成最后一个(只有 9 这个数字有"最后一个"的约定).
+    pub fn activate_tab_number(&mut self, number: usize) {
+        if self.legacy_mode {
+            return;
+        }
+        let index = if number == 9 {
+            match self.open_tabs.len().checked_sub(1) {
+                Some(last) => last,
+                None => return,
+            }
+        } else {
+            match number.checked_sub(1) {
+                Some(n) => n,
+                None => return,
+            }
+        };
+        let Some(id) = self.open_tabs.get_index(index).cloned() else {
+            return;
+        };
+        // 已经是这个 tab 就别再跑一遍 `activate`:它会重发窗口配置、重建 watcher,
+        // 而用户只是按了一个已经在的 tab 的数字.
+        if self.active.as_deref() == Some(id.as_str()) {
+            return;
+        }
+        self.activate(&id);
+    }
+
     /// 用户可见的关 tab 入口(tab 上的 ×、侧边栏右键、`Cmd/Ctrl+W`).
     ///
     /// 与 [`Self::close_tab`] 分开:那条是"把 session 从内存里摘掉",manifest 移除
