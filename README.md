@@ -64,6 +64,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 ## 功能
 
 - 支持 12 种字段类型:`boolean` / `string_enum` / `integer` / `number` / `string` / `color` / `path` / `multi_enum` / `string_list` / `key_value` / `combo` / `date`,外加 `secret` 掩码输入与 `monospace` 等宽显示.
+- **路径字段输入时自动补全**:按已输入的目录列出候选,目录带分隔符、可一路往下钻;`~` 写法原样保留.声明了 `path_kind` 的 `string_list` 每一行同样适用.
 - 支持 auto 实时保存和 manual 手动 Apply 两种保存模式.
 - 支持撤销 / 重做/单字段重置和全部重置.
 - **生成结果预览**（Edit 菜单):不存盘就能看到当前配置**会写成什么** —— 目标文件路径 + 语法高亮的正文,与真正落盘的字节完全一致(两条路复用同一个渲染函数).渲染失败(TOML 拒绝 `null` 等)会在窗口里当场报出来,而不是等某次自动保存才炸.

@@ -5,6 +5,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- **路径字段输入时自动补全** —— `type: "path"` 的文本框会按已输入的目录列出候选
+  (目录带分隔符,`path_kind = "directory"` 只给目录);声明了 `path_kind` 的
+  `string_list` 每一行同样适用.与 `combo` 共用 0.37 的 `CompletionPopup`,同样只在
+  光标位于结尾时给候选.目录列表按字段缓存,同一个目录只读一次盘;以 `.` 开头的
+  条目只在输入以 `.` 开头时出现.
+
 ### Changed
 
 - **`check` 把「取值不被接受」和「类型对不上」分开报** —— 枚举值写了个不在候选里的
@@ -14,6 +22,8 @@
 
 ### Fixed
 
+- **`path` 字段此前忽略 `monospace`** —— 其余文本类控件都认这个开关,唯独路径输入框
+  直接 `ui.add(TextEdit)`.接补全时顺带改成与 `string` / `combo` 同一个 `apply_monospace`.
 - **`validate` / `check --file` 收到目录时只报 OS 的英文原话** —— `validate adir`
   打出来是「Is a directory」.现在与 `keys` / `dump` 读 schema 时的判据同源,
   说「是目录,不是文件」.
