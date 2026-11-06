@@ -1066,6 +1066,35 @@ fn an_actually_equal_value_still_short_circuits() {
     assert!(!state.is_dirty(), "值没变就不该标脏");
 }
 
+/// 同一个数的两种 JSON 写法(`1` 与 `1.0`)也是"值没变".
+///
+/// `serde_json::Number` 把整数与浮点放在不同分支,`json!(1) != json!(1.0)`。
+/// 而 `number` 字段的默认值常被写成整数(`"default": 1`),数字控件提交的却一律
+/// 是 f64(见 `ui::commit_number_value`)—— 用户把滑块拖回默认值,`set_with_undo`
+/// 仍会判成"变了":标脏、启动自动保存,盘上的值被重写一遍,而数值其实一个都没动.
+#[test]
+fn integer_and_float_spellings_of_the_same_number_are_unchanged() {
+    let mut state = AppState::from_arc_values(std::sync::Arc::new(HashMap::new()));
+    let mut stack = configen::state::UndoStack::new();
+
+    // 默认值那一路是 schema 里的整数写法.
+    state.set_with_undo(&mut stack, "ratio", json!(1));
+    state.clear_dirty();
+
+    // 数字控件写回的是同一个数的浮点写法.
+    state.set_with_undo(&mut stack, "ratio", json!(1.0));
+
+    assert!(
+        !state.is_dirty(),
+        "1 和 1.0 是同一个数,不该标脏(否则自动保存会把没改过的文件重写一遍)"
+    );
+    assert_eq!(
+        state.get("ratio"),
+        Some(&json!(1)),
+        "值没变时不该被浮点写法覆盖"
+    );
+}
+
 /// schema 热重载:删掉的 key 清掉,新增的 key 补 default,改类型的 key 回 default.
 ///
 /// 只删不补时,新字段在 state 里没有值:界面按类型零值画、写盘时

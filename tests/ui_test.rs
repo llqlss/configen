@@ -4287,6 +4287,30 @@ fn is_at_default_is_order_sensitive_for_key_value_objects() {
     );
 }
 
+/// 同一个数的整数 / 浮点两种写法不能算「已修改」.
+///
+/// schema 作者把 `number` 的 default 写成整数(`"default": 1`)很常见,而数字控件
+/// 提交的值一律是 f64。`serde_json::Number` 把两者放在不同分支,直接 `==` 会判成
+/// 不等 —— 于是字段明明停在默认值上,label 却顶着 `*`,`只看非默认值` 也把它列出来.
+#[test]
+fn is_at_default_ignores_integer_vs_float_spelling_of_the_same_number() {
+    use configen::ui::is_at_default;
+    let item = ConfigItem::new("ratio", "比例", ConfigType::Number, json!(1));
+    let mut state = make_minimal_state(item.clone());
+    assert!(is_at_default(&state, &item), "初始值应等于 default");
+
+    // 控件拖动后写回的是浮点写法,数值没变.
+    state.set("ratio", json!(1.0));
+    assert!(
+        is_at_default(&state, &item),
+        "1 和 1.0 是同一个数,不该标成已修改"
+    );
+
+    // 对照组:真的改了还得认出来,不能一律判默认.
+    state.set("ratio", json!(2.0));
+    assert!(!is_at_default(&state, &item), "改成 2.0 之后必须判为已修改");
+}
+
 // =============================================================================
 // 「只看已修改」筛选
 // =============================================================================
