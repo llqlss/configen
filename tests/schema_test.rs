@@ -4777,3 +4777,19 @@ fn option_values_are_ignored_outside_string_enum() {
         "非 string_enum 上 option_values 必须被忽略,default 原样保留"
     );
 }
+
+/// 旧写法(`[post_save]` / `[[configs.actions]]`)的命令串要 trim,与 DSL 写法一致.
+///
+/// DSL 侧 `validate_action_book` 一直 trim;旧写法只检查 `trim().is_empty()`,
+/// 于是 `" echo "` 能过 validate,运行时 `Command::new(" echo ")` 却 spawn 失败
+/// (ENOENT)—— 同一条命令换个写法结果不同,而 lint 一个字都不说.
+#[test]
+fn post_save_trims_command_whitespace_like_the_dsl_does() {
+    let raw = r#"{"post_save":{
+        "enabled": true,
+        "commands":[{"command":"  echo  ","args":["hi"]}]
+    },"configs":[]}"#;
+    let s = parse_schema(raw);
+    let ps = s.post_save.expect("post_save 应被解析");
+    assert_eq!(ps.commands[0].command, "echo", "命令首尾空白必须被去掉");
+}
