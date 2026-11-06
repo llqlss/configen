@@ -2718,18 +2718,7 @@ fn render_string_list(
         })
         .inner;
 
-    if let Some(i) = remove_at {
-        rows.remove(i);
-    }
-    // `checked_add_signed` 而不是 `(i as i32 + delta) as usize`:后者在 i=0 且
-    // delta=-1 时会绕成 usize::MAX 直接 panic 掉 UI 线程.按钮的 add_enabled
-    // 已经挡住了这种情况,这里再挡一次,免得以后有人改按钮时把守卫拆掉.
-    if let Some((i, delta)) = move_row
-        && let Some(j) = i.checked_add_signed(delta as isize)
-        && j < rows.len()
-    {
-        rows.swap(i, j);
-    }
+    apply_row_removal_and_move(&mut rows, remove_at, move_row);
     if add_row {
         rows.push(String::new());
     }
@@ -3198,17 +3187,7 @@ fn render_key_value(
         }
     });
 
-    if let Some(i) = remove_at {
-        edit.rows.remove(i);
-    }
-    // 同 `render_string_list`:用 `checked_add_signed` 而不是 `(i as i32 + delta) as usize`,
-    // 后者在 delta=-1 且 i=0 时绕成 usize::MAX 直接 panic 掉 UI 线程.
-    if let Some((i, delta)) = move_row
-        && let Some(j) = i.checked_add_signed(delta as isize)
-        && j < edit.rows.len()
-    {
-        edit.rows.swap(i, j);
-    }
+    apply_row_removal_and_move(&mut edit.rows, remove_at, move_row);
     if add_row {
         edit.rows.push((String::new(), String::new()));
     }
@@ -3227,6 +3206,28 @@ fn render_key_value(
         }
     }
     ui.data_mut(|d| d.insert_temp(buf_id, edit));
+}
+
+/// 应用本帧收集到的行操作:**先删除、再移动**,与两个行编辑器原有的顺序一致.
+///
+/// 移动守卫是两道,缺一不可:`checked_add_signed` 挡 `i=0, delta=-1` 的 usize
+/// 绕回;`i < len` 挡**同一帧里先删过一行**的情况 —— `move_row` 记的是删除前的
+/// 下标,删除后可能已经越界(`swap` 会 panic 掉 UI 线程).
+fn apply_row_removal_and_move<T>(
+    rows: &mut Vec<T>,
+    remove_at: Option<usize>,
+    move_row: Option<(usize, i32)>,
+) {
+    if let Some(i) = remove_at {
+        rows.remove(i);
+    }
+    if let Some((i, delta)) = move_row
+        && let Some(j) = i.checked_add_signed(delta as isize)
+        && i < rows.len()
+        && j < rows.len()
+    {
+        rows.swap(i, j);
+    }
 }
 
 /// 键输入框占「去掉固定控件后的宽度」的比例.剩下给值 ——
@@ -3550,5 +3551,19 @@ mod stepper_tests {
         let mut undo = UndoStack::new();
         commit_stepper_value(&mut state, &mut undo, &item, 6.0, true, true);
         assert_eq!(state.get("n"), Some(&serde_json::json!(6)));
+    }
+}
+
+#[cfg(test)]
+mod row_op_tests {
+    /// 同一帧里先删一行、再处理一个指向删除前行号的「上移」时,不能拿旧下标 swap.
+    ///
+    /// 两行列表:删除第 1 行 + 上移第 2 行(旧下标 1).删除后只剩 1 行,
+    /// 旧守卫只查 `j < len`(`0 < 1` 通过),`swap(1, 0)` 越界 panic 掉 UI 线程.
+    #[test]
+    fn a_move_pointing_past_the_end_after_removal_is_skipped() {
+        let mut rows = vec![String::from("first"), String::from("second")];
+        super::apply_row_removal_and_move(&mut rows, Some(0), Some((1, -1)));
+        assert_eq!(rows, vec![String::from("second")]);
     }
 }
