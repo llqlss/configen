@@ -1760,6 +1760,17 @@ pub fn is_at_default(state: &AppState, item: &ConfigItem) -> bool {
             .as_deref()
             == item.default.as_str();
     }
+    if item.r#type == ConfigType::MultiEnum
+        && let (Some(Value::Array(stored)), Some(default)) =
+            (state.get(&item.key), item.default.as_array())
+    {
+        // 顺序对用户不存在:勾选状态只看集合,落盘顺序恒按 `options` 排
+        // (见 `render_multi_enum`),而 `default` 可以任意写序 —— 逐位比会把
+        // 「点回同一组」判成改过.(`key_value` 相反,见它自己的顺序敏感测试.)
+        return stored.len() == default.len()
+            && stored.iter().all(|v| default.contains(v))
+            && default.iter().all(|v| stored.contains(v));
+    }
     state
         .get(&item.key)
         .is_some_and(|v| crate::state::unchanged(v, &item.default))

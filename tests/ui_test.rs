@@ -4349,6 +4349,37 @@ fn is_at_default_is_order_sensitive_for_key_value_objects() {
     );
 }
 
+/// 多选枚举按**集合**判默认:选回同一组选项就算没改.
+///
+/// 用户点选后落盘顺序恒按 `options` 排(见 `render_multi_enum`),而 schema 里的
+/// `default` 可以任意写序 —— 逐位比较会在用户把选项点回原样后仍标着 `*`,
+/// 「只看非默认值」也永远挂着这个字段.与 `key_value` 正好相反:那个的顺序
+/// 是用户能看见、也会落盘的,这里的顺序对用户不存在.
+#[test]
+fn is_at_default_treats_multi_enum_order_as_a_set() {
+    use configen::ui::is_at_default;
+    let item = ConfigItem::new(
+        "features",
+        "启用功能",
+        ConfigType::MultiEnum,
+        json!(["editor", "preview"]),
+    )
+    .with_options(vec!["preview".into(), "editor".into(), "search".into()]);
+    let mut state = make_minimal_state(item.clone());
+
+    // 用户动过再点回来:提交顺序是 options 序,与 default 的写序不同.
+    state.set("features", json!(["search"]));
+    state.set("features", json!(["preview", "editor"]));
+    assert!(
+        is_at_default(&state, &item),
+        "集合相同就是默认态,不该还标着已修改"
+    );
+
+    // 对照组:真的少选一项还得认出来.
+    state.set("features", json!(["preview"]));
+    assert!(!is_at_default(&state, &item), "少选一项必须判为已修改");
+}
+
 /// 同一个数的整数 / 浮点两种写法不能算「已修改」.
 ///
 /// schema 作者把 `number` 的 default 写成整数(`"default": 1`)很常见,而数字控件
