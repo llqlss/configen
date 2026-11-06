@@ -50,9 +50,12 @@ impl ConfigApp {
     /// 没在这里特殊处理 —— 「写盘就触发 save action」是一致语义,为关窗开例外反而
     /// 更难解释.
     pub fn handle_close_request(&mut self) -> bool {
-        // form 模式:关窗 = 取消.不弹「未保存」确认 —— 用户已经明确放弃这次填写.
+        // form 模式:提交前关窗 = 取消填写,不弹「未保存」确认 —— 用户已经明确放弃.
+        // 提交后窗口还开着,是在等 `trigger = "save"` 的后台 action 跑完
+        // (`form_ready_to_close`);此刻放行会让进程立刻退出、后台线程被截断,
+        // 而退出码仍是 0 —— 调用方脚本会误判成功.先取消这次关闭,交给自动关窗收尾.
         if self.form_mode {
-            return false;
+            return self.form_submitted && !self.form_ready_to_close();
         }
         if self.close_confirmed {
             return false;

@@ -280,3 +280,49 @@ fn reset_all_asks_first() {
     assert_eq!(s.state.get("k"), Some(&json!(false)), "确认后才清成默认值");
     assert_eq!(s.undo_stack.undo_len(), 0, "撤销栈一并清空");
 }
+
+// ============================================================================
+// form 模式:提交后要等 save action 跑完才能关窗
+// ============================================================================
+
+/// form 提交后,后台 save action 还在飞时关窗必须被拦下.
+///
+/// 提交后窗口还开着,是 `form_ready_to_close` 在等 `post_save_in_flight` 归零;
+/// 而 `handle_close_request` 的 form 分支此前无条件放行 —— 点红叉 / Cmd+W 会让
+/// 进程立刻退出,后台 action 被截断,退出码却还是 0,调用方脚本误判成功.
+#[test]
+fn form_close_waits_for_save_actions_after_submit() {
+    let dir = tempdir().unwrap();
+    let mut app = app_with(dir.path(), AUTO_SCHEMA);
+    app.form_mode = true;
+    app.form_submitted = true;
+    app.sessions
+        .values_mut()
+        .next()
+        .unwrap()
+        .post_save_in_flight = 1;
+
+    assert!(
+        app.handle_close_request(),
+        "save action 还没跑完,关窗会截断后台线程"
+    );
+
+    app.sessions
+        .values_mut()
+        .next()
+        .unwrap()
+        .post_save_in_flight = 0;
+    assert!(!app.handle_close_request(), "action 都跑完了就该放行");
+}
+
+/// 提交前,关窗就是取消 —— 不能拦.
+#[test]
+fn form_close_before_submit_cancels_the_form() {
+    let dir = tempdir().unwrap();
+    let mut app = app_with(dir.path(), AUTO_SCHEMA);
+    app.form_mode = true;
+    assert!(
+        !app.handle_close_request(),
+        "提交前的关闭 = 取消填写,应放行"
+    );
+}
