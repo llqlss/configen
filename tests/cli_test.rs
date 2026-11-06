@@ -4205,3 +4205,23 @@ path = "/nonexistent/other.json"
         "两种语言下的结论条数不一样 —— 有检查只在一种语言里成立\nzh:{zh:#?}\nen:{en:#?}"
     );
 }
+
+/// orphan 顶层项(写了 group 但没进 group.items)也要参与路径冲突检测.
+///
+/// 它会被 parse 收进合并校验(见 `orphan_path_conflict_with_group_item_fails_whole_schema_load`),
+/// 但 lint 的收集多了一个 `group.is_none()` 过滤 —— 于是 `validate` 说 OK、退出码 0,
+/// 同一份文件在 GUI / `keys` 里却整份回退内置默认:CI 绿灯,用户看不到自己的字段.
+#[test]
+fn orphan_item_is_included_in_path_conflict_lint() {
+    let r = lint(
+        r#"{"configs":[{"key":"server","label":"S","type":"string","default":"","group":"g"}],
+            "groups":[{"key":"g","label":"G","items":[
+                {"key":"server.host","label":"H","type":"string","default":""}
+            ]}]}"#,
+    );
+    assert!(
+        r.errors.iter().any(|e| e.contains("配置路径冲突")),
+        "orphan 与 group 子路径的冲突必须报出来:{:?}",
+        r.errors
+    );
+}

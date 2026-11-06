@@ -1349,8 +1349,11 @@ pub fn lint_schema(raw: &str, path: &Path, lang: Lang) -> LintReport {
     //
     // 分两步,不能用 `all_items()`:那个方法会按 key 去重,于是顶层重复 key 检测不出来.
     //   1) 顶层 configs 原样传(不去重)—— 重复 key 靠这一步抓;
-    //   2) 有 groups 时再按「顶层 group==None 优先、按 key 去重」收集一遍 —— 捕捉
-    //      group.items 与顶层之间的路径冲突.
+    //   2) 有 groups 时再按「顶层 configs + group.items、按 key 去重」收集一遍 ——
+    //      捕捉 group.items 与顶层之间的路径冲突.顶层**不能过滤 `group.is_none()`**:
+    //      写了 group 但没进 group.items 的 orphan 同样会参与 parse 的合并校验,
+    //      漏掉它 lint 就会说 OK,而运行时整份 schema 被丢弃、回退内置默认.
+    //      判定只看 key,收集顺序不影响结论.
     if let Err(e) = validate_config_paths(&schema.configs) {
         report.errors.push(t_fmt(
             lang,
@@ -1361,7 +1364,7 @@ pub fn lint_schema(raw: &str, path: &Path, lang: Lang) -> LintReport {
     if let Some(groups) = &schema.groups {
         let mut seen: HashSet<&str> = HashSet::new();
         let mut all: Vec<ConfigItem> = Vec::with_capacity(schema.configs.len());
-        for item in schema.configs.iter().filter(|i| i.group.is_none()) {
+        for item in &schema.configs {
             if seen.insert(item.key.as_str()) {
                 all.push(item.clone());
             }
