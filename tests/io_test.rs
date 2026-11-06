@@ -349,6 +349,28 @@ fn write_output_refuses_to_overwrite_unparseable_json() {
     );
 }
 
+/// 现有 JSON **读不出来**(非 UTF-8 / 无读权限)时也必须拒绝覆盖.
+///
+/// `read_to_string` 的 `.ok()?` 会把 EACCES / InvalidData 一起吞成「没问题」,
+/// 而 JSON 写盘是全量重建 —— 一编辑就把看不见的那份内容整个销毁,
+/// 界面还报「保存成功」.与上一条「读不懂」同等对待.
+#[test]
+fn write_output_refuses_to_overwrite_unreadable_json() {
+    let dir = tempdir().unwrap();
+    let p = dir.path().join("binary.json");
+    let raw = vec![0xff, 0xfe, 0x00, 0x41];
+    fs::write(&p, &raw).unwrap();
+
+    let schema = parse_schema(
+        r#"{"configs":[{"key":"alpha","label":"A","type":"string","default":"default"}]}"#,
+    );
+    let state = AppState::from_schema(&schema);
+    let result = write_output(&p, &schema, &state, true, OutputFormat::Json);
+
+    assert!(result.is_err(), "读不出来的现有文件不该被覆盖");
+    assert_eq!(fs::read(&p).unwrap(), raw, "原文件必须原样保留");
+}
+
 /// 空文件(或只有空白)没有内容可丢,照常写入.
 #[test]
 fn write_output_overwrites_empty_json_file() {

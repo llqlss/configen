@@ -108,7 +108,14 @@ fn write_output_json(
 /// 顶层不是 object 也算读不懂:启动期 `read_output_json` 会拒绝它,写盘这边
 /// 若放行,同样是一次静默覆盖.
 fn existing_json_problem(path: &Path) -> Option<String> {
-    let raw = fs::read_to_string(path).ok()?;
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        // 不存在 = 新建文件,照常写.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        // 读不出来(权限 / 非 UTF-8)和"读不懂"同等对待:写盘是全量重建,
+        // 放行就等于把看不见的那份内容整个销毁,界面还会报"保存成功".
+        Err(e) => return Some(format!("现有文件无法读取:{e}")),
+    };
     let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
     if raw.trim().is_empty() {
         return None;
