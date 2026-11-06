@@ -305,9 +305,12 @@ impl ConfigApp {
             }
         }
         for (id, path) in to_reload {
-            self.process_watcher_event(&WatcherEvent::OutputChanged(path.clone()));
-            // 把 mtime 记录到对应 session 的 output_mtime 字段里(防止下次兜底把同一个事件再塞一次).
-            if let Some(s) = self.sessions.get_mut(&id) {
+            // 只有真的处理成功才记账:读失败时 `process_watcher_event` 返回 false,
+            // 这时把 mtime 记成"已处理"会让这次外部变更永久不再被比较 ——
+            // UI 停在旧值、没有 toast、也没有「从磁盘重载」入口.兜底的意义是重试.
+            if self.process_watcher_event(&WatcherEvent::OutputChanged(path.clone()))
+                && let Some(s) = self.sessions.get_mut(&id)
+            {
                 s.output_mtime = crate::io::read_mtime(&path);
             }
         }
