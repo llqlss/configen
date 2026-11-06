@@ -411,3 +411,29 @@ fn failed_sync_write_also_throttles_the_next_retry() {
         "失败后仍在 debounce 窗口内,却立刻重试了写盘"
     );
 }
+
+/// Esc 关掉「检查 schema」窗口 —— 键盘梯子上唯一漏掉的顶层临时窗口.
+///
+/// 帮助 / 预览 / 检查配置文件都能 Esc 关,唯独它只能点标题栏的 ×;
+/// egui 0.37 的 Window 不消费 Esc,所以必须进这条梯子.
+#[test]
+fn esc_closes_the_lint_window() {
+    use configen::app::keyboard::handle_keyboard_input;
+    use configen::app::test_frame::RunUiHeadless;
+
+    let mut app = ConfigApp::new_for_test();
+    app.show_lint_window = true;
+    let mut input = egui::RawInput::default();
+    input.events.push(egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::default(),
+    });
+    let ctx = egui::Context::default();
+    let _ = ctx.run_ui_headless(input, |ui| {
+        handle_keyboard_input(&mut app, ui.ctx());
+    });
+    assert!(!app.show_lint_window, "Esc 应关掉检查 schema 窗口");
+}
