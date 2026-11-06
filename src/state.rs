@@ -44,7 +44,10 @@ pub(crate) fn unchanged(a: &Value, b: &Value) -> bool {
 ///
 /// 整数超出 f64 精确范围(> 2^53)时不比:那时 `as_f64` 会先四舍五入,
 /// 把 9007199254740993 和 9007199254740992.0 判成同一个数。
-fn number_eq(x: &serde_json::Number, y: &serde_json::Number) -> bool {
+///
+/// `show_when` / action `when` 的 `equals` 也用它 —— 同一个"什么算同一个数"的
+/// 口径不该有两份(见 `schema::show_when::json_eq`)。
+pub(crate) fn number_eq(x: &serde_json::Number, y: &serde_json::Number) -> bool {
     if x == y {
         return true;
     }

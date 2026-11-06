@@ -3064,6 +3064,38 @@ fn evaluate_show_when_single_truthy_and_falsy() {
     assert!(!evaluate_show_when(Some(&spec), &state_missing));
 }
 
+/// `equals: 1` 与 state 里的 `1.0` 是同一个数 —— 数字控件写回的就是浮点.
+///
+/// `serde_json` 把整数和浮点放在 `Number` 的不同分支,直接 `Value::eq` 会判不等.
+/// 于是 `show_when` 依赖某个数字字段的配置会在用户碰一下数字控件之后整块消失:
+/// 值明明没变,只是换成了 `1.0` 的写法.
+#[test]
+fn evaluate_show_when_compares_numbers_by_value_not_spelling() {
+    use configen::schema::{ShowWhenClause, ShowWhenSpec, evaluate_show_when};
+    let spec = ShowWhenSpec::Single(ShowWhenClause {
+        key: "mode".into(),
+        equals: serde_json::json!(1),
+    });
+    // 控件写回的是浮点.
+    let float_state = make_test_state(&[("mode", serde_json::json!(1.0))]);
+    assert!(
+        evaluate_show_when(Some(&spec), &float_state),
+        "1 和 1.0 是同一个数,依赖它的字段不该消失"
+    );
+
+    // 反向也一样:作者写 `equals: 1.0`,state 里是默认值的整数写法.
+    let float_spec = ShowWhenSpec::Single(ShowWhenClause {
+        key: "mode".into(),
+        equals: serde_json::json!(1.0),
+    });
+    let int_state = make_test_state(&[("mode", serde_json::json!(1))]);
+    assert!(evaluate_show_when(Some(&float_spec), &int_state));
+
+    // 对照组:真的不是同一个数时仍判 false.
+    let other = make_test_state(&[("mode", serde_json::json!(2.0))]);
+    assert!(!evaluate_show_when(Some(&spec), &other));
+}
+
 #[test]
 fn evaluate_show_when_all_and_any_compounds() {
     use configen::schema::{ShowWhenClause, ShowWhenCompound, ShowWhenSpec, evaluate_show_when};

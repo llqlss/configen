@@ -29,11 +29,36 @@ pub enum ShowWhenCompound {
 
 /// 单条 `show_when` 子条件:`state[key]` 强类型等于 `equals` 时成立.
 /// `equals` 支持任何 JSON 值(bool / number / string / null / array / object).
-/// 比较时严格 JSON 值匹配(`serde_json::Value::eq`),不支持模糊匹配.
+/// 数字按**数值**比(`1` 与 `1.0` 相等,见 [`json_eq`]);其余严格 JSON 值匹配,
+/// 不支持模糊匹配.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ShowWhenClause {
     pub key: String,
     pub equals: serde_json::Value,
+}
+
+/// 与 `equals` 的相等判断.
+///
+/// 除了数字,语义与 `serde_json::Value::eq` 完全一致(对象比较不看键序、数组看元素顺序).
+/// 数字这一格必须单独处理:`serde_json` 把整数与浮点放在 `Number` 的不同分支,
+/// `1 != 1.0`,而数字控件写回 state 的一律是浮点(`ui::commit_number_value`)。
+/// 不单独比较的话,`show_when` 依赖某个数字字段的配置会在用户碰一下数字控件之后
+/// 整块消失 —— 值明明没变,只是换了写法.
+fn json_eq(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => crate::state::number_eq(x, y),
+        // `Map::get` 按 key 取,比较不看插入顺序 —— 与 `Value::eq` 一致.
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(k, v)| y.get(k).is_some_and(|w| json_eq(v, w)))
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y.iter()).all(|(v, w)| json_eq(v, w))
+        }
+        _ => a == b,
+    }
 }
 
 /// 把 [`ShowWhenSpec`] 在 `state` 上 evaluate;返回 true → 字段应该渲染.
@@ -51,7 +76,7 @@ pub fn evaluate_show_when(spec: Option<&ShowWhenSpec>, state: &crate::state::App
     let clause_match = |c: &ShowWhenClause| -> bool {
         state
             .get(&c.key)
-            .map(|v| v == &c.equals)
+            .map(|v| json_eq(v, &c.equals))
             .unwrap_or_else(|| {
                 // 不存在的 key 视为 Null;只有 equals 严格是 null 时才匹配.
                 c.equals.is_null()
