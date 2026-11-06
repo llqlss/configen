@@ -1462,13 +1462,14 @@ fn render_slider_widget<Num: egui::emath::Numeric>(
 }
 
 /// 渲染 `number_widget = stepper` 的三段 `[-] 数字 [+]` 控件.
-/// `step` 缺省时退化为 1.0;`min` / `max` 都缺省时不限制.
+/// `step` 由调用方给出:`number` 用 schema 的原始步长,`integer` 先用整数化
+/// 的步长(见 `render_integer` 的调用点).
 fn render_stepper_widget(
     ui: &mut Ui,
     value: &mut f64,
     item: &ConfigItem,
+    step: f64,
 ) -> (egui::Response, bool) {
-    let step = item.range_step().unwrap_or(1.0);
     let min = item.range_min();
     let max = item.range_max();
     let clamp = |v: f64| {
@@ -1972,7 +1973,8 @@ fn render_number(
             attach_widget_relations(&resp, label_id);
         }
         NumberWidget::Stepper => {
-            let (resp, changed) = render_stepper_widget(ui, &mut f, item);
+            let (resp, changed) =
+                render_stepper_widget(ui, &mut f, item, item.range_step().unwrap_or(1.0));
             commit_stepper_value(state, undo_stack, item, f, false, changed);
             attach_widget_relations(&resp, label_id);
         }
@@ -2025,7 +2027,10 @@ fn render_integer(
         }
         NumberWidget::Stepper => {
             let mut f = i as f64;
-            let (resp, changed) = render_stepper_widget(ui, &mut f, item);
+            // 整数字段的步长必须整数化:校验只要求 `step > 0`,而 `value + 0.5`
+            // 再被 `as i64` 截断会回到原值 —— 按钮点了没反应,标签却写着 `+0.50`.
+            let step = item.range_step().map(|s| s.round().max(1.0)).unwrap_or(1.0);
+            let (resp, changed) = render_stepper_widget(ui, &mut f, item, step);
             let new_i = f as i64;
             commit_stepper_value(state, undo_stack, item, f, true, changed);
             attach_widget_relations(&resp, label_id);

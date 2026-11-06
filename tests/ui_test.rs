@@ -2608,6 +2608,53 @@ fn clicking_a_multi_enum_chip_adds_it() {
     );
 }
 
+/// 整数字段配小数 `step` 时,stepper 的 +/− 仍必须真的移动.
+///
+/// 校验只要求 `step > 0`,所以 `"type": "integer", "step": 0.5` 是合法 schema.
+/// 控件把 `value + 0.5` 算出来,`commit_stepper_value` 再 `as i64` 截断回原值 ——
+/// 点一下毫无反应,而按钮上还写着 `+0.50`.
+#[test]
+fn integer_stepper_with_fractional_step_still_moves_by_one() {
+    let item = ConfigItem::new("count", "数量", ConfigType::Integer, json!(5))
+        .with_step(0.5)
+        .with_number_widget("stepper");
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+
+    let first = ctx.run_ui_headless(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        },
+        |ui| configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh),
+    );
+    // `+` 是按钮文字的子串:修复前是 `+0.50`,修复后是 `+`,两种写法都能定位.
+    let plus = text_rect(&first, "+").expect("步进按钮 + 必须画出来");
+    let at = plus.center();
+    let click = |pressed: bool| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let _ = ctx.run_ui_headless(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![egui::Event::PointerMoved(at), click(true), click(false)],
+            ..Default::default()
+        },
+        |ui| configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh),
+    );
+
+    assert_eq!(
+        state.get("count"),
+        Some(&json!(6)),
+        "整数字段按一次 + 必须前进一格 —— 小数步长不能把点击吃掉"
+    );
+}
+
 // =============================================================================
 // type: "string_list" 字符串列表
 // =============================================================================

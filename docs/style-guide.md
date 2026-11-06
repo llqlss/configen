@@ -2122,6 +2122,8 @@ state 中各 item 的值与 group 是否显示无关,output 仍写入全部 item
 - `slider` **要求** `min` + `max` 都设置;否则静默回退到 `drag` 并保留 range 信息.
 - `slider` 整数类型默认 `step_by(1.0)`;float 类型走用户指定的 `step` 或默认连续.
 - `stepper` 的 `+` / `-` 按钮按 `step` 调整;缺省 `step` → 1.0.
+- `integer` 字段的 stepper 会把小数 `step` 圆整到 ≥1(`step = 0.5` 按 1 走) ——
+  否则 `value + step` 会被整数截断回原值,按钮看起来点了没反应.
 - `stepper` 按钮在 min/max 范围内自动 clamp,不会越界.
 - 任意 widget 切换都不影响 output 文件的值;只影响 UI.
 
