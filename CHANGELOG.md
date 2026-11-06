@@ -7,6 +7,8 @@
 
 ### Added
 
+- **action 的「跳过」诊断带上 `when` 引用的环境变量名** —— 一条按钮不跑,此前 info 日志只有 origin 和命令串,变量名要自己翻 schema。现在跳过日志(顺序/并行两条路)会列出变量名(递归 `all`/`any`/`not`,去重);`ResolvedCommand` 增加 `when` 字段只为诊断。
+
 - **`validate` 现在逐条报出「action 命令是空串」与「命令含 NUL」** —— 空命令启动侧本就静默丢(此前只报条数不带位置,归到 `lint.actions.dropped` 一类),NUL 命令更糟:要拖到 spawn 才化作一条与真因无关的「启动 …失败」。现在 DSL `actions` / 按钮 `actions` / `post_save` 三类来源都逐条报 **error** 带位置;命令串没有加长度上限 —— 阈值没有语义锚点,只会在某天误杀合法长命令。docs/actions.md §9 与 CHANGELOG 同步。
 
 - **`validate` 能点出「条目 path 指向一份 manifest(也许是它自己)」这种混用** —— 此前这种结构完全合法的写法会静默 OK,启动后那一项却只会拿到空 schema + 警告。现在 `lint_manifest` 对被指文件做一次嗅探(顶层出现非空 `schemas`),报 `lint.manifest.path_is_manifest` 警告;文档 §7 同步。
