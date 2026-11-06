@@ -1713,7 +1713,7 @@ mod serial_worker_tests {
 #[cfg(test)]
 mod when_env_keys_tests {
     use super::*;
-    use crate::schema::action::{EnvEquals, ActionWhen};
+    use crate::schema::action::{ActionWhen, EnvEquals};
 
     fn when(raw: ActionWhen) -> Option<ActionWhen> {
         Some(raw)

@@ -1337,7 +1337,10 @@ fn lint_flags_empty_and_nul_action_commands() {
         empty.errors
     );
     assert!(
-        empty.errors.iter().any(|e| e.contains("post_save 第 1 条命令")),
+        empty
+            .errors
+            .iter()
+            .any(|e| e.contains("post_save 第 1 条命令")),
         "post_save 空命令没报:{:?}",
         empty.errors
     );

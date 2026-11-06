@@ -782,66 +782,69 @@ mod tests {
         );
     }
 
-/// 折叠状态在两个 tab 之间不许串台 —— 结构依据是 form 区最外层
-/// `push_id(form_scope_salt)` 给 CollapsingHeader 的盐分了 session;R-33 问
-/// 「多 session 丢失/串台」,这条钉住的是串台那一半.
-#[test]
-fn collapse_state_does_not_leak_across_sessions() {
-    let ctx = egui::Context::default();
-    let mut app = ConfigApp::new_for_test();
-    for id in [LEGACY_SCHEMA_ID, "other"] {
-        let schema = schema_with_collapsible_group();
-        let state = AppState::from_schema(&schema);
-        app.sessions.insert(
-            id.to_string(),
-            SchemaSession::new_with_state(schema, SchemaSource::Builtin, None, state),
+    /// 折叠状态在两个 tab 之间不许串台 —— 结构依据是 form 区最外层
+    /// `push_id(form_scope_salt)` 给 CollapsingHeader 的盐分了 session;R-33 问
+    /// 「多 session 丢失/串台」,这条钉住的是串台那一半.
+    #[test]
+    fn collapse_state_does_not_leak_across_sessions() {
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        for id in [LEGACY_SCHEMA_ID, "other"] {
+            let schema = schema_with_collapsible_group();
+            let state = AppState::from_schema(&schema);
+            app.sessions.insert(
+                id.to_string(),
+                SchemaSession::new_with_state(schema, SchemaSource::Builtin, None, state),
+            );
+        }
+        app.open_tabs.insert("other".to_string());
+        app.active = Some(LEGACY_SCHEMA_ID.to_string());
+        app.apply_theme(&ctx);
+
+        // A 侧:菜单「全部展开」一 帧.
+        app.force_groups_open = Some(true);
+        let texts_a = render_and_collect(&mut app, &ctx);
+        assert!(shows(&texts_a, "组内甲"), "A 里应展开:{texts_a:?}");
+
+        // 切到 B:同 key 同 label,但不许被 A 的展开状态带着走.
+        app.active = Some("other".to_string());
+        let texts_b = render_and_collect(&mut app, &ctx);
+        assert!(
+            !shows(&texts_b, "组内甲"),
+            "B 的同 key 分组被 A 的展开状态串台:{texts_b:?}"
+        );
+
+        // 切回 A:展开状态仍在,没有被 B 的默认值拽回去.
+        app.active = Some(LEGACY_SCHEMA_ID.to_string());
+        let texts_a2 = render_and_collect(&mut app, &ctx);
+        assert!(
+            shows(&texts_a2, "组内甲"),
+            "A 的展开状态应保留:{texts_a2:?}"
         );
     }
-    app.open_tabs.insert("other".to_string());
-    app.active = Some(LEGACY_SCHEMA_ID.to_string());
-    app.apply_theme(&ctx);
 
-    // A 侧:菜单「全部展开」一 帧.
-    app.force_groups_open = Some(true);
-    let texts_a = render_and_collect(&mut app, &ctx);
-    assert!(shows(&texts_a, "组内甲"), "A 里应展开:{texts_a:?}");
+    /// reload(s.schema 整体换代)不许把折叠/展开状态弄丢 —— 状态住在以 session
+    /// scope 分盐的 egui memory 里,与 schema 对象无关;这条把「reload 后展开被清掉」
+    /// 那半疑问从外部可观察层面灰掉.
+    #[test]
+    fn fold_state_survives_schema_swap_in_place() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_schema(schema_with_collapsible_group());
+        app.apply_theme(&ctx);
 
-    // 切到 B:同 key 同 label,但不许被 A 的展开状态带着走.
-    app.active = Some("other".to_string());
-    let texts_b = render_and_collect(&mut app, &ctx);
-    assert!(
-        !shows(&texts_b, "组内甲"),
-        "B 的同 key 分组被 A 的展开状态串台:{texts_b:?}"
-    );
+        app.force_groups_open = Some(true);
+        assert!(shows(&render_and_collect(&mut app, &ctx), "组内甲"));
 
-    // 切回 A:展开状态仍在,没有被 B 的默认值拽回去.
-    app.active = Some(LEGACY_SCHEMA_ID.to_string());
-    let texts_a2 = render_and_collect(&mut app, &ctx);
-    assert!(shows(&texts_a2, "组内甲"), "A 的展开状态应保留:{texts_a2:?}");
-}
-
-/// reload(s.schema 整体换代)不许把折叠/展开状态弄丢 —— 状态住在以 session
-/// scope 分盐的 egui memory 里,与 schema 对象无关;这条把「reload 后展开被清掉」
-/// 那半疑问从外部可观察层面灰掉.
-#[test]
-fn fold_state_survives_schema_swap_in_place() {
-    let ctx = egui::Context::default();
-    let mut app = app_with_schema(schema_with_collapsible_group());
-    app.apply_theme(&ctx);
-
-    app.force_groups_open = Some(true);
-    assert!(shows(&render_and_collect(&mut app, &ctx), "组内甲"));
-
-    // 与 schema_reload.rs 的就地换代同形:换一个**新解析的** schema 对象,
-    // session 本体不动.
-    if let Some(s) = app.sessions.get_mut(LEGACY_SCHEMA_ID) {
-        s.schema = schema_with_collapsible_group();
+        // 与 schema_reload.rs 的就地换代同形:换一个**新解析的** schema 对象,
+        // session 本体不动.
+        if let Some(s) = app.sessions.get_mut(LEGACY_SCHEMA_ID) {
+            s.schema = schema_with_collapsible_group();
+        }
+        assert!(
+            shows(&render_and_collect(&mut app, &ctx), "组内甲"),
+            "换代后展开状态丢失"
+        );
     }
-    assert!(
-        shows(&render_and_collect(&mut app, &ctx), "组内甲"),
-        "换代后展开状态丢失"
-    );
-}
 
     /// **回归主线**:View 菜单的「全部展开 / 折叠」必须真的开合所有当前渲染的分组,
     /// 而且只生效**一帧** —— 命令残留会把用户下一帧手动折叠的分组又弹开.
