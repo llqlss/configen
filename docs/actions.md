@@ -262,6 +262,10 @@ schema 里的其他 action):
 `timeout_ms` / `retry` 的越界值静默回退默认;`parallel = true` 与 `serial` 命令同时出现时
 `parallel` 被强制回 `false`(以 `serial` 为准,保证"同一命令同一时刻只有一个实例").
 
+`configen validate` 在这两类行为之上多报两条 **error**(带位置):`command` 是空串、
+`command` 含 `NUL(\0)` —— 前者启动后静默消失,后者要等到 spawn 才化作一条与真因无关的
+「启动 …失败」。命令串没有长度上限:限值没有语义锚点,交由 shell 自己判断.
+
 注意区分两类错误:上面这些是**宽容回退**(丢一条 / 回默认值);而**枚举字面量写错**(`trigger`
 的非枚举值、`backoff` 的非枚举值)是**硬错误** —— 整份 schema 解析失败,应用回退到内置默认
 schema 并在启动时弹 Parse 告警.

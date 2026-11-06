@@ -314,6 +314,7 @@
 "lint.manifest.duplicate_id" = "Two entries in schemas share id = {id} — at startup the later one is renamed (the id keys the session, it cannot repeat)"
 "lint.manifest.duplicate_path" = "Entry {id} points at the same schema file as an earlier entry: {path} — two sessions would write the same output and the last save wins"
 "lint.manifest.path_missing" = "schemas[{id}].path does not point at a file: {path} — that entry falls back to the built-in example schema"
+"lint.manifest.path_is_manifest" = "schemas[{id}].path points at a manifest file (possibly this very manifest): {path} — that entry would start as an empty schema; point it at a real schema file"
 
 # ── deprecated ui keys ──
 # The fields stay (removing them would make old schemas trip the unknown-key error),
@@ -345,6 +346,10 @@
 "lint.item.clamped_default" = "default {default} is out of range and is clamped to {corrected} at runtime"
 "lint.item.dropped_actions" = "{n} action(s) were dropped (empty label / empty command)"
 "lint.item.action_timeout" = "the action's timeout_ms is out of range (valid 1..={max}) and is reset to the default {default}ms — {list}"
+"lint.action.command_empty" = "the command in {where} is an empty string — startup silently drops it, and the whole action may disappear with it"
+"lint.action.command_nul" = "the command in {where} contains NUL (\\0) — it survives until spawn and surfaces as 「启动 …失败」, unrelated to the real cause; rewrite it without \\0"
+"lint.action.item_nth" = "actions[{n}]"
+"lint.action.command_nth" = "command {n} in {where}"
 "lint.post_save.all_invalid" = "post_save is enabled but all {n} commands are invalid (empty command), so the whole block is ignored"
 "lint.post_save.dropped" = "post_save has {n} command(s) dropped (empty command)"
 "lint.post_save.timeout_range" = "post_save.timeout_ms = {v} is out of range, the default {default} is used at runtime"

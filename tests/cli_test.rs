@@ -1312,6 +1312,68 @@ fn lint_stays_silent_on_a_plain_valid_schema() {
     );
 }
 
+/// 空串命令启动侧会被静默丢,含 NUL 的命令要到 spawn 才炸成「启动 …失败」——
+/// 两者都必须在 lint 层报出来(带位置),不能靠运行时的间接证据.
+#[test]
+fn lint_flags_empty_and_nul_action_commands() {
+    // 空串:DSL 一条、item action 一条、post_save 一条.
+    let empty = lint(
+        r#"{"configs":[{"key":"a","label":"A","type":"boolean","default":true,
+            "actions":[{"label":"跑","commands":[{"command":""}]}]}],
+            "actions":{"go":{"commands":[
+                {"command":""},
+                {"command":"sp\u0000m","shell":false}]}},
+            "post_save":{"enabled":true,"commands":[{"command":"  "}]},
+            "output":{"path":"out.json"}}"#,
+    );
+    assert!(
+        empty.errors.iter().any(|e| e.contains("actions[\"go\"]")),
+        "DSL 空命令没报:{:?}",
+        empty.errors
+    );
+    assert!(
+        empty.errors.iter().any(|e| e.contains("actions[1]")),
+        "item action 序号没报:{:?}",
+        empty.errors
+    );
+    assert!(
+        empty
+            .errors
+            .iter()
+            .any(|e| e.contains("post_save 第 1 条命令")),
+        "post_save 空命令没报:{:?}",
+        empty.errors
+    );
+    // NUL 与 \u0000:同样的两条报 error.
+    let nul = lint(
+        r#"{"configs":[],"actions":{"go":{"commands":[
+            {"command":"sp\u0000m","shell":false}]}},
+            "output":{"path":"out.json"}}"#,
+    );
+    assert!(
+        nul.errors.iter().any(|w| w.contains("NUL")),
+        "NUL 命令没报:{:?}",
+        nul.errors
+    );
+}
+
+/// 正常命令(哪怕带空格/特殊 Unicode)不受误伤;ERROR 的退出码契约由 e2e 层钉.
+#[test]
+fn lint_silent_on_normal_action_commands() {
+    let clean = lint(
+        r#"{"configs":[{"key":"a","label":"A","type":"boolean","default":true,
+            "actions":[{"label":"跑","commands":[{"command":"亿美元","shell":false}]},
+            {"label":"空参","commands":[{"command":"tool","args":["--title","","中文"],"shell":false}]}]}],
+            "output":{"path":"out.json"}}"#,
+    );
+    assert!(clean.errors.is_empty(), "{:?}", clean.errors);
+    assert!(
+        !clean.warnings.iter().any(|w| w.contains("command")),
+        "正常命令被误报警告:{:?}",
+        clean.warnings
+    );
+}
+
 #[test]
 fn broken_json_is_an_error() {
     let r = lint("{ not json");
@@ -3887,6 +3949,65 @@ fn manifest_ui_language_warns_when_unknown() {
     assert!(
         r.warnings.iter().any(|w| w.contains("language")),
         "写了认不出的语言却没报:{:?}",
+        r.warnings
+    );
+}
+
+/// 条目 path 指向一份 manifest(包括指回自己):结构完全合法、`lint` 会判 OK,
+/// 但启动后那一项拿到的是「空 schema + 警告」—— validate 必须把它点出来.
+/// 2026-11-06 探针:`validate self.json` 对自引用 manifest 返回 0,静默过这一关.
+#[test]
+fn manifest_entry_path_pointing_at_manifest_warns() {
+    let dir = tempdir().unwrap();
+    let cases = [
+        (
+            "inner.json",
+            r#"{"version":1,"schemas":[{"id":"z","name":"Z","path":"w.json"}]}"#,
+        ),
+        (
+            "inner.toml",
+            "version = 1\n[[schemas]]\nid = \"z\"\nname = \"Z\"\npath = \"w.json\"\n",
+        ),
+    ];
+    for (name, inner_raw) in cases {
+        let inner = dir.path().join(name);
+        std::fs::write(&inner, inner_raw).unwrap();
+        let raw = format!(
+            r#"{{"version":1,"schemas":[{{"id":"a","name":"A","path":"{}"}}]}}"#,
+            inner.display()
+        );
+        let m = dir.path().join("m.json");
+        std::fs::write(&m, &raw).unwrap();
+        let r = configen::cli::lint_manifest(&raw, &m, Lang::Zh);
+        assert!(r.errors.is_empty(), "{name}: {:?}", r.errors);
+        assert!(
+            r.warnings.iter().any(|w| w.contains("manifest")),
+            "{name}: 条目指向 manifest 却没提示:{:?}",
+            r.warnings
+        );
+    }
+}
+
+/// 指真正的 schema 文件不该被那条 path_is_manifest 警告误伤.
+#[test]
+fn manifest_entry_path_pointing_at_real_schema_is_silent() {
+    let dir = tempdir().unwrap();
+    let inner = dir.path().join("s.json");
+    std::fs::write(
+        &inner,
+        r#"{"configs":[{"key":"a","label":"A","type":"boolean","default":true}]}"#,
+    )
+    .unwrap();
+    let raw = format!(
+        r#"{{"version":1,"schemas":[{{"id":"a","name":"A","path":"{}"}}]}}"#,
+        inner.display()
+    );
+    let m = dir.path().join("m.json");
+    std::fs::write(&m, &raw).unwrap();
+    let r = configen::cli::lint_manifest(&raw, &m, Lang::Zh);
+    assert!(
+        !r.warnings.iter().any(|w| w.contains("manifest 文件")),
+        "真 schema 被误报:{:?}",
         r.warnings
     );
 }

@@ -780,6 +780,36 @@ fn make_minimal_state(item: configen::schema::ConfigItem) -> configen::state::Ap
     })
 }
 
+/// H-05 兜底:超长 label / key / 默认值必须在无头渲染里安然不 panic ——
+/// egui 自己负责 wrap / truncate,渲染层不许超出这个承诺。断言只看 panic
+/// 与 state 可读,不评视觉;像素级验收走 `offscreen_render_test`.
+#[test]
+fn oversized_label_key_and_value_render_without_panic() {
+    let huge_label = "很长的中文标题片段".repeat(2000); // ~18k 字符
+    let huge_value = "abc-中-西-文".repeat(4000);
+    let schema = parse_schema(&format!(
+        r#"{{"configs":[{{"key":"{}","label":"{}","type":"string","default":"{}"}}]}}"#,
+        "k".repeat(20000),
+        huge_label.replace('"', "'"),
+        huge_value.replace('"', "'"),
+    ));
+    let item = schema.configs[0].clone();
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    ctx.set_fonts(egui::FontDefinitions::empty());
+    let _ = ctx.run_ui_headless(Default::default(), |ui| {
+        for _ in 0..2 {
+            configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh);
+        }
+    });
+    assert_eq!(
+        state.get(&item.key),
+        Some(&serde_json::json!(huge_value)),
+        "渲染不应动到 value"
+    );
+}
+
 #[test]
 fn render_item_without_actions_does_not_panic() {
     let item = make_enum_item_with_actions(vec![]);

@@ -5,8 +5,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- **action 的「跳过」诊断带上 `when` 引用的环境变量名** —— 一条按钮不跑,此前 info 日志只有 origin 和命令串,变量名要自己翻 schema。现在跳过日志(顺序/并行两条路)会列出变量名(递归 `all`/`any`/`not`,去重);`ResolvedCommand` 增加 `when` 字段只为诊断。
+
+- **`validate` 现在逐条报出「action 命令是空串」与「命令含 NUL」** —— 空命令启动侧本就静默丢(此前只报条数不带位置,归到 `lint.actions.dropped` 一类),NUL 命令更糟:要拖到 spawn 才化作一条与真因无关的「启动 …失败」。现在 DSL `actions` / 按钮 `actions` / `post_save` 三类来源都逐条报 **error** 带位置;命令串没有加长度上限 —— 阈值没有语义锚点,只会在某天误杀合法长命令。docs/actions.md §9 与 CHANGELOG 同步。
+
+- **`validate` 能点出「条目 path 指向一份 manifest(也许是它自己)」这种混用** —— 此前这种结构完全合法的写法会静默 OK,启动后那一项却只会拿到空 schema + 警告。现在 `lint_manifest` 对被指文件做一次嗅探(顶层出现非空 `schemas`),报 `lint.manifest.path_is_manifest` 警告;文档 §7 同步。
+
 ### Fixed
 
+- **`configen edit` / `--manifest` 指到一个「存在但读不了」的文件时照旧开 GUI,进程永不退出** —— 显式路径读失败(无权限 / 非 UTF-8)会被 `load_schema_for` 的错误回退接住并启默认 schema 窗口,脚本把窗口当终点就永远挂住(2026-11-06 无权限探针实测).现在显式路径在开窗前校验可读性,读不了就报「无法读取」+ 路径并 exit(2),与 `form` 模式同一条契约.
+- **style-guide §9 有两处与实现不符的描述** —— `spacing_scale` 写非法值的实际行为是「视为未配置 + `--validate` 逐个点名」,不是「静默回退 md」;`preset` 与 `spacing_scale` 的真实关系是「token 档位替换 preset 自带的 padding」(`card` + `lg` → `[12,12,12,12]`),不是「token 在 preset 上不生效」.代码语义与 ADR 0003 一致,只改文档.
 - **数字框里输入 `inf` / `1e999` 会把配置写成 `null`** —— `DragValue` 的文本解析接受非有限浮点数,写进 state 后 `serde_json` 会序列化成 `null`(界面上又显示回 0);stepper 的加减也可能溢出成 `inf`.现在非有限值一律不写回,保留原值.
 - **TOML schema 里的 `min = nan` / `step = inf` 此前能通过校验** —— JSON 写不出 NaN / Infinity,TOML 可以.运行时 egui 的 clamp 会算出非有限值,`serde_json` 再把它写成 `null`:用户拖一下数字字段,配置里就多出一个 `null`.现在 `min` / `max` / `step` 的非有限值按「非法值 → 丢弃该项」处理,`text_width = nan` 同样拒绝.
 - **首帧拿不到显示器尺寸时,`window.position` 的预设位置会静默失效** —— 启动期应用 `center` / `top-left` 这类预设需要显示器尺寸,而代码先把预设取走了再看尺寸是否可用;窗口尚未上屏、平台延迟上报的那一帧一旦命中,窗口就停在 OS 默认位置.现在尺寸不可用时预设保留到下一帧.

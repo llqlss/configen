@@ -675,7 +675,7 @@ configen 当前不暴露 `line_height` / `letter_spacing` 字段.egui 默认行�
 | `lg` | 12 |
 | `xl` | 16 |
 
-大小写不敏感,非法值静默 → `md`.**只放 schema 顶层**,字段 / 组层不暴露.
+大小写不敏感(trim 后比较).非法值**视为未配置**:未显式写 padding / margin 的项回到各自基线(有 `preset` 的用 preset 自带值,没有的是 `[0,0,0,0]`,**不是** md),`--validate` 会把写错的档位逐个点名.**只放 schema 顶层**,字段 / 组层不暴露.
 
 ### 9.2 优先级
 
@@ -709,13 +709,15 @@ padding / margin 显式值 > spacing_scale 推导值 > 0
 
 ### 9.4 与 9 种 preset 的关系
 
-preset 自带 padding(如 `card` → `(12,8,12,8)`),会先于 `spacing_scale` 应用,然后字段显式 padding 仍然覆盖.三层关系:
+preset 自带 padding(如 `card` → `(12,8,12,8)`),只是起点.未显式写 padding / margin 的项,工作区级 `spacing_scale` 会用**统一方形档位**整组替换 preset 自带的值.三层从低到高:
 
 ```
-preset 默认 padding → spacing_scale 推导 padding → 字段显式 padding
+preset 默认 padding(底层)< spacing_scale 推导(中层)< 字段显式 padding(顶层)
 ```
 
-如果你想让 `spacing_scale = "lg"` 在 preset `card` 上生效,只能显式写 padding(没有 token 优先级的复杂配置).
+- `preset = "card"` 且未写 padding:设 `spacing_scale = "lg"` 后 padding 变 `[12,12,12,12]`(card 自带的 `12/8` 比例被档位抹平);
+- 想保留 card 自身的比例,请显式写 `padding = [12,8,12,8]`(显式层压过 token);
+- 没写 preset 的项,`spacing_scale` 就是它们的 padding 来源(§9.2).
 
 ---
 

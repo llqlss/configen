@@ -61,6 +61,7 @@ fn resolved(shell: ShellCommand, timeout_ms: u64) -> ResolvedCommand {
         timeout: Duration::from_millis(timeout_ms),
         retry: RetryPolicy::default(),
         skipped: false,
+        when: None,
     }
 }
 

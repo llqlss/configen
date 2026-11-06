@@ -68,6 +68,59 @@ fn nonexistent_schema_path_exits_two() {
     assert!(stderr.contains("schema"), "{stderr}");
 }
 
+/// `edit` 对「存在但读不了」的显式路径必须在开窗前 exit(2).
+///
+/// 2026-11-06 实测:无权限文件被 `load_schema_for` 的读错误回退接住后**照常开窗**,
+/// 脚本把窗口当终点就永远挂住.若这条测试挂住(而不是 fail)说明窗口又开了 —— 回归.
+#[cfg(unix)]
+#[test]
+fn unreadable_schema_path_exits_two() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("s.json");
+    std::fs::write(&path, r#"{"configs":[]}"#).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let out = configen().arg("edit").arg(&path).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("无法读取 schema"), "{stderr}");
+    assert!(stderr.contains("s.json"), "错误要含路径:{stderr}");
+}
+
+/// 显式 `--manifest` 读不了(无权限)同契约:不回退默认 manifest 开窗.
+#[cfg(unix)]
+#[test]
+fn unreadable_manifest_path_exits_two() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("m.toml");
+    std::fs::write(&path, "version = 1\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let out = configen()
+        .args(["edit", "--manifest"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("无法读取 manifest"), "{stderr}");
+    assert!(stderr.contains("m.toml"), "{stderr}");
+}
+
+/// 非 UTF-8 的 schema 也是读错误(InvalidData),同样在开窗前拦截.
+#[test]
+fn non_utf8_schema_path_exits_two() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("s.json");
+    std::fs::write(&path, [0xffu8, 0xfeu8]).unwrap();
+    let out = configen().arg("edit").arg(&path).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("无法读取 schema"), "{stderr}");
+}
+
 #[test]
 fn validate_good_schema_exits_zero() {
     let dir = tempdir().unwrap();
