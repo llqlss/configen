@@ -3400,6 +3400,23 @@ fn key_value_paints_rows_and_add_button_inside_screen() {
     );
 }
 
+/// 行内有非法输入时,那句解释必须画在**屏幕内**.
+///
+/// 提示此前在 `ui.vertical` 之后才画,而每行按 `flexible_width` 正好占满整行宽 ——
+/// 它被排到 body 右边缘之外,裁掉:用户看到的是"改了,但盘上没变",没有任何解释,
+/// 而 docs/schema.md 明确承诺"内容留在输入框里,**下方标红**说明哪里不对".
+#[test]
+fn key_value_validation_message_is_painted_inside_screen() {
+    let item = make_kv_item();
+    let mut state = make_minimal_state(item.clone());
+    // 空键 = 整批不合法,永远不会提交.
+    state.set("env", json!({"": "/usr/bin"}));
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert_painted_inside_screen(&out, screen(), &["键不能为空"], "key_value");
+}
+
 #[test]
 fn key_value_add_button_appends_an_empty_pair() {
     let item = make_kv_item();

@@ -3170,6 +3170,13 @@ fn render_key_value(
         if ui.button(t(lang, "form.add_row")).clicked() {
             add_row = true;
         }
+        // 提示必须画在这个 vertical **里面**:每行按 `flexible_width` 占满整行宽,
+        // 在 vertical 之后再画会被排到 body 右边缘之外裁掉(行内非法时用户只会看到
+        // 「改了但盘上没变」,没有任何解释).代价是提示反映的是**本帧点击之前**的行,
+        // 刚点「+ 添加一项」多出的空行要到下一帧才标红 —— egui 一次输入一帧,看不出来.
+        if let Some(msg) = key_value_problem(&edit.rows, lang) {
+            ui.colored_label(ui.visuals().error_fg_color, msg);
+        }
     });
 
     if let Some(i) = remove_at {
@@ -3187,22 +3194,17 @@ fn render_key_value(
         edit.rows.push((String::new(), String::new()));
     }
 
-    // 只有整批合法才提交.不合法时留在缓冲里,并告诉用户哪里不对 ——
+    // 只有整批合法才提交.不合法时留在缓冲里(提示已在上面 vertical 内画出) ——
     // 强行提交会让中间态覆盖掉别的行.
-    match key_value_problem(&edit.rows, lang) {
-        None => {
-            // 比**行**而不是比对象:见上面 `stored_rows` 那段 —— 对象相等不看顺序,
-            // 只按顺序换一下就提交不了.
-            if edit.rows != stored_rows {
-                state.set_with_undo(undo_stack, &item.key, object_from_rows(&edit.rows));
-            }
-            // 只在真的变了才写回 —— 无条件赋值等于每帧再 clone 一整份行.
-            if edit.seen != edit.rows {
-                edit.seen = edit.rows.clone();
-            }
+    if key_value_problem(&edit.rows, lang).is_none() {
+        // 比**行**而不是比对象:见上面 `stored_rows` 那段 —— 对象相等不看顺序,
+        // 只按顺序换一下就提交不了.
+        if edit.rows != stored_rows {
+            state.set_with_undo(undo_stack, &item.key, object_from_rows(&edit.rows));
         }
-        Some(msg) => {
-            ui.colored_label(ui.visuals().error_fg_color, msg);
+        // 只在真的变了才写回 —— 无条件赋值等于每帧再 clone 一整份行.
+        if edit.seen != edit.rows {
+            edit.seen = edit.rows.clone();
         }
     }
     ui.data_mut(|d| d.insert_temp(buf_id, edit));
