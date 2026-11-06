@@ -2522,6 +2522,51 @@ fn render_secret_hides_the_plaintext() {
     );
 }
 
+/// 「显示」是**某个 session 的**观看姿势,不是某个 item key 的.
+///
+/// 多 tab 下同名字段会同时存在:在 A 里点开「显示」核对 token,切到 B 的同名字段时
+/// 必须重新掩码 —— 否则一次切 tab 就把 B 的密文摊在屏幕上,防肩窥成了摆设.
+#[test]
+fn secret_reveal_state_is_scoped_per_session() {
+    let item = ConfigItem::new(
+        "api_token",
+        "API Token",
+        ConfigType::String,
+        json!("sk-abcdefghijklmn"),
+    )
+    .with_secret(true);
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+
+    // A:点「显示」,明文出现.
+    configen::ui::set_render_scope(&ctx, "A");
+    let first = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let show = text_rect(&first, "显示").expect("显示按钮必须画出来");
+    click_at(&ctx, &mut state, &mut stack, &item, screen(), show.center());
+    let revealed = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert!(
+        text_span(&revealed, "sk-abcdefghijklmn").is_some(),
+        "A 里点了「显示」,明文该画出来"
+    );
+
+    // B:同 key,但没点过显示 —— 不能继承 A 的明文态.
+    configen::ui::set_render_scope(&ctx, "B");
+    let b = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert!(
+        text_span(&b, "sk-abcdefghijklmn").is_none(),
+        "B 没点过「显示」,不能把 A 的明文态带过来"
+    );
+
+    // 切回 A:状态还在,不用再点一次.
+    configen::ui::set_render_scope(&ctx, "A");
+    let a_again = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert!(
+        text_span(&a_again, "sk-abcdefghijklmn").is_some(),
+        "切回 A,「显示」状态该保留"
+    );
+}
+
 // =============================================================================
 // type: "multi_enum" 多选枚举
 // =============================================================================

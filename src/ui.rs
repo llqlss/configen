@@ -2120,7 +2120,7 @@ fn render_string(
 /// 掩码单行输入:密码框 + 右侧「显示 / 隐藏」切换.
 ///
 /// 「显示」状态**不入 state 也不落盘** —— 它是这一屏的观看姿势,不是配置内容.
-/// 存在 egui 临时内存里,按 item key 分开,关掉程序即忘.
+/// 存在 egui 临时内存里,按 session + item key 分开,关掉程序即忘.
 fn render_masked_singleline(
     ui: &mut Ui,
     s: &mut String,
@@ -2129,7 +2129,9 @@ fn render_masked_singleline(
     hint_text: Option<String>,
     lang: Lang,
 ) -> Response {
-    let reveal_id = egui::Id::unique(("configen_secret_reveal", item.key.as_str()));
+    // 必须带 session 作用域:同名字段在多个 tab 里并存,全局 id 会让在 A 点开的
+    // 「显示」直接把 B 的密文摊在屏幕上 —— 切一次 tab 就是一次泄密.
+    let reveal_id = render_scope(ui.ctx()).with(("configen_secret_reveal", item.key.as_str()));
     let revealed = ui.data(|d| d.get_temp::<bool>(reveal_id).unwrap_or(false));
 
     ui.horizontal(|ui| {
