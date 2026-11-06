@@ -11,8 +11,8 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result};
 
 use crate::schema::{
-    ActionPlan, ConfigSchema, ResolvedCommand, SchemaLoadWarning, SchemaLoadWarningKind,
-    ShellCommand, default_schema, parse_schema_with_warnings,
+    ActionPlan, ActionWhen, ConfigSchema, ResolvedCommand, SchemaLoadWarning,
+    SchemaLoadWarningKind, ShellCommand, default_schema, parse_schema_with_warnings,
 };
 
 mod manifest;
@@ -1199,6 +1199,47 @@ fn execute_plan(plan: &ActionPlan) -> PostSaveSummary {
 }
 
 /// 计划里一条命令的执行结果:命令下标、执行结果、实际尝试次数(含首次)。
+/// 跳过是正常事件,不进错误历史;`when` 里引用的环境变量名随命令一并列出 ——
+/// 否则「为什么没跑」只能靠翻 schema 猜(它的 `when` 可能一半在 policy、一半
+/// 在 command 上)。变量名抽自 [`when_env_keys`]。
+fn log_skipped_command(origin: &str, cmd: &ResolvedCommand) {
+    let mut env_keys = Vec::new();
+    when_env_keys(cmd.when.as_ref(), &mut env_keys);
+    if env_keys.is_empty() {
+        info!(
+            "action {} 跳过命令(when 不满足): {}",
+            origin, cmd.shell.command
+        );
+    } else {
+        info!(
+            "action {} 跳过命令(when 不满足: {}): {}",
+            origin,
+            env_keys.join(", "),
+            cmd.shell.command
+        );
+    }
+}
+
+fn when_env_keys(when: Option<&ActionWhen>, out: &mut Vec<String>) {
+    let Some(w) = when else { return };
+    if let Some(name) = w.env_set.as_deref()
+        && !out.iter().any(|k| k.as_str() == name)
+    {
+        out.push(name.to_string());
+    }
+    if let Some(eq) = w.env_equals.as_ref()
+        && !out.iter().any(|k| k.as_str() == eq.key)
+    {
+        out.push(eq.key.clone());
+    }
+    for sub in w.all.iter().flatten() {
+        when_env_keys(Some(sub), out);
+    }
+    for sub in w.any.iter().flatten() {
+        when_env_keys(Some(sub), out);
+    }
+    when_env_keys(w.not.as_deref(), out);
+}
 type CommandOutcome = (usize, Result<CommandOutput>, u32);
 
 /// 并行分支里一个已 spawn 的任务:命令下标 + join 句柄。
@@ -1221,10 +1262,7 @@ fn run_sequential(
     let mut out: Vec<CommandOutcome> = Vec::with_capacity(plan.commands.len());
     for (idx, cmd) in plan.commands.iter().enumerate() {
         if cmd.skipped {
-            info!(
-                "action {} 跳过命令(when 不满足): {}",
-                plan.origin, cmd.shell.command
-            );
+            log_skipped_command(&plan.origin, cmd);
             continue;
         }
         let (res, attempts) = run_command_with_retry(cmd, env, cwd, stdin);
@@ -1248,6 +1286,12 @@ fn run_parallel(
     stdin: Option<&str>,
 ) -> Vec<CommandOutcome> {
     let mut out: Vec<CommandOutcome> = thread::scope(|scope| {
+        // skipped 的命令不进执行集;在过滤前把跳过事件记下来,与顺序路径同一格式.
+        for cmd in plan.commands.iter() {
+            if cmd.skipped {
+                log_skipped_command(&plan.origin, cmd);
+            }
+        }
         let handles: Vec<CommandHandle<'_>> = plan
             .commands
             .iter()
@@ -1663,6 +1707,55 @@ mod serial_worker_tests {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .remove(key);
+    }
+}
+
+#[cfg(test)]
+mod when_env_keys_tests {
+    use super::*;
+    use crate::schema::action::{EnvEquals, ActionWhen};
+
+    fn when(raw: ActionWhen) -> Option<ActionWhen> {
+        Some(raw)
+    }
+
+    fn eqset(name: &str, value: &str) -> ActionWhen {
+        ActionWhen {
+            env_equals: Some(EnvEquals {
+                key: name.into(),
+                value: value.into(),
+            }),
+            ..ActionWhen::default()
+        }
+    }
+
+    #[test]
+    fn collects_direct_and_recursive_keys_without_duplicates() {
+        let nested = ActionWhen {
+            all: Some(vec![eqset("A", "1"), eqset("B", "2")]),
+            not: Some(Box::new(eqset("C", "3"))),
+            ..ActionWhen::default()
+        };
+        let top = ActionWhen {
+            any: Some(vec![nested]),
+            env_set: Some("A".into()),
+            ..ActionWhen::default()
+        };
+
+        let mut out = Vec::new();
+        when_env_keys(when(top).as_ref(), &mut out);
+        assert_eq!(out, vec!["A", "B", "C"], "首现顺序 + 去重");
+    }
+
+    #[test]
+    fn nothing_when_or_without_env_clauses() {
+        let mut out = Vec::new();
+        when_env_keys(None, &mut out);
+        assert!(out.is_empty());
+        // 只有 state / 文件路径子句 → 不报变量名.
+        let files_only = ActionWhen::default();
+        when_env_keys(when(files_only).as_ref(), &mut out);
+        assert!(out.is_empty(), "{out:?}");
     }
 }
 

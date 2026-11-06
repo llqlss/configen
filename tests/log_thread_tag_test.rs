@@ -53,6 +53,7 @@ fn action_thread_logs_carry_the_thread_tag() {
                 ..Default::default()
             },
             skipped: false,
+            when: None,
         }],
         parallel: false,
         stop_on_error: false,

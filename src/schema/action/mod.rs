@@ -364,6 +364,9 @@ pub struct ResolvedCommand {
     pub retry: RetryPolicy,
     /// 被 `when` 过滤掉 → true.执行器跳过它并在结果里记一条 skipped。
     pub skipped: bool,
+    /// 本条命令自身的生效 `when`(policy 级的并入 command 之前求值的那份)。
+    /// 跳过诊断用:执行器据此在 `info!` 里报出引用到的环境变量名。
+    pub when: Option<ActionWhen>,
 }
 
 /// 一次触发的完整执行计划。
@@ -577,6 +580,7 @@ impl ActionSpec {
                     timeout: self.timeout_for(cmd),
                     retry: self.retry_for(cmd),
                     skipped,
+                    when: cmd.when.clone(),
                 }
             })
             .collect()
