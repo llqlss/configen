@@ -36,6 +36,7 @@ pub mod view;
 // action 模块只负责把它们归一化进 ActionSpec.
 pub use action::*;
 pub use config_item::enums::*;
+pub use config_item::visibility::rendered_keys;
 pub use contrast::*;
 pub use defaults::*;
 pub use font::*;

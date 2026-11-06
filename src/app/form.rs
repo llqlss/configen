@@ -150,7 +150,12 @@ impl ConfigApp {
                 }
                 filter = (|| {
                     let q = self.search_query.as_deref()?;
-                    crate::schema::SearchFilter::build(&self.sessions.get(&id)?.schema, q)
+                    let s = self.sessions.get(&id)?;
+                    let mut f = crate::schema::SearchFilter::build(&s.schema, q)?;
+                    // 被 hidden / show_when 藏起来的字段不参与渲染,也就不该算命中 ——
+                    // 否则过滤条写着「命中 N 个字段」而正文一片空白.
+                    f.retain_visible(&s.schema, &s.state);
+                    Some(f)
                 })();
                 ui.checkbox(&mut self.only_modified, t(lang, "form.only_modified"));
                 // 命中数.不显示 0:那一格由正文的「没有匹配的字段」说,而且
@@ -746,6 +751,101 @@ mod tests {
         let texts = render_and_collect(&mut app, &ctx);
         assert!(shows(&texts, "No modified fields"), "{texts:?}");
         assert!(!shows(&texts, "没有已修改的字段"), "{texts:?}");
+    }
+
+    /// 搜索只命中**当前看不见**的字段时,正文与提示必须一致.
+    ///
+    /// 被 `show_when` 藏起来的字段本来就不渲染,却仍算进「命中 N 个字段」——
+    /// 于是用户面前是一块空白正文 + 一个说"命中了一个"的数字,而「没有匹配的字段」
+    /// 那句(判定看 `is_empty`)也不会出现.搜索正是用来找"不知道在哪"的字段的,
+    /// 这时候给出一个自相矛盾的界面最糟.
+    #[test]
+    fn searching_only_hidden_fields_reports_no_match_instead_of_a_blank_panel() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_schema(crate::schema::parse_schema(
+            r#"{
+                "motion": { "transition_ms": 0 },
+                "configs": [
+                    {"key":"parent","label":"父开关","type":"boolean","default":false},
+                    {"key":"child","label":"子项","type":"string","default":"",
+                     "show_when":{"key":"parent","equals":true}}
+                ]
+            }"#,
+        ));
+        app.apply_theme(&ctx);
+
+        app.search_query = Some("子项".to_string());
+        let texts = render_and_collect(&mut app, &ctx);
+        assert!(
+            shows(&texts, "没有匹配的字段"),
+            "正文是空的,必须有一句解释:{texts:?}"
+        );
+        assert!(
+            !texts.iter().any(|t| t.contains("命中")),
+            "看不见的字段不该出现在命中数里:{texts:?}"
+        );
+
+        // 条件满足 → 字段真的画出来,那句提示不能留着.
+        app.active_or_legacy_session_mut()
+            .unwrap()
+            .state
+            .set("parent", serde_json::json!(true));
+        let texts = render_and_collect(&mut app, &ctx);
+        assert!(
+            shows(&texts, "子项"),
+            "条件满足后命中的字段要画出来:{texts:?}"
+        );
+        assert!(
+            !shows(&texts, "没有匹配的字段"),
+            "有命中时不该说没有匹配:{texts:?}"
+        );
+    }
+
+    /// 「只看非默认值」同理:只有**看不见**的字段非默认时,正文空白就得说清楚.
+    ///
+    /// 改动落在 `ui::modified_keys` —— 它此前不看可见性,一个被 `show_when` 藏起来的
+    /// 非默认字段就能让「结果为空」判成「有结果」,正文一片空白而没有任何提示.
+    #[test]
+    fn only_modified_with_only_hidden_differences_says_none_are_modified() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_schema(crate::schema::parse_schema(
+            r#"{
+                "motion": { "transition_ms": 0 },
+                "configs": [
+                    {"key":"parent","label":"父开关","type":"boolean","default":false},
+                    {"key":"child","label":"子项","type":"string","default":"base",
+                     "show_when":{"key":"parent","equals":true}}
+                ]
+            }"#,
+        ));
+        app.apply_theme(&ctx);
+        // child 非默认,但 parent = false → 看不见.
+        app.active_or_legacy_session_mut()
+            .unwrap()
+            .state
+            .set("child", serde_json::json!("changed"));
+        app.only_modified = true;
+
+        let texts = render_and_collect(&mut app, &ctx);
+        assert!(
+            shows(&texts, "没有已修改的字段"),
+            "正文是空的,必须有一句解释:{texts:?}"
+        );
+
+        // 条件满足 → 字段画出来,那句提示不能留着.
+        app.active_or_legacy_session_mut()
+            .unwrap()
+            .state
+            .set("parent", serde_json::json!(true));
+        let texts = render_and_collect(&mut app, &ctx);
+        assert!(
+            shows(&texts, "子项"),
+            "可见且已修改的字段要画出来:{texts:?}"
+        );
+        assert!(
+            !shows(&texts, "没有已修改的字段"),
+            "有命中时不该说没有已修改:{texts:?}"
+        );
     }
 
     /// 某段文字这一帧有没有被画出来.
