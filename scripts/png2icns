@@ -282,7 +282,7 @@ fi
 NEEDS_TRIM=false
 if [[ "$AUTO_TRIM" == false ]]; then
     if [[ "$SRC_HASALPHA" == "no" ]] || \
-       ([[ "$SRC_HASALPHA" == "yes" ]] && [[ "$SRC_REAL_TRANS" == "no" ]]); then
+       { [[ "$SRC_HASALPHA" == "yes" ]] && [[ "$SRC_REAL_TRANS" == "no" ]]; }; then
         NEEDS_TRIM=true
     fi
 fi
