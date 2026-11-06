@@ -57,6 +57,15 @@ pub enum ValidationError {
         /// 出问题的字段名(`min` / `max` / `step`).
         field: &'static str,
     },
+    /// `integer` 字段的 `min` / `max` 不是 i64 可精确表示的整数.
+    ///
+    /// clamp 走 f64 边界再 `as i64`:0.5 会截断成 0,1e19 会饱和成 `i64::MAX` ——
+    /// clamp 后的默认值仍留在 `[min,max]` 外,而 lint / 日志报的「修正值」与
+    /// 真正落盘的值不是同一个数.这种区间里没有任何整数可落,只能拒掉该项.
+    NonIntegerBound {
+        field: &'static str,
+        value: f64,
+    },
     InvalidPattern {
         detail: String,
     },
@@ -124,6 +133,11 @@ impl ValidationError {
             Self::NonFiniteNumber { field } => {
                 t_fmt(lang, "validate.err.non_finite", &[("field", field)])
             }
+            Self::NonIntegerBound { field, value } => t_fmt(
+                lang,
+                "validate.err.integer_bound",
+                &[("field", field), ("value", &value.to_string())],
+            ),
             Self::InvalidPattern { detail } => {
                 t_fmt(lang, "validate.err.pattern", &[("detail", detail)])
             }
@@ -400,6 +414,18 @@ pub fn validate_item(item: &ConfigItem) -> Result<(), ValidationError> {
         for (field, value) in [("min", item.min), ("max", item.max), ("step", item.step)] {
             if value.is_some_and(|v| !v.is_finite()) {
                 return Err(ValidationError::NonFiniteNumber { field });
+            }
+        }
+        // integer 的 clamp 用 f64 边界再 `as i64`(见 `parse::normalize_item`):
+        // 边界不是可精确表示的整数时(0.5 截断、1e19 饱和),clamp 后的默认值
+        // 仍会越界,而 lint / 日志报出的修正值也不是真正落盘的那个数.
+        if item.r#type == ConfigType::Integer {
+            for (field, value) in [("min", item.min), ("max", item.max)] {
+                if let Some(v) = value
+                    && (v.fract() != 0.0 || v < i64::MIN as f64 || v >= i64::MAX as f64)
+                {
+                    return Err(ValidationError::NonIntegerBound { field, value: v });
+                }
             }
         }
         if let (Some(lo), Some(hi)) = (item.min, item.max)

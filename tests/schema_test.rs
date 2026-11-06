@@ -4793,3 +4793,28 @@ fn post_save_trims_command_whitespace_like_the_dsl_does() {
     let ps = s.post_save.expect("post_save 应被解析");
     assert_eq!(ps.commands[0].command, "echo", "命令首尾空白必须被去掉");
 }
+
+/// 整数字段的 `min`/`max` 必须落在 i64 可精确表示的整数上,否则整项丢弃.
+///
+/// clamp 走 f64 边界再 `as i64`:0.5 截断成 0、1e19 饱和成 `i64::MAX` ——
+/// clamp 后的默认值仍留在 `[min,max]` 外,而 lint / 日志报的「修正值」与真正
+/// 落盘的值不是同一个数.既然没有哪个整数能落在这种区间里,只能拒掉.
+#[test]
+fn integer_bounds_must_be_exactly_representable_integers() {
+    for (min, max) in [("0.5", "10"), ("0", "1e19")] {
+        let raw = format!(
+            r#"{{"configs":[{{"key":"n","label":"N","type":"integer","default":0,"min":{min},"max":{max}}}]}}"#
+        );
+        let s = parse_schema(&raw);
+        assert!(
+            s.configs.is_empty(),
+            "min={min}, max={max} 不是可精确表示的整数边界,该项应被丢弃"
+        );
+    }
+    // 对照组:整数边界照常保留.
+    let s = parse_schema(
+        r#"{"configs":[{"key":"n","label":"N","type":"integer","default":5,"min":-10,"max":10}]}"#,
+    );
+    assert_eq!(s.configs.len(), 1);
+    assert_eq!(s.configs[0].default, serde_json::json!(5));
+}
