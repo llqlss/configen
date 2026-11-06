@@ -2096,7 +2096,12 @@ fn render_string(
     //
     // 掩码模式下右侧还有「显示 / 隐藏」按钮,得先扣掉它的宽度 ——
     // 详见 [`flexible_width`].
-    let masked = item.secret_enabled() && !item.effective_multiline();
+    // secret 优先于多行:多行 + secret 恰恰是私钥 / 证书最需要遮住的场景,
+    // 此前 `&& !effective_multiline()` 会把 secret 整条丢掉 —— 渲染成明文多行框、
+    // 没有「显示 / 隐藏」,而文档 §5.3 承诺 secret 字段一律掩码.
+    // 这里按掩码**单行**渲染:egui 的多行密码模式会把换行一起换成圆点,
+    // 行结构全丢,还不如单行可用.
+    let masked = item.secret_enabled();
     let desired_width = item.text_width.unwrap_or(if masked {
         flexible_width(
             ui.available_width(),
@@ -2110,7 +2115,9 @@ fn render_string(
     // hint_text:聚焦时消失的灰色占位符(对应 ConfigItem.placeholder).
     // 注意:左侧 label 已说明字段含义,所以 hint_text 主要给"示例值"语义.
     let hint_text = item.placeholder.as_deref().map(str::to_string);
-    let resp = if item.effective_multiline() {
+    let resp = if masked {
+        render_masked_singleline(ui, &mut s, item, desired_width, hint_text, lang)
+    } else if item.effective_multiline() {
         let rows = item.effective_multiline_rows();
         let mut te = TextEdit::multiline(&mut s)
             .desired_rows(rows as usize)
@@ -2119,8 +2126,6 @@ fn render_string(
             te = te.hint_text(h);
         }
         ui.add(apply_monospace(te, item))
-    } else if masked {
-        render_masked_singleline(ui, &mut s, item, desired_width, hint_text, lang)
     } else {
         let mut te = TextEdit::singleline(&mut s).desired_width(desired_width);
         if let Some(h) = hint_text {

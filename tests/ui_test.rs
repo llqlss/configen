@@ -4925,3 +4925,33 @@ fn switch_aliases_parse_and_unknown_values_fall_back() {
         "不写 bool_widget 保持历史行为"
     );
 }
+
+/// `secret` 与多行同时写时,掩码优先 —— 不能静默变成明文多行框.
+///
+/// 多行 + secret 恰恰是私钥 / 证书最需要遮住的内容,而旧逻辑
+/// `secret_enabled() && !effective_multiline()` 只要配了多行就整条丢掉 secret:
+/// 渲染成普通多行编辑框,没有「显示 / 隐藏」,文档 §5.3 承诺的掩码完全失效.
+#[test]
+fn multiline_secret_is_still_masked() {
+    let item = ConfigItem::new(
+        "private_key",
+        "私钥",
+        ConfigType::String,
+        json!("-----BEGIN PRIVATE KEY-----\nMIIabc\n-----END PRIVATE KEY-----"),
+    )
+    .with_secret(true)
+    .with_multiline_rows(6);
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+
+    assert!(
+        text_span(&out, "BEGIN PRIVATE KEY").is_none(),
+        "secret 字段不得以明文画出内容"
+    );
+    assert!(
+        text_span(&out, "显示").is_some(),
+        "要有「显示」按钮,否则用户没法临时核对"
+    );
+}

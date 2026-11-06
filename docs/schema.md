@@ -541,6 +541,10 @@ schema 结构非法,程序回退到内置默认 schema 并在启动告警弹窗�
 
 `secret` 写在非 `string` 类型上不会生效,`validate` 会告警.
 
+`secret` 与 `multiline_rows` 同时写时**掩码优先**:按单行密码框渲染(多行设置被忽略).
+多行密码框会把换行也换成圆点、行结构全丢,不如单行可用;而 secret 一旦在多行分支被
+丢掉,私钥 / 证书就会以明文摊在屏幕上 —— 这是两条里更不能接受的.
+
 ### 5.4 多选枚举(`type: "multi_enum"`)
 
 `default` 是字符串数组,`options` 是候选表(与 `string_enum` 同一份语义):
