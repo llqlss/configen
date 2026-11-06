@@ -124,6 +124,14 @@ pub fn compute_next_repaint(app: &ConfigApp, defer_write: bool) -> Option<Durati
         &mut next,
         SCHEMA_CHECK_INTERVAL.saturating_sub(app.last_global_schema_check.elapsed()),
     );
+    // output 反向 watch 的兜底轮询有**自己的** 5s 窗口(见
+    // `schema_reload::check_output_reload_all_sessions`)。只按 schema 窗口排唤醒的话,
+    // 两个窗口各走各的,空闲时 output 兜底实际是 5~10s 才跑一轮;把它的窗口一并纳入
+    // min,兜底才是真的 5s 一轮。
+    consider_min(
+        &mut next,
+        SCHEMA_CHECK_INTERVAL.saturating_sub(app.last_global_output_check.elapsed()),
+    );
     next
 }
 
