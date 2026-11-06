@@ -1113,6 +1113,7 @@ fn no_bare_chinese_literals_outside_the_locale_tables() {
         //    (io.output.parse_failed / io.output.parse_failed 的英文版).
         "现有文件顶层不是 object",
         "现有文件无法解析",
+        "现有文件无法读取",
     ];
 
     fn collect(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {

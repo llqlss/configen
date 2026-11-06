@@ -602,7 +602,11 @@ impl SchemaSession {
         // 必须传 path:仅当扩展名是 .toml 时 parse_schema_with_warnings 才会走 TOML
         // 分派.无 path 的便捷包装 parse_schema 永远按 JSON 解析,会让 TOML 重载
         // 退化为 default_schema().详见 plan/schema-json-toml-bug.
-        let new_schema = crate::schema::parse_schema_with_warnings(&raw, Some(&path)).0;
+        //
+        // 解析失败(Parse / Read / PathConflict)时返回 Err:`parse_schema_with_warnings`
+        // 会给出内置示例 schema,在这里落下去等于把用户那份整个换掉 ——
+        // 旧 schema / state / output 路径必须原样保留,交给调用方 toast.
+        let new_schema = crate::schema::parse_schema_for_reload(&raw, &path, lang)?;
         self.schema = new_schema;
         self.sync_output_path_from_schema();
         // 与 `schema` 同时换代.raw 就在手里,lint 直接吃它,不必再读一次盘.

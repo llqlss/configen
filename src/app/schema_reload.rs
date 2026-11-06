@@ -133,7 +133,9 @@ impl ConfigApp {
                     // 文件),放 UI 帧上在网络盘 / 慢盘会卡帧.
                     let (outcome, lint) = match std::fs::read_to_string(&path) {
                         Ok(raw) => (
-                            Ok(crate::schema::parse_schema_with_warnings(&raw, Some(&path)).0),
+                            // 与手动重载同一个门禁:解析失败不能把内置示例 schema
+                            // 当成"重载成功"交出去,否则用户字段与 output 路径一起被换掉.
+                            crate::schema::parse_schema_for_reload(&raw, &path, lang),
                             Some(crate::cli::lint_file(&raw, &path, lang)),
                         ),
                         // 读不到 / 解析不了:raw 不在手里,lint 说不出比这更多的东西.

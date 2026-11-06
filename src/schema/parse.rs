@@ -109,6 +109,32 @@ pub fn parse_schema(raw: &str) -> ConfigSchema {
     s
 }
 
+/// 重载专用解析:**致命告警**(Parse / Read / PathConflict)直接返回 Err.
+///
+/// [`parse_schema_with_warnings`] 在解析失败时返回**内置示例 schema** + 告警.
+/// 启动期把它交给弹窗 + `schema_load_warning` 就够;重载期若只取 `.0`,等于用
+/// 示例 schema 顶掉用户那份:字段消失、output 路径被切到示例文件,紧接着的
+/// `mark_dirty` 还会把默认值写进用户的 output —— 一次笔误升级成数据丢失.
+/// 重载方拿到 Err 时什么都不动,旧 schema / state / output 路径原样保留.
+pub fn parse_schema_for_reload(
+    raw: &str,
+    source_path: &Path,
+    lang: Lang,
+) -> Result<ConfigSchema, String> {
+    let (schema, warnings) = parse_schema_with_warnings(raw, Some(source_path));
+    match warnings.iter().find(|w| {
+        matches!(
+            w.kind,
+            SchemaLoadWarningKind::Parse
+                | SchemaLoadWarningKind::Read
+                | SchemaLoadWarningKind::PathConflict
+        )
+    }) {
+        Some(w) => Err(w.detail.render(lang)),
+        None => Ok(schema),
+    }
+}
+
 /// 带告警的 schema 解析.
 ///
 /// Phase 1 起支持 JSON + TOML:`source_path` 的扩展名为 `.toml` 时走 TOML 解析,
