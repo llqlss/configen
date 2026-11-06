@@ -1312,6 +1312,65 @@ fn lint_stays_silent_on_a_plain_valid_schema() {
     );
 }
 
+/// 空串命令启动侧会被静默丢,含 NUL 的命令要到 spawn 才炸成「启动 …失败」——
+/// 两者都必须在 lint 层报出来(带位置),不能靠运行时的间接证据.
+#[test]
+fn lint_flags_empty_and_nul_action_commands() {
+    // 空串:DSL 一条、item action 一条、post_save 一条.
+    let empty = lint(
+        r#"{"configs":[{"key":"a","label":"A","type":"boolean","default":true,
+            "actions":[{"label":"跑","commands":[{"command":""}]}]}],
+            "actions":{"go":{"commands":[
+                {"command":""},
+                {"command":"sp\u0000m","shell":false}]}},
+            "post_save":{"enabled":true,"commands":[{"command":"  "}]},
+            "output":{"path":"out.json"}}"#,
+    );
+    assert!(
+        empty.errors.iter().any(|e| e.contains("actions[\"go\"]")),
+        "DSL 空命令没报:{:?}",
+        empty.errors
+    );
+    assert!(
+        empty.errors.iter().any(|e| e.contains("actions[1]")),
+        "item action 序号没报:{:?}",
+        empty.errors
+    );
+    assert!(
+        empty.errors.iter().any(|e| e.contains("post_save 第 1 条命令")),
+        "post_save 空命令没报:{:?}",
+        empty.errors
+    );
+    // NUL 与 \u0000:同样的两条报 error.
+    let nul = lint(
+        r#"{"configs":[],"actions":{"go":{"commands":[
+            {"command":"sp\u0000m","shell":false}]}},
+            "output":{"path":"out.json"}}"#,
+    );
+    assert!(
+        nul.errors.iter().any(|w| w.contains("NUL")),
+        "NUL 命令没报:{:?}",
+        nul.errors
+    );
+}
+
+/// 正常命令(哪怕带空格/特殊 Unicode)不受误伤;ERROR 的退出码契约由 e2e 层钉.
+#[test]
+fn lint_silent_on_normal_action_commands() {
+    let clean = lint(
+        r#"{"configs":[{"key":"a","label":"A","type":"boolean","default":true,
+            "actions":[{"label":"跑","commands":[{"command":"亿美元","shell":false}]},
+            {"label":"空参","commands":[{"command":"tool","args":["--title","","中文"],"shell":false}]}]}],
+            "output":{"path":"out.json"}}"#,
+    );
+    assert!(clean.errors.is_empty(), "{:?}", clean.errors);
+    assert!(
+        !clean.warnings.iter().any(|w| w.contains("command")),
+        "正常命令被误报警告:{:?}",
+        clean.warnings
+    );
+}
+
 #[test]
 fn broken_json_is_an_error() {
     let r = lint("{ not json");

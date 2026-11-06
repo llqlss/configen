@@ -816,6 +816,80 @@ fn deprecated_ui_key_warnings(
     }
 }
 
+/// action 的命令串里只有两类能机判的非法形态:**空串**与**含 NUL**。
+///
+/// 空串在启动侧会被静默丢(`filter_commands`,三条来源同一行为),数量化的
+/// `lint.actions.dropped` 只报总数、说到哪一条;含 NUL 的要等到 `spawn` 才
+/// `InvalidInput`,而报错文本是「启动 …失败」,与真正原因毫无关系。
+/// 两者都报 error:没有一个合法空命令的用例,NUL 在任何 shell 下都不可执行。
+/// 「超长」交由 shell 自己决定——限值没有语义锚点,只会在某天误杀合法长命令。
+///
+/// 覆盖三条命令来源:DSL `schema.actions`、item 的 `[[actions]]`、顶层 `[post_save]`.
+fn action_command_errors(lang: Lang, schema: &crate::schema::ConfigSchema) -> Vec<String> {
+    fn nth_visible(lang: Lang, where_: &str, idx0: usize) -> String {
+        t_fmt(
+            lang,
+            "lint.action.command_nth",
+            &[
+                ("where", where_),
+                ("n", (idx0 + 1).to_string().as_str()),
+            ],
+        )
+        .to_string()
+    }
+
+    fn scan(
+        out: &mut Vec<String>,
+        lang: Lang,
+        where_: &str,
+        idx0: usize,
+        c: &crate::schema::ShellCommand,
+    ) {
+        let where_ = &nth_visible(lang, where_, idx0);
+        if c.command.trim().is_empty() {
+            out.push(t_fmt(
+                lang,
+                "lint.action.command_empty",
+                &[("where", where_.as_str())],
+            ));
+        } else if c.command.contains('\0') {
+            out.push(t_fmt(
+                lang,
+                "lint.action.command_nul",
+                &[("where", where_.as_str())],
+            ));
+        }
+    }
+
+    let mut out = Vec::new();
+    if let Some(book) = &schema.actions {
+        for (name, spec) in book.0.iter() {
+            for (n, c) in spec.commands.iter().enumerate() {
+                scan(&mut out, lang, &format!(r#"actions["{name}"]"#), n, &c.shell);
+            }
+        }
+    }
+    for (item, group) in all_items_with_scope(schema) {
+        for (i, a) in item.actions.iter().flatten().enumerate() {
+            let where_ = scoped_label(
+                lang,
+                group,
+                &item.key,
+                &t_fmt(lang, "lint.action.item_nth", &[("n", (i + 1).to_string().as_str())]),
+            );
+            for (n, c) in a.commands.iter().enumerate() {
+                scan(&mut out, lang, where_.as_ref(), n, c);
+            }
+        }
+    }
+    if let Some(p) = &schema.post_save {
+        for (n, c) in p.commands.iter().enumerate() {
+            scan(&mut out, lang, "post_save", n, c);
+        }
+    }
+    out
+}
+
 /// `validate` 的报告.`errors` 非空 → 退出码 1.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LintReport {
@@ -1457,6 +1531,7 @@ pub fn lint_schema(raw: &str, path: &Path, lang: Lang) -> LintReport {
     }
     // 逐项 action 丢弃的检查已并入上面的 `all_items_with_scope` 循环 —— 原先这里
     // 另有一个只跑 `schema.configs` 的循环,分组里被丢掉的 action 因此永远不报.
+    report.errors.extend(action_command_errors(lang, &schema));
     if let Some(p) = &schema.post_save {
         report.warnings.extend(post_save_warnings(lang, p));
     }
