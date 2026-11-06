@@ -2,6 +2,19 @@ use eframe::egui;
 
 use super::ConfigApp;
 
+/// 显示器尺寸可用时才取走启动期 preset;拿不到就留到下一帧再试.
+///
+/// 顺序不能反:先 `take()` 再判断,第一帧没拿到显示器信息(窗口尚未上屏 /
+/// 平台延迟上报)时 preset 就被永久丢掉了 —— 窗口停在 OS 默认位置,而 schema
+/// 明明写了 `position = "center"`.
+fn take_preset_for_monitor(
+    preset: &mut Option<crate::schema::WindowPositionPreset>,
+    monitor_size: Option<egui::Vec2>,
+) -> Option<(crate::schema::WindowPositionPreset, egui::Vec2)> {
+    let size = monitor_size?;
+    preset.take().map(|p| (p, size))
+}
+
 impl ConfigApp {
     /// 如果目标 schema 的 window 尺寸与 `previous_window_size` 不同,就把 InnerSize 命令
     /// 加入 pending 队列.下个 ui() 帧消费.
@@ -117,11 +130,10 @@ impl ConfigApp {
     /// 仅在 Some(preset) 时执行;None / xy(已在 main.rs NativeOptions 阶段处理过)
     /// / 都不写(用 OS 默认) → 不发命令.
     pub(super) fn apply_startup_window_position(&mut self, ctx: &egui::Context) {
-        let Some(preset) = self.startup_window_preset.take() else {
-            return;
-        };
-        // 取当前 monitor 尺寸.拿不到(沙盒 / headless 测试)时静默放弃,启动期跳过该命令.
-        let Some(monitor_size) = ctx.input(|i| i.viewport().monitor_size) else {
+        let monitor_size = ctx.input(|i| i.viewport().monitor_size);
+        let Some((preset, monitor_size)) =
+            take_preset_for_monitor(&mut self.startup_window_preset, monitor_size)
+        else {
             return;
         };
         // 用当前激活 session 的 window.width / height 作为窗口尺寸推导坐标;
@@ -203,5 +215,51 @@ impl ConfigApp {
             self.pending_viewport_cmds
                 .push(egui::ViewportCommand::OuterPosition(pos));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::WindowPositionPreset;
+
+    /// 第一帧拿不到显示器尺寸时,preset 必须留着等下一帧 ——
+    /// 先 take 再判断会让 `position = "center"` 这类声明静默失效.
+    #[test]
+    fn preset_is_kept_until_the_monitor_size_is_known() {
+        let mut preset = Some(WindowPositionPreset::Center);
+        assert!(take_preset_for_monitor(&mut preset, None).is_none());
+        assert_eq!(
+            preset,
+            Some(WindowPositionPreset::Center),
+            "显示器信息缺失时不能把 preset 丢掉"
+        );
+
+        let (got, size) =
+            take_preset_for_monitor(&mut preset, Some(egui::vec2(800.0, 600.0))).expect("该取出");
+        assert_eq!(got, WindowPositionPreset::Center);
+        assert_eq!(size, egui::vec2(800.0, 600.0));
+        assert_eq!(preset, None, "取走之后下一帧不该重复发同一条命令");
+    }
+
+    /// 直接钉住 `apply_startup_window_position` 的行为:显示器尺寸缺失的那一帧
+    /// 调用它,preset 仍要留着(而不是被 take 顺手清掉).
+    #[test]
+    fn apply_keeps_the_preset_until_the_monitor_size_arrives() {
+        use crate::app::test_frame::RunUiHeadless;
+
+        let mut app = crate::app::ConfigApp::new_for_test();
+        app.startup_window_preset = Some(WindowPositionPreset::Center);
+        let ctx = egui::Context::default();
+        // 没有 viewport 信息 → `monitor_size` 为 None.
+        let _ = ctx.run_ui_headless(egui::RawInput::default(), |_ui| {});
+
+        app.apply_startup_window_position(&ctx);
+
+        assert_eq!(
+            app.startup_window_preset,
+            Some(WindowPositionPreset::Center),
+            "显示器尺寸还没上报时就把 preset 吃了,窗口会停在 OS 默认位置"
+        );
     }
 }

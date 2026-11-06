@@ -62,6 +62,11 @@ pub struct SchemaSession {
     pub schema: ConfigSchema,
     pub state: AppState,
     pub source: SchemaSource,
+    /// manifest 顶层 `title`(工作区级);legacy 模式与不带标题的构造为 `None`.
+    ///
+    /// `${manifest_title}` 的取值优先级:本字段 > `schema.title`.由 `ConfigApp` 在
+    /// 创建 session 时灌入,不随 schema 重载变化 —— manifest 的标题在进程生命周期内不变.
+    pub manifest_title: Option<String>,
     /// 当前输出文件路径(启动时从 schema 读,可被 "open" 按钮改)
     pub output_path: Option<PathBuf>,
     /// 上一次为这个 session 装上监听的那个 output 路径.

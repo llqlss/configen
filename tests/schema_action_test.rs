@@ -345,6 +345,44 @@ args = ["reset"]
     assert_eq!(listed[0].name, "reset");
 }
 
+/// DSL click 按钮必须追加到 `all_items()` 取的那一份字段上.
+///
+/// 同一 key 同时出现在顶层 `configs` 与 `group.items` 时"group 版本赢" ——
+/// 渲染、state、落盘都取 group 那份.降级阶段若按"先找顶层"定位,按钮会挂到
+/// 不参与渲染的那一份,界面上凭空少一个按钮.
+#[test]
+fn dsl_click_button_lands_on_the_item_all_items_picks() {
+    let (s, warnings) = parse_schema_with_warnings(
+        r##"{
+            "configs":[{"key":"x","label":"Top","type":"integer","default":1}],
+            "groups":[{"key":"g","label":"G","items":[
+                {"key":"x","label":"Group","type":"string","default":"hello"}
+            ]}],
+            "actions":{"b":{
+                "trigger":"click","item":"x","label":"Run",
+                "commands":[{"command":"true","shell":false}]
+            }}
+        }"##,
+        None,
+    );
+    assert!(warnings.is_empty(), "不该有解析告警:{warnings:?}");
+
+    let rendered = s
+        .all_items()
+        .into_iter()
+        .find(|i| i.key == "x")
+        .expect("x 该保留");
+    assert_eq!(
+        rendered.actions.as_ref().map_or(0, Vec::len),
+        1,
+        "DSL 按钮该挂在 all_items 取的那一份(group)上"
+    );
+    assert_eq!(
+        s.actions.as_ref().expect("注册表")["b"].button_index,
+        Some(0)
+    );
+}
+
 #[test]
 fn dsl_load_action_parses() {
     let s = parse_toml(

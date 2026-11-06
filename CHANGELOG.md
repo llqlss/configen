@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **数字框里输入 `inf` / `1e999` 会把配置写成 `null`** —— `DragValue` 的文本解析接受非有限浮点数,写进 state 后 `serde_json` 会序列化成 `null`(界面上又显示回 0);stepper 的加减也可能溢出成 `inf`.现在非有限值一律不写回,保留原值.
+- **TOML schema 里的 `min = nan` / `step = inf` 此前能通过校验** —— JSON 写不出 NaN / Infinity,TOML 可以.运行时 egui 的 clamp 会算出非有限值,`serde_json` 再把它写成 `null`:用户拖一下数字字段,配置里就多出一个 `null`.现在 `min` / `max` / `step` 的非有限值按「非法值 → 丢弃该项」处理,`text_width = nan` 同样拒绝.
+- **首帧拿不到显示器尺寸时,`window.position` 的预设位置会静默失效** —— 启动期应用 `center` / `top-left` 这类预设需要显示器尺寸,而代码先把预设取走了再看尺寸是否可用;窗口尚未上屏、平台延迟上报的那一帧一旦命中,窗口就停在 OS 默认位置.现在尺寸不可用时预设保留到下一帧.
+- **同步保存等待后台写盘超时后,迟到的旧快照可能把磁盘改回旧值且不再重写** —— 后台自动保存超过 5 s 未落地时,Apply / `Cmd+S` 仍会继续写入新值并清掉未保存标记;后台那次随后 `rename` 上去,磁盘就回到旧值,而会话已经没有任何"待保存"状态,关窗也不再提示.现在迟到的旧快照结果会重新标脏,由自动保存把当前值再写一遍.
+- **同一 key 同时写在顶层与 `group.items` 时,DSL `click` 按钮会挂到不渲染的那一份** —— 这类重复 key 的约定是「group 版本赢」(渲染 / state / 落盘都取 group 那份),但按钮降级按「先找顶层」定位,于是按钮被追加到被忽略的顶层字段上,界面上看不见.降级阶段的定位现在与 `all_items()` 同一优先级.
+- **action 顶层 `when` 里的相对路径没有按该 action 的 `cwd` 解释** —— `file_exists` / `file_missing` 写成相对路径时,挂在某条命令下的 `when` 会以 action 的 `cwd` 为基准,而写在 action 顶层的同一条件却按进程 CWD 判断,于是 `cwd = "/backup"` + `when = { file_exists = "marker" }` 可能被判成不成立(或反之).现在两处统一以 action 的 `cwd` 为基准.
+- **`${manifest_title}` 在 manifest 模式下拉到的其实是 schema 标题** —— 文档承诺该占位符取 manifest 顶层 `title`、缺席才回退 schema 的 `title`,但 session 构造时从未带上 manifest 标题,于是 manifest 明明写了 `title` 时 action 里拿到的仍是各 schema 自己的标题.现在首个 session(启动)与懒创建的 session(切 tab)都会继承 manifest 标题,回退规则不变.
+
 ## [0.46.0] - 2026-11-05
 
 ### Added
