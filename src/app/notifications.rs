@@ -59,6 +59,25 @@ pub fn show_toast_error(app: &mut ConfigApp, text: impl Into<String>) {
     app.toast = Some(build_toast(text, ToastKind::Error, true, None));
 }
 
+/// 写盘成功后收掉「保存失败」那条 persistent toast.
+///
+/// 「不打断未读错误」仍然成立,但**同一次保存的重试成功**正是这条错误的解决事件:
+/// 不清的话界面会同时说「保存失败」和「已保存」,而成功提示还会被 `show_toast`
+/// 的 persistent 守卫丢弃 —— 用户只能手动点掉一条已经过期的红条.
+///
+/// 只认文本完全一致的那条:`err` 是失败时存进 `last_save_error` 的原文,toast 的
+/// 本体就是 `toast.save_failed` 外壳 + 这段原文.期间若被别的错误(比如 schema
+/// 重载失败)替换过,那条还没有解决,不能替用户消掉.
+pub fn clear_resolved_save_error(app: &mut ConfigApp, err: &str) {
+    let msg = t_fmt(app.lang, "toast.save_failed", &[("err", err)]);
+    if let Some(t) = &app.toast
+        && t.persistent
+        && t.text == msg
+    {
+        app.toast = None;
+    }
+}
+
 /// 按 duration 过期非 persistent toast.persistent 错误 toast 不会自动消失.
 pub fn expire_toast_if_needed(app: &mut ConfigApp) {
     if let Some(t) = &app.toast

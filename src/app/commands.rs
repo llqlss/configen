@@ -143,15 +143,21 @@ impl ConfigApp {
             return;
         }
         let lang = self.lang;
-        let err = {
+        let (prev_err, err) = {
             let Some(s) = self.active_or_legacy_session_mut() else {
                 return;
             };
+            let prev_err = s.last_save_error.clone();
             s.force_flush_now(lang);
-            s.last_save_error.clone()
+            (prev_err, s.last_save_error.clone())
         };
         match err {
             None => {
+                // 上一次失败的红条是同一次保存的旧账,成功即解决 —— 先收掉再报成功,
+                // 否则成功提示会被 persistent 守卫丢弃,界面停在「保存失败」.
+                if let Some(prev) = prev_err {
+                    notifications::clear_resolved_save_error(self, &prev);
+                }
                 notifications::show_toast(self, t(self.lang, "toast.saved"), ToastKind::Success)
             }
             Some(e) => {
@@ -241,14 +247,18 @@ impl ConfigApp {
         }
         // 第 2 步:写盘
         let lang = self.lang;
-        let last_err: Option<String> = {
+        let (prev_err, last_err): (Option<String>, Option<String>) = {
             let s = self.active_or_legacy_session_mut();
             let Some(s) = s else { return };
+            let prev_err = s.last_save_error.clone();
             s.force_flush_now(lang);
-            s.last_save_error.clone()
+            (prev_err, s.last_save_error.clone())
         };
         match last_err {
             None => {
+                if let Some(prev) = prev_err {
+                    notifications::clear_resolved_save_error(self, &prev);
+                }
                 notifications::show_toast(self, t(self.lang, "toast.applied"), ToastKind::Success)
             }
             Some(err) => {
@@ -463,16 +473,34 @@ impl ConfigApp {
         // 先收集失败信息再一次性 toast,避免在 self.sessions.iter_mut() 的活跃 borrow
         // 内调用 show_toast_error 引发 E0499 二次可变借用.
         let mut failures: Vec<String> = Vec::new();
+        // 后台重试成功 = 之前那条「保存失败」的解决事件,同样要收掉红条.
+        let mut recovered: Vec<String> = Vec::new();
         let lang = self.lang;
         for (_, s) in self.sessions.iter_mut() {
-            if let DoWriteOutcome::Failed(err) = s.poll_write_results() {
-                let detail = format!("{err:#}");
-                // 自动保存会按 debounce 持续重试同一次失败:同一条错误只弹一次,
-                // 否则关闭 toast 后下一条重试立刻又弹回来(看起来关不掉).
-                if s.should_notify_save_error(&detail) {
-                    failures.push(t_fmt(lang, "toast.save_failed", &[("err", &detail)]));
+            let prev_err = s.last_save_error.clone();
+            match s.poll_write_results() {
+                DoWriteOutcome::Failed(err) => {
+                    let detail = format!("{err:#}");
+                    // 自动保存会按 debounce 持续重试同一次失败:同一条错误只弹一次,
+                    // 否则关闭 toast 后下一条重试立刻又弹回来(看起来关不掉).
+                    if s.should_notify_save_error(&detail) {
+                        failures.push(t_fmt(lang, "toast.save_failed", &[("err", &detail)]));
+                    }
                 }
+                DoWriteOutcome::Wrote(_) => {
+                    if let Some(prev) = prev_err
+                        && s.last_save_error.is_none()
+                    {
+                        recovered.push(prev);
+                    }
+                }
+                DoWriteOutcome::NoPath => {}
             }
+        }
+        // 先清旧账再报新错:反过来的话,一次轮询里同时出现"恢复"和"失败"时,
+        // 清理可能把刚弹出的那条失败 toast 当成旧账收掉.
+        for prev in recovered {
+            notifications::clear_resolved_save_error(self, &prev);
         }
         for msg in failures {
             notifications::show_toast_error(self, msg);

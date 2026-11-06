@@ -326,3 +326,40 @@ fn form_close_before_submit_cancels_the_form() {
         "提交前的关闭 = 取消填写,应放行"
     );
 }
+
+/// 写盘失败后修好目标再保存成功:那条 persistent「保存失败」toast 必须消失.
+///
+/// `show_toast` 的 persistent 守卫本意是「不打断未读错误」,但同一次保存的重试成功
+/// 正是这条错误的解决事件 —— 不清的话界面会同时说「保存失败」和「已保存」,
+/// 而「已保存」还被守卫丢弃,用户只能手动点掉红条.
+#[test]
+fn a_successful_save_clears_the_stale_failure_toast() {
+    let dir = tempdir().unwrap();
+    let mut app = app_with(dir.path(), AUTO_SCHEMA);
+
+    // 上一次写盘失败留下的状态与 toast(文案与生产侧同一个外壳).
+    let failed_msg = configen::i18n::t_fmt(
+        configen::i18n::Lang::Zh,
+        "toast.save_failed",
+        &[("err", "disk full")],
+    );
+    app.toast = Some(configen::app::Toast {
+        text: failed_msg,
+        kind: configen::app::ToastKind::Error,
+        shown_at: std::time::Instant::now(),
+        persistent: true,
+        background: None,
+    });
+    app.sessions.values_mut().next().unwrap().last_save_error = Some("disk full".to_string());
+
+    // 这次目标可写,且有改动要保存.
+    set_and_mark(&mut app);
+    app.flush_auto_now();
+
+    let toast = app.toast.as_ref().expect("成功提示应当出现");
+    assert!(
+        !toast.persistent,
+        "旧的保存失败 toast 应被收掉,不能留着说反话:{:?}",
+        toast.text
+    );
+}
