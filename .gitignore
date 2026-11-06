@@ -9,3 +9,9 @@ config.json
 /.bk/
 # macOS 文件系统元数据
 .DS_Store
+
+# Claude Code 本地状态(不共享)
+.claude/settings.local.json
+.claude/worktrees/
+.claude/ralph-*.md
+.claude/scheduled_tasks.lock

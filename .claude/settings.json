@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "mcp__cmux-cua__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/cua-window-sentinel.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

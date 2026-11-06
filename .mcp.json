@@ -2,14 +2,6 @@
   "mcpServers": {
     "egui": {
       "command": "egui-mcp"
-    },
-    "serena": {
-      "command": "serena",
-      "args": [
-        "start-mcp-server",
-        "--context=claude-code",
-        "--project-from-cwd"
-      ]
     }
   }
 }
