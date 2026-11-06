@@ -392,7 +392,7 @@ impl ConfigApp {
             text_focus_lost: false,
             force_groups_open: None,
             // 初值必须与当前过滤条件一致,否则首帧会把所有 `default_open = false` 的分组弹开.
-            filter_snapshot: (None, false),
+            filter_snapshot: (None, false, None),
             any_post_save_pending: false,
             previous_window_size: None,
             previous_min_size: None,

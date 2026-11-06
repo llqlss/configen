@@ -210,8 +210,16 @@ impl ConfigApp {
         let prev_query = self.filter_snapshot.0.as_deref();
         if prev_query != self.search_query.as_deref()
             || self.filter_snapshot.1 != self.only_modified
+            // 切 tab 也算"过滤条件变了":查询词是 app 级的,切过去还在;而每个 session
+            // 的折叠状态各存各的 —— 不重跑一次,新 tab 里命中的字段会藏在它自己那份
+            // 折叠状态里,搜索条说命中了,正文却只有几个折叠的组标题.
+            || self.filter_snapshot.2.as_deref() != Some(id.as_str())
         {
-            self.filter_snapshot = (self.search_query.clone(), self.only_modified);
+            self.filter_snapshot = (
+                self.search_query.clone(),
+                self.only_modified,
+                Some(id.clone()),
+            );
             // 空的查询词不过滤任何东西(`SearchFilter::build` 对它返回 `None`),
             // 这时强制展开等于把用户手动折叠的分组全弹开 —— 只在真的会过滤时下发.
             let filtering = self
@@ -845,6 +853,58 @@ mod tests {
         assert!(
             !shows(&texts, "没有已修改的字段"),
             "有命中时不该说没有已修改:{texts:?}"
+        );
+    }
+
+    /// 搜索条件下**切 tab**:新 tab 里命中的分组也要展开.
+    ///
+    /// `search_query` 是 app 级的,切 tab 不会清掉;而"强制展开 + 滚到命中"只在
+    /// 查询词 / 只看非默认值变化时下发一次(见 `filter_snapshot`).于是从 A 切到 B 后,
+    /// B 里命中的字段若正好在折叠的分组里就**画不出来** —— 搜索条说命中了,
+    /// B 却只有几个折叠的组标题,和「没有匹配的字段」在观感上没区别.
+    #[test]
+    fn switching_tabs_with_an_active_search_expands_matching_groups() {
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        for (id, label) in [(LEGACY_SCHEMA_ID, "组内甲"), ("other", "组内乙")] {
+            let schema = crate::schema::parse_schema(&format!(
+                r#"{{
+                    "motion": {{ "transition_ms": 0 }},
+                    "groups": [{{
+                        "key":"g","label":"分组","collapsible":true,"default_open":false,
+                        "items":[{{"key":"k","label":"{label}","type":"string","default":""}}]
+                    }}]
+                }}"#
+            ));
+            let state = AppState::from_schema(&schema);
+            app.sessions.insert(
+                id.to_string(),
+                SchemaSession::new_with_state(schema, SchemaSource::Builtin, None, state),
+            );
+        }
+        app.open_tabs.insert("other".to_string());
+        app.active = Some(LEGACY_SCHEMA_ID.to_string());
+        // `apply_theme` 在 theme_applied=true 时直接返回 —— 不让它落地,
+        // `transition_ms: 0` 就不会生效,展开动画会把这帧的组体裁成 0 高.
+        app.theme_applied = false;
+        app.apply_theme(&ctx);
+
+        // 先跑一帧基线(组处于折叠态),与既有搜索测试同款顺序.
+        let _ = render_and_collect(&mut app, &ctx);
+        // 两个 tab 都命中的查询词.
+        app.search_query = Some("组内".to_string());
+        // 强制展开是**下一帧**生效(见 render_active_form 开头那句 take),跑两帧.
+        let _ = render_and_collect(&mut app, &ctx);
+        let texts = render_and_collect(&mut app, &ctx);
+        assert!(shows(&texts, "组内甲"), "A 里命中的分组该展开:{texts:?}");
+
+        // 切到 B:同一个查询词,B 的分组仍是折叠的 —— 必须跟着展开.
+        app.active = Some("other".to_string());
+        let _ = render_and_collect(&mut app, &ctx);
+        let texts = render_and_collect(&mut app, &ctx);
+        assert!(
+            shows(&texts, "组内乙"),
+            "切到 B 后命中的字段必须画出来(不能只剩折叠的组标题):{texts:?}"
         );
     }
 
