@@ -7,6 +7,7 @@
 
 ### Fixed
 
+- **style-guide §9 有两处与实现不符的描述** —— `spacing_scale` 写非法值的实际行为是「视为未配置 + `--validate` 逐个点名」,不是「静默回退 md」;`preset` 与 `spacing_scale` 的真实关系是「token 档位替换 preset 自带的 padding」(`card` + `lg` → `[12,12,12,12]`),不是「token 在 preset 上不生效」.代码语义与 ADR 0003 一致,只改文档.
 - **数字框里输入 `inf` / `1e999` 会把配置写成 `null`** —— `DragValue` 的文本解析接受非有限浮点数,写进 state 后 `serde_json` 会序列化成 `null`(界面上又显示回 0);stepper 的加减也可能溢出成 `inf`.现在非有限值一律不写回,保留原值.
 - **TOML schema 里的 `min = nan` / `step = inf` 此前能通过校验** —— JSON 写不出 NaN / Infinity,TOML 可以.运行时 egui 的 clamp 会算出非有限值,`serde_json` 再把它写成 `null`:用户拖一下数字字段,配置里就多出一个 `null`.现在 `min` / `max` / `step` 的非有限值按「非法值 → 丢弃该项」处理,`text_width = nan` 同样拒绝.
 - **首帧拿不到显示器尺寸时,`window.position` 的预设位置会静默失效** —— 启动期应用 `center` / `top-left` 这类预设需要显示器尺寸,而代码先把预设取走了再看尺寸是否可用;窗口尚未上屏、平台延迟上报的那一帧一旦命中,窗口就停在 OS 默认位置.现在尺寸不可用时预设保留到下一帧.
