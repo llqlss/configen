@@ -4759,3 +4759,21 @@ fn derive_id_trims_leading_and_trailing_separators() {
     let id = Manifest::derive_id(Path::new("/tmp/x.json"), Some("  "));
     assert!(id.starts_with("schema-"), "空名该回退:{id}");
 }
+
+/// `option_values` 只对 `string_enum` 生效 —— 文档与 lint 都这么承诺.
+///
+/// 实现此前只看「有 option_values 且 default 是字符串」,于是 `string` / `path` /
+/// `color` / `combo` / `date` 的 default 也会被换成映射值:lint 说「会被忽略」,
+/// 实际 AppState 里存的是数字,控件 `as_str` 取不到 → 空输入框,自动保存把数字
+/// 写进 output —— 用户被告知没生效,落盘类型却被静默改掉.
+#[test]
+fn option_values_are_ignored_outside_string_enum() {
+    let s = parse_schema(
+        r#"{"configs":[{"key":"mode","label":"M","type":"string","default":"a","option_values":{"a":1}}]}"#,
+    );
+    assert_eq!(
+        s.configs[0].effective_default_value(),
+        serde_json::json!("a"),
+        "非 string_enum 上 option_values 必须被忽略,default 原样保留"
+    );
+}
