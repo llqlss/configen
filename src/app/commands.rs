@@ -417,13 +417,19 @@ impl ConfigApp {
         s.mark_dirty();
         // label 查不到就退回 key(字段刚被 schema 重载删掉之类的边缘情况)——
         // 报一个 key 也比报一个通用词强.
-        let name = s
-            .schema
-            .all_items()
-            .into_iter()
-            .find(|i| i.key == key)
-            .map(|i| i.label.clone())
-            .unwrap_or_else(|| key.clone());
+        let item = s.schema.all_items().into_iter().find(|i| i.key == key);
+        // secret 字段的掩码只在输入框那一层生效(ui::render_masked_singleline);
+        // 这里若不拦,一次撤销就把刚敲的密码前 24 个字符念到屏幕上 —— 掩码控件
+        // 存在的意义当场作废.固定长度的圆点也不泄露长度.
+        let secret = item.as_ref().is_some_and(|i| i.secret_enabled());
+        let display_value = |v: &Value| -> String {
+            if secret {
+                "••••••".to_string()
+            } else {
+                toast_value(v)
+            }
+        };
+        let name = item.map(|i| i.label.clone()).unwrap_or_else(|| key.clone());
         // 菜单项与这里**共用同一对 key** —— 同一个动作在两处叫两个名字,是这类
         // 界面最容易养出来的不一致.
         let verb = match dir {
@@ -439,8 +445,8 @@ impl ConfigApp {
                 &[
                     ("verb", verb),
                     ("name", &name),
-                    ("before", &toast_value(&before)),
-                    ("after", &toast_value(&after)),
+                    ("before", &display_value(&before)),
+                    ("after", &display_value(&after)),
                 ],
             ),
             ToastKind::Info,

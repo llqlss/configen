@@ -16,7 +16,7 @@ fn approx_eq(a: Duration, b: Duration, tol: Duration) -> bool {
     a.abs_diff(b) <= tol
 }
 
-/// 一个"没有别的事"的 app:字体已就绪、没有后台任务、schema 心跳刚跑过、没有 toast.
+/// 一个"没有别的事"的 app:字体已就绪、没有后台任务、两条 5s 心跳刚跑过、没有 toast.
 ///
 /// 只留下唯一一个信号给用例去摆弄,免得某一个默认值把结论搅混.
 fn idle_app() -> ConfigApp {
@@ -25,6 +25,7 @@ fn idle_app() -> ConfigApp {
     app.any_post_save_pending = false;
     app.toast = None;
     app.last_global_schema_check = Instant::now();
+    app.last_global_output_check = Instant::now();
     app.last_repaint_at = Instant::now();
     app
 }
@@ -221,5 +222,20 @@ fn the_earliest_signal_wins() {
     assert!(
         approx_eq(got, Duration::from_secs(3), Duration::from_millis(100)),
         "应取最早的信号(约 3s),实际 {got:?}"
+    );
+}
+
+/// output 反向 watch 的兜底轮询有**自己的** 5s 窗口(`last_global_output_check`),
+/// 调度必须按它的剩余时间醒来,不能只等 schema 心跳那 5s 一刀切 —— 否则空闲时
+/// 它实际是 5~10s 才跑一轮,notify 假死时的恢复时间白白翻倍.
+#[test]
+fn the_output_heartbeat_gets_its_own_wakeup() {
+    let mut app = idle_app();
+    // schema 心跳刚跑过(还剩 5s),output 兜底已经走过 4s(还剩 1s).
+    app.last_global_output_check = Instant::now() - Duration::from_secs(4);
+    let got = compute_next_repaint(&app, false).expect("应当安排");
+    assert!(
+        approx_eq(got, Duration::from_secs(1), Duration::from_millis(50)),
+        "output 兜底的 5s 窗口也该参与调度,实际 {got:?}"
     );
 }
