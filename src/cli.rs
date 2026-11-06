@@ -830,10 +830,7 @@ fn action_command_errors(lang: Lang, schema: &crate::schema::ConfigSchema) -> Ve
         t_fmt(
             lang,
             "lint.action.command_nth",
-            &[
-                ("where", where_),
-                ("n", (idx0 + 1).to_string().as_str()),
-            ],
+            &[("where", where_), ("n", (idx0 + 1).to_string().as_str())],
         )
         .to_string()
     }
@@ -865,7 +862,13 @@ fn action_command_errors(lang: Lang, schema: &crate::schema::ConfigSchema) -> Ve
     if let Some(book) = &schema.actions {
         for (name, spec) in book.0.iter() {
             for (n, c) in spec.commands.iter().enumerate() {
-                scan(&mut out, lang, &format!(r#"actions["{name}"]"#), n, &c.shell);
+                scan(
+                    &mut out,
+                    lang,
+                    &format!(r#"actions["{name}"]"#),
+                    n,
+                    &c.shell,
+                );
             }
         }
     }
@@ -875,7 +878,11 @@ fn action_command_errors(lang: Lang, schema: &crate::schema::ConfigSchema) -> Ve
                 lang,
                 group,
                 &item.key,
-                &t_fmt(lang, "lint.action.item_nth", &[("n", (i + 1).to_string().as_str())]),
+                &t_fmt(
+                    lang,
+                    "lint.action.item_nth",
+                    &[("n", (i + 1).to_string().as_str())],
+                ),
             );
             for (n, c) in a.commands.iter().enumerate() {
                 scan(&mut out, lang, where_.as_ref(), n, c);
