@@ -133,7 +133,9 @@ impl ConfigApp {
                     // 文件),放 UI 帧上在网络盘 / 慢盘会卡帧.
                     let (outcome, lint) = match std::fs::read_to_string(&path) {
                         Ok(raw) => (
-                            Ok(crate::schema::parse_schema_with_warnings(&raw, Some(&path)).0),
+                            // 与手动重载同一个门禁:解析失败不能把内置示例 schema
+                            // 当成"重载成功"交出去,否则用户字段与 output 路径一起被换掉.
+                            crate::schema::parse_schema_for_reload(&raw, &path, lang),
                             Some(crate::cli::lint_file(&raw, &path, lang)),
                         ),
                         // 读不到 / 解析不了:raw 不在手里,lint 说不出比这更多的东西.
@@ -303,9 +305,12 @@ impl ConfigApp {
             }
         }
         for (id, path) in to_reload {
-            self.process_watcher_event(&WatcherEvent::OutputChanged(path.clone()));
-            // 把 mtime 记录到对应 session 的 output_mtime 字段里(防止下次兜底把同一个事件再塞一次).
-            if let Some(s) = self.sessions.get_mut(&id) {
+            // 只有真的处理成功才记账:读失败时 `process_watcher_event` 返回 false,
+            // 这时把 mtime 记成"已处理"会让这次外部变更永久不再被比较 ——
+            // UI 停在旧值、没有 toast、也没有「从磁盘重载」入口.兜底的意义是重试.
+            if self.process_watcher_event(&WatcherEvent::OutputChanged(path.clone()))
+                && let Some(s) = self.sessions.get_mut(&id)
+            {
                 s.output_mtime = crate::io::read_mtime(&path);
             }
         }

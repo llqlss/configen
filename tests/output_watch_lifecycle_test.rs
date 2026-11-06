@@ -391,3 +391,40 @@ fn an_external_change_to_a_shared_output_reaches_every_session() {
         );
     }
 }
+
+/// 首次注册失败后,把目录 / 文件建出来,下一次 activate 必须重新注册.
+///
+/// `notify` 对不存在的路径(以及不存在的父目录)会拒绝;首次运行先
+/// `register_session_watchers` 后 `first_flush` 正好踩到.旧实现把"意图"记成
+/// "已完成"(`watched_output` 无条件赋值),之后每次 activate 都因
+/// `previous == desired` 短路 —— on_change 整个进程生命周期退化成 5s 兜底,
+/// `is_watching` 还返回 true,诊断时看不出来.
+#[test]
+fn output_watch_is_retried_after_the_directory_appears() {
+    let dir = tempfile::tempdir().unwrap();
+    let schema_path = dir.path().join("schema.json");
+    let nested = dir.path().join("missing").join("deep");
+    let out = nested.join("out.json");
+    write_schema(&schema_path, &out);
+
+    let mut app = app_for(&schema_path);
+    app.register_session_watchers("s");
+    assert!(
+        !app.watcher.is_registered(&out),
+        "前提:父目录不存在时注册应失败"
+    );
+
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(&out, "{}").unwrap();
+    let canonical = out.canonicalize().unwrap();
+
+    app.register_session_watchers("s");
+    assert!(
+        app.watcher.is_registered(&out),
+        "目录建好后重试必须真的注册上"
+    );
+    assert!(
+        write_until_output_changed(&mut app, &canonical, r#"{"x":1}"#, Duration::from_secs(2)),
+        "重试注册后应能收到 OutputChanged"
+    );
+}

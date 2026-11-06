@@ -50,9 +50,12 @@ impl ConfigApp {
     /// 没在这里特殊处理 —— 「写盘就触发 save action」是一致语义,为关窗开例外反而
     /// 更难解释.
     pub fn handle_close_request(&mut self) -> bool {
-        // form 模式:关窗 = 取消.不弹「未保存」确认 —— 用户已经明确放弃这次填写.
+        // form 模式:提交前关窗 = 取消填写,不弹「未保存」确认 —— 用户已经明确放弃.
+        // 提交后窗口还开着,是在等 `trigger = "save"` 的后台 action 跑完
+        // (`form_ready_to_close`);此刻放行会让进程立刻退出、后台线程被截断,
+        // 而退出码仍是 0 —— 调用方脚本会误判成功.先取消这次关闭,交给自动关窗收尾.
         if self.form_mode {
-            return false;
+            return self.form_submitted && !self.form_ready_to_close();
         }
         if self.close_confirmed {
             return false;
@@ -140,15 +143,27 @@ impl ConfigApp {
             return;
         }
         let lang = self.lang;
-        let err = {
+        let (prev_err, err) = {
             let Some(s) = self.active_or_legacy_session_mut() else {
                 return;
             };
+            let prev_err = s.last_save_error.clone();
             s.force_flush_now(lang);
-            s.last_save_error.clone()
+            (prev_err, s.last_save_error.clone())
         };
         match err {
             None => {
+                // 上一次失败的红条是同一次保存的旧账,成功即解决 —— 先收掉再报成功,
+                // 否则成功提示会被 persistent 守卫丢弃,界面停在「保存失败」.
+                if let Some(prev) = prev_err {
+                    notifications::clear_resolved_save_error(self, &prev);
+                }
+                // 盘上已经是我们的版本,排队的「外部改动」被这次写盘覆盖了 ——
+                // 不清的话状态栏的「从磁盘重载」会长期挂着,点下去还会把刚写的
+                // 内容当成外部改动强行 reseed(清 dirty + 清撤销栈).
+                if let Some(id) = self.active_or_legacy_id() {
+                    self.pending_external_changes.remove(&id);
+                }
                 notifications::show_toast(self, t(self.lang, "toast.saved"), ToastKind::Success)
             }
             Some(e) => {
@@ -238,14 +253,22 @@ impl ConfigApp {
         }
         // 第 2 步:写盘
         let lang = self.lang;
-        let last_err: Option<String> = {
+        let (prev_err, last_err): (Option<String>, Option<String>) = {
             let s = self.active_or_legacy_session_mut();
             let Some(s) = s else { return };
+            let prev_err = s.last_save_error.clone();
             s.force_flush_now(lang);
-            s.last_save_error.clone()
+            (prev_err, s.last_save_error.clone())
         };
         match last_err {
             None => {
+                if let Some(prev) = prev_err {
+                    notifications::clear_resolved_save_error(self, &prev);
+                }
+                // 同 flush_auto_now:写盘成功后排队的外部改动已作废.
+                if let Some(id) = self.active_or_legacy_id() {
+                    self.pending_external_changes.remove(&id);
+                }
                 notifications::show_toast(self, t(self.lang, "toast.applied"), ToastKind::Success)
             }
             Some(err) => {
@@ -460,16 +483,40 @@ impl ConfigApp {
         // 先收集失败信息再一次性 toast,避免在 self.sessions.iter_mut() 的活跃 borrow
         // 内调用 show_toast_error 引发 E0499 二次可变借用.
         let mut failures: Vec<String> = Vec::new();
+        // 后台重试成功 = 之前那条「保存失败」的解决事件,同样要收掉红条.
+        let mut recovered: Vec<String> = Vec::new();
+        // 自己写盘成功 → 排队的外部改动已被覆盖,一并作废.
+        let mut written: Vec<String> = Vec::new();
         let lang = self.lang;
-        for (_, s) in self.sessions.iter_mut() {
-            if let DoWriteOutcome::Failed(err) = s.poll_write_results() {
-                let detail = format!("{err:#}");
-                // 自动保存会按 debounce 持续重试同一次失败:同一条错误只弹一次,
-                // 否则关闭 toast 后下一条重试立刻又弹回来(看起来关不掉).
-                if s.should_notify_save_error(&detail) {
-                    failures.push(t_fmt(lang, "toast.save_failed", &[("err", &detail)]));
+        for (id, s) in self.sessions.iter_mut() {
+            let prev_err = s.last_save_error.clone();
+            match s.poll_write_results() {
+                DoWriteOutcome::Failed(err) => {
+                    let detail = format!("{err:#}");
+                    // 自动保存会按 debounce 持续重试同一次失败:同一条错误只弹一次,
+                    // 否则关闭 toast 后下一条重试立刻又弹回来(看起来关不掉).
+                    if s.should_notify_save_error(&detail) {
+                        failures.push(t_fmt(lang, "toast.save_failed", &[("err", &detail)]));
+                    }
                 }
+                DoWriteOutcome::Wrote(_) => {
+                    written.push(id.clone());
+                    if let Some(prev) = prev_err
+                        && s.last_save_error.is_none()
+                    {
+                        recovered.push(prev);
+                    }
+                }
+                DoWriteOutcome::NoPath => {}
             }
+        }
+        for id in written {
+            self.pending_external_changes.remove(&id);
+        }
+        // 先清旧账再报新错:反过来的话,一次轮询里同时出现"恢复"和"失败"时,
+        // 清理可能把刚弹出的那条失败 toast 当成旧账收掉.
+        for prev in recovered {
+            notifications::clear_resolved_save_error(self, &prev);
         }
         for msg in failures {
             notifications::show_toast_error(self, msg);

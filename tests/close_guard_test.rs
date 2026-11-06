@@ -280,3 +280,108 @@ fn reset_all_asks_first() {
     assert_eq!(s.state.get("k"), Some(&json!(false)), "确认后才清成默认值");
     assert_eq!(s.undo_stack.undo_len(), 0, "撤销栈一并清空");
 }
+
+// ============================================================================
+// form 模式:提交后要等 save action 跑完才能关窗
+// ============================================================================
+
+/// form 提交后,后台 save action 还在飞时关窗必须被拦下.
+///
+/// 提交后窗口还开着,是 `form_ready_to_close` 在等 `post_save_in_flight` 归零;
+/// 而 `handle_close_request` 的 form 分支此前无条件放行 —— 点红叉 / Cmd+W 会让
+/// 进程立刻退出,后台 action 被截断,退出码却还是 0,调用方脚本误判成功.
+#[test]
+fn form_close_waits_for_save_actions_after_submit() {
+    let dir = tempdir().unwrap();
+    let mut app = app_with(dir.path(), AUTO_SCHEMA);
+    app.form_mode = true;
+    app.form_submitted = true;
+    app.sessions
+        .values_mut()
+        .next()
+        .unwrap()
+        .post_save_in_flight = 1;
+
+    assert!(
+        app.handle_close_request(),
+        "save action 还没跑完,关窗会截断后台线程"
+    );
+
+    app.sessions
+        .values_mut()
+        .next()
+        .unwrap()
+        .post_save_in_flight = 0;
+    assert!(!app.handle_close_request(), "action 都跑完了就该放行");
+}
+
+/// 提交前,关窗就是取消 —— 不能拦.
+#[test]
+fn form_close_before_submit_cancels_the_form() {
+    let dir = tempdir().unwrap();
+    let mut app = app_with(dir.path(), AUTO_SCHEMA);
+    app.form_mode = true;
+    assert!(
+        !app.handle_close_request(),
+        "提交前的关闭 = 取消填写,应放行"
+    );
+}
+
+/// 写盘失败后修好目标再保存成功:那条 persistent「保存失败」toast 必须消失.
+///
+/// `show_toast` 的 persistent 守卫本意是「不打断未读错误」,但同一次保存的重试成功
+/// 正是这条错误的解决事件 —— 不清的话界面会同时说「保存失败」和「已保存」,
+/// 而「已保存」还被守卫丢弃,用户只能手动点掉红条.
+#[test]
+fn a_successful_save_clears_the_stale_failure_toast() {
+    let dir = tempdir().unwrap();
+    let mut app = app_with(dir.path(), AUTO_SCHEMA);
+
+    // 上一次写盘失败留下的状态与 toast(文案与生产侧同一个外壳).
+    let failed_msg = configen::i18n::t_fmt(
+        configen::i18n::Lang::Zh,
+        "toast.save_failed",
+        &[("err", "disk full")],
+    );
+    app.toast = Some(configen::app::Toast {
+        text: failed_msg,
+        kind: configen::app::ToastKind::Error,
+        shown_at: std::time::Instant::now(),
+        persistent: true,
+        background: None,
+    });
+    app.sessions.values_mut().next().unwrap().last_save_error = Some("disk full".to_string());
+
+    // 这次目标可写,且有改动要保存.
+    set_and_mark(&mut app);
+    app.flush_auto_now();
+
+    let toast = app.toast.as_ref().expect("成功提示应当出现");
+    assert!(
+        !toast.persistent,
+        "旧的保存失败 toast 应被收掉,不能留着说反话:{:?}",
+        toast.text
+    );
+}
+
+/// 自己写盘成功后,排队中的「外部改动」必须作废.
+///
+/// 盘上现在是我们的版本,外部那份已经被覆盖;不清的话状态栏长期挂着
+/// 「↻ 从磁盘重载」,点下去会把刚写的内容当成外部改动强行 reseed ——
+/// 清 dirty + 清撤销栈,丢掉按钮出现之后的新编辑.
+#[test]
+fn a_successful_save_drops_the_pending_external_change() {
+    let dir = tempdir().unwrap();
+    let mut app = app_with(dir.path(), AUTO_SCHEMA);
+    let id = app.active_or_legacy_id().expect("有 session");
+    app.pending_external_changes
+        .insert(id.clone(), dir.path().join("out.json"));
+
+    set_and_mark(&mut app);
+    app.flush_auto_now();
+
+    assert!(
+        !app.pending_external_changes.contains_key(&id),
+        "写盘成功后排队项应作废"
+    );
+}

@@ -4759,3 +4759,62 @@ fn derive_id_trims_leading_and_trailing_separators() {
     let id = Manifest::derive_id(Path::new("/tmp/x.json"), Some("  "));
     assert!(id.starts_with("schema-"), "空名该回退:{id}");
 }
+
+/// `option_values` 只对 `string_enum` 生效 —— 文档与 lint 都这么承诺.
+///
+/// 实现此前只看「有 option_values 且 default 是字符串」,于是 `string` / `path` /
+/// `color` / `combo` / `date` 的 default 也会被换成映射值:lint 说「会被忽略」,
+/// 实际 AppState 里存的是数字,控件 `as_str` 取不到 → 空输入框,自动保存把数字
+/// 写进 output —— 用户被告知没生效,落盘类型却被静默改掉.
+#[test]
+fn option_values_are_ignored_outside_string_enum() {
+    let s = parse_schema(
+        r#"{"configs":[{"key":"mode","label":"M","type":"string","default":"a","option_values":{"a":1}}]}"#,
+    );
+    assert_eq!(
+        s.configs[0].effective_default_value(),
+        serde_json::json!("a"),
+        "非 string_enum 上 option_values 必须被忽略,default 原样保留"
+    );
+}
+
+/// 旧写法(`[post_save]` / `[[configs.actions]]`)的命令串要 trim,与 DSL 写法一致.
+///
+/// DSL 侧 `validate_action_book` 一直 trim;旧写法只检查 `trim().is_empty()`,
+/// 于是 `" echo "` 能过 validate,运行时 `Command::new(" echo ")` 却 spawn 失败
+/// (ENOENT)—— 同一条命令换个写法结果不同,而 lint 一个字都不说.
+#[test]
+fn post_save_trims_command_whitespace_like_the_dsl_does() {
+    let raw = r#"{"post_save":{
+        "enabled": true,
+        "commands":[{"command":"  echo  ","args":["hi"]}]
+    },"configs":[]}"#;
+    let s = parse_schema(raw);
+    let ps = s.post_save.expect("post_save 应被解析");
+    assert_eq!(ps.commands[0].command, "echo", "命令首尾空白必须被去掉");
+}
+
+/// 整数字段的 `min`/`max` 必须落在 i64 可精确表示的整数上,否则整项丢弃.
+///
+/// clamp 走 f64 边界再 `as i64`:0.5 截断成 0、1e19 饱和成 `i64::MAX` ——
+/// clamp 后的默认值仍留在 `[min,max]` 外,而 lint / 日志报的「修正值」与真正
+/// 落盘的值不是同一个数.既然没有哪个整数能落在这种区间里,只能拒掉.
+#[test]
+fn integer_bounds_must_be_exactly_representable_integers() {
+    for (min, max) in [("0.5", "10"), ("0", "1e19")] {
+        let raw = format!(
+            r#"{{"configs":[{{"key":"n","label":"N","type":"integer","default":0,"min":{min},"max":{max}}}]}}"#
+        );
+        let s = parse_schema(&raw);
+        assert!(
+            s.configs.is_empty(),
+            "min={min}, max={max} 不是可精确表示的整数边界,该项应被丢弃"
+        );
+    }
+    // 对照组:整数边界照常保留.
+    let s = parse_schema(
+        r#"{"configs":[{"key":"n","label":"N","type":"integer","default":5,"min":-10,"max":10}]}"#,
+    );
+    assert_eq!(s.configs.len(), 1);
+    assert_eq!(s.configs[0].default, serde_json::json!(5));
+}

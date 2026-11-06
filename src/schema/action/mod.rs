@@ -736,14 +736,25 @@ impl ActionBook {
     }
 }
 
-/// 过滤掉 `command` 为空白(trim 后)的命令。
+/// 过滤掉 `command` 为空白(trim 后)的命令,并去掉首尾空白。
 ///
 /// `validate_post_save` / `validate_actions` / [`validate_action_book`] 共用同一份
 /// 规则 —— 这是三者校验骨架里唯一有实质内容的一步,其余都是 clamp 重建。
+///
+/// trim 是**行为修正**,不只是清理:`Command::new(" echo ")` 会 ENOENT,而 DSL
+/// 侧 [`validate_action_book`] 一直 trim —— 不在这里统一,同一条命令换个写法
+/// 就从一个能跑变成另一个跑不起来,lint 还一个字不说。
 pub fn filter_commands(commands: Vec<ShellCommand>) -> Vec<ShellCommand> {
     commands
         .into_iter()
-        .filter(|c| !c.command.trim().is_empty())
+        .filter_map(|mut c| {
+            let command = c.command.trim();
+            if command.is_empty() {
+                return None;
+            }
+            c.command = command.to_string();
+            Some(c)
+        })
         .collect()
 }
 

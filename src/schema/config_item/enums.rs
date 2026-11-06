@@ -11,7 +11,7 @@
 //! 这些 enum 都是 schema 反序列化层的"语料",原本散落在 mod.rs 8 处,
 //! Round 6 集中到一处,便于一次性理解"哪些字段有强类型表示".
 
-use super::super::{ConfigItem, DEFAULT_ACCENT_WIDTH};
+use super::super::{ConfigItem, ConfigType, DEFAULT_ACCENT_WIDTH};
 use crate::i18n::{Lang, t, t_fmt};
 use crate::schema::format::{DividerStyleKind, PresetKind, parse_color};
 use crate::schema::impl_shared_style_accessors;
@@ -152,8 +152,14 @@ impl ConfigItem {
     /// string_enum + option_values:把 label 映射成 mapped scalar.
     /// 其他:克隆 `self.default`.
     pub fn effective_default_value(&self) -> serde_json::Value {
+        // 类型门不能省:文档与 lint 都承诺 option_values 只对 string_enum 生效.
+        // 少了它,string / path / color 的 default 会被静默换成映射值 ——
+        // lint 说"会被忽略",AppState 里却是数字,控件取不到字符串,自动保存
+        // 再把数字写进 output.
         match (&self.option_values, self.default.as_str()) {
-            (Some(_), Some(label)) => self.resolve_value_for_label(label),
+            (Some(_), Some(label)) if self.r#type == ConfigType::StringEnum => {
+                self.resolve_value_for_label(label)
+            }
             _ => self.default.clone(),
         }
     }

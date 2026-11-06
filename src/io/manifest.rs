@@ -238,6 +238,11 @@ pub fn load_manifest_from(
 /// 原子写 manifest:tmp + rename,中途失败保留旧文件.
 pub fn save_manifest(m: &Manifest, raw_path: &Path) -> std::result::Result<(), ManifestError> {
     let path = expand_tilde(raw_path);
+    // 目标是符号链接时写到它**指向的真实文件**:tmp + rename 替换的是链接本身,
+    // 链接会变成普通文件,dotfiles 仓库里的原文件从此不再更新,`git status` 也看不到.
+    // 解析失败(目标是新建文件 / 悬空链接)就按原路径写 —— 那正是新建的情形.
+    // output 那条路没这个问题:session 构造时已经 canonicalize 过.
+    let path = fs::canonicalize(&path).unwrap_or(path);
     // 把 IO 错误统一转 ManifestError::Io.每次 map_err 都要 clone 一份 path
     // (因为后续可能还会再用),这里集中复用以减少重复样板.
     let io_err = |e: std::io::Error, p: &std::path::Path| ManifestError::Io {

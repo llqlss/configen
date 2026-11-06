@@ -349,6 +349,28 @@ fn write_output_refuses_to_overwrite_unparseable_json() {
     );
 }
 
+/// 现有 JSON **读不出来**(非 UTF-8 / 无读权限)时也必须拒绝覆盖.
+///
+/// `read_to_string` 的 `.ok()?` 会把 EACCES / InvalidData 一起吞成「没问题」,
+/// 而 JSON 写盘是全量重建 —— 一编辑就把看不见的那份内容整个销毁,
+/// 界面还报「保存成功」.与上一条「读不懂」同等对待.
+#[test]
+fn write_output_refuses_to_overwrite_unreadable_json() {
+    let dir = tempdir().unwrap();
+    let p = dir.path().join("binary.json");
+    let raw = vec![0xff, 0xfe, 0x00, 0x41];
+    fs::write(&p, &raw).unwrap();
+
+    let schema = parse_schema(
+        r#"{"configs":[{"key":"alpha","label":"A","type":"string","default":"default"}]}"#,
+    );
+    let state = AppState::from_schema(&schema);
+    let result = write_output(&p, &schema, &state, true, OutputFormat::Json);
+
+    assert!(result.is_err(), "读不出来的现有文件不该被覆盖");
+    assert_eq!(fs::read(&p).unwrap(), raw, "原文件必须原样保留");
+}
+
 /// 空文件(或只有空白)没有内容可丢,照常写入.
 #[test]
 fn write_output_overwrites_empty_json_file() {
@@ -3725,4 +3747,31 @@ fn new_output_file_is_created_as_owner_only() {
         mode, 0o600,
         "新建文件权限是 {mode:o},应只有属主可读写(0600)"
     );
+}
+
+/// manifest 是符号链接时,写盘要落到它指向的真实文件,不能把链接换成普通文件.
+///
+/// dotfiles 用户常把 `~/configen/manifest.json` 链到仓库里;`tmp + rename`
+/// 替换的是**链接本身** —— 仓库那份永远不更新,`git status` 也看不到,界面却报成功.
+/// output 那条路没这个问题(session 构造时已 canonicalize),manifest 只 expand_tilde.
+#[cfg(unix)]
+#[test]
+fn saving_a_symlinked_manifest_writes_through_the_link() {
+    let dir = tempdir().unwrap();
+    let real = dir.path().join("real-manifest.json");
+    fs::write(&real, "{}").unwrap();
+    let link = dir.path().join("manifest.json");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+
+    configen::io::save_manifest(&configen::schema::Manifest::empty(), &link).unwrap();
+
+    assert!(
+        fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "符号链接必须保留,不能被 rename 换成普通文件"
+    );
+    let body = fs::read_to_string(&real).unwrap();
+    assert_ne!(body, "{}", "更新应写进链接指向的真实文件");
 }

@@ -326,3 +326,29 @@ fn external_modify_to_nested_output_reseeds_state() {
         &serde_json::json!(443)
     );
 }
+
+/// 兜底轮询读 output 失败时不能把 mtime 记成「已处理」.
+///
+/// 外部把 output 写成非法 JSON / 不可读权限时,notify 与兜底两次 `read_output`
+/// 都会失败.兜底末尾若无条件 `output_mtime = read_mtime(path)`,这次外部变更就
+/// 永久不再被比较 —— UI 永远停在旧值,也没有「从磁盘重载」入口;兜底的意义就是
+/// 重试,记账恰好销毁了重试机会.
+#[test]
+fn fallback_keeps_retrying_an_unreadable_output() {
+    let (_dir, output_path) = make_output_dir();
+    let mut app = build_app_with_output_session(&schema_json_for(&output_path), &output_path, "s1");
+    let old = Some(std::time::UNIX_EPOCH + Duration::from_secs(1));
+    app.sessions.get_mut("s1").unwrap().output_mtime = old;
+
+    // 外部把文件改坏,且 mtime 与 session 记的不一致.
+    fs::write(&output_path, "{ not json").unwrap();
+    app.last_global_output_check = Instant::now() - Duration::from_secs(6);
+
+    app.check_output_reload_all_sessions();
+
+    assert_eq!(
+        app.sessions.get("s1").unwrap().output_mtime,
+        old,
+        "读失败不能记账,否则这次外部变更永远不再重试"
+    );
+}
