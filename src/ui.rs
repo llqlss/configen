@@ -1538,6 +1538,13 @@ fn commit_stepper_value(
         return;
     }
     if integer {
+        // 整数字段走 f64 中转(DragValue 只认一种数值类型),所以这道闸必须自己补:
+        // `str::parse::<f64>()` 接受 `inf` / `1e300` / `NaN`,而 `as i64` 是**饱和**
+        // 转换 —— inf 落成 i64::MAX、NaN 落成 0,垃圾值直接进 state 与 output.
+        // `number` 那条路由 [`commit_number_value`] 拦同样的输入.
+        if !value.is_finite() || value.abs() > i64::MAX as f64 {
+            return;
+        }
         state.set_with_undo(undo_stack, &item.key, serde_json::json!(value as i64));
     } else {
         commit_number_value(state, undo_stack, item, value);
@@ -3490,5 +3497,37 @@ mod stepper_tests {
         commit_number_value(&mut state, &mut undo, &item, 2.5);
         assert_eq!(state.get("ratio"), Some(&serde_json::json!(2.5)));
         assert!(undo.can_undo());
+    }
+
+    /// 整数 stepper 也走 f64 中转,同一批垃圾输入同样要拦.
+    ///
+    /// `f64 as i64` 是**饱和**转换:`inf` / `1e300` 落成 `i64::MAX`,`NaN` 落成 0.
+    /// `number` 那条路由 [`commit_number_value`] 挡着,整数分支此前是裸 `as i64` ——
+    /// 用户往 stepper 的文本框里粘一个 `inf`,state 与 output 里就多一个
+    /// 9223372036854775807.
+    #[test]
+    fn integer_stepper_rejects_non_finite_and_out_of_range_input() {
+        let schema = crate::schema::parse_schema(
+            r#"{"configs":[{"key":"n","label":"N","type":"integer","default":5}]}"#,
+        );
+        let item = schema.configs[0].clone();
+
+        for bad in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN, 1e300, 9.3e18] {
+            let mut state = AppState::from_schema(&schema);
+            let mut undo = UndoStack::new();
+            commit_stepper_value(&mut state, &mut undo, &item, bad, true, true);
+            assert_eq!(
+                state.get("n"),
+                Some(&serde_json::json!(5)),
+                "{bad} 不该被写成整数"
+            );
+            assert!(!undo.can_undo(), "{bad} 被拦下时不该产生撤销记录");
+        }
+
+        // 正常值照常提交.
+        let mut state = AppState::from_schema(&schema);
+        let mut undo = UndoStack::new();
+        commit_stepper_value(&mut state, &mut undo, &item, 6.0, true, true);
+        assert_eq!(state.get("n"), Some(&serde_json::json!(6)));
     }
 }
