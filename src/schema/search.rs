@@ -115,6 +115,22 @@ impl SearchFilter {
     pub fn is_empty(&self) -> bool {
         self.hits.is_empty() && self.groups.is_empty()
     }
+
+    /// 把**当前不渲染**的字段 / 分组剔出命中集.
+    ///
+    /// `build` 只按 schema 匹配,看不见运行期的可见性;而正文渲染会跳过
+    /// `hidden` / `show_when` 不满足的项(见 [`crate::schema::rendered_keys`]).不在这里
+    /// 收一次口,搜一个被条件藏起来的字段就会得到「命中 1 个字段」+ 一片空白的正文,
+    /// 而「没有匹配的字段」那句(看 [`Self::is_empty`])也不会出现 —— 用户面前
+    /// 既没有字段,也没有任何解释.
+    ///
+    /// 由过滤条在 `build` 之后立刻调用一次(见 `app::form::render_active_form`),
+    /// 两处读的始终是同一份命中集.
+    pub fn retain_visible(&mut self, schema: &ConfigSchema, state: &crate::state::AppState) {
+        let (items, groups) = crate::schema::rendered_keys(schema, state);
+        self.hits.retain(|k| items.contains(k.as_str()));
+        self.groups.retain(|k| groups.contains(k.as_str()));
+    }
 }
 
 #[cfg(test)]
@@ -260,5 +276,65 @@ mod tests {
         let s = schema_with_groups();
         let f = SearchFilter::build(&s, "不存在的东西").unwrap();
         assert!(f.is_empty(), "UI 据此显示「没有匹配的字段」");
+    }
+
+    /// 被 `hidden` / `show_when` 藏起来的字段不算命中 —— 正文本来就不画它.
+    ///
+    /// 只按 schema 匹配的话,搜一个被条件藏起来的字段会得到「命中 1 个字段」+
+    /// 一片空白的正文,而「没有匹配的字段」那句(看 `is_empty`)也不会出现:
+    /// 用户面前既没有字段,也没有任何解释.
+    #[test]
+    fn hidden_fields_and_groups_drop_out_of_the_hit_set() {
+        use crate::schema::{ShowWhenClause, ShowWhenSpec};
+        let mut child = item("child", "子项");
+        child.show_when = Some(ShowWhenSpec::Single(ShowWhenClause {
+            key: "parent".into(),
+            equals: serde_json::json!(true),
+        }));
+        let s = schema(
+            vec![
+                ConfigItem::new(
+                    "parent",
+                    "父开关",
+                    ConfigType::Boolean,
+                    serde_json::json!(false),
+                ),
+                child,
+            ],
+            None,
+        );
+
+        // parent = false → child 不渲染.
+        let hidden_state = crate::state::AppState::from_schema(&s);
+        let mut f = SearchFilter::build(&s, "子项").expect("查询非空");
+        assert!(f.item_hit("child"), "build 只按 schema 匹配,先命中");
+        f.retain_visible(&s, &hidden_state);
+        assert!(
+            f.is_empty() && f.hit_count() == 0,
+            "看不见的字段不该算命中 —— 否则正文空白却写着「命中 1 个」"
+        );
+
+        // parent = true → child 渲染,命中要留下.
+        let mut shown_state = crate::state::AppState::from_schema(&s);
+        shown_state.set("parent", serde_json::json!(true));
+        let mut f = SearchFilter::build(&s, "子项").expect("查询非空");
+        f.retain_visible(&s, &shown_state);
+        assert!(f.item_hit("child"), "看得见的命中不能被剔掉");
+
+        // 分组同理:组自己的 show_when 不满足时整组不渲染.
+        let mut g = group("net", "网络", &[("host", "主机")]);
+        g.show_when = Some(ShowWhenSpec::Single(ShowWhenClause {
+            key: "parent".into(),
+            equals: serde_json::json!(true),
+        }));
+        let s2 = schema(vec![], Some(vec![g]));
+        let mut f = SearchFilter::build(&s2, "主机").expect("查询非空");
+        assert!(f.group_ok("net"), "build 只按 schema 匹配,先命中");
+        f.retain_visible(&s2, &hidden_state);
+        assert!(!f.group_ok("net"), "看不见的分组不该保留");
+        assert!(
+            f.is_empty(),
+            "字段与分组都不可见 → 正文一片空白,得说「没有匹配」"
+        );
     }
 }

@@ -1700,6 +1700,10 @@ pub(crate) fn render_horizontal_separator(ui: &mut Ui, item: &ConfigItem) {
 /// 字段一侧走 `ConfigSchema::all_items`,与渲染路径同一份遍历/去重逻辑 ——
 /// 自己再 chain 一遍 `configs + groups[].items` 的话,迟早和渲染看到的集合对不上
 /// (比如漏掉顶层 `configs` 里 `group = Some(_)` 但不在任何 `group.items` 中的孤儿项).
+///
+/// 只算**真的画得出来**的项(`rendered_keys`):被 `hidden` / `show_when` 藏起来的
+/// 字段与分组不参与过滤 —— 否则一个屏幕上看不见的字段就能把"结果为空"判成"有结果",
+/// 正文一片空白却连「没有已修改的字段」那句都不给.
 pub fn modified_keys<'a>(
     schema: &'a crate::schema::ConfigSchema,
     state: &AppState,
@@ -1707,9 +1711,11 @@ pub fn modified_keys<'a>(
     std::collections::HashSet<&'a str>,
     std::collections::HashSet<&'a str>,
 ) {
+    let (visible_items, visible_groups) = crate::schema::rendered_keys(schema, state);
     let fields = schema
         .all_items()
         .into_iter()
+        .filter(|i| visible_items.contains(i.key.as_str()))
         .filter(|i| !is_at_default(state, i))
         .map(|i| i.key.as_str())
         .collect();
@@ -1718,6 +1724,7 @@ pub fn modified_keys<'a>(
         .as_deref()
         .unwrap_or_default()
         .iter()
+        .filter(|g| visible_groups.contains(g.key.as_str()))
         .filter(|g| g.items.iter().any(|i| !is_at_default(state, i)))
         .map(|g| g.key.as_str())
         .collect();
