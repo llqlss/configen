@@ -1732,7 +1732,13 @@ pub fn modified_keys<'a>(
         .unwrap_or_default()
         .iter()
         .filter(|g| visible_groups.contains(g.key.as_str()))
-        .filter(|g| g.items.iter().any(|i| !is_at_default(state, i)))
+        // 组内也要**看得见**才算:只看 `!is_at_default` 会把 hidden / show_when
+        // 藏起来的字段改动算进来,组标题亮起星标、展开却没有任何可见改动.
+        .filter(|g| {
+            g.items
+                .iter()
+                .any(|i| visible_items.contains(i.key.as_str()) && !is_at_default(state, i))
+        })
         .map(|g| g.key.as_str())
         .collect();
     (fields, group_keys)

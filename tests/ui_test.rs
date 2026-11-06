@@ -4481,6 +4481,38 @@ fn modified_keys_marks_a_group_when_any_of_its_items_changed() {
     );
 }
 
+/// 组里只有**看不见的**字段改动过时,组不该被算成「已修改」.
+///
+/// 分组标题的星标和「只看非默认值」都读这份结果:把 `hidden` 字段的改动算进组里,
+/// 用户会看到一个没有任何可见改动的组(展开后空空如也)被当成命中.
+#[test]
+fn modified_keys_ignores_changes_in_hidden_items_when_marking_a_group() {
+    use configen::ui::modified_keys;
+    let schema = schema_with(
+        vec![],
+        Some(vec![configen::schema::ConfigGroup::new(
+            "g",
+            "组",
+            vec![
+                ConfigItem::new("shown", "可见", ConfigType::Integer, json!(1)),
+                ConfigItem::new("hidden", "藏", ConfigType::Integer, json!(1)).with_hidden(true),
+            ],
+        )]),
+    );
+    let mut state = AppState::from_schema(&schema);
+    state.set("hidden", json!(42));
+
+    let (fields, groups) = modified_keys(&schema, &state);
+    assert!(
+        !fields.contains("hidden"),
+        "hidden 字段不该出现在可见命中里:{fields:?}"
+    );
+    assert!(
+        !groups.contains("g"),
+        "组里唯一的改动在 hidden 字段上,组不该被标成已修改:{groups:?}"
+    );
+}
+
 // =============================================================================
 // type: "date" 日期
 // =============================================================================
