@@ -54,20 +54,28 @@ fn main() -> eframe::Result<()> {
     // 才知道,由 `boot.rs` 在 schema 加载前调 `configure` 接上。自报家门的那行也
     // 跟着挪到那边 —— 在这里打的话,manifest 配的路径永远不出现在日志文件里。
     configen::log::init(opts.log.as_deref());
-    // 显式指定的文件在启动 eframe 之前先校验存在性.
+    // 显式指定的文件在启动 eframe 之前先校验存在性与可读性.
     // 否则路径打错会静默回退到内置示例 schema —— 用户又一次不知道自己在编辑什么.
+    // 只查 is_file 不够:存在但读不了(无权限 / 非 UTF-8)会被 `load_schema_for`
+    // 的读错误回退接住,照样开窗 —— 脚本把窗口当终点就永远挂住.
+    // `form` 模式对读失败早已在开窗前 exit(2),这里把 `edit` / `--manifest`
+    // 补成同一契约:错误含路径 + 非零退出,绝不静默开 GUI.
     for (what, path) in [("schema", &opts.schema), ("manifest", &opts.manifest)] {
-        if let Some(p) = path
-            && !p.is_file()
-        {
-            // 目录和「不存在」分开说:`is_file` 对两者都是 false,而它们该怎么修完全不同.
-            let why = if p.is_dir() {
-                "路径是目录,不是文件"
-            } else {
-                "路径不存在"
-            };
-            configen::cli::write_stderr(&format!("{what} {why}: {}\n", p.display()));
-            std::process::exit(2);
+        if let Some(p) = path {
+            if !p.is_file() {
+                // 目录和「不存在」分开说:`is_file` 对两者都是 false,而它们该怎么修完全不同.
+                let why = if p.is_dir() {
+                    "路径是目录,不是文件"
+                } else {
+                    "路径不存在"
+                };
+                configen::cli::write_stderr(&format!("{what} {why}: {}\n", p.display()));
+                std::process::exit(2);
+            }
+            if let Err(e) = std::fs::read_to_string(p) {
+                configen::cli::write_stderr(&format!("无法读取 {what}: {}:{e}\n", p.display()));
+                std::process::exit(2);
+            }
         }
     }
 
