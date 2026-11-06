@@ -3748,3 +3748,30 @@ fn new_output_file_is_created_as_owner_only() {
         "新建文件权限是 {mode:o},应只有属主可读写(0600)"
     );
 }
+
+/// manifest 是符号链接时,写盘要落到它指向的真实文件,不能把链接换成普通文件.
+///
+/// dotfiles 用户常把 `~/configen/manifest.json` 链到仓库里;`tmp + rename`
+/// 替换的是**链接本身** —— 仓库那份永远不更新,`git status` 也看不到,界面却报成功.
+/// output 那条路没这个问题(session 构造时已 canonicalize),manifest 只 expand_tilde.
+#[cfg(unix)]
+#[test]
+fn saving_a_symlinked_manifest_writes_through_the_link() {
+    let dir = tempdir().unwrap();
+    let real = dir.path().join("real-manifest.json");
+    fs::write(&real, "{}").unwrap();
+    let link = dir.path().join("manifest.json");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+
+    configen::io::save_manifest(&configen::schema::Manifest::empty(), &link).unwrap();
+
+    assert!(
+        fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "符号链接必须保留,不能被 rename 换成普通文件"
+    );
+    let body = fs::read_to_string(&real).unwrap();
+    assert_ne!(body, "{}", "更新应写进链接指向的真实文件");
+}
