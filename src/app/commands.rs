@@ -158,6 +158,12 @@ impl ConfigApp {
                 if let Some(prev) = prev_err {
                     notifications::clear_resolved_save_error(self, &prev);
                 }
+                // 盘上已经是我们的版本,排队的「外部改动」被这次写盘覆盖了 ——
+                // 不清的话状态栏的「从磁盘重载」会长期挂着,点下去还会把刚写的
+                // 内容当成外部改动强行 reseed(清 dirty + 清撤销栈).
+                if let Some(id) = self.active_or_legacy_id() {
+                    self.pending_external_changes.remove(&id);
+                }
                 notifications::show_toast(self, t(self.lang, "toast.saved"), ToastKind::Success)
             }
             Some(e) => {
@@ -258,6 +264,10 @@ impl ConfigApp {
             None => {
                 if let Some(prev) = prev_err {
                     notifications::clear_resolved_save_error(self, &prev);
+                }
+                // 同 flush_auto_now:写盘成功后排队的外部改动已作废.
+                if let Some(id) = self.active_or_legacy_id() {
+                    self.pending_external_changes.remove(&id);
                 }
                 notifications::show_toast(self, t(self.lang, "toast.applied"), ToastKind::Success)
             }
@@ -475,8 +485,10 @@ impl ConfigApp {
         let mut failures: Vec<String> = Vec::new();
         // 后台重试成功 = 之前那条「保存失败」的解决事件,同样要收掉红条.
         let mut recovered: Vec<String> = Vec::new();
+        // 自己写盘成功 → 排队的外部改动已被覆盖,一并作废.
+        let mut written: Vec<String> = Vec::new();
         let lang = self.lang;
-        for (_, s) in self.sessions.iter_mut() {
+        for (id, s) in self.sessions.iter_mut() {
             let prev_err = s.last_save_error.clone();
             match s.poll_write_results() {
                 DoWriteOutcome::Failed(err) => {
@@ -488,6 +500,7 @@ impl ConfigApp {
                     }
                 }
                 DoWriteOutcome::Wrote(_) => {
+                    written.push(id.clone());
                     if let Some(prev) = prev_err
                         && s.last_save_error.is_none()
                     {
@@ -496,6 +509,9 @@ impl ConfigApp {
                 }
                 DoWriteOutcome::NoPath => {}
             }
+        }
+        for id in written {
+            self.pending_external_changes.remove(&id);
         }
         // 先清旧账再报新错:反过来的话,一次轮询里同时出现"恢复"和"失败"时,
         // 清理可能把刚弹出的那条失败 toast 当成旧账收掉.

@@ -363,3 +363,25 @@ fn a_successful_save_clears_the_stale_failure_toast() {
         toast.text
     );
 }
+
+/// 自己写盘成功后,排队中的「外部改动」必须作废.
+///
+/// 盘上现在是我们的版本,外部那份已经被覆盖;不清的话状态栏长期挂着
+/// 「↻ 从磁盘重载」,点下去会把刚写的内容当成外部改动强行 reseed ——
+/// 清 dirty + 清撤销栈,丢掉按钮出现之后的新编辑.
+#[test]
+fn a_successful_save_drops_the_pending_external_change() {
+    let dir = tempdir().unwrap();
+    let mut app = app_with(dir.path(), AUTO_SCHEMA);
+    let id = app.active_or_legacy_id().expect("有 session");
+    app.pending_external_changes
+        .insert(id.clone(), dir.path().join("out.json"));
+
+    set_and_mark(&mut app);
+    app.flush_auto_now();
+
+    assert!(
+        !app.pending_external_changes.contains_key(&id),
+        "写盘成功后排队项应作废"
+    );
+}
