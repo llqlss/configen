@@ -1741,8 +1741,7 @@ pub fn is_at_default(state: &AppState, item: &ConfigItem) -> bool {
     }
     state
         .get(&item.key)
-        .map(|v| v == &item.default)
-        .unwrap_or(false)
+        .is_some_and(|v| crate::state::unchanged(v, &item.default))
 }
 
 /// 把这一项的字段 label 挂成控件的无障碍名.

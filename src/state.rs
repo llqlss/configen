@@ -6,7 +6,8 @@ use serde_json::Value;
 
 use crate::schema::{ConfigSchema, validate_item};
 
-/// 值是否真的没变 —— **保序**地比,用于"值没变就别写/别记撤销"那类短路.
+/// 值是否真的没变 —— **保序**地比,用于"值没变就别写/别记撤销"那类短路,
+/// 以及 `ui::is_at_default` 判断字段是否回到了默认值.
 ///
 /// 不能直接用 `Value` 的 `PartialEq`:`serde_json` 开了 `preserve_order`,
 /// `Value::Object` 底层是 `IndexMap`,而它的 `PartialEq` **不比较顺序**.
@@ -16,7 +17,7 @@ use crate::schema::{ConfigSchema, validate_item};
 ///
 /// `IndexMap::iter()` 按插入序产出,所以 `zip` 比较就是保序比较;两边长度先比,
 /// 长度不等时不用走 `zip`.仍是短路比较:第一处不同立刻返回,不会把整个对象走完。
-fn unchanged(a: &Value, b: &Value) -> bool {
+pub(crate) fn unchanged(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Object(x), Value::Object(y)) => {
             x.len() == y.len()

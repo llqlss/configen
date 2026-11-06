@@ -4216,6 +4216,30 @@ fn is_at_default_handles_option_values_mapping() {
     assert!(!is_at_default(&state, &item));
 }
 
+/// `key_value` 的行序就是落盘顺序,重排必须算「已修改」.
+///
+/// `serde_json::Map` 的 `PartialEq` 是顺序无关的(`preserve_order` 下也一样),
+/// 直接 `==` 会把「只把两行对调」判成未修改 —— 星号不出现、右键「重置为默认」
+/// 也不出现,而盘上的字节已经变了.
+#[test]
+fn is_at_default_is_order_sensitive_for_key_value_objects() {
+    use configen::ui::is_at_default;
+    let item = ConfigItem::new(
+        "pairs",
+        "键值",
+        ConfigType::KeyValue,
+        json!({"a": "1", "b": "2"}),
+    );
+    let mut state = make_minimal_state(item.clone());
+    assert!(is_at_default(&state, &item), "初始值应等于 default");
+
+    state.set("pairs", json!({"b": "2", "a": "1"}));
+    assert!(
+        !is_at_default(&state, &item),
+        "只对调行序后不应判为默认值 —— 输出字节已经变了"
+    );
+}
+
 // =============================================================================
 // 「只看已修改」筛选
 // =============================================================================
