@@ -44,12 +44,16 @@ impl ConfigApp {
             {
                 self.watcher.unwatch(&old);
             }
-            if let Some(new) = &desired {
-                let _ = self.watcher.watch(new, WatchTarget::Output);
-            }
             if let Some(s) = self.sessions.get_mut(id) {
-                s.watched_output = desired;
+                s.watched_output = desired.clone();
             }
+        }
+        // 注册必须**无条件**试一次:`watch()` 自身幂等,而"上次失败"只体现在
+        // `registered` 缺失上.塞进 `previous != desired` 里的话,一次注册失败
+        // (首次运行 output 父目录还不存在)就会被 `watched_output` 记成已完成,
+        // 之后每次 activate 都短路 —— 整个进程生命周期只剩 5s 兜底.
+        if let Some(new) = &desired {
+            let _ = self.watcher.watch(new, WatchTarget::Output);
         }
     }
 

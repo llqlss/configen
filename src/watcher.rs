@@ -167,6 +167,17 @@ impl WatcherHub {
         self.watched.contains_key(&canonical)
     }
 
+    /// 该路径是否**真的**注册到了平台 watcher 上.
+    ///
+    /// 与 [`Self::is_watching`] 的区别:注册失败时 `watched` 仍会记下路径
+    /// (幂等与摘除都要靠它),只查意图会把"想监听"当成"在监听" —— 首次运行
+    /// output 目录还不存在时正是这种静默失败.测试用.
+    #[doc(hidden)]
+    pub fn is_registered(&self, path: &Path) -> bool {
+        let canonical = canonicalize_path(path);
+        self.registered.contains_key(&canonical)
+    }
+
     /// 取消关注.事件 drain 时不会再有该路径的事件派发.
     pub fn unwatch(&mut self, path: &Path) {
         let canonical = canonicalize_path(path);
