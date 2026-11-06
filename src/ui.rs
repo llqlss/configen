@@ -1538,6 +1538,13 @@ fn commit_stepper_value(
         return;
     }
     if integer {
+        // 整数字段走 f64 中转(DragValue 只认一种数值类型),所以这道闸必须自己补:
+        // `str::parse::<f64>()` 接受 `inf` / `1e300` / `NaN`,而 `as i64` 是**饱和**
+        // 转换 —— inf 落成 i64::MAX、NaN 落成 0,垃圾值直接进 state 与 output.
+        // `number` 那条路由 [`commit_number_value`] 拦同样的输入.
+        if !value.is_finite() || value.abs() > i64::MAX as f64 {
+            return;
+        }
         state.set_with_undo(undo_stack, &item.key, serde_json::json!(value as i64));
     } else {
         commit_number_value(state, undo_stack, item, value);
@@ -1725,7 +1732,13 @@ pub fn modified_keys<'a>(
         .unwrap_or_default()
         .iter()
         .filter(|g| visible_groups.contains(g.key.as_str()))
-        .filter(|g| g.items.iter().any(|i| !is_at_default(state, i)))
+        // 组内也要**看得见**才算:只看 `!is_at_default` 会把 hidden / show_when
+        // 藏起来的字段改动算进来,组标题亮起星标、展开却没有任何可见改动.
+        .filter(|g| {
+            g.items
+                .iter()
+                .any(|i| visible_items.contains(i.key.as_str()) && !is_at_default(state, i))
+        })
         .map(|g| g.key.as_str())
         .collect();
     (fields, group_keys)
@@ -1746,6 +1759,17 @@ pub fn is_at_default(state: &AppState, item: &ConfigItem) -> bool {
             .and_then(|v| item.resolve_label_for_value(v))
             .as_deref()
             == item.default.as_str();
+    }
+    if item.r#type == ConfigType::MultiEnum
+        && let (Some(Value::Array(stored)), Some(default)) =
+            (state.get(&item.key), item.default.as_array())
+    {
+        // 顺序对用户不存在:勾选状态只看集合,落盘顺序恒按 `options` 排
+        // (见 `render_multi_enum`),而 `default` 可以任意写序 —— 逐位比会把
+        // 「点回同一组」判成改过.(`key_value` 相反,见它自己的顺序敏感测试.)
+        return stored.len() == default.len()
+            && stored.iter().all(|v| default.contains(v))
+            && default.iter().all(|v| stored.contains(v));
     }
     state
         .get(&item.key)
@@ -2113,7 +2137,7 @@ fn render_string(
 /// 掩码单行输入:密码框 + 右侧「显示 / 隐藏」切换.
 ///
 /// 「显示」状态**不入 state 也不落盘** —— 它是这一屏的观看姿势,不是配置内容.
-/// 存在 egui 临时内存里,按 item key 分开,关掉程序即忘.
+/// 存在 egui 临时内存里,按 session + item key 分开,关掉程序即忘.
 fn render_masked_singleline(
     ui: &mut Ui,
     s: &mut String,
@@ -2122,7 +2146,9 @@ fn render_masked_singleline(
     hint_text: Option<String>,
     lang: Lang,
 ) -> Response {
-    let reveal_id = egui::Id::unique(("configen_secret_reveal", item.key.as_str()));
+    // 必须带 session 作用域:同名字段在多个 tab 里并存,全局 id 会让在 A 点开的
+    // 「显示」直接把 B 的密文摊在屏幕上 —— 切一次 tab 就是一次泄密.
+    let reveal_id = render_scope(ui.ctx()).with(("configen_secret_reveal", item.key.as_str()));
     let revealed = ui.data(|d| d.get_temp::<bool>(reveal_id).unwrap_or(false));
 
     ui.horizontal(|ui| {
@@ -3163,6 +3189,13 @@ fn render_key_value(
         if ui.button(t(lang, "form.add_row")).clicked() {
             add_row = true;
         }
+        // 提示必须画在这个 vertical **里面**:每行按 `flexible_width` 占满整行宽,
+        // 在 vertical 之后再画会被排到 body 右边缘之外裁掉(行内非法时用户只会看到
+        // 「改了但盘上没变」,没有任何解释).代价是提示反映的是**本帧点击之前**的行,
+        // 刚点「+ 添加一项」多出的空行要到下一帧才标红 —— egui 一次输入一帧,看不出来.
+        if let Some(msg) = key_value_problem(&edit.rows, lang) {
+            ui.colored_label(ui.visuals().error_fg_color, msg);
+        }
     });
 
     if let Some(i) = remove_at {
@@ -3180,22 +3213,17 @@ fn render_key_value(
         edit.rows.push((String::new(), String::new()));
     }
 
-    // 只有整批合法才提交.不合法时留在缓冲里,并告诉用户哪里不对 ——
+    // 只有整批合法才提交.不合法时留在缓冲里(提示已在上面 vertical 内画出) ——
     // 强行提交会让中间态覆盖掉别的行.
-    match key_value_problem(&edit.rows, lang) {
-        None => {
-            // 比**行**而不是比对象:见上面 `stored_rows` 那段 —— 对象相等不看顺序,
-            // 只按顺序换一下就提交不了.
-            if edit.rows != stored_rows {
-                state.set_with_undo(undo_stack, &item.key, object_from_rows(&edit.rows));
-            }
-            // 只在真的变了才写回 —— 无条件赋值等于每帧再 clone 一整份行.
-            if edit.seen != edit.rows {
-                edit.seen = edit.rows.clone();
-            }
+    if key_value_problem(&edit.rows, lang).is_none() {
+        // 比**行**而不是比对象:见上面 `stored_rows` 那段 —— 对象相等不看顺序,
+        // 只按顺序换一下就提交不了.
+        if edit.rows != stored_rows {
+            state.set_with_undo(undo_stack, &item.key, object_from_rows(&edit.rows));
         }
-        Some(msg) => {
-            ui.colored_label(ui.visuals().error_fg_color, msg);
+        // 只在真的变了才写回 —— 无条件赋值等于每帧再 clone 一整份行.
+        if edit.seen != edit.rows {
+            edit.seen = edit.rows.clone();
         }
     }
     ui.data_mut(|d| d.insert_temp(buf_id, edit));
@@ -3490,5 +3518,37 @@ mod stepper_tests {
         commit_number_value(&mut state, &mut undo, &item, 2.5);
         assert_eq!(state.get("ratio"), Some(&serde_json::json!(2.5)));
         assert!(undo.can_undo());
+    }
+
+    /// 整数 stepper 也走 f64 中转,同一批垃圾输入同样要拦.
+    ///
+    /// `f64 as i64` 是**饱和**转换:`inf` / `1e300` 落成 `i64::MAX`,`NaN` 落成 0.
+    /// `number` 那条路由 [`commit_number_value`] 挡着,整数分支此前是裸 `as i64` ——
+    /// 用户往 stepper 的文本框里粘一个 `inf`,state 与 output 里就多一个
+    /// 9223372036854775807.
+    #[test]
+    fn integer_stepper_rejects_non_finite_and_out_of_range_input() {
+        let schema = crate::schema::parse_schema(
+            r#"{"configs":[{"key":"n","label":"N","type":"integer","default":5}]}"#,
+        );
+        let item = schema.configs[0].clone();
+
+        for bad in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN, 1e300, 9.3e18] {
+            let mut state = AppState::from_schema(&schema);
+            let mut undo = UndoStack::new();
+            commit_stepper_value(&mut state, &mut undo, &item, bad, true, true);
+            assert_eq!(
+                state.get("n"),
+                Some(&serde_json::json!(5)),
+                "{bad} 不该被写成整数"
+            );
+            assert!(!undo.can_undo(), "{bad} 被拦下时不该产生撤销记录");
+        }
+
+        // 正常值照常提交.
+        let mut state = AppState::from_schema(&schema);
+        let mut undo = UndoStack::new();
+        commit_stepper_value(&mut state, &mut undo, &item, 6.0, true, true);
+        assert_eq!(state.get("n"), Some(&serde_json::json!(6)));
     }
 }

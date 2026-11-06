@@ -2522,6 +2522,51 @@ fn render_secret_hides_the_plaintext() {
     );
 }
 
+/// 「显示」是**某个 session 的**观看姿势,不是某个 item key 的.
+///
+/// 多 tab 下同名字段会同时存在:在 A 里点开「显示」核对 token,切到 B 的同名字段时
+/// 必须重新掩码 —— 否则一次切 tab 就把 B 的密文摊在屏幕上,防肩窥成了摆设.
+#[test]
+fn secret_reveal_state_is_scoped_per_session() {
+    let item = ConfigItem::new(
+        "api_token",
+        "API Token",
+        ConfigType::String,
+        json!("sk-abcdefghijklmn"),
+    )
+    .with_secret(true);
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+
+    // A:点「显示」,明文出现.
+    configen::ui::set_render_scope(&ctx, "A");
+    let first = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    let show = text_rect(&first, "显示").expect("显示按钮必须画出来");
+    click_at(&ctx, &mut state, &mut stack, &item, screen(), show.center());
+    let revealed = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert!(
+        text_span(&revealed, "sk-abcdefghijklmn").is_some(),
+        "A 里点了「显示」,明文该画出来"
+    );
+
+    // B:同 key,但没点过显示 —— 不能继承 A 的明文态.
+    configen::ui::set_render_scope(&ctx, "B");
+    let b = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert!(
+        text_span(&b, "sk-abcdefghijklmn").is_none(),
+        "B 没点过「显示」,不能把 A 的明文态带过来"
+    );
+
+    // 切回 A:状态还在,不用再点一次.
+    configen::ui::set_render_scope(&ctx, "A");
+    let a_again = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert!(
+        text_span(&a_again, "sk-abcdefghijklmn").is_some(),
+        "切回 A,「显示」状态该保留"
+    );
+}
+
 // =============================================================================
 // type: "multi_enum" 多选枚举
 // =============================================================================
@@ -3398,6 +3443,23 @@ fn key_value_paints_rows_and_add_button_inside_screen() {
         &["PATH", "/usr/bin", "LANG", "zh_CN.UTF-8", "+ 添加一项"],
         "key_value",
     );
+}
+
+/// 行内有非法输入时,那句解释必须画在**屏幕内**.
+///
+/// 提示此前在 `ui.vertical` 之后才画,而每行按 `flexible_width` 正好占满整行宽 ——
+/// 它被排到 body 右边缘之外,裁掉:用户看到的是"改了,但盘上没变",没有任何解释,
+/// 而 docs/schema.md 明确承诺"内容留在输入框里,**下方标红**说明哪里不对".
+#[test]
+fn key_value_validation_message_is_painted_inside_screen() {
+    let item = make_kv_item();
+    let mut state = make_minimal_state(item.clone());
+    // 空键 = 整批不合法,永远不会提交.
+    state.set("env", json!({"": "/usr/bin"}));
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let out = run_frame(&ctx, &mut state, &mut stack, &item, raw_input());
+    assert_painted_inside_screen(&out, screen(), &["键不能为空"], "key_value");
 }
 
 #[test]
@@ -4287,6 +4349,37 @@ fn is_at_default_is_order_sensitive_for_key_value_objects() {
     );
 }
 
+/// 多选枚举按**集合**判默认:选回同一组选项就算没改.
+///
+/// 用户点选后落盘顺序恒按 `options` 排(见 `render_multi_enum`),而 schema 里的
+/// `default` 可以任意写序 —— 逐位比较会在用户把选项点回原样后仍标着 `*`,
+/// 「只看非默认值」也永远挂着这个字段.与 `key_value` 正好相反:那个的顺序
+/// 是用户能看见、也会落盘的,这里的顺序对用户不存在.
+#[test]
+fn is_at_default_treats_multi_enum_order_as_a_set() {
+    use configen::ui::is_at_default;
+    let item = ConfigItem::new(
+        "features",
+        "启用功能",
+        ConfigType::MultiEnum,
+        json!(["editor", "preview"]),
+    )
+    .with_options(vec!["preview".into(), "editor".into(), "search".into()]);
+    let mut state = make_minimal_state(item.clone());
+
+    // 用户动过再点回来:提交顺序是 options 序,与 default 的写序不同.
+    state.set("features", json!(["search"]));
+    state.set("features", json!(["preview", "editor"]));
+    assert!(
+        is_at_default(&state, &item),
+        "集合相同就是默认态,不该还标着已修改"
+    );
+
+    // 对照组:真的少选一项还得认出来.
+    state.set("features", json!(["preview"]));
+    assert!(!is_at_default(&state, &item), "少选一项必须判为已修改");
+}
+
 /// 同一个数的整数 / 浮点两种写法不能算「已修改」.
 ///
 /// schema 作者把 `number` 的 default 写成整数(`"default": 1`)很常见,而数字控件
@@ -4416,6 +4509,38 @@ fn modified_keys_marks_a_group_when_any_of_its_items_changed() {
     assert!(
         groups.contains("g2") && !groups.contains("g1"),
         "只有 g2 里有改动:{groups:?}"
+    );
+}
+
+/// 组里只有**看不见的**字段改动过时,组不该被算成「已修改」.
+///
+/// 分组标题的星标和「只看非默认值」都读这份结果:把 `hidden` 字段的改动算进组里,
+/// 用户会看到一个没有任何可见改动的组(展开后空空如也)被当成命中.
+#[test]
+fn modified_keys_ignores_changes_in_hidden_items_when_marking_a_group() {
+    use configen::ui::modified_keys;
+    let schema = schema_with(
+        vec![],
+        Some(vec![configen::schema::ConfigGroup::new(
+            "g",
+            "组",
+            vec![
+                ConfigItem::new("shown", "可见", ConfigType::Integer, json!(1)),
+                ConfigItem::new("hidden", "藏", ConfigType::Integer, json!(1)).with_hidden(true),
+            ],
+        )]),
+    );
+    let mut state = AppState::from_schema(&schema);
+    state.set("hidden", json!(42));
+
+    let (fields, groups) = modified_keys(&schema, &state);
+    assert!(
+        !fields.contains("hidden"),
+        "hidden 字段不该出现在可见命中里:{fields:?}"
+    );
+    assert!(
+        !groups.contains("g"),
+        "组里唯一的改动在 hidden 字段上,组不该被标成已修改:{groups:?}"
     );
 }
 
