@@ -210,14 +210,47 @@ impl PreviewCache {
 ///
 /// `HashMap` 的迭代顺序只在它被修改之后才可能变 —— 顺序变了只是让指纹不同、
 /// 白算一次,不会给出错误结果(不会出现"内容变了却命中缓存")。
+///
+/// 值本身必须用 [`hash_value_in_order`] 而不是 `Value::hash`:后者对对象是
+/// **顺序无关**的,而落盘顺序会变.
 fn state_fingerprint(state: &crate::state::AppState) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for (k, v) in state.values.iter() {
         k.hash(&mut h);
-        v.hash(&mut h);
+        hash_value_in_order(v, &mut h);
     }
     h.finish()
+}
+
+/// 顺序敏感的 `Value` 哈希.
+///
+/// `serde_json` 开了 `preserve_order`,对象底层是 `IndexMap`;它的 `Hash` 实现
+/// 为了与"顺序无关的相等"保持一致,会**先按键排序再加哈希**.可落盘用的正是
+/// 插入顺序(`key_value` 的行序就是用户用 ↑/↓ 排出来的顺序) —— 直接用
+/// `Value::hash` 的话,"只把两行对调"得到的指纹不变,预览会一直停在旧顺序上,
+/// 而写出去的是新顺序.
+fn hash_value_in_order<H: std::hash::Hasher>(value: &serde_json::Value, h: &mut H) {
+    use serde_json::Value;
+    use std::hash::Hash;
+    match value {
+        Value::Object(map) => {
+            h.write_u8(1);
+            map.len().hash(h);
+            for (k, v) in map {
+                k.hash(h);
+                hash_value_in_order(v, h);
+            }
+        }
+        Value::Array(items) => {
+            h.write_u8(2);
+            items.len().hash(h);
+            for v in items {
+                hash_value_in_order(v, h);
+            }
+        }
+        other => other.hash(h),
+    }
 }
 
 #[cfg(test)]
@@ -371,5 +404,48 @@ mod tests {
             .set("alpha", serde_json::json!("two"));
         let third = render(&mut app);
         assert!(third.contains("two"), "state 变了,预览还是旧的:\n{third}");
+    }
+
+    /// 预览缓存必须对 `key_value` 的行顺序敏感.
+    ///
+    /// 落盘顺序就是用户用 ↑/↓ 排出来的顺序;而 `serde_json` 开了 `preserve_order`
+    /// 之后,它的 `Hash` 为了与"顺序无关的相等"保持一致,会先把对象按键排序再加
+    /// 哈希 —— 于是"只把两行对调"的 state 指纹不变,预览一直停在旧顺序上,
+    /// 盘上写出去的却是新顺序.
+    #[test]
+    fn preview_cache_invalidates_when_key_value_rows_are_reordered() {
+        let mut app = ConfigApp::new_for_test();
+        {
+            let s = app.active_or_legacy_session_mut().unwrap();
+            s.schema = crate::schema::parse_schema(
+                r#"{"configs":[{"key":"pairs","label":"P","type":"key_value","default":{}}]}"#,
+            );
+            s.state = crate::state::AppState::from_schema(&s.schema);
+            s.state
+                .set("pairs", serde_json::json!({"a": "1", "b": "2"}));
+        }
+        with_output(
+            &mut app,
+            std::path::PathBuf::from("/tmp/configen-preview-test/ordered.json"),
+            crate::schema::OutputFormat::Json,
+        );
+        app.show_preview = true;
+        let first = render(&mut app);
+        let first_a = first.find("\"a\"").expect("首帧应有键 a");
+        let first_b = first.find("\"b\"").expect("首帧应有键 b");
+        assert!(first_a < first_b, "首帧顺序不对:\n{first}");
+
+        // 同一对键值,只对调顺序 —— 落盘字节会变,预览也必须跟着变.
+        app.active_or_legacy_session_mut()
+            .unwrap()
+            .state
+            .set("pairs", serde_json::json!({"b": "2", "a": "1"}));
+        let second = render(&mut app);
+        let second_a = second.find("\"a\"").expect("第二帧应有键 a");
+        let second_b = second.find("\"b\"").expect("第二帧应有键 b");
+        assert!(
+            second_b < second_a,
+            "预览缓存没跟着行顺序失效,显示的是重排前的顺序:\n{second}"
+        );
     }
 }
