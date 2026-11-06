@@ -631,7 +631,9 @@ fn unknown_enum_value_warnings(
             name: "choices_style",
             raw: item.choices_style.as_deref(),
             fell_back: item.choices_style_kind() == ChoicesStyle::Dropdown,
-            absent: &["dropdown"],
+            // 别名必须一起列:访问器认 combobox / select 为 dropdown,漏在 absent
+            // 里就等于把合法写法报成未知值(见 `choices_style_kind`).
+            absent: &["dropdown", "combobox", "select"],
             legal: &["dropdown", "radio", "segmented"],
             fallback: t(lang, "lint.fallback.dropdown"),
         },
@@ -639,7 +641,8 @@ fn unknown_enum_value_warnings(
             name: "number_widget",
             raw: item.number_widget.as_deref(),
             fell_back: item.number_widget_kind() == NumberWidget::Drag,
-            absent: &["drag"],
+            // 同 choices_style:访问器认 `default` 为 drag,别报成未知值.
+            absent: &["drag", "default"],
             legal: &["drag", "slider", "stepper"],
             fallback: t(lang, "lint.fallback.drag"),
         },

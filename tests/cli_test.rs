@@ -4225,3 +4225,25 @@ fn orphan_item_is_included_in_path_conflict_lint() {
         r.errors
     );
 }
+
+/// 缺省值的**别名**不该被报成「未知值」:访问器明确认 `combobox` / `select` / `default`.
+///
+/// `EnumRow.absent` 的定义是「缺省值自己的写法(含别名)」,这两行的清单漏了别名 ——
+/// 合法 schema 被报错,`--strict` 时直接校验失败,而运行时明明按 dropdown / drag 处理.
+#[test]
+fn enum_aliases_for_the_default_are_not_reported() {
+    for (field, ty, v) in [
+        ("choices_style", "string_enum", "combobox"),
+        ("choices_style", "string_enum", "select"),
+        ("number_widget", "number", "default"),
+    ] {
+        let r = lint(&schema_with_item(ty, &format!(r#","{field}":"{v}""#)));
+        assert!(
+            !r.warnings
+                .iter()
+                .any(|w| w.contains(&format!("{field} = "))),
+            "{field}=\"{v}\" 是访问器认的别名,却被报成未知值:{:?}",
+            r.warnings
+        );
+    }
+}
