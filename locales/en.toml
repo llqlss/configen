@@ -314,6 +314,7 @@
 "lint.manifest.duplicate_id" = "Two entries in schemas share id = {id} — at startup the later one is renamed (the id keys the session, it cannot repeat)"
 "lint.manifest.duplicate_path" = "Entry {id} points at the same schema file as an earlier entry: {path} — two sessions would write the same output and the last save wins"
 "lint.manifest.path_missing" = "schemas[{id}].path does not point at a file: {path} — that entry falls back to the built-in example schema"
+"lint.manifest.path_is_manifest" = "schemas[{id}].path points at a manifest file (possibly this very manifest): {path} — that entry would start as an empty schema; point it at a real schema file"
 
 # ── deprecated ui keys ──
 # The fields stay (removing them would make old schemas trip the unknown-key error),

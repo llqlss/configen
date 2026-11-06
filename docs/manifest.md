@@ -213,6 +213,9 @@ configen validate ~/configen/manifest.toml || exit 1
 - **`path` 指不到文件** → error.运行时那一项会退回内置示例 schema 并弹窗,而
   `validate` 能提前说,并且**报出解析后的绝对路径** —— 相对路径按 manifest 所在目录
   解析这件事,光看文件内容是看不出来的.
+- **`path` 指向的是一份 manifest**(也许是这份 manifest 自己)→ warning.
+  结构上完全合法,但后果不是无所谓:启动后那一项只会得到「空 schema + 警告」。判据
+  是被指文件的顶层出现非空 `schemas` —— schema 永远没有这个顶层键.
 - **`version` 不是当前格式版本** → error(启动时会拒绝整个 manifest).
 - **重复 `id`** → warning(启动时后出现的那个会被改名).
 - **工作区级覆盖层写了不生效的值** → warning.覆盖层是 `theme` / `repaint_interval_ms` /

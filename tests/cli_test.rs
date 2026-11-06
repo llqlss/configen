@@ -3891,6 +3891,65 @@ fn manifest_ui_language_warns_when_unknown() {
     );
 }
 
+/// 条目 path 指向一份 manifest(包括指回自己):结构完全合法、`lint` 会判 OK,
+/// 但启动后那一项拿到的是「空 schema + 警告」—— validate 必须把它点出来.
+/// 2026-11-06 探针:`validate self.json` 对自引用 manifest 返回 0,静默过这一关.
+#[test]
+fn manifest_entry_path_pointing_at_manifest_warns() {
+    let dir = tempdir().unwrap();
+    let cases = [
+        (
+            "inner.json",
+            r#"{"version":1,"schemas":[{"id":"z","name":"Z","path":"w.json"}]}"#,
+        ),
+        (
+            "inner.toml",
+            "version = 1\n[[schemas]]\nid = \"z\"\nname = \"Z\"\npath = \"w.json\"\n",
+        ),
+    ];
+    for (name, inner_raw) in cases {
+        let inner = dir.path().join(name);
+        std::fs::write(&inner, inner_raw).unwrap();
+        let raw = format!(
+            r#"{{"version":1,"schemas":[{{"id":"a","name":"A","path":"{}"}}]}}"#,
+            inner.display()
+        );
+        let m = dir.path().join("m.json");
+        std::fs::write(&m, &raw).unwrap();
+        let r = configen::cli::lint_manifest(&raw, &m, Lang::Zh);
+        assert!(r.errors.is_empty(), "{name}: {:?}", r.errors);
+        assert!(
+            r.warnings.iter().any(|w| w.contains("manifest")),
+            "{name}: 条目指向 manifest 却没提示:{:?}",
+            r.warnings
+        );
+    }
+}
+
+/// 指真正的 schema 文件不该被那条 path_is_manifest 警告误伤.
+#[test]
+fn manifest_entry_path_pointing_at_real_schema_is_silent() {
+    let dir = tempdir().unwrap();
+    let inner = dir.path().join("s.json");
+    std::fs::write(
+        &inner,
+        r#"{"configs":[{"key":"a","label":"A","type":"boolean","default":true}]}"#,
+    )
+    .unwrap();
+    let raw = format!(
+        r#"{{"version":1,"schemas":[{{"id":"a","name":"A","path":"{}"}}]}}"#,
+        inner.display()
+    );
+    let m = dir.path().join("m.json");
+    std::fs::write(&m, &raw).unwrap();
+    let r = configen::cli::lint_manifest(&raw, &m, Lang::Zh);
+    assert!(
+        !r.warnings.iter().any(|w| w.contains("manifest 文件")),
+        "真 schema 被误报:{:?}",
+        r.warnings
+    );
+}
+
 /// 配对断言:合法值一个都不许报.
 ///
 /// 缺了这条,一个"只要见到 language 就报"的实现也能过上面那条 —— 而那会让每个

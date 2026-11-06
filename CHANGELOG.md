@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`validate` 能点出「条目 path 指向一份 manifest(也许是它自己)」这种混用** —— 此前这种结构完全合法的写法会静默 OK,启动后那一项却只会拿到空 schema + 警告。现在 `lint_manifest` 对被指文件做一次嗅探(顶层出现非空 `schemas`),报 `lint.manifest.path_is_manifest` 警告;文档 §7 同步。
+
 ### Fixed
 
 - **`configen edit` / `--manifest` 指到一个「存在但读不了」的文件时照旧开 GUI,进程永不退出** —— 显式路径读失败(无权限 / 非 UTF-8)会被 `load_schema_for` 的错误回退接住并启默认 schema 窗口,脚本把窗口当终点就永远挂住(2026-11-06 无权限探针实测).现在显式路径在开窗前校验可读性,读不了就报「无法读取」+ 路径并 exit(2),与 `form` 模式同一条契约.

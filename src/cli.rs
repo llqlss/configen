@@ -1017,6 +1017,32 @@ pub fn lint_manifest(raw: &str, path: &Path, lang: Lang) -> LintReport {
                 ],
             ));
         }
+        // 条目又指回另一份 manifest(也可能是本文件自己)是最容易踩的混用:
+        // `lint_manifest` 甚至还会判 OK —— 结构上合法,但启动后那一项退化成
+        // 「空 schema + 警告」。schema 永远没有顶层 `schemas` 键,而非空
+        // `schemas` 一定在 manifest 身上,用它区分两物种最稳。
+        if p.is_file()
+            && let Ok(inner) = std::fs::read_to_string(&p)
+        {
+            let parses_as_manifest = match crate::io::detect_format(&p) {
+                ConfigenFormat::Toml => toml::from_str::<Manifest>(&inner)
+                    .map(|m| !m.schemas.is_empty())
+                    .unwrap_or(false),
+                ConfigenFormat::Json => serde_json::from_str::<Manifest>(&inner)
+                    .map(|m| !m.schemas.is_empty())
+                    .unwrap_or(false),
+            };
+            if parses_as_manifest {
+                report.warnings.push(t_fmt(
+                    lang,
+                    "lint.manifest.path_is_manifest",
+                    &[
+                        ("id", e.id.as_str()),
+                        ("path", p.display().to_string().as_str()),
+                    ],
+                ));
+            }
+        }
     }
 
     report
