@@ -127,4 +127,3 @@ mod tests {
         assert_eq!(schema["additionalProperties"], serde_json::json!(false));
     }
 }
-

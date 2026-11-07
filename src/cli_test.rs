@@ -48,12 +48,7 @@ pub fn run_test(
     }
     let mut failures = Vec::new();
     for case in &selected {
-        let errors = crate::schema::test_case::run_case(
-            &schema,
-            case,
-            exact,
-            cases_path.parent(),
-        );
+        let errors = crate::schema::test_case::run_case(&schema, case, exact, cases_path.parent());
         if !errors.is_empty() {
             failures.push((case.name.clone(), errors));
         }
@@ -61,9 +56,7 @@ pub fn run_test(
     if json_out {
         let rows: Vec<_> = failures
             .iter()
-            .map(|(name, errors)| {
-                serde_json::json!({ "case": name, "failures": errors })
-            })
+            .map(|(name, errors)| serde_json::json!({ "case": name, "failures": errors }))
             .collect();
         crate::cli::write_stdout(&format!(
             "{}\n",

@@ -64,5 +64,8 @@ expect_visible = ["cert"]
     )
     .unwrap();
     assert_eq!(run_test(&schema, &cases, None, false, false, false), 1);
-    assert_eq!(run_test(&schema, &cases, Some("bad"), true, false, false), 0);
+    assert_eq!(
+        run_test(&schema, &cases, Some("bad"), true, false, false),
+        0
+    );
 }

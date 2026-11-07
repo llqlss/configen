@@ -139,11 +139,7 @@ fn visible_keys(
         if shown {
             shown = crate::schema::evaluate_show_when(item.show_when.as_ref(), state);
         }
-        if let Some(group) = item
-            .group
-            .as_deref()
-            .and_then(|g| groups.get(g))
-        {
+        if let Some(group) = item.group.as_deref().and_then(|g| groups.get(g)) {
             if group.hidden {
                 shown = false;
             } else if shown {
@@ -212,9 +208,10 @@ fn subset_eq(expected: &Value, actual: &Value) -> bool {
         (Value::Array(a), Value::Array(b)) => {
             a.len() == b.len() && a.iter().zip(b).all(|(x, y)| subset_eq(x, y))
         }
-        (Value::Number(a), Value::Number(b)) => {
-            a.as_f64().zip(b.as_f64()).is_some_and(|(x, y)| (x - y).abs() < 1e-9)
-        }
+        (Value::Number(a), Value::Number(b)) => a
+            .as_f64()
+            .zip(b.as_f64())
+            .is_some_and(|(x, y)| (x - y).abs() < 1e-9),
         _ => expected == actual,
     }
 }

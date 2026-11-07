@@ -4,9 +4,9 @@
 //! 对象数组 / null / 混合数组不猜,跳过并把 key 写进结果.首段分组用 `groups[]`
 //! 显式声明,key 仍是完整点号路径,所以写回时能还原嵌套结构.
 
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use serde_json::{Value, json};
 
 pub fn run_init(config_path: &Path, output: Option<&Path>, force: bool, json_out: bool) -> i32 {
     let raw = match std::fs::read_to_string(config_path) {
@@ -51,10 +51,7 @@ pub fn run_init(config_path: &Path, output: Option<&Path>, force: bool, json_out
         });
         if let Some((group, _)) = key.split_once('.') {
             item["group"] = Value::String(group.to_string());
-            grouped
-                .entry(group.to_string())
-                .or_default()
-                .push(item);
+            grouped.entry(group.to_string()).or_default().push(item);
         } else {
             configs.push(item);
         }
@@ -70,18 +67,11 @@ pub fn run_init(config_path: &Path, output: Option<&Path>, force: bool, json_out
             .join("schema.json"),
     };
     if out_path.exists() && !force {
-        return err(&format!(
-            "{} 已存在;加 --force 覆盖",
-            out_path.display()
-        ));
+        return err(&format!("{} 已存在;加 --force 覆盖", out_path.display()));
     }
     let format = if ext == "toml" { "toml" } else { "json" };
-    let cfg_dir = config_path
-        .parent()
-        .and_then(|p| p.canonicalize().ok());
-    let out_dir = out_path
-        .parent()
-        .and_then(|p| p.canonicalize().ok());
+    let cfg_dir = config_path.parent().and_then(|p| p.canonicalize().ok());
+    let out_dir = out_path.parent().and_then(|p| p.canonicalize().ok());
     let rel = if cfg_dir.is_some() && cfg_dir == out_dir {
         PathBuf::from(config_path.file_name().unwrap_or_default())
     } else {
@@ -203,8 +193,11 @@ mod tests {
     fn init_infers_nested_keys_and_groups() {
         let dir = tempfile::tempdir().unwrap();
         let cfg = dir.path().join("config.json");
-        std::fs::write(&cfg, r#"{"server":{"port":9090,"host":"x"},"name":"n","tags":["a","b"]}"#)
-            .unwrap();
+        std::fs::write(
+            &cfg,
+            r#"{"server":{"port":9090,"host":"x"},"name":"n","tags":["a","b"]}"#,
+        )
+        .unwrap();
         let schema = dir.path().join("schema.json");
         assert_eq!(run_init(&cfg, Some(&schema), false, false), 0);
         let v = read_json(&schema);
@@ -216,9 +209,14 @@ mod tests {
                 .map(|g| g["items"].as_array().unwrap().len())
                 .sum::<usize>();
         assert_eq!(total, 4);
-        assert!(groups.iter().any(|g| g["key"] == "server"
-            && g["items"].as_array().unwrap().iter().any(|i| i["key"] == "server.port"
-                && i["type"] == "integer")));
+        assert!(groups.iter().any(|g| {
+            g["key"] == "server"
+                && g["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|i| i["key"] == "server.port" && i["type"] == "integer")
+        }));
     }
 
     #[test]
