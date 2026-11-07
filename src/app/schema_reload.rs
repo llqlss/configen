@@ -192,6 +192,7 @@ impl ConfigApp {
             return;
         }
         let mut reloaded: Vec<String> = Vec::with_capacity(completed.len());
+        let mut deferred: Vec<super::PendingSchemaReload> = Vec::new();
         for result in completed {
             // session 在后台 reload 飞行期间被关掉了(`close_tab` 会同时摘 session 与
             // 在飞的重载).此时下面拿不到 session,若仍然把这个 id 推进 `reloaded`,
@@ -203,6 +204,21 @@ impl ConfigApp {
             s.schema_reload_in_progress = false;
             match result.outcome {
                 Ok(new_schema) => {
+                    let diff = diff_schemas(&s.schema, &new_schema);
+                    let had_unsaved_edits = s.has_unsaved_changes();
+                    // 结构变化会删值/重置类型时不直接应用：先让用户看 diff 再决定。
+                    // 纯新增/默认值变化不影响已有值，仍走原来的直接应用路径。
+                    if had_unsaved_edits && diff.drops_values() {
+                        s.schema_reload_in_progress = false;
+                        deferred.push(super::PendingSchemaReload {
+                            id: result.id.clone(),
+                            schema: new_schema,
+                            lint: result.lint,
+                            parsed_mtime: result.parsed_mtime,
+                            diff,
+                        });
+                        continue;
+                    }
                     // 修复 H-IO-6:schema 重载前先检查用户是否有未保存编辑.
                     //   `retain_for_schema` 会 discard 新 schema 中不再存在的字段,
                     //   紧接 `mark_dirty` 自动 flush 把"retain 后的 state + 旧字段被 evict 的值"
@@ -210,7 +226,6 @@ impl ConfigApp {
                     //   这里在 evict 前 snapshot dirty 状态,如有未保存编辑,apply schema 后
                     //   弹一条 persistent toast 明确告知用户"本地编辑已被 schema 覆盖".
                     //   不主动 defer apply(那会引入更复杂的确认 UI),但提示必须存在.
-                    let had_unsaved_edits = s.state.is_dirty() || s.dirty || s.manual_pending;
                     s.schema = new_schema;
                     // output.path 跟着换代.漏了这一步,自动重载(外部编辑器改了
                     // schema 的 output.path)之后:界面写着新路径、写盘还落旧文件,
@@ -262,6 +277,9 @@ impl ConfigApp {
                     notifications::show_toast_error(self, msg);
                 }
             }
+        }
+        if let Some(pending) = deferred.pop() {
+            self.pending_schema_reload = Some(pending);
         }
         if !reloaded.is_empty() {
             notifications::show_toast(self, t(self.lang, "toast.schema_reloaded"), ToastKind::Info);
@@ -317,5 +335,136 @@ impl ConfigApp {
                 s.note_output_on_disk(&path);
             }
         }
+    }
+}
+
+/// 新旧 schema 的结构差异。只描述"重载会让 state 怎么变"，不涉及样式/文案。
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SchemaDiff {
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+    /// (key, old_type, new_type)
+    pub retyped: Vec<(String, String, String)>,
+    pub default_changed: Vec<String>,
+}
+
+impl SchemaDiff {
+    pub fn is_empty(&self) -> bool {
+        self.added.is_empty()
+            && self.removed.is_empty()
+            && self.retyped.is_empty()
+            && self.default_changed.is_empty()
+    }
+
+    /// 会让用户值丢失的差异：删除字段或改类型。
+    pub fn drops_values(&self) -> bool {
+        !self.removed.is_empty() || !self.retyped.is_empty()
+    }
+}
+
+/// 对比两份 schema 的字段集合。键按 key 对齐（点号路径就是扁平 key）。
+pub fn diff_schemas(old: &crate::schema::ConfigSchema, new: &crate::schema::ConfigSchema) -> SchemaDiff {
+    use std::collections::BTreeMap;
+    let old_items: BTreeMap<&str, &crate::schema::ConfigItem> =
+        old.all_items().into_iter().map(|i| (i.key.as_str(), i)).collect();
+    let new_items: BTreeMap<&str, &crate::schema::ConfigItem> =
+        new.all_items().into_iter().map(|i| (i.key.as_str(), i)).collect();
+    let mut diff = SchemaDiff::default();
+    for (key, new_item) in &new_items {
+        match old_items.get(key) {
+            None => diff.added.push((*key).to_string()),
+            Some(old_item) => {
+                let old_ty = crate::cli::type_name(old_item.r#type);
+                let new_ty = crate::cli::type_name(new_item.r#type);
+                if old_ty != new_ty {
+                    diff.retyped
+                        .push(((*key).to_string(), old_ty.to_string(), new_ty.to_string()));
+                } else if old_item.effective_default_value() != new_item.effective_default_value() {
+                    diff.default_changed.push((*key).to_string());
+                }
+            }
+        }
+    }
+    for key in old_items.keys() {
+        if !new_items.contains_key(key) {
+            diff.removed.push((*key).to_string());
+        }
+    }
+    diff.added.sort();
+    diff.removed.sort();
+    diff.retyped.sort();
+    diff.default_changed.sort();
+    diff
+}
+
+impl ConfigApp {
+    /// 用户确认后应用被暂停的 schema 重载。
+    ///
+    /// `reset_values = true` 时丢弃全部本地值并重建 state；否则保留兼容值，
+    /// 只删除新 schema 不存在的字段、把改类型字段恢复默认值。
+    pub fn apply_pending_schema_reload(&mut self, reset_values: bool) {
+        let Some(pending) = self.pending_schema_reload.take() else {
+            return;
+        };
+        let Some(s) = self.sessions.get_mut(&pending.id) else {
+            return;
+        };
+        s.schema = pending.schema;
+        s.sync_output_path_from_schema();
+        s.lint = pending.lint;
+        s.schema_epoch = s.schema_epoch.wrapping_add(1);
+        if reset_values {
+            s.state = crate::state::AppState::from_schema(&s.schema);
+        } else {
+            s.state.retain_for_schema(&s.schema);
+        }
+        s.undo_stack = crate::state::UndoStack::new();
+        s.schema_mtime = pending.parsed_mtime;
+        s.refresh_views();
+        s.mark_dirty();
+        if let Err(err) = s.fire_load_actions() {
+            let msg = t_fmt(self.lang, "action.failed", &[("err", &err)]);
+            notifications::show_toast_error(self, msg);
+        }
+        let id = pending.id;
+        self.handle_schema_reload(&id);
+        notifications::show_toast(self, t(self.lang, "toast.schema_reloaded"), ToastKind::Info);
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn schema(body: &str) -> crate::schema::ConfigSchema {
+        crate::schema::parse::parse_schema(body)
+    }
+
+    #[test]
+    fn diff_reports_removed_and_retyped_items() {
+        let old = schema(
+            r#"{"configs":[{"key":"a","label":"A","type":"string","default":""},{"key":"b","label":"B","type":"integer","default":1}]}"#,
+        );
+        let new = schema(
+            r#"{"configs":[{"key":"a","label":"A","type":"integer","default":2},{"key":"c","label":"C","type":"string","default":""}]}"#,
+        );
+        let d = diff_schemas(&old, &new);
+        assert_eq!(d.removed, vec!["b"]);
+        assert_eq!(d.added, vec!["c"]);
+        assert_eq!(d.retyped.len(), 1);
+        assert_eq!(d.retyped[0].0, "a");
+        assert!(d.drops_values());
+    }
+
+    #[test]
+    fn diff_of_pure_addition_does_not_drop_values() {
+        let old = schema(r#"{"configs":[{"key":"a","label":"A","type":"string","default":""}]}"#);
+        let new = schema(
+            r#"{"configs":[{"key":"a","label":"A","type":"string","default":""},{"key":"b","label":"B","type":"string","default":"x"}]}"#,
+        );
+        let d = diff_schemas(&old, &new);
+        assert_eq!(d.added, vec!["b"]);
+        assert!(!d.drops_values());
     }
 }

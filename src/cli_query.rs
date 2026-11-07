@@ -295,6 +295,10 @@ pub enum CheckProblem {
         /// 字段类型的名字(`string_enum` 这类 schema 词汇,不翻译).
         expected: &'static str,
     },
+    /// 形状对了,但超出字段声明的 min/max(--strict 才报).
+    OutOfRange { key: String, detail: String },
+    /// 形状对了,但不匹配字段声明的 pattern(--strict 才报).
+    PatternMismatch { key: String, pattern: String },
     /// 形状对了,但取值不被该字段接受(枚举候选之外 / 颜色解析不了).
     ///
     /// 与 [`Self::WrongType`] 分开报:写了个不在候选里的枚举值时,告诉用户
@@ -309,6 +313,12 @@ impl CheckProblem {
             CheckProblem::UnknownKey(key) => format!("「{key}」不在 schema 里,这行不会生效"),
             CheckProblem::WrongType { key, expected } => {
                 format!("「{key}」的值对不上字段类型 {expected},读盘时会被忽略")
+            }
+            CheckProblem::OutOfRange { key, detail } => {
+                format!("「{key}」的值超出范围({detail}),界面会夹紧/提示")
+            }
+            CheckProblem::PatternMismatch { key, pattern } => {
+                format!("「{key}」的值不匹配 pattern {pattern}")
             }
             CheckProblem::ValueRejected { key, expected } => {
                 format!("「{key}」的值不在 {expected} 允许的取值里,读盘时会被忽略")
@@ -366,6 +376,16 @@ pub fn check_body_at(
     path: &Path,
     format: crate::schema::OutputFormat,
 ) -> Result<Vec<CheckProblem>, CheckError> {
+    check_body_at_strict(schema, path, format, false)
+}
+
+/// `check --strict`:除“不会生效”外,再报 min/max 超界与 pattern 不匹配。
+pub fn check_body_at_strict(
+    schema: &ConfigSchema,
+    path: &Path,
+    format: crate::schema::OutputFormat,
+    strict: bool,
+) -> Result<Vec<CheckProblem>, CheckError> {
     let raw = std::fs::read_to_string(path).map_err(|e| {
         // `check --file <目录>` 同样是手滑重灾区,OS 只给一句英文 "Is a directory".
         let why = if path.is_dir() {
@@ -393,7 +413,7 @@ pub fn check_body_at(
 
     let items = schema.all_items();
     let mut problems = Vec::new();
-    walk_value(&KeyNode::build(&items), "", &parsed, &mut problems);
+    walk_value(&KeyNode::build(&items), "", &parsed, &mut problems, strict);
     Ok(problems)
 }
 
@@ -468,8 +488,36 @@ fn walk_value(
     path: &str,
     value: &serde_json::Value,
     problems: &mut Vec<CheckProblem>,
+    strict: bool,
 ) {
     if let Some(item) = node.item {
+        if strict && crate::schema::value_matches_item_type(value, item) {
+            if let Some(n) = value.as_f64() {
+                if item.min.is_some_and(|min| n < min) {
+                    problems.push(CheckProblem::OutOfRange {
+                        key: path.to_string(),
+                        detail: format!("min={}", item.min.unwrap()),
+                    });
+                }
+                if item.max.is_some_and(|max| n > max) {
+                    problems.push(CheckProblem::OutOfRange {
+                        key: path.to_string(),
+                        detail: format!("max={}", item.max.unwrap()),
+                    });
+                }
+            }
+            if let (Some(pattern), Some(text)) = (item.pattern.as_deref(), value.as_str())
+                && !text.is_empty()
+                && regex::Regex::new(pattern)
+                    .map(|re| !re.is_match(text))
+                    .unwrap_or(false)
+            {
+                problems.push(CheckProblem::PatternMismatch {
+                    key: path.to_string(),
+                    pattern: pattern.to_string(),
+                });
+            }
+        }
         if !crate::schema::value_matches_item_type(value, item) {
             let expected = crate::cli::type_name(item.r#type);
             problems.push(if value_shape_matches(value, item.r#type) {
@@ -497,7 +545,7 @@ fn walk_value(
             format!("{path}.{k}")
         };
         match node.children.get(k.as_str()) {
-            Some(child) => walk_value(child, &child_path, v, problems),
+            Some(child) => walk_value(child, &child_path, v, problems, strict),
             None => problems.push(CheckProblem::UnknownKey(child_path)),
         }
     }
@@ -510,7 +558,7 @@ fn walk_value(
 /// `--json` 的形状与 `validate --json` 对齐(`path` / `ok` + 明细),CI 不必解析
 /// 人类可读的中文行:`{"path":…,"ok":…,"problems":[…],"error":null}`.
 /// 检查本身跑不起来时 `ok=false`、`error` 带原因、`problems` 为空,退出码仍是 2.
-pub fn run_check(path: &Path, json: bool, file: Option<&Path>) -> i32 {
+pub fn run_check(path: &Path, json: bool, file: Option<&Path>, strict: bool) -> i32 {
     let schema = match load_schema(path) {
         Ok(schema) => schema,
         Err(e) => {
@@ -542,7 +590,7 @@ pub fn run_check(path: &Path, json: bool, file: Option<&Path>) -> i32 {
     };
     let target_path = target.as_ref().map(|(p, _)| p.as_path());
     let result = match &target {
-        Some((p, format)) => check_body_at(&schema, p, *format),
+        Some((p, format)) => check_body_at_strict(&schema, p, *format, strict),
         None => check_body(&schema),
     };
     match result {

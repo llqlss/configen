@@ -396,6 +396,7 @@ fn check_is_parsed_and_rejects_quiet() {
             schema: "s.json".into(),
             json: false,
             file: None,
+            strict: false,
         }
     );
     assert_eq!(
@@ -404,6 +405,7 @@ fn check_is_parsed_and_rejects_quiet() {
             schema: "s.json".into(),
             json: true,
             file: None,
+            strict: false,
         }
     );
     assert_eq!(
@@ -412,6 +414,7 @@ fn check_is_parsed_and_rejects_quiet() {
             schema: "s.json".into(),
             json: false,
             file: Some("c.toml".into()),
+            strict: false,
         }
     );
     assert!(parse_args(&args(&["check"])).is_err(), "schema 参数必填");

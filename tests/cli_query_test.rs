@@ -1,8 +1,8 @@
 //! `keys` / `dump` 的纯函数层测试(输出正文 + 退出码).
 
 use configen::cli_query::{
-    CheckProblem, check_body, check_body_at, dump_body, dump_defaults_body, keys_body, run_dump,
-    run_keys,
+    CheckProblem, check_body, check_body_at, check_body_at_strict, dump_body, dump_defaults_body,
+    keys_body, run_dump, run_keys,
 };
 use configen::schema::{ConfigSchema, parse_schema_with_warnings};
 
@@ -670,4 +670,29 @@ fn keys_json_exposes_constraints_and_redacts_secret_default() {
     let token = rows.as_array().unwrap().iter().find(|r| r["key"] == "token").unwrap();
     assert_eq!(token["secret"], true);
     assert!(token["default"].is_null(), "secret 默认值不应回显");
+}
+
+
+#[test]
+fn strict_check_reports_range_and_pattern_warnings() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("out.json"), r#"{"n":99,"s":"abc"}"#).unwrap();
+    let s = schema_pointing_at(
+        dir.path(),
+        "out.json",
+        r#"{"key":"n","label":"N","type":"number","default":1,"min":0,"max":10},
+           {"key":"s","label":"S","type":"string","default":"x","pattern":"^[0-9]+$"}"#,
+        "json",
+    );
+    // 默认契约:只报不会生效的键/值,不报范围/pattern.
+    assert!(check_body(&s).unwrap().is_empty());
+    let problems = check_body_at_strict(
+        &s,
+        &dir.path().join("out.json"),
+        configen::schema::OutputFormat::Json,
+        true,
+    )
+    .unwrap();
+    assert!(problems.iter().any(|p| matches!(p, CheckProblem::OutOfRange { key, .. } if key == "n")));
+    assert!(problems.iter().any(|p| matches!(p, CheckProblem::PatternMismatch { key, .. } if key == "s")));
 }

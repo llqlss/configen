@@ -87,6 +87,7 @@ pub enum CliCommand {
         schema: PathBuf,
         json: bool,
         file: Option<PathBuf>,
+        strict: bool,
     },
 }
 /// clap 的命令树.`parse_args` 与 `main` 共用这一份定义.
@@ -225,6 +226,9 @@ struct CheckArgs {
     /// 结果以一行 JSON 写到 stdout
     #[arg(long)]
     json: bool,
+    /// 额外报 min/max 超界与 pattern 不匹配(默认只报不会生效的键/值)
+    #[arg(long)]
+    strict: bool,
 }
 
 /// clap 命令树.`parse_args` 与 `main` 共用这一份定义.
@@ -344,6 +348,7 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
             schema: a.schema,
             json: a.json,
             file: a.file,
+            strict: a.strict,
         },
         Some(Cmd::Version) => CliCommand::PrintVersion,
     })

@@ -128,7 +128,7 @@ configen validate <path>...   # 只校验 schema / manifest,不开窗口
 configen completion <shell>   # 生成补全脚本
 configen keys <schema>        # 列出字段 key / 类型 / 默认值(TSV)
 configen dump <schema>        # 输出合并后的完整配置(默认值 + output 文件)
-configen check <schema>       # 检查配置文件里哪些键 / 值不会生效
+configen check <schema> [--strict]  # 检查配置文件里哪些键 / 值不会生效
 configen version              # 打印版本号
 ```
 
@@ -140,7 +140,7 @@ configen version              # 打印版本号
 | `completion <shell>` | 输出 bash / zsh / fish / powershell 补全 |
 | `keys <schema>` | 列出字段:默认 `key<TAB>类型<TAB>默认值`;`--json` 输出对象数组 |
 | `dump <schema>` | 输出合并后的完整配置(默认值 + output 文件回填),不写盘;`--format json\|toml` 覆盖输出格式,`--defaults` 只给纯默认值 |
-| `check <schema>` | 检查 schema 的 `output` 段指向的配置文件:哪些键 / 值**不会生效** |
+| `check <schema> [--strict]` | 检查配置文件里哪些键 / 值**不会生效**;`--strict` 额外报 min/max 超界与 pattern 不匹配 |
 | `version` | 打印版本号(等价于 `-v` / `--version`) |
 
 `keys` / `dump` 都是**只读**的:不写盘、不触发 action。`keys` 默认 TSV,`--json`
@@ -158,7 +158,7 @@ configen version              # 打印版本号
 `check` 反过来看**配置文件本身**:GUI 读盘时,认不得的键和用不上的值都是
 **静默丢掉**——用户手改配置写错一个键名(比如 `port` 写成 `prot`),界面上一切正常,
 那行却从来没生效过.它把这两类分开报:键不在 schema 里,以及值用不上(类型对不上,
-或取值不在候选里,如枚举写了 `verbose`).`configen check schema.json` 把这些点出来,
+或取值不在候选里,如枚举写了 `verbose`).`configen check schema.json` 把这些点出来;加 `--strict` 还会报“值能读进来但违反 min/max/pattern”的软问题,
 退出码 `0` / `1` / `2`
 (没有 / 有 / 读不到).默认只看 schema 的 `output` 段指向的那个文件,不写盘;
 `--file <path>` 可以改查另一份配置(格式按扩展名判断,`.toml` 之外都按 JSON)——

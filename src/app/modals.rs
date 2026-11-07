@@ -22,6 +22,7 @@ impl ConfigApp {
             || self.pending_close_tab_confirm.is_some()
             || self.pending_reset_all_confirm
             || self.pending_reload_confirm.is_some()
+            || self.pending_schema_reload.is_some()
             || !self.pending_action_confirms.is_empty()
             || !self.pending_schema_removals.is_empty()
             || self.manifest_warning.is_some()
@@ -376,6 +377,90 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
 /// 渲染所有 `pending_action_confirms` 弹窗.
 /// 每条都弹一个独立的 `egui::Window`(多弹窗可同时存在).
 /// 用户点"确认" → 调 `run_action` 并从 pending 移除;
+/// 结构变化会丢值时，schema 重载先停在这里，由用户决定保留还是重置。
+pub fn render_schema_reload_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
+    let Some(pending) = app.pending_schema_reload.as_ref() else {
+        return;
+    };
+    let lang = app.lang;
+    let id = pending.id.clone();
+    let added = pending.diff.added.len();
+    let removed = pending.diff.removed.len();
+    let retyped = pending.diff.retyped.len();
+    let default_changed = pending.diff.default_changed.len();
+    let removed_keys = pending
+        .diff
+        .removed
+        .iter()
+        .take(8)
+        .cloned()
+        .collect::<Vec<_>>();
+    let retyped_keys = pending
+        .diff
+        .retyped
+        .iter()
+        .take(8)
+        .map(|(k, old, new)| format!("{k}: {old} → {new}"))
+        .collect::<Vec<_>>();
+    let mut apply_keep = false;
+    let mut apply_reset = false;
+    let mut cancel = false;
+    egui::Modal::new(egui::Id::unique(("schema_reload_confirm", &id))).show(ctx, |ui| {
+        ui.set_width(520.0);
+        ui.heading(t(lang, "confirm.schema_reload.title"));
+        ui.add_space(4.0);
+        ui.label(t_fmt(
+            lang,
+            "confirm.schema_reload.summary",
+            &[
+                ("added", &added.to_string()),
+                ("removed", &removed.to_string()),
+                ("retyped", &retyped.to_string()),
+                ("defaults", &default_changed.to_string()),
+            ],
+        ));
+        if !removed_keys.is_empty() {
+            ui.add_space(4.0);
+            ui.label(t(lang, "confirm.schema_reload.removed"));
+            ui.label(egui::RichText::new(removed_keys.join(", ")).monospace().small());
+        }
+        if !retyped_keys.is_empty() {
+            ui.add_space(4.0);
+            ui.label(t(lang, "confirm.schema_reload.retyped"));
+            ui.label(egui::RichText::new(retyped_keys.join(", ")).monospace().small());
+        }
+        ui.add_space(6.0);
+        ui.label(
+            egui::RichText::new(t(lang, "confirm.schema_reload.note"))
+                .weak()
+                .small(),
+        );
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button(t(lang, "confirm.schema_reload.keep")).clicked() {
+                apply_keep = true;
+            }
+            if ui.button(t(lang, "confirm.schema_reload.reset")).clicked() {
+                apply_reset = true;
+            }
+            if ui.button(t(lang, "common.cancel")).clicked() {
+                cancel = true;
+            }
+        });
+    });
+    if apply_keep || apply_reset {
+        app.apply_pending_schema_reload(apply_reset);
+    } else if cancel {
+        // 记下这次看到的 mtime，避免 5s 兜底轮询把同一个弹窗反复弹出来。
+        // 用户仍可用「重载 schema」手动再来一次。
+        if let Some(p) = app.pending_schema_reload.take()
+            && let Some(s) = app.sessions.get_mut(&p.id)
+        {
+            s.schema_mtime = p.parsed_mtime;
+        }
+    }
+}
+
 /// 点"取消" → 直接从 pending 移除.
 pub fn render_action_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     let lang = app.lang;
@@ -1921,6 +2006,7 @@ mod lint_window_tests {
             app.pending_close_tab_confirm = None;
             app.pending_reset_all_confirm = false;
             app.pending_reload_confirm = None;
+            app.pending_schema_reload = None;
             app.pending_action_confirms.clear();
             app.pending_schema_removals.clear();
             app.manifest_warning = None;
@@ -1946,6 +2032,15 @@ mod lint_window_tests {
         });
         listed("pending_reload_confirm", |a| {
             a.pending_reload_confirm = Some("x".into())
+        });
+        listed("pending_schema_reload", |a| {
+            a.pending_schema_reload = Some(crate::app::PendingSchemaReload {
+                id: "s".into(),
+                schema: crate::schema::ConfigSchema::default(),
+                lint: None,
+                parsed_mtime: None,
+                diff: crate::app::schema_reload::SchemaDiff::default(),
+            })
         });
         listed("pending_action_confirms", |a| {
             a.pending_action_confirms.push(PendingActionConfirm {
@@ -2063,6 +2158,22 @@ pub fn render_config_check_window(app: &mut ConfigApp, ctx: &egui::Context) {
                                         lang,
                                         "check.value_rejected",
                                         &[("key", key.as_str()), ("type", expected)],
+                                    ),
+                                    crate::cli_query::CheckProblem::OutOfRange {
+                                        key,
+                                        detail,
+                                    } => t_fmt(
+                                        lang,
+                                        "check.out_of_range",
+                                        &[("key", key.as_str()), ("detail", detail.as_str())],
+                                    ),
+                                    crate::cli_query::CheckProblem::PatternMismatch {
+                                        key,
+                                        pattern,
+                                    } => t_fmt(
+                                        lang,
+                                        "check.pattern_mismatch",
+                                        &[("key", key.as_str()), ("pattern", pattern.as_str())],
                                     ),
                                 };
                                 ui.label(text);

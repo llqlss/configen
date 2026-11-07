@@ -255,6 +255,17 @@ pub enum TriggerSource<'a> {
 /// `Ok(new_schema)` 包含重新 parse 后的 `ConfigSchema`;`Err(msg)` 是 IO 错误.
 /// UI 线程 poll 时消化结果 → 写回 `session.schema` / `state` / `schema_mtime`,
 /// 并按既有逻辑弹 "schema 已重新加载" toast.
+/// 一次被暂停的 schema 重载：新 schema 已解析，但本地有未保存编辑且新 schema
+/// 会删除/改类型字段。用户确认前不碰 `session.schema` / `state`。
+#[derive(Debug, Clone)]
+pub struct PendingSchemaReload {
+    pub id: String,
+    pub schema: ConfigSchema,
+    pub lint: Option<crate::cli::LintReport>,
+    pub parsed_mtime: Option<std::time::SystemTime>,
+    pub diff: crate::app::schema_reload::SchemaDiff,
+}
+
 #[derive(Debug)]
 pub struct SchemaReloadResult {
     pub id: SchemaId,
@@ -297,6 +308,8 @@ pub struct ConfigApp {
     /// 都会被 `modals::render_action_confirm` 渲染为独立确认弹窗.
     /// 用户点"确认" → 调 `run_action`;点"取消" → 直接移除.
     pub pending_action_confirms: Vec<PendingActionConfirm>,
+    /// 结构变化会丢值时，等用户确认的 schema 重载。
+    pub pending_schema_reload: Option<PendingSchemaReload>,
     /// ROUND-3a UX-1:从 manifest 移除 schema 时,如果对应 session 有未保存编辑,
     ///   不直接 close_tab + retain + save_manifest(会静默丢弃用户的本地输入),
     ///   而是把 schema id push 到这里 → `modals::render_remove_schema_confirm` 弹
