@@ -308,8 +308,8 @@ pub struct ConfigApp {
     /// 都会被 `modals::render_action_confirm` 渲染为独立确认弹窗.
     /// 用户点"确认" → 调 `run_action`;点"取消" → 直接移除.
     pub pending_action_confirms: Vec<PendingActionConfirm>,
-    /// 结构变化会丢值时，等用户确认的 schema 重载。
-    pub pending_schema_reload: Option<PendingSchemaReload>,
+    /// 结构变化会丢值时，等用户确认的 schema 重载（按 session 排队）。
+    pub pending_schema_reload: Vec<PendingSchemaReload>,
     /// ROUND-3a UX-1:从 manifest 移除 schema 时,如果对应 session 有未保存编辑,
     ///   不直接 close_tab + retain + save_manifest(会静默丢弃用户的本地输入),
     ///   而是把 schema id push 到这里 → `modals::render_remove_schema_confirm` 弹

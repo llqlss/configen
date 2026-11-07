@@ -210,6 +210,9 @@ impl ConfigApp {
                     // 纯新增/默认值变化不影响已有值，仍走原来的直接应用路径。
                     if had_unsaved_edits && diff.drops_values() {
                         s.schema_reload_in_progress = false;
+                        // 记下已看到的版本，避免弹窗期间 5s 轮询反复解析、反复覆盖
+                        // 同一份 pending（用户正在读 diff，行号/计数却每 5s 变一次）。
+                        s.schema_mtime = result.parsed_mtime;
                         deferred.push(super::PendingSchemaReload {
                             id: result.id.clone(),
                             schema: new_schema,
@@ -278,9 +281,7 @@ impl ConfigApp {
                 }
             }
         }
-        if let Some(pending) = deferred.pop() {
-            self.pending_schema_reload = Some(pending);
-        }
+        self.pending_schema_reload.extend(deferred);
         if !reloaded.is_empty() {
             notifications::show_toast(self, t(self.lang, "toast.schema_reloaded"), ToastKind::Info);
             // 自动 mtime 重载也可能改 window 字段:对每个被重载的 id 重新评估窗口大小.
@@ -345,6 +346,8 @@ pub struct SchemaDiff {
     pub removed: Vec<String>,
     /// (key, old_type, new_type)
     pub retyped: Vec<(String, String, String)>,
+    /// 同类型但候选值/映射变了：旧值可能不再合法，会被 retain 重置。
+    pub options_changed: Vec<String>,
     pub default_changed: Vec<String>,
 }
 
@@ -353,22 +356,32 @@ impl SchemaDiff {
         self.added.is_empty()
             && self.removed.is_empty()
             && self.retyped.is_empty()
+            && self.options_changed.is_empty()
             && self.default_changed.is_empty()
     }
 
-    /// 会让用户值丢失的差异：删除字段或改类型。
+    /// 会让用户值丢失的差异：删除字段、改类型，或候选值变化。
     pub fn drops_values(&self) -> bool {
-        !self.removed.is_empty() || !self.retyped.is_empty()
+        !self.removed.is_empty() || !self.retyped.is_empty() || !self.options_changed.is_empty()
     }
 }
 
 /// 对比两份 schema 的字段集合。键按 key 对齐（点号路径就是扁平 key）。
-pub fn diff_schemas(old: &crate::schema::ConfigSchema, new: &crate::schema::ConfigSchema) -> SchemaDiff {
+pub fn diff_schemas(
+    old: &crate::schema::ConfigSchema,
+    new: &crate::schema::ConfigSchema,
+) -> SchemaDiff {
     use std::collections::BTreeMap;
-    let old_items: BTreeMap<&str, &crate::schema::ConfigItem> =
-        old.all_items().into_iter().map(|i| (i.key.as_str(), i)).collect();
-    let new_items: BTreeMap<&str, &crate::schema::ConfigItem> =
-        new.all_items().into_iter().map(|i| (i.key.as_str(), i)).collect();
+    let old_items: BTreeMap<&str, &crate::schema::ConfigItem> = old
+        .all_items()
+        .into_iter()
+        .map(|i| (i.key.as_str(), i))
+        .collect();
+    let new_items: BTreeMap<&str, &crate::schema::ConfigItem> = new
+        .all_items()
+        .into_iter()
+        .map(|i| (i.key.as_str(), i))
+        .collect();
     let mut diff = SchemaDiff::default();
     for (key, new_item) in &new_items {
         match old_items.get(key) {
@@ -382,6 +395,12 @@ pub fn diff_schemas(old: &crate::schema::ConfigSchema, new: &crate::schema::Conf
                 } else if old_item.effective_default_value() != new_item.effective_default_value() {
                     diff.default_changed.push((*key).to_string());
                 }
+                if old_ty == new_ty
+                    && (old_item.options != new_item.options
+                        || old_item.option_values != new_item.option_values)
+                {
+                    diff.options_changed.push((*key).to_string());
+                }
             }
         }
     }
@@ -393,6 +412,7 @@ pub fn diff_schemas(old: &crate::schema::ConfigSchema, new: &crate::schema::Conf
     diff.added.sort();
     diff.removed.sort();
     diff.retyped.sort();
+    diff.options_changed.sort();
     diff.default_changed.sort();
     diff
 }
@@ -403,9 +423,10 @@ impl ConfigApp {
     /// `reset_values = true` 时丢弃全部本地值并重建 state；否则保留兼容值，
     /// 只删除新 schema 不存在的字段、把改类型字段恢复默认值。
     pub fn apply_pending_schema_reload(&mut self, reset_values: bool) {
-        let Some(pending) = self.pending_schema_reload.take() else {
+        if self.pending_schema_reload.is_empty() {
             return;
-        };
+        }
+        let pending = self.pending_schema_reload.remove(0);
         let Some(s) = self.sessions.get_mut(&pending.id) else {
             return;
         };
@@ -432,7 +453,6 @@ impl ConfigApp {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -454,6 +474,19 @@ mod tests {
         assert_eq!(d.added, vec!["c"]);
         assert_eq!(d.retyped.len(), 1);
         assert_eq!(d.retyped[0].0, "a");
+        assert!(d.drops_values());
+    }
+
+    #[test]
+    fn diff_flags_changed_options_as_dropping_values() {
+        let old = schema(
+            r#"{"configs":[{"key":"mode","label":"M","type":"string_enum","default":"a","options":["a","b"]}]}"#,
+        );
+        let new = schema(
+            r#"{"configs":[{"key":"mode","label":"M","type":"string_enum","default":"a","options":["a","c"]}]}"#,
+        );
+        let d = diff_schemas(&old, &new);
+        assert_eq!(d.options_changed, vec!["mode"]);
         assert!(d.drops_values());
     }
 

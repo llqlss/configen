@@ -158,8 +158,10 @@ pub enum OutputWriteError {
         path: PathBuf,
         detail: String,
     },
-    /// 写前检查发现磁盘指纹与预期不符:外部程序改过 / 删过这个文件.
-    Conflict { path: PathBuf },
+    /// 写前检查发现磁盘指纹与预期不符:外部程序改过这个文件.
+    Conflict {
+        path: PathBuf,
+    },
     UnsupportedType {
         key: String,
         reason: TomlUnsupported,

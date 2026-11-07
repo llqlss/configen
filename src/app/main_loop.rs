@@ -180,7 +180,7 @@ impl eframe::App for ConfigApp {
         if !self.pending_action_confirms.is_empty() {
             modals::render_action_confirm(self, ui.ctx());
         }
-        if self.pending_schema_reload.is_some() {
+        if !self.pending_schema_reload.is_empty() {
             modals::render_schema_reload_confirm(self, ui.ctx());
         }
         // ROUND-3a UX-1:从 manifest 移除 schema 时的脏数据二次确认

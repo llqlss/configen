@@ -662,16 +662,30 @@ fn keys_json_exposes_constraints_and_redacts_secret_default() {
         ]}"#,
     );
     let rows: serde_json::Value = serde_json::from_str(&keys_body(&s, true)).unwrap();
-    let port = rows.as_array().unwrap().iter().find(|r| r["key"] == "port").unwrap();
+    let port = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["key"] == "port")
+        .unwrap();
     assert_eq!(port["min"], 1.0);
     assert_eq!(port["max"], 65535.0);
     assert_eq!(port["pattern"], "^[0-9]+$");
     assert_eq!(port["placeholder"], "8080");
-    let token = rows.as_array().unwrap().iter().find(|r| r["key"] == "token").unwrap();
+    let token = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["key"] == "token")
+        .unwrap();
     assert_eq!(token["secret"], true);
     assert!(token["default"].is_null(), "secret 默认值不应回显");
+    let tsv = keys_body(&s, false);
+    assert!(
+        tsv.contains("token\tstring\tnull"),
+        "TSV 也不应回显 secret 默认值: {tsv}"
+    );
 }
-
 
 #[test]
 fn strict_check_reports_range_and_pattern_warnings() {
@@ -693,6 +707,14 @@ fn strict_check_reports_range_and_pattern_warnings() {
         true,
     )
     .unwrap();
-    assert!(problems.iter().any(|p| matches!(p, CheckProblem::OutOfRange { key, .. } if key == "n")));
-    assert!(problems.iter().any(|p| matches!(p, CheckProblem::PatternMismatch { key, .. } if key == "s")));
+    assert!(
+        problems
+            .iter()
+            .any(|p| matches!(p, CheckProblem::OutOfRange { key, .. } if key == "n"))
+    );
+    assert!(
+        problems
+            .iter()
+            .any(|p| matches!(p, CheckProblem::PatternMismatch { key, .. } if key == "s"))
+    );
 }

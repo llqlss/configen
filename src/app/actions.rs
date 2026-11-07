@@ -67,28 +67,26 @@ impl ConfigApp {
             // 的 `run_action` 执行的就是它;跨 session 按 key 反查,在「两份 schema
             // 共用同一个 key」时会取到另一个 tab 的 label / message —— 弹窗描述的
             // 与实际执行的不是同一条 action.理由与 `poll_path_picks` 相同.
-            let info = self
-                .active_or_legacy_session()
-                .and_then(|s| {
-                    let item = s
-                        .schema
-                        .all_items()
-                        .into_iter()
-                        .find(|it| it.key == item_key)?;
-                    let action = item.actions.as_ref()?.get(action_idx)?;
-                    let preview = s.preview_action_commands(&item_key, action_idx, lang);
-                    Some((
-                        action.label.clone(),
-                        action.confirm_message.clone().unwrap_or_else(|| {
-                            t_fmt(
-                                lang,
-                                "confirm.action.default_message",
-                                &[("label", &action.label)],
-                            )
-                        }),
-                        preview,
-                    ))
-                });
+            let info = self.active_or_legacy_session().and_then(|s| {
+                let item = s
+                    .schema
+                    .all_items()
+                    .into_iter()
+                    .find(|it| it.key == item_key)?;
+                let action = item.actions.as_ref()?.get(action_idx)?;
+                let preview = s.preview_action_commands(&item_key, action_idx, lang);
+                Some((
+                    action.label.clone(),
+                    action.confirm_message.clone().unwrap_or_else(|| {
+                        t_fmt(
+                            lang,
+                            "confirm.action.default_message",
+                            &[("label", &action.label)],
+                        )
+                    }),
+                    preview,
+                ))
+            });
             // 拿不到 (item_key, action_idx) 关联信息时(item 已被删除/重命名),
             // 静默丢弃;不弹空弹窗.
             if let Some((label, msg, preview)) = info {

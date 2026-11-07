@@ -193,7 +193,13 @@ pub fn keys_body(schema: &ConfigSchema, json: bool) -> String {
     }
     let mut out = String::new();
     for item in schema.all_items() {
-        let default = serde_json::to_string(&item.effective_default_value()).unwrap_or_default();
+        // TSV 也不回显 secret 默认值:CI / 脚本常把整表贴进日志.
+        let default_value = if item.secret.unwrap_or(false) {
+            serde_json::Value::Null
+        } else {
+            item.effective_default_value()
+        };
+        let default = serde_json::to_string(&default_value).unwrap_or_default();
         out.push_str(&format!(
             "{}\t{}\t{}\n",
             item.key,

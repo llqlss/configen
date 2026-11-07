@@ -783,7 +783,11 @@ impl SchemaSession {
             .into_iter()
             .find(|i| i.key == item_key)
         else {
-            return vec![t_fmt(lang, "action.error.item_not_found", &[("key", item_key)])];
+            return vec![t_fmt(
+                lang,
+                "action.error.item_not_found",
+                &[("key", item_key)],
+            )];
         };
         let Some(spec) = self
             .schema
@@ -835,9 +839,7 @@ impl SchemaSession {
             return match source {
                 // 自动 save 每次都拒绝会刷屏；静默跳过,由状态栏/文档提示。
                 TriggerSource::Save { .. } => Ok(0),
-                TriggerSource::Load => {
-                    Err(t(guard_lang, "action.error.disabled").to_string())
-                }
+                TriggerSource::Load => Err(t(guard_lang, "action.error.disabled").to_string()),
                 TriggerSource::Click { .. } => {
                     Err(t(guard_lang, "action.error.disabled").to_string())
                 }
@@ -1108,7 +1110,11 @@ impl SchemaSession {
                 // 启动期 App 还没构造好,先把 toast 挂在 session 上;
                 // `ConfigApp::new_with` 结束后会统一搬进顶层 toast。
                 self.pending_toast = Some(Toast {
-                    text: t_fmt(crate::i18n::Lang::default(), "action.failed", &[("err", &err)]),
+                    text: t_fmt(
+                        crate::i18n::Lang::default(),
+                        "action.failed",
+                        &[("err", &err)],
+                    ),
                     kind: ToastKind::Error,
                     shown_at: Instant::now(),
                     persistent: true,

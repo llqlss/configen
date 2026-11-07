@@ -372,7 +372,7 @@ pub(super) fn write_atomic_with_tmp(
 /// 预期指纹与磁盘当前值不一致时返回 [`OutputChangedOnDisk`].
 ///
 /// `expected = None` 表示"不检查"(新建文件 / 调用方明确要求覆盖);有预期但
-/// 文件已被删除也算冲突 —— 写回一个用户刚删掉的文件不是预期行为。
+/// 文件不存在时视为可重建 —— 用户手动删掉 output 后 auto-save 仍应能写回。
 fn ensure_output_unchanged(
     path: &Path,
     expected: Option<&OutputFingerprint>,

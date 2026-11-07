@@ -22,7 +22,7 @@ impl ConfigApp {
             || self.pending_close_tab_confirm.is_some()
             || self.pending_reset_all_confirm
             || self.pending_reload_confirm.is_some()
-            || self.pending_schema_reload.is_some()
+            || !self.pending_schema_reload.is_empty()
             || !self.pending_action_confirms.is_empty()
             || !self.pending_schema_removals.is_empty()
             || self.manifest_warning.is_some()
@@ -379,7 +379,7 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
 /// 用户点"确认" → 调 `run_action` 并从 pending 移除;
 /// 结构变化会丢值时，schema 重载先停在这里，由用户决定保留还是重置。
 pub fn render_schema_reload_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
-    let Some(pending) = app.pending_schema_reload.as_ref() else {
+    let Some(pending) = app.pending_schema_reload.first().cloned() else {
         return;
     };
     let lang = app.lang;
@@ -387,6 +387,7 @@ pub fn render_schema_reload_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     let added = pending.diff.added.len();
     let removed = pending.diff.removed.len();
     let retyped = pending.diff.retyped.len();
+    let options_changed = pending.diff.options_changed.len();
     let default_changed = pending.diff.default_changed.len();
     let removed_keys = pending
         .diff
@@ -416,18 +417,27 @@ pub fn render_schema_reload_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
                 ("added", &added.to_string()),
                 ("removed", &removed.to_string()),
                 ("retyped", &retyped.to_string()),
+                ("options", &options_changed.to_string()),
                 ("defaults", &default_changed.to_string()),
             ],
         ));
         if !removed_keys.is_empty() {
             ui.add_space(4.0);
             ui.label(t(lang, "confirm.schema_reload.removed"));
-            ui.label(egui::RichText::new(removed_keys.join(", ")).monospace().small());
+            ui.label(
+                egui::RichText::new(removed_keys.join(", "))
+                    .monospace()
+                    .small(),
+            );
         }
         if !retyped_keys.is_empty() {
             ui.add_space(4.0);
             ui.label(t(lang, "confirm.schema_reload.retyped"));
-            ui.label(egui::RichText::new(retyped_keys.join(", ")).monospace().small());
+            ui.label(
+                egui::RichText::new(retyped_keys.join(", "))
+                    .monospace()
+                    .small(),
+            );
         }
         ui.add_space(6.0);
         ui.label(
@@ -453,11 +463,12 @@ pub fn render_schema_reload_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     } else if cancel {
         // 记下这次看到的 mtime，避免 5s 兜底轮询把同一个弹窗反复弹出来。
         // 用户仍可用「重载 schema」手动再来一次。
-        if let Some(p) = app.pending_schema_reload.take()
+        if let Some(p) = app.pending_schema_reload.first().cloned()
             && let Some(s) = app.sessions.get_mut(&p.id)
         {
             s.schema_mtime = p.parsed_mtime;
         }
+        app.pending_schema_reload.remove(0);
     }
 }
 
@@ -856,11 +867,7 @@ pub fn render_reload_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     let name = app
         .sessions
         .get(&id)
-        .and_then(|s| {
-            s.manifest_title
-                .as_deref()
-                .or(s.schema.title.as_deref())
-        })
+        .and_then(|s| s.manifest_title.as_deref().or(s.schema.title.as_deref()))
         .map(str::to_string)
         .unwrap_or_else(|| id.clone());
 
@@ -870,11 +877,7 @@ pub fn render_reload_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
         ui.set_width(440.0);
         ui.heading(t(lang, "confirm.reload.title"));
         ui.add_space(4.0);
-        ui.label(t_fmt(
-            lang,
-            "confirm.reload.body",
-            &[("name", &name)],
-        ));
+        ui.label(t_fmt(lang, "confirm.reload.body", &[("name", &name)]));
         ui.add_space(6.0);
         ui.label(egui::RichText::new(t(lang, "confirm.reload.note")).weak());
         ui.add_space(10.0);
@@ -2006,7 +2009,7 @@ mod lint_window_tests {
             app.pending_close_tab_confirm = None;
             app.pending_reset_all_confirm = false;
             app.pending_reload_confirm = None;
-            app.pending_schema_reload = None;
+            app.pending_schema_reload.clear();
             app.pending_action_confirms.clear();
             app.pending_schema_removals.clear();
             app.manifest_warning = None;
@@ -2034,13 +2037,14 @@ mod lint_window_tests {
             a.pending_reload_confirm = Some("x".into())
         });
         listed("pending_schema_reload", |a| {
-            a.pending_schema_reload = Some(crate::app::PendingSchemaReload {
-                id: "s".into(),
-                schema: crate::schema::ConfigSchema::default(),
-                lint: None,
-                parsed_mtime: None,
-                diff: crate::app::schema_reload::SchemaDiff::default(),
-            })
+            a.pending_schema_reload
+                .push(crate::app::PendingSchemaReload {
+                    id: "s".into(),
+                    schema: crate::schema::ConfigSchema::default(),
+                    lint: None,
+                    parsed_mtime: None,
+                    diff: crate::app::schema_reload::SchemaDiff::default(),
+                })
         });
         listed("pending_action_confirms", |a| {
             a.pending_action_confirms.push(PendingActionConfirm {
@@ -2159,14 +2163,13 @@ pub fn render_config_check_window(app: &mut ConfigApp, ctx: &egui::Context) {
                                         "check.value_rejected",
                                         &[("key", key.as_str()), ("type", expected)],
                                     ),
-                                    crate::cli_query::CheckProblem::OutOfRange {
-                                        key,
-                                        detail,
-                                    } => t_fmt(
-                                        lang,
-                                        "check.out_of_range",
-                                        &[("key", key.as_str()), ("detail", detail.as_str())],
-                                    ),
+                                    crate::cli_query::CheckProblem::OutOfRange { key, detail } => {
+                                        t_fmt(
+                                            lang,
+                                            "check.out_of_range",
+                                            &[("key", key.as_str()), ("detail", detail.as_str())],
+                                        )
+                                    }
                                     crate::cli_query::CheckProblem::PatternMismatch {
                                         key,
                                         pattern,

@@ -396,7 +396,7 @@ impl ConfigApp {
             actions_trusted: true,
             actions_disabled: false,
             pending_action_confirms: Vec::new(),
-            pending_schema_reload: None,
+            pending_schema_reload: Vec::new(),
             pending_schema_removals: Vec::new(),
             show_help: false,
             lang: crate::i18n::Lang::default(),

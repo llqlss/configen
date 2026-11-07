@@ -42,7 +42,9 @@ fn checked_write_rejects_stale_fingerprint() {
     fs::write(&path, r#"{"name":"alpha"}"#).unwrap();
     let schema = schema_for(&path);
     let mut state = AppState::from_schema_with_overrides(&schema, &HashMap::new());
-    state.values_mut().insert("name".into(), json!("local-edit"));
+    state
+        .values_mut()
+        .insert("name".into(), json!("local-edit"));
 
     let expected = output_fingerprint(&path).expect("文件存在应有指纹");
     // 外部写入一个更长的版本,避开 mtime 精度.
@@ -57,7 +59,10 @@ fn checked_write_rejects_stale_fingerprint() {
         Some(&expected),
     )
     .expect_err("旧指纹应被拒绝");
-    assert!(matches!(err, OutputWriteError::Conflict { .. }), "应为 Conflict: {err:?}");
+    assert!(
+        matches!(err, OutputWriteError::Conflict { .. }),
+        "应为 Conflict: {err:?}"
+    );
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
         r#"{"name":"external-longer"}"#,

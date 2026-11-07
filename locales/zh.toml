@@ -144,7 +144,7 @@
 "confirm.schema_reload.note" = "保留兼容值会丢弃已删除字段、重置改类型字段;全部重置会恢复所有默认值。"
 "confirm.schema_reload.retyped" = "将重置类型字段:"
 "confirm.schema_reload.removed" = "将删除字段:"
-"confirm.schema_reload.summary" = "新增 {added} / 删除 {removed} / 改类型 {retyped} / 默认值变化 {defaults}"
+"confirm.schema_reload.summary" = "新增 {added} / 删除 {removed} / 改类型 {retyped} / 候选值变化 {options} / 默认值变化 {defaults}"
 "confirm.reload.title" = "从磁盘重载并覆盖本地修改?"
 "confirm.reload.body" = "磁盘上的 output 已被外部修改。重载会丢弃 {name} 的未保存编辑、清空撤销历史,并载入磁盘内容。"
 "confirm.reload.note" = "如果只想保留本地内容,选「保留我的修改」。"

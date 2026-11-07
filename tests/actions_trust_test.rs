@@ -34,13 +34,8 @@ fn session_for(schema: &str, dir: &Path, trusted: bool, disabled: bool) -> Schem
         name: "test".into(),
         path: schema_path,
     };
-    let (session, _warn) = SchemaSession::from_manifest_entry_with_policy(
-        &entry,
-        None,
-        Lang::Zh,
-        trusted,
-        disabled,
-    );
+    let (session, _warn) =
+        SchemaSession::from_manifest_entry_with_policy(&entry, None, Lang::Zh, trusted, disabled);
     session
 }
 

@@ -268,6 +268,7 @@ pub fn save_manifest(m: &Manifest, raw_path: &Path) -> std::result::Result<(), M
     // `write_atomic_with_tmp`.
     let tmp = super::unique_tmp_path(&path);
     // 写失败时报告目标 path(用户关心的是哪个 manifest 文件写失败了,tmp 只是中间产物)
-    super::write_atomic_with_tmp(&path, raw.as_bytes(), &tmp, None).map_err(|e| io_err(e, &path))?;
+    super::write_atomic_with_tmp(&path, raw.as_bytes(), &tmp, None)
+        .map_err(|e| io_err(e, &path))?;
     Ok(())
 }

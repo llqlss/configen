@@ -66,7 +66,7 @@ fn poll_schema_reload_defers_structural_change_while_dirty() {
 
     // 结构变化会删字段：不直接应用，先挂起等用户确认。
     assert!(
-        app.pending_schema_reload.is_some(),
+        !app.pending_schema_reload.is_empty(),
         "dirty 且会丢值的重载必须先挂起"
     );
     assert_eq!(
@@ -90,9 +90,9 @@ fn cancel_pending_schema_reload_keeps_state() {
     }
     inject_reload(&mut app, id.clone(), tiny_schema());
     app.poll_schema_reload_results();
-    assert!(app.pending_schema_reload.is_some());
+    assert!(!app.pending_schema_reload.is_empty());
 
-    app.pending_schema_reload = None;
+    app.pending_schema_reload.clear();
     assert_eq!(app.sessions[&id].schema.configs.len(), old_len(&app, &id));
 }
 
@@ -111,7 +111,7 @@ fn applying_pending_reload_replaces_schema() {
     inject_reload(&mut app, id.clone(), tiny_schema());
     app.poll_schema_reload_results();
     app.apply_pending_schema_reload(true);
-    assert!(app.pending_schema_reload.is_none());
+    assert!(app.pending_schema_reload.is_empty());
     assert_eq!(app.sessions[&id].schema.configs.len(), 1);
     assert_eq!(app.sessions[&id].schema.configs[0].key, "demo");
 }
