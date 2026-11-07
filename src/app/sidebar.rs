@@ -338,7 +338,12 @@ fn render_entry(
                 Ok(()) => {
                     // 先把文案算出来再传给 `show_toast`:两个参数都要 `app`,
                     // 一个读 `app.lang`、一个可变借用整个 `app`,同一次调用里会打架.
-                    let msg = t_fmt(lang, "sidebar.reloaded", &[("name", name)]);
+                    let deferred = app.pending_schema_reload.iter().any(|p| p.id == id);
+                    let msg = if deferred {
+                        t(lang, "toast.schema_reload_pending").to_string()
+                    } else {
+                        t_fmt(lang, "sidebar.reloaded", &[("name", name)])
+                    };
                     notifications::show_toast(app, msg, ToastKind::Info)
                 }
                 Err(e) => {

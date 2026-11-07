@@ -344,15 +344,45 @@ impl ConfigApp {
     pub fn reload_schema_for(&mut self, id: &str, lang: crate::i18n::Lang) -> Result<(), String> {
         // 先取消更早 spawn 的后台那一路,否则它回来时会用旧内容覆盖这次读到的版本.
         self.cancel_schema_reload(id);
-        let result = self
+        let s = self
             .sessions
-            .get_mut(id)
-            .ok_or_else(|| t(lang, "toast.no_active_session").to_string())?
-            .reload_schema_from_disk(lang);
-        if result.is_ok() {
-            self.handle_schema_reload(id);
+            .get(id)
+            .ok_or_else(|| t(lang, "toast.no_active_session").to_string())?;
+        let path = match &s.source {
+            crate::io::SchemaSource::File(p) => p.clone(),
+            crate::io::SchemaSource::Builtin => {
+                return Err(t(lang, "toast.schema_builtin_no_reload").to_string());
+            }
+        };
+        let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let new_schema = crate::schema::parse_schema_for_reload(&raw, &path, lang)?;
+        let lint = Some(crate::cli::lint_file(&raw, &path, lang));
+        let parsed_mtime = crate::io::read_mtime(&path);
+        let diff = super::schema_reload::diff_schemas(&s.schema, &new_schema);
+        // 与自动重载同一策略:有未保存编辑且结构会删值/重置类型时才先审查.
+        // 手动点「重载」本身就表示要看新内容;干净 session 不必多一步确认.
+        if s.has_unsaved_changes() && diff.drops_values() {
+            let s = self.sessions.get_mut(id).expect("checked above");
+            // 记下已读版本,避免后台 5s 轮询在用户读 diff 时反复覆盖 pending.
+            s.schema_mtime = parsed_mtime;
+            self.pending_schema_reload.push(super::PendingSchemaReload {
+                id: id.to_string(),
+                schema: new_schema,
+                lint,
+                parsed_mtime,
+                diff,
+            });
+            return Ok(());
         }
-        result
+        self.pending_schema_reload.push(super::PendingSchemaReload {
+            id: id.to_string(),
+            schema: new_schema,
+            lint,
+            parsed_mtime,
+            diff,
+        });
+        self.apply_pending_schema_reload(false);
+        Ok(())
     }
 
     pub fn reload_active_schema(&mut self) {
@@ -362,11 +392,18 @@ impl ConfigApp {
             None => Err(t(lang, "toast.no_active_session").to_string()),
         };
         match r {
-            Ok(()) => notifications::show_toast(
-                self,
-                t(self.lang, "toast.schema_reloaded"),
-                ToastKind::Info,
-            ),
+            Ok(()) => {
+                let id = self.active_or_legacy_id();
+                let deferred = id
+                    .as_deref()
+                    .is_some_and(|id| self.pending_schema_reload.iter().any(|p| p.id == id));
+                let key = if deferred {
+                    "toast.schema_reload_pending"
+                } else {
+                    "toast.schema_reloaded"
+                };
+                notifications::show_toast(self, t(self.lang, key), ToastKind::Info)
+            }
             Err(e) => {
                 let msg = t_fmt(self.lang, "toast.schema_reload_failed", &[("err", &e)]);
                 notifications::show_toast_error(self, msg)
