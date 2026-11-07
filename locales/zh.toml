@@ -49,6 +49,8 @@
 # ── 状态栏 ──
 "status.reload_from_disk" = "↻ 从磁盘重载"
 "status.reload_from_disk.hover" = "output 文件被外部修改,但 Configen 里有未保存修改。点此接受外部改动覆盖当前编辑"
+"status.keep_mine" = "保留我的修改"
+"status.keep_mine.hover" = "清掉这次外部改动提示,保留本地编辑;不会立刻写盘,下一次编辑后再自动保存"
 "status.reloading_schema" = "重载 schema…"
 "status.mode.manual" = "手动模式"
 "status.mode.auto" = "自动模式"
@@ -116,6 +118,7 @@
 
 # ── 确认框 ──
 "confirm.action.title" = "确认: {label}"
+"confirm.action.preview" = "将执行:"
 "confirm.action.note" = "确认后将立即执行 commands."
 "confirm.action.ok" = "确认执行"
 "confirm.remove_schema.title" = "确认从 manifest 移除: {name}"
@@ -135,6 +138,11 @@
 "confirm.reset.body" = "会把 {count} 个字段改回 schema 的默认值,并清空撤销历史"
 "confirm.reset.auto_note" = "当前是 auto 保存,确认后会立刻写入 {path}."
 "confirm.reset.ok" = "重置为默认"
+"confirm.reload.title" = "从磁盘重载并覆盖本地修改?"
+"confirm.reload.body" = "磁盘上的 output 已被外部修改。重载会丢弃 {name} 的未保存编辑、清空撤销历史,并载入磁盘内容。"
+"confirm.reload.note" = "如果只想保留本地内容,选「保留我的修改」。"
+"confirm.reload.ok" = "从磁盘重载"
+"confirm.reload.cancel" = "取消"
 
 # ── toast 通知 ──
 "toast.save_failed" = "保存失败:{err}"
@@ -211,6 +219,7 @@
 "toast.reveal_failed" = "定位失败:{err}"
 "toast.reload_failed" = "从磁盘重载失败,已保留这条外部修改:{err}"
 "toast.output_changed" = "output 被外部修改,本地编辑待确认"
+"toast.conflict_kept_mine" = "已保留本地修改;下一次编辑后会再自动保存"
 "toast.no_open_schema" = "没有打开的 schema"
 "toast.no_active_session" = "没有激活的 session"
 
@@ -220,6 +229,8 @@
 "action.pending" = "正在执行: {label}"
 "action.skipped" = "条件不满足,未执行: {label}"
 "action.failed" = "执行失败:{err}"
+"action.error.disabled" = "schema action 已被 --no-actions 禁用"
+"action.error.untrusted_load" = "schema 来自隐式发现，load action 未执行；加 --trust-actions 允许"
 "action.error.no_output_path" = "未设置 output 路径"
 "action.error.write_failed" = "写入失败"
 "action.error.item_not_found" = "未找到 item: {key}"
@@ -455,6 +466,7 @@
 # 状态栏那行与保存失败 toast 里的详情;都是「路径 + 技术原因」,外壳随语言走.
 "io.output.io_failed" = "output ({path}) IO: {err}"
 "io.output.parse_failed" = "output ({path}) 解析失败: {detail}"
+"io.output.changed_on_disk" = "output ({path}) 在保存前被外部修改,已取消本次写入;请先处理冲突"
 "io.output.toml_unsupported" = "TOML 拒绝字段 {key}: {reason}"
 
 # ── TOML 表达不了的那个值 ──

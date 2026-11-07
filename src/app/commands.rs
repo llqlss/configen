@@ -191,7 +191,15 @@ impl ConfigApp {
         }
         // 文本焦点刚离开:on_blur 的改动不等 debounce,当帧就写.
         let lost = self.text_focus_lost;
-        for s in self.sessions.values_mut() {
+        // 有未决外部改动的 session 暂停自动保存:先把 id 收成快照,避免一边
+        // 可变遍历 sessions 一边查同一张 map,也避免循环里查两次.
+        // 手动保存不受影响 —— `flush_if_dirty` 在 manual 模式本来就不写.
+        let blocked: std::collections::HashSet<String> =
+            self.pending_external_changes.keys().cloned().collect();
+        for (id, s) in self.sessions.iter_mut() {
+            if blocked.contains(id) {
+                continue;
+            }
             if lost && s.save_mode() == crate::schema::SaveMode::OnBlur {
                 s.last_write = std::time::Instant::now() - s.write_debounce();
             }

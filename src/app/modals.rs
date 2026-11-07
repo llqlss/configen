@@ -21,6 +21,7 @@ impl ConfigApp {
         self.pending_close_confirm
             || self.pending_close_tab_confirm.is_some()
             || self.pending_reset_all_confirm
+            || self.pending_reload_confirm.is_some()
             || !self.pending_action_confirms.is_empty()
             || !self.pending_schema_removals.is_empty()
             || self.manifest_warning.is_some()
@@ -383,7 +384,7 @@ pub fn render_action_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     }
     // 用一个不变的引用循环里只做"读 + 收集决策",之后一次性 apply 决策.
     // 避免和 run_action 的 &mut self 冲突.
-    let pending_snapshot: Vec<(usize, String, String, String)> = app
+    let pending_snapshot: Vec<(usize, String, String, String, Vec<String>)> = app
         .pending_action_confirms
         .iter()
         .enumerate()
@@ -393,18 +394,30 @@ pub fn render_action_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
                 p.action_label.clone(),
                 p.message.clone(),
                 p.item_key.clone(),
+                p.preview.clone(),
             )
         })
         .collect();
     let mut confirmed: Vec<(String, usize)> = Vec::new();
     let mut cancelled: Vec<usize> = Vec::new();
-    for (i, label, message, item_key) in pending_snapshot {
+    for (i, label, message, item_key, preview) in pending_snapshot {
         let modal =
             egui::Modal::new(egui::Id::unique(("action_confirm", &item_key, i))).show(ctx, |ui| {
                 ui.set_width(420.0);
                 ui.heading(t_fmt(lang, "confirm.action.title", &[("label", &label)]));
                 ui.add_space(4.0);
                 ui.label(egui::RichText::new(&message).color(err_color(ui)));
+                if !preview.is_empty() {
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(t(lang, "confirm.action.preview"))
+                            .weak()
+                            .small(),
+                    );
+                    for line in &preview {
+                        ui.label(egui::RichText::new(line).monospace().small());
+                    }
+                }
                 ui.add_space(6.0);
                 ui.label(
                     egui::RichText::new(t(lang, "confirm.action.note"))
@@ -738,6 +751,69 @@ pub fn render_reset_all_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
         app.confirm_reset_all();
     } else if modal.should_close() {
         app.pending_reset_all_confirm = false;
+    }
+}
+
+/// 「从磁盘重载」在本地有未保存修改时的二次确认.
+///
+/// 与 reset-all 同级:接受外部改动会 reseed state 并清空撤销栈,一次误触
+/// 就把用户正在编辑的内容换成磁盘上的旧值。
+pub fn render_reload_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
+    let lang = app.lang;
+    let Some(id) = app.pending_reload_confirm.clone() else {
+        return;
+    };
+    // pending 可能已经被 accept / 自动 flush / 关 tab 消化掉.
+    if !app.pending_external_changes.contains_key(&id) {
+        app.pending_reload_confirm = None;
+        return;
+    }
+    let name = app
+        .sessions
+        .get(&id)
+        .and_then(|s| {
+            s.manifest_title
+                .as_deref()
+                .or(s.schema.title.as_deref())
+        })
+        .map(str::to_string)
+        .unwrap_or_else(|| id.clone());
+
+    let mut accept = false;
+    let mut keep = false;
+    let modal = egui::Modal::new(egui::Id::unique("reload_confirm")).show(ctx, |ui| {
+        ui.set_width(440.0);
+        ui.heading(t(lang, "confirm.reload.title"));
+        ui.add_space(4.0);
+        ui.label(t_fmt(
+            lang,
+            "confirm.reload.body",
+            &[("name", &name)],
+        ));
+        ui.add_space(6.0);
+        ui.label(egui::RichText::new(t(lang, "confirm.reload.note")).weak());
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if ui.button(t(lang, "confirm.reload.cancel")).clicked() {
+                ui.close();
+            }
+            if ui.button(t(lang, "status.keep_mine")).clicked() {
+                keep = true;
+            }
+            if ui.button(t(lang, "confirm.reload.ok")).clicked() {
+                accept = true;
+            }
+        });
+    });
+
+    if accept {
+        app.pending_reload_confirm = None;
+        app.accept_external_output_for(&id);
+    } else if keep {
+        app.pending_reload_confirm = None;
+        app.keep_local_edits_for(&id);
+    } else if modal.should_close() {
+        app.pending_reload_confirm = None;
     }
 }
 
@@ -1153,6 +1229,7 @@ mod tests {
                 action_idx: 0,
                 message: "即将执行 commands".into(),
                 action_label: "上传".into(),
+                preview: Vec::new(),
             });
         app
     }
@@ -1229,6 +1306,7 @@ mod tests {
                 action_idx: 0,
                 message: "即将执行 commands".into(),
                 action_label: "上传".into(),
+                preview: Vec::new(),
             });
         let _ = paint_with_background(&ctx, &mut app, &mut clicks, 2.0, vec![]);
         let _ = paint_with_background(&ctx, &mut app, &mut clicks, 2.1, vec![]);
@@ -1842,6 +1920,7 @@ mod lint_window_tests {
             app.pending_close_confirm = false;
             app.pending_close_tab_confirm = None;
             app.pending_reset_all_confirm = false;
+            app.pending_reload_confirm = None;
             app.pending_action_confirms.clear();
             app.pending_schema_removals.clear();
             app.manifest_warning = None;
@@ -1865,12 +1944,16 @@ mod lint_window_tests {
         listed("pending_reset_all_confirm", |a| {
             a.pending_reset_all_confirm = true
         });
+        listed("pending_reload_confirm", |a| {
+            a.pending_reload_confirm = Some("x".into())
+        });
         listed("pending_action_confirms", |a| {
             a.pending_action_confirms.push(PendingActionConfirm {
                 item_key: "k".into(),
                 action_idx: 0,
                 message: "m".into(),
                 action_label: "l".into(),
+                preview: Vec::new(),
             })
         });
         listed("pending_schema_removals", |a| {

@@ -52,6 +52,8 @@
 # ── Status bar ──
 "status.reload_from_disk" = "↻ Reload from Disk"
 "status.reload_from_disk.hover" = "The output file changed on disk, but Configen has unsaved edits. Click to accept the external change and overwrite your edits"
+"status.keep_mine" = "Keep My Edits"
+"status.keep_mine.hover" = "Dismiss this external-change notice and keep your edits. Nothing is written now; auto-save resumes after your next edit"
 "status.reloading_schema" = "Reloading schema…"
 "status.mode.manual" = "Manual mode"
 "status.mode.auto" = "Auto mode"
@@ -119,6 +121,7 @@
 
 # ── Confirmation dialogs ──
 "confirm.action.title" = "Confirm: {label}"
+"confirm.action.preview" = "Will run:"
 "confirm.action.note" = "The commands run immediately after you confirm."
 "confirm.action.ok" = "Run"
 "confirm.remove_schema.title" = "Remove from manifest: {name}"
@@ -138,6 +141,11 @@
 "confirm.reset.body" = "Resets {count} field(s) to the schema defaults and clears the undo history"
 "confirm.reset.auto_note" = "Auto-save is on — confirming writes to {path} immediately."
 "confirm.reset.ok" = "Reset to Defaults"
+"confirm.reload.title" = "Reload from Disk and Overwrite Local Edits?"
+"confirm.reload.body" = "The output changed on disk. Reloading discards {name}'s unsaved edits, clears the undo history, and loads the disk content."
+"confirm.reload.note" = "Choose \"Keep My Edits\" if you only want to keep local content."
+"confirm.reload.ok" = "Reload from Disk"
+"confirm.reload.cancel" = "Cancel"
 
 # ── Toasts ──
 "toast.save_failed" = "Save failed: {err}"
@@ -214,6 +222,7 @@
 "toast.reveal_failed" = "Could not reveal it: {err}"
 "toast.reload_failed" = "Could not reload from disk; the external change is still queued: {err}"
 "toast.output_changed" = "The output was modified externally; your local edits need review"
+"toast.conflict_kept_mine" = "Kept your local edits; auto-save resumes after your next edit"
 "toast.no_open_schema" = "No schema is open"
 "toast.no_active_session" = "No active session"
 
@@ -224,6 +233,8 @@
 "action.pending" = "Running: {label}"
 "action.skipped" = "Conditions not met, nothing ran: {label}"
 "action.failed" = "Action failed: {err}"
+"action.error.disabled" = "schema actions are disabled by --no-actions"
+"action.error.untrusted_load" = "schema was discovered implicitly; load action was not run. Pass --trust-actions to allow it."
 "action.error.no_output_path" = "no output path set"
 "action.error.write_failed" = "write failed"
 "action.error.item_not_found" = "no such item: {key}"
@@ -464,6 +475,7 @@
 # The status-bar line and the save-failure toast detail: a path plus a technical reason.
 "io.output.io_failed" = "output ({path}) IO: {err}"
 "io.output.parse_failed" = "output ({path}) could not be parsed: {detail}"
+"io.output.changed_on_disk" = "output ({path}) changed on disk before saving; this write was cancelled — resolve the conflict first"
 "io.output.toml_unsupported" = "TOML rejected the field {key}: {reason}"
 
 # ── values TOML cannot express ──

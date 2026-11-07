@@ -49,6 +49,10 @@ pub struct StartupOptions {
     pub json: bool,
     /// 抑制启动期日志(等价于 `CONFIGEN_QUIET=1`,优先级更高).
     pub quiet: bool,
+    /// 允许隐式发现(cwd)的 schema 执行 load/save action.
+    pub trust_actions: bool,
+    /// 禁止执行任何 schema action(含 click / save / load).
+    pub no_actions: bool,
 }
 
 /// 解析后的命令.
@@ -104,6 +108,12 @@ struct Cli {
     // 出现在它们的 --help 里、却在传参时报错.只有 edit / form 各自声明一份.
     #[arg(short = 'q', long = "quiet")]
     quiet: bool,
+    /// 允许 cwd 自动发现的 schema 执行 load/save action
+    #[arg(long = "trust-actions", global = true)]
+    trust_actions: bool,
+    /// 禁止执行任何 schema action
+    #[arg(long = "no-actions", global = true)]
+    no_actions: bool,
     #[command(subcommand)]
     command: Option<Cmd>,
 }
@@ -285,6 +295,8 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
         // 无子命令 = 打开编辑器,保持既有「双击即 GUI」的行为.
         None => CliCommand::Run(StartupOptions {
             quiet,
+            trust_actions: cli.trust_actions,
+            no_actions: cli.no_actions,
             ..Default::default()
         }),
         Some(Cmd::Edit(a)) => CliCommand::Run(StartupOptions {
@@ -295,6 +307,8 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
             form: false,
             json: false,
             quiet: quiet || a.quiet,
+            trust_actions: cli.trust_actions,
+            no_actions: cli.no_actions,
         }),
         Some(Cmd::Form(a)) => CliCommand::Run(StartupOptions {
             // form 自带 schema,强制 legacy;manifest 不参与.
@@ -305,6 +319,8 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
             form: true,
             json: a.json,
             quiet: quiet || a.quiet,
+            trust_actions: cli.trust_actions,
+            no_actions: cli.no_actions,
         }),
         Some(Cmd::Validate(a)) => CliCommand::Validate {
             paths: a.paths,

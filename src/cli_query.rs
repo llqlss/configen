@@ -153,7 +153,12 @@ pub fn keys_body(schema: &ConfigSchema, json: bool) -> String {
                     "key": item.key.as_str(),
                     "label": item.label.as_str(),
                     "type": crate::cli::type_name(item.r#type),
-                    "default": item.effective_default_value(),
+                    // secret 字段的默认值不再回显;脚本应把 secret 当 write-only.
+                    "default": if item.secret.unwrap_or(false) {
+                        serde_json::Value::Null
+                    } else {
+                        item.effective_default_value()
+                    },
                     // 合法候选值:脚本要生成一份合规配置,光有 key 和默认值不够.
                     // 只有 string_enum / multi_enum / combo 会带,其余落 null.
                     "options": item.options,
@@ -168,6 +173,17 @@ pub fn keys_body(schema: &ConfigSchema, json: bool) -> String {
                     "group_label": groups
                         .get(item.key.as_str())
                         .and_then(|(_, label)| *label),
+                    // 约束:生成一份"能通过校验"的配置需要这些,只有 key/type/default 不够.
+                    "min": item.min,
+                    "max": item.max,
+                    "step": item.step,
+                    "pattern": item.pattern,
+                    "placeholder": item.placeholder,
+                    "secret": item.secret.unwrap_or(false),
+                    "hidden": item.hidden,
+                    "disabled": item.disabled,
+                    "multiline_rows": item.multiline_rows,
+                    "text_width": item.text_width,
                 })
             })
             .collect();

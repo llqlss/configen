@@ -397,6 +397,9 @@ pub struct ActionPlan {
     /// UI 的阻塞遮罩只认这一种在飞计划;字段按钮的普通 click action 不该把
     /// 整个界面锁住(它只是"正在上传"之类,不是保存钩子)。
     pub blocking_save: bool,
+    /// Click 触发字段是 `secret: true` 时,这里存其字符串值;执行器在写日志 /
+    /// 错误历史 / 成功回执前把它替换成掩码.命令本身仍用真实值执行.
+    pub redact_value: Option<String>,
 }
 
 impl ActionPlan {
@@ -419,6 +422,7 @@ impl ActionPlan {
             stdin: None,
             serial_key: None,
             blocking_save: false,
+            redact_value: None,
         }
     }
 
@@ -657,6 +661,12 @@ impl ActionSpec {
             // 只有保存钩子 + 声明了 blocking 的计划才该锁界面。字段按钮的
             // click action 走同一个在飞计数,不能把整个 UI 一起禁掉。
             blocking_save: self.trigger == ActionTrigger::Save && self.blocking.is_some(),
+            redact_value: if ctx.item_secret && ctx.item_value.is_some() {
+                let value = ctx.token("item_value").unwrap_or_default();
+                (!value.is_empty()).then_some(value)
+            } else {
+                None
+            },
         }
     }
 

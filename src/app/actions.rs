@@ -70,13 +70,13 @@ impl ConfigApp {
             let info = self
                 .active_or_legacy_session()
                 .and_then(|s| {
-                    s.schema
+                    let item = s
+                        .schema
                         .all_items()
                         .into_iter()
-                        .find(|it| it.key == item_key)
-                })
-                .and_then(|item| {
+                        .find(|it| it.key == item_key)?;
                     let action = item.actions.as_ref()?.get(action_idx)?;
+                    let preview = s.preview_action_commands(&item_key, action_idx, lang);
                     Some((
                         action.label.clone(),
                         action.confirm_message.clone().unwrap_or_else(|| {
@@ -86,16 +86,18 @@ impl ConfigApp {
                                 &[("label", &action.label)],
                             )
                         }),
+                        preview,
                     ))
                 });
             // 拿不到 (item_key, action_idx) 关联信息时(item 已被删除/重命名),
             // 静默丢弃;不弹空弹窗.
-            if let Some((label, msg)) = info {
+            if let Some((label, msg, preview)) = info {
                 self.pending_action_confirms.push(PendingActionConfirm {
                     item_key,
                     action_idx,
                     message: msg,
                     action_label: label,
+                    preview,
                 });
             }
         }

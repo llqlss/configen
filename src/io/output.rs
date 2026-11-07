@@ -9,13 +9,28 @@ use crate::state::AppState;
 use super::toml_output::{render_output_toml, write_output_toml};
 use crate::i18n::{Lang, t_fmt};
 
-/// 写入 output 文件.
+/// 写入 output 文件(不检查磁盘是否被外部改过).
 pub fn write_output(
     path: &Path,
     schema: &ConfigSchema,
     state: &AppState,
     create_parents: bool,
     format: OutputFormat,
+) -> Result<(), OutputWriteError> {
+    write_output_checked(path, schema, state, create_parents, format, None)
+}
+
+/// 写入 output 文件;`expected` 非空时,写前与 rename 前各检查一次磁盘指纹.
+///
+/// 旧 [`write_output`] 保留 5 参数签名,40+ 个测试不用改;只有 session / 将来
+/// 的 CLI `set` 走这条 checked 路径。
+pub fn write_output_checked(
+    path: &Path,
+    schema: &ConfigSchema,
+    state: &AppState,
+    create_parents: bool,
+    format: OutputFormat,
+    expected: Option<&crate::io::OutputFingerprint>,
 ) -> Result<(), OutputWriteError> {
     if create_parents
         && let Some(parent) = path.parent()
@@ -27,8 +42,8 @@ pub fn write_output(
         })?;
     }
     match format {
-        OutputFormat::Json => write_output_json(path, schema, state),
-        OutputFormat::Toml => write_output_toml(path, schema, state),
+        OutputFormat::Json => write_output_json(path, schema, state, expected),
+        OutputFormat::Toml => write_output_toml(path, schema, state, expected),
     }
 }
 
@@ -86,6 +101,7 @@ fn write_output_json(
     path: &Path,
     schema: &ConfigSchema,
     state: &AppState,
+    expected: Option<&crate::io::OutputFingerprint>,
 ) -> Result<(), OutputWriteError> {
     // 已有文件读不懂时拒绝覆盖:启动期读失败只会回退默认值(用户看不到内容),
     // 而 JSON 写盘是全量重建 —— 一编辑就会把读不懂的那份内容整个销毁.
@@ -100,7 +116,7 @@ fn write_output_json(
         path: path.to_path_buf(),
         detail,
     })?;
-    write_atomic(path, body.as_bytes())
+    write_atomic(path, body.as_bytes(), expected)
 }
 
 /// 现有 JSON 文件是否"有内容但读不懂".空文件 / 只有空白 → `None`(可以照常写).
@@ -142,6 +158,8 @@ pub enum OutputWriteError {
         path: PathBuf,
         detail: String,
     },
+    /// 写前检查发现磁盘指纹与预期不符:外部程序改过 / 删过这个文件.
+    Conflict { path: PathBuf },
     UnsupportedType {
         key: String,
         reason: TomlUnsupported,
@@ -200,6 +218,7 @@ impl OutputWriteError {
         match self {
             OutputWriteError::Io { path, .. } => Some(path),
             OutputWriteError::Parse { path, .. } => Some(path),
+            OutputWriteError::Conflict { path } => Some(path),
             OutputWriteError::UnsupportedType { .. } => None,
         }
     }
@@ -219,6 +238,11 @@ impl OutputWriteError {
                 lang,
                 "io.output.parse_failed",
                 &[("path", &path.display().to_string()), ("detail", detail)],
+            ),
+            OutputWriteError::Conflict { path } => t_fmt(
+                lang,
+                "io.output.changed_on_disk",
+                &[("path", &path.display().to_string())],
             ),
             OutputWriteError::UnsupportedType { key, reason } => t_fmt(
                 lang,
@@ -343,10 +367,25 @@ pub(crate) fn toml_value_to_json(v: &toml::Value) -> Option<serde_json::Value> {
 /// 与 save_manifest 共用 [`super::write_atomic_with_tmp`] 的写盘序列;
 /// output 这一侧只负责给出唯一临时名 + 把 io 错误包成 [`OutputWriteError`].
 /// JSON 末尾的 `\n` 由调用方负责拼接进 body.
-pub(super) fn write_atomic(path: &Path, body: &[u8]) -> Result<(), OutputWriteError> {
+pub(super) fn write_atomic(
+    path: &Path,
+    body: &[u8],
+    expected: Option<&crate::io::OutputFingerprint>,
+) -> Result<(), OutputWriteError> {
     let tmp = super::unique_tmp_path(path);
-    super::write_atomic_with_tmp(path, body, &tmp).map_err(|source| OutputWriteError::Io {
-        path: path.to_path_buf(),
-        source,
+    super::write_atomic_with_tmp(path, body, &tmp, expected).map_err(|source| {
+        if source
+            .get_ref()
+            .is_some_and(|e| e.is::<crate::io::OutputChangedOnDisk>())
+        {
+            OutputWriteError::Conflict {
+                path: path.to_path_buf(),
+            }
+        } else {
+            OutputWriteError::Io {
+                path: path.to_path_buf(),
+                source,
+            }
+        }
     })
 }

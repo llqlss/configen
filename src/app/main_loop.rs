@@ -196,6 +196,10 @@ impl eframe::App for ConfigApp {
         if self.pending_reset_all_confirm {
             modals::render_reset_all_confirm(self, ui.ctx());
         }
+        // 「从磁盘重载」覆盖本地修改的二次确认
+        if self.pending_reload_confirm.is_some() {
+            modals::render_reload_confirm(self, ui.ctx());
+        }
 
         // schema 加载告警弹窗(任意 session 失败 → 弹一次)
         if self.any_schema_load_warning() {

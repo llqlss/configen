@@ -61,8 +61,10 @@ fn keys_json_is_an_array_of_objects() {
     assert_eq!(
         rows,
         serde_json::json!([
-            {"key":"name","label":"N","type":"string","default":"abc","options":null,"option_values":null,"description":null,"group":null,"group_label":null},
-            {"key":"age","label":"A","type":"integer","default":1,"options":null,"option_values":null,"description":null,"group":null,"group_label":null}
+            {"key":"name","label":"N","type":"string","default":"abc","options":null,"option_values":null,"description":null,"group":null,"group_label":null,
+             "min":null,"max":null,"step":null,"pattern":null,"placeholder":null,"secret":false,"hidden":false,"disabled":false,"multiline_rows":null,"text_width":null},
+            {"key":"age","label":"A","type":"integer","default":1,"options":null,"option_values":null,"description":null,"group":null,"group_label":null,
+             "min":null,"max":null,"step":null,"pattern":null,"placeholder":null,"secret":false,"hidden":false,"disabled":false,"multiline_rows":null,"text_width":null}
         ])
     );
 }
@@ -648,4 +650,24 @@ fn keys_json_group_matches_the_item_that_wins_dedup() {
     assert_eq!(row("x")["group"], "g1");
     assert_eq!(row("y")["label"], "组内 Y");
     assert_eq!(row("y")["group"], "g2");
+}
+
+#[test]
+fn keys_json_exposes_constraints_and_redacts_secret_default() {
+    let s = schema(
+        r#"{"configs":[
+            {"key":"port","label":"P","type":"integer","default":8080,
+             "min":1,"max":65535,"step":1,"pattern":"^[0-9]+$","placeholder":"8080"},
+            {"key":"token","label":"T","type":"string","default":"hunter2","secret":true}
+        ]}"#,
+    );
+    let rows: serde_json::Value = serde_json::from_str(&keys_body(&s, true)).unwrap();
+    let port = rows.as_array().unwrap().iter().find(|r| r["key"] == "port").unwrap();
+    assert_eq!(port["min"], 1.0);
+    assert_eq!(port["max"], 65535.0);
+    assert_eq!(port["pattern"], "^[0-9]+$");
+    assert_eq!(port["placeholder"], "8080");
+    let token = rows.as_array().unwrap().iter().find(|r| r["key"] == "token").unwrap();
+    assert_eq!(token["secret"], true);
+    assert!(token["default"].is_null(), "secret 默认值不应回显");
 }

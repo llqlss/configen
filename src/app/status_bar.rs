@@ -66,7 +66,29 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                         .clicked()
                         && let Some(id) = active_id.clone()
                     {
-                        app.accept_external_output_for(&id);
+                        // 有未保存修改时,接受外部改动会覆盖本地值并清空撤销栈:
+                        // 与 reset-all 同级,先问一句。clean session 不用多一步。
+                        let dirty = app
+                            .sessions
+                            .get(&id)
+                            .is_some_and(SchemaSession::has_unsaved_changes);
+                        if dirty {
+                            app.pending_reload_confirm = Some(id);
+                        } else {
+                            app.accept_external_output_for(&id);
+                        }
+                    }
+                    // 「保留我的」不清 state、不清 undo:只把这次外部改动标记为
+                    // 已看过,并暂停自动保存到用户下一次编辑.否则用户点完之后
+                    // 下一个 debounce 就把本地值写回去,按钮等于没作用.
+                    let keep = egui::Button::new(t(lang, "status.keep_mine"));
+                    if ui
+                        .add(keep)
+                        .on_hover_text(t(lang, "status.keep_mine.hover"))
+                        .clicked()
+                        && let Some(id) = active_id.clone()
+                    {
+                        app.keep_local_edits_for(&id);
                     }
                     ui.separator();
                 }

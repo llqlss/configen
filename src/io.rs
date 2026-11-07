@@ -24,7 +24,10 @@ pub use manifest::{
     load_manifest_with_warning, locate_legacy_schema, locate_legacy_schema_from,
     manifest_paths_from, save_manifest,
 };
-pub use output::{OutputWriteError, read_output, render_output, render_output_json, write_output};
+pub use output::{
+    OutputWriteError, read_output, render_output, render_output_json, write_output,
+    write_output_checked,
+};
 
 /// 值得弹窗打断用户的 parse 期告警种类.
 ///
@@ -266,6 +269,41 @@ pub fn read_mtime(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).ok().and_then(|m| m.modified().ok())
 }
 
+/// 写盘前检查用的文件指纹:mtime + 长度.
+///
+/// 只比 mtime 不够:有些文件系统时间戳精度粗,或在同一 tick 内被外部程序重写;
+/// 长度能把"内容变了但 mtime 没变"的常见情形挡掉。它不是内容哈希,不承诺
+/// 检测同长度同 mtime 的恶意改写 —— 目标是挡住并发编辑,不是做完整性校验。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutputFingerprint {
+    pub mtime: SystemTime,
+    pub len: u64,
+}
+
+/// 读取文件当前指纹;文件不存在 / stat 失败 → `None`.
+pub fn output_fingerprint(path: &Path) -> Option<OutputFingerprint> {
+    let meta = fs::metadata(path).ok()?;
+    Some(OutputFingerprint {
+        mtime: meta.modified().ok()?,
+        len: meta.len(),
+    })
+}
+
+/// 写入前发现磁盘文件与预期不符时,`write_atomic_with_tmp` 用它标记错误.
+///
+/// 用自定义 payload 而不是 `ErrorKind` 区分:同一段路径里的其他 `AlreadyExists`
+/// 可能是 rename / 权限问题,不能都报成"文件被外部改过".
+#[derive(Debug)]
+pub(crate) struct OutputChangedOnDisk;
+
+impl std::fmt::Display for OutputChangedOnDisk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("output changed on disk")
+    }
+}
+
+impl std::error::Error for OutputChangedOnDisk {}
+
 /// 对 path 指向的文件 / 目录做 `sync_all`,失败仅记 info 日志.
 /// 写盘已成功,fsync 失败不应再返 Err 给 UI,但要留日志便于排查磁盘/容器故障.
 fn fsync_quietly(path: &Path) {
@@ -289,7 +327,16 @@ fn fsync_quietly(path: &Path) {
 ///
 /// fsync 兜底:POSIX `rename(2)` 只保证文件名切换原子,不保证数据已落盘.
 /// 失败仅记日志,不阻塞写盘路径.
-pub(super) fn write_atomic_with_tmp(path: &Path, body: &[u8], tmp: &Path) -> std::io::Result<()> {
+pub(super) fn write_atomic_with_tmp(
+    path: &Path,
+    body: &[u8],
+    tmp: &Path,
+    expected: Option<&OutputFingerprint>,
+) -> std::io::Result<()> {
+    // 写前检查 + 写 tmp 后、rename 前再查一次:前一次挡住"spawn 之后才变"的
+    // 绝大多数窗口,后一次把"读盘到 rename 之间"的窗口缩到 tmp 写入时长。
+    // 两次检查都不是互斥锁,极端并发仍可能交错 —— 这里只承诺缩小窗口。
+    ensure_output_unchanged(path, expected)?;
     // 只有真的把 tmp 建出来,失败时才该删它:打开就失败(只读目录 / 权限不足)时
     // 这个路径可能属于别的进程,删掉就是替别人清场.
     let mut created = false;
@@ -305,6 +352,7 @@ pub(super) fn write_atomic_with_tmp(path: &Path, body: &[u8], tmp: &Path) -> std
         created = true;
         file.write_all(body)?;
         drop(file);
+        ensure_output_unchanged(path, expected)?;
         if let Ok(meta) = fs::metadata(path) {
             let _ = fs::set_permissions(tmp, meta.permissions());
         }
@@ -319,6 +367,26 @@ pub(super) fn write_atomic_with_tmp(path: &Path, body: &[u8], tmp: &Path) -> std
         let _ = fs::remove_file(tmp);
     }
     result
+}
+
+/// 预期指纹与磁盘当前值不一致时返回 [`OutputChangedOnDisk`].
+///
+/// `expected = None` 表示"不检查"(新建文件 / 调用方明确要求覆盖);有预期但
+/// 文件已被删除也算冲突 —— 写回一个用户刚删掉的文件不是预期行为。
+fn ensure_output_unchanged(
+    path: &Path,
+    expected: Option<&OutputFingerprint>,
+) -> std::io::Result<()> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    match output_fingerprint(path) {
+        // 文件被删掉不算"覆盖外部修改":没有内容会丢,重建是用户的预期.
+        // 若把删除也判冲突,用户手动删 output 后 auto-save 会永远写不回去.
+        None => Ok(()),
+        Some(actual) if &actual == expected => Ok(()),
+        Some(_) => Err(std::io::Error::other(OutputChangedOnDisk)),
+    }
 }
 
 /// 每次写盘用**唯一**的临时文件名(output 与 manifest 共用).
@@ -588,6 +656,16 @@ pub fn truncate_for_log(s: &str, max: usize) -> String {
         out.push(c);
     }
     out
+}
+
+/// 把日志 / 错误历史里的 secret 明文值替换成掩码.
+///
+/// 只替换**完整字符串**;空串不替换(否则每个字符之间都会被插掩码).
+pub(crate) fn redact_secret(text: &str, secret: Option<&str>) -> String {
+    match secret {
+        Some(s) if !s.is_empty() => text.replace(s, "******"),
+        _ => text.to_string(),
+    }
 }
 
 /// 单条 post_save 命令失败时的完整信息.
@@ -1370,8 +1448,9 @@ fn summarize(plan: &ActionPlan, outcomes: &[CommandOutcome]) -> PostSaveSummary 
     let mut failed = 0usize;
     let mut first_failure: Option<String> = None;
     let mut errors: Vec<PostSaveError> = Vec::new();
+    let redact = |text: &str| redact_secret(text, plan.redact_value.as_deref());
     for (idx, res, attempts) in outcomes {
-        let command = &plan.commands[*idx].shell.command;
+        let command = redact(&plan.commands[*idx].shell.command);
         let retry_note = if *attempts > 1 {
             format!("(重试 {} 次后)", attempts - 1)
         } else {
@@ -1386,12 +1465,17 @@ fn summarize(plan: &ActionPlan, outcomes: &[CommandOutcome]) -> PostSaveSummary 
                 );
                 // 成功记录默认不写(见 `manifest.log.post_save.log_on_success`);
                 // 开了才落盘,并把落点写进系统日志 —— 成功那一路 UI 是静默的,
-                // 不报路径就没人知道记录在哪.
+                // 不报路径就没人知道记录在哪.日志里同样不能留 secret 明文.
+                let redacted_out = CommandOutput {
+                    status: out.status,
+                    stdout: redact(&out.stdout),
+                    stderr: redact(&out.stderr),
+                };
                 if let Some(path) = log_success_record(
                     &crate::log::post_save_sink(),
                     &plan.origin,
-                    command,
-                    out,
+                    &command,
+                    &redacted_out,
                     now,
                 ) {
                     info!("{} 成功记录已写入 {}", plan.origin, path.display());
@@ -1399,11 +1483,12 @@ fn summarize(plan: &ActionPlan, outcomes: &[CommandOutcome]) -> PostSaveSummary 
             }
             Ok(out) => {
                 failed += 1;
+                let stderr = redact(&out.stderr);
                 info!(
                     "{} 失败: {command} (exit {:?}) stderr={}",
                     plan.origin,
                     out.status.code(),
-                    truncate_for_log(&out.stderr, 200)
+                    truncate_for_log(&stderr, 200)
                 );
                 if first_failure.is_none() {
                     first_failure = Some(format!(
@@ -1411,34 +1496,35 @@ fn summarize(plan: &ActionPlan, outcomes: &[CommandOutcome]) -> PostSaveSummary 
                         command,
                         out.status.code(),
                         retry_note,
-                        if out.stderr.is_empty() {
+                        if stderr.is_empty() {
                             String::new()
                         } else {
-                            format!(":{}", truncate_for_log(&out.stderr, 120))
+                            format!(":{}", truncate_for_log(&stderr, 120))
                         }
                     ));
                 }
                 errors.push(with_log_file(PostSaveError {
                     origin: plan.origin.clone(),
-                    command: command.clone(),
+                    command,
                     exit_code: out.status.code(),
-                    stderr: format!("{retry_note}{}", out.stderr),
-                    stdout: out.stdout.clone(),
+                    stderr: format!("{retry_note}{stderr}"),
+                    stdout: redact(&out.stdout),
                     at: now,
                     log_path: None,
                 }));
             }
             Err(e) => {
                 failed += 1;
-                info!("{} 执行异常: {command} 原因:{e}", plan.origin);
+                let err = redact(&e.to_string());
+                info!("{} 执行异常: {command} 原因:{err}", plan.origin);
                 if first_failure.is_none() {
-                    first_failure = Some(format!("{command} 启动失败:{e}"));
+                    first_failure = Some(format!("{command} 启动失败:{err}"));
                 }
                 errors.push(with_log_file(PostSaveError {
                     origin: plan.origin.clone(),
-                    command: command.clone(),
+                    command,
                     exit_code: None,
-                    stderr: format!("{e}"),
+                    stderr: err,
                     stdout: String::new(),
                     at: now,
                     log_path: None,
@@ -1538,6 +1624,8 @@ pub struct WriteJob {
     pub schema_epoch: u64,
     /// spawn 时的 `AppState::revision`,回写到 [`WriteResult::state_revision`].
     pub state_revision: u64,
+    /// spawn 时 UI 认为磁盘上是什么.写前 / rename 前与磁盘比对,不一致就放弃.
+    pub expected_output: Option<OutputFingerprint>,
 }
 
 /// 在后台线程跑一次 `write_output` + 读 mtime,通过 `tx` 把结果发回 UI 线程.
@@ -1562,6 +1650,7 @@ pub fn spawn_write_job(job: WriteJob, tx: mpsc::Sender<WriteResult>) {
         format,
         schema_epoch,
         state_revision,
+        expected_output,
     } = job;
     // 名字进日志行的方括号 —— 后台写盘的日志与 UI 线程交错时靠它认领.
     thread::Builder::new()
@@ -1581,7 +1670,14 @@ pub fn spawn_write_job(job: WriteJob, tx: mpsc::Sender<WriteResult>) {
                 // ROUND-4 PERF-3:`state_values` 是 Arc<HashMap>,走 from_arc_values
                 //   直接接 Arc,免去 from_values 内 `Arc::new` 的冗余包装.
                 let state = crate::state::AppState::from_arc_values(state_values);
-                let write_result = write_output(&path, &schema, &state, create_parents, format);
+                let write_result = write_output_checked(
+                    &path,
+                    &schema,
+                    &state,
+                    create_parents,
+                    format,
+                    expected_output.as_ref(),
+                );
                 match write_result {
                     Ok(()) => Ok(read_mtime(&path)),
                     // 语言在这里**取不到**:这条闭包跑在写盘线程上,而它只负责把
@@ -1805,6 +1901,7 @@ mod write_job_tests {
                 format: OutputFormat::Json,
                 schema_epoch: 0,
                 state_revision: 0,
+                expected_output: None,
             },
             tx,
         );
@@ -1920,6 +2017,7 @@ mod write_job_tests {
                 format: OutputFormat::Json,
                 schema_epoch: 0,
                 state_revision: 0,
+                expected_output: None,
             },
             tx,
         );

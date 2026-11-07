@@ -69,6 +69,7 @@ fn plan_with(commands: Vec<ResolvedCommand>) -> ActionPlan {
     ActionPlan {
         origin: "test".into(),
         label: None,
+        redact_value: None,
         success_text: None,
         success_background: None,
         commands,

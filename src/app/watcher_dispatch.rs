@@ -180,7 +180,7 @@ impl ConfigApp {
             // 已被 poll 更新 + 与磁盘 mtime 匹配 + 在最近写盘窗口内.把 mtime 同步
             // 到 cur_mtime 防止兜底轮询重复处理.
             if let Some(s) = self.sessions.get_mut(id) {
-                s.output_mtime = cur_mtime;
+                s.note_output_on_disk(canonical);
             }
             return true;
         }
@@ -234,8 +234,8 @@ impl ConfigApp {
             return false;
         };
         if session.apply_external_overrides(&overrides) {
-            // reseed 成功 → 把 mtime 同步更新到当前值,避免下次 notify 重复触发.
-            session.output_mtime = cur_mtime;
+            // reseed 成功 → 把 mtime + len 同步更新到当前值,避免下次 notify 重复触发.
+            session.note_output_on_disk(canonical);
             true
         } else {
             self.pending_external_changes
@@ -251,6 +251,32 @@ impl ConfigApp {
             });
             true
         }
+    }
+
+    /// 用户在状态栏点「保留我的修改」时调用.
+    ///
+    /// 不把本地值写盘:只清掉这条未决外部改动,并把 session 已见 mtime 推进到
+    /// 磁盘当前值,避免 5s 兜底立刻把同一次外部改动重新排队。`dirty` 保持 true
+    /// (未保存标记与关窗保护不能丢),`auto_save_paused` 让自动保存停到下一次编辑。
+    /// 手动保存不受影响;显式 Apply / ⌘S 走 `do_write`,成功后清脏并恢复暂停.
+    pub fn keep_local_edits_for(&mut self, id: &str) -> bool {
+        let Some(path) = self.pending_external_changes.get(id).cloned() else {
+            return false;
+        };
+        let Some(session) = self.sessions.get_mut(id) else {
+            return false;
+        };
+        self.pending_external_changes.remove(id);
+        session.note_output_on_disk(&path);
+        session.auto_save_paused = true;
+        self.toast = Some(crate::app::Toast {
+            text: crate::i18n::t(self.lang, "toast.conflict_kept_mine").into(),
+            kind: crate::app::ToastKind::Info,
+            persistent: false,
+            background: None,
+            shown_at: Instant::now(),
+        });
+        true
     }
 
     /// 用户在状态栏点「从磁盘重载」时调用.把 `id` 对应的 pending change
@@ -288,7 +314,7 @@ impl ConfigApp {
         // 与 `do_write` / `apply_output_changed` / `sync_output_path_from_schema` 同一个
         // 理由:接受之后这份磁盘内容就是"已同步"的.不记 mtime 的话,5s 兜底会把同一次
         // 外部修改当新变更再处理一遍 —— 用户此时若已开始编辑,就会收到一条假冲突提示.
-        session.output_mtime = crate::io::read_mtime(&path);
+        session.note_output_on_disk(&path);
         // 顺手修复:重算 dark_theme + 让 ui() 下帧重 apply.
         if self.active.as_deref() == Some(id) {
             self.dark_theme =

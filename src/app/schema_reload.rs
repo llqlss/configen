@@ -239,7 +239,10 @@ impl ConfigApp {
                     s.mark_dirty();
                     // schema 已换代 → 派发 `trigger = "load"`.与启动加载走同一条
                     // 入口,所以外部编辑器改完 schema 重载后,初始化动作会重跑一遍。
-                    s.fire_load_actions();
+                    if let Err(err) = s.fire_load_actions() {
+                        let msg = t_fmt(self.lang, "action.failed", &[("err", &err)]);
+                        notifications::show_toast_error(self, msg);
+                    }
                     if had_unsaved_edits {
                         let msg = t_fmt(
                             self.lang,
@@ -311,7 +314,7 @@ impl ConfigApp {
             if self.process_watcher_event(&WatcherEvent::OutputChanged(path.clone()))
                 && let Some(s) = self.sessions.get_mut(&id)
             {
-                s.output_mtime = crate::io::read_mtime(&path);
+                s.note_output_on_disk(&path);
             }
         }
     }

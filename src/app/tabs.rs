@@ -43,12 +43,14 @@ impl ConfigApp {
             .find(|e| e.id == id)
             .cloned()
             .ok_or_else(|| format!("manifest 不存在 entry: {id}"))?;
-        let (mut session, _warn) = SchemaSession::from_manifest_entry(
+        let (mut session, _warn) = SchemaSession::from_manifest_entry_with_policy(
             &entry,
             self.manifest_loaded_path
                 .as_deref()
                 .and_then(|p| p.parent()),
             self.lang,
+            self.actions_trusted,
+            self.actions_disabled,
         );
         session.manifest_title = self.manifest.title.clone();
         self.sessions.insert(id.to_string(), session);

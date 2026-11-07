@@ -54,6 +54,9 @@ pub struct ActionContext {
     pub item_label: Option<String>,
     /// 触发字段当前值(只有 Click 触发有值).字符串化规则见 [`ActionContext::token`].
     pub item_value: Option<Value>,
+    /// 触发字段是否带 `secret: true`.为 true 时,该字段值不得进入日志 / 错误历史 /
+    /// 成功回执;命令本身仍拿到真实值(否则 action 没法用 secret 认证).
+    pub item_secret: bool,
 }
 
 impl ActionContext {
@@ -83,6 +86,12 @@ impl ActionContext {
         self.item_key = Some(key.to_string());
         self.item_label = Some(label.to_string());
         self.item_value = value.cloned();
+        self
+    }
+
+    /// 标记触发字段是 secret.调用方在 `with_item` 之后、交给 action 执行之前设置.
+    pub fn with_item_secret(mut self, secret: bool) -> Self {
+        self.item_secret = secret;
         self
     }
 
