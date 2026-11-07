@@ -1069,6 +1069,8 @@ fn no_bare_chinese_literals_outside_the_locale_tables() {
         "cli_doctor.rs",
         "cli_init.rs",
         "cli_meta.rs",
+        "cli_test.rs",
+        "test_case.rs",
         "cli_set.rs",
         "log.rs",
         "fonts.rs",

@@ -1755,3 +1755,15 @@ label = "Do"
         assert!(matches!(&markers[1], RawSectionMarker::ConfigIdx(0)));
     }
 }
+
+#[cfg(test)]
+mod dollar_schema_tests {
+    use super::*;
+
+    #[test]
+    fn dollar_schema_is_not_an_unknown_top_level_key() {
+        let raw = r#"{"$schema":"https://json-schema.org/draft/2020-12/schema","configs":[]}"#;
+        let unknown = unknown_top_level_keys(raw, crate::io::ConfigenFormat::Json);
+        assert!(unknown.is_empty(), "unexpected unknown keys: {unknown:?}");
+    }
+}

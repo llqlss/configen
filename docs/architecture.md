@@ -26,6 +26,7 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | `src/cli_init.rs` | `configen init`:从现有 JSON/TOML 配置反推 schema,标量按类型映射、字符串数组 → `string_list`、对象递归拍平,对象数组/null 跳过并报告 |
 | `src/cli_meta.rs` | `configen meta-schema`:输出或落盘 schema 文件的 JSON Schema 2020-12 元规范 |
 | `src/cli_set.rs` | `configen set`:无头写入,按字段类型解析 `k=v` / `--set-json`,读现有 output 后原子写;`--dry-run` / `--check` / `--force` / `--run-actions` |
+| `src/cli_test.rs` | `configen test`:读取 `version = 1` 的案例 TOML,逐例求值可见性/输出/约束;只读,不执行 action |
 | `src/lib.rs` | 公共 API + re-export,供 examples / 集成测试引用 |
 | `src/i18n.rs` | 界面文案的中英查表:`Lang` 枚举 + `t()`,文案在 [`locales/*.toml`](../locales/) 里 **编译期嵌入**(无运行期文件 IO)。语言是 `ConfigApp` 的字段而不是全局状态,理由见模块头 |
 | `src/info.rs` | 由 [`build.rs`](../build.rs) 编译期注入版本号 / BUNDLE_ID 等元信息 |
@@ -39,6 +40,7 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | `src/schema/mod.rs` | schema 顶层容器 `ConfigSchema` / `ConfigItem` / `ConfigGroup` 的类型定义与默认值 |
 | `src/schema/parse.rs` | TOML / JSON 解析与归一化;`*_keys()` 系列是文档守卫的"事实源" |
 | `src/schema/meta.rs` | 生成 schema 文件的 JSON Schema 2020-12 meta-schema;字段集合复用 `config_item_keys()` / `schema_top_level_keys()` |
+| `src/schema/test_case.rs` | `configen test` 的案例数据模型与纯函数求值:可见性、输出子集/全量、min/max/pattern |
 | `src/schema/validate.rs` | 字段级 / 路径级合法性校验(点号路径冲突等) |
 | `src/schema/config_item/mod.rs` | `ConfigItem` / `ConfigGroup` 的方法实现按职责拆到下面四个文件 |
 | `src/schema/config_item/core.rs` | 构造与链式 setter(`with_*`) |

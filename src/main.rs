@@ -72,6 +72,21 @@ fn main() -> eframe::Result<()> {
             check,
             create_parents,
         )),
+        Ok(CliCommand::TestCase {
+            schema,
+            cases,
+            filter,
+            list,
+            exact,
+            json,
+        }) => std::process::exit(configen::cli_test::run_test(
+            &schema,
+            &cases,
+            filter.as_deref(),
+            list,
+            exact,
+            json,
+        )),
         Ok(CliCommand::Init {
             config,
             output,

@@ -98,6 +98,15 @@ pub enum CliCommand {
         check: bool,
         create_parents: bool,
     },
+    /// 跑 schema 案例文件(不写盘、不执行 action).
+    TestCase {
+        schema: PathBuf,
+        cases: PathBuf,
+        filter: Option<String>,
+        list: bool,
+        exact: bool,
+        json: bool,
+    },
     /// 从现有配置文件反推 schema.
     Init {
         config: PathBuf,
@@ -139,6 +148,7 @@ pub enum CliCommand {
     after_help = "环境变量:\n  CONFIGEN_SCHEMA / CONFIGEN_MANIFEST  指定 schema / manifest 路径(查找顺序第 1 级)\n  CONFIGEN_QUIET=1                     抑制启动期日志(等价 -q)\n\nschema / manifest 按 4 级查找:\n  $CONFIGEN_* → 当前目录 → 可执行文件同目录 → ~/configen/\n\n显式 schema 参数 / --output 强制 legacy 单 schema 模式(忽略 manifest).\n\n退出码:\n  validate: 0 全部通过 / 1 有错误(或 --strict 下有警告) / 2 有文件读不到\n  form:     0 成功 / 1 取消 / 2 启动或参数错误 / 3 已输出但 save action 失败\n  keys:     0 成功 / 2 读不到或 schema 非法\n  dump:     0 成功 / 1 渲染失败 / 2 读不到或 schema 非法\n  check:    0 没有不会生效的键 / 1 有 / 2 读不到 schema 或配置文件
   diff:     0 无差异 / 1 有差异(仅 --exit-code) / 2 读不到或解析失败
   doctor:   0 检查完成 / 2 读不到 schema
+  test:     0 全过 / 1 有失败 / 2 文件或解析错误
   init:     0 成功 / 1 输入错误或拒绝覆盖
   meta-schema: 0 成功 / 2 写文件失败
   set:      0 成功 / 1 输入或校验错误 / 2 写冲突或 IO 错误 / 3 action 失败"
@@ -179,6 +189,9 @@ enum Cmd {
     Dump(DumpArgs),
     /// 无头修改配置(默认不执行 action)
     Set(SetArgs),
+    /// 跑 schema 案例文件
+    #[command(name = "test")]
+    TestCase(TestCaseArgs),
     /// 从现有配置文件反推 schema
     Init(InitArgs),
     /// 输出 schema 文件的 meta-schema
@@ -313,6 +326,27 @@ struct SetArgs {
 }
 
 #[derive(Args, Debug)]
+struct TestCaseArgs {
+    /// schema 文件
+    schema: PathBuf,
+    /// 案例文件(TOML,version = 1)
+    #[arg(long)]
+    cases: PathBuf,
+    /// 只跑名字包含该子串的案例
+    #[arg(long)]
+    filter: Option<String>,
+    /// 只列出案例名,不执行
+    #[arg(long)]
+    list: bool,
+    /// expect_output 全量比较(默认子集)
+    #[arg(long)]
+    exact: bool,
+    /// 以 JSON 输出结果
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args, Debug)]
 struct InitArgs {
     /// 现有配置文件(JSON / TOML)
     config: PathBuf,
@@ -435,6 +469,7 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
                     | Cmd::Keys(_)
                     | Cmd::Dump(_)
                     | Cmd::Set(_)
+                    | Cmd::TestCase(_)
                     | Cmd::Init(_)
                     | Cmd::MetaSchema(_)
                     | Cmd::Doctor(_)
@@ -509,6 +544,14 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
             force: a.force,
             check: a.check,
             create_parents: a.create_parents,
+        },
+        Some(Cmd::TestCase(a)) => CliCommand::TestCase {
+            schema: a.schema,
+            cases: a.cases,
+            filter: a.filter,
+            list: a.list,
+            exact: a.exact,
+            json: a.json,
         },
         Some(Cmd::Init(a)) => CliCommand::Init {
             config: a.config,

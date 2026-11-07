@@ -20,6 +20,7 @@ pub mod output;
 pub mod parse;
 pub mod pattern;
 pub mod search;
+pub mod test_case;
 pub mod show_when;
 pub mod spacing;
 pub mod style;
