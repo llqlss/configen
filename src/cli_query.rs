@@ -19,6 +19,10 @@ use crate::state::AppState;
 /// 用 `lint_file` 而不是裸 `serde` 有意的:顶层键拼错的文档也能反序列化成空
 /// schema,那样 `keys` 会一声不吭输出零行.`looks_like_manifest` 则挡住把 manifest
 /// 当 schema 传进来的情况——它 lint 得过,但一个字段都没有.
+pub(crate) fn load_schema_for_diff(path: &Path) -> Result<ConfigSchema, String> {
+    load_schema(path)
+}
+
 fn load_schema(path: &Path) -> Result<ConfigSchema, String> {
     let path = crate::schema::expand_tilde(path);
     // 拿目录当 schema 传进来时 OS 只给一句英文 "Is a directory",不说人话.
@@ -143,18 +147,33 @@ fn group_map(schema: &ConfigSchema) -> std::collections::HashMap<&str, (&str, Op
 ///
 /// 默认 TSV(脚本可直接 `cut`),`--json` 给需要一次性解析整表的调用方.
 pub fn keys_body(schema: &ConfigSchema, json: bool) -> String {
+    keys_body_opts(schema, json, true, false)
+}
+
+pub fn keys_body_opts(
+    schema: &ConfigSchema,
+    json: bool,
+    include_hidden: bool,
+    show_secrets: bool,
+) -> String {
+    let items: Vec<&crate::schema::ConfigItem> = schema
+        .all_items()
+        .iter()
+        .filter(|i| include_hidden || !i.hidden)
+        .copied()
+        .collect();
     if json {
         let groups = group_map(schema);
-        let rows: Vec<serde_json::Value> = schema
-            .all_items()
+        let rows: Vec<serde_json::Value> = items
             .iter()
+            .copied()
             .map(|item| {
                 serde_json::json!({
                     "key": item.key.as_str(),
                     "label": item.label.as_str(),
                     "type": crate::cli::type_name(item.r#type),
                     // secret 字段的默认值不再回显;脚本应把 secret 当 write-only.
-                    "default": if item.secret.unwrap_or(false) {
+                    "default": if item.secret.unwrap_or(false) && !show_secrets {
                         serde_json::Value::Null
                     } else {
                         item.effective_default_value()
@@ -252,6 +271,15 @@ fn render_dump(
 ///
 /// 退出码:0 成功 / 2 读不到或 schema 非法.
 pub fn run_keys(path: &Path, json: bool) -> i32 {
+    run_keys_with_opts(path, json, false, false)
+}
+
+pub fn run_keys_with_opts(
+    path: &Path,
+    json: bool,
+    include_hidden: bool,
+    show_secrets: bool,
+) -> i32 {
     let schema = match load_schema(path) {
         Ok(schema) => schema,
         Err(e) => {
@@ -259,7 +287,7 @@ pub fn run_keys(path: &Path, json: bool) -> i32 {
             return 2;
         }
     };
-    crate::cli::write_stdout(&keys_body(&schema, json));
+    crate::cli::write_stdout(&keys_body_opts(&schema, json, include_hidden, show_secrets));
     0
 }
 
@@ -305,6 +333,12 @@ pub enum CheckProblem {
     OutOfRange { key: String, detail: String },
     /// 形状对了,但不匹配字段声明的 pattern(--strict 才报).
     PatternMismatch { key: String, pattern: String },
+    /// 形状对了,但不在 step 网格上(--strict 才报).
+    StepMismatch {
+        key: String,
+        step: String,
+        detail: String,
+    },
     /// 形状对了,但取值不被该字段接受(枚举候选之外 / 颜色解析不了).
     ///
     /// 与 [`Self::WrongType`] 分开报:写了个不在候选里的枚举值时,告诉用户
@@ -325,6 +359,9 @@ impl CheckProblem {
             }
             CheckProblem::PatternMismatch { key, pattern } => {
                 format!("「{key}」的值不匹配 pattern {pattern}")
+            }
+            CheckProblem::StepMismatch { key, step, detail } => {
+                format!("「{key}」的值不在 step={step} 的网格上({detail})")
             }
             CheckProblem::ValueRejected { key, expected } => {
                 format!("「{key}」的值不在 {expected} 允许的取值里,读盘时会被忽略")
@@ -510,6 +547,17 @@ fn walk_value(
                         key: path.to_string(),
                         detail: format!("max={}", item.max.unwrap()),
                     });
+                }
+                if let Some(step) = item.step.filter(|v| *v > 0.0) {
+                    let base = item.min.unwrap_or(0.0);
+                    let rem = (n - base) / step;
+                    if (rem - rem.round()).abs() > 1e-6 {
+                        problems.push(CheckProblem::StepMismatch {
+                            key: path.to_string(),
+                            step: step.to_string(),
+                            detail: format!("min={base},step={step}"),
+                        });
+                    }
                 }
             }
             if let (Some(pattern), Some(text)) = (item.pattern.as_deref(), value.as_str())

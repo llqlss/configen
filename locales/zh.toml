@@ -495,5 +495,6 @@
 "check.unknown" = "「{key}」不在 schema 里"
 "check.wrong_type" = "「{key}」的值对不上 {type}"
 "check.out_of_range" = "「{key}」超出范围({detail})"
+"check.step_mismatch" = "「{key}」不在 step={step} 的网格上({detail})"
 "check.pattern_mismatch" = "「{key}」不匹配 pattern {pattern}"
 "check.value_rejected" = "「{key}」的值不在 {type} 允许的取值里"

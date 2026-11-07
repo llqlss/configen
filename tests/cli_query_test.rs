@@ -690,11 +690,12 @@ fn keys_json_exposes_constraints_and_redacts_secret_default() {
 #[test]
 fn strict_check_reports_range_and_pattern_warnings() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("out.json"), r#"{"n":99,"s":"abc"}"#).unwrap();
+    std::fs::write(dir.path().join("out.json"), r#"{"n":99,"st":7,"s":"abc"}"#).unwrap();
     let s = schema_pointing_at(
         dir.path(),
         "out.json",
         r#"{"key":"n","label":"N","type":"number","default":1,"min":0,"max":10},
+           {"key":"st","label":"ST","type":"integer","default":0,"step":5},
            {"key":"s","label":"S","type":"string","default":"x","pattern":"^[0-9]+$"}"#,
         "json",
     );
@@ -716,5 +717,10 @@ fn strict_check_reports_range_and_pattern_warnings() {
         problems
             .iter()
             .any(|p| matches!(p, CheckProblem::PatternMismatch { key, .. } if key == "s"))
+    );
+    assert!(
+        problems
+            .iter()
+            .any(|p| matches!(p, CheckProblem::StepMismatch { key, .. } if key == "st"))
     );
 }

@@ -504,5 +504,6 @@
 "check.unknown" = "`{key}` is not in the schema"
 "check.wrong_type" = "`{key}` does not match type {type}"
 "check.out_of_range" = "\"{key}\" is out of range ({detail})"
+"check.step_mismatch" = "\"{key}\" is not on the step={step} grid ({detail})"
 "check.pattern_mismatch" = "\"{key}\" does not match pattern {pattern}"
 "check.value_rejected" = "`{key}` is not an allowed {type} value"

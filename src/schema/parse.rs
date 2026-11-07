@@ -1014,7 +1014,7 @@ pub fn unknown_top_level_keys(raw: &str, format: crate::io::ConfigenFormat) -> V
     let known = schema_top_level_keys();
     top_level_keys(raw, format)
         .into_iter()
-        .filter(|k| !known.contains(k))
+        .filter(|k| k != "$schema" && !known.contains(k))
         .collect()
 }
 

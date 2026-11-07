@@ -13,6 +13,7 @@ pub mod defaults;
 pub mod font;
 pub mod format;
 pub mod log_config;
+pub mod meta;
 pub mod manifest;
 pub mod motion;
 pub mod output;

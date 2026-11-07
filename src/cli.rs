@@ -74,6 +74,8 @@ pub enum CliCommand {
     Keys {
         schema: PathBuf,
         json: bool,
+        include_hidden: bool,
+        show_secrets: bool,
     },
     /// 输出合并后的完整配置(只读).
     Dump {
@@ -81,6 +83,43 @@ pub enum CliCommand {
         /// None = 跟随 schema 的 `output.format`.
         format: Option<OutputFormat>,
         defaults: bool,
+    },
+    /// 无头修改配置.
+    Set {
+        schema: PathBuf,
+        assignments: Vec<String>,
+        set_json: Vec<String>,
+        file: Option<PathBuf>,
+        format: Option<String>,
+        dry_run: bool,
+        json: bool,
+        run_actions: bool,
+        force: bool,
+        check: bool,
+        create_parents: bool,
+    },
+    /// 从现有配置文件反推 schema.
+    Init {
+        config: PathBuf,
+        output: Option<PathBuf>,
+        force: bool,
+        json: bool,
+    },
+    /// 输出 schema 文件的 meta-schema(JSON Schema 2020-12).
+    MetaSchema { write: Option<PathBuf> },
+    /// 诊断 schema / manifest / output / action.
+    Doctor {
+        schema: Option<PathBuf>,
+        json: bool,
+    },
+    /// 对比两份配置文件(只读).
+    Diff {
+        schema: PathBuf,
+        left: String,
+        right: String,
+        format: Option<String>,
+        json: bool,
+        exit_code: bool,
     },
     /// 报告配置文件里不会生效的键 / 值(只读).
     Check {
@@ -97,7 +136,12 @@ pub enum CliCommand {
     about = "JSON schema 驱动的配置编辑器.",
     disable_version_flag = true,
     override_usage = "configen [OPTIONS] [COMMAND]\n       configen [OPTIONS]          无 COMMAND 时打开编辑器(等同 edit)",
-    after_help = "环境变量:\n  CONFIGEN_SCHEMA / CONFIGEN_MANIFEST  指定 schema / manifest 路径(查找顺序第 1 级)\n  CONFIGEN_QUIET=1                     抑制启动期日志(等价 -q)\n\nschema / manifest 按 4 级查找:\n  $CONFIGEN_* → 当前目录 → 可执行文件同目录 → ~/configen/\n\n显式 schema 参数 / --output 强制 legacy 单 schema 模式(忽略 manifest).\n\n退出码:\n  validate: 0 全部通过 / 1 有错误(或 --strict 下有警告) / 2 有文件读不到\n  form:     0 成功 / 1 取消 / 2 启动或参数错误 / 3 已输出但 save action 失败\n  keys:     0 成功 / 2 读不到或 schema 非法\n  dump:     0 成功 / 1 渲染失败 / 2 读不到或 schema 非法\n  check:    0 没有不会生效的键 / 1 有 / 2 读不到 schema 或配置文件"
+    after_help = "环境变量:\n  CONFIGEN_SCHEMA / CONFIGEN_MANIFEST  指定 schema / manifest 路径(查找顺序第 1 级)\n  CONFIGEN_QUIET=1                     抑制启动期日志(等价 -q)\n\nschema / manifest 按 4 级查找:\n  $CONFIGEN_* → 当前目录 → 可执行文件同目录 → ~/configen/\n\n显式 schema 参数 / --output 强制 legacy 单 schema 模式(忽略 manifest).\n\n退出码:\n  validate: 0 全部通过 / 1 有错误(或 --strict 下有警告) / 2 有文件读不到\n  form:     0 成功 / 1 取消 / 2 启动或参数错误 / 3 已输出但 save action 失败\n  keys:     0 成功 / 2 读不到或 schema 非法\n  dump:     0 成功 / 1 渲染失败 / 2 读不到或 schema 非法\n  check:    0 没有不会生效的键 / 1 有 / 2 读不到 schema 或配置文件
+  diff:     0 无差异 / 1 有差异(仅 --exit-code) / 2 读不到或解析失败
+  doctor:   0 检查完成 / 2 读不到 schema
+  init:     0 成功 / 1 输入错误或拒绝覆盖
+  meta-schema: 0 成功 / 2 写文件失败
+  set:      0 成功 / 1 输入或校验错误 / 2 写冲突或 IO 错误 / 3 action 失败"
 )]
 struct Cli {
     /// 显示版本号
@@ -133,6 +177,16 @@ enum Cmd {
     Keys(KeysArgs),
     /// 输出合并后的完整配置
     Dump(DumpArgs),
+    /// 无头修改配置(默认不执行 action)
+    Set(SetArgs),
+    /// 从现有配置文件反推 schema
+    Init(InitArgs),
+    /// 输出 schema 文件的 meta-schema
+    MetaSchema(MetaSchemaArgs),
+    /// 诊断 schema / manifest / output / action
+    Doctor(DoctorArgs),
+    /// 对比两份配置文件(只读)
+    Diff(DiffArgs),
     /// 报告配置文件里不会生效的键 / 值
     Check(CheckArgs),
     /// 打印版本号
@@ -202,6 +256,12 @@ struct KeysArgs {
     /// 结果以 JSON 数组写到 stdout(默认是 TSV)
     #[arg(long)]
     json: bool,
+    /// 连 hidden: true 的字段也列出(默认隐藏)
+    #[arg(long)]
+    include_hidden: bool,
+    /// 回显 secret 字段的默认值(默认输出 null)
+    #[arg(long)]
+    show_secrets: bool,
 }
 
 #[derive(Args, Debug)]
@@ -214,6 +274,92 @@ struct DumpArgs {
     /// 只输出 schema 默认值,不读 output 文件(拿干净模板用)
     #[arg(long)]
     defaults: bool,
+}
+
+#[derive(Args, Debug)]
+struct SetArgs {
+    /// schema 文件(JSON / TOML)
+    schema: PathBuf,
+    /// key=value;可重复
+    #[arg(value_name = "KEY=VALUE")]
+    assignments: Vec<String>,
+    /// key=<json>;可重复,显式按 JSON 解析
+    #[arg(long = "set-json", value_name = "KEY=JSON")]
+    set_json: Vec<String>,
+    /// 目标文件;默认 schema.output.path
+    #[arg(long, value_name = "PATH")]
+    file: Option<PathBuf>,
+    /// 目标格式;默认按扩展名 / schema.output.format
+    #[arg(long, value_parser = ["json", "toml"])]
+    format: Option<String>,
+    /// 只打印将写入的内容,不落盘
+    #[arg(long)]
+    dry_run: bool,
+    /// 结果以一行 JSON 写到 stdout
+    #[arg(long)]
+    json: bool,
+    /// 保存成功后执行 save action(当前版本未实现)
+    #[arg(long)]
+    run_actions: bool,
+    /// 忽略写前检查冲突
+    #[arg(long)]
+    force: bool,
+    /// 只检查可写性/冲突,不落盘
+    #[arg(long)]
+    check: bool,
+    /// 父目录不存在时创建
+    #[arg(long)]
+    create_parents: bool,
+}
+
+#[derive(Args, Debug)]
+struct InitArgs {
+    /// 现有配置文件(JSON / TOML)
+    config: PathBuf,
+    /// schema 输出路径;默认在配置文件旁生成 schema.json
+    #[arg(short, long)]
+    output: Option<PathBuf>,
+    /// 覆盖已存在的 schema 文件
+    #[arg(long)]
+    force: bool,
+    /// 以 JSON 输出结果摘要
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args, Debug)]
+struct MetaSchemaArgs {
+    /// 写到文件;不传则输出到 stdout
+    #[arg(short, long)]
+    write: Option<PathBuf>,
+}
+
+#[derive(Args, Debug)]
+struct DoctorArgs {
+    /// schema 文件(JSON / TOML);不传则按 4 级顺序查找
+    schema: Option<PathBuf>,
+    /// 结果以一行 JSON 写到 stdout
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args, Debug)]
+struct DiffArgs {
+    /// schema 文件(JSON / TOML),用于识别 secret 字段
+    schema: PathBuf,
+    /// 左侧配置文件;`-` 表示 stdin
+    left: String,
+    /// 右侧配置文件;`-` 表示 stdin
+    right: String,
+    /// 强制输入格式;默认按扩展名
+    #[arg(long, value_parser = ["json", "toml"])]
+    format: Option<String>,
+    /// 结果以一行 JSON 写到 stdout
+    #[arg(long)]
+    json: bool,
+    /// 有差异时退出 1(默认 0)
+    #[arg(long)]
+    exit_code: bool,
 }
 
 #[derive(Args, Debug)]
@@ -288,6 +434,11 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
                     | Cmd::Completion(_)
                     | Cmd::Keys(_)
                     | Cmd::Dump(_)
+                    | Cmd::Set(_)
+                    | Cmd::Init(_)
+                    | Cmd::MetaSchema(_)
+                    | Cmd::Doctor(_)
+                    | Cmd::Diff(_)
                     | Cmd::Check(_)
                     | Cmd::Version
             )
@@ -335,6 +486,8 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
         Some(Cmd::Keys(a)) => CliCommand::Keys {
             schema: a.schema,
             json: a.json,
+            include_hidden: a.include_hidden,
+            show_secrets: a.show_secrets,
         },
         Some(Cmd::Dump(a)) => CliCommand::Dump {
             schema: a.schema,
@@ -343,6 +496,38 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
                 _ => OutputFormat::Json,
             }),
             defaults: a.defaults,
+        },
+        Some(Cmd::Set(a)) => CliCommand::Set {
+            schema: a.schema,
+            assignments: a.assignments,
+            set_json: a.set_json,
+            file: a.file,
+            format: a.format,
+            dry_run: a.dry_run,
+            json: a.json,
+            run_actions: a.run_actions,
+            force: a.force,
+            check: a.check,
+            create_parents: a.create_parents,
+        },
+        Some(Cmd::Init(a)) => CliCommand::Init {
+            config: a.config,
+            output: a.output,
+            force: a.force,
+            json: a.json,
+        },
+        Some(Cmd::MetaSchema(a)) => CliCommand::MetaSchema { write: a.write },
+        Some(Cmd::Doctor(a)) => CliCommand::Doctor {
+            schema: a.schema,
+            json: a.json,
+        },
+        Some(Cmd::Diff(a)) => CliCommand::Diff {
+            schema: a.schema,
+            left: a.left,
+            right: a.right,
+            format: a.format,
+            json: a.json,
+            exit_code: a.exit_code,
         },
         Some(Cmd::Check(a)) => CliCommand::Check {
             schema: a.schema,

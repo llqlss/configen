@@ -28,14 +28,85 @@ fn main() -> eframe::Result<()> {
             configen::cli::write_stdout(&String::from_utf8_lossy(&buf));
             return Ok(());
         }
-        Ok(CliCommand::Keys { schema, json }) => {
-            std::process::exit(configen::cli_query::run_keys(&schema, json))
-        }
+        Ok(CliCommand::Keys {
+            schema,
+            json,
+            include_hidden,
+            show_secrets,
+        }) => std::process::exit(configen::cli_query::run_keys_with_opts(
+            &schema,
+            json,
+            include_hidden,
+            show_secrets,
+        )),
         Ok(CliCommand::Dump {
             schema,
             format,
             defaults,
         }) => std::process::exit(configen::cli_query::run_dump(&schema, format, defaults)),
+        Ok(CliCommand::Set {
+            schema,
+            assignments,
+            set_json,
+            file,
+            format,
+            dry_run,
+            json,
+            run_actions,
+            force,
+            check,
+            create_parents,
+        }) => std::process::exit(configen::cli_set::run_set(
+            &schema,
+            &assignments,
+            &set_json,
+            file.as_deref(),
+            format.map(|s| match s.as_str() {
+                "toml" => configen::schema::OutputFormat::Toml,
+                _ => configen::schema::OutputFormat::Json,
+            }),
+            dry_run,
+            json,
+            run_actions,
+            force,
+            check,
+            create_parents,
+        )),
+        Ok(CliCommand::Init {
+            config,
+            output,
+            force,
+            json,
+        }) => std::process::exit(configen::cli_init::run_init(
+            &config,
+            output.as_deref(),
+            force,
+            json,
+        )),
+        Ok(CliCommand::MetaSchema { write }) => {
+            std::process::exit(configen::cli_meta::run_meta_schema(write.as_deref()))
+        }
+        Ok(CliCommand::Doctor { schema, json }) => {
+            std::process::exit(configen::cli_doctor::run_doctor(schema.as_deref(), json))
+        }
+        Ok(CliCommand::Diff {
+            schema,
+            left,
+            right,
+            format,
+            json,
+            exit_code,
+        }) => std::process::exit(configen::cli_diff::run_diff(
+            &schema,
+            &left,
+            &right,
+            format.map(|s| match s.as_str() {
+                "toml" => configen::io::ConfigenFormat::Toml,
+                _ => configen::io::ConfigenFormat::Json,
+            }),
+            json,
+            exit_code,
+        )),
         Ok(CliCommand::Check {
             schema,
             json,

@@ -2178,6 +2178,19 @@ pub fn render_config_check_window(app: &mut ConfigApp, ctx: &egui::Context) {
                                         "check.pattern_mismatch",
                                         &[("key", key.as_str()), ("pattern", pattern.as_str())],
                                     ),
+                                    crate::cli_query::CheckProblem::StepMismatch {
+                                        key,
+                                        step,
+                                        detail,
+                                    } => t_fmt(
+                                        lang,
+                                        "check.step_mismatch",
+                                        &[
+                                            ("key", key.as_str()),
+                                            ("step", step.as_str()),
+                                            ("detail", detail.as_str()),
+                                        ],
+                                    ),
                                 };
                                 ui.label(text);
                             }

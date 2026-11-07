@@ -349,6 +349,8 @@ fn keys_and_dump_parse() {
         CliCommand::Keys {
             schema: "s.json".into(),
             json: false,
+            include_hidden: false,
+            show_secrets: false,
         }
     );
     assert_eq!(
@@ -356,6 +358,8 @@ fn keys_and_dump_parse() {
         CliCommand::Keys {
             schema: "s.json".into(),
             json: true,
+            include_hidden: false,
+            show_secrets: false,
         }
     );
     assert_eq!(

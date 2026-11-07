@@ -1,0 +1,430 @@
+//! `configen doctor`:把"为什么没生效"的原因一次列出来(只读、不执行 action).
+//!
+//! 只做静态检查:schema 查找、manifest、output 可写/可解析、lint、action 可执行文件、
+//! 时区、版本.不 spawn 任何命令,也不写盘.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::json;
+
+use crate::schema::action::ActionTrigger;
+
+#[derive(Debug, Default)]
+struct OutputInfo {
+    path: Option<PathBuf>,
+    format: String,
+    exists: bool,
+    parent_exists: bool,
+    writable: Option<bool>,
+    parse: Option<String>,
+    note: Option<String>,
+}
+
+#[derive(Debug, Default)]
+struct ActionInfo {
+    load: usize,
+    save: usize,
+    click: usize,
+    post_save: bool,
+    missing: Vec<String>,
+}
+
+fn locate_level(path: &Path) -> String {
+    let expanded = crate::schema::expand_tilde(path);
+    if let Ok(cwd) = std::env::current_dir() {
+        let direct = cwd.join("schema.json");
+        let direct_toml = cwd.join("schema.toml");
+        if expanded == direct || expanded == direct_toml {
+            return "cwd".into();
+        }
+        let manifest = cwd.join("manifest").with_extension("json");
+        let manifest_toml = cwd.join("manifest").with_extension("toml");
+        if expanded == manifest || expanded == manifest_toml {
+            return "cwd".into();
+        }
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+        && expanded.starts_with(dir)
+    {
+        return "exe_dir".into();
+    }
+    if let Some(home) = dirs::home_dir()
+        && expanded.starts_with(home.join("configen"))
+    {
+        return "home".into();
+    }
+    if let Ok(env) = std::env::var("CONFIGEN_SCHEMA")
+        && expanded == crate::schema::expand_tilde(Path::new(&env))
+    {
+        return "env".into();
+    }
+    "explicit".into()
+}
+
+fn check_output(schema: &crate::schema::ConfigSchema, schema_path: Option<&Path>) -> OutputInfo {
+    let mut info = OutputInfo::default();
+    let Some(out) = schema.output.as_ref() else {
+        info.note = Some("schema 没有 output 段".into());
+        return info;
+    };
+    let resolved = if out.path.is_absolute() {
+        out.path.clone()
+    } else {
+        schema_path
+            .and_then(|p| p.parent())
+            .unwrap_or_else(|| Path::new("."))
+            .join(&out.path)
+    };
+    info.path = Some(resolved.clone());
+    info.format = match out.format {
+        crate::schema::OutputFormat::Json => "json".into(),
+        crate::schema::OutputFormat::Toml => "toml".into(),
+    };
+    info.exists = resolved.exists();
+    info.parent_exists = resolved.parent().map(|p| p.exists()).unwrap_or(false);
+    if resolved.is_dir() {
+        info.note = Some("output 路径是目录".into());
+        return info;
+    }
+    if info.parent_exists {
+        // 用一个临时探测文件判断目录可写,不触碰 output 本身.
+        let probe = resolved.with_extension("configen-doctor-write-probe");
+        match std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&probe)
+        {
+            Ok(_) => {
+                let _ = std::fs::remove_file(&probe);
+                info.writable = Some(true);
+            }
+            Err(e) => {
+                info.writable = Some(false);
+                info.note = Some(format!("父目录不可写:{e}"));
+            }
+        }
+    } else {
+        info.writable = Some(false);
+        info.note = Some("父目录不存在".into());
+    }
+    if info.exists {
+        match crate::io::read_output(&resolved, schema, out.format) {
+            Ok(map) => info.parse = Some(format!("ok ({} 个已声明键)", map.len())),
+            Err(e) => info.parse = Some(format!("失败:{e}")),
+        }
+    } else {
+        info.parse = Some("文件不存在,首次保存会创建".into());
+    }
+    info
+}
+
+fn command_exists(cmd: &str) -> bool {
+    if cmd.is_empty() || cmd.contains('$') || cmd.contains('{') {
+        // 占位符要运行时才知道;doctor 不执行也不猜.
+        return true;
+    }
+    let path = Path::new(cmd);
+    if path.components().count() > 1 {
+        return path.is_file();
+    }
+    std::env::var_os("PATH")
+        .map(|paths| {
+            std::env::split_paths(&paths).any(|dir| {
+                let candidate = dir.join(cmd);
+                candidate.is_file()
+            })
+        })
+        .unwrap_or(false)
+}
+
+fn check_command(cmd: &crate::schema::ShellCommand, missing: &mut Vec<String>) {
+    if cmd.shell {
+        let sh = if cfg!(windows) { "cmd" } else { "sh" };
+        if !command_exists(sh) {
+            missing.push(sh.to_string());
+        }
+        return;
+    }
+    if !command_exists(&cmd.command) {
+        missing.push(cmd.command.clone());
+    }
+}
+
+fn check_actions(schema: &crate::schema::ConfigSchema) -> ActionInfo {
+    let mut info = ActionInfo::default();
+    if let Some(book) = schema.actions.as_ref() {
+        for spec in book.values().filter(|s| s.enabled) {
+            match spec.trigger {
+                ActionTrigger::Click => info.click += 1,
+                ActionTrigger::Save => info.save += 1,
+                ActionTrigger::Load => info.load += 1,
+            }
+            for cmd in &spec.commands {
+                check_command(&cmd.shell, &mut info.missing);
+            }
+        }
+        info.post_save = schema
+            .post_save
+            .as_ref()
+            .map(|p| p.enabled)
+            .unwrap_or(false);
+        return info;
+    }
+    // 兼容尚未归一化的旧 schema(正常 parse 后不会走到这里).
+    for item in schema.all_items() {
+        let Some(actions) = item.actions.as_ref() else {
+            continue;
+        };
+        for action in actions {
+            info.click += 1;
+            for cmd in &action.commands {
+                check_command(cmd, &mut info.missing);
+            }
+        }
+    }
+    if let Some(ps) = schema.post_save.as_ref().filter(|p| p.enabled) {
+        info.post_save = true;
+        info.save += ps.commands.len();
+        for cmd in &ps.commands {
+            check_command(cmd, &mut info.missing);
+        }
+    }
+    info.missing.sort();
+    info.missing.dedup();
+    info
+}
+
+fn render_text(
+    schema_path: Option<&Path>,
+    source: &str,
+    warning: Option<&crate::schema::SchemaLoadWarning>,
+    manifest: Option<(
+        &crate::schema::Manifest,
+        Option<&Path>,
+        Option<&crate::schema::ManifestError>,
+    )>,
+    lint: Option<&crate::cli::LintReport>,
+    output: &OutputInfo,
+    actions: &ActionInfo,
+) -> String {
+    let mut out = String::new();
+    match schema_path {
+        Some(p) => out.push_str(&format!(
+            "schema: {} ({} 命中)\n",
+            p.display(),
+            locate_level(p)
+        )),
+        None => out.push_str("schema: 未找到,使用内置默认\n"),
+    }
+    out.push_str(&format!("source: {source}\n"));
+    if let Some(w) = warning {
+        out.push_str(&format!(
+            "parse: warning {:?} {}\n",
+            w.kind,
+            w.detail.render(crate::i18n::Lang::Zh)
+        ));
+    } else {
+        out.push_str("parse: ok\n");
+    }
+    match manifest {
+        Some((m, p, err)) => {
+            out.push_str(&format!(
+                "manifest: {} ({} 个 schema)\n",
+                p.map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "<unknown>".into()),
+                m.schemas.len()
+            ));
+            if let Some(e) = err {
+                out.push_str(&format!("manifest warning: {e:?}\n"));
+            }
+        }
+        None => out.push_str("manifest: 未找到\n"),
+    }
+    match lint {
+        Some(r) => out.push_str(&format!(
+            "lint: {} error, {} warning\n",
+            r.errors.len(),
+            r.warnings.len()
+        )),
+        None => out.push_str("lint: 内置 schema,跳过\n"),
+    }
+    match output.path.as_ref() {
+        Some(p) => {
+            out.push_str(&format!(
+                "output: {} ({}, {})\n",
+                p.display(),
+                output.format,
+                if output.exists {
+                    "已存在"
+                } else {
+                    "不存在"
+                }
+            ));
+            if let Some(w) = output.writable {
+                out.push_str(&format!("writable: {}\n", if w { "yes" } else { "no" }));
+            }
+            if let Some(parse) = output.parse.as_ref() {
+                out.push_str(&format!("output parse: {parse}\n"));
+            }
+            if let Some(note) = output.note.as_ref() {
+                out.push_str(&format!("output note: {note}\n"));
+            }
+        }
+        None => out.push_str("output: 未配置\n"),
+    }
+    out.push_str(&format!(
+        "actions: load {}, save {}, click {}{}\n",
+        actions.load,
+        actions.save,
+        actions.click,
+        if actions.post_save {
+            " (post_save 已启用)"
+        } else {
+            ""
+        }
+    ));
+    if !actions.missing.is_empty() {
+        out.push_str(&format!(
+            "actions missing: {}\n",
+            actions.missing.join(", ")
+        ));
+    } else {
+        out.push_str("actions executable: ok (静态 PATH 检查,未执行)\n");
+    }
+    out.push_str(&format!(
+        "timezone: {}\n",
+        std::env::var("TZ").unwrap_or_else(|_| "system".into())
+    ));
+    out.push_str(&format!("version: {}\n", crate::info::VERSION));
+    out
+}
+
+/// 返回进程退出码:0 检查完成,2 schema 读不到.
+pub fn run_doctor(schema_arg: Option<&Path>, json: bool) -> i32 {
+    let expanded = schema_arg.map(crate::schema::expand_tilde);
+    let (schema, source, warning) = match expanded.as_deref() {
+        Some(p) => crate::io::load_schema_for(p),
+        None => crate::io::load_schema_with_warning(),
+    };
+    if let Some(w) = warning.as_ref()
+        && matches!(w.kind, crate::schema::SchemaLoadWarningKind::Read)
+    {
+        crate::cli::write_stderr(&format!(
+            "读取 schema 失败:{}\n",
+            w.detail.render(crate::i18n::Lang::Zh)
+        ));
+        return 2;
+    }
+    let (manifest, manifest_err, manifest_path) = crate::io::load_manifest_with_warning();
+    let lint = source_path(&source).and_then(|p| {
+        let raw = std::fs::read_to_string(p).ok()?;
+        Some(crate::cli::lint_schema(&raw, p, crate::i18n::Lang::Zh))
+    });
+    let output = check_output(&schema, source_path(&source));
+    let actions = check_actions(&schema);
+    let schema_path = source_path(&source);
+    if json {
+        let payload = json!({
+            "schema": {
+                "path": schema_path.map(|p| p.display().to_string()),
+                "source": source_kind(&source),
+                "hit": schema_path.map(locate_level),
+                "warning": warning.map(|w| format!("{:?}", w.kind)),
+            },
+            "manifest": manifest.as_ref().map(|m| json!({
+                "path": manifest_path.as_ref().map(|p| p.display().to_string()),
+                "schemas": m.schemas.iter().map(|s| s.id.clone()).collect::<Vec<_>>(),
+                "warning": manifest_err.as_ref().map(|e| format!("{e:?}")),
+            })),
+            "lint": lint.as_ref().map(|r| json!({
+                "errors": r.errors,
+                "warnings": r.warnings,
+            })),
+            "output": {
+                "path": output.path.as_ref().map(|p| p.display().to_string()),
+                "format": output.format,
+                "exists": output.exists,
+                "parent_exists": output.parent_exists,
+                "writable": output.writable,
+                "parse": output.parse,
+                "note": output.note,
+            },
+            "actions": {
+                "load": actions.load,
+                "save": actions.save,
+                "click": actions.click,
+                "post_save": actions.post_save,
+                "missing": actions.missing,
+            },
+            "timezone": std::env::var("TZ").unwrap_or_else(|_| "system".into()),
+            "version": crate::info::VERSION,
+        });
+        crate::cli::write_stdout(&format!("{payload}\n"));
+    } else {
+        let text = render_text(
+            schema_path,
+            source_kind(&source),
+            warning.as_ref(),
+            manifest
+                .as_ref()
+                .map(|m| (m, manifest_path.as_deref(), manifest_err.as_ref())),
+            lint.as_ref(),
+            &output,
+            &actions,
+        );
+        crate::cli::write_stdout(&text);
+    }
+    0
+}
+
+fn source_kind(source: &crate::io::SchemaSource) -> &'static str {
+    match source {
+        crate::io::SchemaSource::File(_) => "file",
+        crate::io::SchemaSource::Builtin => "builtin",
+    }
+}
+
+fn source_path(source: &crate::io::SchemaSource) -> Option<&Path> {
+    match source {
+        crate::io::SchemaSource::File(p) => Some(p),
+        crate::io::SchemaSource::Builtin => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn doctor_counts_actions_and_finds_missing_commands() {
+        let schema: crate::schema::ConfigSchema = serde_json::from_value(serde_json::json!({
+            "configs": [],
+            "actions": {
+                "load": {"trigger": "load", "commands": [{"command": "sh", "args": ["-c", "true"]}]},
+                "save": {"trigger": "save", "commands": [{"command": "definitely-not-a-real-command"}]}
+            }
+        }))
+        .unwrap();
+        let info = check_actions(&schema);
+        assert_eq!(info.load, 1);
+        assert_eq!(info.save, 1);
+        assert_eq!(
+            info.missing,
+            vec!["definitely-not-a-real-command".to_string()]
+        );
+    }
+
+    #[test]
+    fn commands_with_placeholders_are_not_reported_missing() {
+        let mut missing = Vec::new();
+        let cmd = crate::schema::ShellCommand {
+            command: "${HOME}/bin/tool".into(),
+            args: vec![],
+            shell: false,
+            serial: false,
+        };
+        check_command(&cmd, &mut missing);
+        assert!(missing.is_empty());
+    }
+}

@@ -1,4 +1,5 @@
 {
+  "$schema": "../schema.schema.json",
   "title": "Configen 示例配置",
   "theme": "light",
   "window": {
