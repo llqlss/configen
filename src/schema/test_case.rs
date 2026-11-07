@@ -54,6 +54,7 @@ pub fn run_case(
     schema: &crate::schema::ConfigSchema,
     case: &Case,
     exact_output: bool,
+    base_dir: Option<&std::path::Path>,
 ) -> Vec<String> {
     let mut failures = Vec::new();
     if !case.expect_actions.is_empty() {
@@ -61,7 +62,11 @@ pub fn run_case(
     }
     let mut overrides = std::collections::HashMap::new();
     if let Some(seed) = &case.seed {
-        match load_seed(seed) {
+        let seed_path = match base_dir {
+            Some(dir) => dir.join(seed),
+            None => std::path::PathBuf::from(seed),
+        };
+        match load_seed(&seed_path.to_string_lossy()) {
             Ok(v) => overrides = v,
             Err(e) => {
                 failures.push(format!("读取 seed {seed} 失败:{e}"));
@@ -130,7 +135,7 @@ fn visible_keys(
         .map(|gs| gs.iter().map(|g| (g.key.as_str(), g)).collect())
         .unwrap_or_default();
     for item in schema.all_items() {
-        let mut shown = !item.hidden;
+        let mut shown = !item.hidden && !item.disabled;
         if shown {
             shown = crate::schema::evaluate_show_when(item.show_when.as_ref(), state);
         }

@@ -48,7 +48,12 @@ pub fn run_test(
     }
     let mut failures = Vec::new();
     for case in &selected {
-        let errors = crate::schema::test_case::run_case(&schema, case, exact);
+        let errors = crate::schema::test_case::run_case(
+            &schema,
+            case,
+            exact,
+            cases_path.parent(),
+        );
         if !errors.is_empty() {
             failures.push((case.name.clone(), errors));
         }
