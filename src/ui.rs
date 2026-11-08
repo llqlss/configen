@@ -2540,7 +2540,7 @@ fn render_multi_enum(
                 .collect()
         })
         .unwrap_or_default();
-    let before = chosen.clone();
+    let mut changed = false;
 
     let label_id = labelled_with_key(ui, state, item, label_color_fallback, view, lang);
 
@@ -2553,6 +2553,7 @@ fn render_multi_enum(
                 for opt in options {
                     let mut on = chosen.contains(opt);
                     if ui.checkbox(&mut on, opt).changed() {
+                        changed = true;
                         if on {
                             chosen.insert(opt.clone());
                         } else {
@@ -2568,6 +2569,7 @@ fn render_multi_enum(
                 for opt in options {
                     let on = chosen.contains(opt);
                     if ui.selectable_label(on, opt).clicked() {
+                        changed = true;
                         if on {
                             chosen.remove(opt);
                         } else {
@@ -2580,7 +2582,7 @@ fn render_multi_enum(
         }
     };
 
-    if chosen != before {
+    if changed {
         let ordered: Vec<Value> = options
             .iter()
             .filter(|o| chosen.contains(*o))
