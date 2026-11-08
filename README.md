@@ -148,7 +148,7 @@ configen version              # 打印版本号
 |---|---|
 | `edit [schema]` | 打开 GUI 编辑器;不传 schema 时按 4 级顺序查找 |
 | `test <schema>` | 读取 `version = 1` 的案例 TOML,断言 `show_when` 可见性、输出子集、min/max/step/pattern;不写盘、不执行 action |
-| `init <config>` | 从现有 JSON/TOML 配置反推 schema;对象递归拍平,字符串数组 → `string_list`,对象数组/null 跳过.默认 `default` 取类型零值(`--defaults current` 才复制现有值,避免把 secret 抄进 schema) |
+| `init <config>` | 从现有 JSON/TOML 配置反推 schema;对象递归拍平,字符串数组 → `string_list`,对象数组/null 跳过.默认 `default` 取类型零值(`--defaults current` 才复制现有值,避免把 secret 抄进 schema);schema 输出格式按 `--output` 扩展名(`.json`/`.toml`) |
 | `meta-schema` | 输出 schema 文件的 JSON Schema 2020-12 元规范;`--write <path>` 落盘 |
 | `history` | 列出 output 的历史备份;`--restore <backup>` 先备份当前 output 再原子恢复(选中项不会被 limit 裁剪) |
 | `merge` | 按字段选择 mine/theirs,输出合并后的 JSON;`--output` 落盘 |
@@ -158,7 +158,7 @@ configen version              # 打印版本号
 | `completion <shell>` | 输出 bash / zsh / fish / powershell 补全 |
 | `keys <schema>` | 列出字段:默认 `key<TAB>类型<TAB>默认值`;`--json` 输出对象数组 |
 | `dump <schema>` | 输出合并后的完整配置(默认值 + output 文件回填),不写盘;`--format json\|toml` 覆盖输出格式,`--defaults` 只给纯默认值 |
-| `check <schema> [--strict]` | 检查配置文件里哪些键 / 值**不会生效**;`--strict` 额外报 min/max 超界与 pattern 不匹配 |
+| `check <schema> [--strict]` | 检查配置文件里哪些键 / 值**不会生效**;`--strict` 额外报 min/max/step 超界与 pattern 不匹配 |
 | `version` | 打印版本号(等价于 `-v` / `--version`) |
 
 `keys` / `dump` 都是**只读**的:不写盘、不触发 action。`keys` 默认 TSV,`--json`
