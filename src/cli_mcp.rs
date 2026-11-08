@@ -196,6 +196,15 @@ fn validate_values(schema: &ConfigSchema, values: &serde_json::Map<String, Value
         {
             problems.push(json!({ "key": key, "kind": "out_of_range", "max": max }));
         }
+        if let Some(step) = item.step.filter(|v| *v > 0.0)
+            && let Some(n) = value.as_f64()
+        {
+            let base = item.min.unwrap_or(0.0);
+            let rem = (n - base) / step;
+            if (rem - rem.round()).abs() > 1e-6 {
+                problems.push(json!({ "key": key, "kind": "step_mismatch", "step": step }));
+            }
+        }
         if let Some(pattern) = &item.pattern
             && let Some(text) = value.as_str()
             && !text.is_empty()

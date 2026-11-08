@@ -8,7 +8,8 @@ fn schema() -> configen::schema::ConfigSchema {
             "configs":[
                 {"key":"host","label":"Host","type":"string","default":"localhost","pattern":"^[a-z]+$"},
                 {"key":"token","label":"Token","type":"string","default":"hunter2","secret":true},
-                {"key":"port","label":"Port","type":"integer","default":80,"min":1,"max":65535}
+                {"key":"port","label":"Port","type":"integer","default":80,"min":1,"max":65535},
+                {"key":"workers","label":"Workers","type":"integer","default":2,"min":0,"step":4}
             ]
         }"#,
     )
@@ -55,7 +56,7 @@ fn validate_values_reports_type_range_and_pattern() {
         &s,
         &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{
             "name":"validate_values","arguments":{"values":{
-                "host":"BAD","token":"x","port":70000,"missing":1
+                "host":"BAD","token":"x","port":70000,"workers":3,"missing":1
             }}
         }}),
     )
@@ -63,6 +64,7 @@ fn validate_values_reports_type_range_and_pattern() {
     let text = resp["result"]["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("pattern_mismatch"));
     assert!(text.contains("out_of_range"));
+    assert!(text.contains("step_mismatch"));
     assert!(text.contains("unknown_key"));
     assert!(text.contains("\"ok\": false"));
 }
