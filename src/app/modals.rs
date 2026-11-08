@@ -2118,7 +2118,12 @@ pub fn open_config_check(app: &mut ConfigApp) {
             app.show_config_check = true;
             return;
         };
-        let path = crate::schema::expand_tilde(&cfg.path);
+        // 用 session 已解析的 output 路径,而不是再按 cwd 拼一次:相对 output.path
+        // 的基准是 schema 所在目录,和加载/保存/CLI check 保持一致.
+        let path = session
+            .output_path
+            .clone()
+            .unwrap_or_else(|| crate::schema::expand_tilde(&cfg.path));
         let result = crate::cli_query::check_body_at(schema, &path, cfg.format);
         (path.display().to_string(), result)
     };
@@ -2302,6 +2307,28 @@ mod config_check_tests {
         assert!(
             app.config_check_snapshot.is_some(),
             "快照必须留下,否则窗口会当帧自己关掉"
+        );
+    }
+
+    /// 相对 output.path 必须按 session 已解析的路径检查,不能回落到 cwd.
+    #[test]
+    fn config_check_uses_resolved_output_path() {
+        let mut app = ConfigApp::new_for_test();
+        let resolved = std::env::temp_dir()
+            .join("configen-check-resolved")
+            .join("out.json");
+        if let Some(s) = app.active_or_legacy_session_mut() {
+            s.output_path = Some(resolved.clone());
+            if let Some(cfg) = s.schema.output.as_mut() {
+                cfg.path = "relative-only.json".into();
+            }
+        }
+        open_config_check(&mut app);
+        let (label, _) = app.config_check_snapshot.expect("必须留下快照");
+        assert_eq!(
+            label,
+            resolved.display().to_string(),
+            "应按 session 的解析结果检查"
         );
     }
 
