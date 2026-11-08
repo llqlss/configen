@@ -1885,7 +1885,7 @@ fn render_enum(
     view: Option<&crate::schema::ItemResolvedView>,
     lang: Lang,
 ) {
-    let options = item.options.clone().unwrap_or_default();
+    let options = item.options.as_deref().unwrap_or(&[]);
     // 反查路径:有 option_values → 从存储的 value 反查对应 label;
     // 无 option_values → 沿用旧行为(存储的字符串即 label,缺省 "").
     let prev = if item.option_values.is_some() {
@@ -1921,7 +1921,7 @@ fn render_enum(
                 .selected_text(cur.clone())
                 .popup_style(popup_style.unwrap_or_default())
                 .show_ui(ui, |ui| {
-                    for opt in &options {
+                    for opt in options {
                         ui.selectable_value(&mut cur, opt.clone(), opt);
                     }
                 });
@@ -1933,7 +1933,7 @@ fn render_enum(
         crate::schema::ChoicesStyle::Radio => {
             // Radio 按钮组:水平排列,适合 <= 4 选项
             let resp = ui.horizontal(|ui| {
-                for opt in &options {
+                for opt in options {
                     let is_selected = cur == *opt;
                     if ui.radio(is_selected, opt.as_str()).clicked() && !is_selected {
                         cur = opt.clone();
@@ -1948,7 +1948,7 @@ fn render_enum(
         crate::schema::ChoicesStyle::Segmented => {
             // 分段按钮:SelectableLabel 水平排列
             let resp = ui.horizontal(|ui| {
-                for opt in &options {
+                for opt in options {
                     if ui.selectable_label(&cur == opt, opt).clicked() && &cur != opt {
                         cur = opt.clone();
                     }
@@ -2530,7 +2530,7 @@ fn render_multi_enum(
     view: Option<&crate::schema::ItemResolvedView>,
     lang: Lang,
 ) {
-    let options = item.options.clone().unwrap_or_default();
+    let options = item.options.as_deref().unwrap_or(&[]);
     let mut chosen: std::collections::HashSet<String> = state
         .get(&item.key)
         .and_then(Value::as_array)
@@ -2550,7 +2550,7 @@ fn render_multi_enum(
     let resp = match style {
         crate::schema::ChoicesStyle::Radio => {
             ui.vertical(|ui| {
-                for opt in &options {
+                for opt in options {
                     let mut on = chosen.contains(opt);
                     if ui.checkbox(&mut on, opt).changed() {
                         if on {
@@ -2565,7 +2565,7 @@ fn render_multi_enum(
         }
         _ => {
             ui.horizontal_wrapped(|ui| {
-                for opt in &options {
+                for opt in options {
                     let on = chosen.contains(opt);
                     if ui.selectable_label(on, opt).clicked() {
                         if on {
