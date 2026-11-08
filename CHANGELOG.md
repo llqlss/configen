@@ -13,6 +13,10 @@
 
 - **`validate` 能点出「条目 path 指向一份 manifest(也许是它自己)」这种混用** —— 此前这种结构完全合法的写法会静默 OK,启动后那一项却只会拿到空 schema + 警告。现在 `lint_manifest` 对被指文件做一次嗅探(顶层出现非空 `schemas`),报 `lint.manifest.path_is_manifest` 警告;文档 §7 同步。
 
+- **schema 的复用与预设** —— 新增 `extends`（基础 schema 合并）、`profiles`（命名值组，View 菜单切换）、`recipes`（Set/Reset/Toggle/Copy 复合操作）；schema 侧的可复用性不再靠复制粘贴。
+- **CLI 自动化工具** —— 新增 `diff`（两文件字段级差异，`--exit-code` 可进 CI）、`merge`（按字段选 mine/theirs）、`set`（无头写入，`--set-json`/`--dry-run`/`--check`）、`doctor`（只读诊断）、`history`（写盘前备份与恢复）、`init`（从现有配置反推 schema）、`meta-schema`（生成 Draft 2020-12 契约）、`test`（schema 内声明案例回归）、`mcp`（只读 MCP stdio server）。
+- **历史备份** —— `output.history = true` 时写盘前备份到 `.configen-history`，`history_limit` 控制保留份数；恢复前也会先备份当前文件。
+
 ### Fixed
 
 - **相对 `output.path` 现在统一按 schema 所在目录解析** —— GUI 此前按进程 cwd 解析，CLI 的 `set`/`history`/`check`/`doctor` 却按 schema 目录，同一份 schema 从不同目录启动会写不同文件。现在 GUI、`check` 与 CLI 一致；绝对路径与 `~/...` 行为不变。相对路径若要指向 cwd，请改用绝对路径或显式 `--output`。
