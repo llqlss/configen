@@ -164,28 +164,30 @@ fn check_actions(schema: &crate::schema::ConfigSchema) -> ActionInfo {
                 check_command(&cmd.shell, &mut info.missing);
             }
         }
-        info.post_save = schema
-            .post_save
-            .as_ref()
-            .map(|p| p.enabled)
-            .unwrap_or(false);
-        return info;
-    }
-    // 兼容尚未归一化的旧 schema(正常 parse 后不会走到这里).
-    for item in schema.all_items() {
-        let Some(actions) = item.actions.as_ref() else {
-            continue;
-        };
-        for action in actions {
-            info.click += 1;
-            for cmd in &action.commands {
-                check_command(cmd, &mut info.missing);
+    } else {
+        // 兼容尚未归一化的旧 schema(正常 parse 后不会走到这里).
+        for item in schema.all_items() {
+            let Some(actions) = item.actions.as_ref() else {
+                continue;
+            };
+            for action in actions {
+                info.click += 1;
+                for cmd in &action.commands {
+                    check_command(cmd, &mut info.missing);
+                }
             }
         }
     }
+    // `post_save` 不进入 ActionBook(它发生在写盘之后,不是 Click/Save/Load 触发),
+    // 所以无论有没有 book 都要单独检查.早退会让带 actions 的 schema 静默漏掉
+    // post_save 里写错的命令.
     if let Some(ps) = schema.post_save.as_ref().filter(|p| p.enabled) {
         info.post_save = true;
-        info.save += ps.commands.len();
+        // 旧 schema 的计数口径把 post_save 命令算作 save;有 book 时 save 已按
+        // ActionBook 统计,不重复累加.
+        if schema.actions.is_none() {
+            info.save += ps.commands.len();
+        }
         for cmd in &ps.commands {
             check_command(cmd, &mut info.missing);
         }
@@ -412,6 +414,28 @@ mod tests {
         assert_eq!(
             info.missing,
             vec!["definitely-not-a-real-command".to_string()]
+        );
+    }
+
+    #[test]
+    fn doctor_checks_post_save_commands_even_with_action_book() {
+        let schema: crate::schema::ConfigSchema = serde_json::from_value(serde_json::json!({
+            "configs": [],
+            "actions": {
+                "load": {"trigger": "load", "commands": [{"command": "sh", "args": ["-c", "true"]}]}
+            },
+            "post_save": {
+                "enabled": true,
+                "commands": [{"command": "definitely-not-a-real-post-save-command"}]
+            }
+        }))
+        .unwrap();
+        let info = check_actions(&schema);
+        assert_eq!(info.load, 1);
+        assert!(info.post_save);
+        assert_eq!(
+            info.missing,
+            vec!["definitely-not-a-real-post-save-command".to_string()]
         );
     }
 
