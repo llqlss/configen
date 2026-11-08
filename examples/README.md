@@ -29,7 +29,7 @@
 
 ```bash
 # 直接打开（会读写该示例自身的 output；想练手先 cp 一份）
-cargo run -- examples/schema.example.toml
+cargo run -- edit examples/schema.example.toml
 
 # 只解析、不启动 GUI
 cargo run -- validate examples/schema.example.toml

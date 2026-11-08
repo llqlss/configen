@@ -476,7 +476,7 @@ feature),多个 `[[groups]]` 块合并到同一个 `groups` 数组,内顺序仍�
 - `hover_background` / `hover_border_color` 状态视觉
 - `description` / `prefix` / `suffix` 独立颜色 + 字号
 
-启动方式:`cargo run -- examples/schema.style-gallery.toml`.改动任一样式字段后,用 `git diff` 即可视觉对照画廊效果.
+启动方式:`cargo run -- edit examples/schema.style-gallery.toml`.改动任一样式字段后,用 `git diff` 即可视觉对照画廊效果.
 
 ---
 
