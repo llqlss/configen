@@ -131,12 +131,26 @@ pub fn run_init(
         );
     }
     let field_count = configs.len() + grouped.values().map(Vec::len).sum::<usize>();
-    let text = match serde_json::to_string_pretty(&schema) {
-        Ok(mut s) => {
-            s.push('\n');
-            s
+    // 输出 schema 的格式按输出文件扩展名决定,而不是跟着输入配置走:
+    // `configen init config.toml --output schema.toml` 应该得到 TOML schema.
+    let out_ext = out_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let text = if out_ext == "toml" {
+        match toml::to_string_pretty(&schema) {
+            Ok(s) => s,
+            Err(e) => return err(&format!("渲染 TOML schema 失败:{e}")),
         }
-        Err(e) => return err(&format!("渲染 schema 失败:{e}")),
+    } else {
+        match serde_json::to_string_pretty(&schema) {
+            Ok(mut s) => {
+                s.push('\n');
+                s
+            }
+            Err(e) => return err(&format!("渲染 schema 失败:{e}")),
+        }
     };
     if let Err(e) = crate::io::write_bytes_atomic(&out_path, text.as_bytes()) {
         return err(&format!("写 {} 失败:{e}", out_path.display()));
@@ -301,6 +315,22 @@ mod tests {
         assert_eq!(run_init(&cfg, Some(&current), false, false, "current"), 0);
         let v = read_json(&current);
         assert_eq!(v["configs"][0]["default"], json!("hunter2"));
+    }
+
+    #[test]
+    fn init_writes_toml_schema_for_toml_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("config.json");
+        std::fs::write(&cfg, r#"{"server":{"port":9090},"tags":["a"]}"#).unwrap();
+        let schema = dir.path().join("schema.toml");
+        assert_eq!(run_init(&cfg, Some(&schema), false, false, "type"), 0);
+        let text = std::fs::read_to_string(&schema).unwrap();
+        let parsed: crate::schema::ConfigSchema = toml::from_str(&text).unwrap();
+        assert_eq!(
+            parsed.output.as_ref().unwrap().path,
+            std::path::PathBuf::from("config.json")
+        );
+        assert_eq!(parsed.groups.as_ref().map(Vec::len), Some(1));
     }
 
     #[test]
