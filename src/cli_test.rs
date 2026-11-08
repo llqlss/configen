@@ -10,6 +10,7 @@ pub fn run_test(
     exact: bool,
     json_out: bool,
 ) -> i32 {
+    let schema_path = &crate::schema::expand_tilde(schema_path);
     let cases_path = &crate::schema::expand_tilde(cases_path);
     let schema = match crate::cli_query::load_schema_for_diff(schema_path) {
         Ok(s) => s,
