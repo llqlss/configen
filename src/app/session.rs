@@ -52,6 +52,35 @@ pub(super) fn startup_state(schema: &ConfigSchema, source: &SchemaSource) -> App
     }
 }
 
+/// 预计算 section_order 渲染所需的 key → 下标索引.
+///
+/// 文件来源的 schema 一定有 `section_order`,若每帧现建 HashMap,N 项就要
+/// 每帧做两次 O(N) 分配;缓存到 session 后,重载时随 views 一起刷新.
+fn build_section_index(
+    schema: &crate::schema::ConfigSchema,
+) -> (
+    std::collections::HashMap<String, usize>,
+    std::collections::HashMap<String, usize>,
+) {
+    let configs = schema
+        .configs
+        .iter()
+        .enumerate()
+        .map(|(i, item)| (item.key.clone(), i))
+        .collect();
+    let groups = schema
+        .groups
+        .as_ref()
+        .map(|gs| {
+            gs.iter()
+                .enumerate()
+                .map(|(i, group)| (group.key.clone(), i))
+                .collect()
+        })
+        .unwrap_or_default();
+    (configs, groups)
+}
+
 impl SchemaSession {
     /// 同时清空 `state.dirty` / `Session.dirty` / `manual_pending` 三个标志。
     /// 在 do_write 成功、external reseed、accept_external_output_for
@@ -103,6 +132,7 @@ impl SchemaSession {
         let output_len = fingerprint.map(|f| f.len);
         let item_views = compute_item_views(&schema);
         let group_views = compute_group_views(&schema);
+        let (config_index, group_index) = build_section_index(&schema);
         Self {
             schema,
             state,
@@ -142,6 +172,8 @@ impl SchemaSession {
             actions_disabled: false,
             item_views,
             group_views,
+            config_index,
+            group_index,
         }
     }
 
@@ -702,6 +734,9 @@ impl SchemaSession {
     pub fn refresh_views(&mut self) {
         self.item_views = compute_item_views(&self.schema);
         self.group_views = compute_group_views(&self.schema);
+        let (config_index, group_index) = build_section_index(&self.schema);
+        self.config_index = config_index;
+        self.group_index = group_index;
     }
 
     /// 用手里已有的 raw 跑一次 lint —— 不给内置 schema 用,那条路没有源文件.

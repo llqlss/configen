@@ -203,6 +203,10 @@ pub struct SchemaSession {
     pub actions_disabled: bool,
     pub item_views: std::collections::HashMap<String, crate::schema::ItemResolvedView>,
     pub group_views: std::collections::HashMap<String, crate::schema::ItemResolvedView>,
+    /// 顶层 configs 的 key → 下标,避免每帧为 section_order 重建 HashMap.
+    pub config_index: std::collections::HashMap<String, usize>,
+    /// groups 的 key → 下标,同上.
+    pub group_index: std::collections::HashMap<String, usize>,
 }
 
 /// 用户点过 `ItemAction.confirm = true` 按钮后,等待在弹窗里"确认"的请求.
