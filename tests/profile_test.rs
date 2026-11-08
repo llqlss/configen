@@ -1,4 +1,5 @@
 use configen::app::SchemaSession;
+use configen::i18n::Lang;
 use configen::io::SchemaSource;
 use configen::schema::parse_schema;
 use configen::state::AppState;
@@ -55,4 +56,15 @@ fn unknown_profile_or_bad_value_is_rejected_without_writing() {
     assert!(session.apply_profile("bad").is_err());
     assert_eq!(session.state.get("port"), Some(&serde_json::json!(80)));
     assert!(!session.state.is_dirty());
+}
+
+#[test]
+fn profile_errors_follow_caller_language() {
+    let schema = parse_schema(r#"{"configs":[],"profiles":{}}"#);
+    let state = AppState::from_schema(&schema);
+    let mut session = SchemaSession::new_with_state(schema, SchemaSource::Builtin, None, state);
+    let err = session
+        .apply_profile_with_lang("missing", Lang::En)
+        .expect_err("missing profile");
+    assert!(err.contains("Profile not found"), "unexpected error: {err}");
 }

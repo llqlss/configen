@@ -397,7 +397,10 @@ impl ConfigApp {
             notifications::show_toast_error(self, t(lang, "toast.no_active_session"));
             return;
         };
-        let result = self.sessions.get_mut(&id).map(|s| s.apply_profile(name));
+        let result = self
+            .sessions
+            .get_mut(&id)
+            .map(|s| s.apply_profile_with_lang(name, lang));
         match result {
             Some(Ok(n)) => {
                 let msg = t_fmt(
@@ -422,7 +425,10 @@ impl ConfigApp {
             notifications::show_toast_error(self, t(lang, "toast.no_active_session"));
             return;
         };
-        let result = self.sessions.get_mut(&id).map(|s| s.apply_recipe(name));
+        let result = self
+            .sessions
+            .get_mut(&id)
+            .map(|s| s.apply_recipe_with_lang(name, lang));
         match result {
             Some(Ok(n)) => {
                 let msg = t_fmt(

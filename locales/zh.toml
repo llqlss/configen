@@ -7,6 +7,7 @@
 "recipe.error.not_bool" = "recipe toggle 只能用于布尔字段:{key}"
 "recipe.error.copy_cycle" = "recipe 的 copy 存在循环或缺少来源"
 "profile.error.unknown" = "profile 不存在:{name}"
+"profile.error.unknown_field" = "profile 引用了未知字段:{key}"
 "profile.error.type_mismatch" = "profile 字段 {key} 的值类型不匹配"
 # Configen 界面文案 —— 中文.
 #

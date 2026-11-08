@@ -7,6 +7,7 @@
 "recipe.error.not_bool" = "Recipe toggle requires a boolean field: {key}"
 "recipe.error.copy_cycle" = "Recipe copy has a cycle or a missing source"
 "profile.error.unknown" = "Profile not found: {name}"
+"profile.error.unknown_field" = "Profile references an unknown field: {key}"
 "profile.error.type_mismatch" = "Profile value for {key} has the wrong type"
 # Configen UI strings — English.
 #

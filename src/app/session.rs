@@ -1133,17 +1133,20 @@ impl SchemaSession {
     /// 应用一个命名 profile:只覆盖 profile 中声明的 key,其余值保持不变.
     /// 每个 key 都必须存在且类型匹配;失败不写入任何值(先整体校验).
     pub fn apply_profile(&mut self, name: &str) -> Result<usize, String> {
+        self.apply_profile_with_lang(name, crate::i18n::Lang::default())
+    }
+
+    /// 与 [`Self::apply_profile`] 相同,但错误文案用调用方的语言.
+    pub fn apply_profile_with_lang(
+        &mut self,
+        name: &str,
+        lang: crate::i18n::Lang,
+    ) -> Result<usize, String> {
         let profile = self
             .schema
             .profiles
             .get(name)
-            .ok_or_else(|| {
-                t_fmt(
-                    crate::i18n::Lang::default(),
-                    "profile.error.unknown",
-                    &[("name", name)],
-                )
-            })?
+            .ok_or_else(|| t_fmt(lang, "profile.error.unknown", &[("name", name)]))?
             .clone();
         let items = self.schema.all_items();
         let mut pending: Vec<(String, serde_json::Value)> = Vec::new();
@@ -1151,13 +1154,9 @@ impl SchemaSession {
             let item = items
                 .iter()
                 .find(|i| i.key == *key)
-                .ok_or_else(|| format!("profile 引用了未知字段: {key}"))?;
+                .ok_or_else(|| t_fmt(lang, "profile.error.unknown_field", &[("key", key)]))?;
             if !crate::schema::validate::value_matches_item_type(value, item) {
-                return Err(t_fmt(
-                    crate::i18n::Lang::default(),
-                    "profile.error.type_mismatch",
-                    &[("key", key)],
-                ));
+                return Err(t_fmt(lang, "profile.error.type_mismatch", &[("key", key)]));
             }
             pending.push((key.clone(), value.clone()));
         }
@@ -1172,7 +1171,15 @@ impl SchemaSession {
 
     /// 应用一个命名 recipe:先整体校验,再逐项写入;任一失败不写入任何值.
     pub fn apply_recipe(&mut self, name: &str) -> Result<usize, String> {
-        let lang = crate::i18n::Lang::default();
+        self.apply_recipe_with_lang(name, crate::i18n::Lang::default())
+    }
+
+    /// 与 [`Self::apply_recipe`] 相同,但错误文案用调用方的语言.
+    pub fn apply_recipe_with_lang(
+        &mut self,
+        name: &str,
+        lang: crate::i18n::Lang,
+    ) -> Result<usize, String> {
         let recipe = self
             .schema
             .recipes
