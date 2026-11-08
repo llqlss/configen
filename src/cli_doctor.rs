@@ -156,6 +156,17 @@ fn check_output(schema: &crate::schema::ConfigSchema, schema_path: Option<&Path>
             None => msg,
         });
     }
+    // GUI 启动会拒绝 output == schema,但历史 schema 里可能已经写成这样;
+    // doctor 必须能把这个危险配置直接指出来,而不是只说"可写".
+    if let Some(sp) = schema_path
+        && crate::watcher::canonicalize_path(&resolved) == crate::watcher::canonicalize_path(sp)
+    {
+        let msg = "output 与 schema 是同一个文件,保存会覆盖 schema".to_string();
+        info.note = Some(match info.note.take() {
+            Some(note) => format!("{note};{msg}"),
+            None => msg,
+        });
+    }
     if info.exists {
         match crate::io::read_output(&resolved, schema, out.format) {
             Ok(map) => info.parse = Some(format!("ok ({} 个已声明键)", map.len())),
@@ -706,6 +717,19 @@ fn doctor_warns_about_permissive_history_dir() {
     let info = check_output(&schema, Some(&dir.path().join("schema.json")));
     let note = info.history_note.unwrap_or_default();
     assert!(note.contains("700"), "unexpected note: {note}");
+}
+
+#[test]
+fn output_pointing_at_schema_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let schema: crate::schema::ConfigSchema = serde_json::from_value(serde_json::json!({
+        "configs": [],
+        "output": {"path": "schema.json", "format": "json"}
+    }))
+    .unwrap();
+    let info = check_output(&schema, Some(&dir.path().join("schema.json")));
+    let note = info.note.unwrap_or_default();
+    assert!(note.contains("同一个文件"), "unexpected note: {note}");
 }
 
 #[test]
