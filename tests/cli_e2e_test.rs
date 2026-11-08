@@ -874,3 +874,44 @@ fn doctor_reports_relative_output_next_to_schema() {
     assert!(stdout.contains("schemas/out.json"), "{stdout}");
     assert!(stdout.contains("已存在"), "{stdout}");
 }
+
+/// `history --restore` 也必须恢复 schema 目录下的相对 output。
+#[test]
+fn history_restores_relative_output_next_to_schema() {
+    let dir = tempdir().unwrap();
+    let schema_dir = dir.path().join("schemas");
+    std::fs::create_dir_all(&schema_dir).unwrap();
+    std::fs::write(
+        schema_dir.join("schema.json"),
+        r#"{"output":{"path":"out.json","format":"json","history":true},"configs":[
+            {"key":"name","label":"Name","type":"string","default":"x"}
+        ]}"#,
+    )
+    .unwrap();
+    std::fs::write(schema_dir.join("out.json"), r#"{"name":"old"}"#).unwrap();
+
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["set", "schemas/schema.json", "name=new"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", out);
+
+    let listed = configen()
+        .current_dir(dir.path())
+        .args(["history", "schemas/schema.json", "--json"])
+        .output()
+        .unwrap();
+    assert!(listed.status.success(), "{:?}", listed);
+    let rows: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let backup = rows["backups"][0]["path"].as_str().unwrap();
+
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["history", "schemas/schema.json", "--restore", backup])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", out);
+    let restored = std::fs::read_to_string(schema_dir.join("out.json")).unwrap();
+    assert!(restored.contains("\"old\""), "{restored}");
+}
