@@ -219,8 +219,7 @@ impl ConfigApp {
         // 已挂起的重载审查/action 确认/移除确认都绑定这个 session;不摘的话,
         // 弹窗会在关 tab 后继续出现,甚至对重新打开的同 id 新 session 执行旧决策.
         self.pending_schema_reload.retain(|p| p.id != id);
-        self.pending_action_confirms
-            .retain(|p| p.session_id != id);
+        self.pending_action_confirms.retain(|p| p.session_id != id);
         self.pending_schema_removals.retain(|p| p != id);
         // 预览缓存按 (session_id, schema_epoch) 记键,而新建 session 的 epoch 又从 0
         // 开始 —— 不清的话重新打开同一个 tab 可能命中关闭前那份渲染结果(例如 schema

@@ -154,16 +154,15 @@ fn applying_pending_reload_replaces_schema() {
     }
     inject_reload(&mut app, id.clone(), tiny_schema());
     app.poll_schema_reload_results();
-    app.pending_action_confirms.push(
-        configen::app::PendingActionConfirm {
+    app.pending_action_confirms
+        .push(configen::app::PendingActionConfirm {
             session_id: id.clone(),
             item_key: "demo".into(),
             action_idx: 0,
             message: "old action".into(),
             action_label: "old".into(),
             preview: Vec::new(),
-        },
-    );
+        });
     app.apply_pending_schema_reload(true);
     assert!(app.pending_schema_reload.is_empty());
     assert!(

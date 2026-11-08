@@ -101,8 +101,7 @@ pub fn run_merge(
         }
     };
     if let Some(path) = output.as_deref() {
-        if crate::watcher::canonicalize_path(path)
-            == crate::watcher::canonicalize_path(schema_path)
+        if crate::watcher::canonicalize_path(path) == crate::watcher::canonicalize_path(schema_path)
         {
             eprintln!("merge: --output 不能是 schema 文件");
             return 2;

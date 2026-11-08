@@ -577,9 +577,7 @@ pub fn render_action_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     for (session_id, item_key, action_idx) in confirmed {
         // 先移除 entry,避免 action 内 toast 期间模态又触发新的确认.
         app.pending_action_confirms.retain(|p| {
-            !(p.session_id == session_id
-                && p.item_key == item_key
-                && p.action_idx == action_idx)
+            !(p.session_id == session_id && p.item_key == item_key && p.action_idx == action_idx)
         });
         app.run_action_for(&session_id, &item_key, action_idx);
     }

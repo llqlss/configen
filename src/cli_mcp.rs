@@ -244,13 +244,11 @@ pub fn run_mcp(schema_path: Option<&Path>) -> i32 {
             let _ = stdout.flush();
             continue;
         };
-        if let Some(response) =
-            handle_request_at(
-                &schema,
-                schema_path.as_deref().and_then(Path::parent),
-                &request,
-            )
-        {
+        if let Some(response) = handle_request_at(
+            &schema,
+            schema_path.as_deref().and_then(Path::parent),
+            &request,
+        ) {
             let _ = writeln!(stdout, "{response}");
             let _ = stdout.flush();
         }
