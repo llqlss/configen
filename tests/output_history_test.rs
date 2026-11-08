@@ -1,6 +1,6 @@
 use configen::io::{
-    OutputWriteError, list_history, output_fingerprint, restore_output_from_backup, write_output,
-    write_output_checked,
+    OutputWriteError, list_history, output_fingerprint, restore_output_from_backup,
+    restore_output_from_backup_with_limit, write_output, write_output_checked,
 };
 use configen::schema::{
     ConfigItem, ConfigSchema, ConfigType, OutputConfig, OutputFormat, ReloadPolicy, SaveMode,
@@ -301,4 +301,40 @@ fn conflict_does_not_create_history_backup() {
     .expect_err("stale fingerprint must be rejected");
     assert!(matches!(err, OutputWriteError::Conflict { .. }));
     assert!(list_history(&path).is_empty(), "冲突写入不应留下备份");
+}
+#[test]
+fn restore_aborts_when_current_output_cannot_be_backed_up() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("settings.json");
+    let schema = schema_with_history(&path);
+    let mut state = AppState::from_schema(&schema);
+
+    write_output(&path, &schema, &state, true, OutputFormat::Json).expect("first write");
+    state.set("value", json!(2));
+    write_output(&path, &schema, &state, true, OutputFormat::Json).expect("second write");
+    let before = std::fs::read_to_string(&path).expect("content before restore");
+
+    let selected = list_history(&path)
+        .first()
+        .expect("one backup")
+        .backup
+        .clone();
+    let copy = dir.path().join("selected.bak");
+    std::fs::copy(&selected, &copy).expect("copy selected backup");
+
+    let history = dir.path().join(".configen-history");
+    std::fs::remove_dir_all(&history).expect("remove history dir");
+    std::fs::write(&history, b"not a directory").expect("replace history with file");
+
+    let err = restore_output_from_backup_with_limit(&path, &copy, 3)
+        .expect_err("backup failure must abort restore");
+    assert!(
+        err.to_string().contains("恢复前备份"),
+        "unexpected error: {err}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("content after failed restore"),
+        before,
+        "failed restore must leave the current output untouched"
+    );
 }

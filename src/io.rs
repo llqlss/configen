@@ -2523,7 +2523,7 @@ fn prune_history(dir: &Path, limit: usize, name: &str, keep: &Path, extra_keep: 
 ///
 /// 目录/文件权限跟随系统 umask,备份本身用 0600(secret 不应被同机其他用户读到).
 pub fn backup_output(output: &Path, limit: usize) -> Option<PathBuf> {
-    backup_output_keeping(output, limit, None)
+    backup_output_keeping(output, limit, None).ok().flatten()
 }
 
 /// 与 [`backup_output`] 相同,但多保护一份备份不被本次裁剪删掉.
@@ -2534,13 +2534,13 @@ fn backup_output_keeping(
     output: &Path,
     limit: usize,
     extra_keep: Option<&Path>,
-) -> Option<PathBuf> {
+) -> std::io::Result<Option<PathBuf>> {
     if !output.is_file() {
-        return None;
+        return Ok(None);
     }
     let dir = history_dir(output);
     let existed = dir.is_dir();
-    std::fs::create_dir_all(&dir).ok()?;
+    std::fs::create_dir_all(&dir)?;
     if !existed {
         // 备份里可能有 secret;新建目录只给当前用户访问.
         #[cfg(unix)]
@@ -2567,14 +2567,14 @@ fn backup_output_keeping(
             now.subsec_nanos()
         ));
     }
-    std::fs::copy(output, &dest).ok()?;
+    std::fs::copy(output, &dest)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o600));
     }
     prune_history(&dir, limit.clamp(1, 1000), &name, &dest, extra_keep);
-    Some(dest)
+    Ok(Some(dest))
 }
 
 /// 以原子写把任意字节写到 path(供 merge 等工具复用输出原子性).
@@ -2599,7 +2599,9 @@ pub fn restore_output_from_backup_with_limit(
 ) -> std::io::Result<()> {
     let body = std::fs::read(backup)?;
     if output.is_file() {
-        let _ = backup_output_keeping(output, history_limit, Some(backup));
+        backup_output_keeping(output, history_limit, Some(backup)).map_err(|e| {
+            std::io::Error::new(e.kind(), format!("恢复前备份当前 output 失败:{e}"))
+        })?;
     }
     let tmp = unique_tmp_path(output);
     write_atomic_with_tmp(output, &body, &tmp, None)

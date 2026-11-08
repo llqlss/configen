@@ -19,6 +19,7 @@
 
 ### Fixed
 
+- **`history --restore` 在无法备份当前 output 时不再继续** —— 恢复前备份旧文件是回滚保障；此前备份失败被静默吞掉，仍然覆盖当前 output，选错备份就再也退不回来。现在备份失败直接报错并保持原文件不变。
 - **`doctor` 现在提示 output 扩展名与 `format` 不一致** —— `.toml` 配 JSON（或反过来）会写出扩展名骗人的内容；doctor 对明确的 `.json` / `.toml` 给出 note，其它扩展名不猜。
 - **history 备份更安全** —— 新建 `.configen-history` 使用 `0700`;过宽时 `doctor` 警告;渲染失败不再产生无意义的备份。
 - **GUI 启动读取相对 `output.path` 也统一按 schema 目录解析** —— 写盘与检查已修过,但 `startup_state` 仍用 schema 里的原样相对路径;从别的 cwd 启动时读不到已有配置,再用默认值保存就会覆盖磁盘内容。现在启动读取、写盘、检查、CLI 全部走同一解析。
