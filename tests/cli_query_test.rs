@@ -470,6 +470,8 @@ fn dump_output_always_passes_check() {
             auto_save_interval_ms: None,
             reload_policy: Default::default(),
             format: schema.output_format(),
+            history: false,
+            history_limit: 20,
         });
         written.output = Some(OutputConfig { path: out, ..base });
 

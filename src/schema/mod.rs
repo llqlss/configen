@@ -1205,6 +1205,8 @@ pub fn default_schema() -> ConfigSchema {
                 auto_save_interval_ms: Some(200),
                 reload_policy: ReloadPolicy::None,
                 format: OutputFormat::Json,
+                history: false,
+                history_limit: 20,
             })),
             theme: Some("light".to_string()),
             font: None,
@@ -1819,6 +1821,8 @@ pub fn validate_output(o: Option<OutputConfig>) -> Option<OutputConfig> {
             auto_save_interval_ms: Some(interval),
             reload_policy: cfg.reload_policy,
             format: cfg.format,
+            history: cfg.history,
+            history_limit: cfg.history_limit.clamp(1, 1000),
         })
     })
 }

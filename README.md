@@ -134,6 +134,7 @@ configen check <schema> [--strict]  # 检查配置文件里哪些键 / 值不会
 configen test <schema> --cases configen.cases.toml  # 跑 schema 案例
 configen init <config>        # 从现有配置反推 schema(--output / --force)
 configen meta-schema          # 输出 schema 的 JSON Schema 2020-12(--write <path>)
+configen history <schema>    # 列出 output 的历史备份;--restore <path> 原子恢复
 configen doctor [schema]      # 诊断 schema / manifest / output / action
 configen diff <schema> <left> <right>  # 对比两份配置(只读)
 configen version              # 打印版本号
@@ -144,7 +145,8 @@ configen version              # 打印版本号
 | `edit [schema]` | 打开 GUI 编辑器;不传 schema 时按 4 级顺序查找 |
 | `test <schema>` | 读取 `version = 1` 的案例 TOML,断言 `show_when` 可见性、输出子集、min/max/pattern;不写盘、不执行 action |
 | `init <config>` | 从现有 JSON/TOML 配置反推 schema;对象递归拍平,字符串数组 → `string_list`,对象数组/null 跳过 |
-| `meta-schema` | 输出 schema 文件的 JSON Schema 2020-12 元规范;`--write` 落盘 |
+| `meta-schema` | 输出 schema 文件的 JSON Schema 2020-12 元规范;`--write <path>` 落盘 |
+| `history` | 列出 output 的历史备份;`--restore <backup>` 原子恢复 |
 | `form <schema>` | 一次性表单;提交后把渲染结果写到 stdout 并退出 |
 | `validate <path>...` | 校验一个或多个 schema / manifest 文件 |
 | `completion <shell>` | 输出 bash / zsh / fish / powershell 补全 |

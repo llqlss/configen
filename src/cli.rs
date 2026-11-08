@@ -133,6 +133,12 @@ pub enum CliCommand {
         json: bool,
         exit_code: bool,
     },
+    /// 列出 / 恢复 output 的历史备份
+    History {
+        schema: PathBuf,
+        json: bool,
+        restore: Option<PathBuf>,
+    },
     /// 报告配置文件里不会生效的键 / 值(只读).
     Check {
         schema: PathBuf,
@@ -203,6 +209,8 @@ enum Cmd {
     Doctor(DoctorArgs),
     /// 对比两份配置文件(只读)
     Diff(DiffArgs),
+    /// 列出 / 恢复 output 的历史备份
+    History(HistoryArgs),
     /// 报告配置文件里不会生效的键 / 值
     Check(CheckArgs),
     /// 打印版本号
@@ -381,6 +389,18 @@ struct DoctorArgs {
 }
 
 #[derive(Args, Debug)]
+struct HistoryArgs {
+    /// schema 文件(JSON / TOML)
+    schema: PathBuf,
+    /// 输出 JSON
+    #[arg(long)]
+    json: bool,
+    /// 用指定备份恢复 output
+    #[arg(long)]
+    restore: Option<PathBuf>,
+}
+
+#[derive(Args, Debug)]
 struct DiffArgs {
     /// schema 文件(JSON / TOML),用于识别 secret 字段
     schema: PathBuf,
@@ -477,6 +497,7 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
                     | Cmd::MetaSchema(_)
                     | Cmd::Doctor(_)
                     | Cmd::Diff(_)
+                    | Cmd::History(_)
                     | Cmd::Check(_)
                     | Cmd::Version
             )
@@ -567,6 +588,11 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
             schema: a.schema,
             json: a.json,
         },
+        Some(Cmd::History(a)) => CliCommand::History {
+            schema: a.schema,
+            json: a.json,
+            restore: a.restore,
+        },
         Some(Cmd::Diff(a)) => CliCommand::Diff {
             schema: a.schema,
             left: a.left,
@@ -626,6 +652,8 @@ pub fn apply_output_override(schema: &mut ConfigSchema, out: &Path) {
         auto_save_interval_ms: None,
         reload_policy: ReloadPolicy::None,
         format,
+        history: false,
+        history_limit: 20,
     });
     cfg.path = path;
     cfg.format = format;

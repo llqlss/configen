@@ -526,6 +526,8 @@ mod tests {
                 auto_save_interval_ms: None,
                 reload_policy: ReloadPolicy::None,
                 format: OutputFormat::Json,
+                history: false,
+                history_limit: 20,
             });
             s.output_path = Some(std::path::PathBuf::from(
                 "/tmp/configen-statusbar-test/out.json",
@@ -634,6 +636,8 @@ mod tests {
             auto_save_interval_ms: None,
             reload_policy: ReloadPolicy::None,
             format: OutputFormat::Json,
+            history: false,
+            history_limit: 20,
         });
 
         let texts = render_status_bar_texts(&mut app);

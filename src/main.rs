@@ -122,6 +122,15 @@ fn main() -> eframe::Result<()> {
             json,
             exit_code,
         )),
+        Ok(CliCommand::History {
+            schema,
+            json,
+            restore,
+        }) => std::process::exit(configen::cli_history::run_history(
+            &schema,
+            json,
+            restore.as_deref(),
+        )),
         Ok(CliCommand::Check {
             schema,
             json,

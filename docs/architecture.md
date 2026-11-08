@@ -22,6 +22,7 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | `src/cli.rs` | 命令行参数解析(clap 多级子命令:`edit` / `form` / `validate` / `completion` / `keys` / `dump` / `check` / `set` / `doctor` / `diff` / `version`)与无 GUI 子命令的 IO.`parse_args` / `lint_schema` 是纯函数,便于表驱动测试 |
 | `src/cli_query.rs` | 只读查询命令 `keys` / `dump` / `check`:前两者复用 GUI 的「默认值 + output 回填」合并逻辑,`check` 反过来找出配置文件里**不会生效**的键与值;都不写盘、不触发 action |
 | `src/cli_diff.rs` | `configen diff`:把两份 JSON/TOML 递归拍平成点号路径,按 schema key 并集比较;secret 值显示 `<redacted>`;`--exit-code` 供 CI 使用 |
+| `src/cli_history.rs` | `configen history`:列出/恢复 `.configen-history/` 备份;恢复走原子写,不额外产生备份 |
 | `src/cli_doctor.rs` | `configen doctor`:只读诊断 schema 来源、manifest、lint、output 可写/可解析、action 静态可执行性、时区与版本;不执行 action |
 | `src/cli_init.rs` | `configen init`:从现有 JSON/TOML 配置反推 schema,标量按类型映射、字符串数组 → `string_list`、对象递归拍平,对象数组/null 跳过并报告 |
 | `src/cli_meta.rs` | `configen meta-schema`:输出或落盘 schema 文件的 JSON Schema 2020-12 元规范 |

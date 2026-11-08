@@ -47,6 +47,14 @@
         },
         "auto_save_interval_ms": {
           "type": "integer"
+        },
+        "history": {
+          "type": "boolean"
+        },
+        "history_limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
         }
       },
       "required": [

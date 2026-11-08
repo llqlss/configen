@@ -1698,6 +1698,8 @@ fn save_mode_default_is_auto() {
         save_mode: SaveMode::default(),
         auto_save_interval_ms: None,
         format: OutputFormat::Json,
+        history: false,
+        history_limit: 20,
     };
     assert_eq!(cfg.save_mode, SaveMode::Auto);
 }
@@ -1744,6 +1746,8 @@ fn auto_save_interval_ms_parses_optional() {
         save_mode: SaveMode::Auto,
         auto_save_interval_ms: Some(500),
         format: OutputFormat::Json,
+        history: false,
+        history_limit: 20,
     };
     assert_eq!(effective_auto_save_interval_ms(&cfg), 500);
 }
@@ -1759,6 +1763,8 @@ fn auto_save_interval_ms_none_uses_default() {
         save_mode: SaveMode::Auto,
         auto_save_interval_ms: None,
         format: OutputFormat::Json,
+        history: false,
+        history_limit: 20,
     };
     assert_eq!(
         effective_auto_save_interval_ms(&cfg),
@@ -3868,6 +3874,8 @@ fn output_format_path_warning_detects_json_format_with_toml_extension() {
         auto_save_interval_ms: None,
         reload_policy: Default::default(),
         format: OutputFormat::Json,
+        history: false,
+        history_limit: 20,
     };
     let warning = output_format_path_warning(&cfg);
     assert!(
@@ -3889,6 +3897,8 @@ fn output_format_path_warning_detects_toml_format_with_json_extension() {
         auto_save_interval_ms: None,
         reload_policy: Default::default(),
         format: OutputFormat::Toml,
+        history: false,
+        history_limit: 20,
     };
     let warning = output_format_path_warning(&cfg);
     assert!(
@@ -3910,6 +3920,8 @@ fn output_format_path_warning_returns_none_when_extension_matches_format() {
         auto_save_interval_ms: None,
         reload_policy: Default::default(),
         format: OutputFormat::Json,
+        history: false,
+        history_limit: 20,
     };
     assert!(
         output_format_path_warning(&cfg).is_none(),
@@ -3927,6 +3939,8 @@ fn output_format_path_warning_returns_none_when_path_has_no_extension() {
         auto_save_interval_ms: None,
         reload_policy: Default::default(),
         format: OutputFormat::Json,
+        history: false,
+        history_limit: 20,
     };
     assert!(
         output_format_path_warning(&cfg).is_none(),

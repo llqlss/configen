@@ -62,7 +62,9 @@ fn top_property(key: &str) -> Value {
                 "path": { "type": "string" },
                 "format": { "enum": ["json", "toml"] },
                 "reload_policy": { "enum": ["none", "on_change"] },
-                "auto_save_interval_ms": { "type": "integer" }
+                "auto_save_interval_ms": { "type": "integer" },
+                "history": { "type": "boolean" },
+                "history_limit": { "type": "integer", "minimum": 1, "maximum": 1000 }
             },
             "required": ["path"]
         }),

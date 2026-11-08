@@ -1878,6 +1878,8 @@ mod write_job_tests {
                 auto_save_interval_ms: Some(200),
                 reload_policy: Default::default(),
                 format: OutputFormat::Json,
+                history: false,
+                history_limit: 20,
             }),
             configs: vec![crate::schema::ConfigItem::new(
                 "demo",
@@ -1994,6 +1996,8 @@ mod write_job_tests {
                 auto_save_interval_ms: Some(200),
                 reload_policy: Default::default(),
                 format: OutputFormat::Json,
+                history: false,
+                history_limit: 20,
             }),
             configs: vec![crate::schema::ConfigItem::new(
                 "f",
@@ -2408,4 +2412,118 @@ mod manifest_io_tests {
         };
         assert!(parsed.is_err(), "坏的 toml 应产生解析错误,实际 {parsed:?}");
     }
+}
+
+/// output 的备份目录(与 output 同目录的 `.configen-history/`).
+pub fn history_dir(output: &Path) -> PathBuf {
+    output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+        .join(".configen-history")
+}
+
+/// 备份记录.
+#[derive(Debug, Clone)]
+pub struct HistoryEntry {
+    pub backup: PathBuf,
+    pub modified: std::time::SystemTime,
+}
+
+fn backup_sort_key(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// 按文件名(含时间戳)排序列出备份,旧的在前.
+pub fn list_history(output: &Path) -> Vec<HistoryEntry> {
+    let dir = history_dir(output);
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<HistoryEntry> = entries
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let path = e.path();
+            if path.extension().is_some_and(|x| x == "bak") {
+                let modified = e
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::UNIX_EPOCH);
+                Some(HistoryEntry {
+                    backup: path,
+                    modified,
+                })
+            } else {
+                None
+            }
+        })
+        .collect();
+    out.sort_by_key(|e| backup_sort_key(&e.backup));
+    out
+}
+
+fn prune_history(dir: &Path, limit: usize, keep: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut backups: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "bak") && p != keep)
+        .collect();
+    backups.sort_by_key(|p| backup_sort_key(p));
+    let keep_oldest = limit.saturating_sub(1);
+    let remove_count = backups.len().saturating_sub(keep_oldest);
+    for path in backups.into_iter().take(remove_count) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// 写盘前备份旧 output;返回新建的备份路径.
+///
+/// 目录/文件权限跟随系统 umask,备份本身用 0600(secret 不应被同机其他用户读到).
+pub fn backup_output(output: &Path, limit: usize) -> Option<PathBuf> {
+    if !output.is_file() {
+        return None;
+    }
+    let dir = history_dir(output);
+    std::fs::create_dir_all(&dir).ok()?;
+    let name = output
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "output".to_string());
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let mut dest = dir.join(format!(
+        "{name}.{:010}.{:09}.bak",
+        now.as_secs(),
+        now.subsec_nanos()
+    ));
+    let mut seq = 0u32;
+    while dest.exists() {
+        seq += 1;
+        dest = dir.join(format!(
+            "{name}.{:010}.{:09}.{seq}.bak",
+            now.as_secs(),
+            now.subsec_nanos()
+        ));
+    }
+    std::fs::copy(output, &dest).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o600));
+    }
+    prune_history(&dir, limit.clamp(1, 1000), &dest);
+    Some(dest)
+}
+
+/// 用备份原子恢复 output(恢复前不再备份,避免把恢复动作也记一笔).
+pub fn restore_output_from_backup(output: &Path, backup: &Path) -> std::io::Result<()> {
+    let body = std::fs::read(backup)?;
+    let tmp = unique_tmp_path(output);
+    write_atomic_with_tmp(output, &body, &tmp, None)
 }

@@ -41,6 +41,11 @@ pub fn write_output_checked(
             source: e,
         })?;
     }
+    if let Some(cfg) = schema.output.as_ref()
+        && cfg.history
+    {
+        let _ = crate::io::backup_output(path, cfg.history_limit);
+    }
     match format {
         OutputFormat::Json => write_output_json(path, schema, state, expected),
         OutputFormat::Toml => write_output_toml(path, schema, state, expected),

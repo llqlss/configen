@@ -135,6 +135,17 @@ pub struct OutputConfig {
     /// 详见 [`OutputFormat`].字段缺省 = Json,旧 schema 反序列化零侵入.
     #[serde(default)]
     pub format: OutputFormat,
+    /// 是否在每次写盘前把旧文件备份到同目录 `.configen-history/`.
+    /// 缺省 false(opt-in):备份会多留 secret 副本,默认不改变既有磁盘行为.
+    #[serde(default)]
+    pub history: bool,
+    /// history 保留份数上限,范围 [1, 1000];缺省 20.
+    #[serde(default = "default_history_limit")]
+    pub history_limit: usize,
+}
+
+fn default_history_limit() -> usize {
+    20
 }
 
 /// schema 级 UI 显隐开关集合.所有字段缺省 `false`(即"显示"语义).
