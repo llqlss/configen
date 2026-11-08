@@ -2521,6 +2521,12 @@ pub fn backup_output(output: &Path, limit: usize) -> Option<PathBuf> {
     Some(dest)
 }
 
+/// 以原子写把任意字节写到 path(供 merge 等工具复用输出原子性).
+pub fn write_bytes_atomic(path: &Path, body: &[u8]) -> std::io::Result<()> {
+    let tmp = unique_tmp_path(path);
+    write_atomic_with_tmp(path, body, &tmp, None)
+}
+
 /// 用备份原子恢复 output(恢复前不再备份,避免把恢复动作也记一笔).
 pub fn restore_output_from_backup(output: &Path, backup: &Path) -> std::io::Result<()> {
     let body = std::fs::read(backup)?;

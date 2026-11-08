@@ -1,0 +1,98 @@
+//! `configen merge`:按字段选择 mine / theirs 并写出合并结果.
+//!
+//! 这是字段级合并的 CLI 引擎;GUI 的“与磁盘对比”可以复用同一套 flat map 语义.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use serde_json::Value;
+
+/// 合并两份配置;冲突字段按 `prefer_mine` 选择.
+pub fn run_merge(
+    schema_path: &Path,
+    left: &str,
+    right: &str,
+    prefer_mine: bool,
+    output: Option<&Path>,
+) -> i32 {
+    let schema = match crate::cli_query::load_schema_for_diff(schema_path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("merge: {e}");
+            return 2;
+        }
+    };
+    let left_map = match crate::cli_diff::load_flat(left, None) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("merge: {e}");
+            return 2;
+        }
+    };
+    let right_map = match crate::cli_diff::load_flat(right, None) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("merge: {e}");
+            return 2;
+        }
+    };
+
+    let declared: BTreeSet<String> = schema
+        .all_items()
+        .iter()
+        .map(|item| item.key.clone())
+        .collect();
+    let keys: BTreeSet<&String> = left_map.keys().chain(right_map.keys()).collect();
+    let mut merged: BTreeMap<String, Value> = BTreeMap::new();
+    for key in keys {
+        if !declared.contains(key) {
+            continue;
+        }
+        let l = left_map.get(key);
+        let r = right_map.get(key);
+        let value = match (l, r) {
+            (Some(a), Some(b)) if a == b => a.clone(),
+            (Some(a), Some(b)) => {
+                if prefer_mine {
+                    a.clone()
+                } else {
+                    b.clone()
+                }
+            }
+            (Some(a), None) => a.clone(),
+            (None, Some(b)) => b.clone(),
+            (None, None) => continue,
+        };
+        merged.insert(key.clone(), value);
+    }
+
+    let mut root = serde_json::Map::with_capacity(merged.len());
+    for (key, value) in &merged {
+        let segments = crate::schema::key_segments(key);
+        crate::schema::insert_at_path(&mut root, &segments, value.clone());
+    }
+    let body = match serde_json::to_string_pretty(&Value::Object(root)) {
+        Ok(s) => format!("{s}\n"),
+        Err(e) => {
+            eprintln!("merge: 序列化失败: {e}");
+            return 2;
+        }
+    };
+    if let Some(path) = output {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+            && let Err(e) = std::fs::create_dir_all(parent)
+        {
+            eprintln!("merge: 建目录失败: {e}");
+            return 2;
+        }
+        if let Err(e) = crate::io::write_bytes_atomic(path, body.as_bytes()) {
+            eprintln!("merge: 写 {} 失败: {e}", path.display());
+            return 2;
+        }
+        println!("merged {} fields into {}", merged.len(), path.display());
+    } else {
+        print!("{body}");
+    }
+    0
+}

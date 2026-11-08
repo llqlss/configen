@@ -122,6 +122,19 @@ fn main() -> eframe::Result<()> {
             json,
             exit_code,
         )),
+        Ok(CliCommand::Merge {
+            schema,
+            left,
+            right,
+            prefer_mine,
+            output,
+        }) => std::process::exit(configen::cli_merge::run_merge(
+            &schema,
+            &left,
+            &right,
+            prefer_mine,
+            output.as_deref(),
+        )),
         Ok(CliCommand::History {
             schema,
             json,

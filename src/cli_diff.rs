@@ -31,7 +31,7 @@ pub enum DiffKind {
 }
 
 /// 读文件/`-` → 拍平为 `BTreeMap<点号路径, Value>`.
-fn load_flat(
+pub(crate) fn load_flat(
     path: &str,
     format: Option<ConfigenFormat>,
 ) -> Result<BTreeMap<String, Value>, String> {
@@ -86,11 +86,10 @@ fn flatten(prefix: &str, value: &Value, out: &mut BTreeMap<String, Value>) {
                 flatten(&key, v, out);
             }
         }
-        Value::Array(items) => {
-            for (i, v) in items.iter().enumerate() {
-                let key = format!("{prefix}[{i}]");
-                flatten(&key, v, out);
-            }
+        Value::Array(_) => {
+            // 数组作为整体比较 / 合并:展开成 [i] 会逼 merge 去重建数组边界,
+            // 而配置里的数组(标签、多选)本来就是原子值.
+            out.insert(prefix.to_string(), value.clone());
         }
         _ => {
             out.insert(prefix.to_string(), value.clone());

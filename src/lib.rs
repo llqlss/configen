@@ -4,6 +4,7 @@ pub mod cli_diff;
 pub mod cli_doctor;
 pub mod cli_history;
 pub mod cli_init;
+pub mod cli_merge;
 pub mod cli_meta;
 pub mod cli_query;
 pub mod cli_set;

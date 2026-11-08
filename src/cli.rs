@@ -133,6 +133,14 @@ pub enum CliCommand {
         json: bool,
         exit_code: bool,
     },
+    /// 按字段选择 mine / theirs 并写出合并结果
+    Merge {
+        schema: PathBuf,
+        left: String,
+        right: String,
+        prefer_mine: bool,
+        output: Option<PathBuf>,
+    },
     /// 列出 / 恢复 output 的历史备份
     History {
         schema: PathBuf,
@@ -209,6 +217,8 @@ enum Cmd {
     Doctor(DoctorArgs),
     /// 对比两份配置文件(只读)
     Diff(DiffArgs),
+    /// 列出 / 恢复 output 的历史备份
+    Merge(MergeArgs),
     /// 列出 / 恢复 output 的历史备份
     History(HistoryArgs),
     /// 报告配置文件里不会生效的键 / 值
@@ -389,6 +399,22 @@ struct DoctorArgs {
 }
 
 #[derive(Args, Debug)]
+struct MergeArgs {
+    /// schema 文件(JSON / TOML)
+    schema: PathBuf,
+    /// 左侧配置(通常是本地编辑)
+    left: String,
+    /// 右侧配置(通常是磁盘 / 外部改动)
+    right: String,
+    /// 冲突字段选 mine 还是 theirs
+    #[arg(long, value_parser = ["mine", "theirs"], default_value = "mine")]
+    prefer: String,
+    /// 写到文件;不传则输出到 stdout(JSON)
+    #[arg(short, long)]
+    output: Option<PathBuf>,
+}
+
+#[derive(Args, Debug)]
 struct HistoryArgs {
     /// schema 文件(JSON / TOML)
     schema: PathBuf,
@@ -498,6 +524,7 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
                     | Cmd::Doctor(_)
                     | Cmd::Diff(_)
                     | Cmd::History(_)
+                    | Cmd::Merge(_)
                     | Cmd::Check(_)
                     | Cmd::Version
             )
@@ -587,6 +614,13 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
         Some(Cmd::Doctor(a)) => CliCommand::Doctor {
             schema: a.schema,
             json: a.json,
+        },
+        Some(Cmd::Merge(a)) => CliCommand::Merge {
+            schema: a.schema,
+            left: a.left,
+            right: a.right,
+            prefer_mine: a.prefer == "mine",
+            output: a.output,
         },
         Some(Cmd::History(a)) => CliCommand::History {
             schema: a.schema,
