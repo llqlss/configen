@@ -1,6 +1,6 @@
 # ───────────────────────────── 60 秒导读 ─────────────────────────────
 # 第一次来：先读 examples/README.md 的一分钟选文件表，再决定要不要读本文件。
-# 本文件按四块组织：1 顶层元数据 → 2 configs → 3 groups → 4 post_save。
+# 本文件按五块组织：1 顶层元数据 → 2 configs → 3 groups → 4 post_save → 5 profiles。
 # 每个字段前的注释回答三件事：演示什么、取值怎么填、有没有坑。
 # 最容易被绊倒：顶层标量必须写在所有 [table] 之前；否则会被收进最后一个表。
 # 想抄单个字段：按 `---- 2.x` 标题搜索；想抄一组：看第 3 节。
@@ -924,3 +924,28 @@ shell = true
 [[post_save.commands]]
 command = "./scripts/reload.sh --config \"${output_path}\" --no-backup"
 shell = true
+
+# =============================================================================
+# 5. profiles — 命名预设值组
+# =============================================================================
+#
+# 用法:View → Profiles 选择;只覆盖 values 里声明的 key,其余字段保持当前值.
+# 切换 profile 不会自动保存,也不会创建新文件;它只是把值作为一个事务写进当前 state,
+# 用户可以 Cmd+Z 撤销,再决定是否保存.
+#
+# 约束:
+#   * key 必须已存在,且值类型匹配;整组校验失败则一个字段都不改.
+#   * profile 不持久化"当前选择";下次打开仍以 output 文件为准.
+#   * 适合"开发/生产"这类少量字段的环境切换;复杂组合用 recipes.
+
+[profiles.dev]
+label = "开发环境"
+[profiles.dev.values]
+"server.port" = 8080
+"log_level" = "debug"
+
+[profiles.prod]
+label = "生产环境"
+[profiles.prod.values]
+"server.port" = 443
+"log_level" = "warn"

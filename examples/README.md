@@ -140,14 +140,14 @@ examples/
 
 ### `schema.example.json` — 主参考（无注释版）
 
-- 覆盖 12 种字段类型、UI 属性、`window` 常用字段（`position` 与 `x`/`y` 二选一）、`ui` 开关、`post_save` 四种执行模式。
+- 覆盖 12 种字段类型、UI 属性、`window` 常用字段（`position` 与 `x`/`y` 二选一）、`ui` 开关、`post_save` 四种执行模式、`profiles` 环境预设。
 - 没有注释是 JSON 的语法限制；字段含义看同结构的 `.toml` 版。
 - 适合直接复制；不适合从头逐行读。
 
 ### `schema.example.toml` — 主参考（详细注释版）
 
 - 与 JSON 版结构等价；`output` 故意用 TOML，演示保留用户注释的写回。
-- 文件里按 **顶层元数据 → configs → groups → post_save** 四块组织，每块开头有“看什么”。
+- 文件里按 **顶层元数据 → configs → groups → post_save → profiles** 五块组织，每块开头有“看什么”。
 - 第一次读建议只看每节开头的 5 行，再挑一个字段看完整注释。
 
 ### `schema.style-gallery.toml` — 视觉字段字典
@@ -193,7 +193,8 @@ examples/
 | 改颜色/间距/字体 | `schema.style-gallery.toml` |
 | 多份配置切换 | `manifest.example.toml` |
 | 用 `extends` 复用基础 schema | `../docs/schema.md` 的 `extends` 一节 |
-| 用 `profiles` / `recipes` 做预设 | `schema.example.toml` 注释外的顶层字段说明；`../docs/schema.md` |
+| 用 `profiles` 做环境预设 | `schema.example.toml` 第 5 节 `[profiles.*]` |
+| 用 `recipes` 做多字段操作 | `../docs/schema.md` 的 `recipes` 一节 |
 
 ---
 

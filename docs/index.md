@@ -18,7 +18,7 @@
 4. [docs/actions.md](./actions.md) — **执行外部命令**:`[actions.<name>]` 是三种触发时机(click / save / load)的唯一参考文档.旧写法 [`[[configs.actions]]`](./actions.md#configsactions-字段命令按钮) 与 [`[post_save]`](./actions.md#post_save-保存后钩子) 是它的别名,字段语义完全相同,迁移对照在该文 §12.
 5. [docs/manifest.md](./manifest.md) — 一个进程管多份配置:manifest 字段 / 工作区级覆盖 / `validate` 能查出什么.
 6. [examples/](../examples/) — 复制可改的例子(先读 [examples/README.md](../examples/README.md) 的选文件表与三条阅读路线):
-   - **主参考**: `schema.example.json` / `schema.example.toml`(覆盖全部字段类型 + UI 属性 + 顶层 `window` 字段).
+   - **主参考**: `schema.example.json` / `schema.example.toml`(覆盖全部字段类型 + UI 属性 + 顶层 `window` 字段 + `profiles` 预设).
    - **场景化**: `schema.scenario-gallery.toml`(CLI 工具 + 本地服务器两个场景合并).
    - **样式画廊**: `schema.style-gallery.toml` — `preset` / `accent` / `emphasis` / `divider` / `hover` 全套 + 顶层 `spacing_scale` / `motion` token.
    - **Action 画廊**: `schema.actions-gallery.toml`(旧写法:单/多按钮 / `confirm` 二次确认 / `timeout`)+ `schema.actions-unified.toml`(新写法 `[actions.*]`:条件 / 重试 / env / cwd / stdin / 阻塞 / 串行).

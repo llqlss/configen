@@ -442,7 +442,7 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
 
 - 通用 schema 示例(主参考):
   - [`examples/schema.example.json`](examples/schema.example.json)
-  - [`examples/schema.example.toml`](examples/schema.example.toml) — 字段等价,但 `output.format = "toml"`、path 指 `.toml`,与 JSON 版在 output 形态上故意错开(本文件就是 Phase 2 TOML 输出演示).顶层 `window` 字段演示 7 个常用字段(width / height / min_width / min_height / resizable / always_on_top / position;`x` / `y` 坐标与 `position` 二选一)
+  - [`examples/schema.example.toml`](examples/schema.example.toml) — 字段等价,但 `output.format = "toml"`、path 指 `.toml`,与 JSON 版在 output 形态上故意错开(本文件就是 Phase 2 TOML 输出演示).顶层 `window` 字段演示 7 个常用字段(width / height / min_width / min_height / resizable / always_on_top / position;`x` / `y` 坐标与 `position` 二选一),末尾 `profiles` 演示开发/生产预设
 - 场景化示例(领域真实用例):
   - [`examples/schema.scenario-gallery.toml`](examples/schema.scenario-gallery.toml) — CLI 工具 + 本地开发服务器两个场景合并:server / tls / cache / logging 四组,`show_when` Single + Compound(All)
 - 视觉样式画廊(`preset` / `accent` / `emphasis` / `divider` / `hover` + `spacing_scale` / `motion` 顶层 token):

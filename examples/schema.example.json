@@ -493,5 +493,21 @@
         "serial": true
       }
     ]
+  },
+  "profiles": {
+    "dev": {
+      "label": "开发环境",
+      "values": {
+        "server.port": 8080,
+        "log_level": "debug"
+      }
+    },
+    "prod": {
+      "label": "生产环境",
+      "values": {
+        "server.port": 443,
+        "log_level": "warn"
+      }
+    }
   }
 }

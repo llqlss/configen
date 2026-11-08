@@ -3417,6 +3417,11 @@ fn example_schema_toml_and_json_parse_equivalent() {
         toml_schema.post_save.is_some(),
         json_schema.post_save.is_some()
     );
+    // profiles 是主参考里的“第五块”;两边都写同一组开发/生产预设.
+    assert_eq!(
+        toml_schema.profiles, json_schema.profiles,
+        "examples/schema.example.toml 与 .json 的 profiles 不一致"
+    );
 
     // === configs 字段集对齐 ===
     assert_eq!(
