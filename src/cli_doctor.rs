@@ -146,6 +146,9 @@ fn check_output(schema: &crate::schema::ConfigSchema, schema_path: Option<&Path>
         info.history_count = Some(crate::io::list_history(&resolved).len());
         let writable = if hd.is_dir() {
             probe_dir_writable(&hd)
+        } else if hd.exists() {
+            info.history_note = Some("history 路径不是目录".into());
+            false
         } else {
             let parent = resolved
                 .parent()
