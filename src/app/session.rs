@@ -42,8 +42,19 @@ pub(super) fn startup_state(
     let Some(path) = resolve_output_path(schema, source) else {
         return (AppState::from_schema(schema), None);
     };
-    if !path.is_file() {
+    if !path.exists() {
         return (AppState::from_schema(schema), None);
+    }
+    // 目录 / FIFO / 设备文件不能当配置读:目录会报错,FIFO 更会直接阻塞 UI.
+    // 统一当成启动读失败,交给上层暂停自动保存.
+    if !path.is_file() {
+        return (
+            AppState::from_schema(schema),
+            Some(format!(
+                "读取 {} 失败:output 路径不是普通文件",
+                path.display()
+            )),
+        );
     }
     match crate::io::read_output(&path, schema, cfg.format) {
         Ok(overrides) => {
@@ -1450,6 +1461,24 @@ mod tests {
             "显式保存失败:{outcome:?}"
         );
         assert!(session.startup_read_error.is_none());
+    }
+
+    #[test]
+    fn startup_read_error_reports_directory_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let schema_path = dir.path().join("schema.json");
+        std::fs::create_dir(dir.path().join("out.json")).unwrap();
+        let schema_text = serde_json::json!({
+            "configs": [{"key": "name", "label": "Name", "type": "string", "default": "default"}],
+            "output": {"path": "out.json", "format": "json"}
+        })
+        .to_string();
+        std::fs::write(&schema_path, &schema_text).unwrap();
+        let schema = crate::schema::parse_schema(&schema_text);
+
+        let (_state, error) = startup_state(&schema, &SchemaSource::File(schema_path));
+        let error = error.expect("output 路径是目录时必须带回错误");
+        assert!(error.contains("读取"), "{error}");
     }
 
     #[test]
