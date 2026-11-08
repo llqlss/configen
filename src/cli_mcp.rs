@@ -219,7 +219,8 @@ fn validate_values(schema: &ConfigSchema, values: &serde_json::Map<String, Value
 
 /// 启动 stdio 循环;读到 EOF 退出.
 pub fn run_mcp(schema_path: Option<&Path>) -> i32 {
-    let schema = match schema_path {
+    let schema_path = schema_path.map(crate::schema::expand_tilde);
+    let schema = match schema_path.as_deref() {
         Some(path) => match crate::cli_query::load_schema_for_diff(path) {
             Ok(s) => s,
             Err(e) => {
@@ -244,7 +245,11 @@ pub fn run_mcp(schema_path: Option<&Path>) -> i32 {
             continue;
         };
         if let Some(response) =
-            handle_request_at(&schema, schema_path.and_then(Path::parent), &request)
+            handle_request_at(
+                &schema,
+                schema_path.as_deref().and_then(Path::parent),
+                &request,
+            )
         {
             let _ = writeln!(stdout, "{response}");
             let _ = stdout.flush();
