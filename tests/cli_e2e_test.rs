@@ -758,3 +758,28 @@ fn dump_resolves_relative_output_against_schema_dir() {
     assert!(stdout.contains("\"from-disk\""), "{stdout}");
     assert!(!stdout.contains("\"fallback\""), "{stdout}");
 }
+
+/// `set` 的相对 output 同样必须落 schema 目录,不能落到调用者 cwd.
+#[test]
+fn set_writes_relative_output_next_to_schema() {
+    let dir = tempdir().unwrap();
+    let schema_dir = dir.path().join("schemas");
+    std::fs::create_dir_all(&schema_dir).unwrap();
+    std::fs::write(
+        schema_dir.join("schema.json"),
+        r#"{"output":{"path":"out.json","format":"json"},"configs":[
+            {"key":"name","label":"Name","type":"string","default":"x"}
+        ]}"#,
+    )
+    .unwrap();
+
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["set", "schemas/schema.json", "name=changed"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", out);
+    assert!(!dir.path().join("out.json").exists(), "不应写到 cwd");
+    let written = std::fs::read_to_string(schema_dir.join("out.json")).unwrap();
+    assert!(written.contains("\"changed\""), "{written}");
+}
