@@ -93,12 +93,35 @@ pub fn run_merge(
         let segments = crate::schema::key_segments(key);
         crate::schema::insert_at_path(&mut root, &segments, value.clone());
     }
-    let body = match serde_json::to_string_pretty(&Value::Object(root)) {
-        Ok(s) => format!("{s}\n"),
-        Err(e) => {
-            eprintln!("merge: 序列化失败: {e}");
-            return 2;
-        }
+    let root = Value::Object(root);
+    let format = output
+        .as_ref()
+        .and_then(|p| p.extension())
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.eq_ignore_ascii_case("toml"))
+        .map(|toml| {
+            if toml {
+                crate::schema::OutputFormat::Toml
+            } else {
+                crate::schema::OutputFormat::Json
+            }
+        })
+        .unwrap_or(crate::schema::OutputFormat::Json);
+    let body = match format {
+        crate::schema::OutputFormat::Json => match serde_json::to_string_pretty(&root) {
+            Ok(s) => format!("{s}\n"),
+            Err(e) => {
+                eprintln!("merge: 序列化失败: {e}");
+                return 2;
+            }
+        },
+        crate::schema::OutputFormat::Toml => match toml::to_string_pretty(&root) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("merge: TOML 序列化失败: {e}");
+                return 2;
+            }
+        },
     };
     if let Some(path) = output.as_deref() {
         if crate::watcher::canonicalize_path(path) == crate::watcher::canonicalize_path(schema_path)

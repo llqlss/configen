@@ -112,3 +112,31 @@ fn both_stdin_inputs_are_rejected() {
     std::fs::write(&schema, r#"{"configs":[]}"#).unwrap();
     assert_eq!(run_merge(&schema, "-", "-", true, None), 2);
 }
+
+#[test]
+fn toml_output_is_used_when_extension_is_toml() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let schema = dir.path().join("schema.json");
+    std::fs::write(
+        &schema,
+        r#"{"configs":[{"key":"server.port","label":"P","type":"integer","default":0}]}"#,
+    )
+    .unwrap();
+    let left = dir.path().join("left.json");
+    let right = dir.path().join("right.json");
+    std::fs::write(&left, r#"{"server":{"port":8080}}"#).unwrap();
+    std::fs::write(&right, r#"{"server":{"port":443}}"#).unwrap();
+    let out = dir.path().join("merged.toml");
+    assert_eq!(
+        run_merge(
+            &schema,
+            left.to_str().unwrap(),
+            right.to_str().unwrap(),
+            true,
+            Some(&out)
+        ),
+        0
+    );
+    let parsed: toml::Value = toml::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    assert_eq!(parsed["server"]["port"].as_integer(), Some(8080));
+}
