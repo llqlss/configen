@@ -2580,11 +2580,22 @@ fn backup_output_keeping(
             now.subsec_nanos()
         ));
     }
-    std::fs::copy(output, &dest)?;
+    // 备份里可能有 secret.不要用 `fs::copy`:它先按源文件权限建目标,
+    // 再 chmod 到 0600,权限收紧前存在一个短暂的可读窗口;chmod 失败时
+    // 窗口会永久留着.这里直接用 0600 建目标再复制字节.
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o600));
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut src = std::fs::File::open(output)?;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true).mode(0o600);
+        let mut dst = opts.open(&dest)?;
+        std::io::copy(&mut src, &mut dst)?;
+        dst.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::copy(output, &dest)?;
     }
     prune_history(&dir, limit.clamp(1, 1000), &name, &dest, extra_keep);
     Ok(Some(dest))

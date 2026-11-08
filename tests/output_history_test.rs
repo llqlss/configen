@@ -305,6 +305,8 @@ fn backup_files_are_private() {
     let schema = schema_with_history(&path);
     let state = AppState::from_schema(&schema);
     write_output(&path, &schema, &state, true, OutputFormat::Json).expect("first write");
+    // 模拟用户手动把 output 放宽到 0644;备份仍必须是 0600.
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod output");
     write_output(&path, &schema, &state, true, OutputFormat::Json).expect("second write");
 
     let backup = &list_history(&path)[0].backup;
