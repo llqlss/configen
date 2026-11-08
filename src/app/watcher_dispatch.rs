@@ -318,6 +318,9 @@ impl ConfigApp {
         session.note_output_on_disk(&path);
         // 用户主动接受这份磁盘内容,且它已经解析成功:解除启动读失败留下的暂停标记.
         session.startup_read_error = None;
+        // 与 `apply_external_overrides` 同款:旧保存错误 / 无 output 标记属于 reseed 前的状态.
+        session.last_save_error = None;
+        session.write_dropped_no_output = false;
         // 待确认 action 的参数来自替换前的 state,不能跨这次 reseed 继续用.
         self.pending_action_confirms.retain(|p| p.session_id != id);
         // 顺手修复:重算 dark_theme + 让 ui() 下帧重 apply.

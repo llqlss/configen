@@ -859,6 +859,10 @@ impl SchemaSession {
         self.clear_all_dirty();
         // 文件已被外部修好并成功解析:启动读失败留下的暂停标记可以解除.
         self.startup_read_error = None;
+        // 旧保存错误 / 无 output 标记描述的是 reseed 之前的状态;成功的重载
+        // 已经证明磁盘内容可用,留着只会让状态栏继续报一个过期错误.
+        self.last_save_error = None;
+        self.write_dropped_no_output = false;
         true
     }
 

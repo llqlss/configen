@@ -159,6 +159,7 @@ fn app_process_watcher_event_output_clean_reseeds_state() {
 
     let mut app = build_app_with_single_session(&schema_json, &output_path, "s1");
     app.pending_external_changes.clear();
+    app.sessions.get_mut("s1").unwrap().last_save_error = Some("旧错误".into());
     // 修改 output 文件后再让 process 处理
     fs::write(&output_path, r#"{"name":"gamma"}"#).unwrap();
     let changed = app.process_watcher_event(&WatcherEvent::OutputChanged(output_path.clone()));
@@ -168,6 +169,10 @@ fn app_process_watcher_event_output_clean_reseeds_state() {
     assert!(
         app.pending_external_changes.is_empty(),
         "clean session 不应有 pending_external_changes"
+    );
+    assert!(
+        session.last_save_error.is_none(),
+        "自动 reseed 后旧保存错误也应清掉"
     );
 }
 
@@ -203,6 +208,11 @@ fn app_process_watcher_event_output_dirty_queues_pending_external() {
     );
     assert!(session.has_unsaved_changes());
     assert!(app.pending_external_changes.contains_key("s1"));
+    {
+        let s = app.sessions.get_mut("s1").unwrap();
+        s.last_save_error = Some("旧保存错误".into());
+        s.write_dropped_no_output = true;
+    }
     app.pending_action_confirms.push(PendingActionConfirm {
         session_id: "s1".into(),
         item_key: "name".into(),
@@ -221,6 +231,14 @@ fn app_process_watcher_event_output_dirty_queues_pending_external() {
     assert!(
         app.pending_action_confirms.is_empty(),
         "重载后旧值的待确认 action 必须清掉"
+    );
+    assert!(
+        session.last_save_error.is_none(),
+        "成功重载应清掉旧保存错误"
+    );
+    assert!(
+        !session.write_dropped_no_output,
+        "成功重载应清掉无 output 标记"
     );
 }
 
@@ -352,5 +370,9 @@ fn app_process_watcher_event_toml_output_reseeds_state() {
     assert!(
         app.pending_external_changes.is_empty(),
         "clean session 不应有 pending_external_changes"
+    );
+    assert!(
+        session.last_save_error.is_none(),
+        "自动 reseed 后旧保存错误也应清掉"
     );
 }
