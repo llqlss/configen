@@ -281,7 +281,12 @@ impl ConfigApp {
                 }
             }
         }
-        self.pending_schema_reload.extend(deferred);
+        // 同一 session 只保留最新候选:弹窗期间文件又变过一次时,旧候选不能
+        // 排在后面等着被应用,否则用户确认的是新 diff,落下的却是旧 schema.
+        for pending in deferred {
+            self.pending_schema_reload.retain(|p| p.id != pending.id);
+            self.pending_schema_reload.push(pending);
+        }
         if !reloaded.is_empty() {
             notifications::show_toast(self, t(self.lang, "toast.schema_reloaded"), ToastKind::Info);
             // 自动 mtime 重载也可能改 window 字段:对每个被重载的 id 重新评估窗口大小.

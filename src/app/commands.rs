@@ -365,6 +365,7 @@ impl ConfigApp {
             let s = self.sessions.get_mut(id).expect("checked above");
             // 记下已读版本,避免后台 5s 轮询在用户读 diff 时反复覆盖 pending.
             s.schema_mtime = parsed_mtime;
+            self.pending_schema_reload.retain(|p| p.id != id);
             self.pending_schema_reload.push(super::PendingSchemaReload {
                 id: id.to_string(),
                 schema: new_schema,
@@ -375,7 +376,9 @@ impl ConfigApp {
             return Ok(());
         }
         // 立即应用必须把本条放到队首:队列里可能已有别的 session 的待确认项,
-        // `apply_pending_schema_reload` 只会取第一项.
+        // `apply_pending_schema_reload` 只会取第一项.同一 session 的旧 pending
+        // 要先摘掉,否则新旧两份候选会排队,应用第二份时用的是过期内容.
+        self.pending_schema_reload.retain(|p| p.id != id);
         self.pending_schema_reload.insert(
             0,
             super::PendingSchemaReload {

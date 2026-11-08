@@ -81,6 +81,50 @@ fn poll_schema_reload_defers_structural_change_while_dirty() {
 }
 
 #[test]
+fn newer_pending_reload_replaces_older_candidate_for_same_session() {
+    let mut app = configen::app::ConfigApp::new_for_test();
+    let id = configen::app::LEGACY_SCHEMA_ID.to_string();
+    {
+        let s = app.sessions.get_mut(&id).expect("应有默认 session");
+        s.dirty = true;
+    }
+    let first = ConfigSchema {
+        configs: vec![configen::schema::ConfigItem::new(
+            "first",
+            "First",
+            ConfigType::Boolean,
+            serde_json::json!(true),
+        )],
+        ..Default::default()
+    };
+    inject_reload(&mut app, id.clone(), first);
+    app.poll_schema_reload_results();
+    assert_eq!(app.pending_schema_reload.len(), 1);
+
+    let second = ConfigSchema {
+        configs: vec![configen::schema::ConfigItem::new(
+            "second",
+            "Second",
+            ConfigType::Boolean,
+            serde_json::json!(true),
+        )],
+        ..Default::default()
+    };
+    inject_reload(&mut app, id.clone(), second);
+    app.poll_schema_reload_results();
+
+    assert_eq!(
+        app.pending_schema_reload.len(),
+        1,
+        "同一 session 只应保留一份待确认重载"
+    );
+    assert_eq!(
+        app.pending_schema_reload[0].schema.configs[0].key, "second",
+        "应保留最新的候选"
+    );
+}
+
+#[test]
 fn cancel_pending_schema_reload_keeps_state() {
     let mut app = configen::app::ConfigApp::new_for_test();
     let id = configen::app::LEGACY_SCHEMA_ID.to_string();
