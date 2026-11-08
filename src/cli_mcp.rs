@@ -11,6 +11,15 @@ use crate::schema::{ConfigSchema, OutputFormat};
 
 /// 处理一条 JSON-RPC 请求;通知返回 None.
 pub fn handle_request(schema: &ConfigSchema, request: &Value) -> Option<Value> {
+    handle_request_at(schema, None, request)
+}
+
+/// 与 `handle_request` 相同,但允许指定 schema 所在目录,用于解析相对 output 路径.
+pub fn handle_request_at(
+    schema: &ConfigSchema,
+    base_dir: Option<&Path>,
+    request: &Value,
+) -> Option<Value> {
     let id = request.get("id")?.clone();
     let method = request.get("method").and_then(Value::as_str).unwrap_or("");
     let result = match method {
@@ -21,7 +30,11 @@ pub fn handle_request(schema: &ConfigSchema, request: &Value) -> Option<Value> {
         })),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools() })),
-        "tools/call" => call_tool(schema, request.get("params").unwrap_or(&Value::Null)),
+        "tools/call" => call_tool(
+            schema,
+            base_dir,
+            request.get("params").unwrap_or(&Value::Null),
+        ),
         _ => Err((-32601, format!("method not found: {method}"))),
     };
     Some(match result {
@@ -56,7 +69,11 @@ fn tools() -> Value {
     ])
 }
 
-fn call_tool(schema: &ConfigSchema, params: &Value) -> Result<Value, (i32, String)> {
+fn call_tool(
+    schema: &ConfigSchema,
+    base_dir: Option<&Path>,
+    params: &Value,
+) -> Result<Value, (i32, String)> {
     let name = params
         .get("name")
         .and_then(Value::as_str)
@@ -65,7 +82,7 @@ fn call_tool(schema: &ConfigSchema, params: &Value) -> Result<Value, (i32, Strin
     match name {
         "schema_summary" => Ok(tool_result(schema_summary(schema))),
         "get_values" => {
-            let values = read_values(schema).map_err(|e| (-32000, e))?;
+            let values = read_values(schema, base_dir).map_err(|e| (-32000, e))?;
             Ok(tool_result(json!({ "values": values })))
         }
         "validate_values" => {
@@ -120,11 +137,17 @@ fn schema_summary(schema: &ConfigSchema) -> Value {
     })
 }
 
-fn read_values(schema: &ConfigSchema) -> Result<Value, String> {
+fn read_values(schema: &ConfigSchema, base_dir: Option<&Path>) -> Result<Value, String> {
     let Some(output) = schema.output.as_ref() else {
         return Ok(json!({}));
     };
-    let path = crate::schema::expand_tilde(&output.path);
+    let path = if output.path.is_absolute() {
+        output.path.clone()
+    } else if let Some(base) = base_dir {
+        base.join(&output.path)
+    } else {
+        crate::schema::expand_tilde(&output.path)
+    };
     let fmt = match output.format {
         OutputFormat::Json => crate::io::ConfigenFormat::Json,
         OutputFormat::Toml => crate::io::ConfigenFormat::Toml,
@@ -210,7 +233,9 @@ pub fn run_mcp(schema_path: Option<&Path>) -> i32 {
             let _ = stdout.flush();
             continue;
         };
-        if let Some(response) = handle_request(&schema, &request) {
+        if let Some(response) =
+            handle_request_at(&schema, schema_path.and_then(Path::parent), &request)
+        {
             let _ = writeln!(stdout, "{response}");
             let _ = stdout.flush();
         }

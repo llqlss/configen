@@ -53,3 +53,22 @@ fn invalid_recipe_does_not_partially_apply() {
     assert_eq!(s.state.get("b"), Some(&serde_json::json!(2)));
     assert!(!s.state.is_dirty());
 }
+
+#[test]
+fn copy_cycle_is_rejected_even_when_both_fields_have_values() {
+    let mut s = session(
+        r#"{
+            "configs":[
+                {"key":"a","label":"A","type":"integer","default":1},
+                {"key":"b","label":"B","type":"integer","default":2}
+            ],
+            "recipes":{"cycle":{"ops":[
+                {"set":{"a":7}},
+                {"copy":{"from":"a","to":"b"}},
+                {"copy":{"from":"b","to":"a"}}
+            ]}}
+        }"#,
+    );
+    assert!(s.apply_recipe("cycle").is_err());
+    assert_eq!(s.state.get("a"), Some(&serde_json::json!(1)));
+}

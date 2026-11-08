@@ -1185,6 +1185,8 @@ impl SchemaSession {
         let mut values: std::collections::BTreeMap<String, serde_json::Value> =
             std::collections::BTreeMap::new();
         let mut copies: Vec<(String, String)> = Vec::new();
+        let mut copy_edges: std::collections::BTreeMap<String, String> =
+            std::collections::BTreeMap::new();
         for op in &recipe.ops {
             match op {
                 crate::schema::RecipeOp::Set { set } => {
@@ -1230,11 +1232,26 @@ impl SchemaSession {
                         t_fmt(lang, "recipe.error.unknown_field", &[("key", &copy.to)])
                     })?;
                     let _ = (from, to);
+                    if copy.from == copy.to {
+                        return Err(t_fmt(lang, "recipe.error.copy_cycle", &[]));
+                    }
+                    copy_edges.insert(copy.to.clone(), copy.from.clone());
                     copies.push((copy.from.clone(), copy.to.clone()));
                 }
             }
         }
-        // copy 可能链式;逐轮解析,解析不动就是环.
+        // copy 图必须无环(与当前值无关),否则拒绝整组操作.
+        for start in copy_edges.keys() {
+            let mut seen = std::collections::BTreeSet::new();
+            let mut cur = start.as_str();
+            while let Some(next) = copy_edges.get(cur) {
+                if !seen.insert(cur.to_string()) {
+                    return Err(t_fmt(lang, "recipe.error.copy_cycle", &[]));
+                }
+                cur = next;
+            }
+        }
+        // copy 可能链式;逐轮解析.
         let mut unresolved = copies;
         let mut guard = 0usize;
         while !unresolved.is_empty() {
