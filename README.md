@@ -194,7 +194,7 @@ stdout,`--check` 检查父目录存在且可写,`--force` 忽略写前指纹冲�
 save action,失败退出 `3`。退出码 `0` / `1` / `2` / `3`(成功 / 输入错误 / 写盘冲突或 IO / action 失败)。
 
 `doctor` 只读诊断:schema 命中级别、manifest、lint、output 是否存在/父目录/可写/
-能否解析、action 数量、静态可执行性与隐式来源的信任状态、时区、版本。它不执行任何 action;`--json`
+能否解析、action 数量、静态可执行性与隐式来源的信任状态、history 目录/备份数、时区、版本。它不执行任何 action;`--json`
 输出一行机器可读结果。`diff` 按 schema 的 key 并集比较两份 JSON/TOML,`--exit-code`
 时有差异退出 `1`,读不到或解析失败退出 `2`;secret 字段显示 `<redacted>`。
 

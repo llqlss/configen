@@ -18,6 +18,10 @@ struct OutputInfo {
     writable: Option<bool>,
     parse: Option<String>,
     note: Option<String>,
+    history_dir: Option<PathBuf>,
+    history_writable: Option<bool>,
+    history_count: Option<usize>,
+    history_note: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -63,6 +67,31 @@ fn locate_level(path: &Path) -> String {
     "explicit".into()
 }
 
+fn probe_dir_writable(dir: &Path) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let probe = dir.join(format!(
+        ".configen-doctor-{}-{stamp}.tmp",
+        std::process::id()
+    ));
+    match std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 fn check_output(schema: &crate::schema::ConfigSchema, schema_path: Option<&Path>) -> OutputInfo {
     let mut info = OutputInfo::default();
     let Some(out) = schema.output.as_ref() else {
@@ -89,29 +118,16 @@ fn check_output(schema: &crate::schema::ConfigSchema, schema_path: Option<&Path>
         return info;
     }
     if info.parent_exists {
-        // 用一个临时探测文件判断目录可写,不触碰 output 本身.名字带 pid+时间戳,
-        // 避免上一次崩溃留下的探测文件 / 并发 doctor 让 create_new 误报只读.
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let probe = resolved.with_extension(format!(
-            "configen-doctor-{}-{stamp}.tmp",
-            std::process::id()
-        ));
-        match std::fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&probe)
-        {
-            Ok(_) => {
-                let _ = std::fs::remove_file(&probe);
-                info.writable = Some(true);
-            }
-            Err(e) => {
-                info.writable = Some(false);
-                info.note = Some(format!("父目录不可写:{e}"));
-            }
+        // 用一个临时探测文件判断目录可写,不触碰 output 本身.
+        let parent = resolved
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        if probe_dir_writable(parent) {
+            info.writable = Some(true);
+        } else {
+            info.writable = Some(false);
+            info.note = Some("父目录不可写".into());
         }
     } else {
         info.writable = Some(false);
@@ -124,6 +140,26 @@ fn check_output(schema: &crate::schema::ConfigSchema, schema_path: Option<&Path>
         }
     } else {
         info.parse = Some("文件不存在,首次保存会创建".into());
+    }
+    if out.history {
+        let hd = crate::io::history_dir(&resolved);
+        info.history_count = Some(crate::io::list_history(&resolved).len());
+        let writable = if hd.is_dir() {
+            probe_dir_writable(&hd)
+        } else {
+            let parent = resolved
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            if probe_dir_writable(parent) {
+                info.history_note = Some("目录不存在,首次写盘时创建".into());
+                true
+            } else {
+                false
+            }
+        };
+        info.history_writable = Some(writable);
+        info.history_dir = Some(hd);
     }
     info
 }
@@ -168,7 +204,7 @@ fn command_exists(cmd: &str, cwd: Option<&Path>) -> bool {
         .map(|paths| {
             std::env::split_paths(&paths).any(|dir| {
                 let candidate = dir.join(cmd);
-                candidate.is_file()
+                is_executable_file(&candidate)
             })
         })
         .unwrap_or(false)
@@ -316,6 +352,20 @@ fn render_text(
             if let Some(note) = output.note.as_ref() {
                 out.push_str(&format!("output note: {note}\n"));
             }
+            if let Some(dir) = output.history_dir.as_ref() {
+                out.push_str(&format!(
+                    "history: {} ({} backups, writable: {})\n",
+                    dir.display(),
+                    output.history_count.unwrap_or(0),
+                    output
+                        .history_writable
+                        .map(|w| if w { "yes" } else { "no" })
+                        .unwrap_or("n/a")
+                ));
+                if let Some(note) = output.history_note.as_ref() {
+                    out.push_str(&format!("history note: {note}\n"));
+                }
+            }
         }
         None => out.push_str("output: 未配置\n"),
     }
@@ -401,6 +451,12 @@ pub fn run_doctor(schema_arg: Option<&Path>, json: bool) -> i32 {
                 "writable": output.writable,
                 "parse": output.parse,
                 "note": output.note,
+                "history": {
+                    "dir": output.history_dir.as_ref().map(|p| p.display().to_string()),
+                    "writable": output.history_writable,
+                    "count": output.history_count,
+                    "note": output.history_note,
+                },
             },
             "actions": {
                 "trusted": actions.trusted,
@@ -523,6 +579,26 @@ mod tests {
         let mut missing = Vec::new();
         check_action_command(&cmd, Some(Path::new("/definitely/missing")), &mut missing);
         assert_eq!(missing, vec!["./run.sh".to_string()]);
+    }
+
+    #[test]
+    fn doctor_reports_history_dir_and_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let schema: crate::schema::ConfigSchema = serde_json::from_value(serde_json::json!({
+            "output": {"path": "out.json", "format": "json", "history": true},
+            "configs": []
+        }))
+        .unwrap();
+        let info = check_output(&schema, Some(&dir.path().join("schema.json")));
+        assert_eq!(info.history_count, Some(0));
+        assert_eq!(info.history_writable, Some(true));
+        assert!(
+            info.history_dir
+                .as_ref()
+                .unwrap()
+                .ends_with(".configen-history")
+        );
+        assert!(info.history_note.is_some());
     }
 
     #[cfg(unix)]
