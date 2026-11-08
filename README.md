@@ -438,6 +438,8 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
 
 ### 范例
 
+> 第一次打开 `examples/` 建议先读 [`examples/README.md`](examples/README.md):它按“改配置 / 写 schema / 改源码”分了三条阅读路线,并给出一分钟选文件表。
+
 - 通用 schema 示例(主参考):
   - [`examples/schema.example.json`](examples/schema.example.json)
   - [`examples/schema.example.toml`](examples/schema.example.toml) — 字段等价,但 `output.format = "toml"`、path 指 `.toml`,与 JSON 版在 output 形态上故意错开(本文件就是 Phase 2 TOML 输出演示).顶层 `window` 字段演示 9 个扩展字段(width / height / min_width / min_height / resizable / always_on_top / position)

@@ -1,3 +1,18 @@
+# ───────────────────────────── 60 秒导读 ─────────────────────────────
+# 适合：已经会写普通字段，想给字段加按钮的人。
+# 先看：第 1 组「基础 actions」= 一个按钮 + 一条命令；
+#       第 3 组「二次确认」= confirm 怎么写；
+#       第 6 组「shell 对比」= command 到底走不走 shell。
+# 最小按钮（放进 [[groups.items]] 下；顶层字段则用 [[configs.actions]]）：
+#   [[groups.items.actions]]
+#   label = "run"
+#   [[groups.items.actions.commands]]
+#   command = "echo"
+#   args = ["${output_path}"]
+# 记住：click 按钮必须挂在字段上；confirm 默认 false；shell 默认 false。
+# 字段全集：docs/actions.md。真实业务用法：schema.example.toml 的 log_level。
+# ─────────────────────────────────────────────────────────────────────
+
 # =============================================================================
 # Configen Schema 示例 — Action 按钮画廊
 # =============================================================================

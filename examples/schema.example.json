@@ -41,6 +41,7 @@
       "label": "启用日志",
       "type": "boolean",
       "default": true,
+      "description": "全局日志总开关;关闭后只保留错误级诊断.",
       "size": 18.0,
       "color": "blue",
       "emphasis": "strong",
@@ -70,6 +71,7 @@
       "label": "日志级别",
       "type": "string_enum",
       "default": "info",
+      "description": "控制日志详细程度;warn/error 会减少写入量.",
       "size": 16.0,
       "color": "#4A90E2",
       "options": ["debug", "info", "warn", "error"],
@@ -115,6 +117,7 @@
       "label": "最大连接数",
       "type": "integer",
       "default": 100,
+      "description": "同时打开的上限;调大前先确认文件描述符配额.",
       "color": "#228B22",
       "emphasis": "weak",
       "preset": "minimal",
@@ -150,6 +153,7 @@
       "label": "自定义模板",
       "type": "string",
       "default": "",
+      "description": "多行等宽文本;适合放模板 / 脚本片段.",
       "text_width": 640.0,
       "multiline_rows": 8,
       "monospace": true,
@@ -160,6 +164,7 @@
       "label": "[已弃用] 旧版兼容开关",
       "type": "boolean",
       "default": false,
+      "description": "仅为迁移期保留;新配置不要开启.",
       "hidden": true,
       "tooltip": "仅在迁移期使用,新部署可忽略"
     },
@@ -168,6 +173,7 @@
       "label": "维护模式(只读):开启后所有用户操作都将暂停,直至重启进程",
       "type": "boolean",
       "default": false,
+      "description": "演示 disabled:字段可见但不可改,悬停显示 disabled_tooltip.",
       "disabled": true,
       "accent": "#999999",
       "tooltip": "需要重启进程才能切换",
@@ -376,13 +382,15 @@
           "key": "server.host",
           "label": "服务器地址",
           "type": "string",
-          "default": "127.0.0.1"
+          "default": "127.0.0.1",
+          "description": "监听地址;0.0.0.0 表示所有网卡."
         },
         {
           "key": "server.port",
           "label": "服务器端口",
           "type": "integer",
           "default": 8080,
+          "description": "1-65535;修改后需要重启服务.",
           "accent": "#B87400"
         }
       ]
@@ -401,6 +409,7 @@
           "label": "启用 TLS",
           "type": "boolean",
           "default": true,
+          "description": "关闭后证书路径与校验选项仍显示,但不会生效.",
           "emphasis": "strong"
         },
         {
@@ -415,7 +424,8 @@
           "key": "network.tls.verify",
           "label": "校验证书",
           "type": "boolean",
-          "default": true
+          "default": true,
+          "description": "生产环境保持开启;自签证书调试时才关闭."
         }
       ]
     },
@@ -431,13 +441,15 @@
           "key": "experimental_block.timeout_ms",
           "label": "请求超时",
           "type": "integer",
-          "default": 5000
+          "default": 5000,
+          "description": "毫秒;仅当 enable_experimental 为 true 时整组可见."
         },
         {
           "key": "experimental_block.retries",
           "label": "重试次数",
           "type": "integer",
-          "default": 3
+          "default": 3,
+          "description": "失败后的额外尝试次数;0 表示不重试."
         }
       ]
     },

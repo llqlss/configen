@@ -1,3 +1,9 @@
+# ───────────────────────────── 先读这里 ─────────────────────────────
+# 适合：想用一个窗口管理多份 schema 的人。先读 examples/README.md 的“一分钟选文件”表。
+# 本文件与 manifest.example.json 完全等价；不确定字段含义时看下方注释。
+# 最小改法：改 title、删掉不需要的 [[schemas]]、把 path 指向你的 schema。
+# ─────────────────────────────────────────────────────────────────────
+
 # manifest 写成 TOML 的范例.与 manifest.example.json 完全等价
 # (`tests/docs_sync_test.rs` 的 `manifest_examples_are_equivalent_and_point_at_real_files`
 #  会把两份文件都解析成 `Manifest` 再逐个字段比对,顺带确认引用的 schema 都在).

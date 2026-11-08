@@ -1,3 +1,11 @@
+# ───────────────────────────── 60 秒导读 ─────────────────────────────
+# 第一次来：先读 examples/README.md 的一分钟选文件表，再决定要不要读本文件。
+# 本文件按四块组织：1 顶层元数据 → 2 configs → 3 groups → 4 post_save。
+# 每个字段前的注释回答三件事：演示什么、取值怎么填、有没有坑。
+# 最容易被绊倒：顶层标量必须写在所有 [table] 之前；否则会被收进最后一个表。
+# 想抄单个字段：按 `---- 2.x` 标题搜索；想抄一组：看第 3 节。
+# ─────────────────────────────────────────────────────────────────────
+
 # =============================================================================
 # Configen Schema 示例 — TOML 版本(详细注释版)
 # =============================================================================
@@ -243,6 +251,7 @@ key = "enable_logging"
 label = "启用日志"
 type = "boolean"
 default = true
+description = "全局日志总开关;关闭后只保留错误级诊断."
 size = 18.0             # 字号 18pt(比默认 14pt 大,体现 "strong" 的视觉权重)
 color = "blue"          # 命名色;也支持 "#0066CC" 这种 hex
 emphasis = "strong"     # 字号权重系数 1.10(见 src/schema/mod.rs 的 EmphasisKind)
@@ -281,6 +290,7 @@ key = "log_level"
 label = "日志级别"
 type = "string_enum"
 default = "info"
+description = "控制日志详细程度;warn/error 会减少写入量."
 size = 16.0
 color = "#4A90E2"
 options = ["debug", "info", "warn", "error"]  # 候选值
@@ -334,6 +344,7 @@ key = "max_connections"
 label = "最大连接数"
 type = "integer"
 default = 100
+description = "同时打开的上限;调大前先确认文件描述符配额."
 color = "#228B22"
 emphasis = "weak"   # 字号系数 0.92(强调"次要"信息)
 preset = "minimal"  # 无背景 / 无边框,仅文字(适合次要参数)
@@ -381,6 +392,7 @@ key = "custom_template"
 label = "自定义模板"
 type = "string"
 default = ""
+description = "多行等宽文本;适合放模板 / 脚本片段."
 text_width = 640.0
 multiline_rows = 8
 monospace = true               # 模板是代码类内容,等宽字体更好读       # 多行文本框,8 行高
@@ -396,6 +408,7 @@ key = "deprecated_legacy_flag"
 label = "[已弃用] 旧版兼容开关"
 type = "boolean"
 default = false
+description = "仅为迁移期保留;新配置不要开启."
 hidden = true               # 字段完全不渲染
 tooltip = "仅在迁移期使用,新部署可忽略"
 
@@ -409,6 +422,7 @@ key = "maintenance_mode"
 label = "维护模式(只读):开启后所有用户操作都将暂停,直至重启进程"
 type = "boolean"
 default = false
+description = "演示 disabled:字段可见但不可改,悬停显示 disabled_tooltip."
 disabled = true                # 灰显 + 不可改
 accent = "#999999"             # 灰条表示"维护中"
 tooltip = "需要重启进程才能切换"
@@ -749,6 +763,7 @@ key = "server.host"
 label = "服务器地址"
 type = "string"
 default = "127.0.0.1"
+description = "监听地址;0.0.0.0 表示所有网卡."
 
 # server.port:演示 accent(左侧色条)在 group.items 内部依然生效.
 [[groups.items]]
@@ -756,6 +771,7 @@ key = "server.port"
 label = "服务器端口"
 type = "integer"
 default = 8080
+description = "1-65535;修改后需要重启服务."
 accent = "#B87400"        # 左侧色条强调"端口"是高频改动项
 
 # ---- 3.2 tls :TLS 安全选项 --------------------------------------------------
@@ -776,6 +792,7 @@ key = "network.tls.enabled"
 label = "启用 TLS"
 type = "boolean"
 default = true
+description = "关闭后证书路径与校验选项仍显示,但不会生效."
 emphasis = "strong"
 
 # network.tls.cert_path:演示 group 内部 item 也能用 path 控件(默认 path_kind=file).
@@ -793,6 +810,7 @@ key = "network.tls.verify"
 label = "校验证书"
 type = "boolean"
 default = true
+description = "生产环境保持开启;自签证书调试时才关闭."
 
 # ---- 3.3 experimental_block :整组条件隐藏(show_when 控制 group 整体可见)----
 # 演示:group.show_when 让"父开关"控制整组可见性 — header / accent / items
@@ -812,12 +830,14 @@ key = "experimental_block.timeout_ms"
 label = "请求超时"
 type = "integer"
 default = 5000
+description = "毫秒;仅当 enable_experimental 为 true 时整组可见."
 
 [[groups.items]]
 key = "experimental_block.retries"
 label = "重试次数"
 type = "integer"
 default = 3
+description = "失败后的额外尝试次数;0 表示不重试."
 
 # ---- 3.4 enable_experimental :实验性功能总开关(作为 3.3 的父字段)-----------
 # 本字段紧跟 experimental_block group 之后出现,v0.6.0 起 `section_order`

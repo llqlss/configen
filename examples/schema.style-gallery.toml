@@ -1,3 +1,20 @@
+# ───────────────────────────── 60 秒导读 ─────────────────────────────
+# 适合：想按“视觉效果”查字段，而不是按业务字段查的人。
+# 按效果找（组名即索引）：
+#   9 种 preset          → "9 种 preset 横向对比"
+#   accent_position      → "4 种 accent_position"
+#   emphasis             → "3 种 emphasis"
+#   divider_style        → "divider_style 5 种线型"
+#   hover / motion       → "hover 状态(与 motion 联动)"
+#   prefix / suffix      → "prefix / suffix / description 独立样式"
+#   align / width        → "整行对齐 + 占据方式"
+#   容器组合             → "background / border / radius 组合"
+#   spacing_scale        → "spacing_scale = xl 推导"
+#   number_format / widget / bool_widget / 边框 / 提示 / disabled
+#                        → 文件后半对应的同名组
+# 每个 item 只演示一个视觉特性；抄的时候只拿需要的字段，不要把整组搬走。
+# ─────────────────────────────────────────────────────────────────────
+
 # =============================================================================
 # Configen Schema 示例 — 视觉样式 + 顶层 token 画廊
 # =============================================================================
