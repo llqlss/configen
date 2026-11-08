@@ -2502,14 +2502,14 @@ pub fn list_history(output: &Path) -> Vec<HistoryEntry> {
     out
 }
 
-fn prune_history(dir: &Path, limit: usize, name: &str, keep: &Path) {
+fn prune_history(dir: &Path, limit: usize, name: &str, keep: &Path, extra_keep: Option<&Path>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     let mut backups: Vec<PathBuf> = entries
         .filter_map(Result::ok)
         .map(|e| e.path())
-        .filter(|p| is_backup_for(p, name) && p != keep)
+        .filter(|p| is_backup_for(p, name) && p != keep && Some(p.as_path()) != extra_keep)
         .collect();
     backups.sort_by_key(|p| backup_sort_key(p));
     let keep_oldest = limit.saturating_sub(1);
@@ -2523,6 +2523,18 @@ fn prune_history(dir: &Path, limit: usize, name: &str, keep: &Path) {
 ///
 /// 目录/文件权限跟随系统 umask,备份本身用 0600(secret 不应被同机其他用户读到).
 pub fn backup_output(output: &Path, limit: usize) -> Option<PathBuf> {
+    backup_output_keeping(output, limit, None)
+}
+
+/// 与 [`backup_output`] 相同,但多保护一份备份不被本次裁剪删掉.
+///
+/// 恢复流程会先把当前 output 记一笔,再写回选中的备份;如果 `history_limit=1`,
+/// 裁剪会把用户刚选中的那份当成旧备份删掉.恢复时用这个入口把选中项保护起来.
+fn backup_output_keeping(
+    output: &Path,
+    limit: usize,
+    extra_keep: Option<&Path>,
+) -> Option<PathBuf> {
     if !output.is_file() {
         return None;
     }
@@ -2552,7 +2564,7 @@ pub fn backup_output(output: &Path, limit: usize) -> Option<PathBuf> {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o600));
     }
-    prune_history(&dir, limit.clamp(1, 1000), &name, &dest);
+    prune_history(&dir, limit.clamp(1, 1000), &name, &dest, extra_keep);
     Some(dest)
 }
 
@@ -2578,7 +2590,7 @@ pub fn restore_output_from_backup_with_limit(
 ) -> std::io::Result<()> {
     let body = std::fs::read(backup)?;
     if output.is_file() {
-        let _ = backup_output(output, history_limit);
+        let _ = backup_output_keeping(output, history_limit, Some(backup));
     }
     let tmp = unique_tmp_path(output);
     write_atomic_with_tmp(output, &body, &tmp, None)

@@ -123,6 +123,31 @@ fn history_is_opt_in_and_limit_prunes_old_backups() {
 }
 
 #[test]
+fn restoring_with_limit_one_keeps_the_selected_backup() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("settings.json");
+    let mut schema = schema_with_history(&path);
+    if let Some(output) = schema.output.as_mut() {
+        output.history_limit = 1;
+    }
+    let mut state = AppState::from_schema(&schema);
+    write_output(&path, &schema, &state, true, OutputFormat::Json).expect("first write");
+    state.set("value", json!(2));
+    write_output(&path, &schema, &state, true, OutputFormat::Json).expect("second write");
+    let selected = list_history(&path)
+        .first()
+        .expect("one backup")
+        .backup
+        .clone();
+
+    restore_output_from_backup(&path, &selected).expect("restore");
+    assert!(
+        selected.is_file(),
+        "restore must not prune the backup it is restoring"
+    );
+}
+
+#[test]
 fn history_is_scoped_by_output_file_name() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path_a = dir.path().join("out-a.json");
