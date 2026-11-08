@@ -374,13 +374,18 @@ impl ConfigApp {
             });
             return Ok(());
         }
-        self.pending_schema_reload.push(super::PendingSchemaReload {
-            id: id.to_string(),
-            schema: new_schema,
-            lint,
-            parsed_mtime,
-            diff,
-        });
+        // 立即应用必须把本条放到队首:队列里可能已有别的 session 的待确认项,
+        // `apply_pending_schema_reload` 只会取第一项.
+        self.pending_schema_reload.insert(
+            0,
+            super::PendingSchemaReload {
+                id: id.to_string(),
+                schema: new_schema,
+                lint,
+                parsed_mtime,
+                diff,
+            },
+        );
         self.apply_pending_schema_reload(false);
         Ok(())
     }
