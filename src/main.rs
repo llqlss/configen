@@ -100,8 +100,8 @@ fn main() -> eframe::Result<()> {
             json,
             &defaults,
         )),
-        Ok(CliCommand::MetaSchema { write }) => {
-            std::process::exit(configen::cli_meta::run_meta_schema(write.as_deref()))
+        Ok(CliCommand::MetaSchema { write, force }) => {
+            std::process::exit(configen::cli_meta::run_meta_schema(write.as_deref(), force))
         }
         Ok(CliCommand::Doctor {
             schema,

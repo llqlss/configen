@@ -119,6 +119,8 @@ pub enum CliCommand {
     MetaSchema {
         /// 写到文件;不传则输出到 stdout
         write: Option<PathBuf>,
+        /// 覆盖已存在的、内容不同的文件
+        force: bool,
     },
     /// 诊断 schema / manifest / output / action.
     Doctor {
@@ -402,6 +404,9 @@ struct MetaSchemaArgs {
     /// 写到文件;不传则输出到 stdout
     #[arg(short, long)]
     write: Option<PathBuf>,
+    /// 覆盖已存在的、内容不同的文件
+    #[arg(long)]
+    force: bool,
 }
 
 #[derive(Args, Debug)]
@@ -664,7 +669,10 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
             json: a.json,
             defaults: a.defaults,
         },
-        Some(Cmd::MetaSchema(a)) => CliCommand::MetaSchema { write: a.write },
+        Some(Cmd::MetaSchema(a)) => CliCommand::MetaSchema {
+            write: a.write,
+            force: a.force,
+        },
         Some(Cmd::Doctor(a)) => CliCommand::Doctor {
             schema: a.schema,
             json: a.json,
