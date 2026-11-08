@@ -24,7 +24,7 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | `src/cli_diff.rs` | `configen diff`:把两份 JSON/TOML 递归拍平成点号路径,按 schema key 并集比较;secret 值显示 `<redacted>`;`--exit-code` 供 CI 使用 |
 | `src/cli_mcp.rs` | 只读 MCP stdio server:JSON-RPC `initialize` / `tools/list` / `tools/call`;三个工具只读,secret 值打码,不执行 action |
 | `src/cli_merge.rs` | `configen merge`:按 schema key 并集逐字段选择 mine/theirs,数组按整体处理,未知 key 丢弃;输出 JSON |
-| `src/cli_history.rs` | `configen history`:列出/恢复 `.configen-history/` 备份;恢复走原子写,不额外产生备份 |
+| `src/cli_history.rs` | `configen history`:列出/恢复 `.configen-history/` 备份;恢复前先备份当前 output(可回滚),再原子写回,并保护被选中的备份不被 limit 裁剪
 | `src/cli_doctor.rs` | `configen doctor`:只读诊断 schema 来源、manifest、lint、output 可写/可解析、action 静态可执行性、时区与版本;不执行 action |
 | `src/cli_init.rs` | `configen init`:从现有 JSON/TOML 配置反推 schema,标量按类型映射、字符串数组 → `string_list`、对象递归拍平,对象数组/null 跳过并报告 |
 | `src/cli_meta.rs` | `configen meta-schema`:输出或落盘 schema 文件的 JSON Schema 2020-12 元规范 |
