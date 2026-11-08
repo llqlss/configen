@@ -172,6 +172,9 @@ fn value_findings(
         if range_violation(item, value) {
             warnings.insert(format!("OutOfRange:{}", item.key));
         }
+        if step_violation(item, value) {
+            warnings.insert(format!("StepMismatch:{}", item.key));
+        }
         if pattern_violation(item, value) {
             warnings.insert(format!("PatternMismatch:{}", item.key));
         }
@@ -186,6 +189,15 @@ fn range_violation(item: &crate::schema::ConfigItem, value: &Value) -> bool {
     let below = item.min.is_some_and(|min| n < min);
     let above = item.max.is_some_and(|max| n > max);
     below || above
+}
+
+fn step_violation(item: &crate::schema::ConfigItem, value: &Value) -> bool {
+    let (Some(step), Some(n)) = (item.step.filter(|v| *v > 0.0), value.as_f64()) else {
+        return false;
+    };
+    let base = item.min.unwrap_or(0.0);
+    let rem = (n - base) / step;
+    (rem - rem.round()).abs() > 1e-6
 }
 
 fn pattern_violation(item: &crate::schema::ConfigItem, value: &Value) -> bool {
