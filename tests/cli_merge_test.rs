@@ -50,3 +50,11 @@ fn prefer_mine_and_theirs_apply_per_field() {
         serde_json::from_str(&std::fs::read_to_string(&out_theirs).unwrap()).unwrap();
     assert_eq!(theirs["a"], 9);
 }
+
+#[test]
+fn both_stdin_inputs_are_rejected() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let schema = dir.path().join("schema.json");
+    std::fs::write(&schema, r#"{"configs":[]}"#).unwrap();
+    assert_eq!(run_merge(&schema, "-", "-", true, None), 2);
+}

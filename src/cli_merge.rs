@@ -22,6 +22,11 @@ pub fn run_merge(
             return 2;
         }
     };
+    if left == "-" && right == "-" {
+        eprintln!("merge: left 和 right 不能同时读 stdin");
+        return 2;
+    }
+
     let left_map = match crate::cli_diff::load_flat(left, None) {
         Ok(m) => m,
         Err(e) => {
