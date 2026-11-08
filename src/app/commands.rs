@@ -496,11 +496,15 @@ impl ConfigApp {
             None => Err(t(lang, "toast.no_active_session").to_string()),
         };
         match result {
-            Ok(()) => notifications::show_toast(
-                self,
-                t(lang, "toast.output_reloaded"),
-                ToastKind::Success,
-            ),
+            Ok(()) => {
+                // 这次读取已经接受了磁盘上的内容,旧的外部变更提示不能再挂起.
+                self.pending_external_changes.remove(&id);
+                notifications::show_toast(
+                    self,
+                    t(lang, "toast.output_reloaded"),
+                    ToastKind::Success,
+                );
+            }
             Err(e) => {
                 let msg = t_fmt(lang, "toast.output_reload_failed", &[("err", &e)]);
                 notifications::show_toast_error(self, msg)

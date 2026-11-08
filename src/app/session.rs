@@ -878,6 +878,14 @@ impl SchemaSession {
             .output_path
             .clone()
             .ok_or_else(|| "no output path".to_string())?;
+        // 启动检查挡过目录/FIFO,但用户可能在这之后把文件换掉.
+        // read_to_string 读 FIFO 会无限阻塞 UI,所以重试前再查一次类型.
+        if path.exists() && !path.is_file() {
+            return Err(format!(
+                "读取 {} 失败:output 路径不是普通文件",
+                path.display()
+            ));
+        }
         let overrides = crate::io::read_output(&path, &self.schema, self.schema.output_format())
             .map_err(|e| e.to_string())?;
         if !self.apply_external_overrides(&overrides) {
@@ -1518,6 +1526,33 @@ mod tests {
             .expect("文件已修好,重试应成功");
         assert_eq!(session.state.get("name"), Some(&serde_json::json!("fixed")));
         assert!(session.startup_read_error.is_none());
+    }
+
+    /// 重试前必须再挡一次目录/FIFO;否则 read_to_string 读 FIFO 会卡死 UI.
+    #[test]
+    fn retry_startup_output_read_refuses_non_regular_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let schema_path = dir.path().join("schema.json");
+        let schema_text = serde_json::json!({
+            "configs": [{"key": "name", "label": "Name", "type": "string", "default": "default"}],
+            "output": {"path": "out.json", "format": "json", "save_mode": "auto"}
+        })
+        .to_string();
+        std::fs::write(&schema_path, &schema_text).unwrap();
+        let out = dir.path().join("out.json");
+        std::fs::create_dir(&out).unwrap();
+        let schema = crate::schema::parse_schema(&schema_text);
+        let state = AppState::from_schema(&schema);
+        let mut session = SchemaSession::new_with_state(
+            schema,
+            SchemaSource::File(schema_path),
+            Some(out),
+            state,
+        );
+        session.startup_read_error = Some("解析失败".into());
+        let err = session.retry_startup_output_read().unwrap_err();
+        assert!(err.contains("不是普通文件"), "{err}");
+        assert!(session.startup_read_error.is_some());
     }
 
     #[test]
