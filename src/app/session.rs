@@ -1464,6 +1464,18 @@ mod tests {
     }
 
     #[test]
+    fn external_reload_clears_startup_read_error() {
+        let schema_text =
+            r#"{"configs":[{"key":"name","label":"Name","type":"string","default":"x"}]}"#;
+        let schema = crate::schema::parse_schema(schema_text);
+        let state = AppState::from_schema(&schema);
+        let mut session = SchemaSession::new_with_state(schema, SchemaSource::Builtin, None, state);
+        session.startup_read_error = Some("解析失败".into());
+        assert!(session.apply_external_overrides(&std::collections::HashMap::new()));
+        assert!(session.startup_read_error.is_none());
+    }
+
+    #[test]
     fn startup_read_error_reports_directory_output() {
         let dir = tempfile::tempdir().unwrap();
         let schema_path = dir.path().join("schema.json");
