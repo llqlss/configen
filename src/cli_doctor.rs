@@ -99,13 +99,14 @@ fn check_output(schema: &crate::schema::ConfigSchema, schema_path: Option<&Path>
         info.note = Some("schema 没有 output 段".into());
         return info;
     };
-    let resolved = if out.path.is_absolute() {
-        out.path.clone()
+    let expanded = crate::schema::expand_tilde(&out.path);
+    let resolved = if expanded.is_absolute() {
+        expanded
     } else {
         schema_path
             .and_then(|p| p.parent())
             .unwrap_or_else(|| Path::new("."))
-            .join(&out.path)
+            .join(expanded)
     };
     info.path = Some(resolved.clone());
     info.format = match out.format {
