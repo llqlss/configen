@@ -414,3 +414,37 @@ fn write_aborts_when_history_backup_fails() {
         "写盘被取消,原文件不能被改动"
     );
 }
+
+/// TOML 写盘也要在备份失败时停下,不能只有 JSON 路径有保护.
+#[test]
+fn toml_write_aborts_when_history_backup_fails() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("settings.toml");
+    let mut schema = schema_with_history(&path);
+    if let Some(output) = schema.output.as_mut() {
+        output.history = false;
+        output.format = OutputFormat::Toml;
+    }
+    let state = AppState::from_schema(&schema);
+    write_output(&path, &schema, &state, true, OutputFormat::Toml).expect("initial write");
+    let before = std::fs::read_to_string(&path).expect("before content");
+
+    std::fs::write(dir.path().join(".configen-history"), b"not a dir").unwrap();
+    if let Some(output) = schema.output.as_mut() {
+        output.history = true;
+    }
+    let mut changed = state.clone();
+    changed.set("value", json!(2));
+
+    let err = write_output(&path, &schema, &changed, true, OutputFormat::Toml)
+        .expect_err("TOML 备份失败时也应取消写盘");
+    assert!(
+        matches!(err, OutputWriteError::HistoryBackup { .. }),
+        "错误类型应为 HistoryBackup,实际 {err:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("after content"),
+        before,
+        "写盘被取消,原 TOML 文件不能被改动"
+    );
+}

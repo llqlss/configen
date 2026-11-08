@@ -173,7 +173,7 @@ session、同一时刻只有一条;若各 schema 各自声明语言,切换 tab �
 | `save_mode` | string | `auto` | `auto` 实时保存;`manual` 由 Apply 触发;`on_blur` 文本输入框失焦时保存 |
 | `auto_save_interval_ms` | integer | `150` | auto 模式的最小写盘间隔,范围 `1..=60000` |
 | `reload_policy` | string | `none` | 反向 watch 外部对 output 文件的修改:`none` 完全不监听(opt-in);`on_change` 启用 FS 事件监听;未知字符串一律视作 `none` |
-| `history` | boolean | `false` | 每次写盘前把旧 output 备份到同目录 `.configen-history/`(opt-in;secret 会多留副本;新建目录为 `0700`,权限过宽时 `configen doctor` 会警告) |
+| `history` | boolean | `false` | 每次写盘前把旧 output 备份到同目录 `.configen-history/`(opt-in;secret 会多留副本;新建目录为 `0700`,权限过宽时 `configen doctor` 会警告;备份失败会取消本次写盘,避免无备份覆盖) |
 | `history_limit` | integer | `20` | 保留备份份数,范围 `1..=1000`;超出回退 `20` |
 
 `path` 为空时整段 output 配置无效.`auto_save_interval_ms` 为 `0`/缺失或超过上限时使用 `150`.
