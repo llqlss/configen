@@ -114,7 +114,7 @@ impl std::fmt::Display for OutputFormat {
 /// 输出路径 + 保存行为
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct OutputConfig {
-    /// 默认输出文件路径(绝对路径或相对 CWD 的相对路径)
+    /// 默认输出文件路径(绝对路径或相对 schema 所在目录的路径)
     pub path: PathBuf,
     /// 写入前是否创建父目录(默认 true)
     #[serde(default = "default_true")]

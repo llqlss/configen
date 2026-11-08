@@ -294,14 +294,35 @@ pub fn run_keys_with_opts(
 /// `configen dump <schema>`:把合并后的完整配置写到 stdout.
 ///
 /// 退出码:0 成功 / 1 渲染失败 / 2 读不到或 schema 非法.
+/// `dump` 读 output 文件时,相对路径也按 schema 所在目录解析.
+///
+/// 和 `set`/`check`/`doctor`/`history` 保持一致;否则从别的 cwd 调 `configen dump
+/// sub/schema.json` 会去 cwd 找 `out.json`,静默输出默认值.
+fn resolve_schema_output_path(schema: &mut crate::schema::ConfigSchema, schema_path: &Path) {
+    let Some(cfg) = schema.output.as_mut() else {
+        return;
+    };
+    let path = crate::schema::expand_tilde(&cfg.path);
+    let path = if path.is_absolute() {
+        path
+    } else {
+        schema_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(path)
+    };
+    cfg.path = path;
+}
+
 pub fn run_dump(path: &Path, format: Option<crate::schema::OutputFormat>, defaults: bool) -> i32 {
-    let schema = match load_schema(path) {
+    let mut schema = match load_schema(path) {
         Ok(schema) => schema,
         Err(e) => {
             crate::cli::write_stderr(&format!("{e}\n"));
             return 2;
         }
     };
+    resolve_schema_output_path(&mut schema, path);
     match render_dump(&schema, format, defaults) {
         Ok((body, warning)) => {
             if let Some(w) = warning {
@@ -716,4 +737,27 @@ fn check_payload(
         "problems": problems,
         "error": error,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dump_resolves_relative_output_against_schema_dir() {
+        let mut schema = crate::schema::ConfigSchema::default();
+        schema.output = Some(crate::schema::OutputConfig {
+            path: std::path::PathBuf::from("out.json"),
+            create_parents: true,
+            save_mode: Default::default(),
+            auto_save_interval_ms: None,
+            reload_policy: Default::default(),
+            format: Default::default(),
+            history: false,
+            history_limit: 20,
+        });
+        resolve_schema_output_path(&mut schema, std::path::Path::new("/tmp/pack/schema.json"));
+        let out = &schema.output.as_ref().unwrap().path;
+        assert_eq!(out, std::path::Path::new("/tmp/pack/out.json"));
+    }
 }
