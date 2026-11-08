@@ -613,7 +613,8 @@ fn walk_value(
 /// 人类可读的中文行:`{"path":…,"ok":…,"problems":[…],"error":null}`.
 /// 检查本身跑不起来时 `ok=false`、`error` 带原因、`problems` 为空,退出码仍是 2.
 pub fn run_check(path: &Path, json: bool, file: Option<&Path>, strict: bool) -> i32 {
-    let schema = match load_schema(path) {
+    let schema_path = crate::schema::expand_tilde(path);
+    let schema = match load_schema(&schema_path) {
         Ok(schema) => schema,
         Err(e) => {
             if json {
@@ -637,10 +638,18 @@ pub fn run_check(path: &Path, json: bool, file: Option<&Path>, strict: bool) -> 
             };
             Some((f, format))
         }
-        None => schema
-            .output
-            .as_ref()
-            .map(|cfg| (crate::schema::expand_tilde(&cfg.path), cfg.format)),
+        None => schema.output.as_ref().map(|cfg| {
+            let p = crate::schema::expand_tilde(&cfg.path);
+            let p = if p.is_absolute() {
+                p
+            } else {
+                schema_path
+                    .parent()
+                    .unwrap_or_else(|| Path::new("."))
+                    .join(p)
+            };
+            (p, cfg.format)
+        }),
     };
     let target_path = target.as_ref().map(|(p, _)| p.as_path());
     let result = match &target {
