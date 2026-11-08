@@ -918,3 +918,41 @@ fn history_restores_relative_output_next_to_schema() {
     let restored = std::fs::read_to_string(schema_dir.join("out.json")).unwrap();
     assert!(restored.contains("\"old\""), "{restored}");
 }
+
+/// `test --list --json` 应输出 JSON 数组,而不是纯文本行;脚本需要稳定的机器格式.
+#[test]
+fn test_list_json_emits_an_array() {
+    let dir = tempdir().unwrap();
+    let schema = dir.path().join("schema.json");
+    std::fs::write(
+        &schema,
+        r#"{"configs":[{"key":"name","label":"Name","type":"string","default":"x"}]}"#,
+    )
+    .unwrap();
+    let cases = dir.path().join("cases.toml");
+    std::fs::write(
+        &cases,
+        r#"version = 1
+[[case]]
+name = "one"
+[[case]]
+name = "two"
+"#,
+    )
+    .unwrap();
+
+    let out = configen()
+        .args([
+            "test",
+            schema.to_str().unwrap(),
+            "--cases",
+            cases.to_str().unwrap(),
+            "--list",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", out);
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value, serde_json::json!(["one", "two"]));
+}

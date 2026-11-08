@@ -43,8 +43,13 @@ pub fn run_test(
         .filter(|c| filter.is_none_or(|f| c.name.contains(f)))
         .collect();
     if list {
-        for case in selected {
-            crate::cli::write_stdout(&format!("{}\n", case.name));
+        if json_out {
+            let names: Vec<&str> = selected.iter().map(|c| c.name.as_str()).collect();
+            crate::cli::write_stdout(&format!("{}\n", serde_json::json!(names)));
+        } else {
+            for case in selected {
+                crate::cli::write_stdout(&format!("{}\n", case.name));
+            }
         }
         return 0;
     }
