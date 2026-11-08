@@ -1862,6 +1862,9 @@ fn merge_schemas(mut base: ConfigSchema, child: &ConfigSchema) -> ConfigSchema {
     for (name, profile) in &child.profiles {
         base.profiles.insert(name.clone(), profile.clone());
     }
+    for (name, recipe) in &child.recipes {
+        base.recipes.insert(name.clone(), recipe.clone());
+    }
     for item in &child.configs {
         if let Some(pos) = base.configs.iter().position(|b| b.key == item.key) {
             base.configs[pos] = item.clone();

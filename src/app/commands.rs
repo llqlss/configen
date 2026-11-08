@@ -415,6 +415,31 @@ impl ConfigApp {
         }
     }
 
+    /// 对当前 session 应用命名 recipe.
+    pub fn apply_recipe(&mut self, name: &str) {
+        let lang = self.lang;
+        let Some(id) = self.active_or_legacy_id() else {
+            notifications::show_toast_error(self, t(lang, "toast.no_active_session"));
+            return;
+        };
+        let result = self.sessions.get_mut(&id).map(|s| s.apply_recipe(name));
+        match result {
+            Some(Ok(n)) => {
+                let msg = t_fmt(
+                    lang,
+                    "toast.recipe_applied",
+                    &[("name", name), ("n", &n.to_string())],
+                );
+                notifications::show_toast(self, msg, ToastKind::Info);
+            }
+            Some(Err(e)) => {
+                let msg = t_fmt(lang, "toast.recipe_failed", &[("err", &e)]);
+                notifications::show_toast_error(self, msg);
+            }
+            None => notifications::show_toast_error(self, t(lang, "toast.no_active_session")),
+        }
+    }
+
     pub fn reload_active_schema(&mut self) {
         let lang = self.lang;
         let r = match self.active_or_legacy_id() {

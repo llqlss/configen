@@ -1,3 +1,11 @@
+"menu.view.recipes" = "Recipes"
+"toast.recipe_applied" = "已应用 recipe {name}:改了 {n} 个字段"
+"toast.recipe_failed" = "recipe 应用失败:{err}"
+"recipe.error.unknown" = "recipe 不存在:{name}"
+"recipe.error.unknown_field" = "recipe 引用了未知字段:{key}"
+"recipe.error.type_mismatch" = "recipe 字段 {key} 的值类型不匹配"
+"recipe.error.not_bool" = "recipe toggle 只能用于布尔字段:{key}"
+"recipe.error.copy_cycle" = "recipe 的 copy 存在循环或缺少来源"
 "profile.error.unknown" = "profile 不存在:{name}"
 "profile.error.type_mismatch" = "profile 字段 {key} 的值类型不匹配"
 # Configen 界面文案 —— 中文.

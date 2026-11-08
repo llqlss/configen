@@ -945,6 +945,37 @@ pub enum SectionKind {
 /// [`ConfigSchema::section_order`] 的便捷别名.
 pub type SectionOrder = Vec<SectionKind>;
 
+/// 一条 recipe 操作。多个操作在同一事务中校验,任一失败则整体不应用。
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum RecipeOp {
+    /// 批量设置字段.
+    Set {
+        set: std::collections::BTreeMap<String, serde_json::Value>,
+    },
+    /// 把字段重置为 schema 默认值.
+    Reset { reset: Vec<String> },
+    /// 翻转布尔字段.
+    Toggle { toggle: Vec<String> },
+    /// 从一个字段复制值到另一个字段.
+    Copy { copy: RecipeCopy },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct RecipeCopy {
+    pub from: String,
+    pub to: String,
+}
+
+/// 一组可复用的多字段操作.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Recipe {
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub ops: Vec<RecipeOp>,
+}
+
 /// 一组命名预设值。切换 profile 只覆盖它声明的 key，其余字段保持当前值。
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Profile {
@@ -1033,6 +1064,9 @@ pub struct ConfigSchema {
     /// 缺省空表；不参与 output 写盘，只在用户显式切换时应用。
     #[serde(default)]
     pub profiles: std::collections::BTreeMap<String, Profile>,
+    /// 命名 recipe:一组 set / reset / toggle / copy 操作.
+    #[serde(default)]
+    pub recipes: std::collections::BTreeMap<String, Recipe>,
     /// 可选的基础 schema 路径;子 schema 的字段 / configs / groups / profiles
     /// 按 key 覆盖基础 schema.相对路径按当前 schema 文件目录解析.
     #[serde(default)]
@@ -1216,6 +1250,7 @@ pub fn default_schema() -> ConfigSchema {
             font: None,
             ui: None,
             profiles: Default::default(),
+            recipes: Default::default(),
             extends: None,
             configs: vec![
             ConfigItem::new(
@@ -3592,6 +3627,7 @@ mod resolved_view_tests {
             theme: None,
             ui: None,
             profiles: Default::default(),
+            recipes: Default::default(),
             extends: None,
             post_save: None,
             repaint_interval_ms: None,
@@ -3626,6 +3662,7 @@ mod spacing_scale_tests {
             font: None,
             ui: None,
             profiles: Default::default(),
+            recipes: Default::default(),
             extends: None,
             post_save: None,
             repaint_interval_ms: None,
@@ -3736,6 +3773,7 @@ mod motion_tests {
             font: None,
             ui: None,
             profiles: Default::default(),
+            recipes: Default::default(),
             extends: None,
             post_save: None,
             repaint_interval_ms: None,

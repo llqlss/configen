@@ -72,6 +72,17 @@ fn top_property(key: &str) -> Value {
             "type": "array",
             "items": { "$ref": "#/$defs/item" }
         }),
+        "recipes" => json!({
+            "type": "object",
+            "additionalProperties": {
+                "type": "object",
+                "properties": {
+                    "label": { "type": "string" },
+                    "ops": { "type": "array", "items": { "type": "object" } }
+                },
+                "required": ["ops"]
+            }
+        }),
         "extends" => json!({
             "type": "string",
             "description": "Base schema path; relative paths resolve from the current schema directory"

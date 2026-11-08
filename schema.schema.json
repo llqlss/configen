@@ -17,7 +17,7 @@
     },
     "extends": {
       "type": "string",
-      "description": "基础 schema 路径；相对路径按当前 schema 目录解析"
+      "description": "Base schema path; relative paths resolve from the current schema directory"
     },
     "font": {
       "type": "object"
@@ -87,6 +87,26 @@
           "values"
         ],
         "additionalProperties": false
+      }
+    },
+    "recipes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "ops": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "ops"
+        ]
       }
     },
     "repaint_interval_ms": {

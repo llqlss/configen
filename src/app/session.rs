@@ -1170,6 +1170,108 @@ impl SchemaSession {
         Ok(profile.values.len())
     }
 
+    /// 应用一个命名 recipe:先整体校验,再逐项写入;任一失败不写入任何值.
+    pub fn apply_recipe(&mut self, name: &str) -> Result<usize, String> {
+        let lang = crate::i18n::Lang::default();
+        let recipe = self
+            .schema
+            .recipes
+            .get(name)
+            .ok_or_else(|| t_fmt(lang, "recipe.error.unknown", &[("name", name)]))?
+            .clone();
+        let items: Vec<crate::schema::ConfigItem> =
+            self.schema.all_items().into_iter().cloned().collect();
+        let find = |key: &str| items.iter().find(|i| i.key == key);
+        let mut values: std::collections::BTreeMap<String, serde_json::Value> =
+            std::collections::BTreeMap::new();
+        let mut copies: Vec<(String, String)> = Vec::new();
+        for op in &recipe.ops {
+            match op {
+                crate::schema::RecipeOp::Set { set } => {
+                    for (key, value) in set {
+                        let item = find(key).ok_or_else(|| {
+                            t_fmt(lang, "recipe.error.unknown_field", &[("key", key)])
+                        })?;
+                        if !crate::schema::validate::value_matches_item_type(value, item) {
+                            return Err(t_fmt(lang, "recipe.error.type_mismatch", &[("key", key)]));
+                        }
+                        values.insert(key.clone(), value.clone());
+                    }
+                }
+                crate::schema::RecipeOp::Reset { reset } => {
+                    for key in reset {
+                        let item = find(key).ok_or_else(|| {
+                            t_fmt(lang, "recipe.error.unknown_field", &[("key", key)])
+                        })?;
+                        values.insert(key.clone(), item.effective_default_value());
+                    }
+                }
+                crate::schema::RecipeOp::Toggle { toggle } => {
+                    for key in toggle {
+                        let item = find(key).ok_or_else(|| {
+                            t_fmt(lang, "recipe.error.unknown_field", &[("key", key)])
+                        })?;
+                        if item.r#type != crate::schema::ConfigType::Boolean {
+                            return Err(t_fmt(lang, "recipe.error.not_bool", &[("key", key)]));
+                        }
+                        let current = values
+                            .get(key)
+                            .or_else(|| self.state.get(key))
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
+                        values.insert(key.clone(), serde_json::json!(!current));
+                    }
+                }
+                crate::schema::RecipeOp::Copy { copy } => {
+                    let from = find(&copy.from).ok_or_else(|| {
+                        t_fmt(lang, "recipe.error.unknown_field", &[("key", &copy.from)])
+                    })?;
+                    let to = find(&copy.to).ok_or_else(|| {
+                        t_fmt(lang, "recipe.error.unknown_field", &[("key", &copy.to)])
+                    })?;
+                    let _ = (from, to);
+                    copies.push((copy.from.clone(), copy.to.clone()));
+                }
+            }
+        }
+        // copy 可能链式;逐轮解析,解析不动就是环.
+        let mut unresolved = copies;
+        let mut guard = 0usize;
+        while !unresolved.is_empty() {
+            guard += 1;
+            if guard > 32 {
+                return Err(t_fmt(lang, "recipe.error.copy_cycle", &[]));
+            }
+            let mut progressed = false;
+            let mut next = Vec::new();
+            for (from, to) in unresolved {
+                let Some(source) = values.get(&from).or_else(|| self.state.get(&from)) else {
+                    next.push((from, to));
+                    continue;
+                };
+                let item = find(&to)
+                    .ok_or_else(|| t_fmt(lang, "recipe.error.unknown_field", &[("key", &to)]))?;
+                if !crate::schema::validate::value_matches_item_type(source, item) {
+                    return Err(t_fmt(lang, "recipe.error.type_mismatch", &[("key", &to)]));
+                }
+                values.insert(to, source.clone());
+                progressed = true;
+            }
+            if !progressed {
+                return Err(t_fmt(lang, "recipe.error.copy_cycle", &[]));
+            }
+            unresolved = next;
+        }
+        for (key, value) in &values {
+            self.state
+                .set_with_undo(&mut self.undo_stack, key.clone(), value.clone());
+        }
+        if !values.is_empty() {
+            self.mark_dirty();
+        }
+        Ok(values.len())
+    }
+
     /// 兼容壳:保留 `ConfigApp::run_action` 一直在用的签名。
     pub fn run_action(
         &mut self,

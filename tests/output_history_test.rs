@@ -18,6 +18,7 @@ fn schema_with_history(path: &std::path::Path) -> ConfigSchema {
         spacing_scale: None,
         motion: None,
         profiles: Default::default(),
+        recipes: Default::default(),
         extends: None,
         configs: vec![ConfigItem::new(
             "value",
