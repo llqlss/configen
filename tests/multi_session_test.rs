@@ -663,6 +663,17 @@ fn action_confirm_is_resolved_against_the_active_session_only() {
     app.poll_action_confirms(&ctx);
     assert_eq!(app.pending_action_confirms.len(), 1);
     assert_eq!(app.pending_action_confirms[0].action_label, "apply");
+    assert_eq!(
+        app.pending_action_confirms[0].session_id, "a",
+        "确认项必须记住点击时所在的 session"
+    );
+
+    // 关 tab 后,属于它的确认项不能继续挂着,否则会对重新打开的同 id 执行旧决策.
+    app.close_tab("a");
+    assert!(
+        app.pending_action_confirms.is_empty(),
+        "close_tab 应清理该 session 的 action 确认项"
+    );
 }
 
 // -----------------------------------------------------------------------------

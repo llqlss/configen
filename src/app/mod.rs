@@ -214,6 +214,9 @@ pub struct SchemaSession {
 /// 然后由 modal 层渲染.
 #[derive(Debug, Clone)]
 pub struct PendingActionConfirm {
+    /// 点按钮时所在的 session.确认框可能开着时用户切 tab/关 tab,
+    /// 执行必须回到原 session,否则会拿 active 的同名 key/action 误执行.
+    pub session_id: String,
     pub item_key: String,
     pub action_idx: usize,
     /// 在弹窗里展示的提示文本(用户写入的 confirm_message 或默认).

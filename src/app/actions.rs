@@ -22,11 +22,16 @@ fn take_pending<T: Clone + Send + Sync + 'static>(ctx: &egui::Context, key: &str
 
 impl ConfigApp {
     pub fn run_action(&mut self, item_key: &str, action_idx: usize) {
+        if let Some(id) = self.active_or_legacy_id() {
+            self.run_action_for(&id, item_key, action_idx);
+        }
+    }
+
+    /// 在指定 session 上执行 action.确认框可能跨 tab 存活,执行时必须回到点击时
+    /// 那个 session,不能重新取 active —— 两个 schema 可以有同名 key/action.
+    pub fn run_action_for(&mut self, id: &str, item_key: &str, action_idx: usize) {
         let lang = self.lang;
-        // 第一阶段:跑 action,顺手取出 pending toast.不能同时持有 s mut borrow
-        // 和 self mut borrow,所以先收 result + pending toast,再写 self.toast.
-        let outcome: (Result<(), String>, Option<Toast>) = match self.active_or_legacy_session_mut()
-        {
+        let outcome: (Result<(), String>, Option<Toast>) = match self.sessions.get_mut(id) {
             Some(s) => {
                 let r = s.run_action(item_key, action_idx, lang);
                 (r, s.pending_toast.take())
@@ -67,7 +72,10 @@ impl ConfigApp {
             // 的 `run_action` 执行的就是它;跨 session 按 key 反查,在「两份 schema
             // 共用同一个 key」时会取到另一个 tab 的 label / message —— 弹窗描述的
             // 与实际执行的不是同一条 action.理由与 `poll_path_picks` 相同.
-            let info = self.active_or_legacy_session().and_then(|s| {
+            let Some(id) = self.active_or_legacy_id() else {
+                continue;
+            };
+            let info = self.sessions.get(&id).and_then(|s| {
                 let item = s
                     .schema
                     .all_items()
@@ -91,6 +99,7 @@ impl ConfigApp {
             // 静默丢弃;不弹空弹窗.
             if let Some((label, msg, preview)) = info {
                 self.pending_action_confirms.push(PendingActionConfirm {
+                    session_id: id.clone(),
                     item_key,
                     action_idx,
                     message: msg,
