@@ -50,11 +50,6 @@ pub fn write_output_checked(
             path: path.to_path_buf(),
         });
     }
-    if let Some(cfg) = schema.output.as_ref()
-        && cfg.history
-    {
-        let _ = crate::io::backup_output(path, cfg.history_limit);
-    }
     match format {
         OutputFormat::Json => write_output_json(path, schema, state, expected),
         OutputFormat::Toml => write_output_toml(path, schema, state, expected),
@@ -130,6 +125,11 @@ fn write_output_json(
         path: path.to_path_buf(),
         detail,
     })?;
+    if let Some(cfg) = schema.output.as_ref()
+        && cfg.history
+    {
+        let _ = crate::io::backup_output(path, cfg.history_limit);
+    }
     write_atomic(path, body.as_bytes(), expected)
 }
 

@@ -237,3 +237,20 @@ fn history_directory_is_private_when_created() {
         & 0o777;
     assert_eq!(mode, 0o700, "history 目录含 secret 备份,新建时应为 0700");
 }
+
+#[test]
+fn failed_render_does_not_create_history() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("settings.toml");
+    let mut schema = schema_with_history(&path);
+    if let Some(output) = schema.output.as_mut() {
+        output.format = OutputFormat::Toml;
+    }
+    let mut state = AppState::from_schema(&schema);
+    write_output(&path, &schema, &state, true, OutputFormat::Toml).expect("first write");
+
+    state.set("value", serde_json::Value::Null);
+    let err = write_output(&path, &schema, &state, true, OutputFormat::Toml);
+    assert!(err.is_err(), "null 在 TOML 中不可表示,应拒绝写盘");
+    assert!(list_history(&path).is_empty(), "渲染失败不应产生历史备份");
+}

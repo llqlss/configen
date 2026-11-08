@@ -28,6 +28,11 @@ pub(super) fn write_output_toml(
     expected: Option<&super::OutputFingerprint>,
 ) -> Result<(), OutputWriteError> {
     let body = render_output_toml(Some(path), schema, state)?;
+    if let Some(cfg) = schema.output.as_ref()
+        && cfg.history
+    {
+        let _ = crate::io::backup_output(path, cfg.history_limit);
+    }
     write_atomic(path, body.as_bytes(), expected)
 }
 
