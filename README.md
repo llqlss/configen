@@ -147,7 +147,7 @@ configen version              # 打印版本号
 | 命令 | 作用 |
 |---|---|
 | `edit [schema]` | 打开 GUI 编辑器;不传 schema 时按 4 级顺序查找 |
-| `test <schema>` | 读取 `version = 1` 的案例 TOML,断言 `show_when` 可见性、输出子集、min/max/pattern;不写盘、不执行 action |
+| `test <schema>` | 读取 `version = 1` 的案例 TOML,断言 `show_when` 可见性、输出子集、min/max/step/pattern;不写盘、不执行 action |
 | `init <config>` | 从现有 JSON/TOML 配置反推 schema;对象递归拍平,字符串数组 → `string_list`,对象数组/null 跳过.默认 `default` 取类型零值(`--defaults current` 才复制现有值,避免把 secret 抄进 schema) |
 | `meta-schema` | 输出 schema 文件的 JSON Schema 2020-12 元规范;`--write <path>` 落盘 |
 | `history` | 列出 output 的历史备份;`--restore <backup>` 先备份当前 output 再原子恢复(选中项不会被 limit 裁剪) |
