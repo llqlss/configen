@@ -41,6 +41,23 @@ cargo run -- edit --manifest examples/manifest.example.toml
 > 示例里的 `output.path` 指向 `~/.config/configen/...`。这是有意为之：直接跑不会把
 > 仓库弄脏；想观察写盘，去那个路径看。想保留示例原文件，先 `cp` 到临时目录再改。
 
+### 文件关系（一眼看懂谁该先读）
+
+```text
+examples/
+├── README.md                    ← 你在这里
+├── schema.example.json          ← 主参考（无注释，适合复制）
+├── schema.example.toml          ← 主参考（逐段注释，适合学习）
+├── schema.actions-gallery.toml  ← 专题：旧写法按钮
+├── schema.actions-unified.toml  ← 专题：新写法 [actions.*]
+├── schema.scenario-gallery.toml ← 专题：两个真实业务场景
+├── schema.style-gallery.toml    ← 专题：按视觉效果查字段
+└── manifest.example.{json,toml} ← 多 schema / 多 tab 工作区
+```
+
+主参考先读 JSON 版建立“有哪些字段”的印象，再读 TOML 版理解每个字段为什么这样写；
+专题文件不用按顺序读，带着问题查即可。
+
 ---
 
 ## 2. 三条阅读路线
@@ -171,8 +188,11 @@ cargo run -- edit --manifest examples/manifest.example.toml
 # 零告警解析所有示例（最常跑）
 cargo test --test schema_test gallery_
 
-# 主参考 JSON/TOML 等价 + 内置默认 schema 同步
+# 主参考 JSON/TOML 等价
 cargo test --test schema_test example_schema
+
+# 内置默认 schema 与示例同步
+cargo test --lib default_schema
 
 # 文档/示例链接与 manifest 等价
 cargo test --test docs_sync_test
