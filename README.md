@@ -148,6 +148,20 @@ configen version              # 打印版本号
 |---|---|
 | `edit [schema]` | 打开 GUI 编辑器;不传 schema 时按 4 级顺序查找 |
 | `test <schema>` | 读取 `version = 1` 的案例 TOML,断言 `show_when` 可见性、输出子集、min/max/step/pattern;不写盘、不执行 action |
+
+`configen test` 的案例文件最小形态：
+
+```toml
+version = 1
+
+[[case]]
+name = "tls 打开后端口可见"
+set = { tls = true, port = 8443 }
+expect_visible = ["port"]
+expect_output = { tls = true, port = 8443 }
+```
+
+支持 `seed = "fixture.json"`（相对案例文件）、`expect_hidden`、`expect_warnings`、`expect_errors`；默认只做输出子集匹配，`--exact` 改为全量匹配。`--filter <子串>` 过滤 case，`--list` 只列名字；`--list --json` 输出 JSON 数组，便于脚本消费。`expect_actions` 目前尚未实现，写了会明确报错，不会静默跳过。
 | `init <config>` | 从现有 JSON/TOML 配置反推 schema;对象递归拍平,字符串数组 → `string_list`,对象数组/null 跳过.默认 `default` 取类型零值(`--defaults current` 才复制现有值,避免把 secret 抄进 schema);schema 输出格式按 `--output` 扩展名(`.json`/`.toml`) |
 | `meta-schema` | 输出 schema 文件的 JSON Schema 2020-12 元规范;`--write <path>` 落盘;已有不同内容时需 `--force` |
 | `history` | 列出 output 的历史备份;`--restore <backup>` 先备份当前 output 再原子恢复(选中项不会被 limit 裁剪) |
