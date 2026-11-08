@@ -19,6 +19,8 @@
 
 ### Fixed
 
+- **`doctor` 补上 history/信任状态并统一 `~` 路径** —— `doctor` 现在报告 `.configen-history` 路径、备份数与可写性；`actions.trusted/disabled` 尊重 `--trust-actions` / `--no-actions` / `CONFIGEN_NO_ACTIONS`，不再把 `--no-actions` 下仍说成可执行；output、action cwd 与命令路径里的 `~` 都会展开。`test` / `set` 的 schema 路径也补了 `~` 展开。
+
 - **相对 `output.path` 现在统一按 schema 所在目录解析** —— GUI 此前按进程 cwd 解析，CLI 的 `set`/`history`/`check`/`doctor` 却按 schema 目录，同一份 schema 从不同目录启动会写不同文件。现在 GUI、`check` 与 CLI 一致；绝对路径与 `~/...` 行为不变。相对路径若要指向 cwd，请改用绝对路径或显式 `--output`。
 - **`configen edit` / `--manifest` 指到一个「存在但读不了」的文件时照旧开 GUI,进程永不退出** —— 显式路径读失败(无权限 / 非 UTF-8)会被 `load_schema_for` 的错误回退接住并启默认 schema 窗口,脚本把窗口当终点就永远挂住(2026-11-06 无权限探针实测).现在显式路径在开窗前校验可读性,读不了就报「无法读取」+ 路径并 exit(2),与 `form` 模式同一条契约.
 - **style-guide §9 有两处与实现不符的描述** —— `spacing_scale` 写非法值的实际行为是「视为未配置 + `--validate` 逐个点名」,不是「静默回退 md」;`preset` 与 `spacing_scale` 的真实关系是「token 档位替换 preset 自带的 padding」(`card` + `lg` → `[12,12,12,12]`),不是「token 在 preset 上不生效」.代码语义与 ADR 0003 一致,只改文档.
