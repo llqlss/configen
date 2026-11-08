@@ -124,6 +124,8 @@ pub enum CliCommand {
     Doctor {
         schema: Option<PathBuf>,
         json: bool,
+        trust_actions: bool,
+        no_actions: bool,
     },
     /// 对比两份配置文件(只读).
     Diff {
@@ -666,6 +668,8 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
         Some(Cmd::Doctor(a)) => CliCommand::Doctor {
             schema: a.schema,
             json: a.json,
+            trust_actions: cli.trust_actions,
+            no_actions: cli.no_actions,
         },
         Some(Cmd::Merge(a)) => CliCommand::Merge {
             schema: a.schema,

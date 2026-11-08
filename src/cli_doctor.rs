@@ -395,7 +395,7 @@ fn render_text(
     out.push_str(if actions.disabled {
         "actions trust: disabled by CONFIGEN_NO_ACTIONS\n"
     } else if actions.trusted {
-        "actions trust: trusted (explicit schema path)\n"
+        "actions trust: trusted (explicit source or --trust-actions)\n"
     } else {
         "actions trust: denied for implicit discovery; GUI skips load/save actions (use --schema or --trust-actions)\n"
     });
@@ -408,7 +408,12 @@ fn render_text(
 }
 
 /// 返回进程退出码:0 检查完成,2 schema 读不到.
-pub fn run_doctor(schema_arg: Option<&Path>, json: bool) -> i32 {
+pub fn run_doctor(
+    schema_arg: Option<&Path>,
+    json: bool,
+    trust_actions: bool,
+    no_actions: bool,
+) -> i32 {
     let expanded = schema_arg.map(crate::schema::expand_tilde);
     let (schema, source, warning) = match expanded.as_deref() {
         Some(p) => crate::io::load_schema_for(p),
@@ -430,10 +435,11 @@ pub fn run_doctor(schema_arg: Option<&Path>, json: bool) -> i32 {
     });
     let output = check_output(&schema, source_path(&source));
     let mut actions = check_actions(&schema);
-    actions.disabled = std::env::var("CONFIGEN_NO_ACTIONS")
+    let env_disabled = std::env::var("CONFIGEN_NO_ACTIONS")
         .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"))
         .unwrap_or(false);
-    actions.trusted = schema_arg.is_some() && !actions.disabled;
+    actions.disabled = no_actions || env_disabled;
+    actions.trusted = !actions.disabled && (trust_actions || schema_arg.is_some());
     let schema_path = source_path(&source);
     if json {
         let payload = json!({
