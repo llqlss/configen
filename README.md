@@ -151,7 +151,7 @@ configen version              # 打印版本号
 | `init <config>` | 从现有 JSON/TOML 配置反推 schema;对象递归拍平,字符串数组 → `string_list`,对象数组/null 跳过.默认 `default` 取类型零值(`--defaults current` 才复制现有值,避免把 secret 抄进 schema);schema 输出格式按 `--output` 扩展名(`.json`/`.toml`) |
 | `meta-schema` | 输出 schema 文件的 JSON Schema 2020-12 元规范;`--write <path>` 落盘 |
 | `history` | 列出 output 的历史备份;`--restore <backup>` 先备份当前 output 再原子恢复(选中项不会被 limit 裁剪) |
-| `merge` | 按字段选择 mine/theirs;`--output` 落盘,格式按扩展名(`.json`/`.toml`),否则输出 JSON |
+| `merge` | 按字段选择 mine/theirs(数组整体选择,不逐元素合并);`--output` 落盘,格式按扩展名(`.json`/`.toml`),否则输出 JSON |
 | `mcp` | 只读 MCP stdio server:`schema_summary` / `get_values` / `validate_values`,不写盘、不执行 action |
 | `form <schema>` | 一次性表单;提交后把渲染结果写到 stdout 并退出 |
 | `validate <path>...` | 校验一个或多个 schema / manifest 文件 |
@@ -195,7 +195,7 @@ save action,失败退出 `3`。退出码 `0` / `1` / `2` / `3`(成功 / 输入�
 
 `doctor` 只读诊断:schema 命中级别、manifest、lint、output 是否存在/父目录/可写/
 能否解析、action 数量、静态可执行性与隐式来源的信任状态、history 目录/备份数、时区、版本;`CONFIGEN_NO_ACTIONS=1` 时明确报告 action 已禁用。它不执行任何 action;`--json`
-输出一行机器可读结果。`diff` 按 schema 的 key 并集比较两份 JSON/TOML,`--exit-code`
+输出一行机器可读结果。`diff` 按 schema 的 key 并集比较两份 JSON/TOML(数组整体比较,不按元素展开),`--exit-code`
 时有差异退出 `1`,读不到或解析失败退出 `2`;secret 字段显示 `<redacted>`。
 
 界面**不会自动**提示这类问题,这是有意的:同一个配置文件可能被别的工具共写,
