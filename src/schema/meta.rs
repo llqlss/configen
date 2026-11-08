@@ -70,6 +70,18 @@ fn top_property(key: &str) -> Value {
             "type": "array",
             "items": { "$ref": "#/$defs/item" }
         }),
+        "profiles" => json!({
+            "type": "object",
+            "additionalProperties": {
+                "type": "object",
+                "properties": {
+                    "label": { "type": "string" },
+                    "values": { "type": "object" }
+                },
+                "required": ["values"],
+                "additionalProperties": false
+            }
+        }),
         "groups" => json!({ "type": "array", "items": { "type": "object" } }),
         "post_save" => json!({ "type": ["object", "boolean"] }),
         "actions" => json!({ "type": "object" }),

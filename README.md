@@ -75,6 +75,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
   - `spacing_scale`(`xs` / `sm` / `md` / `lg` / `xl`,工作区级)
   - `motion`(`hover_ms` / `focus_ms` / `transition_ms` + `easing`,工作区级).
 - 分组容器:`groups[]` 字段把若干 ConfigItem 包成可折叠 / 可样式化的卡片,支持独立的标题 / 描述 / 容器样式 / 色条.
+- 命名预设值组:`[profiles.<name>.values]` 声明一组值,View → Profiles 一键套用;只覆盖声明的字段,其余保持当前值.
 - 自动检测 schema 文件修改并重新加载.
 - 配置项 key 支持点号路径(如 `server.host` / `network.tls.enabled`),自动产出嵌套 JSON output;启动时校验整组路径结构,冲突时回退默认 schema 并弹告警.
 - opt-in 监听 output 文件被外部修改(`output.reload_policy: "on_change"`):无本地编辑时自动同步,有本地编辑时排队待用户确认.
@@ -132,7 +133,7 @@ configen set <schema> k=v...  # 无头写入一个字段(--set-json / --dry-run 
 configen check <schema> [--strict]  # 检查配置文件里哪些键 / 值不会生效
 configen test <schema> --cases configen.cases.toml  # 跑 schema 案例
 configen init <config>        # 从现有配置反推 schema(--output / --force)
-configen meta-schema          # 输出 schema 的 JSON Schema 2020-12(--write)
+configen meta-schema          # 输出 schema 的 JSON Schema 2020-12(--write <path>)
 configen doctor [schema]      # 诊断 schema / manifest / output / action
 configen diff <schema> <left> <right>  # 对比两份配置(只读)
 configen version              # 打印版本号

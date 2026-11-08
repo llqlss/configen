@@ -116,6 +116,7 @@ pub enum CliCommand {
     },
     /// 输出 schema 文件的 meta-schema(JSON Schema 2020-12).
     MetaSchema {
+        /// 写到文件;不传则输出到 stdout
         write: Option<PathBuf>,
     },
     /// 诊断 schema / manifest / output / action.

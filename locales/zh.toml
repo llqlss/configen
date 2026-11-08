@@ -1,3 +1,5 @@
+"profile.error.unknown" = "profile 不存在:{name}"
+"profile.error.type_mismatch" = "profile 字段 {key} 的值类型不匹配"
 # Configen 界面文案 —— 中文.
 #
 # 与 en.toml 的 key 必须**完全一致**,由 src/i18n.rs 的
@@ -32,6 +34,9 @@
 
 # ── View ──
 "menu.view.only_modified" = "只看非默认值字段"
+"menu.view.profiles" = "预设值组"
+"toast.profile_applied" = "已应用 profile {name}({n} 项)"
+"toast.profile_failed" = "应用 profile 失败:{err}"
 "menu.view.expand_all" = "展开全部分组"
 "menu.view.collapse_all" = "折叠全部分组"
 "menu.view.zoom_in" = "放大"

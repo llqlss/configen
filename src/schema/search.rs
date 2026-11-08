@@ -213,6 +213,7 @@ mod tests {
             output: None,
             theme: None,
             ui: None,
+            profiles: Default::default(),
             post_save: None,
             repaint_interval_ms: None,
             spacing_scale: None,

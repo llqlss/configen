@@ -1130,6 +1130,46 @@ impl SchemaSession {
         }
     }
 
+    /// 应用一个命名 profile:只覆盖 profile 中声明的 key,其余值保持不变.
+    /// 每个 key 都必须存在且类型匹配;失败不写入任何值(先整体校验).
+    pub fn apply_profile(&mut self, name: &str) -> Result<usize, String> {
+        let profile = self
+            .schema
+            .profiles
+            .get(name)
+            .ok_or_else(|| {
+                t_fmt(
+                    crate::i18n::Lang::default(),
+                    "profile.error.unknown",
+                    &[("name", name)],
+                )
+            })?
+            .clone();
+        let items = self.schema.all_items();
+        let mut pending: Vec<(String, serde_json::Value)> = Vec::new();
+        for (key, value) in &profile.values {
+            let item = items
+                .iter()
+                .find(|i| i.key == *key)
+                .ok_or_else(|| format!("profile 引用了未知字段: {key}"))?;
+            if !crate::schema::validate::value_matches_item_type(value, item) {
+                return Err(t_fmt(
+                    crate::i18n::Lang::default(),
+                    "profile.error.type_mismatch",
+                    &[("key", key)],
+                ));
+            }
+            pending.push((key.clone(), value.clone()));
+        }
+        for (key, value) in pending {
+            self.state.set_with_undo(&mut self.undo_stack, key, value);
+        }
+        if !profile.values.is_empty() {
+            self.mark_dirty();
+        }
+        Ok(profile.values.len())
+    }
+
     /// 兼容壳:保留 `ConfigApp::run_action` 一直在用的签名。
     pub fn run_action(
         &mut self,

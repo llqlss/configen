@@ -1,3 +1,5 @@
+"profile.error.unknown" = "Profile not found: {name}"
+"profile.error.type_mismatch" = "Profile value for {key} has the wrong type"
 # Configen UI strings — English.
 #
 # Key set must match zh.toml exactly, see `both_tables_have_exactly_the_same_keys`
@@ -35,6 +37,9 @@
 
 # ── View ──
 "menu.view.only_modified" = "Only Non-default Fields"
+"menu.view.profiles" = "Profiles"
+"toast.profile_applied" = "Applied profile {name} ({n} fields)"
+"toast.profile_failed" = "Failed to apply profile: {err}"
 "menu.view.expand_all" = "Expand All Groups"
 "menu.view.collapse_all" = "Collapse All Groups"
 "menu.view.zoom_in" = "Zoom In"

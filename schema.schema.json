@@ -59,6 +59,24 @@
         "boolean"
       ]
     },
+    "profiles": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "values": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "values"
+        ],
+        "additionalProperties": false
+      }
+    },
     "repaint_interval_ms": {
       "type": "integer",
       "minimum": 1

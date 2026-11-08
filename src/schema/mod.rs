@@ -945,6 +945,17 @@ pub enum SectionKind {
 /// [`ConfigSchema::section_order`] 的便捷别名.
 pub type SectionOrder = Vec<SectionKind>;
 
+/// 一组命名预设值。切换 profile 只覆盖它声明的 key，其余字段保持当前值。
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Profile {
+    /// 菜单 / UI 上显示的名字；缺省用 map 的 key。
+    #[serde(default)]
+    pub label: Option<String>,
+    /// key → 值。key 必须对应 schema 中已声明的字段。
+    #[serde(default)]
+    pub values: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct ConfigSchema {
     /// 应用标题(heading + 窗口标题);缺省时使用 DEFAULT_TITLE
@@ -1018,6 +1029,10 @@ pub struct ConfigSchema {
     /// 详见 `docs/style-guide.md` §11.
     #[serde(default)]
     pub motion: Option<MotionConfig>,
+    /// 命名预设值组。键是 profile 名，值为该组的值表。
+    /// 缺省空表；不参与 output 写盘，只在用户显式切换时应用。
+    #[serde(default)]
+    pub profiles: std::collections::BTreeMap<String, Profile>,
     #[serde(default)]
     pub configs: Vec<ConfigItem>,
     /// 可选:把若干 ConfigItem 包成可折叠/可样式化的分组.
@@ -1194,6 +1209,7 @@ pub fn default_schema() -> ConfigSchema {
             theme: Some("light".to_string()),
             font: None,
             ui: None,
+            profiles: Default::default(),
             configs: vec![
             ConfigItem::new(
                 "enable_logging",
@@ -3566,6 +3582,7 @@ mod resolved_view_tests {
             output: None,
             theme: None,
             ui: None,
+            profiles: Default::default(),
             post_save: None,
             repaint_interval_ms: None,
             spacing_scale: None,
@@ -3598,6 +3615,7 @@ mod spacing_scale_tests {
             theme: None,
             font: None,
             ui: None,
+            profiles: Default::default(),
             post_save: None,
             repaint_interval_ms: None,
             spacing_scale: value.map(str::to_string),
@@ -3706,6 +3724,7 @@ mod motion_tests {
             theme: None,
             font: None,
             ui: None,
+            profiles: Default::default(),
             post_save: None,
             repaint_interval_ms: None,
             spacing_scale: None,
