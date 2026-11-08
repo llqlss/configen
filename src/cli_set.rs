@@ -190,10 +190,39 @@ pub fn run_set(
         return 0;
     }
     if check_only {
-        let ok = path.parent().map(|p| p.exists()).unwrap_or(false);
-        if !ok {
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        if !parent.is_dir() || path.is_dir() {
             return 2;
         }
+        // `--check` 的承诺是“现在写会不会在路径层失败”;父目录存在不等于可写,
+        // 用一个唯一探测文件验证 create_new / 删除权限,不触碰 output 本身.
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let probe = parent.join(format!(
+            ".configen-set-check-{}-{stamp}.tmp",
+            std::process::id()
+        ));
+        if let Err(e) = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&probe)
+        {
+            if json_out {
+                crate::cli::write_stdout(&format!(
+                    "{}\n",
+                    serde_json::json!({"path": path.display().to_string(), "ok": false, "error": e.to_string()})
+                ));
+            } else {
+                crate::cli::write_stderr(&format!("not writable: {}\n", parent.display()));
+            }
+            return 2;
+        }
+        let _ = std::fs::remove_file(&probe);
         if json_out {
             crate::cli::write_stdout(&format!(
                 "{}\n",

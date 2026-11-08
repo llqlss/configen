@@ -189,7 +189,7 @@ configen version              # 打印版本号
 值按字段类型解析(`boolean/integer/number` 按字面量,`string_list/multi_enum` 可传
 JSON 数组或逗号分隔,`key_value` 要 JSON object);`--set-json key=<json>` 强制按
 JSON 解析。默认读现有 output 再改,保留 TOML 注释;`--dry-run` 只把结果打到
-stdout,`--check` 只检查父目录,`--force` 忽略写前指纹冲突。schema 没有 `output`
+stdout,`--check` 检查父目录存在且可写,`--force` 忽略写前指纹冲突。schema 没有 `output`
 段时用 `--file <path>` 指定目标。`--run-actions` 会在写盘成功后执行 schema 的
 save action,失败退出 `3`。退出码 `0` / `1` / `2` / `3`(成功 / 输入错误 / 写盘冲突或 IO / action 失败)。
 

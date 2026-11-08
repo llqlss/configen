@@ -182,3 +182,20 @@ fn set_run_actions_fails_with_exit_3() {
     .unwrap();
     assert_eq!(set_run_actions(&s), 3);
 }
+
+#[test]
+fn set_check_rejects_output_whose_parent_is_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocker = dir.path().join("blocker");
+    std::fs::write(&blocker, "not a directory").unwrap();
+    let s = dir.path().join("schema.json");
+    std::fs::write(
+        &s,
+        r#"{"output":{"path":"blocker/out.json","format":"json"},"configs":[
+            {"key":"mode","label":"M","type":"string","default":"a"}
+        ]}"#,
+    )
+    .unwrap();
+    assert_eq!(set(&s, &["mode=z"], &[], false, true, false), 2);
+    assert!(!dir.path().join("blocker/out.json").exists());
+}
