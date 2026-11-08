@@ -728,3 +728,33 @@ fn dump_warns_when_output_path_is_a_directory() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("warning:"), "目录读不出来要警告:{stderr}");
 }
+
+/// `dump` 的相对 output 必须按 schema 目录解析,不能按进程 cwd.
+///
+/// 纯函数层已有 `resolve_schema_output_path` 单测;这里测 `run_dump` 的接线,
+/// 因为从别的目录调用是最容易漏掉的用户路径.
+#[test]
+fn dump_resolves_relative_output_against_schema_dir() {
+    let dir = tempdir().unwrap();
+    let schema_dir = dir.path().join("schemas");
+    std::fs::create_dir_all(&schema_dir).unwrap();
+    let schema_path = schema_dir.join("schema.json");
+    std::fs::write(
+        &schema_path,
+        r#"{"output":{"path":"out.json","format":"json"},"configs":[
+            {"key":"name","label":"Name","type":"string","default":"fallback"}
+        ]}"#,
+    )
+    .unwrap();
+    std::fs::write(schema_dir.join("out.json"), r#"{"name":"from-disk"}"#).unwrap();
+
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["dump", schema_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", out);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("\"from-disk\""), "{stdout}");
+    assert!(!stdout.contains("\"fallback\""), "{stdout}");
+}
