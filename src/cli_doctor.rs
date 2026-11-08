@@ -190,7 +190,8 @@ fn command_exists(cmd: &str, cwd: Option<&Path>) -> bool {
         // 占位符要运行时才知道;doctor 不执行也不猜.
         return true;
     }
-    let path = Path::new(cmd);
+    let expanded = crate::schema::expand_tilde(Path::new(cmd));
+    let path = expanded.as_path();
     if path.components().count() > 1 {
         // 相对可执行文件按 action 的 cwd 解析;cwd 本身可能带占位符,
         // 那种情况无法静态判断,按“可能可执行”处理,避免误报.
