@@ -216,3 +216,24 @@ fn failed_conflict_does_not_create_history_backup() {
         "a rejected write must not add a history entry"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn history_directory_is_private_when_created() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("settings.json");
+    let schema = schema_with_history(&path);
+    let state = AppState::from_schema(&schema);
+    write_output(&path, &schema, &state, true, OutputFormat::Json).expect("first write");
+    write_output(&path, &schema, &state, true, OutputFormat::Json).expect("second write");
+
+    let history = dir.path().join(".configen-history");
+    let mode = std::fs::metadata(&history)
+        .expect("history dir")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o700, "history 目录含 secret 备份,新建时应为 0700");
+}

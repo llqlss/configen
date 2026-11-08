@@ -2539,7 +2539,16 @@ fn backup_output_keeping(
         return None;
     }
     let dir = history_dir(output);
+    let existed = dir.is_dir();
     std::fs::create_dir_all(&dir).ok()?;
+    if !existed {
+        // 备份里可能有 secret;新建目录只给当前用户访问.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        }
+    }
     let name = output_name(output);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
