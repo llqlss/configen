@@ -277,10 +277,7 @@ impl ConfigApp {
         let dark_theme = theme_is_dark(&schema);
         // ROUND-3a BUG-4:见 `from_manifest_entry` 同款注释 — canonicalize 让
         //   watcher event 匹配能命中.
-        let output_path = schema
-            .output
-            .as_ref()
-            .map(|o| crate::watcher::canonicalize_path(&o.path));
+        let output_path = super::session::resolve_output_path(&schema, &source);
         let state = super::session::startup_state(&schema, &source);
         let mut session = SchemaSession::new_with_state(schema, source, output_path, state);
         session.schema_load_warning = schema_load_warning;

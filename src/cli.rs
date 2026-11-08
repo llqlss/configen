@@ -698,6 +698,15 @@ pub fn expand_option_paths(mut opts: StartupOptions) -> StartupOptions {
 /// 格式由扩展名决定 —— 否则 `--output a.toml` 会写出 JSON 内容.
 pub fn apply_output_override(schema: &mut ConfigSchema, out: &Path) {
     let path = crate::schema::expand_tilde(out);
+    // `--output` 是显式 CLI 参数,按调用者的 cwd 解释,与 schema 里的相对 output.path
+    // (按 schema 目录)区分.转成绝对路径后再交给 session,避免两套语义混在一起.
+    let path = if path.is_absolute() {
+        path
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(&path))
+            .unwrap_or(path)
+    };
     let format = match crate::io::detect_format(&path) {
         ConfigenFormat::Toml => OutputFormat::Toml,
         ConfigenFormat::Json => OutputFormat::Json,

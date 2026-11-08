@@ -86,7 +86,7 @@ fn build_section_index(
 /// 相对路径按 **schema 所在目录** 解析,而不是进程 cwd:manifest 里几份 schema
 /// 可以放在不同目录,同一份 schema 从任何 cwd 启动都应写同一个 output.
 /// 内置 schema 没有源目录,保持 cwd 语义.
-fn resolve_output_path(
+pub(crate) fn resolve_output_path(
     schema: &crate::schema::ConfigSchema,
     source: &crate::io::SchemaSource,
 ) -> Option<std::path::PathBuf> {
