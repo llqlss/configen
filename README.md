@@ -137,7 +137,7 @@ configen test <schema> --cases configen.cases.toml  # 跑 schema 案例
 configen init <config>        # 从现有配置反推 schema(--output / --force / --defaults type|current)
 configen meta-schema          # 输出 schema 的 JSON Schema 2020-12(--write <path>)
 configen history <schema>    # 列出 output 的历史备份;--restore <path> 先备份当前 output 再原子恢复
-configen merge <schema> <left> <right>  # 按字段选择 mine/theirs 生成合并 JSON
+configen merge <schema> <left> <right> --prefer mine|theirs  # 按字段生成合并 JSON
 configen mcp [--schema <path>]           # 只读 MCP stdio server(agent 读 schema/values/validate)
 configen doctor [schema]      # 诊断 schema / manifest / output / action
 configen diff <schema> <left> <right>  # 对比两份配置(只读)
