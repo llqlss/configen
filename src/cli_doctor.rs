@@ -88,8 +88,16 @@ fn check_output(schema: &crate::schema::ConfigSchema, schema_path: Option<&Path>
         return info;
     }
     if info.parent_exists {
-        // 用一个临时探测文件判断目录可写,不触碰 output 本身.
-        let probe = resolved.with_extension("configen-doctor-write-probe");
+        // 用一个临时探测文件判断目录可写,不触碰 output 本身.名字带 pid+时间戳,
+        // 避免上一次崩溃留下的探测文件 / 并发 doctor 让 create_new 误报只读.
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let probe = resolved.with_extension(format!(
+            "configen-doctor-{}-{stamp}.tmp",
+            std::process::id()
+        ));
         match std::fs::OpenOptions::new()
             .create_new(true)
             .write(true)
