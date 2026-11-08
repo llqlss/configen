@@ -79,6 +79,33 @@ fn prefer_mine_and_theirs_apply_per_field() {
 }
 
 #[test]
+fn merge_rejects_value_that_does_not_match_schema_type() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let schema = dir.path().join("schema.json");
+    std::fs::write(
+        &schema,
+        r#"{"configs":[{"key":"port","label":"P","type":"integer","default":0}]}"#,
+    )
+    .unwrap();
+    let left = dir.path().join("left.json");
+    let right = dir.path().join("right.json");
+    std::fs::write(&left, r#"{"port":"not-a-number"}"#).unwrap();
+    std::fs::write(&right, r#"{"port":1}"#).unwrap();
+    let out = dir.path().join("merged.json");
+    assert_eq!(
+        run_merge(
+            &schema,
+            left.to_str().unwrap(),
+            right.to_str().unwrap(),
+            true,
+            Some(&out)
+        ),
+        2
+    );
+    assert!(!out.exists(), "类型不符时不应写出半成品");
+}
+
+#[test]
 fn both_stdin_inputs_are_rejected() {
     let dir = tempfile::tempdir().expect("tempdir");
     let schema = dir.path().join("schema.json");

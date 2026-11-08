@@ -71,6 +71,17 @@ pub fn run_merge(
         merged.insert(key.clone(), value);
     }
 
+    // 合并结果必须仍是 schema 能解析的配置;否则用户拿到的是一份"看起来合并成功、
+    // 启动时字段被静默回退"的文件.类型不符直接拒绝,不写半成品.
+    for (key, value) in &merged {
+        let item = schema.all_items().into_iter().find(|i| i.key == *key);
+        if let Some(item) = item
+            && !crate::schema::value_matches_item_type(value, item)
+        {
+            eprintln!("merge: {key} 的值与 schema 类型不符: {value}");
+            return 2;
+        }
+    }
     let mut root = serde_json::Map::with_capacity(merged.len());
     for (key, value) in &merged {
         let segments = crate::schema::key_segments(key);
