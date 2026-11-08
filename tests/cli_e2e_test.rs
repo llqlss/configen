@@ -956,3 +956,23 @@ name = "two"
     let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(value, serde_json::json!(["one", "two"]));
 }
+
+/// 只传 `--output` 时 schema 走隐式发现;如果发现的就是 output 自己,
+/// 保存会把 schema 覆盖成配置,必须在开窗前拒绝.
+#[test]
+fn output_guard_also_covers_auto_discovered_schema() {
+    let dir = tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("schema.json"),
+        r#"{"configs":[{"key":"name","label":"Name","type":"string","default":"x"}]}"#,
+    )
+    .unwrap();
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["edit", "--output", "schema.json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{:?}", out);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("自动发现的 schema"), "{stderr}");
+}

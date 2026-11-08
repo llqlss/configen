@@ -526,6 +526,18 @@ fn validate_startup_paths(opts: &StartupOptions) -> Result<(), String> {
     {
         return Err("--output 不能与 schema 文件相同;那会把 schema 覆盖成配置".into());
     }
+    // 只传 `--output` 时 schema 走隐式发现;此时 `opts.schema` 是 None,
+    // 但真正会被覆盖的 schema.json 可能就在 cwd / env / exe_dir / home 里.
+    if opts.schema.is_none()
+        && let Some(output) = opts.output.as_deref()
+        && let (Some(schema), _) = crate::io::locate_legacy_schema()
+        && same(&schema, output)
+    {
+        return Err(format!(
+            "--output 不能与自动发现的 schema 相同:{};那会把 schema 覆盖成配置",
+            schema.display()
+        ));
+    }
     if let (Some(manifest), Some(output)) = (opts.manifest.as_deref(), opts.output.as_deref())
         && same(manifest, output)
     {
