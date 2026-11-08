@@ -15,6 +15,7 @@ pub fn run_init(
     json_out: bool,
     defaults: &str,
 ) -> i32 {
+    let config_path = &crate::schema::expand_tilde(config_path);
     let raw = match std::fs::read_to_string(config_path) {
         Ok(s) => s,
         Err(e) => return err(&format!("读取 {} 失败:{e}", config_path.display())),
