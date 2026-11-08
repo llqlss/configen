@@ -976,3 +976,27 @@ fn output_guard_also_covers_auto_discovered_schema() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("自动发现的 schema"), "{stderr}");
 }
+
+/// `--log` 指向 schema 时,日志 sink 会破坏 schema;必须开窗前拒绝.
+#[test]
+fn log_guard_rejects_schema_target() {
+    let dir = tempdir().unwrap();
+    let schema = dir.path().join("schema.json");
+    std::fs::write(
+        &schema,
+        r#"{"configs":[{"key":"name","label":"Name","type":"string","default":"x"}]}"#,
+    )
+    .unwrap();
+    let out = configen()
+        .args([
+            "edit",
+            schema.to_str().unwrap(),
+            "--log",
+            schema.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{:?}", out);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--log 不能与 schema"), "{stderr}");
+}

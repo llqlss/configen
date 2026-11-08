@@ -543,6 +543,33 @@ fn validate_startup_paths(opts: &StartupOptions) -> Result<(), String> {
     {
         return Err("--output 不能与 manifest 文件相同;那会把 manifest 覆盖成配置".into());
     }
+    // 日志 sink 会创建 / 轮转目标文件;指到 schema / manifest / output 上同样是数据事故.
+    if let Some(log) = opts.log.as_deref() {
+        if let Some(schema) = opts.schema.as_deref()
+            && same(log, schema)
+        {
+            return Err("--log 不能与 schema 文件相同;日志写入会破坏 schema".into());
+        }
+        if let Some(manifest) = opts.manifest.as_deref()
+            && same(log, manifest)
+        {
+            return Err("--log 不能与 manifest 文件相同;日志写入会破坏 manifest".into());
+        }
+        if let Some(output) = opts.output.as_deref()
+            && same(log, output)
+        {
+            return Err("--log 不能与 output 文件相同;日志与配置会互相覆盖".into());
+        }
+        if opts.schema.is_none()
+            && let (Some(schema), _) = crate::io::locate_legacy_schema()
+            && same(log, &schema)
+        {
+            return Err(format!(
+                "--log 不能与自动发现的 schema 相同:{};日志写入会破坏 schema",
+                schema.display()
+            ));
+        }
+    }
     Ok(())
 }
 

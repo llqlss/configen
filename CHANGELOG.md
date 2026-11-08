@@ -19,6 +19,7 @@
 
 ### Fixed
 
+- **`--log` 拒绝与 schema/manifest/output 同路径** —— 日志 sink 会创建或轮转目标文件，指到这些文件上会破坏 schema/manifest 或与配置互相覆盖；启动前返回 2。
 - **`--output` 守卫覆盖隐式发现的 schema** —— 只传 `--output schema.json` 时，此前 `validate_startup_paths` 因 `opts.schema` 为 None 不比较，保存会把自动发现的 schema 覆盖成配置；现在启动前拒绝。
 - **`history --restore` 拒绝把备份恢复到 schema 自身** —— 若历史 schema 的 `output.path` 指回 schema，恢复会直接覆盖 schema；现在命令返回 2 并保持原文件。
 - **`doctor` 提示 output 与 schema 是同一个文件** —— 此前只检查目录可写性，历史 schema 若把 `output.path` 指回 schema 自身，doctor 不会指出保存会覆盖 schema。
