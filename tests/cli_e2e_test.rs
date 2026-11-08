@@ -818,3 +818,59 @@ fn history_lists_backups_next_to_schema_output() {
     assert!(stdout.contains("out.json"), "{stdout}");
     assert!(!dir.path().join(".configen-history").exists(), "不应在 cwd 建 history");
 }
+
+/// `check` 的相对 output 必须按 schema 目录找文件,而不是 cwd.
+#[test]
+fn check_reads_relative_output_next_to_schema() {
+    let dir = tempdir().unwrap();
+    let schema_dir = dir.path().join("schemas");
+    std::fs::create_dir_all(&schema_dir).unwrap();
+    std::fs::write(
+        schema_dir.join("schema.json"),
+        r#"{"output":{"path":"out.json","format":"json"},"configs":[
+            {"key":"name","label":"Name","type":"string","default":"x"}
+        ]}"#,
+    )
+    .unwrap();
+    std::fs::write(schema_dir.join("out.json"), r#"{"name":123,"extra":"x"}"#).unwrap();
+
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["check", "schemas/schema.json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{:?}", out);
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(text.contains("name"), "{text}");
+    assert!(text.contains("extra"), "{text}");
+}
+
+/// `doctor` 的相对 output 也必须按 schema 目录解析.
+#[test]
+fn doctor_reports_relative_output_next_to_schema() {
+    let dir = tempdir().unwrap();
+    let schema_dir = dir.path().join("schemas");
+    std::fs::create_dir_all(&schema_dir).unwrap();
+    std::fs::write(
+        schema_dir.join("schema.json"),
+        r#"{"output":{"path":"out.json","format":"json"},"configs":[
+            {"key":"name","label":"Name","type":"string","default":"x"}
+        ]}"#,
+    )
+    .unwrap();
+    std::fs::write(schema_dir.join("out.json"), r#"{"name":"ok"}"#).unwrap();
+
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["doctor", "schemas/schema.json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", out);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("schemas/out.json"), "{stdout}");
+    assert!(stdout.contains("已存在"), "{stdout}");
+}
