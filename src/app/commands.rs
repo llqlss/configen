@@ -499,6 +499,8 @@ impl ConfigApp {
             Ok(()) => {
                 // 这次读取已经接受了磁盘上的内容,旧的外部变更提示不能再挂起.
                 self.pending_external_changes.remove(&id);
+                // 待确认 action 绑定的是替换前的值;保留会让用户确认后执行到新值上.
+                self.pending_action_confirms.retain(|p| p.session_id != id);
                 notifications::show_toast(
                     self,
                     t(lang, "toast.output_reloaded"),

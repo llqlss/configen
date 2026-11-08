@@ -236,6 +236,7 @@ impl ConfigApp {
         if session.apply_external_overrides(&overrides) {
             // reseed 成功 → 把 mtime + len 同步更新到当前值,避免下次 notify 重复触发.
             session.note_output_on_disk(canonical);
+            self.pending_action_confirms.retain(|p| p.session_id != id);
             true
         } else {
             self.pending_external_changes
@@ -317,6 +318,8 @@ impl ConfigApp {
         session.note_output_on_disk(&path);
         // 用户主动接受这份磁盘内容,且它已经解析成功:解除启动读失败留下的暂停标记.
         session.startup_read_error = None;
+        // 待确认 action 的参数来自替换前的 state,不能跨这次 reseed 继续用.
+        self.pending_action_confirms.retain(|p| p.session_id != id);
         // 顺手修复:重算 dark_theme + 让 ui() 下帧重 apply.
         if self.active.as_deref() == Some(id) {
             self.dark_theme =

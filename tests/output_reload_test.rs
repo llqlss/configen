@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Value, json};
 
-use configen::app::{ConfigApp, SchemaSession};
+use configen::app::{ConfigApp, PendingActionConfirm, SchemaSession};
 use configen::schema::{ConfigSchema, OutputFormat, ReloadPolicy};
 use configen::state::AppState;
 use configen::watcher::WatcherEvent;
@@ -203,6 +203,14 @@ fn app_process_watcher_event_output_dirty_queues_pending_external() {
     );
     assert!(session.has_unsaved_changes());
     assert!(app.pending_external_changes.contains_key("s1"));
+    app.pending_action_confirms.push(PendingActionConfirm {
+        session_id: "s1".into(),
+        item_key: "name".into(),
+        action_idx: 0,
+        message: "确认?".into(),
+        action_label: "危险操作".into(),
+        preview: vec!["echo hi".into()],
+    });
 
     // 状态栏点 "Reload from disk" → 应该清掉 dirty 并覆盖 state
     let accepted = app.accept_external_output_for("s1");
@@ -210,6 +218,10 @@ fn app_process_watcher_event_output_dirty_queues_pending_external() {
     let session = app.sessions.get("s1").unwrap();
     assert_eq!(session.state.values.get("name").unwrap(), &json!("gamma"));
     assert!(!app.pending_external_changes.contains_key("s1"));
+    assert!(
+        app.pending_action_confirms.is_empty(),
+        "重载后旧值的待确认 action 必须清掉"
+    );
 }
 
 #[test]
