@@ -254,3 +254,24 @@ fn failed_render_does_not_create_history() {
     assert!(err.is_err(), "null 在 TOML 中不可表示,应拒绝写盘");
     assert!(list_history(&path).is_empty(), "渲染失败不应产生历史备份");
 }
+
+#[cfg(unix)]
+#[test]
+fn backup_files_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("settings.json");
+    let schema = schema_with_history(&path);
+    let state = AppState::from_schema(&schema);
+    write_output(&path, &schema, &state, true, OutputFormat::Json).expect("first write");
+    write_output(&path, &schema, &state, true, OutputFormat::Json).expect("second write");
+
+    let backup = &list_history(&path)[0].backup;
+    let mode = std::fs::metadata(backup)
+        .expect("backup metadata")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o600, "备份可能含 secret,应为 0600");
+}
