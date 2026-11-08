@@ -117,6 +117,7 @@ impl SchemaSession {
             last_write: Instant::now() - default_write_debounce(),
             last_save_at: None,
             last_save_error: None,
+            last_action_error: None,
             last_save_error_notified: None,
             write_dropped_no_output: false,
             undo_stack: UndoStack::new(),
@@ -1105,7 +1106,10 @@ impl SchemaSession {
         // 与 Save / Click 一样吃 `when` 与占位符:output_path 尚未确定时
         // (legacy 模式无 output)`${output_*}` 系列解析为空串,不报错。
         match self.trigger_action(TriggerSource::Load) {
-            Ok(n) => Ok(n),
+            Ok(n) => {
+                self.last_action_error = None;
+                Ok(n)
+            }
             Err(err) => {
                 // 启动期 App 还没构造好,先把 toast 挂在 session 上;
                 // `ConfigApp::new_with` 结束后会统一搬进顶层 toast。
@@ -1120,6 +1124,7 @@ impl SchemaSession {
                     persistent: true,
                     background: None,
                 });
+                self.last_action_error = Some(err.clone());
                 Err(err)
             }
         }

@@ -51,6 +51,7 @@
 
 # ── Status bar ──
 "status.reload_from_disk" = "↻ Reload from Disk"
+"status.action_error" = "Load action failed: {err}"
 "status.reload_from_disk.hover" = "The output file changed on disk, but Configen has unsaved edits. Click to accept the external change and overwrite your edits"
 "status.keep_mine" = "Keep My Edits"
 "status.keep_mine.hover" = "Dismiss this external-change notice and keep your edits. Nothing is written now; auto-save resumes after your next edit"

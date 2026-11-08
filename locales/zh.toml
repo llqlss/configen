@@ -48,6 +48,7 @@
 
 # ── 状态栏 ──
 "status.reload_from_disk" = "↻ 从磁盘重载"
+"status.action_error" = "load action 失败:{err}"
 "status.reload_from_disk.hover" = "output 文件被外部修改,但 Configen 里有未保存修改。点此接受外部改动覆盖当前编辑"
 "status.keep_mine" = "保留我的修改"
 "status.keep_mine.hover" = "清掉这次外部改动提示,保留本地编辑;不会立刻写盘,下一次编辑后再自动保存"

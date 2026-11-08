@@ -98,6 +98,9 @@ pub struct SchemaSession {
     pub last_save_at: Option<SystemTime>,
     /// 上次写盘的错误消息.成功 → None.启动后未写盘 → None.
     pub last_save_error: Option<String>,
+    /// 最近一次 load action 失败的错误文本;状态栏用它画红点.
+    /// 与 `last_save_error` 分开:load 失败不代表有未落盘数据,不能拦关窗.
+    pub last_action_error: Option<String>,
     /// 已经弹过持久错误 toast 的那条错误文本(自动保存去重用).
     ///
     /// 写盘失败后 `dirty` 保留,自动保存会按 debounce 持续重试;若每次失败都

@@ -2,7 +2,7 @@
 
 use super::notifications;
 use super::{ConfigApp, SAVE_ERROR_COLOR, SchemaSession, UNSAVED_COLOR, format_save_time};
-use crate::i18n::{Lang, t};
+use crate::i18n::{Lang, t, t_fmt};
 use eframe::egui;
 
 /// 渲染底部状态栏.
@@ -41,6 +41,9 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
         .as_ref()
         .map(|id| app.pending_external_changes.contains_key(id))
         .unwrap_or(false);
+    let action_error = app
+        .active_or_legacy_session()
+        .and_then(|s| s.last_action_error.clone());
 
     // Apply 住在右端,而它的可点性来自 snapshot —— 在 snapshot 被消费之前先取出这几格.
     // 元组里那几位在 `if let` 里用不上(它们只服务于按钮),所以下面按 `_` 忽略.
@@ -57,6 +60,13 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
         .inner_margin(egui::Margin::symmetric(8, 4))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
+                if let Some(err) = &action_error {
+                    ui.colored_label(SAVE_ERROR_COLOR, "⚠").on_hover_text(t_fmt(
+                        lang,
+                        "status.action_error",
+                        &[("err", err)],
+                    ));
+                }
                 if has_pending_external {
                     // 「从磁盘重载」按钮:hover 告知用户为什么会出现这按钮.
                     let btn = egui::Button::new(t(lang, "status.reload_from_disk"));
