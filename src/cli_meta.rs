@@ -14,7 +14,7 @@ pub fn run_meta_schema(write: Option<&Path>) -> i32 {
                 crate::cli::write_stderr(&format!("创建目录 {} 失败:{e}\n", parent.display()));
                 return 2;
             }
-            match std::fs::write(path, text) {
+            match crate::io::write_bytes_atomic(path, text.as_bytes()) {
                 Ok(()) => {
                     crate::cli::write_stdout(&format!("wrote {}\n", path.display()));
                     0
