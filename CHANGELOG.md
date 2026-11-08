@@ -20,6 +20,7 @@
 ### Fixed
 
 - **history 备份更安全** —— 新建 `.configen-history` 使用 `0700`;过宽时 `doctor` 警告;渲染失败不再产生无意义的备份。
+- **action 的 `cwd = "~/..."` 现在执行层也会展开** —— 此前 `doctor` 会先展开再检查,真正 spawn 却把字面 `~` 交给 `current_dir`,诊断通过、按钮失败。`resolve_cwd` 与诊断统一走 `expand_tilde`。
 - **`doctor` 补上 history/信任状态并统一 `~` 路径** —— `doctor` 现在报告 `.configen-history` 路径、备份数与可写性；`actions.trusted/disabled` 尊重 `--trust-actions` / `--no-actions` / `CONFIGEN_NO_ACTIONS`，不再把 `--no-actions` 下仍说成可执行；output、action cwd 与命令路径里的 `~` 都会展开。`test` / `set` 的 schema 路径也补了 `~` 展开。
 
 - **相对 `output.path` 现在统一按 schema 所在目录解析** —— GUI 此前按进程 cwd 解析，CLI 的 `set`/`history`/`check`/`doctor` 却按 schema 目录，同一份 schema 从不同目录启动会写不同文件。现在 GUI、`check` 与 CLI 一致；绝对路径与 `~/...` 行为不变。相对路径若要指向 cwd，请改用绝对路径或显式 `--output`。

@@ -592,10 +592,11 @@ impl ActionSpec {
 
     /// 解析后的工作目录(已替换占位符).
     pub fn resolve_cwd(&self, ctx: &ActionContext) -> Option<PathBuf> {
-        self.policy
-            .cwd
-            .as_ref()
-            .map(|p| PathBuf::from(ctx.resolve(&p.to_string_lossy())))
+        self.policy.cwd.as_ref().map(|p| {
+            // 执行层不走 shell,`~/...` 不会被替我们展开;doctor 会先展开再检查,
+            // 两边必须同语义,否则诊断通过、真正执行却找不到目录。
+            crate::schema::expand_tilde(&PathBuf::from(ctx.resolve(&p.to_string_lossy())))
+        })
     }
 
     /// 解析后的环境变量(已替换占位符).

@@ -83,7 +83,7 @@ shell = true
 | `timeout_ms` | integer | `30000` | 每条命令的默认超时,范围 `1..=600000`,越界静默回退默认 |
 | `stop_on_error` | boolean | `false` | 某条失败后是否停止执行后续命令 |
 | `parallel` | boolean | `false` | 批内并行;任一条命令 `serial = true` 时本字段被强制回 `false` |
-| `cwd` | string | Configen 进程 cwd | 工作目录,支持占位符 |
+| `cwd` | string | Configen 进程 cwd | 工作目录,支持占位符与 `~/...` |
 | `stdin` | string | 无 | 写入子进程 stdin 的内容(写完即关闭);`None` 时不重定向 |
 | `env` | table | `{}` | 注入的环境变量,值支持占位符 |
 | `when` | table | 无 | 执行条件,见 [执行条件](#5-执行条件when) |
