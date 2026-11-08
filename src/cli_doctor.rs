@@ -27,6 +27,7 @@ struct ActionInfo {
     click: usize,
     post_save: bool,
     missing: Vec<String>,
+    trusted: bool,
 }
 
 fn locate_level(path: &Path) -> String {
@@ -337,6 +338,11 @@ fn render_text(
     } else {
         out.push_str("actions executable: ok (静态 PATH/可执行位检查,未执行)\n");
     }
+    out.push_str(if actions.trusted {
+        "actions trust: trusted (explicit schema path)\n"
+    } else {
+        "actions trust: denied for implicit discovery; GUI skips load/save actions (use --schema or --trust-actions)\n"
+    });
     out.push_str(&format!(
         "timezone: {}\n",
         std::env::var("TZ").unwrap_or_else(|_| "system".into())
@@ -367,7 +373,8 @@ pub fn run_doctor(schema_arg: Option<&Path>, json: bool) -> i32 {
         Some(crate::cli::lint_schema(&raw, p, crate::i18n::Lang::Zh))
     });
     let output = check_output(&schema, source_path(&source));
-    let actions = check_actions(&schema);
+    let mut actions = check_actions(&schema);
+    actions.trusted = schema_arg.is_some();
     let schema_path = source_path(&source);
     if json {
         let payload = json!({
@@ -396,6 +403,7 @@ pub fn run_doctor(schema_arg: Option<&Path>, json: bool) -> i32 {
                 "note": output.note,
             },
             "actions": {
+                "trusted": actions.trusted,
                 "load": actions.load,
                 "save": actions.save,
                 "click": actions.click,
