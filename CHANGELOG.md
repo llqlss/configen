@@ -19,6 +19,8 @@
 
 ### Fixed
 
+- **`meta-schema --write` 不再静默覆盖不同内容** —— 目标已存在且与将生成的内容不同时拒绝写入并提示 `--force`；内容相同则幂等放行，方便重复生成。避免误把手写 schema / 配置文件替换成 meta-schema。
+- **`configen test` 案例文件的未知字段现在报错** —— `CaseFile` / `Case` 启用 `deny_unknown_fields`；`expect_visble` 这类拼写错误此前会被静默忽略，案例“通过”却什么都没断言。现在解析失败并返回 2。
 - **`history --restore` 在无法备份当前 output 时不再继续** —— 恢复前备份旧文件是回滚保障；此前备份失败被静默吞掉，仍然覆盖当前 output，选错备份就再也退不回来。现在备份失败直接报错并保持原文件不变。
 - **`doctor` 现在提示 output 扩展名与 `format` 不一致** —— `.toml` 配 JSON（或反过来）会写出扩展名骗人的内容；doctor 对明确的 `.json` / `.toml` 给出 note，其它扩展名不猜。
 - **history 备份更安全** —— 新建 `.configen-history` 使用 `0700`;过宽时 `doctor` 警告;渲染失败不再产生无意义的备份。

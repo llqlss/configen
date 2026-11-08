@@ -74,3 +74,21 @@ expect_visible = ["cert"]
         0
     );
 }
+
+#[test]
+fn unknown_case_field_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let schema = write_schema(dir.path());
+    let cases = dir.path().join("cases.toml");
+    std::fs::write(
+        &cases,
+        r#"
+version = 1
+[[case]]
+name = "typo"
+expect_visble = ["cert"]
+"#,
+    )
+    .unwrap();
+    assert_eq!(run_test(&schema, &cases, None, false, false, false), 2);
+}

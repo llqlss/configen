@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CaseFile {
     #[serde(default = "default_version")]
     pub version: u32,
@@ -23,6 +24,7 @@ fn default_version() -> u32 {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Case {
     pub name: String,
     #[serde(default)]
