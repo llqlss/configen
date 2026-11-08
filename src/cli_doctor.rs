@@ -32,6 +32,7 @@ struct ActionInfo {
     post_save: bool,
     missing: Vec<String>,
     trusted: bool,
+    disabled: bool,
 }
 
 fn locate_level(path: &Path) -> String {
@@ -391,7 +392,9 @@ fn render_text(
     } else {
         out.push_str("actions executable: ok (静态 PATH/可执行位检查,未执行)\n");
     }
-    out.push_str(if actions.trusted {
+    out.push_str(if actions.disabled {
+        "actions trust: disabled by CONFIGEN_NO_ACTIONS\n"
+    } else if actions.trusted {
         "actions trust: trusted (explicit schema path)\n"
     } else {
         "actions trust: denied for implicit discovery; GUI skips load/save actions (use --schema or --trust-actions)\n"
@@ -427,7 +430,10 @@ pub fn run_doctor(schema_arg: Option<&Path>, json: bool) -> i32 {
     });
     let output = check_output(&schema, source_path(&source));
     let mut actions = check_actions(&schema);
-    actions.trusted = schema_arg.is_some();
+    actions.disabled = std::env::var("CONFIGEN_NO_ACTIONS")
+        .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"))
+        .unwrap_or(false);
+    actions.trusted = schema_arg.is_some() && !actions.disabled;
     let schema_path = source_path(&source);
     if json {
         let payload = json!({
@@ -463,6 +469,7 @@ pub fn run_doctor(schema_arg: Option<&Path>, json: bool) -> i32 {
             },
             "actions": {
                 "trusted": actions.trusted,
+                "disabled": actions.disabled,
                 "load": actions.load,
                 "save": actions.save,
                 "click": actions.click,
