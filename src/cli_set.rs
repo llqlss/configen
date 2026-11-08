@@ -138,11 +138,12 @@ pub fn run_set(
     check_only: bool,
     create_parents: bool,
 ) -> i32 {
+    let schema_path = &crate::schema::expand_tilde(schema_path);
     let schema = match crate::cli_query::load_schema_for_diff(schema_path) {
         Ok(s) => s,
         Err(e) => return err(e),
     };
-    let expanded_schema = crate::schema::expand_tilde(schema_path);
+    let expanded_schema = schema_path.clone();
     let (path, mut format) = match resolve_output(&expanded_schema, &schema, file) {
         Ok(v) => v,
         Err(e) => return err(e),
