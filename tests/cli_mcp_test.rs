@@ -78,3 +78,25 @@ fn notifications_get_no_response() {
         .is_none()
     );
 }
+
+#[test]
+fn get_values_resolves_output_relative_to_schema_dir() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("out.json"), r#"{"host":"relative"}"#).unwrap();
+    let s = parse_schema(
+        r#"{
+            "output":{"path":"out.json"},
+            "configs":[{"key":"host","label":"Host","type":"string","default":"x"}]
+        }"#,
+    );
+    let resp = configen::cli_mcp::handle_request_at(
+        &s,
+        Some(dir.path()),
+        &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+            "name":"get_values","arguments":{}
+        }}),
+    )
+    .unwrap();
+    let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("relative"));
+}

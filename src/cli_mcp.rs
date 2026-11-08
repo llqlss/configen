@@ -141,12 +141,13 @@ fn read_values(schema: &ConfigSchema, base_dir: Option<&Path>) -> Result<Value, 
     let Some(output) = schema.output.as_ref() else {
         return Ok(json!({}));
     };
-    let path = if output.path.is_absolute() {
-        output.path.clone()
+    let expanded = crate::schema::expand_tilde(&output.path);
+    let path = if expanded.is_absolute() {
+        expanded
     } else if let Some(base) = base_dir {
-        base.join(&output.path)
+        base.join(expanded)
     } else {
-        crate::schema::expand_tilde(&output.path)
+        expanded
     };
     let fmt = match output.format {
         OutputFormat::Json => crate::io::ConfigenFormat::Json,
