@@ -1015,3 +1015,18 @@ fn output_guard_rejects_future_schema_candidate() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("自动发现的 schema"), "{stderr}");
 }
+
+/// 空目录里 `--log manifest.json` 会创建一个未来会被隐式当成 manifest 的文件;
+/// 必须在写日志前拒绝.
+#[test]
+fn log_guard_rejects_future_manifest_candidate() {
+    let dir = tempdir().unwrap();
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["edit", "--log", "manifest.json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{:?}", out);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("自动发现的 manifest"), "{stderr}");
+}
