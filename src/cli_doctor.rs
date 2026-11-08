@@ -127,14 +127,24 @@ fn check_output(schema: &crate::schema::ConfigSchema, schema_path: Option<&Path>
     info
 }
 
-fn command_exists(cmd: &str) -> bool {
+fn command_exists(cmd: &str, cwd: Option<&Path>) -> bool {
     if cmd.is_empty() || cmd.contains('$') || cmd.contains('{') {
         // 占位符要运行时才知道;doctor 不执行也不猜.
         return true;
     }
     let path = Path::new(cmd);
     if path.components().count() > 1 {
-        return path.is_file();
+        // 相对可执行文件按 action 的 cwd 解析;cwd 本身可能带占位符,
+        // 那种情况无法静态判断,按“可能可执行”处理,避免误报.
+        return match cwd {
+            Some(base)
+                if base.to_string_lossy().contains('$') || base.to_string_lossy().contains('{') =>
+            {
+                true
+            }
+            Some(base) => base.join(path).is_file(),
+            None => path.is_file(),
+        };
     }
     std::env::var_os("PATH")
         .map(|paths| {
@@ -146,17 +156,25 @@ fn command_exists(cmd: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn check_command(cmd: &crate::schema::ShellCommand, missing: &mut Vec<String>) {
+fn check_command(cmd: &crate::schema::ShellCommand, cwd: Option<&Path>, missing: &mut Vec<String>) {
     if cmd.shell {
         let sh = if cfg!(windows) { "cmd" } else { "sh" };
-        if !command_exists(sh) {
+        if !command_exists(sh, None) {
             missing.push(sh.to_string());
         }
         return;
     }
-    if !command_exists(&cmd.command) {
+    if !command_exists(&cmd.command, cwd) {
         missing.push(cmd.command.clone());
     }
+}
+
+fn check_action_command(
+    cmd: &crate::schema::action::ActionCommand,
+    cwd: Option<&Path>,
+    missing: &mut Vec<String>,
+) {
+    check_command(&cmd.shell, cwd, missing);
 }
 
 fn check_actions(schema: &crate::schema::ConfigSchema) -> ActionInfo {
@@ -169,7 +187,7 @@ fn check_actions(schema: &crate::schema::ConfigSchema) -> ActionInfo {
                 ActionTrigger::Load => info.load += 1,
             }
             for cmd in &spec.commands {
-                check_command(&cmd.shell, &mut info.missing);
+                check_action_command(cmd, spec.policy.cwd.as_deref(), &mut info.missing);
             }
         }
     } else {
@@ -181,7 +199,7 @@ fn check_actions(schema: &crate::schema::ConfigSchema) -> ActionInfo {
             for action in actions {
                 info.click += 1;
                 for cmd in &action.commands {
-                    check_command(cmd, &mut info.missing);
+                    check_command(cmd, None, &mut info.missing);
                 }
             }
         }
@@ -197,7 +215,7 @@ fn check_actions(schema: &crate::schema::ConfigSchema) -> ActionInfo {
             info.save += ps.commands.len();
         }
         for cmd in &ps.commands {
-            check_command(cmd, &mut info.missing);
+            check_command(cmd, None, &mut info.missing);
         }
     }
     info.missing.sort();
@@ -448,6 +466,34 @@ mod tests {
     }
 
     #[test]
+    fn relative_command_is_checked_against_action_cwd() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("run.sh");
+        std::fs::write(&script, "#!/bin/sh\n").unwrap();
+        let cmd = crate::schema::action::ActionCommand {
+            shell: crate::schema::ShellCommand {
+                command: "./run.sh".into(),
+                args: vec![],
+                shell: false,
+                serial: false,
+            },
+            timeout_ms: None,
+            when: None,
+            retry: None,
+        };
+        let mut missing = Vec::new();
+        check_action_command(&cmd, Some(dir.path()), &mut missing);
+        assert!(
+            missing.is_empty(),
+            "相对命令应按 action cwd 命中:{missing:?}"
+        );
+
+        let mut missing = Vec::new();
+        check_action_command(&cmd, Some(Path::new("/definitely/missing")), &mut missing);
+        assert_eq!(missing, vec!["./run.sh".to_string()]);
+    }
+
+    #[test]
     fn commands_with_placeholders_are_not_reported_missing() {
         let mut missing = Vec::new();
         let cmd = crate::schema::ShellCommand {
@@ -456,7 +502,7 @@ mod tests {
             shell: false,
             serial: false,
         };
-        check_command(&cmd, &mut missing);
+        check_command(&cmd, None, &mut missing);
         assert!(missing.is_empty());
     }
 }
