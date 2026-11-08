@@ -127,6 +127,23 @@ fn check_output(schema: &crate::schema::ConfigSchema, schema_path: Option<&Path>
     info
 }
 
+fn is_executable_file(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata()
+            .map(|m| m.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
 fn command_exists(cmd: &str, cwd: Option<&Path>) -> bool {
     if cmd.is_empty() || cmd.contains('$') || cmd.contains('{') {
         // 占位符要运行时才知道;doctor 不执行也不猜.
@@ -142,8 +159,8 @@ fn command_exists(cmd: &str, cwd: Option<&Path>) -> bool {
             {
                 true
             }
-            Some(base) => base.join(path).is_file(),
-            None => path.is_file(),
+            Some(base) => is_executable_file(&base.join(path)),
+            None => is_executable_file(path),
         };
     }
     std::env::var_os("PATH")
@@ -318,7 +335,7 @@ fn render_text(
             actions.missing.join(", ")
         ));
     } else {
-        out.push_str("actions executable: ok (静态 PATH 检查,未执行)\n");
+        out.push_str("actions executable: ok (静态 PATH/可执行位检查,未执行)\n");
     }
     out.push_str(&format!(
         "timezone: {}\n",
@@ -470,6 +487,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("run.sh");
         std::fs::write(&script, "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&script).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&script, perms).unwrap();
+        }
         let cmd = crate::schema::action::ActionCommand {
             shell: crate::schema::ShellCommand {
                 command: "./run.sh".into(),
@@ -490,6 +514,27 @@ mod tests {
 
         let mut missing = Vec::new();
         check_action_command(&cmd, Some(Path::new("/definitely/missing")), &mut missing);
+        assert_eq!(missing, vec!["./run.sh".to_string()]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_executable_file_is_reported_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("run.sh");
+        std::fs::write(&script, "#!/bin/sh\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(&script).unwrap().permissions();
+        perms.set_mode(0o644);
+        std::fs::set_permissions(&script, perms).unwrap();
+        let cmd = crate::schema::ShellCommand {
+            command: "./run.sh".into(),
+            args: vec![],
+            shell: false,
+            serial: false,
+        };
+        let mut missing = Vec::new();
+        check_command(&cmd, Some(dir.path()), &mut missing);
         assert_eq!(missing, vec!["./run.sh".to_string()]);
     }
 
