@@ -200,7 +200,10 @@ fn command_exists(cmd: &str, cwd: Option<&Path>) -> bool {
             {
                 true
             }
-            Some(base) => is_executable_file(&base.join(path)),
+            Some(base) => {
+                let base = crate::schema::expand_tilde(base);
+                is_executable_file(&base.join(path))
+            }
             None => is_executable_file(path),
         };
     }
