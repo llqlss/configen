@@ -892,6 +892,10 @@ impl SchemaSession {
             return Err("unsaved changes; save or undo first".to_string());
         }
         self.startup_read_error = None;
+        // 重读成功说明磁盘内容已接受,旧的「保存失败」与「无 output 丢弃」提示
+        // 都过期了;留着会让状态栏在恢复后继续显示一条不存在的错误.
+        self.last_save_error = None;
+        self.write_dropped_no_output = false;
         self.note_output_on_disk(&path);
         Ok(())
     }
@@ -1526,6 +1530,8 @@ mod tests {
             .expect("文件已修好,重试应成功");
         assert_eq!(session.state.get("name"), Some(&serde_json::json!("fixed")));
         assert!(session.startup_read_error.is_none());
+        assert!(session.last_save_error.is_none());
+        assert!(!session.write_dropped_no_output);
     }
 
     /// 重试前必须再挡一次目录/FIFO;否则 read_to_string 读 FIFO 会卡死 UI.
