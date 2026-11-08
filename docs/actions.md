@@ -10,7 +10,7 @@ trigger = "save"                  # click(默认)/ save / load
 timeout_ms = 30000                # 每条命令的默认超时,范围 1..=600000
 stop_on_error = false             # 失败后是否停止后续命令
 parallel = false                  # 批内并行;与 serial 命令互斥(serial 优先)
-cwd = "${output_dir}"             # 工作目录,支持占位符
+cwd = "${output_dir}"             # 工作目录,支持占位符与 ~/...
 stdin = "y\n"                     # 写入子进程 stdin 的内容(写完即关闭)
 
 [actions.sync.env]                # 注入子进程的环境变量(叠加在父进程环境之上)
