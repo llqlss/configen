@@ -2771,7 +2771,7 @@ fn render_combo(
     let prev = s.clone();
     let label_id = labelled_with_key(ui, state, item, label_color_fallback, view, lang);
 
-    let options = item.options.clone().unwrap_or_default();
+    let options = item.options.as_deref().unwrap_or(&[]);
     let hint_text = item.placeholder.as_deref().map(str::to_string);
 
     let resp = ui
@@ -2802,7 +2802,7 @@ fn render_combo(
                     if !ctx.memory(|m| m.has_focus(completion_id)) {
                         return Vec::new();
                     }
-                    combo_candidates(&options, q.text, q.word)
+                    combo_candidates(options, q.text, q.word)
                 });
             let text_resp = completion.text_edit.response.response.clone();
 
@@ -2810,7 +2810,7 @@ fn render_combo(
                 // 用带选中标记的下拉:让用户一眼看出当前值是不是某个候选.
                 ui.menu_button(t(lang, "form.combo.candidates"), |ui| {
                     ui.set_min_width(160.0);
-                    for opt in &options {
+                    for opt in options {
                         let picked = *opt == s;
                         if ui.selectable_label(picked, opt).clicked() {
                             s = opt.clone();
