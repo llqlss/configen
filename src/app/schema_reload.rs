@@ -289,6 +289,11 @@ impl ConfigApp {
         }
         if !reloaded.is_empty() {
             notifications::show_toast(self, t(self.lang, "toast.schema_reloaded"), ToastKind::Info);
+            // 确认框里的 action 是旧 schema 的 (key, index);schema 换代后同一下标
+            // 可能指向另一条命令.预览与真正执行的必须是同一条,所以换代时清掉.
+            for id in &reloaded {
+                self.pending_action_confirms.retain(|p| p.session_id != *id);
+            }
             // 自动 mtime 重载也可能改 window 字段:对每个被重载的 id 重新评估窗口大小.
             for id in &reloaded {
                 self.handle_schema_reload(id);
@@ -432,6 +437,12 @@ impl ConfigApp {
             return;
         }
         let pending = self.pending_schema_reload.remove(0);
+        if !self.sessions.contains_key(&pending.id) {
+            return;
+        }
+        // 旧 schema 的 action 确认项不能跨代执行.
+        self.pending_action_confirms
+            .retain(|p| p.session_id != pending.id);
         let Some(s) = self.sessions.get_mut(&pending.id) else {
             return;
         };

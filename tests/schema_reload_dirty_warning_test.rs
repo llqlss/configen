@@ -154,8 +154,22 @@ fn applying_pending_reload_replaces_schema() {
     }
     inject_reload(&mut app, id.clone(), tiny_schema());
     app.poll_schema_reload_results();
+    app.pending_action_confirms.push(
+        configen::app::PendingActionConfirm {
+            session_id: id.clone(),
+            item_key: "demo".into(),
+            action_idx: 0,
+            message: "old action".into(),
+            action_label: "old".into(),
+            preview: Vec::new(),
+        },
+    );
     app.apply_pending_schema_reload(true);
     assert!(app.pending_schema_reload.is_empty());
+    assert!(
+        app.pending_action_confirms.is_empty(),
+        "schema 换代后旧 action 确认项必须清掉"
+    );
     assert_eq!(app.sessions[&id].schema.configs.len(), 1);
     assert_eq!(app.sessions[&id].schema.configs[0].key, "demo");
 }
