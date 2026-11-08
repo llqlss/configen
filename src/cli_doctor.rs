@@ -398,7 +398,7 @@ fn render_text(
         out.push_str("actions executable: ok (静态 PATH/可执行位检查,未执行)\n");
     }
     out.push_str(if actions.disabled {
-        "actions trust: disabled by CONFIGEN_NO_ACTIONS\n"
+        "actions trust: disabled (--no-actions or CONFIGEN_NO_ACTIONS)\n"
     } else if actions.trusted {
         "actions trust: trusted (explicit source or --trust-actions)\n"
     } else {
