@@ -151,6 +151,43 @@ fn restoring_with_limit_one_keeps_the_selected_backup() {
 }
 
 #[test]
+fn relative_selected_backup_survives_pruning() {
+    let cwd = std::env::current_dir().expect("cwd");
+    let dir = tempfile::Builder::new()
+        .prefix("configen-history-relative-")
+        .tempdir_in(&cwd)
+        .expect("tempdir in cwd");
+    let path = dir.path().join("settings.json");
+    let mut schema = schema_with_history(&path);
+    if let Some(output) = schema.output.as_mut() {
+        output.history_limit = 1;
+    }
+    let mut state = AppState::from_schema(&schema);
+    write_output(&path, &schema, &state, true, OutputFormat::Json).expect("first write");
+    state.set("value", json!(2));
+    write_output(&path, &schema, &state, true, OutputFormat::Json).expect("second write");
+    let selected = list_history(&path)
+        .first()
+        .expect("one backup")
+        .backup
+        .clone();
+    let relative = selected
+        .strip_prefix(&cwd)
+        .expect("backup is under cwd")
+        .to_path_buf();
+    assert!(
+        !relative.is_absolute(),
+        "test must exercise a relative path"
+    );
+
+    restore_output_from_backup_with_limit(&path, &relative, 1).expect("restore");
+    assert!(
+        selected.is_file(),
+        "a relative --restore path must protect the selected backup from pruning"
+    );
+}
+
+#[test]
 fn history_is_scoped_by_output_file_name() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path_a = dir.path().join("out-a.json");

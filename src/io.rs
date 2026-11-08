@@ -2502,6 +2502,15 @@ pub fn list_history(output: &Path) -> Vec<HistoryEntry> {
     out
 }
 
+/// 比较两个路径是否指向同一文件;备份选择可能来自 CLI 相对路径,也可能来自
+/// `list_history` 的绝对路径,不能直接做字符串比较.
+fn same_path(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
 fn prune_history(dir: &Path, limit: usize, name: &str, keep: &Path, extra_keep: Option<&Path>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -2509,7 +2518,11 @@ fn prune_history(dir: &Path, limit: usize, name: &str, keep: &Path, extra_keep: 
     let mut backups: Vec<PathBuf> = entries
         .filter_map(Result::ok)
         .map(|e| e.path())
-        .filter(|p| is_backup_for(p, name) && p != keep && Some(p.as_path()) != extra_keep)
+        .filter(|p| {
+            is_backup_for(p, name)
+                && !same_path(p, keep)
+                && extra_keep.is_none_or(|e| !same_path(p, e))
+        })
         .collect();
     backups.sort_by_key(|p| backup_sort_key(p));
     let keep_oldest = limit.saturating_sub(1);
