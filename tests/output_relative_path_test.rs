@@ -20,6 +20,7 @@ fn relative_output_resolves_against_schema_directory() {
         ]}"#,
     )
     .unwrap();
+    std::fs::write(schema_dir.join("out.json"), r#"{"name":"persisted"}"#).unwrap();
     let entry = ManifestEntry {
         id: "s".into(),
         name: "s".into(),
@@ -27,6 +28,11 @@ fn relative_output_resolves_against_schema_directory() {
     };
 
     let (session, _) = SchemaSession::from_manifest_entry(&entry, None, Lang::Zh);
+    assert_eq!(
+        session.state.get("name"),
+        Some(&serde_json::json!("persisted")),
+        "启动读取也必须按 schema 目录解析 output,否则会无视已有配置"
+    );
     let expected = schema_dir.canonicalize().unwrap().join("out.json");
     assert_eq!(
         session.output_path.as_deref(),

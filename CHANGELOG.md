@@ -20,6 +20,7 @@
 ### Fixed
 
 - **history 备份更安全** —— 新建 `.configen-history` 使用 `0700`;过宽时 `doctor` 警告;渲染失败不再产生无意义的备份。
+- **GUI 启动读取相对 `output.path` 也统一按 schema 目录解析** —— 写盘与检查已修过,但 `startup_state` 仍用 schema 里的原样相对路径;从别的 cwd 启动时读不到已有配置,再用默认值保存就会覆盖磁盘内容。现在启动读取、写盘、检查、CLI 全部走同一解析。
 - **`doctor` 不再把非 shell 命令的 `~/...` 当成已展开路径** —— 非 shell 模式文档本就说明不解析 `~`;诊断却展开后判为可执行,真正 spawn 仍找不到。现在与执行层一致。
 - **action 的 `cwd = "~/..."` 现在执行层也会展开** —— 此前 `doctor` 会先展开再检查,真正 spawn 却把字面 `~` 交给 `current_dir`,诊断通过、按钮失败。`resolve_cwd` 与诊断统一走 `expand_tilde`。
 - **`doctor` 补上 history/信任状态并统一 `~` 路径** —— `doctor` 现在报告 `.configen-history` 路径、备份数与可写性；`actions.trusted/disabled` 尊重 `--trust-actions` / `--no-actions` / `CONFIGEN_NO_ACTIONS`，不再把 `--no-actions` 下仍说成可执行；output、action cwd 与命令路径里的 `~` 都会展开。`test` / `set` 的 schema 路径也补了 `~` 展开。

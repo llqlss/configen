@@ -27,26 +27,32 @@ const WRITE_SETTLE_TIMEOUT: Duration = Duration::from_secs(5);
 /// manifest 与 legacy 两条启动路径共用 —— legacy 曾经漏了这一步,于是 `edit <schema>`
 /// 和 `form` 拿默认值显示,提交时把用户现有文件覆盖成默认值.
 pub(super) fn startup_state(schema: &ConfigSchema, source: &SchemaSource) -> AppState {
-    let output = match source {
-        SchemaSource::File(p) if p.is_file() => {
-            schema.output.as_ref().filter(|cfg| cfg.path.is_file())
-        }
-        _ => None,
-    };
-    let Some(cfg) = output else {
+    let Some(cfg) = schema.output.as_ref() else {
         return AppState::from_schema(schema);
     };
-    match crate::io::read_output(&cfg.path, schema, cfg.format) {
+    if !matches!(source, SchemaSource::File(p) if p.is_file()) {
+        return AppState::from_schema(schema);
+    }
+    // `cfg.path` 是 schema 里写的原样路径;GUI 的写盘走 `resolve_output_path`,
+    // 启动读取也必须走同一条,否则相对路径会去进程 cwd 找,找不到就用默认值,
+    // 下一次保存再把磁盘上已有内容覆盖掉.
+    let Some(path) = resolve_output_path(schema, source) else {
+        return AppState::from_schema(schema);
+    };
+    if !path.is_file() {
+        return AppState::from_schema(schema);
+    }
+    match crate::io::read_output(&path, schema, cfg.format) {
         Ok(overrides) => {
             info!(
                 "从 {} 读取已有 values({} 个 key)",
-                cfg.path.display(),
+                path.display(),
                 overrides.len()
             );
             AppState::from_schema_with_overrides(schema, &overrides)
         }
         Err(e) => {
-            info!("读取 {} 失败: {e},使用 schema default", cfg.path.display());
+            info!("读取 {} 失败: {e},使用 schema default", path.display());
             AppState::from_schema(schema)
         }
     }
