@@ -783,3 +783,38 @@ fn set_writes_relative_output_next_to_schema() {
     let written = std::fs::read_to_string(schema_dir.join("out.json")).unwrap();
     assert!(written.contains("\"changed\""), "{written}");
 }
+
+/// `history` 的相对 output 必须按 schema 目录找 `.configen-history`,不能按 cwd.
+#[test]
+fn history_lists_backups_next_to_schema_output() {
+    let dir = tempdir().unwrap();
+    let schema_dir = dir.path().join("schemas");
+    std::fs::create_dir_all(&schema_dir).unwrap();
+    std::fs::write(
+        schema_dir.join("schema.json"),
+        r#"{"output":{"path":"out.json","format":"json","history":true},"configs":[
+            {"key":"name","label":"Name","type":"string","default":"x"}
+        ]}"#,
+    )
+    .unwrap();
+    std::fs::write(schema_dir.join("out.json"), r#"{"name":"old"}"#).unwrap();
+
+    // 第一次写盘产生 old 的备份.
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["set", "schemas/schema.json", "name=new"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", out);
+
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["history", "schemas/schema.json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", out);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains(".configen-history"), "{stdout}");
+    assert!(stdout.contains("out.json"), "{stdout}");
+    assert!(!dir.path().join(".configen-history").exists(), "不应在 cwd 建 history");
+}
