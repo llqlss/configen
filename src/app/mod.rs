@@ -101,6 +101,11 @@ pub struct SchemaSession {
     /// 最近一次 load action 失败的错误文本;状态栏用它画红点.
     /// 与 `last_save_error` 分开:load 失败不代表有未落盘数据,不能拦关窗.
     pub last_action_error: Option<String>,
+    /// 启动时读取已有 output 失败的错误文本.
+    ///
+    /// 不能只回退默认值继续自动保存:第一次编辑就会把磁盘上那份用户文件覆盖掉。
+    /// 有值时 `flush_if_dirty` 停止自动写盘;用户显式保存成功后清除.
+    pub startup_read_error: Option<String>,
     /// 已经弹过持久错误 toast 的那条错误文本(自动保存去重用).
     ///
     /// 写盘失败后 `dirty` 保留,自动保存会按 debounce 持续重试;若每次失败都

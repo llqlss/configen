@@ -192,6 +192,14 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
 }
 
 fn status_summary_for(s: &SchemaSession, lang: Lang) -> (String, egui::Color32) {
+    // 启动读 output 失败后自动保存被暂停;即使错误 toast 被关掉,状态栏也要
+    // 一直显示,否则用户会以为改动仍在自动落盘.
+    if let Some(err) = &s.startup_read_error {
+        return (
+            t_fmt(lang, "status.startup_read_failed", &[("err", err)]),
+            SAVE_ERROR_COLOR,
+        );
+    }
     if s.has_unapplied_edits() {
         return (t(lang, "status.unsaved").to_string(), UNSAVED_COLOR);
     }
@@ -581,6 +589,23 @@ mod tests {
     // -------------------------------------------------------------------------
     // 界面语言
     // -------------------------------------------------------------------------
+
+    /// 启动读 output 失败时,状态栏必须压过普通的"未保存"提示:
+    /// 这时自动保存被暂停,用户需要知道"不是等一会就会自己写下去".
+    #[test]
+    fn startup_read_error_takes_priority_over_unsaved_status() {
+        let mut app = ConfigApp::new_for_test();
+        let s = app
+            .sessions
+            .get_mut(LEGACY_SCHEMA_ID)
+            .expect("默认 session 该在");
+        s.startup_read_error = Some("解析 output JSON 失败".into());
+        s.dirty = true;
+        let (text, color) = status_summary_for(s, Lang::Zh);
+        assert!(text.contains("自动保存已暂停"), "{text}");
+        assert!(text.contains("解析 output JSON 失败"), "{text}");
+        assert_eq!(color, SAVE_ERROR_COLOR);
+    }
 
     /// 渲染一次状态栏,返回画出来的文字.两帧,与这一组里其余渲染断言一致.
     fn render_status_bar_texts(app: &mut ConfigApp) -> Vec<String> {

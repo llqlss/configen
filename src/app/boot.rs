@@ -1,8 +1,10 @@
 use super::{
-    AppState, ConfigApp, IndexMap, IndexSet, LEGACY_SCHEMA_ID, SchemaSession, SchemaSource,
+    AppState, ConfigApp, IndexMap, IndexSet, LEGACY_SCHEMA_ID, SchemaSession, SchemaSource, Toast,
+    ToastKind,
 };
 use crate::cli::StartupOptions;
 use crate::fonts::FontLoader;
+use crate::i18n::{Lang, t_fmt};
 use crate::info;
 use crate::io::{load_manifest_from, load_manifest_with_warning, load_schema_with_warning};
 use crate::schema::{Manifest, ManifestError, theme_is_dark};
@@ -278,11 +280,25 @@ impl ConfigApp {
         // ROUND-3a BUG-4:见 `from_manifest_entry` 同款注释 — canonicalize 让
         //   watcher event 匹配能命中.
         let output_path = super::session::resolve_output_path(&schema, &source);
-        let state = super::session::startup_state(&schema, &source);
+        let (state, startup_read_error) = super::session::startup_state(&schema, &source);
         let mut session = SchemaSession::new_with_state(schema, source, output_path, state);
         session.schema_load_warning = schema_load_warning;
         session.actions_trusted = actions_trusted;
         session.actions_disabled = actions_disabled;
+        if let Some(err) = startup_read_error {
+            session.startup_read_error = Some(err.clone());
+            session.pending_toast = Some(Toast {
+                text: t_fmt(
+                    Lang::default(),
+                    "toast.output_startup_read_failed",
+                    &[("err", &err)],
+                ),
+                kind: ToastKind::Error,
+                shown_at: Instant::now(),
+                persistent: true,
+                background: None,
+            });
+        }
         // 与 `from_manifest_entry` 同款:loader 把 raw 丢掉了,这里按 source 重读一次.
         session.refresh_lint_from_source(crate::i18n::Lang::default());
         // legacy 启动同样要跑 `trigger = "load"`:这条路不经过

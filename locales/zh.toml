@@ -78,6 +78,7 @@
 "status.unsaved" = "● 未保存"
 "status.no_output" = "● 未设置 output,改动不会写盘 —— 在 schema 的 output.path 里指定一个"
 "status.save_failed" = "● 保存失败"
+"status.startup_read_failed" = "{err};自动保存已暂停"
 "status.saved" = "● 已保存"
 "status.not_yet_saved" = "○ 尚未保存"
 "status.lint.tip" = "与 configen validate 是同一套检查;点开可重新检查.数字来自最近一次加载 / 重载"
@@ -168,6 +169,7 @@
 
 # ── toast 通知 ──
 "toast.save_failed" = "保存失败:{err}"
+"toast.output_startup_read_failed" = "{err}。已暂停自动保存,避免用默认值覆盖原文件;请修复文件或手动保存。"
 
 # ── 表单区(中央面板) ──
 "form.empty_manifest.heading" = "manifest 为空"

@@ -43,7 +43,7 @@ impl ConfigApp {
             .find(|e| e.id == id)
             .cloned()
             .ok_or_else(|| format!("manifest 不存在 entry: {id}"))?;
-        let (mut session, _warn) = SchemaSession::from_manifest_entry_with_policy(
+        let (mut session, warn) = SchemaSession::from_manifest_entry_with_policy(
             &entry,
             self.manifest_loaded_path
                 .as_deref()
@@ -53,6 +53,12 @@ impl ConfigApp {
             self.actions_disabled,
         );
         session.manifest_title = self.manifest.title.clone();
+        // 懒创建同样要保留加载告警(不然后开的 tab 永远看不到),并把启动期
+        // 产生的 toast(如 output 解析失败)搬到顶层.
+        session.schema_load_warning = warn;
+        if let Some(t) = session.pending_toast.take() {
+            self.toast = Some(t);
+        }
         self.sessions.insert(id.to_string(), session);
         self.register_session_watchers(id);
         Ok(())

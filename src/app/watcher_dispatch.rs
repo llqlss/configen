@@ -315,6 +315,8 @@ impl ConfigApp {
         // 理由:接受之后这份磁盘内容就是"已同步"的.不记 mtime 的话,5s 兜底会把同一次
         // 外部修改当新变更再处理一遍 —— 用户此时若已开始编辑,就会收到一条假冲突提示.
         session.note_output_on_disk(&path);
+        // 用户主动接受这份磁盘内容,且它已经解析成功:解除启动读失败留下的暂停标记.
+        session.startup_read_error = None;
         // 顺手修复:重算 dark_theme + 让 ui() 下帧重 apply.
         if self.active.as_deref() == Some(id) {
             self.dark_theme =

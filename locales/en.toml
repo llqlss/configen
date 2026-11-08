@@ -81,6 +81,7 @@
 "status.unsaved" = "● Unsaved"
 "status.no_output" = "● No output path set — changes will not be written. Set one in the schema's output.path"
 "status.save_failed" = "● Save failed"
+"status.startup_read_failed" = "{err}; auto-save paused"
 "status.saved" = "● Saved"
 "status.not_yet_saved" = "○ Not saved yet"
 "status.lint.tip" = "Same checks as configen validate; click to re-check. Counts come from the most recent load / reload"
@@ -171,6 +172,7 @@
 
 # ── Toasts ──
 "toast.save_failed" = "Save failed: {err}"
+"toast.output_startup_read_failed" = "{err}. Auto-save is paused to avoid overwriting the file with defaults; fix it or save manually."
 
 # ── Form area (center panel) ──
 "form.empty_manifest.heading" = "The manifest is empty"
