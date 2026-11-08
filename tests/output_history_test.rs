@@ -96,3 +96,73 @@ fn history_is_opt_in_and_limit_prunes_old_backups() {
     }
     assert!(list_history(&path).len() <= 2);
 }
+
+#[test]
+fn history_is_scoped_by_output_file_name() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path_a = dir.path().join("out-a.json");
+    let path_b = dir.path().join("out-b.json");
+    let mut schema_a = schema_with_history(&path_a);
+    let mut schema_b = schema_with_history(&path_b);
+    if let Some(output) = schema_a.output.as_mut() {
+        output.history_limit = 1;
+    }
+    if let Some(output) = schema_b.output.as_mut() {
+        output.history_limit = 1;
+    }
+    let mut state = AppState::from_schema(&schema_a);
+
+    write_output(&path_a, &schema_a, &state, true, OutputFormat::Json).expect("write a");
+    state.set("value", json!(2));
+    write_output(&path_a, &schema_a, &state, true, OutputFormat::Json).expect("write a 2");
+    let a_entries = list_history(&path_a);
+    assert_eq!(a_entries.len(), 1, "a should have one backup");
+    assert!(
+        a_entries[0]
+            .backup
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("out-a.json.")),
+        "history must only list backups for this output"
+    );
+
+    // b 的备份/裁剪不得影响 a 的备份.
+    write_output(&path_b, &schema_b, &state, true, OutputFormat::Json).expect("write b");
+    state.set("value", json!(3));
+    write_output(&path_b, &schema_b, &state, true, OutputFormat::Json).expect("write b 2");
+    assert_eq!(
+        list_history(&path_a).len(),
+        1,
+        "b must not prune a's backup"
+    );
+    assert_eq!(list_history(&path_b).len(), 1, "b should have one backup");
+}
+
+#[test]
+fn failed_conflict_does_not_create_history_backup() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("settings.json");
+    let schema = schema_with_history(&path);
+    let state = AppState::from_schema(&schema);
+    write_output(&path, &schema, &state, true, OutputFormat::Json).expect("seed");
+
+    let expected = configen::io::output_fingerprint(&path).expect("fingerprint");
+    std::fs::write(&path, r#"{"value":99,"external":true}"#).expect("external edit");
+    let err = configen::io::write_output_checked(
+        &path,
+        &schema,
+        &state,
+        true,
+        OutputFormat::Json,
+        Some(&expected),
+    )
+    .expect_err("stale write should conflict");
+    assert!(matches!(
+        err,
+        configen::io::OutputWriteError::Conflict { .. }
+    ));
+    assert!(
+        list_history(&path).is_empty(),
+        "a rejected write must not add a history entry"
+    );
+}

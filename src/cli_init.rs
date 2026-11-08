@@ -56,7 +56,7 @@ pub fn run_init(config_path: &Path, output: Option<&Path>, force: bool, json_out
             configs.push(item);
         }
     }
-    if configs.is_empty() {
+    if configs.is_empty() && grouped.is_empty() {
         return err("没有可推断的字段(对象数组 / null / 混合数组不猜)");
     }
     let out_path = match output {
@@ -70,12 +70,21 @@ pub fn run_init(config_path: &Path, output: Option<&Path>, force: bool, json_out
         return err(&format!("{} 已存在;加 --force 覆盖", out_path.display()));
     }
     let format = if ext == "toml" { "toml" } else { "json" };
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+        && let Err(e) = std::fs::create_dir_all(parent)
+    {
+        return err(&format!("创建目录 {} 失败:{e}", parent.display()));
+    }
     let cfg_dir = config_path.parent().and_then(|p| p.canonicalize().ok());
     let out_dir = out_path.parent().and_then(|p| p.canonicalize().ok());
     let rel = if cfg_dir.is_some() && cfg_dir == out_dir {
         PathBuf::from(config_path.file_name().unwrap_or_default())
     } else {
-        config_path.to_path_buf()
+        // output 指向 schema 目录之外时,用绝对路径;否则写回会解析到错误位置.
+        config_path
+            .canonicalize()
+            .unwrap_or_else(|_| config_path.to_path_buf())
     };
     let mut schema = json!({
         "title": config_path
@@ -101,13 +110,7 @@ pub fn run_init(config_path: &Path, output: Option<&Path>, force: bool, json_out
         }
         Err(e) => return err(&format!("渲染 schema 失败:{e}")),
     };
-    if let Some(parent) = out_path.parent()
-        && !parent.as_os_str().is_empty()
-        && let Err(e) = std::fs::create_dir_all(parent)
-    {
-        return err(&format!("创建目录 {} 失败:{e}", parent.display()));
-    }
-    if let Err(e) = std::fs::write(&out_path, text) {
+    if let Err(e) = crate::io::write_bytes_atomic(&out_path, text.as_bytes()) {
         return err(&format!("写 {} 失败:{e}", out_path.display()));
     }
     if json_out {
@@ -240,5 +243,46 @@ mod tests {
         assert_eq!(run_init(&cfg, Some(&schema), false, false), 1);
         assert_eq!(std::fs::read_to_string(&schema).unwrap(), "x");
         assert_eq!(run_init(&cfg, Some(&schema), true, false), 0);
+    }
+}
+
+#[cfg(test)]
+mod nested_only_tests {
+    use super::*;
+
+    #[test]
+    fn init_accepts_nested_only_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("config.json");
+        std::fs::write(&cfg, r#"{"server":{"port":9090,"host":"x"}}"#).unwrap();
+        let schema = dir.path().join("schema.json");
+        assert_eq!(run_init(&cfg, Some(&schema), false, false), 0);
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&schema).unwrap()).unwrap();
+        assert!(v["configs"].as_array().unwrap().is_empty());
+        assert_eq!(v["groups"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn init_output_outside_schema_dir_stays_resolvable() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg_dir = dir.path().join("configs");
+        let schema_dir = dir.path().join("schemas");
+        std::fs::create_dir_all(&cfg_dir).unwrap();
+        std::fs::create_dir_all(&schema_dir).unwrap();
+        let cfg = cfg_dir.join("app.json");
+        std::fs::write(&cfg, r#"{"port":8080}"#).unwrap();
+        let schema = schema_dir.join("app.schema.json");
+        assert_eq!(run_init(&cfg, Some(&schema), false, false), 0);
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&schema).unwrap()).unwrap();
+        let declared = std::path::Path::new(v["output"]["path"].as_str().unwrap());
+        let resolved = if declared.is_absolute() {
+            declared.to_path_buf()
+        } else {
+            schema_dir.join(declared)
+        };
+        assert_eq!(
+            resolved.canonicalize().unwrap(),
+            cfg.canonicalize().unwrap()
+        );
     }
 }

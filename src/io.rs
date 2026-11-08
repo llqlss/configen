@@ -2436,9 +2436,47 @@ fn backup_sort_key(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// output 文件名,用于把同一目录下多个 output 的备份隔离开.
+fn output_name(output: &Path) -> String {
+    output
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "output".to_string())
+}
+
+/// 备份名形如 `<output-name>.<secs>.<nanos>[.<seq>].bak`.
+fn is_backup_for(path: &Path, name: &str) -> bool {
+    if path.extension().and_then(|x| x.to_str()) != Some("bak") {
+        return false;
+    }
+    let Some(file) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let Some(rest) = file
+        .strip_prefix(name)
+        .and_then(|rest| rest.strip_prefix('.'))
+        .and_then(|rest| rest.strip_suffix(".bak"))
+    else {
+        return false;
+    };
+    // `<secs>.<nanos>[.<seq>]`:严格校验时间戳段,避免把 `a.json.extra`
+    // 的备份误认成 `a.json` 的.
+    let mut parts = rest.split('.');
+    let secs = parts.next().unwrap_or("");
+    let nanos = parts.next().unwrap_or("");
+    if secs.len() != 10 || nanos.len() != 9 {
+        return false;
+    }
+    if !secs.chars().all(|c| c.is_ascii_digit()) || !nanos.chars().all(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    parts.all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+}
+
 /// 按文件名(含时间戳)排序列出备份,旧的在前.
 pub fn list_history(output: &Path) -> Vec<HistoryEntry> {
     let dir = history_dir(output);
+    let name = output_name(output);
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return Vec::new();
     };
@@ -2446,7 +2484,7 @@ pub fn list_history(output: &Path) -> Vec<HistoryEntry> {
         .filter_map(Result::ok)
         .filter_map(|e| {
             let path = e.path();
-            if path.extension().is_some_and(|x| x == "bak") {
+            if is_backup_for(&path, &name) {
                 let modified = e
                     .metadata()
                     .and_then(|m| m.modified())
@@ -2464,14 +2502,14 @@ pub fn list_history(output: &Path) -> Vec<HistoryEntry> {
     out
 }
 
-fn prune_history(dir: &Path, limit: usize, keep: &Path) {
+fn prune_history(dir: &Path, limit: usize, name: &str, keep: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     let mut backups: Vec<PathBuf> = entries
         .filter_map(Result::ok)
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "bak") && p != keep)
+        .filter(|p| is_backup_for(p, name) && p != keep)
         .collect();
     backups.sort_by_key(|p| backup_sort_key(p));
     let keep_oldest = limit.saturating_sub(1);
@@ -2490,10 +2528,7 @@ pub fn backup_output(output: &Path, limit: usize) -> Option<PathBuf> {
     }
     let dir = history_dir(output);
     std::fs::create_dir_all(&dir).ok()?;
-    let name = output
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "output".to_string());
+    let name = output_name(output);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
@@ -2517,7 +2552,7 @@ pub fn backup_output(output: &Path, limit: usize) -> Option<PathBuf> {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o600));
     }
-    prune_history(&dir, limit.clamp(1, 1000), &dest);
+    prune_history(&dir, limit.clamp(1, 1000), &name, &dest);
     Some(dest)
 }
 

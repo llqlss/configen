@@ -41,6 +41,15 @@ pub fn write_output_checked(
             source: e,
         })?;
     }
+    // 先做一次轻量冲突检查再备份:失败的写入不应把"没写成的旧文件"记进历史.
+    if let Some(expected) = expected
+        && let Some(actual) = crate::io::output_fingerprint(path)
+        && actual != *expected
+    {
+        return Err(OutputWriteError::Conflict {
+            path: path.to_path_buf(),
+        });
+    }
     if let Some(cfg) = schema.output.as_ref()
         && cfg.history
     {
