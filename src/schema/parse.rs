@@ -1798,8 +1798,9 @@ fn merge_extends(
         .extends
         .as_ref()
         .ok_or_else(|| "extends 为空".to_string())?;
+    let extends = crate::schema::expand_tilde(extends);
     let base_path = if extends.is_absolute() {
-        extends.clone()
+        extends
     } else {
         source_path
             .parent()
