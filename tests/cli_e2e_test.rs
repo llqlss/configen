@@ -1000,3 +1000,18 @@ fn log_guard_rejects_schema_target() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("--log 不能与 schema"), "{stderr}");
 }
+
+/// 空目录里 `--output schema.json` 虽然当前没有 schema,但会创建一个,
+/// 下次启动就会被隐式发现成 schema;必须在创建前拒绝.
+#[test]
+fn output_guard_rejects_future_schema_candidate() {
+    let dir = tempdir().unwrap();
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["edit", "--output", "schema.json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{:?}", out);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("自动发现的 schema"), "{stderr}");
+}

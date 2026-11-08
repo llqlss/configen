@@ -517,9 +517,16 @@ pub fn build_cli() -> clap::Command {
 /// CLI 的其它写命令(`set`/`merge`/`init`)各自有同样的守卫;GUI 的 `--output`
 /// 走 startup 路径,也必须在这里挡一次,而不是等自动保存把 schema 写没.
 fn validate_startup_paths(opts: &StartupOptions) -> Result<(), String> {
+    let cwd = std::env::current_dir().unwrap_or_default();
     let same = |a: &std::path::Path, b: &std::path::Path| {
-        crate::watcher::canonicalize_path(&crate::schema::expand_tilde(a))
-            == crate::watcher::canonicalize_path(&crate::schema::expand_tilde(b))
+        // 相对路径先按 cwd 变成绝对路径:否则 `--output schema.json`(文件还
+        // 不存在)与隐式发现的 `$PWD/schema.json` 一个相对一个绝对,永远不相等.
+        let absolute = |p: &std::path::Path| {
+            let p = crate::schema::expand_tilde(p);
+            if p.is_absolute() { p } else { cwd.join(p) }
+        };
+        crate::watcher::canonicalize_path(&absolute(a))
+            == crate::watcher::canonicalize_path(&absolute(b))
     };
     if let (Some(schema), Some(output)) = (opts.schema.as_deref(), opts.output.as_deref())
         && same(schema, output)
@@ -528,15 +535,18 @@ fn validate_startup_paths(opts: &StartupOptions) -> Result<(), String> {
     }
     // 只传 `--output` 时 schema 走隐式发现;此时 `opts.schema` 是 None,
     // 但真正会被覆盖的 schema.json 可能就在 cwd / env / exe_dir / home 里.
+    // 比较的是**全部候选路径**,不只是已存在的那个 —— 在空目录里
+    // `--output schema.json` 会创建文件,下次启动就会被当成 schema.
     if opts.schema.is_none()
         && let Some(output) = opts.output.as_deref()
-        && let (Some(schema), _) = crate::io::locate_legacy_schema()
-        && same(&schema, output)
     {
-        return Err(format!(
-            "--output 不能与自动发现的 schema 相同:{};那会把 schema 覆盖成配置",
-            schema.display()
-        ));
+        let (_, candidates) = crate::io::locate_legacy_schema();
+        if let Some(schema) = candidates.iter().find(|schema| same(schema, output)) {
+            return Err(format!(
+                "--output 不能与自动发现的 schema 相同:{};那会把 schema 覆盖成配置",
+                schema.display()
+            ));
+        }
     }
     if let (Some(manifest), Some(output)) = (opts.manifest.as_deref(), opts.output.as_deref())
         && same(manifest, output)
@@ -560,14 +570,24 @@ fn validate_startup_paths(opts: &StartupOptions) -> Result<(), String> {
         {
             return Err("--log 不能与 output 文件相同;日志与配置会互相覆盖".into());
         }
-        if opts.schema.is_none()
-            && let (Some(schema), _) = crate::io::locate_legacy_schema()
-            && same(log, &schema)
-        {
-            return Err(format!(
-                "--log 不能与自动发现的 schema 相同:{};日志写入会破坏 schema",
-                schema.display()
-            ));
+        if opts.schema.is_none() {
+            let (_, candidates) = crate::io::locate_legacy_schema();
+            if let Some(schema) = candidates.iter().find(|schema| same(schema, log)) {
+                return Err(format!(
+                    "--log 不能与自动发现的 schema 相同:{};日志写入会破坏 schema",
+                    schema.display()
+                ));
+            }
+        }
+        if opts.manifest.is_none() {
+            for manifest in crate::io::default_manifest_paths() {
+                if same(&manifest, log) {
+                    return Err(format!(
+                        "--log 不能与自动发现的 manifest 相同:{};日志写入会破坏 manifest",
+                        manifest.display()
+                    ));
+                }
+            }
         }
     }
     Ok(())
