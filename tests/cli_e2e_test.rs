@@ -816,7 +816,10 @@ fn history_lists_backups_next_to_schema_output() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains(".configen-history"), "{stdout}");
     assert!(stdout.contains("out.json"), "{stdout}");
-    assert!(!dir.path().join(".configen-history").exists(), "不应在 cwd 建 history");
+    assert!(
+        !dir.path().join(".configen-history").exists(),
+        "不应在 cwd 建 history"
+    );
 }
 
 /// `check` 的相对 output 必须按 schema 目录找文件,而不是 cwd.

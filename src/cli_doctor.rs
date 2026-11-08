@@ -135,6 +135,27 @@ fn check_output(schema: &crate::schema::ConfigSchema, schema_path: Option<&Path>
         info.writable = Some(false);
         info.note = Some("父目录不存在".into());
     }
+    // 扩展名与 format 不一致时给出提示:`.toml` 配 JSON format 会写出
+    // TOML 扩展名的 JSON,肉眼很难第一时间发现.只对明确的 .json/.toml 提示,
+    // 其它扩展名(或没有扩展名)不猜.
+    let ext = resolved
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    let expected = match out.format {
+        crate::schema::OutputFormat::Json => "json",
+        crate::schema::OutputFormat::Toml => "toml",
+    };
+    if let Some(ext) = ext
+        && (ext == "json" || ext == "toml")
+        && ext != expected
+    {
+        let msg = format!("output 扩展名 .{ext} 与 format {expected} 不一致");
+        info.note = Some(match info.note.take() {
+            Some(note) => format!("{note};{msg}"),
+            None => msg,
+        });
+    }
     if info.exists {
         match crate::io::read_output(&resolved, schema, out.format) {
             Ok(map) => info.parse = Some(format!("ok ({} 个已声明键)", map.len())),
@@ -685,6 +706,19 @@ fn doctor_warns_about_permissive_history_dir() {
     let info = check_output(&schema, Some(&dir.path().join("schema.json")));
     let note = info.history_note.unwrap_or_default();
     assert!(note.contains("700"), "unexpected note: {note}");
+}
+
+#[test]
+fn output_extension_disagreeing_with_format_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let schema: crate::schema::ConfigSchema = serde_json::from_value(serde_json::json!({
+        "configs": [],
+        "output": {"path": "out.toml", "format": "json"}
+    }))
+    .unwrap();
+    let info = check_output(&schema, Some(&dir.path().join("schema.json")));
+    let note = info.note.unwrap_or_default();
+    assert!(note.contains("不一致"), "unexpected note: {note}");
 }
 
 #[cfg(test)]

@@ -19,6 +19,7 @@
 
 ### Fixed
 
+- **`doctor` 现在提示 output 扩展名与 `format` 不一致** —— `.toml` 配 JSON（或反过来）会写出扩展名骗人的内容；doctor 对明确的 `.json` / `.toml` 给出 note，其它扩展名不猜。
 - **history 备份更安全** —— 新建 `.configen-history` 使用 `0700`;过宽时 `doctor` 警告;渲染失败不再产生无意义的备份。
 - **GUI 启动读取相对 `output.path` 也统一按 schema 目录解析** —— 写盘与检查已修过,但 `startup_state` 仍用 schema 里的原样相对路径;从别的 cwd 启动时读不到已有配置,再用默认值保存就会覆盖磁盘内容。现在启动读取、写盘、检查、CLI 全部走同一解析。
 - **`doctor` 不再把非 shell 命令的 `~/...` 当成已展开路径** —— 非 shell 模式文档本就说明不解析 `~`;诊断却展开后判为可执行,真正 spawn 仍找不到。现在与执行层一致。
