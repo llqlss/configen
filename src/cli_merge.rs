@@ -84,6 +84,12 @@ pub fn run_merge(
         }
     };
     if let Some(path) = output {
+        if crate::watcher::canonicalize_path(path)
+            == crate::watcher::canonicalize_path(schema_path)
+        {
+            eprintln!("merge: --output 不能是 schema 文件");
+            return 2;
+        }
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
             && let Err(e) = std::fs::create_dir_all(parent)

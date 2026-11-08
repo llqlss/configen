@@ -1,6 +1,33 @@
 use configen::cli_merge::run_merge;
 
 #[test]
+fn merge_refuses_to_overwrite_schema() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let schema = dir.path().join("schema.json");
+    std::fs::write(
+        &schema,
+        r#"{"configs":[{"key":"a","label":"A","type":"integer","default":0}]}"#,
+    )
+    .unwrap();
+    let left = dir.path().join("left.json");
+    let right = dir.path().join("right.json");
+    std::fs::write(&left, r#"{"a":1}"#).unwrap();
+    std::fs::write(&right, r#"{"a":2}"#).unwrap();
+    let before = std::fs::read_to_string(&schema).unwrap();
+    assert_eq!(
+        run_merge(
+            &schema,
+            left.to_str().unwrap(),
+            right.to_str().unwrap(),
+            true,
+            Some(&schema)
+        ),
+        2
+    );
+    assert_eq!(std::fs::read_to_string(&schema).unwrap(), before);
+}
+
+#[test]
 fn prefer_mine_and_theirs_apply_per_field() {
     let dir = tempfile::tempdir().expect("tempdir");
     let schema = dir.path().join("schema.json");
