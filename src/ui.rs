@@ -2619,7 +2619,7 @@ fn render_string_list(
                 .collect()
         })
         .unwrap_or_default();
-    let before = rows.clone();
+    let mut edited = false;
 
     let label_id = labelled_with_key(ui, state, item, label_color_fallback, view, lang);
 
@@ -2674,6 +2674,9 @@ fn render_string_list(
                             } else {
                                 ui.add(apply_monospace(te, item))
                             };
+                            if text_resp.changed() {
+                                edited = true;
+                            }
                             if browse {
                                 let btn = egui::Button::new(kind.button_label(lang));
                                 if ui
@@ -2725,11 +2728,12 @@ fn render_string_list(
         })
         .inner;
 
+    let structurally_changed = add_row || remove_at.is_some() || move_row.is_some();
     apply_row_removal_and_move(&mut rows, remove_at, move_row);
     if add_row {
         rows.push(String::new());
     }
-    if rows != before {
+    if edited || structurally_changed {
         let value = Value::Array(rows.into_iter().map(Value::String).collect());
         state.set_with_undo(undo_stack, &item.key, value);
     }
