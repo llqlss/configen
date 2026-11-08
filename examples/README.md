@@ -34,6 +34,10 @@ cargo run -- examples/schema.example.toml
 # 只解析、不启动 GUI
 cargo run -- validate examples/schema.example.toml
 
+# 只读查看字段清单 / 渲染后的完整配置
+cargo run -- keys examples/schema.example.json
+cargo run -- dump examples/schema.example.json
+
 # 打开 manifest（多 tab 工作区）
 cargo run -- edit --manifest examples/manifest.example.toml
 ```
