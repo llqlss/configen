@@ -1072,6 +1072,7 @@ fn no_bare_chinese_literals_outside_the_locale_tables() {
         "cli_doctor.rs",
         "cli_history.rs",
         "cli_merge.rs",
+        "cli_mcp.rs",
         "cli_init.rs",
         "cli_meta.rs",
         "cli_test.rs",

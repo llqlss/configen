@@ -141,6 +141,10 @@ pub enum CliCommand {
         prefer_mine: bool,
         output: Option<PathBuf>,
     },
+    /// 启动只读 MCP stdio server
+    Mcp {
+        schema: Option<PathBuf>,
+    },
     /// 列出 / 恢复 output 的历史备份
     History {
         schema: PathBuf,
@@ -219,6 +223,8 @@ enum Cmd {
     Diff(DiffArgs),
     /// 列出 / 恢复 output 的历史备份
     Merge(MergeArgs),
+    /// 列出 / 恢复 output 的历史备份
+    Mcp(McpArgs),
     /// 列出 / 恢复 output 的历史备份
     History(HistoryArgs),
     /// 报告配置文件里不会生效的键 / 值
@@ -415,6 +421,13 @@ struct MergeArgs {
 }
 
 #[derive(Args, Debug)]
+struct McpArgs {
+    /// schema 文件(JSON / TOML);不传则用内置示例 schema
+    #[arg(short, long)]
+    schema: Option<PathBuf>,
+}
+
+#[derive(Args, Debug)]
 struct HistoryArgs {
     /// schema 文件(JSON / TOML)
     schema: PathBuf,
@@ -524,6 +537,7 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
                     | Cmd::Doctor(_)
                     | Cmd::Diff(_)
                     | Cmd::History(_)
+                    | Cmd::Mcp(_)
                     | Cmd::Merge(_)
                     | Cmd::Check(_)
                     | Cmd::Version
@@ -622,6 +636,7 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
             prefer_mine: a.prefer == "mine",
             output: a.output,
         },
+        Some(Cmd::Mcp(a)) => CliCommand::Mcp { schema: a.schema },
         Some(Cmd::History(a)) => CliCommand::History {
             schema: a.schema,
             json: a.json,

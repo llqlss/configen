@@ -135,6 +135,9 @@ fn main() -> eframe::Result<()> {
             prefer_mine,
             output.as_deref(),
         )),
+        Ok(CliCommand::Mcp { schema }) => {
+            std::process::exit(configen::cli_mcp::run_mcp(schema.as_deref()))
+        }
         Ok(CliCommand::History {
             schema,
             json,
