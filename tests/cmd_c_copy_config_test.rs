@@ -299,6 +299,8 @@ fn with_output(app: &mut ConfigApp, path: &str, format: configen::schema::Output
         auto_save_interval_ms: None,
         reload_policy: configen::schema::ReloadPolicy::None,
         format,
+        history: false,
+        history_limit: 20,
     });
     s.output_path = Some(p);
 }

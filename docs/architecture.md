@@ -19,8 +19,17 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | 模块 | 职责 |
 |---|---|
 | `src/main.rs` | 进程入口:CLI 分发 / 窗口尺寸 / eframe 启动;`form` 模式在 eframe 返回后写 stdout 并决定退出码 |
-| `src/cli.rs` | 命令行参数解析(clap 多级子命令:`edit` / `form` / `validate` / `completion` / `keys` / `dump` / `check` / `version`)与无 GUI 子命令的 IO.`parse_args` / `lint_schema` 是纯函数,便于表驱动测试 |
+| `src/cli.rs` | 命令行参数解析(clap 多级子命令:`edit` / `form` / `validate` / `completion` / `keys` / `dump` / `check` / `set` / `doctor` / `diff` / `version`)与无 GUI 子命令的 IO.`parse_args` / `lint_schema` 是纯函数,便于表驱动测试 |
 | `src/cli_query.rs` | 只读查询命令 `keys` / `dump` / `check`:前两者复用 GUI 的「默认值 + output 回填」合并逻辑,`check` 反过来找出配置文件里**不会生效**的键与值;都不写盘、不触发 action |
+| `src/cli_diff.rs` | `configen diff`:把两份 JSON/TOML 递归拍平成点号路径,按 schema key 并集比较;secret 值显示 `<redacted>`;`--exit-code` 供 CI 使用 |
+| `src/cli_mcp.rs` | 只读 MCP stdio server:JSON-RPC `initialize` / `tools/list` / `tools/call`;三个工具只读,secret 值打码,不执行 action |
+| `src/cli_merge.rs` | `configen merge`:按 schema key 并集逐字段选择 mine/theirs,数组按整体处理,未知 key 丢弃;输出 JSON |
+| `src/cli_history.rs` | `configen history`:列出/恢复 `.configen-history/` 备份;恢复走原子写,不额外产生备份 |
+| `src/cli_doctor.rs` | `configen doctor`:只读诊断 schema 来源、manifest、lint、output 可写/可解析、action 静态可执行性、时区与版本;不执行 action |
+| `src/cli_init.rs` | `configen init`:从现有 JSON/TOML 配置反推 schema,标量按类型映射、字符串数组 → `string_list`、对象递归拍平,对象数组/null 跳过并报告 |
+| `src/cli_meta.rs` | `configen meta-schema`:输出或落盘 schema 文件的 JSON Schema 2020-12 元规范 |
+| `src/cli_set.rs` | `configen set`:无头写入,按字段类型解析 `k=v` / `--set-json`,读现有 output 后原子写;`--dry-run` / `--check` / `--force` / `--run-actions` |
+| `src/cli_test.rs` | `configen test`:读取 `version = 1` 的案例 TOML,逐例求值可见性/输出/约束;只读,不执行 action |
 | `src/lib.rs` | 公共 API + re-export,供 examples / 集成测试引用 |
 | `src/i18n.rs` | 界面文案的中英查表:`Lang` 枚举 + `t()`,文案在 [`locales/*.toml`](../locales/) 里 **编译期嵌入**(无运行期文件 IO)。语言是 `ConfigApp` 的字段而不是全局状态,理由见模块头 |
 | `src/info.rs` | 由 [`build.rs`](../build.rs) 编译期注入版本号 / BUNDLE_ID 等元信息 |
@@ -33,6 +42,8 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 |---|---|
 | `src/schema/mod.rs` | schema 顶层容器 `ConfigSchema` / `ConfigItem` / `ConfigGroup` 的类型定义与默认值 |
 | `src/schema/parse.rs` | TOML / JSON 解析与归一化;`*_keys()` 系列是文档守卫的"事实源" |
+| `src/schema/meta.rs` | 生成 schema 文件的 JSON Schema 2020-12 meta-schema;字段集合复用 `config_item_keys()` / `schema_top_level_keys()` |
+| `src/schema/test_case.rs` | `configen test` 的案例数据模型与纯函数求值:可见性、输出子集/全量、min/max/pattern |
 | `src/schema/validate.rs` | 字段级 / 路径级合法性校验(点号路径冲突等) |
 | `src/schema/config_item/mod.rs` | `ConfigItem` / `ConfigGroup` 的方法实现按职责拆到下面四个文件 |
 | `src/schema/config_item/core.rs` | 构造与链式 setter(`with_*`) |

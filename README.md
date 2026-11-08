@@ -75,11 +75,14 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
   - `spacing_scale`(`xs` / `sm` / `md` / `lg` / `xl`,工作区级)
   - `motion`(`hover_ms` / `focus_ms` / `transition_ms` + `easing`,工作区级).
 - 分组容器:`groups[]` 字段把若干 ConfigItem 包成可折叠 / 可样式化的卡片,支持独立的标题 / 描述 / 容器样式 / 色条.
+- 命名预设值组:`[profiles.<name>.values]` 声明一组值,View → Profiles 一键套用;只覆盖声明的字段,其余保持当前值.
+- 命名 recipe:`[recipes.<name>]` 的 `ops` 支持 set/reset/toggle/copy,整体校验后一次应用,可撤销;View → Recipes 触发.
+- schema 组合:`extends` 指定基础 schema,子 schema 按 key 覆盖 configs/groups/profiles;相对路径按当前 schema 目录解析.
 - 自动检测 schema 文件修改并重新加载.
 - 配置项 key 支持点号路径(如 `server.host` / `network.tls.enabled`),自动产出嵌套 JSON output;启动时校验整组路径结构,冲突时回退默认 schema 并弹告警.
 - opt-in 监听 output 文件被外部修改(`output.reload_policy: "on_change"`):无本地编辑时自动同步,有本地编辑时排队待用户确认.
 - 保存成功后可在后台顺序执行多条命令.
-- **统一 Action 表**(`[actions.<name>]`):按钮点击 / 保存后 / 加载后三种触发时机共用一张表,支持执行条件(`when`)/ 失败重试 / 注入环境变量 / 指定工作目录 / 写 stdin / 批内并行 / 单条覆盖超时,11 个占位符.旧的 `[[configs.actions]]` 与 `[post_save]` 是它的别名,完全兼容.
+- **统一 Action 表**(`[actions.<name>]`):按钮点击 / 保存后 / 加载后三种触发时机共用一张表,支持执行条件(`when`)/ 失败重试 / 注入环境变量 / 指定工作目录 / 写 stdin / 批内并行 / 单条覆盖超时,11 个占位符.旧的 `[[configs.actions]]` 与 `[post_save]` 是它的别名,完全兼容.隐式发现的 schema/manifest 默认不执行 `load`/`save` action;显式 `--schema` / `-m` 或 `--trust-actions` 才信任,`--no-actions` 可全局禁用.
 - post_save 失败时保留常驻 toast/错误列表和完整日志文件(日志名带可读日期时间与 `_fail` 后缀;想要成功也留记录,开 `manifest.log.post_save.log_on_success`).
 - 系统字体(CJK / 彩色 emoji)由 egui 在渲染时按需兜底,不阻塞窗口创建.
 
@@ -126,26 +129,42 @@ configen edit [schema]        # 显式子命令;可给 schema 路径
 configen form <schema>        # 一次性表单:填完提交,结果写到 stdout
 configen validate <path>...   # 只校验 schema / manifest,不开窗口
 configen completion <shell>   # 生成补全脚本
-configen keys <schema>        # 列出字段 key / 类型 / 默认值(TSV)
+configen keys <schema>        # 列出字段 key / 类型 / 默认值(TSV / --json)
 configen dump <schema>        # 输出合并后的完整配置(默认值 + output 文件)
-configen check <schema>       # 检查配置文件里哪些键 / 值不会生效
+configen set <schema> k=v...  # 无头写入一个字段(--set-json / --dry-run / --check)
+configen check <schema> [--strict]  # 检查配置文件里哪些键 / 值不会生效
+configen test <schema> --cases configen.cases.toml  # 跑 schema 案例
+configen init <config>        # 从现有配置反推 schema(--output / --force)
+configen meta-schema          # 输出 schema 的 JSON Schema 2020-12(--write <path>)
+configen history <schema>    # 列出 output 的历史备份;--restore <path> 原子恢复
+configen merge <schema> <left> <right>  # 按字段选择 mine/theirs 生成合并 JSON
+configen mcp [--schema <path>]           # 只读 MCP stdio server(agent 读 schema/values/validate)
+configen doctor [schema]      # 诊断 schema / manifest / output / action
+configen diff <schema> <left> <right>  # 对比两份配置(只读)
 configen version              # 打印版本号
 ```
 
 | 命令 | 作用 |
 |---|---|
 | `edit [schema]` | 打开 GUI 编辑器;不传 schema 时按 4 级顺序查找 |
+| `test <schema>` | 读取 `version = 1` 的案例 TOML,断言 `show_when` 可见性、输出子集、min/max/pattern;不写盘、不执行 action |
+| `init <config>` | 从现有 JSON/TOML 配置反推 schema;对象递归拍平,字符串数组 → `string_list`,对象数组/null 跳过 |
+| `meta-schema` | 输出 schema 文件的 JSON Schema 2020-12 元规范;`--write <path>` 落盘 |
+| `history` | 列出 output 的历史备份;`--restore <backup>` 原子恢复 |
+| `merge` | 按字段选择 mine/theirs,输出合并后的 JSON;`--output` 落盘 |
+| `mcp` | 只读 MCP stdio server:`schema_summary` / `get_values` / `validate_values`,不写盘、不执行 action |
 | `form <schema>` | 一次性表单;提交后把渲染结果写到 stdout 并退出 |
 | `validate <path>...` | 校验一个或多个 schema / manifest 文件 |
 | `completion <shell>` | 输出 bash / zsh / fish / powershell 补全 |
 | `keys <schema>` | 列出字段:默认 `key<TAB>类型<TAB>默认值`;`--json` 输出对象数组 |
 | `dump <schema>` | 输出合并后的完整配置(默认值 + output 文件回填),不写盘;`--format json\|toml` 覆盖输出格式,`--defaults` 只给纯默认值 |
-| `check <schema>` | 检查 schema 的 `output` 段指向的配置文件:哪些键 / 值**不会生效** |
+| `check <schema> [--strict]` | 检查配置文件里哪些键 / 值**不会生效**;`--strict` 额外报 min/max 超界与 pattern 不匹配 |
 | `version` | 打印版本号(等价于 `-v` / `--version`) |
 
 `keys` / `dump` 都是**只读**的:不写盘、不触发 action。`keys` 默认 TSV,`--json`
-输出 `[{"key","label","type","default","options","option_values","description","group","group_label"}]`
-(`options` 是枚举候选值,`option_values` 是 label → 落盘值的映射 —— 有它时 `default`
+输出 `[{"key","label","type","default","options","option_values","description","group","group_label","min","max","step","pattern","placeholder","secret","hidden","disabled","multiline_rows","text_width"}]`
+(默认不列 `hidden: true` 的字段,`--include-hidden` 可打开;`secret` 字段的
+默认值默认输出 `null`,`--show-secrets` 才回显。`options` 是枚举候选值,`option_values` 是 label → 落盘值的映射 —— 有它时 `default`
 已经是映射后的值,脚本要写配置得按这张表换算;`group` / `group_label` 是分组 id 与
 显示名,没有的字段一律为 `null`)。`dump` 的格式默认跟随 schema 的 `output.format`,
 没有 `output` 段时用 JSON;`--format json` / `--format toml` 可以覆盖它(例如 output
@@ -158,13 +177,26 @@ configen version              # 打印版本号
 `check` 反过来看**配置文件本身**:GUI 读盘时,认不得的键和用不上的值都是
 **静默丢掉**——用户手改配置写错一个键名(比如 `port` 写成 `prot`),界面上一切正常,
 那行却从来没生效过.它把这两类分开报:键不在 schema 里,以及值用不上(类型对不上,
-或取值不在候选里,如枚举写了 `verbose`).`configen check schema.json` 把这些点出来,
+或取值不在候选里,如枚举写了 `verbose`).`configen check schema.json` 把这些点出来;加 `--strict` 还会报“值能读进来但违反 min/max/step/pattern”的软问题,
 退出码 `0` / `1` / `2`
 (没有 / 有 / 读不到).默认只看 schema 的 `output` 段指向的那个文件,不写盘;
 `--file <path>` 可以改查另一份配置(格式按扩展名判断,`.toml` 之外都按 JSON)——
 比如验一下已经部署出去的那份,而不必先改 schema.
 `--json` 给它一行机器可读的结果 `{"path":…,"ok":…,"problems":[…],"error":null}`,
 形状与 `validate --json` 对齐(`error` 只在检查本身跑不起来时有值).
+
+`set` 是无头写入入口:`configen set schema.json server.port=9090 mode=debug`。
+值按字段类型解析(`boolean/integer/number` 按字面量,`string_list/multi_enum` 可传
+JSON 数组或逗号分隔,`key_value` 要 JSON object);`--set-json key=<json>` 强制按
+JSON 解析。默认读现有 output 再改,保留 TOML 注释;`--dry-run` 只把结果打到
+stdout,`--check` 只检查父目录,`--force` 忽略写前指纹冲突。schema 没有 `output`
+段时用 `--file <path>` 指定目标。`--run-actions` 会在写盘成功后执行 schema 的
+save action,失败退出 `3`。退出码 `0` / `1` / `2` / `3`(成功 / 输入错误 / 写盘冲突或 IO / action 失败)。
+
+`doctor` 只读诊断:schema 命中级别、manifest、lint、output 是否存在/父目录/可写/
+能否解析、action 数量与静态可执行性、时区、版本。它不执行任何 action;`--json`
+输出一行机器可读结果。`diff` 按 schema 的 key 并集比较两份 JSON/TOML,`--exit-code`
+时有差异退出 `1`,读不到或解析失败退出 `2`;secret 字段显示 `<redacted>`。
 
 界面**不会自动**提示这类问题,这是有意的:同一个配置文件可能被别的工具共写,
 多出来的键是合法的,每次启动都弹一屏「不认识的键」会变成噪音.想查的时候按需触发:

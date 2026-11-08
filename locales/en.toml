@@ -1,3 +1,13 @@
+"menu.view.recipes" = "Recipes"
+"toast.recipe_applied" = "Applied recipe {name}: {n} fields changed"
+"toast.recipe_failed" = "Recipe failed: {err}"
+"recipe.error.unknown" = "Recipe not found: {name}"
+"recipe.error.unknown_field" = "Recipe references an unknown field: {key}"
+"recipe.error.type_mismatch" = "Recipe value for {key} has the wrong type"
+"recipe.error.not_bool" = "Recipe toggle requires a boolean field: {key}"
+"recipe.error.copy_cycle" = "Recipe copy has a cycle or a missing source"
+"profile.error.unknown" = "Profile not found: {name}"
+"profile.error.type_mismatch" = "Profile value for {key} has the wrong type"
 # Configen UI strings — English.
 #
 # Key set must match zh.toml exactly, see `both_tables_have_exactly_the_same_keys`
@@ -35,6 +45,9 @@
 
 # ── View ──
 "menu.view.only_modified" = "Only Non-default Fields"
+"menu.view.profiles" = "Profiles"
+"toast.profile_applied" = "Applied profile {name} ({n} fields)"
+"toast.profile_failed" = "Failed to apply profile: {err}"
 "menu.view.expand_all" = "Expand All Groups"
 "menu.view.collapse_all" = "Collapse All Groups"
 "menu.view.zoom_in" = "Zoom In"
@@ -51,7 +64,10 @@
 
 # ── Status bar ──
 "status.reload_from_disk" = "↻ Reload from Disk"
+"status.action_error" = "Load action failed: {err}"
 "status.reload_from_disk.hover" = "The output file changed on disk, but Configen has unsaved edits. Click to accept the external change and overwrite your edits"
+"status.keep_mine" = "Keep My Edits"
+"status.keep_mine.hover" = "Dismiss this external-change notice and keep your edits. Nothing is written now; auto-save resumes after your next edit"
 "status.reloading_schema" = "Reloading schema…"
 "status.mode.manual" = "Manual mode"
 "status.mode.auto" = "Auto mode"
@@ -119,6 +135,7 @@
 
 # ── Confirmation dialogs ──
 "confirm.action.title" = "Confirm: {label}"
+"confirm.action.preview" = "Will run:"
 "confirm.action.note" = "The commands run immediately after you confirm."
 "confirm.action.ok" = "Run"
 "confirm.remove_schema.title" = "Remove from manifest: {name}"
@@ -138,6 +155,18 @@
 "confirm.reset.body" = "Resets {count} field(s) to the schema defaults and clears the undo history"
 "confirm.reset.auto_note" = "Auto-save is on — confirming writes to {path} immediately."
 "confirm.reset.ok" = "Reset to Defaults"
+"confirm.schema_reload.title" = "Schema changed"
+"confirm.schema_reload.reset" = "Apply and reset all"
+"confirm.schema_reload.keep" = "Apply and keep compatible values"
+"confirm.schema_reload.note" = "Keep compatible values drops removed fields and resets retyped ones; Reset all restores every default."
+"confirm.schema_reload.retyped" = "Fields to reset:"
+"confirm.schema_reload.removed" = "Fields to remove:"
+"confirm.schema_reload.summary" = "+{added} / -{removed} / retyped {retyped} / options changed {options} / defaults changed {defaults}"
+"confirm.reload.title" = "Reload from Disk and Overwrite Local Edits?"
+"confirm.reload.body" = "The output changed on disk. Reloading discards {name}'s unsaved edits, clears the undo history, and loads the disk content."
+"confirm.reload.note" = "Choose \"Keep My Edits\" if you only want to keep local content."
+"confirm.reload.ok" = "Reload from Disk"
+"confirm.reload.cancel" = "Cancel"
 
 # ── Toasts ──
 "toast.save_failed" = "Save failed: {err}"
@@ -204,7 +233,9 @@
 "toast.no_unapplied" = "No unapplied changes"
 "toast.applied" = "Changes applied"
 "toast.schema_reloaded" = "Schema reloaded"
+"toast.schema_reload_pending" = "Structural changes found — confirm before applying"
 "toast.schema_reload_failed" = "Schema reload failed: {err}"
+"toast.schema_builtin_no_reload" = "The built-in schema cannot be reloaded"
 "toast.schema_reload_overwrote" = "Schema reloaded — local unsaved edits were overwritten (id={id})"
 "toast.reset_all" = "Reset everything to defaults"
 "toast.undo_step" = "{verb} {name}: {before} → {after}"
@@ -214,6 +245,7 @@
 "toast.reveal_failed" = "Could not reveal it: {err}"
 "toast.reload_failed" = "Could not reload from disk; the external change is still queued: {err}"
 "toast.output_changed" = "The output was modified externally; your local edits need review"
+"toast.conflict_kept_mine" = "Kept your local edits; auto-save resumes after your next edit"
 "toast.no_open_schema" = "No schema is open"
 "toast.no_active_session" = "No active session"
 
@@ -224,6 +256,8 @@
 "action.pending" = "Running: {label}"
 "action.skipped" = "Conditions not met, nothing ran: {label}"
 "action.failed" = "Action failed: {err}"
+"action.error.disabled" = "schema actions are disabled by --no-actions"
+"action.error.untrusted_load" = "schema was discovered implicitly; load action was not run. Pass --trust-actions to allow it."
 "action.error.no_output_path" = "no output path set"
 "action.error.write_failed" = "write failed"
 "action.error.item_not_found" = "no such item: {key}"
@@ -464,6 +498,7 @@
 # The status-bar line and the save-failure toast detail: a path plus a technical reason.
 "io.output.io_failed" = "output ({path}) IO: {err}"
 "io.output.parse_failed" = "output ({path}) could not be parsed: {detail}"
+"io.output.changed_on_disk" = "output ({path}) changed on disk before saving; this write was cancelled — resolve the conflict first"
 "io.output.toml_unsupported" = "TOML rejected the field {key}: {reason}"
 
 # ── values TOML cannot express ──
@@ -484,4 +519,7 @@
 "check.count_unit" = "entry(s) would be ignored"
 "check.unknown" = "`{key}` is not in the schema"
 "check.wrong_type" = "`{key}` does not match type {type}"
+"check.out_of_range" = "\"{key}\" is out of range ({detail})"
+"check.step_mismatch" = "\"{key}\" is not on the step={step} grid ({detail})"
+"check.pattern_mismatch" = "\"{key}\" does not match pattern {pattern}"
 "check.value_rejected" = "`{key}` is not an allowed {type} value"

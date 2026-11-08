@@ -19,6 +19,10 @@ use crate::state::AppState;
 /// 用 `lint_file` 而不是裸 `serde` 有意的:顶层键拼错的文档也能反序列化成空
 /// schema,那样 `keys` 会一声不吭输出零行.`looks_like_manifest` 则挡住把 manifest
 /// 当 schema 传进来的情况——它 lint 得过,但一个字段都没有.
+pub(crate) fn load_schema_for_diff(path: &Path) -> Result<ConfigSchema, String> {
+    load_schema(path)
+}
+
 fn load_schema(path: &Path) -> Result<ConfigSchema, String> {
     let path = crate::schema::expand_tilde(path);
     // 拿目录当 schema 传进来时 OS 只给一句英文 "Is a directory",不说人话.
@@ -143,17 +147,37 @@ fn group_map(schema: &ConfigSchema) -> std::collections::HashMap<&str, (&str, Op
 ///
 /// 默认 TSV(脚本可直接 `cut`),`--json` 给需要一次性解析整表的调用方.
 pub fn keys_body(schema: &ConfigSchema, json: bool) -> String {
+    keys_body_opts(schema, json, true, false)
+}
+
+pub fn keys_body_opts(
+    schema: &ConfigSchema,
+    json: bool,
+    include_hidden: bool,
+    show_secrets: bool,
+) -> String {
+    let items: Vec<&crate::schema::ConfigItem> = schema
+        .all_items()
+        .iter()
+        .filter(|i| include_hidden || !i.hidden)
+        .copied()
+        .collect();
     if json {
         let groups = group_map(schema);
-        let rows: Vec<serde_json::Value> = schema
-            .all_items()
+        let rows: Vec<serde_json::Value> = items
             .iter()
+            .copied()
             .map(|item| {
                 serde_json::json!({
                     "key": item.key.as_str(),
                     "label": item.label.as_str(),
                     "type": crate::cli::type_name(item.r#type),
-                    "default": item.effective_default_value(),
+                    // secret 字段的默认值不再回显;脚本应把 secret 当 write-only.
+                    "default": if item.secret.unwrap_or(false) && !show_secrets {
+                        serde_json::Value::Null
+                    } else {
+                        item.effective_default_value()
+                    },
                     // 合法候选值:脚本要生成一份合规配置,光有 key 和默认值不够.
                     // 只有 string_enum / multi_enum / combo 会带,其余落 null.
                     "options": item.options,
@@ -168,6 +192,17 @@ pub fn keys_body(schema: &ConfigSchema, json: bool) -> String {
                     "group_label": groups
                         .get(item.key.as_str())
                         .and_then(|(_, label)| *label),
+                    // 约束:生成一份"能通过校验"的配置需要这些,只有 key/type/default 不够.
+                    "min": item.min,
+                    "max": item.max,
+                    "step": item.step,
+                    "pattern": item.pattern,
+                    "placeholder": item.placeholder,
+                    "secret": item.secret.unwrap_or(false),
+                    "hidden": item.hidden,
+                    "disabled": item.disabled,
+                    "multiline_rows": item.multiline_rows,
+                    "text_width": item.text_width,
                 })
             })
             .collect();
@@ -177,7 +212,13 @@ pub fn keys_body(schema: &ConfigSchema, json: bool) -> String {
     }
     let mut out = String::new();
     for item in schema.all_items() {
-        let default = serde_json::to_string(&item.effective_default_value()).unwrap_or_default();
+        // TSV 也不回显 secret 默认值:CI / 脚本常把整表贴进日志.
+        let default_value = if item.secret.unwrap_or(false) {
+            serde_json::Value::Null
+        } else {
+            item.effective_default_value()
+        };
+        let default = serde_json::to_string(&default_value).unwrap_or_default();
         out.push_str(&format!(
             "{}\t{}\t{}\n",
             item.key,
@@ -230,6 +271,15 @@ fn render_dump(
 ///
 /// 退出码:0 成功 / 2 读不到或 schema 非法.
 pub fn run_keys(path: &Path, json: bool) -> i32 {
+    run_keys_with_opts(path, json, false, false)
+}
+
+pub fn run_keys_with_opts(
+    path: &Path,
+    json: bool,
+    include_hidden: bool,
+    show_secrets: bool,
+) -> i32 {
     let schema = match load_schema(path) {
         Ok(schema) => schema,
         Err(e) => {
@@ -237,7 +287,7 @@ pub fn run_keys(path: &Path, json: bool) -> i32 {
             return 2;
         }
     };
-    crate::cli::write_stdout(&keys_body(&schema, json));
+    crate::cli::write_stdout(&keys_body_opts(&schema, json, include_hidden, show_secrets));
     0
 }
 
@@ -279,6 +329,16 @@ pub enum CheckProblem {
         /// 字段类型的名字(`string_enum` 这类 schema 词汇,不翻译).
         expected: &'static str,
     },
+    /// 形状对了,但超出字段声明的 min/max(--strict 才报).
+    OutOfRange { key: String, detail: String },
+    /// 形状对了,但不匹配字段声明的 pattern(--strict 才报).
+    PatternMismatch { key: String, pattern: String },
+    /// 形状对了,但不在 step 网格上(--strict 才报).
+    StepMismatch {
+        key: String,
+        step: String,
+        detail: String,
+    },
     /// 形状对了,但取值不被该字段接受(枚举候选之外 / 颜色解析不了).
     ///
     /// 与 [`Self::WrongType`] 分开报:写了个不在候选里的枚举值时,告诉用户
@@ -293,6 +353,15 @@ impl CheckProblem {
             CheckProblem::UnknownKey(key) => format!("「{key}」不在 schema 里,这行不会生效"),
             CheckProblem::WrongType { key, expected } => {
                 format!("「{key}」的值对不上字段类型 {expected},读盘时会被忽略")
+            }
+            CheckProblem::OutOfRange { key, detail } => {
+                format!("「{key}」的值超出范围({detail}),界面会夹紧/提示")
+            }
+            CheckProblem::PatternMismatch { key, pattern } => {
+                format!("「{key}」的值不匹配 pattern {pattern}")
+            }
+            CheckProblem::StepMismatch { key, step, detail } => {
+                format!("「{key}」的值不在 step={step} 的网格上({detail})")
             }
             CheckProblem::ValueRejected { key, expected } => {
                 format!("「{key}」的值不在 {expected} 允许的取值里,读盘时会被忽略")
@@ -350,6 +419,16 @@ pub fn check_body_at(
     path: &Path,
     format: crate::schema::OutputFormat,
 ) -> Result<Vec<CheckProblem>, CheckError> {
+    check_body_at_strict(schema, path, format, false)
+}
+
+/// `check --strict`:除“不会生效”外,再报 min/max 超界与 pattern 不匹配。
+pub fn check_body_at_strict(
+    schema: &ConfigSchema,
+    path: &Path,
+    format: crate::schema::OutputFormat,
+    strict: bool,
+) -> Result<Vec<CheckProblem>, CheckError> {
     let raw = std::fs::read_to_string(path).map_err(|e| {
         // `check --file <目录>` 同样是手滑重灾区,OS 只给一句英文 "Is a directory".
         let why = if path.is_dir() {
@@ -377,7 +456,7 @@ pub fn check_body_at(
 
     let items = schema.all_items();
     let mut problems = Vec::new();
-    walk_value(&KeyNode::build(&items), "", &parsed, &mut problems);
+    walk_value(&KeyNode::build(&items), "", &parsed, &mut problems, strict);
     Ok(problems)
 }
 
@@ -452,8 +531,47 @@ fn walk_value(
     path: &str,
     value: &serde_json::Value,
     problems: &mut Vec<CheckProblem>,
+    strict: bool,
 ) {
     if let Some(item) = node.item {
+        if strict && crate::schema::value_matches_item_type(value, item) {
+            if let Some(n) = value.as_f64() {
+                if item.min.is_some_and(|min| n < min) {
+                    problems.push(CheckProblem::OutOfRange {
+                        key: path.to_string(),
+                        detail: format!("min={}", item.min.unwrap()),
+                    });
+                }
+                if item.max.is_some_and(|max| n > max) {
+                    problems.push(CheckProblem::OutOfRange {
+                        key: path.to_string(),
+                        detail: format!("max={}", item.max.unwrap()),
+                    });
+                }
+                if let Some(step) = item.step.filter(|v| *v > 0.0) {
+                    let base = item.min.unwrap_or(0.0);
+                    let rem = (n - base) / step;
+                    if (rem - rem.round()).abs() > 1e-6 {
+                        problems.push(CheckProblem::StepMismatch {
+                            key: path.to_string(),
+                            step: step.to_string(),
+                            detail: format!("min={base},step={step}"),
+                        });
+                    }
+                }
+            }
+            if let (Some(pattern), Some(text)) = (item.pattern.as_deref(), value.as_str())
+                && !text.is_empty()
+                && regex::Regex::new(pattern)
+                    .map(|re| !re.is_match(text))
+                    .unwrap_or(false)
+            {
+                problems.push(CheckProblem::PatternMismatch {
+                    key: path.to_string(),
+                    pattern: pattern.to_string(),
+                });
+            }
+        }
         if !crate::schema::value_matches_item_type(value, item) {
             let expected = crate::cli::type_name(item.r#type);
             problems.push(if value_shape_matches(value, item.r#type) {
@@ -481,7 +599,7 @@ fn walk_value(
             format!("{path}.{k}")
         };
         match node.children.get(k.as_str()) {
-            Some(child) => walk_value(child, &child_path, v, problems),
+            Some(child) => walk_value(child, &child_path, v, problems, strict),
             None => problems.push(CheckProblem::UnknownKey(child_path)),
         }
     }
@@ -494,7 +612,7 @@ fn walk_value(
 /// `--json` 的形状与 `validate --json` 对齐(`path` / `ok` + 明细),CI 不必解析
 /// 人类可读的中文行:`{"path":…,"ok":…,"problems":[…],"error":null}`.
 /// 检查本身跑不起来时 `ok=false`、`error` 带原因、`problems` 为空,退出码仍是 2.
-pub fn run_check(path: &Path, json: bool, file: Option<&Path>) -> i32 {
+pub fn run_check(path: &Path, json: bool, file: Option<&Path>, strict: bool) -> i32 {
     let schema = match load_schema(path) {
         Ok(schema) => schema,
         Err(e) => {
@@ -526,7 +644,7 @@ pub fn run_check(path: &Path, json: bool, file: Option<&Path>) -> i32 {
     };
     let target_path = target.as_ref().map(|(p, _)| p.as_path());
     let result = match &target {
-        Some((p, format)) => check_body_at(&schema, p, *format),
+        Some((p, format)) => check_body_at_strict(&schema, p, *format, strict),
         None => check_body(&schema),
     };
     match result {

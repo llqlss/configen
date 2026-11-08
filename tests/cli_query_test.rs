@@ -1,8 +1,8 @@
 //! `keys` / `dump` 的纯函数层测试(输出正文 + 退出码).
 
 use configen::cli_query::{
-    CheckProblem, check_body, check_body_at, dump_body, dump_defaults_body, keys_body, run_dump,
-    run_keys,
+    CheckProblem, check_body, check_body_at, check_body_at_strict, dump_body, dump_defaults_body,
+    keys_body, run_dump, run_keys,
 };
 use configen::schema::{ConfigSchema, parse_schema_with_warnings};
 
@@ -61,8 +61,10 @@ fn keys_json_is_an_array_of_objects() {
     assert_eq!(
         rows,
         serde_json::json!([
-            {"key":"name","label":"N","type":"string","default":"abc","options":null,"option_values":null,"description":null,"group":null,"group_label":null},
-            {"key":"age","label":"A","type":"integer","default":1,"options":null,"option_values":null,"description":null,"group":null,"group_label":null}
+            {"key":"name","label":"N","type":"string","default":"abc","options":null,"option_values":null,"description":null,"group":null,"group_label":null,
+             "min":null,"max":null,"step":null,"pattern":null,"placeholder":null,"secret":false,"hidden":false,"disabled":false,"multiline_rows":null,"text_width":null},
+            {"key":"age","label":"A","type":"integer","default":1,"options":null,"option_values":null,"description":null,"group":null,"group_label":null,
+             "min":null,"max":null,"step":null,"pattern":null,"placeholder":null,"secret":false,"hidden":false,"disabled":false,"multiline_rows":null,"text_width":null}
         ])
     );
 }
@@ -468,6 +470,8 @@ fn dump_output_always_passes_check() {
             auto_save_interval_ms: None,
             reload_policy: Default::default(),
             format: schema.output_format(),
+            history: false,
+            history_limit: 20,
         });
         written.output = Some(OutputConfig { path: out, ..base });
 
@@ -648,4 +652,77 @@ fn keys_json_group_matches_the_item_that_wins_dedup() {
     assert_eq!(row("x")["group"], "g1");
     assert_eq!(row("y")["label"], "组内 Y");
     assert_eq!(row("y")["group"], "g2");
+}
+
+#[test]
+fn keys_json_exposes_constraints_and_redacts_secret_default() {
+    let s = schema(
+        r#"{"configs":[
+            {"key":"port","label":"P","type":"integer","default":8080,
+             "min":1,"max":65535,"step":1,"pattern":"^[0-9]+$","placeholder":"8080"},
+            {"key":"token","label":"T","type":"string","default":"hunter2","secret":true}
+        ]}"#,
+    );
+    let rows: serde_json::Value = serde_json::from_str(&keys_body(&s, true)).unwrap();
+    let port = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["key"] == "port")
+        .unwrap();
+    assert_eq!(port["min"], 1.0);
+    assert_eq!(port["max"], 65535.0);
+    assert_eq!(port["pattern"], "^[0-9]+$");
+    assert_eq!(port["placeholder"], "8080");
+    let token = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["key"] == "token")
+        .unwrap();
+    assert_eq!(token["secret"], true);
+    assert!(token["default"].is_null(), "secret 默认值不应回显");
+    let tsv = keys_body(&s, false);
+    assert!(
+        tsv.contains("token\tstring\tnull"),
+        "TSV 也不应回显 secret 默认值: {tsv}"
+    );
+}
+
+#[test]
+fn strict_check_reports_range_and_pattern_warnings() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("out.json"), r#"{"n":99,"st":7,"s":"abc"}"#).unwrap();
+    let s = schema_pointing_at(
+        dir.path(),
+        "out.json",
+        r#"{"key":"n","label":"N","type":"number","default":1,"min":0,"max":10},
+           {"key":"st","label":"ST","type":"integer","default":0,"step":5},
+           {"key":"s","label":"S","type":"string","default":"x","pattern":"^[0-9]+$"}"#,
+        "json",
+    );
+    // 默认契约:只报不会生效的键/值,不报范围/pattern.
+    assert!(check_body(&s).unwrap().is_empty());
+    let problems = check_body_at_strict(
+        &s,
+        &dir.path().join("out.json"),
+        configen::schema::OutputFormat::Json,
+        true,
+    )
+    .unwrap();
+    assert!(
+        problems
+            .iter()
+            .any(|p| matches!(p, CheckProblem::OutOfRange { key, .. } if key == "n"))
+    );
+    assert!(
+        problems
+            .iter()
+            .any(|p| matches!(p, CheckProblem::PatternMismatch { key, .. } if key == "s"))
+    );
+    assert!(
+        problems
+            .iter()
+            .any(|p| matches!(p, CheckProblem::StepMismatch { key, .. } if key == "st"))
+    );
 }

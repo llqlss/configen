@@ -1,0 +1,285 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://configen.dev/schema.schema.json",
+  "title": "Configen schema",
+  "description": "Configen schema file; field semantics are documented in docs/schema.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "actions": {
+      "type": "object"
+    },
+    "configs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    },
+    "extends": {
+      "type": "string",
+      "description": "Base schema path; relative paths resolve from the current schema directory"
+    },
+    "font": {
+      "type": "object"
+    },
+    "groups": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "motion": {
+      "type": "object"
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "format": {
+          "enum": [
+            "json",
+            "toml"
+          ]
+        },
+        "reload_policy": {
+          "enum": [
+            "none",
+            "on_change"
+          ]
+        },
+        "auto_save_interval_ms": {
+          "type": "integer"
+        },
+        "history": {
+          "type": "boolean"
+        },
+        "history_limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "post_save": {
+      "type": [
+        "object",
+        "boolean"
+      ]
+    },
+    "profiles": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "values": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "values"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "recipes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "ops": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "ops"
+        ]
+      }
+    },
+    "repaint_interval_ms": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "spacing_scale": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "theme": {
+      "type": [
+        "string",
+        "object"
+      ]
+    },
+    "title": {
+      "type": "string"
+    },
+    "ui": {
+      "type": "object"
+    },
+    "window": {
+      "type": "object"
+    },
+    "$schema": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "configs"
+  ],
+  "$defs": {
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "label",
+        "type"
+      ],
+      "properties": {
+        "accent": {},
+        "accent_position": {},
+        "accent_width": {},
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "actions_align": {},
+        "align": {},
+        "alpha": {},
+        "background": {},
+        "bool_widget": {},
+        "border_color": {},
+        "border_width": {},
+        "choices_style": {},
+        "color": {},
+        "default": {},
+        "description": {
+          "type": "string"
+        },
+        "description_color": {},
+        "description_size": {},
+        "disabled": {
+          "type": "boolean"
+        },
+        "disabled_tooltip": {
+          "type": "string"
+        },
+        "divider": {},
+        "divider_color": {},
+        "divider_style": {},
+        "divider_width": {},
+        "emphasis": {},
+        "format": {},
+        "group": {
+          "type": "string"
+        },
+        "hidden": {
+          "type": "boolean"
+        },
+        "hover_background": {},
+        "hover_border_color": {},
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "margin": {},
+        "max": {
+          "type": "number"
+        },
+        "min": {
+          "type": "number"
+        },
+        "monospace": {
+          "type": "boolean"
+        },
+        "multiline_label": {},
+        "multiline_rows": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "number_widget": {},
+        "option_values": {
+          "type": "object"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "padding": {},
+        "path_filter": {},
+        "path_kind": {},
+        "pattern": {
+          "type": "string"
+        },
+        "placeholder": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "prefix_color": {},
+        "prefix_size": {},
+        "preset": {
+          "type": "string"
+        },
+        "radius": {},
+        "secret": {
+          "type": "boolean"
+        },
+        "show_when": {},
+        "size": {},
+        "step": {
+          "type": "number"
+        },
+        "suffix": {
+          "type": "string"
+        },
+        "suffix_color": {},
+        "suffix_size": {},
+        "text_width": {
+          "type": "number"
+        },
+        "tooltip": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "boolean",
+            "string_enum",
+            "integer",
+            "number",
+            "string",
+            "color",
+            "path",
+            "multi_enum",
+            "string_list",
+            "key_value",
+            "combo",
+            "date"
+          ]
+        },
+        "width": {}
+      }
+    }
+  }
+}

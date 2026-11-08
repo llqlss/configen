@@ -291,6 +291,8 @@ mod tests {
                 auto_save_interval_ms: None,
                 reload_policy: crate::schema::ReloadPolicy::None,
                 format,
+                history: false,
+                history_limit: 20,
             });
         cfg.path = path.clone();
         cfg.format = format;

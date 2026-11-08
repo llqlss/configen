@@ -14,6 +14,7 @@ pub mod font;
 pub mod format;
 pub mod log_config;
 pub mod manifest;
+pub mod meta;
 pub mod motion;
 pub mod output;
 pub mod parse;
@@ -22,6 +23,7 @@ pub mod search;
 pub mod show_when;
 pub mod spacing;
 pub mod style;
+pub mod test_case;
 pub mod theme;
 pub mod validate;
 pub mod view;
@@ -943,6 +945,48 @@ pub enum SectionKind {
 /// [`ConfigSchema::section_order`] 的便捷别名.
 pub type SectionOrder = Vec<SectionKind>;
 
+/// 一条 recipe 操作。多个操作在同一事务中校验,任一失败则整体不应用。
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum RecipeOp {
+    /// 批量设置字段.
+    Set {
+        set: std::collections::BTreeMap<String, serde_json::Value>,
+    },
+    /// 把字段重置为 schema 默认值.
+    Reset { reset: Vec<String> },
+    /// 翻转布尔字段.
+    Toggle { toggle: Vec<String> },
+    /// 从一个字段复制值到另一个字段.
+    Copy { copy: RecipeCopy },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct RecipeCopy {
+    pub from: String,
+    pub to: String,
+}
+
+/// 一组可复用的多字段操作.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Recipe {
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub ops: Vec<RecipeOp>,
+}
+
+/// 一组命名预设值。切换 profile 只覆盖它声明的 key，其余字段保持当前值。
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Profile {
+    /// 菜单 / UI 上显示的名字；缺省用 map 的 key。
+    #[serde(default)]
+    pub label: Option<String>,
+    /// key → 值。key 必须对应 schema 中已声明的字段。
+    #[serde(default)]
+    pub values: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct ConfigSchema {
     /// 应用标题(heading + 窗口标题);缺省时使用 DEFAULT_TITLE
@@ -1016,6 +1060,17 @@ pub struct ConfigSchema {
     /// 详见 `docs/style-guide.md` §11.
     #[serde(default)]
     pub motion: Option<MotionConfig>,
+    /// 命名预设值组。键是 profile 名，值为该组的值表。
+    /// 缺省空表；不参与 output 写盘，只在用户显式切换时应用。
+    #[serde(default)]
+    pub profiles: std::collections::BTreeMap<String, Profile>,
+    /// 命名 recipe:一组 set / reset / toggle / copy 操作.
+    #[serde(default)]
+    pub recipes: std::collections::BTreeMap<String, Recipe>,
+    /// 可选的基础 schema 路径;子 schema 的字段 / configs / groups / profiles
+    /// 按 key 覆盖基础 schema.相对路径按当前 schema 文件目录解析.
+    #[serde(default)]
+    pub extends: Option<std::path::PathBuf>,
     #[serde(default)]
     pub configs: Vec<ConfigItem>,
     /// 可选:把若干 ConfigItem 包成可折叠/可样式化的分组.
@@ -1188,10 +1243,15 @@ pub fn default_schema() -> ConfigSchema {
                 auto_save_interval_ms: Some(200),
                 reload_policy: ReloadPolicy::None,
                 format: OutputFormat::Json,
+                history: false,
+                history_limit: 20,
             })),
             theme: Some("light".to_string()),
             font: None,
             ui: None,
+            profiles: Default::default(),
+            recipes: Default::default(),
+            extends: None,
             configs: vec![
             ConfigItem::new(
                 "enable_logging",
@@ -1801,6 +1861,8 @@ pub fn validate_output(o: Option<OutputConfig>) -> Option<OutputConfig> {
             auto_save_interval_ms: Some(interval),
             reload_policy: cfg.reload_policy,
             format: cfg.format,
+            history: cfg.history,
+            history_limit: cfg.history_limit.clamp(1, 1000),
         })
     })
 }
@@ -3564,6 +3626,9 @@ mod resolved_view_tests {
             output: None,
             theme: None,
             ui: None,
+            profiles: Default::default(),
+            recipes: Default::default(),
+            extends: None,
             post_save: None,
             repaint_interval_ms: None,
             spacing_scale: None,
@@ -3596,6 +3661,9 @@ mod spacing_scale_tests {
             theme: None,
             font: None,
             ui: None,
+            profiles: Default::default(),
+            recipes: Default::default(),
+            extends: None,
             post_save: None,
             repaint_interval_ms: None,
             spacing_scale: value.map(str::to_string),
@@ -3704,6 +3772,9 @@ mod motion_tests {
             theme: None,
             font: None,
             ui: None,
+            profiles: Default::default(),
+            recipes: Default::default(),
+            extends: None,
             post_save: None,
             repaint_interval_ms: None,
             spacing_scale: None,

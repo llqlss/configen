@@ -145,7 +145,58 @@ fn view_menu_contents(app: &mut ConfigApp, ui: &mut egui::Ui) {
         app.force_groups_open = Some(false);
         ui.close();
     }
-    ui.separator();
+    let profiles: Vec<(String, String)> = app
+        .active_or_legacy_session()
+        .map(|s| {
+            s.schema
+                .profiles
+                .iter()
+                .map(|(name, p)| {
+                    (
+                        name.clone(),
+                        p.label.clone().unwrap_or_else(|| name.clone()),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if !profiles.is_empty() {
+        ui.menu_button(t(lang, "menu.view.profiles"), |ui| {
+            for (name, label) in &profiles {
+                if ui.button(label).clicked() {
+                    app.apply_profile(name);
+                    ui.close();
+                }
+            }
+        });
+        ui.separator();
+    }
+    let recipes: Vec<(String, String)> = app
+        .active_or_legacy_session()
+        .map(|s| {
+            s.schema
+                .recipes
+                .iter()
+                .map(|(name, r)| {
+                    (
+                        name.clone(),
+                        r.label.clone().unwrap_or_else(|| name.clone()),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if !recipes.is_empty() {
+        ui.menu_button(t(lang, "menu.view.recipes"), |ui| {
+            for (name, label) in &recipes {
+                if ui.button(label).clicked() {
+                    app.apply_recipe(name);
+                    ui.close();
+                }
+            }
+        });
+        ui.separator();
+    }
     zoom_menu_buttons(ui, lang);
     ui.separator();
     // 只在 debug 构建里有这一项(整个 `inspector` 模块同款门禁):它给的是 egui 内部的

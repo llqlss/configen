@@ -145,6 +145,8 @@ fn write_output_creates_missing_parents() {
         save_mode: SaveMode::Auto,
         auto_save_interval_ms: Some(150),
         format: OutputFormat::Json,
+        history: false,
+        history_limit: 20,
     };
     let schema = parse_schema(
         r#"{"configs":[

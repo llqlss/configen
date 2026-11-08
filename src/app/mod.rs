@@ -4,7 +4,7 @@ use std::time::{Duration, Instant, SystemTime};
 use eframe::egui;
 
 use crate::fonts::FontLoader;
-use crate::io::{PostSaveError, PostSaveSummary, SchemaSource, load_schema_for, write_output};
+use crate::io::{PostSaveError, PostSaveSummary, SchemaSource, load_schema_for};
 use crate::schema::{
     ActionTrigger, ConfigSchema, Manifest, ManifestEntry, ManifestError, ReloadPolicy, SaveMode,
     SchemaId, SchemaLoadWarning, effective_auto_save_interval_ms, parse_color,
@@ -79,6 +79,13 @@ pub struct SchemaSession {
     /// 自动保存模式下:是否有未写盘的修改(trigger debounce flush)
     /// 手动保存模式下:忽略此字段
     pub dirty: bool,
+    /// 用户在外部改动冲突里选了「保留我的修改」后,自动保存暂停到下一次编辑.
+    ///
+    /// 只靠 `pending_external_changes` 不够:用户点「保留我的」会清掉 pending,
+    /// 但 `dirty` 仍然为 true,下一次 `flush_if_dirty` 立刻又会把本地值写回去,
+    /// 等于没保留。`mark_dirty()` 是用户编辑的统一入口,由它把暂停清掉;
+    /// 显式保存 / 接受外部改动 / 清脏也都会清掉,避免暂停泄漏到下一轮。
+    pub auto_save_paused: bool,
     /// `form` 模式:无论 schema 写的是不是 `auto`,都按 manual 处理.
     ///
     /// 一次性表单必须有一个明确的「提交」动作;auto 模式下输入即写盘,
@@ -91,6 +98,9 @@ pub struct SchemaSession {
     pub last_save_at: Option<SystemTime>,
     /// 上次写盘的错误消息.成功 → None.启动后未写盘 → None.
     pub last_save_error: Option<String>,
+    /// 最近一次 load action 失败的错误文本;状态栏用它画红点.
+    /// 与 `last_save_error` 分开:load 失败不代表有未落盘数据,不能拦关窗.
+    pub last_action_error: Option<String>,
     /// 已经弹过持久错误 toast 的那条错误文本(自动保存去重用).
     ///
     /// 写盘失败后 `dirty` 保留,自动保存会按 debounce 持续重试;若每次失败都
@@ -120,6 +130,9 @@ pub struct SchemaSession {
     /// 当前 output 文件 mtime(用于兜底轮询检测 output 文件被外部改动).
     /// 启动期读取,Configen 每次成功写盘后更新.
     pub output_mtime: Option<SystemTime>,
+    /// 与 `output_mtime` 同时抓取的文件长度;两者一起构成写前检查指纹.
+    /// 单 mtime 在粗粒度时间戳 / 同一 tick 重写下会漏检,长度补一道.
+    pub output_len: Option<u64>,
     /// 启动期 schema 加载告警(None = 加载成功或无 schema 文件).
     ///
     /// 与 [`Self::lint`] 分工不同:这条**过重** —— 它会让整个 schema 回退成内置默认并弹模态,
@@ -181,6 +194,13 @@ pub struct SchemaSession {
     /// SchemaSession 没有顶层 toast 字段,由 ConfigApp::run_action 包装层
     /// 取走这个值后 push 到 self.toast,避免和 success toast 抢.
     pub pending_toast: Option<Toast>,
+    /// 是否允许 schema 的 load / save action 自动执行.
+    ///
+    /// 显式 `--schema` / `--manifest` 默认 true;cwd 自动发现默认 false,
+    /// 避免在不可信仓库打开配置就执行任意命令。click 不受此限(用户主动点)。
+    pub actions_trusted: bool,
+    /// `--no-actions` / `CONFIGEN_NO_ACTIONS=1`:所有 action(含 click)一律拒绝.
+    pub actions_disabled: bool,
     pub item_views: std::collections::HashMap<String, crate::schema::ItemResolvedView>,
     pub group_views: std::collections::HashMap<String, crate::schema::ItemResolvedView>,
 }
@@ -196,6 +216,8 @@ pub struct PendingActionConfirm {
     pub message: String,
     /// 按钮 label — 弹窗标题里用,让用户知道点的是哪个按钮.
     pub action_label: String,
+    /// 展开后的命令(secret 已打码),让用户在点「确认执行」前看清要跑什么.
+    pub preview: Vec<String>,
 }
 
 /// [`ConfigApp::blocking_overlay`] 的解析结果:居中提示要画什么.
@@ -236,6 +258,17 @@ pub enum TriggerSource<'a> {
 /// `Ok(new_schema)` 包含重新 parse 后的 `ConfigSchema`;`Err(msg)` 是 IO 错误.
 /// UI 线程 poll 时消化结果 → 写回 `session.schema` / `state` / `schema_mtime`,
 /// 并按既有逻辑弹 "schema 已重新加载" toast.
+/// 一次被暂停的 schema 重载：新 schema 已解析，但本地有未保存编辑且新 schema
+/// 会删除/改类型字段。用户确认前不碰 `session.schema` / `state`。
+#[derive(Debug, Clone)]
+pub struct PendingSchemaReload {
+    pub id: String,
+    pub schema: ConfigSchema,
+    pub lint: Option<crate::cli::LintReport>,
+    pub parsed_mtime: Option<std::time::SystemTime>,
+    pub diff: crate::app::schema_reload::SchemaDiff,
+}
+
 #[derive(Debug)]
 pub struct SchemaReloadResult {
     pub id: SchemaId,
@@ -270,10 +303,16 @@ pub struct ConfigApp {
     pub manifest_loaded_path: Option<PathBuf>,
     /// 顶层唯一 toast.任何 session 弹的 toast 都汇入这里(共享冲突时以最新为准).
     pub toast: Option<Toast>,
+    /// 当前启动的 action 信任策略(新建 tab 时继承).
+    pub actions_trusted: bool,
+    /// `--no-actions` / `CONFIGEN_NO_ACTIONS=1`.
+    pub actions_disabled: bool,
     /// 待用户确认的危险 action 队列.每条 (item_key, action_idx, message)
     /// 都会被 `modals::render_action_confirm` 渲染为独立确认弹窗.
     /// 用户点"确认" → 调 `run_action`;点"取消" → 直接移除.
     pub pending_action_confirms: Vec<PendingActionConfirm>,
+    /// 结构变化会丢值时，等用户确认的 schema 重载（按 session 排队）。
+    pub pending_schema_reload: Vec<PendingSchemaReload>,
     /// ROUND-3a UX-1:从 manifest 移除 schema 时,如果对应 session 有未保存编辑,
     ///   不直接 close_tab + retain + save_manifest(会静默丢弃用户的本地输入),
     ///   而是把 schema id push 到这里 → `modals::render_remove_schema_confirm` 弹
@@ -365,6 +404,11 @@ pub struct ConfigApp {
     /// 必须问一句:它会清空撤销栈,而 auto 模式下确认后不到 debounce 就把 schema
     /// 默认值写进用户的配置文件 —— 一次误触 = 不可逆地毁掉那份配置.
     pub pending_reset_all_confirm: bool,
+    /// 「从磁盘重载(接受外部改动)」的确认框:待确认的 session id.
+    ///
+    /// 只有 session 有未保存修改时才问 —— 那时接受会覆盖本地值并清空撤销栈,
+    /// 与 reset-all 同级;clean session 直接 reseed,不需要多一步.
+    pub pending_reload_confirm: Option<String>,
     /// 用户已在关窗确认框里选了「丢弃并退出」.
     ///
     /// 必须与 `pending_close_confirm` 分开:否则发出 `ViewportCommand::Close` 之后,

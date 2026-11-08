@@ -1,6 +1,15 @@
 pub mod app;
 pub mod cli;
+pub mod cli_diff;
+pub mod cli_doctor;
+pub mod cli_history;
+pub mod cli_init;
+pub mod cli_mcp;
+pub mod cli_merge;
+pub mod cli_meta;
 pub mod cli_query;
+pub mod cli_set;
+pub mod cli_test;
 pub mod fonts;
 pub mod i18n;
 pub mod info;

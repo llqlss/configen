@@ -1,0 +1,58 @@
+use configen::app::SchemaSession;
+use configen::io::SchemaSource;
+use configen::schema::parse_schema;
+use configen::state::AppState;
+
+#[test]
+fn applying_a_profile_overwrites_only_declared_keys_and_marks_dirty() {
+    let schema = parse_schema(
+        r#"{
+            "configs": [
+                {"key":"app.host","label":"Host","type":"string","default":"127.0.0.1"},
+                {"key":"app.port","label":"Port","type":"integer","default":80},
+                {"key":"app.debug","label":"Debug","type":"boolean","default":false}
+            ],
+            "profiles": {
+                "dev": {"values": {"app.host":"localhost","app.port":8080}}
+            }
+        }"#,
+    );
+    let state = AppState::from_schema(&schema);
+    let mut session = SchemaSession::new_with_state(schema, SchemaSource::Builtin, None, state);
+
+    assert_eq!(session.apply_profile("dev").expect("profile exists"), 2);
+    assert_eq!(
+        session.state.get("app.host"),
+        Some(&serde_json::json!("localhost"))
+    );
+    assert_eq!(
+        session.state.get("app.port"),
+        Some(&serde_json::json!(8080))
+    );
+    assert_eq!(
+        session.state.get("app.debug"),
+        Some(&serde_json::json!(false))
+    );
+    assert!(session.state.is_dirty());
+}
+
+#[test]
+fn unknown_profile_or_bad_value_is_rejected_without_writing() {
+    let schema = parse_schema(
+        r#"{
+            "configs": [
+                {"key":"port","label":"Port","type":"integer","default":80}
+            ],
+            "profiles": {
+                "bad": {"values": {"port":"not-an-int"}}
+            }
+        }"#,
+    );
+    let state = AppState::from_schema(&schema);
+    let mut session = SchemaSession::new_with_state(schema, SchemaSource::Builtin, None, state);
+
+    assert!(session.apply_profile("missing").is_err());
+    assert!(session.apply_profile("bad").is_err());
+    assert_eq!(session.state.get("port"), Some(&serde_json::json!(80)));
+    assert!(!session.state.is_dirty());
+}

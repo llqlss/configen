@@ -1,0 +1,98 @@
+use configen::io::{list_history, restore_output_from_backup, write_output};
+use configen::schema::{
+    ConfigItem, ConfigSchema, ConfigType, OutputConfig, OutputFormat, ReloadPolicy, SaveMode,
+};
+use configen::state::AppState;
+use serde_json::json;
+
+fn schema_with_history(path: &std::path::Path) -> ConfigSchema {
+    ConfigSchema {
+        title: None,
+        window: None,
+        theme: None,
+        ui: None,
+        font: None,
+        post_save: None,
+        actions: None,
+        repaint_interval_ms: None,
+        spacing_scale: None,
+        motion: None,
+        profiles: Default::default(),
+        recipes: Default::default(),
+        extends: None,
+        configs: vec![ConfigItem::new(
+            "value",
+            "Value",
+            ConfigType::Integer,
+            json!(1),
+        )],
+        groups: None,
+        section_order: None,
+        output: Some(OutputConfig {
+            path: path.to_path_buf(),
+            create_parents: true,
+            save_mode: SaveMode::Manual,
+            auto_save_interval_ms: None,
+            reload_policy: ReloadPolicy::None,
+            format: OutputFormat::Json,
+            history: true,
+            history_limit: 3,
+        }),
+    }
+}
+
+#[test]
+fn writes_backup_old_output_and_restore_reads_it_back() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("settings.json");
+    let mut schema = schema_with_history(&path);
+    let mut state = AppState::from_schema(&schema);
+    if let Some(output) = schema.output.as_mut() {
+        output.history = true;
+    }
+
+    write_output(&path, &schema, &state, true, OutputFormat::Json).expect("first write");
+    let first = std::fs::read_to_string(&path).expect("first content");
+    state.set("value", json!(2));
+    write_output(&path, &schema, &state, true, OutputFormat::Json).expect("second write");
+
+    let entries = list_history(&path);
+    assert_eq!(entries.len(), 1, "old file should be backed up");
+    let backup = &entries[0].backup;
+    let backup_text = std::fs::read_to_string(backup).expect("backup content");
+    assert_eq!(backup_text, first);
+
+    restore_output_from_backup(&path, backup).expect("restore");
+    let restored = std::fs::read_to_string(&path).expect("restored content");
+    assert_eq!(restored, first);
+}
+
+#[test]
+fn history_is_opt_in_and_limit_prunes_old_backups() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("settings.json");
+    let schema = schema_with_history(&path);
+    let mut state = AppState::from_schema(&schema);
+
+    // history=false: 不产生备份.
+    let mut plain = schema.clone();
+    if let Some(output) = plain.output.as_mut() {
+        output.history = false;
+    }
+    write_output(&path, &plain, &state, true, OutputFormat::Json).expect("write");
+    state.set("value", json!(3));
+    write_output(&path, &plain, &state, true, OutputFormat::Json).expect("write");
+    assert!(list_history(&path).is_empty());
+
+    // history=true,limit=2: 保留最近一份旧文件.
+    let mut limited = schema.clone();
+    if let Some(output) = limited.output.as_mut() {
+        output.history = true;
+        output.history_limit = 2;
+    }
+    for n in 0..4 {
+        state.set("value", json!(n));
+        write_output(&path, &limited, &state, true, OutputFormat::Json).expect("write");
+    }
+    assert!(list_history(&path).len() <= 2);
+}

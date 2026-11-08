@@ -99,7 +99,7 @@ fn setup_app_with_output(output_path: &Path) -> ConfigApp {
     fs::write(&canonical, r#"{"server":{"port":8080}}"#).unwrap();
     let mut app = ConfigApp::new_for_test();
     let (mut session, _schema) = session_with_schema_and_output(&schema_json, &canonical);
-    session.output_mtime = Some(std::time::SystemTime::now());
+    session.note_output_on_disk(&canonical);
     app.sessions.shift_remove(configen::app::LEGACY_SCHEMA_ID);
     app.sessions.insert("s1".to_string(), session);
     app.open_tabs.shift_remove(configen::app::LEGACY_SCHEMA_ID);

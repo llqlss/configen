@@ -33,6 +33,14 @@ impl ConfigApp {
         // 耗时主要来自磁盘 IO + JSON 解析,5kB schema 通常 < 5ms 但首次冷启动可达 50ms+.
         // 必须先拿到 manifest 才能确定用户字体配置(`manifest.font` 或首个 schema.font).
         let t_schema_start = Instant::now();
+        // 隐式来源(cwd / exe_dir / ~/configen)默认不信任 load/save action;
+        // 显式 --schema / --manifest 视为用户已经指定了要打开的文件。
+        let no_actions_env = std::env::var("CONFIGEN_NO_ACTIONS")
+            .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"))
+            .unwrap_or(false);
+        let actions_disabled = opts.no_actions || no_actions_env;
+        let actions_trusted = !actions_disabled
+            && (opts.trust_actions || opts.schema.is_some() || opts.manifest.is_some());
         let force_legacy = opts.schema.is_some() || opts.output.is_some();
         let (manifest_opt, manifest_warning, loaded_path) = if force_legacy {
             (None, None, None)
@@ -89,9 +97,22 @@ impl ConfigApp {
         let mut app = if let Some(manifest) = manifest_opt {
             // loaded_path 在 manifest_opt 为 Some 时一定也是 Some(见 io.rs 实现约定)
             let loaded = loaded_path.expect("manifest 加载成功时必有路径");
-            Self::start_with_manifest(manifest, manifest_warning, loaded, &mut timings)
+            Self::start_with_manifest(
+                manifest,
+                manifest_warning,
+                loaded,
+                &mut timings,
+                actions_trusted,
+                actions_disabled,
+            )
         } else {
-            Self::start_in_legacy_mode(manifest_warning, &mut timings, &opts)
+            Self::start_in_legacy_mode(
+                manifest_warning,
+                &mut timings,
+                &opts,
+                actions_trusted,
+                actions_disabled,
+            )
         };
         timings.total = t_total_start.elapsed();
         app.startup_timings = timings;
@@ -106,6 +127,13 @@ impl ConfigApp {
             }
         }
 
+        // 启动期 load action 被拒绝/失败的提示先挂在 session 上,这里搬到顶层.
+        for s in app.sessions.values_mut() {
+            if let Some(t) = s.pending_toast.take() {
+                app.toast = Some(t);
+                break;
+            }
+        }
         info!(
             "[启动] legacy_mode={} tabs={} sessions={} timings=[{}]",
             app.legacy_mode,
@@ -128,6 +156,8 @@ impl ConfigApp {
         manifest_warning: Option<ManifestError>,
         loaded_path: PathBuf,
         timings: &mut StartupTimings,
+        actions_trusted: bool,
+        actions_disabled: bool,
     ) -> Self {
         // state_init 在 manifest 模式下基本为 0(只有 IndexMap / IndexSet 的空分配),
         // 与 legacy 模式合并到 struct_init 里更直观.
@@ -137,7 +167,7 @@ impl ConfigApp {
         let mut active = None;
         if let Some(first_entry) = manifest.schemas.first() {
             let id = first_entry.id.clone();
-            let (mut session, _warn) = SchemaSession::from_manifest_entry(
+            let (mut session, _warn) = SchemaSession::from_manifest_entry_with_policy(
                 first_entry,
                 // 相对路径按 manifest 所在目录解析,见 `SchemaSession::from_manifest_entry`.
                 loaded_path.parent(),
@@ -145,6 +175,8 @@ impl ConfigApp {
                 // `ConfigApp::restore_lang` 在 `main.rs` 里拿到 storage 后才定得下,
                 // 定完发现不是中文就重跑一遍 lint.
                 crate::i18n::Lang::default(),
+                actions_trusted,
+                actions_disabled,
             );
             session.manifest_title = manifest.title.clone();
             sessions.insert(id.clone(), session);
@@ -179,6 +211,8 @@ impl ConfigApp {
             active,
             legacy_mode: false,
             manifest_warning,
+            actions_trusted,
+            actions_disabled,
             manifest_loaded_path: Some(loaded_path),
             cjk_loader,
             user_font,
@@ -220,6 +254,8 @@ impl ConfigApp {
         manifest_warning: Option<ManifestError>,
         timings: &mut StartupTimings,
         opts: &StartupOptions,
+        actions_trusted: bool,
+        actions_disabled: bool,
     ) -> Self {
         // state_init 涵盖 schema 应用 → AppState → theme 判断 / mtime 检查 / channel 创建.
         let t_state_start = Instant::now();
@@ -248,12 +284,14 @@ impl ConfigApp {
         let state = super::session::startup_state(&schema, &source);
         let mut session = SchemaSession::new_with_state(schema, source, output_path, state);
         session.schema_load_warning = schema_load_warning;
+        session.actions_trusted = actions_trusted;
+        session.actions_disabled = actions_disabled;
         // 与 `from_manifest_entry` 同款:loader 把 raw 丢掉了,这里按 source 重读一次.
         session.refresh_lint_from_source(crate::i18n::Lang::default());
         // legacy 启动同样要跑 `trigger = "load"`:这条路不经过
         // `from_manifest_entry`,漏接的话用户有没有 manifest 会拿到两种行为。
         // 启动期首次写盘在本函数末尾,晚于此处 —— load action 先跑、首次写盘后跑。
-        session.fire_load_actions();
+        let _ = session.fire_load_actions();
         timings.state_init = t_state_start.elapsed();
         let t_struct_start = Instant::now();
         let mut sessions = IndexMap::new();
@@ -355,7 +393,10 @@ impl ConfigApp {
             manifest_warning: None,
             manifest_loaded_path: None,
             toast: None,
+            actions_trusted: true,
+            actions_disabled: false,
             pending_action_confirms: Vec::new(),
+            pending_schema_reload: Vec::new(),
             pending_schema_removals: Vec::new(),
             show_help: false,
             lang: crate::i18n::Lang::default(),
@@ -380,6 +421,7 @@ impl ConfigApp {
             pending_close_confirm: false,
             pending_close_tab_confirm: None,
             pending_reset_all_confirm: false,
+            pending_reload_confirm: None,
             close_confirmed: false,
             form_mode: false,
             form_json: false,

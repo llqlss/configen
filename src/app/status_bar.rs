@@ -2,7 +2,7 @@
 
 use super::notifications;
 use super::{ConfigApp, SAVE_ERROR_COLOR, SchemaSession, UNSAVED_COLOR, format_save_time};
-use crate::i18n::{Lang, t};
+use crate::i18n::{Lang, t, t_fmt};
 use eframe::egui;
 
 /// 渲染底部状态栏.
@@ -41,6 +41,9 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
         .as_ref()
         .map(|id| app.pending_external_changes.contains_key(id))
         .unwrap_or(false);
+    let action_error = app
+        .active_or_legacy_session()
+        .and_then(|s| s.last_action_error.clone());
 
     // Apply 住在右端,而它的可点性来自 snapshot —— 在 snapshot 被消费之前先取出这几格.
     // 元组里那几位在 `if let` 里用不上(它们只服务于按钮),所以下面按 `_` 忽略.
@@ -57,6 +60,13 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
         .inner_margin(egui::Margin::symmetric(8, 4))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
+                if let Some(err) = &action_error {
+                    ui.colored_label(SAVE_ERROR_COLOR, "⚠").on_hover_text(t_fmt(
+                        lang,
+                        "status.action_error",
+                        &[("err", err)],
+                    ));
+                }
                 if has_pending_external {
                     // 「从磁盘重载」按钮:hover 告知用户为什么会出现这按钮.
                     let btn = egui::Button::new(t(lang, "status.reload_from_disk"));
@@ -66,7 +76,29 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                         .clicked()
                         && let Some(id) = active_id.clone()
                     {
-                        app.accept_external_output_for(&id);
+                        // 有未保存修改时,接受外部改动会覆盖本地值并清空撤销栈:
+                        // 与 reset-all 同级,先问一句。clean session 不用多一步。
+                        let dirty = app
+                            .sessions
+                            .get(&id)
+                            .is_some_and(SchemaSession::has_unsaved_changes);
+                        if dirty {
+                            app.pending_reload_confirm = Some(id);
+                        } else {
+                            app.accept_external_output_for(&id);
+                        }
+                    }
+                    // 「保留我的」不清 state、不清 undo:只把这次外部改动标记为
+                    // 已看过,并暂停自动保存到用户下一次编辑.否则用户点完之后
+                    // 下一个 debounce 就把本地值写回去,按钮等于没作用.
+                    let keep = egui::Button::new(t(lang, "status.keep_mine"));
+                    if ui
+                        .add(keep)
+                        .on_hover_text(t(lang, "status.keep_mine.hover"))
+                        .clicked()
+                        && let Some(id) = active_id.clone()
+                    {
+                        app.keep_local_edits_for(&id);
                     }
                     ui.separator();
                 }
@@ -494,6 +526,8 @@ mod tests {
                 auto_save_interval_ms: None,
                 reload_policy: ReloadPolicy::None,
                 format: OutputFormat::Json,
+                history: false,
+                history_limit: 20,
             });
             s.output_path = Some(std::path::PathBuf::from(
                 "/tmp/configen-statusbar-test/out.json",
@@ -602,6 +636,8 @@ mod tests {
             auto_save_interval_ms: None,
             reload_policy: ReloadPolicy::None,
             format: OutputFormat::Json,
+            history: false,
+            history_limit: 20,
         });
 
         let texts = render_status_bar_texts(&mut app);

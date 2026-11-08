@@ -180,6 +180,9 @@ impl eframe::App for ConfigApp {
         if !self.pending_action_confirms.is_empty() {
             modals::render_action_confirm(self, ui.ctx());
         }
+        if !self.pending_schema_reload.is_empty() {
+            modals::render_schema_reload_confirm(self, ui.ctx());
+        }
         // ROUND-3a UX-1:从 manifest 移除 schema 时的脏数据二次确认
         if !self.pending_schema_removals.is_empty() {
             modals::render_remove_schema_confirm(self, ui.ctx());
@@ -195,6 +198,10 @@ impl eframe::App for ConfigApp {
         // 「重置全部为默认」二次确认
         if self.pending_reset_all_confirm {
             modals::render_reset_all_confirm(self, ui.ctx());
+        }
+        // 「从磁盘重载」覆盖本地修改的二次确认
+        if self.pending_reload_confirm.is_some() {
+            modals::render_reload_confirm(self, ui.ctx());
         }
 
         // schema 加载告警弹窗(任意 session 失败 → 弹一次)

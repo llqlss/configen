@@ -51,36 +51,69 @@ fn inject_reload(app: &mut ConfigApp, id: String, new_schema: ConfigSchema) {
 }
 
 #[test]
-fn poll_schema_reload_warns_when_local_edits_pending() {
+fn poll_schema_reload_defers_structural_change_while_dirty() {
     let mut app = configen::app::ConfigApp::new_for_test();
-    // 默认 session id 是 `LEGACY_SCHEMA_ID`.直接拿到它的引用并设置 dirty 路径.
     let id = configen::app::LEGACY_SCHEMA_ID.to_string();
     {
         let s = app.sessions.get_mut(&id).expect("应有默认 session");
-        // 模拟 dirty 状态:`poll_schema_reload_results` 用
-        //   `state.is_dirty() || s.dirty || s.manual_pending`
-        // 判定 has_unsaved_edits.设置 s.dirty = true 已足够覆盖这条断言路径.
         s.dirty = true;
     }
-    // 不在 schema 路径上:空 schema. 但 reload result 路径不重要,
-    // `poll_schema_reload_results` 不会 fs::write(tmp),只更新内存状态.
+    let old_schema = app.sessions[&id].schema.clone();
     let new_schema = tiny_schema();
     inject_reload(&mut app, id.clone(), new_schema);
 
     app.poll_schema_reload_results();
 
-    // 期待:toast 是 persistent 的 dirty warning.
-    let toast = app.toast.as_ref().expect("应弹一条 toast");
+    // 结构变化会删字段：不直接应用，先挂起等用户确认。
     assert!(
-        toast.persistent,
-        "dirty schema reload 必须弹 persistent toast,实际:{:?}",
-        toast.text
+        !app.pending_schema_reload.is_empty(),
+        "dirty 且会丢值的重载必须先挂起"
+    );
+    assert_eq!(
+        app.sessions[&id].schema.configs.len(),
+        old_schema.configs.len(),
+        "挂起期间旧 schema 不能被换掉"
     );
     assert!(
-        toast.text.contains("本地未保存编辑被覆盖"),
-        "toast 文案必须明确告知本地编辑被覆盖,实际:{}",
-        toast.text
+        app.toast.as_ref().is_none_or(|t| !t.persistent),
+        "挂起时不应弹『编辑被覆盖』"
     );
+}
+
+#[test]
+fn cancel_pending_schema_reload_keeps_state() {
+    let mut app = configen::app::ConfigApp::new_for_test();
+    let id = configen::app::LEGACY_SCHEMA_ID.to_string();
+    {
+        let s = app.sessions.get_mut(&id).expect("应有默认 session");
+        s.dirty = true;
+    }
+    inject_reload(&mut app, id.clone(), tiny_schema());
+    app.poll_schema_reload_results();
+    assert!(!app.pending_schema_reload.is_empty());
+
+    app.pending_schema_reload.clear();
+    assert_eq!(app.sessions[&id].schema.configs.len(), old_len(&app, &id));
+}
+
+fn old_len(app: &ConfigApp, id: &str) -> usize {
+    app.sessions[id].schema.configs.len()
+}
+
+#[test]
+fn applying_pending_reload_replaces_schema() {
+    let mut app = configen::app::ConfigApp::new_for_test();
+    let id = configen::app::LEGACY_SCHEMA_ID.to_string();
+    {
+        let s = app.sessions.get_mut(&id).expect("应有默认 session");
+        s.dirty = true;
+    }
+    inject_reload(&mut app, id.clone(), tiny_schema());
+    app.poll_schema_reload_results();
+    app.apply_pending_schema_reload(true);
+    assert!(app.pending_schema_reload.is_empty());
+    assert_eq!(app.sessions[&id].schema.configs.len(), 1);
+    assert_eq!(app.sessions[&id].schema.configs[0].key, "demo");
 }
 
 #[test]

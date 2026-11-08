@@ -25,9 +25,10 @@ pub(super) fn write_output_toml(
     path: &Path,
     schema: &ConfigSchema,
     state: &AppState,
+    expected: Option<&super::OutputFingerprint>,
 ) -> Result<(), OutputWriteError> {
     let body = render_output_toml(Some(path), schema, state)?;
-    write_atomic(path, body.as_bytes())
+    write_atomic(path, body.as_bytes(), expected)
 }
 
 /// 渲染 TOML output 文本,**不写盘**.

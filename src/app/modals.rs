@@ -21,6 +21,8 @@ impl ConfigApp {
         self.pending_close_confirm
             || self.pending_close_tab_confirm.is_some()
             || self.pending_reset_all_confirm
+            || self.pending_reload_confirm.is_some()
+            || !self.pending_schema_reload.is_empty()
             || !self.pending_action_confirms.is_empty()
             || !self.pending_schema_removals.is_empty()
             || self.manifest_warning.is_some()
@@ -375,6 +377,101 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
 /// 渲染所有 `pending_action_confirms` 弹窗.
 /// 每条都弹一个独立的 `egui::Window`(多弹窗可同时存在).
 /// 用户点"确认" → 调 `run_action` 并从 pending 移除;
+/// 结构变化会丢值时，schema 重载先停在这里，由用户决定保留还是重置。
+pub fn render_schema_reload_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
+    let Some(pending) = app.pending_schema_reload.first().cloned() else {
+        return;
+    };
+    let lang = app.lang;
+    let id = pending.id.clone();
+    let added = pending.diff.added.len();
+    let removed = pending.diff.removed.len();
+    let retyped = pending.diff.retyped.len();
+    let options_changed = pending.diff.options_changed.len();
+    let default_changed = pending.diff.default_changed.len();
+    let removed_keys = pending
+        .diff
+        .removed
+        .iter()
+        .take(8)
+        .cloned()
+        .collect::<Vec<_>>();
+    let retyped_keys = pending
+        .diff
+        .retyped
+        .iter()
+        .take(8)
+        .map(|(k, old, new)| format!("{k}: {old} → {new}"))
+        .collect::<Vec<_>>();
+    let mut apply_keep = false;
+    let mut apply_reset = false;
+    let mut cancel = false;
+    egui::Modal::new(egui::Id::unique(("schema_reload_confirm", &id))).show(ctx, |ui| {
+        ui.set_width(520.0);
+        ui.heading(t(lang, "confirm.schema_reload.title"));
+        ui.add_space(4.0);
+        ui.label(t_fmt(
+            lang,
+            "confirm.schema_reload.summary",
+            &[
+                ("added", &added.to_string()),
+                ("removed", &removed.to_string()),
+                ("retyped", &retyped.to_string()),
+                ("options", &options_changed.to_string()),
+                ("defaults", &default_changed.to_string()),
+            ],
+        ));
+        if !removed_keys.is_empty() {
+            ui.add_space(4.0);
+            ui.label(t(lang, "confirm.schema_reload.removed"));
+            ui.label(
+                egui::RichText::new(removed_keys.join(", "))
+                    .monospace()
+                    .small(),
+            );
+        }
+        if !retyped_keys.is_empty() {
+            ui.add_space(4.0);
+            ui.label(t(lang, "confirm.schema_reload.retyped"));
+            ui.label(
+                egui::RichText::new(retyped_keys.join(", "))
+                    .monospace()
+                    .small(),
+            );
+        }
+        ui.add_space(6.0);
+        ui.label(
+            egui::RichText::new(t(lang, "confirm.schema_reload.note"))
+                .weak()
+                .small(),
+        );
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button(t(lang, "confirm.schema_reload.keep")).clicked() {
+                apply_keep = true;
+            }
+            if ui.button(t(lang, "confirm.schema_reload.reset")).clicked() {
+                apply_reset = true;
+            }
+            if ui.button(t(lang, "common.cancel")).clicked() {
+                cancel = true;
+            }
+        });
+    });
+    if apply_keep || apply_reset {
+        app.apply_pending_schema_reload(apply_reset);
+    } else if cancel {
+        // 记下这次看到的 mtime，避免 5s 兜底轮询把同一个弹窗反复弹出来。
+        // 用户仍可用「重载 schema」手动再来一次。
+        if let Some(p) = app.pending_schema_reload.first().cloned()
+            && let Some(s) = app.sessions.get_mut(&p.id)
+        {
+            s.schema_mtime = p.parsed_mtime;
+        }
+        app.pending_schema_reload.remove(0);
+    }
+}
+
 /// 点"取消" → 直接从 pending 移除.
 pub fn render_action_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     let lang = app.lang;
@@ -383,7 +480,7 @@ pub fn render_action_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     }
     // 用一个不变的引用循环里只做"读 + 收集决策",之后一次性 apply 决策.
     // 避免和 run_action 的 &mut self 冲突.
-    let pending_snapshot: Vec<(usize, String, String, String)> = app
+    let pending_snapshot: Vec<(usize, String, String, String, Vec<String>)> = app
         .pending_action_confirms
         .iter()
         .enumerate()
@@ -393,18 +490,30 @@ pub fn render_action_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
                 p.action_label.clone(),
                 p.message.clone(),
                 p.item_key.clone(),
+                p.preview.clone(),
             )
         })
         .collect();
     let mut confirmed: Vec<(String, usize)> = Vec::new();
     let mut cancelled: Vec<usize> = Vec::new();
-    for (i, label, message, item_key) in pending_snapshot {
+    for (i, label, message, item_key, preview) in pending_snapshot {
         let modal =
             egui::Modal::new(egui::Id::unique(("action_confirm", &item_key, i))).show(ctx, |ui| {
                 ui.set_width(420.0);
                 ui.heading(t_fmt(lang, "confirm.action.title", &[("label", &label)]));
                 ui.add_space(4.0);
                 ui.label(egui::RichText::new(&message).color(err_color(ui)));
+                if !preview.is_empty() {
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(t(lang, "confirm.action.preview"))
+                            .weak()
+                            .small(),
+                    );
+                    for line in &preview {
+                        ui.label(egui::RichText::new(line).monospace().small());
+                    }
+                }
                 ui.add_space(6.0);
                 ui.label(
                     egui::RichText::new(t(lang, "confirm.action.note"))
@@ -738,6 +847,61 @@ pub fn render_reset_all_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
         app.confirm_reset_all();
     } else if modal.should_close() {
         app.pending_reset_all_confirm = false;
+    }
+}
+
+/// 「从磁盘重载」在本地有未保存修改时的二次确认.
+///
+/// 与 reset-all 同级:接受外部改动会 reseed state 并清空撤销栈,一次误触
+/// 就把用户正在编辑的内容换成磁盘上的旧值。
+pub fn render_reload_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
+    let lang = app.lang;
+    let Some(id) = app.pending_reload_confirm.clone() else {
+        return;
+    };
+    // pending 可能已经被 accept / 自动 flush / 关 tab 消化掉.
+    if !app.pending_external_changes.contains_key(&id) {
+        app.pending_reload_confirm = None;
+        return;
+    }
+    let name = app
+        .sessions
+        .get(&id)
+        .and_then(|s| s.manifest_title.as_deref().or(s.schema.title.as_deref()))
+        .map(str::to_string)
+        .unwrap_or_else(|| id.clone());
+
+    let mut accept = false;
+    let mut keep = false;
+    let modal = egui::Modal::new(egui::Id::unique("reload_confirm")).show(ctx, |ui| {
+        ui.set_width(440.0);
+        ui.heading(t(lang, "confirm.reload.title"));
+        ui.add_space(4.0);
+        ui.label(t_fmt(lang, "confirm.reload.body", &[("name", &name)]));
+        ui.add_space(6.0);
+        ui.label(egui::RichText::new(t(lang, "confirm.reload.note")).weak());
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if ui.button(t(lang, "confirm.reload.cancel")).clicked() {
+                ui.close();
+            }
+            if ui.button(t(lang, "status.keep_mine")).clicked() {
+                keep = true;
+            }
+            if ui.button(t(lang, "confirm.reload.ok")).clicked() {
+                accept = true;
+            }
+        });
+    });
+
+    if accept {
+        app.pending_reload_confirm = None;
+        app.accept_external_output_for(&id);
+    } else if keep {
+        app.pending_reload_confirm = None;
+        app.keep_local_edits_for(&id);
+    } else if modal.should_close() {
+        app.pending_reload_confirm = None;
     }
 }
 
@@ -1153,6 +1317,7 @@ mod tests {
                 action_idx: 0,
                 message: "即将执行 commands".into(),
                 action_label: "上传".into(),
+                preview: Vec::new(),
             });
         app
     }
@@ -1229,6 +1394,7 @@ mod tests {
                 action_idx: 0,
                 message: "即将执行 commands".into(),
                 action_label: "上传".into(),
+                preview: Vec::new(),
             });
         let _ = paint_with_background(&ctx, &mut app, &mut clicks, 2.0, vec![]);
         let _ = paint_with_background(&ctx, &mut app, &mut clicks, 2.1, vec![]);
@@ -1842,6 +2008,8 @@ mod lint_window_tests {
             app.pending_close_confirm = false;
             app.pending_close_tab_confirm = None;
             app.pending_reset_all_confirm = false;
+            app.pending_reload_confirm = None;
+            app.pending_schema_reload.clear();
             app.pending_action_confirms.clear();
             app.pending_schema_removals.clear();
             app.manifest_warning = None;
@@ -1865,12 +2033,26 @@ mod lint_window_tests {
         listed("pending_reset_all_confirm", |a| {
             a.pending_reset_all_confirm = true
         });
+        listed("pending_reload_confirm", |a| {
+            a.pending_reload_confirm = Some("x".into())
+        });
+        listed("pending_schema_reload", |a| {
+            a.pending_schema_reload
+                .push(crate::app::PendingSchemaReload {
+                    id: "s".into(),
+                    schema: crate::schema::ConfigSchema::default(),
+                    lint: None,
+                    parsed_mtime: None,
+                    diff: crate::app::schema_reload::SchemaDiff::default(),
+                })
+        });
         listed("pending_action_confirms", |a| {
             a.pending_action_confirms.push(PendingActionConfirm {
                 item_key: "k".into(),
                 action_idx: 0,
                 message: "m".into(),
                 action_label: "l".into(),
+                preview: Vec::new(),
             })
         });
         listed("pending_schema_removals", |a| {
@@ -1980,6 +2162,34 @@ pub fn render_config_check_window(app: &mut ConfigApp, ctx: &egui::Context) {
                                         lang,
                                         "check.value_rejected",
                                         &[("key", key.as_str()), ("type", expected)],
+                                    ),
+                                    crate::cli_query::CheckProblem::OutOfRange { key, detail } => {
+                                        t_fmt(
+                                            lang,
+                                            "check.out_of_range",
+                                            &[("key", key.as_str()), ("detail", detail.as_str())],
+                                        )
+                                    }
+                                    crate::cli_query::CheckProblem::PatternMismatch {
+                                        key,
+                                        pattern,
+                                    } => t_fmt(
+                                        lang,
+                                        "check.pattern_mismatch",
+                                        &[("key", key.as_str()), ("pattern", pattern.as_str())],
+                                    ),
+                                    crate::cli_query::CheckProblem::StepMismatch {
+                                        key,
+                                        step,
+                                        detail,
+                                    } => t_fmt(
+                                        lang,
+                                        "check.step_mismatch",
+                                        &[
+                                            ("key", key.as_str()),
+                                            ("step", step.as_str()),
+                                            ("detail", detail.as_str()),
+                                        ],
                                     ),
                                 };
                                 ui.label(text);

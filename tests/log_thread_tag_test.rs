@@ -37,6 +37,7 @@ fn action_thread_logs_carry_the_thread_tag() {
     let plan = ActionPlan {
         origin: "thread-tag-test".into(),
         label: None,
+        redact_value: None,
         success_text: None,
         success_background: None,
         commands: vec![ResolvedCommand {

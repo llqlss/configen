@@ -179,6 +179,20 @@ pub fn parse_schema_with_warnings(
             return (default_schema(), vec![warning]);
         }
     };
+    if schema.extends.is_some() {
+        match merge_extends(&schema, source_path, 0) {
+            Ok(merged) => schema = merged,
+            Err(detail) => {
+                info!("schema extends 解析失败: {detail},使用内置默认");
+                let warning = SchemaLoadWarning {
+                    kind: SchemaLoadWarningKind::Parse,
+                    path: source_path.map(|p| p.to_path_buf()),
+                    detail: WarningDetail::Raw(detail),
+                };
+                return (default_schema(), vec![warning]);
+            }
+        }
+    }
     // 解析成功后再扫一遍 raw:group 顶层出现 item 专属字段时,发 info! 警告.
     // 软警告不进 SchemaLoadWarning(后者会触发回退默认 schema,过重);
     // `validate` 走 find_group_field_misuse 直接报给作者.
@@ -1014,7 +1028,7 @@ pub fn unknown_top_level_keys(raw: &str, format: crate::io::ConfigenFormat) -> V
     let known = schema_top_level_keys();
     top_level_keys(raw, format)
         .into_iter()
-        .filter(|k| !known.contains(k))
+        .filter(|k| k != "$schema" && !known.contains(k))
         .collect()
 }
 
@@ -1754,4 +1768,124 @@ label = "Do"
         assert!(matches!(&markers[0], RawSectionMarker::GroupIdx(0)));
         assert!(matches!(&markers[1], RawSectionMarker::ConfigIdx(0)));
     }
+}
+
+#[cfg(test)]
+mod dollar_schema_tests {
+    use super::*;
+
+    #[test]
+    fn dollar_schema_is_not_an_unknown_top_level_key() {
+        let raw = r#"{"$schema":"https://json-schema.org/draft/2020-12/schema","configs":[]}"#;
+        let unknown = unknown_top_level_keys(raw, crate::io::ConfigenFormat::Json);
+        assert!(unknown.is_empty(), "unexpected unknown keys: {unknown:?}");
+    }
+}
+
+/// 递归展开 `extends`,子 schema 覆盖基础 schema 的同名字段.
+fn merge_extends(
+    child: &ConfigSchema,
+    source_path: Option<&std::path::Path>,
+    depth: usize,
+) -> Result<ConfigSchema, String> {
+    if depth > 8 {
+        return Err("extends 嵌套超过 8 层(疑似循环)".to_string());
+    }
+    let Some(source_path) = source_path else {
+        return Err("extends 需要知道当前 schema 文件路径".to_string());
+    };
+    let extends = child
+        .extends
+        .as_ref()
+        .ok_or_else(|| "extends 为空".to_string())?;
+    let base_path = if extends.is_absolute() {
+        extends.clone()
+    } else {
+        source_path
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."))
+            .join(extends)
+    };
+    let raw = std::fs::read_to_string(&base_path)
+        .map_err(|e| format!("读取 extends {} 失败:{e}", base_path.display()))?;
+    let is_toml = base_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("toml"));
+    let mut base: ConfigSchema = if is_toml {
+        toml::from_str(&raw)
+            .map_err(|e| format!("解析 extends {} 失败:{e}", base_path.display()))?
+    } else {
+        serde_json::from_str(&raw)
+            .map_err(|e| format!("解析 extends {} 失败:{e}", base_path.display()))?
+    };
+    if base.extends.is_some() {
+        base = merge_extends(&base, Some(&base_path), depth + 1)?;
+    }
+    Ok(merge_schemas(base, child))
+}
+
+fn merge_schemas(mut base: ConfigSchema, child: &ConfigSchema) -> ConfigSchema {
+    if child.title.is_some() {
+        base.title = child.title.clone();
+    }
+    if child.window.is_some() {
+        base.window = child.window;
+    }
+    if child.output.is_some() {
+        base.output = child.output.clone();
+    }
+    if child.theme.is_some() {
+        base.theme = child.theme.clone();
+    }
+    if child.font.is_some() {
+        base.font = child.font.clone();
+    }
+    if child.ui.is_some() {
+        base.ui = child.ui.clone();
+    }
+    if child.post_save.is_some() {
+        base.post_save = child.post_save.clone();
+    }
+    if child.actions.is_some() {
+        base.actions = child.actions.clone();
+    }
+    if child.repaint_interval_ms.is_some() {
+        base.repaint_interval_ms = child.repaint_interval_ms;
+    }
+    if child.spacing_scale.is_some() {
+        base.spacing_scale = child.spacing_scale.clone();
+    }
+    if child.motion.is_some() {
+        base.motion = child.motion.clone();
+    }
+    for (name, profile) in &child.profiles {
+        base.profiles.insert(name.clone(), profile.clone());
+    }
+    for (name, recipe) in &child.recipes {
+        base.recipes.insert(name.clone(), recipe.clone());
+    }
+    for item in &child.configs {
+        if let Some(pos) = base.configs.iter().position(|b| b.key == item.key) {
+            base.configs[pos] = item.clone();
+        } else {
+            base.configs.push(item.clone());
+        }
+    }
+    if let Some(groups) = &child.groups {
+        let mut merged_groups = base.groups.take().unwrap_or_default();
+        for group in groups {
+            if let Some(pos) = merged_groups.iter().position(|g| g.key == group.key) {
+                merged_groups[pos] = group.clone();
+            } else {
+                merged_groups.push(group.clone());
+            }
+        }
+        base.groups = Some(merged_groups);
+    }
+    if child.section_order.is_some() {
+        base.section_order = child.section_order.clone();
+    }
+    base.extends = None;
+    base
 }

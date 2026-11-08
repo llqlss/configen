@@ -191,7 +191,15 @@ impl ConfigApp {
         }
         // 文本焦点刚离开:on_blur 的改动不等 debounce,当帧就写.
         let lost = self.text_focus_lost;
-        for s in self.sessions.values_mut() {
+        // 有未决外部改动的 session 暂停自动保存:先把 id 收成快照,避免一边
+        // 可变遍历 sessions 一边查同一张 map,也避免循环里查两次.
+        // 手动保存不受影响 —— `flush_if_dirty` 在 manual 模式本来就不写.
+        let blocked: std::collections::HashSet<String> =
+            self.pending_external_changes.keys().cloned().collect();
+        for (id, s) in self.sessions.iter_mut() {
+            if blocked.contains(id) {
+                continue;
+            }
             if lost && s.save_mode() == crate::schema::SaveMode::OnBlur {
                 s.last_write = std::time::Instant::now() - s.write_debounce();
             }
@@ -336,15 +344,100 @@ impl ConfigApp {
     pub fn reload_schema_for(&mut self, id: &str, lang: crate::i18n::Lang) -> Result<(), String> {
         // 先取消更早 spawn 的后台那一路,否则它回来时会用旧内容覆盖这次读到的版本.
         self.cancel_schema_reload(id);
-        let result = self
+        let s = self
             .sessions
-            .get_mut(id)
-            .ok_or_else(|| t(lang, "toast.no_active_session").to_string())?
-            .reload_schema_from_disk(lang);
-        if result.is_ok() {
-            self.handle_schema_reload(id);
+            .get(id)
+            .ok_or_else(|| t(lang, "toast.no_active_session").to_string())?;
+        let path = match &s.source {
+            crate::io::SchemaSource::File(p) => p.clone(),
+            crate::io::SchemaSource::Builtin => {
+                return Err(t(lang, "toast.schema_builtin_no_reload").to_string());
+            }
+        };
+        let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let new_schema = crate::schema::parse_schema_for_reload(&raw, &path, lang)?;
+        let lint = Some(crate::cli::lint_file(&raw, &path, lang));
+        let parsed_mtime = crate::io::read_mtime(&path);
+        let diff = super::schema_reload::diff_schemas(&s.schema, &new_schema);
+        // 与自动重载同一策略:有未保存编辑且结构会删值/重置类型时才先审查.
+        // 手动点「重载」本身就表示要看新内容;干净 session 不必多一步确认.
+        if s.has_unsaved_changes() && diff.drops_values() {
+            let s = self.sessions.get_mut(id).expect("checked above");
+            // 记下已读版本,避免后台 5s 轮询在用户读 diff 时反复覆盖 pending.
+            s.schema_mtime = parsed_mtime;
+            self.pending_schema_reload.push(super::PendingSchemaReload {
+                id: id.to_string(),
+                schema: new_schema,
+                lint,
+                parsed_mtime,
+                diff,
+            });
+            return Ok(());
         }
-        result
+        // 立即应用必须把本条放到队首:队列里可能已有别的 session 的待确认项,
+        // `apply_pending_schema_reload` 只会取第一项.
+        self.pending_schema_reload.insert(
+            0,
+            super::PendingSchemaReload {
+                id: id.to_string(),
+                schema: new_schema,
+                lint,
+                parsed_mtime,
+                diff,
+            },
+        );
+        self.apply_pending_schema_reload(false);
+        Ok(())
+    }
+
+    /// 对当前 session 应用命名 profile.
+    pub fn apply_profile(&mut self, name: &str) {
+        let lang = self.lang;
+        let Some(id) = self.active_or_legacy_id() else {
+            notifications::show_toast_error(self, t(lang, "toast.no_active_session"));
+            return;
+        };
+        let result = self.sessions.get_mut(&id).map(|s| s.apply_profile(name));
+        match result {
+            Some(Ok(n)) => {
+                let msg = t_fmt(
+                    lang,
+                    "toast.profile_applied",
+                    &[("name", name), ("n", &n.to_string())],
+                );
+                notifications::show_toast(self, msg, ToastKind::Info);
+            }
+            Some(Err(e)) => {
+                let msg = t_fmt(lang, "toast.profile_failed", &[("err", &e)]);
+                notifications::show_toast_error(self, msg);
+            }
+            None => notifications::show_toast_error(self, t(lang, "toast.no_active_session")),
+        }
+    }
+
+    /// 对当前 session 应用命名 recipe.
+    pub fn apply_recipe(&mut self, name: &str) {
+        let lang = self.lang;
+        let Some(id) = self.active_or_legacy_id() else {
+            notifications::show_toast_error(self, t(lang, "toast.no_active_session"));
+            return;
+        };
+        let result = self.sessions.get_mut(&id).map(|s| s.apply_recipe(name));
+        match result {
+            Some(Ok(n)) => {
+                let msg = t_fmt(
+                    lang,
+                    "toast.recipe_applied",
+                    &[("name", name), ("n", &n.to_string())],
+                );
+                notifications::show_toast(self, msg, ToastKind::Info);
+            }
+            Some(Err(e)) => {
+                let msg = t_fmt(lang, "toast.recipe_failed", &[("err", &e)]);
+                notifications::show_toast_error(self, msg);
+            }
+            None => notifications::show_toast_error(self, t(lang, "toast.no_active_session")),
+        }
     }
 
     pub fn reload_active_schema(&mut self) {
@@ -354,11 +447,18 @@ impl ConfigApp {
             None => Err(t(lang, "toast.no_active_session").to_string()),
         };
         match r {
-            Ok(()) => notifications::show_toast(
-                self,
-                t(self.lang, "toast.schema_reloaded"),
-                ToastKind::Info,
-            ),
+            Ok(()) => {
+                let id = self.active_or_legacy_id();
+                let deferred = id
+                    .as_deref()
+                    .is_some_and(|id| self.pending_schema_reload.iter().any(|p| p.id == id));
+                let key = if deferred {
+                    "toast.schema_reload_pending"
+                } else {
+                    "toast.schema_reloaded"
+                };
+                notifications::show_toast(self, t(self.lang, key), ToastKind::Info)
+            }
             Err(e) => {
                 let msg = t_fmt(self.lang, "toast.schema_reload_failed", &[("err", &e)]);
                 notifications::show_toast_error(self, msg)
