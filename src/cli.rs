@@ -511,7 +511,8 @@ pub fn build_cli() -> clap::Command {
 /// 走 startup 路径,也必须在这里挡一次,而不是等自动保存把 schema 写没.
 fn validate_startup_paths(opts: &StartupOptions) -> Result<(), String> {
     let same = |a: &std::path::Path, b: &std::path::Path| {
-        crate::watcher::canonicalize_path(a) == crate::watcher::canonicalize_path(b)
+        crate::watcher::canonicalize_path(&crate::schema::expand_tilde(a))
+            == crate::watcher::canonicalize_path(&crate::schema::expand_tilde(b))
     };
     if let (Some(schema), Some(output)) = (opts.schema.as_deref(), opts.output.as_deref())
         && same(schema, output)
