@@ -474,6 +474,40 @@ impl ConfigApp {
             }
         }
     }
+    /// 启动读 output 失败后,从状态栏按钮手动重试一次.
+    pub fn retry_startup_output_read(&mut self) {
+        let lang = self.lang;
+        let Some(id) = self.active_or_legacy_id() else {
+            notifications::show_toast_error(self, t(lang, "toast.no_active_session"));
+            return;
+        };
+        if let Some(s) = self.sessions.get(&id) {
+            if s.has_unsaved_changes() {
+                notifications::show_toast_error(self, t(lang, "toast.output_retry_dirty"));
+                return;
+            }
+            if s.output_path.is_none() {
+                notifications::show_toast_error(self, t(lang, "toast.output_retry_no_output"));
+                return;
+            }
+        }
+        let result = match self.sessions.get_mut(&id) {
+            Some(s) => s.retry_startup_output_read(),
+            None => Err(t(lang, "toast.no_active_session").to_string()),
+        };
+        match result {
+            Ok(()) => notifications::show_toast(
+                self,
+                t(lang, "toast.output_reloaded"),
+                ToastKind::Success,
+            ),
+            Err(e) => {
+                let msg = t_fmt(lang, "toast.output_reload_failed", &[("err", &e)]);
+                notifications::show_toast_error(self, msg)
+            }
+        }
+    }
+
     /// 「重置全部为默认」的入口(Edit 菜单 / `Cmd+Shift+R`):只挂上确认框,不动数据.
     pub fn request_reset_all(&mut self) {
         self.pending_reset_all_confirm = true;

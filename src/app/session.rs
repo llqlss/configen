@@ -862,6 +862,32 @@ impl SchemaSession {
         true
     }
 
+    /// 启动读 output 失败后,用户手动再读一次.
+    ///
+    /// 只允许在**没有未保存编辑**时调用:成功会整体替换 state 并清空 undo,
+    /// 与 `apply_external_overrides` 的上限一致.有编辑时返回错误,让调用方提示
+    /// 用户先保存或放弃修改,避免静默丢输入.
+    pub fn retry_startup_output_read(&mut self) -> Result<(), String> {
+        if self.startup_read_error.is_none() {
+            return Ok(());
+        }
+        if self.has_unsaved_changes() {
+            return Err("unsaved changes; save or undo first".to_string());
+        }
+        let path = self
+            .output_path
+            .clone()
+            .ok_or_else(|| "no output path".to_string())?;
+        let overrides = crate::io::read_output(&path, &self.schema, self.schema.output_format())
+            .map_err(|e| e.to_string())?;
+        if !self.apply_external_overrides(&overrides) {
+            return Err("unsaved changes; save or undo first".to_string());
+        }
+        self.startup_read_error = None;
+        self.note_output_on_disk(&path);
+        Ok(())
+    }
+
     // 这里曾经有个 `open_output_dialog` —— 弹原生保存框让用户另选一个 output 路径.
     //
     // 它随 File → Open 菜单项一起移除,但 `output_path` **不是**构造后就不变:
@@ -1460,6 +1486,37 @@ mod tests {
             matches!(outcome, DoWriteOutcome::Wrote(_)),
             "显式保存失败:{outcome:?}"
         );
+        assert!(session.startup_read_error.is_none());
+    }
+
+    /// 修好 output 后,状态栏的「重新读取」应恢复值并清掉暂停标记.
+    #[test]
+    fn retry_startup_output_read_recovers_after_file_is_fixed() {
+        let dir = tempfile::tempdir().unwrap();
+        let schema_path = dir.path().join("schema.json");
+        let schema_text = serde_json::json!({
+            "configs": [{"key": "name", "label": "Name", "type": "string", "default": "default"}],
+            "output": {"path": "out.json", "format": "json", "save_mode": "auto"}
+        })
+        .to_string();
+        std::fs::write(&schema_path, &schema_text).unwrap();
+        let out = dir.path().join("out.json");
+        std::fs::write(&out, "{not valid json").unwrap();
+        let schema = crate::schema::parse_schema(&schema_text);
+        let state = AppState::from_schema(&schema);
+        let mut session = SchemaSession::new_with_state(
+            schema,
+            SchemaSource::File(schema_path),
+            Some(out.clone()),
+            state,
+        );
+        session.startup_read_error = Some("解析失败".into());
+
+        std::fs::write(&out, r#"{"name":"fixed"}"#).unwrap();
+        session
+            .retry_startup_output_read()
+            .expect("文件已修好,重试应成功");
+        assert_eq!(session.state.get("name"), Some(&serde_json::json!("fixed")));
         assert!(session.startup_read_error.is_none());
     }
 
