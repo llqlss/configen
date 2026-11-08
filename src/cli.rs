@@ -505,6 +505,27 @@ pub fn build_cli() -> clap::Command {
 ///
 /// 文件存在性检查不在这里(那要 IO),放在 `main` 里启动前做 —— 这样本函数
 /// 可以纯表驱动测试.
+/// `--output` 不能指向 schema / manifest 本身:那会把源文件覆盖成配置.
+///
+/// CLI 的其它写命令(`set`/`merge`/`init`)各自有同样的守卫;GUI 的 `--output`
+/// 走 startup 路径,也必须在这里挡一次,而不是等自动保存把 schema 写没.
+fn validate_startup_paths(opts: &StartupOptions) -> Result<(), String> {
+    let same = |a: &std::path::Path, b: &std::path::Path| {
+        crate::watcher::canonicalize_path(a) == crate::watcher::canonicalize_path(b)
+    };
+    if let (Some(schema), Some(output)) = (opts.schema.as_deref(), opts.output.as_deref())
+        && same(schema, output)
+    {
+        return Err("--output 不能与 schema 文件相同;那会把 schema 覆盖成配置".into());
+    }
+    if let (Some(manifest), Some(output)) = (opts.manifest.as_deref(), opts.output.as_deref())
+        && same(manifest, output)
+    {
+        return Err("--output 不能与 manifest 文件相同;那会把 manifest 覆盖成配置".into());
+    }
+    Ok(())
+}
+
 pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
     let argv = std::iter::once("configen".to_string()).chain(args.iter().cloned());
     let cli = match build_cli().try_get_matches_from(argv) {
@@ -561,29 +582,37 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
             no_actions: cli.no_actions,
             ..Default::default()
         }),
-        Some(Cmd::Edit(a)) => CliCommand::Run(StartupOptions {
-            schema: a.schema,
-            manifest: a.manifest,
-            output: a.output,
-            log: a.log,
-            form: false,
-            json: false,
-            quiet: quiet || a.quiet,
-            trust_actions: cli.trust_actions,
-            no_actions: cli.no_actions,
-        }),
-        Some(Cmd::Form(a)) => CliCommand::Run(StartupOptions {
+        Some(Cmd::Edit(a)) => {
+            let opts = StartupOptions {
+                schema: a.schema,
+                manifest: a.manifest,
+                output: a.output,
+                log: a.log,
+                form: false,
+                json: false,
+                quiet: quiet || a.quiet,
+                trust_actions: cli.trust_actions,
+                no_actions: cli.no_actions,
+            };
+            validate_startup_paths(&opts)?;
+            CliCommand::Run(opts)
+        }
+        Some(Cmd::Form(a)) => {
             // form 自带 schema,强制 legacy;manifest 不参与.
-            schema: Some(a.schema),
-            manifest: None,
-            output: a.output,
-            log: a.log,
-            form: true,
-            json: a.json,
-            quiet: quiet || a.quiet,
-            trust_actions: cli.trust_actions,
-            no_actions: cli.no_actions,
-        }),
+            let opts = StartupOptions {
+                schema: Some(a.schema),
+                manifest: None,
+                output: a.output,
+                log: a.log,
+                form: true,
+                json: a.json,
+                quiet: quiet || a.quiet,
+                trust_actions: cli.trust_actions,
+                no_actions: cli.no_actions,
+            };
+            validate_startup_paths(&opts)?;
+            CliCommand::Run(opts)
+        }
         Some(Cmd::Validate(a)) => CliCommand::Validate {
             paths: a.paths,
             json: a.json,
