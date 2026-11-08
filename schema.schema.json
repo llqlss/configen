@@ -15,6 +15,10 @@
         "$ref": "#/$defs/item"
       }
     },
+    "extends": {
+      "type": "string",
+      "description": "基础 schema 路径；相对路径按当前 schema 目录解析"
+    },
     "font": {
       "type": "object"
     },

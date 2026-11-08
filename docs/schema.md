@@ -22,6 +22,7 @@
 | `output` | object | 无 | 输出路径与保存策略,见 [`output`](#13-output) |
 | `configs` | array | `[]` | 配置项列表,按数组顺序渲染和输出 |
 | `groups` | array | `[]` | 分组容器,把若干配置项包成可折叠的卡片,见 [样式手册 §3](./style-guide.md#3-分组容器-groups) |
+| `extends` | string | 无 | 基础 schema 路径;子 schema 的字段/configs/groups/profiles 按 key 覆盖基础,相对路径按当前 schema 目录解析 |
 | `profiles` | table | `{}` | 命名预设值组:`[profiles.<name>.values]` 指定要覆盖的字段,`label` 为菜单显示名;通过 View → Profiles 应用 |
 | `post_save` | object | 禁用 | 保存成功后的命令列表(旧写法),见 [Action 参考的迁移对照](./actions.md#12-旧写法迁移) |
 | `actions` | table | 无 | 统一 Action 表,见 [Action 参考](./actions.md) |

@@ -1033,6 +1033,10 @@ pub struct ConfigSchema {
     /// 缺省空表；不参与 output 写盘，只在用户显式切换时应用。
     #[serde(default)]
     pub profiles: std::collections::BTreeMap<String, Profile>,
+    /// 可选的基础 schema 路径;子 schema 的字段 / configs / groups / profiles
+    /// 按 key 覆盖基础 schema.相对路径按当前 schema 文件目录解析.
+    #[serde(default)]
+    pub extends: Option<std::path::PathBuf>,
     #[serde(default)]
     pub configs: Vec<ConfigItem>,
     /// 可选:把若干 ConfigItem 包成可折叠/可样式化的分组.
@@ -1212,6 +1216,7 @@ pub fn default_schema() -> ConfigSchema {
             font: None,
             ui: None,
             profiles: Default::default(),
+            extends: None,
             configs: vec![
             ConfigItem::new(
                 "enable_logging",
@@ -3587,6 +3592,7 @@ mod resolved_view_tests {
             theme: None,
             ui: None,
             profiles: Default::default(),
+            extends: None,
             post_save: None,
             repaint_interval_ms: None,
             spacing_scale: None,
@@ -3620,6 +3626,7 @@ mod spacing_scale_tests {
             font: None,
             ui: None,
             profiles: Default::default(),
+            extends: None,
             post_save: None,
             repaint_interval_ms: None,
             spacing_scale: value.map(str::to_string),
@@ -3729,6 +3736,7 @@ mod motion_tests {
             font: None,
             ui: None,
             profiles: Default::default(),
+            extends: None,
             post_save: None,
             repaint_interval_ms: None,
             spacing_scale: None,

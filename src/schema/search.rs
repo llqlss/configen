@@ -214,6 +214,7 @@ mod tests {
             theme: None,
             ui: None,
             profiles: Default::default(),
+            extends: None,
             post_save: None,
             repaint_interval_ms: None,
             spacing_scale: None,
