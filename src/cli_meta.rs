@@ -5,8 +5,9 @@ use std::path::Path;
 /// 返回退出码.`write = Some(path)` 时落盘,否则写 stdout.
 pub fn run_meta_schema(write: Option<&Path>) -> i32 {
     let text = crate::schema::meta::meta_schema_json();
-    match write {
+    match write.map(crate::schema::expand_tilde) {
         Some(path) => {
+            let path = &path;
             if let Some(parent) = path.parent()
                 && !parent.as_os_str().is_empty()
                 && let Err(e) = std::fs::create_dir_all(parent)
