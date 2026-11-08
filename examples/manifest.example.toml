@@ -26,7 +26,7 @@
 # schemas[] 字段:
 #   * id                  — 稳定唯一 ID;schema 重命名 / 移动后仍能识别同一 entry
 #   * name                — UI 显示名
-#   * path                — schema 文件绝对 / ~ 展开路径;支持 .json / .toml
+#   * path                — schema 文件路径;绝对、~ 展开,或相对 manifest 所在目录;支持 .json / .toml
 #
 # ─────────────────── 工作区级覆盖(可选) ───────────────────
 #
