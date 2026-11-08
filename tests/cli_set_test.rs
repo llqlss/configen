@@ -55,6 +55,28 @@ fn set_writes_typed_values_and_nested_keys() {
 }
 
 #[test]
+fn set_refuses_to_overwrite_the_schema_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = schema(dir.path());
+    let before = std::fs::read_to_string(&s).unwrap();
+    let rc = run_set(
+        &s,
+        &["mode=b".to_string()],
+        &[],
+        Some(&s),
+        None,
+        false,
+        true,
+        false,
+        true,
+        false,
+        false,
+    );
+    assert_eq!(rc, 1);
+    assert_eq!(std::fs::read_to_string(&s).unwrap(), before);
+}
+
+#[test]
 fn set_rejects_unknown_key_and_wrong_type() {
     let dir = tempfile::tempdir().unwrap();
     let s = schema(dir.path());

@@ -40,6 +40,9 @@ fn resolve_output(
             }
         }
     };
+    if crate::watcher::canonicalize_path(&path) == crate::watcher::canonicalize_path(schema_path) {
+        return Err("输出路径不能与 schema 相同;那会把 schema 覆盖成配置".to_string());
+    }
     let format = match path
         .extension()
         .and_then(|e| e.to_str())
