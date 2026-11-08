@@ -221,9 +221,9 @@ enum Cmd {
     Doctor(DoctorArgs),
     /// 对比两份配置文件(只读)
     Diff(DiffArgs),
-    /// 列出 / 恢复 output 的历史备份
+    /// 按字段选择 mine / theirs 并写出合并结果
     Merge(MergeArgs),
-    /// 列出 / 恢复 output 的历史备份
+    /// 启动只读 MCP stdio server
     Mcp(McpArgs),
     /// 列出 / 恢复 output 的历史备份
     History(HistoryArgs),

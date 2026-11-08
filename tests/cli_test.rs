@@ -105,6 +105,15 @@ fn top_level_help_is_clean_and_accurate() {
             text.contains("打印帮助,或某个子命令的帮助"),
             "{flag}:\n{text}"
         );
+        // 不同子命令的摘要不能复制粘贴成同一句;merge/mcp 曾经都写成 history.
+        assert!(
+            text.contains("按字段选择 mine / theirs"),
+            "{flag} 的 merge 摘要不准确:\n{text}"
+        );
+        assert!(
+            text.contains("启动只读 MCP stdio server"),
+            "{flag} 的 mcp 摘要不准确:\n{text}"
+        );
         // 退出码是脚本唯一能依赖的契约,能返回非 0 的子命令都要写明.
         for cmd in ["validate", "form", "keys", "dump", "check"] {
             assert!(

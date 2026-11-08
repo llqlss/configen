@@ -35,7 +35,7 @@ cargo run -- examples/schema.example.toml
 cargo run -- validate examples/schema.example.toml
 
 # 打开 manifest（多 tab 工作区）
-cargo run -- --manifest examples/manifest.example.toml
+cargo run -- edit --manifest examples/manifest.example.toml
 ```
 
 > 示例里的 `output.path` 指向 `~/.config/configen/...`。这是有意为之：直接跑不会把
@@ -144,7 +144,7 @@ cargo run -- --manifest examples/manifest.example.toml
 
 - 四个 schema entry、工作区级 `theme` / `font` / `ui` / `log`。
 - TOML 版有逐字段注释；JSON 版用于对比“同一份配置的两种写法”。
-- 用 `--manifest` 打开；`schemas[].path` 相对 manifest 所在目录。
+- 用 `configen edit --manifest <文件>` 打开；`schemas[].path` 相对 manifest 所在目录。
 
 ---
 
