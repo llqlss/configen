@@ -26,6 +26,7 @@ const SCHEMA_DOC: &str = include_str!("../docs/schema.md");
 const MANIFEST_DOC: &str = include_str!("../docs/manifest.md");
 const ACTIONS_DOC: &str = include_str!("../docs/actions.md");
 const GALLERY: &str = include_str!("../examples/schema.style-gallery.toml");
+const EXAMPLES_README: &str = include_str!("../examples/README.md");
 
 /// 除 `CHANGELOG.md` 外,所有面向用户的文档.版本号同步由 `make check-version-sync`
 /// 另外管,这里只管"同一份事实是不是抄成了几个不同的数".
@@ -1123,6 +1124,26 @@ fn changelog_top_entry_matches_version_and_versions_descend() {
             pair[0],
             pair[1]
         );
+    }
+}
+
+/// 顶层没有 schema 位置参数:文档里的 `cargo run -- schema.json` 会把 schema 当成
+/// 子命令,启动直接报错.示例导读与用户文档里的 `cargo run --` 行都要守住这一点.
+#[test]
+fn cargo_run_examples_do_not_pass_schema_as_subcommand() {
+    let mut docs: Vec<(&str, &str)> = USER_DOCS.to_vec();
+    docs.push(("examples/README.md", EXAMPLES_README));
+    for (name, text) in docs {
+        for line in text.lines() {
+            let Some(rest) = line.trim().strip_prefix("cargo run -- ") else {
+                continue;
+            };
+            let first = rest.split_whitespace().next().unwrap_or("");
+            assert!(
+                !first.ends_with(".json") && !first.ends_with(".toml"),
+                "{name}: 顶层没有 schema 位置参数,请用 `edit` 子命令:{line}"
+            );
+        }
     }
 }
 
