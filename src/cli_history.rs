@@ -31,6 +31,15 @@ pub fn run_history(schema_path: &Path, json: bool, restore: Option<&Path>) -> i3
     };
 
     if let Some(backup) = backup_path.as_deref() {
+        if crate::watcher::canonicalize_path(&output)
+            == crate::watcher::canonicalize_path(schema_path)
+        {
+            eprintln!(
+                "history: 拒绝恢复: output 与 schema 是同一个文件 ({})",
+                output.display()
+            );
+            return 2;
+        }
         if !backup.is_file() {
             eprintln!("history: 备份不存在: {}", backup.display());
             return 2;

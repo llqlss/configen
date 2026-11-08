@@ -19,6 +19,7 @@
 
 ### Fixed
 
+- **`history --restore` 拒绝把备份恢复到 schema 自身** —— 若历史 schema 的 `output.path` 指回 schema，恢复会直接覆盖 schema；现在命令返回 2 并保持原文件。
 - **`doctor` 提示 output 与 schema 是同一个文件** —— 此前只检查目录可写性，历史 schema 若把 `output.path` 指回 schema 自身，doctor 不会指出保存会覆盖 schema。
 - **history 备份失败时取消写盘** —— 此前 `backup_output` 的错误被 `.ok()` 吞掉，history 已开启但备份目录不可用时仍会覆盖当前 output；现在保存失败并保留原文件，错误类型为 `OutputWriteError::HistoryBackup`。
 - **`configen test --list --json` 现在输出 JSON 数组** —— 此前 `--json` 只影响失败汇总,`--list` 仍逐行打印纯文本,脚本无法稳定解析。现在与其它 `--json` 输出保持机器格式一致。
