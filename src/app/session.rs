@@ -81,6 +81,32 @@ fn build_section_index(
     (configs, groups)
 }
 
+/// 把 schema 的 `output.path` 解析成绝对路径.
+///
+/// 相对路径按 **schema 所在目录** 解析,而不是进程 cwd:manifest 里几份 schema
+/// 可以放在不同目录,同一份 schema 从任何 cwd 启动都应写同一个 output.
+/// 内置 schema 没有源目录,保持 cwd 语义.
+fn resolve_output_path(
+    schema: &crate::schema::ConfigSchema,
+    source: &crate::io::SchemaSource,
+) -> Option<std::path::PathBuf> {
+    let out = schema.output.as_ref()?;
+    let path = crate::schema::expand_tilde(&out.path);
+    let path = if path.is_absolute() {
+        path
+    } else {
+        match source {
+            crate::io::SchemaSource::File(p) => p
+                .parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .unwrap_or_else(|| std::path::Path::new("."))
+                .join(path),
+            crate::io::SchemaSource::Builtin => path,
+        }
+    };
+    Some(crate::watcher::canonicalize_path(&path))
+}
+
 impl SchemaSession {
     /// 同时清空 `state.dirty` / `Session.dirty` / `manual_pending` 三个标志。
     /// 在 do_write 成功、external reseed、accept_external_output_for
@@ -212,10 +238,7 @@ impl SchemaSession {
         //   启动时 output.path 一般已存在 → canonicalize 成功;若文件尚不存在
         //   (用户第一次启动,还没写过 output),canonicalize 退回原 path,
         //   等 do_write 成功后会在 poll_write_results 里再 canonicalize 一次.
-        let output_path = schema
-            .output
-            .as_ref()
-            .map(|o| crate::watcher::canonicalize_path(&o.path));
+        let output_path = resolve_output_path(&schema, &source);
         // state 计算:在磁盘存在 output 时优先用其 values,否则走 schema default.
         let state = startup_state(&schema, &source);
         let mut session = Self::new_with_state(schema, source, output_path, state);
@@ -654,11 +677,7 @@ impl SchemaSession {
     /// 文件此时可能还不存在,`canonicalize_path` 会解析父目录兜住;写盘成功后还会再
     /// canonicalize 一次.
     pub fn sync_output_path_from_schema(&mut self) {
-        let new_path = self
-            .schema
-            .output
-            .as_ref()
-            .map(|o| crate::watcher::canonicalize_path(&o.path));
+        let new_path = resolve_output_path(&self.schema, &self.source);
         // 只在路径真的换了时刷新 mtime.旧文件的时间戳对新文件没有意义 ——
         // 留着它,5s 兜底轮询会把"换了个文件"误报成"output 被外部修改".
         // 路径没变时不能刷新:那会把重载期间真正的外部改动吞掉.

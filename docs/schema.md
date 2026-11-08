@@ -168,7 +168,7 @@ session、同一时刻只有一条;若各 schema 各自声明语言,切换 tab �
 
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `path` | string | 必填 | 绝对路径/相对工作目录的路径或 `~/...` |
+| `path` | string | 必填 | 绝对路径/相对 schema 所在目录的路径或 `~/...` |
 | `create_parents` | boolean | `true` | 写入前创建缺失的父目录 |
 | `save_mode` | string | `auto` | `auto` 实时保存;`manual` 由 Apply 触发;`on_blur` 文本输入框失焦时保存 |
 | `auto_save_interval_ms` | integer | `150` | auto 模式的最小写盘间隔,范围 `1..=60000` |
