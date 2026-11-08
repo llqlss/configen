@@ -164,6 +164,16 @@ fn check_output(schema: &crate::schema::ConfigSchema, schema_path: Option<&Path>
             }
         };
         info.history_writable = Some(writable);
+        #[cfg(unix)]
+        if hd.is_dir() {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(meta) = std::fs::metadata(&hd) {
+                let mode = meta.permissions().mode() & 0o777;
+                if mode & 0o077 != 0 {
+                    info.history_note = Some(format!("目录权限过宽 (0o{mode:03o});建议 chmod 700"));
+                }
+            }
+        }
         info.history_dir = Some(hd);
     }
     info
@@ -655,4 +665,23 @@ mod tests {
         check_command(&cmd, None, &mut missing);
         assert!(missing.is_empty());
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_warns_about_permissive_history_dir() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let history = dir.path().join(".configen-history");
+    std::fs::create_dir(&history).unwrap();
+    std::fs::set_permissions(&history, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let schema: crate::schema::ConfigSchema = serde_json::from_value(serde_json::json!({
+        "configs": [],
+        "output": {"path": "out.json", "format": "json", "history": true}
+    }))
+    .unwrap();
+    let info = check_output(&schema, Some(&dir.path().join("schema.json")));
+    let note = info.history_note.unwrap_or_default();
+    assert!(note.contains("700"), "unexpected note: {note}");
 }
