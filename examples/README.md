@@ -89,7 +89,7 @@ examples/
 - `.json` 与 `.toml` 主参考必须结构等价（`example_schema_toml_and_json_parse_equivalent`），
   但 `output.format/path` 故意不同：TOML 版演示 `toml_edit` 的 read-modify-write。
 - 画廊文件必须零告警解析；删字段前先看 `tests/schema_test.rs` 的 `gallery_*` 测试。
-- `schema.example.json` 的 `window` 9 字段、`ui` 开关、`output.reload_policy` 被
+- `schema.example.json` 的 `window` 字段（本例用 7 个；`x`/`y` 与 `position` 二选一）、`ui` 开关、`output.reload_policy` 被
   `tests/ui_test.rs` 与 `src/schema/mod.rs` 的测试锁定，不能随手删。
 
 ---
@@ -119,13 +119,28 @@ examples/
 字段的 `key` 可以用点号表示嵌套输出：`server.host` → `{"server":{"host":"..."}}`。
 `groups[].key` 只决定 UI 分组，不会自动给组内字段加前缀；组内字段的 key 要写完整路径。
 
+### 最小可用 schema（10 行，先跑起来再扩展）
+
+```json
+{
+  "title": "我的配置",
+  "output": { "path": "~/.config/demo/config.json" },
+  "configs": [
+    { "key": "name", "label": "名称", "type": "string", "default": "" }
+  ]
+}
+```
+
+把它存成 `schema.json`，`cargo run -- validate schema.json` 通过后再逐步加字段；
+不要一开始就复制整份 kitchen-sink。
+
 ---
 
 ## 4. 每个文件到底讲什么
 
 ### `schema.example.json` — 主参考（无注释版）
 
-- 覆盖 12 种字段类型、UI 属性、`window` 9 字段、`ui` 开关、`post_save` 四种执行模式。
+- 覆盖 12 种字段类型、UI 属性、`window` 常用字段（`position` 与 `x`/`y` 二选一）、`ui` 开关、`post_save` 四种执行模式。
 - 没有注释是 JSON 的语法限制；字段含义看同结构的 `.toml` 版。
 - 适合直接复制；不适合从头逐行读。
 
@@ -182,7 +197,22 @@ examples/
 
 ---
 
-## 6. 改动前先跑这些
+## 6. 五个最常见坑
+
+| 现象 | 原因 | 处理 |
+| --- | --- | --- |
+| TOML 顶层字段“跑进”了 `[output]` | 顶层标量写在了表头之后 | 所有 `title` / `theme` / `repaint_interval_ms` 必须写在第一个 `[table]` 前 |
+| `validate` 通过，但 GUI 里找不到字段 | `show_when` / `hidden` / 所在组折叠 | 先展开分组；再看同组控制字段的当前值 |
+| output 写到了意料之外的目录 | 相对路径按 **schema 所在目录** 解析，不是 cwd | 用绝对路径，或确认 schema 与目标目录的相对关系 |
+| 改了 schema，窗口没反应 | 只有文件源才热重载；内置/显式快照不会 | 用 `configen edit schema.json` 打开，并确认 5 秒内触发 |
+| action 按钮点了没执行 | 隐式来源默认拒绝 load/save；click 也受 `--no-actions` 限制 | 用 `--trust-actions` 或显式 `--schema`；先 `doctor` 看 action 计数 |
+
+> JSON 本身不支持注释；要写“为什么”就用 `.toml` 版，或把说明放进字段的
+> `description` / `tooltip`，它们会直接显示在 UI 里。
+
+---
+
+## 7. 改动前先跑这些
 
 ```bash
 # 零告警解析所有示例（最常跑）

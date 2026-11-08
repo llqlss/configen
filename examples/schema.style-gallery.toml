@@ -73,7 +73,7 @@ path = "~/.config/configen/style-gallery.json"
 create_parents = true
 
 [font]
-# 7 个字段全部演示,涵盖 workspace 级字体覆盖的所有维度:
+# 7 个字段全部说明;其中 default_color 故意不写,演示“跟随主题”而不是写死颜色:
 #   * family        — 字体回退链(逗号分隔).某些平台没有 PingFang SC 时回退到 Helvetica Neue.
 #   * style         — normal / italic / oblique(底层走 egui TextStyle).
 #   * weight        — 100..=900,直接映射到 OpenType 字重表.700 = Bold,300 = Light.
@@ -93,7 +93,7 @@ face = "Bold Italic"
 path = "/System/Library/Fonts/Supplemental/Verdana.ttf"
 
 # =============================================================================
-# 第 1 组:7 种 preset 横向对比
+# 第 1 组:9 种 preset 横向对比
 # =============================================================================
 #
 # 字段类型统一用 boolean — 这是"演示",不是"实际用法".

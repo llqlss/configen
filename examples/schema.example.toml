@@ -382,6 +382,7 @@ tooltip = "复制后请妥善保管"
 placeholder = "sk-xxxxxxxxxxxxxxxx"             # 空值时的占位文字
 secret = true                                  # 掩码显示 + 右侧「显示 / 隐藏」切换
 pattern = "^sk-[A-Za-z0-9_-]+$"                # 期望格式(仅提示,不强制)
+description = "secret = true → 掩码显示,右侧「显示 / 隐藏」只是本屏预览,落盘仍是明文."
 
 # ---- 2.8 custom_template :multiline_rows + underlined preset ------------------
 # 演示:string 字段的多行文本框 + underlined preset(无背景,仅底边线).
@@ -849,7 +850,7 @@ key = "enable_experimental"
 label = "启用实验性功能"
 type = "boolean"
 default = false
-description = "开启后显示上方的 实验性功能区 整组."
+description = "开启后显示下方的 实验性功能区 整组."
 
 # ---- 3.5 experimental :空 group + 占位提示 ----------------------------------
 # 演示:empty_message 在 items = [] 时展示占位提示;
