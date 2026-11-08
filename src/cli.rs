@@ -168,6 +168,9 @@ pub enum CliCommand {
     override_usage = "configen [OPTIONS] [COMMAND]\n       configen [OPTIONS]          无 COMMAND 时打开编辑器(等同 edit)",
     after_help = "环境变量:\n  CONFIGEN_SCHEMA / CONFIGEN_MANIFEST  指定 schema / manifest 路径(查找顺序第 1 级)\n  CONFIGEN_QUIET=1                     抑制启动期日志(等价 -q)\n\nschema / manifest 按 4 级查找:\n  $CONFIGEN_* → 当前目录 → 可执行文件同目录 → ~/configen/\n\n显式 schema 参数 / --output 强制 legacy 单 schema 模式(忽略 manifest).\n\n退出码:\n  validate: 0 全部通过 / 1 有错误(或 --strict 下有警告) / 2 有文件读不到\n  form:     0 成功 / 1 取消 / 2 启动或参数错误 / 3 已输出但 save action 失败\n  keys:     0 成功 / 2 读不到或 schema 非法\n  dump:     0 成功 / 1 渲染失败 / 2 读不到或 schema 非法\n  check:    0 没有不会生效的键 / 1 有 / 2 读不到 schema 或配置文件
   diff:     0 无差异 / 1 有差异(仅 --exit-code) / 2 读不到或解析失败
+  merge:    0 成功 / 2 读不到、参数错误或写出失败
+  history:  0 成功 / 2 读不到、没有 output 或恢复失败
+  mcp:      0 正常退出 / 2 schema 读不到
   doctor:   0 检查完成 / 2 读不到 schema
   test:     0 全过 / 1 有失败 / 2 文件或解析错误
   init:     0 成功 / 1 输入错误或拒绝覆盖
