@@ -113,6 +113,7 @@ pub enum CliCommand {
         output: Option<PathBuf>,
         force: bool,
         json: bool,
+        defaults: String,
     },
     /// 输出 schema 文件的 meta-schema(JSON Schema 2020-12).
     MetaSchema {
@@ -389,6 +390,9 @@ struct InitArgs {
     /// 以 JSON 输出结果摘要
     #[arg(long)]
     json: bool,
+    /// default 取值:type(类型零值,安全)/ current(现有配置值,可能含 secret)
+    #[arg(long, default_value = "type", value_parser = ["type", "current"])]
+    defaults: String,
 }
 
 #[derive(Args, Debug)]
@@ -626,6 +630,7 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
             output: a.output,
             force: a.force,
             json: a.json,
+            defaults: a.defaults,
         },
         Some(Cmd::MetaSchema(a)) => CliCommand::MetaSchema { write: a.write },
         Some(Cmd::Doctor(a)) => CliCommand::Doctor {

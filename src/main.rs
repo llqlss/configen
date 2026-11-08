@@ -92,11 +92,13 @@ fn main() -> eframe::Result<()> {
             output,
             force,
             json,
+            defaults,
         }) => std::process::exit(configen::cli_init::run_init(
             &config,
             output.as_deref(),
             force,
             json,
+            &defaults,
         )),
         Ok(CliCommand::MetaSchema { write }) => {
             std::process::exit(configen::cli_meta::run_meta_schema(write.as_deref()))

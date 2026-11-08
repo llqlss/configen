@@ -134,7 +134,7 @@ configen dump <schema>        # 输出合并后的完整配置(默认值 + outpu
 configen set <schema> k=v...  # 无头写入一个字段(--set-json / --dry-run / --check)
 configen check <schema> [--strict]  # 检查配置文件里哪些键 / 值不会生效
 configen test <schema> --cases configen.cases.toml  # 跑 schema 案例
-configen init <config>        # 从现有配置反推 schema(--output / --force)
+configen init <config>        # 从现有配置反推 schema(--output / --force / --defaults type|current)
 configen meta-schema          # 输出 schema 的 JSON Schema 2020-12(--write <path>)
 configen history <schema>    # 列出 output 的历史备份;--restore <path> 原子恢复
 configen merge <schema> <left> <right>  # 按字段选择 mine/theirs 生成合并 JSON
@@ -148,7 +148,7 @@ configen version              # 打印版本号
 |---|---|
 | `edit [schema]` | 打开 GUI 编辑器;不传 schema 时按 4 级顺序查找 |
 | `test <schema>` | 读取 `version = 1` 的案例 TOML,断言 `show_when` 可见性、输出子集、min/max/pattern;不写盘、不执行 action |
-| `init <config>` | 从现有 JSON/TOML 配置反推 schema;对象递归拍平,字符串数组 → `string_list`,对象数组/null 跳过 |
+| `init <config>` | 从现有 JSON/TOML 配置反推 schema;对象递归拍平,字符串数组 → `string_list`,对象数组/null 跳过.默认 `default` 取类型零值(`--defaults current` 才复制现有值,避免把 secret 抄进 schema) |
 | `meta-schema` | 输出 schema 文件的 JSON Schema 2020-12 元规范;`--write <path>` 落盘 |
 | `history` | 列出 output 的历史备份;`--restore <backup>` 原子恢复 |
 | `merge` | 按字段选择 mine/theirs,输出合并后的 JSON;`--output` 落盘 |

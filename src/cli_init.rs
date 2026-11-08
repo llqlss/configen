@@ -8,7 +8,13 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub fn run_init(config_path: &Path, output: Option<&Path>, force: bool, json_out: bool) -> i32 {
+pub fn run_init(
+    config_path: &Path,
+    output: Option<&Path>,
+    force: bool,
+    json_out: bool,
+    defaults: &str,
+) -> i32 {
     let raw = match std::fs::read_to_string(config_path) {
         Ok(s) => s,
         Err(e) => return err(&format!("读取 {} 失败:{e}", config_path.display())),
@@ -38,9 +44,16 @@ pub fn run_init(config_path: &Path, output: Option<&Path>, force: bool, json_out
     let mut configs = Vec::new();
     let mut grouped = BTreeMap::<String, Vec<Value>>::new();
     for (key, val) in &flat {
-        let Some((ty, default)) = infer(val) else {
+        let Some(ty) = infer_type(val) else {
             skipped.push(key.clone());
             continue;
+        };
+        // 默认取类型零值,避免把现有配置里的 secret/环境值抄进 schema(会被提交、
+        // 复制、分享).显式 `--defaults current` 才复制当前值.
+        let default = if defaults == "current" {
+            val.clone()
+        } else {
+            type_default(ty)
         };
         let label = key.rsplit('.').next().unwrap_or(key).to_string();
         let mut item = json!({
@@ -166,16 +179,24 @@ fn flatten(
     }
 }
 
-fn infer(value: &Value) -> Option<(&'static str, Value)> {
+fn infer_type(value: &Value) -> Option<&'static str> {
     match value {
-        Value::Bool(_) => Some(("boolean", value.clone())),
-        Value::Number(n) if n.is_i64() || n.is_u64() => Some(("integer", value.clone())),
-        Value::Number(_) => Some(("number", value.clone())),
-        Value::String(_) => Some(("string", value.clone())),
-        Value::Array(items) if items.iter().all(|x| x.is_string()) => {
-            Some(("string_list", value.clone()))
-        }
+        Value::Bool(_) => Some("boolean"),
+        Value::Number(n) if n.is_i64() || n.is_u64() => Some("integer"),
+        Value::Number(_) => Some("number"),
+        Value::String(_) => Some("string"),
+        Value::Array(items) if items.iter().all(|x| x.is_string()) => Some("string_list"),
         _ => None,
+    }
+}
+
+fn type_default(ty: &str) -> Value {
+    match ty {
+        "boolean" => json!(false),
+        "integer" => json!(0),
+        "number" => json!(0.0),
+        "string_list" => json!([]),
+        _ => json!(""),
     }
 }
 
@@ -202,7 +223,7 @@ mod tests {
         )
         .unwrap();
         let schema = dir.path().join("schema.json");
-        assert_eq!(run_init(&cfg, Some(&schema), false, false), 0);
+        assert_eq!(run_init(&cfg, Some(&schema), false, false, "type"), 0);
         let v = read_json(&schema);
         assert_eq!(v["output"]["path"], "config.json");
         let groups = v["groups"].as_array().unwrap();
@@ -228,9 +249,38 @@ mod tests {
         let cfg = dir.path().join("config.json");
         std::fs::write(&cfg, r#"{"a":1,"rows":[{"x":1}]}"#).unwrap();
         let schema = dir.path().join("schema.json");
-        assert_eq!(run_init(&cfg, Some(&schema), false, false), 0);
+        assert_eq!(run_init(&cfg, Some(&schema), false, false, "type"), 0);
         let v = read_json(&schema);
         assert_eq!(v["configs"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn init_defaults_to_type_zero_values_not_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("config.json");
+        std::fs::write(
+            &cfg,
+            r#"{"api_key":"hunter2","port":9090,"enabled":true,"tags":["a"]}"#,
+        )
+        .unwrap();
+        let typed = dir.path().join("typed.json");
+        assert_eq!(run_init(&cfg, Some(&typed), false, false, "type"), 0);
+        let v = read_json(&typed);
+        let defaults: serde_json::Map<String, Value> = v["configs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| (i["key"].as_str().unwrap().to_string(), i["default"].clone()))
+            .collect();
+        assert_eq!(defaults["api_key"], json!(""));
+        assert_eq!(defaults["port"], json!(0));
+        assert_eq!(defaults["enabled"], json!(false));
+        assert_eq!(defaults["tags"], json!([]));
+
+        let current = dir.path().join("current.json");
+        assert_eq!(run_init(&cfg, Some(&current), false, false, "current"), 0);
+        let v = read_json(&current);
+        assert_eq!(v["configs"][0]["default"], json!("hunter2"));
     }
 
     #[test]
@@ -240,9 +290,9 @@ mod tests {
         std::fs::write(&cfg, r#"{"a":1}"#).unwrap();
         let schema = dir.path().join("schema.json");
         std::fs::write(&schema, "x").unwrap();
-        assert_eq!(run_init(&cfg, Some(&schema), false, false), 1);
+        assert_eq!(run_init(&cfg, Some(&schema), false, false, "type"), 1);
         assert_eq!(std::fs::read_to_string(&schema).unwrap(), "x");
-        assert_eq!(run_init(&cfg, Some(&schema), true, false), 0);
+        assert_eq!(run_init(&cfg, Some(&schema), true, false, "type"), 0);
     }
 }
 
@@ -256,7 +306,7 @@ mod nested_only_tests {
         let cfg = dir.path().join("config.json");
         std::fs::write(&cfg, r#"{"server":{"port":9090,"host":"x"}}"#).unwrap();
         let schema = dir.path().join("schema.json");
-        assert_eq!(run_init(&cfg, Some(&schema), false, false), 0);
+        assert_eq!(run_init(&cfg, Some(&schema), false, false, "type"), 0);
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&schema).unwrap()).unwrap();
         assert!(v["configs"].as_array().unwrap().is_empty());
         assert_eq!(v["groups"].as_array().unwrap().len(), 1);
@@ -272,7 +322,7 @@ mod nested_only_tests {
         let cfg = cfg_dir.join("app.json");
         std::fs::write(&cfg, r#"{"port":8080}"#).unwrap();
         let schema = schema_dir.join("app.schema.json");
-        assert_eq!(run_init(&cfg, Some(&schema), false, false), 0);
+        assert_eq!(run_init(&cfg, Some(&schema), false, false, "type"), 0);
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&schema).unwrap()).unwrap();
         let declared = std::path::Path::new(v["output"]["path"].as_str().unwrap());
         let resolved = if declared.is_absolute() {
