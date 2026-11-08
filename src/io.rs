@@ -2562,9 +2562,24 @@ pub fn write_bytes_atomic(path: &Path, body: &[u8]) -> std::io::Result<()> {
     write_atomic_with_tmp(path, body, &tmp, None)
 }
 
-/// 用备份原子恢复 output(恢复前不再备份,避免把恢复动作也记一笔).
+/// 用备份原子恢复 output.
+///
+/// 恢复本身也是破坏性操作:先把当前文件记一笔历史,用户选错备份还能再退回来.
+/// 旧实现刻意不记,结果"恢复"把最后一份未备份的磁盘内容直接覆盖掉.
 pub fn restore_output_from_backup(output: &Path, backup: &Path) -> std::io::Result<()> {
+    restore_output_from_backup_with_limit(output, backup, 20)
+}
+
+/// 与 [`restore_output_from_backup`] 相同,但按调用方给的份数裁剪恢复前备份.
+pub fn restore_output_from_backup_with_limit(
+    output: &Path,
+    backup: &Path,
+    history_limit: usize,
+) -> std::io::Result<()> {
     let body = std::fs::read(backup)?;
+    if output.is_file() {
+        let _ = backup_output(output, history_limit);
+    }
     let tmp = unique_tmp_path(output);
     write_atomic_with_tmp(output, &body, &tmp, None)
 }

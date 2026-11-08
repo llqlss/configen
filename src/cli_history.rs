@@ -33,7 +33,12 @@ pub fn run_history(schema_path: &Path, json: bool, restore: Option<&Path>) -> i3
             eprintln!("history: 备份不存在: {}", backup.display());
             return 2;
         }
-        return match crate::io::restore_output_from_backup(&output, backup) {
+        let limit = schema
+            .output
+            .as_ref()
+            .map(|o| o.history_limit)
+            .unwrap_or(20);
+        return match crate::io::restore_output_from_backup_with_limit(&output, backup, limit) {
             Ok(()) => {
                 println!("restored {} from {}", output.display(), backup.display());
                 0

@@ -68,6 +68,31 @@ fn writes_backup_old_output_and_restore_reads_it_back() {
 }
 
 #[test]
+fn restoring_keeps_a_backup_of_the_overwritten_output() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("settings.json");
+    let schema = schema_with_history(&path);
+    let mut state = AppState::from_schema(&schema);
+    write_output(&path, &schema, &state, true, OutputFormat::Json).expect("first write");
+    let first = std::fs::read_to_string(&path).expect("first content");
+    state.set("value", json!(2));
+    write_output(&path, &schema, &state, true, OutputFormat::Json).expect("second write");
+    let second = std::fs::read_to_string(&path).expect("second content");
+    let backup = list_history(&path)[0].backup.clone();
+
+    restore_output_from_backup(&path, &backup).expect("restore");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), first);
+    let texts: Vec<String> = list_history(&path)
+        .into_iter()
+        .map(|e| std::fs::read_to_string(e.backup).unwrap())
+        .collect();
+    assert!(
+        texts.iter().any(|t| t == &second),
+        "restore must back up the output it overwrites: {texts:?}"
+    );
+}
+
+#[test]
 fn history_is_opt_in_and_limit_prunes_old_backups() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("settings.json");
