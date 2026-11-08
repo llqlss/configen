@@ -1,4 +1,7 @@
-use configen::io::{list_history, restore_output_from_backup, write_output};
+use configen::io::{
+    OutputWriteError, list_history, output_fingerprint, restore_output_from_backup, write_output,
+    write_output_checked,
+};
 use configen::schema::{
     ConfigItem, ConfigSchema, ConfigType, OutputConfig, OutputFormat, ReloadPolicy, SaveMode,
 };
@@ -274,4 +277,28 @@ fn backup_files_are_private() {
         .mode()
         & 0o777;
     assert_eq!(mode, 0o600, "备份可能含 secret,应为 0600");
+}
+
+#[test]
+fn conflict_does_not_create_history_backup() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("settings.json");
+    let schema = schema_with_history(&path);
+    let state = AppState::from_schema(&schema);
+    write_output(&path, &schema, &state, true, OutputFormat::Json).expect("initial write");
+    let fingerprint = output_fingerprint(&path).expect("fingerprint");
+
+    // 模拟外部程序在保存前改了文件.
+    std::fs::write(&path, "{\"external\":true}\n").expect("external write");
+    let err = write_output_checked(
+        &path,
+        &schema,
+        &state,
+        true,
+        OutputFormat::Json,
+        Some(&fingerprint),
+    )
+    .expect_err("stale fingerprint must be rejected");
+    assert!(matches!(err, OutputWriteError::Conflict { .. }));
+    assert!(list_history(&path).is_empty(), "冲突写入不应留下备份");
 }
