@@ -201,8 +201,9 @@ fn command_exists(cmd: &str, cwd: Option<&Path>) -> bool {
         // 占位符要运行时才知道;doctor 不执行也不猜.
         return true;
     }
-    let expanded = crate::schema::expand_tilde(Path::new(cmd));
-    let path = expanded.as_path();
+    // 非 shell 模式按文档不解析 `~`;这里也不展开,否则 doctor 会放行一个
+    // 真正 spawn 时必然找不到的可执行文件.相对路径仍按 action cwd 解析.
+    let path = Path::new(cmd);
     if path.components().count() > 1 {
         // 相对可执行文件按 action 的 cwd 解析;cwd 本身可能带占位符,
         // 那种情况无法静态判断,按“可能可执行”处理,避免误报.
@@ -684,4 +685,14 @@ fn doctor_warns_about_permissive_history_dir() {
     let info = check_output(&schema, Some(&dir.path().join("schema.json")));
     let note = info.history_note.unwrap_or_default();
     assert!(note.contains("700"), "unexpected note: {note}");
+}
+
+#[cfg(test)]
+mod tilde_command_tests {
+    use super::command_exists;
+
+    #[test]
+    fn non_shell_tilde_command_is_reported_missing() {
+        assert!(!command_exists("~/configen-does-not-exist-9f3a", None));
+    }
 }
