@@ -377,3 +377,40 @@ fn restore_aborts_when_current_output_cannot_be_backed_up() {
         "failed restore must leave the current output untouched"
     );
 }
+
+/// history 已开启但备份目录无法创建时,不能继续覆盖当前 output.
+///
+/// 备份失败被 `.ok()` 吞掉的话,用户以为 history 在工作,实际最后一次旧版本
+/// 已经永久丢失;这里要求保存直接失败,且原文件保持原样.
+#[test]
+fn write_aborts_when_history_backup_fails() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("settings.json");
+    let mut schema = schema_with_history(&path);
+    if let Some(output) = schema.output.as_mut() {
+        output.history = false;
+    }
+    let state = AppState::from_schema(&schema);
+    write_output(&path, &schema, &state, true, OutputFormat::Json).expect("initial write");
+    let before = std::fs::read_to_string(&path).expect("before content");
+
+    // 用同名文件占住 `.configen-history`,让 create_dir_all 失败.
+    std::fs::write(dir.path().join(".configen-history"), b"not a dir").unwrap();
+    if let Some(output) = schema.output.as_mut() {
+        output.history = true;
+    }
+    let mut changed = state.clone();
+    changed.set("value", json!(2));
+
+    let err = write_output(&path, &schema, &changed, true, OutputFormat::Json)
+        .expect_err("备份失败时应取消写盘");
+    assert!(
+        matches!(err, OutputWriteError::HistoryBackup { .. }),
+        "错误类型应为 HistoryBackup,实际 {err:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("after content"),
+        before,
+        "写盘被取消,原文件不能被改动"
+    );
+}

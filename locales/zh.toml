@@ -499,6 +499,7 @@
 "io.output.io_failed" = "output ({path}) IO: {err}"
 "io.output.parse_failed" = "output ({path}) 解析失败: {detail}"
 "io.output.changed_on_disk" = "output ({path}) 在保存前被外部修改,已取消本次写入;请先处理冲突"
+"io.output.history_backup_failed" = "写入前备份 {path} 失败: {err};已取消保存(history 已开启)"
 "io.output.toml_unsupported" = "TOML 拒绝字段 {key}: {reason}"
 
 # ── TOML 表达不了的那个值 ──

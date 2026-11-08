@@ -508,6 +508,7 @@
 "io.output.io_failed" = "output ({path}) IO: {err}"
 "io.output.parse_failed" = "output ({path}) could not be parsed: {detail}"
 "io.output.changed_on_disk" = "output ({path}) changed on disk before saving; this write was cancelled — resolve the conflict first"
+"io.output.history_backup_failed" = "could not back up {path} before writing: {err}; save cancelled (history is enabled)"
 "io.output.toml_unsupported" = "TOML rejected the field {key}: {reason}"
 
 # ── values TOML cannot express ──

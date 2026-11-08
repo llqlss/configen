@@ -32,7 +32,12 @@ pub(super) fn write_output_toml(
     if let Some(cfg) = schema.output.as_ref()
         && cfg.history
     {
-        let _ = crate::io::backup_output(path, cfg.history_limit);
+        crate::io::backup_output_checked(path, cfg.history_limit).map_err(|source| {
+            OutputWriteError::HistoryBackup {
+                path: path.to_path_buf(),
+                source,
+            }
+        })?;
     }
     write_atomic(path, body.as_bytes(), expected)
 }

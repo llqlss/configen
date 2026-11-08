@@ -151,7 +151,12 @@ fn write_output_json(
     if let Some(cfg) = schema.output.as_ref()
         && cfg.history
     {
-        let _ = crate::io::backup_output(path, cfg.history_limit);
+        crate::io::backup_output_checked(path, cfg.history_limit).map_err(|source| {
+            OutputWriteError::HistoryBackup {
+                path: path.to_path_buf(),
+                source,
+            }
+        })?;
     }
     write_atomic(path, body.as_bytes(), expected)
 }
@@ -198,6 +203,11 @@ pub enum OutputWriteError {
     /// 写前检查发现磁盘指纹与预期不符:外部程序改过这个文件.
     Conflict {
         path: PathBuf,
+    },
+    /// history 已开启,但写前备份失败;写盘被取消,避免没有备份就覆盖当前文件.
+    HistoryBackup {
+        path: PathBuf,
+        source: std::io::Error,
     },
     UnsupportedType {
         key: String,
@@ -258,6 +268,7 @@ impl OutputWriteError {
             OutputWriteError::Io { path, .. } => Some(path),
             OutputWriteError::Parse { path, .. } => Some(path),
             OutputWriteError::Conflict { path } => Some(path),
+            OutputWriteError::HistoryBackup { path, .. } => Some(path),
             OutputWriteError::UnsupportedType { .. } => None,
         }
     }
@@ -282,6 +293,14 @@ impl OutputWriteError {
                 lang,
                 "io.output.changed_on_disk",
                 &[("path", &path.display().to_string())],
+            ),
+            OutputWriteError::HistoryBackup { path, source } => t_fmt(
+                lang,
+                "io.output.history_backup_failed",
+                &[
+                    ("path", &path.display().to_string()),
+                    ("err", &source.to_string()),
+                ],
             ),
             OutputWriteError::UnsupportedType { key, reason } => t_fmt(
                 lang,

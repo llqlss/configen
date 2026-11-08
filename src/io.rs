@@ -2540,6 +2540,17 @@ pub fn backup_output(output: &Path, limit: usize) -> Option<PathBuf> {
     backup_output_keeping(output, limit, None).ok().flatten()
 }
 
+/// 与 [`backup_output`] 相同,但保留失败原因.
+///
+/// 写盘路径用这个:history 已开启时,备份失败不应被 `.ok()` 吞掉后继续覆盖
+/// 唯一一份当前 output —— 那会让 history 看起来在工作,实际丢了最后一次旧版本.
+pub(crate) fn backup_output_checked(
+    output: &Path,
+    limit: usize,
+) -> std::io::Result<Option<PathBuf>> {
+    backup_output_keeping(output, limit, None)
+}
+
 /// 与 [`backup_output`] 相同,但多保护一份备份不被本次裁剪删掉.
 ///
 /// 恢复流程会先把当前 output 记一笔,再写回选中的备份;如果 `history_limit=1`,
