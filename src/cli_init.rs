@@ -73,11 +73,25 @@ pub fn run_init(
         return err("没有可推断的字段(对象数组 / null / 混合数组不猜)");
     }
     let out_path = match output {
-        Some(p) => crate::schema::expand_tilde(p),
-        None => config_path
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .join("schema.json"),
+        Some(p) => {
+            let p = crate::schema::expand_tilde(p);
+            if same_path(&p, config_path) {
+                return err("输出路径不能与输入配置相同;那会覆盖原配置");
+            }
+            p
+        }
+        None => {
+            let candidate = config_path
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join("schema.json");
+            // 输入本身就叫 schema.json 时,默认输出会覆盖输入.换一个名字.
+            if same_path(&candidate, config_path) {
+                config_path.with_extension("schema.json")
+            } else {
+                candidate
+            }
+        }
     };
     if out_path.exists() && !force {
         return err(&format!("{} 已存在;加 --force 覆盖", out_path.display()));
@@ -200,6 +214,11 @@ fn type_default(ty: &str) -> Value {
     }
 }
 
+/// 两个路径是否指向同一个文件.输出可能尚不存在,`canonicalize_path` 会解析父目录.
+fn same_path(a: &Path, b: &Path) -> bool {
+    crate::watcher::canonicalize_path(a) == crate::watcher::canonicalize_path(b)
+}
+
 fn err(msg: &str) -> i32 {
     crate::cli::write_stderr(&format!("{msg}\n"));
     1
@@ -281,6 +300,27 @@ mod tests {
         assert_eq!(run_init(&cfg, Some(&current), false, false, "current"), 0);
         let v = read_json(&current);
         assert_eq!(v["configs"][0]["default"], json!("hunter2"));
+    }
+
+    #[test]
+    fn init_refuses_to_overwrite_its_input_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("app.json");
+        std::fs::write(&cfg, r#"{"port":8080}"#).unwrap();
+        let before = std::fs::read_to_string(&cfg).unwrap();
+        assert_eq!(run_init(&cfg, Some(&cfg), true, false, "type"), 1);
+        assert_eq!(std::fs::read_to_string(&cfg).unwrap(), before);
+    }
+
+    #[test]
+    fn init_default_output_does_not_collide_with_schema_named_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("schema.json");
+        std::fs::write(&cfg, r#"{"port":8080}"#).unwrap();
+        let before = std::fs::read_to_string(&cfg).unwrap();
+        assert_eq!(run_init(&cfg, None, false, false, "type"), 0);
+        assert_eq!(std::fs::read_to_string(&cfg).unwrap(), before);
+        assert!(dir.path().join("schema.schema.json").is_file());
     }
 
     #[test]
