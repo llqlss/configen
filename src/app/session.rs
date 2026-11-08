@@ -719,6 +719,9 @@ impl SchemaSession {
         // 路径没变时不能刷新:那会把重载期间真正的外部改动吞掉.
         if new_path != self.output_path {
             self.output_path = new_path;
+            // 启动读失败的错误只属于旧路径;换 output 文件后旧错误不再适用,
+            // 继续挂着会让新路径的自动保存永远暂停.
+            self.startup_read_error = None;
             if let Some(path) = self.output_path.clone() {
                 self.note_output_on_disk(&path);
             } else {
@@ -1447,6 +1450,40 @@ mod tests {
             "显式保存失败:{outcome:?}"
         );
         assert!(session.startup_read_error.is_none());
+    }
+
+    #[test]
+    fn startup_read_error_clears_when_output_path_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let schema_path = dir.path().join("schema.json");
+        let schema_text = serde_json::json!({
+            "configs": [{"key": "name", "label": "Name", "type": "string", "default": "default"}],
+            "output": {"path": "old.json", "format": "json", "save_mode": "auto"}
+        })
+        .to_string();
+        std::fs::write(&schema_path, &schema_text).unwrap();
+        let schema = crate::schema::parse_schema(&schema_text);
+        let mut session = SchemaSession::new_with_state(
+            schema,
+            SchemaSource::File(schema_path),
+            Some(dir.path().join("old.json")),
+            AppState::from_schema(&crate::schema::parse_schema(&schema_text)),
+        );
+        session.startup_read_error = Some("旧文件解析失败".into());
+
+        // 模拟 schema 重载改了 output.path.
+        session.schema.output.as_mut().unwrap().path = "new.json".into();
+        session.sync_output_path_from_schema();
+
+        assert!(session.startup_read_error.is_none());
+        assert!(
+            session
+                .output_path
+                .as_deref()
+                .is_some_and(|p| p.ends_with("new.json")),
+            "output_path 应跟到新路径,实际 {:?}",
+            session.output_path
+        );
     }
 
     /// TOML output 的同类场景:显式保存要能把解析不了的旧文件当空文档重建.
