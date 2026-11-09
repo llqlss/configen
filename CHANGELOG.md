@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-11-09
+
 ### Added
 
 - **action 的「跳过」诊断带上 `when` 引用的环境变量名** —— 一条按钮不跑,此前 info 日志只有 origin 和命令串,变量名要自己翻 schema。现在跳过日志(顺序/并行两条路)会列出变量名(递归 `all`/`any`/`not`,去重);`ResolvedCommand` 增加 `when` 字段只为诊断。
