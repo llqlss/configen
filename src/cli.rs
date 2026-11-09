@@ -579,11 +579,9 @@ fn validate_startup_paths(opts: &StartupOptions) -> Result<(), String> {
     // `--output` 与显式 `--manifest` 在 clap 层互斥,但默认/环境 manifest 仍可能
     // 被 --output 覆盖;`--output` 会强制 legacy,manifest 内容不会被读取,正好
     // 让“写成功”的错觉持续到第一次自动保存.
-    if let Some(output) = opts.output.as_deref()
-        && opts.manifest.is_none()
-        && opts.schema.is_none()
-    {
-        // 显式 --manifest 时默认 manifest 不会被读取,同名 output 是安全的.
+    if let Some(output) = opts.output.as_deref() {
+        // 即使显式 --schema / --manifest 让本次不读默认 manifest,同名 output
+        // 仍可能被下一次启动当成 manifest;这里保持保守拒绝.
         for manifest in crate::io::default_manifest_paths() {
             if same(&manifest, output) {
                 return Err(format!(
