@@ -340,19 +340,44 @@ pub(super) fn write_atomic_with_tmp(
     ensure_output_unchanged(path, expected)?;
     // 只有真的把 tmp 建出来,失败时才该删它:打开就失败(只读目录 / 权限不足)时
     // 这个路径可能属于别的进程,删掉就是替别人清场.
-    let mut created = false;
+    let mut created = None;
     let result = (|| {
-        let mut opts = fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
+        // create_new 而不是 create/truncate:tmp 名字可预测,同目录的 symlink/FIFO
+        // 不能被跟随.遇到已存在的 tmp(上次崩溃残留/并发)就换一个后缀,
+        // 不覆盖、也不删除别人的文件.
+        let mut actual_tmp = tmp.to_path_buf();
+        let mut file = None;
+        for attempt in 0..8 {
+            let mut opts = fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            match opts.open(&actual_tmp) {
+                Ok(f) => {
+                    file = Some(f);
+                    break;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let name = actual_tmp
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "tmp".into());
+                    actual_tmp.set_file_name(format!("{name}.{attempt}"));
+                }
+                Err(e) => return Err(e),
+            }
         }
-        let mut file = opts.open(tmp)?;
-        created = true;
-        // `mode(0o600)` 只在新建时生效;若 tmp 是上次崩溃留下的 0644,先收紧
-        // 再写,避免含 secret 的配置在 rename 前可读.
+        let mut file = file.ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "无法创建唯一的 output 临时文件",
+            )
+        })?;
+        created = Some(actual_tmp.clone());
+        // 新建时 mode(0o600) 已生效;再显式收紧一次,避免平台/umask 差异.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -362,16 +387,18 @@ pub(super) fn write_atomic_with_tmp(
         drop(file);
         ensure_output_unchanged(path, expected)?;
         if let Ok(meta) = fs::metadata(path) {
-            let _ = fs::set_permissions(tmp, meta.permissions());
+            let _ = fs::set_permissions(&actual_tmp, meta.permissions());
         }
-        fsync_quietly(tmp);
-        fs::rename(tmp, path)?;
+        fsync_quietly(&actual_tmp);
+        fs::rename(&actual_tmp, path)?;
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             fsync_quietly(parent);
         }
         Ok(())
     })();
-    if result.is_err() && created {
+    if result.is_err()
+        && let Some(tmp) = created
+    {
         let _ = fs::remove_file(tmp);
     }
     result
@@ -2116,6 +2143,11 @@ mod manifest_io_tests {
 
         let mode = std::fs::metadata(&output).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "预置 0644 tmp 不能让新 output 变可读");
+        assert_eq!(
+            std::fs::read(&tmp).unwrap(),
+            b"stale",
+            "不能覆盖已存在的 tmp"
+        );
     }
 
     #[test]

@@ -19,6 +19,7 @@
 
 ### Fixed
 
+- **原子写盘的临时文件改用 `create_new` 并重试** —— 预置 symlink/FIFO 或崩溃残留的 tmp 不再被跟随/截断；遇到已存在文件自动换后缀。仍显式收紧为 0600，防止含 secret 的配置在 rename 前被其他用户读到。
 - **profile / recipe 不再绕过字段范围与 pattern** —— 此前只校验类型，schema 里的 `profiles.dev.port=99999` 或 recipe `set` 的超范围值会直接写进 state 并落盘，绕过 UI 的 min/max 与 pattern 提示。现在统一走 `value_satisfies_item`，失败整体拒绝、不改 state。
 - **原子写盘先收紧临时文件权限** —— `mode(0600)` 只对新建 tmp 生效；现在 open 后显式 `set_permissions(0600)`，避免上次崩溃留下的 0644 tmp 让含 secret 的配置在 rename 前可读。
 - **内置 schema 启动时读取已有 output** —— 之前 `startup_state` 只对 `File` 源读取 output，内置 schema 指向的 `~/.config/configen/example-output.json` 即使存在也被忽略，第一次编辑就会覆盖；现在 `Builtin` 同样读取并回填。

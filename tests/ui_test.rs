@@ -1126,6 +1126,8 @@ fn no_bare_chinese_literals_outside_the_locale_tables() {
         //    toast.output_startup_read_failed 的双语句子.
         "output 路径已改为 {};当前有未保存修改,自动保存已暂停",
         "output 路径不是普通文件",
+        // → `OutputWriteError::Io` 的 detail,外层是双语的保存失败提示.
+        "无法创建唯一的 output 临时文件",
         // → 后台写盘线程 panic 的负载,同样进 `last_save_error` 那个双语外壳.
         "写盘线程 panic: {}",
         "未知",
