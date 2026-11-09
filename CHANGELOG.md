@@ -19,6 +19,10 @@
 
 ### Fixed
 
+- **关窗/切 tab 的补写不再把启动读失败的坏 output 重建** —— 关闭窗口或标签时的自动补写此前借用了“显式保存”的权限，会把刚读失败、无法解析的 JSON/TOML 直接覆盖成当前内存值。现在补写只允许写已有且可解析的文件，失败会触发正常的未保存确认；只有 Cmd+S / Apply / form 提交这类明确动作才能重建坏文件。
+- **schema 重载换 `output.path` 时先读新文件，不再盲写覆盖** —— 路径变化后若新文件已有内容且本地无未保存修改，会读取并采用其值；读失败或本地有编辑则重新暂停自动保存并提示，等待用户处理，而不是把旧 state 写进新路径。
+- **“保留我的修改”后清除过期的启动读错误** —— watcher 已成功读到磁盘文件后，旧的 `startup_read_error` 继续挂着会让后续自动保存永久暂停；现在该路径会清掉错误，仅保留 `auto_save_paused` 的一次性暂停。
+- **`--log` / `--output` 路径守卫补齐词法归一化与隐式 manifest/schema output** —— `newdir/../schema.json` 这类尚不存在的父目录路径此前绕过 canonicalize 比较；现在先归一化 `.` / `..`。`--output` 也拒绝默认/环境 manifest，`--log` 还会 best-effort 预读显式 schema/manifest 与自动发现 schema，拒绝落到 schema 声明的 `output.path` 上。
 - **`--log` 拒绝与 schema/manifest/output 同路径** —— 日志 sink 会创建或轮转目标文件，指到这些文件上会破坏 schema/manifest 或与配置互相覆盖；启动前返回 2。
 - **`--output` / `--log` 守卫覆盖全部隐式发现候选** —— 只传 `--output schema.json` 或 `--log schema.json` 时，即使文件尚不存在，也会因为下次启动可能被当成 schema 而拒绝；相对路径先按 cwd 绝对化再比较。
 - **`history --restore` 拒绝把备份恢复到 schema 自身** —— 若历史 schema 的 `output.path` 指回 schema，恢复会直接覆盖 schema；现在命令返回 2 并保持原文件。

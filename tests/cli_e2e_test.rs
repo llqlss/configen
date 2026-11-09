@@ -1016,6 +1016,75 @@ fn output_guard_rejects_future_schema_candidate() {
     assert!(stderr.contains("自动发现的 schema"), "{stderr}");
 }
 
+/// `--output` 与默认/环境 manifest 同路径时,虽然 manifest 内容不会被读,
+/// 但后续自动保存仍会把 manifest 覆盖成配置;必须在写盘前拒绝.
+#[test]
+fn output_guard_rejects_default_manifest_candidate() {
+    let dir = tempdir().unwrap();
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["edit", "--output", "manifest.toml"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{:?}", out);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("自动发现的 manifest"), "{stderr}");
+}
+
+/// `newdir/../schema.json` 的 `newdir` 尚不存在:canonicalize 不会归一化,
+/// 但写盘会先建目录再 rename,最终仍落到 schema.json。守卫必须词法归一化.
+#[test]
+fn output_guard_normalizes_dotdot_through_missing_dir() {
+    let dir = tempdir().unwrap();
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["edit", "--output", "newdir/../schema.json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{:?}", out);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("自动发现的 schema"), "{stderr}");
+    assert!(!dir.path().join("newdir").exists(), "守卫返回前不该建目录");
+}
+
+/// `--log newdir/../manifest.toml` 同样会先 create_dir_all 再 append,
+/// 必须在 log::init 之前挡住,不能留下 newdir/.
+#[test]
+fn log_guard_normalizes_dotdot_through_missing_dir() {
+    let dir = tempdir().unwrap();
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["edit", "--log", "newdir/../manifest.toml"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{:?}", out);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("自动发现的 manifest"), "{stderr}");
+    assert!(!dir.path().join("newdir").exists(), "守卫返回前不该建目录");
+}
+
+/// `--log` 指到 schema 声明的 output 时,日志 header 会在 output 读取前
+/// 写进配置文件;必须提前拒绝.
+#[test]
+fn log_guard_rejects_schema_declared_output() {
+    let dir = tempdir().unwrap();
+    let schema = dir.path().join("schema.json");
+    std::fs::write(
+        &schema,
+        r#"{"configs":[{"key":"name","label":"Name","type":"string","default":"x"}],"output":{"path":"app.json","format":"json"}}"#,
+    )
+    .unwrap();
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["edit", schema.to_str().unwrap(), "--log", "app.json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{:?}", out);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("schema 声明的 output"), "{stderr}");
+    assert!(!dir.path().join("app.json").exists(), "不应创建/写日志目标");
+}
+
 /// 空目录里 `--log manifest.json` 会创建一个未来会被隐式当成 manifest 的文件;
 /// 必须在写日志前拒绝.
 #[test]

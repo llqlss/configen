@@ -146,7 +146,7 @@ impl ConfigApp {
             && !s.is_manual_mode()
             && s.output_path.is_some()
         {
-            s.force_flush_now(self.lang);
+            s.force_flush_now_for_close(self.lang);
         }
         let unsaved = self
             .sessions

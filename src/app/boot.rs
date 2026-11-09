@@ -295,7 +295,9 @@ impl ConfigApp {
                 ),
                 kind: ToastKind::Error,
                 shown_at: Instant::now(),
-                persistent: true,
+                // 状态栏会一直显示这条错误直到解决;toast 只是即时提示.
+                // 若标 persistent,成功后的提示会被 `show_toast` 丢弃,红条也永不消失.
+                persistent: false,
                 background: None,
             });
         }
@@ -365,7 +367,7 @@ impl ConfigApp {
             && s.dirty
             && s.output_path.is_some()
         {
-            s.force_flush_now(crate::i18n::Lang::default());
+            s.force_flush_now_for_close(crate::i18n::Lang::default());
         }
         timings.first_flush = t_flush_start.elapsed();
         app.startup_timings = *timings;

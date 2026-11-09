@@ -68,7 +68,7 @@ impl ConfigApp {
         // 的确认框.
         for s in self.sessions.values_mut() {
             if s.has_unsaved_changes() && !s.is_manual_mode() && s.output_path.is_some() {
-                s.force_flush_now(self.lang);
+                s.force_flush_now_for_close(self.lang);
             }
         }
         // 仍未落盘的一律拦下来.`last_save_error` 遗留也算 —— 那表示最近一次写盘失败,
@@ -490,6 +490,14 @@ impl ConfigApp {
                 notifications::show_toast_error(self, t(lang, "toast.output_retry_no_output"));
                 return;
             }
+        }
+        let has_retryable_error = self
+            .sessions
+            .get(&id)
+            .is_some_and(|s| s.startup_read_error.is_some());
+        if !has_retryable_error {
+            // 错误已被其它路径解决(例如外部 reload);不要再报“已重新读取”.
+            return;
         }
         let result = match self.sessions.get_mut(&id) {
             Some(s) => s.retry_startup_output_read(),

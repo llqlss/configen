@@ -48,6 +48,17 @@ pub(crate) fn write_output_checked_with(
     expected: Option<&crate::io::OutputFingerprint>,
     allow_unparsable_existing: bool,
 ) -> Result<(), OutputWriteError> {
+    // 启动时挡过的目录/FIFO/设备,可能在运行期间被换进来。写前再查一次:
+    // 否则 JSON 的 read_to_string / rename 可能阻塞或覆盖非普通文件.
+    if path.exists() && !path.is_file() {
+        return Err(OutputWriteError::Io {
+            path: path.to_path_buf(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "output 路径不是普通文件",
+            ),
+        });
+    }
     if create_parents
         && let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()

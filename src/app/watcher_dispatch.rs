@@ -270,6 +270,9 @@ impl ConfigApp {
         self.pending_external_changes.remove(id);
         session.note_output_on_disk(&path);
         session.auto_save_paused = true;
+        // 磁盘上的文件此刻已经能成功读取(watcher 刚读通过),旧启动错误
+        // 不再成立;否则用户后续编辑永远被 `flush_if_dirty` 挡住.
+        session.startup_read_error = None;
         self.toast = Some(crate::app::Toast {
             text: crate::i18n::t(self.lang, "toast.conflict_kept_mine").into(),
             kind: crate::app::ToastKind::Info,

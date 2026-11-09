@@ -1,8 +1,9 @@
 //! 命令行参数解析与无 GUI 子命令.
 //!
-//! 参数结构由 clap 定义(多级子命令 + 每个命令自己的 `--help`);`parse_args` 只做
-//! 「clap matches → [`CliCommand`]」的映射,仍是纯函数(不读环境、不碰文件系统),
-//! 便于表驱动测试.`lint_schema` 同理;`run_validate` 负责 IO 与退出码.
+//! 参数结构由 clap 定义(多级子命令 + 每个命令自己的 `--help`);`parse_args` 做
+//! 「clap matches → [`CliCommand`]」映射,并在启动前校验路径冲突.路径校验会读取
+//! schema/manifest 来比对 `--log` 与声明的 `output.path`,因此这一步不是纯函数;
+//! 映射本身没有副作用.`lint_schema` 仍是纯函数;`run_validate` 负责 IO 与退出码.
 //!
 //! 一条重要语义:**显式 schema 参数强制 legacy 单 schema 模式**,与 `CONFIGEN_SCHEMA`
 //! 环境变量不同 —— 后者保留旧的「不强制」语义以零回归.理由是显式参数必须权威:
@@ -508,26 +509,38 @@ pub fn build_cli() -> clap::Command {
         .mut_subcommand("help", |h| h.about("打印帮助,或某个子命令的帮助"))
 }
 
-/// 纯函数:argv(不含 `argv[0]`)→ 命令.不读环境、不做 IO.
+/// 启动前路径守卫:`--output` 不能指向 schema / manifest 本身,`--log` 不能
+/// 指向 schema / manifest / output.
 ///
-/// 文件存在性检查不在这里(那要 IO),放在 `main` 里启动前做 —— 这样本函数
-/// 可以纯表驱动测试.
-/// `--output` 不能指向 schema / manifest 本身:那会把源文件覆盖成配置.
+/// 会读环境、cwd,并 best-effort 预读 schema/manifest 检查 `--log` 与声明
+/// `output.path` 的冲突;不是纯函数.
 ///
 /// CLI 的其它写命令(`set`/`merge`/`init`)各自有同样的守卫;GUI 的 `--output`
 /// 走 startup 路径,也必须在这里挡一次,而不是等自动保存把 schema 写没.
 fn validate_startup_paths(opts: &StartupOptions) -> Result<(), String> {
     let cwd = std::env::current_dir().unwrap_or_default();
-    let same = |a: &std::path::Path, b: &std::path::Path| {
-        // 相对路径先按 cwd 变成绝对路径:否则 `--output schema.json`(文件还
-        // 不存在)与隐式发现的 `$PWD/schema.json` 一个相对一个绝对,永远不相等.
-        let absolute = |p: &std::path::Path| {
-            let p = crate::schema::expand_tilde(p);
-            if p.is_absolute() { p } else { cwd.join(p) }
-        };
-        crate::watcher::canonicalize_path(&absolute(a))
-            == crate::watcher::canonicalize_path(&absolute(b))
+    // 相对路径先按 cwd 绝对化,并**词法归一化** `.` / `..`.
+    //
+    // 只做 canonicalize 不够:父目录尚不存在时 canonicalize 会原样返回,
+    // `newdir/../schema.json` 与 `schema.json` 就被判成两个路径;而写盘会
+    // `create_dir_all(newdir/..)` 后 rename 到 schema.json,守卫形同虚设.
+    let normalize = |p: &std::path::Path| {
+        let p = crate::schema::expand_tilde(p);
+        let p = if p.is_absolute() { p } else { cwd.join(p) };
+        let mut out = std::path::PathBuf::new();
+        for comp in p.components() {
+            match comp {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    // 根上的 `..` 忽略;普通目录弹出上一级.
+                    let _ = out.pop();
+                }
+                other => out.push(other.as_os_str()),
+            }
+        }
+        crate::watcher::canonicalize_path(&out)
     };
+    let same = |a: &std::path::Path, b: &std::path::Path| normalize(a) == normalize(b);
     if let (Some(schema), Some(output)) = (opts.schema.as_deref(), opts.output.as_deref())
         && same(schema, output)
     {
@@ -552,6 +565,19 @@ fn validate_startup_paths(opts: &StartupOptions) -> Result<(), String> {
         && same(manifest, output)
     {
         return Err("--output 不能与 manifest 文件相同;那会把 manifest 覆盖成配置".into());
+    }
+    // `--output` 与显式 `--manifest` 在 clap 层互斥,但默认/环境 manifest 仍可能
+    // 被 --output 覆盖;`--output` 会强制 legacy,manifest 内容不会被读取,正好
+    // 让“写成功”的错觉持续到第一次自动保存.
+    if let Some(output) = opts.output.as_deref() {
+        for manifest in crate::io::default_manifest_paths() {
+            if same(&manifest, output) {
+                return Err(format!(
+                    "--output 不能与自动发现的 manifest 相同:{};那会把 manifest 覆盖成配置",
+                    manifest.display()
+                ));
+            }
+        }
     }
     // 日志 sink 会创建 / 轮转目标文件;指到 schema / manifest / output 上同样是数据事故.
     if let Some(log) = opts.log.as_deref() {
@@ -589,10 +615,69 @@ fn validate_startup_paths(opts: &StartupOptions) -> Result<(), String> {
                 }
             }
         }
+        // schema 里的 output.path 也可能就是 --log 目标。--log 在 schema 加载前
+        // 就 open + 写 header,等启动后再发现就晚了。这里只做 best-effort 预读:
+        // 文件读不了/解析失败就跳过,真正的加载仍由 boot 负责报错.
+        let mut schema_paths: Vec<PathBuf> = Vec::new();
+        if let Some(schema) = opts.schema.as_ref() {
+            schema_paths.push(schema.clone());
+        }
+        if let Some(manifest_path) = opts.manifest.as_ref()
+            && let (Some(manifest), _, Some(base)) =
+                crate::io::load_manifest_from(std::slice::from_ref(manifest_path))
+        {
+            for entry in &manifest.schemas {
+                schema_paths.push(entry.resolved_path(Some(
+                    base.parent().unwrap_or_else(|| std::path::Path::new("")),
+                )));
+            }
+        }
+        if opts.schema.is_none() && opts.manifest.is_none() {
+            // 默认 manifest 里的 schema 也可能是 --log 目标;boot 稍后才会读取它,
+            // 这里先 best-effort 预读,读失败就跳过(真正的加载仍由 boot 报错).
+            let (manifest, _, base) = crate::io::load_manifest_with_warning();
+            if let (Some(manifest), Some(base)) = (manifest, base) {
+                for entry in &manifest.schemas {
+                    schema_paths.push(entry.resolved_path(Some(
+                        base.parent().unwrap_or_else(|| std::path::Path::new("")),
+                    )));
+                }
+            }
+            // 把全部候选都纳入检查:boot 只取首个命中,但 --log 一旦 open 就晚了;
+            // 检查不存在的候选没有副作用(下面 read_to_string 会跳过).
+            let (_, candidates) = crate::io::locate_legacy_schema();
+            schema_paths.extend(candidates);
+        }
+        for schema_path in schema_paths {
+            let Ok(raw) = std::fs::read_to_string(&schema_path) else {
+                continue;
+            };
+            let schema = crate::schema::parse_schema(&raw);
+            let Some(cfg) = schema.output.as_ref() else {
+                continue;
+            };
+            let mut output = crate::schema::expand_tilde(std::path::Path::new(&cfg.path));
+            if output.is_relative() {
+                let Some(parent) = schema_path.parent() else {
+                    continue;
+                };
+                output = parent.join(output);
+            }
+            if same(&output, log) {
+                return Err(format!(
+                    "--log 不能与 schema 声明的 output 相同:{};日志与配置会互相覆盖",
+                    output.display()
+                ));
+            }
+        }
     }
     Ok(())
 }
 
+/// argv(不含 `argv[0]`)→ 命令,并做启动前路径校验.
+///
+/// clap 映射本身没有 IO;`Run` 分支的 `validate_startup_paths` 会读 schema/
+/// manifest,见该函数说明.
 pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
     let argv = std::iter::once("configen".to_string()).chain(args.iter().cloned());
     let cli = match build_cli().try_get_matches_from(argv) {
@@ -771,8 +856,8 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
 
 /// 把 CLI 给的路径统一展开 `~`.
 ///
-/// 单独一层而不塞进 `parse_args`:这一步要读 `$HOME`,而 `parse_args` 是纯函数
-/// (便于表驱动测试、不依赖环境).
+/// 单独一层:路径展开依赖 `$HOME`,放在命令映射之后、启动之前统一做,
+/// 不把环境语义散进每个子命令分支.
 ///
 /// 只处理 schema 路径 —— `--manifest` 由 `load_manifest_from` 内部展开,
 /// `--output` 由 [`apply_output_override`] 内部展开.`--log` 没有那些下游,
