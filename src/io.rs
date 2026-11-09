@@ -537,6 +537,13 @@ impl SystemCommandExecutor {
         if req.stdin.is_some() {
             cmd.stdin(Stdio::piped());
         }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            // 独立进程组:超时 kill 整组,避免 `sh -c 'sleep 100 | cat'` 的孙进程
+            // 继续持有 pipe / 产生副作用.
+            cmd.process_group(0);
+        }
 
         let mut child = cmd
             .spawn()
@@ -575,6 +582,8 @@ impl SystemCommandExecutor {
                 }
                 Ok(None) => {
                     if start.elapsed() >= req.timeout {
+                        #[cfg(unix)]
+                        kill_process_group(child.id());
                         let _ = child.kill();
                         let _ = child.wait();
                         anyhow::bail!(
@@ -586,6 +595,8 @@ impl SystemCommandExecutor {
                     thread::sleep(poll);
                 }
                 Err(e) => {
+                    #[cfg(unix)]
+                    kill_process_group(child.id());
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err(anyhow::Error::from(e)
@@ -594,6 +605,19 @@ impl SystemCommandExecutor {
             }
         }
     }
+}
+
+/// 杀掉子进程所在的整个进程组(Unix).
+///
+/// `run_with` 把命令放进独立进程组(`process_group(0)`);仅 `child.kill()` 只能杀
+/// 直接子进程,shell 的后代仍可能存活.
+#[cfg(unix)]
+fn kill_process_group(pid: u32) {
+    let _ = Command::new("/bin/kill")
+        .args(["-KILL", &format!("-{pid}")])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 /// 为子进程的 stdout / stderr 各起一个 reader 线程,写入共享缓冲.
@@ -2696,4 +2720,37 @@ pub fn restore_output_from_backup_with_limit(
     }
     let tmp = unique_tmp_path(output);
     write_atomic_with_tmp(output, &body, &tmp, None)
+}
+
+#[cfg(all(test, unix))]
+mod process_group_tests {
+    use super::*;
+
+    #[test]
+    fn timeout_kills_descendant_process_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("grandchild.pid");
+        let command = ShellCommand {
+            command: format!("sleep 30 & echo $! > {}; wait", pidfile.display()),
+            args: Vec::new(),
+            shell: true,
+            serial: false,
+        };
+        let mut executor = SystemCommandExecutor;
+        let result = executor.run_with(&CommandRequest::bare(&command, Duration::from_millis(200)));
+        assert!(result.is_err(), "命令应超时失败:{result:?}");
+
+        let pid = std::fs::read_to_string(&pidfile)
+            .expect("孙进程应已写出 pid")
+            .trim()
+            .to_string();
+        let alive = Command::new("/bin/kill")
+            .args(["-0", &pid])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        assert!(!alive, "超时后孙进程 {pid} 仍存活");
+    }
 }
