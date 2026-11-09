@@ -24,6 +24,7 @@ pub use manifest::{
     load_manifest_with_warning, locate_legacy_schema, locate_legacy_schema_from,
     manifest_paths_from, save_manifest,
 };
+pub(crate) use output::write_output_checked_with;
 pub use output::{
     OutputWriteError, read_output, render_output, render_output_json, write_output,
     write_output_checked,
@@ -2436,9 +2437,47 @@ fn backup_sort_key(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// output 文件名,用于把同一目录下多个 output 的备份隔离开.
+fn output_name(output: &Path) -> String {
+    output
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "output".to_string())
+}
+
+/// 备份名形如 `<output-name>.<secs>.<nanos>[.<seq>].bak`.
+fn is_backup_for(path: &Path, name: &str) -> bool {
+    if path.extension().and_then(|x| x.to_str()) != Some("bak") {
+        return false;
+    }
+    let Some(file) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let Some(rest) = file
+        .strip_prefix(name)
+        .and_then(|rest| rest.strip_prefix('.'))
+        .and_then(|rest| rest.strip_suffix(".bak"))
+    else {
+        return false;
+    };
+    // `<secs>.<nanos>[.<seq>]`:严格校验时间戳段,避免把 `a.json.extra`
+    // 的备份误认成 `a.json` 的.
+    let mut parts = rest.split('.');
+    let secs = parts.next().unwrap_or("");
+    let nanos = parts.next().unwrap_or("");
+    if secs.len() != 10 || nanos.len() != 9 {
+        return false;
+    }
+    if !secs.chars().all(|c| c.is_ascii_digit()) || !nanos.chars().all(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    parts.all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+}
+
 /// 按文件名(含时间戳)排序列出备份,旧的在前.
 pub fn list_history(output: &Path) -> Vec<HistoryEntry> {
     let dir = history_dir(output);
+    let name = output_name(output);
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return Vec::new();
     };
@@ -2446,7 +2485,7 @@ pub fn list_history(output: &Path) -> Vec<HistoryEntry> {
         .filter_map(Result::ok)
         .filter_map(|e| {
             let path = e.path();
-            if path.extension().is_some_and(|x| x == "bak") {
+            if is_backup_for(&path, &name) {
                 let modified = e
                     .metadata()
                     .and_then(|m| m.modified())
@@ -2464,14 +2503,27 @@ pub fn list_history(output: &Path) -> Vec<HistoryEntry> {
     out
 }
 
-fn prune_history(dir: &Path, limit: usize, keep: &Path) {
+/// 比较两个路径是否指向同一文件;备份选择可能来自 CLI 相对路径,也可能来自
+/// `list_history` 的绝对路径,不能直接做字符串比较.
+fn same_path(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+fn prune_history(dir: &Path, limit: usize, name: &str, keep: &Path, extra_keep: Option<&Path>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     let mut backups: Vec<PathBuf> = entries
         .filter_map(Result::ok)
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "bak") && p != keep)
+        .filter(|p| {
+            is_backup_for(p, name)
+                && !same_path(p, keep)
+                && extra_keep.is_none_or(|e| !same_path(p, e))
+        })
         .collect();
     backups.sort_by_key(|p| backup_sort_key(p));
     let keep_oldest = limit.saturating_sub(1);
@@ -2485,15 +2537,44 @@ fn prune_history(dir: &Path, limit: usize, keep: &Path) {
 ///
 /// 目录/文件权限跟随系统 umask,备份本身用 0600(secret 不应被同机其他用户读到).
 pub fn backup_output(output: &Path, limit: usize) -> Option<PathBuf> {
+    backup_output_keeping(output, limit, None).ok().flatten()
+}
+
+/// 与 [`backup_output`] 相同,但保留失败原因.
+///
+/// 写盘路径用这个:history 已开启时,备份失败不应被 `.ok()` 吞掉后继续覆盖
+/// 唯一一份当前 output —— 那会让 history 看起来在工作,实际丢了最后一次旧版本.
+pub(crate) fn backup_output_checked(
+    output: &Path,
+    limit: usize,
+) -> std::io::Result<Option<PathBuf>> {
+    backup_output_keeping(output, limit, None)
+}
+
+/// 与 [`backup_output`] 相同,但多保护一份备份不被本次裁剪删掉.
+///
+/// 恢复流程会先把当前 output 记一笔,再写回选中的备份;如果 `history_limit=1`,
+/// 裁剪会把用户刚选中的那份当成旧备份删掉.恢复时用这个入口把选中项保护起来.
+fn backup_output_keeping(
+    output: &Path,
+    limit: usize,
+    extra_keep: Option<&Path>,
+) -> std::io::Result<Option<PathBuf>> {
     if !output.is_file() {
-        return None;
+        return Ok(None);
     }
     let dir = history_dir(output);
-    std::fs::create_dir_all(&dir).ok()?;
-    let name = output
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "output".to_string());
+    let existed = dir.is_dir();
+    std::fs::create_dir_all(&dir)?;
+    if !existed {
+        // 备份里可能有 secret;新建目录只给当前用户访问.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+    let name = output_name(output);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
@@ -2511,14 +2592,25 @@ pub fn backup_output(output: &Path, limit: usize) -> Option<PathBuf> {
             now.subsec_nanos()
         ));
     }
-    std::fs::copy(output, &dest).ok()?;
+    // 备份里可能有 secret.不要用 `fs::copy`:它先按源文件权限建目标,
+    // 再 chmod 到 0600,权限收紧前存在一个短暂的可读窗口;chmod 失败时
+    // 窗口会永久留着.这里直接用 0600 建目标再复制字节.
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o600));
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut src = std::fs::File::open(output)?;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true).mode(0o600);
+        let mut dst = opts.open(&dest)?;
+        std::io::copy(&mut src, &mut dst)?;
+        dst.sync_all()?;
     }
-    prune_history(&dir, limit.clamp(1, 1000), &dest);
-    Some(dest)
+    #[cfg(not(unix))]
+    {
+        std::fs::copy(output, &dest)?;
+    }
+    prune_history(&dir, limit.clamp(1, 1000), &name, &dest, extra_keep);
+    Ok(Some(dest))
 }
 
 /// 以原子写把任意字节写到 path(供 merge 等工具复用输出原子性).
@@ -2527,9 +2619,26 @@ pub fn write_bytes_atomic(path: &Path, body: &[u8]) -> std::io::Result<()> {
     write_atomic_with_tmp(path, body, &tmp, None)
 }
 
-/// 用备份原子恢复 output(恢复前不再备份,避免把恢复动作也记一笔).
+/// 用备份原子恢复 output.
+///
+/// 恢复本身也是破坏性操作:先把当前文件记一笔历史,用户选错备份还能再退回来.
+/// 旧实现刻意不记,结果"恢复"把最后一份未备份的磁盘内容直接覆盖掉.
 pub fn restore_output_from_backup(output: &Path, backup: &Path) -> std::io::Result<()> {
+    restore_output_from_backup_with_limit(output, backup, 20)
+}
+
+/// 与 [`restore_output_from_backup`] 相同,但按调用方给的份数裁剪恢复前备份.
+pub fn restore_output_from_backup_with_limit(
+    output: &Path,
+    backup: &Path,
+    history_limit: usize,
+) -> std::io::Result<()> {
     let body = std::fs::read(backup)?;
+    if output.is_file() {
+        backup_output_keeping(output, history_limit, Some(backup)).map_err(|e| {
+            std::io::Error::new(e.kind(), format!("恢复前备份当前 output 失败:{e}"))
+        })?;
+    }
     let tmp = unique_tmp_path(output);
     write_atomic_with_tmp(output, &body, &tmp, None)
 }

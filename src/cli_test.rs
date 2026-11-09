@@ -10,6 +10,8 @@ pub fn run_test(
     exact: bool,
     json_out: bool,
 ) -> i32 {
+    let schema_path = &crate::schema::expand_tilde(schema_path);
+    let cases_path = &crate::schema::expand_tilde(cases_path);
     let schema = match crate::cli_query::load_schema_for_diff(schema_path) {
         Ok(s) => s,
         Err(e) => {
@@ -41,8 +43,13 @@ pub fn run_test(
         .filter(|c| filter.is_none_or(|f| c.name.contains(f)))
         .collect();
     if list {
-        for case in selected {
-            crate::cli::write_stdout(&format!("{}\n", case.name));
+        if json_out {
+            let names: Vec<&str> = selected.iter().map(|c| c.name.as_str()).collect();
+            crate::cli::write_stdout(&format!("{}\n", serde_json::json!(names)));
+        } else {
+            for case in selected {
+                crate::cli::write_stdout(&format!("{}\n", case.name));
+            }
         }
         return 0;
     }

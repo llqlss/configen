@@ -32,6 +32,33 @@ pub fn write_output_checked(
     format: OutputFormat,
     expected: Option<&crate::io::OutputFingerprint>,
 ) -> Result<(), OutputWriteError> {
+    write_output_checked_with(path, schema, state, create_parents, format, expected, false)
+}
+
+/// 同 [`write_output_checked`],但允许显式覆盖「存在却解析不了」的旧文件.
+///
+/// 只给用户显式保存用:启动读失败时自动保存已暂停,用户看到警告后点 Apply,
+/// 才允许把这份无法解析的文件重建。自动保存永远不能传 `true`.
+pub(crate) fn write_output_checked_with(
+    path: &Path,
+    schema: &ConfigSchema,
+    state: &AppState,
+    create_parents: bool,
+    format: OutputFormat,
+    expected: Option<&crate::io::OutputFingerprint>,
+    allow_unparsable_existing: bool,
+) -> Result<(), OutputWriteError> {
+    // 启动时挡过的目录/FIFO/设备,可能在运行期间被换进来。写前再查一次:
+    // 否则 JSON 的 read_to_string / rename 可能阻塞或覆盖非普通文件.
+    if path.exists() && !path.is_file() {
+        return Err(OutputWriteError::Io {
+            path: path.to_path_buf(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "output 路径不是普通文件",
+            ),
+        });
+    }
     if create_parents
         && let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -41,14 +68,22 @@ pub fn write_output_checked(
             source: e,
         })?;
     }
-    if let Some(cfg) = schema.output.as_ref()
-        && cfg.history
+    // 先做一次轻量冲突检查再备份:失败的写入不应把"没写成的旧文件"记进历史.
+    if let Some(expected) = expected
+        && let Some(actual) = crate::io::output_fingerprint(path)
+        && actual != *expected
     {
-        let _ = crate::io::backup_output(path, cfg.history_limit);
+        return Err(OutputWriteError::Conflict {
+            path: path.to_path_buf(),
+        });
     }
     match format {
-        OutputFormat::Json => write_output_json(path, schema, state, expected),
-        OutputFormat::Toml => write_output_toml(path, schema, state, expected),
+        OutputFormat::Json => {
+            write_output_json(path, schema, state, expected, allow_unparsable_existing)
+        }
+        OutputFormat::Toml => {
+            write_output_toml(path, schema, state, expected, allow_unparsable_existing)
+        }
     }
 }
 
@@ -96,7 +131,9 @@ pub fn render_output(
         OutputFormat::Json => render_output_json(schema, state),
         // `path = None` 的语义是"目标文件还不存在":TOML 那条路会读到空文档,
         // 渲染出没有用户注释 / 自定义表的版本 —— 正是新建文件时会写下的内容。
-        OutputFormat::Toml => render_output_toml(path, schema, state).map_err(|e| e.to_string()),
+        OutputFormat::Toml => {
+            render_output_toml(path, schema, state, false).map_err(|e| e.to_string())
+        }
     }
 }
 
@@ -107,11 +144,12 @@ fn write_output_json(
     schema: &ConfigSchema,
     state: &AppState,
     expected: Option<&crate::io::OutputFingerprint>,
+    allow_unparsable_existing: bool,
 ) -> Result<(), OutputWriteError> {
-    // 已有文件读不懂时拒绝覆盖:启动期读失败只会回退默认值(用户看不到内容),
+    // 已有文件读不懂时默认拒绝覆盖:启动期读失败只会回退默认值(用户看不到内容),
     // 而 JSON 写盘是全量重建 —— 一编辑就会把读不懂的那份内容整个销毁.
-    // TOML 那条路由 read-modify-write 的 parse 失败天然拦住,这里补齐 JSON.
-    if let Some(detail) = existing_json_problem(path) {
+    // 用户显式保存(启动错误已有 toast/状态栏警告)时才放行.
+    if !allow_unparsable_existing && let Some(detail) = existing_json_problem(path) {
         return Err(OutputWriteError::Parse {
             path: path.to_path_buf(),
             detail,
@@ -121,6 +159,16 @@ fn write_output_json(
         path: path.to_path_buf(),
         detail,
     })?;
+    if let Some(cfg) = schema.output.as_ref()
+        && cfg.history
+    {
+        crate::io::backup_output_checked(path, cfg.history_limit).map_err(|source| {
+            OutputWriteError::HistoryBackup {
+                path: path.to_path_buf(),
+                source,
+            }
+        })?;
+    }
     write_atomic(path, body.as_bytes(), expected)
 }
 
@@ -166,6 +214,11 @@ pub enum OutputWriteError {
     /// 写前检查发现磁盘指纹与预期不符:外部程序改过这个文件.
     Conflict {
         path: PathBuf,
+    },
+    /// history 已开启,但写前备份失败;写盘被取消,避免没有备份就覆盖当前文件.
+    HistoryBackup {
+        path: PathBuf,
+        source: std::io::Error,
     },
     UnsupportedType {
         key: String,
@@ -226,6 +279,7 @@ impl OutputWriteError {
             OutputWriteError::Io { path, .. } => Some(path),
             OutputWriteError::Parse { path, .. } => Some(path),
             OutputWriteError::Conflict { path } => Some(path),
+            OutputWriteError::HistoryBackup { path, .. } => Some(path),
             OutputWriteError::UnsupportedType { .. } => None,
         }
     }
@@ -250,6 +304,14 @@ impl OutputWriteError {
                 lang,
                 "io.output.changed_on_disk",
                 &[("path", &path.display().to_string())],
+            ),
+            OutputWriteError::HistoryBackup { path, source } => t_fmt(
+                lang,
+                "io.output.history_backup_failed",
+                &[
+                    ("path", &path.display().to_string()),
+                    ("err", &source.to_string()),
+                ],
             ),
             OutputWriteError::UnsupportedType { key, reason } => t_fmt(
                 lang,

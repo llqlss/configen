@@ -101,6 +101,11 @@ pub struct SchemaSession {
     /// 最近一次 load action 失败的错误文本;状态栏用它画红点.
     /// 与 `last_save_error` 分开:load 失败不代表有未落盘数据,不能拦关窗.
     pub last_action_error: Option<String>,
+    /// 启动时读取已有 output 失败的错误文本.
+    ///
+    /// 不能只回退默认值继续自动保存:第一次编辑就会把磁盘上那份用户文件覆盖掉。
+    /// 有值时 `flush_if_dirty` 停止自动写盘;用户显式保存成功后清除.
+    pub startup_read_error: Option<String>,
     /// 已经弹过持久错误 toast 的那条错误文本(自动保存去重用).
     ///
     /// 写盘失败后 `dirty` 保留,自动保存会按 debounce 持续重试;若每次失败都
@@ -203,6 +208,10 @@ pub struct SchemaSession {
     pub actions_disabled: bool,
     pub item_views: std::collections::HashMap<String, crate::schema::ItemResolvedView>,
     pub group_views: std::collections::HashMap<String, crate::schema::ItemResolvedView>,
+    /// 顶层 configs 的 key → 下标,避免每帧为 section_order 重建 HashMap.
+    pub config_index: std::collections::HashMap<String, usize>,
+    /// groups 的 key → 下标,同上.
+    pub group_index: std::collections::HashMap<String, usize>,
 }
 
 /// 用户点过 `ItemAction.confirm = true` 按钮后,等待在弹窗里"确认"的请求.
@@ -210,6 +219,9 @@ pub struct SchemaSession {
 /// 然后由 modal 层渲染.
 #[derive(Debug, Clone)]
 pub struct PendingActionConfirm {
+    /// 点按钮时所在的 session.确认框可能开着时用户切 tab/关 tab,
+    /// 执行必须回到原 session,否则会拿 active 的同名 key/action 误执行.
+    pub session_id: String,
     pub item_key: String,
     pub action_idx: usize,
     /// 在弹窗里展示的提示文本(用户写入的 confirm_message 或默认).

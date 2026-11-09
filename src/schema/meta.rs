@@ -150,6 +150,18 @@ mod tests {
     }
 
     #[test]
+    fn checked_in_meta_schema_matches_generator() {
+        let checked: serde_json::Value =
+            serde_json::from_str(include_str!("../../schema.schema.json"))
+                .expect("schema.schema.json 必须是合法 JSON");
+        assert_eq!(
+            checked,
+            super::meta_schema(),
+            "schema.schema.json 与生成器不一致,请运行 `configen meta-schema --write schema.schema.json`"
+        );
+    }
+
+    #[test]
     fn meta_schema_allows_dollar_schema_at_top_level() {
         let schema = super::meta_schema();
         assert!(schema["properties"]["$schema"].is_object());

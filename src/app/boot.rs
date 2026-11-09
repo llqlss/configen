@@ -1,8 +1,10 @@
 use super::{
-    AppState, ConfigApp, IndexMap, IndexSet, LEGACY_SCHEMA_ID, SchemaSession, SchemaSource,
+    AppState, ConfigApp, IndexMap, IndexSet, LEGACY_SCHEMA_ID, SchemaSession, SchemaSource, Toast,
+    ToastKind,
 };
 use crate::cli::StartupOptions;
 use crate::fonts::FontLoader;
+use crate::i18n::{Lang, t_fmt};
 use crate::info;
 use crate::io::{load_manifest_from, load_manifest_with_warning, load_schema_with_warning};
 use crate::schema::{Manifest, ManifestError, theme_is_dark};
@@ -277,15 +279,28 @@ impl ConfigApp {
         let dark_theme = theme_is_dark(&schema);
         // ROUND-3a BUG-4:见 `from_manifest_entry` 同款注释 — canonicalize 让
         //   watcher event 匹配能命中.
-        let output_path = schema
-            .output
-            .as_ref()
-            .map(|o| crate::watcher::canonicalize_path(&o.path));
-        let state = super::session::startup_state(&schema, &source);
+        let output_path = super::session::resolve_output_path(&schema, &source);
+        let (state, startup_read_error) = super::session::startup_state(&schema, &source);
         let mut session = SchemaSession::new_with_state(schema, source, output_path, state);
         session.schema_load_warning = schema_load_warning;
         session.actions_trusted = actions_trusted;
         session.actions_disabled = actions_disabled;
+        if let Some(err) = startup_read_error {
+            session.startup_read_error = Some(err.clone());
+            session.pending_toast = Some(Toast {
+                text: t_fmt(
+                    Lang::default(),
+                    "toast.output_startup_read_failed",
+                    &[("err", &err)],
+                ),
+                kind: ToastKind::Error,
+                shown_at: Instant::now(),
+                // 状态栏会一直显示这条错误直到解决;toast 只是即时提示.
+                // 若标 persistent,成功后的提示会被 `show_toast` 丢弃,红条也永不消失.
+                persistent: false,
+                background: None,
+            });
+        }
         // 与 `from_manifest_entry` 同款:loader 把 raw 丢掉了,这里按 source 重读一次.
         session.refresh_lint_from_source(crate::i18n::Lang::default());
         // legacy 启动同样要跑 `trigger = "load"`:这条路不经过
@@ -352,7 +367,7 @@ impl ConfigApp {
             && s.dirty
             && s.output_path.is_some()
         {
-            s.force_flush_now(crate::i18n::Lang::default());
+            s.force_flush_now_for_close(crate::i18n::Lang::default());
         }
         timings.first_flush = t_flush_start.elapsed();
         app.startup_timings = *timings;

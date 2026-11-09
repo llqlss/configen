@@ -7,6 +7,7 @@
 "recipe.error.not_bool" = "Recipe toggle requires a boolean field: {key}"
 "recipe.error.copy_cycle" = "Recipe copy has a cycle or a missing source"
 "profile.error.unknown" = "Profile not found: {name}"
+"profile.error.unknown_field" = "Profile references an unknown field: {key}"
 "profile.error.type_mismatch" = "Profile value for {key} has the wrong type"
 # Configen UI strings — English.
 #
@@ -80,6 +81,9 @@
 "status.unsaved" = "● Unsaved"
 "status.no_output" = "● No output path set — changes will not be written. Set one in the schema's output.path"
 "status.save_failed" = "● Save failed"
+"status.startup_read_failed" = "{err}; auto-save paused"
+"status.retry_startup_read" = "↻ Retry Read"
+"status.retry_startup_read.hover" = "Read the output file again; on success it replaces current values and clears undo"
 "status.saved" = "● Saved"
 "status.not_yet_saved" = "○ Not saved yet"
 "status.lint.tip" = "Same checks as configen validate; click to re-check. Counts come from the most recent load / reload"
@@ -170,6 +174,7 @@
 
 # ── Toasts ──
 "toast.save_failed" = "Save failed: {err}"
+"toast.output_startup_read_failed" = "{err}. Auto-save is paused to avoid overwriting the file with defaults; fix it or save manually."
 
 # ── Form area (center panel) ──
 "form.empty_manifest.heading" = "The manifest is empty"
@@ -230,6 +235,10 @@
 "toast.no_output" = "No output path set — there is nowhere to write. Set one in the schema's output.path"
 "toast.nothing_to_save" = "Already up to date — nothing to save"
 "toast.saved" = "Saved"
+"toast.output_retry_dirty" = "You have unsaved edits; save or undo them before reloading"
+"toast.output_retry_no_output" = "No output path to reload"
+"toast.output_reloaded" = "Output reloaded"
+"toast.output_reload_failed" = "Could not reload output: {err}"
 "toast.no_unapplied" = "No unapplied changes"
 "toast.applied" = "Changes applied"
 "toast.schema_reloaded" = "Schema reloaded"
@@ -499,6 +508,7 @@
 "io.output.io_failed" = "output ({path}) IO: {err}"
 "io.output.parse_failed" = "output ({path}) could not be parsed: {detail}"
 "io.output.changed_on_disk" = "output ({path}) changed on disk before saving; this write was cancelled — resolve the conflict first"
+"io.output.history_backup_failed" = "could not back up {path} before writing: {err}; save cancelled (history is enabled)"
 "io.output.toml_unsupported" = "TOML rejected the field {key}: {reason}"
 
 # ── values TOML cannot express ──

@@ -92,18 +92,28 @@ fn main() -> eframe::Result<()> {
             output,
             force,
             json,
+            defaults,
         }) => std::process::exit(configen::cli_init::run_init(
             &config,
             output.as_deref(),
             force,
             json,
+            &defaults,
         )),
-        Ok(CliCommand::MetaSchema { write }) => {
-            std::process::exit(configen::cli_meta::run_meta_schema(write.as_deref()))
+        Ok(CliCommand::MetaSchema { write, force }) => {
+            std::process::exit(configen::cli_meta::run_meta_schema(write.as_deref(), force))
         }
-        Ok(CliCommand::Doctor { schema, json }) => {
-            std::process::exit(configen::cli_doctor::run_doctor(schema.as_deref(), json))
-        }
+        Ok(CliCommand::Doctor {
+            schema,
+            json,
+            trust_actions,
+            no_actions,
+        }) => std::process::exit(configen::cli_doctor::run_doctor(
+            schema.as_deref(),
+            json,
+            trust_actions,
+            no_actions,
+        )),
         Ok(CliCommand::Diff {
             schema,
             left,

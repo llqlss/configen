@@ -13,8 +13,35 @@
 
 - **`validate` 能点出「条目 path 指向一份 manifest(也许是它自己)」这种混用** —— 此前这种结构完全合法的写法会静默 OK,启动后那一项却只会拿到空 schema + 警告。现在 `lint_manifest` 对被指文件做一次嗅探(顶层出现非空 `schemas`),报 `lint.manifest.path_is_manifest` 警告;文档 §7 同步。
 
+- **schema 的复用与预设** —— 新增 `extends`（基础 schema 合并）、`profiles`（命名值组，View 菜单切换）、`recipes`（Set/Reset/Toggle/Copy 复合操作）；schema 侧的可复用性不再靠复制粘贴。
+- **CLI 自动化工具** —— 新增 `diff`（两文件字段级差异，`--exit-code` 可进 CI）、`merge`（按字段选 mine/theirs）、`set`（无头写入，`--set-json`/`--dry-run`/`--check`）、`doctor`（只读诊断）、`history`（写盘前备份与恢复）、`init`（从现有配置反推 schema）、`meta-schema`（生成 Draft 2020-12 契约）、`test`（schema 内声明案例回归）、`mcp`（只读 MCP stdio server）。
+- **历史备份** —— `output.history = true` 时写盘前备份到 `.configen-history`，`history_limit` 控制保留份数；恢复前也会先备份当前文件。
+
 ### Fixed
 
+- **关窗/切 tab 的补写不再把启动读失败的坏 output 重建** —— 关闭窗口或标签时的自动补写此前借用了“显式保存”的权限，会把刚读失败、无法解析的 JSON/TOML 直接覆盖成当前内存值。现在补写只允许写已有且可解析的文件，失败会触发正常的未保存确认；只有 Cmd+S / Apply / form 提交这类明确动作才能重建坏文件。
+- **schema 重载换 `output.path` 时先读新文件，不再盲写覆盖** —— 路径变化后若新文件已有内容且本地无未保存修改，会读取并采用其值；读失败或本地有编辑则重新暂停自动保存并提示，等待用户处理，而不是把旧 state 写进新路径。
+- **“保留我的修改”后清除过期的启动读错误** —— watcher 已成功读到磁盘文件后，旧的 `startup_read_error` 继续挂着会让后续自动保存永久暂停；现在该路径会清掉错误，仅保留 `auto_save_paused` 的一次性暂停。
+- **`--log` / `--output` 路径守卫补齐词法归一化与隐式 manifest/schema output** —— `newdir/../schema.json` 这类尚不存在的父目录路径此前绕过 canonicalize 比较；现在先归一化 `.` / `..`。`--output` 也拒绝默认/环境 manifest，`--log` 还会 best-effort 预读显式 schema/manifest 与自动发现 schema，拒绝落到 schema 声明的 `output.path` 上。
+- **`--log` 拒绝与 schema/manifest/output 同路径** —— 日志 sink 会创建或轮转目标文件，指到这些文件上会破坏 schema/manifest 或与配置互相覆盖；启动前返回 2。
+- **`--output` / `--log` 守卫覆盖全部隐式发现候选** —— 只传 `--output schema.json` 或 `--log schema.json` 时，即使文件尚不存在，也会因为下次启动可能被当成 schema 而拒绝；相对路径先按 cwd 绝对化再比较。
+- **`history --restore` 拒绝把备份恢复到 schema 自身** —— 若历史 schema 的 `output.path` 指回 schema，恢复会直接覆盖 schema；现在命令返回 2 并保持原文件。
+- **`doctor` 提示 output 与 schema 是同一个文件** —— 此前只检查目录可写性，历史 schema 若把 `output.path` 指回 schema 自身，doctor 不会指出保存会覆盖 schema。
+- **history 备份失败时取消写盘** —— 此前 `backup_output` 的错误被 `.ok()` 吞掉，history 已开启但备份目录不可用时仍会覆盖当前 output；现在保存失败并保留原文件，错误类型为 `OutputWriteError::HistoryBackup`。
+- **`configen test --list --json` 现在输出 JSON 数组** —— 此前 `--json` 只影响失败汇总,`--list` 仍逐行打印纯文本,脚本无法稳定解析。现在与其它 `--json` 输出保持机器格式一致。
+- **启动读 output 失败后可从状态栏重试** —— 修好文件后不必重启:没有未保存编辑时状态栏出现「↻ 重新读取」,成功即恢复值并解除自动保存暂停;有编辑时按钮隐藏,避免整体重读覆盖输入。
+- **GUI 启动读取已有 output 失败时不再静默用默认值覆盖** —— 解析失败或 output 不是普通文件时,界面仍显示默认值,第一次编辑的自动保存就会把磁盘上那份文件整个重建;现在启动错误会进持久 toast 与状态栏,自动保存暂停,直到用户显式保存。显式保存允许把无法解析的旧文件重建(JSON/TOML 都覆盖),避免配置损坏后连修复入口都没有。
+- **`meta-schema --write` 不再静默覆盖不同内容** —— 目标已存在且与将生成的内容不同时拒绝写入并提示 `--force`；内容相同则幂等放行，方便重复生成。避免误把手写 schema / 配置文件替换成 meta-schema。
+- **`configen test` 案例文件的未知字段现在报错** —— `CaseFile` / `Case` 启用 `deny_unknown_fields`；`expect_visble` 这类拼写错误此前会被静默忽略，案例“通过”却什么都没断言。现在解析失败并返回 2。
+- **`history --restore` 在无法备份当前 output 时不再继续** —— 恢复前备份旧文件是回滚保障；此前备份失败被静默吞掉，仍然覆盖当前 output，选错备份就再也退不回来。现在备份失败直接报错并保持原文件不变。
+- **`doctor` 现在提示 output 扩展名与 `format` 不一致** —— `.toml` 配 JSON（或反过来）会写出扩展名骗人的内容；doctor 对明确的 `.json` / `.toml` 给出 note，其它扩展名不猜。
+- **history 备份更安全** —— 新建 `.configen-history` 使用 `0700`;过宽时 `doctor` 警告;渲染失败不再产生无意义的备份。
+- **GUI 启动读取相对 `output.path` 也统一按 schema 目录解析** —— 写盘与检查已修过,但 `startup_state` 仍用 schema 里的原样相对路径;从别的 cwd 启动时读不到已有配置,再用默认值保存就会覆盖磁盘内容。现在启动读取、写盘、检查、CLI 全部走同一解析。
+- **`doctor` 不再把非 shell 命令的 `~/...` 当成已展开路径** —— 非 shell 模式文档本就说明不解析 `~`;诊断却展开后判为可执行,真正 spawn 仍找不到。现在与执行层一致。
+- **action 的 `cwd = "~/..."` 现在执行层也会展开** —— 此前 `doctor` 会先展开再检查,真正 spawn 却把字面 `~` 交给 `current_dir`,诊断通过、按钮失败。`resolve_cwd` 与诊断统一走 `expand_tilde`。
+- **`doctor` 补上 history/信任状态并统一 `~` 路径** —— `doctor` 现在报告 `.configen-history` 路径、备份数与可写性；`actions.trusted/disabled` 尊重 `--trust-actions` / `--no-actions` / `CONFIGEN_NO_ACTIONS`，不再把 `--no-actions` 下仍说成可执行；output、action cwd 与命令路径里的 `~` 都会展开。`test` / `set` 的 schema 路径也补了 `~` 展开。
+
+- **相对 `output.path` 现在统一按 schema 所在目录解析** —— GUI 此前按进程 cwd 解析，CLI 的 `set`/`history`/`check`/`doctor` 却按 schema 目录，同一份 schema 从不同目录启动会写不同文件。现在 GUI、`check` 与 CLI 一致；绝对路径与 `~/...` 行为不变。相对路径若要指向 cwd，请改用绝对路径或显式 `--output`。
 - **`configen edit` / `--manifest` 指到一个「存在但读不了」的文件时照旧开 GUI,进程永不退出** —— 显式路径读失败(无权限 / 非 UTF-8)会被 `load_schema_for` 的错误回退接住并启默认 schema 窗口,脚本把窗口当终点就永远挂住(2026-11-06 无权限探针实测).现在显式路径在开窗前校验可读性,读不了就报「无法读取」+ 路径并 exit(2),与 `form` 模式同一条契约.
 - **style-guide §9 有两处与实现不符的描述** —— `spacing_scale` 写非法值的实际行为是「视为未配置 + `--validate` 逐个点名」,不是「静默回退 md」;`preset` 与 `spacing_scale` 的真实关系是「token 档位替换 preset 自带的 padding」(`card` + `lg` → `[12,12,12,12]`),不是「token 在 preset 上不生效」.代码语义与 ADR 0003 一致,只改文档.
 - **数字框里输入 `inf` / `1e999` 会把配置写成 `null`** —— `DragValue` 的文本解析接受非有限浮点数,写进 state 后 `serde_json` 会序列化成 `null`(界面上又显示回 0);stepper 的加减也可能溢出成 `inf`.现在非有限值一律不写回,保留原值.

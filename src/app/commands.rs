@@ -68,7 +68,7 @@ impl ConfigApp {
         // 的确认框.
         for s in self.sessions.values_mut() {
             if s.has_unsaved_changes() && !s.is_manual_mode() && s.output_path.is_some() {
-                s.force_flush_now(self.lang);
+                s.force_flush_now_for_close(self.lang);
             }
         }
         // 仍未落盘的一律拦下来.`last_save_error` 遗留也算 —— 那表示最近一次写盘失败,
@@ -365,6 +365,7 @@ impl ConfigApp {
             let s = self.sessions.get_mut(id).expect("checked above");
             // 记下已读版本,避免后台 5s 轮询在用户读 diff 时反复覆盖 pending.
             s.schema_mtime = parsed_mtime;
+            self.pending_schema_reload.retain(|p| p.id != id);
             self.pending_schema_reload.push(super::PendingSchemaReload {
                 id: id.to_string(),
                 schema: new_schema,
@@ -375,7 +376,9 @@ impl ConfigApp {
             return Ok(());
         }
         // 立即应用必须把本条放到队首:队列里可能已有别的 session 的待确认项,
-        // `apply_pending_schema_reload` 只会取第一项.
+        // `apply_pending_schema_reload` 只会取第一项.同一 session 的旧 pending
+        // 要先摘掉,否则新旧两份候选会排队,应用第二份时用的是过期内容.
+        self.pending_schema_reload.retain(|p| p.id != id);
         self.pending_schema_reload.insert(
             0,
             super::PendingSchemaReload {
@@ -397,7 +400,10 @@ impl ConfigApp {
             notifications::show_toast_error(self, t(lang, "toast.no_active_session"));
             return;
         };
-        let result = self.sessions.get_mut(&id).map(|s| s.apply_profile(name));
+        let result = self
+            .sessions
+            .get_mut(&id)
+            .map(|s| s.apply_profile_with_lang(name, lang));
         match result {
             Some(Ok(n)) => {
                 let msg = t_fmt(
@@ -422,7 +428,10 @@ impl ConfigApp {
             notifications::show_toast_error(self, t(lang, "toast.no_active_session"));
             return;
         };
-        let result = self.sessions.get_mut(&id).map(|s| s.apply_recipe(name));
+        let result = self
+            .sessions
+            .get_mut(&id)
+            .map(|s| s.apply_recipe_with_lang(name, lang));
         match result {
             Some(Ok(n)) => {
                 let msg = t_fmt(
@@ -465,6 +474,54 @@ impl ConfigApp {
             }
         }
     }
+    /// 启动读 output 失败后,从状态栏按钮手动重试一次.
+    pub fn retry_startup_output_read(&mut self) {
+        let lang = self.lang;
+        let Some(id) = self.active_or_legacy_id() else {
+            notifications::show_toast_error(self, t(lang, "toast.no_active_session"));
+            return;
+        };
+        if let Some(s) = self.sessions.get(&id) {
+            if s.has_unsaved_changes() {
+                notifications::show_toast_error(self, t(lang, "toast.output_retry_dirty"));
+                return;
+            }
+            if s.output_path.is_none() {
+                notifications::show_toast_error(self, t(lang, "toast.output_retry_no_output"));
+                return;
+            }
+        }
+        let has_retryable_error = self
+            .sessions
+            .get(&id)
+            .is_some_and(|s| s.startup_read_error.is_some());
+        if !has_retryable_error {
+            // 错误已被其它路径解决(例如外部 reload);不要再报“已重新读取”.
+            return;
+        }
+        let result = match self.sessions.get_mut(&id) {
+            Some(s) => s.retry_startup_output_read(),
+            None => Err(t(lang, "toast.no_active_session").to_string()),
+        };
+        match result {
+            Ok(()) => {
+                // 这次读取已经接受了磁盘上的内容,旧的外部变更提示不能再挂起.
+                self.pending_external_changes.remove(&id);
+                // 待确认 action 绑定的是替换前的值;保留会让用户确认后执行到新值上.
+                self.pending_action_confirms.retain(|p| p.session_id != id);
+                notifications::show_toast(
+                    self,
+                    t(lang, "toast.output_reloaded"),
+                    ToastKind::Success,
+                );
+            }
+            Err(e) => {
+                let msg = t_fmt(lang, "toast.output_reload_failed", &[("err", &e)]);
+                notifications::show_toast_error(self, msg)
+            }
+        }
+    }
+
     /// 「重置全部为默认」的入口(Edit 菜单 / `Cmd+Shift+R`):只挂上确认框,不动数据.
     pub fn request_reset_all(&mut self) {
         self.pending_reset_all_confirm = true;

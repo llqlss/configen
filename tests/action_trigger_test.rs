@@ -10,6 +10,7 @@ use std::time::Duration;
 use configen::app::{SchemaSession, TriggerSource};
 use configen::i18n::Lang;
 use configen::schema::ManifestEntry;
+use configen::schema::action::{ActionContext, ActionSpec};
 use tempfile::tempdir;
 
 /// 等启动期那次后台写盘落地。
@@ -834,4 +835,11 @@ shell = true
         "按钮触发前应先落盘最新值,实际内容:{written}"
     );
     assert!(out.exists());
+}
+
+#[test]
+fn action_cwd_expands_tilde_like_doctor() {
+    let spec: ActionSpec = toml::from_str(r#"cwd = "~/configen-test""#).unwrap();
+    let expected = dirs::home_dir().expect("home").join("configen-test");
+    assert_eq!(spec.resolve_cwd(&ActionContext::default()), Some(expected));
 }

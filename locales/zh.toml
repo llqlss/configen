@@ -7,6 +7,7 @@
 "recipe.error.not_bool" = "recipe toggle 只能用于布尔字段:{key}"
 "recipe.error.copy_cycle" = "recipe 的 copy 存在循环或缺少来源"
 "profile.error.unknown" = "profile 不存在:{name}"
+"profile.error.unknown_field" = "profile 引用了未知字段:{key}"
 "profile.error.type_mismatch" = "profile 字段 {key} 的值类型不匹配"
 # Configen 界面文案 —— 中文.
 #
@@ -77,6 +78,9 @@
 "status.unsaved" = "● 未保存"
 "status.no_output" = "● 未设置 output,改动不会写盘 —— 在 schema 的 output.path 里指定一个"
 "status.save_failed" = "● 保存失败"
+"status.startup_read_failed" = "{err};自动保存已暂停"
+"status.retry_startup_read" = "↻ 重新读取"
+"status.retry_startup_read.hover" = "重新读取 output;成功后会替换当前值并清空撤销栈"
 "status.saved" = "● 已保存"
 "status.not_yet_saved" = "○ 尚未保存"
 "status.lint.tip" = "与 configen validate 是同一套检查;点开可重新检查.数字来自最近一次加载 / 重载"
@@ -167,6 +171,7 @@
 
 # ── toast 通知 ──
 "toast.save_failed" = "保存失败:{err}"
+"toast.output_startup_read_failed" = "{err}。已暂停自动保存,避免用默认值覆盖原文件;请修复文件或手动保存。"
 
 # ── 表单区(中央面板) ──
 "form.empty_manifest.heading" = "manifest 为空"
@@ -227,6 +232,10 @@
 "toast.no_output" = "未设置 output 路径,改动无处可写 —— 在 schema 的 output.path 里指定"
 "toast.nothing_to_save" = "已是最新,没有待保存的改动"
 "toast.saved" = "已保存"
+"toast.output_retry_dirty" = "有未保存修改;请先保存或撤销,再重新读取"
+"toast.output_retry_no_output" = "没有 output 路径,无法重新读取"
+"toast.output_reloaded" = "output 已重新读取"
+"toast.output_reload_failed" = "重新读取 output 失败:{err}"
 "toast.no_unapplied" = "没有未应用的修改"
 "toast.applied" = "已应用修改"
 "toast.schema_reloaded" = "schema 已重新加载"
@@ -490,6 +499,7 @@
 "io.output.io_failed" = "output ({path}) IO: {err}"
 "io.output.parse_failed" = "output ({path}) 解析失败: {detail}"
 "io.output.changed_on_disk" = "output ({path}) 在保存前被外部修改,已取消本次写入;请先处理冲突"
+"io.output.history_backup_failed" = "写入前备份 {path} 失败: {err};已取消保存(history 已开启)"
 "io.output.toml_unsupported" = "TOML 拒绝字段 {key}: {reason}"
 
 # ── TOML 表达不了的那个值 ──

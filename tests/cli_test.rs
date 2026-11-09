@@ -4263,3 +4263,32 @@ fn enum_aliases_for_the_default_are_not_reported() {
         );
     }
 }
+
+#[test]
+fn doctor_parses_global_action_switches() {
+    let args = vec!["--no-actions".to_string(), "doctor".to_string()];
+    match parse_args(&args).unwrap() {
+        CliCommand::Doctor {
+            no_actions,
+            trust_actions,
+            ..
+        } => {
+            assert!(no_actions);
+            assert!(!trust_actions);
+        }
+        other => panic!("expected Doctor, got {other:?}"),
+    }
+
+    let args = vec!["--trust-actions".to_string(), "doctor".to_string()];
+    match parse_args(&args).unwrap() {
+        CliCommand::Doctor {
+            no_actions,
+            trust_actions,
+            ..
+        } => {
+            assert!(!no_actions);
+            assert!(trust_actions);
+        }
+        other => panic!("expected Doctor, got {other:?}"),
+    }
+}

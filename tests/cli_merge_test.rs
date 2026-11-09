@@ -1,6 +1,33 @@
 use configen::cli_merge::run_merge;
 
 #[test]
+fn merge_refuses_to_overwrite_schema() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let schema = dir.path().join("schema.json");
+    std::fs::write(
+        &schema,
+        r#"{"configs":[{"key":"a","label":"A","type":"integer","default":0}]}"#,
+    )
+    .unwrap();
+    let left = dir.path().join("left.json");
+    let right = dir.path().join("right.json");
+    std::fs::write(&left, r#"{"a":1}"#).unwrap();
+    std::fs::write(&right, r#"{"a":2}"#).unwrap();
+    let before = std::fs::read_to_string(&schema).unwrap();
+    assert_eq!(
+        run_merge(
+            &schema,
+            left.to_str().unwrap(),
+            right.to_str().unwrap(),
+            true,
+            Some(&schema)
+        ),
+        2
+    );
+    assert_eq!(std::fs::read_to_string(&schema).unwrap(), before);
+}
+
+#[test]
 fn prefer_mine_and_theirs_apply_per_field() {
     let dir = tempfile::tempdir().expect("tempdir");
     let schema = dir.path().join("schema.json");
@@ -49,4 +76,67 @@ fn prefer_mine_and_theirs_apply_per_field() {
     let theirs: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&out_theirs).unwrap()).unwrap();
     assert_eq!(theirs["a"], 9);
+}
+
+#[test]
+fn merge_rejects_value_that_does_not_match_schema_type() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let schema = dir.path().join("schema.json");
+    std::fs::write(
+        &schema,
+        r#"{"configs":[{"key":"port","label":"P","type":"integer","default":0}]}"#,
+    )
+    .unwrap();
+    let left = dir.path().join("left.json");
+    let right = dir.path().join("right.json");
+    std::fs::write(&left, r#"{"port":"not-a-number"}"#).unwrap();
+    std::fs::write(&right, r#"{"port":1}"#).unwrap();
+    let out = dir.path().join("merged.json");
+    assert_eq!(
+        run_merge(
+            &schema,
+            left.to_str().unwrap(),
+            right.to_str().unwrap(),
+            true,
+            Some(&out)
+        ),
+        2
+    );
+    assert!(!out.exists(), "类型不符时不应写出半成品");
+}
+
+#[test]
+fn both_stdin_inputs_are_rejected() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let schema = dir.path().join("schema.json");
+    std::fs::write(&schema, r#"{"configs":[]}"#).unwrap();
+    assert_eq!(run_merge(&schema, "-", "-", true, None), 2);
+}
+
+#[test]
+fn toml_output_is_used_when_extension_is_toml() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let schema = dir.path().join("schema.json");
+    std::fs::write(
+        &schema,
+        r#"{"configs":[{"key":"server.port","label":"P","type":"integer","default":0}]}"#,
+    )
+    .unwrap();
+    let left = dir.path().join("left.json");
+    let right = dir.path().join("right.json");
+    std::fs::write(&left, r#"{"server":{"port":8080}}"#).unwrap();
+    std::fs::write(&right, r#"{"server":{"port":443}}"#).unwrap();
+    let out = dir.path().join("merged.toml");
+    assert_eq!(
+        run_merge(
+            &schema,
+            left.to_str().unwrap(),
+            right.to_str().unwrap(),
+            true,
+            Some(&out)
+        ),
+        0
+    );
+    let parsed: toml::Value = toml::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    assert_eq!(parsed["server"]["port"].as_integer(), Some(8080));
 }

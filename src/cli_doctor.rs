@@ -18,6 +18,10 @@ struct OutputInfo {
     writable: Option<bool>,
     parse: Option<String>,
     note: Option<String>,
+    history_dir: Option<PathBuf>,
+    history_writable: Option<bool>,
+    history_count: Option<usize>,
+    history_note: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -27,6 +31,8 @@ struct ActionInfo {
     click: usize,
     post_save: bool,
     missing: Vec<String>,
+    trusted: bool,
+    disabled: bool,
 }
 
 fn locate_level(path: &Path) -> String {
@@ -62,19 +68,45 @@ fn locate_level(path: &Path) -> String {
     "explicit".into()
 }
 
+fn probe_dir_writable(dir: &Path) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let probe = dir.join(format!(
+        ".configen-doctor-{}-{stamp}.tmp",
+        std::process::id()
+    ));
+    match std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 fn check_output(schema: &crate::schema::ConfigSchema, schema_path: Option<&Path>) -> OutputInfo {
     let mut info = OutputInfo::default();
     let Some(out) = schema.output.as_ref() else {
         info.note = Some("schema 没有 output 段".into());
         return info;
     };
-    let resolved = if out.path.is_absolute() {
-        out.path.clone()
+    let expanded = crate::schema::expand_tilde(&out.path);
+    let resolved = if expanded.is_absolute() {
+        expanded
     } else {
         schema_path
             .and_then(|p| p.parent())
             .unwrap_or_else(|| Path::new("."))
-            .join(&out.path)
+            .join(expanded)
     };
     info.path = Some(resolved.clone());
     info.format = match out.format {
@@ -89,24 +121,51 @@ fn check_output(schema: &crate::schema::ConfigSchema, schema_path: Option<&Path>
     }
     if info.parent_exists {
         // 用一个临时探测文件判断目录可写,不触碰 output 本身.
-        let probe = resolved.with_extension("configen-doctor-write-probe");
-        match std::fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&probe)
-        {
-            Ok(_) => {
-                let _ = std::fs::remove_file(&probe);
-                info.writable = Some(true);
-            }
-            Err(e) => {
-                info.writable = Some(false);
-                info.note = Some(format!("父目录不可写:{e}"));
-            }
+        let parent = resolved
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        if probe_dir_writable(parent) {
+            info.writable = Some(true);
+        } else {
+            info.writable = Some(false);
+            info.note = Some("父目录不可写".into());
         }
     } else {
         info.writable = Some(false);
         info.note = Some("父目录不存在".into());
+    }
+    // 扩展名与 format 不一致时给出提示:`.toml` 配 JSON format 会写出
+    // TOML 扩展名的 JSON,肉眼很难第一时间发现.只对明确的 .json/.toml 提示,
+    // 其它扩展名(或没有扩展名)不猜.
+    let ext = resolved
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    let expected = match out.format {
+        crate::schema::OutputFormat::Json => "json",
+        crate::schema::OutputFormat::Toml => "toml",
+    };
+    if let Some(ext) = ext
+        && (ext == "json" || ext == "toml")
+        && ext != expected
+    {
+        let msg = format!("output 扩展名 .{ext} 与 format {expected} 不一致");
+        info.note = Some(match info.note.take() {
+            Some(note) => format!("{note};{msg}"),
+            None => msg,
+        });
+    }
+    // GUI 启动会拒绝 output == schema,但历史 schema 里可能已经写成这样;
+    // doctor 必须能把这个危险配置直接指出来,而不是只说"可写".
+    if let Some(sp) = schema_path
+        && crate::watcher::canonicalize_path(&resolved) == crate::watcher::canonicalize_path(sp)
+    {
+        let msg = "output 与 schema 是同一个文件,保存会覆盖 schema".to_string();
+        info.note = Some(match info.note.take() {
+            Some(note) => format!("{note};{msg}"),
+            None => msg,
+        });
     }
     if info.exists {
         match crate::io::read_output(&resolved, schema, out.format) {
@@ -116,39 +175,112 @@ fn check_output(schema: &crate::schema::ConfigSchema, schema_path: Option<&Path>
     } else {
         info.parse = Some("文件不存在,首次保存会创建".into());
     }
+    if out.history {
+        let hd = crate::io::history_dir(&resolved);
+        info.history_count = Some(crate::io::list_history(&resolved).len());
+        let writable = if hd.is_dir() {
+            probe_dir_writable(&hd)
+        } else if hd.exists() {
+            info.history_note = Some("history 路径不是目录".into());
+            false
+        } else {
+            let parent = resolved
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            if probe_dir_writable(parent) {
+                info.history_note = Some("目录不存在,首次写盘时创建".into());
+                true
+            } else {
+                false
+            }
+        };
+        info.history_writable = Some(writable);
+        #[cfg(unix)]
+        if hd.is_dir() {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(meta) = std::fs::metadata(&hd) {
+                let mode = meta.permissions().mode() & 0o777;
+                if mode & 0o077 != 0 {
+                    info.history_note = Some(format!("目录权限过宽 (0o{mode:03o});建议 chmod 700"));
+                }
+            }
+        }
+        info.history_dir = Some(hd);
+    }
     info
 }
 
-fn command_exists(cmd: &str) -> bool {
+fn is_executable_file(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata()
+            .map(|m| m.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn command_exists(cmd: &str, cwd: Option<&Path>) -> bool {
     if cmd.is_empty() || cmd.contains('$') || cmd.contains('{') {
         // 占位符要运行时才知道;doctor 不执行也不猜.
         return true;
     }
+    // 非 shell 模式按文档不解析 `~`;这里也不展开,否则 doctor 会放行一个
+    // 真正 spawn 时必然找不到的可执行文件.相对路径仍按 action cwd 解析.
     let path = Path::new(cmd);
     if path.components().count() > 1 {
-        return path.is_file();
+        // 相对可执行文件按 action 的 cwd 解析;cwd 本身可能带占位符,
+        // 那种情况无法静态判断,按“可能可执行”处理,避免误报.
+        return match cwd {
+            Some(base)
+                if base.to_string_lossy().contains('$') || base.to_string_lossy().contains('{') =>
+            {
+                true
+            }
+            Some(base) => {
+                let base = crate::schema::expand_tilde(base);
+                is_executable_file(&base.join(path))
+            }
+            None => is_executable_file(path),
+        };
     }
     std::env::var_os("PATH")
         .map(|paths| {
             std::env::split_paths(&paths).any(|dir| {
                 let candidate = dir.join(cmd);
-                candidate.is_file()
+                is_executable_file(&candidate)
             })
         })
         .unwrap_or(false)
 }
 
-fn check_command(cmd: &crate::schema::ShellCommand, missing: &mut Vec<String>) {
+fn check_command(cmd: &crate::schema::ShellCommand, cwd: Option<&Path>, missing: &mut Vec<String>) {
     if cmd.shell {
         let sh = if cfg!(windows) { "cmd" } else { "sh" };
-        if !command_exists(sh) {
+        if !command_exists(sh, None) {
             missing.push(sh.to_string());
         }
         return;
     }
-    if !command_exists(&cmd.command) {
+    if !command_exists(&cmd.command, cwd) {
         missing.push(cmd.command.clone());
     }
+}
+
+fn check_action_command(
+    cmd: &crate::schema::action::ActionCommand,
+    cwd: Option<&Path>,
+    missing: &mut Vec<String>,
+) {
+    check_command(&cmd.shell, cwd, missing);
 }
 
 fn check_actions(schema: &crate::schema::ConfigSchema) -> ActionInfo {
@@ -161,33 +293,35 @@ fn check_actions(schema: &crate::schema::ConfigSchema) -> ActionInfo {
                 ActionTrigger::Load => info.load += 1,
             }
             for cmd in &spec.commands {
-                check_command(&cmd.shell, &mut info.missing);
+                check_action_command(cmd, spec.policy.cwd.as_deref(), &mut info.missing);
             }
         }
-        info.post_save = schema
-            .post_save
-            .as_ref()
-            .map(|p| p.enabled)
-            .unwrap_or(false);
-        return info;
-    }
-    // 兼容尚未归一化的旧 schema(正常 parse 后不会走到这里).
-    for item in schema.all_items() {
-        let Some(actions) = item.actions.as_ref() else {
-            continue;
-        };
-        for action in actions {
-            info.click += 1;
-            for cmd in &action.commands {
-                check_command(cmd, &mut info.missing);
+    } else {
+        // 兼容尚未归一化的旧 schema(正常 parse 后不会走到这里).
+        for item in schema.all_items() {
+            let Some(actions) = item.actions.as_ref() else {
+                continue;
+            };
+            for action in actions {
+                info.click += 1;
+                for cmd in &action.commands {
+                    check_command(cmd, None, &mut info.missing);
+                }
             }
         }
     }
+    // `post_save` 不进入 ActionBook(它发生在写盘之后,不是 Click/Save/Load 触发),
+    // 所以无论有没有 book 都要单独检查.早退会让带 actions 的 schema 静默漏掉
+    // post_save 里写错的命令.
     if let Some(ps) = schema.post_save.as_ref().filter(|p| p.enabled) {
         info.post_save = true;
-        info.save += ps.commands.len();
+        // 旧 schema 的计数口径把 post_save 命令算作 save;有 book 时 save 已按
+        // ActionBook 统计,不重复累加.
+        if schema.actions.is_none() {
+            info.save += ps.commands.len();
+        }
         for cmd in &ps.commands {
-            check_command(cmd, &mut info.missing);
+            check_command(cmd, None, &mut info.missing);
         }
     }
     info.missing.sort();
@@ -270,6 +404,20 @@ fn render_text(
             if let Some(note) = output.note.as_ref() {
                 out.push_str(&format!("output note: {note}\n"));
             }
+            if let Some(dir) = output.history_dir.as_ref() {
+                out.push_str(&format!(
+                    "history: {} ({} backups, writable: {})\n",
+                    dir.display(),
+                    output.history_count.unwrap_or(0),
+                    output
+                        .history_writable
+                        .map(|w| if w { "yes" } else { "no" })
+                        .unwrap_or("n/a")
+                ));
+                if let Some(note) = output.history_note.as_ref() {
+                    out.push_str(&format!("history note: {note}\n"));
+                }
+            }
         }
         None => out.push_str("output: 未配置\n"),
     }
@@ -290,8 +438,15 @@ fn render_text(
             actions.missing.join(", ")
         ));
     } else {
-        out.push_str("actions executable: ok (静态 PATH 检查,未执行)\n");
+        out.push_str("actions executable: ok (静态 PATH/可执行位检查,未执行)\n");
     }
+    out.push_str(if actions.disabled {
+        "actions trust: disabled (--no-actions or CONFIGEN_NO_ACTIONS)\n"
+    } else if actions.trusted {
+        "actions trust: trusted (explicit source or --trust-actions)\n"
+    } else {
+        "actions trust: denied for implicit discovery; GUI skips load/save actions (use --schema or --trust-actions)\n"
+    });
     out.push_str(&format!(
         "timezone: {}\n",
         std::env::var("TZ").unwrap_or_else(|_| "system".into())
@@ -301,7 +456,12 @@ fn render_text(
 }
 
 /// 返回进程退出码:0 检查完成,2 schema 读不到.
-pub fn run_doctor(schema_arg: Option<&Path>, json: bool) -> i32 {
+pub fn run_doctor(
+    schema_arg: Option<&Path>,
+    json: bool,
+    trust_actions: bool,
+    no_actions: bool,
+) -> i32 {
     let expanded = schema_arg.map(crate::schema::expand_tilde);
     let (schema, source, warning) = match expanded.as_deref() {
         Some(p) => crate::io::load_schema_for(p),
@@ -322,7 +482,12 @@ pub fn run_doctor(schema_arg: Option<&Path>, json: bool) -> i32 {
         Some(crate::cli::lint_schema(&raw, p, crate::i18n::Lang::Zh))
     });
     let output = check_output(&schema, source_path(&source));
-    let actions = check_actions(&schema);
+    let mut actions = check_actions(&schema);
+    let env_disabled = std::env::var("CONFIGEN_NO_ACTIONS")
+        .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"))
+        .unwrap_or(false);
+    actions.disabled = no_actions || env_disabled;
+    actions.trusted = !actions.disabled && (trust_actions || schema_arg.is_some());
     let schema_path = source_path(&source);
     if json {
         let payload = json!({
@@ -349,8 +514,16 @@ pub fn run_doctor(schema_arg: Option<&Path>, json: bool) -> i32 {
                 "writable": output.writable,
                 "parse": output.parse,
                 "note": output.note,
+                "history": {
+                    "dir": output.history_dir.as_ref().map(|p| p.display().to_string()),
+                    "writable": output.history_writable,
+                    "count": output.history_count,
+                    "note": output.history_note,
+                },
             },
             "actions": {
+                "trusted": actions.trusted,
+                "disabled": actions.disabled,
                 "load": actions.load,
                 "save": actions.save,
                 "click": actions.click,
@@ -416,6 +589,104 @@ mod tests {
     }
 
     #[test]
+    fn doctor_checks_post_save_commands_even_with_action_book() {
+        let schema: crate::schema::ConfigSchema = serde_json::from_value(serde_json::json!({
+            "configs": [],
+            "actions": {
+                "load": {"trigger": "load", "commands": [{"command": "sh", "args": ["-c", "true"]}]}
+            },
+            "post_save": {
+                "enabled": true,
+                "commands": [{"command": "definitely-not-a-real-post-save-command"}]
+            }
+        }))
+        .unwrap();
+        let info = check_actions(&schema);
+        assert_eq!(info.load, 1);
+        assert!(info.post_save);
+        assert_eq!(
+            info.missing,
+            vec!["definitely-not-a-real-post-save-command".to_string()]
+        );
+    }
+
+    #[test]
+    fn relative_command_is_checked_against_action_cwd() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("run.sh");
+        std::fs::write(&script, "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&script).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&script, perms).unwrap();
+        }
+        let cmd = crate::schema::action::ActionCommand {
+            shell: crate::schema::ShellCommand {
+                command: "./run.sh".into(),
+                args: vec![],
+                shell: false,
+                serial: false,
+            },
+            timeout_ms: None,
+            when: None,
+            retry: None,
+        };
+        let mut missing = Vec::new();
+        check_action_command(&cmd, Some(dir.path()), &mut missing);
+        assert!(
+            missing.is_empty(),
+            "相对命令应按 action cwd 命中:{missing:?}"
+        );
+
+        let mut missing = Vec::new();
+        check_action_command(&cmd, Some(Path::new("/definitely/missing")), &mut missing);
+        assert_eq!(missing, vec!["./run.sh".to_string()]);
+    }
+
+    #[test]
+    fn doctor_reports_history_dir_and_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let schema: crate::schema::ConfigSchema = serde_json::from_value(serde_json::json!({
+            "output": {"path": "out.json", "format": "json", "history": true},
+            "configs": []
+        }))
+        .unwrap();
+        let info = check_output(&schema, Some(&dir.path().join("schema.json")));
+        assert_eq!(info.history_count, Some(0));
+        assert_eq!(info.history_writable, Some(true));
+        assert!(
+            info.history_dir
+                .as_ref()
+                .unwrap()
+                .ends_with(".configen-history")
+        );
+        assert!(info.history_note.is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_executable_file_is_reported_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("run.sh");
+        std::fs::write(&script, "#!/bin/sh\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(&script).unwrap().permissions();
+        perms.set_mode(0o644);
+        std::fs::set_permissions(&script, perms).unwrap();
+        let cmd = crate::schema::ShellCommand {
+            command: "./run.sh".into(),
+            args: vec![],
+            shell: false,
+            serial: false,
+        };
+        let mut missing = Vec::new();
+        check_command(&cmd, Some(dir.path()), &mut missing);
+        assert_eq!(missing, vec!["./run.sh".to_string()]);
+    }
+
+    #[test]
     fn commands_with_placeholders_are_not_reported_missing() {
         let mut missing = Vec::new();
         let cmd = crate::schema::ShellCommand {
@@ -424,7 +695,62 @@ mod tests {
             shell: false,
             serial: false,
         };
-        check_command(&cmd, &mut missing);
+        check_command(&cmd, None, &mut missing);
         assert!(missing.is_empty());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_warns_about_permissive_history_dir() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let history = dir.path().join(".configen-history");
+    std::fs::create_dir(&history).unwrap();
+    std::fs::set_permissions(&history, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let schema: crate::schema::ConfigSchema = serde_json::from_value(serde_json::json!({
+        "configs": [],
+        "output": {"path": "out.json", "format": "json", "history": true}
+    }))
+    .unwrap();
+    let info = check_output(&schema, Some(&dir.path().join("schema.json")));
+    let note = info.history_note.unwrap_or_default();
+    assert!(note.contains("700"), "unexpected note: {note}");
+}
+
+#[test]
+fn output_pointing_at_schema_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let schema: crate::schema::ConfigSchema = serde_json::from_value(serde_json::json!({
+        "configs": [],
+        "output": {"path": "schema.json", "format": "json"}
+    }))
+    .unwrap();
+    let info = check_output(&schema, Some(&dir.path().join("schema.json")));
+    let note = info.note.unwrap_or_default();
+    assert!(note.contains("同一个文件"), "unexpected note: {note}");
+}
+
+#[test]
+fn output_extension_disagreeing_with_format_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let schema: crate::schema::ConfigSchema = serde_json::from_value(serde_json::json!({
+        "configs": [],
+        "output": {"path": "out.toml", "format": "json"}
+    }))
+    .unwrap();
+    let info = check_output(&schema, Some(&dir.path().join("schema.json")));
+    let note = info.note.unwrap_or_default();
+    assert!(note.contains("不一致"), "unexpected note: {note}");
+}
+
+#[cfg(test)]
+mod tilde_command_tests {
+    use super::command_exists;
+
+    #[test]
+    fn non_shell_tilde_command_is_reported_missing() {
+        assert!(!command_exists("~/configen-does-not-exist-9f3a", None));
     }
 }

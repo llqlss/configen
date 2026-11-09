@@ -43,7 +43,7 @@ impl ConfigApp {
             .find(|e| e.id == id)
             .cloned()
             .ok_or_else(|| format!("manifest 不存在 entry: {id}"))?;
-        let (mut session, _warn) = SchemaSession::from_manifest_entry_with_policy(
+        let (mut session, warn) = SchemaSession::from_manifest_entry_with_policy(
             &entry,
             self.manifest_loaded_path
                 .as_deref()
@@ -53,6 +53,12 @@ impl ConfigApp {
             self.actions_disabled,
         );
         session.manifest_title = self.manifest.title.clone();
+        // 懒创建同样要保留加载告警(不然后开的 tab 永远看不到),并把启动期
+        // 产生的 toast(如 output 解析失败)搬到顶层.
+        session.schema_load_warning = warn;
+        if let Some(t) = session.pending_toast.take() {
+            self.toast = Some(t);
+        }
         self.sessions.insert(id.to_string(), session);
         self.register_session_watchers(id);
         Ok(())
@@ -140,7 +146,7 @@ impl ConfigApp {
             && !s.is_manual_mode()
             && s.output_path.is_some()
         {
-            s.force_flush_now(self.lang);
+            s.force_flush_now_for_close(self.lang);
         }
         let unsaved = self
             .sessions
@@ -216,6 +222,11 @@ impl ConfigApp {
         let had_pending = self.pending_external_changes.remove(id).is_some();
         // 在飞的重载结果回来时已经没有归属,留着只会在重新打开时落到新 session 上.
         self.schema_reload_rxs.remove(id);
+        // 已挂起的重载审查/action 确认/移除确认都绑定这个 session;不摘的话,
+        // 弹窗会在关 tab 后继续出现,甚至对重新打开的同 id 新 session 执行旧决策.
+        self.pending_schema_reload.retain(|p| p.id != id);
+        self.pending_action_confirms.retain(|p| p.session_id != id);
+        self.pending_schema_removals.retain(|p| p != id);
         // 预览缓存按 (session_id, schema_epoch) 记键,而新建 session 的 epoch 又从 0
         // 开始 —— 不清的话重新打开同一个 tab 可能命中关闭前那份渲染结果(例如 schema
         // 已把 output 格式从 json 改成 toml,预览里却还是旧格式的正文).

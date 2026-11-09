@@ -6,6 +6,8 @@ use crate::schema::expand_tilde;
 
 /// 列出备份;`restore` 非空时把指定备份原子恢复到 output.
 pub fn run_history(schema_path: &Path, json: bool, restore: Option<&Path>) -> i32 {
+    let schema_path = &crate::schema::expand_tilde(schema_path);
+    let backup_path = restore.map(crate::schema::expand_tilde);
     let schema = match crate::cli_query::load_schema_for_diff(schema_path) {
         Ok(s) => s,
         Err(e) => {
@@ -28,12 +30,26 @@ pub fn run_history(schema_path: &Path, json: bool, restore: Option<&Path>) -> i3
         return 2;
     };
 
-    if let Some(backup) = restore {
+    if let Some(backup) = backup_path.as_deref() {
+        if crate::watcher::canonicalize_path(&output)
+            == crate::watcher::canonicalize_path(schema_path)
+        {
+            eprintln!(
+                "history: 拒绝恢复: output 与 schema 是同一个文件 ({})",
+                output.display()
+            );
+            return 2;
+        }
         if !backup.is_file() {
             eprintln!("history: 备份不存在: {}", backup.display());
             return 2;
         }
-        return match crate::io::restore_output_from_backup(&output, backup) {
+        let limit = schema
+            .output
+            .as_ref()
+            .map(|o| o.history_limit)
+            .unwrap_or(20);
+        return match crate::io::restore_output_from_backup_with_limit(&output, backup, limit) {
             Ok(()) => {
                 println!("restored {} from {}", output.display(), backup.display());
                 0

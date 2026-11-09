@@ -40,6 +40,9 @@ fn resolve_output(
             }
         }
     };
+    if crate::watcher::canonicalize_path(&path) == crate::watcher::canonicalize_path(schema_path) {
+        return Err("输出路径不能与 schema 相同;那会把 schema 覆盖成配置".to_string());
+    }
     let format = match path
         .extension()
         .and_then(|e| e.to_str())
@@ -135,11 +138,12 @@ pub fn run_set(
     check_only: bool,
     create_parents: bool,
 ) -> i32 {
+    let schema_path = &crate::schema::expand_tilde(schema_path);
     let schema = match crate::cli_query::load_schema_for_diff(schema_path) {
         Ok(s) => s,
         Err(e) => return err(e),
     };
-    let expanded_schema = crate::schema::expand_tilde(schema_path);
+    let expanded_schema = schema_path.clone();
     let (path, mut format) = match resolve_output(&expanded_schema, &schema, file) {
         Ok(v) => v,
         Err(e) => return err(e),
@@ -187,10 +191,39 @@ pub fn run_set(
         return 0;
     }
     if check_only {
-        let ok = path.parent().map(|p| p.exists()).unwrap_or(false);
-        if !ok {
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        if !parent.is_dir() || path.is_dir() {
             return 2;
         }
+        // `--check` 的承诺是“现在写会不会在路径层失败”;父目录存在不等于可写,
+        // 用一个唯一探测文件验证 create_new / 删除权限,不触碰 output 本身.
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let probe = parent.join(format!(
+            ".configen-set-check-{}-{stamp}.tmp",
+            std::process::id()
+        ));
+        if let Err(e) = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&probe)
+        {
+            if json_out {
+                crate::cli::write_stdout(&format!(
+                    "{}\n",
+                    serde_json::json!({"path": path.display().to_string(), "ok": false, "error": e.to_string()})
+                ));
+            } else {
+                crate::cli::write_stderr(&format!("not writable: {}\n", parent.display()));
+            }
+            return 2;
+        }
+        let _ = std::fs::remove_file(&probe);
         if json_out {
             crate::cli::write_stdout(&format!(
                 "{}\n",

@@ -728,3 +728,374 @@ fn dump_warns_when_output_path_is_a_directory() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("warning:"), "目录读不出来要警告:{stderr}");
 }
+
+/// `dump` 的相对 output 必须按 schema 目录解析,不能按进程 cwd.
+///
+/// 纯函数层已有 `resolve_schema_output_path` 单测;这里测 `run_dump` 的接线,
+/// 因为从别的目录调用是最容易漏掉的用户路径.
+#[test]
+fn dump_resolves_relative_output_against_schema_dir() {
+    let dir = tempdir().unwrap();
+    let schema_dir = dir.path().join("schemas");
+    std::fs::create_dir_all(&schema_dir).unwrap();
+    let schema_path = schema_dir.join("schema.json");
+    std::fs::write(
+        &schema_path,
+        r#"{"output":{"path":"out.json","format":"json"},"configs":[
+            {"key":"name","label":"Name","type":"string","default":"fallback"}
+        ]}"#,
+    )
+    .unwrap();
+    std::fs::write(schema_dir.join("out.json"), r#"{"name":"from-disk"}"#).unwrap();
+
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["dump", schema_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", out);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("\"from-disk\""), "{stdout}");
+    assert!(!stdout.contains("\"fallback\""), "{stdout}");
+}
+
+/// `set` 的相对 output 同样必须落 schema 目录,不能落到调用者 cwd.
+#[test]
+fn set_writes_relative_output_next_to_schema() {
+    let dir = tempdir().unwrap();
+    let schema_dir = dir.path().join("schemas");
+    std::fs::create_dir_all(&schema_dir).unwrap();
+    std::fs::write(
+        schema_dir.join("schema.json"),
+        r#"{"output":{"path":"out.json","format":"json"},"configs":[
+            {"key":"name","label":"Name","type":"string","default":"x"}
+        ]}"#,
+    )
+    .unwrap();
+
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["set", "schemas/schema.json", "name=changed"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", out);
+    assert!(!dir.path().join("out.json").exists(), "不应写到 cwd");
+    let written = std::fs::read_to_string(schema_dir.join("out.json")).unwrap();
+    assert!(written.contains("\"changed\""), "{written}");
+}
+
+/// `history` 的相对 output 必须按 schema 目录找 `.configen-history`,不能按 cwd.
+#[test]
+fn history_lists_backups_next_to_schema_output() {
+    let dir = tempdir().unwrap();
+    let schema_dir = dir.path().join("schemas");
+    std::fs::create_dir_all(&schema_dir).unwrap();
+    std::fs::write(
+        schema_dir.join("schema.json"),
+        r#"{"output":{"path":"out.json","format":"json","history":true},"configs":[
+            {"key":"name","label":"Name","type":"string","default":"x"}
+        ]}"#,
+    )
+    .unwrap();
+    std::fs::write(schema_dir.join("out.json"), r#"{"name":"old"}"#).unwrap();
+
+    // 第一次写盘产生 old 的备份.
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["set", "schemas/schema.json", "name=new"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", out);
+
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["history", "schemas/schema.json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", out);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains(".configen-history"), "{stdout}");
+    assert!(stdout.contains("out.json"), "{stdout}");
+    assert!(
+        !dir.path().join(".configen-history").exists(),
+        "不应在 cwd 建 history"
+    );
+}
+
+/// `check` 的相对 output 必须按 schema 目录找文件,而不是 cwd.
+#[test]
+fn check_reads_relative_output_next_to_schema() {
+    let dir = tempdir().unwrap();
+    let schema_dir = dir.path().join("schemas");
+    std::fs::create_dir_all(&schema_dir).unwrap();
+    std::fs::write(
+        schema_dir.join("schema.json"),
+        r#"{"output":{"path":"out.json","format":"json"},"configs":[
+            {"key":"name","label":"Name","type":"string","default":"x"}
+        ]}"#,
+    )
+    .unwrap();
+    std::fs::write(schema_dir.join("out.json"), r#"{"name":123,"extra":"x"}"#).unwrap();
+
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["check", "schemas/schema.json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{:?}", out);
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(text.contains("name"), "{text}");
+    assert!(text.contains("extra"), "{text}");
+}
+
+/// `doctor` 的相对 output 也必须按 schema 目录解析.
+#[test]
+fn doctor_reports_relative_output_next_to_schema() {
+    let dir = tempdir().unwrap();
+    let schema_dir = dir.path().join("schemas");
+    std::fs::create_dir_all(&schema_dir).unwrap();
+    std::fs::write(
+        schema_dir.join("schema.json"),
+        r#"{"output":{"path":"out.json","format":"json"},"configs":[
+            {"key":"name","label":"Name","type":"string","default":"x"}
+        ]}"#,
+    )
+    .unwrap();
+    std::fs::write(schema_dir.join("out.json"), r#"{"name":"ok"}"#).unwrap();
+
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["doctor", "schemas/schema.json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", out);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("schemas/out.json"), "{stdout}");
+    assert!(stdout.contains("已存在"), "{stdout}");
+}
+
+/// `history --restore` 也必须恢复 schema 目录下的相对 output。
+#[test]
+fn history_restores_relative_output_next_to_schema() {
+    let dir = tempdir().unwrap();
+    let schema_dir = dir.path().join("schemas");
+    std::fs::create_dir_all(&schema_dir).unwrap();
+    std::fs::write(
+        schema_dir.join("schema.json"),
+        r#"{"output":{"path":"out.json","format":"json","history":true},"configs":[
+            {"key":"name","label":"Name","type":"string","default":"x"}
+        ]}"#,
+    )
+    .unwrap();
+    std::fs::write(schema_dir.join("out.json"), r#"{"name":"old"}"#).unwrap();
+
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["set", "schemas/schema.json", "name=new"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", out);
+
+    let listed = configen()
+        .current_dir(dir.path())
+        .args(["history", "schemas/schema.json", "--json"])
+        .output()
+        .unwrap();
+    assert!(listed.status.success(), "{:?}", listed);
+    let rows: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let backup = rows["backups"][0]["path"].as_str().unwrap();
+
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["history", "schemas/schema.json", "--restore", backup])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", out);
+    let restored = std::fs::read_to_string(schema_dir.join("out.json")).unwrap();
+    assert!(restored.contains("\"old\""), "{restored}");
+}
+
+/// `test --list --json` 应输出 JSON 数组,而不是纯文本行;脚本需要稳定的机器格式.
+#[test]
+fn test_list_json_emits_an_array() {
+    let dir = tempdir().unwrap();
+    let schema = dir.path().join("schema.json");
+    std::fs::write(
+        &schema,
+        r#"{"configs":[{"key":"name","label":"Name","type":"string","default":"x"}]}"#,
+    )
+    .unwrap();
+    let cases = dir.path().join("cases.toml");
+    std::fs::write(
+        &cases,
+        r#"version = 1
+[[case]]
+name = "one"
+[[case]]
+name = "two"
+"#,
+    )
+    .unwrap();
+
+    let out = configen()
+        .args([
+            "test",
+            schema.to_str().unwrap(),
+            "--cases",
+            cases.to_str().unwrap(),
+            "--list",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", out);
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value, serde_json::json!(["one", "two"]));
+}
+
+/// 只传 `--output` 时 schema 走隐式发现;如果发现的就是 output 自己,
+/// 保存会把 schema 覆盖成配置,必须在开窗前拒绝.
+#[test]
+fn output_guard_also_covers_auto_discovered_schema() {
+    let dir = tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("schema.json"),
+        r#"{"configs":[{"key":"name","label":"Name","type":"string","default":"x"}]}"#,
+    )
+    .unwrap();
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["edit", "--output", "schema.json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{:?}", out);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("自动发现的 schema"), "{stderr}");
+}
+
+/// `--log` 指向 schema 时,日志 sink 会破坏 schema;必须开窗前拒绝.
+#[test]
+fn log_guard_rejects_schema_target() {
+    let dir = tempdir().unwrap();
+    let schema = dir.path().join("schema.json");
+    std::fs::write(
+        &schema,
+        r#"{"configs":[{"key":"name","label":"Name","type":"string","default":"x"}]}"#,
+    )
+    .unwrap();
+    let out = configen()
+        .args([
+            "edit",
+            schema.to_str().unwrap(),
+            "--log",
+            schema.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{:?}", out);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--log 不能与 schema"), "{stderr}");
+}
+
+/// 空目录里 `--output schema.json` 虽然当前没有 schema,但会创建一个,
+/// 下次启动就会被隐式发现成 schema;必须在创建前拒绝.
+#[test]
+fn output_guard_rejects_future_schema_candidate() {
+    let dir = tempdir().unwrap();
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["edit", "--output", "schema.json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{:?}", out);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("自动发现的 schema"), "{stderr}");
+}
+
+/// `--output` 与默认/环境 manifest 同路径时,虽然 manifest 内容不会被读,
+/// 但后续自动保存仍会把 manifest 覆盖成配置;必须在写盘前拒绝.
+#[test]
+fn output_guard_rejects_default_manifest_candidate() {
+    let dir = tempdir().unwrap();
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["edit", "--output", "manifest.toml"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{:?}", out);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("自动发现的 manifest"), "{stderr}");
+}
+
+/// `newdir/../schema.json` 的 `newdir` 尚不存在:canonicalize 不会归一化,
+/// 但写盘会先建目录再 rename,最终仍落到 schema.json。守卫必须词法归一化.
+#[test]
+fn output_guard_normalizes_dotdot_through_missing_dir() {
+    let dir = tempdir().unwrap();
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["edit", "--output", "newdir/../schema.json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{:?}", out);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("自动发现的 schema"), "{stderr}");
+    assert!(!dir.path().join("newdir").exists(), "守卫返回前不该建目录");
+}
+
+/// `--log newdir/../manifest.toml` 同样会先 create_dir_all 再 append,
+/// 必须在 log::init 之前挡住,不能留下 newdir/.
+#[test]
+fn log_guard_normalizes_dotdot_through_missing_dir() {
+    let dir = tempdir().unwrap();
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["edit", "--log", "newdir/../manifest.toml"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{:?}", out);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("自动发现的 manifest"), "{stderr}");
+    assert!(!dir.path().join("newdir").exists(), "守卫返回前不该建目录");
+}
+
+/// `--log` 指到 schema 声明的 output 时,日志 header 会在 output 读取前
+/// 写进配置文件;必须提前拒绝.
+#[test]
+fn log_guard_rejects_schema_declared_output() {
+    let dir = tempdir().unwrap();
+    let schema = dir.path().join("schema.json");
+    std::fs::write(
+        &schema,
+        r#"{"configs":[{"key":"name","label":"Name","type":"string","default":"x"}],"output":{"path":"app.json","format":"json"}}"#,
+    )
+    .unwrap();
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["edit", schema.to_str().unwrap(), "--log", "app.json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{:?}", out);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("schema 声明的 output"), "{stderr}");
+    assert!(!dir.path().join("app.json").exists(), "不应创建/写日志目标");
+}
+
+/// 空目录里 `--log manifest.json` 会创建一个未来会被隐式当成 manifest 的文件;
+/// 必须在写日志前拒绝.
+#[test]
+fn log_guard_rejects_future_manifest_candidate() {
+    let dir = tempdir().unwrap();
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["edit", "--log", "manifest.json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{:?}", out);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("自动发现的 manifest"), "{stderr}");
+}

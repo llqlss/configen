@@ -44,6 +44,11 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
     let action_error = app
         .active_or_legacy_session()
         .and_then(|s| s.last_action_error.clone());
+    // 启动读失败且本地没有编辑时,给一个不需要重启的恢复入口.
+    // 有编辑时不能重读:apply_external_overrides 会整体替换 state 并清空 undo.
+    let retry_startup_read = app.active_or_legacy_session().is_some_and(|s| {
+        s.startup_read_error.is_some() && s.output_path.is_some() && !s.has_unsaved_changes()
+    });
 
     // Apply 住在右端,而它的可点性来自 snapshot —— 在 snapshot 被消费之前先取出这几格.
     // 元组里那几位在 `if let` 里用不上(它们只服务于按钮),所以下面按 `_` 忽略.
@@ -66,6 +71,17 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                         "status.action_error",
                         &[("err", err)],
                     ));
+                }
+                if retry_startup_read {
+                    let btn = egui::Button::new(t(lang, "status.retry_startup_read"));
+                    if ui
+                        .add(btn)
+                        .on_hover_text(t(lang, "status.retry_startup_read.hover"))
+                        .clicked()
+                    {
+                        app.retry_startup_output_read();
+                    }
+                    ui.separator();
                 }
                 if has_pending_external {
                     // 「从磁盘重载」按钮:hover 告知用户为什么会出现这按钮.
@@ -192,6 +208,14 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
 }
 
 fn status_summary_for(s: &SchemaSession, lang: Lang) -> (String, egui::Color32) {
+    // 启动读 output 失败后自动保存被暂停;即使错误 toast 被关掉,状态栏也要
+    // 一直显示,否则用户会以为改动仍在自动落盘.
+    if let Some(err) = &s.startup_read_error {
+        return (
+            t_fmt(lang, "status.startup_read_failed", &[("err", err)]),
+            SAVE_ERROR_COLOR,
+        );
+    }
     if s.has_unapplied_edits() {
         return (t(lang, "status.unsaved").to_string(), UNSAVED_COLOR);
     }
@@ -581,6 +605,52 @@ mod tests {
     // -------------------------------------------------------------------------
     // 界面语言
     // -------------------------------------------------------------------------
+
+    /// 启动读 output 失败时,状态栏必须压过普通的"未保存"提示:
+    /// 这时自动保存被暂停,用户需要知道"不是等一会就会自己写下去".
+    #[test]
+    fn startup_read_error_takes_priority_over_unsaved_status() {
+        let mut app = ConfigApp::new_for_test();
+        let s = app
+            .sessions
+            .get_mut(LEGACY_SCHEMA_ID)
+            .expect("默认 session 该在");
+        s.startup_read_error = Some("解析 output JSON 失败".into());
+        s.dirty = true;
+        let (text, color) = status_summary_for(s, Lang::Zh);
+        assert!(text.contains("自动保存已暂停"), "{text}");
+        assert!(text.contains("解析 output JSON 失败"), "{text}");
+        assert_eq!(color, SAVE_ERROR_COLOR);
+    }
+
+    /// 启动读失败且没有本地编辑时,状态栏给「重新读取」入口;
+    /// 一旦有编辑,按钮必须消失,否则整体重读会覆盖输入.
+    #[test]
+    fn retry_startup_read_button_hides_when_there_are_unsaved_edits() {
+        let mut app = ConfigApp::new_for_test();
+        let s = app
+            .sessions
+            .get_mut(LEGACY_SCHEMA_ID)
+            .expect("默认 session 该在");
+        s.output_path = Some(std::path::PathBuf::from("/nonexistent/out.json"));
+        s.startup_read_error = Some("解析 output JSON 失败".into());
+        let texts = render_status_bar_texts(&mut app);
+        assert!(
+            texts.iter().any(|t| t.contains("重新读取")),
+            "干净状态应出现重试按钮:{texts:?}"
+        );
+
+        let s = app
+            .sessions
+            .get_mut(LEGACY_SCHEMA_ID)
+            .expect("默认 session 该在");
+        s.dirty = true;
+        let texts = render_status_bar_texts(&mut app);
+        assert!(
+            !texts.iter().any(|t| t.contains("重新读取")),
+            "有未保存编辑时不应出现重试按钮:{texts:?}"
+        );
+    }
 
     /// 渲染一次状态栏,返回画出来的文字.两帧,与这一组里其余渲染断言一致.
     fn render_status_bar_texts(app: &mut ConfigApp) -> Vec<String> {

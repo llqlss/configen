@@ -1122,6 +1122,10 @@ fn no_bare_chinese_literals_outside_the_locale_tables() {
         "内置 schema 不能重载",
         // → `ensure_session` 的 `{err}`;外壳是「打开 tab 失败:{err}」
         "manifest 不存在 entry",
+        // → `startup_read_error`,外壳是状态栏「● 启动读取失败:{err}」/
+        //    toast.output_startup_read_failed 的双语句子.
+        "output 路径已改为 {};当前有未保存修改,自动保存已暂停",
+        "output 路径不是普通文件",
         // → 后台写盘线程 panic 的负载,同样进 `last_save_error` 那个双语外壳.
         "写盘线程 panic: {}",
         "未知",

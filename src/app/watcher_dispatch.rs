@@ -236,6 +236,7 @@ impl ConfigApp {
         if session.apply_external_overrides(&overrides) {
             // reseed 成功 → 把 mtime + len 同步更新到当前值,避免下次 notify 重复触发.
             session.note_output_on_disk(canonical);
+            self.pending_action_confirms.retain(|p| p.session_id != id);
             true
         } else {
             self.pending_external_changes
@@ -269,6 +270,9 @@ impl ConfigApp {
         self.pending_external_changes.remove(id);
         session.note_output_on_disk(&path);
         session.auto_save_paused = true;
+        // 磁盘上的文件此刻已经能成功读取(watcher 刚读通过),旧启动错误
+        // 不再成立;否则用户后续编辑永远被 `flush_if_dirty` 挡住.
+        session.startup_read_error = None;
         self.toast = Some(crate::app::Toast {
             text: crate::i18n::t(self.lang, "toast.conflict_kept_mine").into(),
             kind: crate::app::ToastKind::Info,
@@ -315,6 +319,13 @@ impl ConfigApp {
         // 理由:接受之后这份磁盘内容就是"已同步"的.不记 mtime 的话,5s 兜底会把同一次
         // 外部修改当新变更再处理一遍 —— 用户此时若已开始编辑,就会收到一条假冲突提示.
         session.note_output_on_disk(&path);
+        // 用户主动接受这份磁盘内容,且它已经解析成功:解除启动读失败留下的暂停标记.
+        session.startup_read_error = None;
+        // 与 `apply_external_overrides` 同款:旧保存错误 / 无 output 标记属于 reseed 前的状态.
+        session.last_save_error = None;
+        session.write_dropped_no_output = false;
+        // 待确认 action 的参数来自替换前的 state,不能跨这次 reseed 继续用.
+        self.pending_action_confirms.retain(|p| p.session_id != id);
         // 顺手修复:重算 dark_theme + 让 ui() 下帧重 apply.
         if self.active.as_deref() == Some(id) {
             self.dark_theme =

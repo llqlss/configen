@@ -81,6 +81,50 @@ fn poll_schema_reload_defers_structural_change_while_dirty() {
 }
 
 #[test]
+fn newer_pending_reload_replaces_older_candidate_for_same_session() {
+    let mut app = configen::app::ConfigApp::new_for_test();
+    let id = configen::app::LEGACY_SCHEMA_ID.to_string();
+    {
+        let s = app.sessions.get_mut(&id).expect("应有默认 session");
+        s.dirty = true;
+    }
+    let first = ConfigSchema {
+        configs: vec![configen::schema::ConfigItem::new(
+            "first",
+            "First",
+            ConfigType::Boolean,
+            serde_json::json!(true),
+        )],
+        ..Default::default()
+    };
+    inject_reload(&mut app, id.clone(), first);
+    app.poll_schema_reload_results();
+    assert_eq!(app.pending_schema_reload.len(), 1);
+
+    let second = ConfigSchema {
+        configs: vec![configen::schema::ConfigItem::new(
+            "second",
+            "Second",
+            ConfigType::Boolean,
+            serde_json::json!(true),
+        )],
+        ..Default::default()
+    };
+    inject_reload(&mut app, id.clone(), second);
+    app.poll_schema_reload_results();
+
+    assert_eq!(
+        app.pending_schema_reload.len(),
+        1,
+        "同一 session 只应保留一份待确认重载"
+    );
+    assert_eq!(
+        app.pending_schema_reload[0].schema.configs[0].key, "second",
+        "应保留最新的候选"
+    );
+}
+
+#[test]
 fn cancel_pending_schema_reload_keeps_state() {
     let mut app = configen::app::ConfigApp::new_for_test();
     let id = configen::app::LEGACY_SCHEMA_ID.to_string();
@@ -110,8 +154,21 @@ fn applying_pending_reload_replaces_schema() {
     }
     inject_reload(&mut app, id.clone(), tiny_schema());
     app.poll_schema_reload_results();
+    app.pending_action_confirms
+        .push(configen::app::PendingActionConfirm {
+            session_id: id.clone(),
+            item_key: "demo".into(),
+            action_idx: 0,
+            message: "old action".into(),
+            action_label: "old".into(),
+            preview: Vec::new(),
+        });
     app.apply_pending_schema_reload(true);
     assert!(app.pending_schema_reload.is_empty());
+    assert!(
+        app.pending_action_confirms.is_empty(),
+        "schema 换代后旧 action 确认项必须清掉"
+    );
     assert_eq!(app.sessions[&id].schema.configs.len(), 1);
     assert_eq!(app.sessions[&id].schema.configs[0].key, "demo");
 }

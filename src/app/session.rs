@@ -26,30 +26,113 @@ const WRITE_SETTLE_TIMEOUT: Duration = Duration::from_secs(5);
 ///
 /// manifest 与 legacy 两条启动路径共用 —— legacy 曾经漏了这一步,于是 `edit <schema>`
 /// 和 `form` 拿默认值显示,提交时把用户现有文件覆盖成默认值.
-pub(super) fn startup_state(schema: &ConfigSchema, source: &SchemaSource) -> AppState {
-    let output = match source {
-        SchemaSource::File(p) if p.is_file() => {
-            schema.output.as_ref().filter(|cfg| cfg.path.is_file())
-        }
-        _ => None,
+pub(super) fn startup_state(
+    schema: &ConfigSchema,
+    source: &SchemaSource,
+) -> (AppState, Option<String>) {
+    let Some(cfg) = schema.output.as_ref() else {
+        return (AppState::from_schema(schema), None);
     };
-    let Some(cfg) = output else {
-        return AppState::from_schema(schema);
+    if !matches!(source, SchemaSource::File(p) if p.is_file()) {
+        return (AppState::from_schema(schema), None);
+    }
+    // `cfg.path` 是 schema 里写的原样路径;GUI 的写盘走 `resolve_output_path`,
+    // 启动读取也必须走同一条,否则相对路径会去进程 cwd 找,找不到就用默认值,
+    // 下一次保存再把磁盘上已有内容覆盖掉.
+    let Some(path) = resolve_output_path(schema, source) else {
+        return (AppState::from_schema(schema), None);
     };
-    match crate::io::read_output(&cfg.path, schema, cfg.format) {
+    if !path.exists() {
+        return (AppState::from_schema(schema), None);
+    }
+    // 目录 / FIFO / 设备文件不能当配置读:目录会报错,FIFO 更会直接阻塞 UI.
+    // 统一当成启动读失败,交给上层暂停自动保存.
+    if !path.is_file() {
+        return (
+            AppState::from_schema(schema),
+            Some(format!(
+                "读取 {} 失败:output 路径不是普通文件",
+                path.display()
+            )),
+        );
+    }
+    match crate::io::read_output(&path, schema, cfg.format) {
         Ok(overrides) => {
             info!(
                 "从 {} 读取已有 values({} 个 key)",
-                cfg.path.display(),
+                path.display(),
                 overrides.len()
             );
-            AppState::from_schema_with_overrides(schema, &overrides)
+            (
+                AppState::from_schema_with_overrides(schema, &overrides),
+                None,
+            )
         }
         Err(e) => {
-            info!("读取 {} 失败: {e},使用 schema default", cfg.path.display());
-            AppState::from_schema(schema)
+            info!("读取 {} 失败: {e},使用 schema default", path.display());
+            // 不能只回退默认值:下一次自动保存会把用户磁盘上的文件覆盖掉。
+            // 把错误带回调用方,由它暂停自动保存并提示.
+            (
+                AppState::from_schema(schema),
+                Some(format!("读取 {} 失败:{e}", path.display())),
+            )
         }
     }
+}
+
+/// 预计算 section_order 渲染所需的 key → 下标索引.
+///
+/// 文件来源的 schema 一定有 `section_order`,若每帧现建 HashMap,N 项就要
+/// 每帧做两次 O(N) 分配;缓存到 session 后,重载时随 views 一起刷新.
+fn build_section_index(
+    schema: &crate::schema::ConfigSchema,
+) -> (
+    std::collections::HashMap<String, usize>,
+    std::collections::HashMap<String, usize>,
+) {
+    let configs = schema
+        .configs
+        .iter()
+        .enumerate()
+        .map(|(i, item)| (item.key.clone(), i))
+        .collect();
+    let groups = schema
+        .groups
+        .as_ref()
+        .map(|gs| {
+            gs.iter()
+                .enumerate()
+                .map(|(i, group)| (group.key.clone(), i))
+                .collect()
+        })
+        .unwrap_or_default();
+    (configs, groups)
+}
+
+/// 把 schema 的 `output.path` 解析成绝对路径.
+///
+/// 相对路径按 **schema 所在目录** 解析,而不是进程 cwd:manifest 里几份 schema
+/// 可以放在不同目录,同一份 schema 从任何 cwd 启动都应写同一个 output.
+/// 内置 schema 没有源目录,保持 cwd 语义.
+pub(crate) fn resolve_output_path(
+    schema: &crate::schema::ConfigSchema,
+    source: &crate::io::SchemaSource,
+) -> Option<std::path::PathBuf> {
+    let out = schema.output.as_ref()?;
+    let path = crate::schema::expand_tilde(&out.path);
+    let path = if path.is_absolute() {
+        path
+    } else {
+        match source {
+            crate::io::SchemaSource::File(p) => p
+                .parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .unwrap_or_else(|| std::path::Path::new("."))
+                .join(path),
+            crate::io::SchemaSource::Builtin => path,
+        }
+    };
+    Some(crate::watcher::canonicalize_path(&path))
 }
 
 impl SchemaSession {
@@ -103,6 +186,7 @@ impl SchemaSession {
         let output_len = fingerprint.map(|f| f.len);
         let item_views = compute_item_views(&schema);
         let group_views = compute_group_views(&schema);
+        let (config_index, group_index) = build_section_index(&schema);
         Self {
             schema,
             state,
@@ -118,6 +202,7 @@ impl SchemaSession {
             last_save_at: None,
             last_save_error: None,
             last_action_error: None,
+            startup_read_error: None,
             last_save_error_notified: None,
             write_dropped_no_output: false,
             undo_stack: UndoStack::new(),
@@ -142,6 +227,8 @@ impl SchemaSession {
             actions_disabled: false,
             item_views,
             group_views,
+            config_index,
+            group_index,
         }
     }
 
@@ -180,16 +267,25 @@ impl SchemaSession {
         //   启动时 output.path 一般已存在 → canonicalize 成功;若文件尚不存在
         //   (用户第一次启动,还没写过 output),canonicalize 退回原 path,
         //   等 do_write 成功后会在 poll_write_results 里再 canonicalize 一次.
-        let output_path = schema
-            .output
-            .as_ref()
-            .map(|o| crate::watcher::canonicalize_path(&o.path));
+        let output_path = resolve_output_path(&schema, &source);
         // state 计算:在磁盘存在 output 时优先用其 values,否则走 schema default.
-        let state = startup_state(&schema, &source);
+        let (state, startup_read_error) = startup_state(&schema, &source);
         let mut session = Self::new_with_state(schema, source, output_path, state);
         session.schema_load_warning = warn.clone();
         session.actions_trusted = actions_trusted;
         session.actions_disabled = actions_disabled;
+        if let Some(err) = startup_read_error {
+            session.startup_read_error = Some(err.clone());
+            session.pending_toast = Some(Toast {
+                text: t_fmt(lang, "toast.output_startup_read_failed", &[("err", &err)]),
+                kind: ToastKind::Error,
+                shown_at: Instant::now(),
+                // 状态栏会一直显示这条错误直到解决;toast 只是即时提示.
+                // 若标 persistent,成功后的提示会被 `show_toast` 丢弃,红条也永不消失.
+                persistent: false,
+                background: None,
+            });
+        }
         // 加载期的那份 raw 在 `load_schema_for` 里就丢掉了(它返回的是解析好的
         // `ConfigSchema`),所以这里按 source 重读一次 —— 页缓存命中,代价在 lint 本身.
         session.refresh_lint_from_source(lang);
@@ -289,6 +385,11 @@ impl SchemaSession {
     pub fn flush_if_dirty(&mut self) {
         if self.is_manual_mode() {
             self.dirty = false;
+            return;
+        }
+        // 启动读 output 失败:先别自动写,否则第一次编辑就会把磁盘上那份
+        // 用户文件覆盖成默认值。用户显式保存(或修好文件)后,成功写盘会清掉这个标记.
+        if self.startup_read_error.is_some() {
             return;
         }
         // 已有后台写盘任务在飞:本次跳过,等 poll_write_results 消化.
@@ -510,6 +611,7 @@ impl SchemaSession {
                 self.last_write = Instant::now();
                 self.last_save_at = Some(mtime.unwrap_or(now));
                 self.last_save_error = None;
+                self.startup_read_error = None;
                 self.last_save_error_notified = None;
                 self.note_output_on_disk(&result.path);
                 // stat 失败时保留 WriteResult 里的 mtime,至少让兜底轮询对齐.
@@ -533,7 +635,24 @@ impl SchemaSession {
     }
 
     /// 立即写盘。返回 `DoWriteOutcome` 显式区分 NoPath / Wrote / Failed 三种结果。
+    ///
+    /// 这是**显式保存**入口(Cmd/Ctrl+S、Apply、form 提交),允许在启动读失败后
+    /// 重建无法解析的 JSON/TOML。关窗/切 tab 的补写必须走
+    /// [`Self::do_write_for_close`],不能借道这里。
     pub fn do_write(&mut self, lang: crate::i18n::Lang) -> DoWriteOutcome {
+        self.do_write_with(lang, true)
+    }
+
+    /// 关窗/切 tab 的自动补写:只写已有的、可解析的文件,不允许覆盖坏文件。
+    pub fn do_write_for_close(&mut self, lang: crate::i18n::Lang) -> DoWriteOutcome {
+        self.do_write_with(lang, false)
+    }
+
+    fn do_write_with(
+        &mut self,
+        lang: crate::i18n::Lang,
+        allow_unparsable_existing: bool,
+    ) -> DoWriteOutcome {
         // 没有 output_path 时清 dirty:之前 mark_dirty 把它置位,现在无目标可写,
         // 与"写成功"语义不同,但 UI 不再显示"未保存"标记。
         let Some((path, create_parents, format)) = self.write_context() else {
@@ -549,19 +668,21 @@ impl SchemaSession {
         // (见 `settle_in_flight_write`).
         self.settle_in_flight_write(WRITE_SETTLE_TIMEOUT);
         let expected = self.output_fingerprint();
-        match crate::io::write_output_checked(
+        match crate::io::write_output_checked_with(
             &path,
             &self.schema,
             &self.state,
             create_parents,
             format,
             expected.as_ref(),
+            allow_unparsable_existing && self.startup_read_error.is_some(),
         ) {
             Ok(()) => {
                 self.clear_all_dirty();
                 self.last_write = Instant::now();
                 self.last_save_at = Some(SystemTime::now());
                 self.last_save_error = None;
+                self.startup_read_error = None;
                 self.last_save_error_notified = None;
                 // 写盘后立刻刷新 mtime + len,避免后续轮询误把我们自己写的
                 // 当成"外部改动",也给下一次写前检查一个新基线.
@@ -591,11 +712,18 @@ impl SchemaSession {
     }
 
     pub fn force_flush_now(&mut self, lang: crate::i18n::Lang) {
-        // 显式保存(Cmd/Ctrl+S、关窗前补写)不受 on_blur 的推迟规则约束:
+        // 显式保存(Cmd/Ctrl+S、Apply)不受 on_blur 的推迟规则约束:
         // 用户明确要求现在写,blocking 钩子也一起跑.
         self.defer_blocking_save = false;
         self.last_write = Instant::now() - self.write_debounce();
         self.do_write(lang);
+    }
+
+    /// 关窗/切 tab 的补写:不把启动读失败当成“允许重建”的授权。
+    pub fn force_flush_now_for_close(&mut self, lang: crate::i18n::Lang) {
+        self.defer_blocking_save = false;
+        self.last_write = Instant::now() - self.write_debounce();
+        self.do_write_for_close(lang);
     }
 
     /// 写盘三件套:output 路径 / 是否创建父目录 / 输出格式。
@@ -622,21 +750,53 @@ impl SchemaSession {
     /// 文件此时可能还不存在,`canonicalize_path` 会解析父目录兜住;写盘成功后还会再
     /// canonicalize 一次.
     pub fn sync_output_path_from_schema(&mut self) {
-        let new_path = self
-            .schema
-            .output
-            .as_ref()
-            .map(|o| crate::watcher::canonicalize_path(&o.path));
+        let new_path = resolve_output_path(&self.schema, &self.source);
         // 只在路径真的换了时刷新 mtime.旧文件的时间戳对新文件没有意义 ——
         // 留着它,5s 兜底轮询会把"换了个文件"误报成"output 被外部修改".
         // 路径没变时不能刷新:那会把重载期间真正的外部改动吞掉.
         if new_path != self.output_path {
             self.output_path = new_path;
+            // 启动读失败的错误只属于旧路径;但换到新路径不等于可以盲写:
+            // 新路径可能已有一份配置(甚至解析失败)。能安全读就先读进来,
+            // 读不了/本地有未保存改动就重新挂错误并暂停自动保存,绝不覆盖.
+            self.startup_read_error = None;
+            let mut adopted = false;
             if let Some(path) = self.output_path.clone() {
+                if path.exists() && !path.is_file() {
+                    self.startup_read_error = Some(format!(
+                        "读取 {} 失败:output 路径不是普通文件",
+                        path.display()
+                    ));
+                } else if path.is_file() {
+                    if self.has_unsaved_changes() {
+                        self.startup_read_error = Some(format!(
+                            "output 路径已改为 {};当前有未保存修改,自动保存已暂停",
+                            path.display()
+                        ));
+                    } else if let Some(cfg) = self.schema.output.as_ref() {
+                        match crate::io::read_output(&path, &self.schema, cfg.format) {
+                            Ok(overrides) => {
+                                self.state =
+                                    AppState::from_schema_with_overrides(&self.schema, &overrides);
+                                self.undo_stack = crate::state::UndoStack::new();
+                                self.clear_all_dirty();
+                                adopted = true;
+                            }
+                            Err(e) => {
+                                self.startup_read_error =
+                                    Some(format!("读取 {} 失败:{e}", path.display()));
+                            }
+                        }
+                    }
+                }
                 self.note_output_on_disk(&path);
             } else {
                 self.output_mtime = None;
                 self.output_len = None;
+            }
+            if adopted {
+                self.last_save_error = None;
+                self.write_dropped_no_output = false;
             }
         }
         // 状态栏那句「未设置 output」说的是"你的改动不会落盘".output 回来了就不成立了
@@ -702,6 +862,9 @@ impl SchemaSession {
     pub fn refresh_views(&mut self) {
         self.item_views = compute_item_views(&self.schema);
         self.group_views = compute_group_views(&self.schema);
+        let (config_index, group_index) = build_section_index(&self.schema);
+        self.config_index = config_index;
+        self.group_index = group_index;
     }
 
     /// 用手里已有的 raw 跑一次 lint —— 不给内置 schema 用,那条路没有源文件.
@@ -753,7 +916,51 @@ impl SchemaSession {
         self.undo_stack = crate::state::UndoStack::new();
         // Reseed 视为"已同步到磁盘",统一清三态避免下次外部变更误判 dirty.
         self.clear_all_dirty();
+        // 文件已被外部修好并成功解析:启动读失败留下的暂停标记可以解除.
+        self.startup_read_error = None;
+        // 旧保存错误 / 无 output 标记描述的是 reseed 之前的状态;成功的重载
+        // 已经证明磁盘内容可用,留着只会让状态栏继续报一个过期错误.
+        self.last_save_error = None;
+        self.write_dropped_no_output = false;
         true
+    }
+
+    /// 启动读 output 失败后,用户手动再读一次.
+    ///
+    /// 只允许在**没有未保存编辑**时调用:成功会整体替换 state 并清空 undo,
+    /// 与 `apply_external_overrides` 的上限一致.有编辑时返回错误,让调用方提示
+    /// 用户先保存或放弃修改,避免静默丢输入.
+    pub fn retry_startup_output_read(&mut self) -> Result<(), String> {
+        if self.startup_read_error.is_none() {
+            return Ok(());
+        }
+        if self.has_unsaved_changes() {
+            return Err("unsaved changes; save or undo first".to_string());
+        }
+        let path = self
+            .output_path
+            .clone()
+            .ok_or_else(|| "no output path".to_string())?;
+        // 启动检查挡过目录/FIFO,但用户可能在这之后把文件换掉.
+        // read_to_string 读 FIFO 会无限阻塞 UI,所以重试前再查一次类型.
+        if path.exists() && !path.is_file() {
+            return Err(format!(
+                "读取 {} 失败:output 路径不是普通文件",
+                path.display()
+            ));
+        }
+        let overrides = crate::io::read_output(&path, &self.schema, self.schema.output_format())
+            .map_err(|e| e.to_string())?;
+        if !self.apply_external_overrides(&overrides) {
+            return Err("unsaved changes; save or undo first".to_string());
+        }
+        self.startup_read_error = None;
+        // 重读成功说明磁盘内容已接受,旧的「保存失败」与「无 output 丢弃」提示
+        // 都过期了;留着会让状态栏在恢复后继续显示一条不存在的错误.
+        self.last_save_error = None;
+        self.write_dropped_no_output = false;
+        self.note_output_on_disk(&path);
+        Ok(())
     }
 
     // 这里曾经有个 `open_output_dialog` —— 弹原生保存框让用户另选一个 output 路径.
@@ -1133,17 +1340,20 @@ impl SchemaSession {
     /// 应用一个命名 profile:只覆盖 profile 中声明的 key,其余值保持不变.
     /// 每个 key 都必须存在且类型匹配;失败不写入任何值(先整体校验).
     pub fn apply_profile(&mut self, name: &str) -> Result<usize, String> {
+        self.apply_profile_with_lang(name, crate::i18n::Lang::default())
+    }
+
+    /// 与 [`Self::apply_profile`] 相同,但错误文案用调用方的语言.
+    pub fn apply_profile_with_lang(
+        &mut self,
+        name: &str,
+        lang: crate::i18n::Lang,
+    ) -> Result<usize, String> {
         let profile = self
             .schema
             .profiles
             .get(name)
-            .ok_or_else(|| {
-                t_fmt(
-                    crate::i18n::Lang::default(),
-                    "profile.error.unknown",
-                    &[("name", name)],
-                )
-            })?
+            .ok_or_else(|| t_fmt(lang, "profile.error.unknown", &[("name", name)]))?
             .clone();
         let items = self.schema.all_items();
         let mut pending: Vec<(String, serde_json::Value)> = Vec::new();
@@ -1151,13 +1361,9 @@ impl SchemaSession {
             let item = items
                 .iter()
                 .find(|i| i.key == *key)
-                .ok_or_else(|| format!("profile 引用了未知字段: {key}"))?;
+                .ok_or_else(|| t_fmt(lang, "profile.error.unknown_field", &[("key", key)]))?;
             if !crate::schema::validate::value_matches_item_type(value, item) {
-                return Err(t_fmt(
-                    crate::i18n::Lang::default(),
-                    "profile.error.type_mismatch",
-                    &[("key", key)],
-                ));
+                return Err(t_fmt(lang, "profile.error.type_mismatch", &[("key", key)]));
             }
             pending.push((key.clone(), value.clone()));
         }
@@ -1172,7 +1378,15 @@ impl SchemaSession {
 
     /// 应用一个命名 recipe:先整体校验,再逐项写入;任一失败不写入任何值.
     pub fn apply_recipe(&mut self, name: &str) -> Result<usize, String> {
-        let lang = crate::i18n::Lang::default();
+        self.apply_recipe_with_lang(name, crate::i18n::Lang::default())
+    }
+
+    /// 与 [`Self::apply_recipe`] 相同,但错误文案用调用方的语言.
+    pub fn apply_recipe_with_lang(
+        &mut self,
+        name: &str,
+        lang: crate::i18n::Lang,
+    ) -> Result<usize, String> {
         let recipe = self
             .schema
             .recipes
@@ -1308,6 +1522,313 @@ impl SchemaSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 启动读已有 output 失败时不能静默回退默认值:错误要回传,自动保存要暂停.
+    #[test]
+    fn startup_read_error_is_reported_and_pauses_autosave() {
+        let dir = tempfile::tempdir().unwrap();
+        let schema_path = dir.path().join("schema.json");
+        let schema_text = serde_json::json!({
+            "configs": [{"key": "name", "label": "Name", "type": "string", "default": "default"}],
+            "output": {"path": "out.json", "format": "json", "save_mode": "auto"}
+        })
+        .to_string();
+        std::fs::write(&schema_path, &schema_text).unwrap();
+        let out = dir.path().join("out.json");
+        std::fs::write(&out, "{not valid json").unwrap();
+        let schema = crate::schema::parse_schema(&schema_text);
+
+        let (state, error) = startup_state(&schema, &SchemaSource::File(schema_path.clone()));
+        assert_eq!(state.get("name"), Some(&serde_json::json!("default")));
+        let error = error.expect("解析失败必须带回错误");
+        assert!(error.contains("读取"), "{error}");
+
+        let mut session = SchemaSession::new_with_state(
+            schema,
+            SchemaSource::File(schema_path),
+            Some(out),
+            state,
+        );
+        session.startup_read_error = Some(error);
+        session.dirty = true;
+        session.last_write = Instant::now() - Duration::from_secs(2);
+        session.flush_if_dirty();
+        assert!(!session.write_in_progress, "启动读取失败时自动保存必须暂停");
+
+        // 用户显式保存(接受覆盖)后,暂停标记必须解除,否则之后永远只能手动保存.
+        let outcome = session.do_write(Lang::Zh);
+        assert!(
+            matches!(outcome, DoWriteOutcome::Wrote(_)),
+            "显式保存失败:{outcome:?}"
+        );
+        assert!(session.startup_read_error.is_none());
+    }
+
+    /// 修好 output 后,状态栏的「重新读取」应恢复值并清掉暂停标记.
+    #[test]
+    fn retry_startup_output_read_recovers_after_file_is_fixed() {
+        let dir = tempfile::tempdir().unwrap();
+        let schema_path = dir.path().join("schema.json");
+        let schema_text = serde_json::json!({
+            "configs": [{"key": "name", "label": "Name", "type": "string", "default": "default"}],
+            "output": {"path": "out.json", "format": "json", "save_mode": "auto"}
+        })
+        .to_string();
+        std::fs::write(&schema_path, &schema_text).unwrap();
+        let out = dir.path().join("out.json");
+        std::fs::write(&out, "{not valid json").unwrap();
+        let schema = crate::schema::parse_schema(&schema_text);
+        let state = AppState::from_schema(&schema);
+        let mut session = SchemaSession::new_with_state(
+            schema,
+            SchemaSource::File(schema_path),
+            Some(out.clone()),
+            state,
+        );
+        session.startup_read_error = Some("解析失败".into());
+
+        std::fs::write(&out, r#"{"name":"fixed"}"#).unwrap();
+        session
+            .retry_startup_output_read()
+            .expect("文件已修好,重试应成功");
+        assert_eq!(session.state.get("name"), Some(&serde_json::json!("fixed")));
+        assert!(session.startup_read_error.is_none());
+        assert!(session.last_save_error.is_none());
+        assert!(!session.write_dropped_no_output);
+    }
+
+    /// 重试前必须再挡一次目录/FIFO;否则 read_to_string 读 FIFO 会卡死 UI.
+    #[test]
+    fn retry_startup_output_read_refuses_non_regular_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let schema_path = dir.path().join("schema.json");
+        let schema_text = serde_json::json!({
+            "configs": [{"key": "name", "label": "Name", "type": "string", "default": "default"}],
+            "output": {"path": "out.json", "format": "json", "save_mode": "auto"}
+        })
+        .to_string();
+        std::fs::write(&schema_path, &schema_text).unwrap();
+        let out = dir.path().join("out.json");
+        std::fs::create_dir(&out).unwrap();
+        let schema = crate::schema::parse_schema(&schema_text);
+        let state = AppState::from_schema(&schema);
+        let mut session = SchemaSession::new_with_state(
+            schema,
+            SchemaSource::File(schema_path),
+            Some(out),
+            state,
+        );
+        session.startup_read_error = Some("解析失败".into());
+        let err = session.retry_startup_output_read().unwrap_err();
+        assert!(err.contains("不是普通文件"), "{err}");
+        assert!(session.startup_read_error.is_some());
+    }
+
+    #[test]
+    fn external_reload_clears_startup_read_error() {
+        let schema_text =
+            r#"{"configs":[{"key":"name","label":"Name","type":"string","default":"x"}]}"#;
+        let schema = crate::schema::parse_schema(schema_text);
+        let state = AppState::from_schema(&schema);
+        let mut session = SchemaSession::new_with_state(schema, SchemaSource::Builtin, None, state);
+        session.startup_read_error = Some("解析失败".into());
+        assert!(session.apply_external_overrides(&std::collections::HashMap::new()));
+        assert!(session.startup_read_error.is_none());
+    }
+
+    #[test]
+    fn startup_read_error_reports_directory_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let schema_path = dir.path().join("schema.json");
+        std::fs::create_dir(dir.path().join("out.json")).unwrap();
+        let schema_text = serde_json::json!({
+            "configs": [{"key": "name", "label": "Name", "type": "string", "default": "default"}],
+            "output": {"path": "out.json", "format": "json"}
+        })
+        .to_string();
+        std::fs::write(&schema_path, &schema_text).unwrap();
+        let schema = crate::schema::parse_schema(&schema_text);
+
+        let (_state, error) = startup_state(&schema, &SchemaSource::File(schema_path));
+        let error = error.expect("output 路径是目录时必须带回错误");
+        assert!(error.contains("读取"), "{error}");
+    }
+
+    #[test]
+    fn startup_read_error_clears_when_output_path_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let schema_path = dir.path().join("schema.json");
+        let schema_text = serde_json::json!({
+            "configs": [{"key": "name", "label": "Name", "type": "string", "default": "default"}],
+            "output": {"path": "old.json", "format": "json", "save_mode": "auto"}
+        })
+        .to_string();
+        std::fs::write(&schema_path, &schema_text).unwrap();
+        let schema = crate::schema::parse_schema(&schema_text);
+        let mut session = SchemaSession::new_with_state(
+            schema,
+            SchemaSource::File(schema_path),
+            Some(dir.path().join("old.json")),
+            AppState::from_schema(&crate::schema::parse_schema(&schema_text)),
+        );
+        session.startup_read_error = Some("旧文件解析失败".into());
+
+        // 模拟 schema 重载改了 output.path.
+        session.schema.output.as_mut().unwrap().path = "new.json".into();
+        session.sync_output_path_from_schema();
+
+        assert!(session.startup_read_error.is_none());
+        assert!(
+            session
+                .output_path
+                .as_deref()
+                .is_some_and(|p| p.ends_with("new.json")),
+            "output_path 应跟到新路径,实际 {:?}",
+            session.output_path
+        );
+    }
+
+    #[test]
+    fn output_path_change_reads_existing_new_file_when_clean() {
+        let dir = tempfile::tempdir().unwrap();
+        let schema_path = dir.path().join("schema.json");
+        let schema_text = serde_json::json!({
+            "configs": [{"key": "name", "label": "Name", "type": "string", "default": "default"}],
+            "output": {"path": "old.json", "format": "json", "save_mode": "auto"}
+        })
+        .to_string();
+        std::fs::write(&schema_path, &schema_text).unwrap();
+        std::fs::write(dir.path().join("old.json"), r#"{"name":"old"}"#).unwrap();
+        std::fs::write(dir.path().join("new.json"), r#"{"name":"from-disk"}"#).unwrap();
+        let schema = crate::schema::parse_schema(&schema_text);
+        let mut session = SchemaSession::new_with_state(
+            schema,
+            SchemaSource::File(schema_path),
+            Some(dir.path().join("old.json")),
+            AppState::from_schema(&crate::schema::parse_schema(&schema_text)),
+        );
+
+        session.schema.output.as_mut().unwrap().path = "new.json".into();
+        session.sync_output_path_from_schema();
+
+        assert!(session.startup_read_error.is_none());
+        assert_eq!(
+            session.state.values.get("name"),
+            Some(&serde_json::json!("from-disk")),
+            "换路径后应读取新文件,不能直接沿用旧 state"
+        );
+    }
+
+    #[test]
+    fn output_path_change_with_dirty_state_pauses_instead_of_overwriting() {
+        let dir = tempfile::tempdir().unwrap();
+        let schema_path = dir.path().join("schema.json");
+        let schema_text = serde_json::json!({
+            "configs": [{"key": "name", "label": "Name", "type": "string", "default": "default"}],
+            "output": {"path": "old.json", "format": "json", "save_mode": "auto"}
+        })
+        .to_string();
+        std::fs::write(&schema_path, &schema_text).unwrap();
+        let new_path = dir.path().join("new.json");
+        std::fs::write(&new_path, r#"{"name":"from-disk"}"#).unwrap();
+        let schema = crate::schema::parse_schema(&schema_text);
+        let mut session = SchemaSession::new_with_state(
+            schema,
+            SchemaSource::File(schema_path),
+            Some(dir.path().join("old.json")),
+            AppState::from_schema(&crate::schema::parse_schema(&schema_text)),
+        );
+        session.state.set("name", serde_json::json!("mine"));
+        session.mark_dirty();
+
+        session.schema.output.as_mut().unwrap().path = "new.json".into();
+        session.sync_output_path_from_schema();
+
+        assert!(
+            session.startup_read_error.is_some(),
+            "本地有未保存改动时换路径必须暂停,而不是覆盖新文件"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&new_path).unwrap(),
+            r#"{"name":"from-disk"}"#,
+            "sync 本身不能写新文件"
+        );
+    }
+
+    #[test]
+    fn close_flush_does_not_rebuild_unparsable_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let schema_path = dir.path().join("schema.json");
+        let schema_text = serde_json::json!({
+            "configs": [{"key": "name", "label": "Name", "type": "string", "default": "default"}],
+            "output": {"path": "out.json", "format": "json", "save_mode": "auto"}
+        })
+        .to_string();
+        std::fs::write(&schema_path, &schema_text).unwrap();
+        let out_path = dir.path().join("out.json");
+        std::fs::write(&out_path, "=not valid json").unwrap();
+        let schema = crate::schema::parse_schema(&schema_text);
+        let (state, error) = startup_state(&schema, &SchemaSource::File(schema_path.clone()));
+        let mut session = SchemaSession::new_with_state(
+            schema,
+            SchemaSource::File(schema_path),
+            Some(out_path.clone()),
+            state,
+        );
+        session.startup_read_error = error;
+        session.state.set("name", serde_json::json!("mine"));
+        session.mark_dirty();
+
+        let outcome = session.do_write_for_close(Lang::Zh);
+
+        assert!(
+            matches!(outcome, DoWriteOutcome::Failed(_)),
+            "关窗补写不能把无法解析的 output 重建:{outcome:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&out_path).unwrap(),
+            "=not valid json",
+            "原文件必须原样保留"
+        );
+    }
+
+    /// TOML output 的同类场景:显式保存要能把解析不了的旧文件当空文档重建.
+    #[test]
+    fn startup_read_error_toml_is_rebuildable_by_explicit_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let schema_path = dir.path().join("schema.json");
+        let schema_text = serde_json::json!({
+            "configs": [{"key": "name", "label": "Name", "type": "string", "default": "default"}],
+            "output": {"path": "out.toml", "format": "toml", "save_mode": "auto"}
+        })
+        .to_string();
+        std::fs::write(&schema_path, &schema_text).unwrap();
+        let out = dir.path().join("out.toml");
+        std::fs::write(&out, "=not valid toml").unwrap();
+        let schema = crate::schema::parse_schema(&schema_text);
+
+        let (state, error) = startup_state(&schema, &SchemaSource::File(schema_path.clone()));
+        assert!(error.is_some(), "TOML 解析失败必须带回错误");
+        let mut session = SchemaSession::new_with_state(
+            schema,
+            SchemaSource::File(schema_path),
+            Some(out.clone()),
+            state,
+        );
+        session.startup_read_error = error;
+        session.dirty = true;
+
+        let outcome = session.do_write(Lang::Zh);
+        assert!(
+            matches!(outcome, DoWriteOutcome::Wrote(_)),
+            "显式保存应允许重建 TOML:{outcome:?}"
+        );
+        assert!(session.startup_read_error.is_none());
+        let written = std::fs::read_to_string(&out).unwrap();
+        written
+            .parse::<toml_edit::DocumentMut>()
+            .expect("应写成 TOML");
+    }
 
     /// `${manifest_title}` 的来源是 session 上的工作区标题,缺席才回退 schema 标题.
     #[test]

@@ -26,8 +26,19 @@ pub(super) fn write_output_toml(
     schema: &ConfigSchema,
     state: &AppState,
     expected: Option<&super::OutputFingerprint>,
+    allow_unparsable_existing: bool,
 ) -> Result<(), OutputWriteError> {
-    let body = render_output_toml(Some(path), schema, state)?;
+    let body = render_output_toml(Some(path), schema, state, allow_unparsable_existing)?;
+    if let Some(cfg) = schema.output.as_ref()
+        && cfg.history
+    {
+        crate::io::backup_output_checked(path, cfg.history_limit).map_err(|source| {
+            OutputWriteError::HistoryBackup {
+                path: path.to_path_buf(),
+                source,
+            }
+        })?;
+    }
     write_atomic(path, body.as_bytes(), expected)
 }
 
@@ -44,6 +55,7 @@ pub(super) fn render_output_toml(
     path: Option<&Path>,
     schema: &ConfigSchema,
     state: &AppState,
+    allow_unparsable_existing: bool,
 ) -> Result<String, OutputWriteError> {
     // 1. 预检:null / heterogeneous array 拒绝 + 定位首个非法 key.
     //    在动盘前完成,任一非法 → 直接返回,原文件不动.
@@ -72,11 +84,18 @@ pub(super) fn render_output_toml(
             // 与 read_output 一致:带 BOM 的现有文件也要能参与 read-modify-write,
             // 否则每次保存都会报解析失败,而且 BOM 永远留在文件里.
             let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
-            raw.parse::<DocumentMut>()
-                .map_err(|e| OutputWriteError::Parse {
-                    path: path.to_path_buf(),
-                    detail: e.to_string(),
-                })?
+            match raw.parse::<DocumentMut>() {
+                Ok(doc) => doc,
+                // 用户显式保存时,允许把无法解析的旧文件当空文档重建;
+                // 自动保存永远传 false,不能悄悄覆盖.
+                Err(_) if allow_unparsable_existing => DocumentMut::new(),
+                Err(e) => {
+                    return Err(OutputWriteError::Parse {
+                        path: path.to_path_buf(),
+                        detail: e.to_string(),
+                    });
+                }
+            }
         }
         None => DocumentMut::new(),
     };

@@ -14,7 +14,7 @@ fn write_schema(dir: &Path) -> std::path::PathBuf {
             {"key":"cert","label":"Cert","type":"string","default":"",
              "show_when":{"key":"mode","equals":"secure"}},
             {"key":"port","label":"Port","type":"integer","default":80,
-             "min":1,"max":65535}
+             "min":0,"max":65535,"step":5}
           ]
         }"#,
     )
@@ -41,6 +41,11 @@ expect_output = { mode = "secure", cert = "/tmp/c.pem" }
 name = "plain hides cert"
 set = { mode = "plain" }
 expect_hidden = ["cert"]
+
+[[case]]
+name = "step grid"
+set = { port = 81 }
+expect_warnings = ["StepMismatch:port"]
 "#,
     )
     .unwrap();
@@ -68,4 +73,22 @@ expect_visible = ["cert"]
         run_test(&schema, &cases, Some("bad"), true, false, false),
         0
     );
+}
+
+#[test]
+fn unknown_case_field_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let schema = write_schema(dir.path());
+    let cases = dir.path().join("cases.toml");
+    std::fs::write(
+        &cases,
+        r#"
+version = 1
+[[case]]
+name = "typo"
+expect_visble = ["cert"]
+"#,
+    )
+    .unwrap();
+    assert_eq!(run_test(&schema, &cases, None, false, false, false), 2);
 }

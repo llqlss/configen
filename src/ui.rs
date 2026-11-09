@@ -1885,7 +1885,7 @@ fn render_enum(
     view: Option<&crate::schema::ItemResolvedView>,
     lang: Lang,
 ) {
-    let options = item.options.clone().unwrap_or_default();
+    let options = item.options.as_deref().unwrap_or(&[]);
     // 反查路径:有 option_values → 从存储的 value 反查对应 label;
     // 无 option_values → 沿用旧行为(存储的字符串即 label,缺省 "").
     let prev = if item.option_values.is_some() {
@@ -1921,7 +1921,7 @@ fn render_enum(
                 .selected_text(cur.clone())
                 .popup_style(popup_style.unwrap_or_default())
                 .show_ui(ui, |ui| {
-                    for opt in &options {
+                    for opt in options {
                         ui.selectable_value(&mut cur, opt.clone(), opt);
                     }
                 });
@@ -1933,7 +1933,7 @@ fn render_enum(
         crate::schema::ChoicesStyle::Radio => {
             // Radio 按钮组:水平排列,适合 <= 4 选项
             let resp = ui.horizontal(|ui| {
-                for opt in &options {
+                for opt in options {
                     let is_selected = cur == *opt;
                     if ui.radio(is_selected, opt.as_str()).clicked() && !is_selected {
                         cur = opt.clone();
@@ -1948,7 +1948,7 @@ fn render_enum(
         crate::schema::ChoicesStyle::Segmented => {
             // 分段按钮:SelectableLabel 水平排列
             let resp = ui.horizontal(|ui| {
-                for opt in &options {
+                for opt in options {
                     if ui.selectable_label(&cur == opt, opt).clicked() && &cur != opt {
                         cur = opt.clone();
                     }
@@ -2530,7 +2530,7 @@ fn render_multi_enum(
     view: Option<&crate::schema::ItemResolvedView>,
     lang: Lang,
 ) {
-    let options = item.options.clone().unwrap_or_default();
+    let options = item.options.as_deref().unwrap_or(&[]);
     let mut chosen: std::collections::HashSet<String> = state
         .get(&item.key)
         .and_then(Value::as_array)
@@ -2540,7 +2540,7 @@ fn render_multi_enum(
                 .collect()
         })
         .unwrap_or_default();
-    let before = chosen.clone();
+    let mut changed = false;
 
     let label_id = labelled_with_key(ui, state, item, label_color_fallback, view, lang);
 
@@ -2550,9 +2550,10 @@ fn render_multi_enum(
     let resp = match style {
         crate::schema::ChoicesStyle::Radio => {
             ui.vertical(|ui| {
-                for opt in &options {
+                for opt in options {
                     let mut on = chosen.contains(opt);
                     if ui.checkbox(&mut on, opt).changed() {
+                        changed = true;
                         if on {
                             chosen.insert(opt.clone());
                         } else {
@@ -2565,9 +2566,10 @@ fn render_multi_enum(
         }
         _ => {
             ui.horizontal_wrapped(|ui| {
-                for opt in &options {
+                for opt in options {
                     let on = chosen.contains(opt);
                     if ui.selectable_label(on, opt).clicked() {
+                        changed = true;
                         if on {
                             chosen.remove(opt);
                         } else {
@@ -2580,7 +2582,7 @@ fn render_multi_enum(
         }
     };
 
-    if chosen != before {
+    if changed {
         let ordered: Vec<Value> = options
             .iter()
             .filter(|o| chosen.contains(*o))
@@ -2617,7 +2619,7 @@ fn render_string_list(
                 .collect()
         })
         .unwrap_or_default();
-    let before = rows.clone();
+    let mut edited = false;
 
     let label_id = labelled_with_key(ui, state, item, label_color_fallback, view, lang);
 
@@ -2672,6 +2674,9 @@ fn render_string_list(
                             } else {
                                 ui.add(apply_monospace(te, item))
                             };
+                            if text_resp.changed() {
+                                edited = true;
+                            }
                             if browse {
                                 let btn = egui::Button::new(kind.button_label(lang));
                                 if ui
@@ -2723,11 +2728,12 @@ fn render_string_list(
         })
         .inner;
 
+    let structurally_changed = add_row || remove_at.is_some() || move_row.is_some();
     apply_row_removal_and_move(&mut rows, remove_at, move_row);
     if add_row {
         rows.push(String::new());
     }
-    if rows != before {
+    if edited || structurally_changed {
         let value = Value::Array(rows.into_iter().map(Value::String).collect());
         state.set_with_undo(undo_stack, &item.key, value);
     }
@@ -2769,7 +2775,7 @@ fn render_combo(
     let prev = s.clone();
     let label_id = labelled_with_key(ui, state, item, label_color_fallback, view, lang);
 
-    let options = item.options.clone().unwrap_or_default();
+    let options = item.options.as_deref().unwrap_or(&[]);
     let hint_text = item.placeholder.as_deref().map(str::to_string);
 
     let resp = ui
@@ -2800,7 +2806,7 @@ fn render_combo(
                     if !ctx.memory(|m| m.has_focus(completion_id)) {
                         return Vec::new();
                     }
-                    combo_candidates(&options, q.text, q.word)
+                    combo_candidates(options, q.text, q.word)
                 });
             let text_resp = completion.text_edit.response.response.clone();
 
@@ -2808,7 +2814,7 @@ fn render_combo(
                 // 用带选中标记的下拉:让用户一眼看出当前值是不是某个候选.
                 ui.menu_button(t(lang, "form.combo.candidates"), |ui| {
                     ui.set_min_width(160.0);
-                    for opt in &options {
+                    for opt in options {
                         let picked = *opt == s;
                         if ui.selectable_label(picked, opt).clicked() {
                             s = opt.clone();

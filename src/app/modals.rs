@@ -480,23 +480,41 @@ pub fn render_action_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     }
     // 用一个不变的引用循环里只做"读 + 收集决策",之后一次性 apply 决策.
     // 避免和 run_action 的 &mut self 冲突.
-    let pending_snapshot: Vec<(usize, String, String, String, Vec<String>)> = app
+    struct ConfirmView {
+        index: usize,
+        session_id: String,
+        label: String,
+        message: String,
+        item_key: String,
+        action_idx: usize,
+        preview: Vec<String>,
+    }
+    let pending_snapshot: Vec<ConfirmView> = app
         .pending_action_confirms
         .iter()
         .enumerate()
-        .map(|(i, p)| {
-            (
-                i,
-                p.action_label.clone(),
-                p.message.clone(),
-                p.item_key.clone(),
-                p.preview.clone(),
-            )
+        .map(|(index, p)| ConfirmView {
+            index,
+            session_id: p.session_id.clone(),
+            label: p.action_label.clone(),
+            message: p.message.clone(),
+            item_key: p.item_key.clone(),
+            action_idx: p.action_idx,
+            preview: p.preview.clone(),
         })
         .collect();
-    let mut confirmed: Vec<(String, usize)> = Vec::new();
-    let mut cancelled: Vec<usize> = Vec::new();
-    for (i, label, message, item_key, preview) in pending_snapshot {
+    let mut confirmed: Vec<(String, String, usize)> = Vec::new();
+    let mut cancelled: Vec<(String, String, usize)> = Vec::new();
+    for ConfirmView {
+        index: i,
+        session_id,
+        label,
+        message,
+        item_key,
+        action_idx,
+        preview,
+    } in pending_snapshot
+    {
         let modal =
             egui::Modal::new(egui::Id::unique(("action_confirm", &item_key, i))).show(ctx, |ui| {
                 ui.set_width(420.0);
@@ -525,33 +543,43 @@ pub fn render_action_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
                     if ui.button(t(lang, "confirm.action.ok")).clicked() {
                         // 找到原 entry 的 (item_key, action_idx)
                         if let Some(p) = app.pending_action_confirms.get(i) {
-                            confirmed.push((p.item_key.clone(), p.action_idx));
+                            confirmed.push((
+                                p.session_id.clone(),
+                                p.item_key.clone(),
+                                p.action_idx,
+                            ));
                         }
                     }
                     if ui.button(t(lang, "common.cancel")).clicked() {
+                        if let Some(p) = app.pending_action_confirms.get(i) {
+                            cancelled.push((
+                                p.session_id.clone(),
+                                p.item_key.clone(),
+                                p.action_idx,
+                            ));
+                        }
                         ui.close();
                     }
                 });
             });
         // 点 backdrop(弹窗外)与 Esc 都视作取消 —— 与原来的窗口 × 同一条语义.
         if modal.should_close() {
-            cancelled.push(i);
+            cancelled.push((session_id, item_key, action_idx));
         }
     }
-    // 优先处理确认:跑 action,再移除 entry.
-    for (item_key, action_idx) in confirmed {
-        // 先移除 entry,避免 run_action 内 toast 期间模态又触发新的确认.
-        app.pending_action_confirms
-            .retain(|p| !(p.item_key == item_key && p.action_idx == action_idx));
-        app.run_action(&item_key, action_idx);
-    }
-    // 处理取消:按 index 升序移除,避免 shift.
-    cancelled.sort_unstable();
-    cancelled.dedup();
-    for i in cancelled.into_iter().rev() {
-        if i < app.pending_action_confirms.len() {
-            app.pending_action_confirms.remove(i);
-        }
+    // 用 (session, key, action) 身份移除,不再用快照下标:先确认一条会让
+    // 后面的 index 整体前移,原来"按 index 倒序删"会把取消错位成另一条.
+    app.pending_action_confirms.retain(|p| {
+        !cancelled.iter().any(|(sid, key, idx)| {
+            p.session_id == *sid && p.item_key == *key && p.action_idx == *idx
+        })
+    });
+    for (session_id, item_key, action_idx) in confirmed {
+        // 先移除 entry,避免 action 内 toast 期间模态又触发新的确认.
+        app.pending_action_confirms.retain(|p| {
+            !(p.session_id == session_id && p.item_key == item_key && p.action_idx == action_idx)
+        });
+        app.run_action_for(&session_id, &item_key, action_idx);
     }
 }
 
@@ -1313,6 +1341,7 @@ mod tests {
         let mut app = ConfigApp::new_for_test();
         app.pending_action_confirms
             .push(crate::app::PendingActionConfirm {
+                session_id: crate::app::LEGACY_SCHEMA_ID.into(),
                 item_key: "k".into(),
                 action_idx: 0,
                 message: "即将执行 commands".into(),
@@ -1390,6 +1419,7 @@ mod tests {
         // B:同样的位置,这次弹窗开着.
         app.pending_action_confirms
             .push(crate::app::PendingActionConfirm {
+                session_id: crate::app::LEGACY_SCHEMA_ID.into(),
                 item_key: "k".into(),
                 action_idx: 0,
                 message: "即将执行 commands".into(),
@@ -2048,6 +2078,7 @@ mod lint_window_tests {
         });
         listed("pending_action_confirms", |a| {
             a.pending_action_confirms.push(PendingActionConfirm {
+                session_id: crate::app::LEGACY_SCHEMA_ID.into(),
                 item_key: "k".into(),
                 action_idx: 0,
                 message: "m".into(),
@@ -2087,7 +2118,12 @@ pub fn open_config_check(app: &mut ConfigApp) {
             app.show_config_check = true;
             return;
         };
-        let path = crate::schema::expand_tilde(&cfg.path);
+        // 用 session 已解析的 output 路径,而不是再按 cwd 拼一次:相对 output.path
+        // 的基准是 schema 所在目录,和加载/保存/CLI check 保持一致.
+        let path = session
+            .output_path
+            .clone()
+            .unwrap_or_else(|| crate::schema::expand_tilde(&cfg.path));
         let result = crate::cli_query::check_body_at(schema, &path, cfg.format);
         (path.display().to_string(), result)
     };
@@ -2271,6 +2307,28 @@ mod config_check_tests {
         assert!(
             app.config_check_snapshot.is_some(),
             "快照必须留下,否则窗口会当帧自己关掉"
+        );
+    }
+
+    /// 相对 output.path 必须按 session 已解析的路径检查,不能回落到 cwd.
+    #[test]
+    fn config_check_uses_resolved_output_path() {
+        let mut app = ConfigApp::new_for_test();
+        let resolved = std::env::temp_dir()
+            .join("configen-check-resolved")
+            .join("out.json");
+        if let Some(s) = app.active_or_legacy_session_mut() {
+            s.output_path = Some(resolved.clone());
+            if let Some(cfg) = s.schema.output.as_mut() {
+                cfg.path = "relative-only.json".into();
+            }
+        }
+        open_config_check(&mut app);
+        let (label, _) = app.config_check_snapshot.expect("必须留下快照");
+        assert_eq!(
+            label,
+            resolved.display().to_string(),
+            "应按 session 的解析结果检查"
         );
     }
 

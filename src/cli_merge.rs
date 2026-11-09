@@ -15,6 +15,12 @@ pub fn run_merge(
     prefer_mine: bool,
     output: Option<&Path>,
 ) -> i32 {
+    let schema_path = &crate::schema::expand_tilde(schema_path);
+    let output = output.map(crate::schema::expand_tilde);
+    let left = crate::schema::expand_tilde(Path::new(left));
+    let right = crate::schema::expand_tilde(Path::new(right));
+    let left = left.to_string_lossy().into_owned();
+    let right = right.to_string_lossy().into_owned();
     let schema = match crate::cli_query::load_schema_for_diff(schema_path) {
         Ok(s) => s,
         Err(e) => {
@@ -22,14 +28,19 @@ pub fn run_merge(
             return 2;
         }
     };
-    let left_map = match crate::cli_diff::load_flat(left, None) {
+    if left == "-" && right == "-" {
+        eprintln!("merge: left 和 right 不能同时读 stdin");
+        return 2;
+    }
+
+    let left_map = match crate::cli_diff::load_flat(&left, None) {
         Ok(m) => m,
         Err(e) => {
             eprintln!("merge: {e}");
             return 2;
         }
     };
-    let right_map = match crate::cli_diff::load_flat(right, None) {
+    let right_map = match crate::cli_diff::load_flat(&right, None) {
         Ok(m) => m,
         Err(e) => {
             eprintln!("merge: {e}");
@@ -66,19 +77,58 @@ pub fn run_merge(
         merged.insert(key.clone(), value);
     }
 
+    // 合并结果必须仍是 schema 能解析的配置;否则用户拿到的是一份"看起来合并成功、
+    // 启动时字段被静默回退"的文件.类型不符直接拒绝,不写半成品.
+    for (key, value) in &merged {
+        let item = schema.all_items().into_iter().find(|i| i.key == *key);
+        if let Some(item) = item
+            && !crate::schema::value_matches_item_type(value, item)
+        {
+            eprintln!("merge: {key} 的值与 schema 类型不符: {value}");
+            return 2;
+        }
+    }
     let mut root = serde_json::Map::with_capacity(merged.len());
     for (key, value) in &merged {
         let segments = crate::schema::key_segments(key);
         crate::schema::insert_at_path(&mut root, &segments, value.clone());
     }
-    let body = match serde_json::to_string_pretty(&Value::Object(root)) {
-        Ok(s) => format!("{s}\n"),
-        Err(e) => {
-            eprintln!("merge: 序列化失败: {e}");
+    let root = Value::Object(root);
+    let format = output
+        .as_ref()
+        .and_then(|p| p.extension())
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.eq_ignore_ascii_case("toml"))
+        .map(|toml| {
+            if toml {
+                crate::schema::OutputFormat::Toml
+            } else {
+                crate::schema::OutputFormat::Json
+            }
+        })
+        .unwrap_or(crate::schema::OutputFormat::Json);
+    let body = match format {
+        crate::schema::OutputFormat::Json => match serde_json::to_string_pretty(&root) {
+            Ok(s) => format!("{s}\n"),
+            Err(e) => {
+                eprintln!("merge: 序列化失败: {e}");
+                return 2;
+            }
+        },
+        crate::schema::OutputFormat::Toml => match toml::to_string_pretty(&root) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("merge: TOML 序列化失败: {e}");
+                return 2;
+            }
+        },
+    };
+    if let Some(path) = output.as_deref() {
+        if crate::watcher::canonicalize_path(path) == crate::watcher::canonicalize_path(schema_path)
+        {
+            eprintln!("merge: --output 不能是 schema 文件");
             return 2;
         }
-    };
-    if let Some(path) = output {
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
             && let Err(e) = std::fs::create_dir_all(parent)

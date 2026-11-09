@@ -77,7 +77,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 - 分组容器:`groups[]` 字段把若干 ConfigItem 包成可折叠 / 可样式化的卡片,支持独立的标题 / 描述 / 容器样式 / 色条.
 - 命名预设值组:`[profiles.<name>.values]` 声明一组值,View → Profiles 一键套用;只覆盖声明的字段,其余保持当前值.
 - 命名 recipe:`[recipes.<name>]` 的 `ops` 支持 set/reset/toggle/copy,整体校验后一次应用,可撤销;View → Recipes 触发.
-- schema 组合:`extends` 指定基础 schema,子 schema 按 key 覆盖 configs/groups/profiles;相对路径按当前 schema 目录解析.
+- schema 组合:`extends` 指定基础 schema,子 schema 按 key 覆盖 configs/groups/profiles/recipes;相对路径按当前 schema 目录解析,支持 `~`.
 - 自动检测 schema 文件修改并重新加载.
 - 配置项 key 支持点号路径(如 `server.host` / `network.tls.enabled`),自动产出嵌套 JSON output;启动时校验整组路径结构,冲突时回退默认 schema 并弹告警.
 - opt-in 监听 output 文件被外部修改(`output.reload_policy: "on_change"`):无本地编辑时自动同步,有本地编辑时排队待用户确认.
@@ -134,10 +134,10 @@ configen dump <schema>        # 输出合并后的完整配置(默认值 + outpu
 configen set <schema> k=v...  # 无头写入一个字段(--set-json / --dry-run / --check)
 configen check <schema> [--strict]  # 检查配置文件里哪些键 / 值不会生效
 configen test <schema> --cases configen.cases.toml  # 跑 schema 案例
-configen init <config>        # 从现有配置反推 schema(--output / --force)
-configen meta-schema          # 输出 schema 的 JSON Schema 2020-12(--write <path>)
-configen history <schema>    # 列出 output 的历史备份;--restore <path> 原子恢复
-configen merge <schema> <left> <right>  # 按字段选择 mine/theirs 生成合并 JSON
+configen init <config>        # 从现有配置反推 schema(--output / --force / --defaults type|current)
+configen meta-schema          # 输出 schema 的 JSON Schema 2020-12(--write <path> [--force])
+configen history <schema>    # 列出 output 的历史备份;--restore <path> 先备份当前 output 再原子恢复
+configen merge <schema> <left> <right> --prefer mine|theirs  # 按字段合并;输出 JSON,或 --output *.toml 写 TOML
 configen mcp [--schema <path>]           # 只读 MCP stdio server(agent 读 schema/values/validate)
 configen doctor [schema]      # 诊断 schema / manifest / output / action
 configen diff <schema> <left> <right>  # 对比两份配置(只读)
@@ -147,18 +147,32 @@ configen version              # 打印版本号
 | 命令 | 作用 |
 |---|---|
 | `edit [schema]` | 打开 GUI 编辑器;不传 schema 时按 4 级顺序查找 |
-| `test <schema>` | 读取 `version = 1` 的案例 TOML,断言 `show_when` 可见性、输出子集、min/max/pattern;不写盘、不执行 action |
-| `init <config>` | 从现有 JSON/TOML 配置反推 schema;对象递归拍平,字符串数组 → `string_list`,对象数组/null 跳过 |
-| `meta-schema` | 输出 schema 文件的 JSON Schema 2020-12 元规范;`--write <path>` 落盘 |
-| `history` | 列出 output 的历史备份;`--restore <backup>` 原子恢复 |
-| `merge` | 按字段选择 mine/theirs,输出合并后的 JSON;`--output` 落盘 |
+| `test <schema>` | 读取 `version = 1` 的案例 TOML,断言 `show_when` 可见性、输出子集、min/max/step/pattern;不写盘、不执行 action |
+
+`configen test` 的案例文件最小形态：
+
+```toml
+version = 1
+
+[[case]]
+name = "tls 打开后端口可见"
+set = { tls = true, port = 8443 }
+expect_visible = ["port"]
+expect_output = { tls = true, port = 8443 }
+```
+
+支持 `seed = "fixture.json"`（相对案例文件）、`expect_hidden`、`expect_warnings`、`expect_errors`；默认只做输出子集匹配，`--exact` 改为全量匹配。`--filter <子串>` 过滤 case，`--list` 只列名字；`--list --json` 输出 JSON 数组，便于脚本消费。`expect_actions` 目前尚未实现，写了会明确报错，不会静默跳过。
+| `init <config>` | 从现有 JSON/TOML 配置反推 schema;对象递归拍平,字符串数组 → `string_list`,对象数组/null 跳过.默认 `default` 取类型零值(`--defaults current` 才复制现有值,避免把 secret 抄进 schema);schema 输出格式按 `--output` 扩展名(`.json`/`.toml`) |
+| `meta-schema` | 输出 schema 文件的 JSON Schema 2020-12 元规范;`--write <path>` 落盘;已有不同内容时需 `--force` |
+| `history` | 列出 output 的历史备份;`--restore <backup>` 先备份当前 output 再原子恢复(选中项不会被 limit 裁剪) |
+| `merge` | 按字段选择 mine/theirs(数组整体选择,不逐元素合并);`--output` 落盘,格式按扩展名(`.json`/`.toml`),否则输出 JSON |
 | `mcp` | 只读 MCP stdio server:`schema_summary` / `get_values` / `validate_values`,不写盘、不执行 action |
 | `form <schema>` | 一次性表单;提交后把渲染结果写到 stdout 并退出 |
 | `validate <path>...` | 校验一个或多个 schema / manifest 文件 |
 | `completion <shell>` | 输出 bash / zsh / fish / powershell 补全 |
 | `keys <schema>` | 列出字段:默认 `key<TAB>类型<TAB>默认值`;`--json` 输出对象数组 |
 | `dump <schema>` | 输出合并后的完整配置(默认值 + output 文件回填),不写盘;`--format json\|toml` 覆盖输出格式,`--defaults` 只给纯默认值 |
-| `check <schema> [--strict]` | 检查配置文件里哪些键 / 值**不会生效**;`--strict` 额外报 min/max 超界与 pattern 不匹配 |
+| `check <schema> [--strict]` | 检查配置文件里哪些键 / 值**不会生效**;`--strict` 额外报 min/max/step 超界与 pattern 不匹配 |
 | `version` | 打印版本号(等价于 `-v` / `--version`) |
 
 `keys` / `dump` 都是**只读**的:不写盘、不触发 action。`keys` 默认 TSV,`--json`
@@ -189,13 +203,13 @@ configen version              # 打印版本号
 值按字段类型解析(`boolean/integer/number` 按字面量,`string_list/multi_enum` 可传
 JSON 数组或逗号分隔,`key_value` 要 JSON object);`--set-json key=<json>` 强制按
 JSON 解析。默认读现有 output 再改,保留 TOML 注释;`--dry-run` 只把结果打到
-stdout,`--check` 只检查父目录,`--force` 忽略写前指纹冲突。schema 没有 `output`
+stdout,`--check` 检查父目录存在且可写,`--force` 忽略写前指纹冲突。schema 没有 `output`
 段时用 `--file <path>` 指定目标。`--run-actions` 会在写盘成功后执行 schema 的
 save action,失败退出 `3`。退出码 `0` / `1` / `2` / `3`(成功 / 输入错误 / 写盘冲突或 IO / action 失败)。
 
 `doctor` 只读诊断:schema 命中级别、manifest、lint、output 是否存在/父目录/可写/
-能否解析、action 数量与静态可执行性、时区、版本。它不执行任何 action;`--json`
-输出一行机器可读结果。`diff` 按 schema 的 key 并集比较两份 JSON/TOML,`--exit-code`
+能否解析、action 数量、静态可执行性与隐式来源的信任状态、history 目录/备份数、时区、版本;`CONFIGEN_NO_ACTIONS=1` 时明确报告 action 已禁用。它不执行任何 action;`--json`
+输出一行机器可读结果。`diff` 按 schema 的 key 并集比较两份 JSON/TOML(数组整体比较,不按元素展开),`--exit-code`
 时有差异退出 `1`,读不到或解析失败退出 `2`;secret 字段显示 `<redacted>`。
 
 界面**不会自动**提示这类问题,这是有意的:同一个配置文件可能被别的工具共写,
@@ -592,6 +606,18 @@ args = ["-a", "${output_path}", "nas:/backup/"]
 输入框之后 —— blocking 遮罩要 `ui.disable()` 整个界面,而禁用会让 egui 清掉输入框焦点,
 边打字边保存的表现就是"每敲一个字符输入框就失焦".没有 blocking 的 schema 不受影响,
 仍然是 150ms 实时落盘.失焦后的下一帧会立刻补写,Cmd/Ctrl+S 与关窗也照常强制写盘.
+
+### 启动时 output 解析失败
+
+如果启动时 `output.path` 指向的已有文件读不出来(JSON/TOML 语法坏了、顶层不是对象、
+路径是目录……),Configen **不会**静默用 schema 默认值顶上:
+
+- 状态栏显示红色「读取 output 失败」,并弹一次持久错误 toast;里面带文件路径与解析错误.
+- **自动保存暂停** —— 否则第一次编辑就会把磁盘上那份读不懂的文件整个重建.
+- 修好磁盘上的文件后点状态栏的「↻ 重新读取」即可恢复;有未保存编辑时按钮不出现,
+  请先保存或撤销,避免整体重读覆盖输入.文件变化被检测到且能解析时,警告也会自动解除.
+- 也可以直接编辑并显式保存(Apply / Cmd+S):这表示你确认用当前界面值重建文件.
+  JSON 与 TOML 都支持;开了 `output.history` 时旧文件仍会先备份到 `.configen-history/`.
 
 ### OnBlur 模式
 

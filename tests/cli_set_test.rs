@@ -55,6 +55,28 @@ fn set_writes_typed_values_and_nested_keys() {
 }
 
 #[test]
+fn set_refuses_to_overwrite_the_schema_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = schema(dir.path());
+    let before = std::fs::read_to_string(&s).unwrap();
+    let rc = run_set(
+        &s,
+        &["mode=b".to_string()],
+        &[],
+        Some(&s),
+        None,
+        false,
+        true,
+        false,
+        true,
+        false,
+        false,
+    );
+    assert_eq!(rc, 1);
+    assert_eq!(std::fs::read_to_string(&s).unwrap(), before);
+}
+
+#[test]
 fn set_rejects_unknown_key_and_wrong_type() {
     let dir = tempfile::tempdir().unwrap();
     let s = schema(dir.path());
@@ -159,4 +181,21 @@ fn set_run_actions_fails_with_exit_3() {
     )
     .unwrap();
     assert_eq!(set_run_actions(&s), 3);
+}
+
+#[test]
+fn set_check_rejects_output_whose_parent_is_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocker = dir.path().join("blocker");
+    std::fs::write(&blocker, "not a directory").unwrap();
+    let s = dir.path().join("schema.json");
+    std::fs::write(
+        &s,
+        r#"{"output":{"path":"blocker/out.json","format":"json"},"configs":[
+            {"key":"mode","label":"M","type":"string","default":"a"}
+        ]}"#,
+    )
+    .unwrap();
+    assert_eq!(set(&s, &["mode=z"], &[], false, true, false), 2);
+    assert!(!dir.path().join("blocker/out.json").exists());
 }

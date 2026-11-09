@@ -8,7 +8,14 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub fn run_init(config_path: &Path, output: Option<&Path>, force: bool, json_out: bool) -> i32 {
+pub fn run_init(
+    config_path: &Path,
+    output: Option<&Path>,
+    force: bool,
+    json_out: bool,
+    defaults: &str,
+) -> i32 {
+    let config_path = &crate::schema::expand_tilde(config_path);
     let raw = match std::fs::read_to_string(config_path) {
         Ok(s) => s,
         Err(e) => return err(&format!("读取 {} 失败:{e}", config_path.display())),
@@ -38,9 +45,16 @@ pub fn run_init(config_path: &Path, output: Option<&Path>, force: bool, json_out
     let mut configs = Vec::new();
     let mut grouped = BTreeMap::<String, Vec<Value>>::new();
     for (key, val) in &flat {
-        let Some((ty, default)) = infer(val) else {
+        let Some(ty) = infer_type(val) else {
             skipped.push(key.clone());
             continue;
+        };
+        // 默认取类型零值,避免把现有配置里的 secret/环境值抄进 schema(会被提交、
+        // 复制、分享).显式 `--defaults current` 才复制当前值.
+        let default = if defaults == "current" {
+            val.clone()
+        } else {
+            type_default(ty)
         };
         let label = key.rsplit('.').next().unwrap_or(key).to_string();
         let mut item = json!({
@@ -56,26 +70,49 @@ pub fn run_init(config_path: &Path, output: Option<&Path>, force: bool, json_out
             configs.push(item);
         }
     }
-    if configs.is_empty() {
+    if configs.is_empty() && grouped.is_empty() {
         return err("没有可推断的字段(对象数组 / null / 混合数组不猜)");
     }
     let out_path = match output {
-        Some(p) => crate::schema::expand_tilde(p),
-        None => config_path
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .join("schema.json"),
+        Some(p) => {
+            let p = crate::schema::expand_tilde(p);
+            if same_path(&p, config_path) {
+                return err("输出路径不能与输入配置相同;那会覆盖原配置");
+            }
+            p
+        }
+        None => {
+            let candidate = config_path
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join("schema.json");
+            // 输入本身就叫 schema.json 时,默认输出会覆盖输入.换一个名字.
+            if same_path(&candidate, config_path) {
+                config_path.with_extension("schema.json")
+            } else {
+                candidate
+            }
+        }
     };
     if out_path.exists() && !force {
         return err(&format!("{} 已存在;加 --force 覆盖", out_path.display()));
     }
     let format = if ext == "toml" { "toml" } else { "json" };
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+        && let Err(e) = std::fs::create_dir_all(parent)
+    {
+        return err(&format!("创建目录 {} 失败:{e}", parent.display()));
+    }
     let cfg_dir = config_path.parent().and_then(|p| p.canonicalize().ok());
     let out_dir = out_path.parent().and_then(|p| p.canonicalize().ok());
     let rel = if cfg_dir.is_some() && cfg_dir == out_dir {
         PathBuf::from(config_path.file_name().unwrap_or_default())
     } else {
-        config_path.to_path_buf()
+        // output 指向 schema 目录之外时,用绝对路径;否则写回会解析到错误位置.
+        config_path
+            .canonicalize()
+            .unwrap_or_else(|_| config_path.to_path_buf())
     };
     let mut schema = json!({
         "title": config_path
@@ -94,20 +131,28 @@ pub fn run_init(config_path: &Path, output: Option<&Path>, force: bool, json_out
         );
     }
     let field_count = configs.len() + grouped.values().map(Vec::len).sum::<usize>();
-    let text = match serde_json::to_string_pretty(&schema) {
-        Ok(mut s) => {
-            s.push('\n');
-            s
+    // 输出 schema 的格式按输出文件扩展名决定,而不是跟着输入配置走:
+    // `configen init config.toml --output schema.toml` 应该得到 TOML schema.
+    let out_ext = out_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let text = if out_ext == "toml" {
+        match toml::to_string_pretty(&schema) {
+            Ok(s) => s,
+            Err(e) => return err(&format!("渲染 TOML schema 失败:{e}")),
         }
-        Err(e) => return err(&format!("渲染 schema 失败:{e}")),
+    } else {
+        match serde_json::to_string_pretty(&schema) {
+            Ok(mut s) => {
+                s.push('\n');
+                s
+            }
+            Err(e) => return err(&format!("渲染 schema 失败:{e}")),
+        }
     };
-    if let Some(parent) = out_path.parent()
-        && !parent.as_os_str().is_empty()
-        && let Err(e) = std::fs::create_dir_all(parent)
-    {
-        return err(&format!("创建目录 {} 失败:{e}", parent.display()));
-    }
-    if let Err(e) = std::fs::write(&out_path, text) {
+    if let Err(e) = crate::io::write_bytes_atomic(&out_path, text.as_bytes()) {
         return err(&format!("写 {} 失败:{e}", out_path.display()));
     }
     if json_out {
@@ -163,17 +208,30 @@ fn flatten(
     }
 }
 
-fn infer(value: &Value) -> Option<(&'static str, Value)> {
+fn infer_type(value: &Value) -> Option<&'static str> {
     match value {
-        Value::Bool(_) => Some(("boolean", value.clone())),
-        Value::Number(n) if n.is_i64() || n.is_u64() => Some(("integer", value.clone())),
-        Value::Number(_) => Some(("number", value.clone())),
-        Value::String(_) => Some(("string", value.clone())),
-        Value::Array(items) if items.iter().all(|x| x.is_string()) => {
-            Some(("string_list", value.clone()))
-        }
+        Value::Bool(_) => Some("boolean"),
+        Value::Number(n) if n.is_i64() || n.is_u64() => Some("integer"),
+        Value::Number(_) => Some("number"),
+        Value::String(_) => Some("string"),
+        Value::Array(items) if items.iter().all(|x| x.is_string()) => Some("string_list"),
         _ => None,
     }
+}
+
+fn type_default(ty: &str) -> Value {
+    match ty {
+        "boolean" => json!(false),
+        "integer" => json!(0),
+        "number" => json!(0.0),
+        "string_list" => json!([]),
+        _ => json!(""),
+    }
+}
+
+/// 两个路径是否指向同一个文件.输出可能尚不存在,`canonicalize_path` 会解析父目录.
+fn same_path(a: &Path, b: &Path) -> bool {
+    crate::watcher::canonicalize_path(a) == crate::watcher::canonicalize_path(b)
 }
 
 fn err(msg: &str) -> i32 {
@@ -199,7 +257,7 @@ mod tests {
         )
         .unwrap();
         let schema = dir.path().join("schema.json");
-        assert_eq!(run_init(&cfg, Some(&schema), false, false), 0);
+        assert_eq!(run_init(&cfg, Some(&schema), false, false, "type"), 0);
         let v = read_json(&schema);
         assert_eq!(v["output"]["path"], "config.json");
         let groups = v["groups"].as_array().unwrap();
@@ -225,9 +283,75 @@ mod tests {
         let cfg = dir.path().join("config.json");
         std::fs::write(&cfg, r#"{"a":1,"rows":[{"x":1}]}"#).unwrap();
         let schema = dir.path().join("schema.json");
-        assert_eq!(run_init(&cfg, Some(&schema), false, false), 0);
+        assert_eq!(run_init(&cfg, Some(&schema), false, false, "type"), 0);
         let v = read_json(&schema);
         assert_eq!(v["configs"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn init_defaults_to_type_zero_values_not_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("config.json");
+        std::fs::write(
+            &cfg,
+            r#"{"api_key":"hunter2","port":9090,"enabled":true,"tags":["a"]}"#,
+        )
+        .unwrap();
+        let typed = dir.path().join("typed.json");
+        assert_eq!(run_init(&cfg, Some(&typed), false, false, "type"), 0);
+        let v = read_json(&typed);
+        let defaults: serde_json::Map<String, Value> = v["configs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| (i["key"].as_str().unwrap().to_string(), i["default"].clone()))
+            .collect();
+        assert_eq!(defaults["api_key"], json!(""));
+        assert_eq!(defaults["port"], json!(0));
+        assert_eq!(defaults["enabled"], json!(false));
+        assert_eq!(defaults["tags"], json!([]));
+
+        let current = dir.path().join("current.json");
+        assert_eq!(run_init(&cfg, Some(&current), false, false, "current"), 0);
+        let v = read_json(&current);
+        assert_eq!(v["configs"][0]["default"], json!("hunter2"));
+    }
+
+    #[test]
+    fn init_writes_toml_schema_for_toml_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("config.json");
+        std::fs::write(&cfg, r#"{"server":{"port":9090},"tags":["a"]}"#).unwrap();
+        let schema = dir.path().join("schema.toml");
+        assert_eq!(run_init(&cfg, Some(&schema), false, false, "type"), 0);
+        let text = std::fs::read_to_string(&schema).unwrap();
+        let parsed: crate::schema::ConfigSchema = toml::from_str(&text).unwrap();
+        assert_eq!(
+            parsed.output.as_ref().unwrap().path,
+            std::path::PathBuf::from("config.json")
+        );
+        assert_eq!(parsed.groups.as_ref().map(Vec::len), Some(1));
+    }
+
+    #[test]
+    fn init_refuses_to_overwrite_its_input_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("app.json");
+        std::fs::write(&cfg, r#"{"port":8080}"#).unwrap();
+        let before = std::fs::read_to_string(&cfg).unwrap();
+        assert_eq!(run_init(&cfg, Some(&cfg), true, false, "type"), 1);
+        assert_eq!(std::fs::read_to_string(&cfg).unwrap(), before);
+    }
+
+    #[test]
+    fn init_default_output_does_not_collide_with_schema_named_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("schema.json");
+        std::fs::write(&cfg, r#"{"port":8080}"#).unwrap();
+        let before = std::fs::read_to_string(&cfg).unwrap();
+        assert_eq!(run_init(&cfg, None, false, false, "type"), 0);
+        assert_eq!(std::fs::read_to_string(&cfg).unwrap(), before);
+        assert!(dir.path().join("schema.schema.json").is_file());
     }
 
     #[test]
@@ -237,8 +361,49 @@ mod tests {
         std::fs::write(&cfg, r#"{"a":1}"#).unwrap();
         let schema = dir.path().join("schema.json");
         std::fs::write(&schema, "x").unwrap();
-        assert_eq!(run_init(&cfg, Some(&schema), false, false), 1);
+        assert_eq!(run_init(&cfg, Some(&schema), false, false, "type"), 1);
         assert_eq!(std::fs::read_to_string(&schema).unwrap(), "x");
-        assert_eq!(run_init(&cfg, Some(&schema), true, false), 0);
+        assert_eq!(run_init(&cfg, Some(&schema), true, false, "type"), 0);
+    }
+}
+
+#[cfg(test)]
+mod nested_only_tests {
+    use super::*;
+
+    #[test]
+    fn init_accepts_nested_only_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("config.json");
+        std::fs::write(&cfg, r#"{"server":{"port":9090,"host":"x"}}"#).unwrap();
+        let schema = dir.path().join("schema.json");
+        assert_eq!(run_init(&cfg, Some(&schema), false, false, "type"), 0);
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&schema).unwrap()).unwrap();
+        assert!(v["configs"].as_array().unwrap().is_empty());
+        assert_eq!(v["groups"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn init_output_outside_schema_dir_stays_resolvable() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg_dir = dir.path().join("configs");
+        let schema_dir = dir.path().join("schemas");
+        std::fs::create_dir_all(&cfg_dir).unwrap();
+        std::fs::create_dir_all(&schema_dir).unwrap();
+        let cfg = cfg_dir.join("app.json");
+        std::fs::write(&cfg, r#"{"port":8080}"#).unwrap();
+        let schema = schema_dir.join("app.schema.json");
+        assert_eq!(run_init(&cfg, Some(&schema), false, false, "type"), 0);
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&schema).unwrap()).unwrap();
+        let declared = std::path::Path::new(v["output"]["path"].as_str().unwrap());
+        let resolved = if declared.is_absolute() {
+            declared.to_path_buf()
+        } else {
+            schema_dir.join(declared)
+        };
+        assert_eq!(
+            resolved.canonicalize().unwrap(),
+            cfg.canonicalize().unwrap()
+        );
     }
 }

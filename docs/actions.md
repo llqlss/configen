@@ -10,7 +10,7 @@ trigger = "save"                  # click(默认)/ save / load
 timeout_ms = 30000                # 每条命令的默认超时,范围 1..=600000
 stop_on_error = false             # 失败后是否停止后续命令
 parallel = false                  # 批内并行;与 serial 命令互斥(serial 优先)
-cwd = "${output_dir}"             # 工作目录,支持占位符
+cwd = "${output_dir}"             # 工作目录,支持占位符与 ~/...
 stdin = "y\n"                     # 写入子进程 stdin 的内容(写完即关闭)
 
 [actions.sync.env]                # 注入子进程的环境变量(叠加在父进程环境之上)
@@ -83,7 +83,7 @@ shell = true
 | `timeout_ms` | integer | `30000` | 每条命令的默认超时,范围 `1..=600000`,越界静默回退默认 |
 | `stop_on_error` | boolean | `false` | 某条失败后是否停止执行后续命令 |
 | `parallel` | boolean | `false` | 批内并行;任一条命令 `serial = true` 时本字段被强制回 `false` |
-| `cwd` | string | Configen 进程 cwd | 工作目录,支持占位符 |
+| `cwd` | string | Configen 进程 cwd | 工作目录,支持占位符与 `~/...` |
 | `stdin` | string | 无 | 写入子进程 stdin 的内容(写完即关闭);`None` 时不重定向 |
 | `env` | table | `{}` | 注入的环境变量,值支持占位符 |
 | `when` | table | 无 | 执行条件,见 [执行条件](#5-执行条件when) |
@@ -247,7 +247,7 @@ size = 18                  # 缺省主题字号(px)
 - 单次线性扫描,替换结果里恰好含 `${...}` 不会被二次替换.
 
 > 用户可控内容(schema 里的字段值经 `${item_value}` 进入命令)在 shell 模式下必须自行正确引用,
-> 见 [安全建议](#10-安全建议).Configen 不对占位符做转义 —— 由 schema 作者控制.
+> 见 [安全建议](#10-信任边界与安全建议).Configen 不对占位符做转义 —— 由 schema 作者控制.
 
 ## 9. 校验与丢弃规则
 
@@ -270,13 +270,21 @@ schema 里的其他 action):
 的非枚举值、`backoff` 的非枚举值)是**硬错误** —— 整份 schema 解析失败,应用回退到内置默认
 schema 并在启动时弹 Parse 告警.
 
-## 10. 安全建议
+## 10. 信任边界与安全建议
 
-- 只对可信 schema 启用外部命令.
-- 普通 CLI 优先使用直接执行模式.
-- 只有需要 shell 语法时才使用 `shell: true`.
-- shell 模式中的用户可控内容必须正确引用,避免命令注入.
-- 脚本路径建议使用绝对路径,避免 GUI 启动环境中的 PATH 差异.
+- **隐式发现的 schema / manifest 默认不执行 `load` / `save` action**。cwd 是第二级查找位置；
+  在不可信仓库里直接运行 `configen`，不会因为仓库里放了 `configen.json` 就自动执行命令。
+  用户点击按钮的 `click` action 仍可运行（点击本身就是一次明确动作）。
+- 显式给 `--schema <path>` / `edit --schema` / `-m <manifest>` 时视为信任该来源；
+  `--trust-actions` 可显式信任 cwd 自动发现，`--no-actions`（或 `CONFIGEN_NO_ACTIONS=1`）
+  全局禁用所有 action（包括 click）。
+- `confirm` 只对 `click` 生效；`load` / `save` 是自动触发，不弹确认框，因此信任开关是它们
+  唯一的前置门。确认框会显示展开后的 argv / shell（secret 已打码）。
+- 普通 CLI 优先使用直接执行模式；只有需要 shell 语法时才用 `shell: true`。shell 模式中的
+  用户可控内容必须正确引用，避免命令注入。
+- action 日志、成功/失败摘要和确认预览都会把该 action 用到的 secret 字段值替换成
+  `******`；命令本身仍拿到真实值。不要把 secret 直接拼进命令之外的日志文本。
+- 脚本路径建议使用绝对路径，避免 GUI 启动环境中的 PATH 差异。
 
 ## 11. 错误和日志
 

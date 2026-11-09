@@ -22,7 +22,7 @@
 | `output` | object | 无 | 输出路径与保存策略,见 [`output`](#13-output) |
 | `configs` | array | `[]` | 配置项列表,按数组顺序渲染和输出 |
 | `groups` | array | `[]` | 分组容器,把若干配置项包成可折叠的卡片,见 [样式手册 §3](./style-guide.md#3-分组容器-groups) |
-| `extends` | string | 无 | 基础 schema 路径;子 schema 的字段/configs/groups/profiles 按 key 覆盖基础,相对路径按当前 schema 目录解析 |
+| `extends` | string | 无 | 基础 schema 路径;子 schema 的 configs/groups/profiles/recipes 按 key 覆盖基础,相对路径按当前 schema 目录解析,支持 `~` |
 | `recipes` | table | `{}` | 命名 recipe:`ops` 支持 `set` / `reset` / `toggle` / `copy`,整体校验后应用为一个操作;View → Recipes 触发 |
 | `profiles` | table | `{}` | 命名预设值组:`[profiles.<name>.values]` 指定要覆盖的字段,`label` 为菜单显示名;通过 View → Profiles 应用 |
 | `post_save` | object | 禁用 | 保存成功后的命令列表(旧写法),见 [Action 参考的迁移对照](./actions.md#12-旧写法迁移) |
@@ -168,12 +168,12 @@ session、同一时刻只有一条;若各 schema 各自声明语言,切换 tab �
 
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `path` | string | 必填 | 绝对路径/相对工作目录的路径或 `~/...` |
+| `path` | string | 必填 | 绝对路径/相对 schema 所在目录的路径或 `~/...` |
 | `create_parents` | boolean | `true` | 写入前创建缺失的父目录 |
 | `save_mode` | string | `auto` | `auto` 实时保存;`manual` 由 Apply 触发;`on_blur` 文本输入框失焦时保存 |
 | `auto_save_interval_ms` | integer | `150` | auto 模式的最小写盘间隔,范围 `1..=60000` |
 | `reload_policy` | string | `none` | 反向 watch 外部对 output 文件的修改:`none` 完全不监听(opt-in);`on_change` 启用 FS 事件监听;未知字符串一律视作 `none` |
-| `history` | boolean | `false` | 每次写盘前把旧 output 备份到同目录 `.configen-history/`(opt-in;secret 会多留副本) |
+| `history` | boolean | `false` | 每次写盘前把旧 output 备份到同目录 `.configen-history/`(opt-in;secret 会多留副本;新建目录为 `0700`,权限过宽时 `configen doctor` 会警告;备份失败会取消本次写盘,避免无备份覆盖) |
 | `history_limit` | integer | `20` | 保留备份份数,范围 `1..=1000`;超出回退 `20` |
 
 `path` 为空时整段 output 配置无效.`auto_save_interval_ms` 为 `0`/缺失或超过上限时使用 `150`.

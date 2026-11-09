@@ -196,6 +196,15 @@ fn validate_values(schema: &ConfigSchema, values: &serde_json::Map<String, Value
         {
             problems.push(json!({ "key": key, "kind": "out_of_range", "max": max }));
         }
+        if let Some(step) = item.step.filter(|v| *v > 0.0)
+            && let Some(n) = value.as_f64()
+        {
+            let base = item.min.unwrap_or(0.0);
+            let rem = (n - base) / step;
+            if (rem - rem.round()).abs() > 1e-6 {
+                problems.push(json!({ "key": key, "kind": "step_mismatch", "step": step }));
+            }
+        }
         if let Some(pattern) = &item.pattern
             && let Some(text) = value.as_str()
             && !text.is_empty()
@@ -210,7 +219,8 @@ fn validate_values(schema: &ConfigSchema, values: &serde_json::Map<String, Value
 
 /// 启动 stdio 循环;读到 EOF 退出.
 pub fn run_mcp(schema_path: Option<&Path>) -> i32 {
-    let schema = match schema_path {
+    let schema_path = schema_path.map(crate::schema::expand_tilde);
+    let schema = match schema_path.as_deref() {
         Some(path) => match crate::cli_query::load_schema_for_diff(path) {
             Ok(s) => s,
             Err(e) => {
@@ -234,9 +244,11 @@ pub fn run_mcp(schema_path: Option<&Path>) -> i32 {
             let _ = stdout.flush();
             continue;
         };
-        if let Some(response) =
-            handle_request_at(&schema, schema_path.and_then(Path::parent), &request)
-        {
+        if let Some(response) = handle_request_at(
+            &schema,
+            schema_path.as_deref().and_then(Path::parent),
+            &request,
+        ) {
             let _ = writeln!(stdout, "{response}");
             let _ = stdout.flush();
         }
