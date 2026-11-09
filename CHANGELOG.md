@@ -19,6 +19,8 @@
 
 ### Fixed
 
+- **内置 schema 启动时读取已有 output** —— 之前 `startup_state` 只对 `File` 源读取 output，内置 schema 指向的 `~/.config/configen/example-output.json` 即使存在也被忽略，第一次编辑就会覆盖；现在 `Builtin` 同样读取并回填。
+- **`configen test --filter` 零匹配不再假绿** —— 显式 `--filter` 且非 `--list`、没有任何案例匹配时返回 2，避免 CI 里 filter 拼错却静默通过；`--list` 保持查询语义，零匹配输出空列表并返回 0。
 - **点击 action 不再重建启动读失败的 output** —— 按钮触发前的落盘曾借用显式保存权限，坏 JSON/TOML 会被默认值覆盖；现在与关窗补写一样只允许写可解析文件，失败则中止 action。
 - **`configen set` 在读取旧值前捕获指纹** —— 避免读后、写前的外部修改被当成基线而被静态覆盖；`--force` 仍显式跳过。
 - **`configen merge --output` 拒绝覆盖 left/right 输入** —— 防止把合并结果写回输入文件。

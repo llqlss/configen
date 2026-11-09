@@ -76,6 +76,33 @@ expect_visible = ["cert"]
 }
 
 #[test]
+fn zero_filter_matches_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let schema = write_schema(dir.path());
+    let cases = dir.path().join("cases.toml");
+    std::fs::write(
+        &cases,
+        r#"
+version = 1
+[[case]]
+name = "kept"
+set = { mode = "plain" }
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        run_test(&schema, &cases, Some("typo"), false, false, false),
+        2,
+        "filter 拼错时 CI 不能假绿"
+    );
+    assert_eq!(
+        run_test(&schema, &cases, Some("typo"), true, false, false),
+        0,
+        "--list 是查询,零匹配只输出空列表"
+    );
+}
+
+#[test]
 fn unknown_case_field_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     let schema = write_schema(dir.path());

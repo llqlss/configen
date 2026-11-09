@@ -33,7 +33,13 @@ pub(super) fn startup_state(
     let Some(cfg) = schema.output.as_ref() else {
         return (AppState::from_schema(schema), None);
     };
-    if !matches!(source, SchemaSource::File(p) if p.is_file()) {
+    // Builtin 也有固定的 output（默认 schema 指向 `~/.config/configen/example-output.json`）。
+    // 只认 File 会让之前保存过的示例配置在下次启动时被忽略，第一次编辑就覆盖它。
+    let source_is_usable = match source {
+        SchemaSource::File(p) => p.is_file(),
+        SchemaSource::Builtin => true,
+    };
+    if !source_is_usable {
         return (AppState::from_schema(schema), None);
     }
     // `cfg.path` 是 schema 里写的原样路径;GUI 的写盘走 `resolve_output_path`,
@@ -1654,6 +1660,27 @@ mod tests {
         let (_state, error) = startup_state(&schema, &SchemaSource::File(schema_path));
         let error = error.expect("output 路径是目录时必须带回错误");
         assert!(error.contains("读取"), "{error}");
+    }
+
+    #[test]
+    fn builtin_startup_reads_existing_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out.json");
+        std::fs::write(&out, r#"{"name":"saved"}"#).unwrap();
+        let schema_text = serde_json::json!({
+            "configs": [{"key": "name", "label": "Name", "type": "string", "default": "default"}],
+            "output": {"path": out, "format": "json"}
+        })
+        .to_string();
+        let schema = crate::schema::parse_schema(&schema_text);
+
+        let (state, error) = startup_state(&schema, &SchemaSource::Builtin);
+        assert!(error.is_none(), "{error:?}");
+        assert_eq!(
+            state.get("name"),
+            Some(&serde_json::json!("saved")),
+            "内置 schema 的已有 output 不能被忽略"
+        );
     }
 
     #[test]
