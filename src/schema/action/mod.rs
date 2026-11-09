@@ -68,6 +68,17 @@ pub enum ActionTrigger {
     Load,
 }
 
+/// 一条 action 这次不跑的原因。见 [`ActionSpec::skip_reason`]。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActionSkip {
+    /// 未启用,或命令列表为空。
+    NotRunnable,
+    /// action 级 `when` 不成立。
+    ActionWhenFalse,
+    /// 每条命令的 `when` 都不成立。
+    AllCommandsSkipped,
+}
+
 /// 重试退避方式.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -438,6 +449,14 @@ impl ActionPlan {
     }
 }
 
+/// 单条命令是否被自己的 `when` 过滤掉。
+///
+/// [`ActionSpec::resolve_commands`] 与 [`ActionSpec::skip_reason`] 共用这一份判断,
+/// 避免「运行时跳过了、测试却算触发」这种两处漂移。
+fn command_skipped(cmd: &ActionCommand, ctx: &ActionContext, env_ctx: &WhenEnv<'_>) -> bool {
+    !evaluate_action_when(cmd.when.as_ref(), ctx, env_ctx)
+}
+
 impl ActionSpec {
     /// 旧 [`ItemAction`] → [`ActionSpec`].
     ///
@@ -526,6 +545,53 @@ impl ActionSpec {
         self.enabled && !self.commands.is_empty()
     }
 
+    /// 这条 action 这次会不会真的跑:返回 `None` = 会跑,`Some(_)` = 不会跑及原因。
+    ///
+    /// 判定与运行时的 `SchemaSession::plan_for` 语义一致:
+    /// 1. 未启用 / 没有命令;
+    /// 2. action 级 `when` 不成立;
+    /// 3. 所有命令的 `when` 都不成立。
+    ///
+    /// 运行时为了不把命令级 `when` 求值两次,先调 [`Self::pre_command_skip_reason`]
+    /// 处理 1/2,再用 `ActionPlan::has_runnable` 处理 3;结果与本方法相同。
+    ///
+    /// 调用方负责把 `env_ctx.base` 设成本次触发时相对路径的基准
+    /// (运行时是 action cwd;`configen test` 是案例文件目录)。
+    /// 本方法不解析 cwd,也不访问真实环境 —— `env` 由 `env_ctx` 注入。
+    pub fn skip_reason(&self, ctx: &ActionContext, env_ctx: &WhenEnv<'_>) -> Option<ActionSkip> {
+        if let Some(reason) = self.pre_command_skip_reason(ctx, env_ctx) {
+            return Some(reason);
+        }
+        if self
+            .commands
+            .iter()
+            .all(|cmd| command_skipped(cmd, ctx, env_ctx))
+        {
+            return Some(ActionSkip::AllCommandsSkipped);
+        }
+        None
+    }
+
+    /// 只检查 action 级门(启用/命令非空 + action `when`),不逐条求命令 `when`.
+    ///
+    /// 运行时 `plan_for` 用它排除明显不可触发的 action,再由
+    /// [`ActionPlan::has_runnable`] 判断命令级 `when`.这样 `file_exists` 这类
+    /// 外部条件在一次触发里只求值一次,不会出现「第一遍通过、第二遍文件消失」
+    /// 导致空计划被当成触发成功.
+    pub(crate) fn pre_command_skip_reason(
+        &self,
+        ctx: &ActionContext,
+        env_ctx: &WhenEnv<'_>,
+    ) -> Option<ActionSkip> {
+        if !self.is_runnable() {
+            return Some(ActionSkip::NotRunnable);
+        }
+        if !evaluate_action_when(self.policy.when.as_ref(), ctx, env_ctx) {
+            return Some(ActionSkip::ActionWhenFalse);
+        }
+        None
+    }
+
     /// 本条命令的生效超时:单条覆盖优先,其次整批,最后默认。
     pub fn timeout_for(&self, cmd: &ActionCommand) -> Duration {
         let ms = cmd.timeout_ms.or(self.policy.timeout_ms);
@@ -577,15 +643,12 @@ impl ActionSpec {
         };
         self.commands
             .iter()
-            .map(|cmd| {
-                let skipped = !evaluate_action_when(cmd.when.as_ref(), ctx, &env_ctx);
-                ResolvedCommand {
-                    shell: ctx.resolve_shell_command(&cmd.shell),
-                    timeout: self.timeout_for(cmd),
-                    retry: self.retry_for(cmd),
-                    skipped,
-                    when: cmd.when.clone(),
-                }
+            .map(|cmd| ResolvedCommand {
+                shell: ctx.resolve_shell_command(&cmd.shell),
+                timeout: self.timeout_for(cmd),
+                retry: self.retry_for(cmd),
+                skipped: command_skipped(cmd, ctx, &env_ctx),
+                when: cmd.when.clone(),
             })
             .collect()
     }
@@ -839,4 +902,58 @@ pub fn validate_action_book(book: Option<ActionBook>) -> Option<ActionBook> {
         out.insert(name, spec);
     }
     if out.is_empty() { None } else { Some(out) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(json: &str) -> ActionSpec {
+        serde_json::from_str(json).expect("valid action spec")
+    }
+
+    fn no_env(_: &str) -> Option<String> {
+        None
+    }
+
+    #[test]
+    fn skip_reason_distinguishes_each_gate() {
+        let ctx = ActionContext::default();
+        let env_ctx = WhenEnv::without_state().with_env(&no_env);
+
+        assert_eq!(
+            spec(r#"{"trigger":"load","commands":[{"command":"echo ok"}]}"#)
+                .skip_reason(&ctx, &env_ctx),
+            None
+        );
+
+        assert_eq!(
+            spec(r#"{"trigger":"load","commands":[]}"#).skip_reason(&ctx, &env_ctx),
+            Some(ActionSkip::NotRunnable)
+        );
+
+        assert_eq!(
+            spec(
+                r#"{"trigger":"load","when":{"env_set":"MISSING"},"commands":[{"command":"echo ok"}]}"#
+            )
+            .skip_reason(&ctx, &env_ctx),
+            Some(ActionSkip::ActionWhenFalse)
+        );
+
+        assert_eq!(
+            spec(
+                r#"{"trigger":"load","commands":[{"command":"echo a","when":{"env_set":"MISSING"}}]}"#
+            )
+            .skip_reason(&ctx, &env_ctx),
+            Some(ActionSkip::AllCommandsSkipped)
+        );
+
+        assert_eq!(
+            spec(
+                r#"{"trigger":"load","commands":[{"command":"echo a","when":{"env_set":"MISSING"}},{"command":"echo b"}]}"#
+            )
+            .skip_reason(&ctx, &env_ctx),
+            None
+        );
+    }
 }

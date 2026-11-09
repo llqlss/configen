@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`configen test` 支持 `expect_actions`** —— 案例可以断言“哪些 action 会被触发”，只做判定、不执行命令。名字用 DSL `[actions.<name>]` 的表名；旧 `[[configs.actions]]` 的字段按钮用 `click:<字段 key>#<按钮下标>`，旧 `[post_save]` 用 `post_save`；不写=不检查，写了（包括 `[]`）=精确集合。判定与运行时共用 action 级门，覆盖命令为空 / action 级 `when` / 每条命令的 `when`，并校验 Click/Save 对 `output` 的依赖（Click 还要求目标字段可见）；失败时列出已登记 action。旧 `[post_save]` 默认 `enabled = false`，要断言它需显式开启。`[case.env]` 可注入环境变量（写了就不再读真实进程环境），相对路径以案例文件目录为基准。
+
 ## [0.47.0] - 2026-11-09
 
 ### Added
