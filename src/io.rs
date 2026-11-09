@@ -351,6 +351,13 @@ pub(super) fn write_atomic_with_tmp(
         }
         let mut file = opts.open(tmp)?;
         created = true;
+        // `mode(0o600)` 只在新建时生效;若 tmp 是上次崩溃留下的 0644,先收紧
+        // 再写,避免含 secret 的配置在 rename 前可读.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
         file.write_all(body)?;
         drop(file);
         ensure_output_unchanged(path, expected)?;
@@ -2093,6 +2100,22 @@ mod manifest_io_tests {
 
     fn fresh_dir() -> tempfile::TempDir {
         tempfile::tempdir().expect("tempdir")
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn preexisting_tmp_permissions_are_tightened() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = fresh_dir();
+        let output = dir.path().join("out.json");
+        let tmp = dir.path().join("out.json.1.tmp");
+        std::fs::write(&tmp, b"stale").unwrap();
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        write_atomic_with_tmp(&output, b"secret", &tmp, None).unwrap();
+
+        let mode = std::fs::metadata(&output).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "预置 0644 tmp 不能让新 output 变可读");
     }
 
     #[test]

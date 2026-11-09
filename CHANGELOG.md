@@ -19,6 +19,7 @@
 
 ### Fixed
 
+- **原子写盘先收紧临时文件权限** —— `mode(0600)` 只对新建 tmp 生效；现在 open 后显式 `set_permissions(0600)`，避免上次崩溃留下的 0644 tmp 让含 secret 的配置在 rename 前可读。
 - **内置 schema 启动时读取已有 output** —— 之前 `startup_state` 只对 `File` 源读取 output，内置 schema 指向的 `~/.config/configen/example-output.json` 即使存在也被忽略，第一次编辑就会覆盖；现在 `Builtin` 同样读取并回填。
 - **`configen test --filter` 零匹配不再假绿** —— 显式 `--filter` 且非 `--list`、没有任何案例匹配时返回 2，避免 CI 里 filter 拼错却静默通过；`--list` 保持查询语义，零匹配输出空列表并返回 0。
 - **点击 action 不再重建启动读失败的 output** —— 按钮触发前的落盘曾借用显式保存权限，坏 JSON/TOML 会被默认值覆盖；现在与关窗补写一样只允许写可解析文件，失败则中止 action。
