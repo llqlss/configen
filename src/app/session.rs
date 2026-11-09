@@ -1132,7 +1132,9 @@ impl SchemaSession {
             .clone()
             .ok_or_else(|| t(lang, "action.error.no_output_path").to_string())?;
         if (self.dirty || self.manual_pending)
-            && let DoWriteOutcome::Failed(_) = self.do_write(lang)
+            // 点击 action 不是“确认重建坏 output”的授权:这里沿用 close 补写的
+            // 保守语义,只允许覆盖已有且可解析的文件。要重建请走 Cmd+S/Apply.
+            && let DoWriteOutcome::Failed(_) = self.do_write_with(lang, false)
         {
             return Err(t(lang, "action.error.write_failed").into());
         }

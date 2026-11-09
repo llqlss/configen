@@ -838,6 +838,56 @@ shell = true
 }
 
 #[test]
+fn click_trigger_does_not_rebuild_unparsable_output() {
+    // 启动读 output 失败后,cron 的显式保存权限不能被按钮点击借走:
+    // 否则用户点一个普通 action 就会把坏文件重建成默认值.
+    let dir = tempdir().unwrap();
+    let out = dir.path().join("out.json");
+    let captured = dir.path().join("value.txt");
+    std::fs::write(&out, "=not valid json").unwrap();
+    let session_toml = schema_with_output(
+        &out,
+        &format!(
+            r##"
+[[configs]]
+key = "name"
+label = "Name"
+type = "string"
+default = "initial"
+
+[actions.snapshot]
+trigger = "click"
+item = "name"
+label = "Snapshot"
+
+[[actions.snapshot.commands]]
+command = "cp '${{output_path}}' '{captured}'"
+shell = true
+"##,
+            captured = captured.display()
+        ),
+    );
+    let mut session = build_session(&session_toml, dir.path());
+    assert!(
+        session.startup_read_error.is_some(),
+        "前置:启动读取必须失败"
+    );
+    session.state.set("name", serde_json::json!("edited"));
+    session.mark_dirty();
+
+    let err = session
+        .run_action("name", 0, Lang::Zh)
+        .expect_err("坏 output 不应被按钮点击重建");
+    assert!(err.contains("写入"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(&out).unwrap(),
+        "=not valid json",
+        "坏 output 必须原样保留"
+    );
+    assert!(!captured.exists(), "写盘失败后 action 不应运行");
+}
+
+#[test]
 fn action_cwd_expands_tilde_like_doctor() {
     let spec: ActionSpec = toml::from_str(r#"cwd = "~/configen-test""#).unwrap();
     let expected = dirs::home_dir().expect("home").join("configen-test");
