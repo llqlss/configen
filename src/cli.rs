@@ -659,6 +659,9 @@ fn validate_startup_paths(opts: &StartupOptions) -> Result<(), String> {
             schema_paths.extend(candidates);
         }
         for schema_path in schema_paths {
+            // `parse_args` 早于 `expand_option_paths`,`--schema ~/x.json` 这里还是
+            // 字面 `~`;不展开会跳过预读,`--log` 就能写进它的 output.
+            let schema_path = crate::schema::expand_tilde(&schema_path);
             let Ok(raw) = std::fs::read_to_string(&schema_path) else {
                 continue;
             };
