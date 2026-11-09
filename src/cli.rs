@@ -540,7 +540,17 @@ fn validate_startup_paths(opts: &StartupOptions) -> Result<(), String> {
         }
         crate::watcher::canonicalize_path(&out)
     };
-    let same = |a: &std::path::Path, b: &std::path::Path| normalize(a) == normalize(b);
+    // 词法归一化会把 `link/../schema.json` 折成 `schema.json`,但内核解析时
+    // `link` 是符号链接、`..` 会先回到链接目标再退一级.只比较词法结果会漏掉
+    // 这条路径.因此再按**原始路径** canonicalize 一次,两者任一相同即拒绝.
+    let canonical = |p: &std::path::Path| {
+        let p = crate::schema::expand_tilde(p);
+        let p = if p.is_absolute() { p } else { cwd.join(p) };
+        crate::watcher::canonicalize_path(&p)
+    };
+    let same = |a: &std::path::Path, b: &std::path::Path| {
+        canonical(a) == canonical(b) || normalize(a) == normalize(b)
+    };
     if let (Some(schema), Some(output)) = (opts.schema.as_deref(), opts.output.as_deref())
         && same(schema, output)
     {
@@ -3287,5 +3297,34 @@ mod write_helpers_tests {
             ignore_broken_pipe(Err(std::io::Error::other("disk full")))
         });
         assert!(panicked.is_err(), "非 EPIPE 的写失败要报错,不能静默退出 0");
+    }
+}
+
+#[cfg(test)]
+mod startup_path_guard_tests {
+    use super::*;
+
+    #[test]
+    fn output_guard_resolves_symlink_before_dotdot() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir_all(real.join("sub")).unwrap();
+        let schema = real.join("schema.json");
+        std::fs::write(
+            &schema,
+            r#"{"configs":[{"key":"name","label":"Name","type":"string","default":"x"}]}"#,
+        )
+        .unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(real.join("sub"), &link).unwrap();
+
+        let opts = StartupOptions {
+            schema: Some(schema),
+            // link -> real/sub,link/.. 是 real;这个路径实际就指向 schema.
+            output: Some(link.join("..").join("schema.json")),
+            ..Default::default()
+        };
+        let err = validate_startup_paths(&opts).expect_err("symlink + .. 必须被识别为同一文件");
+        assert!(err.contains("schema"), "{err}");
     }
 }
