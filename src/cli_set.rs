@@ -151,6 +151,13 @@ pub fn run_set(
     if let Some(f) = format_arg {
         format = f;
     }
+    // 必须在读取旧值之前捕获指纹:若先 read、再在渲染后 capture,期间外部
+    // 写入会被当成基线,set 会用旧 state 静默覆盖它.
+    let expected = if force {
+        None
+    } else {
+        crate::io::output_fingerprint(&path)
+    };
     let existing = if path.exists() {
         match crate::io::read_output(&path, &schema, format) {
             Ok(v) => v,
@@ -234,11 +241,6 @@ pub fn run_set(
         }
         return 0;
     }
-    let expected = if force {
-        None
-    } else {
-        crate::io::output_fingerprint(&path)
-    };
     match crate::io::write_output_checked(
         &path,
         &schema,
