@@ -12,8 +12,8 @@ use super::{
 };
 use crate::io::spawn_plan;
 use crate::schema::{
-    ActionContext, ActionPlan, ActionSpec, ActionTrigger, WhenEnv, compute_group_views,
-    compute_item_views, evaluate_action_when, trimmed_or_default,
+    ActionContext, ActionPlan, ActionSkip, ActionSpec, ActionTrigger, WhenEnv, compute_group_views,
+    compute_item_views, trimmed_or_default,
 };
 
 /// 同步写盘前等后台写盘落地的上限.
@@ -1268,16 +1268,22 @@ impl SchemaSession {
             Some(b) => WhenEnv::new(&self.state).with_base(Some(b)),
             None => WhenEnv::new(&self.state),
         };
-        if !evaluate_action_when(spec.policy.when.as_ref(), ctx, &env_ctx) {
-            info!("action {} 的 when 不满足,跳过", spec.name);
-            return None;
+        match spec.skip_reason(ctx, &env_ctx) {
+            Some(ActionSkip::NotRunnable) => {
+                info!("action {} 已禁用或没有命令,跳过", spec.name);
+                return None;
+            }
+            Some(ActionSkip::ActionWhenFalse) => {
+                info!("action {} 的 when 不满足,跳过", spec.name);
+                return None;
+            }
+            Some(ActionSkip::AllCommandsSkipped) => {
+                info!("action {} 没有可执行的命令(全部被 when 跳过)", spec.name);
+                return None;
+            }
+            None => {}
         }
-        let plan = spec.plan(ctx, &env_ctx, lang);
-        if !plan.has_runnable() {
-            info!("action {} 没有可执行的命令(全部被 when 跳过)", spec.name);
-            return None;
-        }
-        Some(plan)
+        Some(spec.plan(ctx, &env_ctx, lang))
     }
 
     /// 把已冻结的计划交给后台.每提交一条就 +1,summary 回来时 -1.
