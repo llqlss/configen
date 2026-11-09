@@ -168,7 +168,7 @@ expect_actions = ["post_save"]   # [] 表示精确要求一个都不触发
 
 支持 `seed = "fixture.json"`（相对案例文件）、`expect_hidden`、`expect_warnings`、`expect_errors`；默认只做输出子集匹配，`--exact` 改为全量匹配。`--filter <子串>` 过滤 case；显式给了 `--filter` 但零匹配时返回 2，避免 CI 拼错 filter 假绿(`--list` 例外，仍返回空列表/0)。`--list` 只列名字；`--list --json` 输出 JSON 数组，便于脚本消费。
 
-`expect_actions` 断言“哪些 action 会被触发”，只做判定、不执行命令。名字用 `[actions.<name>]` 的表名、旧写法 `post_save`、字段按钮 `click:<字段 key>#<按钮下标>`；不写=不检查，写了（包括 `[]`）=精确集合。字段按钮要求目标字段可见；Save 只在这个 schema 声明了 `output` 时可达；部分命令因 `when` 跳过仍算触发。`file_exists` / `file_missing` 与 action 的相对 `cwd` 以案例文件目录为基准。`[case.env]` 不写时读真实进程环境，写了就只用这张表（空表即完全隔离），便于固定 `env_set` / `env_equals` 的结果。
+`expect_actions` 断言“哪些 action 会被触发”，只做判定、不执行命令。名字用 DSL `[actions.<name>]` 的表名；旧 `[[configs.actions]]` 的字段按钮用 `click:<字段 key>#<按钮下标>`，旧 `[post_save]` 用 `post_save`；不写=不检查，写了（包括 `[]`）=精确集合。Click 和 Save 都要求 schema 声明了 `output`（Click 还要求目标字段可见），Load 不需要；部分命令因 `when` 跳过仍算触发。旧 `[post_save]` 默认 `enabled = false`，要断言 `post_save` 需在 schema 里显式写 `enabled = true`。`file_exists` / `file_missing` 与 action 的相对 `cwd` 以案例文件目录为基准。`[case.env]` 不写时读真实进程环境，写了就只用这张表（空表即完全隔离），便于固定 `env_set` / `env_equals` 的结果。
 | `init <config>` | 从现有 JSON/TOML 配置反推 schema;对象递归拍平,字符串数组 → `string_list`,对象数组/null 跳过.默认 `default` 取类型零值(`--defaults current` 才复制现有值,避免把 secret 抄进 schema);schema 输出格式按 `--output` 扩展名(`.json`/`.toml`) |
 | `meta-schema` | 输出 schema 文件的 JSON Schema 2020-12 元规范;`--write <path>` 落盘;已有不同内容时需 `--force` |
 | `history` | 列出 output 的历史备份;`--restore <backup>` 先备份当前 output 再原子恢复(选中项不会被 limit 裁剪) |

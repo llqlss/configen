@@ -1268,7 +1268,7 @@ impl SchemaSession {
             Some(b) => WhenEnv::new(&self.state).with_base(Some(b)),
             None => WhenEnv::new(&self.state),
         };
-        match spec.skip_reason(ctx, &env_ctx) {
+        match spec.pre_command_skip_reason(ctx, &env_ctx) {
             Some(ActionSkip::NotRunnable) => {
                 info!("action {} 已禁用或没有命令,跳过", spec.name);
                 return None;
@@ -1277,13 +1277,14 @@ impl SchemaSession {
                 info!("action {} 的 when 不满足,跳过", spec.name);
                 return None;
             }
-            Some(ActionSkip::AllCommandsSkipped) => {
-                info!("action {} 没有可执行的命令(全部被 when 跳过)", spec.name);
-                return None;
-            }
-            None => {}
+            Some(ActionSkip::AllCommandsSkipped) | None => {}
         }
-        Some(spec.plan(ctx, &env_ctx, lang))
+        let plan = spec.plan(ctx, &env_ctx, lang);
+        if !plan.has_runnable() {
+            info!("action {} 没有可执行的命令(全部被 when 跳过)", spec.name);
+            return None;
+        }
+        Some(plan)
     }
 
     /// 把已冻结的计划交给后台.每提交一条就 +1,summary 回来时 -1.
@@ -1929,6 +1930,42 @@ mod tests {
         assert!(
             session.plan_for(spec, &ctx, Lang::Zh).is_none(),
             "marker 删掉后 when 该不成立"
+        );
+    }
+
+    /// 命令级 `when` 全跳过时,`plan_for` 不能返回空计划.
+    ///
+    /// 空计划交给后台会得到 0 条 outcome,summary 却按 `failed == 0` 弹成功提示.
+    #[test]
+    fn plan_for_rejects_a_plan_with_no_runnable_commands() {
+        let schema = crate::schema::parse_schema(
+            &serde_json::json!({
+                "configs": [{"key": "k", "label": "K", "type": "boolean", "default": true}],
+                "actions": {"x": {
+                    "trigger": "load",
+                    "commands": [{
+                        "command": "true",
+                        "shell": false,
+                        "when": {"env_set": "CONFIGEN_TEST_NEVER_SET_ACTION_ENV"}
+                    }]
+                }}
+            })
+            .to_string(),
+        );
+        let state = AppState::from_schema(&schema);
+        let session = SchemaSession::new_with_state(schema, SchemaSource::Builtin, None, state);
+        let spec = session
+            .schema
+            .actions
+            .as_ref()
+            .expect("actions 该在解析期归一化")
+            .get("x")
+            .expect("x 该被保留");
+        let ctx = session.action_context(None, None);
+
+        assert!(
+            session.plan_for(spec, &ctx, Lang::Zh).is_none(),
+            "命令全被 when 跳过时不应产生可执行计划"
         );
     }
 

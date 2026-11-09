@@ -547,20 +547,20 @@ impl ActionSpec {
 
     /// 这条 action 这次会不会真的跑:返回 `None` = 会跑,`Some(_)` = 不会跑及原因。
     ///
-    /// 判定与运行时的 `SchemaSession::plan_for` 完全一致:
+    /// 判定与运行时的 `SchemaSession::plan_for` 语义一致:
     /// 1. 未启用 / 没有命令;
     /// 2. action 级 `when` 不成立;
     /// 3. 所有命令的 `when` 都不成立。
+    ///
+    /// 运行时为了不把命令级 `when` 求值两次,先调 [`Self::pre_command_skip_reason`]
+    /// 处理 1/2,再用 `ActionPlan::has_runnable` 处理 3;结果与本方法相同。
     ///
     /// 调用方负责把 `env_ctx.base` 设成本次触发时相对路径的基准
     /// (运行时是 action cwd;`configen test` 是案例文件目录)。
     /// 本方法不解析 cwd,也不访问真实环境 —— `env` 由 `env_ctx` 注入。
     pub fn skip_reason(&self, ctx: &ActionContext, env_ctx: &WhenEnv<'_>) -> Option<ActionSkip> {
-        if !self.is_runnable() {
-            return Some(ActionSkip::NotRunnable);
-        }
-        if !evaluate_action_when(self.policy.when.as_ref(), ctx, env_ctx) {
-            return Some(ActionSkip::ActionWhenFalse);
+        if let Some(reason) = self.pre_command_skip_reason(ctx, env_ctx) {
+            return Some(reason);
         }
         if self
             .commands
@@ -568,6 +568,26 @@ impl ActionSpec {
             .all(|cmd| command_skipped(cmd, ctx, env_ctx))
         {
             return Some(ActionSkip::AllCommandsSkipped);
+        }
+        None
+    }
+
+    /// 只检查 action 级门(启用/命令非空 + action `when`),不逐条求命令 `when`.
+    ///
+    /// 运行时 `plan_for` 用它排除明显不可触发的 action,再由
+    /// [`ActionPlan::has_runnable`] 判断命令级 `when`.这样 `file_exists` 这类
+    /// 外部条件在一次触发里只求值一次,不会出现「第一遍通过、第二遍文件消失」
+    /// 导致空计划被当成触发成功.
+    pub(crate) fn pre_command_skip_reason(
+        &self,
+        ctx: &ActionContext,
+        env_ctx: &WhenEnv<'_>,
+    ) -> Option<ActionSkip> {
+        if !self.is_runnable() {
+            return Some(ActionSkip::NotRunnable);
+        }
+        if !evaluate_action_when(self.policy.when.as_ref(), ctx, env_ctx) {
+            return Some(ActionSkip::ActionWhenFalse);
         }
         None
     }

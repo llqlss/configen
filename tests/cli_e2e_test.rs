@@ -957,6 +957,54 @@ name = "two"
     assert_eq!(value, serde_json::json!(["one", "two"]));
 }
 
+/// 从别的目录用相对路径跑 `test` 时, `${output_path}` 必须是绝对路径.
+///
+/// 否则 `WhenEnv` 会拿案例目录再拼一次相对 output,变成 `schemas/schemas/out.json`.
+#[test]
+fn test_action_output_path_is_absolute_from_another_dir() {
+    let dir = tempdir().unwrap();
+    let schema_dir = dir.path().join("schemas");
+    std::fs::create_dir_all(&schema_dir).unwrap();
+    std::fs::write(
+        schema_dir.join("schema.json"),
+        r#"{
+          "output": {"path": "out.json", "format": "json"},
+          "configs": [{"key": "name", "label": "Name", "type": "string", "default": "x"}],
+          "actions": {
+            "deploy": {
+              "trigger": "load",
+              "when": {"file_exists": "${output_path}"},
+              "commands": [{"command": "echo deploy"}]
+            }
+          }
+        }"#,
+    )
+    .unwrap();
+    std::fs::write(schema_dir.join("out.json"), r#"{"name":"x"}"#).unwrap();
+    std::fs::write(
+        schema_dir.join("cases.toml"),
+        r#"version = 1
+
+[[case]]
+name = "output exists"
+expect_actions = ["deploy"]
+"#,
+    )
+    .unwrap();
+
+    let out = configen()
+        .current_dir(dir.path())
+        .args([
+            "test",
+            "schemas/schema.json",
+            "--cases",
+            "schemas/cases.toml",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", out);
+}
+
 /// 只传 `--output` 时 schema 走隐式发现;如果发现的就是 output 自己,
 /// 保存会把 schema 覆盖成配置,必须在开窗前拒绝.
 #[test]

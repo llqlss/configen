@@ -162,6 +162,14 @@ fn assert_has(rows: &[(String, Vec<String>)], name: &str, needle: &str) {
     );
 }
 
+fn assert_absent(rows: &[(String, Vec<String>)], name: &str, exact: &str) {
+    let failures = case_failures(rows, name);
+    assert!(
+        !failures.iter().any(|f| f == exact),
+        "{name}: unexpected failure {exact:?} in {failures:?}"
+    );
+}
+
 #[test]
 fn expect_actions_is_an_exact_set() {
     let dir = tempfile::tempdir().unwrap();
@@ -226,7 +234,32 @@ expect_actions = ["nope"]
         "期望触发但不会触发: post_save",
     );
     assert_has(&rows, "typo", "未知 action: nope");
-    assert_has(&rows, "typo", "可用 action: post_save (save)");
+    assert_has(&rows, "typo", "已登记 action: post_save (save)");
+}
+
+#[test]
+fn disabled_post_save_says_registered_not_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let schema = r#"{
+      "configs": [{"key": "x", "label": "X", "type": "string", "default": ""}],
+      "post_save": {"commands": [{"command": "echo saved"}]}
+    }"#;
+    let rows = run_cases(
+        schema,
+        r#"
+version = 1
+
+[[case]]
+name = "disabled hook"
+expect_actions = ["post_save"]
+"#,
+        dir.path(),
+    );
+    assert_has(
+        &rows,
+        "disabled hook",
+        "schema 里没有已登记的 action:检查 enabled 是否省略、命令是否为空",
+    );
 }
 
 #[test]
@@ -328,6 +361,7 @@ expect_actions = ["all_skipped"]
 fn click_action_requires_visible_item() {
     let dir = tempfile::tempdir().unwrap();
     let schema = r#"{
+      "output": {"path": "out.json"},
       "configs": [
         {"key": "mode", "label": "Mode", "type": "string_enum", "default": "plain",
          "options": ["plain", "secure"]},
@@ -373,9 +407,34 @@ expect_actions = []
 }
 
 #[test]
+fn click_action_requires_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let schema = r#"{
+      "configs": [{"key": "cert", "label": "Cert", "type": "string", "default": ""}],
+      "actions": {
+        "cert.reload": {"trigger": "click", "item": "cert", "label": "Reload",
+                        "commands": [{"command": "echo reload"}]}
+      }
+    }"#;
+    let rows = run_cases(
+        schema,
+        r#"
+version = 1
+
+[[case]]
+name = "no output"
+expect_actions = ["cert.reload"]
+"#,
+        dir.path(),
+    );
+    assert_has(&rows, "no output", "期望触发但不会触发: cert.reload");
+}
+
+#[test]
 fn legacy_click_names_and_hidden_items() {
     let dir = tempfile::tempdir().unwrap();
     let schema = r#"{
+      "output": {"path": "out.json"},
       "configs": [
         {"key": "port", "label": "Port", "type": "integer", "default": 80,
          "actions": [{"label": "Ping", "commands": [{"command": "echo ping"}]}]},
@@ -430,11 +489,20 @@ expect_actions = ["ready", "ready_in_sub"]
 "#;
     let before = run_cases(schema, cases, dir.path());
     assert_has(&before, "file check", "期望触发但不会触发: ready");
+    assert_has(&before, "file check", "期望触发但不会触发: ready_in_sub");
 
+    // 只放案例目录: ready 触发, ready_in_sub 的 cwd=sub 里没有文件.
     std::fs::write(dir.path().join("ready.flag"), "").unwrap();
+    let dir_only = run_cases(schema, cases, dir.path());
+    assert_absent(&dir_only, "file check", "期望触发但不会触发: ready");
+    assert_has(&dir_only, "file check", "期望触发但不会触发: ready_in_sub");
+
+    // 只放 sub: 反过来.如果 action_base 忽略 cwd,这里会同时找不到/找到错误的一份.
+    std::fs::remove_file(dir.path().join("ready.flag")).unwrap();
     std::fs::write(dir.path().join("sub/ready.flag"), "").unwrap();
-    let after = run_cases(schema, cases, dir.path());
-    assert_empty(&after, "file check");
+    let sub_only = run_cases(schema, cases, dir.path());
+    assert_has(&sub_only, "file check", "期望触发但不会触发: ready");
+    assert_absent(&sub_only, "file check", "期望触发但不会触发: ready_in_sub");
 }
 
 #[test]

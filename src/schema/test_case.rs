@@ -156,18 +156,22 @@ fn action_failures(
             return Vec::new();
         }
         return vec![format!(
-            "未知 action: {}(schema 里没有任何 action)",
+            "未知 action: {}(schema 里没有已登记的 action:检查 enabled 是否省略、命令是否为空)",
             expected.join(", ")
         )];
     };
 
     // output.path 的文档语义是"绝对路径或相对 schema 目录";这里按同一规则展开.
+    // 必须转成绝对路径: `when.file_exists` 会拿 `WhenEnv::base` 再拼一次相对路径,
+    // 若这里保留相对路径, 就会出现 `schemas/schemas/out.json` 这种二次拼接.
     let output_path = schema.output.as_ref().map(|output| {
-        if output.path.is_absolute() {
-            output.path.clone()
+        let path = crate::schema::expand_tilde(&output.path);
+        let path = if path.is_absolute() {
+            path
         } else {
-            schema_dir.map_or_else(|| output.path.clone(), |dir| dir.join(&output.path))
-        }
+            schema_dir.map_or(path.clone(), |dir| dir.join(&path))
+        };
+        std::path::absolute(&path).unwrap_or(path)
     });
 
     // 不写 [case.env] → 真实进程环境;写了 → 只用这张表(空表也不回退).
@@ -213,18 +217,22 @@ fn action_failures(
             .map(|spec| format!("{} ({})", spec.name, trigger_label(spec.trigger)))
             .collect::<Vec<_>>()
             .join(", ");
-        failures.push(format!("可用 action: {available}"));
+        failures.push(format!("已登记 action: {available}"));
     }
     failures
 }
 
-/// 这次触发是否可能发生.`Click` 要求目标字段可见;`Save` 要求 schema 有 output.
+/// 这次触发是否可能发生.`Click` 要求 schema 有 output 且目标字段可见;
+/// `Save` 要求 schema 有 output;`Load` 不受可见性影响.
 fn action_reachable(spec: &ActionSpec, visible: &BTreeSet<String>, has_output: bool) -> bool {
     match spec.trigger {
-        ActionTrigger::Click => spec
-            .item
-            .as_deref()
-            .is_some_and(|key| visible.contains(key)),
+        ActionTrigger::Click => {
+            has_output
+                && spec
+                    .item
+                    .as_deref()
+                    .is_some_and(|key| visible.contains(key))
+        }
         ActionTrigger::Save => has_output,
         ActionTrigger::Load => true,
     }
