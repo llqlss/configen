@@ -1490,8 +1490,8 @@ impl SchemaSession {
                 };
                 let item = find(&to)
                     .ok_or_else(|| t_fmt(lang, "recipe.error.unknown_field", &[("key", &to)]))?;
-                if !crate::schema::validate::value_matches_item_type(source, item) {
-                    return Err(t_fmt(lang, "recipe.error.type_mismatch", &[("key", &to)]));
+                if !crate::schema::validate::value_satisfies_item(source, item) {
+                    return Err(t_fmt(lang, "recipe.error.value_invalid", &[("key", &to)]));
                 }
                 values.insert(to, source.clone());
                 progressed = true;

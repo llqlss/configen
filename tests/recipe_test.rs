@@ -87,3 +87,19 @@ fn recipe_value_outside_range_is_rejected_without_partial_apply() {
     assert_eq!(s.state.get("port"), Some(&serde_json::json!(80)));
     assert!(!s.state.is_dirty());
 }
+
+#[test]
+fn recipe_copy_to_pattern_field_is_rejected() {
+    let mut s = session(
+        r#"{
+            "configs":[
+                {"key":"source","label":"Source","type":"string","default":"OK"},
+                {"key":"target","label":"Target","type":"string","default":"ok","pattern":"^[a-z]+$"}
+            ],
+            "recipes":{"copy":{"ops":[{"copy":{"from":"source","to":"target"}}]}}
+        }"#,
+    );
+    assert!(s.apply_recipe("copy").is_err());
+    assert_eq!(s.state.get("target"), Some(&serde_json::json!("ok")));
+    assert!(!s.state.is_dirty());
+}
