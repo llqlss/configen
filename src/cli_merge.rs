@@ -129,6 +129,15 @@ pub fn run_merge(
             eprintln!("merge: --output 不能是 schema 文件");
             return 2;
         }
+        for (name, input) in [("left", &left), ("right", &right)] {
+            if input != "-"
+                && crate::watcher::canonicalize_path(path)
+                    == crate::watcher::canonicalize_path(std::path::Path::new(input))
+            {
+                eprintln!("merge: --output 不能是 {name} 输入文件");
+                return 2;
+            }
+        }
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
             && let Err(e) = std::fs::create_dir_all(parent)

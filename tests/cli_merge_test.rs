@@ -106,6 +106,38 @@ fn merge_rejects_value_that_does_not_match_schema_type() {
 }
 
 #[test]
+fn merge_refuses_to_overwrite_input_files() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let schema = dir.path().join("schema.json");
+    std::fs::write(
+        &schema,
+        r#"{"configs":[{"key":"a","label":"A","type":"integer","default":0}]}"#,
+    )
+    .unwrap();
+    let left = dir.path().join("left.json");
+    let right = dir.path().join("right.json");
+    std::fs::write(&left, r#"{"a":1}"#).unwrap();
+    std::fs::write(&right, r#"{"a":2}"#).unwrap();
+
+    for target in [&left, &right] {
+        let before = std::fs::read_to_string(target).unwrap();
+        assert_eq!(
+            run_merge(
+                &schema,
+                left.to_str().unwrap(),
+                right.to_str().unwrap(),
+                true,
+                Some(target)
+            ),
+            2,
+            "--output 指向 {} 必须拒绝",
+            target.display()
+        );
+        assert_eq!(std::fs::read_to_string(target).unwrap(), before);
+    }
+}
+
+#[test]
 fn both_stdin_inputs_are_rejected() {
     let dir = tempfile::tempdir().expect("tempdir");
     let schema = dir.path().join("schema.json");
