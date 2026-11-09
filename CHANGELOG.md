@@ -19,6 +19,7 @@
 
 ### Fixed
 
+- **profile / recipe 不再绕过字段范围与 pattern** —— 此前只校验类型，schema 里的 `profiles.dev.port=99999` 或 recipe `set` 的超范围值会直接写进 state 并落盘，绕过 UI 的 min/max 与 pattern 提示。现在统一走 `value_satisfies_item`，失败整体拒绝、不改 state。
 - **原子写盘先收紧临时文件权限** —— `mode(0600)` 只对新建 tmp 生效；现在 open 后显式 `set_permissions(0600)`，避免上次崩溃留下的 0644 tmp 让含 secret 的配置在 rename 前可读。
 - **内置 schema 启动时读取已有 output** —— 之前 `startup_state` 只对 `File` 源读取 output，内置 schema 指向的 `~/.config/configen/example-output.json` 即使存在也被忽略，第一次编辑就会覆盖；现在 `Builtin` 同样读取并回填。
 - **`configen test --filter` 零匹配不再假绿** —— 显式 `--filter` 且非 `--list`、没有任何案例匹配时返回 2，避免 CI 里 filter 拼错却静默通过；`--list` 保持查询语义，零匹配输出空列表并返回 0。

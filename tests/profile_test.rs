@@ -68,3 +68,27 @@ fn profile_errors_follow_caller_language() {
         .expect_err("missing profile");
     assert!(err.contains("Profile not found"), "unexpected error: {err}");
 }
+
+#[test]
+fn profile_value_outside_range_or_pattern_is_rejected_without_writing() {
+    let schema = parse_schema(
+        r#"{
+            "configs": [
+                {"key":"port","label":"Port","type":"integer","default":80,"min":1,"max":100},
+                {"key":"token","label":"Token","type":"string","default":"ok","pattern":"^[a-z]+$"}
+            ],
+            "profiles": {
+                "bad_range": {"values": {"port":999}},
+                "bad_pattern": {"values": {"token":"NOT-OK"}}
+            }
+        }"#,
+    );
+    let state = AppState::from_schema(&schema);
+    let mut session = SchemaSession::new_with_state(schema, SchemaSource::Builtin, None, state);
+
+    assert!(session.apply_profile("bad_range").is_err());
+    assert!(session.apply_profile("bad_pattern").is_err());
+    assert_eq!(session.state.get("port"), Some(&serde_json::json!(80)));
+    assert_eq!(session.state.get("token"), Some(&serde_json::json!("ok")));
+    assert!(!session.state.is_dirty());
+}

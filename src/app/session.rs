@@ -1370,8 +1370,8 @@ impl SchemaSession {
                 .iter()
                 .find(|i| i.key == *key)
                 .ok_or_else(|| t_fmt(lang, "profile.error.unknown_field", &[("key", key)]))?;
-            if !crate::schema::validate::value_matches_item_type(value, item) {
-                return Err(t_fmt(lang, "profile.error.type_mismatch", &[("key", key)]));
+            if !crate::schema::validate::value_satisfies_item(value, item) {
+                return Err(t_fmt(lang, "profile.error.value_invalid", &[("key", key)]));
             }
             pending.push((key.clone(), value.clone()));
         }
@@ -1416,8 +1416,8 @@ impl SchemaSession {
                         let item = find(key).ok_or_else(|| {
                             t_fmt(lang, "recipe.error.unknown_field", &[("key", key)])
                         })?;
-                        if !crate::schema::validate::value_matches_item_type(value, item) {
-                            return Err(t_fmt(lang, "recipe.error.type_mismatch", &[("key", key)]));
+                        if !crate::schema::validate::value_satisfies_item(value, item) {
+                            return Err(t_fmt(lang, "recipe.error.value_invalid", &[("key", key)]));
                         }
                         values.insert(key.clone(), value.clone());
                     }

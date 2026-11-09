@@ -72,3 +72,18 @@ fn copy_cycle_is_rejected_even_when_both_fields_have_values() {
     assert!(s.apply_recipe("cycle").is_err());
     assert_eq!(s.state.get("a"), Some(&serde_json::json!(1)));
 }
+
+#[test]
+fn recipe_value_outside_range_is_rejected_without_partial_apply() {
+    let mut s = session(
+        r#"{
+            "configs":[
+                {"key":"port","label":"Port","type":"integer","default":80,"min":1,"max":100}
+            ],
+            "recipes":{"bad":{"ops":[{"set":{"port":999}}]}}
+        }"#,
+    );
+    assert!(s.apply_recipe("bad").is_err());
+    assert_eq!(s.state.get("port"), Some(&serde_json::json!(80)));
+    assert!(!s.state.is_dirty());
+}

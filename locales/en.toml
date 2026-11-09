@@ -3,11 +3,13 @@
 "toast.recipe_failed" = "Recipe failed: {err}"
 "recipe.error.unknown" = "Recipe not found: {name}"
 "recipe.error.unknown_field" = "Recipe references an unknown field: {key}"
+"recipe.error.value_invalid" = "Recipe value for {key} violates the schema range or pattern"
 "recipe.error.type_mismatch" = "Recipe value for {key} has the wrong type"
 "recipe.error.not_bool" = "Recipe toggle requires a boolean field: {key}"
 "recipe.error.copy_cycle" = "Recipe copy has a cycle or a missing source"
 "profile.error.unknown" = "Profile not found: {name}"
 "profile.error.unknown_field" = "Profile references an unknown field: {key}"
+"profile.error.value_invalid" = "Profile value for {key} violates the schema range or pattern"
 "profile.error.type_mismatch" = "Profile value for {key} has the wrong type"
 # Configen UI strings — English.
 #
