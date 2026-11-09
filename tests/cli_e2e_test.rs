@@ -1033,6 +1033,34 @@ fn output_guard_rejects_default_manifest_candidate() {
 
 /// `newdir/../schema.json` 的 `newdir` 尚不存在:canonicalize 不会归一化,
 /// 但写盘会先建目录再 rename,最终仍落到 schema.json。守卫必须词法归一化.
+/// 显式 schema 时默认 manifest 不会被本次启动读取,但同名 output 仍会被
+/// 下一次启动当成 manifest;守卫必须保持保守.
+#[test]
+fn output_guard_rejects_default_manifest_even_with_explicit_schema() {
+    let dir = tempdir().unwrap();
+    let schema = dir.path().join("schema.json");
+    std::fs::write(&schema, r#"{"configs":[]}"#).unwrap();
+    std::fs::write(
+        dir.path().join("manifest.toml"),
+        "version = 1\nschemas = []\n",
+    )
+    .unwrap();
+
+    let out = configen()
+        .current_dir(dir.path())
+        .args([
+            "edit",
+            schema.to_str().unwrap(),
+            "--output",
+            "manifest.toml",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{:?}", out);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("自动发现的 manifest"), "{stderr}");
+}
+
 #[test]
 fn output_guard_normalizes_dotdot_through_missing_dir() {
     let dir = tempdir().unwrap();
