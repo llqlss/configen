@@ -40,7 +40,7 @@ impl SaveMode {
 ///   `state` 干净时静默用 disk 内容重新覆盖.
 ///
 /// 反序列化:缺失字段 / 未知字符串 / 类型不匹配 → 一律回退 `None`,
-/// 保证对老配置和老 schema 零侵入。
+/// 保证对老配置和老 schema 零侵入.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ReloadPolicy {
     #[default]
@@ -69,7 +69,7 @@ impl serde::Serialize for ReloadPolicy {
 impl<'de> serde::Deserialize<'de> for ReloadPolicy {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         // 任何无法识别 / 缺失 / 类型不匹配都视作 None,
-        // 与文档"opt-in"语义对齐:出错的配置不应阻塞启动。
+        // 与文档"opt-in"语义对齐:出错的配置不应阻塞启动.
         let raw = String::deserialize(d).unwrap_or_default();
         Ok(match raw.as_str() {
             "on_change" => Self::OnChange,

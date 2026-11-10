@@ -46,11 +46,11 @@ pub(super) fn write_output_toml(
 ///
 /// 与 [`write_output_toml`] 拆开是为了让预览面板复用同一段渲染 ——
 /// 预览若是另写一套,它和真正落盘的内容迟早对不上,而一个会说谎的预览比没有预览更糟
-/// (用户会照着它去核对字段名)。
+/// (用户会照着它去核对字段名).
 ///
 /// `path = None` 表示"目标文件还不存在",按空文档渲染.有路径时**会读**那个文件:
 /// TOML 输出是 read-modify-write(保留用户手写注释),"将会写成什么"本来就取决于
-/// 盘上现在是什么.只读,不改文件。
+/// 盘上现在是什么.只读,不改文件.
 pub(super) fn render_output_toml(
     path: Option<&Path>,
     schema: &ConfigSchema,
@@ -139,7 +139,7 @@ fn schema_footprint(entries: &[TomlOutputEntry<'_>]) -> SchemaFootprint {
     footprint
 }
 
-/// `schema_footprint` 的返回值 — 叶子路径集 + schema 管理的 tables 集。
+/// `schema_footprint` 的返回值 — 叶子路径集 + schema 管理的 tables 集.
 #[derive(Debug, Clone, Default)]
 struct SchemaFootprint {
     leaves: std::collections::HashSet<String>,
@@ -180,7 +180,7 @@ fn prune_table_recursive(item: &mut Item, path_prefix: &[String], footprint: &Sc
         let sub_is_table_or_inline = matches!(child.map(|i| i.is_table_like()), Some(true));
         let is_array_of_tables = child.is_some_and(Item::is_array_of_tables);
         if is_array_of_tables {
-            // ArrayOfTables 是结构节点而不是普通 leaf；schema footprint 外必须完整保留。
+            // ArrayOfTables 是结构节点而不是普通 leaf;schema footprint 外必须完整保留.
             continue;
         }
         if sub_is_table_or_inline && footprint.contains_table(&new_path) {
@@ -408,7 +408,7 @@ fn json_to_scalar_toml_value(
     })
 }
 
-/// 递归查找 TOML 不支持的值，并返回首个非法值的完整路径和原因。
+/// 递归查找 TOML 不支持的值,并返回首个非法值的完整路径和原因.
 fn find_toml_unsupported(
     value: &serde_json::Value,
     path: &str,

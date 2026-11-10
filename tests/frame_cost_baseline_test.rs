@@ -1,12 +1,12 @@
 //! 表单区每帧成本的基线测量.
 //!
 //! 起因:表单区用的是**裸 `ScrollArea::vertical()`,没有虚拟化**(全仓 grep 不到
-//! `show_rows` / `show_viewport`),于是每帧成本线性正比于 item 数。这个问题在仓库里
+//! `show_rows` / `show_viewport`),于是每帧成本线性正比于 item 数.这个问题在仓库里
 //! 悬了很久,却一直没有一条能拿来下结论的测量 —— 唯一相关的那条断言是时序微基准,
-//! 负载一高就 flaky。于是「要不要上虚拟化」每次都被重新怀疑一遍,又每次都推不出结论。
+//! 负载一高就 flaky.于是「要不要上虚拟化」每次都被重新怀疑一遍,又每次都推不出结论.
 //!
 //! 这里补的就是那个缺失的量具:跑**真实启动路径**(`ConfigApp::new_with`,与
-//! `main.rs` 同一个构造函数)的离屏帧循环,把 item 数当自变量扫一遍。
+//! `main.rs` 同一个构造函数)的离屏帧循环,把 item 数当自变量扫一遍.
 //!
 //! # 实测基线(2026-10-14,release-dev,Apple Silicon 10 核)
 //!
@@ -62,8 +62,8 @@
 //! ```
 //!
 //! 但**非线性没消失**(500→2000 仍从 4.89 抬到 6.54),所以 O(N²) 只是其中一部分;
-//! 剩下那段"随 N 增大而每项变贵"更像内存 / cache 效应,不是本仓的算法问题。
-//! 2000 项远超本仓用量(最大示例 85 项),没有继续挖 —— 真到了那个量级再重跑这里。
+//! 剩下那段"随 N 增大而每项变贵"更像内存 / cache 效应,不是本仓的算法问题.
+//! 2000 项远超本仓用量(最大示例 85 项),没有继续挖 —— 真到了那个量级再重跑这里.
 //!
 //! # 用法
 //!
@@ -75,9 +75,9 @@
 //!
 //! # 为什么默认 `#[ignore]`
 //!
-//! 它是个**量具,不是门禁**。计时断言跨机器不可移植,本仓已经被那条 flaky 的
-//! 时序微基准咬过一次;这里不重复那个错误 —— 打印数字给人看,由人来下结论。
-//! `cargo test` 仍会编译它,所以 `clippy --all-targets -D warnings` 照样覆盖得到。
+//! 它是个**量具,不是门禁**.计时断言跨机器不可移植,本仓已经被那条 flaky 的
+//! 时序微基准咬过一次;这里不重复那个错误 —— 打印数字给人看,由人来下结论.
+//! `cargo test` 仍会编译它,所以 `clippy --all-targets -D warnings` 照样覆盖得到.
 
 use std::time::{Duration, Instant};
 
@@ -85,23 +85,23 @@ use configen::app::ConfigApp;
 use configen::cli::StartupOptions;
 use egui_kittest::Harness;
 
-/// 与真机首屏同尺寸,和 `offscreen_render_test` 取一致。
+/// 与真机首屏同尺寸,和 `offscreen_render_test` 取一致.
 const SIZE: [f32; 2] = [1000.0, 800.0];
-/// 字体在后台线程构建,是最慢的一环;给足余量,超时说明真的卡住了(而不是慢)。
+/// 字体在后台线程构建,是最慢的一环;给足余量,超时说明真的卡住了(而不是慢).
 const FONT_TIMEOUT: Duration = Duration::from_secs(15);
-/// 预热帧:首帧要建字体图集、首次布局也没有缓存,算进去会把均值抬高。
+/// 预热帧:首帧要建字体图集、首次布局也没有缓存,算进去会把均值抬高.
 const WARMUP_FRAMES: usize = 5;
-/// 计时帧数。100 帧在 ms 量级上取样足够,又不会让整轮跑太久。
+/// 计时帧数.100 帧在 ms 量级上取样足够,又不会让整轮跑太久.
 const MEASURED_FRAMES: usize = 100;
 
-/// item 数扫描点。500 已经远超本仓最大的示例 schema,2000 是留给"万一有人拿它管
-/// 一份万行配置"的余量 —— 曲线在这一段是不是还线性,正是要看的。
+/// item 数扫描点.500 已经远超本仓最大的示例 schema,2000 是留给"万一有人拿它管
+/// 一份万行配置"的余量 —— 曲线在这一段是不是还线性,正是要看的.
 const SCAN: [usize; 4] = [10, 100, 500, 2000];
 
-/// 造一份 N 项、类型轮转的 schema。
+/// 造一份 N 项、类型轮转的 schema.
 ///
 /// 类型轮转是为了别让某一类的控件主导结果:每类控件的每帧成本并不相同
-/// (bool 只有一个 checkbox,path 还要算「浏览…」按钮的宽度)。
+/// (bool 只有一个 checkbox,path 还要算「浏览…」按钮的宽度).
 fn schema_with_n_items(n: usize) -> String {
     let configs: Vec<serde_json::Value> = (0..n)
         .map(|i| {
@@ -129,18 +129,18 @@ fn schema_with_n_items(n: usize) -> String {
 
 /// 量 N 项的一份 schema:`(UI pass 每帧耗时, 一次 render 耗时)`.
 ///
-/// - `ui` = `ctx.run_ui` 那一段,即 app 自己的控件 + 布局代码 —— 虚拟化要砍的正是它。
-/// - `render` = kittest 对**上一帧**的 shapes 做镶嵌并交给 wgpu 画出来。
+/// - `ui` = `ctx.run_ui` 那一段,即 app 自己的控件 + 布局代码 —— 虚拟化要砍的正是它.
+/// - `render` = kittest 对**上一帧**的 shapes 做镶嵌并交给 wgpu 画出来.
 ///   ⚠️ 实测这一栏几乎不随 N 变(10 项与 2000 项都是 7ms 上下),因为里面压着量具
 ///   自己的固定开销:kittest 要把 `output` clone 一份、再分配 1000×800 的图并把像素
-///   从 GPU 回读出来 —— 生产环境的 eframe 不做这件事。**别把它当成 app 的成本读**;
-///   它的用处只有一个:证明镶嵌 + GPU 这一段不是瓶颈。
+///   从 GPU 回读出来 —— 生产环境的 eframe 不做这件事.**别把它当成 app 的成本读**;
+///   它的用处只有一个:证明镶嵌 + GPU 这一段不是瓶颈.
 fn measure(n: usize) -> (Duration, Duration) {
     measure_schema(&schema_with_n_items(n), n)
 }
 
 /// 与 [`measure`] 相同,但 schema 文本由调用方给 —— 用来量那些"item 数说明不了"
-/// 的形状(一个 `key_value` 装 200 行仍然只是一个 item)。
+/// 的形状(一个 `key_value` 装 200 行仍然只是一个 item).
 fn measure_schema(schema_text: &str, expected_items: usize) -> (Duration, Duration) {
     let dir = tempfile::tempdir().unwrap();
     let schema_path = dir.path().join("s.json");
@@ -148,7 +148,7 @@ fn measure_schema(schema_text: &str, expected_items: usize) -> (Duration, Durati
     let opts = StartupOptions {
         schema: Some(schema_path),
         manifest: None,
-        // 硬规则:必须覆盖 output,否则 schema 里那个相对路径会写进仓库根目录。
+        // 硬规则:必须覆盖 output,否则 schema 里那个相对路径会写进仓库根目录.
         output: Some(dir.path().join("out.json")),
         log: None,
         ..Default::default()
@@ -156,8 +156,8 @@ fn measure_schema(schema_text: &str, expected_items: usize) -> (Duration, Durati
 
     let mut harness = Harness::builder()
         .wgpu()
-        // 逐帧出图会把 wgpu 的排队时间算进 UI pass,而那一段不是这条曲线要回答的问题。
-        // 镶嵌 + GPU 单独在下面的 `render()` 里量一次。
+        // 逐帧出图会把 wgpu 的排队时间算进 UI pass,而那一段不是这条曲线要回答的问题.
+        // 镶嵌 + GPU 单独在下面的 `render()` 里量一次.
         .with_render_every_step(false)
         .with_size(SIZE)
         // 与生产一致:CJK 字形走系统字体 provider,否则量的是豆腐块的排版成本.
@@ -170,9 +170,9 @@ fn measure_schema(schema_text: &str, expected_items: usize) -> (Duration, Durati
         .allow_missing_glyphs()
         .build_eframe(|_cc| ConfigApp::new_with(opts));
 
-    // 字体没装进 ctx 之前,中文标签会走另一套字形度量 —— 那量的是"字体还没好"的帧。
+    // 字体没装进 ctx 之前,中文标签会走另一套字形度量 —— 那量的是"字体还没好"的帧.
     // 用 `cjk_loader.is_done()` 判据而不是 sleep 固定时长:字体线程耗时随本机负载浮动,
-    // 等条件比等时间可靠(与 `offscreen_render_test` 同款)。
+    // 等条件比等时间可靠(与 `offscreen_render_test` 同款).
     let deadline = Instant::now() + FONT_TIMEOUT;
     while !harness.state().cjk_loader.is_done() {
         assert!(
@@ -214,8 +214,8 @@ fn measure_schema(schema_text: &str, expected_items: usize) -> (Duration, Durati
 #[test]
 #[ignore = "量具而非门禁(计时断言跨机器不可移植);显式跑:cargo test --profile release-dev --test frame_cost_baseline_test -- --ignored --nocapture"]
 fn frame_cost_scales_with_item_count() {
-    // 「占 16.7ms 预算」只拿 UI pass 去除 —— 那是 app 自己的成本,也是虚拟化能砍掉的部分。
-    // render 一栏不参与,它是量具的固定开销(见 `measure`)。
+    // 「占 16.7ms 预算」只拿 UI pass 去除 —— 那是 app 自己的成本,也是虚拟化能砍掉的部分.
+    // render 一栏不参与,它是量具的固定开销(见 `measure`).
     println!("\nitems\tUI µs/帧\tUI µs/项\tUI 占 16.7ms\trender ms(量具,参考)");
     for n in SCAN {
         let (ui, render) = measure(n);
@@ -230,10 +230,10 @@ fn frame_cost_scales_with_item_count() {
     println!("(本仓最大的示例 schema 是 examples/schema.style-gallery.toml,85 项)\n");
 }
 
-/// 造一份"一个 `key_value` 装 `rows` 行"的 schema。
+/// 造一份"一个 `key_value` 装 `rows` 行"的 schema.
 ///
 /// 上面那组扫不到这个维度:`key_value` 的每帧成本正比于**行数**,而整张表只是
-/// 一个 item —— 它落在"成本 ∝ item 数"这条基线的盲区里。
+/// 一个 item —— 它落在"成本 ∝ item 数"这条基线的盲区里.
 fn schema_with_one_key_value(rows: usize) -> String {
     let obj: serde_json::Map<String, serde_json::Value> = (0..rows)
         .map(|i| (format!("key_{i:03}"), serde_json::json!(format!("值 {i}"))))
@@ -246,7 +246,7 @@ fn schema_with_one_key_value(rows: usize) -> String {
     .to_string()
 }
 
-/// 一个 `key_value` 的每帧成本,对照同样行数的标量 item。
+/// 一个 `key_value` 的每帧成本,对照同样行数的标量 item.
 #[test]
 #[ignore = "量具而非门禁(计时断言跨机器不可移植);显式跑:cargo test --profile release-dev --test frame_cost_baseline_test -- --ignored --nocapture"]
 fn key_value_frame_cost() {
@@ -270,12 +270,12 @@ fn key_value_frame_cost() {
 }
 
 /// 空闲时还要不要出帧 —— 基线的第二个盲区:上面量的是"一帧多少钱",量不到
-/// "这一帧该不该出"。打印 `compute_next_repaint` 给出的下一次唤醒间隔,
-/// `0` 就是立即重绘(满帧)。
+/// "这一帧该不该出".打印 `compute_next_repaint` 给出的下一次唤醒间隔,
+/// `0` 就是立即重绘(满帧).
 ///
-/// 判据:静止那栏应该是**秒级**(靠 `SCHEMA_CHECK_INTERVAL` 心跳醒来做 mtime 比对)。
+/// 判据:静止那栏应该是**秒级**(靠 `SCHEMA_CHECK_INTERVAL` 心跳醒来做 mtime 比对).
 /// 若静止也打出 0,说明有个信号一直在喊"马上醒",那就去 `single_session_repaint_strategy`
-/// 里找哪个 session 的状态没被清理。
+/// 里找哪个 session 的状态没被清理.
 #[test]
 #[ignore = "量具而非门禁;显式跑:cargo test --profile release-dev --test frame_cost_baseline_test -- --ignored --nocapture"]
 fn idle_repaint_interval() {

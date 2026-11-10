@@ -43,7 +43,7 @@ pub fn run_test(
         .filter(|c| filter.is_none_or(|f| c.name.contains(f)))
         .collect();
     // `--filter` 是 CI 里的选择器;拼错时如果仍返回 0,整个 job 会假绿.
-    // 明确区分“案例文件本来就没有案例”和“filter 没选中任何案例”.
+    // 明确区分「案例文件本来就没有案例」和「filter 没选中任何案例」.
     if selected.is_empty() && filter.is_some() && !list {
         crate::cli::write_stderr(&format!(
             "没有案例匹配 --filter {:?}(共 {} 个案例)\n",

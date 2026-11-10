@@ -3417,7 +3417,7 @@ fn example_schema_toml_and_json_parse_equivalent() {
         toml_schema.post_save.is_some(),
         json_schema.post_save.is_some()
     );
-    // profiles 是主参考里的“第五块”;两边都写同一组开发/生产预设.
+    // profiles 是主参考里的「第五块」;两边都写同一组开发/生产预设.
     assert_eq!(
         toml_schema.profiles, json_schema.profiles,
         "examples/schema.example.toml 与 .json 的 profiles 不一致"
@@ -3718,7 +3718,7 @@ fn gallery_actions_unified_toml_parses_without_warnings() {
         !book.specs_for(ActionTrigger::Click).is_empty(),
         "应有 click 触发样例"
     );
-    // 旧写法被翻译进同一本注册表,且名字固定 `post_save`(保证 origin 逐字不变)。
+    // 旧写法被翻译进同一本注册表,且名字固定 `post_save`(保证 origin 逐字不变).
     assert!(
         book.contains_key("post_save"),
         "旧 [post_save] 也应登记进统一注册表"
@@ -3735,7 +3735,7 @@ fn gallery_actions_unified_toml_parses_without_warnings() {
         .as_ref()
         .expect("env_name 应渲染出按钮(3 个 DSL click action)");
     assert_eq!(buttons.len(), 3, "env_name 应有 3 个 DSL 按钮");
-    // DSL 按钮之间按 action 名字典序:audit < refresh_env < switch_env。
+    // DSL 按钮之间按 action 名字典序:audit < refresh_env < switch_env.
     assert_eq!(
         buttons.iter().map(|b| b.label.as_str()).collect::<Vec<_>>(),
         vec!["审计", "刷新", "切换"],

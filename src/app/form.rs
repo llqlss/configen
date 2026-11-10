@@ -38,7 +38,7 @@ impl ConfigApp {
                         ui.label(t(lang, "form.empty_manifest.edit_manually"));
                     }
                 } else {
-                    // manifest 还有 entry，只是用户把所有 tab 都关了,引导去侧边栏.
+                    // manifest 还有 entry,只是用户把所有 tab 都关了,引导去侧边栏.
                     ui.heading(t(lang, "form.no_tabs.heading"));
                     ui.add_space(8.0);
                     ui.label(t(lang, "form.no_tabs.hint"));
@@ -56,7 +56,7 @@ impl ConfigApp {
         // 编辑缓冲按 session 分作用域(ui.scope_id() 在所有 tab 里是同一个值).
         crate::ui::set_render_scope(ui.ctx(), &id);
         // 一次性快照:把同一帧内所需的所有只读 session 字段(包括 ui hide 三态)
-        // 收集到一个 tuple,避免 4 次 self.active_or_legacy_session() 重复查询。
+        // 收集到一个 tuple,避免 4 次 self.active_or_legacy_session() 重复查询.
         let (
             source_label,
             output_text,
@@ -273,7 +273,7 @@ impl ConfigApp {
                 // `scroll_area.rs` 求 `inner_size` 那段)—— 滚动区宽度**完全跟随内容**,不撑满
                 // 可用宽度.字段全是 boolean 这种窄控件时内容自然宽只有窗口的一半,窗口再拉大
                 // 滚动区也不变:纵向滚动条钉在原位、右侧一大片空白(actions-gallery 就是这样,
-                // 它的 string 字段一加进来内容就够宽,症状反而消失)。竖直方向保持收缩,
+                // 它的 string 字段一加进来内容就够宽,症状反而消失).竖直方向保持收缩,
                 // 内容不足一屏时滚动区不占满剩余高度.
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
@@ -1343,13 +1343,13 @@ mod tests {
             .state
             .set("toggle", serde_json::json!(true));
         // 第 1 帧是"量高度"的那一帧:它此前从没被完整画过,没有可补间的高度,
-        // 只能先不占空间地量一次(见 `render_item_enabled`)。
+        // 只能先不占空间地量一次(见 `render_item_enabled`).
         let measuring_y = y_of(&render_tops(&mut app, &ctx), "尾巴");
         assert_eq!(
             measuring_y, hidden_y,
             "量高度那一帧不该占空间,否则第一次显示还是硬跳"
         );
-        // 第 2 帧起才有高度可补间,t 还远不到 1 —— 尾巴**不该**直接跳到最终位置。
+        // 第 2 帧起才有高度可补间,t 还远不到 1 —— 尾巴**不该**直接跳到最终位置.
         let mid_y = y_of(&render_tops(&mut app, &ctx), "尾巴");
 
         // 跑到补间结束(0.2 s,测试里 dt 恒为 1/60).
@@ -1589,7 +1589,7 @@ mod tests {
     /// 窗口变宽时,中央滚动区(连同它的纵向滚动条)必须跟着变宽.
     ///
     /// 钉住 `.auto_shrink([false, true])`:egui 缺省 `(true, true)` 会让垂直滚动区在**水平**
-    /// 那一维按内容宽走，字段全是 boolean 这种窄控件时内容自然宽只有窗口一半，窗口拉大
+    /// 那一维按内容宽走,字段全是 boolean 这种窄控件时内容自然宽只有窗口一半,窗口拉大
     /// 滚动条也不动、右侧一片空白(`examples/schema.actions-gallery.toml` 当年就是这样,
     /// 加进一个 string 字段反而"修好了"—— 那只是内容够宽了).所以这里**必须用 boolean**,
     /// 用 `string` 会吃满整行,测试在缺了这行修复时照样绿.

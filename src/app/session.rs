@@ -33,8 +33,8 @@ pub(super) fn startup_state(
     let Some(cfg) = schema.output.as_ref() else {
         return (AppState::from_schema(schema), None);
     };
-    // Builtin 也有固定的 output（默认 schema 指向 `~/.config/configen/example-output.json`）。
-    // 只认 File 会让之前保存过的示例配置在下次启动时被忽略，第一次编辑就覆盖它。
+    // Builtin 也有固定的 output(默认 schema 指向 `~/.config/configen/example-output.json`).
+    // 只认 File 会让之前保存过的示例配置在下次启动时被忽略,第一次编辑就覆盖它.
     let source_is_usable = match source {
         SchemaSource::File(p) => p.is_file(),
         SchemaSource::Builtin => true,
@@ -76,7 +76,7 @@ pub(super) fn startup_state(
         }
         Err(e) => {
             info!("读取 {} 失败: {e},使用 schema default", path.display());
-            // 不能只回退默认值:下一次自动保存会把用户磁盘上的文件覆盖掉。
+            // 不能只回退默认值:下一次自动保存会把用户磁盘上的文件覆盖掉.
             // 把错误带回调用方,由它暂停自动保存并提示.
             (
                 AppState::from_schema(schema),
@@ -142,9 +142,9 @@ pub(crate) fn resolve_output_path(
 }
 
 impl SchemaSession {
-    /// 同时清空 `state.dirty` / `Session.dirty` / `manual_pending` 三个标志。
+    /// 同时清空 `state.dirty` / `Session.dirty` / `manual_pending` 三个标志.
     /// 在 do_write 成功、external reseed、accept_external_output_for
-    /// 等"清空所有未保存标记"的入口处统一调用,避免三态不一致。
+    /// 等"清空所有未保存标记"的入口处统一调用,避免三态不一致.
     pub fn clear_all_dirty(&mut self) {
         self.state.clear_dirty();
         self.dirty = false;
@@ -152,9 +152,9 @@ impl SchemaSession {
         self.auto_save_paused = false;
     }
 
-    /// 构造辅助函数:已知 schema + source + output_path + state,创建完整的 session。
+    /// 构造辅助函数:已知 schema + source + output_path + state,创建完整的 session.
     /// 集中 mtime / channel / dirty 初值等"启动期一次性"的设定,
-    /// 让 `from_manifest_entry` 与 legacy 启动块共享同一构造逻辑。
+    /// 让 `from_manifest_entry` 与 legacy 启动块共享同一构造逻辑.
     pub fn new_with_state(
         schema: ConfigSchema,
         source: SchemaSource,
@@ -184,7 +184,7 @@ impl SchemaSession {
             SchemaSource::File(p) => crate::io::read_mtime(p),
             SchemaSource::Builtin => None,
         };
-        // output_mtime:启动期一次性读取(若有 output_path)。
+        // output_mtime:启动期一次性读取(若有 output_path).
         let fingerprint = output_path
             .as_ref()
             .and_then(|p| crate::io::output_fingerprint(p));
@@ -254,10 +254,10 @@ impl SchemaSession {
         Self::from_manifest_entry_with_policy(entry, base_dir, lang, true, false)
     }
 
-    /// 同 [`Self::from_manifest_entry`],但显式指定 action 策略。
+    /// 同 [`Self::from_manifest_entry`],但显式指定 action 策略.
     ///
     /// 默认构造器保持 trusted=true,兼容测试与显式路径;真正的"隐式来源拒绝"
-    /// 由 `ConfigApp` 启动层在调用本方法时传入 false。
+    /// 由 `ConfigApp` 启动层在调用本方法时传入 false.
     pub fn from_manifest_entry_with_policy(
         entry: &ManifestEntry,
         base_dir: Option<&std::path::Path>,
@@ -295,9 +295,9 @@ impl SchemaSession {
         // 加载期的那份 raw 在 `load_schema_for` 里就丢掉了(它返回的是解析好的
         // `ConfigSchema`),所以这里按 source 重读一次 —— 页缓存命中,代价在 lint 本身.
         session.refresh_lint_from_source(lang);
-        // schema 已就位 → 派发 `trigger = "load"` 的 action。放在自动 flush 之前:
+        // schema 已就位 → 派发 `trigger = "load"` 的 action.放在自动 flush 之前:
         // 初始化类动作(建目录 / 同步文件)应当先跑,免得 debounce 后的首次写盘
-        // 落在尚未准备好的目标上。
+        // 落在尚未准备好的目标上.
         let _ = session.fire_load_actions();
         // 同 startup:trigger 一个 flush(自动模式)
         if session.output_path.is_some() && !session.is_manual_mode() {
@@ -333,7 +333,7 @@ impl SchemaSession {
     /// 把"磁盘上的 output 现在是什么"记到 session.
     ///
     /// 构造、外部改动 reseed、接受外部改动、写盘成功、schema 重载都要调用它;
-    /// 否则指纹停在旧值,下一次写前检查会把正常的保存误报成冲突。
+    /// 否则指纹停在旧值,下一次写前检查会把正常的保存误报成冲突.
     pub fn note_output_on_disk(&mut self, path: &std::path::Path) {
         let fingerprint = crate::io::output_fingerprint(path);
         self.output_mtime = fingerprint.map(|f| f.mtime);
@@ -394,7 +394,7 @@ impl SchemaSession {
             return;
         }
         // 启动读 output 失败:先别自动写,否则第一次编辑就会把磁盘上那份
-        // 用户文件覆盖成默认值。用户显式保存(或修好文件)后,成功写盘会清掉这个标记.
+        // 用户文件覆盖成默认值.用户显式保存(或修好文件)后,成功写盘会清掉这个标记.
         if self.startup_read_error.is_some() {
             return;
         }
@@ -529,12 +529,12 @@ impl SchemaSession {
     ///
     /// 后台线程持有的是 spawn 那一刻的 values 快照,而它 `rename` 的时刻不受我们控制:
     /// 同步写(Apply / `Cmd+S` / 关窗前补写)先落盘、后台线程随后把旧值 rename 上去,
-    /// 用户在磁盘上留下的就是旧值 —— 实测 60 次里 33 次。关窗前那一下尤其糟糕:
-    /// 用户明确点了保存,退出后盘上却是稍早的内容。
+    /// 用户在磁盘上留下的就是旧值 —— 实测 60 次里 33 次.关窗前那一下尤其糟糕:
+    /// 用户明确点了保存,退出后盘上却是稍早的内容.
     ///
-    /// 返回 `false` 表示等到超时还没落地(后台卡住)。调用方仍应继续写 ——
+    /// 返回 `false` 表示等到超时还没落地(后台卡住).调用方仍应继续写 ——
     /// 那个写盘结果迟早会回来,而它带的是更旧的快照,由 `state_revision` 那套
-    /// 逻辑兜住;相比之下"因为后台卡住就不让用户保存"更糟。
+    /// 逻辑兜住;相比之下"因为后台卡住就不让用户保存"更糟.
     fn settle_in_flight_write(&mut self, timeout: Duration) -> bool {
         if !self.write_in_progress {
             return true;
@@ -562,7 +562,7 @@ impl SchemaSession {
         }
     }
 
-    /// 消化一条后台写盘结果并更新 session 状态(不碰 channel 字段)。
+    /// 消化一条后台写盘结果并更新 session 状态(不碰 channel 字段).
     fn apply_write_result(&mut self, result: crate::io::WriteResult) -> DoWriteOutcome {
         let now = SystemTime::now();
         // H-IO-4 修复:schema epoch race.
@@ -625,7 +625,7 @@ impl SchemaSession {
                     self.output_mtime = mtime;
                 }
                 // 统一入口:save 触发的 action(旧 `[post_save]` 与新的
-                // `[actions.x] trigger = "save"`)都由它派发。
+                // `[actions.x] trigger = "save"`)都由它派发.
                 let _ = self.trigger_action(TriggerSource::Save {
                     output_path: result.path.as_path(),
                 });
@@ -640,16 +640,16 @@ impl SchemaSession {
         }
     }
 
-    /// 立即写盘。返回 `DoWriteOutcome` 显式区分 NoPath / Wrote / Failed 三种结果。
+    /// 立即写盘.返回 `DoWriteOutcome` 显式区分 NoPath / Wrote / Failed 三种结果.
     ///
     /// 这是**显式保存**入口(Cmd/Ctrl+S、Apply、form 提交),允许在启动读失败后
-    /// 重建无法解析的 JSON/TOML。关窗/切 tab 的补写必须走
-    /// [`Self::do_write_for_close`],不能借道这里。
+    /// 重建无法解析的 JSON/TOML.关窗/切 tab 的补写必须走
+    /// [`Self::do_write_for_close`],不能借道这里.
     pub fn do_write(&mut self, lang: crate::i18n::Lang) -> DoWriteOutcome {
         self.do_write_with(lang, true)
     }
 
-    /// 关窗/切 tab 的自动补写:只写已有的、可解析的文件,不允许覆盖坏文件。
+    /// 关窗/切 tab 的自动补写:只写已有的、可解析的文件,不允许覆盖坏文件.
     pub fn do_write_for_close(&mut self, lang: crate::i18n::Lang) -> DoWriteOutcome {
         self.do_write_with(lang, false)
     }
@@ -660,15 +660,15 @@ impl SchemaSession {
         allow_unparsable_existing: bool,
     ) -> DoWriteOutcome {
         // 没有 output_path 时清 dirty:之前 mark_dirty 把它置位,现在无目标可写,
-        // 与"写成功"语义不同,但 UI 不再显示"未保存"标记。
+        // 与"写成功"语义不同,但 UI 不再显示"未保存"标记.
         let Some((path, create_parents, format)) = self.write_context() else {
             self.clear_all_dirty();
             return DoWriteOutcome::NoPath;
         };
         // 直接调 write_output,不再构建一次性 OutputConfig(原代码为了传
         // create_parents 而拼一个完整 OutputConfig 再丢掉,4 次 schema.output
-        // map/unwrap_or 在每帧调用时浪费)。save_mode / auto_save_interval_ms
-        // / reload_policy 在构造期已固化到 schema.output,无需再次读取。
+        // map/unwrap_or 在每帧调用时浪费).save_mode / auto_save_interval_ms
+        // / reload_policy 在构造期已固化到 schema.output,无需再次读取.
         //
         // 先等后台那一路落地:两条路写同一个文件,顺序反了就是旧值盖新值
         // (见 `settle_in_flight_write`).
@@ -696,7 +696,7 @@ impl SchemaSession {
                 // ROUND-3a BUG-4 续:首次写盘后文件才在磁盘上"真正存在",
                 //   启动期 canonicalize 会失败(文件尚不存在 → 退回原 path).
                 //   现在文件存在了,重新 canonicalize 让 watcher event 与
-                //   session.output_path 严格匹配,避免后续 5s mtime 兜底。
+                //   session.output_path 严格匹配,避免后续 5s mtime 兜底.
                 let canonical = crate::watcher::canonicalize_path(&path);
                 if canonical != path {
                     self.output_path = Some(canonical);
@@ -725,18 +725,18 @@ impl SchemaSession {
         self.do_write(lang);
     }
 
-    /// 关窗/切 tab 的补写:不把启动读失败当成“允许重建”的授权。
+    /// 关窗/切 tab 的补写:不把启动读失败当成「允许重建」的授权.
     pub fn force_flush_now_for_close(&mut self, lang: crate::i18n::Lang) {
         self.defer_blocking_save = false;
         self.last_write = Instant::now() - self.write_debounce();
         self.do_write_for_close(lang);
     }
 
-    /// 写盘三件套:output 路径 / 是否创建父目录 / 输出格式。
+    /// 写盘三件套:output 路径 / 是否创建父目录 / 输出格式.
     ///
     /// `spawn_write` 与 `do_write` 原先各抄了一遍这段(外加同一帧里 4 次
     /// `schema.output` 取值);`None` 表示没设 output 路径,两条路径各自决定
-    /// 怎么收尾(一个静默清 dirty,一个返回 `NoPath`)。
+    /// 怎么收尾(一个静默清 dirty,一个返回 `NoPath`).
     fn write_context(&self) -> Option<(PathBuf, bool, crate::schema::OutputFormat)> {
         let path = self.output_path.clone()?;
         let output = self.schema.output.as_ref();
@@ -763,7 +763,7 @@ impl SchemaSession {
         if new_path != self.output_path {
             self.output_path = new_path;
             // 启动读失败的错误只属于旧路径;但换到新路径不等于可以盲写:
-            // 新路径可能已有一份配置(甚至解析失败)。能安全读就先读进来,
+            // 新路径可能已有一份配置(甚至解析失败).能安全读就先读进来,
             // 读不了/本地有未保存改动就重新挂错误并暂停自动保存,绝不覆盖.
             self.startup_read_error = None;
             let mut adopted = false;
@@ -976,15 +976,15 @@ impl SchemaSession {
     // (那里必须同时刷新 `output_mtime`,否则 5s 兜底会把换文件误报成外部修改);
     // `poll_write_results` 里那次赋值只是把同一个路径换成 canonical 形式.
 
-    /// 触发一次 action。
+    /// 触发一次 action.
     ///
     /// **全仓库唯一的 action 派发入口**:按钮点击 / 保存成功后 / (下一轮) schema
-    /// 加载后,三种来源都汇到这里。返回真正提交执行的 action 条数 —— 条件不满足或
-    /// 命令全被 `when` 跳过的整条不计入。
+    /// 加载后,三种来源都汇到这里.返回真正提交执行的 action 条数 —— 条件不满足或
+    /// 命令全被 `when` 跳过的整条不计入.
     /// 把一条 click action 展开成可展示的命令列表(不执行).
     ///
     /// 确认框在用户点「确认执行」之前展示这段文本 —— 只给 label/message 时,
-    /// 用户看不到 `${item_value}` / cwd / 重试等真正会跑的东西。
+    /// 用户看不到 `${item_value}` / cwd / 重试等真正会跑的东西.
     pub fn preview_action_commands(
         &self,
         item_key: &str,
@@ -1051,7 +1051,7 @@ impl SchemaSession {
         };
         if self.actions_disabled {
             return match source {
-                // 自动 save 每次都拒绝会刷屏；静默跳过,由状态栏/文档提示。
+                // 自动 save 每次都拒绝会刷屏;静默跳过,由状态栏/文档提示.
                 TriggerSource::Save { .. } => Ok(0),
                 TriggerSource::Load => Err(t(guard_lang, "action.error.disabled").to_string()),
                 TriggerSource::Click { .. } => {
@@ -1065,7 +1065,7 @@ impl SchemaSession {
                 TriggerSource::Load => {
                     Err(t(guard_lang, "action.error.untrusted_load").to_string())
                 }
-                // click 是用户主动点按钮,不受隐式来源限制。
+                // click 是用户主动点按钮,不受隐式来源限制.
                 TriggerSource::Click {
                     item_key,
                     action_idx,
@@ -1126,7 +1126,7 @@ impl SchemaSession {
         }
     }
 
-    /// 字段按钮点击。历史行为:先落盘未保存的修改,再跑命令。
+    /// 字段按钮点击.历史行为:先落盘未保存的修改,再跑命令.
     fn trigger_click(
         &mut self,
         item_key: &str,
@@ -1138,14 +1138,14 @@ impl SchemaSession {
             .clone()
             .ok_or_else(|| t(lang, "action.error.no_output_path").to_string())?;
         if (self.dirty || self.manual_pending)
-            // 点击 action 不是“确认重建坏 output”的授权:这里沿用 close 补写的
-            // 保守语义,只允许覆盖已有且可解析的文件。要重建请走 Cmd+S/Apply.
+            // 点击 action 不是「确认重建坏 output」的授权:这里沿用 close 补写的
+            // 保守语义,只允许覆盖已有且可解析的文件.要重建请走 Cmd+S/Apply.
             && let DoWriteOutcome::Failed(_) = self.do_write_with(lang, false)
         {
             return Err(t(lang, "action.error.write_failed").into());
         }
         // 走 all_items() 而不是 schema.configs:后者漏掉 groups[].items 里的字段,
-        // 历史上点了会报"未找到 item"。
+        // 历史上点了会报"未找到 item".
         let item = self
             .schema
             .all_items()
@@ -1170,7 +1170,7 @@ impl SchemaSession {
         let ctx = self.action_context(Some(&item), Some(&path));
         let Some(plan) = self.plan_for(&spec, &ctx, lang) else {
             // 条件不满足 / 全部命令被 when 跳过:给一次可见反馈,
-            // 否则用户点了按钮什么都没发生,看起来像坏了。
+            // 否则用户点了按钮什么都没发生,看起来像坏了.
             self.pending_toast = Some(Toast {
                 text: t_fmt(lang, "action.skipped", &[("label", &label)]),
                 kind: ToastKind::Info,
@@ -1181,8 +1181,8 @@ impl SchemaSession {
             return Ok(0);
         };
 
-        // 立刻弹 pending toast(浅蓝 Info),"正在执行: <label>"。
-        // 由 ConfigApp::run_action 包装层从 self.pending_toast 拿走。
+        // 立刻弹 pending toast(浅蓝 Info),"正在执行: <label>".
+        // 由 ConfigApp::run_action 包装层从 self.pending_toast 拿走.
         self.pending_toast = Some(Toast {
             text: trimmed_or_default(spec.feedback.pending_text.as_deref(), || {
                 t_fmt(lang, "action.pending", &[("label", &label)])
@@ -1200,7 +1200,7 @@ impl SchemaSession {
     }
 
     /// 当前 schema 里所有 Save 触发的 action(旧 `[post_save]` 也在其中 ——
-    /// parse 阶段已经把它归一化进注册表了)。
+    /// parse 阶段已经把它归一化进注册表了).
     fn save_specs(&self) -> Vec<ActionSpec> {
         self.schema
             .actions
@@ -1214,10 +1214,10 @@ impl SchemaSession {
             .unwrap_or_default()
     }
 
-    /// 构造触发上下文(那一刻的 output 路径 / 字段值 / 标题)。
+    /// 构造触发上下文(那一刻的 output 路径 / 字段值 / 标题).
     ///
     /// `${manifest_title}` 取 session 上的工作区标题,缺席时回退 `schema.title`
-    /// (回退规则集中在 [`ActionContext::token`])。
+    /// (回退规则集中在 [`ActionContext::token`]).
     fn action_context(
         &self,
         item: Option<&crate::schema::ConfigItem>,
@@ -1254,7 +1254,7 @@ impl SchemaSession {
         self.submit_all(specs, &ctx, crate::i18n::Lang::default())
     }
 
-    /// 把一条 spec 冻结成计划。`None` 表示"这条不该跑"。
+    /// 把一条 spec 冻结成计划.`None` 表示"这条不该跑".
     fn plan_for(
         &self,
         spec: &ActionSpec,
@@ -1317,16 +1317,16 @@ impl SchemaSession {
         submitted
     }
 
-    /// schema 就位后派发 `trigger = "load"` 的 action。
+    /// schema 就位后派发 `trigger = "load"` 的 action.
     ///
     /// **三条路径共用**:启动加载(`from_manifest_entry`)、legacy 启动
     /// (`ConfigApp::start_in_legacy_mode`)、运行时重载
-    /// (`ConfigApp::poll_schema_reload_results`)。集中成一个方法是为了让
+    /// (`ConfigApp::poll_schema_reload_results`).集中成一个方法是为了让
     /// "每次 schema 换代都要跑一遍 load 动作"这个约定只有一个落点 ——
-    /// 之前它根本不存在,三条路径一条都没接,`trigger = "load"` 是静默 no-op。
+    /// 之前它根本不存在,三条路径一条都没接,`trigger = "load"` 是静默 no-op.
     pub fn fire_load_actions(&mut self) -> Result<usize, String> {
         // 与 Save / Click 一样吃 `when` 与占位符:output_path 尚未确定时
-        // (legacy 模式无 output)`${output_*}` 系列解析为空串,不报错。
+        // (legacy 模式无 output)`${output_*}` 系列解析为空串,不报错.
         match self.trigger_action(TriggerSource::Load) {
             Ok(n) => {
                 self.last_action_error = None;
@@ -1334,7 +1334,7 @@ impl SchemaSession {
             }
             Err(err) => {
                 // 启动期 App 还没构造好,先把 toast 挂在 session 上;
-                // `ConfigApp::new_with` 结束后会统一搬进顶层 toast。
+                // `ConfigApp::new_with` 结束后会统一搬进顶层 toast.
                 self.pending_toast = Some(Toast {
                     text: t_fmt(
                         crate::i18n::Lang::default(),
@@ -1518,7 +1518,7 @@ impl SchemaSession {
         Ok(values.len())
     }
 
-    /// 兼容壳:保留 `ConfigApp::run_action` 一直在用的签名。
+    /// 兼容壳:保留 `ConfigApp::run_action` 一直在用的签名.
     pub fn run_action(
         &mut self,
         item_key: &str,

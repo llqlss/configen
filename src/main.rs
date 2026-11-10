@@ -180,8 +180,8 @@ fn main() -> eframe::Result<()> {
     //      **绝不能**进下面那个存在性校验循环,否则开日志这个动作自己会 exit(2).
     //
     // 这里只处理 `--log`:配置文件里的日志配置(manifest.log)要等 manifest 读完
-    // 才知道,由 `boot.rs` 在 schema 加载前调 `configure` 接上。自报家门的那行也
-    // 跟着挪到那边 —— 在这里打的话,manifest 配的路径永远不出现在日志文件里。
+    // 才知道,由 `boot.rs` 在 schema 加载前调 `configure` 接上.自报家门的那行也
+    // 跟着挪到那边 —— 在这里打的话,manifest 配的路径永远不出现在日志文件里.
     configen::log::init(opts.log.as_deref());
     // 显式指定的文件在启动 eframe 之前先校验存在性与可读性.
     // 否则路径打错会静默回退到内置示例 schema —— 用户又一次不知道自己在编辑什么.

@@ -372,9 +372,9 @@ pub struct ConfigItem {
     /// - `None` 或 `"checkbox"` → egui 的 Checkbox(历史行为,默认)
     /// - `"switch"`(别名 `"toggle"`)→ iOS 风格的滑动开关
     ///
-    /// 两者落盘的都是 JSON bool,**只改外观**。开关更贵在"开关状态一眼可辨",
+    /// 两者落盘的都是 JSON bool,**只改外观**.开关更贵在"开关状态一眼可辨",
     /// 适合 `enabled` / `auto_save` 这类"整个功能开不开"的总闸,
-    /// 而勾选框在一列同类选项里更省纵向空间。
+    /// 而勾选框在一列同类选项里更省纵向空间.
     ///
     /// 非法值静默回退 `checkbox`,由 `validate` 报出来.
     #[serde(default)]
@@ -902,7 +902,7 @@ pub struct PostSaveConfig {
     #[serde(default)]
     pub stop_on_error: bool,
     /// 设为 `true` 时:post_save 命令执行期间禁止整个界面操作(控件禁用 + 居中提示),
-    /// 直到所有命令执行完毕才解锁。默认 `false`(异步 fire-and-forget,界面不阻塞)。
+    /// 直到所有命令执行完毕才解锁.默认 `false`(异步 fire-and-forget,界面不阻塞).
     #[serde(default)]
     pub blocking: bool,
     /// blocking 居中提示文案;None → "正在执行保存后命令…"
@@ -945,7 +945,7 @@ pub enum SectionKind {
 /// [`ConfigSchema::section_order`] 的便捷别名.
 pub type SectionOrder = Vec<SectionKind>;
 
-/// 一条 recipe 操作。多个操作在同一事务中校验,任一失败则整体不应用。
+/// 一条 recipe 操作.多个操作在同一事务中校验,任一失败则整体不应用.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(untagged)]
 pub enum RecipeOp {
@@ -976,13 +976,13 @@ pub struct Recipe {
     pub ops: Vec<RecipeOp>,
 }
 
-/// 一组命名预设值。切换 profile 只覆盖它声明的 key，其余字段保持当前值。
+/// 一组命名预设值.切换 profile 只覆盖它声明的 key,其余字段保持当前值.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Profile {
-    /// 菜单 / UI 上显示的名字；缺省用 map 的 key。
+    /// 菜单 / UI 上显示的名字;缺省用 map 的 key.
     #[serde(default)]
     pub label: Option<String>,
-    /// key → 值。key 必须对应 schema 中已声明的字段。
+    /// key → 值.key 必须对应 schema 中已声明的字段.
     #[serde(default)]
     pub values: std::collections::BTreeMap<String, serde_json::Value>,
 }
@@ -994,7 +994,7 @@ pub struct ConfigSchema {
     pub title: Option<String>,
     /// 窗口几何.**文件里没写这一整段时保持 `None`** —— 那不是"用默认尺寸",而是
     /// "这一项不由 schema 管",启动时沿用上次会话的窗口几何(见
-    /// `remember_ui_state`)。写了这段(哪怕只写一个 `resizable`)就整段归 schema.
+    /// `remember_ui_state`).写了这段(哪怕只写一个 `resizable`)就整段归 schema.
     ///
     /// 解析阶段**不要**把它归一化成 `Some(DEFAULT_WINDOW)`:那会把"没写"抹成
     /// "写了默认值",上面那条优先级就再也分不出来了.需要尺寸的消费方自己
@@ -1027,12 +1027,12 @@ pub struct ConfigSchema {
     pub post_save: Option<PostSaveConfig>,
     /// 统一 action 注册表:`[actions.<name>]` 表解析后的产物,名字 → [`ActionSpec`].
     ///
-    /// 三种触发时机(click / save / load)共用同一套规格。旧写法
+    /// 三种触发时机(click / save / load)共用同一套规格.旧写法
     /// `[post_save]` 与 `[[configs.actions]]` **不需要改**:parse 阶段会把它们
     /// 归一化后一并登记进来(见 `parse::build_action_book`),所以运行时
-    /// **只有这一条执行路径**。
+    /// **只有这一条执行路径**.
     ///
-    /// 缺省 `None` → 旧 schema 行为逐位不变。
+    /// 缺省 `None` → 旧 schema 行为逐位不变.
     #[serde(default)]
     pub actions: Option<ActionBook>,
     /// 固定重绘间隔(毫秒).None / 0 → 不做固定周期重绘(默认),
@@ -1060,8 +1060,8 @@ pub struct ConfigSchema {
     /// 详见 `docs/style-guide.md` §11.
     #[serde(default)]
     pub motion: Option<MotionConfig>,
-    /// 命名预设值组。键是 profile 名，值为该组的值表。
-    /// 缺省空表；不参与 output 写盘，只在用户显式切换时应用。
+    /// 命名预设值组.键是 profile 名,值为该组的值表.
+    /// 缺省空表;不参与 output 写盘,只在用户显式切换时应用.
     #[serde(default)]
     pub profiles: std::collections::BTreeMap<String, Profile>,
     /// 命名 recipe:一组 set / reset / toggle / copy 操作.
@@ -1823,7 +1823,7 @@ impl FormatPathMismatch {
     }
 }
 
-/// 检查显式输出格式与路径扩展名是否矛盾。返回提示但不改变配置。
+/// 检查显式输出格式与路径扩展名是否矛盾.返回提示但不改变配置.
 pub fn output_format_path_warning(o: &OutputConfig) -> Option<FormatPathMismatch> {
     let extension = o.path.extension().and_then(|s| s.to_str())?;
     let extension = extension.to_ascii_lowercase();

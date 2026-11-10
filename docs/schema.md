@@ -132,7 +132,7 @@ session、同一时刻只有一条;若各 schema 各自声明语言,切换 tab �
 > **多 session 模式**(manifest 注册了多个 schema)下,`window` 同时控制切换行为:在侧栏或顶部
 > tab 切到对应 schema 后,应用窗口会自动 resize 到该尺寸.手动拖拽窗口边界不会触发回弹.
 >
-> **`resizable=false` 时的细节**:egui 0.36 中 `ViewportCommand::Resizable(false)` 只控制
+> **`resizable=false` 时的细节**:egui 0.37 中 `ViewportCommand::Resizable(false)` 只控制
 > "用户拖拽边缘缩放",OS 自带的最大化按钮、最小化按钮、菜单栏拉伸行为由系统决定,不在本字段
 > 控制范围内.
 >
@@ -308,17 +308,17 @@ schema 结构非法,程序回退到内置默认 schema 并在启动告警弹窗�
 | `label` | string | 是 | UI 显示名称 |
 | `type` | string | 是 | 控件类型 |
 | `default` | JSON value | 是 | 默认值,类型必须匹配 `type` |
-| `options` | string array | `string_enum` / `multi_enum` 必填 | 枚举候选项;`combo` 用它当**建议**(不校验),`string_list` / `key_value` 不需要。写在其余类型上会被 `validate` 报出来 |
-| `option_values` | JSON object | 否 | `string_enum` 可选:label → 落盘值的映射表,keys 须与 `options` 严格相等;value 可为任意 JSON scalar。**只对 `string_enum` 生效** |
+| `options` | string array | `string_enum` / `multi_enum` 必填 | 枚举候选项;`combo` 用它当**建议**(不校验),`string_list` / `key_value` 不需要.写在其余类型上会被 `validate` 报出来 |
+| `option_values` | JSON object | 否 | `string_enum` 可选:label → 落盘值的映射表,keys 须与 `options` 严格相等;value 可为任意 JSON scalar.**只对 `string_enum` 生效** |
 | `size` / `color` | number / string | 否 | label 和控件字号 / 颜色 |
-| `text_width` / `multiline_rows` | number / integer | 否 | 编辑器宽度 / 多行行数(含义随类型变化,见下)。`text_width` 只对有输入框的六种类型生效,`multiline_rows` 只对 `string` 的多行分支生效 |
+| `text_width` / `multiline_rows` | number / integer | 否 | 编辑器宽度 / 多行行数(含义随类型变化,见下).`text_width` 只对有输入框的六种类型生效,`multiline_rows` 只对 `string` 的多行分支生效 |
 | `actions` | array | 否 | 字段旁的命令按钮列表,适用所有字段类型([旧写法](./actions.md#configsactions-字段命令按钮)) |
 | 样式定制(详细见 [UI 样式定制手册](./style-guide.md)) ||||
 | `emphasis` / `accent` / `accent_width` | string / string / number | 否 | label 强调(`strong`/`normal`/`weak`)/ 左侧色条 + 宽度 |
 | `background` / `border_color` / `border_width` / `radius` | string / string / number / number | 否 | 容器背景 / 边框色 / 边框宽 / 圆角 |
 | `padding` / `margin` | int[4] / int[2] | 否 | 行内 [L,R,T,B] / 行外 [T,B] 间距 |
 | `align` / `width` | string / string | 否 | `left`/`center`/`right` / `fill`/`auto` |
-| `preset` | string | 否 | 快速预设:`card`/`flat`/`underlined`/`bordered`/`minimal`/`ghost`/`pill`/`outlined` |
+| `preset` | string | 否 | 快速预设:`card`/`flat`/`underlined`/`bordered`/`minimal`/`ghost`/`pill`/`outlined`/`accented` |
 | `description` / `prefix` / `suffix` | string / string / string | 否 | 控件下方辅助说明 / label 前后装饰文本 |
 | `divider` | bool / string | 否 | `true` 画线 / `"above"` 标题上方 / `"below"` 字段下方 |
 | `tooltip` | string | 否 | 自定义 hover 文本(空串关闭) |
@@ -326,11 +326,11 @@ schema 结构非法,程序回退到内置默认 schema 并在启动告警弹窗�
 | `disabled_tooltip` | string | 否 | 灰显时 hover 显示的说明;缺省「此字段已锁定,不可编辑」,空串关闭 |
 | `group` | string | 否 | 引用顶层 `groups[]` 的归属 |
 | 范围 / 提示 / 校验 ||||
-| `min` / `max` / `step` | number / number / number | 否 | clamp 范围 + 步长。**只对 `number` / `integer` 生效** —— 给 `string` 配 `min` 不会限长度,输入框一个字符都不拦 |
-| `placeholder` | string | 否 | 灰色 hint_text(聚焦时消失)。**只对 `string` / `path` / `string_list` / `combo` / `key_value` 生效**(这五种类型才有输入框) |
+| `min` / `max` / `step` | number / number / number | 否 | clamp 范围 + 步长.**只对 `number` / `integer` 生效** —— 给 `string` 配 `min` 不会限长度,输入框一个字符都不拦 |
+| `placeholder` | string | 否 | 灰色 hint_text(聚焦时消失).**只对 `string` / `path` / `string_list` / `combo` / `key_value` 生效**(这五种类型才有输入框) |
 | `secret` | bool | 否 | `string` 字段渲染成掩码输入框 + 「显示 / 隐藏」切换(见下) |
 | `monospace` | bool | 否 | `string` / `string_list` 用等宽字体渲染(代码、路径、正则) |
-| `pattern` | string | 否 | string 字段的正则校验(**子串匹配**,要整串匹配请自己写 `^...$`)。不匹配时字段下方标红,**只提示、不阻断保存**;值为**空串时不校验** —— 空是"还没填",不是"填错了" |
+| `pattern` | string | 否 | string 字段的正则校验(**子串匹配**,要整串匹配请自己写 `^...$`).不匹配时字段下方标红,**只提示、不阻断保存**;值为**空串时不校验** —— 空是"还没填",不是"填错了" |
 
 > 带 `**只对 X 生效**` 的字段写在别的类型上:字段被忽略,`validate` 会告警.完整的
 > 「哪个字段吃哪种 type」清单由 `cli.rs` 的 `TYPE_GATED_FIELDS` 定义,也是 `validate` 的判据.
@@ -444,7 +444,7 @@ schema 结构非法,程序回退到内置默认 schema 并在启动告警弹窗�
 ```
 
 `default` 接受与样式字段的 `color` 相同的写法:`#RRGGBB` / `#RGB` / 不带 `#` 的 hex,以及
-`red` / `green` / `blue` / `yellow` / `orange` / `purple` / `gray` / `black` / `white`.
+`red` / `green` / `blue` / `yellow` / `orange` / `purple` / `gray` / `grey` / `black` / `white`.
 写法不合法 → 该项被丢弃,`validate` 会直接报出来.
 
 **落盘值与编辑值的关系**:
@@ -472,8 +472,8 @@ schema 结构非法,程序回退到内置默认 schema 并在启动告警弹窗�
 下游解析要同时兼容.
 
 > **注意**:egui 的取色器内部按预乘 alpha 存储,alpha 接近 0 时 u8 精度不足以还原 RGB
-> (例如 `#4990C801` 往返后会变成 `#0000FF01`)。需要「颜色固定 + 透明度可变」时,
-> 拆成两个字段比放在一个 8 位 hex 里更稳妥。
+> (例如 `#4990C801` 往返后会变成 `#0000FF01`).需要「颜色固定 + 透明度可变」时,
+> 拆成两个字段比放在一个 8 位 hex 里更稳妥.
 
 `alpha` 写在非 `color` 类型上不会生效,`validate` 会告警.
 
@@ -754,9 +754,8 @@ UI 仍显示 "灰色 / 蓝色 / 绿色" 三个选项,选中后写入 output 的�
 
 ### 5.10 字号和颜色
 
-上面的例子已经用到了 `size`(单位 pt)与 `color`.两者也可用于所有字段类型,并且会被
-[`font.default_size` / `font.default_color`](./style-guide.md#40-全局字体配置font) 覆盖 ——
-字段级优先.
+上面的例子已经用到了 `size`(单位 pt)与 `color`.两者也可用于所有字段类型;未写时回落到
+[`font.default_size` / `font.default_color`](./style-guide.md#40-全局字体配置font),字段级优先.
 
 `color` 支持 `#RGB` / `#RRGGBB` / 无 `#` 的 hex,以及以下名称:
 

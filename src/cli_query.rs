@@ -73,7 +73,7 @@ fn manifest_hint(path: &Path, raw: &str, format: crate::io::ConfigenFormat) -> S
 }
 
 /// output 文件存在就用它回填,否则纯默认值.读失败也回退默认——与 GUI 启动同一条
-/// 路径(`startup_state`)。回退时带上原因,由调用方决定要不要说出去:GUI 写日志,
+/// 路径(`startup_state`).回退时带上原因,由调用方决定要不要说出去:GUI 写日志,
 /// `dump` 打到 stderr —— 否则下游拿到的是默认值,却以为是文件里的生效值.
 fn merged_state(schema: &ConfigSchema) -> (AppState, Option<String>) {
     // 目录也要走「读失败 → warning」那一支:`is_file()` 会把它当成"没有文件",
@@ -443,7 +443,7 @@ pub fn check_body_at(
     check_body_at_strict(schema, path, format, false)
 }
 
-/// `check --strict`:除“不会生效”外,再报 min/max 超界与 pattern 不匹配。
+/// `check --strict`:除「不会生效」外,再报 min/max 超界与 pattern 不匹配.
 pub fn check_body_at_strict(
     schema: &ConfigSchema,
     path: &Path,

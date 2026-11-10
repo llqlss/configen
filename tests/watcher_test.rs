@@ -213,6 +213,6 @@ fn watcher_event_for_unregistered_output_returns_false() {
 //
 // 它生产恒为 `Duration::ZERO`(只有 `new()` 一个调用点,传 0)—— 文档承诺的
 // "atomic save 风暴防护"从来没有生效过,`_debounce` / `_last_event` 两个 map
-// 在默认路径上恒空。真正的风暴防护是 `drain()` 里的 `DRAIN_BUDGET`,以及
+// 在默认路径上恒空.真正的风暴防护是 `drain()` 里的 `DRAIN_BUDGET`,以及
 // `pending` 那张按路径合并的 map(atomic save 的 create + rename 两条事件本来
-// 就合成一条)。
+// 就合成一条).

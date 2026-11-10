@@ -396,7 +396,7 @@ pub struct FontLoader {
     /// spawn 那一刻传进来的用户字体配置.
     ///
     /// 字体构建在**后台线程**里做,主线程只拿得到结果、拿不到入参 —— 于是
-    /// 「解析出来的 `schema.font` 到底进没进字体线程」在装配之后就没有任何观察点。
+    /// 「解析出来的 `schema.font` 到底进没进字体线程」在装配之后就没有任何观察点.
     /// 这个字段补上它,见 [`FontLoader::spawned_with`].
     spawned_with: Option<FontConfig>,
 }

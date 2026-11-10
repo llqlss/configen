@@ -2,12 +2,12 @@
 //!
 //! 回归背景:session 级 `flush_if_dirty` 只看 dirty / debounce,不知道
 //! `ConfigApp::pending_external_changes`;watcher 在 dirty 时只把路径入队,
-//! 主循环随后照样 flush,于是本地值覆盖磁盘。这里锁住三件事:
+//! 主循环随后照样 flush,于是本地值覆盖磁盘.这里锁住三件事:
 //! 1) pending 存在时 app 级 flush 完全跳过该 session;
 //! 2) 「保留我的修改」清 pending、保留 dirty、暂停后续自动保存;
-//! 3) 下一次编辑恢复自动保存。
+//! 3) 下一次编辑恢复自动保存.
 //!
-//! 用 `auto` 保存模式,与现有只覆盖 `manual` 的冲突测试互补。
+//! 用 `auto` 保存模式,与现有只覆盖 `manual` 的冲突测试互补.
 
 use std::collections::HashMap;
 use std::fs;
@@ -118,7 +118,7 @@ fn keep_local_edits_clears_pending_keeps_dirty_and_pauses_autosave() {
     assert!(session.has_unsaved_changes(), "本地修改不能丢");
     assert!(session.auto_save_paused, "自动保存应暂停到下一次编辑");
 
-    // 再 flush 一次:暂停标记必须挡住 dirty,否则「保留我的」等于没点。
+    // 再 flush 一次:暂停标记必须挡住 dirty,否则「保留我的」等于没点.
     let ctx = egui::Context::default();
     app.flush_if_dirty(&ctx);
     assert!(!app.sessions.get("s1").unwrap().write_in_progress);
@@ -128,7 +128,7 @@ fn keep_local_edits_clears_pending_keeps_dirty_and_pauses_autosave() {
         "暂停期间不应把本地值写回磁盘"
     );
 
-    // 下一次编辑恢复自动保存:只验证标记,不在测试里等 debounce 写盘。
+    // 下一次编辑恢复自动保存:只验证标记,不在测试里等 debounce 写盘.
     app.sessions.get_mut("s1").unwrap().mark_dirty();
     assert!(
         !app.sessions.get("s1").unwrap().auto_save_paused,

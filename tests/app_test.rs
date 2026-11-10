@@ -201,12 +201,12 @@ fn poll_action_confirms_uses_default_message_and_drops_stale_request() {
     );
 }
 
-/// schema 后台重载在飞的时候必须短轮询 —— 与 `post_save_in_flight` 同一档。
+/// schema 后台重载在飞的时候必须短轮询 —— 与 `post_save_in_flight` 同一档.
 ///
 /// 重载跑在后台线程里(见 `schema_reload::check_schema_reload_all_sessions`),
-/// 结果靠每帧 poll 回收。少了这个信号,下一次醒来只可能是「用户碰了键鼠」
+/// 结果靠每帧 poll 回收.少了这个信号,下一次醒来只可能是「用户碰了键鼠」
 /// 或 5 秒的 mtime 心跳 —— 期间界面停在旧内容上,而状态栏本来要显示的
-/// "重载 schema…" spinner 也转不起来(它每帧都要被重画)。
+/// "重载 schema…" spinner 也转不起来(它每帧都要被重画).
 #[test]
 fn schema_reload_in_flight_triggers_short_poll() {
     use configen::app::SchemaSession;
@@ -237,11 +237,11 @@ fn schema_reload_in_flight_triggers_short_poll() {
     );
 }
 
-/// 写盘在飞时同样只能短轮询,不能给 ZERO。
+/// 写盘在飞时同样只能短轮询,不能给 ZERO.
 ///
 /// `dirty` 要等后台 `WriteResult` 回来才清,而这段时间 `flush_if_dirty` 一律被
 /// `write_in_progress` 挡回 —— 此时返回 ZERO(立即重绘)就是纯忙等:每帧醒来,
-/// 每帧无事可做,一直持续到写盘完成。
+/// 每帧无事可做,一直持续到写盘完成.
 #[test]
 fn write_in_flight_triggers_short_poll() {
     use configen::app::SchemaSession;
@@ -263,11 +263,11 @@ fn write_in_flight_triggers_short_poll() {
     );
 }
 
-/// 写盘**失败**后必须按 debounce 节流重试,不能每帧重来。
+/// 写盘**失败**后必须按 debounce 节流重试,不能每帧重来.
 ///
 /// 失败时 `dirty` 不会清(数据还没落盘),`last_write` 若仍停在很久以前,
 /// `flush_if_dirty` 每帧都会重新 spawn 一次写盘,而每次失败又会弹一条持久
-/// 错误 toast:CPU 满转,toast 每 150ms 重生一次,用户点「关闭」等于没点。
+/// 错误 toast:CPU 满转,toast 每 150ms 重生一次,用户点「关闭」等于没点.
 #[test]
 fn failed_write_is_throttled_by_debounce() {
     use configen::app::SchemaSession;

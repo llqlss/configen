@@ -122,9 +122,9 @@ fn render_item_enabled(
     let visible = item.is_visible(state);
     if item.show_when.is_none() {
         // 没有 show_when → 可见性在运行期不会变(`hidden` 是 schema 静态属性,
-        // `is_visible` 对它恒为 false),没有"翻转"可补间。不进动画那一套:
+        // `is_visible` 对它恒为 false),没有"翻转"可补间.不进动画那一套:
         // 每帧每项省掉一次 id 推导 + 一次 animation_manager 查表 —— 大 schema
-        // 下这是每帧上千次的固定开销。
+        // 下这是每帧上千次的固定开销.
         if visible {
             render_item_row(
                 ui,
@@ -140,28 +140,28 @@ fn render_item_enabled(
     }
     // 补间时长不在这里读 `motion.transition_ms`:它早被 `app::apply_theme` 写进
     // `Style::animation_time`(见 `app/mod.rs` 那段注释),`animate_bool_responsive`
-    // 自己就认这个值。写成 0 时它退化成二值(实现里 `animation_time = 0` 会让
+    // 自己就认这个值.写成 0 时它退化成二值(实现里 `animation_time = 0` 会让
     // 除法得 inf → 直接取目标值),整条补间路径自然变回"要么全画要么不画",
-    // 不需要再加一个分支去特判。
+    // 不需要再加一个分支去特判.
     //
     // 首次见到这个 id 时 egui 直接把当前值初始化成**目标值**(animation_manager
     // `animate_bool` 的 `None` 分支返回 `end`),所以打开应用不会看到所有
-    // show_when 字段一起"长出来"。
+    // show_when 字段一起"长出来".
     let anim_id = ui
         .scope_id()
         .with(("configen_item_visibility", item.key.as_str()));
     let t = ui.ctx().animate_bool_responsive(anim_id, visible);
     if t <= 0.0 {
-        // 与改动前一致:不画、不占空间,state 中的值保留。
+        // 与改动前一致:不画、不占空间,state 中的值保留.
         return;
     }
     let height_id = anim_id.with("h");
 
-    // 完全显示 —— **不需要**高度,直接画,顺手把自然高度记下来备用。
+    // 完全显示 —— **不需要**高度,直接画,顺手把自然高度记下来备用.
     //
-    // 缓存只在这一支和下面的过渡支里写。一开始只在这一支写是不够的:字段**第一次
+    // 缓存只在这一支和下面的过渡支里写.一开始只在这一支写是不够的:字段**第一次
     // 显示**时缓存必然是空的(它此前一直是 t = 0,从没画过),于是整个淡入过程都落进
-    // "没有缓存"的兜底分支,高度从头到尾都是满的 —— 动画等于没有。实测就是这么错的。
+    // "没有缓存"的兜底分支,高度从头到尾都是满的 —— 动画等于没有.实测就是这么错的.
     if t >= 1.0 {
         let h = render_item_row(
             ui,
@@ -178,13 +178,13 @@ fn render_item_enabled(
 
     // ---- 过渡途中 ----
     let Some(full_h) = ui.ctx().data(|d| d.get_temp::<f32>(height_id)) else {
-        // 第一次显示它,还没有可补间的高度。**先量一帧不占空间**:用与
+        // 第一次显示它,还没有可补间的高度.**先量一帧不占空间**:用与
         // `width: auto` 那条路同一套 `sizing_pass + invisible`,画一遍但既不落屏
-        // 也不参与交互,只为拿到自然高度。
+        // 也不参与交互,只为拿到自然高度.
         //
         // 这一帧不 advance 游标,所以字段晚 16 ms 出现;而少了它,第一次显示就只能
-        // 整行弹出来 —— "先量一帧"是这两者里唯一能同时保住"有动画"和"不跳"的做法。
-        // `transition_ms = 0` 时 t 直接从 0 到 1,走的是上面那一支,量都不用量。
+        // 整行弹出来 —— "先量一帧"是这两者里唯一能同时保住"有动画"和"不跳"的做法.
+        // `transition_ms = 0` 时 t 直接从 0 到 1,走的是上面那一支,量都不用量.
         let mut probe = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(ui.available_rect_before_wrap())
@@ -206,20 +206,20 @@ fn render_item_enabled(
     let shown = (full_h * t).round().max(0.0);
     let slot = ui.cursor();
     // 内容按**自然高度**画,再把绘制裁到 `shown` —— 而不是压缩内容:
-    // 压缩会让每行的 TextEdit / 按钮在过场中变形。
+    // 压缩会让每行的 TextEdit / 按钮在过场中变形.
     //
     // 用 `new_child` 而不是 `scope_builder`:`new_child` 给子 ui 一个**独立的
     // Placer**(egui ui.rs:263 `Placer::new(...)`),子 ui 长多高都不会回写到父 ui;
     // `scope_builder` 会把子 ui 的 min_rect 并回父 ui,那就得反过来把父 ui 的游标
-    // 改小 —— 而 `force_set_min_rect` 是 `pub(crate)`,够不着。这里改成
-    // "自己画、自己 advance",父 ui 只为这一行让出 `shown` 这么多。
+    // 改小 —— 而 `force_set_min_rect` 是 `pub(crate)`,够不着.这里改成
+    // "自己画、自己 advance",父 ui 只为这一行让出 `shown` 这么多.
     let mut child = ui.new_child(egui::UiBuilder::new());
     {
         let mut clip = child.clip_rect();
         clip.max.y = clip.max.y.min(slot.top() + shown);
         child.set_clip_rect(clip);
-        // 高度补间路上顺带淡入淡出。少了它,过场中那一行是"被刀切掉一半"的样子
-        // ——文字从中间断掉、输入框只剩上边缘,看着像画坏了而不是"正在出现"。
+        // 高度补间路上顺带淡入淡出.少了它,过场中那一行是"被刀切掉一半"的样子
+        // ——文字从中间断掉、输入框只剩上边缘,看着像画坏了而不是"正在出现".
         child.multiply_opacity(t);
     }
     let h = render_item_row(
@@ -232,7 +232,7 @@ fn render_item_enabled(
         lang,
     );
     // 过场中内容自己也可能变高变矮(比如它内部还有别的 show_when),顺手更新缓存,
-    // 免得下一次过场用的还是旧高度。
+    // 免得下一次过场用的还是旧高度.
     ui.ctx().data_mut(|d| d.insert_temp(height_id, h));
     ui.advance_cursor_after_rect(egui::Rect::from_min_size(
         slot.min,
@@ -240,10 +240,10 @@ fn render_item_enabled(
     ));
 }
 
-/// 画一行字段并返回它的自然高度(含 `margin` 撑开的外边距)。
+/// 画一行字段并返回它的自然高度(含 `margin` 撑开的外边距).
 ///
 /// 返回值只给 [`render_item_enabled`] 的高度补间用 —— 淡出的那一帧内容已经被
-/// 裁掉,只能靠上一帧完整渲染时记下的高度。
+/// 裁掉,只能靠上一帧完整渲染时记下的高度.
 fn render_item_row(
     ui: &mut Ui,
     state: &mut AppState,
@@ -562,11 +562,11 @@ fn render_item_row(
 ///
 /// ⚠️ **传进来的 `ui` 是 left_to_right 布局**(这样才能把 `[label][控件]` 排在同一行).
 /// 因此一个控件必须是**单个子 ui** —— `ui.horizontal(...)` / `ui.vertical(...)` /
-/// 单个 widget。**连排多个兄弟控件会顺着同一行流出屏幕**:egui 不换行,只是把
-/// `max_rect` 之外的东西按 `clip_rect` 裁掉,既不 panic 也不警告,用户就是看不见。
+/// 单个 widget.**连排多个兄弟控件会顺着同一行流出屏幕**:egui 不换行,只是把
+/// `max_rect` 之外的东西按 `clip_rect` 裁掉,既不 panic 也不警告,用户就是看不见.
 ///
 /// `render_string_list` / `render_key_value` 都为此把整块包在一个 `ui.vertical` 里;
-/// `tests/ui_test.rs` 的 `assert_painted_inside_screen` 是这类失败的回归网。
+/// `tests/ui_test.rs` 的 `assert_painted_inside_screen` 是这类失败的回归网.
 fn render_item_body(
     ui: &mut Ui,
     state: &mut AppState,
@@ -988,7 +988,7 @@ fn render_group_items(
 /// 在 ui 上渲染 item 的命令按钮(items.actions).`after_control=true`(默认)
 /// 时追加在调用者右侧(控件之后),`=false` 时改在调用者左侧(控件之前)插入.
 fn render_actions(ui: &mut Ui, item: &ConfigItem, after_control: bool) {
-    // 空的 actions 数组与 None 同义:render_action_buttons 要求非空。
+    // 空的 actions 数组与 None 同义:render_action_buttons 要求非空.
     let Some(actions) = item.actions.as_deref().filter(|a| !a.is_empty()) else {
         return;
     };
@@ -1524,8 +1524,8 @@ fn render_stepper_widget(
     (response, changed)
 }
 
-/// 将 stepper 的局部值写回应用状态。
-/// `changed` 必须同时包含数字框变化和 +/- 按钮变化，不能只依赖 DragValue Response。
+/// 将 stepper 的局部值写回应用状态.
+/// `changed` 必须同时包含数字框变化和 +/- 按钮变化,不能只依赖 DragValue Response.
 fn commit_stepper_value(
     state: &mut AppState,
     undo_stack: &mut UndoStack,
@@ -1828,16 +1828,16 @@ fn render_switch_widget(ui: &mut Ui, on: &mut bool) -> egui::Response {
             visuals.bg_stroke,
             StrokeKind::Inside,
         );
-        // 圆点取 `fg_stroke.color`,**不**跟轨道一样用 `bg_fill`。
+        // 圆点取 `fg_stroke.color`,**不**跟轨道一样用 `bg_fill`.
         //
         // demo 里两处都写 `bg_fill`,在它自己的主题下没问题;照抄到这里就是两个坑:
         // - 关状态:`bg_fill` 与轨道同为 `widgets.inactive.bg_fill`,圆点整个隐进轨道,
-        //   只剩 `fg_stroke` 描的那圈线 —— 看上去是个空心圈而不是一个开关(实测截到了)。
-        // - 开状态:`interact_selectable` 把 `bg_fill` 换成 selection 色,圆点同样同色。
+        //   只剩 `fg_stroke` 描的那圈线 —— 看上去是个空心圈而不是一个开关(实测截到了).
+        // - 开状态:`interact_selectable` 把 `bg_fill` 换成 selection 色,圆点同样同色.
         //
         // `fg_stroke.color` 在两个状态下都自带对比:关状态是控件文字色(浅色主题灰 60、
         // 深色主题灰 140),开状态被 `interact_selectable` 换成 `selection.stroke`
-        // (浅色主题深蓝、深色主题浅蓝)—— 四种组合都不需要再挑色。
+        // (浅色主题深蓝、深色主题浅蓝)—— 四种组合都不需要再挑色.
         let knob_fill = visuals.fg_stroke.color;
         let circle_x = egui::lerp((rect.left() + radius)..=(rect.right() - radius), how_on);
         let center = egui::pos2(circle_x, rect.center().y);
@@ -2634,7 +2634,7 @@ fn render_string_list(
 
     // 整块必须包在一个 `ui.vertical` 里:`render_item` 的 body 是 **left_to_right**
     // 布局(为了 [label][控件] 同行),直接在它下面连排多个兄弟控件会顺着同一行
-    // 流到屏幕外 —— 不报错,只是被 clip_rect 裁掉,用户看不见。
+    // 流到屏幕外 —— 不报错,只是被 clip_rect 裁掉,用户看不见.
     let resp = ui
         .vertical(|ui| {
             let mut last: Option<Response> = None;
@@ -3104,7 +3104,7 @@ fn render_key_value(
     });
     // state 被外部改过(撤销 / 重置 / 重载)→ 以 state 为准,覆盖缓冲.
     // (`stored_rows` 下面提交段还要用,这里两处都得 clone —— 只有真发生外部变更
-    // 的那一帧才走到。)
+    // 的那一帧才走到.)
     if edit.seen != stored_rows {
         edit.rows = stored_rows.clone();
         edit.seen = stored_rows.clone();

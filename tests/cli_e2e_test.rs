@@ -255,13 +255,13 @@ fn validate_json_keeps_single_file_object_and_uses_array_for_many() {
     assert_eq!(v.as_array().unwrap().len(), 2);
 }
 
-/// 日志文件不存在时不能像 schema 那样直接 exit(2),而应由 sink 创建它。
+/// 日志文件不存在时不能像 schema 那样直接 exit(2),而应由 sink 创建它.
 ///
 /// 这条同时守住两个接线:(1) `main.rs` 的存在性校验循环不能收编 `--log`;
-/// (2) `log::init` 必须在那个循环**之前**跑 —— 否则文件根本不会出现。
+/// (2) `log::init` 必须在那个循环**之前**跑 —— 否则文件根本不会出现.
 ///
 /// 用**不存在的 schema** 触发退出:那条路径在 eframe 启动之前就返回了,
-/// **不会开窗口**(与文件头的「刻意不测 Run 分支」一致)。
+/// **不会开窗口**(与文件头的「刻意不测 Run 分支」一致).
 #[test]
 fn log_flag_creates_the_file_and_does_not_require_it_to_exist() {
     let dir = tempdir().unwrap();
@@ -288,8 +288,8 @@ fn log_flag_creates_the_file_and_does_not_require_it_to_exist() {
     );
 }
 
-/// 日志位置不可写时必须静默降级,不能让启动凭空多出一条失败路径。
-/// `/dev/null` 不是目录,`create_dir_all` 必然失败。
+/// 日志位置不可写时必须静默降级,不能让启动凭空多出一条失败路径.
+/// `/dev/null` 不是目录,`create_dir_all` 必然失败.
 #[test]
 fn unwritable_log_target_degrades_quietly() {
     let out = configen()
@@ -301,14 +301,14 @@ fn unwritable_log_target_degrades_quietly() {
         ])
         .output()
         .unwrap();
-    // 仍然是 schema 引起的 exit(2);日志打不开不改变任何东西。
+    // 仍然是 schema 引起的 exit(2);日志打不开不改变任何东西.
     assert_eq!(out.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("schema"), "{stderr}");
     assert!(!stderr.contains("panic"), "降级不能变成 panic:{stderr}");
 }
 
-/// `--log` 只属于 edit / form;validate 不接受它,被拒时也不该留下日志文件。
+/// `--log` 只属于 edit / form;validate 不接受它,被拒时也不该留下日志文件.
 #[test]
 fn log_is_not_accepted_by_validate() {
     let dir = tempdir().unwrap();
@@ -878,7 +878,7 @@ fn doctor_reports_relative_output_next_to_schema() {
     assert!(stdout.contains("已存在"), "{stdout}");
 }
 
-/// `history --restore` 也必须恢复 schema 目录下的相对 output。
+/// `history --restore` 也必须恢复 schema 目录下的相对 output.
 #[test]
 fn history_restores_relative_output_next_to_schema() {
     let dir = tempdir().unwrap();
@@ -1080,7 +1080,7 @@ fn output_guard_rejects_default_manifest_candidate() {
 }
 
 /// `newdir/../schema.json` 的 `newdir` 尚不存在:canonicalize 不会归一化,
-/// 但写盘会先建目录再 rename,最终仍落到 schema.json。守卫必须词法归一化.
+/// 但写盘会先建目录再 rename,最终仍落到 schema.json.守卫必须词法归一化.
 /// 显式 schema 时默认 manifest 不会被本次启动读取,但同名 output 仍会被
 /// 下一次启动当成 manifest;守卫必须保持保守.
 #[test]

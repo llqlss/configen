@@ -80,11 +80,11 @@ intra-doc 断链和 doc 注释里未转义的 `<tag>`.不并入 `make ci` ——
 
 ### 让 agent 驱动运行中的 app(`make dev-inspect`)
 
-`make dev-inspect` 用 egui 0.36 自带的 inspection 协议打开 app:app 在 `127.0.0.1:5719`
+`make dev-inspect` 用 egui 0.37 自带的 inspection 协议打开 app:app 在 `127.0.0.1:5719`
 监听,配对的外部 MCP server(`egui-mcp`,仓库根的 `.mcp.json` 已登记)就能读 AccessKit 树、
-对着控件点击/输入/滚动、要一张 **app 自己 framebuffer 出的 PNG**。比"截图 + 像素坐标"那条
+对着控件点击/输入/滚动、要一张 **app 自己 framebuffer 出的 PNG**.比"截图 + 像素坐标"那条
 老路省掉三样东西:不依赖屏幕录制权限、AccessKit 边界与截图都按**逻辑点**给(不必再把窗口
-坐标换算一遍)、窗口不在前台也照读照点。
+坐标换算一遍)、窗口不在前台也照读照点.
 
 ```bash
 cargo install egui_mcp --locked   # 一次性,装出 egui-mcp
@@ -100,9 +100,9 @@ make dev-inspect ARGS="form examples/schema.example.json"   # ARGS 原样透传�
   绑到通配地址等于把输入注入开给整个网络.
 
 已知边界(**窗口必须真的在画**):窗口不在前台、只要还可见,读树 / 注入输入 / `screenshot` 实测
-全部照常,而且截图是活帧(后台点一下控件,前后两张 PNG 的 md5 不同)。反过来,app 一旦停止出帧
+全部照常,而且截图是活帧(后台点一下控件,前后两张 PNG 的 md5 不同).反过来,app 一旦停止出帧
 整条通道就死掉 —— 实测确认的是**隐藏(Cmd+H)**这一档:5 个调用全失败,连 `attach` 都失败并报
-`request timed out — the app is not painting`(app 侧 20s 超时,`plugin.rs` 的 `REQUEST_TIMEOUT`)。
+`request timed out — the app is not painting`(app 侧 20s 超时,`plugin.rs` 的 `REQUEST_TIMEOUT`).
 
 2026-11-04 又实测到一个更细的分界:**窗口可见但被遮挡 / 不在前台时,读树和点击是可用的,
 `screenshot` 会超时**.那次点 File → 检查配置文件…,菜单项与弹窗内容(`「prot」不在 schema 里`)
@@ -110,21 +110,21 @@ make dev-inspect ARGS="form examples/schema.example.json"   # ARGS 原样透传�
 `the app is not painting`.原因不是"被遮挡就不能用",而是 **egui 按需重绘**:空闲窗口不产生新帧,
 而 `screenshot` 要的是新帧;读树 / 点击读的是最近一帧的合成结果,所以还能用.
 **别为了截图去把窗口调到前台** —— 验收菜单 / 弹窗内容读 AccessKit 树就够了.
-所以"把窗口藏起来悄悄验收"这件事仍然归离屏渲染(`tests/offscreen_render_test.rs`)那条路。
+所以"把窗口藏起来悄悄验收"这件事仍然归离屏渲染(`tests/offscreen_render_test.rs`)那条路.
 
 ### 命令「莫名变慢」时先跑 `make doctor`
 
-`make dev` 慢下来时,**先排除环境因素再怀疑代码**。2026-09-21 那次 `make dev` 涨到
+`make dev` 慢下来时,**先排除环境因素再怀疑代码**.2026-09-21 那次 `make dev` 涨到
 11 分钟,真凶不是代码也不是测试写法,而是 `target/debug/deps/` 里累积的 46 万个
 `.rcgu.o`(增量编译漏出来的):macOS 的 `CFBundleGetMainBundle` 会在每次 notify
-`unwatch` 时 `readdir` 扫一遍整个目录,47 万条目下一条本该 0.01s 的测试要跑 5.9s。
+`unwatch` 时 `readdir` 扫一遍整个目录,47 万条目下一条本该 0.01s 的测试要跑 5.9s.
 
 `make doctor` 几秒内报出每个 `target/*/deps` 的条目数、增量编译是否被打开、磁盘余量;
-超阈值时直接给出清理命令。阈值可用 `make doctor DEPS_WARN_THRESHOLD=20000` 覆盖。
+超阈值时直接给出清理命令.阈值可用 `make doctor DEPS_WARN_THRESHOLD=20000` 覆盖.
 
 ### CLI 子命令的耗时基线
 
-「`configen` 怎么这么慢」十个里有九个是拿了 **debug** 构建在跑。2000 个字段的 schema
+「`configen` 怎么这么慢」十个里有九个是拿了 **debug** 构建在跑.2000 个字段的 schema
 (2026-11-04 实测,本机):
 
 | 命令 | debug | release |
@@ -135,18 +135,18 @@ make dev-inspect ARGS="form examples/schema.example.json"   # ARGS 原样透传�
 两处值得记住:
 
 - `keys` / `dump` / `check` 比 `validate` 多出来的那截是**第二次解析**(`load_schema`
-  先 lint 再 `parse_schema_with_warnings`)。这两次解析**不是**重复劳动:lint 走的是
-  严格 serde,parse 那一侧还会做归一化,合并会改变结论 —— 所以别为了这点时间把它们并成一个。
-- 同一份 schema 在 release 下只要几十毫秒,凡是将近一秒的「卡顿」先确认跑的是哪个构建。
+  先 lint 再 `parse_schema_with_warnings`).这两次解析**不是**重复劳动:lint 走的是
+  严格 serde,parse 那一侧还会做归一化,合并会改变结论 —— 所以别为了这点时间把它们并成一个.
+- 同一份 schema 在 release 下只要几十毫秒,凡是将近一秒的「卡顿」先确认跑的是哪个构建.
 
 ## 多任务并行:什么时候开 worktree
 
 两个会话同时改这个仓库会互相踩:`git checkout` 动到对方的文件、`git status` 里冒出不属于
-自己的改动、编译产物互相覆盖。`git worktree` 给每个会话一份独立 checkout,而 Claude Code
+自己的改动、编译产物互相覆盖.`git worktree` 给每个会话一份独立 checkout,而 Claude Code
 进入 worktree 后**强制**拦住一切指向主 checkout 的编辑、Bash 工作目录与 git 重定向 ——
-共享工作区下"不要 `reset --hard`"这条本该靠自觉的规矩,在那里变成机器强制。
+共享工作区下"不要 `reset --hard`"这条本该靠自觉的规矩,在那里变成机器强制.
 
-**但它是隔离工具,不是提速工具。** 实测(2026-10-14,10 核机器):
+**但它是隔离工具,不是提速工具.** 实测(2026-10-14,10 核机器):
 
 | 场景 | 耗时 |
 |---|---|
@@ -156,14 +156,14 @@ make dev-inspect ARGS="form examples/schema.example.json"   # ARGS 原样透传�
 | 主工作区,release-dev 档,改一个文件到能跑测试 | 4:42 |
 
 入场费就是一次完整编译,之后每次迭代的成本与主工作区**完全一样**;磁盘每个约 2G(靠
-sccache 全局共享才压到这个数)。所以别指望它提速,唯一该问的是:
+sccache 全局共享才压到这个数).所以别指望它提速,唯一该问的是:
 
 **这两个任务是否必须同时改这个仓库?**
 
-- 开:一个会话在长任务上,同时要插紧急修复;多个独立特性同时推进。
-- 不开:单轮小改、调研读代码、写文档、两个任务能排队串行做完。
+- 开:一个会话在长任务上,同时要插紧急修复;多个独立特性同时推进.
+- 不开:单轮小改、调研读代码、写文档、两个任务能排队串行做完.
 
-同时最多 2 个构建 —— 单次编译吃 6~8 核,10 核机器上第 3 个只会互相等。
+同时最多 2 个构建 —— 单次编译吃 6~8 核,10 核机器上第 3 个只会互相等.
 
 ### 用法
 
@@ -171,24 +171,24 @@ sccache 全局共享才压到这个数)。所以别指望它提速,唯一该问�
 # 新会话直接进:建在 .claude/worktrees/<name>/,新分支 worktree-<name>
 claude --worktree fix-xxx
 
-# 手工:需要基于某个特定分支时用它。Claude Code 的自动清理不会碰手工建的 worktree
+# 手工:需要基于某个特定分支时用它.Claude Code 的自动清理不会碰手工建的 worktree
 git worktree add -b fix/xxx .claude/worktrees/xxx main
 ```
 
-会话中途进:让 Claude "work in a worktree"(走 `EnterWorktree`)。子 agent 隔离:在
+会话中途进:让 Claude "work in a worktree"(走 `EnterWorktree`).子 agent 隔离:在
 `.claude/agents/<name>.md` 的 frontmatter 写 `isolation: worktree`,每个子 agent 自动拿一个
-临时 worktree,干完自动清。
+临时 worktree,干完自动清.
 
-`.claude/worktrees/` 已在 `.git/info/exclude`,不会污染 `git status`。
+`.claude/worktrees/` 已在 `.git/info/exclude`,不会污染 `git status`.
 
 ### worktree 不保护用户数据
 
 `Makefile` 里 `CONFIGEN_MANIFEST` 默认指向 `~/Library/SampleApp/.../manifest.toml`,这个
-**真实路径会被烘进 `.app/Contents/Info.plist` —— worktree 隔离不了它。** 多个会话同时
-`make app-*` 并启动,会同时读写同一份真实 manifest 与 output。
+**真实路径会被烘进 `.app/Contents/Info.plist` —— worktree 隔离不了它.** 多个会话同时
+`make app-*` 并启动,会同时读写同一份真实 manifest 与 output.
 
 GUI 验收仍然走既有的无头手法(见下面「无头验弹窗」,或离屏渲染出图),**不要因为"在
-worktree 里"就以为安全了**。
+worktree 里"就以为安全了**.
 
 ## 离线打包(Makefile)
 
@@ -237,7 +237,7 @@ Cargo.toml [package].version   ──► cargo 内嵌 --version 输出 + rustc �
 
 ### 打包产物验收清单
 
-`make app-universal` 之后**看退出码再验产物**。2026-11-04 实测过一次:`recipe` 收尾的
+`make app-universal` 之后**看退出码再验产物**.2026-11-04 实测过一次:`recipe` 收尾的
 `@echo "✓ $(UNIVERSAL_DMG)` 少一个右引号,`/bin/sh` 报 `unexpected EOF`,**产物全都建出来了**
 但 make 以 `Error 2` 结束 —— 脚本里 `make app-universal || exit` 会把一次成功的打包判成失败.
 
@@ -278,37 +278,37 @@ hdiutil detach /Volumes/Configen
 0.10.0 那一轮连加了 5 次,流程固定成下面 10 步.顺序无所谓,但**漏掉任何一步
 `make ci` 都会红** —— 这正是把它写下来的理由:不靠记忆.
 
-1. **枚举**:`src/schema/mod.rs` 的 `ConfigType` 加变体(serde 自动 snake_case)。
+1. **枚举**:`src/schema/mod.rs` 的 `ConfigType` 加变体(serde 自动 snake_case).
 2. **类型校验**:`src/schema/validate.rs`
-   - `validate_item` 的 `match` 加分支。有专属规则就写 `validate_xxx`(如
-     `validate_multi_enum`),否则并入通用分支。
-   - `matches_type` 加 `(ConfigType::X, <期望的 JSON 形状>)`。这条决定「从 output
-     文件读回存量值时,类型不匹配就回退 `default`」,漏了会让脏数据进 state。
+   - `validate_item` 的 `match` 加分支.有专属规则就写 `validate_xxx`(如
+     `validate_multi_enum`),否则并入通用分支.
+   - `matches_type` 加 `(ConfigType::X, <期望的 JSON 形状>)`.这条决定「从 output
+     文件读回存量值时,类型不匹配就回退 `default`」,漏了会让脏数据进 state.
 3. **专属字段**(若有):`ConfigItem` 加 `Option<...>` + `#[serde(default)]`;
    `config_item/core.rs` 的 `new()` 初始化 + `with_xxx()`;
-   `config_item/enums.rs` 加 `xxx_enabled()` / `xxx_kind()` 访问器。
-4. **渲染**:`src/ui.rs` 的 `render_item_body` 加 `match` 分支 + `render_xxx`。
+   `config_item/enums.rs` 加 `xxx_enabled()` / `xxx_kind()` 访问器.
+4. **渲染**:`src/ui.rs` 的 `render_item_body` 加 `match` 分支 + `render_xxx`.
    ⚠️ **body 的 ui 是 left_to_right 布局** —— 一个控件必须是**单个子 ui**
-   (`ui.horizontal` / `ui.vertical` / 单个 widget)。连排多个兄弟控件会顺着同一行
-   流出屏幕,egui 只按 `clip_rect` 裁掉,不 panic 也不警告。见 `render_string_list`
-   的注释与 `tests/ui_test.rs` 的 `assert_painted_inside_screen`。
+   (`ui.horizontal` / `ui.vertical` / 单个 widget).连排多个兄弟控件会顺着同一行
+   流出屏幕,egui 只按 `clip_rect` 裁掉,不 panic 也不警告.见 `render_string_list`
+   的注释与 `tests/ui_test.rs` 的 `assert_painted_inside_screen`.
 5. **`validate`**:若该字段「只对某些类型生效」,往 `src/cli.rs` 的
-   `TYPE_GATED_FIELDS` 加一行。凡是 serde 收得下、渲染路径却读不到的字段都要加 ——
-   这类「写了等于没写」正是 `validate` 存在的理由。
-6. **`type_name`**:`src/cli.rs` 的 `type_name` 加分支(漏了编译不过,会提醒)。
+   `TYPE_GATED_FIELDS` 加一行.凡是 serde 收得下、渲染路径却读不到的字段都要加 ——
+   这类「写了等于没写」正是 `validate` 存在的理由.
+6. **`type_name`**:`src/cli.rs` 的 `type_name` 加分支(漏了编译不过,会提醒).
 7. **三份示例必须同步**:`default_schema()`(`src/schema/mod.rs`)、
-   `examples/schema.example.json`、`examples/schema.example.toml`。
+   `examples/schema.example.json`、`examples/schema.example.toml`.
    由 `default_schema_configs_match_example` 强制逐项一致;
-   `tests/schema_test.rs` 里 `default_schema_is_valid` 的项数也要跟着改。
+   `tests/schema_test.rs` 里 `default_schema_is_valid` 的项数也要跟着改.
 8. **测试**:schema 层(合法 + 各类非法 default)、纯函数(free function 抽出来测)、
-   UI 层至少一条 `assert_painted_inside_screen`。能注入指针 / 键盘事件走真实交互更好,
-   见 `clicking_a_multi_enum_chip_adds_it` 与 `typing_into_a_key_field_*`。
+   UI 层至少一条 `assert_painted_inside_screen`.能注入指针 / 键盘事件走真实交互更好,
+   见 `clicking_a_multi_enum_chip_adds_it` 与 `typing_into_a_key_field_*`.
 9. **文档**:[`docs/schema.md`](./schema.md) 的字段类型表 + 专门小节;[`docs/style-guide.md`](./style-guide.md) §38 速查表,以及 §18「完整字段参考表」—— 后者一个字段占一行,由守卫盯着.
    **细节只写一处,别处指向它** —— 同一份内容写两处就是漂移的开始.
-10. **CHANGELOG**:`[Unreleased]` 的 `Added` 加一条。
+10. **CHANGELOG**:`[Unreleased]` 的 `Added` 加一条.
 
 > 实际漏得最多的是第 7 步(三份示例不同步,`default_schema_configs_match_example`
-> 会当场抓住)和第 5 步(新增字段忘了进门控表,只有人肉 review 能抓)。
+> 会当场抓住)和第 5 步(新增字段忘了进门控表,只有人肉 review 能抓).
 
 ## 修改保存逻辑
 
@@ -334,10 +334,10 @@ TriggerSource → SchemaSession::trigger_action → ActionSpec::plan() → io::s
 
 DSL 的三种来源(`[actions.<name>]` 新写法、`[post_save]`、`[[configs.actions]]` 旧写法)
 在 parse 阶段全部归一进 `ConfigSchema.actions`(`ActionBook`),运行时**只查这本注册表** ——
-`ItemAction` 退化成纯粹的按钮渲染描述。加触发时机 = 加一个 `TriggerSource` 变体 +
-在 `trigger_action` 里派发,**不要**再写第二条调度路径。
+`ItemAction` 退化成纯粹的按钮渲染描述.加触发时机 = 加一个 `TriggerSource` 变体 +
+在 `trigger_action` 里派发,**不要**再写第二条调度路径.
 
-规范文档在 [Action 参考](./actions.md);本节只讲改动约束。
+规范文档在 [Action 参考](./actions.md);本节只讲改动约束.
 
 执行层包含进程管理/线程通信/错误展示和日志写入.修改时保持以下约束:
 
@@ -355,7 +355,7 @@ DSL 的三种来源(`[actions.<name>]` 新写法、`[post_save]`、`[[configs.ac
 就是执行器最终看到的命令,不必真跑子进程(`tests/io_test.rs::plan_of_cfg` 是入口).
 shell 解析行为、并发、重试等需要真实进程的语义放在 `tests/io_action_test.rs`.
 触发时机与新旧写法等价性放在 `tests/action_trigger_test.rs`;DSL 解析 / 归一化放在
-`tests/schema_action_test.rs`。
+`tests/schema_action_test.rs`.
 
 ### 串行 worker 模式(`serial: true`)
 
@@ -388,90 +388,90 @@ shell 解析行为、并发、重试等需要真实进程的语义放在 `tests/
 `info!`(`src/log.rs`)默认只写 stderr,**落盘是 opt-in 的**:
 
 1. **开关**:`manifest.log.system` > 关闭;`--log <路径>` 覆盖路径并强制开启
-   (其余参数照常从 manifest 合并)。`CONFIGEN_LOG` 环境变量已在 `{{VERSION}}` 移除,
-   设置它不再有任何效果。默认不设时不建目录、不开文件、不碰磁盘。
-2. **为什么配置只在 manifest、不在 schema**:sink 开得越早能落的日志越多。manifest 模式
+   (其余参数照常从 manifest 合并).`CONFIGEN_LOG` 环境变量已在 `v0.31.0` 移除,
+   设置它不再有任何效果.默认不设时不建目录、不开文件、不碰磁盘.
+2. **为什么配置只在 manifest、不在 schema**:sink 开得越早能落的日志越多.manifest 模式
    下顺序是「读 manifest → **开 sink** → 加载 schema」,所以 schema 解析告警
    (全部 `info!` 里最大的一类)能落盘;配置放 schema 里就必须等首个 session 读完才知道
-   开不开,那一整类诊断全丢。代价是 manifest 自身的加载期日志落不了盘 —— 逻辑必然,
-   `--log` 可以兜住。
+   开不开,那一整类诊断全丢.代价是 manifest 自身的加载期日志落不了盘 —— 逻辑必然,
+   `--log` 可以兜住.
 3. **落点**:默认 `~/.configen/logs/configen.log`,与 post_save 日志
    (`~/.configen/logs/post_save/`)同级同源 —— 项目在 `dirs` / `font-kit` /
-   `notify` 上已选跨平台一致路线,不走 `~/Library/Logs/`。
-4. **格式**:`YYYY-MM-DD HH:MM:SS.mmm+ZZ:ZZ [<线程名>] <正文>`,一行一条。
+   `notify` 上已选跨平台一致路线,不走 `~/Library/Logs/`.
+4. **格式**:`YYYY-MM-DD HH:MM:SS.mmm+ZZ:ZZ [<线程名>] <正文>`,一行一条.
    带时区偏移是有意的:取不到本地时区时会回退 UTC,那时偏移是 `+00:00` —— 一眼看得出来,
-   不会与本地时间的行混在一个文件里无从分辨。线程名让交错的多线程输出能认领
+   不会与本地时间的行混在一个文件里无从分辨.线程名让交错的多线程输出能认领
    (后台线程名见 `current_log_tag` 的注释;主线程在 rustc 1.96 上叫 `main`,
-   日志里统一显示 `configen`,与 stderr 那一路的前缀对齐)。
+   日志里统一显示 `configen`,与 stderr 那一路的前缀对齐).
    **同步写、无缓冲**:release profile 是 `panic = "abort"`,缓冲里没 flush 的日志会在
-   崩溃时全丢 —— 而崩溃前那几行恰恰最值钱。stderr 那一路仍是 `[configen] <正文>`,
-   **不加**时间和线程名(1400+ 条 headless 断言依赖这个格式)。
+   崩溃时全丢 —— 而崩溃前那几行恰恰最值钱.stderr 那一路仍是 `[configen] <正文>`,
+   **不加**时间和线程名(1400+ 条 headless 断言依赖这个格式).
 5. **归档**:系统日志超过 `max_size_kb`(默认 1 MiB)轮转成 `.1`,保留 `keep_archives`
-   份(默认 3)。检查点由 `rotate_on_write`(默认 true)决定:false 时只在启动查一次
+   份(默认 3).检查点由 `rotate_on_write`(默认 true)决定:false 时只在启动查一次
    (旧行为),true 时每次写之前也查 —— 兜住"某个 bug 在长跑期间刷屏",那正是启动检查
-   覆盖不到的窗口。post_save 日志是另一套:写完后按 mtime 清理目录,保留
-   `keep_archives` 份(默认 200),单份正文超过 `max_size_kb` 时按 UTF-8 字符边界截断。
+   覆盖不到的窗口.post_save 日志是另一套:写完后按 mtime 清理目录,保留
+   `keep_archives` 份(默认 200),单份正文超过 `max_size_kb` 时按 UTF-8 字符边界截断.
    文件名 `<日期>_<时分秒>_<命令 basename+参数>_<ok|fail>.log`,同秒撞名追加 `-N`;
-   失败与成功共用目录与上限,成功那一路由 `log_on_success`(默认 false)控制。
-6. **与 `CONFIGEN_QUIET` 正交**:后者只压 stderr,不影响文件。`CONFIGEN_QUIET=1`
+   失败与成功共用目录与上限,成功那一路由 `log_on_success`(默认 false)控制.
+6. **与 `CONFIGEN_QUIET` 正交**:后者只压 stderr,不影响文件.`CONFIGEN_QUIET=1`
    + 开日志 = 终端安静、文件有内容;`report_active_sink` 那行「日志写入 `<路径>`
    (来源: --log / manifest.log.system)」就是给这种情况自报家门的 —— 来源必须带上,
-   因为用户可能两处都配了路径,只有这行能告诉他谁赢了。
+   因为用户可能两处都配了路径,只有这行能告诉他谁赢了.
 7. **绝不成为故障源**:目录建不了 / 文件开不了 / 写失败 / 锁拿不到全部静默降级,
-   锁一律 `try_lock`(日志锁是所有线程都会碰的那把,阻塞在这里就是给死锁留门)。
+   锁一律 `try_lock`(日志锁是所有线程都会碰的那把,阻塞在这里就是给死锁留门).
 
 **并行日志的顺序靠线程名读,不靠时间戳** —— 毫秒只到 3 位,同一毫秒里多线程的先后
-是真实的执行顺序里排不出来的。
+是真实的执行顺序里排不出来的.
 
 ### 改这块时的两个坑
 
 - **`LOG_SINK` 那把锁必须惰性创建**(`lock_sink()` 用 `get_or_init`),不能只在 `init`
-  里 `set`。不经过 `main.rs` 的入口(测试直接调 `ConfigApp::new_with`、将来别的宿主)
+  里 `set`.不经过 `main.rs` 的入口(测试直接调 `ConfigApp::new_with`、将来别的宿主)
   从没跑过 `init`,那时 `get()` 是 `None`,`configure` 会静默什么都不做 —— sink 一个
-  字节都不写,而所有调用点看起来都正常。这个坑实际发生过。
+  字节都不写,而所有调用点看起来都正常.这个坑实际发生过.
 - **`OpenLog.written` 的计数必须用 `write_line_to` 的返回值累加**,不要自己按输入长度
-  算:时间戳取不到时那一行短一截,算多了会提前轮换、算少了会涨过上限不轮换。
+  算:时间戳取不到时那一行短一截,算多了会提前轮换、算少了会涨过上限不轮换.
 
-`--log` 只属于 `edit` / `form`;`validate` 在 clap 参数层就不接受它。`resolve_system` / `resolve_post_save` 是纯函数内核(外部输入全是参数),
+`--log` 只属于 `edit` / `form`;`validate` 在 clap 参数层就不接受它.`resolve_system` / `resolve_post_save` 是纯函数内核(外部输入全是参数),
 单测直接注入参数即可,不碰进程环境 —— 改动**进程级 sink** 的端到端验证独占
 `tests/log_config_e2e_test.rs` / `tests/log_config_cli_test.rs`(两个文件,因为
-`LOG_SINK` 只能开一次,两条测试放一起会抢那个单例)。
+`LOG_SINK` 只能开一次,两条测试放一起会抢那个单例).
 
 ## UI 状态落盘(`eframe/persistence`)
 
 `Cargo.toml` 给 eframe 开了 `persistence`,于是 `egui::Memory` 整份跨启动保留:
 侧边栏宽度、分组折叠、各 `ScrollArea` 的滚动位置、内部窗口(预览 / 错误历史 / 帮助)
-的尺寸与位置。落点是 `eframe::storage_dir` 下的 `app.ron` —— macOS
-`~/Library/Application Support/Configen/`,Linux `$XDG_DATA_HOME/configen/`。这是本
+的尺寸与位置.落点是 `eframe::storage_dir` 下的 `app.ron` —— macOS
+`~/Library/Application Support/Configen/`,Linux `$XDG_DATA_HOME/configen/`.这是本
 应用**第二个**用户目录副作用,只放 UI 状态;配置 / output / 日志仍在原处
-(`~/.configen/logs/`、manifest 声明的路径)。
+(`~/.configen/logs/`、manifest 声明的路径).
 
 **它是 opt-in 的**:`ConfigApp::persist_egui_memory` 只认 `[ui] remember_ui_state`
-(`manifest.ui > schema.ui`,缺省 false)。理由是这个开关一开,应用就开始往用户目录
-写文件 —— 那该由工作区作者明说,而不是由框架的默认值替所有人决定。多 session 模式下
-它取**当前活动 session** 的 schema,要全工作区统一就写在 `manifest.ui` 里。
+(`manifest.ui > schema.ui`,缺省 false).理由是这个开关一开,应用就开始往用户目录
+写文件 —— 那该由工作区作者明说,而不是由框架的默认值替所有人决定.多 session 模式下
+它取**当前活动 session** 的 schema,要全工作区统一就写在 `manifest.ui` 里.
 
 两条语义边界都是 eframe 的形状,不是我们能调的:
 
-- **它只管写,读回不受控**。`load_egui_memory` 在 `winit_integration` 构造 `Context`
-  时就跑了,那时 app 还不存在,eframe 无从问 `persist_egui_memory`。所以关掉开关后,
-  已存在的那份 `app.ron` 仍会被读回,只是不再被覆写;要"从零开始"就得删文件。
-- **存储按 app_id 共享,不按 manifest**。`run_native("Configen", …)` 的名字是固定的,
-  同一台机器上的多个工作区共用同一份界面状态。
+- **它只管写,读回不受控**.`load_egui_memory` 在 `winit_integration` 构造 `Context`
+  时就跑了,那时 app 还不存在,eframe 无从问 `persist_egui_memory`.所以关掉开关后,
+  已存在的那份 `app.ron` 仍会被读回,只是不再被覆写;要"从零开始"就得删文件.
+- **存储按 app_id 共享,不按 manifest**.`run_native("Configen", …)` 的名字是固定的,
+  同一台机器上的多个工作区共用同一份界面状态.
 
-**`persist_window: false` 是必须的配对项**(`src/main.rs`)。`persist_window` 默认
+**`persist_window: false` 是必须的配对项**(`src/main.rs`).`persist_window` 默认
 true:只要 `app.ron` 里有上次会话的窗口几何,eframe 就会拿它去
 `initialize_viewport_builder`,**压过** `NativeOptions.viewport` 里的
-`with_inner_size` / `with_position`。而本项目的窗口尺寸/位置是 schema 驱动的
+`with_inner_size` / `with_position`.而本项目的窗口尺寸/位置是 schema 驱动的
 (`window.width/height/x/y`,ADR 0004)—— 不关这个开关,第二次启动起 schema 里那几行
-就再也不生效。
+就再也不生效.
 
 注意 0.36.2 里这个开关**只 gate 写**(`epi_integration::save` 那一处),**读是无条件
 的**:`create_window` 里的 `load_window_settings` 不看 `persist_window`,`app.ron` 里
-只要有 `window` 键,窗口就会在 app 构造之前被它摆好,谁也没机会拒绝。所以现在没人写
+只要有 `window` 键,窗口就会在 app 构造之前被它摆好,谁也没机会拒绝.所以现在没人写
 那个键(eframe 写不了、我们自己写的是另一个键),但别指望"按条件打开
 `persist_window`"能解决问题 —— 那种方案能让某个 schema 决定要不要写,却管不住下一个
-工作区读回它。
+工作区读回它.
 
 ### 原生窗口的尺寸与位置
 
@@ -497,12 +497,12 @@ true:只要 `app.ron` 里有上次会话的窗口几何,eframe 就会拿它去
 
 两个容易走偏的点:
 
-- **只有 `insert_persisted` 的数据会落盘**。`insert_temp` 那份带不上 `serialize_fn`
+- **只有 `insert_persisted` 的数据会落盘**.`insert_temp` 那份带不上 `serialize_fn`
   (egui `IdTypeMap`),`Memory` 序列化时整批跳过 —— 所以 key_value 的编辑缓冲、日期
-  选择器的展开态这类临时数据不会跟着上次会话回来。
+  选择器的展开态这类临时数据不会跟着上次会话回来.
 - 开 `egui/persistence` 会同时给 egui_extras 的 `insert_persisted` 调用加上可序列化
   要求,而它只在 `serde` feature 里 derive(`Cargo.toml` 里那两个 feature 是配套的,
-  少了哪个都编不过)。
+  少了哪个都编不过).
 
 ## 修改 Item Actions
 

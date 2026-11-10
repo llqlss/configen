@@ -1,12 +1,12 @@
-//! 启动接线测试:真实启动路径跑完之后,该被 watch 的文件必须真的在 watcher 表里。
+//! 启动接线测试:真实启动路径跑完之后,该被 watch 的文件必须真的在 watcher 表里.
 //!
 //! 背景:仓库里所有关心 watcher 的测试都**自己手动**调 `register_session_watchers`
 //! (`tests/output_reverse_watch_regression_test.rs` / `tests/output_reload_test.rs`),
 //! 于是"真实启动路径有没有接上这根线"没有任何断言守着 —— 启动时那条 session
-//! 从来没接上过,只能靠 5s mtime 兜底轮询,而它恰恰是用户一直在用的那条。
+//! 从来没接上过,只能靠 5s mtime 兜底轮询,而它恰恰是用户一直在用的那条.
 //!
-//! 这里只管接线,不管事件语义(`tests/watcher_test.rs` 那侧的事)。
-//! 不读环境 / 不改 cwd:两条启动路径都走显式 `--schema` / `--manifest`。
+//! 这里只管接线,不管事件语义(`tests/watcher_test.rs` 那侧的事).
+//! 不读环境 / 不改 cwd:两条启动路径都走显式 `--schema` / `--manifest`.
 
 use configen::app::ConfigApp;
 use configen::cli::StartupOptions;
@@ -14,8 +14,8 @@ use configen::io::save_manifest;
 use configen::schema::{MANIFEST_VERSION, Manifest, ManifestEntry};
 use tempfile::tempdir;
 
-/// schema 文本。`reload_policy = on_change` 让 output 也进 watch 表。
-/// `save_mode = manual` 让启动期不往磁盘写任何东西。
+/// schema 文本.`reload_policy = on_change` 让 output 也进 watch 表.
+/// `save_mode = manual` 让启动期不往磁盘写任何东西.
 fn schema_text(output: &std::path::Path) -> String {
     format!(
         r#"{{"configs":[{{"key":"k","label":"K","type":"boolean","default":false}}],

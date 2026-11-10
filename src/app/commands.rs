@@ -496,7 +496,7 @@ impl ConfigApp {
             .get(&id)
             .is_some_and(|s| s.startup_read_error.is_some());
         if !has_retryable_error {
-            // 错误已被其它路径解决(例如外部 reload);不要再报“已重新读取”.
+            // 错误已被其它路径解决(例如外部 reload);不要再报「已重新读取」.
             return;
         }
         let result = match self.sessions.get_mut(&id) {

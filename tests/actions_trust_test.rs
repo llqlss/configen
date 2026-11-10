@@ -1,8 +1,8 @@
 //! P0-1:隐式来源的 schema 默认不执行 load/save action.
 //!
 //! 这里直接测 session 层策略:显式传入 `actions_trusted=false` 时,
-//! `from_manifest_entry` 构造期的 load action 必须被拒绝;显式 true 才执行。
-//! 启动层(`ConfigApp`)如何决定 true/false 由 `StartupOptions` 的显式路径判定。
+//! `from_manifest_entry` 构造期的 load action 必须被拒绝;显式 true 才执行.
+//! 启动层(`ConfigApp`)如何决定 true/false 由 `StartupOptions` 的显式路径判定.
 
 use std::fs;
 use std::path::Path;
@@ -69,9 +69,9 @@ fn trusted_load_action_runs() {
     let marker = dir.path().join("pwned");
     let mut session = session_for(&schema_with_load_action(&marker), dir.path(), true, false);
 
-    // 构造器已经触发过一次 load;等它落地即可。
+    // 构造器已经触发过一次 load;等它落地即可.
     assert!(wait_for_file(&marker), "显式信任时 load action 应执行");
-    // 再手动触发一次,确保返回值语义是"提交了几条"。
+    // 再手动触发一次,确保返回值语义是"提交了几条".
     let _ = session.fire_load_actions();
     assert!(session.post_save_in_flight > 0 || marker.exists());
 }

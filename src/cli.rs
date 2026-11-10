@@ -578,7 +578,7 @@ fn validate_startup_paths(opts: &StartupOptions) -> Result<(), String> {
     }
     // `--output` 与显式 `--manifest` 在 clap 层互斥,但默认/环境 manifest 仍可能
     // 被 --output 覆盖;`--output` 会强制 legacy,manifest 内容不会被读取,正好
-    // 让“写成功”的错觉持续到第一次自动保存.
+    // 让「写成功」的错觉持续到第一次自动保存.
     if let Some(output) = opts.output.as_deref() {
         // 即使显式 --schema / --manifest 让本次不读默认 manifest,同名 output
         // 仍可能被下一次启动当成 manifest;这里保持保守拒绝.
@@ -627,8 +627,8 @@ fn validate_startup_paths(opts: &StartupOptions) -> Result<(), String> {
                 }
             }
         }
-        // schema 里的 output.path 也可能就是 --log 目标。--log 在 schema 加载前
-        // 就 open + 写 header,等启动后再发现就晚了。这里只做 best-effort 预读:
+        // schema 里的 output.path 也可能就是 --log 目标.--log 在 schema 加载前
+        // 就 open + 写 header,等启动后再发现就晚了.这里只做 best-effort 预读:
         // 文件读不了/解析失败就跳过,真正的加载仍由 boot 负责报错.
         let mut schema_paths: Vec<PathBuf> = Vec::new();
         if let Some(schema) = opts.schema.as_ref() {
@@ -1366,13 +1366,13 @@ fn deprecated_ui_key_warnings(
     }
 }
 
-/// action 的命令串里只有两类能机判的非法形态:**空串**与**含 NUL**。
+/// action 的命令串里只有两类能机判的非法形态:**空串**与**含 NUL**.
 ///
 /// 空串在启动侧会被静默丢(`filter_commands`,三条来源同一行为),数量化的
 /// `lint.actions.dropped` 只报总数、说到哪一条;含 NUL 的要等到 `spawn` 才
-/// `InvalidInput`,而报错文本是「启动 …失败」,与真正原因毫无关系。
-/// 两者都报 error:没有一个合法空命令的用例,NUL 在任何 shell 下都不可执行。
-/// 「超长」交由 shell 自己决定——限值没有语义锚点,只会在某天误杀合法长命令。
+/// `InvalidInput`,而报错文本是「启动 …失败」,与真正原因毫无关系.
+/// 两者都报 error:没有一个合法空命令的用例,NUL 在任何 shell 下都不可执行.
+/// 「超长」交由 shell 自己决定——限值没有语义锚点,只会在某天误杀合法长命令.
 ///
 /// 覆盖三条命令来源:DSL `schema.actions`、item 的 `[[actions]]`、顶层 `[post_save]`.
 fn action_command_errors(lang: Lang, schema: &crate::schema::ConfigSchema) -> Vec<String> {
@@ -1497,7 +1497,7 @@ pub fn lint_manifest(raw: &str, path: &Path, lang: Lang) -> LintReport {
     };
 
     // 与 `lint_schema` 同款闸门:解析成功 ≠ 看懂了.`Manifest` 的字段全有默认值,
-    // 空文件 / 别人的 TOML 一样能"解析成功"。
+    // 空文件 / 别人的 TOML 一样能"解析成功".
     let keys = crate::schema::top_level_keys(raw, format);
     if keys.is_empty() {
         report
@@ -1650,8 +1650,8 @@ pub fn lint_manifest(raw: &str, path: &Path, lang: Lang) -> LintReport {
         }
         // 条目又指回另一份 manifest(也可能是本文件自己)是最容易踩的混用:
         // `lint_manifest` 甚至还会判 OK —— 结构上合法,但启动后那一项退化成
-        // 「空 schema + 警告」。schema 永远没有顶层 `schemas` 键,而非空
-        // `schemas` 一定在 manifest 身上,用它区分两物种最稳。
+        // 「空 schema + 警告」.schema 永远没有顶层 `schemas` 键,而非空
+        // `schemas` 一定在 manifest 身上,用它区分两物种最稳.
         if p.is_file()
             && let Ok(inner) = std::fs::read_to_string(&p)
         {
@@ -2386,8 +2386,8 @@ fn sort_by_line(report: &mut LintReport, lang: Lang) {
 ///
 /// - **文字**要能读,门口槛(见 [`MIN_TEXT_CONTRAST`]);
 /// - **装饰**(色条/边框/分隔线/背景)可以是刻意的低对比 —— `divider_color = "#E0E0E0"`
-///   配浅色面板正是画细线的手法,拿文字的尺子去量它只会满屏假警告。这里只在
-///   **跟面板一模一样**时报一句:那个颜色等于没写。
+///   配浅色面板正是画细线的手法,拿文字的尺子去量它只会满屏假警告.这里只在
+///   **跟面板一模一样**时报一句:那个颜色等于没写.
 type ColorField = (
     fn(&crate::schema::ConfigItem) -> Option<&str>,
     &'static str,
@@ -2423,7 +2423,7 @@ pub fn color_field_names() -> Vec<&'static str> {
 ///
 /// 不取正文标准的 4.5:configen 是工具界面,label 字号小、配色留白也大,按 4.5
 /// 去卡会把 egui 自己 `weak_text_color` 那种正常配色也报出来 —— 一条总会误报的
-/// 检查等于没有检查。3 刚好把"和背景糊在一起"这档挑出来:实测 egui 深色主题的
+/// 检查等于没有检查.3 刚好把"和背景糊在一起"这档挑出来:实测 egui 深色主题的
 /// `text_color`(#8C8C8C)对面板 #1B1B1B 是 5.3:1,而示例里那个 #333333 是 1.4:1.
 /// 主题名 → 它的面板底色.两个主题都查,是因为 **manifest 顶层的 `theme` 会覆盖
 /// schema 自己的 `theme`**(见 `ConfigSchema::theme` 的文档)—— 作者按浅色挑的颜色,
@@ -2761,7 +2761,7 @@ fn color_warnings(lang: Lang, schema: &crate::schema::ConfigSchema) -> Vec<Strin
     // 分组自己也有三个颜色字段,而且是**容器级**的:写错的话整个组的边框 / 底色 / 色条
     // 一起静默消失(`merge_group` 里解析失败即 `None`,那一段就不画).
     //
-    // 这三项一直没查,而 `validate` 对外承诺的是「所有颜色字段都查」。漏掉的原因是
+    // 这三项一直没查,而 `validate` 对外承诺的是「所有颜色字段都查」.漏掉的原因是
     // 上面那张 `COLOR_FIELDS` 表签名收 `&ConfigItem`,group 套不进去 —— 上一轮补
     // `preset` / `width` 的 group 检查时(`group_style_warnings`)也没跟上颜色.
     //
@@ -2998,7 +2998,7 @@ pub fn report_form_action_failure(origin: &str, failed: usize, total: usize, det
     ));
 }
 
-/// 写 stdout 并忽略 EPIPE。
+/// 写 stdout 并忽略 EPIPE.
 ///
 /// `configen dump big.json | head` 是正常用法:读端提前关闭后,`println!` 会 panic
 /// (退出码 101 + stderr 刷一屏).命令行工具不该因为下游不读了就崩.
@@ -3168,9 +3168,9 @@ const TYPE_GATED_FIELDS: &[TypeGatedField] = &[
         &[ConfigType::StringEnum],
     ),
     // options 是候选表,由三条渲染路径消费:string_enum 的 segmented / 下拉、
-    // multi_enum 的勾选组、combo 的建议列表(自由文本,不强制)。
+    // multi_enum 的勾选组、combo 的建议列表(自由文本,不强制).
     // 写在别的 type 上没有任何代码会读它 —— 作者以为「给 boolean 配个是/否」,
-    // 实际渲染的还是勾选框。
+    // 实际渲染的还是勾选框.
     (
         |i| i.options.is_some(),
         "options",
@@ -3181,8 +3181,8 @@ const TYPE_GATED_FIELDS: &[TypeGatedField] = &[
         ],
     ),
     // `format` / `number_widget` 只被 `render_number` / `render_integer` 读
-    // (ui.rs 各两处,再无别处引用,见 `ConfigItem::format_kind` 的消费点)。
-    // 写在 string 上,作者以为能按 hex / bytes 显示,实际还是原样数字。
+    // (ui.rs 各两处,再无别处引用,见 `ConfigItem::format_kind` 的消费点).
+    // 写在 string 上,作者以为能按 hex / bytes 显示,实际还是原样数字.
     (
         |i| i.format.is_some(),
         "format",
@@ -3193,23 +3193,23 @@ const TYPE_GATED_FIELDS: &[TypeGatedField] = &[
         "number_widget",
         &[ConfigType::Number, ConfigType::Integer],
     ),
-    // `bool_widget` 只被 `render_bool` 读。写在 string 上不报的话,作者会以为
-    // 拿到了一个开关,实际还是输入框。
+    // `bool_widget` 只被 `render_bool` 读.写在 string 上不报的话,作者会以为
+    // 拿到了一个开关,实际还是输入框.
     (
         |i| i.bool_widget.is_some(),
         "bool_widget",
         &[ConfigType::Boolean],
     ),
-    // `choices_style` 只被 `render_enum`(string_enum)与 `render_multi_enum` 读。
-    // 写在 number 上不报的话,作者会以为 `"radio"` 生效了,而拿到的是数字框。
+    // `choices_style` 只被 `render_enum`(string_enum)与 `render_multi_enum` 读.
+    // 写在 number 上不报的话,作者会以为 `"radio"` 生效了,而拿到的是数字框.
     (
         |i| i.choices_style.is_some(),
         "choices_style",
         &[ConfigType::StringEnum, ConfigType::MultiEnum],
     ),
     // `min` / `max` / `step` 只被 `render_number` / `render_integer` 读(以及它们调用的
-    // slider / stepper helper)。写在 `string` 上作者以为限了长度,实际输入框一个字符
-    // 都不拦 —— 实测 `validate` 对 `{"type":"string","min":1,"max":9}` 一个字不说。
+    // slider / stepper helper).写在 `string` 上作者以为限了长度,实际输入框一个字符
+    // 都不拦 —— 实测 `validate` 对 `{"type":"string","min":1,"max":9}` 一个字不说.
     (
         |i| i.range_min().is_some(),
         "min",
@@ -3226,15 +3226,15 @@ const TYPE_GATED_FIELDS: &[TypeGatedField] = &[
         &[ConfigType::Number, ConfigType::Integer],
     ),
     // `multiline_rows` 只在 `render_string` 的**多行分支**里被读
-    // (`effective_multiline_rows` 的全部消费点就这一处)。写在 boolean 上等于没写。
+    // (`effective_multiline_rows` 的全部消费点就这一处).写在 boolean 上等于没写.
     (
         |i| i.multiline_rows.is_some(),
         "multiline_rows",
         &[ConfigType::String],
     ),
     // `text_width` 有六个消费点:string / color(hex 输入框)/ path / string_list(每行)
-    // / combo / key_value(键那一列)。其余类型没有"输入框宽度"这个概念 —— 写在
-    // boolean 或 date 上不报的话,作者会以为宽度生效了。
+    // / combo / key_value(键那一列).其余类型没有"输入框宽度"这个概念 —— 写在
+    // boolean 或 date 上不报的话,作者会以为宽度生效了.
     (
         |i| i.text_width.is_some(),
         "text_width",
@@ -3248,7 +3248,7 @@ const TYPE_GATED_FIELDS: &[TypeGatedField] = &[
         ],
     ),
     // `placeholder` 同理,五个消费点:string / path / string_list / combo / key_value,
-    // 都是"把 hint_text 传给某个输入框"。数字框、勾选框、日期按钮都没有 hint 这个概念。
+    // 都是"把 hint_text 传给某个输入框".数字框、勾选框、日期按钮都没有 hint 这个概念.
     (
         |i| i.placeholder.is_some(),
         "placeholder",

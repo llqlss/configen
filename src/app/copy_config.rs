@@ -47,12 +47,12 @@ pub fn should_copy_config(
 /// 是否有「标签文本选区」(用户拖着选中的一段说明文字 / 状态栏文字等).
 ///
 /// 标签选区由 egui 的 `LabelSelectionState` 管,而它是在**本帧末尾**
-/// (`Plugin::on_end_pass`)才把选中文字写进剪贴板的 —— 比 app 层这段代码晚。
+/// (`Plugin::on_end_pass`)才把选中文字写进剪贴板的 —— 比 app 层这段代码晚.
 /// 于是两边都会往剪贴板里塞一份,egui 后端按顺序应用,最后落进去的是选中文字,
-/// 而 toast 却写着「已复制当前配置到剪贴板」:用户复制对了,提示是假的。
+/// 而 toast 却写着「已复制当前配置到剪贴板」:用户复制对了,提示是假的.
 ///
 /// 判断「这一刻有没有标签选区」是唯一能拦下这条假提示的信号 ——
-/// 事件队列里看不出后面还有人要复制,焦点也不在标签上(egui 的标签选区不取焦点)。
+/// 事件队列里看不出后面还有人要复制,焦点也不在标签上(egui 的标签选区不取焦点).
 pub fn label_selection_active(ctx: &egui::Context) -> bool {
     ctx.plugin_opt::<egui::text_selection::LabelSelectionState>()
         .is_some_and(|p| p.lock().has_selection())

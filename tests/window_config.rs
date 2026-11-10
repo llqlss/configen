@@ -295,8 +295,8 @@ fn serde_missing_fields_fall_back_to_defaults() {
     // `WindowConfig` 结构体上挂着 `#[serde(default)]`,缺字段时取的是
     // `WindowConfig::default()`(position = Some(Center)),而 `validate_window` 里
     // position 优先于坐标,于是**只要不写 position,x / y 就永远被丢掉** —— 写了等于
-    // 没写。给 `position` 单独挂一个字段级 `#[serde(default)]`(取 `Option::default`)
-    // 才区分得开「没写」和「写了 center」。
+    // 没写.给 `position` 单独挂一个字段级 `#[serde(default)]`(取 `Option::default`)
+    // 才区分得开「没写」和「写了 center」.
     assert_eq!(parsed.position, None);
     assert_eq!(parsed.x, None);
     assert_eq!(parsed.y, None);

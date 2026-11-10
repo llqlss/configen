@@ -45,9 +45,9 @@ pub fn render_tab_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
 }
 
 fn render_tab(app: &mut ConfigApp, ui: &mut egui::Ui, id: &str) {
-    // 用 Manifest::find 而非内联 iter().find(),减少每个 tab 每帧一次全表扫描。
+    // 用 Manifest::find 而非内联 iter().find(),减少每个 tab 每帧一次全表扫描.
     // Manifest.schemas 是 Vec (规模小),O(M) 实际成本很低;但调用统一 helper
-    // 让后续切到 HashMap-backed 实现时只需改一处。
+    // 让后续切到 HashMap-backed 实现时只需改一处.
     let Some(entry) = app.manifest.find(id) else {
         return; // 关闭过程中 / 找不到
     };

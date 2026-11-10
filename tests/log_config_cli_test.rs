@@ -1,16 +1,16 @@
-//! `--log` 与 `manifest.log.system` 同时给路径时的优先级:CLI 赢。
+//! `--log` 与 `manifest.log.system` 同时给路径时的优先级:CLI 赢.
 //!
 //! 独占一个 `tests/*.rs`:这里验的是 sink **第一次**打开时的行为,而进程级
-//! `LOG_SINK` 是 `OnceLock`(只能初始化一次)。与同类的 manifest 侧验证
+//! `LOG_SINK` 是 `OnceLock`(只能初始化一次).与同类的 manifest 侧验证
 //! (`tests/log_config_e2e_test.rs`)放在同一个文件里的话,两条测试会并行抢那个单例,
-//! 谁先跑谁决定结果 —— 那正是本项目反复踩过的"改进程级状态的测试"老坑。
+//! 谁先跑谁决定结果 —— 那正是本项目反复踩过的"改进程级状态的测试"老坑.
 //!
-//! 所有路径都在 `tempdir` 里显式给出,不设 HOME、不用默认路径,不碰用户真实文件。
+//! 所有路径都在 `tempdir` 里显式给出,不设 HOME、不用默认路径,不碰用户真实文件.
 
 use configen::app::ConfigApp;
 use configen::cli::StartupOptions;
 
-/// 写一份 manifest + schema,返回 manifest 路径。
+/// 写一份 manifest + schema,返回 manifest 路径.
 fn write_workspace(
     dir: &std::path::Path,
     log_system: &str,

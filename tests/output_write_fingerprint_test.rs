@@ -3,9 +3,9 @@
 //! 两个用例:
 //! 1) `write_output_checked` 在磁盘内容变化后返回 `Conflict`,且**不写入**;
 //! 2) auto 模式 session 在写盘前发现外部改动,后台写盘失败、dirty 保留、盘上
-//!    仍是外部版本。
+//!    仍是外部版本.
 //!
-//! 指纹是 mtime + len,不是内容哈希;测试用不同长度避开粗粒度 mtime。
+//! 指纹是 mtime + len,不是内容哈希;测试用不同长度避开粗粒度 mtime.
 
 use std::collections::HashMap;
 use std::fs;

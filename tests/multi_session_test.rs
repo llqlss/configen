@@ -7,12 +7,12 @@ use configen::schema::{MANIFEST_VERSION, Manifest, ManifestEntry, default_schema
 use configen::state::AppState;
 use tempfile::tempdir;
 
-/// 把 post_save 日志的 sink 指到临时目录(进程级 `OnceLock`,只有第一次调用生效)。
+/// 把 post_save 日志的 sink 指到临时目录(进程级 `OnceLock`,只有第一次调用生效).
 ///
 /// 跑**失败** action 的测试会走生产落盘路径:不指的话完整输出写进用户真实的
 /// `~/.configen/logs/post_save/`,还会按 200 份上限删掉最旧的一份 —— 用户的旧证据
-/// 被测试挤掉,目录里混进 `false` / `exit 11` 这类测试垃圾。
-/// `io_test.rs` / `io_action_test.rs` / `log_thread_tag_test.rs` 是同一个做法。
+/// 被测试挤掉,目录里混进 `false` / `exit 11` 这类测试垃圾.
+/// `io_test.rs` / `io_action_test.rs` / `log_thread_tag_test.rs` 是同一个做法.
 fn isolate_post_save_sink() {
     static SINK: std::sync::Once = std::sync::Once::new();
     SINK.call_once(|| {
@@ -930,15 +930,15 @@ fn add_schema_via_dialog_locked_does_not_modify_manifest() {
 
 /// H-SCHEMA-1 修复守护:`add_schema_via_dialog` 弹出的文件对话框 filter
 /// 必须同时支持 JSON + TOML(后端 `parse_schema_with_warnings` 已按扩展名分发
-/// 到 `serde_json::from_str` / `toml::from_str`,见 `src/schema/parse.rs:104-127`)。
+/// 到 `serde_json::from_str` / `toml::from_str`,见 `src/schema/parse.rs:104-127`).
 ///
 /// 此前 UI filter 写死 `add_filter("JSON", &["json"])`,导致用户在原生 dialog
-/// 里切不到 .toml schema,UI 能力 < 后端能力。修复后 filter 走 `SCHEMA_FILE_EXTS`
-/// 常量,测试断言常量内容覆盖两种扩展名,任何一方被误删都能被这条测试抓住。
+/// 里切不到 .toml schema,UI 能力 < 后端能力.修复后 filter 走 `SCHEMA_FILE_EXTS`
+/// 常量,测试断言常量内容覆盖两种扩展名,任何一方被误删都能被这条测试抓住.
 ///
 /// 注意:`rfd::FileDialog` 是 native dialog,不能 unit test 直接调用;本测试
 /// 通过 `pub(crate) const SCHEMA_FILE_EXTS` 校验"被传递给 rfd 的字符串切片"
-/// 仍含 toml,与 UI 实际行为是等价契约(同一份常量,不会有漂移)。
+/// 仍含 toml,与 UI 实际行为是等价契约(同一份常量,不会有漂移).
 #[test]
 fn add_schema_via_dialog_filter_includes_toml() {
     use configen::app::SCHEMA_FILE_EXTS;
@@ -1516,11 +1516,11 @@ fn legacy_mode_activate_emits_no_viewport_command() {
 ///
 /// 渲染读的是预计算缓存 `item_views` / `group_views`,里面连 `egui::Frame` 都提前建好了.
 /// 不重建的话 label / 类型 / 默认值会变(那些直接读 `schema`),而颜色、边框、圆角、
-/// padding、accent、字号**全是旧 schema 的样子** —— 而且不重启就恢复不了。
+/// padding、accent、字号**全是旧 schema 的样子** —— 而且不重启就恢复不了.
 ///
 /// 曾经就是这样:自动重载路径(`app::schema_reload`)调了 `refresh_views()`,手动这条路
 /// 没调,而 `refresh_views` 的文档恰好反着写「正常路径……都不需要显式调用」,于是
-/// 一直没人发现。
+/// 一直没人发现.
 #[test]
 fn manual_reload_rebuilds_the_style_view_cache() {
     use std::fs;
@@ -1687,10 +1687,10 @@ fn reload_schema_from_disk_queues_command_if_size_changed() {
     assert_eq!(app.previous_always_on_top, Some(false));
 }
 
-/// 后台 session 重载 schema 不该动前台窗口。
+/// 后台 session 重载 schema 不该动前台窗口.
 ///
 /// manifest 里几份 schema 的 `window` 尺寸不同时,外部改一下后台那份,当前窗口
-/// 会按后台 schema 的 width/height 弹一下,切回去再弹回来。
+/// 会按后台 schema 的 width/height 弹一下,切回去再弹回来.
 #[test]
 fn reloading_background_session_does_not_touch_window() {
     use std::fs;
@@ -1767,11 +1767,11 @@ fn reloading_background_session_does_not_touch_window() {
     assert_eq!(app.previous_window_size, Some((700.0, 500.0)));
 }
 
-/// 后台 tab 也要落盘。
+/// 后台 tab 也要落盘.
 ///
 /// 只 flush 激活 session 有两个后果:后台 tab 的改动一直留在内存里
 /// ("auto 保存"对它名不副实),而它停在 dirty 又让重绘策略每帧返回 `ZERO`
-/// —— 只要有一个后台 session 是脏的,应用就永久满帧重绘。
+/// —— 只要有一个后台 session 是脏的,应用就永久满帧重绘.
 #[test]
 fn flush_if_dirty_covers_background_session() {
     use std::time::{Duration, Instant};
@@ -1851,11 +1851,11 @@ fn flush_if_dirty_covers_background_session() {
     );
 }
 
-/// `SchemaChanged` 事件直接驱动重载,不必等 5s 节流窗口。
+/// `SchemaChanged` 事件直接驱动重载,不必等 5s 节流窗口.
 ///
-/// 对照组是同一次状态下调兜底轮询:节流没过 → 什么都不做。两条路径共用同一段
+/// 对照组是同一次状态下调兜底轮询:节流没过 → 什么都不做.两条路径共用同一段
 /// mtime 比对 + spawn,所以事件路径不会引入双重 reload(`schema_reload_in_progress`
-/// 挡着)。
+/// 挡着).
 #[test]
 fn schema_changed_event_reloads_without_waiting_for_throttle() {
     use configen::watcher::WatcherEvent;

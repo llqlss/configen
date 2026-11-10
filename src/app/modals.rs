@@ -377,7 +377,7 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
 /// 渲染所有 `pending_action_confirms` 弹窗.
 /// 每条都弹一个独立的 `egui::Window`(多弹窗可同时存在).
 /// 用户点"确认" → 调 `run_action` 并从 pending 移除;
-/// 结构变化会丢值时，schema 重载先停在这里，由用户决定保留还是重置。
+/// 结构变化会丢值时,schema 重载先停在这里,由用户决定保留还是重置.
 pub fn render_schema_reload_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     let Some(pending) = app.pending_schema_reload.first().cloned() else {
         return;
@@ -461,8 +461,8 @@ pub fn render_schema_reload_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     if apply_keep || apply_reset {
         app.apply_pending_schema_reload(apply_reset);
     } else if cancel {
-        // 记下这次看到的 mtime，避免 5s 兜底轮询把同一个弹窗反复弹出来。
-        // 用户仍可用「重载 schema」手动再来一次。
+        // 记下这次看到的 mtime,避免 5s 兜底轮询把同一个弹窗反复弹出来.
+        // 用户仍可用「重载 schema」手动再来一次.
         if let Some(p) = app.pending_schema_reload.first().cloned()
             && let Some(s) = app.sessions.get_mut(&p.id)
         {
@@ -881,7 +881,7 @@ pub fn render_reset_all_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
 /// 「从磁盘重载」在本地有未保存修改时的二次确认.
 ///
 /// 与 reset-all 同级:接受外部改动会 reseed state 并清空撤销栈,一次误触
-/// 就把用户正在编辑的内容换成磁盘上的旧值。
+/// 就把用户正在编辑的内容换成磁盘上的旧值.
 pub fn render_reload_confirm(app: &mut ConfigApp, ctx: &egui::Context) {
     let lang = app.lang;
     let Some(id) = app.pending_reload_confirm.clone() else {
@@ -1783,7 +1783,7 @@ pub fn render_lint_window(app: &mut ConfigApp, ctx: &egui::Context) {
     if !app.show_lint_window {
         return;
     }
-    // take 而不是 clone:报告是整份 Vec,每帧 clone 一份只为读它。渲染完放回。
+    // take 而不是 clone:报告是整份 Vec,每帧 clone 一份只为读它.渲染完放回.
     let Some((label, report)) = app.lint_snapshot.take() else {
         app.show_lint_window = false;
         return;
@@ -1835,7 +1835,7 @@ pub fn render_lint_window(app: &mut ConfigApp, ctx: &egui::Context) {
                 });
         });
     app.show_lint_window = open;
-    // 放回快照:下一帧还要读它,测试也靠它拿结果。
+    // 放回快照:下一帧还要读它,测试也靠它拿结果.
     app.lint_snapshot = Some((label, report));
 }
 

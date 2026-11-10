@@ -572,9 +572,9 @@ pub fn value_matches_item_type(value: &serde_json::Value, item: &ConfigItem) -> 
 
 /// 运行时值是否满足 item 的完整约束:类型/options、数值 min/max、字符串 pattern.
 ///
-/// `value_matches_item_type` 只回答问题“类型对不对”;profile/recipe 绕过 UI 直接写
-/// state,所以这里把 UI 拖拽时会做的范围/格式检查也补上。空字符串仍按 UI 语义不报
-/// pattern 错误(见 `pattern_match_error`),由各字段自己的必填语义决定。
+/// `value_matches_item_type` 只回答问题「类型对不对」;profile/recipe 绕过 UI 直接写
+/// state,所以这里把 UI 拖拽时会做的范围/格式检查也补上.空字符串仍按 UI 语义不报
+/// pattern 错误(见 `pattern_match_error`),由各字段自己的必填语义决定.
 pub fn value_satisfies_item(value: &serde_json::Value, item: &ConfigItem) -> bool {
     if !value_matches_item_type(value, item) {
         return false;

@@ -73,7 +73,7 @@ impl ConfigApp {
     /// false 表示没有匹配的 session(此时事件被静默丢弃).
     ///
     /// - `SchemaChanged`:直接驱动一次 mtime 比对 + 后台重载,不再等 5s 节流窗口.
-    ///   判重与防重都在 `spawn_pending_schema_reloads` 里(见它的文档)。
+    ///   判重与防重都在 `spawn_pending_schema_reloads` 里(见它的文档).
     /// - `OutputChanged`:找到匹配 output_path 的 session,根据 dirty 状态
     ///   决定 reseed 还是排队到 `pending_external_changes`.
     pub fn process_watcher_event(&mut self, ev: &WatcherEvent) -> bool {
@@ -85,7 +85,7 @@ impl ConfigApp {
             WatcherEvent::OutputChanged(p) => {
                 // `watch()` 注册时已 canonicalize 并存进 `watcher.watched`,
                 // 这里同样先 canonicalize 一次;不再做 `op == &canonical || op == p` 的双向探测
-                // (测试已验证 `notify` 在 macOS 给的路径就是注册时的 canonical 形式)。
+                // (测试已验证 `notify` 在 macOS 给的路径就是注册时的 canonical 形式).
                 let canonical = p.canonicalize().unwrap_or_else(|_| p.clone());
                 // **所有**指向这个文件的 session 都要处理,不止第一个.
                 //
@@ -213,7 +213,7 @@ impl ConfigApp {
             );
         }
         // 读磁盘失败:之前静默返回 false,改为至少留一行诊断,
-        // 便于上线后排查 atomic save 风暴 / 权限问题。
+        // 便于上线后排查 atomic save 风暴 / 权限问题.
         // ROUND-3a BUG-1:`OutputFormat::default()` 会让 TOML output schema
         //   的外部 reload 永远走 JSON 解析 → 失败 → 静默丢弃,用户看到的
         //   「从磁盘重载」功能对 TOML 文件永远失效.改成读取 schema 自己的
@@ -257,8 +257,8 @@ impl ConfigApp {
     /// 用户在状态栏点「保留我的修改」时调用.
     ///
     /// 不把本地值写盘:只清掉这条未决外部改动,并把 session 已见 mtime 推进到
-    /// 磁盘当前值,避免 5s 兜底立刻把同一次外部改动重新排队。`dirty` 保持 true
-    /// (未保存标记与关窗保护不能丢),`auto_save_paused` 让自动保存停到下一次编辑。
+    /// 磁盘当前值,避免 5s 兜底立刻把同一次外部改动重新排队.`dirty` 保持 true
+    /// (未保存标记与关窗保护不能丢),`auto_save_paused` 让自动保存停到下一次编辑.
     /// 手动保存不受影响;显式 Apply / ⌘S 走 `do_write`,成功后清脏并恢复暂停.
     pub fn keep_local_edits_for(&mut self, id: &str) -> bool {
         let Some(path) = self.pending_external_changes.get(id).cloned() else {
@@ -309,7 +309,7 @@ impl ConfigApp {
         let Some(session) = self.sessions.get_mut(id) else {
             return false;
         };
-        // 强制 reseed(忽略 dirty)。统一清三态,避免下一次外部变更误判 dirty.
+        // 强制 reseed(忽略 dirty).统一清三态,避免下一次外部变更误判 dirty.
         session.state = AppState::from_schema_with_overrides(&session.schema, &overrides);
         // 旧 undo 条目指向 reseed 前的值;留着的话 Cmd+Z 会把旧值写回磁盘,
         // 静默覆盖刚刚接受的外部修改.

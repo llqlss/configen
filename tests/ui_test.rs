@@ -784,7 +784,7 @@ fn make_minimal_state(item: configen::schema::ConfigItem) -> configen::state::Ap
 }
 
 /// H-05 兜底:超长 label / key / 默认值必须在无头渲染里安然不 panic ——
-/// egui 自己负责 wrap / truncate,渲染层不许超出这个承诺。断言只看 panic
+/// egui 自己负责 wrap / truncate,渲染层不许超出这个承诺.断言只看 panic
 /// 与 state 可读,不评视觉;像素级验收走 `offscreen_render_test`.
 #[test]
 fn oversized_label_key_and_value_render_without_panic() {
@@ -2422,7 +2422,7 @@ fn render_path_for_each_kind_does_not_panic() {
     }
 }
 
-/// 找出画布上包含 `needle` 的文字块,返回它的 [左边界, 右边界]。
+/// 找出画布上包含 `needle` 的文字块,返回它的 [左边界, 右边界].
 fn text_span(out: &egui::FullOutput, needle: &str) -> Option<(f32, f32)> {
     fn walk(shape: &egui::Shape, needle: &str, found: &mut Option<(f32, f32)>) {
         match shape {
@@ -2446,8 +2446,8 @@ fn text_span(out: &egui::FullOutput, needle: &str) -> Option<(f32, f32)> {
     found
 }
 
-/// 找出画布上**所有**包含 `needle` 的文字块矩形,按出现顺序。
-/// 一行一个「删除」按钮时,需要按位置挑出具体哪一个。
+/// 找出画布上**所有**包含 `needle` 的文字块矩形,按出现顺序.
+/// 一行一个「删除」按钮时,需要按位置挑出具体哪一个.
 fn text_rects(out: &egui::FullOutput, needle: &str) -> Vec<egui::Rect> {
     fn walk(shape: &egui::Shape, needle: &str, found: &mut Vec<egui::Rect>) {
         match shape {
@@ -2471,7 +2471,7 @@ fn text_rects(out: &egui::FullOutput, needle: &str) -> Vec<egui::Rect> {
     found
 }
 
-/// 找出画布上包含 `needle` 的文字块,返回它的矩形。
+/// 找出画布上包含 `needle` 的文字块,返回它的矩形.
 fn text_rect(out: &egui::FullOutput, needle: &str) -> Option<egui::Rect> {
     fn walk(shape: &egui::Shape, needle: &str, found: &mut Option<egui::Rect>) {
         match shape {
@@ -2495,12 +2495,12 @@ fn text_rect(out: &egui::FullOutput, needle: &str) -> Option<egui::Rect> {
     found
 }
 
-/// 「选择…」按钮与路径文本框必须都真的画在行内,且互不重叠。
+/// 「选择…」按钮与路径文本框必须都真的画在行内,且互不重叠.
 ///
 /// 这条锁的是一个实际踩过的坑:TextEdit 的 `desired_width` 只受 `available_width`
-/// 截断,不会为后面还没排的按钮留位置。若先排文本再排按钮,按钮会被推到 `max_rect`
+/// 截断,不会为后面还没排的按钮留位置.若先排文本再排按钮,按钮会被推到 `max_rect`
 /// 之外;若先把按钮用 `right_to_left` 推到行尾,父游标随之跳到行尾之后,反过来把
-/// **文本框**挤出可视区域。两种都是"不报错、但用户点不到 / 看不见"。
+/// **文本框**挤出可视区域.两种都是"不报错、但用户点不到 / 看不见".
 #[test]
 fn render_path_keeps_button_and_text_field_inside_the_row() {
     let item = make_path_item(None);
@@ -2769,7 +2769,7 @@ fn make_list_item() -> configen::schema::ConfigItem {
     )
 }
 
-/// 跑一帧 UI,收集画布上的文字块矩形(用于后续点击定位)。
+/// 跑一帧 UI,收集画布上的文字块矩形(用于后续点击定位).
 fn run_frame(
     ctx: &egui::Context,
     state: &mut AppState,
@@ -2782,7 +2782,7 @@ fn run_frame(
     })
 }
 
-/// 在 `at` 处注入一次完整的指针点击,再跑一帧。
+/// 在 `at` 处注入一次完整的指针点击,再跑一帧.
 fn click_at(
     ctx: &egui::Context,
     state: &mut AppState,
@@ -2810,9 +2810,9 @@ fn click_at(
     );
 }
 
-/// 在 `at` 处注入一次完整的右键点击,返回**点击那一帧**的输出。
+/// 在 `at` 处注入一次完整的右键点击,返回**点击那一帧**的输出.
 ///
-/// `container_*` 系列依赖上一帧的命中测试,所以先补一帧只移动指针,再点。
+/// `container_*` 系列依赖上一帧的命中测试,所以先补一帧只移动指针,再点.
 fn secondary_click_at(
     ctx: &egui::Context,
     state: &mut AppState,
@@ -2918,11 +2918,11 @@ fn string_list_delete_button_removes_the_row() {
     );
 }
 
-/// 画布上的断言:控件的每个可见部分都得真的被画出来、且在屏幕内。
+/// 画布上的断言:控件的每个可见部分都得真的被画出来、且在屏幕内.
 ///
 /// 这条防的是一类不报错的失败:`render_item` 的 body 是 left_to_right 布局,
 /// 连排多个兄弟控件会顺着同一行流出屏幕 —— egui 只是按 clip_rect 裁掉,
-/// 不 panic 也不警告。string_list 第一版就踩了这个(「添加一项」按钮看不见)。
+/// 不 panic 也不警告.string_list 第一版就踩了这个(「添加一项」按钮看不见).
 fn assert_painted_inside_screen(
     out: &egui::FullOutput,
     screen: egui::Rect,
@@ -2938,7 +2938,7 @@ fn assert_painted_inside_screen(
     }
 }
 
-/// 一帧里画出来的所有文字(未经排版裁剪,就是 galley 原文)。
+/// 一帧里画出来的所有文字(未经排版裁剪,就是 galley 原文).
 fn painted_texts(out: &egui::FullOutput) -> Vec<String> {
     fn walk(shape: &egui::Shape, found: &mut Vec<String>) {
         match shape {
@@ -2954,7 +2954,7 @@ fn painted_texts(out: &egui::FullOutput) -> Vec<String> {
     found
 }
 
-/// 含指定文字的那条 galley 是否带了装饰线。
+/// 含指定文字的那条 galley 是否带了装饰线.
 ///
 /// `Response::highlight()` 作用在 `Label` 上就是这个效果(`label.rs`:
 /// `let underline = if response.has_focus() || response.highlighted()`),
@@ -3031,11 +3031,11 @@ fn no_search_leaves_labels_plain() {
     assert!(!label_is_underlined(&out, "主机"));
 }
 
-/// `integer` 字段的 slider 不能把值显示成 `8.0`。
+/// `integer` 字段的 slider 不能把值显示成 `8.0`.
 ///
-/// 声明为整数的字段显示小数,用户会怀疑自己是不是配错了类型。egui 的
+/// 声明为整数的字段显示小数,用户会怀疑自己是不是配错了类型.egui 的
 /// `Slider::new` 内部有 `if Num::INTEGRAL { .integer() }`,而 `.integer()` 会设
-/// `fixed_decimals(0)` —— 传 `&mut i64` 才有这个效果,传 `&mut f64` 就退化成小数。
+/// `fixed_decimals(0)` —— 传 `&mut i64` 才有这个效果,传 `&mut f64` 就退化成小数.
 #[test]
 fn integer_slider_shows_a_whole_number() {
     let item = ConfigItem::new("workers", "并发度", ConfigType::Integer, json!(8))
@@ -3129,7 +3129,7 @@ fn focused_drag_value_lets_an_external_change_through() {
     );
 }
 
-/// 一帧里所有填充矩形的 rect(色条 / 边框这类非文字图形)。
+/// 一帧里所有填充矩形的 rect(色条 / 边框这类非文字图形).
 fn painted_rects(out: &egui::FullOutput) -> Vec<egui::Rect> {
     fn walk(shape: &egui::Shape, found: &mut Vec<egui::Rect>) {
         match shape {
@@ -3145,12 +3145,12 @@ fn painted_rects(out: &egui::FullOutput) -> Vec<egui::Rect> {
     found
 }
 
-/// `accent_position: "top"` 与 `"bottom"` 的横条必须左端对齐、宽度一致。
+/// `accent_position: "top"` 与 `"bottom"` 的横条必须左端对齐、宽度一致.
 ///
 /// 这两条走的是同一个 [`render_accent_bar`],但调用时机不同:top 在 body 行
-/// **之前**画、bottom 在**之后**画,而横条宽度取的是 `ui.available_width()`。
+/// **之前**画、bottom 在**之后**画,而横条宽度取的是 `ui.available_width()`.
 /// 只要 body 那行把父 ui 的 `min_rect` 撑宽了,后画的那条就会跟着变长 ——
-/// 和 [key_value 溢出连累后续行] 是同一类失效模式,所以单独钉一条测试。
+/// 和 [key_value 溢出连累后续行] 是同一类失效模式,所以单独钉一条测试.
 #[test]
 fn accent_top_and_bottom_bars_have_the_same_left_edge() {
     use configen::schema::AccentPosition;
@@ -3190,7 +3190,7 @@ fn accent_top_and_bottom_bars_have_the_same_left_edge() {
     );
 }
 
-/// 竖排渲染多个 item,模拟真实表单(和 form.rs 里 ScrollArea 内做的事一样)。
+/// 竖排渲染多个 item,模拟真实表单(和 form.rs 里 ScrollArea 内做的事一样).
 fn run_items_frame(
     ctx: &egui::Context,
     state: &mut AppState,
@@ -3206,14 +3206,14 @@ fn run_items_frame(
 }
 
 /// 一行溢出会**连累排在它后面的每一行** —— 溢出的控件把父 ui 的 `max_rect` 撑宽,
-/// 后续行拿到的 `available_width` 跟着变大,于是也溢出。
+/// 后续行拿到的 `available_width` 跟着变大,于是也溢出.
 ///
 /// 所以必须在「多个 item 竖排」的组合里测:把每个控件单独渲染时它们都是好的,
 /// 0.12.0 的 `key_value` 就是这样把 `combo` / `secret` 一起拖下水的 —— 单独渲染
-/// 那两个控件完全正常,一放进真实表单就被窗口右边缘裁掉。
+/// 那两个控件完全正常,一放进真实表单就被窗口右边缘裁掉.
 #[test]
 fn a_wide_row_does_not_widen_the_rows_below_it() {
-    // key_value 放第一个:它后面的每一行都可能被它撑出来的宽度带偏。
+    // key_value 放第一个:它后面的每一行都可能被它撑出来的宽度带偏.
     let items = vec![
         make_kv_item(),
         make_combo_item(),
@@ -3256,9 +3256,9 @@ fn a_wide_row_does_not_widen_the_rows_below_it() {
     );
 }
 
-/// 一帧里所有已绘制图形的合并包围盒。///
-/// 与 [`text_rect`] 的关键区别:文字在屏内**不代表控件在屏内**。按钮背景比文字宽,
-/// 溢出时先出界的是背景,文字还留在屏内 —— 只查文字会漏判。
+/// 一帧里所有已绘制图形的合并包围盒.///
+/// 与 [`text_rect`] 的关键区别:文字在屏内**不代表控件在屏内**.按钮背景比文字宽,
+/// 溢出时先出界的是背景,文字还留在屏内 —— 只查文字会漏判.
 fn painted_bounds(out: &egui::FullOutput) -> Option<egui::Rect> {
     out.shapes
         .iter()
@@ -3267,15 +3267,15 @@ fn painted_bounds(out: &egui::FullOutput) -> Option<egui::Rect> {
         .filter(|r| r.is_finite())
 }
 
-/// 行尾按钮必须整个画在屏幕内。
+/// 行尾按钮必须整个画在屏幕内.
 ///
-/// 这是 [`assert_painted_inside_screen`] 的加强版。加这条是因为在真实窗口里截图
+/// 这是 [`assert_painted_inside_screen`] 的加强版.加这条是因为在真实窗口里截图
 /// 发现 `combo` / `key_value` / `secret` 三个控件的行尾按钮被右边缘裁掉,而当时
-/// 的测试全绿 —— 它们只断言了文字,没断言按钮背景。
+/// 的测试全绿 —— 它们只断言了文字,没断言按钮背景.
 ///
 /// 溢出根源是一类重复算术:每个控件的「先扣掉行尾按钮宽度再给 TextEdit」都是
-/// 手写的,要自己数 item_spacing 的个数、自己估按钮实际宽度。数错了 egui 不换行
-/// 也不报错,只是把按钮画到 `clip_rect` 之外。
+/// 手写的,要自己数 item_spacing 的个数、自己估按钮实际宽度.数错了 egui 不换行
+/// 也不报错,只是把按钮画到 `clip_rect` 之外.
 #[test]
 fn trailing_buttons_stay_inside_the_screen() {
     let cases: Vec<(&str, ConfigItem)> = vec![
@@ -4267,9 +4267,9 @@ fn marker_item() -> configen::schema::ConfigItem {
 
 /// 开关默认关闭 → 值不等于 default 也不带星号.
 ///
-/// 星号是 opt-in 的:`[ui] show_modified_marker = true` 才打开。默认关是因为它在
+/// 星号是 opt-in 的:`[ui] show_modified_marker = true` 才打开.默认关是因为它在
 /// 每个改过的字段后面都挂一个字符,长表单里读起来碍事 —— 而"我改过哪些"有
-/// 「只看已修改」这条更彻底的路径。
+/// 「只看已修改」这条更彻底的路径.
 #[test]
 fn modified_marker_is_off_by_default() {
     let item = marker_item();
@@ -4439,7 +4439,7 @@ fn is_at_default_treats_multi_enum_order_as_a_set() {
 /// 同一个数的整数 / 浮点两种写法不能算「已修改」.
 ///
 /// schema 作者把 `number` 的 default 写成整数(`"default": 1`)很常见,而数字控件
-/// 提交的值一律是 f64。`serde_json::Number` 把两者放在不同分支,直接 `==` 会判成
+/// 提交的值一律是 f64.`serde_json::Number` 把两者放在不同分支,直接 `==` 会判成
 /// 不等 —— 于是字段明明停在默认值上,label 却顶着 `*`,`只看非默认值` 也把它列出来.
 #[test]
 fn is_at_default_ignores_integer_vs_float_spelling_of_the_same_number() {
@@ -4716,11 +4716,11 @@ fn make_disabled_item(disabled: bool) -> ConfigItem {
 /// 锁定说明本身在 headless 下**渲染不出来** —— tooltip 由 egui 的独立 `Area`
 /// 绘制,`Memory::set_everything_is_visible` 能让它"该显示"(`should_show_tooltip`
 /// 无条件返回 true,见 tooltip.rs:199-202),但它不会出现在 `FullOutput.shapes`
-/// 或 accesskit 树里。egui 上游自己也没为 tooltip 写过回归测试。
+/// 或 accesskit 树里.egui 上游自己也没为 tooltip 写过回归测试.
 ///
 /// 所以这一层只守**不 panic + 字段照常渲染**,文案选择由
 /// `schema::style_tests::disabled_hover_text_*` 的纯函数测试锁死;
-/// tooltip 的实际显示靠人工视觉验收。
+/// tooltip 的实际显示靠人工视觉验收.
 #[test]
 fn disabled_item_still_renders_its_label() {
     let item = make_disabled_item(true);
@@ -4863,7 +4863,7 @@ fn date_field_shows_a_clickable_marker() {
 
 /// 开关本体没有文字,`text_rect` 定位不到,所以走「数圆」这条路:
 /// `render_switch_widget` 画的是轨道(圆角矩形)+ 圆点(圆),而 Checkbox 的勾
-/// 是一段折线 —— 圆是开关独有的形状。
+/// 是一段折线 —— 圆是开关独有的形状.
 fn count_circles(out: &egui::FullOutput) -> usize {
     fn walk(shape: &egui::Shape, n: &mut usize) {
         match shape {

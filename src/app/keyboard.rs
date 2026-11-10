@@ -23,12 +23,12 @@ pub(crate) fn should_toggle_help(
 /// 是否该由 app 层执行撤销/重做.
 ///
 /// **焦点在输入框里时必须让位**:egui 的 `TextEdit` 自己带一个 undoer,并且同样
-/// 监听 `Cmd/Ctrl+Z`(`text_edit/builder.rs:1147` 处理 `Key::Z` + COMMAND)。
+/// 监听 `Cmd/Ctrl+Z`(`text_edit/builder.rs:1147` 处理 `Key::Z` + COMMAND).
 /// 两套历史各退一步,一次按键的效果就不确定了 —— 实测第二次按键会出现「文本框没动,
 /// 但全局撤销栈被白白消耗一步」:全局栈里的那一步撤销被应用到了 state,而 TextEdit
-/// 的 undoer 同时把它改回原样,净效果是零,历史却少了一条。
+/// 的 undoer 同时把它改回原样,净效果是零,历史却少了一条.
 ///
-/// 与 `?` 帮助、`Cmd+C` 走同一条规矩:焦点在字段里时,该键属于字段。
+/// 与 `?` 帮助、`Cmd+C` 走同一条规矩:焦点在字段里时,该键属于字段.
 pub fn should_apply_global_undo(pressed: bool, text_edit_focused: bool, can_undo: bool) -> bool {
     pressed && !text_edit_focused && can_undo
 }

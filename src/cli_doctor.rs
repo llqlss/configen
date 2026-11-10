@@ -238,7 +238,7 @@ fn command_exists(cmd: &str, cwd: Option<&Path>) -> bool {
     let path = Path::new(cmd);
     if path.components().count() > 1 {
         // 相对可执行文件按 action 的 cwd 解析;cwd 本身可能带占位符,
-        // 那种情况无法静态判断,按“可能可执行”处理,避免误报.
+        // 那种情况无法静态判断,按「可能可执行」处理,避免误报.
         return match cwd {
             Some(base)
                 if base.to_string_lossy().contains('$') || base.to_string_lossy().contains('{') =>

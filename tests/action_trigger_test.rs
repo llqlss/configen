@@ -1,7 +1,7 @@
-//! Round 8 触发点收敛:`SchemaSession::trigger_action` 的集成测试。
+//! Round 8 触发点收敛:`SchemaSession::trigger_action` 的集成测试.
 //!
 //! 验证三条路径(保存 / 按钮 / 分组内按钮)确实走同一条执行链,并且新 DSL 的
-//! `[actions.<name>]` 与旧写法 `[post_save]` / `[[configs.actions]]` 行为一致。
+//! `[actions.<name>]` 与旧写法 `[post_save]` / `[[configs.actions]]` 行为一致.
 
 use std::fs;
 use std::path::Path;
@@ -13,13 +13,13 @@ use configen::schema::ManifestEntry;
 use configen::schema::action::{ActionContext, ActionSpec};
 use tempfile::tempdir;
 
-/// 等启动期那次后台写盘落地。
+/// 等启动期那次后台写盘落地.
 ///
-/// `from_manifest_entry` 在 Auto 模式下会立刻 `flush_if_dirty()` 起一个后台写盘。
+/// `from_manifest_entry` 在 Auto 模式下会立刻 `flush_if_dirty()` 起一个后台写盘.
 /// 它的状态快照是**构造时**的,且在另一个线程里 rename —— 若前台 `do_write` 先落地、
-/// 后台那次后落地,磁盘会被旧快照覆盖回去。这是 `spawn_write` / `do_write` 之间
+/// 后台那次后落地,磁盘会被旧快照覆盖回去.这是 `spawn_write` / `do_write` 之间
 /// 既有的写序问题(与本次 action 统一无关),这里先把启动写盘等干净,
-/// 让测试只验证「按钮点击前会先落盘最新值」这一条契约。
+/// 让测试只验证「按钮点击前会先落盘最新值」这一条契约.
 fn settle_startup_write(session: &mut SchemaSession) {
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while session.write_in_progress && std::time::Instant::now() < deadline {
@@ -29,18 +29,18 @@ fn settle_startup_write(session: &mut SchemaSession) {
     assert!(!session.write_in_progress, "启动期后台写盘未在 5s 内落地");
 }
 
-/// 写一个 `.toml` schema 并建 session(DSL 只在 TOML 下测)。
+/// 写一个 `.toml` schema 并建 session(DSL 只在 TOML 下测).
 ///
 /// 结束前把**启动期那次写盘**消化干净:它同样是一次真实的 save 触发,会跑一遍
-/// save action。测试想验证的是"我手动触发的那一次",所以先把它的痕迹排空
-/// (启动期确实会触发 save action 这件事由 `startup_write_fires_save_actions` 单测锁定)。
+/// save action.测试想验证的是"我手动触发的那一次",所以先把它的痕迹排空
+/// (启动期确实会触发 save action 这件事由 `startup_write_fires_save_actions` 单测锁定).
 ///
 /// `settle_startup_write` 只保证**写盘落地**,不保证 save action 跑完 ——
-/// `poll_write_results` 先翻 `write_in_progress`,之后才 spawn save action。
+/// `poll_write_results` 先翻 `write_in_progress`,之后才 spawn save action.
 /// 若在这里直接返回,启动期那次 action 仍在后台跑,会与测试自己触发的那一次
 /// 并发写同一个输出文件:`recv` 拿到先完成那次的 summary 后立刻读文件,而另一
-/// 次刚执行完 shell 的 `>` 截断、尚未写入 → 读到空内容。约 10~17% 概率复现。
-/// 因此必须显式等到 `post_save_in_flight` 归位。
+/// 次刚执行完 shell 的 `>` 截断、尚未写入 → 读到空内容.约 10~17% 概率复现.
+/// 因此必须显式等到 `post_save_in_flight` 归位.
 fn build_session(schema_toml: &str, dir: &Path) -> SchemaSession {
     let schema_path = dir.join("schema.toml");
     fs::write(&schema_path, schema_toml).unwrap();
@@ -52,7 +52,7 @@ fn build_session(schema_toml: &str, dir: &Path) -> SchemaSession {
     let (mut session, _warn) = SchemaSession::from_manifest_entry(&entry, None, Lang::Zh);
     settle_startup_write(&mut session);
     // 每条 save action 完成时送一条 summary;`post_save_in_flight` 只有收到
-    // summary 才会被拉回 false(生产中由 `drain_post_save_summaries` 做)。
+    // summary 才会被拉回 false(生产中由 `drain_post_save_summaries` 做).
     while session.post_save_in_flight > 0 {
         session
             .post_save_rx
@@ -60,12 +60,12 @@ fn build_session(schema_toml: &str, dir: &Path) -> SchemaSession {
             .expect("启动期 save action 未在 10s 内完成");
         session.post_save_in_flight = 0;
     }
-    // 收尾 drain:消掉等待期间可能多送来的 summary(一条 action 一个 shell 命令)。
+    // 收尾 drain:消掉等待期间可能多送来的 summary(一条 action 一个 shell 命令).
     while session.post_save_rx.try_recv().is_ok() {}
     session
 }
 
-/// 不排空启动期痕迹 —— 给"启动写盘确实触发了 save action"这类测试用。
+/// 不排空启动期痕迹 —— 给"启动写盘确实触发了 save action"这类测试用.
 fn build_session_raw(schema_toml: &str, dir: &Path) -> SchemaSession {
     let schema_path = dir.join("schema.toml");
     fs::write(&schema_path, schema_toml).unwrap();
@@ -86,7 +86,7 @@ fn recv(session: &SchemaSession) -> configen::io::PostSaveSummary {
         .expect("后台未送回 summary")
 }
 
-/// 带 output 段的最小 TOML 骨架。
+/// 带 output 段的最小 TOML 骨架.
 fn schema_with_output(out: &Path, body: &str) -> String {
     format!("[output]\npath = \"{}\"\n\n{body}", out.display())
 }
@@ -97,9 +97,9 @@ fn schema_with_output(out: &Path, body: &str) -> String {
 
 #[test]
 fn startup_write_fires_save_actions() {
-    // 启动期那次 flush 是一次真实写盘,同样会触发 save action。
+    // 启动期那次 flush 是一次真实写盘,同样会触发 save action.
     // 这条顺带证明 trigger_action(Save) 确实接在 poll_write_results 上,
-    // 而不是只在我手动调时才生效。
+    // 而不是只在我手动调时才生效.
     let dir = tempdir().unwrap();
     let out = dir.path().join("out.json");
     let marker = dir.path().join("startup.txt");
@@ -334,9 +334,9 @@ shell = true
 
 #[test]
 fn startup_load_fires_load_trigger_actions() {
-    // `trigger = "load"` 在 schema 就位后跑一次。
+    // `trigger = "load"` 在 schema 就位后跑一次.
     // 这条 schema 只有 load action、没有 save action,所以启动期那次写盘不会产生
-    // summary —— 收到的必定来自 load 触发。
+    // summary —— 收到的必定来自 load 触发.
     let dir = tempdir().unwrap();
     let out = dir.path().join("out.json");
     let marker = dir.path().join("onload.txt");
@@ -365,7 +365,7 @@ shell = true
 #[test]
 fn schema_reload_fires_load_trigger_actions() {
     // 运行时重载同样要跑 `trigger = "load"`:只接启动那一路的话,用户改完
-    // schema 文件触发重载后,初始化动作不会重新执行。
+    // schema 文件触发重载后,初始化动作不会重新执行.
     let dir = tempdir().unwrap();
     let out = dir.path().join("out.json");
     let marker = dir.path().join("reloaded.txt");
@@ -416,7 +416,7 @@ shell = true
 // blocking 遮罩
 // =============================================================================
 
-/// 建一个只带我们这份 schema 的 app(替换 `new_for_test` 默认注入的 legacy session)。
+/// 建一个只带我们这份 schema 的 app(替换 `new_for_test` 默认注入的 legacy session).
 fn app_with_schema(schema_toml: &str) -> configen::app::ConfigApp {
     let (schema, warnings) =
         configen::schema::parse_schema_with_warnings(schema_toml, Some(Path::new("t.toml")));
@@ -497,7 +497,7 @@ command = "echo"
 #[test]
 fn blocking_overlay_honors_new_dsl_blocking() {
     // 统一注册表之后,新写法配 [actions.x.blocking] 同样能锁界面 ——
-    // 旧实现只读 schema.post_save,这条会静默失效。
+    // 旧实现只读 schema.post_save,这条会静默失效.
     let dir = tempdir().unwrap();
     let out = dir.path().join("out.json");
     let app = app_with_schema(&schema_with_output(
@@ -628,7 +628,7 @@ shell = true
 #[test]
 fn click_trigger_works_for_button_inside_group_items() {
     // 回归:历史上 run_action 用 schema.configs 直查,groups[].items 里的按钮
-    // 点了会报"未找到 item"。统一入口改走 all_items() 后必须能跑。
+    // 点了会报"未找到 item".统一入口改走 all_items() 后必须能跑.
     let dir = tempdir().unwrap();
     let out = dir.path().join("out.json");
     let marker = dir.path().join("group_clicked.txt");
@@ -795,7 +795,7 @@ command = "echo"
 
 #[test]
 fn click_trigger_writes_dirty_state_before_running() {
-    // 历史行为:按钮触发前先落盘,命令看到的是最新配置。
+    // 历史行为:按钮触发前先落盘,命令看到的是最新配置.
     let dir = tempdir().unwrap();
     let out = dir.path().join("out.json");
     let captured = dir.path().join("value.txt");

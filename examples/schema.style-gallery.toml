@@ -1,6 +1,6 @@
 # ───────────────────────────── 60 秒导读 ─────────────────────────────
-# 适合：想按“视觉效果”查字段，而不是按业务字段查的人。
-# 按效果找（组名即索引）：
+# 适合:想按「视觉效果」查字段,而不是按业务字段查的人.
+# 按效果找(组名即索引):
 #   9 种 preset          → "9 种 preset 横向对比"
 #   accent_position      → "4 种 accent_position"
 #   emphasis             → "3 种 emphasis"
@@ -12,7 +12,7 @@
 #   spacing_scale        → "spacing_scale = xl 推导"
 #   number_format / widget / bool_widget / 边框 / 提示 / disabled
 #                        → 文件后半对应的同名组
-# 每个 item 只演示一个视觉特性；抄的时候只拿需要的字段，不要把整组搬走。
+# 每个 item 只演示一个视觉特性;抄的时候只拿需要的字段,不要把整组搬走.
 # ─────────────────────────────────────────────────────────────────────
 
 # =============================================================================
@@ -73,7 +73,7 @@ path = "~/.config/configen/style-gallery.json"
 create_parents = true
 
 [font]
-# 7 个字段全部说明;其中 default_color 故意不写,演示“跟随主题”而不是写死颜色:
+# 7 个字段全部说明;其中 default_color 故意不写,演示「跟随主题」而不是写死颜色:
 #   * family        — 字体回退链(逗号分隔).某些平台没有 PingFang SC 时回退到 Helvetica Neue.
 #   * style         — normal / italic / oblique(底层走 egui TextStyle).
 #   * weight        — 100..=900,直接映射到 OpenType 字重表.700 = Bold,300 = Light.
