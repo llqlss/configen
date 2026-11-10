@@ -318,6 +318,8 @@ pub fn render_post_save_errors_window(app: &mut ConfigApp, ctx: &egui::Context) 
         // 窗口撑到 999 点、比屏幕还宽、两边边缘被切"就是它和横向 `Extend` 的
         // label 一起造成的.
         .resizable(false)
+        // 同帮助窗口:标题栏会撑满持久化的宽度,外框必须一起钳住.
+        .max_width(layout.outer_width())
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .open(&mut open)
         .show(ctx, |ui| {

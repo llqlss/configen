@@ -198,7 +198,7 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
     };
     // `+ 12` 是给纵向滚动条和右缘留的余量:滚动条占的是内容宽,不留的话它会压住
     // 说明列最后一两个字.
-    let layout = super::dialog::layout(ctx, natural_w + 12.0, HELP_FIXED_HEIGHT);
+    let layout = crate::app::dialog::layout(ctx, natural_w + 12.0, HELP_FIXED_HEIGHT);
     // 横着也塞不下时,给说明列一个宽度上限让它折行.
     //
     // `Grid` 的列宽上限**一旦有限**,egui 就切进"先量宽度再摆放"的折行模式,布局要
@@ -216,11 +216,13 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
     egui::Window::new(t(lang, "help.title"))
         .collapsible(false)
         .resizable(false)
+        // 窗口外框也要钳宽:标题栏会撑满 Resize 的可用宽度,而那个宽度来自
+        // 跨会话留存的 desired_size.只 set_width 内容,窗口本身仍是旧宽,
+        // 滚动条就会停在内容右缘、离窗口右缘一大截.
+        .max_width(layout.outer_width())
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             // 宽度钉死:窗口和滚动区共用一个宽度,滚动条才会贴着窗口右缘.
-            // 只用 `set_max_width` 的话,窗口宽度仍由持久化的 `desired_size` 说了算,
-            // 滚动区却按内容宽收窄 —— 就是"滚动条离右缘四十来点"的那个 bug.
             ui.set_width(layout.width);
             ui.vertical(|ui| {
                 let cmd = if cfg!(target_os = "macos") {
@@ -1705,43 +1707,46 @@ mod tests {
         }
     }
 
-    /// 帮助窗口的滚动条必须贴窗口右缘.
+    /// 窗口的滚动条必须贴着**窗口**右缘,而不是内容右缘.
     ///
-    /// 真机上复现过:窗口被拖大过(`Resize` 的 `desired_size` 跨会话留存),再缩回
-    /// 小屏时窗口外框仍是 921,而内容被限成 873 —— ScrollArea 的滚动条贴在**内容**
-    /// 右缘,离窗口右缘 41 点,看着像"滚动条飘在窗口中间".现在宽度显式取
-    /// `dialog::layout().width`:先在大屏跑满 6 帧把状态撑起来,再缩到小屏,
-    /// 滚动条也应贴边.
+    /// 真机上的触发条件是旧版本留在 `app.ron` 里的 `desired_size`(帮助窗口曾被撑到
+    /// 900+ 点):窗口标题栏会按 Resize 的可用宽度铺满,内容却只有 632 宽,于是滚动条
+    /// 停在内容右缘、右边空一大块.只给内容 `set_width` 治不了它,必须同时
+    /// `Window::max_width`.这里用同 id 的临时窗口把 `desired_size` 撑到 900 点来复现.
     #[test]
-    fn the_help_scrollbar_hugs_the_window_right_edge_after_the_screen_shrinks() {
+    fn the_help_scrollbar_hugs_the_window_right_edge_with_a_stale_wide_window() {
         use crate::app::test_frame::RunUiHeadless;
         use crate::app::test_support::vertical_scrollbar_rects;
 
         let ctx = egui::Context::default();
         let mut app = ConfigApp::new_for_test();
-        let input = |t: f64, w: f32, h: f32| egui::RawInput {
+        let title = t(app.lang, "help.title");
+        let input = |t: f64| egui::RawInput {
             time: Some(t),
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::pos2(0.0, 0.0),
-                egui::vec2(w, h),
+                egui::vec2(921.0, 611.0),
             )),
             ..Default::default()
         };
 
-        // 先在大屏跑满,把 Resize 的 desired_size 撑起来.
-        for i in 0..6 {
-            let _ = ctx.run_ui_headless(input(1.0 + i as f64 * 0.1, 1400.0, 900.0), |ui| {
-                render_help(&mut app, ui.ctx());
+        // 旧版残留:同一个窗口 id 的 desired_size 是 900 点.
+        for i in 0..4 {
+            let _ = ctx.run_ui_headless(input(0.5 + i as f64 * 0.1), |ui| {
+                egui::Window::new(title)
+                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .show(ui.ctx(), |ui| {
+                        ui.set_width(900.0);
+                        ui.label("seed");
+                    });
             });
         }
-        // 再缩到真机那张图的屏幕,等布局收敛.
+
         let mut out = None;
         for i in 0..6 {
-            out = Some(
-                ctx.run_ui_headless(input(2.0 + i as f64 * 0.1, 921.0, 611.0), |ui| {
-                    render_help(&mut app, ui.ctx());
-                }),
-            );
+            out = Some(ctx.run_ui_headless(input(2.0 + i as f64 * 0.1), |ui| {
+                render_help(&mut app, ui.ctx());
+            }));
         }
         let out = out.expect("至少跑过一帧");
         let win = ctx
@@ -1754,8 +1759,8 @@ mod tests {
             .expect("帮助内容超过最大高度,却没有画出滚动条");
 
         assert!(
-            win.width() <= 921.0 - 24.0,
-            "帮助窗口宽 {:.0} 点,几乎铺满 921 点的屏幕 —— 宽度没按内容定",
+            win.width() <= 648.0 + 2.0,
+            "帮助窗口宽 {:.0} 点,没有从旧的 900 点收回到内容宽 632(+16 边框)",
             win.width()
         );
         assert!(
@@ -1855,7 +1860,7 @@ pub fn render_lint_window(app: &mut ConfigApp, ctx: &egui::Context) {
     };
     let mut open = true;
     let mut close = false;
-    let layout = super::dialog::layout(ctx, 780.0, LINT_FIXED_HEIGHT);
+    let layout = crate::app::dialog::layout(ctx, 780.0, LINT_FIXED_HEIGHT);
     egui::Window::new("检查 schema")
         .collapsible(false)
         // 尺寸交给 `dialog::layout`:宽度钉死、高度按屏幕与内容自适应.
@@ -1863,6 +1868,8 @@ pub fn render_lint_window(app: &mut ConfigApp, ctx: &egui::Context) {
         // "报告只有两行、窗口却缩不回去"和"窗口比屏幕还宽"的来源,所以不再保留
         // 手动缩放.内容/屏幕变了,窗口自己跟着变.
         .resizable(false)
+        // 同帮助窗口:标题栏会撑满持久化的宽度,外框必须一起钳住.
+        .max_width(layout.outer_width())
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .open(&mut open)
         .show(ctx, |ui| {

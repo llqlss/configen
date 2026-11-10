@@ -47,6 +47,17 @@ pub(crate) struct DialogLayout {
     pub(crate) body_max_height: f32,
 }
 
+impl DialogLayout {
+    /// 传给 `Window::max_width` 的**外框**宽(内容宽 + 窗口 frame).
+    ///
+    /// 光在内容上 `ui.set_width` 不够:窗口标题栏会撑满 `Resize` 的可用宽度,
+    /// 而那个宽度来自跨会话留存的 `desired_size`(真机上曾把帮助窗口钉在 921 宽,
+    /// 内容只有 632,右侧空出一大块).必须同时把窗口自身的最大宽度也钳住.
+    pub(crate) fn outer_width(&self) -> f32 {
+        self.width + WINDOW_FRAME_WIDTH
+    }
+}
+
 /// 按当前屏幕给三个窗口算一套统一尺寸.
 ///
 /// `fixed_height` 是滚动区**之外**那部分的高度(标题栏、窗口 frame、固定表头、
