@@ -59,9 +59,9 @@ format = "json"
 path = "~/.config/configen/actions-gallery.json"
 create_parents = true
 
-[font]
-family = "PingFang SC, Helvetica Neue, sans-serif"
-default_size = 14.0
+# [font]
+# family = "PingFang SC, Helvetica Neue, sans-serif"
+# default_size = 14.0
 
 # =============================================================================
 # 第 1 组:基础 actions — 单按钮 + 单命令

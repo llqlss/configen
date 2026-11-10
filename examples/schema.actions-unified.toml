@@ -81,9 +81,9 @@ create_parents = true
 #             输入框的焦点清掉.
 save_mode = "on_blur"
 
-[font]
-family = "PingFang SC, Helvetica Neue, sans-serif"
-default_size = 14.0
+# [font]
+# family = "PingFang SC, Helvetica Neue, sans-serif"
+# default_size = 14.0
 
 # =============================================================================
 # 第 1 组:click 触发 — 统一写法的最简形态

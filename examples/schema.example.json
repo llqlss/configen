@@ -19,13 +19,6 @@
     "auto_save_interval_ms": 200,
     "reload_policy": "on_change"
   },
-  "font": {
-    "family": "PingFang SC, Helvetica Neue, Helvetica, Arial, sans-serif",
-    "style": "normal",
-    "weight": 400,
-    "default_size": 14.0,
-    "face": "Regular"
-  },
   "ui": {
     "hide_schema_path": false,
     "hide_output_path": false,

@@ -127,16 +127,16 @@ reload_policy = "on_change"  # 监听外部修改 → UI 弹"output 被外部修
 #   * default_color : 默认文字色;ConfigItem.color / accent 单独覆盖.
 #                     **故意不写** —— 原因见本节末尾的说明.
 #   * face          : 一些平台 (Linux fontconfig) 需要的额外 hint;macOS / Windows 可忽略
-[font]
-family = "PingFang SC, Helvetica Neue, Helvetica, Arial, sans-serif"
-style = "normal"
-weight = 400
-default_size = 14.0
+# [font]
+# family = "PingFang SC, Helvetica Neue, Helvetica, Arial, sans-serif"
+# style = "normal"
+# weight = 400
+# default_size = 14.0
 # 这里原先写死了 default_color = "#333333".那是按浅色面板挑的:一旦用户在自己的
 # manifest 里写 theme = "dark",这个 #333333 对深色面板 #1B1B1B 只有 1.4:1 的
 # 对比度,整份配置的文字会糊成一片(manifest 顶层的 theme 优先于本文件的 theme).
 # 不写就跟着主题走,两个主题下都读得清.真要写死文字色,请同时钉死 theme.
-face = "Regular"
+# face = "Regular"
 
 # UI 配置项:按需隐藏某些默认控件,以及打开可选的显示增强(给高级用户做极简面板).
 #   * hide_schema_path        : 隐藏顶部 schema 文件路径 label
