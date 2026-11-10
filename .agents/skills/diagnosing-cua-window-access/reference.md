@@ -93,6 +93,20 @@ The two failures are tool-side patterns, not cmux-cua-specific:
 `scripts/cgwin.sh` is the portable part: it talks to CoreGraphics directly and has no
 dependency on any particular driver.
 
+### DeepSeek Harness (dsh)
+
+DSH ships its own AX-driven desktop toolset — `desktop_observe`, `desktop_screenshot`,
+`desktop_find_text`, `desktop_click`, `desktop_windows` — instead of cmux-cua. Both failures
+above apply unchanged:
+
+- `desktop_observe` on a floating window returns the menu bar or an empty element list.
+- No `desktop_*` tool accepts a `window_id`, so Step 4 has no direct equivalent. Bypass AX:
+  screenshot by pid to read, `desktop_find_text` / `desktop_click(text=...)` (OCR) to locate,
+  `global=true` + coordinates to deliver when OCR cannot name the target.
+- `scripts/cgwin.sh` needs nothing but bash and Xcode CLT, so it runs unchanged inside DSH.
+- Every command in the checklist below runs as-is in DSH's bash tool; only the sentinel hook
+  has no counterpart.
+
 ---
 
 ## Verification checklist
