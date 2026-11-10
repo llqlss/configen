@@ -743,6 +743,62 @@ mod tests {
         );
     }
 
+    /// 旧版本把窗口撑宽后,新版本要能自己收回来.
+    ///
+    /// `Resize` 的 `desired_size` 跨会话留存,标题栏会按它铺满;只在内容上
+    /// `set_width` 的话,窗口外框仍是旧的 900 点,边缘照样被切.
+    #[test]
+    fn a_stale_wide_error_history_window_shrinks_back_to_its_content_width() {
+        use crate::app::test_frame::RunUiHeadless;
+
+        let ctx = egui::Context::default();
+        let input = |t: f64| egui::RawInput {
+            time: Some(t),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(921.0, 611.0),
+            )),
+            ..Default::default()
+        };
+
+        // 模拟旧版本留下的 900 点宽窗口状态.
+        for i in 0..4 {
+            let _ = ctx.run_ui_headless(input(0.5 + i as f64 * 0.1), |ui| {
+                egui::Window::new("seed")
+                    .id(egui::Id::unique("post_save_errors"))
+                    .show(ui.ctx(), |ui| {
+                        ui.set_width(900.0);
+                        ui.label("seed");
+                    });
+            });
+        }
+
+        let mut app = ConfigApp::new_for_test();
+        app.post_save_errors = [err_at("make")].into_iter().collect();
+        app.show_post_save_errors_window = true;
+        for i in 0..4 {
+            let _ = ctx.run_ui_headless(input(2.0 + i as f64 * 0.1), |ui| {
+                render_post_save_errors_window(&mut app, ui.ctx());
+            });
+        }
+
+        let win = ctx
+            .layer_id_at(egui::pos2(921.0 / 2.0, 611.0 / 2.0))
+            .and_then(|l| ctx.memory(|m| m.area_rect(l.id)))
+            .expect("屏幕正中探不到错误历史窗口");
+        assert!(
+            win.width() <= 780.0 + 16.0 + 2.0,
+            "错误历史窗口宽 {:.0} 点,没有从旧的 900 点收回到 780(+16 边框)",
+            win.width()
+        );
+        assert!(
+            win.left() >= 0.0 && win.right() <= 921.0,
+            "错误历史窗口 [{:.0}, {:.0}] 超出了 921 点的屏幕",
+            win.left(),
+            win.right()
+        );
+    }
+
     /// 点「清空」真的把错误清掉,而不是只画了个按钮.
     ///
     /// 这是一条**破坏性**动作,而且是这个窗口里唯一改数据的入口:按钮画出来、点了没
