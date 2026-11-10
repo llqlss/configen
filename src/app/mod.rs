@@ -758,6 +758,7 @@ mod actions;
 mod boot;
 mod commands;
 pub mod copy_config;
+mod dialog;
 mod form;
 /// 开发者检查器.`Style::debug` 只在 debug 构建里存在,故整模块同款门禁.
 #[cfg(debug_assertions)]

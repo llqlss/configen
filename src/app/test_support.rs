@@ -207,6 +207,28 @@ pub(crate) fn window_height_of(rect: Option<egui::Rect>, what: &str) -> f32 {
         .height()
 }
 
+/// 画面里所有**细长竖直矩形**,也就是 egui 的滚动条/滚动条手柄.
+///
+/// 判据取得很宽(宽 ≤16 点、高 >80 点):滚动条本身约 8 点宽,手柄更短;
+/// 窗口边框、按钮底色都到不了这个高宽比.真机上「滚动条缩在内容右缘、
+/// 没贴窗口右缘」这类毛病,只有量这个矩形才看得出来.
+pub(crate) fn vertical_scrollbar_rects(shapes: &[egui::epaint::ClippedShape]) -> Vec<egui::Rect> {
+    fn collect(shape: &egui::Shape, out: &mut Vec<egui::Rect>) {
+        match shape {
+            egui::Shape::Rect(r) => {
+                if r.rect.width() <= 16.0 && r.rect.height() > 80.0 {
+                    out.push(r.rect);
+                }
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    shapes.iter().for_each(|c| collect(&c.shape, &mut out));
+    out
+}
+
 /// 一次渲染里画了几条**横线**(两端 y 相同的 `Shape::LineSegment`).
 ///
 /// `ui.separator()` 画的就是这个,而且它不产生任何 `Shape::Text` ——

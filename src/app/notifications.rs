@@ -293,6 +293,10 @@ pub fn apply_summary_toast(app: &mut ConfigApp, summary: &PostSaveSummary) {
     }
 }
 
+/// 错误历史窗口里滚动区**之外**的高度:标题栏 + frame(约 46 点)、顶部
+/// 「清空 / ESC 关闭」行(约 24)、分隔线,以及底部「关闭」行(约 40).
+const ERRORS_FIXED_HEIGHT: f32 = 120.0;
+
 /// 渲染 post_save 错误历史窗口.
 pub fn render_post_save_errors_window(app: &mut ConfigApp, ctx: &egui::Context) {
     let lang = app.lang;
@@ -303,22 +307,21 @@ pub fn render_post_save_errors_window(app: &mut ConfigApp, ctx: &egui::Context) 
     // `open` 借走了,闭包里再碰它就是二次可变借用.
     let mut close = false;
     let mut reveal_target: Option<std::path::PathBuf> = None;
+    let layout = super::dialog::layout(ctx, 780.0, ERRORS_FIXED_HEIGHT);
     egui::Window::new(t_fmt(lang, "errors.title", &[("n", &total.to_string())]))
+        // 标题里带着条数,`Window` 默认拿标题当 id —— 条数一变就是一个"新窗口",
+        // 位置/尺寸各存一份.钉一个固定 id,窗口始终是同一扇窗.
+        .id(egui::Id::unique("post_save_errors"))
         .collapsible(false)
-        .resizable(true)
-        .default_width(720.0)
-        // **高度只设上限,不设默认值**.
-        //
-        // `Window` 的 `Resize` 对可缩放的窗口取 `desired_size = 默认高度.max(内容高度)`,
-        // 而且这个值会跨帧留存 —— 所以 `default_height(420)` 的效果是"永远至少 420 点高",
-        // 哪怕只有一条 `(暂无错误)`.宽度不受影响:它取的是内容的宽度,这正是我们想要的.
-        //
-        // 同一处写法的另一个实例是「检查 schema」窗口(见 `app::modals`),那边有渲染
-        // 测试盯着高度;这里补了一条同形的.
-        .max_height(520.0)
+        // 尺寸交给 `dialog::layout`:宽度钉死、高度按屏幕与内容自适应.
+        // 可缩放窗口的 `desired_size` 跨帧/跨会话留存且只增不减;上一版"长命令把
+        // 窗口撑到 999 点、比屏幕还宽、两边边缘被切"就是它和横向 `Extend` 的
+        // label 一起造成的.
+        .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .open(&mut open)
         .show(ctx, |ui| {
+            ui.set_width(layout.width);
             ui.horizontal(|ui| {
                 if ui.button(t(lang, "errors.clear")).clicked() {
                     clear = true;
@@ -326,75 +329,109 @@ pub fn render_post_save_errors_window(app: &mut ConfigApp, ctx: &egui::Context) 
                 ui.weak(t(lang, "errors.esc_hint"));
             });
             ui.separator();
-            // 分支而不是提前 `return`:底下那个 Close 按钮是**唯一**显眼的关闭口,
-            // 空列表这条路上漏掉它,窗口就只剩下标题栏那个小 × 可点 —— 正是这次
-            // 要修的东西.
-            if total == 0 {
-                ui.weak(t(lang, "errors.empty"));
-            } else {
-                egui::ScrollArea::vertical()
-                    // 高度自适应(第二项 `true`):配合 `max_height`,几条错误时窗口
-                    // 贴着内容,多了才撑到上限并滚动.写成 `false` 会让它撑满可用高度,把
-                    // 上面那句"不设默认高度"整个抵消掉 —— 两处必须一起改.
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        for (i, err) in app.post_save_errors.iter().rev().enumerate() {
-                            let num = total - i;
-                            ui.group(|ui| {
+            // 空列表也走 ScrollArea:底下的最小高度对"暂无错误"同样成立,窗口不会
+            // 因为没内容就塌成一条.底下那个 Close 按钮在两条路上都会画到.
+            egui::ScrollArea::vertical()
+                // 与另外两个窗口同款:最多 `body_max_height`.
+                .max_height(layout.body_max_height)
+                // 横向铺满,纵向跟着内容 —— 滚动条贴窗口右缘.
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    // 最小体量写在**内容**上:`auto_shrink` 的纵向 true 会把外框
+                    // 收窄到内容高度,`min_scrolled_height` 会被这一步盖掉.
+                    ui.set_min_height(layout.body_min_height);
+                    if total == 0 {
+                        ui.weak(t(lang, "errors.empty"));
+                        return;
+                    }
+                    for (i, err) in app.post_save_errors.iter().rev().enumerate() {
+                        let num = total - i;
+                        ui.group(|ui| {
+                            let row_w = ui.available_width();
+                            let exit_text = match err.exit_code {
+                                Some(c) => format!("exit {c}"),
+                                None => "spawn err".to_string(),
+                            };
+                            let exit_color = egui::Color32::from_rgb(200, 60, 60);
+
+                            // origin 截断到给定宽度,全文走悬浮提示.不截的话,
+                            // 横向布局里的 label 不换行,长 origin 会把命令和按钮
+                            // 一起往右推出窗口.
+                            let origin = |ui: &mut egui::Ui, max_w: f32| {
+                                ui.scope(|ui| {
+                                    ui.set_max_width(max_w);
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(format!("[{}]", err.origin)).weak(),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(&err.origin);
+                                });
+                            };
+                            // 右侧「打开日志 + 时间」.窄屏上挪到第二行,免得和
+                            // origin 抢位置.
+                            let mut trailing = |ui: &mut egui::Ui| {
+                                if let Some(log_path) = &err.log_path {
+                                    let btn = ui.button(t(lang, "errors.open_log"));
+                                    if btn.clicked() {
+                                        reveal_target = Some(log_path.clone());
+                                    }
+                                    btn.on_hover_text(log_path.display().to_string());
+                                }
+                                ui.weak(format_save_time(err.at));
+                            };
+
+                            if row_w >= 420.0 {
+                                // 300 点留给右边:中英文的「打开日志 + 时间」都在
+                                // 150 点上下,留一倍余量.origin 最多占四成半.
+                                let origin_max = ((row_w - 300.0).max(40.0)).min(row_w * 0.45);
                                 ui.horizontal(|ui| {
                                     ui.label(egui::RichText::new(format!("#{num}")).strong());
-                                    ui.weak(format!("[{}]", err.origin));
-                                    ui.label(&err.command);
-                                    let exit_text = match err.exit_code {
-                                        Some(c) => format!("exit {c}"),
-                                        None => "spawn err".to_string(),
-                                    };
-                                    ui.colored_label(
-                                        egui::Color32::from_rgb(200, 60, 60),
-                                        exit_text,
-                                    );
+                                    origin(ui, origin_max);
+                                    ui.colored_label(exit_color, exit_text);
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if let Some(log_path) = &err.log_path {
-                                                let btn = ui.button(t(lang, "errors.open_log"));
-                                                if btn.clicked() {
-                                                    reveal_target = Some(log_path.clone());
-                                                }
-                                                btn.on_hover_text(log_path.display().to_string());
-                                            }
-                                            ui.weak(format_save_time(err.at));
-                                        },
+                                        trailing,
                                     );
                                 });
-                                if !err.stderr.is_empty() {
-                                    ui.label(
-                                        egui::RichText::new(&err.stderr)
-                                            .monospace()
-                                            .color(egui::Color32::from_rgb(180, 80, 80)),
-                                    );
-                                }
-                                if !err.stdout.is_empty() {
-                                    ui.label(egui::RichText::new(&err.stdout).monospace().weak());
-                                }
-                            });
-                            ui.add_space(4.0);
-                        }
-                    });
-            }
+                            } else {
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(format!("#{num}")).strong());
+                                    origin(ui, (row_w - 120.0).max(40.0));
+                                    ui.colored_label(exit_color, exit_text);
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.add_space((ui.available_width() - 140.0).max(0.0));
+                                    trailing(ui);
+                                });
+                            }
+                            // 命令单独一行:以前和 origin / 按钮挤在同一个
+                            // `horizontal` 里,长命令不换行,正是窗口被撑出屏幕的
+                            // 直接原因.竖排里 label 默认换行,超长命令也会折.
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(&err.command).monospace())
+                                    .wrap(),
+                            );
+                            if !err.stderr.is_empty() {
+                                ui.label(
+                                    egui::RichText::new(&err.stderr)
+                                        .monospace()
+                                        .color(egui::Color32::from_rgb(180, 80, 80)),
+                                );
+                            }
+                            if !err.stdout.is_empty() {
+                                ui.label(egui::RichText::new(&err.stdout).monospace().weak());
+                            }
+                        });
+                        ui.add_space(4.0);
+                    }
+                });
             // 标题栏那个小 × 太不显眼(真机验收时"找不到怎么关"),右下角给一个
-            // 带字的按钮.右对齐是这类"确认型"窗口的惯例位置.
-            //
-            // 右对齐用 `add_space` 挪,不用 `with_layout(right_to_left)`:后者放在
-            // `ScrollArea` 后面会把窗口撑高到 420 点(实测:一条错误也从 117 变 420,
-            // 上面那条"贴着内容"的断言正是盯着这个的).
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.add_space((ui.available_width() - 64.0).max(0.0));
-                if ui.button(t(lang, "common.close")).clicked() {
-                    close = true;
-                }
-            });
+            // 带字的按钮.位置与另外两个窗口统一.
+            if super::dialog::close_footer(ui, lang) {
+                close = true;
+            }
         });
     if close {
         open = false;
@@ -635,17 +672,15 @@ mod tests {
         assert!(shows(&empty, "暂无错误"), "{empty:?}");
     }
 
-    /// 只有一两条时,窗口要贴着内容,别留一大片空白.
+    /// 只有一两条时也保住最小体量,长列表在窗口内滚.
     ///
-    /// `Window` 的 `Resize` 对可缩放窗口取 `desired_size = 默认高度.max(内容高度)`
-    /// 且跨帧留存 —— 原来写死的 `default_height(420)` 于是成了"永远至少 420 点高",
-    /// 配一行错误就是一块空板.
-    ///
-    /// 用**一条**错误,不能用空历史:空那条压根不经过 ScrollArea(内容只有一行
-    /// `(暂无错误)`),而撑高的正是 ScrollArea —— 拿空的那份测,改不改都是绿的
-    /// (实测踩到过,和「检查 schema」窗口是同一个坑).
+    /// 历史:原来写死 `default_height(420)`,一条错误也是一块空板;后来改成贴着
+    /// 内容走,又缩成 166 点。现在三个窗口共用 `dialog::layout`:内容短时保住
+    /// 最小体量,内容长时到屏幕上限为止。最小体量必须写在 ScrollArea 的**内容**
+    /// 上——`auto_shrink([false,true])` 会把外框收窄到内容高度,`min_scrolled_height`
+    /// 在那一步会被盖掉(实测过)。
     #[test]
-    fn a_short_error_history_does_not_leave_a_tall_empty_window() {
+    fn a_short_error_history_keeps_a_comfortable_height() {
         let (_, short) = paint_history([err_at("make fmt")]);
         let (_, long) = paint_history((0..20).map(|i| err_at(&format!("cmd{i}"))));
 
@@ -653,12 +688,56 @@ mod tests {
         let long = crate::app::test_support::window_height_of(long, "「错误历史」");
 
         assert!(
-            short < 200.0,
-            "只有一条错误,窗口却高 {short} 点 —— 底下全是空白(原来高 420 点)"
+            short >= 300.0,
+            "只有一条错误,窗口只有 {short} 点高 —— 又缩成「小小的一个」了"
         );
         assert!(
             short < long,
             "窗口高度没跟着内容走:一条 {short} 点,20 条 {long} 点"
+        );
+        assert!(
+            long <= 900.0 - 48.0,
+            "长列表的窗口高 {long} 点,超出了 1200×900 的测试屏幕(上下要留 24 点)"
+        );
+    }
+
+    /// 长命令不能把错误历史顶出屏幕.
+    ///
+    /// 真机上那条 action 错误的 origin/command 加起来 999 点宽,窗口在 `horizontal`
+    /// 里被撑到比屏幕还宽,居中锚定导致左右同时被切,「打开日志」按钮整个跑到屏幕外.
+    /// 现在 origin 截断(悬浮看全文)、command 单独一行换行,按钮留在窗口里.
+    #[test]
+    fn a_long_command_does_not_push_the_error_history_off_screen() {
+        let mut err = err_at(
+            "/Users/example/Library/SampleApp/Customize/forConfigen/shell_script/update_product_config.sh \
+             --upload --part 819G-A928-K471",
+        );
+        err.origin = "action:product_config.确认上传成品料号".to_string();
+        err.exit_code = Some(28);
+        err.stderr = "curl: (28) Connection timed out after 1006 milliseconds".to_string();
+        err.log_path = Some("/tmp/upload.log".into());
+
+        let (_, rect) = paint_history([err.clone()]);
+        let win = rect.expect("屏幕正中探不到错误历史窗口");
+        assert!(
+            win.left() >= 0.0 && win.right() <= 1200.0,
+            "错误历史窗口 [{:.0}, {:.0}] 超出了 1200 点宽的屏幕",
+            win.left(),
+            win.right()
+        );
+
+        let rects = paint_history_rects([err]);
+        let (_, btn) = rects
+            .iter()
+            .find(|(text, _)| text == "打开日志")
+            .expect("长命令下「打开日志」按钮没画出来");
+        assert!(
+            btn.left() >= win.left() && btn.right() <= win.right(),
+            "「打开日志」按钮 [{:.0}, {:.0}] 跑到了窗口 [{:.0}, {:.0}] 外面",
+            btn.left(),
+            btn.right(),
+            win.left(),
+            win.right()
         );
     }
 

@@ -182,37 +182,33 @@ pub fn render_manifest_warning(app: &mut ConfigApp, ctx: &egui::Context) {
     }
 }
 
+/// 帮助窗口里滚动区**之外**的高度:标题栏 + 窗口上下 frame(约 46 点)、
+/// 底部「关闭」行(约 40 点),再留几点的余量.
+const HELP_FIXED_HEIGHT: f32 = 90.0;
+
 pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
     let lang = app.lang;
-    // 按**屏幕剩下的地方**给上限,不按内容的理想尺寸.
-    //
-    // 窗口是居中锚定的:内容一旦比窗口高/宽,上下(左右)两头会同时被切到屏幕外 ——
-    // 被切掉的恰好是首尾两组内容(顶上的快捷键表开头、底下的模式与关闭按钮),
-    // 而用户没有任何迹象知道自己少看了东西.小窗口下这几乎是必然:这张表有二十来行.
-    let screen = ctx.content_rect();
-    // 96 点留给标题栏与窗口四周的留白;下限 160 是"再挤也得能看见几行".
-    let max_h = (screen.height() - 96.0).max(160.0);
-    let max_w = (screen.width() - 48.0).max(240.0);
-    // 横着也塞不下时,给说明列一个宽度上限让它折行.
-    //
-    // `Grid` 的列宽上限**一旦有限**,egui 就切进"先量宽度再摆放"的折行模式,布局要
-    // 好几帧才收敛 —— 常见宽度下平白开这个模式,帮助窗口每开一次都先抖一下,而它
-    // 现在这 584 点本来就塞得进常见窗口.所以只在 `max_w` 真的撑不下时才开:那条路
-    // 的另一半是"右边整段被切掉",两害相权,折行好得多.
-    //
     // 阈值**按语言给**,不写死一个数:英文说明比中文长得多,同一张表英文的自然宽度
     // 约 800 点、中文约 610(实测,含键位列与列间距).沿用中文那个阈值的话,
     // 640 宽的屏幕上切到英文,窗口会撑到 800 宽 —— 而它是居中锚定的,两头各切掉一大块,
-    // 用户看不出自己少读了什么.这与文件顶部那条"塞不进屏幕"的顾虑是同一件事.
+    // 用户看不出自己少读了什么.
     let natural_w = match lang {
         Lang::Zh => 620.0,
         Lang::En => 820.0,
     };
+    // `+ 12` 是给纵向滚动条和右缘留的余量:滚动条占的是内容宽,不留的话它会压住
+    // 说明列最后一两个字.
+    let layout = super::dialog::layout(ctx, natural_w + 12.0, HELP_FIXED_HEIGHT);
+    // 横着也塞不下时,给说明列一个宽度上限让它折行.
+    //
+    // `Grid` 的列宽上限**一旦有限**,egui 就切进"先量宽度再摆放"的折行模式,布局要
+    // 好几帧才收敛 —— 常见宽度下平白开这个模式,帮助窗口每开一次都先抖一下.所以
+    // 只在内容真的撑不下时才开.
     let grid = |id: &str| {
         let g = egui::Grid::new(id).num_columns(2).spacing([18.0, 6.0]);
         // 200 = 键位列(等宽字体,最长那条「Cmd + + / - / 0」约 150 点)加列间距.
-        if max_w < natural_w {
-            g.max_col_width((max_w - 200.0).max(100.0))
+        if layout.width < natural_w {
+            g.max_col_width((layout.width - 200.0).max(100.0))
         } else {
             g
         }
@@ -222,8 +218,10 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
-            // 窄屏时让长句子**换行**,而不是被窗口右边缘切掉.
-            ui.set_max_width(max_w);
+            // 宽度钉死:窗口和滚动区共用一个宽度,滚动条才会贴着窗口右缘.
+            // 只用 `set_max_width` 的话,窗口宽度仍由持久化的 `desired_size` 说了算,
+            // 滚动区却按内容宽收窄 —— 就是"滚动条离右缘四十来点"的那个 bug.
+            ui.set_width(layout.width);
             ui.vertical(|ui| {
                 let cmd = if cfg!(target_os = "macos") {
                     "Cmd"
@@ -246,14 +244,18 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
                     ui.end_row();
                 };
 
-                // 表格本体进滚动区:高度上限取自屏幕,**不设默认高度** —— 内容短时
-                // 窗口贴着内容(与「检查 schema」/「错误历史」两处同款写法).
-                // 横竖都用 `auto_shrink`:横向收窄到内容宽,窗口才不会永远占满全屏;
-                // 宽上限由上面那句 `set_max_width` 保证,长了就换行.
+                // 表格本体进滚动区.高度上下限由 `dialog::layout` 按屏幕算:至少
+                // `body_min_height`,最多把屏幕剩下的高度用满.
+                // 横向**不收窄**(第一项 false):滚动区铺满 `set_width` 钉死的内容宽,
+                // 滚动条才会落在窗口右缘;收窄到内容宽就是内缩 bug 的另一半.
                 egui::ScrollArea::vertical()
-                    .max_height(max_h)
-                    .auto_shrink([true, true])
+                    .max_height(layout.body_max_height)
+                    .auto_shrink([false, true])
                     .show(ui, |ui| {
+                        // `auto_shrink` 的第二项 true 会把外框收窄到**内容**高度,
+                        // 所以最小体量得写在内容身上(`min_scrolled_height` 只在
+                        // 第一帧有效,收窄那一步会把它盖掉).
+                        ui.set_min_height(layout.body_min_height);
                         section(ui, t(lang, "help.section.shortcuts"));
                         grid("help_shortcuts").show(ui, |ui| {
                             keys(ui, &format!("{cmd} + Z"), t(lang, "menu.edit.undo"));
@@ -362,14 +364,10 @@ pub fn render_help(app: &mut ConfigApp, ctx: &egui::Context) {
                         ui.label(egui::RichText::new(t(lang, "help.touchbar")).weak().small());
                     });
                 // 「关闭」留在滚动区**外面**:它得永远看得见,滚到底才能找到的关闭
-                // 按钮比标题栏那个 × 还难找.
-                ui.add_space(8.0);
-                ui.separator();
-                ui.horizontal(|ui| {
-                    if ui.button(t(lang, "common.close")).clicked() {
-                        app.show_help = false;
-                    }
-                });
+                // 按钮比标题栏那个 × 还难找.位置与其他两个窗口统一成右下角.
+                if super::dialog::close_footer(ui, lang) {
+                    app.show_help = false;
+                }
             });
         });
 }
@@ -1707,6 +1705,68 @@ mod tests {
         }
     }
 
+    /// 帮助窗口的滚动条必须贴窗口右缘.
+    ///
+    /// 真机上复现过:窗口被拖大过(`Resize` 的 `desired_size` 跨会话留存),再缩回
+    /// 小屏时窗口外框仍是 921,而内容被限成 873 —— ScrollArea 的滚动条贴在**内容**
+    /// 右缘,离窗口右缘 41 点,看着像"滚动条飘在窗口中间".现在宽度显式取
+    /// `dialog::layout().width`:先在大屏跑满 6 帧把状态撑起来,再缩到小屏,
+    /// 滚动条也应贴边.
+    #[test]
+    fn the_help_scrollbar_hugs_the_window_right_edge_after_the_screen_shrinks() {
+        use crate::app::test_frame::RunUiHeadless;
+        use crate::app::test_support::vertical_scrollbar_rects;
+
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        let input = |t: f64, w: f32, h: f32| egui::RawInput {
+            time: Some(t),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(w, h),
+            )),
+            ..Default::default()
+        };
+
+        // 先在大屏跑满,把 Resize 的 desired_size 撑起来.
+        for i in 0..6 {
+            let _ = ctx.run_ui_headless(input(1.0 + i as f64 * 0.1, 1400.0, 900.0), |ui| {
+                render_help(&mut app, ui.ctx());
+            });
+        }
+        // 再缩到真机那张图的屏幕,等布局收敛.
+        let mut out = None;
+        for i in 0..6 {
+            out = Some(
+                ctx.run_ui_headless(input(2.0 + i as f64 * 0.1, 921.0, 611.0), |ui| {
+                    render_help(&mut app, ui.ctx());
+                }),
+            );
+        }
+        let out = out.expect("至少跑过一帧");
+        let win = ctx
+            .layer_id_at(egui::pos2(921.0 / 2.0, 611.0 / 2.0))
+            .and_then(|l| ctx.memory(|m| m.area_rect(l.id)))
+            .expect("屏幕正中探不到帮助窗口");
+        let bar = vertical_scrollbar_rects(&out.shapes)
+            .into_iter()
+            .max_by(|a, b| a.height().total_cmp(&b.height()))
+            .expect("帮助内容超过最大高度,却没有画出滚动条");
+
+        assert!(
+            win.width() <= 921.0 - 24.0,
+            "帮助窗口宽 {:.0} 点,几乎铺满 921 点的屏幕 —— 宽度没按内容定",
+            win.width()
+        );
+        assert!(
+            win.right() - bar.right() < 20.0,
+            "滚动条右缘在 {:.1},窗口右缘在 {:.1},相差 {:.1} 点 —— 又缩到内容右缘去了",
+            bar.right(),
+            win.right(),
+            win.right() - bar.right()
+        );
+    }
+
     /// **英文**的帮助窗口同样塞得进小屏幕.
     ///
     /// 与上一条配对,而且是本次改动最容易漏的那一格:英文说明比中文长得多,同一张表
@@ -1778,52 +1838,69 @@ pub fn open_lint_window(app: &mut ConfigApp) {
     app.show_lint_window = true;
 }
 
+/// 检查窗口里滚动区**之外**的高度:标题栏 + frame(约 46 点)、路径行(约 18)、
+/// 分隔线、可选的「N 项错误 / M 项警告」行(约 18)、底部「关闭」行(约 40).
+const LINT_FIXED_HEIGHT: f32 = 140.0;
+
 /// 渲染「检查 schema」窗口.没打开时是 no-op.
 pub fn render_lint_window(app: &mut ConfigApp, ctx: &egui::Context) {
     if !app.show_lint_window {
         return;
     }
+    let lang = app.lang;
     // take 而不是 clone:报告是整份 Vec,每帧 clone 一份只为读它.渲染完放回.
     let Some((label, report)) = app.lint_snapshot.take() else {
         app.show_lint_window = false;
         return;
     };
     let mut open = true;
+    let mut close = false;
+    let layout = super::dialog::layout(ctx, 780.0, LINT_FIXED_HEIGHT);
     egui::Window::new("检查 schema")
         .collapsible(false)
-        .resizable(true)
-        .default_width(780.0)
-        // **高度不设 `default_height`,只设上限**.真机验收时看出来的:固定 460 点高
-        // 配一份只有几行的报告,窗口底下是一大片空白 —— 那看着像"内容没加载出来".
-        // 不设默认高度,窗口就按内容收缩;上限兜住超长报告,超出的部分靠下面的
-        // ScrollArea 滚.
-        .max_height(520.0)
+        // 尺寸交给 `dialog::layout`:宽度钉死、高度按屏幕与内容自适应.
+        // 可缩放窗口的 `desired_size` 会跨帧/跨会话留存且只增不减 —— 那正是
+        // "报告只有两行、窗口却缩不回去"和"窗口比屏幕还宽"的来源,所以不再保留
+        // 手动缩放.内容/屏幕变了,窗口自己跟着变.
+        .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .open(&mut open)
         .show(ctx, |ui| {
+            ui.set_width(layout.width);
             ui.weak(&label);
             ui.separator();
             // 借用而不是 move —— 闭包跑完要把快照放回 `app.lint_snapshot`.
-            let Some(report) = report.as_ref() else {
-                ui.weak("内置 schema 没有源文件 —— 没有可检查的东西");
-                return;
-            };
-            if report.errors.is_empty() && report.warnings.is_empty() {
-                ui.label("没有发现问题");
-                return;
+            let has_issues = report
+                .as_ref()
+                .is_some_and(|r| !(r.errors.is_empty() && r.warnings.is_empty()));
+            if let Some(report) = report.as_ref()
+                && has_issues
+            {
+                ui.weak(format!(
+                    "{} 项错误 / {} 项警告",
+                    report.errors.len(),
+                    report.warnings.len()
+                ));
             }
-            let err = err_color(ui);
-            ui.weak(format!(
-                "{} 项错误 / {} 项警告",
-                report.errors.len(),
-                report.warnings.len()
-            ));
             egui::ScrollArea::vertical()
-                // 高度**自适应**(第二项 true):配合上面的 `max_height`,短报告时
-                // ScrollArea 不撑开、窗口跟着内容收缩.两项都写 false 会让它占满
-                // 可用高度 —— 那样"不设默认高度"就白设了.
+                // 与另外两个窗口同款:最多 `body_max_height`(长报告在窗口内滚).
+                .max_height(layout.body_max_height)
+                // 横向铺满,纵向跟着内容 —— 滚动条贴窗口右缘.
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
+                    // 最小体量写在**内容**上:`auto_shrink` 的纵向 true 会把外框
+                    // 收窄到内容高度,`min_scrolled_height` 会被这一步盖掉(实测
+                    // 两行报告仍只有 166 点高).
+                    ui.set_min_height(layout.body_min_height);
+                    let Some(report) = report.as_ref() else {
+                        ui.weak("内置 schema 没有源文件 —— 没有可检查的东西");
+                        return;
+                    };
+                    if report.errors.is_empty() && report.warnings.is_empty() {
+                        ui.label("没有发现问题");
+                        return;
+                    }
+                    let err = err_color(ui);
                     // 错误在前、警告在后:报告自己已经按文件里的位置排好序了
                     // (见 `cli::sort_by_line`),这里不再重排.
                     for e in &report.errors {
@@ -1833,7 +1910,13 @@ pub fn render_lint_window(app: &mut ConfigApp, ctx: &egui::Context) {
                         ui.label(format!("警告: {w}"));
                     }
                 });
+            if super::dialog::close_footer(ui, lang) {
+                close = true;
+            }
         });
+    if close {
+        open = false;
+    }
     app.show_lint_window = open;
     // 放回快照:下一帧还要读它,测试也靠它拿结果.
     app.lint_snapshot = Some((label, report));
@@ -1927,19 +2010,16 @@ mod lint_window_tests {
         paint_two_frames(|ctx| render_lint_window(&mut app, ctx))
     }
 
-    /// 报告短的时候窗口跟着内容收缩,别留一大片空白.
+    /// 短报告也要有个像样的体量,长报告在窗口内滚.
     ///
-    /// 真机验收的截图上看到的:窗口高 460 点,配一份两行的报告,底下空出四分之三
-    /// —— 看着像"内容还没加载出来".
+    /// 上一版为了"别留一大片空白"让窗口贴着内容走,两行报告只剩 166 点高 ——
+    /// 真机上看起来像"小小的一个",和错误历史/帮助不是一个量级.现在三个窗口
+    /// 共用 `dialog::layout`:内容短时也保住最小体量,内容长时到屏幕上限为止.
     ///
-    /// **报告至少要有一条**,不能拿"零问题"那份来测:那条路在 `errors.is_empty() &&
-    /// warnings.is_empty()` 处就 `return` 了,压根不经过 ScrollArea,而撑高的正是
-    /// ScrollArea.实测过 —— 用零问题那份测,改不改都是 90 点,是条假绿.
-    ///
-    /// 两条断言各管一件事:**短报告比长报告矮**(高度真的跟着内容走,而不是换个固定值),
-    /// 以及**短报告明显小于原来那个 460**(只是"变了"还不够,得变到位).
+    /// **报告至少要有一条**,不能拿"零问题"那份来测:那条路会走另一条文案,
+    /// 但两边现在都在同一个 ScrollArea 里,所以这条只是保持测试语义明确.
     #[test]
-    fn a_short_report_does_not_leave_a_tall_empty_window() {
+    fn a_short_report_keeps_a_comfortable_height() {
         let report = |errors: usize, warnings: usize| {
             Some((
                 "s.toml".to_string(),
@@ -1958,12 +2038,16 @@ mod lint_window_tests {
         let long = crate::app::test_support::window_height_of(long, "「检查 schema」");
 
         assert!(
-            short < 200.0,
-            "报告只有两行,窗口却高 {short} 点 —— 底下全是空白(原来高 460 点)"
+            short >= 300.0,
+            "两行报告的窗口只有 {short} 点高 —— 又缩成「小小的一个」了"
         );
         assert!(
             short < long,
             "窗口高度没跟着内容走:两行报告 {short} 点,30 条警告 {long} 点"
+        );
+        assert!(
+            long <= 900.0 - 48.0,
+            "长报告的窗口高 {long} 点,超出了 1200×900 的测试屏幕(上下要留 24 点)"
         );
     }
 
