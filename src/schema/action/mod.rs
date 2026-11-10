@@ -3,9 +3,9 @@
 //! # 为什么存在这个模块
 //!
 //! 「调用外部脚本」在历史上是**两套平行的定义**:字段按钮 [`ItemAction`] 与保存钩子
-//! [`PostSaveConfig`]。二者只在最底层复用同一个进程执行器,抽象层从未统一 ——
-//! 当时要靠 `io.rs` 里一个翻译函数在运行时把前者临时转成后者才能跑起来。
-//! (该翻译函数与另一套同步执行路径已随本模块落地一并删除,现在只剩一条路径。)
+//! [`PostSaveConfig`].二者只在最底层复用同一个进程执行器,抽象层从未统一 ——
+//! 当时要靠 `io.rs` 里一个翻译函数在运行时把前者临时转成后者才能跑起来.
+//! (该翻译函数与另一套同步执行路径已随本模块落地一并删除,现在只剩一条路径.)
 //!
 //! 本模块把三种来源归一成同一个 [`ActionSpec`]:
 //!
@@ -17,15 +17,15 @@
 //!
 //! **旧写法一个字段都没改**:`ItemAction` / `PostSaveConfig` / `ShellCommand` 保持原样
 //! (三者在测试里有 87 处 struct 字面量,加字段的代价远高于收益),它们作为"别名"
-//! 在 parse 阶段被翻译进 [`ActionBook`]。
+//! 在 parse 阶段被翻译进 [`ActionBook`].
 //!
 //! # 职责边界
 //!
-//! - 本模块是**纯函数 + 纯数据**,不做 IO、不起线程(执行在 `crate::io`)。
-//! - 占位符解析在 [`context`],条件求值在 [`when`]。
+//! - 本模块是**纯函数 + 纯数据**,不做 IO、不起线程(执行在 `crate::io`).
+//! - 占位符解析在 [`context`],条件求值在 [`when`].
 //! - `super::mod.rs` 仍保留 `ItemAction` / `PostSaveConfig` / `ShellCommand` 的**类型定义**
 //!   与 `validate_post_save` / `validate_actions`(公开 API 路径不变),只是它们的
-//!   校验骨架改为转调本模块的 [`filter_commands`]。
+//!   校验骨架改为转调本模块的 [`filter_commands`].
 
 pub mod context;
 pub mod lower;
@@ -55,7 +55,7 @@ pub const MAX_RETRY_DELAY_MS: u64 = 60_000;
 /// action 的触发时机.
 ///
 /// 三种来源在运行时归一为同一套执行模型,差异只在"谁来调 [`ActionSpec`]"
-/// 以及反馈走哪条通道。
+/// 以及反馈走哪条通道.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ActionTrigger {
@@ -68,14 +68,14 @@ pub enum ActionTrigger {
     Load,
 }
 
-/// 一条 action 这次不跑的原因。见 [`ActionSpec::skip_reason`]。
+/// 一条 action 这次不跑的原因.见 [`ActionSpec::skip_reason`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionSkip {
-    /// 未启用,或命令列表为空。
+    /// 未启用,或命令列表为空.
     NotRunnable,
-    /// action 级 `when` 不成立。
+    /// action 级 `when` 不成立.
     ActionWhenFalse,
-    /// 每条命令的 `when` 都不成立。
+    /// 每条命令的 `when` 都不成立.
     AllCommandsSkipped,
 }
 
@@ -139,9 +139,9 @@ impl RetryPolicy {
 /// 一条命令 + 它自己的执行覆盖.
 ///
 /// [`ShellCommand`] 用 `#[serde(flatten)]` 平铺进来,所以 TOML 写法与旧
-/// `[[post_save.commands]]` **逐字相同**,新字段只是多出来的可选键。
+/// `[[post_save.commands]]` **逐字相同**,新字段只是多出来的可选键.
 ///
-/// 不给 `ShellCommand` 本身加字段是有意的:它在测试里有 39 处 struct 字面量。
+/// 不给 `ShellCommand` 本身加字段是有意的:它在测试里有 39 处 struct 字面量.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ActionCommand {
     #[serde(flatten)]
@@ -182,7 +182,7 @@ pub struct ActionPolicy {
     ///
     /// **与 `serial` 互斥**:任一条命令 `serial = true` 时,本字段在 parse 阶段被强制
     /// 回 false 并 `info!` 警告 —— serial 的整批 job 已经在一个专用 worker 里顺序消费,
-    /// 批内再并行会与"同一命令同一时刻只有一个实例"的承诺冲突。
+    /// 批内再并行会与"同一命令同一时刻只有一个实例"的承诺冲突.
     #[serde(default)]
     pub parallel: bool,
     /// 整批的执行条件.`None` → 无条件.
@@ -206,7 +206,7 @@ pub struct ActionPolicy {
 ///
 /// 是 [`ItemAction`] 的 `pending_*` / `success_*` / `confirm*` 与
 /// [`PostSaveConfig`] 的 `blocking_*` 之外的并集 —— 后者单独放
-/// [`ActionSpec::blocking`],因为它只在 Save 触发时有意义。
+/// [`ActionSpec::blocking`],因为它只在 Save 触发时有意义.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct ActionFeedback {
     /// 触发瞬间的 toast 文案;`None` → `"正在执行: <label>"`.
@@ -228,7 +228,7 @@ pub struct ActionFeedback {
 /// 这里**没有** `align`:按钮的水平位置是**字段级**属性
 /// ([`crate::schema::ConfigItem::actions_align`]),egui 的一行布局无法让同一字段上
 /// 的按钮各自左右分开.降级成 [`ItemAction`] 时本结构只提供 size / color /
-/// background 三项,对齐方式由所在字段决定。
+/// background 三项,对齐方式由所在字段决定.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct ActionButton {
     /// 按钮文字字号(pt).
@@ -244,7 +244,7 @@ pub struct ActionButton {
 
 /// 执行期间的全屏遮罩(只有 [`ActionTrigger::Save`] 用).
 ///
-/// 存在 `Some(_)` 即等价于旧的 `PostSaveConfig.blocking = true`。
+/// 存在 `Some(_)` 即等价于旧的 `PostSaveConfig.blocking = true`.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct BlockingOverlay {
     /// 居中提示文案;`None` → `"正在执行保存后命令…"`.
@@ -261,33 +261,33 @@ pub struct BlockingOverlay {
     pub size: Option<f32>,
 }
 
-/// 统一后的 action 规格.三种来源全部归一到这里。
+/// 统一后的 action 规格.三种来源全部归一到这里.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ActionSpec {
-    /// 稳定名字.DSL 里是 `[actions.<name>]` 的表名;旧写法由 parse 阶段合成。
+    /// 稳定名字.DSL 里是 `[actions.<name>]` 的表名;旧写法由 parse 阶段合成.
     ///
     /// 用于日志 origin 标签(`action:<name>`),**不参与 DSL 反序列化**
-    /// (由 map key 注入,见 [`validate_action_book`])。
+    /// (由 map key 注入,见 [`validate_action_book`]).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
     /// 触发时机.
     #[serde(default)]
     pub trigger: ActionTrigger,
-    /// 展示名.Click 触发时同时是按钮文字。
+    /// 展示名.Click 触发时同时是按钮文字.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    /// Click 专用的归属字段 key.Save / Load 触发为 None。
+    /// Click 专用的归属字段 key.Save / Load 触发为 None.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<String>,
     /// 该 Click action 在目标 `item.actions` 里的下标.由 parse 阶段回填,
-    /// 运行时用它把"用户点的第几个按钮"映射回这份 spec。
+    /// 运行时用它把"用户点的第几个按钮"映射回这份 spec.
     #[serde(skip)]
     pub button_index: Option<usize>,
     /// 触发前是否弹模态二次确认.默认 false(点击立即执行).
     ///
     /// 放在 spec 顶层而**不是** [`ActionFeedback`] 里:`confirm` 控制的是
     /// "执行前要不要拦一下"(控制流),而 `pending_*` / `success_*` 是
-    /// "执行中/执行后的状态文案"(反馈)。语义不同,不混在一个表里。
+    /// "执行中/执行后的状态文案"(反馈).语义不同,不混在一个表里.
     #[serde(default)]
     pub confirm: bool,
     /// 确认弹窗提示文本;`None` → `"确认要执行: <label> 吗?"`.
@@ -300,7 +300,7 @@ pub struct ActionSpec {
     /// 执行策略.`#[serde(flatten)]` 让 DSL 写成平铺形态:
     /// `[actions.x]` 下直接写 `timeout_ms` / `stop_on_error` / `parallel` /
     /// `cwd` / `stdin`,子表写 `[actions.x.env]` / `[actions.x.when]` /
-    /// `[actions.x.retry]`。
+    /// `[actions.x.retry]`.
     #[serde(flatten)]
     pub policy: ActionPolicy,
     /// 反馈文案 / 二次确认.
@@ -308,7 +308,7 @@ pub struct ActionSpec {
     /// `#[serde(flatten)]` 让这些键**平铺在 `[actions.x]` 下**:`pending_text` /
     /// `success_text` / `size` / `color` / `background` / `align` 的写法与旧
     /// `[[configs.actions]]` 逐字相同,所以一块旧按钮配置改个 `trigger` / `item`
-    /// 就是等价的新写法,不需要重新分组。
+    /// 就是等价的新写法,不需要重新分组.
     #[serde(flatten)]
     pub feedback: ActionFeedback,
     /// 按钮外观.
@@ -327,12 +327,12 @@ fn default_enabled() -> bool {
     true
 }
 
-/// 校验 / 归一化后的 action 注册表.名字 → spec。
+/// 校验 / 归一化后的 action 注册表.名字 → spec.
 ///
 /// 用 newtype 而不是 `type ActionBook = BTreeMap<..>`:后者是类型别名,
-/// Rust 的孤儿规则不允许给它写 inherent `impl`(查询辅助方法就落不下来)。
+/// Rust 的孤儿规则不允许给它写 inherent `impl`(查询辅助方法就落不下来).
 /// `Deref` 到 `BTreeMap` 让 `iter()` / `values()` / 下标访问照常可用,
-/// `#[serde(transparent)]` 保证 TOML / JSON 形态就是一个普通表。
+/// `#[serde(transparent)]` 保证 TOML / JSON 形态就是一个普通表.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ActionBook(pub BTreeMap<String, ActionSpec>);
@@ -364,7 +364,7 @@ impl IntoIterator for ActionBook {
     }
 }
 
-/// 占位符替换 + 条件过滤之后、准备交给执行器的一条命令。
+/// 占位符替换 + 条件过滤之后、准备交给执行器的一条命令.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedCommand {
     /// 已完成 `${...}` 替换的命令.
@@ -373,40 +373,40 @@ pub struct ResolvedCommand {
     pub timeout: Duration,
     /// 本条命令的生效重试策略.
     pub retry: RetryPolicy,
-    /// 被 `when` 过滤掉 → true.执行器跳过它并在结果里记一条 skipped。
+    /// 被 `when` 过滤掉 → true.执行器跳过它并在结果里记一条 skipped.
     pub skipped: bool,
-    /// 本条命令自身的生效 `when`(policy 级的并入 command 之前求值的那份)。
-    /// 跳过诊断用:执行器据此在 `info!` 里报出引用到的环境变量名。
+    /// 本条命令自身的生效 `when`(policy 级的并入 command 之前求值的那份).
+    /// 跳过诊断用:执行器据此在 `info!` 里报出引用到的环境变量名.
     pub when: Option<ActionWhen>,
 }
 
-/// 一次触发的完整执行计划。
+/// 一次触发的完整执行计划.
 ///
 /// UI 线程构造(那一刻的 `AppState` / output 路径都在这里被读掉),然后 move 进
-/// 后台线程。执行层只认这个结构 —— 它不依赖 `ActionSpec` / `AppState`,
-/// 因此 retry / parallel / env / cwd / stdin 全部可独立单测。
+/// 后台线程.执行层只认这个结构 —— 它不依赖 `ActionSpec` / `AppState`,
+/// 因此 retry / parallel / env / cwd / stdin 全部可独立单测.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ActionPlan {
-    /// 日志与错误历史里的来源标签.见 [`ActionSpec::plan`] 的合成规则。
+    /// 日志与错误历史里的来源标签.见 [`ActionSpec::plan`] 的合成规则.
     pub origin: String,
-    /// 展示名.非 None 时执行成功会弹"已完成: `<label>`"。
+    /// 展示名.非 None 时执行成功会弹"已完成: `<label>`".
     pub label: Option<String>,
     pub success_text: Option<String>,
     pub success_background: Option<String>,
-    /// 已完成替换与 `when` 过滤的命令列表。
+    /// 已完成替换与 `when` 过滤的命令列表.
     pub commands: Vec<ResolvedCommand>,
-    /// 批内并行.与 `serial_key` 同时存在时以 `serial_key` 优先。
+    /// 批内并行.与 `serial_key` 同时存在时以 `serial_key` 优先.
     pub parallel: bool,
     pub stop_on_error: bool,
     pub cwd: Option<PathBuf>,
     pub env: BTreeMap<String, String>,
     pub stdin: Option<String>,
-    /// 第一条 `serial: true` 命令的 `command` 字符串;`None` → 不走串行 worker。
+    /// 第一条 `serial: true` 命令的 `command` 字符串;`None` → 不走串行 worker.
     pub serial_key: Option<String>,
     /// 这份计划来自 `trigger = "save"` 且声明了 `blocking` 块.
     ///
     /// UI 的阻塞遮罩只认这一种在飞计划;字段按钮的普通 click action 不该把
-    /// 整个界面锁住(它只是"正在上传"之类,不是保存钩子)。
+    /// 整个界面锁住(它只是"正在上传"之类,不是保存钩子).
     pub blocking_save: bool,
     /// Click 触发字段是 `secret: true` 时,这里存其字符串值;执行器在写日志 /
     /// 错误历史 / 成功回执前把它替换成掩码.命令本身仍用真实值执行.
@@ -437,22 +437,22 @@ impl ActionPlan {
         }
     }
 
-    /// 有没有至少一条真正要跑的命令(全被 `when` 跳过 → false)。
-    /// 调用方据此决定"要不要起后台线程 / 要不要弹 pending 提示"。
+    /// 有没有至少一条真正要跑的命令(全被 `when` 跳过 → false).
+    /// 调用方据此决定"要不要起后台线程 / 要不要弹 pending 提示".
     pub fn has_runnable(&self) -> bool {
         self.commands.iter().any(|c| !c.skipped)
     }
 
-    /// 计划里的命令总数(含被跳过的)。
+    /// 计划里的命令总数(含被跳过的).
     pub fn total(&self) -> usize {
         self.commands.len()
     }
 }
 
-/// 单条命令是否被自己的 `when` 过滤掉。
+/// 单条命令是否被自己的 `when` 过滤掉.
 ///
 /// [`ActionSpec::resolve_commands`] 与 [`ActionSpec::skip_reason`] 共用这一份判断,
-/// 避免「运行时跳过了、测试却算触发」这种两处漂移。
+/// 避免「运行时跳过了、测试却算触发」这种两处漂移.
 fn command_skipped(cmd: &ActionCommand, ctx: &ActionContext, env_ctx: &WhenEnv<'_>) -> bool {
     !evaluate_action_when(cmd.when.as_ref(), ctx, env_ctx)
 }
@@ -460,8 +460,8 @@ fn command_skipped(cmd: &ActionCommand, ctx: &ActionContext, env_ctx: &WhenEnv<'
 impl ActionSpec {
     /// 旧 [`ItemAction`] → [`ActionSpec`].
     ///
-    /// `idx` 只用于生成稳定的 `name`。`item` / `button_index` 由 parse 阶段的
-    /// 降级 pass 回填(那儿才知道它挂在哪个字段上)。
+    /// `idx` 只用于生成稳定的 `name`.`item` / `button_index` 由 parse 阶段的
+    /// 降级 pass 回填(那儿才知道它挂在哪个字段上).
     pub fn from_item_action(action: &ItemAction, idx: usize) -> Self {
         Self {
             name: format!("click:{idx}"),
@@ -499,8 +499,8 @@ impl ActionSpec {
 
     /// 旧 [`PostSaveConfig`] → [`ActionSpec`].
     ///
-    /// `None` 表示"没有东西可跑":未启用、或过滤后命令为空。这一处判断同时收敛了
-    /// 散落在 `io.rs` / `app/session.rs` 的四份 `enabled && !commands.is_empty()`。
+    /// `None` 表示"没有东西可跑":未启用、或过滤后命令为空.这一处判断同时收敛了
+    /// 散落在 `io.rs` / `app/session.rs` 的四份 `enabled && !commands.is_empty()`.
     pub fn from_post_save(cfg: &PostSaveConfig) -> Option<Self> {
         if !cfg.enabled {
             return None;
@@ -540,24 +540,24 @@ impl ActionSpec {
         })
     }
 
-    /// 可选 → 这条 action 现在能不能跑。
+    /// 可选 → 这条 action 现在能不能跑.
     pub fn is_runnable(&self) -> bool {
         self.enabled && !self.commands.is_empty()
     }
 
-    /// 这条 action 这次会不会真的跑:返回 `None` = 会跑,`Some(_)` = 不会跑及原因。
+    /// 这条 action 这次会不会真的跑:返回 `None` = 会跑,`Some(_)` = 不会跑及原因.
     ///
     /// 判定与运行时的 `SchemaSession::plan_for` 语义一致:
     /// 1. 未启用 / 没有命令;
     /// 2. action 级 `when` 不成立;
-    /// 3. 所有命令的 `when` 都不成立。
+    /// 3. 所有命令的 `when` 都不成立.
     ///
     /// 运行时为了不把命令级 `when` 求值两次,先调 [`Self::pre_command_skip_reason`]
-    /// 处理 1/2,再用 `ActionPlan::has_runnable` 处理 3;结果与本方法相同。
+    /// 处理 1/2,再用 `ActionPlan::has_runnable` 处理 3;结果与本方法相同.
     ///
     /// 调用方负责把 `env_ctx.base` 设成本次触发时相对路径的基准
-    /// (运行时是 action cwd;`configen test` 是案例文件目录)。
-    /// 本方法不解析 cwd,也不访问真实环境 —— `env` 由 `env_ctx` 注入。
+    /// (运行时是 action cwd;`configen test` 是案例文件目录).
+    /// 本方法不解析 cwd,也不访问真实环境 —— `env` 由 `env_ctx` 注入.
     pub fn skip_reason(&self, ctx: &ActionContext, env_ctx: &WhenEnv<'_>) -> Option<ActionSkip> {
         if let Some(reason) = self.pre_command_skip_reason(ctx, env_ctx) {
             return Some(reason);
@@ -592,7 +592,7 @@ impl ActionSpec {
         None
     }
 
-    /// 本条命令的生效超时:单条覆盖优先,其次整批,最后默认。
+    /// 本条命令的生效超时:单条覆盖优先,其次整批,最后默认.
     pub fn timeout_for(&self, cmd: &ActionCommand) -> Duration {
         let ms = cmd.timeout_ms.or(self.policy.timeout_ms);
         let ms = match ms {
@@ -602,7 +602,7 @@ impl ActionSpec {
         Duration::from_millis(ms)
     }
 
-    /// 本条命令的生效重试策略:单条覆盖优先,其次整批,最后"不重试"。
+    /// 本条命令的生效重试策略:单条覆盖优先,其次整批,最后"不重试".
     pub fn retry_for(&self, cmd: &ActionCommand) -> RetryPolicy {
         cmd.retry
             .clone()
@@ -610,10 +610,10 @@ impl ActionSpec {
             .unwrap_or_default()
     }
 
-    /// 第一条 `serial: true` 命令的 `command` 字符串。
+    /// 第一条 `serial: true` 命令的 `command` 字符串.
     ///
     /// 与历史上 `io.rs` 的 worker key 选取规则逐位相同:相同 `command` 字符串的
-    /// 所有触发跨 post_save / ItemAction 共享同一个串行 worker。
+    /// 所有触发跨 post_save / ItemAction 共享同一个串行 worker.
     pub fn serial_key(&self) -> Option<String> {
         self.commands
             .iter()
@@ -626,10 +626,10 @@ impl ActionSpec {
         self.commands.iter().any(|c| c.shell.serial)
     }
 
-    /// 解析成可执行命令列表:占位符替换 + 逐条 `when` 过滤。
+    /// 解析成可执行命令列表:占位符替换 + 逐条 `when` 过滤.
     ///
     /// `cwd` / `env` 的值**自身**也过一遍占位符,所以
-    /// `cwd = "${output_dir}"` / `env.X = "${item_value}"` 都成立。
+    /// `cwd = "${output_dir}"` / `env.X = "${item_value}"` 都成立.
     pub fn resolve_commands(
         &self,
         ctx: &ActionContext,
@@ -657,7 +657,7 @@ impl ActionSpec {
     pub fn resolve_cwd(&self, ctx: &ActionContext) -> Option<PathBuf> {
         self.policy.cwd.as_ref().map(|p| {
             // 执行层不走 shell,`~/...` 不会被替我们展开;doctor 会先展开再检查,
-            // 两边必须同语义,否则诊断通过、真正执行却找不到目录。
+            // 两边必须同语义,否则诊断通过、真正执行却找不到目录.
             crate::schema::expand_tilde(&PathBuf::from(ctx.resolve(&p.to_string_lossy())))
         })
     }
@@ -676,10 +676,10 @@ impl ActionSpec {
         self.policy.stdin.as_deref().map(|s| ctx.resolve(s))
     }
 
-    /// 在 UI 线程把这份 spec 冻结成可执行的 [`ActionPlan`]。
+    /// 在 UI 线程把这份 spec 冻结成可执行的 [`ActionPlan`].
     ///
     /// 这一步做完之后,执行层不再需要 `AppState` / `Schema` —— `when` 的求值、
-    /// 占位符替换、env / cwd / stdin 的解析全部在触发那一刻完成。
+    /// 占位符替换、env / cwd / stdin 的解析全部在触发那一刻完成.
     pub fn plan(
         &self,
         ctx: &ActionContext,
@@ -688,13 +688,13 @@ impl ActionSpec {
     ) -> ActionPlan {
         ActionPlan {
             origin: self.origin(),
-            // 只有按钮触发会在成功时弹"已完成: <label>";保存钩子保持静默。
+            // 只有按钮触发会在成功时弹"已完成: <label>";保存钩子保持静默.
             label: (self.trigger == ActionTrigger::Click)
                 .then(|| self.label.clone())
                 .flatten(),
             // 按钮触发的成功反馈有专属默认值(文案 + 中绿底色),与通用 Save 成功的
-            // 深绿区分。缺省值必须在 schema 层补齐 —— UI 只按 summary 里拿到的值画,
-            // 拿不到就退回通用成功样式,视觉上是个回归。
+            // 深绿区分.缺省值必须在 schema 层补齐 —— UI 只按 summary 里拿到的值画,
+            // 拿不到就退回通用成功样式,视觉上是个回归.
             success_text: match self.trigger {
                 ActionTrigger::Click => Some(crate::schema::trimmed_or_default(
                     self.feedback.success_text.as_deref(),
@@ -722,8 +722,8 @@ impl ActionSpec {
             env: self.resolve_env(ctx),
             stdin: self.resolve_stdin(ctx),
             serial_key: self.serial_key(),
-            // 只有保存钩子 + 声明了 blocking 的计划才该锁界面。字段按钮的
-            // click action 走同一个在飞计数,不能把整个 UI 一起禁掉。
+            // 只有保存钩子 + 声明了 blocking 的计划才该锁界面.字段按钮的
+            // click action 走同一个在飞计数,不能把整个 UI 一起禁掉.
             blocking_save: self.trigger == ActionTrigger::Save && self.blocking.is_some(),
             redact_value: if ctx.item_secret && ctx.item_value.is_some() {
                 let value = ctx.token("item_value").unwrap_or_default();
@@ -734,7 +734,7 @@ impl ActionSpec {
         }
     }
 
-    /// 日志 / 错误历史里的来源标签。
+    /// 日志 / 错误历史里的来源标签.
     ///
     /// 保持与历史标签逐字一致,老用户的日志与错误历史不会因为这次重构而变样:
     /// - 旧 `[post_save]` → `"post_save"`
@@ -784,18 +784,18 @@ impl ActionSpec {
 }
 
 impl ActionBook {
-    /// 按触发时机取所有可跑的 spec,保持稳定顺序。
+    /// 按触发时机取所有可跑的 spec,保持稳定顺序.
     ///
     /// - `Click` / `Load`:按 `name` 排序(BTreeMap 天然序)—— 调用方应改用
-    ///   [`ActionBook::click_specs`] 按按钮下标取,别用这个。
-    /// - `Save`:`post_save`(旧写法)排在同名新写法之后,保证老用户既有行为顺序。
+    ///   [`ActionBook::click_specs`] 按按钮下标取,别用这个.
+    /// - `Save`:`post_save`(旧写法)排在同名新写法之后,保证老用户既有行为顺序.
     pub fn specs_for(&self, trigger: ActionTrigger) -> Vec<&ActionSpec> {
         self.values()
             .filter(|s| s.trigger == trigger && s.is_runnable())
             .collect()
     }
 
-    /// 某个字段上的按钮 spec,按 `button_index` 升序 —— 与 `item.actions` 下标一一对应。
+    /// 某个字段上的按钮 spec,按 `button_index` 升序 —— 与 `item.actions` 下标一一对应.
     pub fn click_specs(&self, item_key: &str) -> Vec<&ActionSpec> {
         let mut out: Vec<&ActionSpec> = self
             .values()
@@ -810,14 +810,14 @@ impl ActionBook {
     }
 }
 
-/// 过滤掉 `command` 为空白(trim 后)的命令,并去掉首尾空白。
+/// 过滤掉 `command` 为空白(trim 后)的命令,并去掉首尾空白.
 ///
 /// `validate_post_save` / `validate_actions` / [`validate_action_book`] 共用同一份
-/// 规则 —— 这是三者校验骨架里唯一有实质内容的一步,其余都是 clamp 重建。
+/// 规则 —— 这是三者校验骨架里唯一有实质内容的一步,其余都是 clamp 重建.
 ///
 /// trim 是**行为修正**,不只是清理:`Command::new(" echo ")` 会 ENOENT,而 DSL
 /// 侧 [`validate_action_book`] 一直 trim —— 不在这里统一,同一条命令换个写法
-/// 就从一个能跑变成另一个跑不起来,lint 还一个字不说。
+/// 就从一个能跑变成另一个跑不起来,lint 还一个字不说.
 pub fn filter_commands(commands: Vec<ShellCommand>) -> Vec<ShellCommand> {
     commands
         .into_iter()
@@ -832,7 +832,7 @@ pub fn filter_commands(commands: Vec<ShellCommand>) -> Vec<ShellCommand> {
         .collect()
 }
 
-/// 归一化重试策略:越界值静默回退默认。
+/// 归一化重试策略:越界值静默回退默认.
 pub fn normalize_retry(r: Option<RetryPolicy>) -> Option<RetryPolicy> {
     let mut r = r?;
     if r.attempts == 0 || r.attempts > MAX_RETRY_ATTEMPTS {
@@ -844,13 +844,13 @@ pub fn normalize_retry(r: Option<RetryPolicy>) -> Option<RetryPolicy> {
     Some(r)
 }
 
-/// 校验 / 归一化一整本 action 注册表(DSL 来源)。
+/// 校验 / 归一化一整本 action 注册表(DSL 来源).
 ///
 /// - `name` 由 map key 注入(DSL 里不写 `name`).
-/// - 空 `label` 的 Click action、空命令列表的 action → 整条丢弃。
-/// - `timeout_ms` / `retry` 越界 → 静默回退默认。
-/// - `parallel = true` 且含 `serial` 命令 → 强制回 false + `info!` 警告。
-/// - `enabled = false` → 丢弃(与 `[post_save] enabled = false` 对齐)。
+/// - 空 `label` 的 Click action、空命令列表的 action → 整条丢弃.
+/// - `timeout_ms` / `retry` 越界 → 静默回退默认.
+/// - `parallel = true` 且含 `serial` 命令 → 强制回 false + `info!` 警告.
+/// - `enabled = false` → 丢弃(与 `[post_save] enabled = false` 对齐).
 pub fn validate_action_book(book: Option<ActionBook>) -> Option<ActionBook> {
     let book = book?;
     let mut out: ActionBook = ActionBook::default();

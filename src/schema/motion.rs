@@ -61,14 +61,14 @@ pub struct MotionConfig {
     ///
     /// **作用范围是 configen 自己插值的那几处**:字段的 hover 底色/描边
     /// (`src/ui.rs`)、侧边栏选中行的高亮(`src/app/sidebar.rs`)、toast 的淡入淡出
-    /// (`src/app/notifications.rs`)。egui 的 `animate_bool_with_time` 内部是线性
+    /// (`src/app/notifications.rs`).egui 的 `animate_bool_with_time` 内部是线性
     /// 插值,这几处都是拿到进度后自己套一遍 —— 只喂给其中一部分会让同一个 `easing`
-    /// 在不同地方观感不同,那是 bug 不是特性。
+    /// 在不同地方观感不同,那是 bug 不是特性.
     ///
     /// 不覆盖 [`Self::transition_ms`] 管的那些:group 折叠 / 面板收放 / 浮层淡入是
     /// egui 自己画的,`show_when` 显隐与 switch 滑动虽然由 configen 调用,但走的是
     /// egui 的 `animate_bool_responsive` —— 五处缓动都写死在 egui 内部
-    /// (前者各按各的,后者统一 cubic_out),外部喂不进去。
+    /// (前者各按各的,后者统一 cubic_out),外部喂不进去.
     #[serde(default)]
     pub easing: Option<String>,
 }

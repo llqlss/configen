@@ -64,7 +64,7 @@ fn poll_schema_reload_defers_structural_change_while_dirty() {
 
     app.poll_schema_reload_results();
 
-    // 结构变化会删字段：不直接应用，先挂起等用户确认。
+    // 结构变化会删字段:不直接应用,先挂起等用户确认.
     assert!(
         !app.pending_schema_reload.is_empty(),
         "dirty 且会丢值的重载必须先挂起"

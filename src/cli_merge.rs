@@ -1,6 +1,6 @@
 //! `configen merge`:按字段选择 mine / theirs 并写出合并结果.
 //!
-//! 这是字段级合并的 CLI 引擎;GUI 的“与磁盘对比”可以复用同一套 flat map 语义.
+//! 这是字段级合并的 CLI 引擎;GUI 的「与磁盘对比」可以复用同一套 flat map 语义.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

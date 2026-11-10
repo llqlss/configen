@@ -264,7 +264,7 @@ schema 里的其他 action):
 
 `configen validate` 在这两类行为之上多报两条 **error**(带位置):`command` 是空串、
 `command` 含 `NUL(\0)` —— 前者启动后静默消失,后者要等到 spawn 才化作一条与真因无关的
-「启动 …失败」。命令串没有长度上限:限值没有语义锚点,交由 shell 自己判断.
+「启动 …失败」.命令串没有长度上限:限值没有语义锚点,交由 shell 自己判断.
 
 注意区分两类错误:上面这些是**宽容回退**(丢一条 / 回默认值);而**枚举字面量写错**(`trigger`
 的非枚举值、`backoff` 的非枚举值)是**硬错误** —— 整份 schema 解析失败,应用回退到内置默认
@@ -272,19 +272,19 @@ schema 并在启动时弹 Parse 告警.
 
 ## 10. 信任边界与安全建议
 
-- **隐式发现的 schema / manifest 默认不执行 `load` / `save` action**。cwd 是第二级查找位置；
-  在不可信仓库里直接运行 `configen`，不会因为仓库里放了 `configen.json` 就自动执行命令。
-  用户点击按钮的 `click` action 仍可运行（点击本身就是一次明确动作）。
-- 显式给 `--schema <path>` / `edit --schema` / `-m <manifest>` 时视为信任该来源；
-  `--trust-actions` 可显式信任 cwd 自动发现，`--no-actions`（或 `CONFIGEN_NO_ACTIONS=1`）
-  全局禁用所有 action（包括 click）。
-- `confirm` 只对 `click` 生效；`load` / `save` 是自动触发，不弹确认框，因此信任开关是它们
-  唯一的前置门。确认框会显示展开后的 argv / shell（secret 已打码）。
-- 普通 CLI 优先使用直接执行模式；只有需要 shell 语法时才用 `shell: true`。shell 模式中的
-  用户可控内容必须正确引用，避免命令注入。
+- **隐式发现的 schema / manifest 默认不执行 `load` / `save` action**.cwd 是第二级查找位置;
+  在不可信仓库里直接运行 `configen`,不会因为仓库里放了 `configen.json` 就自动执行命令.
+  用户点击按钮的 `click` action 仍可运行(点击本身就是一次明确动作).
+- 显式给 `--schema <path>` / `edit --schema` / `-m <manifest>` 时视为信任该来源;
+  `--trust-actions` 可显式信任 cwd 自动发现,`--no-actions`(或 `CONFIGEN_NO_ACTIONS=1`)
+  全局禁用所有 action(包括 click).
+- `confirm` 只对 `click` 生效;`load` / `save` 是自动触发,不弹确认框,因此信任开关是它们
+  唯一的前置门.确认框会显示展开后的 argv / shell(secret 已打码).
+- 普通 CLI 优先使用直接执行模式;只有需要 shell 语法时才用 `shell: true`.shell 模式中的
+  用户可控内容必须正确引用,避免命令注入.
 - action 日志、成功/失败摘要和确认预览都会把该 action 用到的 secret 字段值替换成
-  `******`；命令本身仍拿到真实值。不要把 secret 直接拼进命令之外的日志文本。
-- 脚本路径建议使用绝对路径，避免 GUI 启动环境中的 PATH 差异。
+  `******`;命令本身仍拿到真实值.不要把 secret 直接拼进命令之外的日志文本.
+- 脚本路径建议使用绝对路径,避免 GUI 启动环境中的 PATH 差异.
 
 ## 11. 错误和日志
 

@@ -826,8 +826,8 @@ fn undo_stack_50_steps_deltas_only() {
 // DoWriteOutcome / SchemaSession::clear_all_dirty (#11/#15/#16 改动覆盖率)
 // ============================================================================
 //
-// do_write 之前的签名是 `Option<anyhow::Error>`,无法区分"无需写"与"成功"。
-// 改为枚举返回值后,加上 clear_all_dirty 的三态清空测试。
+// do_write 之前的签名是 `Option<anyhow::Error>`,无法区分"无需写"与"成功".
+// 改为枚举返回值后,加上 clear_all_dirty 的三态清空测试.
 
 use configen::schema::OutputFormat;
 use std::time::SystemTime;
@@ -1005,7 +1005,7 @@ fn do_write_preserves_values_when_clearing_dirty() {
     assert_eq!(session.state.get("flag"), Some(&serde_json::json!(true)));
 }
 
-/// 值的"没变"判定必须**保序** —— 否则纯重排会被判成没变,写了等于没写。
+/// 值的"没变"判定必须**保序** —— 否则纯重排会被判成没变,写了等于没写.
 ///
 /// `serde_json` 开了 `preserve_order`,`Value::Object` 底层是 `IndexMap`,它的
 /// `PartialEq` 不看顺序.`set_with_undo` 原来直接拿 `Value` 比,于是
@@ -1068,7 +1068,7 @@ fn an_actually_equal_value_still_short_circuits() {
 
 /// 同一个数的两种 JSON 写法(`1` 与 `1.0`)也是"值没变".
 ///
-/// `serde_json::Number` 把整数与浮点放在不同分支,`json!(1) != json!(1.0)`。
+/// `serde_json::Number` 把整数与浮点放在不同分支,`json!(1) != json!(1.0)`.
 /// 而 `number` 字段的默认值常被写成整数(`"default": 1`),数字控件提交的却一律
 /// 是 f64(见 `ui::commit_number_value`)—— 用户把滑块拖回默认值,`set_with_undo`
 /// 仍会判成"变了":标脏、启动自动保存,盘上的值被重写一遍,而数值其实一个都没动.

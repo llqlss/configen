@@ -13,12 +13,12 @@ use crate::schema::{ConfigSchema, validate_item};
 /// `Value::Object` 底层是 `IndexMap`,而它的 `PartialEq` **不比较顺序**.
 /// 于是"只把两个键对调"的新值和旧值判等 —— 配置编辑器里按一次「↑」/「↓」
 /// (见 `ui::render_key_value` / `render_string_list`)就会撞上:重排算出来的
-/// 对象和原对象相等,`set_with_undo` 当场 early-return,界面动了、盘上没动。
+/// 对象和原对象相等,`set_with_undo` 当场 early-return,界面动了、盘上没动.
 ///
 /// `IndexMap::iter()` 按插入序产出,所以 `zip` 比较就是保序比较;两边长度先比,
-/// 长度不等时不用走 `zip`.仍是短路比较:第一处不同立刻返回,不会把整个对象走完。
+/// 长度不等时不用走 `zip`.仍是短路比较:第一处不同立刻返回,不会把整个对象走完.
 ///
-/// 数字另有跨表示比较:同一个数的 `1` 与 `1.0` 也算没变,见 [`number_eq`]。
+/// 数字另有跨表示比较:同一个数的 `1` 与 `1.0` 也算没变,见 [`number_eq`].
 pub(crate) fn unchanged(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Object(x), Value::Object(y)) => {
@@ -35,24 +35,24 @@ pub(crate) fn unchanged(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// 两个 `Number` 是不是**同一个数**,跨整数 / 浮点两种内部表示。
+/// 两个 `Number` 是不是**同一个数**,跨整数 / 浮点两种内部表示.
 ///
 /// `serde_json` 把整数与浮点放在 `Number` 的不同分支,`json!(1) == json!(1.0)`
-/// 是 false。而 `number` 字段的默认值常被写成整数,数字控件提交的却一律是 f64
+/// 是 false.而 `number` 字段的默认值常被写成整数,数字控件提交的却一律是 f64
 /// (见 `ui::commit_number_value`)—— 不跨表示比较的话,字段停在默认值上也会被判成
-/// 「已修改」,拖回默认值还会标脏、触发一次没必要的写盘。
+/// 「已修改」,拖回默认值还会标脏、触发一次没必要的写盘.
 ///
 /// 整数超出 f64 精确范围(> 2^53)时不比:那时 `as_f64` 会先四舍五入,
-/// 把 9007199254740993 和 9007199254740992.0 判成同一个数。
+/// 把 9007199254740993 和 9007199254740992.0 判成同一个数.
 ///
 /// `show_when` / action `when` 的 `equals` 也用它 —— 同一个"什么算同一个数"的
-/// 口径不该有两份(见 `schema::show_when::json_eq`)。
+/// 口径不该有两份(见 `schema::show_when::json_eq`).
 pub(crate) fn number_eq(x: &serde_json::Number, y: &serde_json::Number) -> bool {
     if x == y {
         return true;
     }
     match (x.as_i64(), y.as_i64()) {
-        // 两边都是整数时 `x == y` 已经给出答案(不同符号分支不可能相等)。
+        // 两边都是整数时 `x == y` 已经给出答案(不同符号分支不可能相等).
         (Some(_), Some(_)) => false,
         (Some(i), None) => i as f64 as i64 == i && Some(i as f64) == y.as_f64(),
         (None, Some(i)) => i as f64 as i64 == i && Some(i as f64) == x.as_f64(),

@@ -114,16 +114,16 @@ JSON 与 TOML 两种写法都支持,且**完全等价** —— 仓库里两份�
 > `language = "jp"` 同理(回落到中文).
 > `configen validate` 会把这几个字段点名(见 [用 `validate` 检查 manifest](#7-用-validate-检查-manifest)).
 
-后三个(`theme` / `font` / `ui`)**整段接管**:manifest 里写了就以它为准,各 session
+其中 `theme` / `font` / `ui` 三个**整段接管**:manifest 里写了就以它为准,各 session
 的 schema 里写的那一段被整段忽略 —— 不是逐字段合并.
 
 没有 manifest 时(legacy 单 schema 模式),依然从单 schema 顶层 `title` / `theme` /
-`repaint_interval_ms` 字段读取 — 行为字节级一致,不破坏老用户.
+`repaint_interval_ms` 字段读取 —— 行为字节级一致,不破坏老用户.
 
 ## 6. `log` — 日志落盘
 
-启动 / 运行期诊断日志与 action 失败日志都由这里配置。**没写这个段就是全默认**
-(系统日志不开、post_save 日志照旧开),老 manifest 不需要改动。
+启动 / 运行期诊断日志与 action 失败日志都由这里配置.**没写这个段就是全默认**
+(系统日志不开、post_save 日志照旧开),老 manifest 不需要改动.
 
 ```jsonc
 {
@@ -160,41 +160,41 @@ JSON 与 TOML 两种写法都支持,且**完全等价** —— 仓库里两份�
 
 字段语义:
 
-- `enabled` — 总开关。`system` 默认关(日志是诊断附属品,opt-in);`post_save` 默认开
-- `path` / `dir` — 支持 `~`。空串视为未设
+- `enabled` — 总开关.`system` 默认关(日志是诊断附属品,opt-in);`post_save` 默认开
+- `path` / `dir` — 支持 `~`.空串视为未设
 - `max_size_kb` / `keep_archives` — `0` 是非法值,回退默认并记一行日志,不会阻断启动
 - `rotate_on_write` — `system` 侧 `false` 表示"只在启动时检查一次大小";`true` 表示每次
-  写日志前也看一眼,兜住"某个 bug 在长时间运行期间刷屏"。`post_save` 侧 `false` 表示
+  写日志前也看一眼,兜住"某个 bug 在长时间运行期间刷屏".`post_save` 侧 `false` 表示
   不自动清理、保留全部
 - `log_on_success`(`post_save` 专属)— 命令**执行成功**时是否也留一份记录,默认
-  `false`。失败照写,不受这个开关影响。开了之后成功记录进**同一个目录**,与失败记录
+  `false`.失败照写,不受这个开关影响.开了之后成功记录进**同一个目录**,与失败记录
   共用 `keep_archives` 上限(200 份是成功 + 失败一起算),文件名以 `_ok` 结尾(失败是
-  `_fail`),正文首行不自称 `error log`。成功**不会**因此弹 toast 或多出错误记录 ——
+  `_fail`),正文首行不自称 `error log`.成功**不会**因此弹 toast 或多出错误记录 ——
   UI 那一路照旧静默,这个开关只管"要不要留证据"
 
 `--log <路径>` 覆盖 `system.path` 并强制开启,其余参数照常从 manifest 合并 ——
-"把日志开到别处但保留我配的 10 MB 上限"是成立的。谁在生效由启动时那一行
-`日志写入 <路径> (来源: --log / manifest.log.system)` 回答。
+"把日志开到别处但保留我配的 10 MB 上限"是成立的.谁在生效由启动时那一行
+`日志写入 <路径> (来源: --log / manifest.log.system)` 回答.
 
-> **日志配置只放 manifest,不放 schema。** schema 里写 `log` 段不会被读取,
-> 启动时会有一条「schema 顶层键不会被读取」的告警点名它。
+> **日志配置只放 manifest,不放 schema.** schema 里写 `log` 段不会被读取,
+> 启动时会有一条「schema 顶层键不会被读取」的告警点名它.
 > 原因是 sink 开得越早能落的日志越多:manifest 读完就能开,而 schema 解析告警
 > (日志里最大的一类)正是在那之后产生的;配置放在 schema 里的话,必须等 schema
-> 读完才知道开不开,那一整类诊断就全丢了。
+> 读完才知道开不开,那一整类诊断就全丢了.
 
-时间戳格式:`2026-10-15 10:00:00.123+08:00`。带时区偏移是有意的 —— 取不到本地时区时
-会回退 UTC,那时偏移显示为 `+00:00`,一眼看得出来,不会与本地时间的行混在一起无法分辨。
+时间戳格式:`2026-10-15 10:00:00.123+08:00`.带时区偏移是有意的 —— 取不到本地时区时
+会回退 UTC,那时偏移显示为 `+00:00`,一眼看得出来,不会与本地时间的行混在一起无法分辨.
 `post_save` 日志**文件名**是 `<本地日期>_<时分秒>_<命令>_<结果>.log`,例如
 `2026-10-15_143012_upload.sh_fail.log`:路径里的目录前缀被去掉(只留 basename),
-参数跟在后面,结果后缀 `_ok` / `_fail` 让你在目录里一眼认出哪份是失败。命令里的中文
-原样保留(标点折成 `_`),所以 `printf '连接超时,稍后重试\n'` 这类命令也认得出。
+参数跟在后面,结果后缀 `_ok` / `_fail` 让你在目录里一眼认出哪份是失败.命令里的中文
+原样保留(标点折成 `_`),所以 `printf '连接超时,稍后重试\n'` 这类命令也认得出.
 改名之前写下的 `<unix秒>_<命令>.log` 仍会被保留策略认领并清理,老文件不会因此永远
-留在磁盘上。
+留在磁盘上.
 `post_save` 日志正文单份超过 `max_size_kb` 时按 UTF-8 字符边界截断,末尾仍是
 `--- end ---`(方便 grep 的既有契约);`configen.log` 的行还会带线程名
 (`[configen]` 主线程 / `[configen-action]` action 执行 / `[configen-writer]` 后台写盘 /
 `[configen-serial-*]` 串行 worker / `[configen-reload]` schema 重载 /
-`[configen-font-loader]` 字体加载),交错输出时靠它认领。
+`[configen-font-loader]` 字体加载),交错输出时靠它认领.
 
 ## 7. 用 `validate` 检查 manifest
 
@@ -214,7 +214,7 @@ configen validate ~/configen/manifest.toml || exit 1
   `validate` 能提前说,并且**报出解析后的绝对路径** —— 相对路径按 manifest 所在目录
   解析这件事,光看文件内容是看不出来的.
 - **`path` 指向的是一份 manifest**(也许是这份 manifest 自己)→ warning.
-  结构上完全合法,但后果不是无所谓:启动后那一项只会得到「空 schema + 警告」。判据
+  结构上完全合法,但后果不是无所谓:启动后那一项只会得到「空 schema + 警告」.判据
   是被指文件的顶层出现非空 `schemas` —— schema 永远没有这个顶层键.
 - **`version` 不是当前格式版本** → error(启动时会拒绝整个 manifest).
 - **重复 `id`** → warning(启动时后出现的那个会被改名).
@@ -257,9 +257,9 @@ configen validate ~/configen/manifest.toml || exit 1
 ## 9. UI 行为
 
 - 侧边栏标题下方常驻一行 `manifest: <路径>`,显示这个工作区**实际**挂在哪份 manifest 上 ——
-  想知道上面 4 级查找命中了哪一级,看这一行。路径过长自动截断,悬停看全文;
+  想知道上面 4 级查找命中了哪一级,看这一行.路径过长自动截断,悬停看全文;
   **双击**复制路径,**`⌘` 双击**在文件管理器中定位(与侧边栏每行、中央面板的
-  `schema:` / `output:` 行同一套手势)。没有 manifest 文件时(旧的单 schema 模式)整行不显示
+  `schema:` / `output:` 行同一套手势).没有 manifest 文件时(旧的单 schema 模式)整行不显示
 - 左侧栏列出 manifest 所有 schema,点击切换/激活;同样支持双击复制路径 / `⌘` 双击定位
   (注意**双击的第一下仍然会激活那一行** —— 那是 egui 双击检测的顺序,拦不掉)
 - 顶部 tab 列出当前打开的 session,可关闭

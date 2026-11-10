@@ -348,14 +348,14 @@ quiet: check-version-sync ## CONFIGEN_QUIET=1 跑一遍(验证 log 抑制, 走 $
 # dev-inspect —— 让 agent 直接驱动运行中的 app(egui 0.36 自带的 inspection 协议)
 # -----------------------------------------------------------------------------
 # 开了之后 app 在 127.0.0.1:5719 监听,外部的 egui-mcp(MCP server)可以读 AccessKit
-# 树、对着控件点击/输入、要一张 app 自己 framebuffer 出的 PNG。
+# 树、对着控件点击/输入、要一张 app 自己 framebuffer 出的 PNG.
 #
-# **这个 feature 只走这一个入口**。`eframe/inspection` 不是默认 feature,`app-*` /
+# **这个 feature 只走这一个入口**.`eframe/inspection` 不是默认 feature,`app-*` /
 # `build-*` 打包目标一律不带它 —— 它是一条**能往进程里注入输入**的本地通道,而本项目的
-# action 能执行 shell,发布物里绝不该有。
+# action 能执行 shell,发布物里绝不该有.
 #
-# 顺带的红线:握手只有 magic + 版本号,**没有鉴权**。默认绑 127.0.0.1 是安全的,
-# **别为了远程调试改成 0.0.0.0**(那等于把输入注入开给整个网络)。
+# 顺带的红线:握手只有 magic + 版本号,**没有鉴权**.默认绑 127.0.0.1 是安全的,
+# **别为了远程调试改成 0.0.0.0**(那等于把输入注入开给整个网络).
 # =============================================================================
 dev-inspect: check-version-sync ## 带 inspection 通道启动(供 agent 驱动;仅本机, 不进打包产物;ARGS 透传给 configen)
 	@EGUI_INSPECTION=1 cargo run --features eframe/inspection -- $(ARGS)

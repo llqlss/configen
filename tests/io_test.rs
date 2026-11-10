@@ -581,23 +581,23 @@ use configen::schema::{
 };
 use std::time::Duration;
 
-/// 把一份配置归一成执行计划 —— `plan.commands` 就是执行器最终看到的命令。
+/// 把一份配置归一成执行计划 —— `plan.commands` 就是执行器最终看到的命令.
 ///
 /// Round 8 之后 `run_post_save_with` 那套「注入 mock executor、再看它收到什么」
 /// 的写法已随旧同步执行路径一起删除:`ActionSpec::plan` 产出的 `ResolvedCommand`
-/// 是唯一的真相来源,直接断言它即可,不必真跑子进程。
+/// 是唯一的真相来源,直接断言它即可,不必真跑子进程.
 fn plan_of_cfg(cfg: &PostSaveConfig, output_path: &Path) -> ActionPlan {
     let spec = ActionSpec::from_post_save(cfg).expect("配置应可归一化");
     let ctx = ActionContext::from_output_path(Some(output_path));
     spec.plan(&ctx, &WhenEnv::without_state(), Lang::Zh)
 }
 
-/// 把 post_save 日志的 sink 指到临时目录(进程级 `OnceLock`,只有第一次调用生效)。
+/// 把 post_save 日志的 sink 指到临时目录(进程级 `OnceLock`,只有第一次调用生效).
 ///
 /// **不指的话失败命令的完整输出会写进用户真实的** `~/.configen/logs/post_save/`:
 /// 目录里会混进 `exit 11` / `false` 这类测试垃圾,而每写一份还会按 200 份上限删掉
-/// 最旧的一份 —— 用户的旧证据就这样被测试挤掉(实测 `make test` 一轮留下 4 份)。
-/// `io_action_test.rs` / `log_thread_tag_test.rs` 是同一个做法。
+/// 最旧的一份 —— 用户的旧证据就这样被测试挤掉(实测 `make test` 一轮留下 4 份).
+/// `io_action_test.rs` / `log_thread_tag_test.rs` 是同一个做法.
 fn isolate_post_save_sink() {
     static SINK: std::sync::Once = std::sync::Once::new();
     SINK.call_once(|| {
@@ -608,7 +608,7 @@ fn isolate_post_save_sink() {
     });
 }
 
-/// 同步跑完一份配置并等结果 —— 需要真起子进程看落盘效果的那几个测试用。
+/// 同步跑完一份配置并等结果 —— 需要真起子进程看落盘效果的那几个测试用.
 fn run_and_wait(cfg: PostSaveConfig) -> PostSaveSummary {
     isolate_post_save_sink();
     let (tx, rx) = std::sync::mpsc::channel::<PostSaveSummary>();
@@ -635,7 +635,7 @@ fn submit_post_save(
     spawn_plan(plan, tx);
 }
 
-/// 两条 `echo hello` / `echo world` 命令的配置(只用来断言计划,不执行)。
+/// 两条 `echo hello` / `echo world` 命令的配置(只用来断言计划,不执行).
 fn cfg_two_commands() -> PostSaveConfig {
     PostSaveConfig {
         enabled: true,
@@ -696,7 +696,7 @@ fn plan_substitutes_output_path_in_args() {
 #[test]
 fn disabled_or_empty_config_yields_no_spec() {
     // 历史上 `run_post_save` 的「未启用 / 空命令 → 什么都不跑」语义,
-    // 现在收敛在 `from_post_save` 一处(它同时被保存钩子与按钮两条来源共用)。
+    // 现在收敛在 `from_post_save` 一处(它同时被保存钩子与按钮两条来源共用).
     assert!(
         ActionSpec::from_post_save(&PostSaveConfig {
             enabled: false,
@@ -715,7 +715,7 @@ fn disabled_or_empty_config_yields_no_spec() {
 
 #[test]
 fn spawn_failure_is_reported_in_summary() {
-    // 真跑一条不存在的命令:spawn 失败(而非"退出码非零")必须进 errors,不能被吞掉。
+    // 真跑一条不存在的命令:spawn 失败(而非"退出码非零")必须进 errors,不能被吞掉.
     let cfg = PostSaveConfig {
         commands: vec![ShellCommand {
             command: "/nonexistent/configen-no-such-binary".into(),
@@ -2593,7 +2593,7 @@ fn toml_parse_failure_keeps_original_and_removes_tmp() {
         .expect_err("非法 TOML 必须拒绝覆盖");
     assert!(matches!(err, configen::io::OutputWriteError::Parse { .. }));
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
-    // 临时文件名带 pid + 序号(并发写隔离),所以这里断言"目录里不留任何 .tmp"。
+    // 临时文件名带 pid + 序号(并发写隔离),所以这里断言"目录里不留任何 .tmp".
     let leftovers: Vec<_> = fs::read_dir(dir.path())
         .unwrap()
         .filter_map(|e| e.ok())
@@ -2956,7 +2956,7 @@ fn serial_commands_with_same_command_share_worker() {
     }
     let elapsed = start.elapsed();
 
-    // 串行:N 次 × SLEEP_MS。给 50% 的下限避免 CI 抖动,但仍必须显著大于单次。
+    // 串行:N 次 × SLEEP_MS.给 50% 的下限避免 CI 抖动,但仍必须显著大于单次.
     let min_serial = Duration::from_millis(SLEEP_MS * N as u64 - 50);
     assert!(
         elapsed >= min_serial,
@@ -3205,7 +3205,7 @@ fn render_output_toml_keeps_user_comments_like_the_real_writer() {
 /// 的装饰分散在两处 —— 上方那几行注释挂在 `Key::leaf_decor`,
 /// 行尾注释挂在 `Value` 的 suffix.此前写盘走 `Table::insert`,它把 `Key` 连同
 /// decor 一起换掉,于是文件头注释活着、自定义表活着,**唯独挂在字段正上方的那句
-/// 说明每存一次少一句**.而那句话恰恰是用户最当回事的一句("这个端口别乱改")。
+/// 说明每存一次少一句**.而那句话恰恰是用户最当回事的一句("这个端口别乱改").
 #[test]
 fn comments_on_the_rewritten_line_itself_survive() {
     let dir = tempdir().unwrap();

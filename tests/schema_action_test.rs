@@ -35,7 +35,7 @@ fn shell_command(command: &str, args: &[&str], shell: bool) -> ShellCommand {
 }
 
 /// `PostSaveConfig` 没有 `Default`(它是稳定的公开 API,加 derive 会改变语义),
-/// 测试里用这个 helper 建最小实例。
+/// 测试里用这个 helper 建最小实例.
 fn post_save_config(commands: Vec<ShellCommand>, enabled: bool) -> PostSaveConfig {
     PostSaveConfig {
         enabled,
@@ -586,7 +586,7 @@ serial = true
 #[test]
 fn group_item_click_action_works() {
     // 回归:历史上 SchemaSession::run_action 用 schema.configs 直查,
-    // groups[].items 里的按钮点了会报"未找到 item"。降级 pass 必须走 all_items()。
+    // groups[].items 里的按钮点了会报"未找到 item".降级 pass 必须走 all_items().
     let s = parse_toml(
         r##"
 [[groups]]
@@ -620,7 +620,7 @@ command = "echo"
 #[test]
 fn dsl_click_accepts_legacy_action_keys_verbatim() {
     // 新写法是旧 [[configs.actions]] 的**严格超集**:同一块配置只多 trigger / item
-    // 两行,其余键逐字照抄。这条性质是 DSL 设计的核心承诺,不能悄悄退化。
+    // 两行,其余键逐字照抄.这条性质是 DSL 设计的核心承诺,不能悄悄退化.
     let legacy = r##"
 [[configs]]
 key = "k"

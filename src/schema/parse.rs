@@ -348,12 +348,12 @@ pub fn parse_schema_with_warnings(
     }
     // 归一化 action 注册表,再把三种来源合并成一条执行路径:
     //   1) `[actions.<name>]`(DSL 产物)逐条校验:越界 timeout / retry 回退默认、
-    //      空命令或空 label 的条目丢弃、parallel 与 serial 冲突修复。
+    //      空命令或空 label 的条目丢弃、parallel 与 serial 冲突修复.
     //   2) `build_action_book` 把旧 `[[configs.actions]]` 也翻译成 ActionSpec 登记进来,
     //      并把 DSL 里 `trigger = "click"` 的条目降级成目标字段的 ItemAction
-    //      (ui.rs 的按钮渲染因此零改动)。
+    //      (ui.rs 的按钮渲染因此零改动).
     // **必须排在两个 validate_actions 之后**:降级要按 item.actions 的最终下标对齐,
-    // 而被 validate_actions 丢弃的按钮会改变下标。
+    // 而被 validate_actions 丢弃的按钮会改变下标.
     schema.actions = validate_action_book(schema.actions.take());
     build_action_book(&mut schema);
     // 解析成功后,从 raw 文本扫描顶层 configs / groups 数组的相对出现顺序,
@@ -523,7 +523,7 @@ pub fn find_group_field_misuse(
 /// `window.position` 写了不认识的字符串时,把**原文**捞回来.
 ///
 /// 这个字段的反序列化走 [`WindowPositionPreset::from_str_compat`],认不出就返回
-/// `None` —— 于是「写错了」和「压根没写」在类型上长得**一模一样**。两条后果:
+/// `None` —— 于是「写错了」和「压根没写」在类型上长得**一模一样**.两条后果:
 ///
 /// - 作者写成 `"top_right"`(带下划线,而合法值是 `topright`)时窗口默默居中;要是
 ///   同时还写了 `x` / `y`,`position: None` 反倒**激活了坐标模式**,实际效果与

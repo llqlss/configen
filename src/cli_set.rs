@@ -205,7 +205,7 @@ pub fn run_set(
         if !parent.is_dir() || path.is_dir() {
             return 2;
         }
-        // `--check` 的承诺是“现在写会不会在路径层失败”;父目录存在不等于可写,
+        // `--check` 的承诺是「现在写会不会在路径层失败」;父目录存在不等于可写,
         // 用一个唯一探测文件验证 create_new / 删除权限,不触碰 output 本身.
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

@@ -1271,24 +1271,24 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 | `label` | 是 | — | string |
 | `type` | 是 | — | `boolean` / `string_enum` / `number` / `integer` / `string` / `color` / `path` / `multi_enum` / `string_list` / `key_value` / `combo` / `date`(见 [§ 38](#38-新增字段类型0100)) |
 | `default` | 是 | — | JSON 值(匹配 type) |
-| `options` | `string_enum` / `multi_enum` 必填 | `null` | string array(非空且无重复);`combo` 用它当**建议**(不校验);`string_list` **不需要**。写在其余类型上会被 `validate` 报出来 |
-| `option_values` | 否 | `null` | `string_enum` 可选:label → value 的 inline table;keys 须与 `options` 严格相等;value 可为任意 JSON scalar(number/string/bool/null)。**只对 `string_enum` 生效**,写在别的类型上会被 `validate` 报出来 |
-| **`choices_style`** | 否 | `"dropdown"` | `"dropdown"` / `"radio"` / `"segmented"`。`string_enum` / `multi_enum` 生效;大小写不敏感,未知值静默回退 `dropdown`(见 [§22](#22-控件样式选择choices_style)) |
+| `options` | `string_enum` / `multi_enum` 必填 | `null` | string array(非空且无重复);`combo` 用它当**建议**(不校验);`string_list` **不需要**.写在其余类型上会被 `validate` 报出来 |
+| `option_values` | 否 | `null` | `string_enum` 可选:label → value 的 inline table;keys 须与 `options` 严格相等;value 可为任意 JSON scalar(number/string/bool/null).**只对 `string_enum` 生效**,写在别的类型上会被 `validate` 报出来 |
+| **`choices_style`** | 否 | `"dropdown"` | `"dropdown"` / `"radio"` / `"segmented"`.`string_enum` / `multi_enum` 生效;大小写不敏感,未知值静默回退 `dropdown`(见 [§22](#22-控件样式选择choices_style)) |
 | `size` | 否 | `null` | number(pt) |
 | `color` | 否 | `null` | hex / named color |
-| **`alpha`** | 否 | `null` | bool。`type: "color"` 专用:取色器带 alpha 滑块,落盘写成 `#RRGGBBAA`;缺省只编辑 RGB,落盘 `#RRGGBB` |
+| **`alpha`** | 否 | `null` | bool.`type: "color"` 专用:取色器带 alpha 滑块,落盘写成 `#RRGGBBAA`;缺省只编辑 RGB,落盘 `#RRGGBB` |
 | `text_width` | 否 | `null` | number(像素) |
-| **`placeholder`** | 否 | `null` | string。`string` / `path` / `string_list` / `combo` / `key_value` 生效;空串等同未设置(见 [§19.2](#192-placeholder--string-字段占位提示)) |
-| **`pattern`** | 否 | `null` | string(正则)。**子串匹配**,要整串匹配请自己写 `^...$`;**空值不校验**,**不阻断保存**(见 [§19.3](#193-pattern--string-字段格式提示)) |
-| **`path_kind`** | 否 | `"file"` | `"file"` / `"directory"` / `"save_file"`。`path` / `string_list` 生效;非法值静默回退 `file` |
-| **`path_filter`** | 否 | `null` | string(逗号分隔扩展名,如 `"json,toml"`)。`path` / `string_list` 生效;目录选择器忽略它 |
-| `multiline_rows` | 否 | `null` | integer。仅 `type: "string"` 的多行分支读它 |
-| **`multiline_label`** | 否 | `false` | bool。label 换行显示,长 label 不撑宽整行(见 [§23](#23-多行-labelmultiline_label)) |
-| **`monospace`** | 否 | `null` | bool。`string` / `string_list` 生效:等宽字体渲染文本框内容,落盘格式不变 |
-| **`secret`** | 否 | `null` | bool。`type: "string"` 专用:掩码显示 + 「显示 / 隐藏」切换。**只影响显示**,落盘仍是明文 |
-| **`min`** | 否 | `null` | number。仅 `number` / `integer` 生效,取值下限(见 [§19.1](#191-min--max--step--数字字段范围)) |
-| **`max`** | 否 | `null` | number。仅 `number` / `integer` 生效,取值上限;`default` 越界时启动自动 clamp 回区间 |
-| **`step`** | 否 | `null` | number(须 > 0)。仅 `number` / `integer` 生效,作为 `DragValue` 的 speed |
+| **`placeholder`** | 否 | `null` | string.`string` / `path` / `string_list` / `combo` / `key_value` 生效;空串等同未设置(见 [§19.2](#192-placeholder--string-字段占位提示)) |
+| **`pattern`** | 否 | `null` | string(正则).**子串匹配**,要整串匹配请自己写 `^...$`;**空值不校验**,**不阻断保存**(见 [§19.3](#193-pattern--string-字段格式提示)) |
+| **`path_kind`** | 否 | `"file"` | `"file"` / `"directory"` / `"save_file"`.`path` / `string_list` 生效;非法值静默回退 `file` |
+| **`path_filter`** | 否 | `null` | string(逗号分隔扩展名,如 `"json,toml"`).`path` / `string_list` 生效;目录选择器忽略它 |
+| `multiline_rows` | 否 | `null` | integer.仅 `type: "string"` 的多行分支读它 |
+| **`multiline_label`** | 否 | `false` | bool.label 换行显示,长 label 不撑宽整行(见 [§23](#23-多行-labelmultiline_label)) |
+| **`monospace`** | 否 | `null` | bool.`string` / `string_list` 生效:等宽字体渲染文本框内容,落盘格式不变 |
+| **`secret`** | 否 | `null` | bool.`type: "string"` 专用:掩码显示 + 「显示 / 隐藏」切换.**只影响显示**,落盘仍是明文 |
+| **`min`** | 否 | `null` | number.仅 `number` / `integer` 生效,取值下限(见 [§19.1](#191-min--max--step--数字字段范围)) |
+| **`max`** | 否 | `null` | number.仅 `number` / `integer` 生效,取值上限;`default` 越界时启动自动 clamp 回区间 |
+| **`step`** | 否 | `null` | number(须 > 0).仅 `number` / `integer` 生效,作为 `DragValue` 的 speed |
 | `actions` | 否 | `null` | array |
 | `emphasis` | 否 | `null` | `"normal"` / `"strong"` / `"weak"` |
 | `accent` | 否 | `null` | hex / named color |
@@ -1323,7 +1323,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
 | **`number_widget`**(v0.0.14 新增) | 否 | `"drag"` | `"drag"` / `"slider"` / `"stepper"` |
 | **`bool_widget`**(v0.17.0 新增) | 否 | `"checkbox"` | `"checkbox"` / `"switch"`(别名 `"toggle"`) |
 | `tooltip` | 否 | `"key: <key>"` | string(空串关闭) |
-| **`disabled_tooltip`** | 否 | `null` | string。字段灰显时 hover 显示的说明,空串关闭这条 hover。**只在 `disabled = true` 时出现** |
+| **`disabled_tooltip`** | 否 | `null` | string.字段灰显时 hover 显示的说明,空串关闭这条 hover.**只在 `disabled = true` 时出现** |
 | `disabled` | 否 | `false` | bool |
 | `hidden` | 否 | `false` | bool |
 | **`show_when`**(v0.0.13 新增) | 否 | `null` | 单条件 `{key,equals}` 或 复合 `{all:[...]}` / `{any:[...]}` |
@@ -1554,7 +1554,7 @@ UI 会回到内置默认并弹告警.
 | `"segmented"` | SelectableLabel 分段按钮 | 选项 2-5 个,视觉强调 |
 
 `multi_enum` 也用这个字段,但只区分两种版式:`"radio"` → 纵向 checkbox 列表,
-其余值(含缺省)→ 横向 toggle 标签行。
+其余值(含缺省)→ 横向 toggle 标签行.
 
 ```json
 {
@@ -1647,7 +1647,7 @@ UI 会回到内置默认并弹告警.
 
 所有新字段都是 `#[serde(default)]`,所以**老 schema 完全不动,继续按原行为渲染**.当前 Configen 在样式系统上的累计能力(以 [`VERSION`](../VERSION) 为准):
 
-- 字段级:`emphasis` / `accent` / `accent_position` / `preset`(9 种)/ `background` / `border_color` / `hover_background` / `hover_border_color` / `padding` / `margin` / `divider_style` 等详见 §1 字段速查表。
+- 字段级:`emphasis` / `accent` / `accent_position` / `preset`(9 种)/ `background` / `border_color` / `hover_background` / `hover_border_color` / `padding` / `margin` / `divider_style` 等详见 §1 字段速查表.
 - 工作区级:`spacing_scale`(xs/sm/md/lg/xl)+ `motion`(hover_ms + easing + focus_ms + transition_ms).
 - 字段级增强:`description` / `prefix` / `suffix` 独立配色与字号、`show_when` 条件显示、`format` 数值显示格式、`number_widget` 拖拽控件切换、`confirm` 按钮二次确认.
 - 分组:`groups[]` 折叠卡片 + `empty_message` 占位提示.
@@ -2059,7 +2059,7 @@ UI 会回到内置默认并弹告警.
 - `hidden = false` + `show_when` 不满足 → 整组不渲染(header / accent / `description` / items / `empty_message` 全部跳过)
 - `hidden = false` + `show_when` 满足 → 正常渲染
 
-组内 item 的 `show_when` 与 group 的 `show_when` 各自独立判断:即使 group 显示,内部 item 仍按各自条件决定;group 隐藏时 item 不会被遍历到。
+组内 item 的 `show_when` 与 group 的 `show_when` 各自独立判断:即使 group 显示,内部 item 仍按各自条件决定;group 隐藏时 item 不会被遍历到.
 
 ```toml
 [[groups]]
@@ -2074,7 +2074,7 @@ type = "integer"
 default = 5000
 ```
 
-state 中各 item 的值与 group 是否显示无关,output 仍写入全部 item。group 顶层误用 item 专属字段(如 `divider` / `format` / `number_widget` / `type`)时,解析日志会发 `info!` 警告,提示该字段只对 ConfigItem 生效。
+state 中各 item 的值与 group 是否显示无关,output 仍写入全部 item.group 顶层误用 item 专属字段(如 `divider` / `format` / `number_widget` / `type`)时,解析日志会发 `info!` 警告,提示该字段只对 ConfigItem 生效.
 
 ---
 
@@ -2134,11 +2134,11 @@ state 中各 item 的值与 group 是否显示无关,output 仍写入全部 item
 
 ---
 
-## 35. Action 二次确认（`confirm`）
+## 35. Action 二次确认(`confirm`)
 
-> 新增于 v0.0.15。
+> 新增于 v0.0.15.
 
-删除、重置、部署等命令不应因误点立即执行。为对应的 `actions[]` 项设置 `confirm: true` 后，首次点击只会打开确认弹窗；用户点击“确认执行”才会运行 `commands`，点击“取消”、关闭弹窗则不会执行。
+删除、重置、部署等命令不应因误点立即执行.为对应的 `actions[]` 项设置 `confirm: true` 后,首次点击只会打开确认弹窗;用户点击「确认执行」才会运行 `commands`,点击「取消」、关闭弹窗则不会执行.
 
 ```json
 {
@@ -2151,12 +2151,12 @@ state 中各 item 的值与 group 是否显示无关,output 仍写入全部 item
 }
 ```
 
-- `confirm` 默认 `false`，旧 schema 仍保持点击后立即执行。
-- `confirm_message` 可省略；省略时显示 `确认要执行: <label> 吗?`。
-- 建议提示文本明确说明操作后果，而不只是重复询问“是否确认”。
-- 同一帧产生的多条确认请求使用独立窗口 ID，不会因 action 同名而冲突。
+- `confirm` 默认 `false`,旧 schema 仍保持点击后立即执行.
+- `confirm_message` 可省略;省略时显示 `确认要执行: <label> 吗?`.
+- 建议提示文本明确说明操作后果,而不只是重复询问「是否确认」.
+- 同一帧产生的多条确认请求使用独立窗口 ID,不会因 action 同名而冲突.
 
-**等价的新写法**（[Action 参考](./actions.md)，v0.6.0 起）：
+**等价的新写法**([Action 参考](./actions.md),v0.6.0 起):
 
 ```toml
 [actions.reset]
@@ -2170,18 +2170,18 @@ confirm_message = "确认重置全部设置吗？未保存的修改将丢失。"
 command = "./reset.sh"
 ```
 
-两者可以混用（注册表是同一本）。差别只在日志 / 错误历史里的来源标签：旧写法是
-`action:<字段 key>.<按钮文字>`，新写法具名 action 是 `action:<name>`；带 `item` 的
-click action 仍沿用旧标签格式，保证老用户的日志样式不变。
+两者可以混用(注册表是同一本).差别只在日志 / 错误历史里的来源标签:旧写法是
+`action:<字段 key>.<按钮文字>`,新写法具名 action 是 `action:<name>`;带 `item` 的
+click action 仍沿用旧标签格式,保证老用户的日志样式不变.
 
 ---
 
-## 36. 命令串行执行（`serial`）
+## 36. 命令串行执行(`serial`)
 
-> 新增于 [Unreleased]（向后兼容新增字段）。
+> 新增于 v0.5.2(向后兼容新增字段).
 
 `post_save.commands` 与 `actions[].commands` 共用的 `ShellCommand` 类型
-新增可选字段 `serial: bool`,默认 `false`(并发执行,与历史行为一致)。
+新增可选字段 `serial: bool`,默认 `false`(并发执行,与历史行为一致).
 
 ```toml
 [post_save]
@@ -2195,23 +2195,23 @@ serial = true   # 多次触发会串行执行,避免快速切换时并发 rsync 
 
 **适用场景**:同一命令的多次并发执行会与自身产生 race condition 时,
 例如 `rsync` 同步同一文件 — 多个 rsync 进程并发跑同一文件时,远端可能拿到
-不一致的快照(`stat` 与 `open` 之间的 rename 错位 + `is uptodate` 误判)。
+不一致的快照(`stat` 与 `open` 之间的 rename 错位 + `is uptodate` 误判).
 
 **语义**:
 
 - `serial: true` 时,该命令的多次触发(无论来自 `auto_save` / `manual_save` /
   ItemAction 点击 / 外部 reload 引起的 post_save)按**到达顺序**通过一个共享
-  的后台 worker 串行执行,**保证同一时刻只有一个该命令的实例在运行**。
+  的后台 worker 串行执行,**保证同一时刻只有一个该命令的实例在运行**.
 - 同一 `command` 字符串的所有 `serial: true` 命令共享一个 worker
-  (跨 `post_save.commands` 与 `actions[].commands` 也算)。
-- 同一列表里其他 `serial: false` 的命令仍按 fire-and-forget 并发执行。
-- 进程退出时由 OS 回收 worker 线程,空闲时不消耗 CPU。
+  (跨 `post_save.commands` 与 `actions[].commands` 也算).
+- 同一列表里其他 `serial: false` 的命令仍按 fire-and-forget 并发执行.
+- 进程退出时由 OS 回收 worker 线程,空闲时不消耗 CPU.
 
 **与 `parallel` 互斥**:[Action 参考](./actions.md)的
-`[actions.x] parallel = true` 让这批命令**同时在各自线程里跑**。任一条命令
+`[actions.x] parallel = true` 让这批命令**同时在各自线程里跑**.任一条命令
 `serial = true` 时,`parallel` 会在 parse 阶段被强制回 `false` 并写一行 info 日志 ——
 serial 的整批 job 已经在一个专用 worker 里顺序消费,批内再并行会与「同一命令
-同一时刻只有一个实例」的承诺冲突。两者同时写不报错,以 `serial` 为准。
+同一时刻只有一个实例」的承诺冲突.两者同时写不报错,以 `serial` 为准.
 
 ```toml
 # 新写法:具名 action,来源标签是 action:sync(而不是 post_save)
@@ -2227,7 +2227,7 @@ serial = true
 
 **典型用法**:把会自动保存并远程同步的命令(写盘 → rsync)中的
 `rsync` 标记为 `serial = true`,即可彻底避免快速切换 string_enum / 多次
-保存时的远端不一致问题。
+保存时的远端不一致问题.
 
 ```toml
 # 错误示范(默认值):快速切换会触发 4 个并发 rsync
@@ -2245,12 +2245,12 @@ serial = true   # 4 次触发会按顺序串行跑,远端最终值 = 第 4 次�
 
 ---
 
-## 37. 命令阻塞执行（`blocking`）
+## 37. 命令阻塞执行(`blocking`)
 
-> 新增于 [Unreleased]（向后兼容新增字段）。
+> 新增于 v0.5.2(向后兼容新增字段).
 
 `PostSaveConfig` 新增可选字段 `blocking: bool`,默认 `false`
-(异步 fire-and-forget,界面不阻塞)。
+(异步 fire-and-forget,界面不阻塞).
 
 ```toml
 [post_save]
@@ -2273,17 +2273,17 @@ shell = true
 
 - `blocking: true` 时,保存成功触发 post_save 后,整个界面(菜单栏 / 表单控件)
   被禁用并显示居中提示「正在执行保存后命令…」,直到所有命令执行完毕
-  (成功或失败)才自动解锁。
-- 命令仍在后台线程执行,不卡死事件循环;`blocking` 只控制界面是否锁定。
+  (成功或失败)才自动解锁.
+- 命令仍在后台线程执行,不卡死事件循环;`blocking` 只控制界面是否锁定.
 - 与 `commands[].serial` 正交,两者可组合使用(serial 保证命令之间不并发,
-  blocking 保证界面等待执行完毕)。
-- 只有 **save 触发**有 blocking 概念;`trigger = "click"` 的按钮始终异步执行、不锁界面。
+  blocking 保证界面等待执行完毕).
+- 只有 **save 触发**有 blocking 概念;`trigger = "click"` 的按钮始终异步执行、不锁界面.
 - 居中提示的文案与样式可通过 `blocking_text` / `blocking_background` /
   `blocking_color` / `blocking_size` 自定义(背景 / 文字颜色支持 hex 或命名色,
   字号单位为 px);全部缺省时保持默认外观,向后兼容.
 
-**等价的新写法**（[Action 参考](./actions.md)，v0.6.0 起）：
-`blocking` 从 5 个平铺字段变成一个**子表**，子表**存在即生效**（不需要 `blocking = true`）：
+**等价的新写法**([Action 参考](./actions.md),v0.6.0 起):
+`blocking` 从 5 个平铺字段变成一个**子表**,子表**存在即生效**(不需要 `blocking = true`):
 
 ```toml
 [actions.sync]
@@ -2302,14 +2302,14 @@ command = "~/bin/sync-to-remote.sh"
 shell = true
 ```
 
-两种写法等价（parse 阶段归一成同一个 `ActionSpec.blocking`），但**新写法缺省不再是
-`blocking = false`**：只要写了 `[actions.x.blocking]` 这张表就锁界面，哪怕它是空的。
+两种写法等价(parse 阶段归一成同一个 `ActionSpec.blocking`),但**新写法缺省不再是
+`blocking = false`**:只要写了 `[actions.x.blocking]` 这张表就锁界面,哪怕它是空的.
 
 ---
 
-## 附录 A：渲染性能 — `ItemResolvedView` 缓存（内部）
+## 附录 A:渲染性能 — `ItemResolvedView` 缓存(内部)
 
-> 新增于 v0.0.16。**这是内部性能机制,不暴露 schema 字段**,用户无需修改 schema 即可获得优化.
+> 新增于 v0.0.16.**这是内部性能机制,不暴露 schema 字段**,用户无需修改 schema 即可获得优化.
 
 `render_item` / `render_group` 每帧每项都要从 `ConfigItem` / `ConfigGroup`
 派生若干视觉决策字段(`emphasis` / `align` / `width` / `preset` /
@@ -2358,9 +2358,9 @@ shell = true
 
 ## 38. 新增字段类型(0.10.0)
 
-0.10.0 起把字段类型从 5 种扩到 11 种,v0.14.0 加入 `date` 到 12 种。完整说明
+0.10.0 起把字段类型从 5 种扩到 11 种,v0.14.0 加入 `date` 到 12 种.完整说明
 (含取舍理由与坑)在 [Schema 参考的「字段类型」](./schema.md#5-字段类型),
-这里只给速查表 —— **同一份内容写两遍就是漂移的开始**,细节以 Schema 参考为准。
+这里只给速查表 —— **同一份内容写两遍就是漂移的开始**,细节以 Schema 参考为准.
 
 | `type` | `default` | 控件 | 关键字段 |
 |---|---|---|---|
@@ -2373,11 +2373,11 @@ shell = true
 | `combo` | string | 文本框(输入时按前缀补全)+ 「候选」下拉 | `options` 只是建议,不校验;无 `options` 时退化成长文本框 |
 | `date` | string(`YYYY-MM-DD`) | 日期按钮 + 日历弹窗 | 无附加字段;严格解析 + 真实日历校验,见 §5.8 |
 
-另有 `string` 上的 `secret: true`:渲染成掩码输入框 + 「显示 / 隐藏」切换。
-**只防肩窥,不保密** —— 落盘仍是明文。
+另有 `string` 上的 `secret: true`:渲染成掩码输入框 + 「显示 / 隐藏」切换.
+**只防肩窥,不保密** —— 落盘仍是明文.
 
 另有 `monospace: true`:让 `string` / `string_list` 用等宽字体渲染(代码、路径、正则
-这类「按字符对齐才有用」的内容)。只改字体,不改内容与落盘格式。
+这类「按字符对齐才有用」的内容).只改字体,不改内容与落盘格式.
 
 `validate` 会报出这些字段写在错误类型上的情况(`alpha` 仅 `color`、`secret` 仅
 `string`、`monospace` 仅 `string` / `string_list`、`path_kind` / `path_filter` 仅
@@ -2385,7 +2385,7 @@ shell = true
 `multi_enum` / `combo`、`format` / `number_widget` 仅 `number` / `integer`、
 `bool_widget` 仅 `boolean`、
 `choices_style` 仅 `string_enum` / `multi_enum`),以及 `path_kind` 值无法识别、
-`path_filter` 用在目录选择器上。
+`path_filter` 用在目录选择器上.
 
 **值写错**是另一类:字符串枚举(本文件里那些「非法值静默 → 缺省」的字段,以及
 `theme` / `spacing_scale` / `output.reload_policy`)拼错时一律回退缺省值,界面上完全

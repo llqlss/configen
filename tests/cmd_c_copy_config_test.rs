@@ -114,7 +114,7 @@ fn copy_event_with_focus_does_not_copy_whole_config() {
 
 /// 同一份 `Event::Copy` 必须对 TextEdit 与 app 层**同时可见**.
 ///
-/// 这是「拦截式实现不会吃掉字段复制」的前提。两处都是只读读取
+/// 这是「拦截式实现不会吃掉字段复制」的前提.两处都是只读读取
 /// (`InputState::filtered_events` / `Context::input`),谁都不消费事件队列.
 #[test]
 fn same_copy_event_is_visible_to_both_text_edit_and_app() {

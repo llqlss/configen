@@ -83,8 +83,8 @@ pub struct SchemaSession {
     ///
     /// 只靠 `pending_external_changes` 不够:用户点「保留我的」会清掉 pending,
     /// 但 `dirty` 仍然为 true,下一次 `flush_if_dirty` 立刻又会把本地值写回去,
-    /// 等于没保留。`mark_dirty()` 是用户编辑的统一入口,由它把暂停清掉;
-    /// 显式保存 / 接受外部改动 / 清脏也都会清掉,避免暂停泄漏到下一轮。
+    /// 等于没保留.`mark_dirty()` 是用户编辑的统一入口,由它把暂停清掉;
+    /// 显式保存 / 接受外部改动 / 清脏也都会清掉,避免暂停泄漏到下一轮.
     pub auto_save_paused: bool,
     /// `form` 模式:无论 schema 写的是不是 `auto`,都按 manual 处理.
     ///
@@ -103,7 +103,7 @@ pub struct SchemaSession {
     pub last_action_error: Option<String>,
     /// 启动时读取已有 output 失败的错误文本.
     ///
-    /// 不能只回退默认值继续自动保存:第一次编辑就会把磁盘上那份用户文件覆盖掉。
+    /// 不能只回退默认值继续自动保存:第一次编辑就会把磁盘上那份用户文件覆盖掉.
     /// 有值时 `flush_if_dirty` 停止自动写盘;用户显式保存成功后清除.
     pub startup_read_error: Option<String>,
     /// 已经弹过持久错误 toast 的那条错误文本(自动保存去重用).
@@ -163,8 +163,8 @@ pub struct SchemaSession {
     pub post_save_in_flight: usize,
     /// 在飞计划里来自「带 blocking 的 save 钩子」的条数.
     ///
-    /// 阻塞遮罩只认这一种。`post_save_in_flight` 统计**所有** action(含字段
-    /// 按钮的 click),拿它做遮罩会让普通按钮把整个界面锁住。
+    /// 阻塞遮罩只认这一种.`post_save_in_flight` 统计**所有** action(含字段
+    /// 按钮的 click),拿它做遮罩会让普通按钮把整个界面锁住.
     pub blocking_save_in_flight: usize,
     /// auto-save 后台写盘任务在飞标记.为 true 时 `flush_if_dirty` 直接跳过,
     /// 等待 `poll_write_results` 消化完当前任务;同时 `last_write` 等
@@ -202,7 +202,7 @@ pub struct SchemaSession {
     /// 是否允许 schema 的 load / save action 自动执行.
     ///
     /// 显式 `--schema` / `--manifest` 默认 true;cwd 自动发现默认 false,
-    /// 避免在不可信仓库打开配置就执行任意命令。click 不受此限(用户主动点)。
+    /// 避免在不可信仓库打开配置就执行任意命令.click 不受此限(用户主动点).
     pub actions_trusted: bool,
     /// `--no-actions` / `CONFIGEN_NO_ACTIONS=1`:所有 action(含 click)一律拒绝.
     pub actions_disabled: bool,
@@ -234,7 +234,7 @@ pub struct PendingActionConfirm {
 
 /// [`ConfigApp::blocking_overlay`] 的解析结果:居中提示要画什么.
 ///
-/// 颜色 / 字号已解析成 egui 类型 —— 调用方只负责画,不再碰 schema。
+/// 颜色 / 字号已解析成 egui 类型 —— 调用方只负责画,不再碰 schema.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BlockingOverlayView {
     pub text: String,
@@ -243,26 +243,26 @@ pub struct BlockingOverlayView {
     pub size: Option<f32>,
 }
 
-/// 一次 action 触发的来源。
+/// 一次 action 触发的来源.
 ///
 /// [`SchemaSession::trigger_action`] 是**全仓库唯一的 action 派发入口** —— 按钮点击、
 /// 保存成功后、(下一轮的) schema 加载后,三种来源最终都走同一条
-/// 「查注册表 → 冻结成 `ActionPlan` → `spawn_plan`」的路径,差别只在"谁来调它"。
+/// 「查注册表 → 冻结成 `ActionPlan` → `spawn_plan`」的路径,差别只在"谁来调它".
 #[derive(Debug, Clone, Copy)]
 pub enum TriggerSource<'a> {
-    /// output 写盘成功后(旧 `[post_save]` / 新 `trigger = "save"`)。
+    /// output 写盘成功后(旧 `[post_save]` / 新 `trigger = "save"`).
     Save { output_path: &'a std::path::Path },
-    /// 字段旁的按钮被点击(旧 `[[configs.actions]]` / 新 `trigger = "click"`)。
+    /// 字段旁的按钮被点击(旧 `[[configs.actions]]` / 新 `trigger = "click"`).
     Click {
         item_key: &'a str,
         action_idx: usize,
         /// 只有这一条会产出用户可见文案("正在执行"/"条件不满足"两条 toast、
-        /// 找不到 item 之类的错误详情),所以只有它带语言。
-        /// Save / Load 的产物进日志与 `last_save_error`,不经过这里。
+        /// 找不到 item 之类的错误详情),所以只有它带语言.
+        /// Save / Load 的产物进日志与 `last_save_error`,不经过这里.
         lang: crate::i18n::Lang,
     },
-    /// schema 加载 / 会话启动后一次(`trigger = "load"`)。
-    /// 调用点排在下一轮,枚举先就位以免 `[actions.x] trigger = "load"` 无法解析。
+    /// schema 加载 / 会话启动后一次(`trigger = "load"`).
+    /// 调用点排在下一轮,枚举先就位以免 `[actions.x] trigger = "load"` 无法解析.
     Load,
 }
 
@@ -270,8 +270,8 @@ pub enum TriggerSource<'a> {
 /// `Ok(new_schema)` 包含重新 parse 后的 `ConfigSchema`;`Err(msg)` 是 IO 错误.
 /// UI 线程 poll 时消化结果 → 写回 `session.schema` / `state` / `schema_mtime`,
 /// 并按既有逻辑弹 "schema 已重新加载" toast.
-/// 一次被暂停的 schema 重载：新 schema 已解析，但本地有未保存编辑且新 schema
-/// 会删除/改类型字段。用户确认前不碰 `session.schema` / `state`。
+/// 一次被暂停的 schema 重载:新 schema 已解析,但本地有未保存编辑且新 schema
+/// 会删除/改类型字段.用户确认前不碰 `session.schema` / `state`.
 #[derive(Debug, Clone)]
 pub struct PendingSchemaReload {
     pub id: String,
@@ -323,7 +323,7 @@ pub struct ConfigApp {
     /// 都会被 `modals::render_action_confirm` 渲染为独立确认弹窗.
     /// 用户点"确认" → 调 `run_action`;点"取消" → 直接移除.
     pub pending_action_confirms: Vec<PendingActionConfirm>,
-    /// 结构变化会丢值时，等用户确认的 schema 重载（按 session 排队）。
+    /// 结构变化会丢值时,等用户确认的 schema 重载(按 session 排队).
     pub pending_schema_reload: Vec<PendingSchemaReload>,
     /// ROUND-3a UX-1:从 manifest 移除 schema 时,如果对应 session 有未保存编辑,
     ///   不直接 close_tab + retain + save_manifest(会静默丢弃用户的本地输入),
@@ -400,9 +400,9 @@ pub struct ConfigApp {
     pub show_preview: bool,
     /// 开发者检查器窗口是否打开(View 菜单里那一项,仅 debug 构建有入口).
     pub show_inspector: bool,
-    /// 预览渲染结果的缓存。键 = schema 世代 + state 内容指纹 + 目标文件 mtime,
+    /// 预览渲染结果的缓存.键 = schema 世代 + state 内容指纹 + 目标文件 mtime,
     /// 见 `preview::preview_payload` —— TOML 输出是 read-modify-write,没有它
-    /// 每帧都要 `fs::read` + parse 一遍目标文件。
+    /// 每帧都要 `fs::read` + parse 一遍目标文件.
     pub preview_cache: Option<preview::PreviewCache>,
     /// 关窗确认框是否开着.有「未应用的修改」时,关闭请求先退到这里.
     pub pending_close_confirm: bool,
@@ -558,17 +558,17 @@ pub const LEGACY_SCHEMA_ID: &str = "legacy";
 
 /// SchemaSession 构造辅助函数.给定一个 manifest entry,读出 schema/state/source/output_path.
 /// 返回 `(SchemaSession, Option<SchemaLoadWarning>)`;warning 表示该 schema 加载时的告警.
-/// `do_write` 的执行结果 — 显式区分"没有 output_path"和"写盘失败"。
+/// `do_write` 的执行结果 — 显式区分"没有 output_path"和"写盘失败".
 ///
 /// 之前用 `Option<anyhow::Error>` 表示,`None` 同时表达了"成功"和"无需写",
-/// 调用方只能靠 `last_save_at` 推断,语义不清。
+/// 调用方只能靠 `last_save_at` 推断,语义不清.
 #[derive(Debug)]
 pub enum DoWriteOutcome {
-    /// 没有 output_path,本次什么都没做。
+    /// 没有 output_path,本次什么都没做.
     NoPath,
-    /// 成功写盘,落盘时间作为 payload。
+    /// 成功写盘,落盘时间作为 payload.
     Wrote(SystemTime),
-    /// 写盘失败,anyhow 错误作为 payload。
+    /// 写盘失败,anyhow 错误作为 payload.
     Failed(anyhow::Error),
 }
 
@@ -617,15 +617,15 @@ impl ConfigApp {
         })
     }
 
-    /// 本次触发的 blocking 遮罩参数。`None` → 不阻塞。
+    /// 本次触发的 blocking 遮罩参数.`None` → 不阻塞.
     ///
-    /// 一个返回值同时回答两件事:"要不要 `ui.disable()`"与"居中画什么"。
+    /// 一个返回值同时回答两件事:"要不要 `ui.disable()`"与"居中画什么".
     /// 原先这两件事散在 `post_save_blocking_active`(只查 `post_save.blocking`)
-    /// 与 `main_loop`(再解析一遍文案 / 颜色 / 字号)两处,各读一边 schema。
+    /// 与 `main_loop`(再解析一遍文案 / 颜色 / 字号)两处,各读一边 schema.
     ///
     /// 判定走统一的 action 注册表,**不再只看旧 `[post_save]`** —— 新写法
     /// `[actions.x] trigger = "save"` 配 `[actions.x.blocking]` 现在同样生效
-    /// (parse 阶段已把旧 `PostSaveConfig.blocking` 归一成 `ActionSpec.blocking`)。
+    /// (parse 阶段已把旧 `PostSaveConfig.blocking` 归一成 `ActionSpec.blocking`).
     pub fn blocking_overlay(&self) -> Option<BlockingOverlayView> {
         let session = self.active_or_legacy_session()?;
         // 只认「带 blocking 的 save 钩子」在飞.`post_save_in_flight` 统计所有
@@ -676,8 +676,8 @@ impl ConfigApp {
 }
 
 impl Default for ConfigApp {
-    /// 测试专用 Default:走 `new_for_test()`,不走 `new()`。
-    /// `new()` 会 spawn 字体后台线程 + 读 manifest,默认构造值不应触达真实 fs。
+    /// 测试专用 Default:走 `new_for_test()`,不走 `new()`.
+    /// `new()` 会 spawn 字体后台线程 + 读 manifest,默认构造值不应触达真实 fs.
     fn default() -> Self {
         Self::new_for_test()
     }

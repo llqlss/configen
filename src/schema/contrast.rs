@@ -22,7 +22,7 @@
 //! # 为什么**不**管控件填充
 //!
 //! 曾经这里也覆盖过 `widgets.*.bg_fill`(checkbox 方框 / 单选圈 / 滑块轨道),
-//! 按 3:1 反推,浅色推出 `#909090`、深色 `#676767`。**已撤销**:3:1 是**文字**的
+//! 按 3:1 反推,浅色推出 `#909090`、深色 `#676767`.**已撤销**:3:1 是**文字**的
 //! 门口槛,拿它卡一块填充色,浅色主题下得到的是深灰方块 —— 真机上看着就是一排
 //! "被禁用/被按下"的控件,比原来那个浅灰难看得多.
 //!
@@ -32,20 +32,20 @@
 //! 描边那条路会把 Button 一类共用 `bg_stroke` 的控件一起改掉,属于另一件事,
 //! 没有做.在那之前,填充就保持 egui 原样.
 
-/// 文字色的**门口槛**。低于它的文字色视为读不了。
+/// 文字色的**门口槛**.低于它的文字色视为读不了.
 ///
 /// 取 3.0 而不是正文标准的 4.5:configen 是工具界面,label 字号小、配色留白也大,
-/// 按 4.5 卡会把正常配色一并报出来 —— 一条总会误报的检查等于没有检查。
+/// 按 4.5 卡会把正常配色一并报出来 —— 一条总会误报的检查等于没有检查.
 pub const MIN_TEXT_CONTRAST: f32 = 3.0;
 
-/// 次级文字(description / hint / 状态栏)的目标对比度。
+/// 次级文字(description / hint / 状态栏)的目标对比度.
 ///
 /// 比 [`MIN_TEXT_CONTRAST`] 高一档:那个数是"别把字写成看不见"的底线,而这里是
-/// "真的读得下去"。同时**低于** egui 深色主题正文色自己那档(5.1:1)——
-/// 次级文字放大到跟 label 一样抢眼,等于把主次关系抹平了。
+/// "真的读得下去".同时**低于** egui 深色主题正文色自己那档(5.1:1)——
+/// 次级文字放大到跟 label 一样抢眼,等于把主次关系抹平了.
 pub const SECONDARY_TEXT_CONTRAST: f32 = 4.0;
 
-/// WCAG 相对亮度。
+/// WCAG 相对亮度.
 pub fn relative_luminance(c: egui::Color32) -> f32 {
     fn channel(v: u8) -> f32 {
         let v = v as f32 / 255.0;
@@ -58,34 +58,34 @@ pub fn relative_luminance(c: egui::Color32) -> f32 {
     0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
 }
 
-/// WCAG 对比度,1.0(同色)~ 21.0(纯黑对纯白)。
+/// WCAG 对比度,1.0(同色)~ 21.0(纯黑对纯白).
 pub fn contrast_ratio(a: egui::Color32, b: egui::Color32) -> f32 {
     let (la, lb) = (relative_luminance(a), relative_luminance(b));
     let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
     (hi + 0.05) / (lo + 0.05)
 }
 
-/// 把 `a` 往 `b` 混 `t`(0 = 全 `a`,1 = 全 `b`),返回**不透明**色。
+/// 把 `a` 往 `b` 混 `t`(0 = 全 `a`,1 = 全 `b`),返回**不透明**色.
 fn mix(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
     let f = |x: u8, y: u8| (x as f32 * (1.0 - t) + y as f32 * t).round() as u8;
     egui::Color32::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()))
 }
 
-/// 算出一套主题下"够读、又不抢眼"的次级文字色。
+/// 算出一套主题下"够读、又不抢眼"的次级文字色.
 ///
 /// 从 `text_color` 出发,一点点往 `panel_fill` 方向退,退到**刚好还够**
-/// [`SECONDARY_TEXT_CONTRAST`] 就停。不写死混合比例是有原因的:浅色的正文色本来
-/// 只比目标高一点点(7.6 → 4.0),退得少;深色退得多(5.1 → 4.0)。一个固定的
+/// [`SECONDARY_TEXT_CONTRAST`] 就停.不写死混合比例是有原因的:浅色的正文色本来
+/// 只比目标高一点点(7.6 → 4.0),退得少;深色退得多(5.1 → 4.0).一个固定的
 /// 比例做不到两边都对 —— egui 自己那个 `gamma_multiply(0.6)` 就是栽在这里,
-/// 它在深色面板上退过头了。
+/// 它在深色面板上退过头了.
 ///
 /// `text_color` 本身就够不到目标时(自定义主题可能出现)原样返回:那是这套主题的
-/// 上限,再"退"只会更糟。
+/// 上限,再"退"只会更糟.
 pub fn secondary_text_color(visuals: &egui::Visuals) -> egui::Color32 {
     let fg = visuals.text_color();
     let bg = visuals.panel_fill;
     let mut best = fg;
-    // 256 次定值循环,切主题时跑一次;比二分好读,也不值得为它写二分。
+    // 256 次定值循环,切主题时跑一次;比二分好读,也不值得为它写二分.
     for step in 1..=255u8 {
         let c = mix(fg, bg, f32::from(step) / 255.0);
         if contrast_ratio(c, bg) < SECONDARY_TEXT_CONTRAST {
@@ -96,10 +96,10 @@ pub fn secondary_text_color(visuals: &egui::Visuals) -> egui::Color32 {
     best
 }
 
-/// 把 `visuals` 调成 configen 要的样子:**覆盖掉 egui 默认的 weak 文字色**。
+/// 把 `visuals` 调成 configen 要的样子:**覆盖掉 egui 默认的 weak 文字色**.
 ///
 /// 覆盖字段(`Visuals::weak_text_color`)而不是逐个改 `.weak()` 调用点:后者散在
-/// 几十处,漏一处就漏一处,而且新写的 `.weak()` 又会把问题带回来。
+/// 几十处,漏一处就漏一处,而且新写的 `.weak()` 又会把问题带回来.
 pub fn apply_secondary_text_color(visuals: &mut egui::Visuals) {
     visuals.weak_text_color = Some(secondary_text_color(visuals));
 }
@@ -123,7 +123,7 @@ pub fn apply_readable_visuals(visuals: &mut egui::Visuals) {
 mod tests {
     use super::*;
 
-    /// 两个**内置**主题下,次级文字都要过线 —— 这是本轮修的东西本身。
+    /// 两个**内置**主题下,次级文字都要过线 —— 这是本轮修的东西本身.
     #[test]
     fn builtin_themes_get_secondary_text_that_clears_the_bar() {
         for (name, mut v) in [
@@ -144,7 +144,7 @@ mod tests {
         }
     }
 
-    /// 但也不能退成正文色 —— 那样 description 就和字段标签一样抢眼,主次关系没了。
+    /// 但也不能退成正文色 —— 那样 description 就和字段标签一样抢眼,主次关系没了.
     #[test]
     fn secondary_text_stays_weaker_than_the_body_text() {
         for (name, v) in [
@@ -161,7 +161,7 @@ mod tests {
         }
     }
 
-    /// 正文色本身就够不到目标时,别把它"退"得更糟 —— 那是这套主题的上限。
+    /// 正文色本身就够不到目标时,别把它"退"得更糟 —— 那是这套主题的上限.
     #[test]
     fn a_theme_whose_body_text_is_already_dim_is_left_alone() {
         let mut v = egui::Visuals::light();
@@ -208,7 +208,7 @@ mod tests {
         }
     }
 
-    /// 对比度公式本身:`relative_luminance` 与 `mix` 的边界。
+    /// 对比度公式本身:`relative_luminance` 与 `mix` 的边界.
     #[test]
     fn contrast_math_matches_the_wcag_endpoints() {
         let black = egui::Color32::BLACK;

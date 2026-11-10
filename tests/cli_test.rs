@@ -1507,7 +1507,7 @@ fn out_of_range_default_is_reported_at_both_levels() {
     assert!(grp.warnings[0].contains("clamp"), "{:?}", grp.warnings);
 }
 
-/// 被丢弃的 action 同样要**两层都查**。`lint_schema` 里原先另有一个只跑
+/// 被丢弃的 action 同样要**两层都查**.`lint_schema` 里原先另有一个只跑
 /// `schema.configs` 的循环,分组里丢掉的按钮永远不报 —— 和越界 default 是同一个漏法,
 /// 现在两者共用一条 `all_items_with_scope` 循环.
 #[test]
@@ -1580,11 +1580,11 @@ fn valid_post_save_is_silent() {
 /// 这一条是 `lint_schema` 存在的理由.
 ///
 /// `parse_schema_with_warnings` 会把非法 item 静默 `retain` 掉、且不产生 warning ——
-/// 那条路径服务于「让程序跑起来」。于是校验器必须自己再跑一遍 `validate_item`,
-/// 否则 schema 作者永远不知道自己的字段被丢了。
+/// 那条路径服务于「让程序跑起来」.于是校验器必须自己再跑一遍 `validate_item`,
+/// 否则 schema 作者永远不知道自己的字段被丢了.
 ///
 /// 测试先把「静默丢弃」这个前提断言出来,再断言 linter 报得出来 —— 这样如果将来
-/// parse 的行为变了(开始报 warning),这条测试会立刻提醒校验器可以简化。
+/// parse 的行为变了(开始报 warning),这条测试会立刻提醒校验器可以简化.
 #[test]
 fn invalid_item_is_reported_even_though_parse_silently_drops_it() {
     let raw = r#"{"configs":[
@@ -2782,11 +2782,11 @@ default = true
 /// `examples/` 下的每份 schema 都必须零告警通过 `validate`.
 ///
 /// 这是覆盖面最广的一条:示例文件用到了全部 11 种字段类型和几乎所有修饰字段,
-/// 是别人照着抄的模板。任何一处「只对某类型生效的字段写错类型」都会在这里炸出来
+/// 是别人照着抄的模板.任何一处「只对某类型生效的字段写错类型」都会在这里炸出来
 /// —— 而这类问题在 GUI 里完全看不出来(比如 alpha 写在 boolean 上,界面照常渲染,
-/// 只是那个 alpha 永远不生效)。
+/// 只是那个 alpha 永远不生效).
 ///
-/// 遍历目录而不是写死清单:新增示例文件会自动纳入,不会漏。
+/// 遍历目录而不是写死清单:新增示例文件会自动纳入,不会漏.
 #[test]
 fn every_example_schema_passes_validate_cleanly() {
     let mut checked = 0;
@@ -2805,13 +2805,13 @@ fn every_example_schema_passes_validate_cleanly() {
 /// 示例里的 action 按钮不能把 `background` 设成浅色主题的面板色.
 ///
 /// egui 0.35 浅色主题 `Visuals::light()` 里 `panel_fill` 是 `gray(248)`,而
-/// `widgets.inactive.bg_stroke` 是空 stroke —— 浅色主题下的按钮**没有描边**。
+/// `widgets.inactive.bg_stroke` 是空 stroke —— 浅色主题下的按钮**没有描边**.
 /// 两者相乘的结果:`background` 取面板色时按钮整个融进背景,只剩一行灰字浮在那里,
-/// 点得到但看不出是个按钮。
+/// 点得到但看不出是个按钮.
 ///
 /// `actions-gallery` 的「重置为默认」就这么隐形过,而它的描述还写着「灰底轻量按钮」
-/// —— 描述与渲染对不上。示例是别人照着抄的模板,这种「照抄就得到隐形按钮」的取值
-/// 必须在这一层拦住(GUI 里不报错、`validate` 也查不出,只能靠这条)。
+/// —— 描述与渲染对不上.示例是别人照着抄的模板,这种「照抄就得到隐形按钮」的取值
+/// 必须在这一层拦住(GUI 里不报错、`validate` 也查不出,只能靠这条).
 #[test]
 fn example_action_backgrounds_are_not_panel_colored() {
     // egui Visuals::light().panel_fill == Color32::from_gray(248).
@@ -2820,7 +2820,7 @@ fn example_action_backgrounds_are_not_panel_colored() {
     for path in example_schema_paths() {
         let raw = std::fs::read_to_string(&path)
             .unwrap_or_else(|e| panic!("读取 {} 失败:{e}", path.display()));
-        // 走真实的解析路径:拿到的是运行时会渲染的那份 action,而不是原始文本。
+        // 走真实的解析路径:拿到的是运行时会渲染的那份 action,而不是原始文本.
         let (schema, _) = configen::schema::parse_schema_with_warnings(&raw, Some(&path));
         for item in schema.all_items() {
             for action in item.actions.as_deref().unwrap_or_default() {
@@ -2851,7 +2851,7 @@ fn example_action_backgrounds_are_not_panel_colored() {
 
 /// `examples/` 下所有 schema 文件(不含 manifest),按路径排序.
 ///
-/// 遍历目录而不是写死清单:新增示例文件会自动纳入,不会漏。
+/// 遍历目录而不是写死清单:新增示例文件会自动纳入,不会漏.
 fn example_schema_paths() -> Vec<std::path::PathBuf> {
     let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir("examples")
         .expect("examples/ 目录必须存在")
@@ -3064,7 +3064,7 @@ fn lint_is_silent_for_gated_fields_on_their_own_types() {
 ///
 /// 判据是键名自己,不是抄一份清单 —— 抄的那份一定会漏.已知的两处漏网写在这里:
 /// `accent` / `background` / `hover_background` 同样是颜色但名字里没有 `color`,
-/// 这条守卫看不见它们,加新字段时还得靠人。
+/// 这条守卫看不见它们,加新字段时还得靠人.
 #[test]
 fn every_color_named_item_key_is_in_the_color_table() {
     let all = configen::schema::config_item_keys();
@@ -3319,7 +3319,7 @@ fn lint_flags_action_text_that_equals_its_own_background() {
         ok.warnings
     );
 
-    // 对照组二:半透明的底。它最终是什么颜色取决于叠在什么上,不该拿它的 RGB 当底
+    // 对照组二:半透明的底.它最终是什么颜色取决于叠在什么上,不该拿它的 RGB 当底
     // —— 文字色碰巧跟它同 RGB 时也不报(算不准就不报).
     let alpha = lint_toml(
         "[[configs]]\nkey = \"a\"\nlabel = \"A\"\ntype = \"string\"\ndefault = \"\"\n\n\
@@ -3336,7 +3336,7 @@ fn lint_flags_action_text_that_equals_its_own_background() {
 ///
 /// `preset = "accented"` 会带一块硬编码的浅橙底 `#FFFAEC`,而它不在字段级的
 /// `background` 里 —— 只看后者时,告警会指着面板说「与面板底色 #F8F8F8 的对比度
-/// 只有 1.0:1」。结论碰巧对,理由完全错:作者按提示去改面板,卡片上的字一点没动.
+/// 只有 1.0:1」.结论碰巧对,理由完全错:作者按提示去改面板,卡片上的字一点没动.
 #[test]
 fn lint_measures_text_against_a_preset_supplied_background() {
     let r = lint(&schema_with_item(

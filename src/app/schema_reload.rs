@@ -76,13 +76,13 @@ impl ConfigApp {
         self.spawn_pending_schema_reloads();
     }
 
-    /// 对每个 mtime 与记录不符的 session spawn 一路后台重载。没有就走开。
+    /// 对每个 mtime 与记录不符的 session spawn 一路后台重载.没有就走开.
     ///
     /// 两条路径共用:5s 兜底轮询([`Self::check_schema_reload_all_sessions`])与
-    /// watcher 的 `SchemaChanged` 事件。事件路径**不需要**再等 5s 节流窗口 ——
+    /// watcher 的 `SchemaChanged` 事件.事件路径**不需要**再等 5s 节流窗口 ——
     /// 报告过的顾虑("事件先 reload、兜底又 reload 一次")早已被下面两道守卫解决:
     /// mtime 比对挡住"没变也 reload",`schema_reload_in_progress` 挡住同一个变化点
-    /// 被 spawn 两路。
+    /// 被 spawn 两路.
     pub(super) fn spawn_pending_schema_reloads(&mut self) {
         // Phase 1+2:收集 (id, path) 对 + 同步 mtime 比对.纯 fs::metadata,极快.
         // 已有 in-flight reload 的 session 跳过,避免同一个 mtime 变化点 spawn 多路.
@@ -206,12 +206,12 @@ impl ConfigApp {
                 Ok(new_schema) => {
                     let diff = diff_schemas(&s.schema, &new_schema);
                     let had_unsaved_edits = s.has_unsaved_changes();
-                    // 结构变化会删值/重置类型时不直接应用：先让用户看 diff 再决定。
-                    // 纯新增/默认值变化不影响已有值，仍走原来的直接应用路径。
+                    // 结构变化会删值/重置类型时不直接应用:先让用户看 diff 再决定.
+                    // 纯新增/默认值变化不影响已有值,仍走原来的直接应用路径.
                     if had_unsaved_edits && diff.drops_values() {
                         s.schema_reload_in_progress = false;
-                        // 记下已看到的版本，避免弹窗期间 5s 轮询反复解析、反复覆盖
-                        // 同一份 pending（用户正在读 diff，行号/计数却每 5s 变一次）。
+                        // 记下已看到的版本,避免弹窗期间 5s 轮询反复解析、反复覆盖
+                        // 同一份 pending(用户正在读 diff,行号/计数却每 5s 变一次).
                         s.schema_mtime = result.parsed_mtime;
                         deferred.push(super::PendingSchemaReload {
                             id: result.id.clone(),
@@ -256,7 +256,7 @@ impl ConfigApp {
                     s.refresh_views();
                     s.mark_dirty();
                     // schema 已换代 → 派发 `trigger = "load"`.与启动加载走同一条
-                    // 入口,所以外部编辑器改完 schema 重载后,初始化动作会重跑一遍。
+                    // 入口,所以外部编辑器改完 schema 重载后,初始化动作会重跑一遍.
                     if let Err(err) = s.fire_load_actions() {
                         let msg = t_fmt(self.lang, "action.failed", &[("err", &err)]);
                         notifications::show_toast_error(self, msg);
@@ -349,14 +349,14 @@ impl ConfigApp {
     }
 }
 
-/// 新旧 schema 的结构差异。只描述"重载会让 state 怎么变"，不涉及样式/文案。
+/// 新旧 schema 的结构差异.只描述"重载会让 state 怎么变",不涉及样式/文案.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SchemaDiff {
     pub added: Vec<String>,
     pub removed: Vec<String>,
     /// (key, old_type, new_type)
     pub retyped: Vec<(String, String, String)>,
-    /// 同类型但候选值/映射变了：旧值可能不再合法，会被 retain 重置。
+    /// 同类型但候选值/映射变了:旧值可能不再合法,会被 retain 重置.
     pub options_changed: Vec<String>,
     pub default_changed: Vec<String>,
 }
@@ -370,13 +370,13 @@ impl SchemaDiff {
             && self.default_changed.is_empty()
     }
 
-    /// 会让用户值丢失的差异：删除字段、改类型，或候选值变化。
+    /// 会让用户值丢失的差异:删除字段、改类型,或候选值变化.
     pub fn drops_values(&self) -> bool {
         !self.removed.is_empty() || !self.retyped.is_empty() || !self.options_changed.is_empty()
     }
 }
 
-/// 对比两份 schema 的字段集合。键按 key 对齐（点号路径就是扁平 key）。
+/// 对比两份 schema 的字段集合.键按 key 对齐(点号路径就是扁平 key).
 pub fn diff_schemas(
     old: &crate::schema::ConfigSchema,
     new: &crate::schema::ConfigSchema,
@@ -428,10 +428,10 @@ pub fn diff_schemas(
 }
 
 impl ConfigApp {
-    /// 用户确认后应用被暂停的 schema 重载。
+    /// 用户确认后应用被暂停的 schema 重载.
     ///
-    /// `reset_values = true` 时丢弃全部本地值并重建 state；否则保留兼容值，
-    /// 只删除新 schema 不存在的字段、把改类型字段恢复默认值。
+    /// `reset_values = true` 时丢弃全部本地值并重建 state;否则保留兼容值,
+    /// 只删除新 schema 不存在的字段、把改类型字段恢复默认值.
     pub fn apply_pending_schema_reload(&mut self, reset_values: bool) {
         if self.pending_schema_reload.is_empty() {
             return;

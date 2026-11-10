@@ -1,9 +1,9 @@
 //! 重绘调度:什么时候该把应用叫醒.
 //!
-//! 只测真正在用的那一条:`compute_next_repaint(真实 app)`。以前这里测的是一个
+//! 只测真正在用的那一条:`compute_next_repaint(真实 app)`.以前这里测的是一个
 //! 9 参数的纯函数 `compute_repaint_strategy`,而它的检查顺序与生产实现**恰好相反**
 //! (`fixed → toast → dirty` 对 `dirty → toast → fixed`),生产代码从不调用它 ——
-//! 于是测试一绿到底,行为却没人守着。
+//! 于是测试一绿到底,行为却没人守着.
 //!
 //! schema mtime 轮询是"永远在跑"的 5s 心跳,即使 app 完全空闲也会 schedule 下一次
 //! 检查;比较 toast/dirty 时得让 schema 剩余时间更大,否则会被它压过去.

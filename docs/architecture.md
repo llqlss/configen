@@ -10,7 +10,7 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 
 ## 模块
 
-按依赖层次从底向上列.新增模块时同步本表 —— `tests/docs_sync_test.rs` 的
+按依赖层次从入口往下列.新增模块时同步本表 —— `tests/docs_sync_test.rs` 的
 `architecture_module_table_covers_every_source_file` 要求 `src/` 下每个源文件都在这儿
 出现过(整目录粗粒度写 `src/xxx/` 也算),漏了就报红.
 
@@ -31,7 +31,7 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | `src/cli_set.rs` | `configen set`:无头写入,按字段类型解析 `k=v` / `--set-json`,读现有 output 后原子写;`--dry-run` / `--check`(含父目录可写) / `--force` / `--run-actions` |
 | `src/cli_test.rs` | `configen test`:读取 `version = 1` 的案例 TOML,逐例求值可见性/输出/`min`/`max`/`step`/`pattern` 以及哪些 action 会被触发;只读,判定但不执行 action |
 | `src/lib.rs` | 公共 API + re-export,供 examples / 集成测试引用 |
-| `src/i18n.rs` | 界面文案的中英查表:`Lang` 枚举 + `t()`,文案在 [`locales/*.toml`](../locales/) 里 **编译期嵌入**(无运行期文件 IO)。语言是 `ConfigApp` 的字段而不是全局状态,理由见模块头 |
+| `src/i18n.rs` | 界面文案的中英查表:`Lang` 枚举 + `t()`,文案在 [`locales/*.toml`](../locales/) 里 **编译期嵌入**(无运行期文件 IO).语言是 `ConfigApp` 的字段而不是全局状态,理由见模块头 |
 | `src/info.rs` | 由 [`build.rs`](../build.rs) 编译期注入版本号 / BUNDLE_ID 等元信息 |
 | `src/log.rs` | 日志设施:`info!` 的 stderr / 文件两通道、`manifest.log` 的生效值解析、两套轮换机制(按大小归档 / 按 mtime 清理) |
 | `src/telemetry.rs` | 启动阶段耗时统计 |
@@ -160,15 +160,15 @@ field action button click
 
 `SchemaSession::trigger_action` 是**唯一**的 action 派发入口:按钮点击与保存成功
 两种来源都走同一条「查注册表 → 冻结成 `ActionPlan` → `spawn_plan`」的路径,差别只在
-谁来调它。旧写法(`[post_save]` / `[[configs.actions]]`)在 parse 阶段被归一进同一本
-注册表(`ConfigSchema::actions`),因此运行时不存在第二条路径。
+谁来调它.旧写法(`[post_save]` / `[[configs.actions]]`)在 parse 阶段被归一进同一本
+注册表(`ConfigSchema::actions`),因此运行时不存在第二条路径.
 
 `TriggerSource` 有三个变体:`Click` / `Save` / `Load`,三条都在生产路径上接线 ——
 `Click` 来自字段按钮,`Save` 来自写盘成功(`poll_write_results`),`Load` 来自 schema
-就位。`Load` 有三处调用点:启动加载(`from_manifest_entry`)、legacy 启动
+就位.`Load` 有三处调用点:启动加载(`from_manifest_entry`)、legacy 启动
 (`ConfigApp::start_in_legacy_mode`)、运行时重载(`ConfigApp::poll_schema_reload_results`),
-统一调 `SchemaSession::fire_load_actions`,免得将来再加一条加载路径时漏接。加新的触发
-时机只加 `TriggerSource` 变体,不要另开调度路径。
+统一调 `SchemaSession::fire_load_actions`,免得将来再加一条加载路径时漏接.加新的触发
+时机只加 `TriggerSource` 变体,不要另开调度路径.
 
 写盘按 schema 顺序生成新的 JSON object,因此 output 不会保留 schema 未声明的 key.保存失败时 dirty 状态保持不变,临时权限/磁盘或锁定问题恢复后可以继续重试.
 
@@ -219,7 +219,7 @@ Toast 颜色与文案传递:
 `type: "path"` 的「选择…」按钮走同一套机制(`PATH_PICK_KEY` → `poll_path_picks`):`render_item`
 拿不到 session,而 rfd 的对话框是阻塞的 —— 放在渲染路径里会把一帧拉长到用户关掉对话框为止.
 队列里只放 item key,对话框种类与扩展名过滤由 app 层从 schema 反查,避免同一份信息编码两遍.
-两个队列共用泛型 `take_pending<T>`。
+两个队列共用泛型 `take_pending<T>`.
 
 ## UI 更新循环
 

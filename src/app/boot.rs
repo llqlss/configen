@@ -36,7 +36,7 @@ impl ConfigApp {
         // 必须先拿到 manifest 才能确定用户字体配置(`manifest.font` 或首个 schema.font).
         let t_schema_start = Instant::now();
         // 隐式来源(cwd / exe_dir / ~/configen)默认不信任 load/save action;
-        // 显式 --schema / --manifest 视为用户已经指定了要打开的文件。
+        // 显式 --schema / --manifest 视为用户已经指定了要打开的文件.
         let no_actions_env = std::env::var("CONFIGEN_NO_ACTIONS")
             .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"))
             .unwrap_or(false);
@@ -61,13 +61,13 @@ impl ConfigApp {
 
         // ── 日志 sink 在此就位 ──
         // 位置是刻意的:manifest 是日志配置的**唯一**来源(见 `schema/log_config.rs`),
-        // 而 schema 加载在下面。早于 schema 意味着 schema 解析告警(全部 `info!` 里
-        // 最大的一类)能落盘 —— 这正是"只放 manifest"这个决策换来的东西。
+        // 而 schema 加载在下面.早于 schema 意味着 schema 解析告警(全部 `info!` 里
+        // 最大的一类)能落盘 —— 这正是"只放 manifest"这个决策换来的东西.
         //
         // `--log` 已经开过 sink 时 `configure` 只更新运行期参数、绝不换文件:
-        // 一旦换,同一个进程会写出两个文件,诊断时上下文就断了。
+        // 一旦换,同一个进程会写出两个文件,诊断时上下文就断了.
         let log_cfg = manifest_opt.as_ref().and_then(|m| m.log.as_ref());
-        // `--log` 场景下这里只会更新 max_size_kb / keep_archives,不是重复开日志。
+        // `--log` 场景下这里只会更新 max_size_kb / keep_archives,不是重复开日志.
         crate::log::configure(crate::log::resolve_system_from_env(
             opts.log.as_deref(),
             log_cfg.and_then(|l| l.system.as_ref()),
@@ -75,15 +75,15 @@ impl ConfigApp {
         crate::log::configure_post_save(crate::log::resolve_post_save_from_env(
             log_cfg.and_then(|l| l.post_save.as_ref()),
         ));
-        // 自报家门 + 启动分隔行。两句都必须在 sink 就位之后 ——
-        // 「日志写入」早打一行(在 main.rs)就永远只有 stderr 有、文件里没有。
+        // 自报家门 + 启动分隔行.两句都必须在 sink 就位之后 ——
+        // 「日志写入」早打一行(在 main.rs)就永远只有 stderr 有、文件里没有.
         crate::log::report_active_sink(if opts.log.is_some() {
             "--log"
         } else {
             "manifest.log.system"
         });
-        // 这条是启动期的上界标记。它夹不住 manifest 加载本身(那一刻还不知道要不要
-        // 开日志),但**能**夹住 schema 加载的全过程 —— 而那正是告警最密集的一段。
+        // 这条是启动期的上界标记.它夹不住 manifest 加载本身(那一刻还不知道要不要
+        // 开日志),但**能**夹住 schema 加载的全过程 —— 而那正是告警最密集的一段.
         info!(
             "=== {} {} 启动 (pid {}) ===",
             crate::info::NAME,
@@ -143,8 +143,8 @@ impl ConfigApp {
             app.sessions.len(),
             app.startup_timings.format_summary(),
         );
-        // 启动期的下界标记,与 `=== ... 启动 (pid N) ===` 配对。这之后写进去的
-        // 就是运行期日志了。
+        // 启动期的下界标记,与 `=== ... 启动 (pid N) ===` 配对.这之后写进去的
+        // 就是运行期日志了.
         info!(
             "=== 启动完成,用时 {:.1}ms,进入运行 ===",
             app.startup_timings.total.as_secs_f64() * 1000.0
@@ -233,7 +233,7 @@ impl ConfigApp {
         }
         app.queue_window_title_change(&app.current_window_title());
         // 启动就存在的这条 session 不走 `activate` 的懒创建分支 —— 在这里补挂
-        // watcher,否则它一直靠 5s mtime 兜底(最常用的 tab 反而最慢)。
+        // watcher,否则它一直靠 5s mtime 兜底(最常用的 tab 反而最慢).
         if let Some(id) = app.active.clone() {
             app.register_session_watchers(&id);
         }
@@ -304,8 +304,8 @@ impl ConfigApp {
         // 与 `from_manifest_entry` 同款:loader 把 raw 丢掉了,这里按 source 重读一次.
         session.refresh_lint_from_source(crate::i18n::Lang::default());
         // legacy 启动同样要跑 `trigger = "load"`:这条路不经过
-        // `from_manifest_entry`,漏接的话用户有没有 manifest 会拿到两种行为。
-        // 启动期首次写盘在本函数末尾,晚于此处 —— load action 先跑、首次写盘后跑。
+        // `from_manifest_entry`,漏接的话用户有没有 manifest 会拿到两种行为.
+        // 启动期首次写盘在本函数末尾,晚于此处 —— load action 先跑、首次写盘后跑.
         let _ = session.fire_load_actions();
         timings.state_init = t_state_start.elapsed();
         let t_struct_start = Instant::now();
@@ -350,7 +350,7 @@ impl ConfigApp {
             .as_ref()
             .and_then(|w| w.position);
         // legacy 的 `activate` 直接 return,走不到注册路径 —— 在这里补挂,
-        // 与 manifest 模式同款。否则 legacy 用户永远只有 5s 兜底轮询。
+        // 与 manifest 模式同款.否则 legacy 用户永远只有 5s 兜底轮询.
         app.register_session_watchers(LEGACY_SCHEMA_ID);
         // first_flush:legacy + auto 模式 + output 已配置且**尚不存在** → 启动期立即写盘.
         // 已存在的文件不写(见 `new_with_state` 的 `dirty_at_start`),否则每次启动都会

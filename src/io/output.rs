@@ -23,7 +23,7 @@ pub fn write_output(
 /// 写入 output 文件;`expected` 非空时,写前与 rename 前各检查一次磁盘指纹.
 ///
 /// 旧 [`write_output`] 保留 5 参数签名,40+ 个测试不用改;只有 session / 将来
-/// 的 CLI `set` 走这条 checked 路径。
+/// 的 CLI `set` 走这条 checked 路径.
 pub fn write_output_checked(
     path: &Path,
     schema: &ConfigSchema,
@@ -38,7 +38,7 @@ pub fn write_output_checked(
 /// 同 [`write_output_checked`],但允许显式覆盖「存在却解析不了」的旧文件.
 ///
 /// 只给用户显式保存用:启动读失败时自动保存已暂停,用户看到警告后点 Apply,
-/// 才允许把这份无法解析的文件重建。自动保存永远不能传 `true`.
+/// 才允许把这份无法解析的文件重建.自动保存永远不能传 `true`.
 pub(crate) fn write_output_checked_with(
     path: &Path,
     schema: &ConfigSchema,
@@ -48,7 +48,7 @@ pub(crate) fn write_output_checked_with(
     expected: Option<&crate::io::OutputFingerprint>,
     allow_unparsable_existing: bool,
 ) -> Result<(), OutputWriteError> {
-    // 启动时挡过的目录/FIFO/设备,可能在运行期间被换进来。写前再查一次:
+    // 启动时挡过的目录/FIFO/设备,可能在运行期间被换进来.写前再查一次:
     // 否则 JSON 的 read_to_string / rename 可能阻塞或覆盖非普通文件.
     if path.exists() && !path.is_file() {
         return Err(OutputWriteError::Io {
@@ -117,10 +117,10 @@ pub fn render_output_json(schema: &ConfigSchema, state: &AppState) -> Result<Str
 /// 把当前 state 渲染成 output 文本(不写盘),格式由 `format` 决定.
 ///
 /// 两条路各自复用**写盘那条路**用的渲染函数,所以预览 / 复制出来的东西与真正落盘的
-/// 内容逐字节相同 —— 一个会说谎的预览比没有预览更糟:用户会照着它去核对字段名。
+/// 内容逐字节相同 —— 一个会说谎的预览比没有预览更糟:用户会照着它去核对字段名.
 ///
 /// `path` 只用于 TOML 那条路(它是 read-modify-write,得知道去读哪个文件);
-/// 纯展示时传 `None` 即可,那时按"目标文件还不存在"渲染。
+/// 纯展示时传 `None` 即可,那时按"目标文件还不存在"渲染.
 pub fn render_output(
     path: Option<&Path>,
     schema: &ConfigSchema,
@@ -130,7 +130,7 @@ pub fn render_output(
     match format {
         OutputFormat::Json => render_output_json(schema, state),
         // `path = None` 的语义是"目标文件还不存在":TOML 那条路会读到空文档,
-        // 渲染出没有用户注释 / 自定义表的版本 —— 正是新建文件时会写下的内容。
+        // 渲染出没有用户注释 / 自定义表的版本 —— 正是新建文件时会写下的内容.
         OutputFormat::Toml => {
             render_output_toml(path, schema, state, false).map_err(|e| e.to_string())
         }

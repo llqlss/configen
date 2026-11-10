@@ -97,9 +97,9 @@ const TOAST_FADE_OUT_SECS: f32 = 0.30;
 
 /// 渲染顶层 toast 框.无 toast 且淡出已走完时是 no-op.
 pub fn render_toast(app: &mut ConfigApp, ctx: &egui::Context) {
-    // **内容要比 `app.toast` 多活一会儿**。过期或点关闭的那一刻 `app.toast` 就成
+    // **内容要比 `app.toast` 多活一会儿**.过期或点关闭的那一刻 `app.toast` 就成
     // `None` 了,若照着 `None` 直接 return,淡出根本没有机会发生 —— 屏幕上还是瞬切,
-    // 等于白写。所以把最后画过的那条留在 egui 的临时内存里,淡出期间拿它继续画。
+    // 等于白写.所以把最后画过的那条留在 egui 的临时内存里,淡出期间拿它继续画.
     let last_id = egui::Id::unique("configen_toast_last");
     // 叫 `toast` 而不是 `t`:本模块 import 了文案函数 `t()`,同名会让下面那句
     // `t(app.lang, ...)` 解析成对这个结构体的调用.
@@ -117,7 +117,7 @@ pub fn render_toast(app: &mut ConfigApp, ctx: &egui::Context) {
     // 注意 egui 动画管理器的**快路径**:某个 id 第一次出现时直接返回终值,所以
     // 打开应用后的**第一条** toast 不会淡入(之后每一条都会).这与侧边栏选中行首次
     // 不淡入是同一回事,是 egui 的既定行为,没有绕的必要 —— 而"消失"那一步每次都有,
-    // 它才是原先最突兀的地方。
+    // 它才是原先最突兀的地方.
     let visible = app.toast.is_some();
     let secs = if visible {
         TOAST_FADE_IN_SECS
@@ -150,7 +150,7 @@ pub fn render_toast(app: &mut ConfigApp, ctx: &egui::Context) {
         .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -40.0))
         .show(ctx, |ui| {
             ui.set_max_width(max_w);
-            // 整块乘上淡入淡出进度 —— 底色、文字、关闭按钮一起淡,不用逐个改色。
+            // 整块乘上淡入淡出进度 —— 底色、文字、关闭按钮一起淡,不用逐个改色.
             ui.set_opacity(opacity);
             egui::Frame::popup(ui.style())
                 .fill(fill)
@@ -418,7 +418,7 @@ mod tests {
     use super::*;
     use crate::app::test_frame::RunUiHeadless;
 
-    /// 跑一帧,返回这一帧画了几个 shape —— `render_toast` 不画时是 0。
+    /// 跑一帧,返回这一帧画了几个 shape —— `render_toast` 不画时是 0.
     fn paint(ctx: &egui::Context, app: &mut ConfigApp, t: f64) -> usize {
         let input = egui::RawInput {
             time: Some(t),
@@ -433,20 +433,20 @@ mod tests {
             .len()
     }
 
-    /// toast 消失要**淡出**,不是瞬切。
+    /// toast 消失要**淡出**,不是瞬切.
     ///
     /// 这一条测的是"内容比 `app.toast` 多活一会儿"那个机制:过期/点关闭的那一刻
     /// `app.toast` 就成了 `None`,若照着它直接 return,屏幕上仍是瞬切 —— 淡入淡出
-    /// 写了等于没写。
+    /// 写了等于没写.
     #[test]
     fn toast_fades_out_instead_of_disappearing_at_once() {
         let ctx = egui::Context::default();
         let mut app = ConfigApp::new_for_test();
         let dt = 1.0 / 60.0;
-        // 时间从正数起步:`stable_dt` 是 `time - 上一帧 time`,往回拨会让它变负。
+        // 时间从正数起步:`stable_dt` 是 `time - 上一帧 time`,往回拨会让它变负.
         let mut t = 10.0;
 
-        // 第 1 帧推一条 —— 动画管理器走快路径直接给终值,所以本来就该画出来。
+        // 第 1 帧推一条 —— 动画管理器走快路径直接给终值,所以本来就该画出来.
         show_toast(&mut app, "已保存", ToastKind::Info);
         assert!(paint(&ctx, &mut app, t) > 0, "刚推的 toast 就该画出来");
 
@@ -455,7 +455,7 @@ mod tests {
             let _ = paint(&ctx, &mut app, t);
         }
 
-        // 清掉它 —— 这就是"过期 / 点关闭"的那一刻。
+        // 清掉它 —— 这就是"过期 / 点关闭"的那一刻.
         app.toast = None;
         t += dt;
         assert!(
@@ -463,7 +463,7 @@ mod tests {
             "清掉之后的第一帧还该画着(淡出刚开始),实测已经不画了 —— 是瞬切"
         );
 
-        // 0.30 s 的淡出走完之后才真的不画。
+        // 0.30 s 的淡出走完之后才真的不画.
         for _ in 0..25 {
             t += dt;
             let _ = paint(&ctx, &mut app, t);
@@ -476,7 +476,7 @@ mod tests {
         );
     }
 
-    /// 从来没推过 toast 时,一帧都不该画(别因为读"上一条"的内存而多画东西)。
+    /// 从来没推过 toast 时,一帧都不该画(别因为读"上一条"的内存而多画东西).
     #[test]
     fn no_toast_ever_means_nothing_is_painted() {
         let ctx = egui::Context::default();
@@ -487,7 +487,7 @@ mod tests {
     }
 
     /// 淡出途中又来了一条新 toast:应当**立刻回到不透明**并换成新内容,而不是
-    /// 继续沿着旧的那条淡出曲线走到底。
+    /// 继续沿着旧的那条淡出曲线走到底.
     #[test]
     fn a_new_toast_while_fading_out_comes_back_to_full() {
         let ctx = egui::Context::default();
@@ -504,7 +504,7 @@ mod tests {
         t += dt;
         let _ = paint(&ctx, &mut app, t);
 
-        // 淡出还没走完就推新的。
+        // 淡出还没走完就推新的.
         show_toast(&mut app, "新", ToastKind::Success);
         for _ in 0..20 {
             t += dt;

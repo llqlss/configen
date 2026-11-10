@@ -93,7 +93,7 @@ pub fn render_status_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                         && let Some(id) = active_id.clone()
                     {
                         // 有未保存修改时,接受外部改动会覆盖本地值并清空撤销栈:
-                        // 与 reset-all 同级,先问一句。clean session 不用多一步。
+                        // 与 reset-all 同级,先问一句.clean session 不用多一步.
                         let dirty = app
                             .sessions
                             .get(&id)
@@ -447,7 +447,7 @@ mod tests {
             !shows(&texts, "未设置 output"),
             "什么都没发生却在喊\"改动不会写盘\":{texts:?}"
         );
-        // 顺带钉住它顶掉的那一格还在 —— 一句普通的"还没保存过"。
+        // 顺带钉住它顶掉的那一格还在 —— 一句普通的"还没保存过".
         assert!(
             shows(&texts, "尚未保存"),
             "状态摘要整条都没画出来:{texts:?}"

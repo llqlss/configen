@@ -1,9 +1,9 @@
-//! Round 8 阶段 2:统一执行层的测试。
+//! Round 8 阶段 2:统一执行层的测试.
 //!
 //! 覆盖 `spawn_plan` / `ActionPlan` / `SystemCommandExecutor::run_with`:
-//! pipe 死锁修复、env / cwd / stdin 注入、retry、parallel、when 跳过。
+//! pipe 死锁修复、env / cwd / stdin 注入、retry、parallel、when 跳过.
 //!
-//! 大部分用真实子进程(不走 mock)—— 这一层的 bug 恰恰只在真进程上才暴露。
+//! 大部分用真实子进程(不走 mock)—— 这一层的 bug 恰恰只在真进程上才暴露.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -27,7 +27,7 @@ fn sink_dir() -> PathBuf {
     std::env::temp_dir().join(format!("configen-io-action-test-{}", std::process::id()))
 }
 
-/// 跑一批命令并等 summary 回来(超时 60s —— 有 bug 时宁可失败也不要挂住 CI)。
+/// 跑一批命令并等 summary 回来(超时 60s —— 有 bug 时宁可失败也不要挂住 CI).
 fn run(plan: ActionPlan) -> PostSaveSummary {
     // sink 是进程级 `OnceLock`(只能设一次),所以在唯一入口 `run` 里统一指到临时目录.
     // `log_on_success` 开着是为了下面那条端到端(成功记录真的会落盘)——
@@ -97,9 +97,9 @@ fn retry(times: u32, delay_ms: u64) -> RetryPolicy {
 
 #[test]
 fn large_stdout_does_not_deadlock() {
-    // 200 KB 输出远超 OS pipe 缓冲(macOS / Linux 通常 64 KiB)。
+    // 200 KB 输出远超 OS pipe 缓冲(macOS / Linux 通常 64 KiB).
     // 旧实现先 try_wait、拿到退出码后才 read_to_end:子进程写满缓冲就阻塞在
-    // write 上永不退出,try_wait 一直返回 None,最终被误判为"超时"kill 且输出全丢。
+    // write 上永不退出,try_wait 一直返回 None,最终被误判为"超时"kill 且输出全丢.
     let plan = plan_with(vec![resolved(
         shell_cmd("yes aaaaaaaaaaaaaaaaaaaa | head -c 200000"),
         10_000,
@@ -121,7 +121,7 @@ fn large_stderr_does_not_deadlock() {
 
 #[test]
 fn output_over_capture_limit_is_truncated_not_hung() {
-    // 9 MiB > 8 MiB 上限:超出部分丢弃,但绝不能因此挂住或超时。
+    // 9 MiB > 8 MiB 上限:超出部分丢弃,但绝不能因此挂住或超时.
     let plan = plan_with(vec![resolved(
         shell_cmd("yes aaaaaaaaaaaaaaaaaaaa | head -c 9437184"),
         20_000,
@@ -138,8 +138,8 @@ fn output_over_capture_limit_is_truncated_not_hung() {
 
 #[test]
 fn grandchild_holding_pipe_does_not_hang() {
-    // `(sleep 30 &)` 起的孙进程继承 stdout 写端,reader 永远读不到 EOF。
-    // 若实现改成 join 就会在子进程已经退出后仍然挂死 30 秒。
+    // `(sleep 30 &)` 起的孙进程继承 stdout 写端,reader 永远读不到 EOF.
+    // 若实现改成 join 就会在子进程已经退出后仍然挂死 30 秒.
     let plan = plan_with(vec![resolved(shell_cmd("echo hi; (sleep 30 &)"), 10_000)]);
     let started = Instant::now();
     let summary = run(plan);
@@ -187,7 +187,7 @@ fn env_is_passed_to_child_on_top_of_parent() {
 fn inherited_env_is_still_visible() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("home.txt");
-    // PATH 由父进程继承;若实现误用 env_clear 就会拿不到。
+    // PATH 由父进程继承;若实现误用 env_clear 就会拿不到.
     let plan = plan_with(vec![resolved(
         shell_cmd(&format!("printf '%s' \"$PATH\" > {}", out.display())),
         5_000,
@@ -205,7 +205,7 @@ fn cwd_is_used_for_relative_paths() {
 
     let got = std::fs::read_to_string(dir.path().join("where.txt")).unwrap();
     // macOS 的 /var 与 /private/var 是同一目录,cargo 的 tempdir 路径可能带符号链接,
-    // 用 canonicalize 后比较尾部。
+    // 用 canonicalize 后比较尾部.
     let got = got.trim();
     let want = dir.path().canonicalize().unwrap();
     let got_canon = Path::new(got)
@@ -231,7 +231,7 @@ fn stdin_is_written_and_closed() {
 // 3. retry
 // =============================================================================
 
-/// 前 `fail_times` 次退出码 1,之后退出码 0;次数记在 `counter` 文件里。
+/// 前 `fail_times` 次退出码 1,之后退出码 0;次数记在 `counter` 文件里.
 fn flaky_command(counter: &Path, fail_times: u32) -> String {
     format!(
         "c=$(cat '{c}' 2>/dev/null || echo 0); c=$((c+1)); echo $c > '{c}'; [ \"$c\" -ge {fail_times} ]",
@@ -346,7 +346,7 @@ fn sequential_is_the_default_and_costs_full_time() {
 fn parallel_results_keep_declaration_order() {
     let dir = tempfile::tempdir().unwrap();
     let mut plan = plan_with(vec![
-        // 第一条最慢:若按完成顺序收集,它会被排到最后。
+        // 第一条最慢:若按完成顺序收集,它会被排到最后.
         resolved(
             shell_cmd(&format!("sleep 0.3; echo 1 >> {}/o", dir.path().display())),
             5_000,
@@ -363,7 +363,7 @@ fn parallel_results_keep_declaration_order() {
     plan.parallel = true;
     plan.stop_on_error = true;
 
-    // 声明顺序在 summary 里体现为 errors 的顺序;这里用失败顺序验证。
+    // 声明顺序在 summary 里体现为 errors 的顺序;这里用失败顺序验证.
     plan.commands[1].shell = shell_cmd("exit 7");
     plan.commands[2].shell = shell_cmd("exit 8");
 
@@ -654,7 +654,7 @@ shell = true
 #[test]
 fn empty_plan_sends_benign_summary() {
     // 兼容壳在"未启用 / 命令为空"时也要回一条 summary,否则 UI 端的
-    // post_save_in_flight 永远回不到 0,blocking session 会锁死。
+    // post_save_in_flight 永远回不到 0,blocking session 会锁死.
     let summary = run(ActionPlan::empty("post_save".into()));
     assert_eq!(summary.total, 0);
     assert_eq!(summary.failed, 0, "空计划不是失败");

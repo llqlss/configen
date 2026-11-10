@@ -41,7 +41,7 @@ pub struct ShowWhenClause {
 ///
 /// 除了数字,语义与 `serde_json::Value::eq` 完全一致(对象比较不看键序、数组看元素顺序).
 /// 数字这一格必须单独处理:`serde_json` 把整数与浮点放在 `Number` 的不同分支,
-/// `1 != 1.0`,而数字控件写回 state 的一律是浮点(`ui::commit_number_value`)。
+/// `1 != 1.0`,而数字控件写回 state 的一律是浮点(`ui::commit_number_value`).
 /// 不单独比较的话,`show_when` 依赖某个数字字段的配置会在用户碰一下数字控件之后
 /// 整块消失 —— 值明明没变,只是换了写法.
 fn json_eq(a: &serde_json::Value, b: &serde_json::Value) -> bool {

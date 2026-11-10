@@ -1,15 +1,15 @@
-//! 「生成结果预览」窗口 —— 当前配置**会写成什么**。
+//! 「生成结果预览」窗口 —— 当前配置**会写成什么**.
 //!
 //! schema 驱动的编辑器有一个绕开的信任问题:用户改的是表单,真正落盘的是另一份东西
-//! (点号 key 被摊成嵌套结构、`option_values` 被映射成 value、枚举按 `options` 顺序排列)。
+//! (点号 key 被摊成嵌套结构、`option_values` 被映射成 value、枚举按 `options` 顺序排列).
 //! 在此之前,想确认「我改的到底写成了什么」只有两条路 —— 菜单里「复制当前配置」把 JSON
-//! 丢进剪贴板,或者写盘之后跳出 app 用别的工具打开。
+//! 丢进剪贴板,或者写盘之后跳出 app 用别的工具打开.
 //!
 //! 两条渲染路径都**复用写盘那条路**用的函数(`io::render_output`),所以这里显示的内容
-//! 与真正落盘的逐字节相同。一个会说谎的预览比没有预览更糟 —— 用户会照着它去核对字段名。
+//! 与真正落盘的逐字节相同.一个会说谎的预览比没有预览更糟 —— 用户会照着它去核对字段名.
 //!
 //! 顺带一个副作用是有用的:渲染失败(TOML 拒绝 `null` / 异构数组)在这里就会显示出来,
-//! 而不用等到某次自动保存时才失败。
+//! 而不用等到某次自动保存时才失败.
 
 use crate::i18n::{t, t_fmt};
 use eframe::egui;
@@ -124,8 +124,8 @@ impl ConfigApp {
     /// 返回 `None` 表示当前没有可预览的 session.
     ///
     /// 渲染结果按输入指纹缓存:TOML 输出是 **read-modify-write**,没有缓存就是
-    /// 每帧 `fs::read` + parse 一遍目标文件(见 `io::render_output`)。渲染本身是纯的
-    /// (只读、不写盘),所以指纹齐了就一定能复用。
+    /// 每帧 `fs::read` + parse 一遍目标文件(见 `io::render_output`).渲染本身是纯的
+    /// (只读、不写盘),所以指纹齐了就一定能复用.
     fn preview_payload(&mut self) -> Option<(Result<String, String>, String, bool, bool)> {
         let (key, format, target, dirty, has_output) = {
             let s = self.active_or_legacy_session()?;
@@ -137,8 +137,8 @@ impl ConfigApp {
                     output_path: s.output_path.clone(),
                     // 必须是**当前磁盘**的 mtime,不是 `s.output_mtime` —— 后者是
                     // "我们上一次知道的那个值",外部改了文件它不会动,拿它当键会
-                    // 让缓存永远命中旧内容。一次 `fs::metadata` 比读盘 + parse 便宜
-                    // 几个数量级。
+                    // 让缓存永远命中旧内容.一次 `fs::metadata` 比读盘 + parse 便宜
+                    // 几个数量级.
                     output_mtime: s.output_path.as_deref().and_then(crate::io::read_mtime),
                     state_fingerprint: state_fingerprint(&s.state),
                 },
@@ -180,10 +180,10 @@ impl ConfigApp {
 
 /// 预览缓存的键:四样都齐了才能复用同一份渲染结果.
 ///
-/// - `schema_epoch`:schema 换代(自动重载 / 手动重载)。
-/// - `state_fingerprint`:用户改了字段值(含撤销 / 重置)。
-/// - `output_mtime`:目标文件被外部改了 —— TOML 那条路要把盘上的注释读进来。
-/// - `session_id` / `output_path`:换了 tab 或换了 output 目标。
+/// - `schema_epoch`:schema 换代(自动重载 / 手动重载).
+/// - `state_fingerprint`:用户改了字段值(含撤销 / 重置).
+/// - `output_mtime`:目标文件被外部改了 —— TOML 那条路要把盘上的注释读进来.
+/// - `session_id` / `output_path`:换了 tab 或换了 output 目标.
 #[derive(PartialEq)]
 struct PreviewKey {
     session_id: String,
@@ -193,7 +193,7 @@ struct PreviewKey {
     state_fingerprint: u64,
 }
 
-/// 预览缓存的键 + 值。字段只在 `preview_payload` 里读写。
+/// 预览缓存的键 + 值.字段只在 `preview_payload` 里读写.
 pub struct PreviewCache {
     key: PreviewKey,
     rendered: Result<String, String>,
@@ -206,10 +206,10 @@ impl PreviewCache {
     }
 }
 
-/// `values` 的内容指纹。
+/// `values` 的内容指纹.
 ///
 /// `HashMap` 的迭代顺序只在它被修改之后才可能变 —— 顺序变了只是让指纹不同、
-/// 白算一次,不会给出错误结果(不会出现"内容变了却命中缓存")。
+/// 白算一次,不会给出错误结果(不会出现"内容变了却命中缓存").
 ///
 /// 值本身必须用 [`hash_value_in_order`] 而不是 `Value::hash`:后者对对象是
 /// **顺序无关**的,而落盘顺序会变.
@@ -364,10 +364,10 @@ mod tests {
         );
     }
 
-    /// 预览缓存的三个失效路径都要通:外部改了目标文件、state 变了、换了目标。
+    /// 预览缓存的三个失效路径都要通:外部改了目标文件、state 变了、换了目标.
     ///
     /// 缓存本身看不见,但它一旦卡住,用户看到的就是**一份旧配置** —— 而预览的
-    /// 全部价值就是"所见即所写",所以宁可每帧重算也不能漏失效。
+    /// 全部价值就是"所见即所写",所以宁可每帧重算也不能漏失效.
     #[test]
     fn preview_cache_is_invalidated_by_every_input() {
         let dir = tempfile::tempdir().unwrap();

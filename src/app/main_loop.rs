@@ -123,7 +123,7 @@ impl eframe::App for ConfigApp {
                 .unwrap_or(true);
             // post_save blocking 模式:命令执行期间禁用整个界面(控件变灰 + 居中提示).
             // 命令完成后 post_save_in_flight 被 drain_post_save_summaries 清除 → 自动解锁.
-            // 文案 / 颜色 / 字号一次性解析好,这里只负责画。
+            // 文案 / 颜色 / 字号一次性解析好,这里只负责画.
             let blocking = self.blocking_overlay();
             if blocking.is_some() {
                 ui.disable();

@@ -49,7 +49,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 
 **版本同步硬规则**(详见 [`docs/development.md` 「版本号同步」](docs/development.md#版本号同步)):
 
-1. 改 [`VERSION`](./VERSION) → 同步 [`Cargo.toml`](./Cargo.toml) 的 `[package].version`。文档源文件里**保留 `{{VERSION}}` 占位符**(占位符是源),不要手改成字面版本号.
+1. 改 [`VERSION`](./VERSION) → 同步 [`Cargo.toml`](./Cargo.toml) 的 `[package].version`.文档源文件里**保留 `{{VERSION}}` 占位符**(占位符是源),不要手改成字面版本号.
 2. 跑 `make check-version-sync`(已并入 `make ci`):校验 `VERSION ↔ Cargo.toml` 一致,**并且** `docs` 里没有出现当前版本的字面值(那种写法每次 bump 都要全文替换,已被明令禁止).`make docs-render` 只把占位符渲染到 stdout / `target/docs-rendered/`,不改源文件.
 3. 遵循 [Semantic Versioning 2.0.0](https://semver.org/):不兼容 API → MAJOR,新功能(向后兼容) → MINOR,Bug 修复 → PATCH.
 
@@ -66,10 +66,10 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 - 支持 12 种字段类型:`boolean` / `string_enum` / `integer` / `number` / `string` / `color` / `path` / `multi_enum` / `string_list` / `key_value` / `combo` / `date`,外加 `secret` 掩码输入与 `monospace` 等宽显示.
 - **路径字段输入时自动补全**:按已输入的目录列出候选,目录带分隔符、可一路往下钻;`~` 写法原样保留.声明了 `path_kind` 的 `string_list` 每一行同样适用.
 - 支持 auto 实时保存和 manual 手动 Apply 两种保存模式.
-- 支持撤销 / 重做/单字段重置和全部重置.
-- **生成结果预览**（Edit 菜单):不存盘就能看到当前配置**会写成什么** —— 目标文件路径 + 语法高亮的正文,与真正落盘的字节完全一致(两条路复用同一个渲染函数).渲染失败(TOML 拒绝 `null` 等)会在窗口里当场报出来,而不是等某次自动保存才炸.
-- 支持亮色 / 暗色主题/自定义窗口尺寸/字段字号和字段颜色.
-- 支持单行 / 多行文本/自适应宽度和固定宽度.
+- 支持撤销 / 重做 / 单字段重置和全部重置.
+- **生成结果预览**(Edit 菜单):不存盘就能看到当前配置**会写成什么** —— 目标文件路径 + 语法高亮的正文,与真正落盘的字节完全一致(两条路复用同一个渲染函数).渲染失败(TOML 拒绝 `null` 等)会在窗口里当场报出来,而不是等某次自动保存才炸.
+- 支持亮色 / 暗色主题 / 自定义窗口尺寸 / 字段字号和字段颜色.
+- 支持单行 / 多行文本 / 自适应宽度和固定宽度.
 - UI 样式完全可定制:`emphasis`(strong/weak)+ `accent`(左侧色条)+ `background` / `border_color` / `border_width` / `radius` / `padding` / `margin` + `preset`(9 种:card / flat / underlined / bordered / minimal / ghost / pill / outlined / accented)+ `align` + `width` + `tooltip` + `disabled` + `hidden`.详见 [`docs/style-guide.md`](docs/style-guide.md).
 - **设计系统 token**:一行开启整套间距 / 动画风格.
   - `spacing_scale`(`xs` / `sm` / `md` / `lg` / `xl`,工作区级)
@@ -148,8 +148,20 @@ configen version              # 打印版本号
 |---|---|
 | `edit [schema]` | 打开 GUI 编辑器;不传 schema 时按 4 级顺序查找 |
 | `test <schema>` | 读取 `version = 1` 的案例 TOML,断言 `show_when` 可见性、输出子集、min/max/step/pattern,以及哪些 action 会被触发(只判定,不真正执行);不写盘 |
+| `init <config>` | 从现有 JSON/TOML 配置反推 schema;对象递归拍平,字符串数组 → `string_list`,对象数组/null 跳过.默认 `default` 取类型零值(`--defaults current` 才复制现有值,避免把 secret 抄进 schema);schema 输出格式按 `--output` 扩展名(`.json`/`.toml`) |
+| `meta-schema` | 输出 schema 文件的 JSON Schema 2020-12 元规范;`--write <path>` 落盘;已有不同内容时需 `--force` |
+| `history` | 列出 output 的历史备份;`--restore <backup>` 先备份当前 output 再原子恢复(选中项不会被 limit 裁剪) |
+| `merge` | 按字段选择 mine/theirs(数组整体选择,不逐元素合并);`--output` 落盘,格式按扩展名(`.json`/`.toml`),否则输出 JSON |
+| `mcp` | 只读 MCP stdio server:`schema_summary` / `get_values` / `validate_values`,不写盘、不执行 action |
+| `form <schema>` | 一次性表单;提交后把渲染结果写到 stdout 并退出 |
+| `validate <path>...` | 校验一个或多个 schema / manifest 文件 |
+| `completion <shell>` | 输出 bash / zsh / fish / powershell 补全 |
+| `keys <schema>` | 列出字段:默认 `key<TAB>类型<TAB>默认值`;`--json` 输出对象数组 |
+| `dump <schema>` | 输出合并后的完整配置(默认值 + output 文件回填),不写盘;`--format json\|toml` 覆盖输出格式,`--defaults` 只给纯默认值 |
+| `check <schema> [--strict]` | 检查配置文件里哪些键 / 值**不会生效**;`--strict` 额外报 min/max/step 超界与 pattern 不匹配 |
+| `version` | 打印版本号(等价于 `-v` / `--version`) |
 
-`configen test` 的案例文件最小形态：
+`configen test` 的案例文件最小形态:
 
 ```toml
 version = 1
@@ -166,39 +178,27 @@ set = { tls = true }
 expect_actions = ["post_save"]   # [] 表示精确要求一个都不触发
 ```
 
-支持 `seed = "fixture.json"`（相对案例文件）、`expect_hidden`、`expect_warnings`、`expect_errors`；默认只做输出子集匹配，`--exact` 改为全量匹配。`--filter <子串>` 过滤 case；显式给了 `--filter` 但零匹配时返回 2，避免 CI 拼错 filter 假绿(`--list` 例外，仍返回空列表/0)。`--list` 只列名字；`--list --json` 输出 JSON 数组，便于脚本消费。
+支持 `seed = "fixture.json"`(相对案例文件)、`expect_hidden`、`expect_warnings`、`expect_errors`;默认只做输出子集匹配,`--exact` 改为全量匹配.`--filter <子串>` 过滤 case;显式给了 `--filter` 但零匹配时返回 2,避免 CI 拼错 filter 假绿(`--list` 例外,仍返回空列表/0).`--list` 只列名字;`--list --json` 输出 JSON 数组,便于脚本消费.
 
-`expect_actions` 断言“哪些 action 会被触发”，只做判定、不执行命令。名字用 DSL `[actions.<name>]` 的表名；旧 `[[configs.actions]]` 的字段按钮用 `click:<字段 key>#<按钮下标>`，旧 `[post_save]` 用 `post_save`；不写=不检查，写了（包括 `[]`）=精确集合。Click 和 Save 都要求 schema 声明了 `output`（Click 还要求目标字段可见），Load 不需要；部分命令因 `when` 跳过仍算触发。旧 `[post_save]` 默认 `enabled = false`，要断言 `post_save` 需在 schema 里显式写 `enabled = true`。`file_exists` / `file_missing` 与 action 的相对 `cwd` 以案例文件目录为基准。`[case.env]` 不写时读真实进程环境，写了就只用这张表（空表即完全隔离），便于固定 `env_set` / `env_equals` 的结果。
-| `init <config>` | 从现有 JSON/TOML 配置反推 schema;对象递归拍平,字符串数组 → `string_list`,对象数组/null 跳过.默认 `default` 取类型零值(`--defaults current` 才复制现有值,避免把 secret 抄进 schema);schema 输出格式按 `--output` 扩展名(`.json`/`.toml`) |
-| `meta-schema` | 输出 schema 文件的 JSON Schema 2020-12 元规范;`--write <path>` 落盘;已有不同内容时需 `--force` |
-| `history` | 列出 output 的历史备份;`--restore <backup>` 先备份当前 output 再原子恢复(选中项不会被 limit 裁剪) |
-| `merge` | 按字段选择 mine/theirs(数组整体选择,不逐元素合并);`--output` 落盘,格式按扩展名(`.json`/`.toml`),否则输出 JSON |
-| `mcp` | 只读 MCP stdio server:`schema_summary` / `get_values` / `validate_values`,不写盘、不执行 action |
-| `form <schema>` | 一次性表单;提交后把渲染结果写到 stdout 并退出 |
-| `validate <path>...` | 校验一个或多个 schema / manifest 文件 |
-| `completion <shell>` | 输出 bash / zsh / fish / powershell 补全 |
-| `keys <schema>` | 列出字段:默认 `key<TAB>类型<TAB>默认值`;`--json` 输出对象数组 |
-| `dump <schema>` | 输出合并后的完整配置(默认值 + output 文件回填),不写盘;`--format json\|toml` 覆盖输出格式,`--defaults` 只给纯默认值 |
-| `check <schema> [--strict]` | 检查配置文件里哪些键 / 值**不会生效**;`--strict` 额外报 min/max/step 超界与 pattern 不匹配 |
-| `version` | 打印版本号(等价于 `-v` / `--version`) |
+`expect_actions` 断言「哪些 action 会被触发」,只做判定、不执行命令.名字用 DSL `[actions.<name>]` 的表名;旧 `[[configs.actions]]` 的字段按钮用 `click:<字段 key>#<按钮下标>`,旧 `[post_save]` 用 `post_save`;不写=不检查,写了(包括 `[]`)=精确集合.Click 和 Save 都要求 schema 声明了 `output`(Click 还要求目标字段可见),Load 不需要;部分命令因 `when` 跳过仍算触发.旧 `[post_save]` 默认 `enabled = false`,要断言 `post_save` 需在 schema 里显式写 `enabled = true`.`file_exists` / `file_missing` 与 action 的相对 `cwd` 以案例文件目录为基准.`[case.env]` 不写时读真实进程环境,写了就只用这张表(空表即完全隔离),便于固定 `env_set` / `env_equals` 的结果.
 
-`keys` / `dump` 都是**只读**的:不写盘、不触发 action。`keys` 默认 TSV,`--json`
+`keys` / `dump` 都是**只读**的:不写盘、不触发 action.`keys` 默认 TSV,`--json`
 输出 `[{"key","label","type","default","options","option_values","description","group","group_label","min","max","step","pattern","placeholder","secret","hidden","disabled","multiline_rows","text_width"}]`
 (默认不列 `hidden: true` 的字段,`--include-hidden` 可打开;`secret` 字段的
-默认值默认输出 `null`,`--show-secrets` 才回显。`options` 是枚举候选值,`option_values` 是 label → 落盘值的映射 —— 有它时 `default`
+默认值默认输出 `null`,`--show-secrets` 才回显.`options` 是枚举候选值,`option_values` 是 label → 落盘值的映射 —— 有它时 `default`
 已经是映射后的值,脚本要写配置得按这张表换算;`group` / `group_label` 是分组 id 与
-显示名,没有的字段一律为 `null`)。`dump` 的格式默认跟随 schema 的 `output.format`,
+显示名,没有的字段一律为 `null`).`dump` 的格式默认跟随 schema 的 `output.format`,
 没有 `output` 段时用 JSON;`--format json` / `--format toml` 可以覆盖它(例如 output
-是 TOML,但想直接喂给 `jq`)。`--defaults` 则**不读** output 文件,只给 schema 默认值——
-拿一份干净模板用(`configen dump s.json --defaults > config.toml`)。schema 非法或文件读不到时退出码 `2`;传的是 manifest
-时会报错并**列出它声明的每个 schema 的路径**,换那条路径再跑即可。
+是 TOML,但想直接喂给 `jq`).`--defaults` 则**不读** output 文件,只给 schema 默认值——
+拿一份干净模板用(`configen dump s.json --defaults > config.toml`).schema 非法或文件读不到时退出码 `2`;传的是 manifest
+时会报错并**列出它声明的每个 schema 的路径**,换那条路径再跑即可.
 `output` 文件存在但读不出来时,`dump` 退回 schema 默认值并在 stderr 打一行
-`warning:` —— 退出码仍是 `0`,脚本不会误把默认值当成文件里的生效值而不自知。
+`warning:` —— 退出码仍是 `0`,脚本不会误把默认值当成文件里的生效值而不自知.
 
 `check` 反过来看**配置文件本身**:GUI 读盘时,认不得的键和用不上的值都是
 **静默丢掉**——用户手改配置写错一个键名(比如 `port` 写成 `prot`),界面上一切正常,
 那行却从来没生效过.它把这两类分开报:键不在 schema 里,以及值用不上(类型对不上,
-或取值不在候选里,如枚举写了 `verbose`).`configen check schema.json` 把这些点出来;加 `--strict` 还会报“值能读进来但违反 min/max/step/pattern”的软问题,
+或取值不在候选里,如枚举写了 `verbose`).`configen check schema.json` 把这些点出来;加 `--strict` 还会报「值能读进来但违反 min/max/step/pattern」的软问题,
 退出码 `0` / `1` / `2`
 (没有 / 有 / 读不到).默认只看 schema 的 `output` 段指向的那个文件,不写盘;
 `--file <path>` 可以改查另一份配置(格式按扩展名判断,`.toml` 之外都按 JSON)——
@@ -206,18 +206,18 @@ expect_actions = ["post_save"]   # [] 表示精确要求一个都不触发
 `--json` 给它一行机器可读的结果 `{"path":…,"ok":…,"problems":[…],"error":null}`,
 形状与 `validate --json` 对齐(`error` 只在检查本身跑不起来时有值).
 
-`set` 是无头写入入口:`configen set schema.json server.port=9090 mode=debug`。
+`set` 是无头写入入口:`configen set schema.json server.port=9090 mode=debug`.
 值按字段类型解析(`boolean/integer/number` 按字面量,`string_list/multi_enum` 可传
 JSON 数组或逗号分隔,`key_value` 要 JSON object);`--set-json key=<json>` 强制按
-JSON 解析。默认读现有 output 再改,保留 TOML 注释;`--dry-run` 只把结果打到
-stdout,`--check` 检查父目录存在且可写,`--force` 忽略写前指纹冲突。schema 没有 `output`
-段时用 `--file <path>` 指定目标。`--run-actions` 会在写盘成功后执行 schema 的
-save action,失败退出 `3`。退出码 `0` / `1` / `2` / `3`(成功 / 输入错误 / 写盘冲突或 IO / action 失败)。
+JSON 解析.默认读现有 output 再改,保留 TOML 注释;`--dry-run` 只把结果打到
+stdout,`--check` 检查父目录存在且可写,`--force` 忽略写前指纹冲突.schema 没有 `output`
+段时用 `--file <path>` 指定目标.`--run-actions` 会在写盘成功后执行 schema 的
+save action,失败退出 `3`.退出码 `0` / `1` / `2` / `3`(成功 / 输入错误 / 写盘冲突或 IO / action 失败).
 
 `doctor` 只读诊断:schema 命中级别、manifest、lint、output 是否存在/父目录/可写/
-能否解析、action 数量、静态可执行性与隐式来源的信任状态、history 目录/备份数、时区、版本;`CONFIGEN_NO_ACTIONS=1` 时明确报告 action 已禁用。它不执行任何 action;`--json`
-输出一行机器可读结果。`diff` 按 schema 的 key 并集比较两份 JSON/TOML(数组整体比较,不按元素展开),`--exit-code`
-时有差异退出 `1`,读不到或解析失败退出 `2`;secret 字段显示 `<redacted>`。
+能否解析、action 数量、静态可执行性与隐式来源的信任状态、history 目录/备份数、时区、版本;`CONFIGEN_NO_ACTIONS=1` 时明确报告 action 已禁用.它不执行任何 action;`--json`
+输出一行机器可读结果.`diff` 按 schema 的 key 并集比较两份 JSON/TOML(数组整体比较,不按元素展开),`--exit-code`
+时有差异退出 `1`,读不到或解析失败退出 `2`;secret 字段显示 `<redacted>`.
 
 界面**不会自动**提示这类问题,这是有意的:同一个配置文件可能被别的工具共写,
 多出来的键是合法的,每次启动都弹一屏「不认识的键」会变成噪音.想查的时候按需触发:
@@ -285,9 +285,9 @@ TOML 里每条告警都带**行号**,直接跳到出问题的那一项:
 warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色 —— 会被忽略,按缺省处理
 ```
 
-行号是 `key = "..."` 那一行(定义这项身份的地方),分组里的项也一样。
+行号是 `key = "..."` 那一行(定义这项身份的地方),分组里的项也一样.
 **查不到行号的一律不加** —— 比如 `show_when` 指向一个文件里根本不存在的 key,
-给那种告警编一行只会把人带偏。JSON 没有位置信息,则整条退化成不带行号.
+给那种告警编一行只会把人带偏.JSON 没有位置信息,则整条退化成不带行号.
 
 告警还**按文件里的位置排好序**了(说不清位置的那些排在最后),从上往下照着改一遍
 就完事 —— 不必在文件里来回跳.
@@ -321,10 +321,10 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
 - **非法配置项** —— 加载时被直接丢弃,合法项继续加载,界面上看不出少了什么.
 - **配置路径冲突** —— 整个 schema 会回退内置默认.
 - **写错的正则**(`pattern`)—— 该配置项被丢弃.
-- **group 顶层用了只对字段生效的字段** —— serde 静默忽略,写了等于没写。清单是
+- **group 顶层用了只对字段生效的字段** —— serde 静默忽略,写了等于没写.清单是
   `ConfigItem` 的键减去 `ConfigGroup` 的键**现算**的(两个 struct 都序列化一遍取差集),
   不是手抄的 —— 手抄那版实测漏了 8 个(`alpha` / `bool_widget` / `disabled_tooltip` /
-  `monospace` / `option_values` / `path_filter` / `path_kind` / `secret`)。
+  `monospace` / `option_values` / `path_filter` / `path_kind` / `secret`).
 - **`alpha` 写在非 `color` 类型上** —— 只有 `color` 的渲染路径会读它,其余类型上写了等于没写.
 - **颜色值解析不了 / 跟面板糊在一起** —— 前者(拼成 `#GGGGGG` / `notacolor` / 少一位的
   `#12345`)会被 `parse_color_rgba` 判 None,渲染路径拿不到颜色就**按没写处理**;
@@ -439,27 +439,27 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
 
 ### 关键规则
 
-- **JSON 优先**：同目录下同时存在 `manifest.json` 与 `manifest.toml`(或 `schema.json` 与 `schema.toml`)时,JSON 胜出 — 既存用户零行为变化。迁移到 TOML 的步骤是先删/重命名旧 `.json`,再启用 `.toml` 版本。
-- 显式 `CONFIGEN_MANIFEST` / `CONFIGEN_SCHEMA` 环境变量按其自身的扩展名解析,**不**参与"JSON 优先"回退。
-- 任何不可识别 / 缺扩展名的路径一律按 JSON 处理,最大化向后兼容。
-- Output 文件格式由 schema 中 `output.format` 字段决定:`"json"`(默认,与历史行为完全一致)/ `"toml"`。
+- **JSON 优先**:同目录下同时存在 `manifest.json` 与 `manifest.toml`(或 `schema.json` 与 `schema.toml`)时,JSON 胜出 — 既存用户零行为变化.迁移到 TOML 的步骤是先删/重命名旧 `.json`,再启用 `.toml` 版本.
+- 显式 `CONFIGEN_MANIFEST` / `CONFIGEN_SCHEMA` 环境变量按其自身的扩展名解析,**不**参与"JSON 优先"回退.
+- 任何不可识别 / 缺扩展名的路径一律按 JSON 处理,最大化向后兼容.
+- Output 文件格式由 schema 中 `output.format` 字段决定:`"json"`(默认,与历史行为完全一致)/ `"toml"`.
 
 ### TOML 输出保留语义
 
 将 `schema.output.format` 设为 `"toml"` 后,Configen 写盘走 `toml_edit::DocumentMut` 的 read-modify-write 路径,具有下列保留语义:
 
-- **保留**:用户手写的注释、`# TODO` 一类空行、键的原始顺序(`[server]` / `[server.tls]` 等)、用户自写的非 schema footprint 表(如 `[user_added_table]`)。
-- **schema-driven leaf**:schema 声明的所有 key 在保存时**永远**是当前 state 值(等同 JSON 全量 overwrite 在 leaf 层)。
-- **清理**:schema 管理的 table(`[server]` / `[server.tls]` 等)内,**不在** schema leaf 集合内的非 schema leaf key 会消失(等同 JSON overwrite 的"完整路径"清理语义)。
-- **范围外不动**:schema 完全不知道的表(如 `[extra_module]`)或顶层 key 全部保留,无论 schema 如何调整都不破坏。
-- **形状不改**:用户把父表写成行内表(`server = { host = "0.0.0.0", port = 8080 }`)时,只换里面那个值,不会替你改写成 `[server]`。
-- **拒绝非法数据**:遇到 `null` 字段或 heterogeneous `Array`(混合不同类型元素),写盘**在动盘前**报 `OutputWriteError::UnsupportedType { key, reason }`,原文件不被改动。
+- **保留**:用户手写的注释、`# TODO` 一类空行、键的原始顺序(`[server]` / `[server.tls]` 等)、用户自写的非 schema footprint 表(如 `[user_added_table]`).
+- **schema-driven leaf**:schema 声明的所有 key 在保存时**永远**是当前 state 值(等同 JSON 全量 overwrite 在 leaf 层).
+- **清理**:schema 管理的 table(`[server]` / `[server.tls]` 等)内,**不在** schema leaf 集合内的非 schema leaf key 会消失(等同 JSON overwrite 的"完整路径"清理语义).
+- **范围外不动**:schema 完全不知道的表(如 `[extra_module]`)或顶层 key 全部保留,无论 schema 如何调整都不破坏.
+- **形状不改**:用户把父表写成行内表(`server = { host = "0.0.0.0", port = 8080 }`)时,只换里面那个值,不会替你改写成 `[server]`.
+- **拒绝非法数据**:遇到 `null` 字段或 heterogeneous `Array`(混合不同类型元素),写盘**在动盘前**报 `OutputWriteError::UnsupportedType { key, reason }`,原文件不被改动.
 
-与 JSON 的差别:JSON 因语法天然无注释,本路径不提供保留能力;JSON 永远是"清理 + 全量重建"。TOML 是"读取 + 仅改 schema leaf + 保留其他"。
+与 JSON 的差别:JSON 因语法天然无注释,本路径不提供保留能力;JSON 永远是"清理 + 全量重建".TOML 是"读取 + 仅改 schema leaf + 保留其他".
 
 ### 范例
 
-> 第一次打开 `examples/` 建议先读 [`examples/README.md`](examples/README.md):它按“改配置 / 写 schema / 改源码”分了三条阅读路线,并给出一分钟选文件表。
+> 第一次打开 `examples/` 建议先读 [`examples/README.md`](examples/README.md):它按「改配置 / 写 schema / 改源码」分了三条阅读路线,并给出一分钟选文件表.
 
 - 通用 schema 示例(主参考):
   - [`examples/schema.example.json`](examples/schema.example.json)
@@ -707,30 +707,30 @@ Edit 菜单里的**「预览生成结果」**打开一个浮动窗口,显示当�
 
 为什么需要它:schema 驱动的编辑器里,用户改的是表单,落盘的是另一份东西 ——
 点号 key(`server.port`)被摊成嵌套结构、`option_values` 把 label 映射回 value、
-枚举按 `options` 顺序重排。改完想确认"我改的到底写成了什么",此前只有先存盘再跳出
+枚举按 `options` 顺序重排.改完想确认"我改的到底写成了什么",此前只有先存盘再跳出
 app 用别的工具打开这一条路,而 TOML 输出是 read-modify-write,存盘本身就不一定
-可逆。
+可逆.
 
 窗口里给出三样东西:
 
-- **写到哪个文件** —— `output.path` 的绝对路径。只给正文不给落点,用户没法对着它
-  核对盘上那份。"(未指定 output 路径)"表示这份 schema 没有 `output` 段。
-- **正文** —— 带语法高亮的 JSON / TOML,**与真正落盘的字节逐字节相同**。两条路径
-  复用同一个渲染函数(`io::render_output`);一个会说谎的预览比没有预览更糟。
-- **复制**按钮 —— 等同「复制当前配置」:复制的是**当前格式**(TOML 的话就是 TOML)。
+- **写到哪个文件** —— `output.path` 的绝对路径.只给正文不给落点,用户没法对着它
+  核对盘上那份."(未指定 output 路径)"表示这份 schema 没有 `output` 段.
+- **正文** —— 带语法高亮的 JSON / TOML,**与真正落盘的字节逐字节相同**.两条路径
+  复用同一个渲染函数(`io::render_output`);一个会说谎的预览比没有预览更糟.
+- **复制**按钮 —— 等同「复制当前配置」:复制的是**当前格式**(TOML 的话就是 TOML).
 
 字段有未保存的修改时,正文上方会多一行「(含未保存的修改)」—— 显示的是当前表单的
-值,不是盘上那份。
+值,不是盘上那份.
 
-**渲染失败在这里就说**。TOML 没有 `null` 这个值,异构数组也写不出去 —— 这类问题
-原本要等到某次自动保存才炸,窗口会红字写「这份配置写不出去:」+ 具体原因。
+**渲染失败在这里就说**.TOML 没有 `null` 这个值,异构数组也写不出去 —— 这类问题
+原本要等到某次自动保存才炸,窗口会红字写「这份配置写不出去:」+ 具体原因.
 
-没有 `output` 段的 schema 也能开,按 JSON 展示当前值,并说明不会写到任何文件。
+没有 `output` 段的 schema 也能开,按 JSON 展示当前值,并说明不会写到任何文件.
 
 > **与盘上文件的差异**:TOML 输出是 read-modify-write,预览会把目标文件里**用户
 > 手写的部分**一并带上 —— 文件头注释、schema 不管的表、以及**每个字段上方和行尾
-> 的注释**,所以看到的就是写下去之后文件的样子。行内表(`server = { port = 8080 }`)
-> 也照原样保留,只改里面那个值。
+> 的注释**,所以看到的就是写下去之后文件的样子.行内表(`server = { port = 8080 }`)
+> 也照原样保留,只改里面那个值.
 
 ### 界面缩放
 

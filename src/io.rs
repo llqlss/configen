@@ -205,8 +205,8 @@ impl RevealExecutor for SystemReveal {
             }
         };
         // 复用统一执行器而不是再裸调一次 `std::process::Command`:这样 reveal 也
-        // 拿到超时保护(`xdg-open` 在部分 Linux 桌面上会挂住不返回)与输出捕获。
-        // 这些命令都是瞬间返回的,5s 上限足够宽松。
+        // 拿到超时保护(`xdg-open` 在部分 Linux 桌面上会挂住不返回)与输出捕获.
+        // 这些命令都是瞬间返回的,5s 上限足够宽松.
         let command = ShellCommand {
             command: cmd.to_string(),
             args,
@@ -273,8 +273,8 @@ pub fn read_mtime(path: &Path) -> Option<SystemTime> {
 /// 写盘前检查用的文件指纹:mtime + 长度.
 ///
 /// 只比 mtime 不够:有些文件系统时间戳精度粗,或在同一 tick 内被外部程序重写;
-/// 长度能把"内容变了但 mtime 没变"的常见情形挡掉。它不是内容哈希,不承诺
-/// 检测同长度同 mtime 的恶意改写 —— 目标是挡住并发编辑,不是做完整性校验。
+/// 长度能把"内容变了但 mtime 没变"的常见情形挡掉.它不是内容哈希,不承诺
+/// 检测同长度同 mtime 的恶意改写 —— 目标是挡住并发编辑,不是做完整性校验.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OutputFingerprint {
     pub mtime: SystemTime,
@@ -335,8 +335,8 @@ pub(super) fn write_atomic_with_tmp(
     expected: Option<&OutputFingerprint>,
 ) -> std::io::Result<()> {
     // 写前检查 + 写 tmp 后、rename 前再查一次:前一次挡住"spawn 之后才变"的
-    // 绝大多数窗口,后一次把"读盘到 rename 之间"的窗口缩到 tmp 写入时长。
-    // 两次检查都不是互斥锁,极端并发仍可能交错 —— 这里只承诺缩小窗口。
+    // 绝大多数窗口,后一次把"读盘到 rename 之间"的窗口缩到 tmp 写入时长.
+    // 两次检查都不是互斥锁,极端并发仍可能交错 —— 这里只承诺缩小窗口.
     ensure_output_unchanged(path, expected)?;
     // 只有真的把 tmp 建出来,失败时才该删它:打开就失败(只读目录 / 权限不足)时
     // 这个路径可能属于别的进程,删掉就是替别人清场.
@@ -407,7 +407,7 @@ pub(super) fn write_atomic_with_tmp(
 /// 预期指纹与磁盘当前值不一致时返回 [`OutputChangedOnDisk`].
 ///
 /// `expected = None` 表示"不检查"(新建文件 / 调用方明确要求覆盖);有预期但
-/// 文件不存在时视为可重建 —— 用户手动删掉 output 后 auto-save 仍应能写回。
+/// 文件不存在时视为可重建 —— 用户手动删掉 output 后 auto-save 仍应能写回.
 fn ensure_output_unchanged(
     path: &Path,
     expected: Option<&OutputFingerprint>,
@@ -470,7 +470,7 @@ pub struct CommandRequest<'a> {
 }
 
 /// 空环境变量表:供 [`CommandRequest::bare`] 与 [`SystemReveal`] 复用 —
-/// 二者都不注入额外变量.`BTreeMap::new` 是 const fn,无需 `LazyLock` 包装。
+/// 二者都不注入额外变量.`BTreeMap::new` 是 const fn,无需 `LazyLock` 包装.
 static EMPTY_ENV: BTreeMap<String, String> = BTreeMap::new();
 
 impl<'a> CommandRequest<'a> {
@@ -624,13 +624,13 @@ fn kill_process_group(pid: u32) {
 ///
 /// **为什么必须有 reader 线程**:旧实现先 `try_wait`、拿到退出码后才 `read_to_end`,
 /// 子进程输出一旦写满 OS pipe 缓冲(macOS / Linux 通常 64 KiB)就会阻塞在 write 上
-/// 永不退出,`try_wait` 一直返回 `None`,最终被误判为"超时"kill 且输出全丢。
+/// 永不退出,`try_wait` 一直返回 `None`,最终被误判为"超时"kill 且输出全丢.
 ///
-/// 返回 `(stdout 缓冲, stderr 缓冲, 完成信号, 已启动的 reader 数)`。
+/// 返回 `(stdout 缓冲, stderr 缓冲, 完成信号, 已启动的 reader 数)`.
 ///
 /// **调用方不要 join**:`sh -c "nohup x &"` 这类孙进程会继承 pipe 写端,reader 永远
-/// 读不到 EOF。只做 [`READER_GRACE`] 的有限等待,超时就取当前已收到的部分输出。
-/// [`spawn_pipe_readers`] 的返回值:stdout 缓冲、stderr 缓冲、完成信号、已启动的 reader 数。
+/// 读不到 EOF.只做 [`READER_GRACE`] 的有限等待,超时就取当前已收到的部分输出.
+/// [`spawn_pipe_readers`] 的返回值:stdout 缓冲、stderr 缓冲、完成信号、已启动的 reader 数.
 type PipeReaders = (
     Arc<Mutex<Vec<u8>>>,
     Arc<Mutex<Vec<u8>>>,
@@ -656,10 +656,10 @@ fn spawn_pipe_readers(child: &mut std::process::Child) -> PipeReaders {
 }
 
 /// 起一个读取 `pipe` 直到 EOF 的线程,把内容写进 `buf` 后回报 `done`.
-/// 返回是否真的起了线程(spawn 失败 → false,pipe 随闭包 drop 而关闭,不会挂住子进程)。
+/// 返回是否真的起了线程(spawn 失败 → false,pipe 随闭包 drop 而关闭,不会挂住子进程).
 ///
 /// 泛型是为了让 stdout(`ChildStdout`)与 stderr(`ChildStderr`)走同一份实现 ——
-/// 它们是不同的类型,没法放进同一个数组。
+/// 它们是不同的类型,没法放进同一个数组.
 fn spawn_reader<R: Read + Send + 'static>(
     pipe: Option<R>,
     buf: Arc<Mutex<Vec<u8>>>,
@@ -671,7 +671,7 @@ fn spawn_reader<R: Read + Send + 'static>(
         .spawn(move || {
             // 只保留前 MAX_CAPTURE_BYTES,但**必须把剩下的读完再丢**:直接停读会让
             // 写端在 pipe 满之后拿到 SIGPIPE,把本来成功的命令(如 `head -c 9M`)
-            // 变成 exit 141。
+            // 变成 exit 141.
             let mut limited = pipe.take(MAX_CAPTURE_BYTES);
             let mut local = Vec::new();
             let _ = limited.read_to_end(&mut local);
@@ -774,13 +774,13 @@ pub struct PostSaveSummary {
 }
 
 impl PostSaveSummary {
-    /// 兜底 summary:worker 死 / spawn 失败 / channel 断开 / panic 都走这里。
+    /// 兜底 summary:worker 死 / spawn 失败 / channel 断开 / panic 都走这里.
     ///
     /// 收敛了历史上三份手写构造(`spawn_plan` 的串行 send 失败、`run_plan` 的
-    /// catch_unwind panic、UI 端 `notifications.rs` 的 Disconnected)。
+    /// catch_unwind panic、UI 端 `notifications.rs` 的 Disconnected).
     ///
     /// `failed = total.max(1)`:全部命令都算失败;计划长度为 0 时至少报 1 条失败 ——
-    /// 否则 UI 看到 `failed == 0` 会当成"成功、无事发生",而这次触发其实**根本没跑**。
+    /// 否则 UI 看到 `failed == 0` 会当成"成功、无事发生",而这次触发其实**根本没跑**.
     pub fn aborted(
         origin: impl Into<String>,
         action_label: Option<String>,
@@ -1202,13 +1202,13 @@ fn truncate_utf8(s: &str, max: usize) -> String {
 /// 把一份执行计划丢到后台,结果通过 `tx` 发回 UI 线程.
 ///
 /// **全仓库唯一的 action 执行入口** —— 按钮点击 / 保存钩子(以及将来的加载钩子)
-/// 全都汇到这里。旧的 `run_post_save_async` 只是它的兼容壳。
+/// 全都汇到这里.旧的 `run_post_save_async` 只是它的兼容壳.
 ///
 /// ## 串行 worker 模式
 ///
 /// 若 `plan.serial_key` 有值(计划里存在 `serial: true` 的命令),整批 job 会通过
 /// `SERIAL_WORKERS` 按 `command` 字符串路由到对应 worker,**保证同一时刻只有
-/// 一个该命令的实例在运行**;其余情况走 fire-and-forget `thread::spawn`。
+/// 一个该命令的实例在运行**;其余情况走 fire-and-forget `thread::spawn`.
 pub fn spawn_plan(plan: ActionPlan, tx: mpsc::Sender<PostSaveSummary>) {
     let Some(key) = plan.serial_key.clone() else {
         // 历史 fire-and-forget 路径:每条触发独立 spawn 一个 thread 跑一次.
@@ -1296,10 +1296,10 @@ fn truncate_for_thread_name(s: &str) -> String {
     out
 }
 
-/// 跑完一整批命令,汇总成 [`PostSaveSummary`]。
+/// 跑完一整批命令,汇总成 [`PostSaveSummary`].
 ///
 /// 兜底 catch_unwind:worker panic 不再让 tx 直接 Disconnected,而是发一条
-/// `failed = total` 的 fallback summary,UI 端能继续流程与更新错误历史。
+/// `failed = total` 的 fallback summary,UI 端能继续流程与更新错误历史.
 fn run_plan(plan: ActionPlan) -> PostSaveSummary {
     let cmd_total = plan.total();
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| execute_plan(&plan))) {
@@ -1319,10 +1319,10 @@ fn run_plan(plan: ActionPlan) -> PostSaveSummary {
     }
 }
 
-/// 按计划的 `parallel` 决定并行还是顺序执行,再汇总成 summary。
+/// 按计划的 `parallel` 决定并行还是顺序执行,再汇总成 summary.
 fn execute_plan(plan: &ActionPlan) -> PostSaveSummary {
     // 并行只对"没有 serial 命令"的批次生效:serial 保证同一命令同一时刻只有一个
-    // 实例,批内再并行会破坏这个承诺。parse 阶段已经强制关闭过一次,这里是纵深防御。
+    // 实例,批内再并行会破坏这个承诺.parse 阶段已经强制关闭过一次,这里是纵深防御.
     let parallel = plan.parallel && plan.serial_key.is_none();
     let env = &plan.env;
     let cwd = plan.cwd.as_deref();
@@ -1335,10 +1335,10 @@ fn execute_plan(plan: &ActionPlan) -> PostSaveSummary {
     summarize(plan, &outcomes)
 }
 
-/// 计划里一条命令的执行结果:命令下标、执行结果、实际尝试次数(含首次)。
+/// 计划里一条命令的执行结果:命令下标、执行结果、实际尝试次数(含首次).
 /// 跳过是正常事件,不进错误历史;`when` 里引用的环境变量名随命令一并列出 ——
 /// 否则「为什么没跑」只能靠翻 schema 猜(它的 `when` 可能一半在 policy、一半
-/// 在 command 上)。变量名抽自 [`when_env_keys`]。
+/// 在 command 上).变量名抽自 [`when_env_keys`].
 fn log_skipped_command(origin: &str, cmd: &ResolvedCommand) {
     let mut env_keys = Vec::new();
     when_env_keys(cmd.when.as_ref(), &mut env_keys);
@@ -1379,17 +1379,17 @@ fn when_env_keys(when: Option<&ActionWhen>, out: &mut Vec<String>) {
 }
 type CommandOutcome = (usize, Result<CommandOutput>, u32);
 
-/// 并行分支里一个已 spawn 的任务:命令下标 + join 句柄。
-/// 下标在 spawn 之前捕获,这样即便线程 panic(join 拿不到返回值)也仍能定位到命令。
+/// 并行分支里一个已 spawn 的任务:命令下标 + join 句柄.
+/// 下标在 spawn 之前捕获,这样即便线程 panic(join 拿不到返回值)也仍能定位到命令.
 type CommandHandle<'s> = (
     usize,
     std::thread::ScopedJoinHandle<'s, (Result<CommandOutput>, u32)>,
 );
 
-/// 顺序执行(默认路径,与历史行为一致)。
+/// 顺序执行(默认路径,与历史行为一致).
 ///
 /// `stop_on_error` 时遇到首条失败即停止 —— 后续命令**不会**出现在结果里,
-/// 因此 summary 的 `total` 会小于计划长度(与 0.5.x 行为一致)。
+/// 因此 summary 的 `total` 会小于计划长度(与 0.5.x 行为一致).
 fn run_sequential(
     plan: &ActionPlan,
     env: &BTreeMap<String, String>,
@@ -1412,10 +1412,10 @@ fn run_sequential(
     out
 }
 
-/// 批内并行执行。
+/// 批内并行执行.
 ///
 /// 并行无法有意义地中断,因此即便 `stop_on_error = true`,批内也会全部跑完
-/// (语义差异写进 `docs/style-guide.md`)。结果按**声明顺序**返回,不是完成顺序。
+/// (语义差异写进 `docs/style-guide.md`).结果按**声明顺序**返回,不是完成顺序.
 fn run_parallel(
     plan: &ActionPlan,
     env: &BTreeMap<String, String>,
@@ -1455,9 +1455,9 @@ fn run_parallel(
     out
 }
 
-/// 跑一条命令,失败时按 [`RetryPolicy`] 重试。返回执行结果与实际尝试次数。
+/// 跑一条命令,失败时按 [`RetryPolicy`] 重试.返回执行结果与实际尝试次数.
 ///
-/// 超时 / spawn 失败也计入重试 —— 它们同样是"这次没成功"。
+/// 超时 / spawn 失败也计入重试 —— 它们同样是"这次没成功".
 fn run_command_with_retry(
     cmd: &ResolvedCommand,
     env: &BTreeMap<String, String>,
@@ -1500,8 +1500,8 @@ fn is_success(out: &Result<CommandOutput>) -> bool {
     matches!(out, Ok(o) if o.status.success())
 }
 
-/// 把逐条结果汇总成 [`PostSaveSummary`]。
-/// 失败信息落盘到 `~/.configen/logs/post_save/`,并保留首条失败的简短描述。
+/// 把逐条结果汇总成 [`PostSaveSummary`].
+/// 失败信息落盘到 `~/.configen/logs/post_save/`,并保留首条失败的简短描述.
 fn summarize(plan: &ActionPlan, outcomes: &[CommandOutcome]) -> PostSaveSummary {
     let now = SystemTime::now();
     let mut failed = 0usize;
@@ -1650,7 +1650,7 @@ fn serial_worker_loop(rx: mpsc::Receiver<SerialJob>) {
 ///
 /// 这里**不再携带** post_save 配置:Round 8 起保存钩子由 UI 线程在写盘成功后
 /// 现查 schema 注册表(`TriggerSource::Save`)决定,而 spawn 时刻的那份副本
-/// 从来没被读过 —— 每次自动保存白克隆一份 `PostSaveConfig`。
+/// 从来没被读过 —— 每次自动保存白克隆一份 `PostSaveConfig`.
 #[derive(Debug)]
 pub struct WriteResult {
     pub path: PathBuf,

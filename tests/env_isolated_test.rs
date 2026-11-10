@@ -29,7 +29,7 @@ fn default_for_configapp_does_not_touch_fs() {
     // 用一个完全空的 HOME 和 CONFIGEN_MANIFEST/SCHEMA,跑 default().
     // 如果 Default 走 Self::new(),它会读 manifest.json — 但因为所有 env 路径
     // 都不可达,会走 legacy + 用 default_schema(),所以即便触达 fs 也只是 stat
-    // 几个不存在的路径。这里用 mock 临时 HOME 阻断 manifest 加载,验证 default()
+    // 几个不存在的路径.这里用 mock 临时 HOME 阻断 manifest 加载,验证 default()
     // 在隔离 fs 环境下能成功返回(走 legacy)+ 自带 default_schema().
     //
     // 这层隔离不只是"让测试更严格":没有它,default() 一旦退回 Self::new(),
@@ -48,7 +48,7 @@ fn default_for_configapp_does_not_touch_fs() {
     }
     std::env::set_current_dir(&fake_home).unwrap();
 
-    // Default impl 现在调用的是 new_for_test(),所以不读 manifest、不 spawn 字体线程。
+    // Default impl 现在调用的是 new_for_test(),所以不读 manifest、不 spawn 字体线程.
     let app = ConfigApp::default();
 
     // 还原 env 必须在断言前(防止 assert 失败时 env 留污染)
