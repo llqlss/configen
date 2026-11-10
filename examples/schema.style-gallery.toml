@@ -72,7 +72,7 @@ format = "json"
 path = "~/.config/configen/style-gallery.json"
 create_parents = true
 
-[font]
+# [font]
 # 7 个字段全部说明;其中 default_color 故意不写,演示「跟随主题」而不是写死颜色:
 #   * family        — 字体回退链(逗号分隔).某些平台没有 PingFang SC 时回退到 Helvetica Neue.
 #   * style         — normal / italic / oblique(底层走 egui TextStyle).
@@ -85,12 +85,12 @@ create_parents = true
 #                    (例:"Bold Italic").缺省 "Regular".
 #   * path          — 本地 .ttf / .otf 路径.显式指定时绕开系统字体回退链,
 #                    适合需要"无依赖可复现"渲染的场景.
-family = "PingFang SC, Helvetica Neue, sans-serif"
-style = "normal"
-weight = 700
-default_size = 14.0
-face = "Bold Italic"
-path = "/System/Library/Fonts/Supplemental/Verdana.ttf"
+# family = "PingFang SC, Helvetica Neue, sans-serif"
+# style = "normal"
+# weight = 700
+# default_size = 14.0
+# face = "Bold Italic"
+# path = "/System/Library/Fonts/Supplemental/Verdana.ttf"
 
 # =============================================================================
 # 第 1 组:9 种 preset 横向对比

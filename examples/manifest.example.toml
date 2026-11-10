@@ -99,12 +99,12 @@ remember_ui_state = true
 # 按浅色面板挑的色会一起跟过去.写 "#222222" 在深色面板(#1B1B1B)上只有 1.1:1,
 # 等于没写;这里取 #767676,两边都在 3.8:1 以上.
 # 忘了挑的话 `configen validate` 会替你查这一条(两个主题都查).
-[font]
-family = "PingFang SC, Helvetica Neue, Helvetica, Arial, sans-serif"
-style = "normal"
-weight = 400
-default_size = 14.0
-default_color = "#767676"
+# [font]
+# family = "PingFang SC, Helvetica Neue, Helvetica, Arial, sans-serif"
+# style = "normal"
+# weight = 400
+# default_size = 14.0
+# default_color = "#767676"
 
 # ─── 日志落盘(可选). ───
 # 两节语义不同,`keep_archives` 尤其:**system 是轮转归档份数,post_save 是目录里

@@ -34,13 +34,6 @@
     "show_modified_marker": false,
     "remember_ui_state": true
   },
-  "font": {
-    "family": "PingFang SC, Helvetica Neue, Helvetica, Arial, sans-serif",
-    "style": "normal",
-    "weight": 400,
-    "default_size": 14.0,
-    "default_color": "#767676"
-  },
   "log": {
     "system": {
       "enabled": false,

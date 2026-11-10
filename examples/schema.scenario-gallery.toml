@@ -78,9 +78,9 @@ save_mode = "auto"
 auto_save_interval_ms = 300
 reload_policy = "on_change"
 
-[font]
-family = "PingFang SC, Helvetica Neue, sans-serif"
-default_size = 14.0
+# [font]
+# family = "PingFang SC, Helvetica Neue, sans-serif"
+# default_size = 14.0
 
 [ui]
 hide_menu_bar = true
