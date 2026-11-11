@@ -96,6 +96,7 @@ help: ## 列出所有目标
 	@echo ""
 	@echo "配置 hook:"
 	@echo "  CONFIGEN_MANIFEST=/path/to/manifest.json  烘进 .app 启动 env(默认见 Makefile CONFIGEN_MANIFEST)."
+	@echo "    烘入时同时写入 CONFIGEN_TRUST_ACTIONS=1,信任该 manifest 的 load/save action."
 	@echo "    例: make app-arm64 CONFIGEN_MANIFEST=/Users/example/configen/manifest.json"
 	@echo "    留空等价于不烘(走 ~/configen/manifest.json)."
 	@echo ""

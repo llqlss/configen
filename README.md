@@ -404,6 +404,7 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
 |---|---|
 | `CONFIGEN_SCHEMA` | 指定 schema 文件路径(manifest 不存在时生效) |
 | `CONFIGEN_MANIFEST` | 指定 manifest 文件路径(最高优先级) |
+| `CONFIGEN_TRUST_ACTIONS=1` | 信任隐式发现的 load/save action(与 `--trust-actions` 等价) |
 | `CONFIGEN_QUIET=1` | 隐藏启动诊断日志 |
 
 
@@ -827,7 +828,7 @@ make app-arm64 CONFIGEN_MANIFEST=/Users/example/configen/manifest.json
 make app-arm64 CONFIGEN_MANIFEST=          # 不烘任何路径
 ```
 
-机制:macOS 启动 `.app` 时 `launchd` 读 `Info.plist` 的 `LSEnvironment` 字典注入到子进程 env,`default_manifest_paths()` 把它作为 manifest 查找最高优先级.该路径不存在时继续走 home/cwd 回退,等价未设置 env.
+机制:macOS 启动 `.app` 时 `launchd` 读 `Info.plist` 的 `LSEnvironment` 字典注入到子进程 env,`default_manifest_paths()` 把它作为 manifest 查找最高优先级.烘路径时会同时写入 `CONFIGEN_TRUST_ACTIONS=1`,让这份 manifest 的 `load`/`save` action 正常执行.注意:该路径不存在时仍会继续走 home/cwd 回退,而信任开关对回退到的 manifest 同样生效——打包时应确保这个路径在安装后存在.
 
 #### 改了 `CONFIGEN_MANIFEST` 没生效?用 `make repack-{arch}`
 

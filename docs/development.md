@@ -184,7 +184,7 @@ git worktree add -b fix/xxx .claude/worktrees/xxx main
 ### worktree 不保护用户数据
 
 `Makefile` 里 `CONFIGEN_MANIFEST` 默认指向 `~/Library/SampleApp/.../manifest.toml`,这个
-**真实路径会被烘进 `.app/Contents/Info.plist` —— worktree 隔离不了它.** 多个会话同时
+**真实路径会被烘进 `.app/Contents/Info.plist`(同时写入 `CONFIGEN_TRUST_ACTIONS=1`)—— worktree 隔离不了它.** 多个会话同时
 `make app-*` 并启动,会同时读写同一份真实 manifest 与 output.
 
 GUI 验收仍然走既有的无头手法(见下面「无头验弹窗」,或离屏渲染出图),**不要因为"在
