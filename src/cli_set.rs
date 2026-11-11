@@ -250,7 +250,10 @@ pub fn run_set(
         expected.as_ref(),
     ) {
         Ok(()) => {
+            // 环境变量与 `--no-actions` 同义且优先级最高:docs/actions.md 明确
+            // 「--no-actions / CONFIGEN_NO_ACTIONS 压过一切」.
             if run_actions
+                && !crate::cli::env_truthy("CONFIGEN_NO_ACTIONS")
                 && !dry_run
                 && let Err(e) = run_save_actions(&schema, &state, &path)
             {

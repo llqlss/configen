@@ -364,18 +364,27 @@ impl ItemResolvedView {
     /// motion 参数仍可显式传入(`motion_hover_ms` / `motion_easing`);调用方不传时
     /// 走 0 ms + Linear(瞬切,历史行为).
     pub fn for_item(item: &ConfigItem) -> Self {
-        Self::for_item_inner(item, SpacingScale::default(), 0, EasingKind::default())
+        Self::for_item_inner(
+            item,
+            SpacingScale::default(),
+            0,
+            EasingKind::default(),
+            false,
+        )
     }
 
     /// 内部共享实现,被 `for_item` / `for_item_in_schema` 复用.
+    ///
+    /// `apply_spacing` 必须由调用方显式给出:「显式写了 spacing_scale=md」与
+    /// 「没写」的值都是 `Md`,不能靠 `!= default` 推断.
     fn for_item_inner(
         item: &ConfigItem,
         spacing_scale: SpacingScale,
         motion_hover_ms: u32,
         motion_easing: EasingKind,
+        apply_spacing: bool,
     ) -> Self {
-        let use_spacing = spacing_scale != SpacingScale::default();
-        let style = if use_spacing {
+        let style = if apply_spacing {
             ItemResolvedStyle::from_preset(item.preset_kind())
                 .merge_item_with_spacing(item, spacing_scale)
         } else {
@@ -446,7 +455,7 @@ impl ItemResolvedView {
         motion_hover_ms: u32,
         motion_easing: EasingKind,
     ) -> Self {
-        Self::for_item_inner(item, spacing_scale, motion_hover_ms, motion_easing)
+        Self::for_item_inner(item, spacing_scale, motion_hover_ms, motion_easing, true)
     }
 
     /// 仅传 motion(不应用 spacing_scale)的便捷方法.用于「未设 spacing_scale
@@ -461,6 +470,7 @@ impl ItemResolvedView {
             SpacingScale::default(),
             motion_hover_ms,
             motion_easing,
+            false,
         )
     }
 
@@ -486,8 +496,18 @@ impl ItemResolvedView {
         motion_hover_ms: u32,
         motion_easing: EasingKind,
     ) -> Self {
-        let use_spacing = spacing_scale != SpacingScale::default();
-        let style = if use_spacing {
+        Self::for_group_inner(g, spacing_scale, motion_hover_ms, motion_easing, true)
+    }
+
+    /// 内部共享实现:`apply_spacing` 的理由同 [`Self::for_item_inner`].
+    fn for_group_inner(
+        g: &ConfigGroup,
+        spacing_scale: SpacingScale,
+        motion_hover_ms: u32,
+        motion_easing: EasingKind,
+        apply_spacing: bool,
+    ) -> Self {
+        let style = if apply_spacing {
             ItemResolvedStyle::from_preset(g.preset_kind())
                 .merge_group_with_spacing(g, spacing_scale)
         } else {
@@ -510,7 +530,13 @@ impl ItemResolvedView {
         motion_hover_ms: u32,
         motion_easing: EasingKind,
     ) -> Self {
-        Self::for_group_in_schema(g, SpacingScale::default(), motion_hover_ms, motion_easing)
+        Self::for_group_inner(
+            g,
+            SpacingScale::default(),
+            motion_hover_ms,
+            motion_easing,
+            false,
+        )
     }
 }
 

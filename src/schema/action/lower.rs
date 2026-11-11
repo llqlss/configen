@@ -37,7 +37,16 @@ pub fn build_action_book(schema: &mut ConfigSchema) {
     if let Some(cfg) = schema.post_save.as_ref()
         && let Some(spec) = ActionSpec::from_post_save(cfg)
     {
-        book.insert(spec.name.clone(), spec);
+        // 旧写法固定叫 `post_save`;新 DSL 可以起同名。显式写的新写法优先,
+        // 否则会静默覆盖掉 DSL 的命令 / feedback / blocking.
+        if book.contains_key(&spec.name) {
+            info!(
+                "旧 [post_save] 与新写法 actions.{} 同名,已保留新写法,旧块被忽略",
+                spec.name
+            );
+        } else {
+            book.insert(spec.name.clone(), spec);
+        }
     }
 
     // ── 1. 旧 [[configs.actions]] → ActionSpec ───────────────────────────────
@@ -145,4 +154,32 @@ fn find_item_mut<'a>(schema: &'a mut ConfigSchema, key: &str) -> Option<&'a mut 
         }
     }
     schema.configs.iter_mut().find(|i| i.key == key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 旧 `[post_save]` 与新 DSL 同名 `post_save` 冲突时,DSL 不能静默丢失.
+    #[test]
+    fn dsl_save_action_wins_over_legacy_post_save_on_name_collision() {
+        let mut schema: ConfigSchema = serde_json::from_value(serde_json::json!({
+            "post_save": {"enabled": true, "commands": [{"command": "legacy-cmd"}]},
+            "actions": {
+                "post_save": {
+                    "trigger": "save",
+                    "commands": [{"command": "dsl-cmd"}]
+                }
+            },
+            "configs": [{"key": "a", "label": "A", "type": "string", "default": ""}]
+        }))
+        .unwrap();
+        build_action_book(&mut schema);
+        let book = schema.actions.take().unwrap_or_default();
+        let spec = book.0.get("post_save").expect("post_save spec 必须存在");
+        assert_eq!(
+            spec.commands[0].shell.command, "dsl-cmd",
+            "同名时显式 DSL 必须压过旧 [post_save]"
+        );
+    }
 }

@@ -19,6 +19,9 @@ pub(super) const WINDOW_GEOMETRY_KEY: &str = "configen.window";
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WindowGeometry {
     pub inner_size: (f32, f32),
+    /// 含标题栏/边框的外框尺寸.旧存档没有这个字段(`None`)时只能按 inner 估算.
+    #[serde(default)]
+    pub outer_size: Option<(f32, f32)>,
     /// 外框左上角的屏幕坐标 —— 与 `ViewportCommand::OuterPosition` 同一语义.
     pub position: (f32, f32),
 }
@@ -28,7 +31,15 @@ impl WindowGeometry {
     pub(super) fn is_sane(&self) -> bool {
         let (w, h) = self.inner_size;
         let (x, y) = self.position;
-        w.is_finite() && h.is_finite() && x.is_finite() && y.is_finite() && w > 0.0 && h > 0.0
+        w.is_finite()
+            && h.is_finite()
+            && x.is_finite()
+            && y.is_finite()
+            && w > 0.0
+            && h > 0.0
+            && self
+                .outer_size
+                .is_none_or(|(ow, oh)| ow.is_finite() && oh.is_finite() && ow > 0.0 && oh > 0.0)
     }
 }
 
@@ -58,7 +69,13 @@ pub(super) fn fit_into_monitors(
         .unwrap_or(size);
     size = size.at_most(largest).at_least(egui::vec2(1.0, 1.0));
 
-    let window = egui::Rect::from_min_size(pos, size);
+    // 位置是**外框**左上角,判断可见性与收回边界都得用外框尺寸;
+    // 用 inner 会把标题栏算丢,窗口底部仍会露出屏幕.
+    let outer = geo
+        .outer_size
+        .map(|(w, h)| egui::vec2(w, h))
+        .unwrap_or(size);
+    let window = egui::Rect::from_min_size(pos, outer);
     let (monitor, overlap) = monitors
         .iter()
         .map(|m| (*m, window.intersect(*m).area()))
@@ -70,7 +87,7 @@ pub(super) fn fit_into_monitors(
         return Some((size, None));
     }
     // 窗口比显示器还大时上界会小于下界,`max(ZERO)` 把它压成"贴着左上角".
-    let slack = (monitor.size() - size).max(egui::Vec2::ZERO);
+    let slack = (monitor.size() - outer).max(egui::Vec2::ZERO);
     let pos = pos.clamp(monitor.min, monitor.min + slack);
     Some((size, Some(pos)))
 }
@@ -91,6 +108,7 @@ mod tests {
     fn a_window_that_still_fits_is_restored_verbatim() {
         let geo = WindowGeometry {
             inner_size: (800.0, 600.0),
+            outer_size: None,
             position: (100.0, 80.0),
         };
         let (size, pos) = fit_into_monitors(geo, &mons()).expect("应当恢复");
@@ -102,6 +120,7 @@ mod tests {
     fn a_window_on_a_disconnected_monitor_is_not_repositioned() {
         let geo = WindowGeometry {
             inner_size: (800.0, 600.0),
+            outer_size: None,
             // 副屏拔掉之后这里没有任何显示器.
             position: (5000.0, 200.0),
         };
@@ -117,6 +136,7 @@ mod tests {
     fn a_window_hanging_off_the_edge_is_pulled_back() {
         let geo = WindowGeometry {
             inner_size: (800.0, 600.0),
+            outer_size: None,
             position: (1000.0, 700.0),
         };
         let (_, pos) = fit_into_monitors(geo, &mons()).expect("应当恢复");
@@ -128,6 +148,7 @@ mod tests {
     fn a_window_larger_than_any_monitor_is_shrunk() {
         let geo = WindowGeometry {
             inner_size: (4000.0, 3000.0),
+            outer_size: None,
             position: (0.0, 0.0),
         };
         let (size, _) = fit_into_monitors(geo, &mons()).expect("应当恢复");
@@ -139,14 +160,17 @@ mod tests {
         for geo in [
             WindowGeometry {
                 inner_size: (0.0, 600.0),
+                outer_size: None,
                 position: (0.0, 0.0),
             },
             WindowGeometry {
                 inner_size: (f32::NAN, 600.0),
+                outer_size: None,
                 position: (0.0, 0.0),
             },
             WindowGeometry {
                 inner_size: (800.0, 600.0),
+                outer_size: None,
                 position: (f32::INFINITY, 0.0),
             },
         ] {
@@ -161,9 +185,26 @@ mod tests {
     fn without_monitor_information_the_geometry_is_taken_as_is() {
         let geo = WindowGeometry {
             inner_size: (800.0, 600.0),
+            outer_size: None,
             position: (5000.0, 200.0),
         };
         let (_, pos) = fit_into_monitors(geo, &[]).expect("拿不到显示器就不判断");
         assert_eq!(pos, Some(egui::pos2(5000.0, 200.0)));
+    }
+    /// 位置是外框坐标,收回边界时必须算上标题栏高度.
+    #[test]
+    fn title_bar_is_counted_when_pulling_the_window_back() {
+        let geo = WindowGeometry {
+            inner_size: (800.0, 600.0),
+            outer_size: Some((800.0, 628.0)),
+            position: (1000.0, 700.0),
+        };
+        let (size, pos) = fit_into_monitors(geo, &mons()).expect("应当恢复");
+        assert_eq!(size, egui::vec2(800.0, 600.0));
+        assert_eq!(
+            pos,
+            Some(egui::pos2(640.0, 272.0)),
+            "外框底部 700+628 超出 900,必须按外框高度收回到 272"
+        );
     }
 }

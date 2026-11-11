@@ -5016,3 +5016,49 @@ fn multiline_secret_is_still_masked() {
         "要有「显示」按钮,否则用户没法临时核对"
     );
 }
+
+/// >2^53 的整数经 `i as f64` 中转会丢位:点 + 必须精确 +1.
+#[test]
+fn large_integer_stepper_does_not_round_through_f64() {
+    let item = ConfigItem::new(
+        "big",
+        "大数",
+        ConfigType::Integer,
+        json!(9007199254740993i64),
+    )
+    .with_number_widget("stepper");
+    let mut state = make_minimal_state(item.clone());
+    let mut stack = configen::state::UndoStack::new();
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+
+    let first = ctx.run_ui_headless(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        },
+        |ui| configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh),
+    );
+    let plus = text_rect(&first, "+").expect("步进按钮 + 必须画出来");
+    let at = plus.center();
+    let click = |pressed: bool| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let _ = ctx.run_ui_headless(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![egui::Event::PointerMoved(at), click(true), click(false)],
+            ..Default::default()
+        },
+        |ui| configen::ui::render_item(ui, &mut state, &mut stack, &item, None, None, Lang::Zh),
+    );
+
+    assert_eq!(
+        state.get("big"),
+        Some(&json!(9007199254740994i64)),
+        "大整数步进必须精确 +1,不能被 f64 舍入"
+    );
+}

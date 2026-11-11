@@ -437,3 +437,34 @@ fn esc_closes_the_lint_window() {
     });
     assert!(!app.show_lint_window, "Esc 应关掉检查 schema 窗口");
 }
+
+/// 非持久 toast 不能白吃一次 Esc:它自己不响应,后面的帮助窗口必须能关.
+#[test]
+fn esc_falls_through_a_transient_toast_to_close_help() {
+    use configen::app::keyboard::handle_keyboard_input;
+    use configen::app::test_frame::RunUiHeadless;
+    use configen::app::{Toast, ToastKind};
+
+    let mut app = ConfigApp::new_for_test();
+    app.toast = Some(Toast {
+        text: "saved".into(),
+        kind: ToastKind::Success,
+        shown_at: std::time::Instant::now(),
+        persistent: false,
+        background: None,
+    });
+    app.show_help = true;
+    let mut input = egui::RawInput::default();
+    input.events.push(egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::default(),
+    });
+    let ctx = egui::Context::default();
+    let _ = ctx.run_ui_headless(input, |ui| {
+        handle_keyboard_input(&mut app, ui.ctx());
+    });
+    assert!(!app.show_help, "瞬时 toast 不应吃掉 Esc,帮助窗口应关闭");
+}

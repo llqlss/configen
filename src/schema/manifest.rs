@@ -163,7 +163,7 @@ impl Manifest {
         use std::hash::{Hash, Hasher};
         let mut h = DefaultHasher::new();
         path.hash(&mut h);
-        let raw = format!("{:x}", h.finish());
+        let raw = id_hash_prefix(h.finish());
         // 用前 8 位十六进制足够避免冲突,加上 human-readable 名称便于调试.
         let stem = path
             .file_stem()
@@ -176,7 +176,7 @@ impl Manifest {
         let mut out = String::with_capacity(sanitized_n.len() + 1 + 8);
         out.push_str(&sanitized_n);
         out.push('-');
-        out.push_str(&raw[..8]);
+        out.push_str(&raw);
         out
     }
 
@@ -371,5 +371,25 @@ impl ManifestError {
                 )
             }
         }
+    }
+}
+
+/// 哈希的低位前缀,固定 8 位十六进制.
+/// `format!("{:x}")` 不补零,哈希 < 0x1000_0000 时直接 `[..8]` 会越界 panic.
+fn id_hash_prefix(hash: u64) -> String {
+    let raw = format!("{hash:x}");
+    let padded = format!("{raw:0>8}");
+    padded[..8].to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 哈希可能不足 8 位十六进制;直接 `raw[..8]` 会越界 panic.
+    #[test]
+    fn short_hash_ids_are_zero_padded_instead_of_panicking() {
+        assert_eq!(id_hash_prefix(0xabc), "00000abc");
+        assert_eq!(id_hash_prefix(0x1234_5678_9abc_def0), "12345678");
     }
 }

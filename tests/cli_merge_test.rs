@@ -138,6 +138,65 @@ fn merge_refuses_to_overwrite_input_files() {
 }
 
 #[test]
+fn key_value_item_merges_field_by_field() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let schema = dir.path().join("schema.json");
+    std::fs::write(
+        &schema,
+        r#"{"configs":[{"key":"labels","label":"L","type":"key_value","default":{}}]}"#,
+    )
+    .unwrap();
+    let left = dir.path().join("left.json");
+    let right = dir.path().join("right.json");
+    std::fs::write(&left, r#"{"labels":{"a":"mine","b":"same"}}"#).unwrap();
+    std::fs::write(&right, r#"{"labels":{"a":"theirs","b":"same"}}"#).unwrap();
+    let out = dir.path().join("merged.json");
+    assert_eq!(
+        run_merge(
+            &schema,
+            left.to_str().unwrap(),
+            right.to_str().unwrap(),
+            true,
+            Some(&out)
+        ),
+        0
+    );
+    let merged: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    assert_eq!(merged["labels"]["a"], "mine");
+    assert_eq!(merged["labels"]["b"], "same");
+}
+
+#[test]
+fn empty_key_value_object_is_not_dropped() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let schema = dir.path().join("schema.json");
+    std::fs::write(
+        &schema,
+        r#"{"configs":[{"key":"labels","label":"L","type":"key_value","default":{}}]}"#,
+    )
+    .unwrap();
+    let left = dir.path().join("left.json");
+    let right = dir.path().join("right.json");
+    std::fs::write(&left, r#"{"labels":{}}"#).unwrap();
+    std::fs::write(&right, r#"{"labels":{}}"#).unwrap();
+    let out = dir.path().join("merged.json");
+    assert_eq!(
+        run_merge(
+            &schema,
+            left.to_str().unwrap(),
+            right.to_str().unwrap(),
+            true,
+            Some(&out)
+        ),
+        0
+    );
+    let merged: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    assert_eq!(merged["labels"], serde_json::json!({}));
+}
+
+#[test]
 fn both_stdin_inputs_are_rejected() {
     let dir = tempfile::tempdir().expect("tempdir");
     let schema = dir.path().join("schema.json");

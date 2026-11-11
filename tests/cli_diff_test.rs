@@ -74,3 +74,17 @@ fn diff_marks_secret_entries() {
     assert!(!rendered.contains("old-secret"));
     assert!(!rendered.contains("new-secret"));
 }
+
+/// >2^53 的整数转 f64 会丢位:两个不同整数不能被判成相等.
+#[test]
+fn large_integers_compare_exactly() {
+    let left = map(&[("server.port", json!(9007199254740993u64))]);
+    let right = map(&[("server.port", json!(9007199254740992u64))]);
+    let entries = diff_flat(&schema(), &left, &right);
+    assert!(
+        entries
+            .iter()
+            .any(|e| e.key == "server.port" && e.kind == DiffKind::Changed),
+        "9007199254740993 与 9007199254740992 必须判为不同: {entries:?}"
+    );
+}

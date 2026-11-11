@@ -1524,6 +1524,61 @@ fn render_stepper_widget(
     (response, changed)
 }
 
+/// 整数字段的 stepper:全程 `i64`,不经 f64 中转.
+///
+/// f64 只能精确表示到 2^53,`i as f64` 会把 `9007199254740993` 舍成
+/// `9007199254740992`,再 `as i64` 写回就改了用户的值.
+fn render_int_stepper_widget(
+    ui: &mut Ui,
+    value: &mut i64,
+    item: &ConfigItem,
+    step: i64,
+) -> (egui::Response, bool) {
+    let min = item.range_min();
+    let max = item.range_max();
+    let clamp = |v: i64| clamp_i64(v, min, max);
+    let mut response: Option<egui::Response> = None;
+    let mut button_changed = false;
+    ui.horizontal(|ui| {
+        if ui.button(egui::RichText::new("-").strong()).clicked() {
+            let next = clamp(value.saturating_sub(step));
+            button_changed |= next != *value;
+            *value = next;
+        }
+        let mut dv = DragValue::new(value);
+        dv = dv.speed(step as f64);
+        if let Some(lo) = min {
+            dv = dv.range(lo..=max.unwrap_or(f64::INFINITY));
+        } else if let Some(hi) = max {
+            dv = dv.range(f64::NEG_INFINITY..=hi);
+        }
+        let resp = ui.add(dv);
+        response = Some(resp);
+        if ui.button(egui::RichText::new("+").strong()).clicked() {
+            let next = clamp(value.saturating_add(step));
+            button_changed |= next != *value;
+            *value = next;
+        }
+    });
+    let response =
+        response.unwrap_or_else(|| ui.allocate_response(egui::Vec2::ZERO, egui::Sense::hover()));
+    let changed = button_changed || response.changed();
+    (response, changed)
+}
+
+/// 把整数夹到 schema 的 min/max 内.边界在 schema 校验时已保证整数化;
+/// 超出 i64 的边界用饱和转换取最接近的可表示值.
+fn clamp_i64(v: i64, min: Option<f64>, max: Option<f64>) -> i64 {
+    let mut v = v;
+    if let Some(lo) = min {
+        v = v.max(lo.ceil() as i64);
+    }
+    if let Some(hi) = max {
+        v = v.min(hi.floor() as i64);
+    }
+    v
+}
+
 /// 将 stepper 的局部值写回应用状态.
 /// `changed` 必须同时包含数字框变化和 +/- 按钮变化,不能只依赖 DragValue Response.
 fn commit_stepper_value(
@@ -1531,24 +1586,12 @@ fn commit_stepper_value(
     undo_stack: &mut UndoStack,
     item: &ConfigItem,
     value: f64,
-    integer: bool,
     changed: bool,
 ) {
     if !changed {
         return;
     }
-    if integer {
-        // 整数字段走 f64 中转(DragValue 只认一种数值类型),所以这道闸必须自己补:
-        // `str::parse::<f64>()` 接受 `inf` / `1e300` / `NaN`,而 `as i64` 是**饱和**
-        // 转换 —— inf 落成 i64::MAX、NaN 落成 0,垃圾值直接进 state 与 output.
-        // `number` 那条路由 [`commit_number_value`] 拦同样的输入.
-        if !value.is_finite() || value.abs() > i64::MAX as f64 {
-            return;
-        }
-        state.set_with_undo(undo_stack, &item.key, serde_json::json!(value as i64));
-    } else {
-        commit_number_value(state, undo_stack, item, value);
-    }
+    commit_number_value(state, undo_stack, item, value);
 }
 
 /// 把用户输入产生的数值写回 state —— **只接受有限值**.
@@ -2006,7 +2049,7 @@ fn render_number(
         NumberWidget::Stepper => {
             let (resp, changed) =
                 render_stepper_widget(ui, &mut f, item, item.range_step().unwrap_or(1.0));
-            commit_stepper_value(state, undo_stack, item, f, false, changed);
+            commit_stepper_value(state, undo_stack, item, f, changed);
             attach_widget_relations(&resp, label_id);
         }
     }
@@ -2057,15 +2100,19 @@ fn render_integer(
             attach_widget_relations(&resp, label_id);
         }
         NumberWidget::Stepper => {
-            let mut f = i as f64;
             // 整数字段的步长必须整数化:校验只要求 `step > 0`,而 `value + 0.5`
-            // 再被 `as i64` 截断会回到原值 —— 按钮点了没反应,标签却写着 `+0.50`.
-            let step = item.range_step().map(|s| s.round().max(1.0)).unwrap_or(1.0);
-            let (resp, changed) = render_stepper_widget(ui, &mut f, item, step);
-            let new_i = f as i64;
-            commit_stepper_value(state, undo_stack, item, f, true, changed);
+            // 再截断会回到原值 —— 按钮点了没反应.全程 i64,避免 f64 丢位.
+            let step = item
+                .range_step()
+                .map(|s| s.round().max(1.0) as i64)
+                .unwrap_or(1);
+            let mut iv = i;
+            let (resp, changed) = render_int_stepper_widget(ui, &mut iv, item, step);
+            if changed {
+                state.set_with_undo(undo_stack, &item.key, serde_json::json!(iv));
+            }
             attach_widget_relations(&resp, label_id);
-            i = new_i;
+            i = iv;
         }
     }
     let fmt = view.map(|v| v.format).unwrap_or_else(|| item.format_kind());
@@ -3441,41 +3488,6 @@ mod stepper_tests {
     use super::*;
 
     #[test]
-    fn stepper_button_change_is_committed_even_when_drag_response_is_unchanged() {
-        let item = ConfigItem::new(
-            "timeout",
-            "Timeout",
-            ConfigType::Integer,
-            serde_json::json!(5000),
-        );
-        let schema = crate::schema::ConfigSchema {
-            title: None,
-            window: None,
-            output: None,
-            theme: None,
-            ui: None,
-            profiles: Default::default(),
-            recipes: Default::default(),
-            extends: None,
-            post_save: None,
-            repaint_interval_ms: None,
-            spacing_scale: None,
-            motion: None,
-            configs: vec![item.clone()],
-            groups: None,
-            section_order: None,
-            actions: None,
-            font: None,
-        };
-        let mut state = AppState::from_schema(&schema);
-        let mut undo = UndoStack::new();
-
-        commit_stepper_value(&mut state, &mut undo, &item, 5100.0, true, true);
-
-        assert_eq!(state.get("timeout"), Some(&serde_json::json!(5100)));
-    }
-
-    #[test]
     fn unchanged_stepper_does_not_create_undo_entry() {
         let item = ConfigItem::new(
             "timeout",
@@ -3505,7 +3517,7 @@ mod stepper_tests {
         let mut state = AppState::from_schema(&schema);
         let mut undo = UndoStack::new();
 
-        commit_stepper_value(&mut state, &mut undo, &item, 5000.0, true, false);
+        commit_stepper_value(&mut state, &mut undo, &item, 5000.0, false);
 
         assert_eq!(state.get("timeout"), Some(&serde_json::json!(5000)));
         assert!(!undo.can_undo());
@@ -3538,36 +3550,17 @@ mod stepper_tests {
         assert!(undo.can_undo());
     }
 
-    /// 整数 stepper 也走 f64 中转,同一批垃圾输入同样要拦.
-    ///
-    /// `f64 as i64` 是**饱和**转换:`inf` / `1e300` 落成 `i64::MAX`,`NaN` 落成 0.
-    /// `number` 那条路由 [`commit_number_value`] 挡着,整数分支此前是裸 `as i64` ——
-    /// 用户往 stepper 的文本框里粘一个 `inf`,state 与 output 里就多一个
-    /// 9223372036854775807.
+    /// 整数 stepper 直接用 i64,不再经 f64:`inf` / `NaN` 那类输入由
+    /// DragValue 的 i64 解析器挡掉,这里只验证边界夹取不丢位.
     #[test]
-    fn integer_stepper_rejects_non_finite_and_out_of_range_input() {
-        let schema = crate::schema::parse_schema(
-            r#"{"configs":[{"key":"n","label":"N","type":"integer","default":5}]}"#,
+    fn integer_clamp_keeps_large_values_exact() {
+        assert_eq!(clamp_i64(-1, Some(0.0), None), 0);
+        assert_eq!(clamp_i64(5, None, Some(4.0)), 4);
+        assert_eq!(
+            clamp_i64(9_007_199_254_740_993, None, None),
+            9_007_199_254_740_993,
+            "无边界时大整数必须原样保留"
         );
-        let item = schema.configs[0].clone();
-
-        for bad in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN, 1e300, 9.3e18] {
-            let mut state = AppState::from_schema(&schema);
-            let mut undo = UndoStack::new();
-            commit_stepper_value(&mut state, &mut undo, &item, bad, true, true);
-            assert_eq!(
-                state.get("n"),
-                Some(&serde_json::json!(5)),
-                "{bad} 不该被写成整数"
-            );
-            assert!(!undo.can_undo(), "{bad} 被拦下时不该产生撤销记录");
-        }
-
-        // 正常值照常提交.
-        let mut state = AppState::from_schema(&schema);
-        let mut undo = UndoStack::new();
-        commit_stepper_value(&mut state, &mut undo, &item, 6.0, true, true);
-        assert_eq!(state.get("n"), Some(&serde_json::json!(6)));
     }
 }
 
