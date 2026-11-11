@@ -443,9 +443,9 @@ fn render_text(
     out.push_str(if actions.disabled {
         "actions trust: disabled (--no-actions or CONFIGEN_NO_ACTIONS)\n"
     } else if actions.trusted {
-        "actions trust: trusted (explicit source or --trust-actions)\n"
+        "actions trust: trusted (explicit source, --trust-actions, or CONFIGEN_TRUST_ACTIONS)\n"
     } else {
-        "actions trust: denied for implicit discovery; GUI skips load/save actions (use --schema or --trust-actions)\n"
+        "actions trust: denied for implicit discovery; GUI skips load/save actions (use --schema, --trust-actions, or CONFIGEN_TRUST_ACTIONS=1)\n"
     });
     out.push_str(&format!(
         "timezone: {}\n",
@@ -483,11 +483,10 @@ pub fn run_doctor(
     });
     let output = check_output(&schema, source_path(&source));
     let mut actions = check_actions(&schema);
-    let env_disabled = std::env::var("CONFIGEN_NO_ACTIONS")
-        .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"))
-        .unwrap_or(false);
+    let env_disabled = crate::cli::env_truthy("CONFIGEN_NO_ACTIONS");
+    let env_trusted = crate::cli::env_truthy("CONFIGEN_TRUST_ACTIONS");
     actions.disabled = no_actions || env_disabled;
-    actions.trusted = !actions.disabled && (trust_actions || schema_arg.is_some());
+    actions.trusted = !actions.disabled && (trust_actions || env_trusted || schema_arg.is_some());
     let schema_path = source_path(&source);
     if json {
         let payload = json!({

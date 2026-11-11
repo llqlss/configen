@@ -36,13 +36,12 @@ impl ConfigApp {
         // 必须先拿到 manifest 才能确定用户字体配置(`manifest.font` 或首个 schema.font).
         let t_schema_start = Instant::now();
         // 隐式来源(cwd / exe_dir / ~/configen)默认不信任 load/save action;
-        // 显式 --schema / --manifest 视为用户已经指定了要打开的文件.
-        let no_actions_env = std::env::var("CONFIGEN_NO_ACTIONS")
-            .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"))
-            .unwrap_or(false);
-        let actions_disabled = opts.no_actions || no_actions_env;
-        let actions_trusted = !actions_disabled
-            && (opts.trust_actions || opts.schema.is_some() || opts.manifest.is_some());
+        // 显式 --schema / --manifest、--trust-actions,或 CONFIGEN_TRUST_ACTIONS=1 才信任.
+        let (actions_trusted, actions_disabled) = action_trust(
+            &opts,
+            crate::cli::env_truthy("CONFIGEN_TRUST_ACTIONS"),
+            crate::cli::env_truthy("CONFIGEN_NO_ACTIONS"),
+        );
         let force_legacy = opts.schema.is_some() || opts.output.is_some();
         let (manifest_opt, manifest_warning, loaded_path) = if force_legacy {
             (None, None, None)
@@ -468,5 +467,45 @@ impl ConfigApp {
             reveal_executor: Box::new(crate::io::SystemReveal),
             startup_timings: StartupTimings::default(),
         }
+    }
+}
+
+/// 决定本次启动是否信任 load/save action.
+///
+/// `CONFIGEN_NO_ACTIONS` 优先于 `CONFIGEN_TRUST_ACTIONS`;显式 schema/manifest 仍照旧信任.
+fn action_trust(opts: &StartupOptions, trust_env: bool, no_actions_env: bool) -> (bool, bool) {
+    let disabled = opts.no_actions || no_actions_env;
+    let trusted = !disabled
+        && (opts.trust_actions || trust_env || opts.schema.is_some() || opts.manifest.is_some());
+    (trusted, disabled)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn implicit() -> StartupOptions {
+        StartupOptions::default()
+    }
+
+    #[test]
+    fn trust_env_authorizes_implicit_actions() {
+        assert!(action_trust(&implicit(), true, false).0);
+    }
+
+    #[test]
+    fn no_actions_env_overrides_trust_env() {
+        let (trusted, disabled) = action_trust(&implicit(), true, true);
+        assert!(disabled);
+        assert!(!trusted);
+    }
+
+    #[test]
+    fn explicit_manifest_still_trusted_without_env() {
+        let opts = StartupOptions {
+            manifest: Some(PathBuf::from("manifest.toml")),
+            ..Default::default()
+        };
+        assert!(action_trust(&opts, false, false).0);
     }
 }
