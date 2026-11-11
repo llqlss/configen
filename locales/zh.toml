@@ -174,6 +174,8 @@
 # ── toast 通知 ──
 "toast.save_failed" = "保存失败:{err}"
 "toast.output_startup_read_failed" = "{err}。已暂停自动保存,避免用默认值覆盖原文件;请修复文件或手动保存。"
+"session.output_points_at_manifest" = "output 与 manifest 指向同一个文件;已禁用写盘,避免把 manifest 覆盖成配置"
+"session.output_points_at_schema" = "output 与 schema 指向同一个文件;已禁用写盘,避免把 schema 覆盖成配置"
 
 # ── 表单区(中央面板) ──
 "form.empty_manifest.heading" = "manifest 为空"

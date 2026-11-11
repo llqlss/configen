@@ -49,10 +49,10 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
             // 交给 `ModalResponse::should_close`.
         } else if app.show_post_save_errors_window {
             app.show_post_save_errors_window = false;
-        } else if let Some(t) = &app.toast {
-            if t.persistent {
-                app.toast = None;
-            }
+        } else if app.toast.as_ref().is_some_and(|t| t.persistent) {
+            // 只有持久 toast 需要 Esc 确认;瞬时 toast 会自动消失,
+            // 不能占住梯子的一格 —— 否则它身后的帮助 / 预览要按两次 Esc.
+            app.toast = None;
         } else if app.show_help {
             app.show_help = false;
         } else if app.show_preview {

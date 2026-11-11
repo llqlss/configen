@@ -53,6 +53,8 @@ impl ConfigApp {
             self.actions_disabled,
         );
         session.manifest_title = self.manifest.title.clone();
+        // 必须在把 pending_toast 搬到顶层之前跑:守卫的提示要靠它送出去.
+        session.reject_protected_output(self.manifest_loaded_path.as_deref(), self.lang);
         // 懒创建同样要保留加载告警(不然后开的 tab 永远看不到),并把启动期
         // 产生的 toast(如 output 解析失败)搬到顶层.
         session.schema_load_warning = warn;

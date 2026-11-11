@@ -347,7 +347,7 @@ struct SetArgs {
     /// 结果以一行 JSON 写到 stdout
     #[arg(long)]
     json: bool,
-    /// 保存成功后执行 save action(当前版本未实现)
+    /// 保存成功后执行 save action(--no-actions / CONFIGEN_NO_ACTIONS 可压过)
     #[arg(long)]
     run_actions: bool,
     /// 忽略写前检查冲突
@@ -818,7 +818,8 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
             format: a.format,
             dry_run: a.dry_run,
             json: a.json,
-            run_actions: a.run_actions,
+            // `--no-actions` 是全局最高优先级:显式 `--run-actions` 也不能翻案.
+            run_actions: a.run_actions && !cli.no_actions,
             force: a.force,
             check: a.check,
             create_parents: a.create_parents,

@@ -328,12 +328,45 @@ fn fsync_quietly(path: &Path) {
 ///
 /// fsync 兜底:POSIX `rename(2)` 只保证文件名切换原子,不保证数据已落盘.
 /// 失败仅记日志,不阻塞写盘路径.
+/// 原子写要落到的真实路径:解析最后一跳符号链接.
+///
+/// 目标存在时交给 [`crate::watcher::canonicalize_path`](顺带解析中间目录);
+/// broken symlink 的 `canonicalize` 必然失败,改为按链接文本拼出目标 ——
+/// 仍保留链接,只是把文件写在它指向的位置.
+fn resolve_write_target(path: &Path) -> PathBuf {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return path.to_path_buf();
+    };
+    if !meta.file_type().is_symlink() {
+        return path.to_path_buf();
+    }
+    let Ok(target) = fs::read_link(path) else {
+        return path.to_path_buf();
+    };
+    let target = if target.is_absolute() {
+        target
+    } else {
+        path.parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+            .join(target)
+    };
+    crate::watcher::canonicalize_path(&target)
+}
+
 pub(super) fn write_atomic_with_tmp(
     path: &Path,
     body: &[u8],
     tmp: &Path,
     expected: Option<&OutputFingerprint>,
 ) -> std::io::Result<()> {
+    // rename 作用在链接路径上时替换的是链接本身,不是它指向的文件.
+    // 解析最后一跳后再写,用户拿 symlink 管 output 才不会被悄悄改成普通文件.
+    // tmp 必须跟着放到真实目标旁边:跨文件系统 rename 会 EXDEV.
+    let resolved = resolve_write_target(path);
+    let resolved_tmp = (resolved != path).then(|| unique_tmp_path(&resolved));
+    let path = resolved.as_path();
+    let tmp = resolved_tmp.as_deref().unwrap_or(tmp);
     // 写前检查 + 写 tmp 后、rename 前再查一次:前一次挡住"spawn 之后才变"的
     // 绝大多数窗口,后一次把"读盘到 rename 之间"的窗口缩到 tmp 写入时长.
     // 两次检查都不是互斥锁,极端并发仍可能交错 —— 这里只承诺缩小窗口.
@@ -1339,20 +1372,19 @@ fn execute_plan(plan: &ActionPlan) -> PostSaveSummary {
 /// 跳过是正常事件,不进错误历史;`when` 里引用的环境变量名随命令一并列出 ——
 /// 否则「为什么没跑」只能靠翻 schema 猜(它的 `when` 可能一半在 policy、一半
 /// 在 command 上).变量名抽自 [`when_env_keys`].
-fn log_skipped_command(origin: &str, cmd: &ResolvedCommand) {
+fn log_skipped_command(origin: &str, cmd: &ResolvedCommand, redact: Option<&str>) {
+    // 命令里可能已展开 secret 明文,日志不能留原文.
+    let command = redact_secret(&cmd.shell.command, redact);
     let mut env_keys = Vec::new();
     when_env_keys(cmd.when.as_ref(), &mut env_keys);
     if env_keys.is_empty() {
-        info!(
-            "action {} 跳过命令(when 不满足): {}",
-            origin, cmd.shell.command
-        );
+        info!("action {} 跳过命令(when 不满足): {}", origin, command);
     } else {
         info!(
             "action {} 跳过命令(when 不满足: {}): {}",
             origin,
             env_keys.join(", "),
-            cmd.shell.command
+            command
         );
     }
 }
@@ -1399,10 +1431,11 @@ fn run_sequential(
     let mut out: Vec<CommandOutcome> = Vec::with_capacity(plan.commands.len());
     for (idx, cmd) in plan.commands.iter().enumerate() {
         if cmd.skipped {
-            log_skipped_command(&plan.origin, cmd);
+            log_skipped_command(&plan.origin, cmd, plan.redact_value.as_deref());
             continue;
         }
-        let (res, attempts) = run_command_with_retry(cmd, env, cwd, stdin);
+        let (res, attempts) =
+            run_command_with_retry(cmd, env, cwd, stdin, plan.redact_value.as_deref());
         let stop = plan.stop_on_error && !is_success(&res);
         out.push((idx, res, attempts));
         if stop {
@@ -1422,11 +1455,12 @@ fn run_parallel(
     cwd: Option<&Path>,
     stdin: Option<&str>,
 ) -> Vec<CommandOutcome> {
+    let redact = plan.redact_value.as_deref();
     let mut out: Vec<CommandOutcome> = thread::scope(|scope| {
         // skipped 的命令不进执行集;在过滤前把跳过事件记下来,与顺序路径同一格式.
         for cmd in plan.commands.iter() {
             if cmd.skipped {
-                log_skipped_command(&plan.origin, cmd);
+                log_skipped_command(&plan.origin, cmd, redact);
             }
         }
         let handles: Vec<CommandHandle<'_>> = plan
@@ -1437,7 +1471,7 @@ fn run_parallel(
             .map(|(idx, cmd)| {
                 (
                     idx,
-                    scope.spawn(move || run_command_with_retry(cmd, env, cwd, stdin)),
+                    scope.spawn(move || run_command_with_retry(cmd, env, cwd, stdin, redact)),
                 )
             })
             .collect();
@@ -1463,6 +1497,7 @@ fn run_command_with_retry(
     env: &BTreeMap<String, String>,
     cwd: Option<&Path>,
     stdin: Option<&str>,
+    redact: Option<&str>,
 ) -> (Result<CommandOutput>, u32) {
     let max_attempts = cmd.retry.attempts.max(1);
     let mut attempt: u32 = 0;
@@ -1479,7 +1514,7 @@ fn run_command_with_retry(
             if attempt > 1 {
                 info!(
                     "action 命令 {} 第 {attempt} 次尝试{}",
-                    cmd.shell.command,
+                    redact_secret(&cmd.shell.command, redact),
                     if is_success(&out) {
                         "成功"
                     } else {

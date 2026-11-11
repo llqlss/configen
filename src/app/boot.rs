@@ -180,6 +180,8 @@ impl ConfigApp {
                 actions_disabled,
             );
             session.manifest_title = manifest.title.clone();
+            // manifest 路径只有启动层知道:补一次守卫,挡住 output == manifest.
+            session.reject_protected_output(Some(&loaded_path), crate::i18n::Lang::default());
             sessions.insert(id.clone(), session);
             open_tabs.insert(id.clone());
             active = Some(id);
@@ -300,6 +302,9 @@ impl ConfigApp {
                 background: None,
             });
         }
+        // legacy 路径的 output 可能来自 schema.output.path 或 `--output`;
+        // 指到 schema 自身时构造器管不到(它不知道 lang),在这里补一次.
+        session.reject_protected_output(None, crate::i18n::Lang::default());
         // 与 `from_manifest_entry` 同款:loader 把 raw 丢掉了,这里按 source 重读一次.
         session.refresh_lint_from_source(crate::i18n::Lang::default());
         // legacy 启动同样要跑 `trigger = "load"`:这条路不经过

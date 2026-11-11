@@ -48,6 +48,7 @@ fn app_without_window_section(remember: bool) -> ConfigApp {
 fn geo(w: f32, h: f32, x: f32, y: f32) -> configen::app::window_geometry::WindowGeometry {
     configen::app::window_geometry::WindowGeometry {
         inner_size: (w, h),
+        outer_size: None,
         position: (x, y),
     }
 }

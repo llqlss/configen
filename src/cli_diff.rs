@@ -77,6 +77,12 @@ pub(crate) fn load_flat(
 fn flatten(prefix: &str, value: &Value, out: &mut BTreeMap<String, Value>) {
     match value {
         Value::Object(map) => {
+            // 空对象是原子值(key_value 字段允许 {}),展开循环不会产出任何条目;
+            // 不在这里收住,merge 会把「字段存在但为空」静默变成「字段不存在」.
+            if map.is_empty() && !prefix.is_empty() {
+                out.insert(prefix.to_string(), value.clone());
+                return;
+            }
             for (k, v) in map {
                 let key = if prefix.is_empty() {
                     k.clone()
@@ -98,6 +104,15 @@ fn flatten(prefix: &str, value: &Value, out: &mut BTreeMap<String, Value>) {
 }
 
 fn values_equal(a: &Value, b: &Value) -> bool {
+    // 先按整数精确比较:>2^53 的值转 f64 会丢位,两个不同整数会被判等.
+    // 正整数在 JSON 里是 u64、TOML 里是 i64,`as_i64` 对能装下的 u64 也成功,
+    // 所以跨格式同值仍判等;装不下的 u64 再走 u64 分支.
+    if let (Some(x), Some(y)) = (a.as_i64(), b.as_i64()) {
+        return x == y;
+    }
+    if let (Some(x), Some(y)) = (a.as_u64(), b.as_u64()) {
+        return x == y;
+    }
     if let (Some(x), Some(y)) = (a.as_f64(), b.as_f64()) {
         return x == y;
     }

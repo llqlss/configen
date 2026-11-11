@@ -288,6 +288,13 @@ fn json_to_toml_item(
         JV::Number(n) => {
             if let Some(i) = n.as_i64() {
                 Item::Value(TomlValue::from(i))
+            } else if n.is_u64() {
+                // TOML 整数只有 i64;写成 f64 会变成 1.8446744073709552e19,
+                // 既丢精度又换了类型.
+                return Err(OutputWriteError::UnsupportedType {
+                    key: path_so_far.to_string(),
+                    reason: TomlUnsupported::UnrepresentableNumber,
+                });
             } else if let Some(f) = n.as_f64() {
                 Item::Value(TomlValue::from(f))
             } else {
@@ -389,6 +396,11 @@ fn json_to_scalar_toml_value(
         JV::Number(n) => {
             if let Some(i) = n.as_i64() {
                 TomlValue::from(i)
+            } else if n.is_u64() {
+                return Err(OutputWriteError::UnsupportedType {
+                    key: path.to_string(),
+                    reason: TomlUnsupported::UnrepresentableNumber,
+                });
             } else if let Some(f) = n.as_f64() {
                 TomlValue::from(f)
             } else {
@@ -416,6 +428,10 @@ fn find_toml_unsupported(
     use serde_json::Value as JV;
     match value {
         JV::Null => Some((path.to_string(), TomlUnsupported::Null)),
+        // TOML 整数只有 i64;超范围的 u64 直接拒绝,不能落成浮点.
+        JV::Number(n) if n.as_i64().is_none() && n.is_u64() => {
+            Some((path.to_string(), TomlUnsupported::UnrepresentableNumber))
+        }
         JV::Array(items) => {
             if let Some(first) = items.first() {
                 let expected = type_tag(first);
@@ -458,5 +474,20 @@ fn type_tag(v: &serde_json::Value) -> &'static str {
         JV::String(_) => "string",
         JV::Array(_) => "array",
         JV::Object(_) => "table",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// TOML 整数只有 i64:超出范围的 u64 不能被悄悄写成浮点科学计数法.
+    #[test]
+    fn u64_beyond_i64_is_rejected_not_rendered_as_float() {
+        let v = serde_json::json!(u64::MAX);
+        assert_eq!(
+            find_toml_unsupported(&v, "big"),
+            Some(("big".to_string(), TomlUnsupported::UnrepresentableNumber))
+        );
     }
 }

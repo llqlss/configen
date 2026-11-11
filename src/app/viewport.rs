@@ -167,8 +167,10 @@ impl ConfigApp {
             return;
         }
         let size = inner.size();
+        let outer_size = outer.size();
         self.last_window_geometry = Some(super::window_geometry::WindowGeometry {
             inner_size: (size.x, size.y),
+            outer_size: Some((outer_size.x, outer_size.y)),
             position: (outer.min.x, outer.min.y),
         });
     }

@@ -177,6 +177,8 @@
 # ── Toasts ──
 "toast.save_failed" = "Save failed: {err}"
 "toast.output_startup_read_failed" = "{err}. Auto-save is paused to avoid overwriting the file with defaults; fix it or save manually."
+"session.output_points_at_manifest" = "The output path is the manifest itself; writes are disabled so the manifest is not overwritten with configuration."
+"session.output_points_at_schema" = "The output path is the schema itself; writes are disabled so the schema is not overwritten with configuration."
 
 # ── Form area (center panel) ──
 "form.empty_manifest.heading" = "The manifest is empty"

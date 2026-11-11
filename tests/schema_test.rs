@@ -4837,3 +4837,18 @@ fn integer_bounds_must_be_exactly_representable_integers() {
     assert_eq!(s.configs.len(), 1);
     assert_eq!(s.configs[0].default, serde_json::json!(5));
 }
+
+/// 显式写 `spacing_scale = "md"` 与「未设置」必须区分开:
+/// Md 是默认档,但显式写了就该套 8 px token.
+#[test]
+fn explicit_md_spacing_scale_applies_padding() {
+    let s = parse_schema(
+        r#"{"spacing_scale":"md","configs":[{"key":"a","label":"A","type":"boolean","default":true}]}"#,
+    );
+    let views = compute_item_views(&s);
+    assert_eq!(
+        views["a"].style.padding,
+        [8, 8, 8, 8],
+        "显式 spacing_scale=md 必须应用 8px padding"
+    );
+}

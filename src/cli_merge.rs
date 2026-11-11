@@ -48,15 +48,21 @@ pub fn run_merge(
         }
     };
 
-    let declared: BTreeSet<String> = schema
-        .all_items()
-        .iter()
-        .map(|item| item.key.clone())
-        .collect();
+    let items = schema.all_items();
     let keys: BTreeSet<&String> = left_map.keys().chain(right_map.keys()).collect();
     let mut merged: BTreeMap<String, Value> = BTreeMap::new();
     for key in keys {
-        if !declared.contains(key) {
+        // key_value 是原子对象,拍平后会变成 `labels.a` 这样的子键 —— 归属到
+        // 声明它的 `labels`;其余字段只认精确 key.
+        let item = items.iter().find(|i| i.key == *key).copied().or_else(|| {
+            items.iter().copied().find(|i| {
+                i.r#type == crate::schema::ConfigType::KeyValue
+                    && key
+                        .strip_prefix(i.key.as_str())
+                        .is_some_and(|rest| rest.starts_with('.'))
+            })
+        });
+        if item.is_none() {
             continue;
         }
         let l = left_map.get(key);
@@ -80,10 +86,23 @@ pub fn run_merge(
     // 合并结果必须仍是 schema 能解析的配置;否则用户拿到的是一份"看起来合并成功、
     // 启动时字段被静默回退"的文件.类型不符直接拒绝,不写半成品.
     for (key, value) in &merged {
-        let item = schema.all_items().into_iter().find(|i| i.key == *key);
-        if let Some(item) = item
-            && !crate::schema::value_matches_item_type(value, item)
-        {
+        let Some(item) = items.iter().find(|i| i.key == *key).copied().or_else(|| {
+            items.iter().copied().find(|i| {
+                i.r#type == crate::schema::ConfigType::KeyValue
+                    && key
+                        .strip_prefix(i.key.as_str())
+                        .is_some_and(|rest| rest.starts_with('.'))
+            })
+        }) else {
+            continue;
+        };
+        // key_value 的子键是拍平后的字符串叶子,不是完整 object —— 单独校验.
+        let matches = if item.r#type == crate::schema::ConfigType::KeyValue && key != &item.key {
+            value.is_string()
+        } else {
+            crate::schema::value_matches_item_type(value, item)
+        };
+        if !matches {
             eprintln!("merge: {key} 的值与 schema 类型不符: {value}");
             return 2;
         }

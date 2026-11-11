@@ -1214,3 +1214,42 @@ fn log_guard_rejects_future_manifest_candidate() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("自动发现的 manifest"), "{stderr}");
 }
+
+/// `--no-actions` / `CONFIGEN_NO_ACTIONS` 是最高优先级,必须压过 `set --run-actions`.
+#[test]
+fn no_actions_beats_set_run_actions() {
+    let dir = tempdir().unwrap();
+    let schema = dir.path().join("schema.json");
+    let marker = dir.path().join("ran.txt");
+    std::fs::write(
+        &schema,
+        format!(
+            r#"{{"output":{{"path":"out.json","format":"json"}},"configs":[
+                {{"key":"mode","label":"M","type":"string","default":"a"}}
+            ],"actions":{{"save":{{"trigger":"save","commands":[
+                {{"command":"sh","args":["-c","echo ran > {}"]}}
+            ]}}}}}}"#,
+            marker.display()
+        ),
+    )
+    .unwrap();
+
+    let flag = configen()
+        .arg("--no-actions")
+        .args(["set", schema.to_str().unwrap(), "mode=x", "--run-actions"])
+        .output()
+        .unwrap();
+    assert!(flag.status.success(), "{flag:?}");
+    assert!(!marker.exists(), "--no-actions 必须阻止 --run-actions 执行");
+
+    let env = configen()
+        .env("CONFIGEN_NO_ACTIONS", "1")
+        .args(["set", schema.to_str().unwrap(), "mode=y", "--run-actions"])
+        .output()
+        .unwrap();
+    assert!(env.status.success(), "{env:?}");
+    assert!(
+        !marker.exists(),
+        "CONFIGEN_NO_ACTIONS 必须阻止 --run-actions 执行"
+    );
+}

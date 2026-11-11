@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::i18n::{Lang, t, t_fmt};
@@ -292,6 +292,9 @@ impl SchemaSession {
                 background: None,
             });
         }
+        // manifest 路径这里拿不到(本方法只认 base_dir),schema 自指先挡住;
+        // manifest 冲突由启动层设置 `manifest_title` 后补一次.
+        session.reject_protected_output(None, lang);
         // 加载期的那份 raw 在 `load_schema_for` 里就丢掉了(它返回的是解析好的
         // `ConfigSchema`),所以这里按 source 重读一次 —— 页缓存命中,代价在 lint 本身.
         session.refresh_lint_from_source(lang);
@@ -386,6 +389,49 @@ impl SchemaSession {
                 .map(effective_auto_save_interval_ms)
                 .unwrap_or(crate::schema::DEFAULT_AUTO_SAVE_INTERVAL_MS),
         )
+    }
+
+    /// output 指向 schema 或 manifest 自身时禁用写盘.
+    ///
+    /// 这类路径保存一次就把定义文件覆盖成一份配置:启动时它会被当 output 读
+    /// (未知键被忽略),用户随便改一个字段触发自动保存就回不来了. CLI 在
+    /// `cli_set::resolve_output` 早已拒绝,GUI 之前没有同样的检查.
+    ///
+    /// 命中后:`output_path` 清空、`dirty` 清掉、`startup_read_error` 置位
+    /// (`flush_if_dirty` 见到它就暂停自动保存),并挂一条错误 toast.
+    /// 返回是否命中.
+    pub fn reject_protected_output(&mut self, manifest: Option<&Path>, lang: Lang) -> bool {
+        let Some(out) = self.output_path.as_deref() else {
+            return false;
+        };
+        let out = crate::watcher::canonicalize_path(out);
+        let hits_manifest = manifest.is_some_and(|m| crate::watcher::canonicalize_path(m) == out);
+        let hits_schema = matches!(
+            &self.source,
+            SchemaSource::File(p) if crate::watcher::canonicalize_path(p) == out
+        );
+        if !hits_manifest && !hits_schema {
+            return false;
+        }
+        let reason = t(
+            lang,
+            if hits_manifest {
+                "session.output_points_at_manifest"
+            } else {
+                "session.output_points_at_schema"
+            },
+        );
+        self.output_path = None;
+        self.dirty = false;
+        self.startup_read_error = Some(reason.to_string());
+        self.pending_toast = Some(Toast {
+            text: t_fmt(lang, "toast.output_startup_read_failed", &[("err", reason)]),
+            kind: ToastKind::Error,
+            shown_at: Instant::now(),
+            persistent: false,
+            background: None,
+        });
+        true
     }
 
     pub fn flush_if_dirty(&mut self) {
@@ -811,6 +857,9 @@ impl SchemaSession {
         if self.output_path.is_some() {
             self.write_dropped_no_output = false;
         }
+        // schema 重载可能把 output.path 改回 schema 自身 —— 重新核一次.
+        // manifest 路径 session 不知道,那条只在启动 / 懒创建时检查.
+        self.reject_protected_output(None, Lang::default());
     }
 
     /// 从磁盘重载 schema 文件.仅 caller 确认 mtime 已变才调用.

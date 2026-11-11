@@ -174,14 +174,41 @@ fn read_values(schema: &ConfigSchema, base_dir: Option<&Path>) -> Result<Value, 
     Ok(Value::Object(out))
 }
 
+/// 精确 key 或 key_value 子键(`labels.a`)的归属 item.
+/// 第二个返回值表示是否为子键.
+fn find_owning_item<'a>(
+    items: &[&'a crate::schema::ConfigItem],
+    key: &str,
+) -> Option<(&'a crate::schema::ConfigItem, bool)> {
+    if let Some(item) = items.iter().find(|i| i.key == key) {
+        return Some((*item, false));
+    }
+    items
+        .iter()
+        .find(|i| {
+            i.r#type == crate::schema::ConfigType::KeyValue
+                && key
+                    .strip_prefix(&i.key)
+                    .is_some_and(|rest| rest.starts_with('.'))
+        })
+        .map(|i| (*i, true))
+}
+
 fn validate_values(schema: &ConfigSchema, values: &serde_json::Map<String, Value>) -> Vec<Value> {
     let items = schema.all_items();
     let mut problems = Vec::new();
     for (key, value) in values {
-        let Some(item) = items.iter().find(|i| i.key == *key) else {
+        let Some((item, is_subkey)) = find_owning_item(&items, key) else {
             problems.push(json!({ "key": key, "kind": "unknown_key" }));
             continue;
         };
+        // key_value 的子键只接受字符串;min/max/pattern 等字段级约束不适用.
+        if is_subkey {
+            if !value.is_string() {
+                problems.push(json!({ "key": key, "kind": "wrong_type" }));
+            }
+            continue;
+        }
         if !crate::schema::validate::value_matches_item_type(value, item) {
             problems.push(json!({ "key": key, "kind": "wrong_type" }));
             continue;

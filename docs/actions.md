@@ -425,3 +425,6 @@ schema 并在启动时弹 Parse 告警.
 
 `enabled: false` / 空 commands / 所有 command 为空时,post_save 不执行.`timeout_ms` 为 `0` /
 缺失或超过上限时使用 `30000`.
+
+新写法也可以直接叫 `post_save`.两者同名时**显式写的新写法优先**,旧 `[post_save]` 块被忽略
+(启动日志里会记一条),避免旧块的默认值悄悄盖掉新写法的命令 / 反馈 / blocking 配置.
