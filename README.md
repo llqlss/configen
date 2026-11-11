@@ -82,7 +82,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 - 配置项 key 支持点号路径(如 `server.host` / `network.tls.enabled`),自动产出嵌套 JSON output;启动时校验整组路径结构,冲突时回退默认 schema 并弹告警.
 - opt-in 监听 output 文件被外部修改(`output.reload_policy: "on_change"`):无本地编辑时自动同步,有本地编辑时排队待用户确认.
 - 保存成功后可在后台顺序执行多条命令.
-- **统一 Action 表**(`[actions.<name>]`):按钮点击 / 保存后 / 加载后三种触发时机共用一张表,支持执行条件(`when`)/ 失败重试 / 注入环境变量 / 指定工作目录 / 写 stdin / 批内并行 / 单条覆盖超时,11 个占位符.旧的 `[[configs.actions]]` 与 `[post_save]` 是它的别名,完全兼容.隐式发现的 schema/manifest 默认不执行 `load`/`save` action;显式 `--schema` / `-m` 或 `--trust-actions` 才信任,`--no-actions` 可全局禁用.
+- **统一 Action 表**(`[actions.<name>]`):按钮点击 / 保存后 / 加载后三种触发时机共用一张表,支持执行条件(`when`)/ 失败重试 / 注入环境变量 / 指定工作目录 / 写 stdin / 批内并行 / 单条覆盖超时,11 个占位符.旧的 `[[configs.actions]]` 与 `[post_save]` 是它的别名,完全兼容.隐式发现的 schema/manifest 默认不执行 `load`/`save` action;显式 `--schema` / `-m`、`--trust-actions`(或 `CONFIGEN_TRUST_ACTIONS=1`)才信任,`--no-actions` 可全局禁用.
 - post_save 失败时保留常驻 toast/错误列表和完整日志文件(日志名带可读日期时间与 `_fail` 后缀;想要成功也留记录,开 `manifest.log.post_save.log_on_success`).
 - 系统字体(CJK / 彩色 emoji)由 egui 在渲染时按需兜底,不阻塞窗口创建.
 
@@ -404,6 +404,7 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
 |---|---|
 | `CONFIGEN_SCHEMA` | 指定 schema 文件路径(manifest 不存在时生效) |
 | `CONFIGEN_MANIFEST` | 指定 manifest 文件路径(最高优先级) |
+| `CONFIGEN_TRUST_ACTIONS=1` | 信任隐式发现的 load/save action(与 `--trust-actions` 等价) |
 | `CONFIGEN_QUIET=1` | 隐藏启动诊断日志 |
 
 
@@ -827,7 +828,7 @@ make app-arm64 CONFIGEN_MANIFEST=/Users/example/configen/manifest.json
 make app-arm64 CONFIGEN_MANIFEST=          # 不烘任何路径
 ```
 
-机制:macOS 启动 `.app` 时 `launchd` 读 `Info.plist` 的 `LSEnvironment` 字典注入到子进程 env,`default_manifest_paths()` 把它作为 manifest 查找最高优先级.该路径不存在时继续走 home/cwd 回退,等价未设置 env.
+机制:macOS 启动 `.app` 时 `launchd` 读 `Info.plist` 的 `LSEnvironment` 字典注入到子进程 env,`default_manifest_paths()` 把它作为 manifest 查找最高优先级.烘路径时会同时写入 `CONFIGEN_TRUST_ACTIONS=1`,让这份 manifest 的 `load`/`save` action 正常执行.注意:该路径不存在时仍会继续走 home/cwd 回退,而信任开关对回退到的 manifest 同样生效——打包时应确保这个路径在安装后存在.
 
 #### 改了 `CONFIGEN_MANIFEST` 没生效?用 `make repack-{arch}`
 

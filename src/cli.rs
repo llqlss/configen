@@ -172,7 +172,7 @@ pub enum CliCommand {
     about = "JSON schema 驱动的配置编辑器.",
     disable_version_flag = true,
     override_usage = "configen [OPTIONS] [COMMAND]\n       configen [OPTIONS]          无 COMMAND 时打开编辑器(等同 edit)",
-    after_help = "环境变量:\n  CONFIGEN_SCHEMA / CONFIGEN_MANIFEST  指定 schema / manifest 路径(查找顺序第 1 级)\n  CONFIGEN_QUIET=1                     抑制启动期日志(等价 -q)\n\nschema / manifest 按 4 级查找:\n  $CONFIGEN_* → 当前目录 → 可执行文件同目录 → ~/configen/\n\n显式 schema 参数 / --output 强制 legacy 单 schema 模式(忽略 manifest).\n\n退出码:\n  validate: 0 全部通过 / 1 有错误(或 --strict 下有警告) / 2 有文件读不到\n  form:     0 成功 / 1 取消 / 2 启动或参数错误 / 3 已输出但 save action 失败\n  keys:     0 成功 / 2 读不到或 schema 非法\n  dump:     0 成功 / 1 渲染失败 / 2 读不到或 schema 非法\n  check:    0 没有不会生效的键 / 1 有 / 2 读不到 schema 或配置文件
+    after_help = "环境变量:\n  CONFIGEN_SCHEMA / CONFIGEN_MANIFEST  指定 schema / manifest 路径(查找顺序第 1 级)\n  CONFIGEN_TRUST_ACTIONS=1             显式信任隐式发现的 load/save action\n  CONFIGEN_QUIET=1                     抑制启动期日志(等价 -q)\n\nschema / manifest 按 4 级查找:\n  $CONFIGEN_* → 当前目录 → 可执行文件同目录 → ~/configen/\n\n显式 schema 参数 / --output 强制 legacy 单 schema 模式(忽略 manifest).\n\n退出码:\n  validate: 0 全部通过 / 1 有错误(或 --strict 下有警告) / 2 有文件读不到\n  form:     0 成功 / 1 取消 / 2 启动或参数错误 / 3 已输出但 save action 失败\n  keys:     0 成功 / 2 读不到或 schema 非法\n  dump:     0 成功 / 1 渲染失败 / 2 读不到或 schema 非法\n  check:    0 没有不会生效的键 / 1 有 / 2 读不到 schema 或配置文件
   diff:     0 无差异 / 1 有差异(仅 --exit-code) / 2 读不到或解析失败
   merge:    0 成功 / 2 读不到、参数错误或写出失败
   history:  0 成功 / 2 读不到、没有 output 或恢复失败
@@ -486,6 +486,16 @@ struct CheckArgs {
     /// 额外报 min/max 超界与 pattern 不匹配(默认只报不会生效的键/值)
     #[arg(long)]
     strict: bool,
+}
+
+/// 读取布尔型环境变量:`1` / `true` / `TRUE` / `yes` / `YES` 为真,其余为假.
+///
+/// `CONFIGEN_NO_ACTIONS` 与 `CONFIGEN_TRUST_ACTIONS` 共用这一套真值,
+/// 避免 GUI 和 `doctor` 对同一个变量给出不同解释.
+pub(crate) fn env_truthy(name: &str) -> bool {
+    std::env::var(name)
+        .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"))
+        .unwrap_or(false)
 }
 
 /// clap 命令树.`parse_args` 与 `main` 共用这一份定义.

@@ -878,6 +878,45 @@ fn doctor_reports_relative_output_next_to_schema() {
     assert!(stdout.contains("已存在"), "{stdout}");
 }
 
+/// `CONFIGEN_TRUST_ACTIONS=1` 必须让隐式发现的 schema 获得 action 信任.
+#[test]
+fn doctor_trust_env_authorizes_implicit_schema() {
+    let dir = tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("schema.json"),
+        r#"{"output":{"path":"out.json","format":"json"},"configs":[
+            {"key":"name","label":"Name","type":"string","default":"x"}
+        ]}"#,
+    )
+    .unwrap();
+
+    let denied = configen()
+        .current_dir(dir.path())
+        .env_remove("CONFIGEN_SCHEMA")
+        .env_remove("CONFIGEN_MANIFEST")
+        .env_remove("CONFIGEN_NO_ACTIONS")
+        .env_remove("CONFIGEN_TRUST_ACTIONS")
+        .args(["doctor"])
+        .output()
+        .unwrap();
+    assert!(denied.status.success(), "{denied:?}");
+    let text = String::from_utf8_lossy(&denied.stdout);
+    assert!(text.contains("actions trust: denied"), "{text}");
+
+    let trusted = configen()
+        .current_dir(dir.path())
+        .env_remove("CONFIGEN_SCHEMA")
+        .env_remove("CONFIGEN_MANIFEST")
+        .env_remove("CONFIGEN_NO_ACTIONS")
+        .env("CONFIGEN_TRUST_ACTIONS", "1")
+        .args(["doctor"])
+        .output()
+        .unwrap();
+    assert!(trusted.status.success(), "{trusted:?}");
+    let text = String::from_utf8_lossy(&trusted.stdout);
+    assert!(text.contains("actions trust: trusted"), "{text}");
+}
+
 /// `history --restore` 也必须恢复 schema 目录下的相对 output.
 #[test]
 fn history_restores_relative_output_next_to_schema() {

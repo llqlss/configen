@@ -10,7 +10,8 @@
 # `make app-arm64` / `make app-x86_64` / `make app-universal` 默认既产 .app 也产 .dmg.
 # `CONFIGEN_MANIFEST=path` 可选:非空时把该路径烘进 .app/Contents/Info.plist
 # 的 LSEnvironment,launchd 在双击 / open 时把它注入子进程,作 manifest
-# 查找最高优先级.空 = 现状(走 ~/configen/manifest.json).
+# 查找最高优先级;同时写入 CONFIGEN_TRUST_ACTIONS=1 信任该 manifest 的 load/save action.
+# 空 = 现状(走 ~/configen/manifest.json).
 #
 # 开发辅助:make install-tools(lld + sccache).
 # 清理粒度:clean-{arch} 删 target/{arch}/,clean-all 清空整个 target/.
@@ -33,7 +34,8 @@ ICON_ICNS          ?= icon/icon.icns
 # --window-size 含标题栏(28pt),所以写 660 428 才能给背景留满 400pt 内容高度.
 DMG_BG             ?= icon/dmg-background.png
 # 烘进 .app/Contents/Info.plist 的 LSEnvironment:非空时让 launchd 把该路径注入到
-# 双击/启动进程,作为 manifest 查找的最高优先级. 空 = 现状(走 ~/configen/manifest.json).
+# 双击/启动进程,作为 manifest 查找的最高优先级,并附带 CONFIGEN_TRUST_ACTIONS=1.
+# 空 = 现状(走 ~/configen/manifest.json).
 CONFIGEN_MANIFEST  ?= ~/Library/SampleApp/Customize/forConfigen/manifest.toml
 
 # ---- 性能旋钮(命令行覆盖:make app CARGO_PROFILE=release) --------------------
@@ -94,6 +96,7 @@ help: ## 列出所有目标
 	@echo ""
 	@echo "配置 hook:"
 	@echo "  CONFIGEN_MANIFEST=/path/to/manifest.json  烘进 .app 启动 env(默认见 Makefile CONFIGEN_MANIFEST)."
+	@echo "    烘入时同时写入 CONFIGEN_TRUST_ACTIONS=1,信任该 manifest 的 load/save action."
 	@echo "    例: make app-arm64 CONFIGEN_MANIFEST=/Users/example/configen/manifest.json"
 	@echo "    留空等价于不烘(走 ~/configen/manifest.json)."
 	@echo ""

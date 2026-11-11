@@ -11,7 +11,8 @@
 #   BUNDLE_BUILD      CFBundleVersion(发布构建号)
 #   OSX_MIN_VERSION   LSMinimumSystemVersion
 #   COPYRIGHT         NSHumanReadableCopyright
-#   CONFIGEN_MANIFEST 非空时写入 LSEnvironment 让 launchd 注入到双击/启动进程
+#   CONFIGEN_MANIFEST 非空时写入 LSEnvironment 让 launchd 注入到双击/启动进程;
+#                     同时写 CONFIGEN_TRUST_ACTIONS=1,把打包者指定的 manifest 视为可信来源
 #
 # plistlib 负责 XML 编码和转义,避免手工拼接 plist 产生无效包元数据.
 import os
@@ -47,9 +48,14 @@ def build_plist() -> dict:
 
     # 烘 manifest 路径进 .app:CONFIGEN_MANIFEST 非空(且不只是空白)时写 LSEnvironment,
     # 让 launchd 在 Finder 双击 / open .app 时把 env 注入子进程. 空字符串 / 未设 = 不写,等价于现状.
+    # 同时写 CONFIGEN_TRUST_ACTIONS=1:打包者显式指定的 manifest 应被视为可信来源,
+    # 否则隐式发现会拒绝 load/save action.
     configen_manifest = get("CONFIGEN_MANIFEST").strip()
     if configen_manifest:
-        plist["LSEnvironment"] = {"CONFIGEN_MANIFEST": configen_manifest}
+        plist["LSEnvironment"] = {
+            "CONFIGEN_MANIFEST": configen_manifest,
+            "CONFIGEN_TRUST_ACTIONS": "1",
+        }
 
     return plist
 
@@ -65,8 +71,12 @@ def selftest() -> int:
         # (env 覆盖字典, 期望行为描述, 断言函数)
         (
             {"CONFIGEN_MANIFEST": "/tmp/x/manifest.json", "BUNDLE_NAME": "T"},
-            "CONFIGEN_MANIFEST 非空 -> LSEnvironment 注入且值一致",
-            lambda p: p.get("LSEnvironment", {}).get("CONFIGEN_MANIFEST") == "/tmp/x/manifest.json",
+            "CONFIGEN_MANIFEST 非空 -> LSEnvironment 同时注入 manifest 与 trust",
+            lambda p: p.get("LSEnvironment")
+            == {
+                "CONFIGEN_MANIFEST": "/tmp/x/manifest.json",
+                "CONFIGEN_TRUST_ACTIONS": "1",
+            },
         ),
         (
             {"BUNDLE_NAME": "T"},  # 不传 CONFIGEN_MANIFEST
