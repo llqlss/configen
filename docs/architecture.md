@@ -104,9 +104,10 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | `src/app/window_geometry.rs` | 窗口几何的存档结构与"收进显示器范围"的纯函数(schema 没写 `window` 段时才用) |
 | `src/app/keyboard.rs` | 快捷键分发(含 `Cmd/Ctrl+W`:关当前 tab,没有别的 tab 时退出) |
 | `src/app/menu.rs` | 顶部菜单 |
-| `src/app/modals.rs` | 帮助窗口 + 各决策弹窗(告警 / 确认框,`egui::Modal`) |
+| `src/app/modals.rs` | 帮助窗口 + 各决策弹窗(告警 / 确认框,`egui::Modal`) + 「检查 schema」窗口 |
 | `src/app/status_bar.rs` | 保存状态和错误入口 |
-| `src/app/notifications.rs` | toast 生命周期与渲染队列 |
+| `src/app/notifications.rs` | toast 生命周期、错误历史窗口与渲染队列 |
+| `src/app/dialog.rs` | 内部弹窗的统一尺寸策略(宽度按内容与屏幕取小,高度给上下限,内容短时也保住最小体量) |
 | `src/app/sidebar.rs` | manifest 模式下 schema 列表侧边栏 |
 | `src/app/path_actions.rs` | 路径文字上的统一手势(hover 出全文 / 双击复制 / `⌘` 双击在文件管理器中定位) |
 | `src/app/tab_bar.rs` | 多 session tab 渲染 |

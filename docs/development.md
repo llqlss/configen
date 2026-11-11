@@ -531,24 +531,24 @@ egui 是 immediate mode UI,每帧都会重新执行渲染代码.注释应解释�
 
 所有可关闭的临时窗口应支持标题栏 `X` 和 `ESC`.persistent toast 不自动过期,避免用户错过错误.
 
-**弹窗高度要跟着内容走,别写 `default_height`.** `egui::Window` 默认是可缩放的(即使
-没写 `.resizable(true)`),而它的 `Resize` 对可缩放窗口取
+**内部弹窗的尺寸统一走 `app::dialog`.** 错误历史 / 帮助 / 检查 schema 三个窗口共用
+`dialog::layout`,不再各写各的 `default_width` / `max_height`:
 
-```
-size[高] = desired_size[高] = 默认高度.max(内容高度)
-```
+- 一律 `.resizable(false)`.`egui::Window` 默认是**可缩放**的(即使没写 `.resizable(true)`),
+  `Resize` 对可缩放窗口取 `desired_size = 默认高度.max(内容高度)` 且跨帧存进 `Memory`
+  —— 窗口只会变大、不会随内容或屏幕缩小,最后顶出屏幕.钉死尺寸后,窗口只由屏幕与内容决定.
+- **宽度**:调用方给期望宽度,`layout` 钳到「屏幕宽 - 两侧各 24 点 - frame」,再用
+  `ui.set_width` 把窗口和 `ScrollArea` 钉成同一个宽度.只设 `set_max_width` 不够:
+  窗口仍可能由持久化的 `desired_size` 说了算,而滚动区按内容宽收窄,滚动条就会缩到
+  内容右缘、离窗口右缘几十点.
+- **高度**:`ScrollArea` 只设 `max_height`,并让 `auto_shrink` 的高度项为 `true`.
+  最小体量用 `ui.set_min_height` 写在滚动区**内容**上 —— `ScrollArea::min_scrolled_height`
+  会被 `auto_shrink` 的纵向收窄盖掉(实测两行报告仍只有 166 点).
+- **横向** `auto_shrink` 必须为 `false`,滚动条才会落在窗口右缘.
 
-这个 `desired_size` 还会跨帧留存在 `Memory` 里.于是 `default_height(N)` 的实际效果是
-"**永远至少 N 点高**" —— 只有两行内容也是一块 N 点高的空板.`Window::new` 自带的
-`resize.default_size` 是 `[340, 420]`,所以连不写尺寸的窗口也有这个下限.
-
-要按内容收缩就**只设上限**(`.max_height(..)`),并且把里面 `ScrollArea` 的
-`auto_shrink` 高度那项写成 `true` —— 写成 `false` 会让滚动区撑满可用高度,把
-"不设默认高度"整个抵消掉,两处必须一起改(踩过两次:「检查 schema」和「错误历史」).
-
-写回归测试时注意:**走提前 `return` 的空内容不算数**.那两个窗口在"报告为空 / 没有错误"
-时都不经过 `ScrollArea`,而起作用的就是它 —— 拿空内容测,改不改都是绿的.用一条真实
-条目测,并断言窗口外框高度(内容的包围盒里没有那块空白,量它永远量不出来).
+写回归测试时注意两点:用一条真实条目测(空内容也要走同一个 `ScrollArea`,别在窗口
+顶层提前 `return`),并且断言**窗口外框**而不是内容的包围盒 —— 留白正好在内容之外,
+量内容永远量不出来.滚动条位置用 `test_support::vertical_scrollbar_rects` 量.
 
 ## 无头验弹窗:两个现成手法
 
