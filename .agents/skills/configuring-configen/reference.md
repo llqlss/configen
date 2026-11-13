@@ -50,9 +50,10 @@ configen set <schema> --no-actions             # 写入默认值；已有值保�
 configen check <schema>                        # 检查不生效的键/值
 ```
 
-`set` 会把 output 里 schema 未声明的键丢掉；**已存在的真实配置不要跑**，只跑 `check`。
-只在新路径、演示、或用户明确要求生成文件时写。隔离验收时 `set` 也要带隔离的 `HOME`，
-因为 `~` 是按进程 HOME 展开的。
+`set` 会把 output 里 schema 未声明的键丢掉，也会把隐藏字段的默认值一并写入（隐藏只是
+UI 不显示）；**已存在的真实配置不要跑**，只跑 `check`。只在新路径、演示、或用户明确要求
+生成文件时写。隔离验收时 `set` / `check` 都要带隔离的 `HOME`，因为 `~` 是按进程 HOME
+展开的。
 
 ## 3. 配置项字段
 

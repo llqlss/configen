@@ -16,7 +16,8 @@ description: Use when the user wants to create or change Configen configuration 
 3. **注册 manifest**：追加 `schemas[]` 条目，保留原有内容。
 4. **验证**：跑本 skill 的 `scripts/verify-schema.sh <schema> <manifest>`（等价于
    `validate --strict` → `validate <manifest>` → `doctor` → `dump --defaults`）；
-   有 `show_when` 时补 cases。需要 output 文件时按 §1 用 `configen set` 生成。
+   有 `show_when` 时补 cases。需要 output 文件时按 §1 用 `configen set --no-actions` 生成，
+   再跑 `check`；别人已有的 output 只 `check`，不要 `set`。
 5. **报告**：精确路径 + 启动命令 + 你做的假设。
 
 ## 先判断改哪里
@@ -44,7 +45,7 @@ elif [ -x ./target/debug/configen ]; then
 else
   C=configen
 fi
-"$C" version
+"$C" version || { echo "选定的 configen 不可用：$C" >&2; exit 2; }
 ```
 
 选哪个二进制（按优先级）：
@@ -55,8 +56,9 @@ fi
 3. 否则用 PATH 上的 `configen`。
 4. 都没有 → 在仓库根 `cargo build`；仍失败就报告用户，不要猜路径。
 
-两者版本不一致时，以仓库源码为准（先 build 再用 debug 二进制）。下面命令里的
-`configen` 都按这个规则替换；§1、§4 用 `$C` 变量统一代替。每次新开 shell 都先重设 `$C`
+自动选择（没设 `CONFIGEN`）时版本不一致，以仓库源码为准（先 build 再用 debug 二进制）；
+显式设了 `CONFIGEN` 就尊重它，不要静默替换。下面命令里的 `configen` 都按这个规则替换；
+§1、§4 用 `$C` 变量统一代替。每次新开 shell 都先重设 `$C`、隔离用的 `HOME` 和 cwd
 （工具调用之间 shell 状态不保留）。**验证和启动用同一个二进制**，不要验证用 debug、
 启动却写 PATH 上的旧版。
 
@@ -83,6 +85,19 @@ fi
 - 用了隔离 HOME，报告里的启动命令也必须用同样的子 shell，并明确说这是演示产物；
   不要把临时产物说成用户真实配置。
 
+每条命令都重新带这个前缀（不要依赖上一次 Bash 调用的 `export` / `cd`）：
+
+```bash
+( export HOME=/tmp/<name>/home
+  export CONFIGEN=/abs/path/configen
+  cd /tmp/<name>/work || exit 1
+  mkdir -p "$HOME/configen"
+  "$CONFIGEN" <command> ... )
+```
+
+`set`、`check`、`doctor`、`edit` 都会读/写 output，必须带这个前缀；`validate` / `dump` /
+`test` 不写 output，但用同一个前缀能避免 cwd 里的 manifest 抢先命中。
+
 否则会读到真实 `~/configen/` 里的 manifest，并可能把产物写进用户的真实配置目录。
 
 如果用户要改的是已有字段，先找到对应 schema 并 Read；只改用户点名的部分，保留其他键、
@@ -105,9 +120,11 @@ fi
 
 - 新路径 / 演示 / 用户明确要文件：先 `"$C" set <schema> --no-actions --dry-run` 预览，
   再 `"$C" set <schema> --no-actions` 生成默认值；随后跑 `check`。
-- 隔离验收时，`set` 也必须带上隔离的 `HOME`（先 `export HOME=...`，或
-  `HOME=/tmp/<name>/home "$C" set ...`）；`~` 是按进程的 HOME 展开的，忘了就会写进真实
+- 隔离验收时，`set` / `check` 都必须带隔离的 `HOME`（先 `export HOME=...`，或
+  `HOME=/tmp/<name>/home "$C" ...`）；`~` 是按进程的 HOME 展开的，忘了就会读写真实
   `~/configen/`。
+- `set` 会把隐藏字段的默认值也写进 output（隐藏只是 UI 不显示，不是不落盘）；不想写
+  隐藏字段就别用 `set`，等用户首次保存生成。
 - 已存在的真实配置：不要 `set`——它会把 schema 未声明的键丢掉；只跑 `check` 报告差异。
 - output 指向外部程序的真实配置：先问用户是否允许写入；默认不动。
 
@@ -235,6 +252,10 @@ fi
   `server.host` 才写 `server.host`。不要因为归到了 `server` 组就自动补前缀。
 - 只在一个地方声明：放进 `groups[].items`，**或**放顶层 `configs` 并加
   `"group": "<组 key>"`；两边都写会以组内为准，多余的那份被忽略。
+- **什么时候用组级 `show_when`**：只有“整组依赖组外开关”时才给组加。控制键在本组内时
+  不要加组级 `show_when`——组被隐藏时开关自己也被藏掉，用户永远打不开。例如 TLS 组里的
+  `cert_path` 依赖同组 `enable_tls`，只给 `cert_path` 加字段级 `show_when`，不要给 TLS
+  组加。交付默认是 `groups[].items` + 字段级条件；组级条件只负责整组显隐。
 - **组级 `show_when` / `hidden` 与 `configen test`**：截至 0.48.0，test 只对顶层
   `configs` 里带 `"group"` 的条目应用组条件；直接写在 `groups[].items` 里的条目不会被
   组条件隐藏。把条目搬到顶层 `configs` + `"group"` 能让 test 通过，但 GUI 里它会被当成
@@ -290,7 +311,8 @@ fi
 - 隐藏期间 state 里的值仍保留，切换可见性不会重置。
 - 指向不存在的 key 不会报错，只会让字段永远不显示；`validate` 会告警，务必用
   `--strict` 跑一遍。
-- group 也支持同样的 `show_when`，条件不满足时整组消失。注意 §2.4 的 test 限制：直接
+- group 也支持同样的 `show_when`，条件不满足时整组消失；但控制键在本组内时不要加组级
+  条件（会把开关一起藏掉），只给联动字段加字段级条件。注意 §2.4 的 test 限制：直接
   写在 `groups[].items` 的条目不会被组条件隐藏；既要 GUI 分组又要 test 覆盖，就给组内
   每个条目加同样的字段级 `show_when`，别把条目搬到顶层（会跑出组卡片）。
 
@@ -360,6 +382,7 @@ path = "./example.schema.json"
 
 ```bash
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+# 不在 git 仓库时 ROOT 为空，把下一行换成你读到的 skill 绝对路径
 SKILL_DIR="${CLAUDE_SKILL_DIR:-$ROOT/.agents/skills/configuring-configen}"
 VERIFY="$SKILL_DIR/scripts/verify-schema.sh"
 if [ ! -x "$VERIFY" ]; then
@@ -459,7 +482,8 @@ expect_visible = ["timeout_ms"]
 启动 GUI，也不要 `make dev-inspect`。
 
 如果 `show_when` 挂在 group 上、条目又写在 `groups[].items` 里，test 会把组内条目当成
-可见（截至 0.48.0 的已知限制）。不要为了过 test 把交付 schema 改成顶层 `configs` +
+可见（截至 0.48.0 的已知限制）。组级条件只用于“整组依赖组外开关”；控制键在组内时不要
+给组加条件（会把开关一起藏掉）。不要为了过 test 把交付 schema 改成顶层 `configs` +
 `"group"`——那会让条目在 GUI 里跑出组卡片。按 §2.4：条目留在组内，给每个条目加同样的
 字段级 `show_when`（test 能验证），或只为测试建临时副本。
 
