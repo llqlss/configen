@@ -134,7 +134,7 @@ SKILL.md 的补充材料。字段以本仓库 `docs/` 为准；这里只收录�
 - `key` / `label` 必填；组 key 不是配置 key。
 - 组只是 UI 容器，不会给组内 key 加前缀：要顶层 `host` 就写 `host`，要嵌套才写 `server.host`。
 - 只在一个地方声明：`groups[].items` **或** 顶层 `configs` + `"group": "<组 key>"`。
-- **`configen test` 的组级可见性**：0.47.0 只对顶层 `configs` 里带 `"group"` 的条目应用
+- **`configen test` 的组级可见性**：截至 0.48.0，只对顶层 `configs` 里带 `"group"` 的条目应用
   group 的 `hidden` / `show_when`；直接写在 `groups[].items` 里的条目不会被组条件隐藏。
   要用 test 验证组级显隐，把条目放顶层 `configs` 并加 `group`；纯 UI 使用两种写法等价。
 - 顶层 `configs` 与 `groups` 按源文件相对顺序渲染；父开关必须排在依赖它的 group 之前。

@@ -1,6 +1,6 @@
 ---
 name: configuring-configen
-description: Use when the user wants to create or change Configen configuration files — add or modify settings fields, build a settings panel, generate or edit schema.json / manifest.json, or register a schema in a manifest. 用户说“给某个配置加字段 / 做个设置面板 / 生成 configen 配置 / 改 manifest / 把 schema 加到 manifest”时使用。
+description: Use when the user wants to create or change Configen configuration files — add or modify settings fields, build a settings panel, generate or edit schema.json / schema.toml / manifest.json / manifest.toml, or register a schema in a manifest. 用户说“给某个配置加字段 / 做个设置面板 / 生成 configen 配置 / 改 manifest / 把 schema 加到 manifest”时使用。
 ---
 
 # Configuring Configen
@@ -18,10 +18,25 @@ description: Use when the user wants to create or change Configen configuration 
    有 `show_when` 时加 `test`。
 5. **报告**：精确路径 + 启动命令 + 你做的假设。
 
+## 先判断改哪里
+
+| 用户的需求 | 落点 |
+|---|---|
+| 给新应用做设置面板 / 从零生成 | 新建 schema，再往 manifest 追加一条 |
+| 给已有面板加字段、改默认值、改分组 | 先通过 manifest 找到对应 schema，在原文件上改；不要新建第二个 schema |
+| 再加一个独立面板 | 新建 schema + manifest 追加条目；不要把新面板的字段塞进旧 schema |
+| 改工作区级标题 / 主题 / 字体 / 语言 / 日志 | manifest（`title` / `theme` / `font` / `ui` / `log`）；`ui.language` 和 `log` 只在 manifest 生效 |
+| 只改某个面板的标题 / 主题 / 窗口 | 该 schema 的 `title` / `theme` / `window` |
+| 改某个面板的输出路径 / 保存方式 | 该 schema 的 `output` |
+| 只做演示 / 验收 | 临时目录 + 隔离 HOME，见 §0 |
+| 从现有 JSON/TOML 反推 | `configen init`，仅当用户明确要求 |
+
+能自己查到的事（现有 manifest/schema、CLI 行为、字段类型）不要问；直接生成，最后在报告里列假设。只有三类问题先问：`output.path` 指向哪个外部程序的真实配置、是否覆盖已存在的文件、action 具体要执行什么命令。
+
 ## 0. 先确认现场
 
 ```bash
-command -v configen && configen version
+./target/debug/configen version 2>/dev/null || configen version
 ```
 
 选哪个二进制（按优先级）：
@@ -29,9 +44,10 @@ command -v configen && configen version
 1. 当前在 configen 仓库内，且 `./target/debug/configen` 存在 → 用它；不存在就先
    `cargo build`。
 2. 否则用 PATH 上的 `configen`。
+3. 两者都没有 → 在仓库根 `cargo build`；仍失败就报告用户，不要猜路径。
 
 两者版本不一致时，以仓库源码为准（先 build 再用 debug 二进制）。下面命令里的
-`configen` 都按这个规则替换。
+`configen` 都按这个规则替换；§4 用 `$C` 变量统一代替。
 
 按 4 级查找现有 manifest，**先读再写**：
 
@@ -56,7 +72,7 @@ command -v configen && configen version
 
 如果用户要改的是已有字段，先找到对应 schema 并 Read；只改用户点名的部分，保留其他键、
 注释和顺序。想快速看全量字段/类型/默认值时，跑 `configen keys <schema>`（比 `dump` 更
-直接，不读也不写 output）。
+直接，不读也不写 output）。已有 schema 是 TOML 就保持 TOML；新建默认 JSON，两者字段完全相同。
 
 ## 1. 默认产物
 
@@ -129,9 +145,23 @@ command -v configen && configen version
 | `combo` | `"Asia/Shanghai"` | `options` 只是建议，可自由输入 | 可自定义的下拉 |
 | `date` | `"2027-12-31"` | 严格 `YYYY-MM-DD`，必须是真实日期 | 到期日 |
 
-选型口诀：能枚举就用 `string_enum`（强制）或 `combo`（建议）；数值用
-`integer`/`number` 并配 `min`/`max`；密码用 `string` + `secret: true`；路径用
-`path`；一组同类字符串用 `string_list`；键值对用 `key_value`。
+按需求选型：
+
+| 需求 | 写法 |
+|---|---|
+| 开关 | `boolean`（`bool_widget: "switch"` 换开关样式） |
+| 固定选项单选 | `string_enum` + `options` |
+| 可自由输入的下拉 | `combo` + `options`（仅作建议） |
+| 多选 | `multi_enum` + `options` |
+| 端口 / 超时 / 数量 | `integer` + `min` / `max` / `step` |
+| 小数 / 比例 | `number` + `min` / `max` |
+| 普通文本 / 模板 | `string`（多行加 `multiline_rows`） |
+| 密码 / Token | `string` + `secret: true`（只掩码显示，落盘仍是明文） |
+| 文件 / 目录 / 另存为 | `path` + `path_kind` |
+| 一组字符串 / 路径 | `string_list`（路径列表加 `path_kind`） |
+| 环境变量 / 键值对 | `key_value` |
+| 颜色 | `color`（带透明度加 `alpha: true`） |
+| 日期 | `date`（`YYYY-MM-DD`） |
 
 ### 2.3 key 的点号路径
 
@@ -180,12 +210,29 @@ command -v configen && configen version
   `server.host` 才写 `server.host`。不要因为归到了 `server` 组就自动补前缀。
 - 只在一个地方声明：放进 `groups[].items`，**或**放顶层 `configs` 并加
   `"group": "<组 key>"`；两边都写会以组内为准，多余的那份被忽略。
-- **组级 `show_when` / `hidden` 与 `configen test`**：0.47.0 的 test 只对顶层 `configs`
-  里带 `"group"` 的条目应用组条件；直接写在 `groups[].items` 里的条目不会被组条件隐藏。
-  需要行为验证时，把条目放顶层 `configs` 并加 `"group": "<组 key>"`（`groups[]` 里保留
-  组定义，`items` 写空数组）。纯 GUI 使用两种写法效果一致。
+- **组级 `show_when` / `hidden` 与 `configen test`**：截至 0.48.0，test 只对顶层
+  `configs` 里带 `"group"` 的条目应用组条件；直接写在 `groups[].items` 里的条目不会被
+  组条件隐藏。需要行为验证时，把条目放顶层 `configs` 并加 `"group": "<组 key>"`
+  （`groups[]` 里保留组定义，`items` 写空数组）。纯 GUI 使用两种写法效果一致。
 - 顶层 `configs` 与 `groups` 按源文件中的相对顺序渲染。父开关要放在依赖它的 group
   之前（JSON 里把 `configs` 数组写在 `groups` 前面，或把开关放进同一个 group）。
+
+需要 `configen test` 验证组级显隐时，用这个可测试写法：
+
+```json
+{
+  "configs": [
+    {"key": "enable_advanced", "label": "启用高级选项", "type": "boolean", "default": false},
+    {"key": "timeout_ms", "label": "超时(毫秒)", "type": "integer", "default": 5000, "group": "advanced"}
+  ],
+  "groups": [
+    {"key": "advanced", "label": "高级", "show_when": {"key": "enable_advanced", "equals": true}, "items": []}
+  ]
+}
+```
+
+组定义保留，组内条目放顶层 `configs` 并加 `"group"`；纯 GUI 使用也可以把条目放回
+`groups[0].items`，但那样 test 不会应用组条件。
 
 ### 2.5 条件显示 show_when
 
@@ -221,8 +268,10 @@ command -v configen && configen version
 - `pattern` 只对 `string` 生效，是**子串匹配**；要整串匹配写 `^...$`。空串不校验，
   不匹配只标红、不阻断保存；正则本身写错会让该字段被丢弃。
 - `placeholder` 只对 `string` / `path` / `string_list` / `combo` / `key_value` 生效。
-- `secret` 只对 `string` 生效；`alpha` 只对 `color` 生效；`options` 只对
-  `string_enum` / `multi_enum`（`combo` 可选）；`option_values` 只对 `string_enum`。
+- `secret` 只对 `string` 生效；它只做界面掩码，output 里仍是明文——不要让用户把真实
+  密钥写进 `default`，报告里提醒一句。
+- `alpha` 只对 `color` 生效；`options` 只对 `string_enum` / `multi_enum`（`combo`
+  可选）；`option_values` 只对 `string_enum`。
 - `text_width` 是像素；`multiline_rows` 只对 `string` 的多行分支生效。
 - 颜色支持 `#RGB` / `#RRGGBB` / 无 `#` hex，以及 `red` / `green` / `blue` /
   `yellow` / `orange` / `purple` / `gray` / `black` / `white`。
@@ -257,7 +306,8 @@ path = "./example.schema.json"
 规则：
 
 - `version` 必须是 `1`；`schemas[]` 每项 `id` / `name` / `path`。
-- `id` 稳定且唯一；`path` 可以用相对 manifest 所在目录的路径，或 `~/...`。
+- `id` 稳定且唯一，用 `[a-z0-9-]` 的 slug，和 schema 文件名保持一致；`path` 可以用相对
+  manifest 所在目录的路径，或 `~/...`。
 - 已有 manifest：保留所有原条目、`[ui]` / `[font]` / `[log]` 等段，只追加/更新自己那一条。
 - 同一个 schema 已在 manifest 里：更新那条的 `name` / `path`，不要重复添加。
 - 不要为了单个 schema 添加 manifest 级 `title` / `theme` / `font` / `ui`——它们是整段
@@ -266,27 +316,47 @@ path = "./example.schema.json"
 
 ## 4. 验证（必须跑）
 
-用实际会加载的那份 manifest。设 `M=~/configen/manifest.toml`（或你的实际路径）：
+先设变量（按实际路径改）：
 
 ```bash
-# 1) 新 schema 必须零 error 零 warning
-configen validate --strict ~/configen/example.schema.json
+C="$(git rev-parse --show-toplevel 2>/dev/null)/target/debug/configen"
+[ -x "$C" ] || C=configen      # 不在仓库或没 build 时用 PATH 上的
+S=~/configen/example.schema.json
+M=~/configen/manifest.toml
+```
 
-# 2) manifest 能否加载、path 是否指得到文件
-configen validate "$M"
+必跑：
 
-# 3) 让 doctor 读你刚改的那份 manifest（否则它会走默认查找）
-CONFIGEN_MANIFEST="$M" configen doctor ~/configen/example.schema.json
+```bash
+"$C" validate --strict "$S"               # 1) schema 零 error 零 warning
+"$C" validate "$M"                        # 2) manifest 能加载、path 指得到文件
+CONFIGEN_MANIFEST="$M" "$C" doctor "$S"   # 3) 逐行判读，见下
+"$C" dump "$S" --defaults                 # 4) 核对默认值与嵌套结构
+```
 
-# 4) 只看默认值，确认嵌套结构和类型与需求一致
-configen dump ~/configen/example.schema.json --defaults
+按条件追加：
 
-# 5) 只要 schema 里有 show_when，就在 schema 同目录写最小 cases 并跑行为验证
-#    至少两个 case：条件为假 expect_hidden、条件为真 expect_visible
-configen test ~/configen/example.schema.json --cases ~/configen/example.cases.toml
+```bash
+# 5) schema 里有 show_when：在 schema 同目录写最小 cases，至少一假一真
+"$C" test "$S" --cases ~/configen/example.cases.toml
 
-# 6) output 已存在时，检查旧文件里有没有新 schema 接不住的键/值
-configen check ~/configen/example.schema.json
+# 6) output 已存在：检查旧文件里有没有新 schema 接不住的键/值
+"$C" check "$S"
+```
+
+最小 cases（条件为假 / 为真各一条；点号 key 在 `set` 里要加引号）：
+
+```toml
+version = 1
+
+[[case]]
+name = "默认隐藏"
+expect_hidden = ["timeout_ms"]
+
+[[case]]
+name = "开启后可见"
+set = { enable_advanced = true }
+expect_visible = ["timeout_ms"]
 ```
 
 判读：
@@ -316,7 +386,7 @@ configen check ~/configen/example.schema.json
 启动 GUI，也不要 `make dev-inspect`。
 
 如果 `show_when` 挂在 group 上、条目又写在 `groups[].items` 里，test 会把组内条目当成
-可见（0.47.0 的已知限制）；先按 §2.4 把条目改成顶层 `configs` + `"group"` 再跑，否则
+可见（截至 0.48.0 的已知限制）；先按 §2.4 把条目改成顶层 `configs` + `"group"` 再跑，否则
 `expect_hidden` 会误报。
 
 ## 5. 报告
@@ -343,6 +413,12 @@ configen check ~/configen/example.schema.json
 
 假设：
 - output 路径 / 字段默认值 / 分组方式 …
+
+未做/跳过：
+- （例如没有 show_when，未生成 cases；output 不存在，未跑 check）
+
+既有问题：
+- （只报告、不修；没有就写“无”）
 ```
 
 启动命令必须能直接复制执行；`configen` 不带参数时会走 4 级查找，如果当前目录另有
