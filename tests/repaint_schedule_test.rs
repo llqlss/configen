@@ -10,7 +10,10 @@
 
 use std::time::{Duration, Instant};
 
-use configen::app::{ConfigApp, repaint::compute_next_repaint};
+use configen::app::{
+    ConfigApp,
+    repaint::{FAST_POLL_INTERVAL, compute_next_repaint},
+};
 
 fn approx_eq(a: Duration, b: Duration, tol: Duration) -> bool {
     a.abs_diff(b) <= tol
@@ -45,6 +48,20 @@ fn an_idle_app_wakes_only_for_the_schema_heartbeat() {
     assert!(
         approx_eq(got, Duration::from_secs(5), Duration::from_millis(50)),
         "空闲时应当等到下一次心跳,实际 {got:?} —— 太短就是满帧空转"
+    );
+}
+
+/// 安装命令行工具在飞时也短轮询 —— osascript 要等用户输密码,
+/// 不盯着的话输完密码 toast 最坏要等一整个 5s 心跳才出现.
+#[test]
+fn a_pending_cli_install_polls_quickly() {
+    let mut app = idle_app();
+    let (_tx, rx) = std::sync::mpsc::channel();
+    app.cli_install_rx = Some(rx);
+    assert_eq!(
+        compute_next_repaint(&app, false),
+        Some(FAST_POLL_INTERVAL),
+        "安装任务在飞时应当短轮询,而不是等 5s 心跳"
     );
 }
 

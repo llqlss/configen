@@ -48,6 +48,15 @@ fn help_lists_commands_and_flags() {
     }
 }
 
+/// `install-cli` 的接线:测试二进制不在 .app 内,必须在弹任何提权框之前就拒绝.
+#[test]
+fn install_cli_refuses_binary_outside_app_bundle() {
+    let out = configen().arg("install-cli").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "被拒绝时退出码必须是 1");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("不在 .app 包内"), "{stderr}");
+}
+
 #[test]
 fn unknown_flag_exits_two() {
     let out = configen().arg("--bogus").output().unwrap();

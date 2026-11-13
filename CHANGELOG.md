@@ -7,6 +7,8 @@
 
 ### Added
 
+- **菜单栏与 `configen install-cli` 能把 App 二进制链接到 `/usr/local/bin/configen`** —— File 菜单点「安装命令行工具…」即弹系统密码框完成软链；升级覆盖安装后 App 内二进制路径不变，链接自动指向新版本，无需重装。已经指向当前版本时不弹框,直接提示已最新。从 dmg 里的 `.app` 直接运行（`/Volumes/` 或 Gatekeeper 的 `AppTranslocation` 临时目录）会被拒绝并提示先拖进「应用程序」，避免链接指向 App 退出即消失的目录。CLI 侧同语义：成功/已最新退出 0，取消或失败退出 1。
+
 - **`configen test` 支持 `expect_actions`** —— 案例可以断言“哪些 action 会被触发”，只做判定、不执行命令。名字用 DSL `[actions.<name>]` 的表名；旧 `[[configs.actions]]` 的字段按钮用 `click:<字段 key>#<按钮下标>`，旧 `[post_save]` 用 `post_save`；不写=不检查，写了（包括 `[]`）=精确集合。判定与运行时共用 action 级门，覆盖命令为空 / action 级 `when` / 每条命令的 `when`，并校验 Click/Save 对 `output` 的依赖（Click 还要求目标字段可见）；失败时列出已登记 action。旧 `[post_save]` 默认 `enabled = false`，要断言它需显式开启。`[case.env]` 可注入环境变量（写了就不再读真实进程环境），相对路径以案例文件目录为基准。
 
 ## [0.47.0] - 2026-11-09

@@ -4,6 +4,7 @@ use std::time::{Duration, Instant, SystemTime};
 use eframe::egui;
 
 use crate::fonts::FontLoader;
+use crate::i18n::{t, t_fmt};
 use crate::io::{PostSaveError, PostSaveSummary, SchemaSource, load_schema_for};
 use crate::schema::{
     ActionTrigger, ConfigSchema, Manifest, ManifestEntry, ManifestError, ReloadPolicy, SaveMode,
@@ -315,6 +316,13 @@ pub struct ConfigApp {
     pub manifest_loaded_path: Option<PathBuf>,
     /// 顶层唯一 toast.任何 session 弹的 toast 都汇入这里(共享冲突时以最新为准).
     pub toast: Option<Toast>,
+    /// 「安装命令行工具」后台线程的结果通道.
+    /// `Some` = 安装进行中（osascript 在等用户输密码），菜单项置灰.
+    pub cli_install_rx: Option<
+        std::sync::mpsc::Receiver<
+            Result<crate::cli_install::Outcome, crate::cli_install::InstallError>,
+        >,
+    >,
     /// 当前启动的 action 信任策略(新建 tab 时继承).
     pub actions_trusted: bool,
     /// `--no-actions` / `CONFIGEN_NO_ACTIONS=1`.
@@ -573,6 +581,66 @@ pub enum DoWriteOutcome {
 }
 
 impl ConfigApp {
+    /// 菜单点击「安装命令行工具…」:osascript 会阻塞到用户输完密码,放后台线程.
+    ///
+    /// 进行中再次点击直接忽略(菜单项本来也置灰了);线程起不来时要立刻清掉
+    /// 在飞状态并报错,否则菜单会永远停在置灰上.
+    pub fn start_cli_install(&mut self) {
+        if self.cli_install_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("cli-install".into())
+            .spawn(move || {
+                let _ = tx.send(crate::cli_install::install());
+            });
+        match spawned {
+            Ok(_) => self.cli_install_rx = Some(rx),
+            Err(e) => {
+                notifications::show_toast_error(
+                    self,
+                    format!("{}: {e}", t(self.lang, "toast.cli_install.crashed")),
+                );
+            }
+        }
+    }
+
+    /// 每帧检查后台安装结果,推 toast.见 [`Self::start_cli_install`].
+    pub fn poll_cli_install(&mut self) {
+        let Some(rx) = self.cli_install_rx.take() else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(Ok(crate::cli_install::Outcome::UpToDate)) => {
+                notifications::show_toast(
+                    self,
+                    t(self.lang, "toast.cli_install.up_to_date"),
+                    ToastKind::Success,
+                );
+            }
+            Ok(Ok(crate::cli_install::Outcome::Linked { .. })) => {
+                let text = t_fmt(
+                    self.lang,
+                    "toast.cli_install.installed",
+                    &[("path", crate::cli_install::CLI_LINK)],
+                );
+                notifications::show_toast(self, text, ToastKind::Success);
+            }
+            // 用户主动取消:静默返回,不再打扰.
+            Ok(Ok(crate::cli_install::Outcome::Cancelled)) => {}
+            Ok(Err(e)) => {
+                let text = crate::cli_install::error_text(self.lang, &e);
+                notifications::show_toast_error(self, text);
+            }
+            // 还没出结果,放回去下一帧再看.
+            Err(std::sync::mpsc::TryRecvError::Empty) => self.cli_install_rx = Some(rx),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                notifications::show_toast_error(self, t(self.lang, "toast.cli_install.crashed"));
+            }
+        }
+    }
+
     /// post_save blocking 模式是否生效:当前 session 有未完成的后台任务且配置了 blocking.
     /// 生效期间 UI 层禁用整个界面,键盘保存快捷键也短路,直到命令完成自动解锁.
     pub fn post_save_blocking_active(&self) -> bool {
