@@ -41,6 +41,18 @@ SKILL.md 的补充材料。字段以本仓库 `docs/` 为准；这里只收录�
 `on_blur` 只在文本输入上与 `auto` 不同：输入框持续聚焦时不写，失焦时写。
 `Cmd/Ctrl+S` 和关窗始终立即写盘。
 
+无 GUI 生成 output：
+
+```bash
+configen set <schema> --no-actions --dry-run   # 预览将写入的内容
+configen set <schema> --no-actions             # 写入默认值；已有值保留
+configen check <schema>                        # 检查不生效的键/值
+```
+
+`set` 会把 output 里 schema 未声明的键丢掉；**已存在的真实配置不要跑**，只跑 `check`。
+只在新路径、演示、或用户明确要求生成文件时写。隔离验收时 `set` 也要带隔离的 `HOME`，
+因为 `~` 是按进程 HOME 展开的。
+
 ## 3. 配置项字段
 
 必填：`key`、`label`、`type`、`default`。
@@ -48,7 +60,7 @@ SKILL.md 的补充材料。字段以本仓库 `docs/` 为准；这里只收录�
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `options` | string[] | `string_enum` / `multi_enum` 必填；`combo` 仅建议；写错类型会被告警 |
-| `option_values` | object | 只对 `string_enum`；label → 落盘值，keys 必须与 `options` 严格相等 |
+| `option_values` | object | 只对 `string_enum`；label → 落盘值，keys 必须与 `options` 严格相等；schema 的 `default` 写 label，`dump` / `keys` / cases 用落盘值 |
 | `text_width` | number | 输入框像素宽度；`string` / `path` / `string_list` / `key_value` 等有效 |
 | `multiline_rows` | integer | 只对 `string`；`>0` 用多行编辑器并设默认行数 |
 | `actions` | array | 字段旁命令按钮（旧写法），见 `docs/actions.md` |
@@ -106,7 +118,8 @@ SKILL.md 的补充材料。字段以本仓库 `docs/` 为准；这里只收录�
 
 - `equals` 支持任意 JSON 值；严格值匹配；数字按数值比（`1 == 1.0`）。
 - 字段用了 `option_values` 时，`equals` 必须写**落盘值**（如 `"advanced"`），不是 UI 上
-  看到的 label（如 `"高级"`）；写 label 会让条件永远不成立。
+  看到的 label（如 `"高级"`）；写 label 会让条件永远不成立。schema 的 `default` 写 label，
+  但 `dump --defaults` / `configen keys` / cases 的 `set` 用映射后的落盘值。
 - `equals` 的类型必须和字段值一致：boolean 写 `true`，不是 `"true"`。`validate` 不查
   类型，只有 `configen test` 能发现。
 - 缺失 key 视为 `null`；只有 `equals: null` 匹配。
@@ -136,7 +149,9 @@ SKILL.md 的补充材料。字段以本仓库 `docs/` 为准；这里只收录�
 - 只在一个地方声明：`groups[].items` **或** 顶层 `configs` + `"group": "<组 key>"`。
 - **`configen test` 的组级可见性**：截至 0.48.0，只对顶层 `configs` 里带 `"group"` 的条目应用
   group 的 `hidden` / `show_when`；直接写在 `groups[].items` 里的条目不会被组条件隐藏。
-  要用 test 验证组级显隐，把条目放顶层 `configs` 并加 `group`；纯 UI 使用两种写法等价。
+  把条目搬到顶层能让 test 通过，但 GUI 会把它们当 orphan 渲染在组卡片之外（legacy 在所有
+  group 之后，source-order 在源位置）。交付 schema 要视觉分组就留在 `groups[].items`，
+  并给每个条目加同样的字段级 `show_when`；顶层写法只用于临时 test 副本。
 - 顶层 `configs` 与 `groups` 按源文件相对顺序渲染；父开关必须排在依赖它的 group 之前。
 - 其他容器字段：`default_open`、`collapsible`、`hidden`、`empty_message`、`show_when` 及样式字段。
 
@@ -208,17 +223,30 @@ expect_actions = ["post_save"]
 一键验证（`--no-strict` 用于已有 schema 的历史 warning）：
 
 ```bash
-scripts/verify-schema.sh <schema> <manifest> [cases.toml]
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+SKILL_DIR="${CLAUDE_SKILL_DIR:-$ROOT/.agents/skills/configuring-configen}"
+"$SKILL_DIR/scripts/verify-schema.sh" <schema> <manifest> [cases.toml]
 ```
 
-等价的单项命令：
+脚本真身在本文件同目录的 `scripts/` 下；不在 configen 仓库时不要依赖 `git rev-parse`，
+直接写 skill 的绝对路径。
+
+等价的单项命令（先按 SKILL.md §0 选同一个二进制）：
 
 ```bash
-configen validate --strict <schema>
-configen validate <manifest>
-CONFIGEN_MANIFEST=<manifest> configen doctor <schema>
-configen dump <schema> --defaults
-configen test <schema> --cases <cases.toml>   # schema 里有 show_when 时必跑
+if [ -n "${CONFIGEN:-}" ]; then
+  C=$CONFIGEN
+else
+  C="$(git rev-parse --show-toplevel 2>/dev/null)/target/debug/configen"
+  [ -x "$C" ] || C=configen
+fi
+"$C" validate --strict "<schema>"
+"$C" validate "<manifest>"
+CONFIGEN_MANIFEST="<manifest>" "$C" doctor "<schema>"
+"$C" dump "<schema>" --defaults
+"$C" keys "<schema>"                         # 快速核对 key / type / default
+"$C" test "<schema>" --cases "<cases.toml>"  # schema 里有 show_when 时必跑
+"$C" check "<schema>"                        # output 已存在时，检查不生效的键/值
 ```
 
 `validate` 退出码：`0` 通过 / `1` 有错误（`--strict` 下 warning 也算）/ `2` 读不到。

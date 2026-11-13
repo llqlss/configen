@@ -56,8 +56,9 @@ if [ -z "$C" ]; then
     C=configen
   fi
 fi
-if ! command -v "$C" >/dev/null 2>&1; then
-  echo "找不到 configen 可执行文件: $C" >&2
+C_orig=$C
+if ! C=$(command -v "$C" 2>/dev/null); then
+  echo "找不到 configen 可执行文件: $C_orig" >&2
   echo "在仓库根 cargo build，或用 CONFIGEN=/path/to/configen 指定。" >&2
   exit 2
 fi
@@ -69,6 +70,23 @@ bad() {
   printf 'FAIL: %s\n' "$1"
   fail=1
 }
+abspath() {
+  if command -v realpath >/dev/null 2>&1; then
+    realpath "$1"
+  else
+    (cd "$(dirname "$1")" && printf '%s/%s\n' "$(pwd)" "$(basename "$1")")
+  fi
+}
+
+step "binary"
+printf 'binary: %s\n' "$C"
+if version=$("$C" version 2>&1); then
+  printf '%s\n' "$version"
+  ok "configen version"
+else
+  printf '%s\n' "$version"
+  bad "configen version"
+fi
 
 step "schema validate"
 if [ "$strict" -eq 1 ]; then
@@ -117,6 +135,15 @@ if doctor_out=$(CONFIGEN_MANIFEST="$manifest" "$C" doctor "$schema" 2>&1); then
     *"actions executable: ok"*) ok "doctor actions executable" ;;
     *) bad "doctor actions executable" ;;
   esac
+  manifest_seen=$(printf '%s\n' "$doctor_out" | sed -n 's/^manifest: //p' | head -n 1)
+  manifest_seen=${manifest_seen%% (*}
+  if [ -n "$manifest_seen" ] && [ "$(abspath "$manifest_seen")" = "$(abspath "$manifest")" ]; then
+    ok "doctor manifest 命中传入文件"
+  elif [ -n "$manifest_seen" ]; then
+    bad "doctor manifest 是 $manifest_seen，不是传入的 $manifest"
+  else
+    bad "doctor 没有输出 manifest: 行"
+  fi
 else
   printf '%s\n' "$doctor_out"
   bad "doctor 运行失败"
@@ -171,6 +198,7 @@ else
 fi
 
 printf '\n== 汇总 ==\n'
+printf 'binary:   %s (%s)\n' "$C" "$(printf '%s\n' "${version:-?}" | head -n 1)"
 printf 'schema:   %s\nmanifest: %s\n' "$schema" "$manifest"
 if [ "$fail" -eq 0 ]; then
   echo "全部通过"
