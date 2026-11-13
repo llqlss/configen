@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-11-13
+
 ### Added
 
 - **菜单栏与 `configen install-cli` 能把 App 二进制链接到 `/usr/local/bin/configen`** —— File 菜单点「安装命令行工具…」即弹系统密码框完成软链；升级覆盖安装后 App 内二进制路径不变，链接自动指向新版本，无需重装。已经指向当前版本时不弹框,直接提示已最新。从 dmg 里的 `.app` 直接运行（`/Volumes/` 或 Gatekeeper 的 `AppTranslocation` 临时目录）会被拒绝并提示先拖进「应用程序」，避免链接指向 App 退出即消失的目录。CLI 侧同语义：成功/已最新退出 0，取消或失败退出 1。
