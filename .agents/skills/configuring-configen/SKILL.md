@@ -44,9 +44,15 @@ command -v configen && configen version
 同名文件去盖住它**：例如已有 `~/configen/manifest.toml`，再新建 `manifest.json`，原来
 注册的所有 schema 会全部消失（JSON 优先）。
 
-如果只是验收/试手而不是真要给用户落配置，先隔离：给命令加
-`HOME=/tmp/<name>/home`，或显式用 `--manifest /tmp/<name>/manifest.json`。否则会读到
-真实 `~/configen/` 里的 manifest，并可能把产物写进用户的真实配置目录。
+如果只是验收/试手而不是真要给用户落配置，先隔离：
+
+- 换到一个空目录再跑，避免当前目录的 `manifest.json` / `manifest.toml` 抢先命中
+  （cwd 查找优先于 HOME，单靠 HOME 盖不住它）。
+- 给命令加 `HOME=/tmp/<name>/home`，让 `~/configen/` 落到临时目录。
+- 要指定 manifest：`configen edit --manifest <path>` 用参数；`doctor` / `validate` /
+  `dump` 没有 `--manifest`，用 `CONFIGEN_MANIFEST=<path>`。
+
+否则会读到真实 `~/configen/` 里的 manifest，并可能把产物写进用户的真实配置目录。
 
 如果用户要改的是已有字段，先找到对应 schema 并 Read；只改用户点名的部分，保留其他键、
 注释和顺序。想快速看全量字段/类型/默认值时，跑 `configen keys <schema>`（比 `dump` 更
