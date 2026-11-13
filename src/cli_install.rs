@@ -33,23 +33,9 @@ pub enum InstallError {
 }
 
 impl std::fmt::Display for InstallError {
+    /// CLI 面向终端固定中文；GUI 侧由 [`error_text`] 按界面语言选表.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            InstallError::NotInAppBundle(p) => {
-                write!(
-                    f,
-                    "当前程序不在 .app 包内（{}），请从 /Applications 里的 App 启动",
-                    p.display()
-                )
-            }
-            InstallError::OnVolume => {
-                write!(f, "App 还挂在磁盘映像上，请先拖进「应用程序」文件夹再运行")
-            }
-            InstallError::InvalidPath(p) => {
-                write!(f, "路径含非法字符，无法安全创建链接：{}", p.display())
-            }
-            InstallError::RunFailed(msg) => write!(f, "创建链接失败：{msg}"),
-        }
+        f.write_str(&error_text(crate::i18n::Lang::Zh, self))
     }
 }
 
@@ -128,9 +114,17 @@ fn build_script(exe: &Path, link: &Path) -> String {
 pub fn error_text(lang: crate::i18n::Lang, e: &InstallError) -> String {
     use crate::i18n::{t, t_fmt};
     match e {
-        InstallError::NotInAppBundle(_) => t(lang, "toast.cli_install.not_app").to_string(),
+        InstallError::NotInAppBundle(path) => t_fmt(
+            lang,
+            "toast.cli_install.not_app",
+            &[("path", &path.display().to_string())],
+        ),
         InstallError::OnVolume => t(lang, "toast.cli_install.on_volume").to_string(),
-        InstallError::InvalidPath(_) => t(lang, "toast.cli_install.invalid_path").to_string(),
+        InstallError::InvalidPath(path) => t_fmt(
+            lang,
+            "toast.cli_install.invalid_path",
+            &[("path", &path.display().to_string())],
+        ),
         InstallError::RunFailed(msg) => t_fmt(lang, "toast.cli_install.failed", &[("error", msg)]),
     }
 }
@@ -302,12 +296,15 @@ mod tests {
             "App 还挂在磁盘映像上,请先拖进「应用程序」文件夹再运行"
         );
         assert_eq!(
-            error_text(Lang::Zh, &InstallError::NotInAppBundle(PathBuf::from("/x"))),
-            "当前程序不在 .app 包内,无法安装命令行工具(请从「应用程序」里的 Configen 启动)"
+            error_text(
+                Lang::Zh,
+                &InstallError::NotInAppBundle(PathBuf::from("/x/Configen"))
+            ),
+            "当前程序不在 .app 包内(/x/Configen),无法安装命令行工具(请从「应用程序」里的 Configen 启动)"
         );
         assert_eq!(
             error_text(Lang::Zh, &InstallError::InvalidPath(PathBuf::from("/x"))),
-            "程序路径含非法字符,无法安全创建链接"
+            "程序路径含非法字符,无法安全创建链接:/x"
         );
         assert_eq!(
             error_text(Lang::Zh, &InstallError::RunFailed("boom".into())),
