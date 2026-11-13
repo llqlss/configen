@@ -6,14 +6,16 @@ description: Use when the user wants to create or change Configen configuration 
 # Configuring Configen
 
 把用户的配置需求落成 configen 能直接加载的 `schema` + `manifest`，并用 CLI 验证通过。
-**默认不打开 GUI**；验收只走 `validate` / `doctor` / `dump`，行为复杂时再加 `test`。
+**默认不打开 GUI**；验收走 `validate` / `doctor` / `dump`；只要 schema 里有 `show_when`，
+就必须再跑一个最小 `configen test` 做行为验证。
 
 ## 最短路径
 
 1. **看现场**：找现有 manifest / schema，读清楚再写。
 2. **写 schema**：按需求选类型，点号 key 建嵌套，`groups` 分组，`show_when` 做依赖。
 3. **注册 manifest**：追加 `schemas[]` 条目，保留原有内容。
-4. **验证**：`validate --strict` → `validate <manifest>` → `doctor` → `dump --defaults`。
+4. **验证**：`validate --strict` → `validate <manifest>` → `doctor` → `dump --defaults`；
+   有 `show_when` 时加 `test`。
 5. **报告**：精确路径 + 启动命令 + 你做的假设。
 
 ## 0. 先确认现场
@@ -22,7 +24,13 @@ description: Use when the user wants to create or change Configen configuration 
 command -v configen && configen version
 ```
 
-仓库内开发时用 `./target/debug/configen`（没有就先 `cargo build`）。下面命令里的
+选哪个二进制（按优先级）：
+
+1. 当前在 configen 仓库内，且 `./target/debug/configen` 存在 → 用它；不存在就先
+   `cargo build`。
+2. 否则用 PATH 上的 `configen`。
+
+两者版本不一致时，以仓库源码为准（先 build 再用 debug 二进制）。下面命令里的
 `configen` 都按这个规则替换。
 
 按 4 级查找现有 manifest，**先读再写**：
@@ -35,6 +43,10 @@ command -v configen && configen version
 同一目录下 `.json` 优先于 `.toml`。**已有 manifest 时只追加，不要新建另一种扩展名的
 同名文件去盖住它**：例如已有 `~/configen/manifest.toml`，再新建 `manifest.json`，原来
 注册的所有 schema 会全部消失（JSON 优先）。
+
+如果只是验收/试手而不是真要给用户落配置，先隔离：给命令加
+`HOME=/tmp/<name>/home`，或显式用 `--manifest /tmp/<name>/manifest.json`。否则会读到
+真实 `~/configen/` 里的 manifest，并可能把产物写进用户的真实配置目录。
 
 如果用户要改的是已有字段，先找到对应 schema 并 Read；只改用户点名的部分，保留其他键、
 注释和顺序。
@@ -179,6 +191,9 @@ command -v configen && configen version
 ```
 
 - `equals` 支持任意 JSON 值；严格值匹配，数字按数值比（`1` 等于 `1.0`）。
+- **`equals` 的类型必须和字段值一致**：boolean 字段写 `true`，不是 `"true"`；integer
+  写 `1`，不是 `"1"`。写错时条件永远不成立、字段永远不显示，而 `validate` 只检查
+  引用的 key 是否存在，查不出类型问题——所以有 `show_when` 就必须按 §4 跑 `test`。
 - 状态里不存在的 key 视为 `null`，只有 `equals: null` 才匹配。
 - `hidden: true` 永远不显示；`hidden: false` + `show_when` 不满足则不显示。
 - 隐藏期间 state 里的值仍保留，切换可见性不会重置。
@@ -252,26 +267,39 @@ CONFIGEN_MANIFEST="$M" configen doctor ~/configen/example.schema.json
 # 4) 只看默认值，确认嵌套结构和类型与需求一致
 configen dump ~/configen/example.schema.json --defaults
 
-# 5) output 已存在时，检查旧文件里有没有新 schema 接不住的键/值
+# 5) 只要 schema 里有 show_when，就在 schema 同目录写最小 cases 并跑行为验证
+#    至少两个 case：条件为假 expect_hidden、条件为真 expect_visible
+configen test ~/configen/example.schema.json --cases ~/configen/example.cases.toml
+
+# 6) output 已存在时，检查旧文件里有没有新 schema 接不住的键/值
 configen check ~/configen/example.schema.json
 ```
 
 判读：
 
 - `validate`: 退出码 `0` 通过 / `1` 有错误（`--strict` 下警告也算）/ `2` 读不到。
-- `doctor`: 退出码 `0` 只表示“检查完成”，不表示干净；逐行看 `parse: ok`、
-  `lint: 0 error, 0 warning`、`writable: yes`、`actions executable`。还要核对
-  `manifest:` 行就是你指定的那份——`CONFIGEN_MANIFEST` 指向的文件不存在时会静默回落到
-  默认查找，看到别的路径就说明 manifest 路径写错了。
+- `doctor`: 退出码 `0` 只表示“检查完成”，不表示干净。逐行判读：
+  - `parse: ok`
+  - `manifest:` 必须是你指定的那份——`CONFIGEN_MANIFEST` 指向的文件不存在时会静默
+    回落到默认查找，看到别的路径就说明 manifest 写错了
+  - `lint: 0 error, 0 warning`
+  - `output:` 路径正确；`writable: yes`；已有 output 时 `output parse:` 没有解析错误
+  - `actions executable:` 不能是 error（没有 action 时显示 ok / 0 个，属正常）
+  - `actions trust:` 只在有 action 时判读
+  - `schema:` 的命中方式 / `source` / `timezone` / `version` 是环境信息，异常时再追
 - 已有 manifest 如果本来就有历史遗留错误（例如已删除的 `icon` 键），`validate` 会继续
   报它。**只修你这次新增/改动引入的问题**，把既有问题原样报告给用户；不要为了绿而
   删改无关条目，除非用户明确要求清理。
 - `dump --defaults` 不读也不写 output，是核对结构最安全的方式。
+- `test`: 有 `show_when` 时必须跑，`0 failed` 才算通过。`validate --strict` 只查
+  `show_when` 引用的 key 是否存在，**不查 `equals` 的类型**——boolean 字段写成
+  `"equals": "true"` 也能通过 validate，但条件永远不成立。cases 只做内存求值，
+  不写 output、不启动 GUI；模板见 `reference.md`。
 - `check`: 退出码 `0` 没有不生效的键 / `1` 有 / `2` 读不到；有输出就逐条向用户说明。
 
-行为复杂时（多个 `show_when` 联动、action 触发条件）再写
-`configen.cases.toml`，跑 `configen test <schema> --cases ...`；格式见
-`reference.md`。验证阶段不要启动 GUI，也不要 `make dev-inspect`。
+`configen test` 是 `show_when` 唯一的行为级验证；只要 schema 里有 `show_when`（哪怕只有
+一条），就不能省。只有 action 触发条件需要额外覆盖时才加 `expect_actions`。验证阶段不要
+启动 GUI，也不要 `make dev-inspect`。
 
 ## 5. 报告
 
@@ -282,12 +310,14 @@ configen check ~/configen/example.schema.json
 - schema:  /Users/.../example.schema.json
 - output:  /Users/.../example.output.json（首次保存时创建）
 - manifest:/Users/.../manifest.toml（新增 id=example）
+- cases:   /Users/.../example.cases.toml（有 show_when 时）
 
 验证：
 - validate --strict: OK
 - validate manifest: OK
 - doctor: parse ok, lint 0 error 0 warning, writable yes
 - dump --defaults: 3 个顶层键，结构与需求一致
+- test: 2 cases, 0 failed（有 show_when 时）
 
 启动：
   configen edit --manifest /Users/.../manifest.toml
@@ -306,6 +336,7 @@ configen check ~/configen/example.schema.json
 |---|---|
 | `... 不会被读取` / `... 只对 ... 生效` | 顶层写错键（如 schema 里的 `log`），或把 `min` / `secret` / `alpha` 用在了不支持的类型上 |
 | `show_when` 指向的 key 不存在 | key 拼错；字段会永远不显示，改 key 后用 `--strict` 复验 |
+| `validate` 通过但字段永远不显示 | `show_when.equals` 类型写错（boolean 写成 `"true"`）；validate 不查类型，跑 `test` 复验 |
 | `default` 类型不匹配 | `integer` 用整数、`number` 用数字、`boolean` 用 bool；不要用字符串 `"8080"` |
 | `default` 不在 `options` 中 | `string_enum` 的 default 必须命中 `options`；`multi_enum` 必须是子集 |
 | 路径冲突 / 重复声明 | 检查 `server` + `server.host`、重复 key、`.host` / `server.` 空段 |

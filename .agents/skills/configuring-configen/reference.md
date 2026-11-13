@@ -186,6 +186,9 @@ expect_actions = ["post_save"]
 - `expect_actions` 只判定不执行；不写 = 不检查，`[]` = 精确要求一个都不触发。
 - `[case.env]` 不写读真实环境；写了就只用该表（空表 = 完全隔离）。
 - 运行：`configen test <schema> --cases <cases.toml>`；`--list`、`--filter <子串>`。
+- schema 里有 `show_when` 时，cases 是必跑项：至少覆盖条件为假（`expect_hidden`）和
+  条件为真（`expect_visible`）各一次。`validate` 不检查 `equals` 的类型，只有这里能发现
+  boolean 写成 `"true"` 这类永远不成立的条件。
 
 ## 10. 验证与排错
 
@@ -194,11 +197,17 @@ configen validate --strict <schema>
 configen validate <manifest>
 CONFIGEN_MANIFEST=<manifest> configen doctor <schema>
 configen dump <schema> --defaults
+configen test <schema> --cases <cases.toml>   # schema 里有 show_when 时必跑
 ```
 
 `validate` 退出码：`0` 通过 / `1` 有错误（`--strict` 下 warning 也算）/ `2` 读不到。
-`doctor` 退出码 `0` 只表示检查完成，仍需逐行读 `parse:`、`lint:`、`writable:`、
-`actions`、manifest 行。
+`doctor` 退出码 `0` 只表示检查完成，仍需逐行读 `parse:`、`manifest:`、`lint:`、
+`output:`、`writable:`、`output parse:`、`actions executable:`、`actions trust:`；其余
+命中方式 / `source` / `timezone` / `version` 是环境信息。
+
+`validate` 只检查 `show_when` 引用的 key 是否存在，不检查 `equals` 的类型；boolean
+字段写成 `"equals": "true"` 也能通过。只要有 `show_when`，就必须用 `configen test`
+跑最小 cases（条件为真/假各一次），`0 failed` 才算通过。
 
 常见报错：
 
