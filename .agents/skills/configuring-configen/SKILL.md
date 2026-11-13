@@ -315,6 +315,9 @@ fi
 
 ## 3. 注册 manifest
 
+用户明确只要 schema、不要 manifest 时跳过本节：`configen edit <schema>` 可以直接打开，
+验证用 `validate --strict` + `dump`（+ `test`），不必为了验证造 manifest。
+
 新 manifest（JSON）：
 
 ```json
@@ -384,7 +387,7 @@ else
   [ -x "$C" ] || C=configen      # 不在仓库或没 build 时用 PATH 上的
 fi
 S="$HOME/configen/example.schema.json"
-M="$HOME/configen/manifest.toml"
+M="$HOME/configen/manifest.json"   # 已有 manifest.toml 就改成实际文件
 ```
 
 必跑：
@@ -469,7 +472,7 @@ expect_visible = ["timeout_ms"]
 - 二进制: /abs/path/target/debug/configen（填 `configen version` 的实际版本）
 - schema:  /abs/path/example.schema.json
 - output:  /abs/path/example.output.json（首次保存或 configen set 时创建）
-- manifest:/abs/path/manifest.toml（新增 id=example）
+- manifest:/abs/path/manifest.toml（新增/更新 id=example）
 - cases:   /abs/path/example.cases.toml（有 show_when 时）
 
 验证：
@@ -496,7 +499,8 @@ expect_visible = ["timeout_ms"]
 ```
 
 路径写展开后的绝对路径，不要写 `~`。启动命令必须能直接复制执行，且和验证用同一个
-二进制；不要写裸 `configen`（PATH 上可能是旧版）。`configen` 不带参数时会走 4 级查找，
+二进制；不要写裸 `configen`（PATH 上可能是旧版）。只要 schema、没有 manifest 时省略
+manifest 行，启动写 `... edit /abs/path/schema.json`。`configen` 不带参数时会走 4 级查找，
 如果当前目录另有 `manifest.json` 就会盖掉你刚改的那份，所以优先显式 `--manifest`。
 
 如果验证时用了隔离 HOME，启动命令必须用同样的子 shell，并明确写“演示产物”：

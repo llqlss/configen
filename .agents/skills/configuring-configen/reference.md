@@ -1,6 +1,7 @@
 # Configen Reference
 
 SKILL.md 的补充材料。字段以本仓库 `docs/` 为准；这里只收录生成配置时最常用的部分。
+文中 `configen` 命令都按 SKILL.md §0 选同一个二进制（`$CONFIGEN` → 仓库 debug → PATH）。
 
 ## 1. Schema 顶层字段
 
