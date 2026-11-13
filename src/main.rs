@@ -15,6 +15,7 @@ fn main() -> eframe::Result<()> {
             configen::cli::write_stdout(&text);
             return Ok(());
         }
+        Ok(CliCommand::InstallCli) => std::process::exit(configen::cli_install::run_cli()),
         Ok(CliCommand::Validate {
             paths,
             json,

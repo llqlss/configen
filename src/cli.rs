@@ -164,6 +164,8 @@ pub enum CliCommand {
         file: Option<PathBuf>,
         strict: bool,
     },
+    /// 把当前 App 二进制链接到 /usr/local/bin/configen
+    InstallCli,
 }
 /// clap 的命令树.`parse_args` 与 `main` 共用这一份定义.
 #[derive(Parser, Debug)]
@@ -181,7 +183,8 @@ pub enum CliCommand {
   test:     0 全过 / 1 有失败 / 2 文件或解析错误
   init:     0 成功 / 1 输入错误或拒绝覆盖
   meta-schema: 0 成功 / 2 写文件失败
-  set:      0 成功 / 1 输入或校验错误 / 2 写冲突或 IO 错误 / 3 action 失败"
+  set:      0 成功 / 1 输入或校验错误 / 2 写冲突或 IO 错误 / 3 action 失败
+  install-cli: 0 成功 / 1 取消或失败"
 )]
 struct Cli {
     /// 显示版本号
@@ -238,6 +241,8 @@ enum Cmd {
     History(HistoryArgs),
     /// 报告配置文件里不会生效的键 / 值
     Check(CheckArgs),
+    /// 把当前 App 二进制链接到 /usr/local/bin/configen
+    InstallCli,
     /// 打印版本号
     Version,
 }
@@ -745,6 +750,7 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
                     | Cmd::Mcp(_)
                     | Cmd::Merge(_)
                     | Cmd::Check(_)
+                    | Cmd::InstallCli
                     | Cmd::Version
             )
         )
@@ -876,6 +882,7 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
             file: a.file,
             strict: a.strict,
         },
+        Some(Cmd::InstallCli) => CliCommand::InstallCli,
         Some(Cmd::Version) => CliCommand::PrintVersion,
     })
 }

@@ -141,6 +141,7 @@ configen merge <schema> <left> <right> --prefer mine|theirs  # 按字段合并;�
 configen mcp [--schema <path>]           # 只读 MCP stdio server(agent 读 schema/values/validate)
 configen doctor [schema]      # 诊断 schema / manifest / output / action
 configen diff <schema> <left> <right>  # 对比两份配置(只读)
+configen install-cli          # 把当前 App 的二进制链接到 /usr/local/bin/configen
 configen version              # 打印版本号
 ```
 
@@ -159,6 +160,7 @@ configen version              # 打印版本号
 | `keys <schema>` | 列出字段:默认 `key<TAB>类型<TAB>默认值`;`--json` 输出对象数组 |
 | `dump <schema>` | 输出合并后的完整配置(默认值 + output 文件回填),不写盘;`--format json\|toml` 覆盖输出格式,`--defaults` 只给纯默认值 |
 | `check <schema> [--strict]` | 检查配置文件里哪些键 / 值**不会生效**;`--strict` 额外报 min/max/step 超界与 pattern 不匹配 |
+| `install-cli` | 把当前 `.app` 内的二进制链接到 `/usr/local/bin/configen`;已有链接改指向,已一致则不动.需要系统密码确认,取消返回 1.链接指回 App 内路径,覆盖安装后自动仍指向新版本 |
 | `version` | 打印版本号(等价于 `-v` / `--version`) |
 
 `configen test` 的案例文件最小形态:

@@ -86,6 +86,33 @@ fn subcommand_help_is_contextual() {
     assert!(text.contains("configen form"), "{text}");
 }
 
+#[test]
+fn install_cli_subcommand_parses() {
+    assert_eq!(
+        parse_args(&args(&["install-cli"])).unwrap(),
+        CliCommand::InstallCli
+    );
+}
+
+#[test]
+fn install_cli_rejects_quiet_before_subcommand() {
+    let err = parse_args(&args(&["-q", "install-cli"])).unwrap_err();
+    assert!(err.contains("-q/--quiet"), "{err}");
+}
+
+#[test]
+fn install_cli_help_is_contextual() {
+    let CliCommand::PrintHelp(text) = parse_args(&args(&["install-cli", "--help"])).unwrap() else {
+        panic!("应是帮助");
+    };
+    assert!(text.contains("configen install-cli"), "{text}");
+    // 顶层帮助的退出码表也要收录它,否则脚本作者查不到成功/失败语义.
+    let CliCommand::PrintHelp(top) = parse_args(&args(&["--help"])).unwrap() else {
+        panic!("应是帮助");
+    };
+    assert!(top.contains("install-cli:"), "{top}");
+}
+
 /// 顶层 `--help` 是对外文案:内部设计说明(比如为什么 -q 不是 global)不能漏进来.
 #[test]
 fn top_level_help_is_clean_and_accurate() {

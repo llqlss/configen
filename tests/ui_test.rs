@@ -1078,6 +1078,9 @@ fn no_bare_chinese_literals_outside_the_locale_tables() {
         "cli_test.rs",
         "test_case.rs",
         "cli_set.rs",
+        // `install-cli` 子命令的成功 / 失败文案与菜单共用同一份实现;CLI 输出
+        // 是终端语言(中文),GUI 侧走 `error_text()` 的 i18n 表,已分别覆盖.
+        "cli_install.rs",
         "log.rs",
         "fonts.rs",
     ];

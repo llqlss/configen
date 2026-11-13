@@ -412,6 +412,7 @@ impl ConfigApp {
             manifest_warning: None,
             manifest_loaded_path: None,
             toast: None,
+            cli_install_rx: None,
             actions_trusted: true,
             actions_disabled: false,
             pending_action_confirms: Vec::new(),

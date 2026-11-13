@@ -116,6 +116,15 @@ fn file_menu_contents(app: &mut ConfigApp, ui: &mut egui::Ui, has_file_source: b
         super::modals::open_config_check(app);
         ui.close();
     }
+    // 最底部用分隔线隔开:这是改系统状态的一次性安装动作,与上面三条
+    // "看一眼当前文件"不是一类.安装进行中(osascript 在等密码)置灰.
+    ui.separator();
+    let enabled = app.cli_install_rx.is_none();
+    let response = ui.add_enabled(enabled, egui::Button::new(t(lang, "menu.file.install_cli")));
+    if response.clicked() {
+        app.start_cli_install();
+        ui.close();
+    }
 }
 
 /// View 子菜单的内容.
@@ -334,8 +343,8 @@ mod tests {
         );
         assert_eq!(
             count_hlines(&out.shapes),
-            1,
-            "有「重载 schema」→ 正好一条分隔线:\n{joined}"
+            2,
+            "有「重载 schema」→ 两条分隔线(重载后一条 + 安装命令行工具前一条):\n{joined}"
         );
 
         // 内置 schema:没有「重载 schema」,也就不能留下一条线挂在菜单顶上.
@@ -348,9 +357,24 @@ mod tests {
         assert!(joined.contains("检查 schema…"), "哪一项都不该少:\n{joined}");
         assert_eq!(
             count_hlines(&out.shapes),
-            0,
-            "没有「重载 schema」→ 顶上不能挂一条孤零零的分隔线:\n{joined}"
+            1,
+            "没有「重载 schema」→ 只剩安装命令行工具前那一条,顶上不能挂孤零零的线:\n{joined}"
         );
+    }
+
+    /// 「安装命令行工具…」在两种模式下都要有 —— 它不依赖 schema 源文件,
+    /// 反而最需要出现在首次启动(内置 schema)那一刻.
+    #[test]
+    fn file_menu_offers_install_cli() {
+        let mut app = ConfigApp::new_for_test();
+        for has_source in [true, false] {
+            let out = render_file_menu(&mut app, has_source);
+            let joined = rendered_texts(&out.shapes).join("\n");
+            assert!(
+                joined.contains("安装命令行工具…"),
+                "has_file_source={has_source} 时少了「安装命令行工具…」:\n{joined}"
+            );
+        }
     }
 
     /// View 子菜单里那几项**真的画出来了**.

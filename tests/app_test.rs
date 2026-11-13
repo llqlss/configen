@@ -468,3 +468,93 @@ fn esc_falls_through_a_transient_toast_to_close_help() {
     });
     assert!(!app.show_help, "瞬时 toast 不应吃掉 Esc,帮助窗口应关闭");
 }
+
+// =============================================================================
+// 「安装命令行工具」:后台线程 → 结果通道 → toast
+// =============================================================================
+
+use configen::app::ToastKind;
+use configen::cli_install::{InstallError, Outcome};
+
+/// 成功:清掉在飞状态,推 success toast,文案带落点路径.
+#[test]
+fn poll_cli_install_success_shows_toast_and_clears_pending() {
+    let mut app = ConfigApp::new_for_test();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.cli_install_rx = Some(rx);
+    tx.send(Ok(Outcome::Linked { previous: None })).unwrap();
+
+    app.poll_cli_install();
+
+    assert!(app.cli_install_rx.is_none(), "结果收到后必须在飞状态应清空");
+    let toast = app.toast.expect("应推一条成功 toast");
+    assert_eq!(toast.kind, ToastKind::Success);
+    assert!(
+        toast.text.contains("/usr/local/bin/configen"),
+        "文案应说明链接落点: {}",
+        toast.text
+    );
+}
+
+/// 已是当前版本:同样是成功 toast(用户点了菜单要有反馈),但文案不同.
+#[test]
+fn poll_cli_install_up_to_date_is_success() {
+    let mut app = ConfigApp::new_for_test();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.cli_install_rx = Some(rx);
+    tx.send(Ok(Outcome::UpToDate)).unwrap();
+
+    app.poll_cli_install();
+
+    assert!(app.cli_install_rx.is_none());
+    let toast = app.toast.expect("应推一条 toast");
+    assert_eq!(toast.kind, ToastKind::Success);
+}
+
+/// 用户取消不是错误:静默返回,不弹任何 toast.
+#[test]
+fn poll_cli_install_cancel_is_silent() {
+    let mut app = ConfigApp::new_for_test();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.cli_install_rx = Some(rx);
+    tx.send(Ok(Outcome::Cancelled)).unwrap();
+
+    app.poll_cli_install();
+
+    assert!(app.cli_install_rx.is_none());
+    assert!(app.toast.is_none(), "用户主动取消不该再打扰");
+}
+
+/// 失败:持久错误 toast,且带原因.
+#[test]
+fn poll_cli_install_error_is_persistent() {
+    let mut app = ConfigApp::new_for_test();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.cli_install_rx = Some(rx);
+    tx.send(Err(InstallError::OnVolume)).unwrap();
+
+    app.poll_cli_install();
+
+    assert!(app.cli_install_rx.is_none());
+    let toast = app.toast.expect("失败应弹 toast");
+    assert_eq!(toast.kind, ToastKind::Error);
+    assert!(toast.persistent, "错误 toast 需用户确认");
+}
+
+/// 后台线程异常退出(通道断开):不能永久置灰菜单,也要告诉用户.
+#[test]
+fn poll_cli_install_disconnected_clears_pending_and_warns() {
+    let mut app = ConfigApp::new_for_test();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.cli_install_rx = Some(rx);
+    drop(tx);
+
+    app.poll_cli_install();
+
+    assert!(
+        app.cli_install_rx.is_none(),
+        "断开后必须清空,否则菜单永久禁用"
+    );
+    let toast = app.toast.expect("应告知安装线程异常");
+    assert_eq!(toast.kind, ToastKind::Error);
+}

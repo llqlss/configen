@@ -73,6 +73,9 @@ impl eframe::App for ConfigApp {
         // 即使 mpsc 比 FSEvents 慢也能 cover, 见 BUG2 修复.)
         self.poll_write_results_all_sessions();
         self.poll_schema_reload_results();
+        // 菜单「安装命令行工具…」的后台结果:与上面两条同属"后台任务消化",
+        // osascript 在等用户输密码,结果只在这条通道回来.
+        self.poll_cli_install();
         // 走 notify watcher:每帧 drain 后台推送的事件,按 type 路由.
         self.drain_and_process_watcher_events();
         // 5s mtime 兜底轮询:处理 notify 漏事件 / 沙盒 / 网络 FS 等边缘场景.
