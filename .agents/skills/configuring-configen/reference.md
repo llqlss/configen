@@ -205,6 +205,14 @@ expect_actions = ["post_save"]
 
 ## 10. 验证与排错
 
+一键验证（`--no-strict` 用于已有 schema 的历史 warning）：
+
+```bash
+scripts/verify-schema.sh <schema> <manifest> [cases.toml]
+```
+
+等价的单项命令：
+
 ```bash
 configen validate --strict <schema>
 configen validate <manifest>

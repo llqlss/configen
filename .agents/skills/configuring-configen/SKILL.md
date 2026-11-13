@@ -14,8 +14,9 @@ description: Use when the user wants to create or change Configen configuration 
 1. **看现场**：找现有 manifest / schema，读清楚再写。
 2. **写 schema**：按需求选类型，点号 key 建嵌套，`groups` 分组，`show_when` 做依赖。
 3. **注册 manifest**：追加 `schemas[]` 条目，保留原有内容。
-4. **验证**：`validate --strict` → `validate <manifest>` → `doctor` → `dump --defaults`；
-   有 `show_when` 时加 `test`。
+4. **验证**：跑本 skill 的 `scripts/verify-schema.sh <schema> <manifest>`（等价于
+   `validate --strict` → `validate <manifest>` → `doctor` → `dump --defaults`）；
+   有 `show_when` 时补 cases。
 5. **报告**：精确路径 + 启动命令 + 你做的假设。
 
 ## 先判断改哪里
@@ -316,6 +317,18 @@ path = "./example.schema.json"
 
 ## 4. 验证（必须跑）
 
+一键跑完（推荐）：
+
+```bash
+VERIFY="$(git rev-parse --show-toplevel)/.agents/skills/configuring-configen/scripts/verify-schema.sh"
+"$VERIFY" ~/configen/example.schema.json ~/configen/manifest.json
+# 有 show_when 时补第三个参数；脚本也会自动找同目录的 <slug>.cases.toml
+"$VERIFY" ~/configen/example.schema.json ~/configen/manifest.json ~/configen/example.cases.toml
+```
+
+脚本自动选二进制（`CONFIGEN=/path/to/configen` 可覆盖），逐项打印 `OK` / `FAIL`，最后汇总；
+`--no-strict` 用于已有 schema 的历史 warning。下面是它等价的手工命令，排错时用。
+
 先设变量（按实际路径改）：
 
 ```bash
@@ -401,6 +414,7 @@ expect_visible = ["timeout_ms"]
 - cases:   /Users/.../example.cases.toml（有 show_when 时）
 
 验证：
+- verify-schema.sh: 全部通过
 - validate --strict: OK
 - validate manifest: OK
 - doctor: parse ok, lint 0 error 0 warning, writable yes
