@@ -93,7 +93,8 @@ SKILL.md 的补充材料。字段以本仓库 `docs/` 为准；这里只收录�
 - 完整路径不能重复；不能同时有 `server` 和 `server.host`；不能有空段（`.host`、`server.`、`server..host`）。
 - 兄弟字段共享父对象合法：`server.host` + `server.port`。
 - `configs` 与 `groups[].items` 共用 key 命名空间。
-- 冲突会让整个 schema 非法并回退内置默认；`validate` 会一次列出所有冲突。
+- 冲突会让整个 schema 非法并回退内置默认；`validate` 通常只报第一条冲突，修完一条再跑
+  一遍，不要指望一次列全。
 
 ## 6. `show_when`
 
@@ -104,6 +105,10 @@ SKILL.md 的补充材料。字段以本仓库 `docs/` 为准；这里只收录�
 ```
 
 - `equals` 支持任意 JSON 值；严格值匹配；数字按数值比（`1 == 1.0`）。
+- 字段用了 `option_values` 时，`equals` 必须写**落盘值**（如 `"advanced"`），不是 UI 上
+  看到的 label（如 `"高级"`）；写 label 会让条件永远不成立。
+- `equals` 的类型必须和字段值一致：boolean 写 `true`，不是 `"true"`。`validate` 不查
+  类型，只有 `configen test` 能发现。
 - 缺失 key 视为 `null`；只有 `equals: null` 匹配。
 - `hidden: true` 永远隐藏；`hidden: false` + 不满足 `show_when` 也不显示。
 - 隐藏期间 state 值保留，切换可见性不重置。
@@ -129,6 +134,9 @@ SKILL.md 的补充材料。字段以本仓库 `docs/` 为准；这里只收录�
 - `key` / `label` 必填；组 key 不是配置 key。
 - 组只是 UI 容器，不会给组内 key 加前缀：要顶层 `host` 就写 `host`，要嵌套才写 `server.host`。
 - 只在一个地方声明：`groups[].items` **或** 顶层 `configs` + `"group": "<组 key>"`。
+- **`configen test` 的组级可见性**：0.47.0 只对顶层 `configs` 里带 `"group"` 的条目应用
+  group 的 `hidden` / `show_when`；直接写在 `groups[].items` 里的条目不会被组条件隐藏。
+  要用 test 验证组级显隐，把条目放顶层 `configs` 并加 `group`；纯 UI 使用两种写法等价。
 - 顶层 `configs` 与 `groups` 按源文件相对顺序渲染；父开关必须排在依赖它的 group 之前。
 - 其他容器字段：`default_open`、`collapsible`、`hidden`、`empty_message`、`show_when` 及样式字段。
 
@@ -156,7 +164,8 @@ SKILL.md 的补充材料。字段以本仓库 `docs/` 为准；这里只收录�
 | `name` | string | 侧边栏 / tab 显示名 |
 | `path` | string | schema 路径；`~` 展开；相对 manifest 所在目录解析 |
 
-JSON / TOML 等价；同一目录 JSON 优先于 TOML。重复 `id` 会被重命名为 `id-2` 并弹窗。
+JSON / TOML 等价；同一目录 JSON 优先于 TOML。重复 `id` 在 `validate` 里是 warning（非
+strict 仍退出 0）；启动时后出现的条目会被改名。
 
 ## 9. `configen.cases.toml` 模板
 
@@ -179,10 +188,14 @@ set = { enable_experimental = true }
 expect_actions = ["post_save"]
 ```
 
-- `set` 用点号路径或嵌套表；`seed` 指定初始 JSON（相对案例文件）。
+- `set` 的 key 必须写成**带引号的完整点号 key**，例如
+  `set = { "app.mode" = "advanced" }`。TOML 的嵌套表 `app = { mode = ... }` 和不带引号的
+  `app.mode` 都不会被识别，会报 `未知字段 app`。`seed` 指定初始 JSON（相对案例文件）。
 - `expect_visible` / `expect_hidden` 断言 `show_when` 求值后的可见 key；`hidden` / `disabled` 算隐藏。
 - `expect_output` 默认子集匹配，`--exact` 全量匹配。
-- `expect_warnings` / `expect_errors` 断言 lint 结果。
+- `expect_warnings` / `expect_errors` 断言 lint 结果，字符串是内部标签，例如
+  `OutOfRange:<key>`、`WrongType:<key>`、`StepMismatch:<key>`、`PatternMismatch:<key>`；
+  失败信息会打印实际集合。
 - `expect_actions` 只判定不执行；不写 = 不检查，`[]` = 精确要求一个都不触发。
 - `[case.env]` 不写读真实环境；写了就只用该表（空表 = 完全隔离）。
 - 运行：`configen test <schema> --cases <cases.toml>`；`--list`、`--filter <子串>`。

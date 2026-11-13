@@ -49,7 +49,8 @@ command -v configen && configen version
 真实 `~/configen/` 里的 manifest，并可能把产物写进用户的真实配置目录。
 
 如果用户要改的是已有字段，先找到对应 schema 并 Read；只改用户点名的部分，保留其他键、
-注释和顺序。
+注释和顺序。想快速看全量字段/类型/默认值时，跑 `configen keys <schema>`（比 `dump` 更
+直接，不读也不写 output）。
 
 ## 1. 默认产物
 
@@ -173,6 +174,10 @@ command -v configen && configen version
   `server.host` 才写 `server.host`。不要因为归到了 `server` 组就自动补前缀。
 - 只在一个地方声明：放进 `groups[].items`，**或**放顶层 `configs` 并加
   `"group": "<组 key>"`；两边都写会以组内为准，多余的那份被忽略。
+- **组级 `show_when` / `hidden` 与 `configen test`**：0.47.0 的 test 只对顶层 `configs`
+  里带 `"group"` 的条目应用组条件；直接写在 `groups[].items` 里的条目不会被组条件隐藏。
+  需要行为验证时，把条目放顶层 `configs` 并加 `"group": "<组 key>"`（`groups[]` 里保留
+  组定义，`items` 写空数组）。纯 GUI 使用两种写法效果一致。
 - 顶层 `configs` 与 `groups` 按源文件中的相对顺序渲染。父开关要放在依赖它的 group
   之前（JSON 里把 `configs` 数组写在 `groups` 前面，或把开关放进同一个 group）。
 
@@ -194,12 +199,15 @@ command -v configen && configen version
 - **`equals` 的类型必须和字段值一致**：boolean 字段写 `true`，不是 `"true"`；integer
   写 `1`，不是 `"1"`。写错时条件永远不成立、字段永远不显示，而 `validate` 只检查
   引用的 key 是否存在，查不出类型问题——所以有 `show_when` 就必须按 §4 跑 `test`。
+- 字段用了 `option_values` 时，`equals` 要写**落盘值**（如 `"advanced"`），不是界面
+  label（如 `"高级"`）；写 label 同样会让条件永远不成立。
 - 状态里不存在的 key 视为 `null`，只有 `equals: null` 才匹配。
 - `hidden: true` 永远不显示；`hidden: false` + `show_when` 不满足则不显示。
 - 隐藏期间 state 里的值仍保留，切换可见性不会重置。
 - 指向不存在的 key 不会报错，只会让字段永远不显示；`validate` 会告警，务必用
   `--strict` 跑一遍。
-- group 也支持同样的 `show_when`，条件不满足时整组消失。
+- group 也支持同样的 `show_when`，条件不满足时整组消失。注意 §2.4 的 test 限制：组内
+  条目要能被 test 正确隐藏，得用顶层 `configs` + `group` 的写法。
 
 ### 2.6 约束与提示
 
@@ -300,6 +308,10 @@ configen check ~/configen/example.schema.json
 `configen test` 是 `show_when` 唯一的行为级验证；只要 schema 里有 `show_when`（哪怕只有
 一条），就不能省。只有 action 触发条件需要额外覆盖时才加 `expect_actions`。验证阶段不要
 启动 GUI，也不要 `make dev-inspect`。
+
+如果 `show_when` 挂在 group 上、条目又写在 `groups[].items` 里，test 会把组内条目当成
+可见（0.47.0 的已知限制）；先按 §2.4 把条目改成顶层 `configs` + `"group"` 再跑，否则
+`expect_hidden` 会误报。
 
 ## 5. 报告
 
