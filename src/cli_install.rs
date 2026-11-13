@@ -26,6 +26,8 @@ pub enum InstallError {
     NotInAppBundle(PathBuf),
     /// .app 还在挂载的磁盘映像上（/Volumes/...），要先拖进 /Applications.
     OnVolume,
+    /// .app 被 Gatekeeper 临时隔离在 AppTranslocation 只读目录里（直接从 dmg 双击运行）.
+    Translocated,
     /// 路径含换行等无法安全转义的字符.
     InvalidPath(PathBuf),
     /// 提权脚本执行失败，附带 osascript 的报错.
@@ -66,6 +68,11 @@ fn check_exe(path: &Path) -> Result<(), InstallError> {
     }
     if !text.contains(".app/Contents/MacOS/") {
         return Err(InstallError::NotInAppBundle(path.to_path_buf()));
+    }
+    if text.contains("/AppTranslocation/") {
+        // Gatekeeper 把带 quarantine 的 dmg 里的 App 隔离到这个随机只读目录,
+        // App 退出后目录就没了,链接过去等于悬空.
+        return Err(InstallError::Translocated);
     }
     if text.starts_with("/Volumes/") {
         return Err(InstallError::OnVolume);
@@ -120,6 +127,7 @@ pub fn error_text(lang: crate::i18n::Lang, e: &InstallError) -> String {
             &[("path", &path.display().to_string())],
         ),
         InstallError::OnVolume => t(lang, "toast.cli_install.on_volume").to_string(),
+        InstallError::Translocated => t(lang, "toast.cli_install.translocated").to_string(),
         InstallError::InvalidPath(path) => t_fmt(
             lang,
             "toast.cli_install.invalid_path",
@@ -228,6 +236,16 @@ mod tests {
     }
 
     #[test]
+    fn check_exe_rejects_translocated_app() {
+        // 从 dmg 直接双击运行时 Gatekeeper 把 App 隔离到随机只读目录,
+        // 链接过去的话 App 一退出链接就悬空.
+        let p = Path::new(
+            "/private/var/folders/xy/T/AppTranslocation/UUID/d/Configen.app/Contents/MacOS/Configen",
+        );
+        assert_eq!(check_exe(p), Err(InstallError::Translocated));
+    }
+
+    #[test]
     fn check_exe_rejects_app_on_mounted_volume() {
         let p = Path::new("/Volumes/Configen/Configen.app/Contents/MacOS/Configen");
         assert!(matches!(check_exe(p), Err(InstallError::OnVolume)));
@@ -294,6 +312,10 @@ mod tests {
         assert_eq!(
             error_text(Lang::Zh, &InstallError::OnVolume),
             "App 还挂在磁盘映像上,请先拖进「应用程序」文件夹再运行"
+        );
+        assert_eq!(
+            error_text(Lang::Zh, &InstallError::Translocated),
+            "App 是从磁盘映像直接打开的(系统临时隔离),请先拖进「应用程序」文件夹再打开"
         );
         assert_eq!(
             error_text(

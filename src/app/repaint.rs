@@ -87,7 +87,9 @@ pub fn compute_next_repaint(app: &ConfigApp, defer_write: bool) -> Option<Durati
             FAST_POLL_INTERVAL
         });
     }
-    if !app.cjk_loader.is_done() || app.any_post_save_pending {
+    // cli_install_rx: osascript 静默等用户输密码,结果只能下一帧 poll 到,
+    // 不盯着就是最坏一整个心跳后才弹 toast.
+    if !app.cjk_loader.is_done() || app.any_post_save_pending || app.cli_install_rx.is_some() {
         return Some(FAST_POLL_INTERVAL);
     }
     let mut next: Option<Duration> = None;

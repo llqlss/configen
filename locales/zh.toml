@@ -534,5 +534,6 @@
 "toast.cli_install.not_app" = "当前程序不在 .app 包内({path}),无法安装命令行工具(请从「应用程序」里的 Configen 启动)"
 "toast.cli_install.on_volume" = "App 还挂在磁盘映像上,请先拖进「应用程序」文件夹再运行"
 "toast.cli_install.invalid_path" = "程序路径含非法字符,无法安全创建链接:{path}"
+"toast.cli_install.translocated" = "App 是从磁盘映像直接打开的(系统临时隔离),请先拖进「应用程序」文件夹再打开"
 "toast.cli_install.failed" = "安装命令行工具失败:{error}"
 "toast.cli_install.crashed" = "安装线程异常退出,请重试"
