@@ -8,7 +8,6 @@ edition = "2024"
 description = "JSON-driven configuration editor built with egui"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/llqlss/configen"
-homepage = "https://github.com/llqlss/configen"
 readme = "README.md"
 keywords = ["config", "editor", "gui", "egui", "json"]
 categories = ["config", "gui", "command-line-utilities"]

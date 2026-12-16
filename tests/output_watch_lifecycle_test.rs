@@ -374,7 +374,7 @@ fn an_external_change_to_a_shared_output_reaches_every_session() {
         ..manifest_with(&schema_a)
     };
     app.ensure_session("t").unwrap();
-    for (_, s) in app.sessions.iter_mut() {
+    for s in app.sessions.values_mut() {
         s.last_write = std::time::Instant::now() - Duration::from_secs(60);
     }
 

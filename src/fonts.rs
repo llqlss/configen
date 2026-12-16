@@ -367,7 +367,7 @@ pub fn apply_default_size(ctx: &Context, size: Option<f32>) {
     // egui 0.35 用 Theme 区分 dark/light 两个 style 槽;两者都改以覆盖应用运行时切换主题.
     for theme in [Theme::Dark, Theme::Light] {
         ctx.style_mut_of(theme, |style| {
-            for (_, font) in style.text_styles.iter_mut() {
+            for font in style.text_styles.values_mut() {
                 font.size = sz;
             }
             let spacing = &mut style.spacing;

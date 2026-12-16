@@ -1095,7 +1095,7 @@ pub fn with_size<R>(ui: &mut Ui, size: Option<f32>, f: impl FnOnce(&mut Ui) -> R
 /// window_margin,override_text_style 等)保持不变.
 pub fn apply_size_to_style(style: &mut egui::Style, sz: f32) {
     // 把所有 TextStyle 字号改成 sz
-    for (_, font) in style.text_styles.iter_mut() {
+    for font in style.text_styles.values_mut() {
         font.size = sz;
     }
     // 按 scale 缩放 spacing(默认 Body 字号 13.0)

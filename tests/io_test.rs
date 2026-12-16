@@ -449,7 +449,7 @@ fn read_output_returns_all_keys() {
     expected.insert("z".into(), 1);
     expected.insert("a".into(), 2);
     expected.insert("m".into(), 3);
-    for (k, _) in v.iter() {
+    for k in v.keys() {
         assert!(expected.contains_key(k));
     }
 }
