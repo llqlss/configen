@@ -227,7 +227,7 @@ impl PresetKind {
 
 /// 行间分隔线位置.
 /// 序列化仅输出小写字符串 `"above"` / `"below"`,反序列化宽容接受 `true` / `"above"` / `"below"`.
-/// **字段层**(`ConfigItem::divider`)走 [`deserialize_divider`]:`false` / null /
+/// **字段层**(`ConfigItem::divider`)走 `deserialize_divider`:`false` / null /
 /// 未知字符串一律当成"不画线",不会让整份 schema 解析失败.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DividerKind {

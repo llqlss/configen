@@ -29,7 +29,7 @@ pub enum ShowWhenCompound {
 
 /// 单条 `show_when` 子条件:`state[key]` 强类型等于 `equals` 时成立.
 /// `equals` 支持任何 JSON 值(bool / number / string / null / array / object).
-/// 数字按**数值**比(`1` 与 `1.0` 相等,见 [`json_eq`]);其余严格 JSON 值匹配,
+/// 数字按**数值**比(`1` 与 `1.0` 相等,见 `json_eq`);其余严格 JSON 值匹配,
 /// 不支持模糊匹配.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ShowWhenClause {

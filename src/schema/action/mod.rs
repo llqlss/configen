@@ -552,7 +552,7 @@ impl ActionSpec {
     /// 2. action 级 `when` 不成立;
     /// 3. 所有命令的 `when` 都不成立.
     ///
-    /// 运行时为了不把命令级 `when` 求值两次,先调 [`Self::pre_command_skip_reason`]
+    /// 运行时为了不把命令级 `when` 求值两次,先调 `Self::pre_command_skip_reason`
     /// 处理 1/2,再用 `ActionPlan::has_runnable` 处理 3;结果与本方法相同.
     ///
     /// 调用方负责把 `env_ctx.base` 设成本次触发时相对路径的基准

@@ -62,7 +62,7 @@ pub type PathPick = (String, Option<usize>);
 ///
 /// 样式定制链路:
 /// 1. `hidden == true` → 直接跳过,完全不渲染也不占空间
-/// 2. `preset` → 解析为 [`ItemResolvedStyle`];字段级样式覆盖之
+/// 2. `preset` → 解析为 [`crate::schema::ItemResolvedStyle`];字段级样式覆盖之
 /// 3. `emphasis` → label 字号按 scale 缩放(strong=1.10 / weak=0.92)
 /// 4. `align` → 水平对齐
 /// 5. `disabled == true` → 控件整体灰显(语义对齐 egui::Ui::disable)
