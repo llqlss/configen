@@ -276,7 +276,7 @@ schema 并在启动时弹 Parse 告警.
   在不可信仓库里直接运行 `configen`,不会因为仓库里放了 `configen.json` 就自动执行命令.
   用户点击按钮的 `click` action 仍可运行(点击本身就是一次明确动作).
 - 显式给 `--schema <path>` / `edit --schema` / `-m <manifest>` 时视为信任该来源;
-  `--trust-actions` 可显式信任 cwd 自动发现,`CONFIGEN_TRUST_ACTIONS=1` 与它等价
+  `--trust-actions` 可显式信任所有隐式发现的 schema,`CONFIGEN_TRUST_ACTIONS=1` 与它等价
   (适合打包后的 `.app` / 非交互入口);`--no-actions`(或 `CONFIGEN_NO_ACTIONS=1`)
   全局禁用所有 action(包括 click),优先级高于信任开关.
 - `confirm` 只对 `click` 生效;`load` / `save` 是自动触发,不弹确认框,因此信任开关是它们

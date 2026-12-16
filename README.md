@@ -33,7 +33,7 @@ Configen 是一个 macOS 桌面配置编辑器:给它一份 JSON Schema,就能�
 从[安装](#安装)拿到 App 后,先准备一份 `schema.json`:
 
 - 已有配置文件:运行 `configen init 配置文件` 从它反推 schema(默认写到配置文件旁的 `schema.json`,输入本身叫 `schema.json` 时则是 `schema.schema.json`,可用 `--output` 指定),再按它打印的「下一步」运行 `configen edit <schema 文件>`.
-- 只想试一下:把 [examples/schema.example.json](examples/schema.example.json) 复制到下面任一查找位置,改名为 `schema.json`.
+- 只想试一下:把 [examples/schema.example.json](examples/schema.example.json) 复制到下面任一查找位置,改名为 `schema.json`,然后打开 Configen(或运行 `configen edit schema.json`).
 
 ### Schema 查找顺序
 
@@ -137,7 +137,7 @@ name=$(configen form ./profile.toml --json | jq -r .name)
 | `output`(用户编辑的配置文件) | JSON, TOML | JSON, TOML(preserve-on-rewrite) | 由 `output.format` 决定,缺省 JSON |
 
 - 同目录下同名的 `manifest.json` 与 `manifest.toml`(或 `schema.json` 与 `schema.toml`)同时存在时,JSON 胜出.显式 `CONFIGEN_MANIFEST` / `CONFIGEN_SCHEMA` 按其自身的扩展名解析,不参与 JSON 优先回退.无法识别或缺扩展名的路径按 JSON 处理.
-- `output.format: "toml"` 时写盘走 `toml_edit::DocumentMut` 的 read-modify-write:保留用户注释、空行、原始键序和 schema 不知道的表(如 `[extra_module]`);schema 声明的 key 始终写当前 state 值,不在 schema leaf 集合内的 key 会被清理;行内表形状不变.遇到 `null` 或混合类型数组,在动盘前报 `OutputWriteError::UnsupportedType`.
+- `output.format: "toml"` 时写盘走 `toml_edit::DocumentMut` 的 read-modify-write:保留用户注释、空行、原始键序、顶层 key 和 schema 不知道的表(如 `[extra_module]`);在 schema 管理的表内,schema 声明的 key 始终写当前 state 值,不在 schema leaf 集合内的 key 会被清理;行内表形状不变.遇到 `null` 或混合类型数组,在动盘前报 `OutputWriteError::UnsupportedType`.
 - 示例入口见 [examples/README.md](examples/README.md);`examples/schema.example.json` 是通用 schema 示例.
 
 ## Schema 示例

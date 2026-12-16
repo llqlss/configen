@@ -191,6 +191,8 @@ make app-universal
 
 对外发布通过 [GitHub Releases](https://github.com/llqlss/configen/releases) 分发:release workflow 在推送 `V*` / `v*` tag(或手动 `workflow_dispatch`)后,校验 tag 与 [`VERSION`](../VERSION) 一致,构建 universal `.app`,并上传 zip 与 `SHA256SUMS.txt`.具体触发条件与资产名以 `.github/workflows/release.yml` 为准.
 
+**发布顺序**:先 push main,等 CI 的 `Test (macOS / stable)` job 通过,再 push `V*` / `v*` tag.不要把 main 和 tag 放在同一次 push 里:两个 workflow 的 macOS job 会同时争抢 GitHub-hosted runner 队列,后到的 Release job 可能在拿到 runner 前就被取消(`conclusion=cancelled`、`runner_name` 为空、`steps` 为 0).这不是构建失败,用 `gh run rerun <run-id>` 重跑即可.
+
 本地验收 `.app` 时跑 `make app-bundle-universal`(与 release workflow 同一目标);需要 `.dmg` 再跑 `make app-universal`.
 
 ### 版本号注入路径

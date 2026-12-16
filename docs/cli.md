@@ -1,31 +1,31 @@
 # 命令行与校验参考
 
-Configen 的命令行参考:子命令、常用参数、退出码,以及 `validate` 查什么.日常使用也可以只开 GUI;命令行适合脚本、自动化和批量检查.每个子命令的完整参数见 `configen <子命令> --help`.
+Configen 的命令行参考:子命令、常用参数、退出码,以及 `validate` 查什么.日常使用也可以只开 GUI;命令行适合脚本、自动化和批量检查.每个子命令的完整参数见 `configen <子命令> --help`;全局选项(如 `-v` / `--version`)见 `configen --help`.
 
 [返回 README](../README.md) · [文档索引](index.md)
 
 ## 命令速查
 
 ```bash
-configen                      # 打开编辑器(等同于 configen edit)
-configen edit [schema]        # 显式子命令;可给 schema 路径
-configen form <schema>        # 一次性表单:填完提交,结果写到 stdout
-configen validate <path>...   # 只校验 schema / manifest,不开窗口
-configen completion <shell>   # 生成补全脚本
-configen keys <schema>        # 列出字段 key / 类型 / 默认值(TSV / --json)
-configen dump <schema>        # 输出合并后的完整配置(默认值 + output 文件)
-configen set <schema> k=v...  # 无头写入一个字段(--set-json / --dry-run / --check)
-configen check <schema> [--strict]  # 检查配置文件里哪些键 / 值不会生效
-configen test <schema> --cases configen.cases.toml  # 跑 schema 案例
-configen init <config>        # 从现有配置反推 schema(--output / --force / --defaults type|current)
-configen meta-schema          # 输出 schema 的 JSON Schema 2020-12(--write <path> [--force])
-configen history <schema>    # 列出 output 的历史备份;--restore <path> 先备份当前 output 再原子恢复
-configen merge <schema> <left> <right> --prefer mine|theirs  # 按字段合并;输出 JSON,或 --output *.toml 写 TOML
-configen mcp [--schema <path>]           # 只读 MCP stdio server(agent 读 schema/values/validate)
-configen doctor [schema]      # 诊断 schema / manifest / output / action
-configen diff <schema> <left> <right>  # 对比两份配置(只读)
-configen install-cli          # 把当前 App 的二进制链接到 /usr/local/bin/configen
-configen version              # 打印版本号
+configen                                                       # 打开编辑器(等同于 configen edit)
+configen edit [schema]                                         # 显式子命令;可给 schema 路径
+configen form <schema>                                         # 一次性表单:填完提交,结果写到 stdout
+configen validate <path>...                                    # 只校验 schema / manifest,不开窗口
+configen completion <shell>                                    # 生成补全脚本
+configen keys <schema>                                         # 列出字段 key / 类型 / 默认值(TSV / --json)
+configen dump <schema>                                         # 输出合并后的完整配置(默认值 + output 文件)
+configen set <schema> k=v...                                   # 无头写入一个字段(--set-json / --dry-run / --check)
+configen check <schema> [--strict]                             # 检查配置文件里哪些键 / 值不会生效
+configen test <schema> --cases configen.cases.toml             # 跑 schema 案例
+configen init <config>                                         # 从现有配置反推 schema(--output / --force / --defaults type|current)
+configen meta-schema                                           # 输出 schema 的 JSON Schema 2020-12(--write <path> [--force])
+configen history <schema>                                      # 列出 output 的历史备份;--restore <path> 先备份当前 output 再原子恢复
+configen merge <schema> <left> <right> --prefer mine|theirs    # 按字段合并;输出 JSON,或 --output *.toml 写 TOML
+configen mcp [--schema <path>]                                 # 只读 MCP stdio server(agent 读 schema/values/validate)
+configen doctor [schema]                                       # 诊断 schema / manifest / output / action
+configen diff <schema> <left> <right>                          # 对比两份配置(只读)
+configen install-cli                                           # 把当前 App 的二进制链接到 /usr/local/bin/configen
+configen version                                               # 打印版本号
 ```
 
 | 命令 | 作用 |
@@ -112,7 +112,7 @@ save action,失败退出 `3`.退出码 `0` / `1` / `2` / `3`(成功 / 输入错�
 `-v` / `--version` / `version` 打印版本号后退出;`-q` / `--quiet` 只对 `edit` / `form`
 (含无子命令的默认启动)有作用,写在 `validate` / `completion` 上会直接报错.
 
-与 action 有关的全局开关:`--trust-actions`(显式信任 cwd 自动发现的 schema)只在 `edit` / `form` / `doctor` 的帮助里显示;`--no-actions`(禁用全部 action)还在 `set` 的帮助里显示.完整语义见 [Action 参考](actions.md).
+与 action 有关的全局开关:`--trust-actions`(信任隐式发现的 schema)只在 `edit` / `form` / `doctor` 的帮助里显示;`--no-actions`(禁用全部 action)还在 `set` 的帮助里显示.完整语义见 [Action 参考](actions.md).
 
 `edit` / `form` 的选项:
 
@@ -122,7 +122,7 @@ save action,失败退出 `3`.退出码 `0` / `1` / `2` / `3`(成功 / 输入错�
 | `-o` / `--output <路径>` | 覆盖 schema 里写的 output 路径,格式由扩展名决定 |
 | `--log <路径>` | 把启动/运行期日志同时写入该文件.覆盖 manifest 里的 `log.system.path` 并强制开启,`max_size_kb` / `keep_archives` 仍从 manifest 合并 |
 | `-q` / `--quiet` | 抑制启动期日志(等价于 `CONFIGEN_QUIET=1`,优先级更高) |
-| `-v` / `--version` | 打印版本号后退出 |
+| `-v` / `--version` | 打印版本号后退出(全局参数,只在顶层 `configen --help` 列出) |
 | `-h` / `--help` | 打印帮助后退出;`configen <命令> --help` 看该命令的选项 |
 
 ### form: 一次性表单
@@ -183,9 +183,8 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
 
 - **传进来的文件根本不是 schema** —— 空文件(编辑器清空过 / 写了一半崩掉)、写着
   别的工具配置的 TOML,它们**全都能「解析成功」**(`ConfigSchema` 每个字段都带
-  `#[serde(default)]`),然后一条检查都不触发.修之前这几类一律报 `OK` + 退出码 0,
-  其中空文件最危险:CI 一路绿灯,而 GUI 里打开的是一份空表单.现在会直说
-  「没有任何顶层键」.
+  `#[serde(default)]`),然后一条检查都不触发.其中空文件最危险:CI 一路绿灯,
+  而 GUI 里打开的是一份空表单.现在会直说「没有任何顶层键」.
 - **顶层键拼错** —— `[widnow]` 这种:serde 对认不得的键默默忽略,整块都不生效.
   报 **error**(退出码 1),但**后面的检查照跑** —— 文件其余部分是好的,那些问题一并
   报出来,不必改一处跑一次.整份文件一个能识别的键都没有是另一回事(那压根不是
@@ -196,11 +195,9 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
   `configs[3] ("server_host").lable 不会被读取`;分组里的会带上两层下标
   (`groups[1].items[2] ("…")`).
 - **顶层表段内部的键名拼错** —— `[font]` / `[window]` / `[output]` / `[ui]` /
-  `[post_save]` / `[motion]` 六个段里写了各段 struct 没有的键(实测 `[font]` 里写
-  `faimly = "X"` 修之前拿到的是 `OK` + 退出码 0).报出来的位置就是用户在文件里看到的
-  那一行:`[font] 里的 faimly 不会被读取`.键集是**从 struct 自己现取的**,不是手抄
-  一份会过期的清单 —— `skip_serializing_if` 会让现取漏掉字段,那条由一条守卫测试
-  逐字段核对钉住.
+  `[post_save]` / `[motion]` 六个段里写了各段 struct 没有的键.报出来的位置就是用户
+  在文件里看到的那一行:`[font] 里的 faimly 不会被读取`.键集是**从 struct 自己现取的**,不是手抄
+  一份会过期的清单 —— `skip_serializing_if` 会让现取漏掉字段,由一条测试逐字段核对钉住.
 - **manifest 的同类问题** —— `validate` 传的是哪一份文件**由内容决定**:顶层出现
   `version` / `schemas` / `lock_edits` 就当 manifest 校验,检查项见 [用 `validate` 检查 manifest](manifest.md#7-用-validate-检查-manifest).
 <!-- -->
@@ -209,14 +206,14 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
 - **写错的正则**(`pattern`)—— 该配置项被丢弃.
 - **group 顶层用了只对字段生效的字段** —— serde 静默忽略,写了等于没写.清单是
   `ConfigItem` 的键减去 `ConfigGroup` 的键**现算**的(两个 struct 都序列化一遍取差集),
-  不是手抄的 —— 手抄那版实测漏了 8 个(`alpha` / `bool_widget` / `disabled_tooltip` /
-  `monospace` / `option_values` / `path_filter` / `path_kind` / `secret`).
+  不是手抄的 —— 手抄的清单容易漏字段(`alpha` / `bool_widget` / `disabled_tooltip` /
+  `monospace` / `option_values` / `path_filter` / `path_kind` / `secret` 等).
 - **`alpha` 写在非 `color` 类型上** —— 只有 `color` 的渲染路径会读它,其余类型上写了等于没写.
 - **颜色值解析不了 / 跟面板糊在一起** —— 前者(拼成 `#GGGGGG` / `notacolor` / 少一位的
   `#12345`)会被 `parse_color_rgba` 判 None,渲染路径拿不到颜色就**按没写处理**;
-  修之前 `validate` 对这种值一个字都不说.后者是**两个主题都查**:`font.default_color`
+  `validate` 会点名这种值.后者是**两个主题都查**:`font.default_color`
   与 `color` / `description_color` / `prefix_color` / `suffix_color` 是文字色,对不上
-  面板底色的 3:1 就点名是哪个主题 —— 实测示例里写死的 `#333333` 在深色面板
+  面板底色的 3:1 就点名是哪个主题 —— 示例里写死的 `#333333` 在深色面板
   (`#1B1B1B`)上只有 1.4:1,整屏文字糊成一片.之所以两个主题都查,是因为
   **manifest 顶层的 `theme` 会覆盖 schema 自己的 `theme`**:作者按浅色挑的颜色,
   用户一个全局深色主题就能让它在界面上消失.
@@ -251,7 +248,7 @@ warning: 配置项 "beta"(第 10 行) 的 color = "notacolor" 不是合法颜色
   界面照原样渲染,而作者以为生效了.
 - **`min` / `max` / `step` 写在非 `number` / `integer` 的类型上,`multiline_rows` 写在非
   `string` 的类型上,`text_width` / `placeholder` 写在"没有输入框"的类型上** ——
-  这一组只被对应控件的渲染路径读.实测最坑的是 `{"type":"string","min":1,"max":9}`:
+  这一组只被对应控件的渲染路径读.最容易误解的是 `{"type":"string","min":1,"max":9}`:
   作者以为限了长度,实际 `validate` 一个字不说、输入框一个字符都不拦.
   `text_width` 只在 `string` / `color` / `path` / `string_list` / `combo` / `key_value`
   六条路径被读,`placeholder` 只在其中五条(没有 `color` —— hex 框不挂 hint).

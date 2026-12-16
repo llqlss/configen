@@ -3,6 +3,14 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [0.50.1] - 2026-12-17
+
+### Fixed
+
+- 修正 README 的 TOML 输出说明:只清理 schema 管理的表内陈旧 key,顶层 key 与 schema 不知道的表保留.
+- 快速开始补上试示例后的下一步;`docs/cli.md` 删除沿历史叙事的措辞、对齐命令速查表并澄清全局选项看顶层 help.
+- `configen check --strict` 的帮助行补上 step;`--trust-actions` 的说明改成信任隐式发现的 schema.
+- 开发指南补充发布顺序:等 main 的 CI 通过后再推 tag,并说明 macOS runner 排队取消后用 `gh run rerun` 重跑.
 ## [0.50.0] - 2026-12-17
 
 ### Changed

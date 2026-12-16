@@ -62,7 +62,7 @@ pub struct StartupOptions {
     pub json: bool,
     /// 抑制启动期日志(等价于 `CONFIGEN_QUIET=1`,优先级更高).
     pub quiet: bool,
-    /// 允许隐式发现(cwd)的 schema 执行 load/save action.
+    /// 允许隐式发现的 schema 执行 load/save action.
     pub trust_actions: bool,
     /// 禁止执行任何 schema action(含 click / save / load).
     pub no_actions: bool,
@@ -208,7 +208,7 @@ struct Cli {
     // 出现在它们的 --help 里、却在传参时报错.只有 edit / form 各自声明一份.
     #[arg(short = 'q', long = "quiet")]
     quiet: bool,
-    /// 允许 cwd 自动发现的 schema 执行 load/save action
+    /// 允许隐式发现的 schema 执行 load/save action
     #[arg(long = "trust-actions", global = true)]
     trust_actions: bool,
     /// 禁止执行任何 schema action
@@ -500,7 +500,7 @@ struct CheckArgs {
     /// 结果以一行 JSON 写到 stdout
     #[arg(long)]
     json: bool,
-    /// 额外报 min/max 超界与 pattern 不匹配(默认只报不会生效的键/值)
+    /// 额外报 min/max/step 超界与 pattern 不匹配(默认只报不会生效的键/值)
     #[arg(long)]
     strict: bool,
 }
