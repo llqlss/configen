@@ -11,6 +11,7 @@
 - 快速开始补上试示例后的下一步;`docs/cli.md` 删除沿历史叙事的措辞、对齐命令速查表并澄清全局选项看顶层 help.
 - `configen check --strict` 的帮助行补上 step;`--trust-actions` 的说明改成信任隐式发现的 schema.
 - 开发指南补充发布顺序:等 main 的 CI 通过后再推 tag,并说明 macOS runner 排队取消后用 `gh run rerun` 重跑.
+
 ## [0.50.0] - 2026-12-17
 
 ### Changed
