@@ -186,12 +186,12 @@ pub enum CliCommand {
     about = "JSON schema 驱动的配置编辑器.",
     disable_version_flag = true,
     override_usage = "configen [OPTIONS] [COMMAND]\n       configen [OPTIONS]          无 COMMAND 时打开编辑器(等同 edit)",
-    after_help = "环境变量:\n  CONFIGEN_SCHEMA / CONFIGEN_MANIFEST  指定 schema / manifest 路径(查找顺序第 1 级)\n  CONFIGEN_TRUST_ACTIONS=1             显式信任隐式发现的 load/save action\n  CONFIGEN_QUIET=1                     抑制启动期日志(等价 -q)\n\nschema / manifest 按 4 级查找:\n  $CONFIGEN_* → 当前目录 → 可执行文件同目录 → ~/configen/\n\n显式 schema 参数 / --output 强制 legacy 单 schema 模式(忽略 manifest).\n\n退出码:\n  validate: 0 全部通过 / 1 有错误(或 --strict 下有警告) / 2 有文件读不到\n  form:     0 成功 / 1 取消 / 2 启动或参数错误 / 3 已输出但 save action 失败\n  keys:     0 成功 / 2 读不到或 schema 非法\n  dump:     0 成功 / 1 渲染失败 / 2 读不到或 schema 非法\n  check:    0 没有不会生效的键 / 1 有 / 2 读不到 schema 或配置文件
+    after_help = "常见任务:\n  首次写 schema: configen init config.json → 按打印的下一步运行 configen edit\n  校验 schema: configen validate schema.json\n  诊断问题: configen doctor schema.json\n  无头修改: configen set schema.json key=value --dry-run\n\n环境变量:\n  CONFIGEN_SCHEMA / CONFIGEN_MANIFEST  指定 schema / manifest 路径(查找顺序第 1 级)\n  CONFIGEN_TRUST_ACTIONS=1             显式信任隐式发现的 load/save action\n  CONFIGEN_QUIET=1                     抑制启动期日志(等价 -q)\n\nschema / manifest 按 4 级查找:\n  $CONFIGEN_* → 当前目录 → 可执行文件同目录 → ~/configen/\n\n显式 schema 参数 / --output 强制 legacy 单 schema 模式(忽略 manifest).\n\n退出码:\n  validate: 0 全部通过 / 1 有错误(或 --strict 下有警告) / 2 有文件读不到\n  form:     0 成功 / 1 取消 / 2 启动或参数错误 / 3 已输出但 save action 失败\n  keys:     0 成功 / 2 读不到或 schema 非法\n  dump:     0 成功 / 1 渲染失败 / 2 读不到或 schema 非法\n  check:    0 没有不会生效的键 / 1 有 / 2 读不到 schema 或配置文件
   diff:     0 无差异 / 1 有差异(仅 --exit-code) / 2 读不到或解析失败
   merge:    0 成功 / 2 读不到、参数错误或写出失败
   history:  0 成功 / 2 读不到、没有 output 或恢复失败
   mcp:      0 正常退出 / 2 schema 读不到
-  doctor:   0 检查完成 / 2 读不到 schema
+  doctor:   0 检查完成 / 2 读不到或解析失败
   test:     0 全过 / 1 有失败 / 2 文件或解析错误
   init:     0 成功 / 1 输入错误或拒绝覆盖
   meta-schema: 0 成功 / 2 写文件失败
@@ -403,7 +403,7 @@ struct TestCaseArgs {
 struct InitArgs {
     /// 现有配置文件(JSON / TOML)
     config: PathBuf,
-    /// schema 输出路径;默认在配置文件旁生成 schema.json
+    /// schema 输出路径;默认在配置文件旁生成 schema.json(输入同名时是 schema.schema.json)
     #[arg(short, long)]
     output: Option<PathBuf>,
     /// 覆盖已存在的 schema 文件
@@ -520,11 +520,38 @@ pub(crate) fn env_truthy(name: &str) -> bool {
 /// 统一在这里改内置文案:`parse_args` 若直接用 `Cli::command()`,补全那边看到的
 /// 和帮助里显示的就是两棵不同的树.
 pub fn build_cli() -> clap::Command {
+    // 这三个是 global 参数,clap 默认会印进每个子命令的 help;只有实际读取
+    // 它们的子命令才展示(set 只认 --no-actions). 在 build() 前改:build 后
+    // mut_arg 会让 clap 的参数索引缓存失效.
+    let shown = ["edit", "form", "doctor"];
+    let mut cmd = Cli::command();
+    let hide_global = |id: &str| {
+        cmd.get_arguments()
+            .find(|a| a.get_id() == id)
+            .unwrap_or_else(|| panic!("{id} 在顶层定义"))
+            .clone()
+            .hide(true)
+    };
+    let hidden_trust = hide_global("trust_actions");
+    let hidden_no = hide_global("no_actions");
+    // -v 只需在顶层展示. 每个子命令都重复一遍会挤掉真正的选项; 同样的
+    // hidden clone 保留它可被接受,只是不出现在子命令 help 里.
+    let hidden_version = hide_global("version");
+    cmd = cmd.mut_subcommands(move |sub| {
+        let name = sub.get_name().to_string();
+        let sub = if shown.contains(&name.as_str()) {
+            sub
+        } else if name == "set" {
+            sub.arg(hidden_trust.clone())
+        } else {
+            sub.arg(hidden_trust.clone()).arg(hidden_no.clone())
+        };
+        sub.arg(hidden_version.clone())
+    });
+    cmd.build();
     // 内置 `--help` / `help` 子命令是 build 时才注入的,所以先 build 再改.
     let chinese_help =
         |c: clap::Command| c.mut_arg("help", |a| a.help("打印帮助").long_help("打印帮助"));
-    let mut cmd = Cli::command();
-    cmd.build();
     chinese_help(cmd)
         .mut_subcommands(|sub| {
             if sub.get_name() == "help" {

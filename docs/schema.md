@@ -3,6 +3,8 @@
 本文是写 `schema.json` / `schema.toml` 时的字段参考:schema 顶层有哪些字段、`configs[]` 里
 每一项能写什么、12 种字段类型各自的语义.
 
+> **第一次写 schema?** 有现成配置文件时,先运行 `configen init <配置文件>` 生成一份 schema(默认写在配置文件旁的 schema.json,输入本身叫 schema.json 时则是 schema.schema.json,可用 --output 指定),再按它打印的「下一步」运行 `configen edit <schema 文件>`.只想试一下,把 [`examples/schema.example.json`](../examples/schema.example.json) 复制成当前目录的 `schema.json` 后运行 `configen edit schema.json`;最小示例见 [README 的 Schema 示例](../README.md#schema-示例).
+
 - 想要**完整可复制的例子**:见 [`examples/`](../examples/).
 - 想知道**每个样式字段长什么样**:见 [UI 样式定制手册](./style-guide.md).
 - 想**执行外部命令**:见 [Action 参考](./actions.md).

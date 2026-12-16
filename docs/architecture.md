@@ -29,7 +29,7 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | `src/cli/install.rs` | `configen install-cli` / 菜单「安装命令行工具…」:把当前 `.app` 内的二进制链接到 `/usr/local/bin/configen`.路径门槛(非 `.app/Contents/MacOS`、挂载卷)与 shell / AppleScript 两层转义都在这里;提权走 `osascript ... with administrator privileges`,取消不报错 |
 | `src/cli/init.rs` | `configen init`:从现有 JSON/TOML 配置反推 schema,标量按类型映射、字符串数组 → `string_list`、对象递归拍平,对象数组/null 跳过并报告 |
 | `src/cli/meta.rs` | `configen meta-schema`:输出或落盘 schema 文件的 JSON Schema 2020-12 元规范 |
-| `src/cli/set.rs` | `configen set`:无头写入,按字段类型解析 `k=v` / `--set-json`,读现有 output 后原子写;`--dry-run` / `--check`(含父目录可写) / `--force` / `--run-actions` |
+| `src/cli/set.rs` | `configen set`:无头写入,按字段类型解析 `k=v` / `--set-json`,读现有 output 后原子写;`--dry-run` / `--check`(按 `create_parents` 规则检查父目录) / `--force` / `--run-actions` |
 | `src/cli/test.rs` | `configen test`:读取 `version = 1` 的案例 TOML,逐例求值可见性/输出/`min`/`max`/`step`/`pattern` 以及哪些 action 会被触发;只读,判定但不执行 action |
 | `src/lib.rs` | 公共 API + re-export,供 examples / 集成测试引用 |
 | `src/i18n.rs` | 界面文案的中英查表:`Lang` 枚举 + `t()`,文案在 [`locales/*.toml`](../locales/) 里 **编译期嵌入**(无运行期文件 IO).语言是 `ConfigApp` 的字段而不是全局状态,理由见模块头 |

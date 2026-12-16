@@ -262,7 +262,7 @@ configen validate ~/configen/manifest.toml || exit 1
   `schema:` / `output:` 行同一套手势).没有 manifest 文件时(旧的单 schema 模式)整行不显示
 - 左侧栏列出 manifest 所有 schema,点击切换/激活;同样支持双击复制路径 / `⌘` 双击定位
   (注意**双击的第一下仍然会激活那一行** —— 那是 egui 双击检测的顺序,拦不掉)
-- 顶部 tab 列出当前打开的 session,可关闭
+- 顶部 tab 列出当前打开的 session,可关闭.手动保存模式下,有未应用修改的 tab(以及侧边栏那一行)带黄色圆点,上次写盘失败的带红点
 - 右上 `+` 按钮添加新 schema(弹文件选择对话框,写入 manifest 落盘;`lock_edits=true` 时整个按钮隐藏)
 - 右键 schema 条目:重载 / 关闭 tab / 从 manifest 移除(`lock_edits=true` 时"移除"项整个隐藏,连同分隔符一起)
 - 各 session 状态完全隔离:独立的 output / 自动保存计时器 / 撤销栈 / 后台任务

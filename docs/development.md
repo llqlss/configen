@@ -41,7 +41,7 @@
 
 - Rust stable.
 - macOS 10.15 或更高版本(arm64 + x86_64 双架构均支持;universal binary 一份覆盖两平台).
-- 构建安装包还需要 Xcode Command Line Tools(`codesign` + `hdiutil` + `lipo`,系统自带).
+- 源码编译和构建安装包都需要 Xcode Command Line Tools(`clang`,`codesign` + `hdiutil` + `lipo`,系统自带).
 - sccache / lld:仓库的 [`.cargo/config.toml`](../.cargo/config.toml) 把 `rustc-wrapper` 设为 `sccache`,并为两个 Darwin target 指定 clang + lld 链接,本地构建(含 `make app-*` 打包)默认需要:
 
 ```bash
@@ -176,7 +176,7 @@ worktree 不隔离运行时数据:给 `.app` 烘了 `CONFIGEN_MANIFEST`(会同�
 # 1. 同步版本号(改 VERSION 后必做)
 make check-version-sync
 
-# 2. 跑全套 CI 等价验证(fmt + lint + test)
+# 2. 跑本地主检查(fmt + lint + test;CI 还会做 --locked 构建与 .app 打包)
 make ci
 
 # 3. 产出 universal .app + .dmg(双架构一站式,推荐发布产物)

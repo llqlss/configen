@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::cli::doctor::{nearest_existing_dir, parent_or_dot};
 use crate::schema::{ConfigItem, ConfigSchema, OutputFormat};
 use crate::state::AppState;
 
@@ -143,6 +144,9 @@ pub fn run_set(
         Ok(s) => s,
         Err(e) => return err(e),
     };
+    // schema.output.create_parents 本身是写盘约定,默认 true;--create-parents 只是
+    // 额外的显式开关,不能把 schema 已经允许的默认当成 false.
+    let create_parents = create_parents || schema.output.as_ref().is_some_and(|o| o.create_parents);
     let expanded_schema = schema_path.clone();
     let (path, mut format) = match resolve_output(&expanded_schema, &schema, file) {
         Ok(v) => v,
@@ -198,20 +202,24 @@ pub fn run_set(
         return 0;
     }
     if check_only {
-        let parent = path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        if !parent.is_dir() || path.is_dir() {
+        let parent = parent_or_dot(&path);
+        if path.is_dir() {
             return 2;
         }
+        let probe_dir = if parent.is_dir() {
+            parent
+        } else if create_parents {
+            nearest_existing_dir(parent)
+        } else {
+            return 2;
+        };
         // `--check` 的承诺是「现在写会不会在路径层失败」;父目录存在不等于可写,
         // 用一个唯一探测文件验证 create_new / 删除权限,不触碰 output 本身.
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let probe = parent.join(format!(
+        let probe = probe_dir.join(format!(
             ".configen-set-check-{}-{stamp}.tmp",
             std::process::id()
         ));
@@ -226,7 +234,7 @@ pub fn run_set(
                     serde_json::json!({"path": path.display().to_string(), "ok": false, "error": e.to_string()})
                 ));
             } else {
-                crate::cli::write_stderr(&format!("not writable: {}\n", parent.display()));
+                crate::cli::write_stderr(&format!("not writable: {}\n", probe_dir.display()));
             }
             return 2;
         }

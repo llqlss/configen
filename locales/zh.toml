@@ -102,7 +102,7 @@
 "warn.title.not_found" = "未找到 schema 文件"
 "warn.footer.repair" = "已使用内置默认 schema 继续运行.\n修复文件后,可通过「{menu} → {item}」重试."
 "warn.footer.duplicate_group_key" = "重复的分组已自动改名,内容照常加载 —— 界面上的字段一个都不少.\n建议改掉 schema 里重复的 group key,否则每次启动都会看到这条提示."
-"warn.footer.not_found" = "当前显示的是内置示例 schema,不是你的配置文件.\n在上面列出的任一目录放一个 schema.json 后重启."
+"warn.footer.not_found" = "当前显示的是内置示例 schema,不是你的配置文件.\n已有配置: 运行 configen init <配置文件> 生成 schema(默认写在配置文件旁的 schema.json),再按它打印的「下一步」运行 configen edit <schema 文件>.\n只想试示例: 把 https://github.com/llqlss/configen/blob/main/examples/schema.example.json 保存为 ~/configen/schema.json 后重启.\n字段说明: https://github.com/llqlss/configen/blob/main/docs/schema.md"
 "manifest_warn.title.fatal" = "manifest 加载失败"
 "manifest_warn.title.fixed" = "manifest 已自动修正"
 "manifest_warn.hint.fatal" = "manifest 损坏或不兼容.已回退到单 schema 模式(查找 schema.json)."

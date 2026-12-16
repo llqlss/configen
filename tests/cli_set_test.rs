@@ -199,3 +199,20 @@ fn set_check_rejects_output_whose_parent_is_a_file() {
     assert_eq!(set(&s, &["mode=z"], &[], false, true, false), 2);
     assert!(!dir.path().join("blocker/out.json").exists());
 }
+
+#[test]
+fn set_honors_schema_create_parents_without_cli_flag() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = dir.path().join("schema.json");
+    std::fs::write(
+        &s,
+        r#"{"output":{"path":"nested/dir/out.json","format":"json","create_parents":true},"configs":[
+            {"key":"mode","label":"M","type":"string","default":"a"}
+        ]}"#,
+    )
+    .unwrap();
+    assert_eq!(set(&s, &["mode=z"], &[], false, true, false), 0);
+    assert!(!dir.path().join("nested").exists(), "--check 不应创建目录");
+    assert_eq!(set(&s, &["mode=z"], &[], false, false, false), 0);
+    assert!(dir.path().join("nested/dir/out.json").is_file());
+}

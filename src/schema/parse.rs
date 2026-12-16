@@ -170,7 +170,7 @@ pub fn parse_schema_with_warnings(
     let mut schema: ConfigSchema = match parse_result {
         Ok(s) => s,
         Err(detail) => {
-            info!("schema 解析失败: {detail},使用内置默认");
+            info!("schema 解析失败: {detail}");
             let warning = SchemaLoadWarning {
                 kind: SchemaLoadWarningKind::Parse,
                 path: source_path.map(|p| p.to_path_buf()),
@@ -183,7 +183,7 @@ pub fn parse_schema_with_warnings(
         match merge_extends(&schema, source_path, 0) {
             Ok(merged) => schema = merged,
             Err(detail) => {
-                info!("schema extends 解析失败: {detail},使用内置默认");
+                info!("schema extends 解析失败: {detail}");
                 let warning = SchemaLoadWarning {
                     kind: SchemaLoadWarningKind::Parse,
                     path: source_path.map(|p| p.to_path_buf()),
@@ -267,7 +267,7 @@ pub fn parse_schema_with_warnings(
     // 路径结构校验:任何冲突都让整个 schema 加载失败,回到内置默认并弹告警.
     // 单项非法已经在上面 retain 阶段丢弃,这里只看整体结构.
     if let Err(err) = validate_config_paths(&schema.configs) {
-        info!("schema 配置路径结构非法: {err},使用内置默认");
+        info!("schema 配置路径结构非法: {err}");
         let warning = SchemaLoadWarning {
             kind: SchemaLoadWarningKind::PathConflict,
             path: source_path.map(|p| p.to_path_buf()),
@@ -337,7 +337,7 @@ pub fn parse_schema_with_warnings(
             }
         }
         if let Err(err) = validate_config_paths(&all_paths) {
-            info!("schema group/items 配置路径结构非法: {err},使用内置默认");
+            info!("schema group/items 配置路径结构非法: {err}");
             let warning = SchemaLoadWarning {
                 kind: SchemaLoadWarningKind::PathConflict,
                 path: source_path.map(|p| p.to_path_buf()),

@@ -105,7 +105,7 @@
 "warn.title.not_found" = "Schema File Not Found"
 "warn.footer.repair" = "Running with the built-in default schema.\nFix the file, then retry via “{menu} → {item}”."
 "warn.footer.duplicate_group_key" = "The duplicate groups were renamed and everything loaded as usual — no fields are missing.\nConsider fixing the duplicate group keys in the schema; otherwise this notice appears on every launch."
-"warn.footer.not_found" = "You are looking at the built-in example schema, not your own config file.\nPut a schema.json in one of the directories listed above and restart."
+"warn.footer.not_found" = "You are looking at the built-in example schema, not your own config file.\nHave a config? Run configen init <config-file> to create a schema (by default next to the config), then run the configen edit command it prints.\nJust trying it out? Save https://github.com/llqlss/configen/blob/main/examples/schema.example.json as ~/configen/schema.json and restart.\nField reference: https://github.com/llqlss/configen/blob/main/docs/schema.md"
 "manifest_warn.title.fatal" = "Manifest Failed to Load"
 "manifest_warn.title.fixed" = "Manifest Auto-corrected"
 "manifest_warn.hint.fatal" = "The manifest is corrupt or incompatible. Fell back to single-schema mode (looking for schema.json)."

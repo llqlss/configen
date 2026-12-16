@@ -948,6 +948,17 @@ mod tests {
             !footer.contains("修复文件"),
             "NotFound 没有文件可修,文案必须换一套,实际:{footer}"
         );
+        for hint in [
+            "configen init",
+            "https://github.com/llqlss/configen/blob/main/examples/schema.example.json",
+            "https://github.com/llqlss/configen/blob/main/docs/schema.md",
+            "~/configen/schema.json",
+        ] {
+            assert!(
+                footer.contains(hint),
+                "NotFound 指引缺少可执行下一步 {hint}:{footer}"
+            );
+        }
     }
 
     /// 其余种类的告警都是「文件读到了但有问题」,指引要保留重载入口.
@@ -1024,7 +1035,7 @@ mod tests {
             "detail 没画出来 —— 用户看不到具体错在哪:{texts:?}"
         );
         assert!(
-            shows(&texts, "在上面列出的任一目录放一个 schema.json"),
+            shows(&texts, "已有配置: 运行 configen init"),
             "底部指引没画出来 —— 用户不知道下一步做什么:{texts:?}"
         );
     }

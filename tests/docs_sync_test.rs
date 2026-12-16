@@ -50,6 +50,11 @@ const USER_DOCS: &[(&str, &str)] = &[
     ("docs/schema.md", SCHEMA_DOC),
     ("docs/manifest.md", MANIFEST_DOC),
     ("docs/actions.md", ACTIONS_DOC),
+    ("docs/cli.md", include_str!("../docs/cli.md")),
+    (
+        "docs/interaction.md",
+        include_str!("../docs/interaction.md"),
+    ),
     ("docs/index.md", include_str!("../docs/index.md")),
 ];
 

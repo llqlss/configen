@@ -51,7 +51,7 @@ enum LinkStatus {
 }
 
 /// POSIX shell 单引号转义：整串包在单引号里，内部的单引号换成 `'\''`.
-fn shell_quote(s: &str) -> String {
+pub(super) fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 

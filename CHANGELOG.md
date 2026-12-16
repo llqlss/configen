@@ -3,7 +3,25 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.50.0] - 2026-12-17
+
+### Changed
+
+- **README 重写并拆分长参考** —— 从 907 行精简到 304 行：首屏直接说明是什么、给谁用、怎么安装；命令行完整参考移到 [docs/cli.md](docs/cli.md)，保存与交互移到 [docs/interaction.md](docs/interaction.md)，主 README 只留入口和文档导航。
+- **`configen --help` 增加常见任务示例** —— 首次写 schema、校验 schema、诊断问题、无头修改各一行，并修正 `doctor` 的退出码说明。
+- **子命令 `--help` 只展示该命令实际支持的全局选项** —— `--trust-actions` / `--no-actions` 和 `--version` 不再在无关子命令的帮助里重复。
+
+### Fixed
+
+- **`configen doctor` 遇到 schema 解析失败时退出 2** —— 以前解析失败仍按内置默认 schema 继续检查并返回 0，看起来一切正常；现在 stderr 报「解析 schema 失败」并返回 2，不再打印 fallback 报告。
+- **`configen doctor` 在 `create_parents = true` 时如实显示可写** —— 父目录不存在但首次保存会创建时，writable 为 yes 并附提示；不再一律说 no。
+- **`configen set` 也遵循 schema 的 `output.create_parents`** —— 与编辑器一致，父目录不存在且该选项为 true 时自动创建；`--check` 同样接受这种情况。
+- **`configen init` 的文本输出列出未推断字段** —— 以前只报 `skipped 2`；现在给出字段名和下一步命令 `configen edit …`。
+- **未找到 schema 的弹窗给出下一步** —— 中文 / 英文指引现在说明 `configen init`、可复制的 `examples/schema.example.json` 与字段文档位置。
+
+### Added
+
+- **`docs/cli.md` 与 `docs/interaction.md`** —— 从 README 拆出的命令行与保存交互完整参考；`docs/index.md` 和文档守卫同步登记。
 
 ## [0.49.0] - 2026-12-16
 

@@ -259,6 +259,102 @@ fn quiet_is_accepted_only_by_edit_and_form() {
 }
 
 #[test]
+fn action_switches_are_shown_only_where_they_do_something() {
+    for cmd in [
+        "validate",
+        "completion",
+        "keys",
+        "dump",
+        "test",
+        "init",
+        "meta-schema",
+        "diff",
+        "merge",
+        "mcp",
+        "history",
+        "check",
+        "install-cli",
+        "version",
+    ] {
+        let CliCommand::PrintHelp(text) = parse_args(&args(&[cmd, "--help"]))
+            .unwrap_or_else(|e| panic!("{cmd} --help 失败: {e}"))
+        else {
+            panic!("{cmd} --help 应是帮助");
+        };
+        assert!(
+            !text.contains("--trust-actions"),
+            "{cmd} --help 不该展示 --trust-actions:\n{text}"
+        );
+        assert!(
+            !text.contains("--no-actions"),
+            "{cmd} --help 不该展示 --no-actions:\n{text}"
+        );
+    }
+    for cmd in ["edit", "form", "doctor"] {
+        let CliCommand::PrintHelp(text) = parse_args(&args(&[cmd, "--help"])).unwrap() else {
+            panic!("{cmd} --help 应是帮助");
+        };
+        assert!(
+            text.contains("--trust-actions"),
+            "{cmd} --help 应展示 --trust-actions:\n{text}"
+        );
+        assert!(
+            text.contains("--no-actions"),
+            "{cmd} --help 应展示 --no-actions:\n{text}"
+        );
+    }
+    let CliCommand::PrintHelp(text) = parse_args(&args(&["set", "--help"])).unwrap() else {
+        panic!("set --help 应是帮助");
+    };
+    assert!(
+        text.contains("--no-actions"),
+        "set --help 应展示 --no-actions:\n{text}"
+    );
+    assert!(
+        !text.contains("--trust-actions"),
+        "set --help 不该展示 --trust-actions:\n{text}"
+    );
+}
+
+#[test]
+fn version_flag_is_shown_only_at_top_level() {
+    for cmd in [
+        "edit",
+        "form",
+        "validate",
+        "completion",
+        "keys",
+        "dump",
+        "set",
+        "check",
+        "test",
+        "init",
+        "meta-schema",
+        "history",
+        "merge",
+        "mcp",
+        "doctor",
+        "diff",
+        "install-cli",
+        "version",
+    ] {
+        let CliCommand::PrintHelp(text) = parse_args(&args(&[cmd, "--help"]))
+            .unwrap_or_else(|e| panic!("{cmd} --help 失败: {e}"))
+        else {
+            panic!("{cmd} --help 应是帮助");
+        };
+        assert!(
+            !text.contains("--version"),
+            "{cmd} --help 不该重复展示 --version:\n{text}"
+        );
+    }
+    let CliCommand::PrintHelp(text) = parse_args(&args(&["--help"])).unwrap() else {
+        panic!("顶层 --help 应是帮助");
+    };
+    assert!(text.contains("--version"), "{text}");
+}
+
+#[test]
 fn validate_carries_its_own_paths() {
     assert_eq!(
         parse_args(&args(&["validate", "s.json"])).unwrap(),

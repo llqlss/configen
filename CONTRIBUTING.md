@@ -17,7 +17,7 @@
 git clone https://github.com/llqlss/configen.git
 cd configen
 make dev    # cargo fmt + clippy + test
-make ci     # 与 CI 等价的完整检查:格式、lint、版本同步、测试
+make ci     # 本地主检查:格式、lint、版本同步、测试(CI 还跑 release 构建与 .app 打包)
 ```
 
 改公开 API 或文档注释后,再跑一次 `make check-rustdoc`.

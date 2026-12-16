@@ -12,7 +12,9 @@
 
 想搭一个配置文件编辑器?按这个顺序看:
 
-1. [README.md](../README.md) — 功能简介 / 快速开始 / 命令行选项 / 保存与交互 / 开发、本地构建与发布.
+1. [README.md](../README.md) — 项目简介 / 功能 / 安装 / 快速开始 / 文档导航.
+   - [docs/cli.md](./cli.md) — 命令行完整参考:子命令 / 选项 / 退出码 / `validate` 输出.
+   - [docs/interaction.md](./interaction.md) — 保存模式 / 快捷键 / 生成结果预览 / 界面缩放 / 字段搜索.
 2. [docs/schema.md](./schema.md) — **写 schema 的主要参考**:顶层字段 / `window` / `output` / 12 种字段类型 / 点号路径 / 过滤字段.
 3. [docs/style-guide.md](./style-guide.md) — `configs[].*` / `groups[].*` 全部样式字段(含 `emphasis` / `accent` / `preset` / `divider` / `actions`)+ 全局字体配置(§40).**设计系统入门推荐先读 §6–§13**:设计原则 / 推荐调色板 / 字号梯度 / 间距栅格 / 暗色模式 / 动画 / 可访问性 / 快速入门.
 4. [docs/actions.md](./actions.md) — **执行外部命令**:`[actions.<name>]` 是三种触发时机(click / save / load)的唯一参考文档.旧写法 [`[[configs.actions]]`](./actions.md#configsactions-字段命令按钮) 与 [`[post_save]`](./actions.md#post_save-保存后钩子) 是它的别名,字段语义完全相同,迁移对照在该文 §12.
@@ -52,7 +54,9 @@
 
 | 文档 | 用途 | 受众 |
 |---|---|---|
-| [README.md](../README.md) | 项目门面 / 快速开始 / 命令行选项 / 保存与交互 / 开发与打包 | 所有人 |
+| [README.md](../README.md) | 项目门面 / 功能 / 安装 / 快速开始 / 文档导航 | 所有人 |
+| [docs/cli.md](./cli.md) | 命令行完整参考:子命令 / 选项 / 退出码 / `validate` 输出 | 所有用户 |
+| [docs/interaction.md](./interaction.md) | 保存模式 / 快捷键 / 生成结果预览 / 界面缩放 / 字段搜索 | 所有用户 |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | 贡献指南:问题反馈 / 本地开发 / 提交约定 | 贡献者 |
 | [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) | 社区行为准则 | 所有人 |
 | [SECURITY.md](../SECURITY.md) | 私下报告安全漏洞的渠道 | 所有人 |
@@ -70,12 +74,13 @@
 
 ## 内容该放哪份文档
 
-README 只留"从零上手到跑起来"需要的东西:简介 / 功能一览 / 快速开始 / 命令行 /
-保存与交互 / 开发与打包.任何**按字段查阅**型的内容都归专题文档 —— 之前这些内容
-堆在 README 里,一份文件长到 2000 行,既没人能通读,也拖慢了想找单个字段的人.
+README 只留"从零上手到跑起来"需要的东西:简介 / 功能一览 / 安装 / 快速开始 /
+常用命令 / 文档导航.命令行与保存交互的完整参考在专题文档,README 只留入口.
 
 | 内容 | 去哪 |
 |---|---|
+| 命令行参数 / 退出码 / `validate` 输出 | [cli.md](./cli.md) |
+| 保存模式 / 快捷键 / 生成结果预览 / 界面缩放 / 字段搜索 | [interaction.md](./interaction.md) |
 | schema 顶层字段 / `configs[]` 字段 / 字段类型语义 | [schema.md](./schema.md) |
 | 任何影响**外观**的字段(`color` / `padding` / `preset` / `divider` / `font` …) | [style-guide.md](./style-guide.md) |
 | 执行外部命令的任何写法、任何触发时机 | [actions.md](./actions.md) |

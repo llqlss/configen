@@ -165,18 +165,43 @@ pub fn run_init(
             })
         ));
     } else {
-        crate::cli::write_stdout(&format!(
-            "wrote {} ({} fields{})\n",
-            out_path.display(),
-            field_count,
-            if skipped.is_empty() {
-                String::new()
-            } else {
-                format!(", skipped {}", skipped.len())
-            }
-        ));
+        crate::cli::write_stdout(&human_summary(&out_path, field_count, &skipped));
     }
     0
+}
+
+/// 普通文本输出:列出跳过的字段名,避免用户只看 "skipped 2" 却不知道漏了什么.
+fn human_summary(out_path: &Path, field_count: usize, skipped: &[String]) -> String {
+    let skipped_note = if skipped.is_empty() {
+        String::new()
+    } else {
+        format!(", skipped {}", skipped.len())
+    };
+    let mut out = format!(
+        "wrote {} ({} fields{})\n",
+        out_path.display(),
+        field_count,
+        skipped_note
+    );
+    if !skipped.is_empty() {
+        out.push_str(&format!("未推断的字段(需手写): {}\n", skipped.join(", ")));
+    }
+    out.push_str(&format!(
+        "下一步: configen edit {}\n",
+        shell_quote(&out_path.display().to_string())
+    ));
+    out
+}
+
+fn shell_quote(value: &str) -> String {
+    if !value.is_empty()
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-+:@~".contains(c))
+    {
+        return value.to_string();
+    }
+    super::install::shell_quote(value)
 }
 
 fn flatten(
@@ -245,6 +270,26 @@ mod tests {
 
     fn read_json(path: &Path) -> Value {
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn human_summary_names_skipped_fields_and_next_command() {
+        let text = human_summary(
+            Path::new("schema.json"),
+            1,
+            &["servers".into(), "maybe".into()],
+        );
+        assert!(text.contains("skipped 2"));
+        assert!(text.contains("未推断的字段(需手写): servers, maybe"));
+        assert!(text.contains("下一步: configen edit schema.json"));
+        let clean = human_summary(Path::new("schema.json"), 2, &[]);
+        assert!(!clean.contains("未推断"), "没有跳过字段时不要提: {clean}");
+        assert_eq!(shell_quote("sub dir/schema.json"), "'sub dir/schema.json'");
+        assert_eq!(shell_quote("it's.json"), "'it'\\''s.json'");
+        assert!(
+            human_summary(Path::new("sub dir/schema.json"), 1, &[])
+                .contains("下一步: configen edit 'sub dir/schema.json'")
+        );
     }
 
     #[test]

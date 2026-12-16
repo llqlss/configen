@@ -355,7 +355,7 @@ check: check-version-sync ## 快速过编译错误(clippy 已含这一步, 只�
 # 指纹跟 `cargo check` 不同,两者不共享缓存,串起来 = 把同一遍类型检查跑两次.
 # 实测(2026-09-21, target/debug/deps 清理后): check 1.5s + clippy 2.4s,
 # 省掉的是纯重复的一遍.
-ci: check-version-sync fmt-check lint test ## CI 风格:fmt-check + lint + test(clippy 已含 check)
+ci: check-version-sync fmt-check lint test ## 本地主检查:fmt-check + lint + test(CI 还跑 release 构建与 .app 打包)
 
 dev: fmt check-version-sync lint test ## 本地开发循环:fmt + lint + test(clippy 已含 check)
 

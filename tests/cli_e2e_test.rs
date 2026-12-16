@@ -887,6 +887,24 @@ fn doctor_reports_relative_output_next_to_schema() {
     assert!(stdout.contains("已存在"), "{stdout}");
 }
 
+#[test]
+fn doctor_invalid_schema_exits_two_without_fallback_report() {
+    let dir = tempdir().unwrap();
+    std::fs::write(dir.path().join("schema.json"), "{ not json").unwrap();
+
+    let out = configen()
+        .current_dir(dir.path())
+        .args(["doctor", "schema.json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("解析 schema 失败"), "{stderr}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!stdout.contains("source: builtin"), "{stdout}");
+    assert!(!stdout.contains("parse: ok"), "{stdout}");
+}
+
 /// `CONFIGEN_TRUST_ACTIONS=1` 必须让隐式发现的 schema 获得 action 信任.
 #[test]
 fn doctor_trust_env_authorizes_implicit_schema() {

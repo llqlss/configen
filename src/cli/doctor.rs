@@ -93,6 +93,22 @@ fn probe_dir_writable(dir: &Path) -> bool {
     }
 }
 
+pub(super) fn parent_or_dot(path: &Path) -> &Path {
+    path.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+}
+
+pub(super) fn nearest_existing_dir(mut path: &Path) -> &Path {
+    while !path.exists() {
+        match path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => path = parent,
+            _ => return Path::new("."),
+        }
+    }
+    path
+}
+
 fn check_output(schema: &crate::schema::ConfigSchema, schema_path: Option<&Path>) -> OutputInfo {
     let mut info = OutputInfo::default();
     let Some(out) = schema.output.as_ref() else {
@@ -114,17 +130,14 @@ fn check_output(schema: &crate::schema::ConfigSchema, schema_path: Option<&Path>
         crate::schema::OutputFormat::Toml => "toml".into(),
     };
     info.exists = resolved.exists();
-    info.parent_exists = resolved.parent().map(|p| p.exists()).unwrap_or(false);
+    let parent = parent_or_dot(&resolved);
+    info.parent_exists = parent.exists();
     if resolved.is_dir() {
         info.note = Some("output 路径是目录".into());
         return info;
     }
     if info.parent_exists {
         // 用一个临时探测文件判断目录可写,不触碰 output 本身.
-        let parent = resolved
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
         if probe_dir_writable(parent) {
             info.writable = Some(true);
         } else {
@@ -132,8 +145,18 @@ fn check_output(schema: &crate::schema::ConfigSchema, schema_path: Option<&Path>
             info.note = Some("父目录不可写".into());
         }
     } else {
-        info.writable = Some(false);
-        info.note = Some("父目录不存在".into());
+        if out.create_parents {
+            if probe_dir_writable(nearest_existing_dir(parent)) {
+                info.writable = Some(true);
+                info.note = Some("父目录不存在,首次保存会创建".into());
+            } else {
+                info.writable = Some(false);
+                info.note = Some("父目录不存在,且上级目录不可写".into());
+            }
+        } else {
+            info.writable = Some(false);
+            info.note = Some("父目录不存在".into());
+        }
     }
     // 扩展名与 format 不一致时给出提示:`.toml` 配 JSON format 会写出
     // TOML 扩展名的 JSON,肉眼很难第一时间发现.只对明确的 .json/.toml 提示,
@@ -184,11 +207,15 @@ fn check_output(schema: &crate::schema::ConfigSchema, schema_path: Option<&Path>
             info.history_note = Some("history 路径不是目录".into());
             false
         } else {
-            let parent = resolved
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty())
-                .unwrap_or_else(|| Path::new("."));
-            if probe_dir_writable(parent) {
+            let parent = parent_or_dot(&resolved);
+            if !parent.exists() && out.create_parents {
+                if probe_dir_writable(nearest_existing_dir(parent)) {
+                    info.history_note = Some("父目录不存在,首次保存后才会创建历史目录".into());
+                    true
+                } else {
+                    false
+                }
+            } else if probe_dir_writable(parent) {
                 info.history_note = Some("目录不存在,首次写盘时创建".into());
                 true
             } else {
@@ -455,7 +482,7 @@ fn render_text(
     out
 }
 
-/// 返回进程退出码:0 检查完成,2 schema 读不到.
+/// 返回进程退出码:0 检查完成,2 schema 读不到或解析失败.
 pub fn run_doctor(
     schema_arg: Option<&Path>,
     json: bool,
@@ -467,14 +494,20 @@ pub fn run_doctor(
         Some(p) => crate::io::load_schema_for(p),
         None => crate::io::load_schema_with_warning(),
     };
-    if let Some(w) = warning.as_ref()
-        && matches!(w.kind, crate::schema::SchemaLoadWarningKind::Read)
-    {
-        crate::cli::write_stderr(&format!(
-            "读取 schema 失败:{}\n",
-            w.detail.render(crate::i18n::Lang::Zh)
-        ));
-        return 2;
+    if let Some(w) = warning.as_ref() {
+        let action = match w.kind {
+            crate::schema::SchemaLoadWarningKind::Read => "读取",
+            crate::schema::SchemaLoadWarningKind::Parse
+            | crate::schema::SchemaLoadWarningKind::PathConflict => "解析",
+            _ => "",
+        };
+        if !action.is_empty() {
+            crate::cli::write_stderr(&format!(
+                "{action} schema 失败:{}\n",
+                w.detail.render(crate::i18n::Lang::Zh)
+            ));
+            return 2;
+        }
     }
     let (manifest, manifest_err, manifest_path) = crate::io::load_manifest_with_warning();
     let lint = source_path(&source).and_then(|p| {
@@ -662,6 +695,38 @@ mod tests {
                 .ends_with(".configen-history")
         );
         assert!(info.history_note.is_some());
+    }
+
+    #[test]
+    fn missing_parent_is_writable_when_create_parents_is_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let schema: crate::schema::ConfigSchema = serde_json::from_value(serde_json::json!({
+            "output": {"path": "missing/deep/out.json", "format": "json", "create_parents": true, "history": true},
+            "configs": []
+        }))
+        .unwrap();
+        let info = check_output(&schema, Some(&dir.path().join("schema.json")));
+        assert!(!info.parent_exists);
+        assert_eq!(info.writable, Some(true));
+        assert!(info.note.unwrap_or_default().contains("首次保存会创建"));
+        assert_eq!(info.history_writable, Some(true));
+        assert!(info.history_note.unwrap_or_default().contains("首次保存后"));
+    }
+
+    #[test]
+    fn relative_schema_path_does_not_misreport_missing_parent() {
+        let schema: crate::schema::ConfigSchema = serde_json::from_value(serde_json::json!({
+            "output": {"path": "configen-doctor-relative-output.json", "format": "json"},
+            "configs": []
+        }))
+        .unwrap();
+        let info = check_output(&schema, Some(Path::new("schema.json")));
+        assert!(info.parent_exists);
+        assert_eq!(info.writable, Some(true));
+        assert!(
+            !info.note.unwrap_or_default().contains("父目录不存在"),
+            "裸相对 output 名的父目录就是当前目录,不应说父目录不存在"
+        );
     }
 
     #[cfg(unix)]
