@@ -37,17 +37,8 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test
         run: cargo test --locked
-
-  bundle:
-    name: Bundle .app
-    runs-on: macos-latest
-    needs: test
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+      # 第二个 macOS job 会再次排队:本轮 Bundle .app 排了 15 分钟被 GitHub 取消.
+      # 把 headless .app 验证串在同一个 test job 后,每轮 CI 只占一个 macOS runner.
       - name: Version sync check (VERSION == Cargo.toml)
         # 防御:即使本地跳过 `make ci` 直接 `make app-*`,CI 仍能拦截 release-time 分裂.
         run: make check-version-sync
