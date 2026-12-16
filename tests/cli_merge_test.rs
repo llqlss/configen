@@ -1,4 +1,4 @@
-use configen::cli_merge::run_merge;
+use configen::cli::merge::run_merge;
 
 #[test]
 fn merge_refuses_to_overwrite_schema() {

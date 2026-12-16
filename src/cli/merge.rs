@@ -21,7 +21,7 @@ pub fn run_merge(
     let right = crate::schema::expand_tilde(Path::new(right));
     let left = left.to_string_lossy().into_owned();
     let right = right.to_string_lossy().into_owned();
-    let schema = match crate::cli_query::load_schema_for_diff(schema_path) {
+    let schema = match crate::cli::query::load_schema_for_diff(schema_path) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("merge: {e}");
@@ -33,14 +33,14 @@ pub fn run_merge(
         return 2;
     }
 
-    let left_map = match crate::cli_diff::load_flat(&left, None) {
+    let left_map = match crate::cli::diff::load_flat(&left, None) {
         Ok(m) => m,
         Err(e) => {
             eprintln!("merge: {e}");
             return 2;
         }
     };
-    let right_map = match crate::cli_diff::load_flat(&right, None) {
+    let right_map = match crate::cli::diff::load_flat(&right, None) {
         Ok(m) => m,
         Err(e) => {
             eprintln!("merge: {e}");

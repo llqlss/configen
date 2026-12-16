@@ -139,7 +139,7 @@ pub fn run_set(
     create_parents: bool,
 ) -> i32 {
     let schema_path = &crate::schema::expand_tilde(schema_path);
-    let schema = match crate::cli_query::load_schema_for_diff(schema_path) {
+    let schema = match crate::cli::query::load_schema_for_diff(schema_path) {
         Ok(s) => s,
         Err(e) => return err(e),
     };

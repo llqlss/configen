@@ -12,7 +12,7 @@ pub fn run_test(
 ) -> i32 {
     let schema_path = &crate::schema::expand_tilde(schema_path);
     let cases_path = &crate::schema::expand_tilde(cases_path);
-    let schema = match crate::cli_query::load_schema_for_diff(schema_path) {
+    let schema = match crate::cli::query::load_schema_for_diff(schema_path) {
         Ok(s) => s,
         Err(e) => {
             crate::cli::write_stderr(&format!("读 schema {} 失败:{e}\n", schema_path.display()));

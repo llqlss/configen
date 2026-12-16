@@ -1,0 +1,132 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "V*"
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要发布的 tag(如 V0.48.0);必须已存在,且与 VERSION 一致"
+        required: true
+        type: string
+
+# 顶层只读;只有 publish job 需要 contents: write 来创建 release / 上传资产.
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  # 与 CI 相同:.cargo/config.toml 的 rustc-wrapper=sccache 在 runner 上不存在;
+  # RUSTFLAGS 同时覆盖 target.*.rustflags 里的 -fuse-ld=lld(runner 没 lld).
+  RUSTC_WRAPPER: ""
+
+jobs:
+  build:
+    name: Build universal .app
+    runs-on: macos-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+      - name: Verify tag matches VERSION
+        id: meta
+        env:
+          REQUESTED_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${REQUESTED_TAG#refs/tags/}"
+          case "$tag" in
+            [Vv]*) ;;
+            *) echo "::error::tag 必须以 V 或 v 开头: $tag"; exit 1 ;;
+          esac
+          version="$(tr -d '[:space:]' < VERSION)"
+          if [ "${tag#[Vv]}" != "$version" ]; then
+            echo "::error::tag $tag 与 VERSION $version 不一致"
+            exit 1
+          fi
+          tag_commit="$(git rev-parse "refs/tags/$tag^{commit}")"
+          if [ "$tag_commit" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::checkout 的 commit 不是 tag $tag 指向的 commit"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+          echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+      - name: Install Rust stable (universal targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+      - name: Build universal .app (headless; no .dmg)
+        # 只产 .app,不调 create-dmg / Finder. make app-bundle-universal 会先跑 check-version-sync.
+        run: make app-bundle-universal
+      - name: Verify .app (lipo arches + version)
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="target/universal/bundle/osx/Configen.app"
+          binary="$app/Contents/MacOS/Configen"
+          test -x "$binary"
+          lipo -archs "$binary" | grep -qw arm64
+          lipo -archs "$binary" | grep -qw x86_64
+          plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist" | grep -qx "$RELEASE_VERSION"
+      - name: Package .app with ditto and write sha256
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="target/universal/bundle/osx/Configen.app"
+          zip="Configen_V${RELEASE_VERSION}_universal.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
+          shasum -a 256 "$zip" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Upload release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: |
+            Configen_V*_universal.zip
+            SHA256SUMS.txt
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: dist
+      - name: Create or update GitHub Release
+        env:
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          zip="Configen_V${RELEASE_VERSION}_universal.zip"
+          test -f "$zip"
+          test -f SHA256SUMS.txt
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$zip" SHA256SUMS.txt --clobber
+          else
+            gh release create "$RELEASE_TAG" "$zip" SHA256SUMS.txt \
+              --title "Configen $RELEASE_TAG" --generate-notes --verify-tag
+          fi

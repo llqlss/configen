@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+# CI 只读仓库内容;不给任何写权限(上传 artifact 不需要 contents: write).
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
@@ -47,17 +51,19 @@ jobs:
       - name: Version sync check (VERSION == Cargo.toml)
         # 防御:即使本地跳过 `make ci` 直接 `make app-*`,CI 仍能拦截 release-time 分裂.
         run: make check-version-sync
-      - name: Build .app + .dmg
+      - name: Build .app (headless; no .dmg)
+        # app-bundle-* 只产 .app,不调 create-dmg / AppleScript / Finder —— GitHub hosted
+        # runner 没有 GUI 会话,make app-* 的 .dmg 步骤会失败.
         # GitHub runner 是 macos-latest 通常 arm64, uname -m 直接即 host arch;
         # sed 把历史上的 aarch64 输出归一化到 Makefile target 名 (arm64).
-        run: make app-$(uname -m | sed 's/aarch64/arm64/')
+        run: make "app-bundle-$(uname -m | sed 's/aarch64/arm64/')"
       - name: Self-test Info.plist generator
         run: python3 scripts/write_info_plist.py --self-test
       - name: Upload .app artifact
         uses: actions/upload-artifact@v4
         with:
           name: Configen.app
-          # make app-* 的产物在 target/<target>/<profile>/bundle/osx/ 下,
+          # make app-bundle-* 的产物在 target/<target>/<profile>/bundle/osx/ 下,
           # 不是 target/release/ (默认 CARGO_PROFILE=release-dev).
           path: target/*/release-dev/bundle/osx/Configen.app
           # 找不到产物时直接失败 —— 默认的 warn 会让 job 绿着但没有 artifact.

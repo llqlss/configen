@@ -647,10 +647,10 @@ mod tests {
     /// 原样绝对路径,这里破例只会让"为什么单单这行带波浪号"变成新的困惑.
     #[test]
     fn manifest_label_carries_prefix_and_full_path() {
-        let path = std::path::Path::new("/Users/example/configen/manifest.json");
+        let path = std::path::Path::new("/Users/me/configen/manifest.json");
         assert_eq!(
             manifest_path_label(Some(path)).as_deref(),
-            Some("manifest: /Users/example/configen/manifest.json")
+            Some("manifest: /Users/me/configen/manifest.json")
         );
     }
 

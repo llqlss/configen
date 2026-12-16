@@ -3,16 +3,16 @@
 
 [package]
 name = "configen"
-version = "0.48.0"
+version = "0.49.0"
 edition = "2024"
 description = "JSON-driven configuration editor built with egui"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/llq-abc/configen"
-homepage = "https://github.com/llq-abc/configen"
+repository = "https://github.com/llqlss/configen"
+homepage = "https://github.com/llqlss/configen"
 readme = "README.md"
 keywords = ["config", "editor", "gui", "egui", "json"]
 categories = ["config", "gui", "command-line-utilities"]
-authors = ["llq <llq@abc.com>"]
+authors = ["llqlss"]
 
 [dependencies]
 # persistence:UI 状态跨启动保留 —— 侧边栏宽度、分组折叠、各 ScrollArea 的滚动位置、

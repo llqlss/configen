@@ -19,18 +19,18 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | 模块 | 职责 |
 |---|---|
 | `src/main.rs` | 进程入口:CLI 分发 / 窗口尺寸 / eframe 启动;`form` 模式在 eframe 返回后写 stdout 并决定退出码 |
-| `src/cli.rs` | 命令行参数解析(clap 多级子命令:`edit` / `form` / `validate` / `completion` / `keys` / `dump` / `check` / `set` / `doctor` / `diff` / `merge` / `history` / `init` / `meta-schema` / `test` / `mcp` / `install-cli` / `version`)与无 GUI 子命令的 IO.`lint_schema` 是纯函数;`parse_args` 的 `Run` 分支会做启动前路径校验(best-effort 预读 schema/manifest),不是纯函数 |
-| `src/cli_query.rs` | 只读查询命令 `keys` / `dump` / `check`:前两者复用 GUI 的「默认值 + output 回填」合并逻辑,`check` 反过来找出配置文件里**不会生效**的键与值;都不写盘、不触发 action |
-| `src/cli_diff.rs` | `configen diff`:把两份 JSON/TOML 递归拍平成点号路径,按 schema key 并集比较;secret 值显示 `<redacted>`;`--exit-code` 供 CI 使用 |
-| `src/cli_mcp.rs` | 只读 MCP stdio server:JSON-RPC `initialize` / `tools/list` / `tools/call`;三个工具只读,secret 值打码,不执行 action |
-| `src/cli_merge.rs` | `configen merge`:按 schema key 并集逐字段选择 mine/theirs,数组按整体处理,未知 key 丢弃;输出格式按 `--output` 扩展名(JSON/TOML) |
-| `src/cli_history.rs` | `configen history`:列出/恢复 `.configen-history/` 备份;恢复前先备份当前 output(可回滚),再原子写回,并保护被选中的备份不被 limit 裁剪 |
-| `src/cli_doctor.rs` | `configen doctor`:只读诊断 schema 来源、manifest、lint、output 可写/可解析、history 目录/备份数、action 静态可执行性与信任状态、时区与版本;不执行 action |
-| `src/cli_install.rs` | `configen install-cli` / 菜单「安装命令行工具…」:把当前 `.app` 内的二进制链接到 `/usr/local/bin/configen`.路径门槛(非 `.app/Contents/MacOS`、挂载卷)与 shell / AppleScript 两层转义都在这里;提权走 `osascript ... with administrator privileges`,取消不报错 |
-| `src/cli_init.rs` | `configen init`:从现有 JSON/TOML 配置反推 schema,标量按类型映射、字符串数组 → `string_list`、对象递归拍平,对象数组/null 跳过并报告 |
-| `src/cli_meta.rs` | `configen meta-schema`:输出或落盘 schema 文件的 JSON Schema 2020-12 元规范 |
-| `src/cli_set.rs` | `configen set`:无头写入,按字段类型解析 `k=v` / `--set-json`,读现有 output 后原子写;`--dry-run` / `--check`(含父目录可写) / `--force` / `--run-actions` |
-| `src/cli_test.rs` | `configen test`:读取 `version = 1` 的案例 TOML,逐例求值可见性/输出/`min`/`max`/`step`/`pattern` 以及哪些 action 会被触发;只读,判定但不执行 action |
+| `src/cli/mod.rs` | 命令行参数解析(clap 多级子命令:`edit` / `form` / `validate` / `completion` / `keys` / `dump` / `check` / `set` / `doctor` / `diff` / `merge` / `history` / `init` / `meta-schema` / `test` / `mcp` / `install-cli` / `version`)与无 GUI 子命令的 IO.`lint_schema` 是纯函数;`parse_args` 的 `Run` 分支会做启动前路径校验(best-effort 预读 schema/manifest),不是纯函数 |
+| `src/cli/query.rs` | 只读查询命令 `keys` / `dump` / `check`:前两者复用 GUI 的「默认值 + output 回填」合并逻辑,`check` 反过来找出配置文件里**不会生效**的键与值;都不写盘、不触发 action |
+| `src/cli/diff.rs` | `configen diff`:把两份 JSON/TOML 递归拍平成点号路径,按 schema key 并集比较;secret 值显示 `<redacted>`;`--exit-code` 供 CI 使用 |
+| `src/cli/mcp.rs` | 只读 MCP stdio server:JSON-RPC `initialize` / `tools/list` / `tools/call`;三个工具只读,secret 值打码,不执行 action |
+| `src/cli/merge.rs` | `configen merge`:按 schema key 并集逐字段选择 mine/theirs,数组按整体处理,未知 key 丢弃;输出格式按 `--output` 扩展名(JSON/TOML) |
+| `src/cli/history.rs` | `configen history`:列出/恢复 `.configen-history/` 备份;恢复前先备份当前 output(可回滚),再原子写回,并保护被选中的备份不被 limit 裁剪 |
+| `src/cli/doctor.rs` | `configen doctor`:只读诊断 schema 来源、manifest、lint、output 可写/可解析、history 目录/备份数、action 静态可执行性与信任状态、时区与版本;不执行 action |
+| `src/cli/install.rs` | `configen install-cli` / 菜单「安装命令行工具…」:把当前 `.app` 内的二进制链接到 `/usr/local/bin/configen`.路径门槛(非 `.app/Contents/MacOS`、挂载卷)与 shell / AppleScript 两层转义都在这里;提权走 `osascript ... with administrator privileges`,取消不报错 |
+| `src/cli/init.rs` | `configen init`:从现有 JSON/TOML 配置反推 schema,标量按类型映射、字符串数组 → `string_list`、对象递归拍平,对象数组/null 跳过并报告 |
+| `src/cli/meta.rs` | `configen meta-schema`:输出或落盘 schema 文件的 JSON Schema 2020-12 元规范 |
+| `src/cli/set.rs` | `configen set`:无头写入,按字段类型解析 `k=v` / `--set-json`,读现有 output 后原子写;`--dry-run` / `--check`(含父目录可写) / `--force` / `--run-actions` |
+| `src/cli/test.rs` | `configen test`:读取 `version = 1` 的案例 TOML,逐例求值可见性/输出/`min`/`max`/`step`/`pattern` 以及哪些 action 会被触发;只读,判定但不执行 action |
 | `src/lib.rs` | 公共 API + re-export,供 examples / 集成测试引用 |
 | `src/i18n.rs` | 界面文案的中英查表:`Lang` 枚举 + `t()`,文案在 [`locales/*.toml`](../locales/) 里 **编译期嵌入**(无运行期文件 IO).语言是 `ConfigApp` 的字段而不是全局状态,理由见模块头 |
 | `src/info.rs` | 由 [`build.rs`](../build.rs) 编译期注入版本号 / BUNDLE_ID 等元信息 |
@@ -76,7 +76,7 @@ Configen 将 schema 定义 / 运行时值 / 文件写入和界面渲染分离.�
 | 模块 | 职责 |
 |---|---|
 | `src/state.rs` | 运行时 values / dirty 标志和撤销 / 重做 |
-| `src/io.rs` | schema 定位 / manifest 定位 / 文件 IO 入口 |
+| `src/io/mod.rs` | schema 定位 / manifest 定位 / 文件 IO 入口 |
 | `src/io/manifest.rs` | manifest 读写 |
 | `src/io/output.rs` | output 读取与写盘调度 |
 | `src/io/toml_output.rs` | TOML 输出的保留语义(改一个键不动其余格式) |

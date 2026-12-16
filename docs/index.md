@@ -12,7 +12,7 @@
 
 想搭一个配置文件编辑器?按这个顺序看:
 
-1. [README.md](../README.md) — 功能简介 / 快速开始 / 命令行选项 / 保存与交互 / 开发与离线打包.
+1. [README.md](../README.md) — 功能简介 / 快速开始 / 命令行选项 / 保存与交互 / 开发、本地构建与发布.
 2. [docs/schema.md](./schema.md) — **写 schema 的主要参考**:顶层字段 / `window` / `output` / 12 种字段类型 / 点号路径 / 过滤字段.
 3. [docs/style-guide.md](./style-guide.md) — `configs[].*` / `groups[].*` 全部样式字段(含 `emphasis` / `accent` / `preset` / `divider` / `actions`)+ 全局字体配置(§40).**设计系统入门推荐先读 §6–§13**:设计原则 / 推荐调色板 / 字号梯度 / 间距栅格 / 暗色模式 / 动画 / 可访问性 / 快速入门.
 4. [docs/actions.md](./actions.md) — **执行外部命令**:`[actions.<name>]` 是三种触发时机(click / save / load)的唯一参考文档.旧写法 [`[[configs.actions]]`](./actions.md#configsactions-字段命令按钮) 与 [`[post_save]`](./actions.md#post_save-保存后钩子) 是它的别名,字段语义完全相同,迁移对照在该文 §12.
@@ -30,14 +30,20 @@
 
 1. [README.md](../README.md) — 了解整个项目的功能边界.
 2. [docs/architecture.md](./architecture.md) — 模块边界 / 启动数据流 / 保存流程 / 统一 action 派发 / UI 更新循环.
-3. [docs/development.md](./development.md) — 环境 / 验证顺序 / 修改同步要求 / **多会话并行:worktree 判据** / **版本同步规则** / **离线打包 Makefile 流程**.
+3. [docs/development.md](./development.md) — 环境 / 验证顺序 / 修改同步要求 / **多任务并行:git worktree** / **版本同步规则** / **本地构建与发布 Makefile 流程**.
 4. [docs/decisions/](./decisions/) — 重大设计决策的 ADR,了解"为什么这样设计"而非"现在是什么样".
+
+### 我是贡献者
+
+1. [CONTRIBUTING.md](../CONTRIBUTING.md) — 问题反馈、本地开发与提交改动的约定.
+2. [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) — 社区行为准则.
+3. [SECURITY.md](../SECURITY.md) — 私下报告安全漏洞(请勿公开 issue).
 
 ### 我是发布 / 打包人员
 
-1. [README.md#当前版本](../README.md#当前版本) — 版本号同步表 + 离线打包约束.
+1. [README.md#当前版本](../README.md#当前版本) — 版本号同步表 + 本地构建与发布约束.
 2. [README.md#开发](../README.md#开发) — `make` 目标 / `make app-{arch}` / `make repack-{arch}` / `CONFIGEN_MANIFEST` 烘包.
-3. [docs/development.md](./development.md) — 验证顺序 + 版本同步 + 离线打包 Makefile 章节.
+3. [docs/development.md](./development.md) — 验证顺序 + 版本同步 + 本地构建与发布 Makefile 章节.
 4. [`Makefile`](../Makefile) — `help` 目标可列出全部 phony.
 
 ---
@@ -47,12 +53,15 @@
 | 文档 | 用途 | 受众 |
 |---|---|---|
 | [README.md](../README.md) | 项目门面 / 快速开始 / 命令行选项 / 保存与交互 / 开发与打包 | 所有人 |
+| [CONTRIBUTING.md](../CONTRIBUTING.md) | 贡献指南:问题反馈 / 本地开发 / 提交约定 | 贡献者 |
+| [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) | 社区行为准则 | 所有人 |
+| [SECURITY.md](../SECURITY.md) | 私下报告安全漏洞的渠道 | 所有人 |
 | [docs/schema.md](./schema.md) | schema 编写参考:顶层字段 / `window` / `output` / 12 种字段类型 / 点号路径 / 过滤字段 | schema 作者 |
 | [docs/style-guide.md](./style-guide.md) | UI 样式定制完整手册(§1–§39)+ 全局字体配置(§40) | schema 作者 / 二次开发者 |
 | [docs/actions.md](./actions.md) | 执行外部命令:统一 Action 表 / 条件 / 重试 / 占位符 + 旧写法迁移 | schema 作者 |
 | [docs/manifest.md](./manifest.md) | 多 schema 管理:manifest 字段 / 工作区级覆盖 / `validate` | schema 作者 |
 | [docs/architecture.md](./architecture.md) | 模块边界 / 数据流 / 设计约束 | 二次开发者 |
-| [docs/development.md](./development.md) | 开发环境 / 验证顺序 / 修改同步要求 / **多会话并行 worktree** / **版本同步 + 离线打包** | 二次开发者 / 打包人员 |
+| [docs/development.md](./development.md) | 开发环境 / 验证顺序 / 修改同步要求 / **多任务并行:git worktree** / **版本同步 + 本地构建与发布** | 二次开发者 / 打包人员 |
 | [docs/decisions/](./decisions/) | 重要设计决策记录(ADR) | 二次开发者 |
 | [CHANGELOG.md](../CHANGELOG.md) | 每个版本的变更记录(遵循 [Keep a Changelog](https://keepachangelog.com/) + [SemVer](https://semver.org/)) | 所有人 |
 | [examples/](../examples/) | 主参考 + 场景化 + 样式/Action 画廊,均可零告警解析(`gallery_*` 测试守护) | schema 作者 |

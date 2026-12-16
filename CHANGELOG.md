@@ -5,6 +5,22 @@
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-16
+
+### Changed
+
+- **BREAKING:CLI 模块目录化** —— `configen::cli_*` 不再存在,改为 `configen::cli::*`;`configen::io::*` 路径不变.下游如有 `use configen::cli_...` 需要跟着改.
+
+### Added
+
+- **对外发布与社区文档** —— 新增 `CONTRIBUTING.md`、`CODE_OF_CONDUCT.md`、`SECURITY.md`、`LICENSE` / `LICENSE-MIT` / `LICENSE-APACHE`(MIT OR Apache-2.0 双许可)以及 GitHub issue / PR 模板;README 补徽章、参与贡献与许可入口.
+- **CI 与发布 workflow** —— 新增 `Release` workflow:推送版本 tag(或手动触发)后校验 tag 与 `VERSION` 一致,构建 universal `.app` 并上传 zip 与 `SHA256SUMS.txt` 到 GitHub Releases;CI 同步适配权限与 headless 打包.
+- **文档** —— 开发指南改写为「本地构建 + GitHub Releases 发布」,重写版本号同步规则(当前版本引用 `VERSION`,不写死字面),并补充本地开发前提.
+
+### Notes
+
+- 本轮为公开发布准备:除上述库模块路径调整外,无功能行为变更.
+
 ## [0.48.0] - 2026-11-13
 
 ### Added
@@ -843,7 +859,7 @@
 
 - **post_save 日志文件名改成可读格式**:
   `2026-10-15_143012_upload.sh_fail.log`(本地日期时间 + 命令 + 结果后缀),取代原来的
-  `1792037955___Library_SampleApp_Customize_forConfigen_s.log`。旧名字里那个 unix 秒要靠
+  `1792037955___Users_alice_Application_Support_ExampleApp_config_s.log`。旧名字里那个 unix 秒要靠
   心算才知道是哪天几点;命令里的 `/` 全折成 `_`、40 字符预算又被路径吃光之后,连"跑的
   是哪个脚本"都看不出来。现在只留 basename,参数跟在后面。
   - **同一秒里的同名记录不再互相覆盖**(追加 `-2`、`-3`)。同一批命令共用一个时间戳,
@@ -1101,8 +1117,8 @@
   入场费就是一次完整编译,之后每次迭代的成本与主工作区一样 —— 所以它是**隔离工具,不是
   提速工具**,判据只有一条:那两个任务是否必须同时改这个仓库。
 
-  顺带写明一条容易被误解的事:`Makefile` 的 `CONFIGEN_MANIFEST` 默认指向
-  `~/Library/SampleApp/...`,这个**真实路径会被烘进 `.app/Contents/Info.plist`** ——
+  顺带写明一条容易被误解的事:`Makefile` 的 `CONFIGEN_MANIFEST` 当时默认指向
+  本机某个真实 manifest 路径,这个**真实路径会被烘进 `.app/Contents/Info.plist`** ——
   worktree 隔离得了文件系统,隔离不了它,所以 GUI 验收仍须走无头手法。
 
 ## [0.20.0] - 2026-10-13
@@ -2225,7 +2241,7 @@
 
   ```
   $ configen --validate ~/configen/manifest.toml   # 一个 schema 字段都没有
-  OK  /Users/example/configen/manifest.toml            # exit 0
+  OK  /Users/alice/configen/manifest.toml            # exit 0
   $ configen --validate /tmp/empty.toml            # 空文件
   OK  /tmp/empty.toml                              # exit 0
   ```
@@ -2798,7 +2814,7 @@
 
   后果是用户什么都没改,文件 mtime 却动了:watch 这个文件的下游工具(构建脚本、
   另一个进程)会被无谓唤醒,版本控制里也会出现空 diff。这次是给用户的真实配置
-  (`~/Library/SampleApp/Customize/output_config.json`,auto + 100ms 间隔)做视觉验收时
+  (`~/Library/Application Support/ExampleApp/config.json`,auto + 100ms 间隔)做视觉验收时
   发现的 —— 零交互启动,10 秒内文件 mtime 就变了。
 
   现在 `dirty_at_start` 追加 `output_path` 不存在这一条。**首次运行生成初始文件的行为

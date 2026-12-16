@@ -43,4 +43,4 @@
 - `configen dump` / `check` 不会再把别的目录下的同名文件当成本 schema 的输出.
 - `doctor` 增加 history 目录与可执行位诊断后,路径也遵循同一规则;`--output` 仍是 cwd 相对.
 - 回归守卫:`tests/output_relative_path_test.rs`、`tests/cli_set_test.rs`、
-  `tests/cli_history_test.rs`、`src/cli_doctor.rs` 单元测试与 `tests/schema_test.rs` 的示例校验.
+  `tests/cli_history_test.rs`、`src/cli/doctor.rs` 单元测试与 `tests/schema_test.rs` 的示例校验.

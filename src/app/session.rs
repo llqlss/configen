@@ -395,7 +395,7 @@ impl SchemaSession {
     ///
     /// 这类路径保存一次就把定义文件覆盖成一份配置:启动时它会被当 output 读
     /// (未知键被忽略),用户随便改一个字段触发自动保存就回不来了. CLI 在
-    /// `cli_set::resolve_output` 早已拒绝,GUI 之前没有同样的检查.
+    /// `cli::set::resolve_output` 早已拒绝,GUI 之前没有同样的检查.
     ///
     /// 命中后:`output_path` 清空、`dirty` 清掉、`startup_read_error` 置位
     /// (`flush_if_dirty` 见到它就暂停自动保存),并挂一条错误 toast.

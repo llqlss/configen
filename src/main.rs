@@ -15,7 +15,7 @@ fn main() -> eframe::Result<()> {
             configen::cli::write_stdout(&text);
             return Ok(());
         }
-        Ok(CliCommand::InstallCli) => std::process::exit(configen::cli_install::run_cli()),
+        Ok(CliCommand::InstallCli) => std::process::exit(configen::cli::install::run_cli()),
         Ok(CliCommand::Validate {
             paths,
             json,
@@ -34,7 +34,7 @@ fn main() -> eframe::Result<()> {
             json,
             include_hidden,
             show_secrets,
-        }) => std::process::exit(configen::cli_query::run_keys_with_opts(
+        }) => std::process::exit(configen::cli::query::run_keys_with_opts(
             &schema,
             json,
             include_hidden,
@@ -44,7 +44,7 @@ fn main() -> eframe::Result<()> {
             schema,
             format,
             defaults,
-        }) => std::process::exit(configen::cli_query::run_dump(&schema, format, defaults)),
+        }) => std::process::exit(configen::cli::query::run_dump(&schema, format, defaults)),
         Ok(CliCommand::Set {
             schema,
             assignments,
@@ -57,7 +57,7 @@ fn main() -> eframe::Result<()> {
             force,
             check,
             create_parents,
-        }) => std::process::exit(configen::cli_set::run_set(
+        }) => std::process::exit(configen::cli::set::run_set(
             &schema,
             &assignments,
             &set_json,
@@ -80,7 +80,7 @@ fn main() -> eframe::Result<()> {
             list,
             exact,
             json,
-        }) => std::process::exit(configen::cli_test::run_test(
+        }) => std::process::exit(configen::cli::test::run_test(
             &schema,
             &cases,
             filter.as_deref(),
@@ -94,22 +94,22 @@ fn main() -> eframe::Result<()> {
             force,
             json,
             defaults,
-        }) => std::process::exit(configen::cli_init::run_init(
+        }) => std::process::exit(configen::cli::init::run_init(
             &config,
             output.as_deref(),
             force,
             json,
             &defaults,
         )),
-        Ok(CliCommand::MetaSchema { write, force }) => {
-            std::process::exit(configen::cli_meta::run_meta_schema(write.as_deref(), force))
-        }
+        Ok(CliCommand::MetaSchema { write, force }) => std::process::exit(
+            configen::cli::meta::run_meta_schema(write.as_deref(), force),
+        ),
         Ok(CliCommand::Doctor {
             schema,
             json,
             trust_actions,
             no_actions,
-        }) => std::process::exit(configen::cli_doctor::run_doctor(
+        }) => std::process::exit(configen::cli::doctor::run_doctor(
             schema.as_deref(),
             json,
             trust_actions,
@@ -122,7 +122,7 @@ fn main() -> eframe::Result<()> {
             format,
             json,
             exit_code,
-        }) => std::process::exit(configen::cli_diff::run_diff(
+        }) => std::process::exit(configen::cli::diff::run_diff(
             &schema,
             &left,
             &right,
@@ -139,7 +139,7 @@ fn main() -> eframe::Result<()> {
             right,
             prefer_mine,
             output,
-        }) => std::process::exit(configen::cli_merge::run_merge(
+        }) => std::process::exit(configen::cli::merge::run_merge(
             &schema,
             &left,
             &right,
@@ -147,13 +147,13 @@ fn main() -> eframe::Result<()> {
             output.as_deref(),
         )),
         Ok(CliCommand::Mcp { schema }) => {
-            std::process::exit(configen::cli_mcp::run_mcp(schema.as_deref()))
+            std::process::exit(configen::cli::mcp::run_mcp(schema.as_deref()))
         }
         Ok(CliCommand::History {
             schema,
             json,
             restore,
-        }) => std::process::exit(configen::cli_history::run_history(
+        }) => std::process::exit(configen::cli::history::run_history(
             &schema,
             json,
             restore.as_deref(),
@@ -163,7 +163,7 @@ fn main() -> eframe::Result<()> {
             json,
             file,
             strict,
-        }) => std::process::exit(configen::cli_query::run_check(
+        }) => std::process::exit(configen::cli::query::run_check(
             &schema,
             json,
             file.as_deref(),

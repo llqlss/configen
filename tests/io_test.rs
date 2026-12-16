@@ -1776,7 +1776,7 @@ fn fast_command_exit_returns_quickly_with_10ms_poll() {
     assert!(out.status.success(), "true 应成功退出");
     // 只验"没等到 2s 超时/没有 50ms 级轮询";进程创建 + sh 启动在 debug /
     // 并行测试下波动很大,80ms 这种紧上界会假红.10ms 轮询本身由
-    // src/io.rs 的单测 `poll_interval_is_10ms` 钉住.
+    // src/io/mod.rs 的单测 `poll_interval_is_10ms` 钉住.
     assert!(
         elapsed < Duration::from_secs(1),
         "fast command 应在 1s 内完成,实际:{elapsed:?}"

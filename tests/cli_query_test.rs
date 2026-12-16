@@ -1,6 +1,6 @@
 //! `keys` / `dump` 的纯函数层测试(输出正文 + 退出码).
 
-use configen::cli_query::{
+use configen::cli::query::{
     CheckProblem, check_body, check_body_at, check_body_at_strict, dump_body, dump_defaults_body,
     keys_body, run_dump, run_keys,
 };

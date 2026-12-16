@@ -1,4 +1,4 @@
-use configen::cli_history::run_history;
+use configen::cli::history::run_history;
 use configen::io::write_output;
 use configen::schema::{OutputFormat, parse_schema};
 use configen::state::AppState;

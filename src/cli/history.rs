@@ -8,7 +8,7 @@ use crate::schema::expand_tilde;
 pub fn run_history(schema_path: &Path, json: bool, restore: Option<&Path>) -> i32 {
     let schema_path = &crate::schema::expand_tilde(schema_path);
     let backup_path = restore.map(crate::schema::expand_tilde);
-    let schema = match crate::cli_query::load_schema_for_diff(schema_path) {
+    let schema = match crate::cli::query::load_schema_for_diff(schema_path) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("history: {e}");

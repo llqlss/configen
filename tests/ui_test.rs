@@ -1061,26 +1061,26 @@ fn no_bare_chinese_literals_outside_the_locale_tables() {
     ];
     /// 命令行输出,与界面语言无关(决定 4A).
     ///
-    /// `main.rs` 是用说明文本,`cli.rs` 是参数错误与 `validate` 的输出.
-    /// 存文件名而不是逐条串:这两个文件的中文是**成片**的,逐条登记只会变成
-    /// 一份永远跟不上原文的抄本.
+    /// `main.rs` 是用说明文本,`cli/mod.rs` 是参数错误与 `validate` 的输出.
+    /// 存 src 相对路径而不是文件名:`mod.rs` 不止一个,按路径才能只豁免 CLI 的
+    /// 那几个;这些文件的中文是**成片**的,逐条登记只会变成一份跟不上原文的抄本.
     const CLI_ONLY: &[&str] = &[
         "main.rs",
-        "cli.rs",
-        "cli_query.rs",
-        "cli_diff.rs",
-        "cli_doctor.rs",
-        "cli_history.rs",
-        "cli_merge.rs",
-        "cli_mcp.rs",
-        "cli_init.rs",
-        "cli_meta.rs",
-        "cli_test.rs",
-        "test_case.rs",
-        "cli_set.rs",
+        "cli/mod.rs",
+        "cli/query.rs",
+        "cli/diff.rs",
+        "cli/doctor.rs",
+        "cli/history.rs",
+        "cli/merge.rs",
+        "cli/mcp.rs",
+        "cli/init.rs",
+        "cli/meta.rs",
+        "cli/test.rs",
+        "schema/test_case.rs",
+        "cli/set.rs",
         // `install-cli` 子命令的成功 / 失败文案与菜单共用同一份实现;CLI 输出
         // 是终端语言(中文),GUI 侧走 `error_text()` 的 i18n 表,已分别覆盖.
-        "cli_install.rs",
+        "cli/install.rs",
         "log.rs",
         "fonts.rs",
     ];
@@ -1164,15 +1164,14 @@ fn no_bare_chinese_literals_outside_the_locale_tables() {
 
     let mut offenders: Vec<String> = Vec::new();
     for path in sources {
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if CLI_ONLY.contains(&name) {
-            continue;
-        }
         let rel = path
             .strip_prefix(&dir)
             .unwrap_or(&path)
             .to_string_lossy()
             .into_owned();
+        if CLI_ONLY.contains(&rel.as_str()) {
+            continue;
+        }
         if rel.ends_with(EXAMPLE_SCHEMA) {
             continue;
         }
@@ -1234,8 +1233,9 @@ fn schema_example_demonstrates_ui_block() {
     );
     // `hide_show_in_finder_button` / `hide_open_button` 都不在这个名单里:它们已废弃,
     // 示例里**不该**再出现 —— 示例是给人照抄的模板,而这两个键现在会被 `validate`
-    // 报一条废弃 warning(见 `cli_test::every_example_schema_passes_validate_cleanly`
-    // 与 `cli_test::deprecated_*_ui_key_warns_in_schema`).两条测试一推一拉,
+    // 报一条废弃 warning(见 `tests/cli_test.rs` 的
+    // `every_example_schema_passes_validate_cleanly` 与 `deprecated_*_ui_key_warns_in_schema`).
+    // 两条测试一推一拉,
     // 把这些键夹在中间:示例里既不能少生效的,也不能多废弃的.
     for field in ["hide_schema_path", "hide_output_path", "hide_menu_bar"] {
         assert!(

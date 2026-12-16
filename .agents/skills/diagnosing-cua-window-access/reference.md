@@ -166,58 +166,55 @@ must never break the tool call it observes.
 
 ### Install
 
-1. Copy the script somewhere stable (project-relative paths resolve against the session's
-   cwd, so a fixed location is safer):
+This repository already wires the hook in `.claude/settings.json`, using a path relative to
+the repository root (`$CLAUDE_PROJECT_DIR`):
 
-   ```bash
-   cp scripts/cua-window-sentinel.py ~/.claude/hooks/
-   ```
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "mcp__cmux-cua__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.agents/skills/diagnosing-cua-window-access/scripts/cua-window-sentinel.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
+```
 
-2. Merge into `~/.claude/settings.json` (or `<project>/.claude/settings.json`) — **add to**
-   the existing `hooks` object, do not replace it:
+To enable it in another project, copy `scripts/cua-window-sentinel.py` into that project
+(for example `.claude/hooks/`) and point `command` at it with `$CLAUDE_PROJECT_DIR`.
+**Add to** the existing `hooks` object; do not replace other entries.
 
-   ```json
-   {
-     "hooks": {
-       "PostToolUse": [
-         {
-           "matcher": "mcp__cmux-cua__.*",
-           "hooks": [
-             {
-               "type": "command",
-               "command": "python3 ~/.claude/hooks/cua-window-sentinel.py",
-               "timeout": 10
-             }
-           ]
-         }
-       ]
-     }
-   }
-   ```
+Validate that the checked-in config parses and the entry landed:
 
-3. Validate the file parses and the entry landed:
+```bash
+jq -e '.hooks.PostToolUse[] | select(.matcher == "mcp__cmux-cua__.*")
+       | .hooks[] | .command' .claude/settings.json
+```
 
-   ```bash
-   jq -e '.hooks.PostToolUse[] | select(.matcher == "mcp__cmux-cua__.*")
-          | .hooks[] | .command' ~/.claude/settings.json
-   ```
+Exit 0 and the command printed = correct. Exit 4 = matcher mismatch. Exit 5 = malformed
+JSON (which would silently disable **every** setting in that file — fix it).
 
-   Exit 0 and the command printed = correct. Exit 4 = matcher mismatch. Exit 5 = malformed
-   JSON (which would silently disable **every** setting in that file — fix it).
+Verify the script itself without waiting for a real failure:
 
-4. Verify the script itself without waiting for a real failure:
+```bash
+echo '{"session_id":"t","tool_name":"mcp__cmux-cua__get_window_state",
+       "tool_response":{"elements":[{"role":"AXMenuBar"}]}}' \
+  | python3 .agents/skills/diagnosing-cua-window-access/scripts/cua-window-sentinel.py
+```
 
-   ```bash
-   echo '{"session_id":"t","tool_name":"mcp__cmux-cua__get_window_state",
-          "tool_response":{"elements":[{"role":"AXMenuBar"}]}}' \
-     | python3 ~/.claude/hooks/cua-window-sentinel.py
-   ```
+Expected: one line of JSON containing `hookSpecificOutput` and the skill name.
+Swap `AXMenuBar` for `AXWindow` and it must print nothing.
 
-   Expected: one line of JSON containing `hookSpecificOutput` and the skill name.
-   Swap `AXMenuBar` for `AXWindow` and it must print nothing.
-
-5. Reload: if the hook doesn't fire, open `/hooks` once or restart — the settings watcher
-   only watches directories that already had a settings file when the session started.
+Reload: if the hook doesn't fire, open `/hooks` once or restart — the settings watcher
+only watches directories that already had a settings file when the session started.
 
 ### Removing it
 

@@ -1,0 +1,48 @@
+name: Bug report
+description: 报告可复现的问题或异常行为
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "感谢报告 Bug. 请先搜索现有 issue,并删除 schema 或日志中的敏感信息."
+  - type: input
+    id: macos
+    attributes:
+      label: macOS 版本
+      placeholder: "例如 macOS 15.2"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Configen 版本
+      description: 见仓库根目录 VERSION,或 release 的文件名.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 请附最小 schema 或示例文件,以及操作步骤.
+      placeholder: "1. 运行 configen form ...\n2. ..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果与实际结果
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志或截图
+      description: 可选. 请先脱敏.
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: 其他上下文
+    validations:
+      required: false

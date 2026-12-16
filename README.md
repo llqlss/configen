@@ -1,11 +1,15 @@
 # Configen
 
-**当前版本:`{{VERSION}}`**(由 [`Makefile`](./Makefile) 的 `docs-render` 渲染占位符得到).版本号单一来源是仓库根目录 [`VERSION`](./VERSION);`Cargo.toml` 的 `[package].version` 必须与它一致,由 `make check-version-sync` 强制校验.
+[![CI](https://github.com/llqlss/configen/actions/workflows/ci.yml/badge.svg)](https://github.com/llqlss/configen/actions/workflows/ci.yml)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](./LICENSE)
 
 Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `schema.json`,动态生成表单,并将用户输入写入 schema 指定的 output 文件.
 
-> **离线优先**:本项目不发布到 crates.io 等公网包仓库,不提供线上下载链接.所有分发产物通过 [`Makefile`](./Makefile) 的 `make app-{arm64,x86_64,universal}` 一站式产出 `.app` + `.dmg`,**完全在本地构建**,ad-hoc codesign 后双击即可运行.
+![Configen 配置界面示例](docs/assets/screenshot.png)
 
+<sub>示例界面:由 `examples/schema.scenario-gallery.toml` 离屏渲染.</sub>
+
+> **本地优先**:不向外部服务发送数据,也不发布到 crates.io.你可以从 [GitHub Releases](https://github.com/llqlss/configen/releases) 下载 macOS 安装包,或用 [`Makefile`](./Makefile) 的 `make app-{arm64,x86_64,universal}` 在本地生成 `.app` + `.dmg`(ad-hoc codesign).
 
 > 第一次接触 Configen?从 [快速开始](#快速开始) 走 30 秒.
 > 已经在用,想查某个字段怎么写?看 [Schema 编写参考](docs/schema.md) / [UI 样式定制](docs/style-guide.md) / [Action 参考](docs/actions.md).
@@ -15,7 +19,7 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 
 **上手**
 
-- [当前版本](#当前版本) — `{{VERSION}}`,版本号同步与离线打包约束
+- [当前版本](#当前版本) — 版本号来源、同步规则与安装包
 - [功能](#功能)
 - [快速开始](#快速开始) — `cp` + `cargo run` 30 秒上手
 - [支持的格式](#支持的格式) — manifest / schema / output 各自的 JSON / TOML 支持矩阵
@@ -32,33 +36,38 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 
 **参与开发**
 
-- [开发](#开发) — 常用命令 / `make` 目标 / 离线打包
+- [开发](#开发) — 常用命令 / `make` 目标 / 本地构建与发布
 - [工程文档](#工程文档) — 架构 / 开发 / 决策
+
+**参与贡献**
+
+- [参与贡献](#参与贡献) — 贡献指南 / 行为准则 / 安全报告
+- [许可](#许可) — MIT OR Apache-2.0 双许可
 
 
 ## 当前版本
 
-**`{{VERSION}}`** — 版本号单一来源是仓库根目录的 [`VERSION`](./VERSION) 文件,文档里以占位符引用、由 `make docs-render` 渲染.
+当前版本以根目录 [`VERSION`](./VERSION) 为准;历史变更见 [`CHANGELOG.md`](./CHANGELOG.md).
 
 | 位置 | 值 | 谁负责同步 |
 |---|---|---|
-| [`VERSION`](./VERSION) | `{{VERSION}}` | **手动修改的唯一入口**(单一来源) |
-| [`Cargo.toml` `[package].version`](./Cargo.toml) | `{{VERSION}}` | 改 `VERSION` 后必同步;`make check-version-sync` 强制校验 |
+| [`VERSION`](./VERSION) | 版本号唯一来源 | **手动修改的唯一入口** |
+| [`Cargo.toml` `[package].version`](./Cargo.toml) | 与 `VERSION` 一致 | `make check-version-sync` 强制校验 |
 | [`Makefile` `BUNDLE_VERSION`](./Makefile) | 从 `VERSION` 读取 | 自动跟随,无需手动 |
 | `.app/Info.plist` 的 `CFBundleShortVersionString` | 来自 `BUNDLE_VERSION` | `make app-{arch}` 写入 |
 
-**版本同步硬规则**(详见 [`docs/development.md` 「版本号同步」](docs/development.md#版本号同步)):
+**版本号同步规则**(详见 [`docs/development.md` 「版本号同步」](docs/development.md#版本号同步)):
 
-1. 改 [`VERSION`](./VERSION) → 同步 [`Cargo.toml`](./Cargo.toml) 的 `[package].version`.文档源文件里**保留 `{{VERSION}}` 占位符**(占位符是源),不要手改成字面版本号.
-2. 跑 `make check-version-sync`(已并入 `make ci`):校验 `VERSION ↔ Cargo.toml` 一致,**并且** `docs` 里没有出现当前版本的字面值(那种写法每次 bump 都要全文替换,已被明令禁止).`make docs-render` 只把占位符渲染到 stdout / `target/docs-rendered/`,不改源文件.
+1. 改 [`VERSION`](./VERSION) → 同步 [`Cargo.toml`](./Cargo.toml) 的 `[package].version`;不要在文档里写死当前版本号.
+2. 跑 `make check-version-sync`(已并入 `make ci`):校验 `VERSION ↔ Cargo.toml` 一致,并拦截文档中的当前版本字面值.
 3. 遵循 [Semantic Versioning 2.0.0](https://semver.org/):不兼容 API → MAJOR,新功能(向后兼容) → MINOR,Bug 修复 → PATCH.
 
-**离线打包约束**:
+**安装包**:
 
-- 本项目**不发布**到 crates.io / 公网包仓库,**不提供**线上下载链接.
-- 所有分发产物通过 [`Makefile`](./Makefile) 在本地构建: `make app-{arm64,x86_64,universal}` 产 `.app` + `.dmg`(拖拽安装器).
-- ad-hoc codesign 是 `make app-*` 自动执行的步骤,确保在 Apple Silicon 上双击即可运行;无需 Apple Developer ID 账号.
-- `make app-universal` 合成 arm64 + x86_64 胖二进制,一份产物同时覆盖 Apple Silicon 与 Intel Mac.
+- 分发走 [GitHub Releases](https://github.com/llqlss/configen/releases):下载 `Configen_V<版本>_universal.zip`(附 `SHA256SUMS.txt`),解压后把 `Configen.app` 拖入「应用程序」.首次打开若被 Gatekeeper 拦截,可在「系统设置 → 隐私与安全性」里放行.
+- 不发布到 crates.io;也可以本地构建.用 [`Makefile`](./Makefile) 的 `make app-{arm64,x86_64,universal}` 产出 `.app` + `.dmg`;`make app-universal` 合成 arm64 + x86_64 胖二进制,一份产物覆盖 Apple Silicon 与 Intel Mac.
+- ad-hoc codesign 由 `make app-*` 自动完成,无需 Apple Developer ID 账号(未经 Apple 公证,首次打开可能需要手工放行).
+
 
 
 ## 功能
@@ -88,6 +97,8 @@ Configen 是一个由 JSON schema 驱动的桌面配置编辑器.程序读取 `s
 
 
 ## 快速开始
+
+本地开发前提:Rust stable 与 macOS;构建安装包还需要 Xcode Command Line Tools.仓库的 [`.cargo/config.toml`](./.cargo/config.toml) 默认用 sccache 缓存编译,并让 Darwin 目标经 clang 调 lld 链接,所以本地开发前先 `brew install sccache lld`;CI 用 `RUSTC_WRAPPER=""` 覆盖 sccache.工具链设置以 [`.cargo/config.toml`](./.cargo/config.toml) 为准,完整环境说明见 [开发指南](./docs/development.md#环境).
 
 ```bash
 cp examples/schema.example.json schema.json
@@ -785,21 +796,23 @@ app 用别的工具打开这一条路,而 TOML 输出是 read-modify-write,存�
 | 查看全部 Makefile 目标 | `make help` |
 | **版本号一致性校验**(必跑) | `make check-version-sync` |
 
-`.cargo/config.toml` 使用 sccache 缓存编译结果,并在 macOS 上通过 clang 驱动 lld 链接.本机开发需要:
+本地开发前提是 Rust stable + macOS;构建安装包还需要 Xcode Command Line Tools.仓库的 [`.cargo/config.toml`](./.cargo/config.toml) 把 `rustc-wrapper` 设为 `sccache`,并为两个 Darwin target 指定 clang + lld 链接,本地构建(含 `make app-*` 打包)默认需要:
 
 ```bash
 brew install sccache lld
 ```
 
+CI 在 workflow 环境里用 `RUSTC_WRAPPER: ""` 覆盖 sccache,不要求 runner 安装;工具链设置以 [`.cargo/config.toml`](./.cargo/config.toml) 为准.
+
 ### 版本同步(发布前必跑)
 
 `make check-version-sync` 比对 [`VERSION`](./VERSION) 与 [`Cargo.toml`](./Cargo.toml) 的 `[package].version`,两者不一致时非零退出.已经隐式依赖到所有打包 / 验证 / 测试目标,**直接 `make ci` 或 `make app-*` 即可**,无需单独跑.
 
-校验实现细节见 [`Makefile`](./Makefile) 末尾的 `check-version-sync` 目标;CI workflow [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) 也在 `Build .app + .dmg` 之前独立跑一次作为冗余防御.
+校验实现细节见 [`Makefile`](./Makefile) 末尾的 `check-version-sync` 目标;CI workflow [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) 的 `bundle` job 也会先独立跑一次作为冗余防御.
 
-### 离线打包(macOS)
+### 本地构建与发布(macOS)
 
-**本项目不联网发布,所有分发产物通过 [`Makefile`](./Makefile) 在本地构建.**`make app-{arch}` 一站式产 `.app` + `.dmg`(用 `scripts/write_info_plist.py`,Info.plist 可控,可烘 `CONFIGEN_MANIFEST`).`make build-{arch}` 只产二进制不产 `.app`;`make run-{arch}` 构建后启动.三系列 × 三架构 = 9 个核心命令.
+**所有分发产物都可以用 [`Makefile`](./Makefile) 在本地构建;对外发布走 [GitHub Releases](https://github.com/llqlss/configen/releases).**`make app-{arch}` 一站式产 `.app` + `.dmg`(用 `scripts/write_info_plist.py`,Info.plist 可控,可烘 `CONFIGEN_MANIFEST`).`make build-{arch}` 只产二进制不产 `.app`;`make app-bundle-{arch}` 只产 `.app`(无 `.dmg`,headless-safe,不走 Finder;CI / Release workflow 用);`make run-{arch}` 构建后启动.四系列 × 三架构 = 12 个核心命令.
 
 ```bash
 # Apple Silicon(本机最常见,推荐给 M 系列 Mac)
@@ -822,12 +835,14 @@ make run-universal   # = open target/universal/bundle/osx/Configen.app
 
 #### `CONFIGEN_MANIFEST`(可选):烘 manifest 路径到 .app
 
+`CONFIGEN_MANIFEST` 默认为空 —— 不向 `.app` 烘任何路径,运行时按默认的 manifest 查找顺序.需要让双击 / `open` 启动时优先用某个 manifest 时,在打包时显式传入:
+
 ```bash
-# 把某个 manifest 烘进 .app/Contents/Info.plist 的 LSEnvironment,
-# 让双击 / open 启动时优先用它.默认值是 Makefile 里的 CONFIGEN_MANIFEST,
-# 想用「不烘」的现状(回落到 ~/configen/manifest.json)就显式覆盖成空:
-make app-arm64 CONFIGEN_MANIFEST=/Users/example/configen/manifest.json
-make app-arm64 CONFIGEN_MANIFEST=          # 不烘任何路径
+# 把 ~/configen/manifest.json 烘进 .app/Contents/Info.plist 的 LSEnvironment
+make app-arm64 CONFIGEN_MANIFEST=~/configen/manifest.json
+
+# 默认就是空;显式传空也不烘任何路径
+make app-arm64 CONFIGEN_MANIFEST=
 ```
 
 机制:macOS 启动 `.app` 时 `launchd` 读 `Info.plist` 的 `LSEnvironment` 字典注入到子进程 env,`default_manifest_paths()` 把它作为 manifest 查找最高优先级.烘路径时会同时写入 `CONFIGEN_TRUST_ACTIONS=1`,让这份 manifest 的 `load`/`save` action 正常执行.注意:该路径不存在时仍会继续走 home/cwd 回退,而信任开关对回退到的 manifest 同样生效——打包时应确保这个路径在安装后存在.
@@ -838,7 +853,7 @@ make app-arm64 CONFIGEN_MANIFEST=          # 不烘任何路径
 
 ```bash
 # 改 CONFIGEN_MANIFEST 想立即让 Info.plist 写入新值, 或任何显式抛弃旧产物场景
-make repack-x86_64 CONFIGEN_MANIFEST=/Users/example/configen/manifest.json
+make repack-x86_64 CONFIGEN_MANIFEST=~/configen/manifest.json
 ```
 
 `repack-{arch}` 删 `$(.*_APP)` + `$(.*_DMG)` (保留 binary, Cargo cache 让 build_app_recipe 极快), 整个端到端 < 5s. 与 `clean-{arch}` (删整个 `target/{arch}/`) 区分: repack 只重打 bundle, clean 是 debug build issue 时重头来.
@@ -856,10 +871,10 @@ make ci
 make app-universal
 
 # 产物路径: target/universal/bundle/osx/Configen.app
-#           target/universal/bundle/dmg/Configen_V{{VERSION}}_universal.dmg
+#           target/universal/bundle/dmg/ 下(文件名含当前 VERSION)
 ```
 
-无需任何网络操作,不依赖 crates.io / 公网 CDN,产物完全本地构建 + 本地签名 + 本地分发.
+产物完全本地构建 + 本地签名;需要对外分发时走 [GitHub Releases](https://github.com/llqlss/configen/releases).
 
 
 ## 工程文档
@@ -873,3 +888,20 @@ make app-universal
 - [开发指南](docs/development.md) — 验证顺序 / 修改同步要求
 - [决策记录](docs/decisions/) — 重要设计决策与权衡(ADR)
 
+## 参与贡献
+
+欢迎反馈问题、改进文档、补测试或直接提交代码:
+
+- [CONTRIBUTING.md](./CONTRIBUTING.md) — 问题反馈、本地开发与提交改动的约定
+- [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md) — 社区行为准则
+- [SECURITY.md](./SECURITY.md) — 私下报告安全漏洞(请勿公开 issue)
+
+## 许可
+
+Configen 采用 MIT 或 Apache License 2.0 双许可,任选其一:
+
+- [LICENSE](./LICENSE) — 双许可摘要
+- [LICENSE-MIT](./LICENSE-MIT)
+- [LICENSE-APACHE](./LICENSE-APACHE)
+
+除非另有说明,提交贡献即表示同意按上述双许可发布.

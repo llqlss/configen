@@ -2192,7 +2192,7 @@ mod lint_window_tests {
 /// 打开「检查配置文件」窗口:查当前 session 的 output 文件里有没有不会生效的键 / 值.
 ///
 /// 与「检查 schema」是两个对象:那个查 **schema 自己**写得对不对,这个查**配置文件**
-/// 与 schema 对不对得上.判定与 `configen check` 是同一份(`cli_query::check_body_at`),
+/// 与 schema 对不对得上.判定与 `configen check` 是同一份(`cli::query::check_body_at`),
 /// 不另写一套 —— 否则命令行说没问题、界面上却标红,用户不知道该信哪个.
 pub fn open_config_check(app: &mut ConfigApp) {
     // 借用 session 的那一小段先算完,拿到自有结果再写回 app(否则可变/不可变借用打架).
@@ -2205,7 +2205,7 @@ pub fn open_config_check(app: &mut ConfigApp) {
             // 没有 output 段:仍然开窗并说清楚,比"点了没反应"好.
             // label 留空 —— 那句提示属于渲染期文案,按当前语言画一次就够.
             app.config_check_snapshot =
-                Some((String::new(), Err(crate::cli_query::CheckError::NoOutput)));
+                Some((String::new(), Err(crate::cli::query::CheckError::NoOutput)));
             app.show_config_check = true;
             return;
         };
@@ -2215,7 +2215,7 @@ pub fn open_config_check(app: &mut ConfigApp) {
             .output_path
             .clone()
             .unwrap_or_else(|| crate::schema::expand_tilde(&cfg.path));
-        let result = crate::cli_query::check_body_at(schema, &path, cfg.format);
+        let result = crate::cli::query::check_body_at(schema, &path, cfg.format);
         (path.display().to_string(), result)
     };
     app.config_check_snapshot = Some(snapshot);
@@ -2248,7 +2248,7 @@ pub fn render_config_check_window(app: &mut ConfigApp, ctx: &egui::Context) {
                 ui.separator();
             }
             match &result {
-                Err(crate::cli_query::CheckError::NoOutput) => {
+                Err(crate::cli::query::CheckError::NoOutput) => {
                     ui.weak(t(lang, "check.no_output"));
                 }
                 Err(e) => {
@@ -2272,17 +2272,18 @@ pub fn render_config_check_window(app: &mut ConfigApp, ctx: &egui::Context) {
                         .show(ui, |ui| {
                             for p in problems {
                                 let text = match p {
-                                    crate::cli_query::CheckProblem::UnknownKey(key) => {
+                                    crate::cli::query::CheckProblem::UnknownKey(key) => {
                                         t_fmt(lang, "check.unknown", &[("key", key.as_str())])
                                     }
-                                    crate::cli_query::CheckProblem::WrongType { key, expected } => {
-                                        t_fmt(
-                                            lang,
-                                            "check.wrong_type",
-                                            &[("key", key.as_str()), ("type", expected)],
-                                        )
-                                    }
-                                    crate::cli_query::CheckProblem::ValueRejected {
+                                    crate::cli::query::CheckProblem::WrongType {
+                                        key,
+                                        expected,
+                                    } => t_fmt(
+                                        lang,
+                                        "check.wrong_type",
+                                        &[("key", key.as_str()), ("type", expected)],
+                                    ),
+                                    crate::cli::query::CheckProblem::ValueRejected {
                                         key,
                                         expected,
                                     } => t_fmt(
@@ -2290,14 +2291,14 @@ pub fn render_config_check_window(app: &mut ConfigApp, ctx: &egui::Context) {
                                         "check.value_rejected",
                                         &[("key", key.as_str()), ("type", expected)],
                                     ),
-                                    crate::cli_query::CheckProblem::OutOfRange { key, detail } => {
+                                    crate::cli::query::CheckProblem::OutOfRange { key, detail } => {
                                         t_fmt(
                                             lang,
                                             "check.out_of_range",
                                             &[("key", key.as_str()), ("detail", detail.as_str())],
                                         )
                                     }
-                                    crate::cli_query::CheckProblem::PatternMismatch {
+                                    crate::cli::query::CheckProblem::PatternMismatch {
                                         key,
                                         pattern,
                                     } => t_fmt(
@@ -2305,7 +2306,7 @@ pub fn render_config_check_window(app: &mut ConfigApp, ctx: &egui::Context) {
                                         "check.pattern_mismatch",
                                         &[("key", key.as_str()), ("pattern", pattern.as_str())],
                                     ),
-                                    crate::cli_query::CheckProblem::StepMismatch {
+                                    crate::cli::query::CheckProblem::StepMismatch {
                                         key,
                                         step,
                                         detail,
@@ -2333,7 +2334,7 @@ pub fn render_config_check_window(app: &mut ConfigApp, ctx: &egui::Context) {
 mod config_check_tests {
     use super::*;
     use crate::app::test_support::{paint_two_frames, shows};
-    use crate::cli_query::{CheckError, CheckProblem};
+    use crate::cli::query::{CheckError, CheckProblem};
 
     fn paint(snapshot: Option<(String, Result<Vec<CheckProblem>, CheckError>)>) -> Vec<String> {
         let mut app = ConfigApp::new_for_test();

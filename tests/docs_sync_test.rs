@@ -35,6 +35,9 @@ const EXAMPLES_README: &str = include_str!("../examples/README.md");
 /// 「7 种 `preset`」在当时是对的,今天改它反而是篡改历史.
 const USER_DOCS: &[(&str, &str)] = &[
     ("README.md", include_str!("../README.md")),
+    ("CONTRIBUTING.md", include_str!("../CONTRIBUTING.md")),
+    ("CODE_OF_CONDUCT.md", include_str!("../CODE_OF_CONDUCT.md")),
+    ("SECURITY.md", include_str!("../SECURITY.md")),
     ("docs/style-guide.md", STYLE_GUIDE),
     (
         "docs/architecture.md",
@@ -1004,14 +1007,14 @@ fn schema_top_level_field_table_is_complete() {
 /// `docs/architecture.md` 的模块表必须提到 `src/` 下的每个源文件.
 ///
 /// 这张表是二次开发者找"改 X 该看哪个文件"的第一站,而它自称"模块路径与 `src/`
-/// 实际目录保持一致" —— 其实早就不一致了:`src/cli.rs`、`src/app/` 的一半、
-/// `src/io/` 的三个子模块、`src/schema/config_item/` 全都没进表.表里没写的模块,
-/// 照文档读的人不会知道它存在,改到那块时只能靠 grep 反推 —— 而架构文档本该
-/// 省掉这一步.
+/// 实际目录保持一致" —— 曾经早就不一致:`src/cli/` 的十几个文件、`src/app/` 的
+/// 一半、`src/io/` 的三个子模块、`src/schema/config_item/` 全都没进表.表里没写的
+/// 模块,照文档读的人不会知道它存在,改到那块时只能靠 grep 反推 —— 而架构文档
+/// 本该省掉这一步.
 ///
 /// 覆盖判据留了两档:可以逐个列文件(`src/app/form.rs`),也可以只写目录
-/// (`src/app/`)表示"这一层不再细分".目录档**要求以 `/` 结尾** —— 否则
-/// `src/io.rs` 会顺手把整个 `src/io/` 目录也算成"覆盖过了",而那是两回事.
+/// (`src/app/`)表示"这一层不再细分".目录档**要求以 `/` 结尾** —— 这样
+/// `src/io/mod.rs` 这种文件路径只按精确匹配算,不会被当成目录前缀.
 #[test]
 fn architecture_module_table_covers_every_source_file() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

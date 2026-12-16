@@ -259,7 +259,7 @@ pub fn run_diff(
         return 2;
     }
     let schema =
-        match crate::cli_query::load_schema_for_diff(&crate::schema::expand_tilde(schema_path)) {
+        match crate::cli::query::load_schema_for_diff(&crate::schema::expand_tilde(schema_path)) {
             Ok(s) => s,
             Err(e) => {
                 crate::cli::write_stderr(&format!("{e}\n"));

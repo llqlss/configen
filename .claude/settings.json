@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ~/.claude/hooks/cua-window-sentinel.py",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.agents/skills/diagnosing-cua-window-access/scripts/cua-window-sentinel.py\"",
             "timeout": 10
           }
         ]

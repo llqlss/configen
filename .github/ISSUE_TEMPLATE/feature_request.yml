@@ -1,0 +1,33 @@
+name: Feature request
+description: 提议一个新功能或体验改进
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: "请先搜索现有 issue. 描述使用场景通常比直接给方案更有帮助."
+  - type: textarea
+    id: problem
+    attributes:
+      label: 要解决的问题
+      description: 现在遇到了什么不便?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的行为或方案
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 考虑过的替代方案
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: 其他上下文
+      description: 示例 schema、截图或相关链接.
+    validations:
+      required: false

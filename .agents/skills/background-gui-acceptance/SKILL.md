@@ -12,7 +12,7 @@ description: "Use when a change must be verified on the real machine with a real
    - `cargo test`:UI 侧走 `RunUiHeadless`
    - 纯外观:`cargo test --test offscreen_render_test -- --ignored --nocapture`,离屏出图到
      `target/render-snapshots/`
-2. **窗口在屏幕上、只是不在前台** → 优先走 `make dev-inspect`(egui 0.36 自带的 inspection
+2. **窗口在屏幕上、只是不在前台** → 优先走 `make dev-inspect`(egui 0.37 自带的 inspection
    协议;仓库根 `.mcp.json` 登记了 egui-mcp 这个 MCP server)。读 AccessKit 树 / 点击 / 输入 /
    出图都从 app 自己的 framebuffer 拿,**不需要屏幕录制权限,也没有窗口坐标换算**。
    ⚠️ **前提是窗口真的在画**:可以不在前台,但 app 一旦停止出帧就**全线不可用**,连 `attach`
@@ -76,6 +76,6 @@ mtime 与大小均未变). 真进程 + 真落盘这一类无头测试验不了,�
 
 ---
 
-相关:`diagnosing-cua-window-access`(窗口看不见)、记忆 `visual-acceptance`(隔离 manifest)、
-记忆 `gui-verification-must-not-disturb`(口径与硬规则)、`docs/development.md` 的
-「让 agent 驱动运行中的 app(`make dev-inspect`)」一节。
+相关:`diagnosing-cua-window-access`(窗口看不见)、`docs/development.md` 的
+「让 agent 驱动运行中的 app(`make dev-inspect`)」一节、仓库根 `AGENTS.md` 的 GUI 验收规则。
+验收用的 manifest 要显式隔离(`--manifest <tmp>`),别覆盖用户的真实 output。

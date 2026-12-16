@@ -156,7 +156,7 @@ fn read_values(schema: &ConfigSchema, base_dir: Option<&Path>) -> Result<Value, 
     if !path.exists() {
         return Ok(json!({}));
     }
-    let flat = crate::cli_diff::load_flat(&path.to_string_lossy(), Some(fmt))?;
+    let flat = crate::cli::diff::load_flat(&path.to_string_lossy(), Some(fmt))?;
     let secrets: std::collections::HashSet<&str> = schema
         .all_items()
         .iter()
@@ -248,7 +248,7 @@ fn validate_values(schema: &ConfigSchema, values: &serde_json::Map<String, Value
 pub fn run_mcp(schema_path: Option<&Path>) -> i32 {
     let schema_path = schema_path.map(crate::schema::expand_tilde);
     let schema = match schema_path.as_deref() {
-        Some(path) => match crate::cli_query::load_schema_for_diff(path) {
+        Some(path) => match crate::cli::query::load_schema_for_diff(path) {
             Ok(s) => s,
             Err(e) => {
                 eprintln!("mcp: {e}");

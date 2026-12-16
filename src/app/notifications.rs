@@ -711,7 +711,7 @@ mod tests {
     #[test]
     fn a_long_command_does_not_push_the_error_history_off_screen() {
         let mut err = err_at(
-            "/Users/example/Library/SampleApp/Customize/forConfigen/shell_script/update_product_config.sh \
+            "/Users/me/Library/SampleApp/Customize/forConfigen/shell_script/update_product_config.sh \
              --upload --part 819G-A928-K471",
         );
         err.origin = "action:product_config.确认上传成品料号".to_string();

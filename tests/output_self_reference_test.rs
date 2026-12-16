@@ -1,6 +1,6 @@
 //! output 指向 schema 或 manifest 自身时必须禁用写盘.
 //!
-//! CLI 在 `cli_set::resolve_output` 会拒绝这种路径,GUI 之前没有同样的检查:
+//! CLI 在 `cli::set::resolve_output` 会拒绝这种路径,GUI 之前没有同样的检查:
 //! 启动时把 schema 当配置读(未知键被忽略),用户改一个字段后自动保存就把
 //! schema / manifest 覆盖成一份配置.
 

@@ -2330,7 +2330,7 @@ fn validate_names_every_normalizer_the_parse_path_runs() {
     };
 
     let parse = names(include_str!("../src/schema/parse.rs"));
-    let cli = names(include_str!("../src/cli.rs"));
+    let cli = names(include_str!("../src/cli/mod.rs"));
     assert!(
         parse.len() >= 5,
         "只从 parse.rs 里提取到 {} 个归一化函数 —— 命名规则变了,这条守卫已经失效:{parse:?}",

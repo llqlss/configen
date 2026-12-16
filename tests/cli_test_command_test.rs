@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use configen::cli_test::run_test;
+use configen::cli::test::run_test;
 use configen::schema::parse_schema_with_warnings;
 use configen::schema::test_case::{CaseFile, run_case};
 

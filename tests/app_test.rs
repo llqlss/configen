@@ -474,7 +474,7 @@ fn esc_falls_through_a_transient_toast_to_close_help() {
 // =============================================================================
 
 use configen::app::ToastKind;
-use configen::cli_install::{InstallError, Outcome};
+use configen::cli::install::{InstallError, Outcome};
 
 /// 成功:清掉在飞状态,推 success toast,文案带落点路径.
 #[test]

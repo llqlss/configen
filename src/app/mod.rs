@@ -320,7 +320,7 @@ pub struct ConfigApp {
     /// `Some` = 安装进行中（osascript 在等用户输密码），菜单项置灰.
     pub cli_install_rx: Option<
         std::sync::mpsc::Receiver<
-            Result<crate::cli_install::Outcome, crate::cli_install::InstallError>,
+            Result<crate::cli::install::Outcome, crate::cli::install::InstallError>,
         >,
     >,
     /// 当前启动的 action 信任策略(新建 tab 时继承).
@@ -402,7 +402,7 @@ pub struct ConfigApp {
     /// `Err` = 检查根本没跑成(没有 output 段、文件读不到),与"查了没问题"要分得开.
     pub config_check_snapshot: Option<(
         String,
-        Result<Vec<crate::cli_query::CheckProblem>, crate::cli_query::CheckError>,
+        Result<Vec<crate::cli::query::CheckProblem>, crate::cli::query::CheckError>,
     )>,
     /// 「生成结果预览」窗口是否打开
     pub show_preview: bool,
@@ -593,7 +593,7 @@ impl ConfigApp {
         let spawned = std::thread::Builder::new()
             .name("cli-install".into())
             .spawn(move || {
-                let _ = tx.send(crate::cli_install::install());
+                let _ = tx.send(crate::cli::install::install());
             });
         match spawned {
             Ok(_) => self.cli_install_rx = Some(rx),
@@ -612,25 +612,25 @@ impl ConfigApp {
             return;
         };
         match rx.try_recv() {
-            Ok(Ok(crate::cli_install::Outcome::UpToDate)) => {
+            Ok(Ok(crate::cli::install::Outcome::UpToDate)) => {
                 notifications::show_toast(
                     self,
                     t(self.lang, "toast.cli_install.up_to_date"),
                     ToastKind::Success,
                 );
             }
-            Ok(Ok(crate::cli_install::Outcome::Linked { .. })) => {
+            Ok(Ok(crate::cli::install::Outcome::Linked { .. })) => {
                 let text = t_fmt(
                     self.lang,
                     "toast.cli_install.installed",
-                    &[("path", crate::cli_install::CLI_LINK)],
+                    &[("path", crate::cli::install::CLI_LINK)],
                 );
                 notifications::show_toast(self, text, ToastKind::Success);
             }
             // 用户主动取消:静默返回,不再打扰.
-            Ok(Ok(crate::cli_install::Outcome::Cancelled)) => {}
+            Ok(Ok(crate::cli::install::Outcome::Cancelled)) => {}
             Ok(Err(e)) => {
-                let text = crate::cli_install::error_text(self.lang, &e);
+                let text = crate::cli::install::error_text(self.lang, &e);
                 notifications::show_toast_error(self, text);
             }
             // 还没出结果,放回去下一帧再看.

@@ -1,4 +1,4 @@
-use configen::cli_set::run_set;
+use configen::cli::set::run_set;
 use configen::schema::OutputFormat;
 use std::path::Path;
 

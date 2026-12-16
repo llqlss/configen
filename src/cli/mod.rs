@@ -10,6 +10,18 @@
 //! 如果 cwd 里存在 manifest.json 就能静默盖掉 `edit schema.json`,用户看到的是
 //! 「我传了参数却没生效」,这类坑最难排查.
 
+pub mod diff;
+pub mod doctor;
+pub mod history;
+pub mod init;
+pub mod install;
+pub mod mcp;
+pub mod merge;
+pub mod meta;
+pub mod query;
+pub mod set;
+pub mod test;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -3062,7 +3074,7 @@ pub fn run_validate(paths: &[PathBuf], json: bool, strict: bool) -> i32 {
             Ok(raw) => raw,
             Err(e) => {
                 // `validate <目录>` 是常见手滑,而 OS 只给一句英文 "Is a directory";
-                // 与 `cli_query::load_schema` 对目录的判据同一句话.
+                // 与 `cli::query::load_schema` 对目录的判据同一句话.
                 let why = if path.is_dir() {
                     "是目录,不是文件".to_string()
                 } else {

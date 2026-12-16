@@ -1,4 +1,4 @@
-use configen::cli_mcp::handle_request;
+use configen::cli::mcp::handle_request;
 use configen::schema::parse_schema;
 use serde_json::json;
 
@@ -91,7 +91,7 @@ fn get_values_resolves_output_relative_to_schema_dir() {
             "configs":[{"key":"host","label":"Host","type":"string","default":"x"}]
         }"#,
     );
-    let resp = configen::cli_mcp::handle_request_at(
+    let resp = configen::cli::mcp::handle_request_at(
         &s,
         Some(dir.path()),
         &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{

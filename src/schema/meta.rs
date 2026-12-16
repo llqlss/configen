@@ -24,7 +24,7 @@ pub fn meta_schema() -> Value {
 
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$id": "https://configen.dev/schema.schema.json",
+        "$id": "https://raw.githubusercontent.com/llqlss/configen/main/schema.schema.json",
         "title": "Configen schema",
         "description": "Configen schema file; field semantics are documented in docs/schema.md.",
         "type": "object",

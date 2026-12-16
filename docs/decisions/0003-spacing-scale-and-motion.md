@@ -119,5 +119,5 @@ Accepted (2026-08-17).
 
 - 触发问题:`spacing_scale` 字段的用户反馈来自 schema 作者群组(2026-07);
   `motion` 字段来自 hover 动画调参的内部分歧.
-- 讨论记录:见本仓库 commits / GitHub Issues(若有).
+- 讨论记录:见本仓库 commits 与 [GitHub Issues](https://github.com/llqlss/configen/issues).
 - 实施者:`@configen-dev` (2026-08-17, feat/style-design-system 分支).

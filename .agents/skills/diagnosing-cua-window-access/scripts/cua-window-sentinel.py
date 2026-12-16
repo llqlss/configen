@@ -8,7 +8,7 @@ signature, injects an instruction into the model's context at exactly that momen
 
 Reads the Claude Code hook JSON on stdin. Writes hook JSON on stdout, or nothing.
 
-Wired up in settings.json as (see README in this directory):
+Wired up in .claude/settings.json as (see ../reference.md):
     "PostToolUse": [{ "matcher": "mcp__cmux-cua__.*", "hooks": [
         { "type": "command", "command": "python3 <abs path>/cua-window-sentinel.py", "timeout": 10 }
     ]}]

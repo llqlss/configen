@@ -1,17 +1,19 @@
 # =============================================================================
 # configen 构建 / 打包 Makefile
 # -----------------------------------------------------------------------------
-# 三种架构(arm64 / x86_64 / universal)对应三套产品线,每套三系列命令:
+# 三种架构(arm64 / x86_64 / universal)对应四套产品线:
 #
-#   build-{arch}   只编译 $(CARGO_PROFILE) 二进制,无 .app / .dmg.
-#   app-{arch}     .app(write_info_plist.py)+ .dmg(拖拽安装器)一站式产出.
-#   run-{arch}     build + 启动对应 .app.
+#   build-{arch}        只编译 $(CARGO_PROFILE) 二进制,无 .app / .dmg.
+#   app-{arch}          .app(write_info_plist.py)+ .dmg(拖拽安装器)一站式产出.
+#   app-bundle-{arch}   只产 .app(无 .dmg;headless-safe,不调 Finder / create-dmg) — CI / Release 用.
+#   run-{arch}          build + 启动对应 .app.
 #
 # `make app-arm64` / `make app-x86_64` / `make app-universal` 默认既产 .app 也产 .dmg.
+# `make app-bundle-{arch}` 只产 .app,可在没有 GUI 会话的 runner 上运行(CI / GitHub Release).
 # `CONFIGEN_MANIFEST=path` 可选:非空时把该路径烘进 .app/Contents/Info.plist
 # 的 LSEnvironment,launchd 在双击 / open 时把它注入子进程,作 manifest
 # 查找最高优先级;同时写入 CONFIGEN_TRUST_ACTIONS=1 信任该 manifest 的 load/save action.
-# 空 = 现状(走 ~/configen/manifest.json).
+# 空(默认)= 不烘任何路径,运行时走 ~/configen/manifest.json.
 #
 # 开发辅助:make install-tools(lld + sccache).
 # 清理粒度:clean-{arch} 删 target/{arch}/,clean-all 清空整个 target/.
@@ -20,11 +22,11 @@
 
 # ---- 可调参数(命令行覆盖:make app BUNDLE_NAME=MyApp) ---------------------
 BUNDLE_NAME        ?= Configen
-BUNDLE_ID          ?= io.github.llq-emoji.configen
+BUNDLE_ID          ?= io.github.llqlss.configen
 # BUNDLE_VERSION 走 VERSION 文件(cargo crates 不必发布也强一致).首次 clone 仓库
 # 若 VERSION 不存在,fallback 到 0.0.0,但 check-version-sync 会报错提醒.
 BUNDLE_VERSION     ?= $(shell cat VERSION 2>/dev/null || echo "0.0.0")
-COPYRIGHT          ?= Copyright (c) 2026 llq
+COPYRIGHT          ?= Copyright (c) 2026 llqlss
 OSX_MIN_VERSION    ?= 10.15
 ICON_ICNS          ?= icon/icon.icns
 # .dmg 安装器窗口背景:逻辑 660x400 是**内容区**(不含标题栏),文件按 2x 存(1320x800,
@@ -35,8 +37,8 @@ ICON_ICNS          ?= icon/icon.icns
 DMG_BG             ?= icon/dmg-background.png
 # 烘进 .app/Contents/Info.plist 的 LSEnvironment:非空时让 launchd 把该路径注入到
 # 双击/启动进程,作为 manifest 查找的最高优先级,并附带 CONFIGEN_TRUST_ACTIONS=1.
-# 空 = 现状(走 ~/configen/manifest.json).
-CONFIGEN_MANIFEST  ?= ~/Library/SampleApp/Customize/forConfigen/manifest.toml
+# 默认空 = 不烘任何路径(运行时走 ~/configen/manifest.json);不要提交个人路径.
+CONFIGEN_MANIFEST  ?=
 
 # ---- 性能旋钮(命令行覆盖:make app CARGO_PROFILE=release) --------------------
 #   CARGO_PROFILE   用哪个 profile(默认 release-dev=快档;分发时可改 release=体积优先)
@@ -69,6 +71,7 @@ BUNDLE_BUILD       := $(shell date -u +%Y%m%d.%H%M%S)
         install-tools \
         build-arm64 build-x86_64 build-universal \
         app-arm64 app-x86_64 app-universal \
+        app-bundle-arm64 app-bundle-x86_64 app-bundle-universal \
         run-arm64 run-x86_64 run-universal \
         repack-arm64 repack-x86_64 repack-universal \
         clean-arm64 clean-x86_64 clean-all \
@@ -78,12 +81,13 @@ BUNDLE_BUILD       := $(shell date -u +%Y%m%d.%H%M%S)
 help: ## 列出所有目标
 	@echo "用法: make <target>"
 	@echo ""
-	@echo "产品线(每种架构各三系列):"
-	@echo "  arm64:    make build-arm64   / app-arm64   / run-arm64"
-	@echo "  x86_64:   make build-x86_64  / app-x86_64  / run-x86_64"
-	@echo "  universal: make build-universal / app-universal / run-universal"
+	@echo "产品线(每种架构各四系列):"
+	@echo "  arm64:    make build-arm64   / app-arm64   / app-bundle-arm64   / run-arm64"
+	@echo "  x86_64:   make build-x86_64  / app-x86_64  / app-bundle-x86_64  / run-x86_64"
+	@echo "  universal: make build-universal / app-universal / app-bundle-universal / run-universal"
 	@echo ""
 	@echo "  make app-{arch}  产 .app(write_info_plist.py)+ .dmg(拖拽安装器),一站式."
+	@echo "  make app-bundle-{arch} 只产 .app(无 .dmg;headless-safe,不调 Finder,CI / GitHub Release 用)."
 	@echo "  make build-{arch} 只编译二进制,不产 .app."
 	@echo "  make run-{arch}   build + open 启动."
 	@echo "  make repack-{arch} 显式重打 .app + .dmg(改 CONFIGEN_MANIFEST 后用,不删 binary)"
@@ -95,10 +99,10 @@ help: ## 列出所有目标
 	@echo "  make clean-all      清空整个 target/"
 	@echo ""
 	@echo "配置 hook:"
-	@echo "  CONFIGEN_MANIFEST=/path/to/manifest.json  烘进 .app 启动 env(默认见 Makefile CONFIGEN_MANIFEST)."
+	@echo "  CONFIGEN_MANIFEST=/path/to/manifest.json  烘进 .app 启动 env(默认空,不烘任何路径)."
 	@echo "    烘入时同时写入 CONFIGEN_TRUST_ACTIONS=1,信任该 manifest 的 load/save action."
-	@echo "    例: make app-arm64 CONFIGEN_MANIFEST=/Users/example/configen/manifest.json"
-	@echo "    留空等价于不烘(走 ~/configen/manifest.json)."
+	@echo "    例: make app-arm64 CONFIGEN_MANIFEST=/path/to/manifest.json"
+	@echo "    留空(默认)等价于不烘(运行时走 ~/configen/manifest.json)."
 	@echo ""
 	@echo "开发循环(从下方 ## 注释自动聚合):"
 	@grep -E '^[a-z][a-z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -273,6 +277,17 @@ app-x86_64: check-version-sync $(X86_APP) $(X86_DMG) ## x86_64-only .app + .dmg(
 app-universal: check-version-sync $(UNIVERSAL_APP) $(UNIVERSAL_DMG) ## 双架构 .app + .dmg(单架构发布一站式,推荐分发)
 	@echo "✓ $(UNIVERSAL_APP)"
 	@echo "✓ $(UNIVERSAL_DMG)"
+
+# 只产 .app,不产 .dmg —— headless-safe(不走 create-dmg / AppleScript / Finder).
+# CI 与 GitHub Release workflow 用这一组;本地要 .dmg 仍用 app-{arch}.
+app-bundle-arm64: check-version-sync $(ARM64_APP) ## 仅产 arm64 .app(无 .dmg;headless-safe,CI 用)
+	@echo "✓ $(ARM64_APP)"
+
+app-bundle-x86_64: check-version-sync $(X86_APP) ## 仅产 x86_64 .app(无 .dmg;headless-safe,CI 用)
+	@echo "✓ $(X86_APP)"
+
+app-bundle-universal: check-version-sync $(UNIVERSAL_APP) ## 仅产 universal .app(无 .dmg;headless-safe,CI/Release 用)
+	@echo "✓ $(UNIVERSAL_APP)"
 
 run-arm64: check-version-sync app-arm64 ## 构建 + 关闭旧实例 + 启动 arm64 .app
 	$(call close_and_open_recipe,$(ARM64_APP))
@@ -459,29 +474,25 @@ check-rustdoc: ## rustdoc 断链与 HTML 标签检查(不并入 ci)
 	@RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -q
 	@echo "✓ rustdoc 无警告"
 
-# 文档占位符 {{VERSION}} 处理 (2026-08-31 工作流反转).
+# 文档占位符 {{VERSION}} 渲染 (2026-08-31 工作流反转;现 docs 改为当前版本指向 VERSION).
 #
-# 设计动机:之前 docs-render 是"占位符 → 字面,就地修改源文件",这要求源文件总是变成字面
-# 才能入 git (CI check-docs-rendered 强制要求),但实际开发中没人主动跑 docs-render 维护这个中间态,
-# 导致每次 bump 都得手动 sed 6 处 README 字面 — 也就是用户当下的痛点.
-#
-# 反转后:docs 文件在 git 中永远保留 {{VERSION}} 占位符形式(占位符是 source-of-truth).
-#        bump 流程从 3 处 (VERSION + Cargo.toml + 手动 sed README 6 处) 降到 2 处
-#        (VERSION + Cargo.toml),docs-render 仅作为**渲染验证工具**把字面产物打印到 stdout 或
-#        写入 target/docs-rendered/(适合 release pipeline 用),不再改动 git 跟踪文件.
+# 现在 README / docs 描述当前版本时指向根目录 VERSION 文件,不写死版本字面,也不依赖占位符.
+# docs-render 保留为兼容工具:遇到 {{VERSION}} 就替换,没有占位符的文档原样输出(no-op);
+# 产物只打印到 stdout 或 target/docs-rendered/,不改 git 跟踪文件.
+# check-docs-rendered 仍随 check-version-sync 运行:拦 docs 里写死当前 VERSION 字面值.
 #
 # 文档之外的源码 / 测试注释里的 v0.X.Y 字符串(描述历史 anchor)仍然是有意保留,
 # docs-render 不替换,git blame / 历史 anchor 的可读性保持.
 #
 # 用法:
-#   make docs-render                    # 从 VERSION 读取,字面渲染到 stdout(不动源文件)
-#   make docs-render VERSION=0.5.2      # 临时指定 VERSION 覆盖
+#   make docs-render                    # 从 VERSION 读取,渲染到 stdout(不动源文件)
+#   make docs-render DOCS_RENDER_VERSION=0.5.2  # 临时指定渲染版本覆盖
 #   make docs-render-to-dir             # 渲染到 target/docs-rendered/<file>(适合 release 流水线)
 DOCS_RENDER_VERSION ?= $(BUNDLE_VERSION)
 DOCS_FILES := README.md docs/index.md docs/development.md docs/architecture.md docs/style-guide.md docs/schema.md
 DOCS_RENDER_OUTDIR ?= target/docs-rendered
 .PHONY: docs-render docs-render-to-dir check-docs-rendered
-docs-render: ## 渲染所有 docs 占位符 {{VERSION}} → $(VERSION) 字面到 stdout(源文件不动)
+docs-render: ## 渲染 docs 里的 {{VERSION}} 占位符 → $(DOCS_RENDER_VERSION) 到 stdout(无占位符的文档原样输出)
 	@for f in $(DOCS_FILES); do \
 	  if [ -f "$$f" ]; then \
 	    echo "==> $$f (渲染预览):"; \
@@ -502,26 +513,26 @@ docs-render-to-dir: ## 把渲染产物写入 $(DOCS_RENDER_OUTDIR)/<file>(适合
 	done; \
 	echo "✓ 渲染产物目录: $(DOCS_RENDER_OUTDIR)/"
 
-check-docs-rendered: ## docs 不能含当前 VERSION 字面(必须用 {{VERSION}} 占位符;docs-render 渲染到 stdout / target/docs-rendered/)
+check-docs-rendered: ## docs 不能含当前 VERSION 字面(当前版本请指向 VERSION 文件,或使用 {{VERSION}} 占位符)
 	@bad=0; \
 	  current=$$(cat VERSION); \
 	  for f in $(DOCS_FILES); do \
 	    if [ -f "$$f" ]; then \
 	      hits=$$(grep -nF "$$current" "$$f" 2>/dev/null || true); \
 	      if [ -n "$$hits" ]; then \
-	        echo "✗ $$f 含 $$current 字面 — 把这些字面替换为 {{VERSION}} 占位符(grep -nF 字面匹配);"; \
+	        echo "✗ $$f 含 $$current 字面 — 不要写死当前版本(指向 VERSION 文件,或用 {{VERSION}} 占位符);"; \
 	        echo "$$hits" | sed 's/^/    /'; \
 	        bad=1; \
 	      fi; \
 	    fi; \
 	  done; \
 	  if [ $$bad -ne 0 ]; then \
-	    echo; echo "  docs 反模式回潮:之前手动写死 vX.Y.Z 字面导致每次 bump 都要全文替换,本规则强制改用 {{VERSION}} 占位符."; \
+	    echo; echo "  docs 反模式回潮:写死当前版本字面会让 bump 后文档漂移;请改用 VERSION 相对表述或 {{VERSION}} 占位符."; \
 	    exit 1; \
 	  fi; \
-	  echo "✓ docs 干净 (无 $$current 字面,所有 docs 文件必须用 {{VERSION}} 占位符)"
+	  echo "✓ docs 干净 (无 $$current 字面;当前版本指向 VERSION 文件)"
 
 # 把 check-docs-rendered 自动并入 check-version-sync:
-# VERSION 改了 → Cargo.toml 没同步 → 红;或者渲染没跑 → 红.
+# VERSION 改了 → Cargo.toml 没同步 → 红;或者 docs 里写死了当前 VERSION 字面 → 红.
 # docs-render 自身不要 check-version-sync 入口依赖(否则两个目标互相等待形成循环).
 check-version-sync: check-docs-rendered

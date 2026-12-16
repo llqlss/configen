@@ -13,20 +13,19 @@
 3. 跑 `make ci` 全套验证.
 4. 在 [CHANGELOG.md](../CHANGELOG.md) 增/改对应版本小节.
 
-**不写死 X.Y.Z** 是硬规则,分两种位置两种写法:
+**不写死当前版本号** 是硬规则,分两种写法:
 
-| 位置 | 写法 | 为什么 |
+| 指向 | 写法 | 为什么 |
 |---|---|---|
-| 指**当前**版本(README 顶部「当前版本」、`.dmg` 产物名) | `{{VERSION}}` 占位符 | 渲染的是当前版本,bump 后自动跟随 |
-| 指**当时**版本(「v0.14.0 起支持」「新增于 v0.17.0」、ADR 修订块) | **字面** `vX.Y.Z` | 写占位符会把它渲染成"最新版",每 bump 一次历史就被改写一遍 |
+| **当前**版本(README 顶部「当前版本」、`.dmg` 产物名) | 只链接 [`VERSION`](../VERSION);正文不写具体号码 | 当前版本只有一个来源,bump 后不必全文替换 |
+| **当时**版本(「v0.14.0 起支持」「新增于 v0.17.0」、ADR 修订块) | **字面** `vX.Y.Z` | 这是历史事实,不应随当前版本变化 |
 
-`make docs-render` 只把占位符渲染到 stdout / `target/docs-rendered/`,**不改源文件** ——
-占位符本身就是入 git 的形态.`make check-docs-rendered`(经由 `check-version-sync`)反向
-拦「docs 里出现当前版本的字面值」:那种写法每次 bump 都要全文替换,是这套机制要消灭的反模式.
+`make check-version-sync` 除了比对 `VERSION` 与 `Cargo.toml`,还经 `check-docs-rendered` 扫描
+`README.md` 与 `docs/` 的核心文档,出现**当前 VERSION 的字面值**即失败.所以当前版本一律引用
+[`VERSION`](../VERSION),不要照抄它的值;历史版本仍写当时的字面 `vX.Y.Z`.
 
-> 早期版本在 4-5 个文档里都重复了"当前版本:0.5.1",每次 bump 全文替换.现在唯一显式声明
-> 在 README 顶部[「当前版本」段](../README.md#当前版本).`docs/decisions/` 与 `docs/schema.md`
-> 此前漏在 `DOCS_FILES` 之外(写占位符既不渲染也不检查),现已纳入.
+`make docs-render` 仍保留,但只是兼容工具:它把遗留的 `{{VERSION}}` 占位符渲染到 stdout /
+`target/docs-rendered/`(不改源文件).新文档不需要再用占位符.
 
 版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/):
 
@@ -42,16 +41,17 @@
 
 - Rust stable.
 - macOS 10.15 或更高版本(arm64 + x86_64 双架构均支持;universal binary 一份覆盖两平台).
-- sccache,用于缓存 rustc 结果.
-- lld,用于缩短 Darwin 链接时间.
-- `codesign` + `hdiutil` + `lipo`,系统自带,无需额外安装.
-- `scripts/create-dmg/`,已 vendor 进仓库([create-dmg](https://github.com/create-dmg/create-dmg) v1.3.0,MIT),无需 `brew install`.
+- 构建安装包还需要 Xcode Command Line Tools(`codesign` + `hdiutil` + `lipo`,系统自带).
+- sccache / lld:仓库的 [`.cargo/config.toml`](../.cargo/config.toml) 把 `rustc-wrapper` 设为 `sccache`,并为两个 Darwin target 指定 clang + lld 链接,本地构建(含 `make app-*` 打包)默认需要:
 
 ```bash
 brew install sccache lld
 ```
 
-> **不再需要 `cargo-bundle`**:早期版本依赖 `cargo install cargo-bundle` 做 host 架构打包,现已被本仓库 [`Makefile`](../Makefile) 的 `make app-{arm64,x86_64,universal}` 完全替代(走自写的 `scripts/write_info_plist.py` + vendored `scripts/create-dmg`,可控 + 跨架构统一).本项目**仅离线打包**,不发布到 crates.io / 公网包仓库.
+- `scripts/create-dmg/`,已 vendor 进仓库([create-dmg](https://github.com/create-dmg/create-dmg) v1.3.0,MIT),无需 `brew install`.
+- CI 在 workflow 环境里用 `RUSTC_WRAPPER: ""` 覆盖 sccache,不要求 runner 安装;本地不设 `RUSTFLAGS` 时按 `.cargo/config.toml` 走 clang + lld.工具链设置以 [`.cargo/config.toml`](../.cargo/config.toml) 为准.
+
+> **不再需要 `cargo-bundle`**:早期版本依赖 `cargo install cargo-bundle` 做 host 架构打包,现已被本仓库 [`Makefile`](../Makefile) 的 `make app-{arm64,x86_64,universal}` 完全替代(走自写的 `scripts/write_info_plist.py` + vendored `scripts/create-dmg`,可控 + 跨架构统一).项目在本地构建产物,对外发布走 [GitHub Releases](https://github.com/llqlss/configen/releases).
 
 ## 日常命令
 
@@ -139,69 +139,31 @@ make dev-inspect ARGS="form examples/schema.example.json"   # ARGS 原样透传�
   严格 serde,parse 那一侧还会做归一化,合并会改变结论 —— 所以别为了这点时间把它们并成一个.
 - 同一份 schema 在 release 下只要几十毫秒,凡是将近一秒的「卡顿」先确认跑的是哪个构建.
 
-## 多任务并行:什么时候开 worktree
+## 多任务并行:git worktree
 
-两个会话同时改这个仓库会互相踩:`git checkout` 动到对方的文件、`git status` 里冒出不属于
-自己的改动、编译产物互相覆盖.`git worktree` 给每个会话一份独立 checkout,而 Claude Code
-进入 worktree 后**强制**拦住一切指向主 checkout 的编辑、Bash 工作目录与 git 重定向 ——
-共享工作区下"不要 `reset --hard`"这条本该靠自觉的规矩,在那里变成机器强制.
-
-**但它是隔离工具,不是提速工具.** 实测(2026-10-14,10 核机器):
-
-| 场景 | 耗时 |
-|---|---|
-| 新 worktree,debug 档,从零到能跑测试 | **30 秒** |
-| 新 worktree,release-dev 档,从零到能跑测试 | 4:48 |
-| 主工作区,debug 档,改一个文件到能跑测试 | 9 秒 |
-| 主工作区,release-dev 档,改一个文件到能跑测试 | 4:42 |
-
-入场费就是一次完整编译,之后每次迭代的成本与主工作区**完全一样**;磁盘每个约 2G(靠
-sccache 全局共享才压到这个数).所以别指望它提速,唯一该问的是:
-
-**这两个任务是否必须同时改这个仓库?**
-
-- 开:一个会话在长任务上,同时要插紧急修复;多个独立特性同时推进.
-- 不开:单轮小改、调研读代码、写文档、两个任务能排队串行做完.
-
-同时最多 2 个构建 —— 单次编译吃 6~8 核,10 核机器上第 3 个只会互相等.
-
-### 用法
+两个任务必须同时改这个仓库时,可用 `git worktree` 各拿一份独立 checkout:
 
 ```bash
-# 新会话直接进:建在 .claude/worktrees/<name>/,新分支 worktree-<name>
-claude --worktree fix-xxx
-
-# 手工:需要基于某个特定分支时用它.Claude Code 的自动清理不会碰手工建的 worktree
-git worktree add -b fix/xxx .claude/worktrees/xxx main
+git worktree add -b fix/xxx ../configen-xxx main
 ```
 
-会话中途进:让 Claude "work in a worktree"(走 `EnterWorktree`).子 agent 隔离:在
-`.claude/agents/<name>.md` 的 frontmatter 写 `isolation: worktree`,每个子 agent 自动拿一个
-临时 worktree,干完自动清.
+它只是隔离工具,不是提速工具:新 worktree 第一次构建要付一次完整编译的成本.单轮小改、只读调研、写文档,或能排队串行做完的活不必开;同时最多保留 2 个并行构建.
 
-`.claude/worktrees/` 已在 `.git/info/exclude`,不会污染 `git status`.
+worktree 不隔离运行时数据:给 `.app` 烘了 `CONFIGEN_MANIFEST`(会同时写入 `CONFIGEN_TRUST_ACTIONS=1`)的话,多个实例仍可能读写同一份真实 manifest / output.验收请指向临时 manifest(`--manifest <tmp>`),不要把真实路径烘进 `.app`.
 
-### worktree 不保护用户数据
+## 本地构建与发布(Makefile)
 
-`Makefile` 里 `CONFIGEN_MANIFEST` 默认指向 `~/Library/SampleApp/.../manifest.toml`,这个
-**真实路径会被烘进 `.app/Contents/Info.plist`(同时写入 `CONFIGEN_TRUST_ACTIONS=1`)—— worktree 隔离不了它.** 多个会话同时
-`make app-*` 并启动,会同时读写同一份真实 manifest 与 output.
+**所有分发产物通过 [`Makefile`](../Makefile) 在本地构建,对外发布走 [GitHub Releases](https://github.com/llqlss/configen/releases).**`make app-{arch}` 一站式产 `.app`(自写 `scripts/write_info_plist.py`)+ `.dmg`(vendored `scripts/create-dmg`:窗口尺寸 / 图标坐标 / 背景图 / Applications 快捷方式)+ ad-hoc codesign.
 
-GUI 验收仍然走既有的无头手法(见下面「无头验弹窗」,或离屏渲染出图),**不要因为"在
-worktree 里"就以为安全了**.
+`.dmg` 的窗口布局由 `Makefile` 里的 `build_dmg_recipe` 决定,背景图是 `icon/dmg-background.png`(逻辑 660x400 内容区,文件按 2x 存 1320x800,箭头终点对准 `x=495`).`--window-size` 的值包含 28pt 标题栏,所以写的是 `660 428`,少算标题栏会把背景底部裁掉.改布局时三处要一起改:背景图尺寸、`--window-size`、`--icon` / `--app-drop-link` 坐标.这些参数靠 AppleScript 驱动 Finder 写进 `.DS_Store`,**所以 `make app-{arch}` 产 `.dmg` 需要 GUI 会话**:纯 SSH / 无头环境跑不了(`--skip-jenkins` 能出图,但布局全丢).只产 `.app` 可用 `make app-bundle-{arch}`(不调 create-dmg / Finder,headless-safe).
 
-## 离线打包(Makefile)
-
-本项目不联网发布,**所有分发产物通过 [`Makefile`](../Makefile) 在本地构建**.`make app-{arch}` 一站式产 `.app`(自写 `scripts/write_info_plist.py`)+ `.dmg`(vendored `scripts/create-dmg`:窗口尺寸 / 图标坐标 / 背景图 / Applications 快捷方式)+ ad-hoc codesign.
-
-`.dmg` 的窗口布局由 `Makefile` 里的 `build_dmg_recipe` 决定,背景图是 `icon/dmg-background.png`(逻辑 660x400 内容区,文件按 2x 存 1320x800,箭头终点对准 `x=495`).`--window-size` 的值包含 28pt 标题栏,所以写的是 `660 428`,少算标题栏会把背景底部裁掉.改布局时三处要一起改:背景图尺寸、`--window-size`、`--icon` / `--app-drop-link` 坐标.这些参数靠 AppleScript 驱动 Finder 写进 `.DS_Store`,**所以打包需要 GUI 会话**:纯 SSH / 无头环境跑不了(`--skip-jenkins` 能出图,但布局全丢).
-
-### 三架构 × 三系列 = 9 个核心目标
+### 三架构 × 四系列 = 12 个核心目标
 
 | 目标 | 行为 |
 |---|---|
 | `make build-{arch}` | 只编译二进制,无 `.app` / `.dmg` |
 | `make app-{arch}` | `.app` + `.dmg` 一站式产出(隐式依赖 `check-version-sync`) |
+| `make app-bundle-{arch}` | 只产 `.app`(无 `.dmg`);headless-safe,不调 Finder,CI / release workflow 用 |
 | `make run-{arch}` | build + 关闭旧实例 + 启动对应 `.app` |
 | `make repack-{arch}` | 显式重打 `.app` + `.dmg`(改 `CONFIGEN_MANIFEST` 后用) |
 | `make clean-{arch}` | 删 `target/{arch}/` 整目录 |
@@ -224,6 +186,12 @@ make app-universal
 #   target/universal/bundle/osx/Configen.app
 #   target/universal/bundle/dmg/Configen_V<VERSION>_universal.dmg
 ```
+
+### 发布(GitHub Releases)
+
+对外发布通过 [GitHub Releases](https://github.com/llqlss/configen/releases) 分发:release workflow 在推送 `V*` / `v*` tag(或手动 `workflow_dispatch`)后,校验 tag 与 [`VERSION`](../VERSION) 一致,构建 universal `.app`,并上传 zip 与 `SHA256SUMS.txt`.具体触发条件与资产名以 `.github/workflows/release.yml` 为准.
+
+本地验收 `.app` 时跑 `make app-bundle-universal`(与 release workflow 同一目标);需要 `.dmg` 再跑 `make app-universal`.
 
 ### 版本号注入路径
 
@@ -292,10 +260,10 @@ hdiutil detach /Volumes/Configen
    (`ui.horizontal` / `ui.vertical` / 单个 widget).连排多个兄弟控件会顺着同一行
    流出屏幕,egui 只按 `clip_rect` 裁掉,不 panic 也不警告.见 `render_string_list`
    的注释与 `tests/ui_test.rs` 的 `assert_painted_inside_screen`.
-5. **`validate`**:若该字段「只对某些类型生效」,往 `src/cli.rs` 的
+5. **`validate`**:若该字段「只对某些类型生效」,往 `src/cli/mod.rs` 的
    `TYPE_GATED_FIELDS` 加一行.凡是 serde 收得下、渲染路径却读不到的字段都要加 ——
    这类「写了等于没写」正是 `validate` 存在的理由.
-6. **`type_name`**:`src/cli.rs` 的 `type_name` 加分支(漏了编译不过,会提醒).
+6. **`type_name`**:`src/cli/mod.rs` 的 `type_name` 加分支(漏了编译不过,会提醒).
 7. **三份示例必须同步**:`default_schema()`(`src/schema/mod.rs`)、
    `examples/schema.example.json`、`examples/schema.example.toml`.
    由 `default_schema_configs_match_example` 强制逐项一致;

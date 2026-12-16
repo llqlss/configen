@@ -1167,7 +1167,7 @@ let group = ConfigGroup::new("tls", "TLS 设置", vec![item])
     .with_border_color("#C8DCEC");
 ```
 
-完整方法列表见 `src/schema.rs::ConfigItem` 和 `ConfigGroup` impl 块.
+完整方法列表见 `src/schema/mod.rs::ConfigItem` 和 `ConfigGroup` impl 块.
 
 ---
 

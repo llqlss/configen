@@ -1,4 +1,4 @@
-use configen::cli_diff::{DiffKind, diff_flat};
+use configen::cli::diff::{DiffKind, diff_flat};
 use configen::schema::ConfigSchema;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -69,7 +69,7 @@ fn diff_marks_secret_entries() {
     assert_eq!(entries.len(), 1);
     assert!(entries[0].secret);
     // 值仍在结构里(供 JSON 输出打码),但不应被文本渲染器直接打印.
-    let rendered = configen::cli_diff::render_text(&entries);
+    let rendered = configen::cli::diff::render_text(&entries);
     assert!(rendered.contains("<redacted>"));
     assert!(!rendered.contains("old-secret"));
     assert!(!rendered.contains("new-secret"));
