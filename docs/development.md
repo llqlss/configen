@@ -17,7 +17,7 @@
 
 | 指向 | 写法 | 为什么 |
 |---|---|---|
-| **当前**版本(README 顶部「当前版本」、`.dmg` 产物名) | 只链接 [`VERSION`](../VERSION);正文不写具体号码 | 当前版本只有一个来源,bump 后不必全文替换 |
+| **当前**版本(README 的「当前版本」、`.dmg` 产物名) | 只链接 [`VERSION`](../VERSION);正文不写具体号码 | 当前版本只有一个来源,bump 后不必全文替换 |
 | **当时**版本(「v0.14.0 起支持」「新增于 v0.17.0」、ADR 修订块) | **字面** `vX.Y.Z` | 这是历史事实,不应随当前版本变化 |
 
 `make check-version-sync` 除了比对 `VERSION` 与 `Cargo.toml`,还经 `check-docs-rendered` 扫描

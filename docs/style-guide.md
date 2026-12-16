@@ -2390,7 +2390,7 @@ shell = true
 **值写错**是另一类:字符串枚举(本文件里那些「非法值静默 → 缺省」的字段,以及
 `theme` / `spacing_scale` / `output.reload_policy`)拼错时一律回退缺省值,界面上完全
 看不出来 —— 所以 `validate` 会把每个写错的字段点名、说明回退成什么、并列出合法值.
-覆盖范围见 README 的「`validate` 会报什么」清单,不在本文件里再抄一份.
+覆盖范围见 [docs/cli.md 的 validate 一节](cli.md#validate),不在本文件里再抄一份.
 
 ---
 
