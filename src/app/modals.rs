@@ -1315,10 +1315,12 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = crate::app::ConfigApp::new_for_test();
         app.show_help = true;
-        // 推两帧再收:`egui::Window` 是 Area,首帧还在定位 / 定尺寸,画不出东西.
-        let _ = ctx.run_ui_headless(egui::RawInput::default(), |_ui| {
-            render_help(&mut app, &ctx);
-        });
+        // 推三帧再收:`egui::Window` 是 Area,首帧还在定位 / 定尺寸,画不出东西.
+        for _ in 0..2 {
+            let _ = ctx.run_ui_headless(egui::RawInput::default(), |_ui| {
+                render_help(&mut app, &ctx);
+            });
+        }
         let out = ctx.run_ui_headless(egui::RawInput::default(), |_ui| {
             render_help(&mut app, &ctx);
         });

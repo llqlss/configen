@@ -180,7 +180,9 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = ConfigApp::new_for_test();
         app.show_inspector = true;
-        let _ = ctx.run_ui_headless(egui::RawInput::default(), |_ui| render(&mut app, &ctx));
+        for _ in 0..2 {
+            let _ = ctx.run_ui_headless(egui::RawInput::default(), |_ui| render(&mut app, &ctx));
+        }
         let out = ctx.run_ui_headless(egui::RawInput::default(), |_ui| render(&mut app, &ctx));
         let joined = rendered_texts(&out.shapes).join("\n");
 

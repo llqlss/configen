@@ -3094,7 +3094,7 @@ fn render_date(
 /// 同理 —— 这个函数只在 state 与 `default` 都解析不出来时兜底,不该成为新的失败点.
 fn today() -> jiff::civil::Date {
     jiff::Timestamp::now()
-        .to_zoned(jiff::tz::TimeZone::system())
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
         .date()
 }
 

@@ -24,8 +24,8 @@ authors = ["llqlss"]
 # 键里写**,而不是指望读被挡住.
 #
 # 代价是多一个 `ron` 依赖(eframe 的 persistence feature 直接需要的).
-eframe = { version = "0.37.0", features = ["persistence"] }
-egui = "0.37.0"
+eframe = { version = "0.38.1", features = ["persistence"] }
+egui = "0.38.1"
 # egui 的一方姊妹 crate(与 egui 同属 emilk/egui workspace).
 # 只开 datepicker:`type: "date"` 用官方 DatePickerButton,而不是自己糊一个日历网格.
 # 该 feature 会带进 jiff —— 代价换来的是一方维护的年/月下拉、周末高亮与键盘支持.
@@ -35,41 +35,41 @@ egui = "0.37.0"
 # 下要求类型可序列化(egui 的 `SerializableAny`),而 egui_extras 只在 `serde` feature
 # 里给这些状态 derive.少了它整个 crate 编不过 —— `serde = ["egui/serde", …]`,
 # 与 persistence 走的是同一个 `egui/serde`,没有额外依赖进来.
-egui_extras = { version = "0.37.0", default-features = false, features = ["datepicker", "serde"] }
+egui_extras = { version = "0.38.1", default-features = false, features = ["datepicker", "serde"] }
 # 日期类型.虽然 egui_extras 的 datepicker 会把它带进来,但 `schema::parse_date` 的
 # 返回值就是 `jiff::civil::Date`,它出现在我们的公开 API 里 —— 这种依赖必须显式声明,
 # 否则 egui_extras 哪天换掉 jiff,我们就断在一个自己没写过的依赖上.
 # tz-system:`today()` 要按系统时区取当天(取不到时 jiff 自己回退 UTC,不报错).
-jiff = { version = "0.2.38", features = ["std", "tz-system"] }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.154", features = ["preserve_order"] }
-rfd = "0.17.2"
-anyhow = "1.0.104"
+jiff = { version = "1.1.1", features = ["std", "tz-system"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+rfd = "0.18.0"
+anyhow = "1.0.105"
 # font-kit 在直接字体路径不可用时提供跨平台系统字体发现.
 font-kit = "0.14.3"
 # dir paths (e.g. $HOME) — dirs 是 directories 的活跃维护后继,提供 dir-only API.
 # 之前用 directories::UserDirs::new() 在 macOS 上需要更高的初始化成本,dirs::home_dir() 一行即可.
 dirs = "7.0.0"
 # 用于稳定 manifest / open_tabs 的有序容器,保持 manifest 声明顺序与用户预期一致.
-indexmap = { version = "2.14.2", features = ["serde"] }
+indexmap = { version = "2.15.0", features = ["serde"] }
 # 文件系统 watcher. 跨平台 FS 事件 (macOS FSEvents / Linux inotify / Windows ReadDirectoryChangesW).
 # manifest / schema TOML 读写 (Phase 1).
 # 1.x 在我们用到的 toml::from_str / toml::to_string_pretty 上与 0.8 API 兼容.
 # preserve_order feature 让 toml::Value::Table 用 IndexMap 代替 BTreeMap,
 # 迭代顺序与文件一致 — section_order 解析依赖此行为.
-toml = { version = "1.1.8", features = ["preserve_order"] }
+toml = { version = "1.2.3", features = ["preserve_order"] }
 # TOML 写盘走 toml_edit 的 DocumentMut,保留用户注释/空白/顺序(schema-managed 范围外不动).
 # 版本号**不要**照抄 crates.io 上那个 `+spec-1.1.0`:`+` 之后是 semver 构建元数据,
 # 按 semver 规范它不参与版本比较,cargo 解析时会直接丢掉并warning 一句
 # "includes semver metadata which will be ignored".toml-rs 用它标注"本版本实现的是
 # TOML 1.1.0 规范" —— 那是给人看的注释,不是约束的一部分,写进来只会骗到读的人.
-toml_edit = "0.25.17"
-notify = "8.2.1"
+toml_edit = "0.25.22"
+notify = "9.0.0"
 # pattern 字段的正则校验(此前只检查非空,是个名不副实的字段).
 # 每个 pattern 只编译一次,见 schema/pattern.rs 的进程级 memo.
-regex = "1.13.1"
-clap = { version = "4.6.7", features = ["derive"] }
-clap_complete = "4.6.11"
+regex = "1.13.2"
+clap = { version = "4.6.10", features = ["derive"] }
+clap_complete = "4.6.12"
 
 [dev-dependencies]
 tempfile = "3.27.0"
@@ -85,10 +85,10 @@ tempfile = "3.27.0"
 #
 # 这是 dev-dependency:`cargo build` 与 `make app-*` **根本不编译它**,
 # 发布产物(.app / .dmg)的体积、启动时间、运行时依赖一个字节都不变.
-egui_kittest = { version = "0.37.0", features = ["wgpu", "eframe"] }
+egui_kittest = { version = "0.38.1", features = ["wgpu", "eframe"] }
 # 测试里复刻 eframe 原生端的字体兜底链路:CJK / emoji 字形由系统字体 provider 提供.
 # 生产构建里它由 eframe 的 `system_fonts`(默认开启)自动装上,不进我们的依赖图.
-egui_system_font_provider = "0.37.0"
+egui_system_font_provider = "0.38.1"
 
 # =============================================================================
 # 编译优化(减小 release 二进制体积)

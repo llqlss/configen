@@ -365,17 +365,17 @@ pub fn format_local_stamp(t: std::time::SystemTime) -> String {
     zoned.strftime("%Y-%m-%d_%H%M%S").to_string()
 }
 
-/// `SystemTime` → 本地时区的 [`jiff::Zoned`].早于 1970 或超出 jiff 表示范围时 `None`.
+/// `SystemTime` → 本地时区的 [`jiff::ZonedDateTime`].早于 1970 或超出 jiff 表示范围时 `None`.
 ///
 /// 时区用 [`std::sync::OnceLock`] 缓存:每行日志 / 每帧状态栏都取一次
 /// `TimeZone::system()` 会重复读 TZ(Unix 上是 fopen `/etc/localtime`).
 /// TZ 在进程启动后不会改变,缓存安全.
-pub(crate) fn local_zoned(t: std::time::SystemTime) -> Option<jiff::Zoned> {
+pub(crate) fn local_zoned(t: std::time::SystemTime) -> Option<jiff::ZonedDateTime> {
     static ZONE: std::sync::OnceLock<jiff::tz::TimeZone> = std::sync::OnceLock::new();
     let d = t.duration_since(std::time::UNIX_EPOCH).ok()?;
     let nanos = i128::from(d.as_secs()) * 1_000_000_000 + i128::from(d.subsec_nanos());
     let ts = jiff::Timestamp::from_nanosecond(nanos).ok()?;
-    Some(ts.to_zoned(ZONE.get_or_init(jiff::tz::TimeZone::system).clone()))
+    Some(ts.to_zoned_datetime(ZONE.get_or_init(jiff::tz::TimeZone::system).clone()))
 }
 
 /// 日志行的方括号标签 = 当前线程名,主线程显示 `"configen"`.
