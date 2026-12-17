@@ -16,7 +16,7 @@ usage() {
   output 已存在        -> check <schema>
 
 环境变量:
-  CONFIGEN  指定 configen 二进制；默认仓库 target/debug/configen，否则 PATH。
+  CONFIGEN  指定 configen 二进制；默认先找当前/本脚本仓库的 target/debug/configen，否则 PATH。
 EOF
 }
 
@@ -50,8 +50,12 @@ fi
 C=${CONFIGEN:-}
 if [ -z "$C" ]; then
   root=$(git rev-parse --show-toplevel 2>/dev/null || true)
+  script_dir=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+  script_root=$(CDPATH='' cd -- "$script_dir/../../../.." 2>/dev/null && pwd -P || true)
   if [ -n "$root" ] && [ -x "$root/target/debug/configen" ]; then
     C="$root/target/debug/configen"
+  elif [ -n "$script_root" ] && [ -x "$script_root/target/debug/configen" ]; then
+    C="$script_root/target/debug/configen"
   else
     C=configen
   fi

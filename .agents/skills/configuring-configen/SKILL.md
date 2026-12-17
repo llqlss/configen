@@ -27,7 +27,7 @@ description: Use when the user wants to create or change Configen configuration 
 | 给新应用做设置面板 / 从零生成 | 新建 schema，再往 manifest 追加一条 |
 | 给已有面板加字段、改默认值、改分组 | 先通过 manifest 找到对应 schema，在原文件上改；不要新建第二个 schema |
 | 再加一个独立面板 | 新建 schema + manifest 追加条目；不要把新面板的字段塞进旧 schema |
-| 改工作区级标题 / 主题 / 字体 / 语言 / 日志 | manifest（`title` / `theme` / `font` / `ui` / `log`）；`ui.language` 和 `log` 只在 manifest 生效 |
+| 改工作区级标题 / 主题 / 字体 / 语言 / 日志 | manifest 顶层（`title` / `theme` / `font` / `ui` / `repaint_interval_ms` / `log`）；`ui.language` 和 `log` 只在 manifest 生效；`font` / `ui` 整段接管 |
 | 只改某个面板的标题 / 主题 / 窗口 | 该 schema 的 `title` / `theme` / `window` |
 | 改某个面板的输出路径 / 保存方式 | 该 schema 的 `output` |
 | 只做演示 / 验收 | 临时目录 + 隔离 HOME，见 §0 |
@@ -62,6 +62,11 @@ fi
 （工具调用之间 shell 状态不保留）。**验证和启动用同一个二进制**，不要验证用 debug、
 启动却写 PATH 上的旧版。
 
+自动选择只看当前目录的 `./target/debug/configen`：按下面 §0 隔离 `cd` 到空目录后它不存在，
+忘设 `CONFIGEN` 会静默落到 PATH 上的 `configen`（实测可能是 0.48.0）——隔离前缀里必须
+把 `CONFIGEN` 写成仓库 debug 二进制的绝对路径。`verify-schema.sh` 会从脚本自己的路径回溯
+仓库根，不设 `CONFIGEN` 也对；手动敲的 `$C` 没有这层回溯。
+
 按 4 级查找现有 manifest，**先读再写**：
 
 1. `$CONFIGEN_MANIFEST`
@@ -89,7 +94,7 @@ fi
 
 ```bash
 ( export HOME=/tmp/<name>/home
-  export CONFIGEN=/abs/path/configen
+  export CONFIGEN=/abs/path/configen   # 必填绝对路径；隔离后 cwd 找不到 ./target/debug/configen
   cd /tmp/<name>/work || exit 1
   mkdir -p "$HOME/configen"
   "$CONFIGEN" <command> ... )
@@ -256,7 +261,7 @@ fi
   不要加组级 `show_when`——组被隐藏时开关自己也被藏掉，用户永远打不开。例如 TLS 组里的
   `cert_path` 依赖同组 `enable_tls`，只给 `cert_path` 加字段级 `show_when`，不要给 TLS
   组加。交付默认是 `groups[].items` + 字段级条件；组级条件只负责整组显隐。
-- **组级 `show_when` / `hidden` 与 `configen test`**：截至 0.48.0，test 只对顶层
+- **组级 `show_when` / `hidden` 与 `configen test`**：截至 0.50.1，test 只对顶层
   `configs` 里带 `"group"` 的条目应用组条件；直接写在 `groups[].items` 里的条目不会被
   组条件隐藏。把条目搬到顶层 `configs` + `"group"` 能让 test 通过，但 GUI 里它会被当成
   orphan（未出现在任何 `groups[].items`）：legacy 布局追加在所有 group 之后，
@@ -329,11 +334,59 @@ fi
 - `text_width` 是像素；`multiline_rows` 只对 `string` 的多行分支生效。
 - 常用展示字段：`description`（字段说明）、`placeholder`、`prefix` / `suffix`、
   `text_width`、`monospace`、`divider`。没有明确需求时保持默认，别堆样式。
-- 用户没要求主题/配色/控件风格时，不要改 `theme`、`accent`、`background`、`preset`
-  或全局 `spacing_scale` / `motion`；需要时查 `docs/style-guide.md`，并在报告里说明
-  这是推断。
-- 颜色支持 `#RGB` / `#RRGGBB` / 无 `#` hex，以及 `red` / `green` / `blue` /
-  `yellow` / `orange` / `purple` / `gray` / `black` / `white`。
+
+### 2.7 主题、色彩与 UI
+
+用户没明确要求主题、配色或控件风格时，保持默认：不写 `theme`、`font`、`window`、
+`spacing_scale`、`motion`，也别加 `accent` / `background` / `preset`。要改时，完整字段表
+和取值在 `reference.md` §12，视觉规范原文是 `docs/style-guide.md`。在报告里说明这是推断。
+
+- **落点与覆盖**：`theme` / `font` / `ui` / `repaint_interval_ms` 写 manifest 顶层会作用于所有
+  session，优先级 manifest > schema；`font` / `ui` 是整段接管，不逐字段合并。`ui.language`
+  只认 manifest 的 `[ui]`。`spacing_scale` / `motion` 只能写 schema 顶层。
+- **`theme`**：`light`（默认）/ `dark` / `night`，只有后两个是深色。其他字符串（含 `Dark`）
+  按浅色并 warning。它同时决定窗口标题栏，不跟随系统外观。
+- **颜色值**：`#RGB` / `#RRGGBB` / 无 `#` hex，或 `red` `green` `blue` `yellow` `orange`
+  `purple` `gray`（也认 `grey`）`black` `white`（大小写不敏感）。`green` / `yellow` /
+  `orange` 当文字太浅，写 `color` 会报对比度；`black` / `white` 只在一个主题成立。
+  `#RRGGBBAA` 只对 `type:"color"` 的 `alpha:true` 有意义。
+- **对比度**：用户 hex 不会随主题反相。不写文字色就跟着主题走；`validate` 对浅色 `#F8F8F8`
+  和深色 `#1B1B1B` 两个面板都按 3:1 查（有字段自己的 `background` 就用那个底，
+  `preset:"accented"` 用 `#FFFAEC`）。装饰色只在和面板 ≤1:1 时才报。推荐 ≥4.5:1。
+- **文字样式**：`size`（pt，默认 13）、`color`、`emphasis`（normal/strong/weak）、`tooltip`；
+  还有 `description_*`、`prefix_*`、`suffix_*` 三组颜色+字号和 `multiline_label`。
+- **容器样式**：`background`、`border_color` + `border_width`（要成对，≤0 无边框）、`radius`、
+  `padding`（[左,右,上,下]）、`margin`（[上,下]）；`accent` + `accent_width`（默认 4.0）+
+  `accent_position`（left/right/top/bottom）；`align`（left/center/right）、`width`（fill/auto）、
+  `hover_background` / `hover_border_color`、`divider` / `divider_style` / `divider_width` /
+  `divider_color`、`actions_align`（right 默认）/ left。
+- **`preset`**：9 种 `card` / `flat` / `underlined` / `bordered` / `minimal` / `ghost` / `pill` /
+  `outlined` / `accented`，字段的显式同名属性覆盖 preset，非法值忽略。组只支持
+  `background` / `border_color` / `border_width` / `radius` / `padding` / `margin` / `width` /
+  `preset` / `accent` / `accent_width`（没有 `align` / `hover_*` / `disabled`）。
+- **`ui`**：布尔默认全 false：`hide_schema_path`、`hide_output_path`、`hide_menu_bar`、
+  `hide_tab_bar`、`show_modified_marker`（true 才在改动 label 后加 `*`）、`remember_ui_state`；
+  `hide_open_button` / `hide_show_in_finder_button` 已废弃（warning）。`language` 只写 manifest：
+  `zh` / `en`（带地区码也行，不区分大小写）。`hide_menu_bar:true` 仍可用快捷键；
+  `hide_tab_bar` 只在 manifest 多 session 有 tab 条时有用；`remember_ui_state:true` 把
+  滚动/折叠/缩放记到 `~/Library/Application Support/Configen/app.ron`，但 schema 写了
+  `window` 段时窗口几何归 schema。
+- **`font`**：`family`（逗号 fallback 链，`sans-serif` 放最后）、`style`（normal/italic/
+  oblique；**写错是解析失败**）、`weight`（100..=900）、`path`（.ttf/.otf 绝对路径，优先于
+  family）、`default_size`、`default_color`、`face`。优先级 manifest.font > 首个 active
+  session 的 schema.font > egui 内置；manifest 有 font 时无视所有 schema 的 font。
+- **`window`**：`width` 560 / `height` 460 / `min_width` 200 / `min_height` 150 /
+  `resizable` true / `always_on_top` false / `position` center / `x` `y` null。`width` 在
+  320–8000，`min_width` 在 200..=width（高度同）。写任意一个字段，整段窗口几何就归 schema
+  （不再读 `remember_ui_state` 的上次窗口尺寸）；`position` 合法时压过 `x`/`y`，拼错则整句无效。
+  合法 `position`：topleft/left/bottomleft/top/center/centre/bottom/topright/right/bottomright。
+- **`spacing_scale`**：`xs` 2 / `sm` 4 / `md` 8 / `lg` 12 / `xl` 16。显式 padding/margin >
+  spacing_scale 推导 > preset 默认；它会整组替换 preset 自带 padding，不会保留原比例。
+  不写就是未配置（不等于 md），非法值也按未配置。
+- **`motion`**：`hover_ms`（默认 0）、`focus_ms`（0）、`transition_ms`（不写＝保留 egui 0.2s，
+  要瞬切写 0）、`easing`（linear/ease_in/ease_out/ease_in_out/cubic）。hover 要有
+  `hover_background` / `hover_border_color` 且 hover_ms>0 才生效；easing 不作用于 transition。
+- **`repaint_interval_ms`**：0 或缺省禁用，1..=3600000 每 N ms 刷新，超过则回退禁用。
 
 ## 3. 注册 manifest
 
@@ -373,7 +426,7 @@ path = "./example.schema.json"
 - 已有 manifest：保留所有原条目、`[ui]` / `[font]` / `[log]` 等段，只追加/更新自己那一条。
 - 同一个 schema 已在 manifest 里：更新那条的 `name` / `path`，不要重复添加。
 - 不要为了单个 schema 添加 manifest 级 `title` / `theme` / `font` / `ui`——它们是整段
-  覆盖，会影响所有 session。`ui.language` 和 `log` 只在 manifest 生效，schema 里写没用。
+  接管（不逐字段合并），会影响所有 session。`ui.language` 和 `log` 只在 manifest 生效，schema 里写没用。
 - `lock_edits: true` 只锁 UI 里的增删入口，不影响直接编辑文件；不要为了写入而改它。
 
 ## 4. 验证（必须跑）
@@ -397,17 +450,19 @@ fi
 
 脚本真身在本 SKILL.md 同目录的 `scripts/` 下；不在 configen 仓库时不要依赖
 `git rev-parse`，直接用你读到的本 SKILL.md 的绝对路径替换 `SKILL_DIR`。脚本自动选二进制
-（`CONFIGEN=/path/to/configen` 可覆盖），逐项打印 `OK` / `FAIL`，最后汇总；`--no-strict`
-用于已有 schema 的历史 warning。下面是它等价的手工命令，排错时用。
+（`CONFIGEN=/path/to/configen` 可覆盖）：先看当前 git 仓库的 `target/debug/configen`，
+再从脚本所在目录回溯仓库根找同一文件，最后才用 PATH；逐项打印 `OK` / `FAIL`，最后汇总；
+`--no-strict` 用于已有 schema 的历史 warning。下面是它等价的手工命令，排错时用。
 
-先设变量（按实际路径改）：
+先设变量（按实际路径改；`$C` 照 §0 选，别在这里用 `git rev-parse` 重设——隔离 cwd 里它是空的）：
 
 ```bash
 if [ -n "${CONFIGEN:-}" ]; then
   C=$CONFIGEN
+elif [ -x "$PWD/target/debug/configen" ]; then
+  C="$PWD/target/debug/configen"
 else
-  C="$(git rev-parse --show-toplevel 2>/dev/null)/target/debug/configen"
-  [ -x "$C" ] || C=configen      # 不在仓库或没 build 时用 PATH 上的
+  C=configen      # 走 PATH——隔离 cwd 走到这里说明忘设 CONFIGEN 了
 fi
 S="$HOME/configen/example.schema.json"
 M="$HOME/configen/manifest.json"   # 已有 manifest.toml 就改成实际文件
@@ -458,7 +513,8 @@ expect_visible = ["timeout_ms"]
 判读：
 
 - `validate`: 退出码 `0` 通过 / `1` 有错误（`--strict` 下警告也算）/ `2` 读不到。
-- `doctor`: 退出码 `0` 只表示“检查完成”，不表示干净。逐行判读：
+- `doctor`: 退出码 `0` 只表示“检查完成”，不表示干净（`2` = schema 读不到或解析失败）。
+  `--json` 输出同样信息的单行 JSON。逐行判读：
   - `parse: ok`
   - `manifest:` 必须是你指定的那份——`CONFIGEN_MANIFEST` 指向的文件不存在时会静默
     回落到默认查找，看到别的路径就说明 manifest 写错了
@@ -482,7 +538,7 @@ expect_visible = ["timeout_ms"]
 启动 GUI，也不要 `make dev-inspect`。
 
 如果 `show_when` 挂在 group 上、条目又写在 `groups[].items` 里，test 会把组内条目当成
-可见（截至 0.48.0 的已知限制）。组级条件只用于“整组依赖组外开关”；控制键在组内时不要
+可见（截至 0.50.1 的已知限制）。组级条件只用于“整组依赖组外开关”；控制键在组内时不要
 给组加条件（会把开关一起藏掉）。不要为了过 test 把交付 schema 改成顶层 `configs` +
 `"group"`——那会让条目在 GUI 里跑出组卡片。按 §2.4：条目留在组内，给每个条目加同样的
 字段级 `show_when`（test 能验证），或只为测试建临时副本。
@@ -556,7 +612,7 @@ manifest 行，启动写 `... edit /abs/path/schema.json`。`configen` 不带参
 
 - 常用字段表、manifest 全部字段、`configen.cases.toml` 模板：`reference.md`
 - Action / 保存后命令：`docs/actions.md`
-- 视觉样式（颜色、间距、preset、动画）：`docs/style-guide.md`
+- 主题、色彩与 UI 全表（theme / font / ui / window / spacing_scale / motion、对比度）：`reference.md` §12；原文 `docs/style-guide.md`、`docs/schema.md`
 - 多 schema 与 manifest：`docs/manifest.md`
 - 从现有 JSON/TOML 配置反推：`configen init <config> -o <schema>`，**只有用户明确说
   “从现有配置反推/改”时才用**；默认从零按需求生成。
