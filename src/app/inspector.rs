@@ -98,9 +98,10 @@ fn debug_overlays(lang: Lang, ctx: &egui::Context, ui: &mut egui::Ui) {
 /// egui 的 `request_repaint` 带 `#[track_caller]`,记下调用点的 `file:line` 与理由 ——
 /// 「为什么一直在重绘」最直接的答案就在这里.读的是**上一趟**:本趟的请求要等下一趟
 /// 才汇总,而检查器看的本来就是"刚刚发生了什么".
-/// 重绘原因最多列几条.egui 每趟可能记下十几条(动画、悬停、主题重建各占一条),
-/// 全画出来会把下面的段落挤出窗口 —— 检查器自己不该成为"看不到底下"的原因.
-const MAX_REPAINT_CAUSES: usize = 5;
+/// 重绘原因最多占几行(含最后一行「还有 n 条」).egui 每趟可能记下十几条
+/// (动画、悬停、主题重建各占一条),全画出来会把下面的段落挤出窗口 ——
+/// 检查器自己不该成为"看不到底下"的原因.
+const MAX_REPAINT_CAUSE_ROWS: usize = 4;
 
 /// 把重复的请求合并成一条并计数(保持首次出现的顺序).
 ///
@@ -137,34 +138,69 @@ fn short_cause(cause: &egui::RepaintCause) -> String {
     }
 }
 
-fn repaint_causes(lang: Lang, ctx: &egui::Context, ui: &mut egui::Ui) {
-    let causes = ctx.repaint_causes();
-    if causes.is_empty() {
-        ui.weak(t(lang, "inspector.repaint.none"));
-        return;
+fn cause_label(cause: &egui::RepaintCause, count: usize) -> String {
+    let short = short_cause(cause);
+    if count > 1 {
+        format!("{short} ×{count}")
+    } else {
+        short
     }
-    let distinct = dedup_causes(&causes);
-    for (cause, count) in distinct.iter().take(MAX_REPAINT_CAUSES) {
-        let short = short_cause(cause);
-        let text = if *count > 1 {
-            format!("{short} ×{count}")
+}
+
+fn repaint_causes(lang: Lang, ctx: &egui::Context, ui: &mut egui::Ui) {
+    // 上一帧的原因数每帧都在变(0 到十几条),不预留高度的话下面整段会跟着上下跳.
+    // 按最多四行 small 文字留固定高度;末行之后没有 item spacing,所以首行不加它,
+    // 其余行各加一个.
+    let row_height = ui.text_style_height(&egui::TextStyle::Small) + ui.spacing().item_spacing.y;
+    let reserved = ui.text_style_height(&egui::TextStyle::Small)
+        + (MAX_REPAINT_CAUSE_ROWS - 1) as f32 * row_height;
+    ui.scope(|ui| {
+        ui.set_min_height(reserved);
+        let causes = ctx.repaint_causes();
+        if causes.is_empty() {
+            ui.weak(t(lang, "inspector.repaint.none"));
+            return;
+        }
+        let distinct = dedup_causes(&causes);
+        // 超限时把最后一行让给「还有 n 条」,总共仍只占 MAX_REPAINT_CAUSE_ROWS 行.
+        let shown = if distinct.len() > MAX_REPAINT_CAUSE_ROWS {
+            MAX_REPAINT_CAUSE_ROWS - 1
         } else {
-            short
+            distinct.len()
         };
-        ui.add(
-            egui::Label::new(egui::RichText::new(text).monospace().small())
+        for (cause, count) in distinct.iter().take(shown) {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(cause_label(cause, *count))
+                        .monospace()
+                        .small(),
+                )
                 .truncate()
                 .selectable(false),
-        )
-        .on_hover_text(cause.to_string());
-    }
-    if distinct.len() > MAX_REPAINT_CAUSES {
-        ui.weak(t_fmt(
-            lang,
-            "inspector.repaint.more",
-            &[("n", &(distinct.len() - MAX_REPAINT_CAUSES).to_string())],
-        ));
-    }
+            )
+            .on_hover_text(cause.to_string());
+        }
+        if distinct.len() > MAX_REPAINT_CAUSE_ROWS {
+            let hidden = &distinct[shown..];
+            let hidden_text = hidden
+                .iter()
+                .map(|(cause, count)| cause_label(cause, *count))
+                .collect::<Vec<_>>()
+                .join("\n");
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(t_fmt(
+                        lang,
+                        "inspector.repaint.more",
+                        &[("n", &hidden.len().to_string())],
+                    ))
+                    .small(),
+                )
+                .selectable(false),
+            )
+            .on_hover_text(hidden_text);
+        }
+    });
 }
 
 #[cfg(test)]
@@ -250,5 +286,60 @@ mod tests {
             joined.contains("inspector.rs"),
             "重绘原因里应指出请求来自哪个文件:{joined}"
         );
+    }
+
+    /// 「重绘原因」的行数逐帧在变时,下面的「本帧输入 / 输出」不能跟着上下跳.
+    #[test]
+    fn the_repaint_causes_block_keeps_a_constant_height() {
+        let ctx = egui::Context::default();
+        let mut app = ConfigApp::new_for_test();
+        app.show_inspector = true;
+        let mut tops = Vec::new();
+        let mut counts = std::collections::BTreeSet::new();
+        // 每个闭包里的调用点各占一行,所以 take(i) 能造出 i 条不同的原因.
+        let request: [fn(&egui::Context); 8] = [
+            |ctx| ctx.request_repaint(),
+            |ctx| ctx.request_repaint(),
+            |ctx| ctx.request_repaint(),
+            |ctx| ctx.request_repaint(),
+            |ctx| ctx.request_repaint(),
+            |ctx| ctx.request_repaint(),
+            |ctx| ctx.request_repaint(),
+            |ctx| ctx.request_repaint(),
+        ];
+        for i in 0..12 {
+            let out = ctx.run_ui_headless(egui::RawInput::default(), |ui| {
+                for request in request.iter().take(i % request.len()) {
+                    request(ui.ctx());
+                }
+                render(&mut app, &ctx);
+            });
+            let tops_this_frame = crate::app::test_support::rendered_text_tops(&out.shapes);
+            if let Some(top) = crate::app::test_support::top_of(&tops_this_frame, "本帧输入 / 输出")
+            {
+                let count = dedup_causes(&ctx.repaint_causes()).len();
+                counts.insert(count);
+                if count > MAX_REPAINT_CAUSE_ROWS {
+                    let joined = rendered_texts(&out.shapes).join("\n");
+                    assert!(
+                        joined.contains("还有"),
+                        "超限时应显示「还有 n 条」:{joined}"
+                    );
+                }
+                tops.push((i, top));
+            }
+        }
+        assert!(counts.len() > 1, "测试应覆盖不同的原因条数:{counts:?}");
+        assert!(
+            counts.iter().any(|&n| n > MAX_REPAINT_CAUSE_ROWS),
+            "测试应覆盖溢出帧:{counts:?}"
+        );
+        let expected = tops[0].1;
+        for (i, top) in tops {
+            assert_eq!(
+                top, expected,
+                "第 {i} 帧条数变了(见 counts={counts:?}),「本帧输入 / 输出」的 top 从 {expected} 变成了 {top}"
+            );
+        }
     }
 }
