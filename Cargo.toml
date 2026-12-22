@@ -5,6 +5,9 @@
 name = "configen"
 version = "0.50.1"
 edition = "2024"
+# 最低 Rust 1.100:用到 1.100 稳定的 API(str::trim_prefix / bool::toggle / Vec::from_fn 等)
+# 与 Cargo 的 build 目录新布局(make doctor 按它扫描).
+rust-version = "1.100"
 description = "JSON-driven configuration editor built with egui"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/llqlss/configen"
@@ -12,6 +15,11 @@ readme = "README.md"
 keywords = ["config", "editor", "gui", "egui", "json"]
 categories = ["config", "gui", "command-line-utilities"]
 authors = ["llqlss"]
+
+# Rust 1.100 的 Cargo lint:声明了却没被任何 target 用到的依赖.默认 warn,
+# 提到 deny 让它和 clippy 的 -D warnings 一样直接拦住.
+[lints.cargo]
+unused_dependencies = "deny"
 
 [dependencies]
 # persistence:UI 状态跨启动保留 —— 侧边栏宽度、分组折叠、各 ScrollArea 的滚动位置、
@@ -101,6 +109,10 @@ egui_system_font_provider = "0.38.1"
 # [profile.dev] - 关掉增量编译,这是 2026-09-21 量出来的决定,不是随手关的
 # -----------------------------------------------------------------------------
 # 两个理由:
+#
+# (下面说的路径是 2026-09-21 当时的事实.2026-12-22 起 Rust 1.100 换了 Cargo 的 build
+#  目录布局:中间产物在 target/<profile>/build/<crate>/<hash>/out/,不再有
+#  target/<profile>/deps/;泄漏机理没变,`make doctor` 改为扫描新布局的 out/ 目录.)
 #
 # 1. **增量编译往 target/debug/deps/ 漏 `.rcgu.o`**.每次重建的 codegen unit 哈希
 #    都不一样,rustc 把新的 `.rcgu.o` 写进 `--out-dir` 却从不回收旧的.本项目实测

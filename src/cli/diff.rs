@@ -44,7 +44,7 @@ pub(crate) fn load_flat(
     } else {
         std::fs::read_to_string(path).map_err(|e| format!("读取 {path} 失败:{e}"))?
     };
-    let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+    let raw = raw.trim_prefix('\u{feff}');
     let fmt = format.unwrap_or_else(|| {
         let p = Path::new(path);
         match p

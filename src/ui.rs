@@ -1854,7 +1854,7 @@ fn render_switch_widget(ui: &mut Ui, on: &mut bool) -> egui::Response {
     let desired_size = ui.spacing().interact_size.y * egui::vec2(2.0, 1.0);
     let (rect, mut response) = ui.allocate_exact_size(desired_size, egui::Sense::click());
     if response.clicked() {
-        *on = !*on;
+        on.toggle();
         response.mark_changed();
     }
     response
@@ -2996,7 +2996,7 @@ mod path_completion_tests {
 
     #[test]
     fn suggestions_are_capped() {
-        let entries: Vec<_> = (0..80).map(|i| dir(&format!("d{i:02}"))).collect();
+        let entries = Vec::from_fn(80, |i| dir(&format!("d{i:02}")));
         assert_eq!(
             inserts("/t/", &entries, PathKind::File).len(),
             MAX_PATH_SUGGESTIONS

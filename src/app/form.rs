@@ -554,9 +554,9 @@ mod tests {
 
     /// n 个 string 字段的 schema —— 保证内容高于 300 px 视口,滚动才有意义.
     fn tall_schema(n: usize) -> crate::schema::ConfigSchema {
-        let items: Vec<String> = (0..n)
-            .map(|i| format!(r#"{{"key":"k{i}","label":"K {i}","type":"string","default":""}}"#))
-            .collect();
+        let items = Vec::from_fn(n, |i| {
+            format!(r#"{{"key":"k{i}","label":"K {i}","type":"string","default":""}}"#)
+        });
         crate::schema::parse_schema(&format!(r#"{{"configs":[{}]}}"#, items.join(",")))
     }
 
@@ -1159,9 +1159,9 @@ mod tests {
     /// `transition_ms = 0` 同 [`schema_with_collapsible_group`]:让展开同帧到位,
     /// 否则要多等几帧才轮到"字段第一次被画出来".
     fn schema_with_tall_group() -> crate::schema::ConfigSchema {
-        let items: Vec<String> = (0..60)
-            .map(|i| format!(r#"{{"key":"a{i}","label":"组内 {i}","type":"string","default":""}}"#))
-            .collect();
+        let items = Vec::from_fn(60, |i| {
+            format!(r#"{{"key":"a{i}","label":"组内 {i}","type":"string","default":""}}"#)
+        });
         crate::schema::parse_schema(&format!(
             r#"{{
                 "motion": {{ "transition_ms": 0 }},
@@ -1597,11 +1597,9 @@ mod tests {
     /// 量的是**滚动条把手的 x**:内容宽本身不随窗口变,只有滚动区的外框会变.
     #[test]
     fn the_central_scroll_area_fills_the_available_width() {
-        let items: Vec<String> = (0..30)
-            .map(|i| {
-                format!(r#"{{"key":"k{i}","label":"K {i}","type":"boolean","default":false}}"#)
-            })
-            .collect();
+        let items = Vec::from_fn(30, |i| {
+            format!(r#"{{"key":"k{i}","label":"K {i}","type":"boolean","default":false}}"#)
+        });
         let mut app = app_with_schema(crate::schema::parse_schema(&format!(
             r#"{{"configs":[{}]}}"#,
             items.join(",")

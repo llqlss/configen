@@ -52,7 +52,7 @@ Configen 是一个 macOS 桌面配置编辑器:给它一份 JSON Schema,就能�
 
 ### 从源码运行
 
-本地开发需要 Rust stable 与 macOS;源码编译和打包都需要 Xcode Command Line Tools(clang 经 lld 链接).仓库的 [`.cargo/config.toml`](./.cargo/config.toml) 默认用 sccache 缓存编译,并让 Darwin 目标经 clang 调 lld 链接,所以先 `brew install sccache lld`.完整环境说明见[开发指南](docs/development.md#环境).
+本地开发需要 Rust stable(最低 1.100)与 macOS;源码编译和打包都需要 Xcode Command Line Tools(clang 经 lld 链接).仓库的 [`.cargo/config.toml`](./.cargo/config.toml) 默认用 sccache 缓存编译,并让 Darwin 目标经 clang 调 lld 链接,所以先 `brew install sccache lld`.完整环境说明见[开发指南](docs/development.md#环境).
 
 ```bash
 brew install sccache lld

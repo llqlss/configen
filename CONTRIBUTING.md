@@ -11,7 +11,7 @@
 
 ## 本地开发
 
-开发需要 Rust stable 与 macOS(构建安装包还需要 Xcode Command Line Tools).完整依赖和环境说明见[开发指南](./docs/development.md).
+开发需要 Rust stable(最低 1.100)与 macOS(构建安装包还需要 Xcode Command Line Tools).完整依赖和环境说明见[开发指南](./docs/development.md).
 
 ```bash
 git clone https://github.com/llqlss/configen.git

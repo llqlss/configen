@@ -349,8 +349,8 @@ mod tests {
     #[test]
     fn schema_lint_badge_counts_errors_and_warnings() {
         let with = |e: usize, w: usize| LintReport {
-            errors: (0..e).map(|i| format!("err {i}")).collect(),
-            warnings: (0..w).map(|i| format!("warn {i}")).collect(),
+            errors: Vec::from_fn(e, |i| format!("err {i}")),
+            warnings: Vec::from_fn(w, |i| format!("warn {i}")),
         };
 
         let (text, color) = schema_lint_badge(Some(&with(1, 0)), Lang::Zh).expect("有 1 项错误");
@@ -757,8 +757,8 @@ mod tests {
     #[test]
     fn schema_lint_badge_follows_the_language() {
         let with = |e: usize, w: usize| LintReport {
-            errors: (0..e).map(|i| format!("err {i}")).collect(),
-            warnings: (0..w).map(|i| format!("warn {i}")).collect(),
+            errors: Vec::from_fn(e, |i| format!("err {i}")),
+            warnings: Vec::from_fn(w, |i| format!("warn {i}")),
         };
         let text = |e: usize, w: usize| {
             schema_lint_badge(Some(&with(e, w)), Lang::En)

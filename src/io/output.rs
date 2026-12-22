@@ -185,7 +185,7 @@ fn existing_json_problem(path: &Path) -> Option<String> {
         // 放行就等于把看不见的那份内容整个销毁,界面还会报"保存成功".
         Err(e) => return Some(format!("现有文件无法读取:{e}")),
     };
-    let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+    let raw = raw.trim_prefix('\u{feff}');
     if raw.trim().is_empty() {
         return None;
     }
@@ -339,7 +339,7 @@ pub fn read_output(
     let raw = fs::read_to_string(path).with_context(|| format!("读取 {} 失败", path.display()))?;
     // 带 UTF-8 BOM 的文件很常见(Windows 编辑器 / 脚本),而 serde_json 与 toml
     // 都不会跳过它 —— 不剥掉就会被当成语法错误,启动期回退默认值.
-    let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+    let raw = raw.trim_prefix('\u{feff}');
     match format {
         OutputFormat::Json => read_output_json(raw, schema),
         OutputFormat::Toml => read_output_toml(raw, schema),

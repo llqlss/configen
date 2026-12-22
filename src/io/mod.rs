@@ -732,7 +732,7 @@ fn drain_readers(done_rx: &mpsc::Receiver<()>, readers: usize) {
 /// 取共享缓冲的当前内容(可能是不完整输出).锁被 poison 时照常取用.
 fn buffer_snapshot(buf: &Mutex<Vec<u8>>) -> String {
     let guard = buf.lock().unwrap_or_else(|e| e.into_inner());
-    String::from_utf8_lossy(&guard).into_owned()
+    String::from_utf8_lossy_owned(guard.clone())
 }
 
 /// 把 stderr / 错误字符串截短并去掉换行,便于在 toast / log 里展示.

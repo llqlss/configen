@@ -144,7 +144,7 @@ pub fn handle_keyboard_input(app: &mut ConfigApp, ctx: &egui::Context) {
     // 它读的是上一帧的焦点,而本函数在当帧控件之前调用,所以拿到的正是"按 `?` 那一刻"
     // 的焦点状态.
     if should_toggle_help(help_pressed, ctx.text_edit_focused(), &modifiers) {
-        app.show_help = !app.show_help;
+        app.show_help.toggle();
     }
     if search_pressed {
         // 已开着就只重新聚焦 —— 用户按 Cmd/Ctrl+F 通常是想回到搜索框继续输入,

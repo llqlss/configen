@@ -110,7 +110,7 @@ fn every_key_the_source_mentions_exists_in_both_tables() {
                 if !zh.contains(literal) || !en.contains(literal) {
                     missing.push(format!(
                         "{}:{} —— {literal:?}(zh:{} en:{})",
-                        path.strip_prefix(root).unwrap_or(&path).display(),
+                        path.trim_prefix(root).display(),
                         i + 1,
                         zh.contains(literal),
                         en.contains(literal),

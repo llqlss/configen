@@ -63,7 +63,7 @@ pub fn render_menu_bar(app: &mut ConfigApp, ui: &mut egui::Ui) {
                 t(lang, "menu.edit.preview_show")
             };
             if ui.button(preview_label).clicked() {
-                app.show_preview = !app.show_preview;
+                app.show_preview.toggle();
                 ui.close();
             }
             if ui.button(t(lang, "menu.edit.copy_config")).clicked() {
@@ -213,13 +213,13 @@ fn view_menu_contents(app: &mut ConfigApp, ui: &mut egui::Ui) {
     #[cfg(debug_assertions)]
     {
         if ui.button(t(lang, "menu.view.inspector")).clicked() {
-            app.show_inspector = !app.show_inspector;
+            app.show_inspector.toggle();
             ui.close();
         }
         ui.separator();
     }
     if ui.button(t(lang, "menu.view.help")).clicked() {
-        app.show_help = !app.show_help;
+        app.show_help.toggle();
         ui.close();
     }
 }

@@ -2044,8 +2044,8 @@ mod lint_window_tests {
             Some((
                 "s.toml".to_string(),
                 Some(crate::cli::LintReport {
-                    errors: (0..errors).map(|i| format!("错误{i}")).collect(),
-                    warnings: (0..warnings).map(|i| format!("警告{i}")).collect(),
+                    errors: Vec::from_fn(errors, |i| format!("错误{i}")),
+                    warnings: Vec::from_fn(warnings, |i| format!("警告{i}")),
                 }),
             ))
         };

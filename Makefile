@@ -393,32 +393,45 @@ dev-inspect: check-version-sync ## 带 inspection 通道启动(供 agent 驱动;
 # `make doctor`,几秒内排除掉环境因素,不必从头再查一遍.
 #
 # 阈值可用 `make doctor DEPS_WARN_THRESHOLD=20000` 覆盖(健康态在万以内).
+#
+# 2026-12-22:Rust 1.100 起 Cargo 换了 build 目录布局 —— 中间产物不再平铺在
+# target/<profile>/deps/,而在 target/<profile>/build/<crate>/<hash>/out/.
+# 下面改成 `find target -type d -path '*/build/*/*/out'` 扫所有 out 目录:
+# 健康态约 965 个目录 / 2300 条目 / 170 个 .rcgu.o(最大 19 条目),所以只打汇总
+# 和超阈值的目录,不逐个刷屏.
 # =============================================================================
 DEPS_WARN_THRESHOLD ?= 50000
 
-doctor: ## 体检: 命令"莫名变慢"时先跑它(deps 膨胀 / 增量编译被打开 / 磁盘)
+doctor: ## 体检: 命令"莫名变慢"时先跑它(中间产物膨胀 / 增量编译被打开 / 磁盘)
 	@echo "=== configen doctor ==="
 	@echo ""
-	@echo "-- target/*/deps 条目数(阈值 $(DEPS_WARN_THRESHOLD))--"
-	@bad=0; \
-	for d in target/debug/deps \
-	         target/release-dev/deps \
-	         target/release/deps \
-	         target/aarch64-apple-darwin/release-dev/deps \
-	         target/x86_64-apple-darwin/release-dev/deps; do \
-	  [ -d "$$d" ] || continue; \
-	  n=$$(ls -f "$$d" | wc -l | tr -d ' '); \
-	  r=$$(ls -f "$$d" | grep -c 'rcgu\.o$$' || true); \
+	@echo "-- target/*/build/*/*/out 条目数(阈值 $(DEPS_WARN_THRESHOLD))--"
+	@bad=0; dirs=0; total=0; rcgu=0; worst=0; worstdir=""; \
+	for d in $$(find target -type d -path '*/build/*/*/out' 2>/dev/null); do \
+	  set -- "$$d"/* "$$d"/.[!.]* "$$d"/..?*; \
+	  n=0; r=0; \
+	  for f in "$$@"; do \
+	    [ -e "$$f" ] || [ -L "$$f" ] || continue; \
+	    n=$$((n + 1)); \
+	    case "$$f" in *.rcgu.o) r=$$((r + 1));; esac; \
+	  done; \
+	  dirs=$$((dirs + 1)); total=$$((total + n)); rcgu=$$((rcgu + r)); \
+	  if [ "$$n" -gt "$$worst" ]; then worst=$$n; worstdir="$$d"; fi; \
 	  if [ "$$n" -gt $(DEPS_WARN_THRESHOLD) ]; then \
-	    printf "  \033[31m✗\033[0m %-46s %8s 条目 (.rcgu.o %s)\n" "$$d" "$$n" "$$r"; \
+	    printf "  \033[31m✗\033[0m %-58s %8s 条目 (.rcgu.o %s)\n" "$$d" "$$n" "$$r"; \
 	    bad=1; \
-	  else \
-	    printf "  \033[32m✓\033[0m %-46s %8s 条目 (.rcgu.o %s)\n" "$$d" "$$n" "$$r"; \
 	  fi; \
 	done; \
+	if [ "$$dirs" -eq 0 ]; then \
+	  echo "  (没找到 out 目录 —— 还没构建过,或 target/ 已清空)"; \
+	elif [ "$$bad" -eq 0 ]; then \
+	  printf "  \033[32m✓\033[0m %s 个 out 目录, 共 %s 条目 (.rcgu.o %s); 最大 %s 条目: %s\n" "$$dirs" "$$total" "$$rcgu" "$$worst" "$$worstdir"; \
+	else \
+	  printf "  %s 个 out 目录, 共 %s 条目 (.rcgu.o %s); 最大 %s 条目: %s\n" "$$dirs" "$$total" "$$rcgu" "$$worst" "$$worstdir"; \
+	fi; \
 	if [ "$$bad" -eq 1 ]; then \
 	  echo ""; \
-	  echo "  超阈值.膨胀几乎总是增量编译往 deps/ 漏 .rcgu.o 造成的 ——"; \
+	  echo "  超阈值.膨胀几乎总是增量编译往 out/ 漏 .rcgu.o 造成的 ——"; \
 	  echo "  先确认下面「增量编译」一节是 ✓,再清掉积压(不用全量重建):"; \
 	  echo "      find <上面标 ✗ 的目录> -maxdepth 1 -name '*.rcgu.o' -delete"; \
 	  echo "  清完立刻见效,下次构建会自己补上缺的东西."; \

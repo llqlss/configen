@@ -799,13 +799,11 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = ConfigApp::new_for_test();
         app.legacy_mode = false;
-        app.manifest.schemas = (0..10)
-            .map(|i| crate::schema::ManifestEntry {
-                id: format!("s{i}"),
-                name: format!("schema-{i}.json"),
-                path: std::path::PathBuf::from(format!("/tmp/s{i}.json")),
-            })
-            .collect();
+        app.manifest.schemas = Vec::from_fn(10, |i| crate::schema::ManifestEntry {
+            id: format!("s{i}"),
+            name: format!("schema-{i}.json"),
+            path: std::path::PathBuf::from(format!("/tmp/s{i}.json")),
+        });
 
         let bottom = 160.0;
         let out = ctx.run_ui_headless(

@@ -83,7 +83,7 @@ pub(super) fn render_output_toml(
             })?;
             // 与 read_output 一致:带 BOM 的现有文件也要能参与 read-modify-write,
             // 否则每次保存都会报解析失败,而且 BOM 永远留在文件里.
-            let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+            let raw = raw.trim_prefix('\u{feff}');
             match raw.parse::<DocumentMut>() {
                 Ok(doc) => doc,
                 // 用户显式保存时,允许把无法解析的旧文件当空文档重建;

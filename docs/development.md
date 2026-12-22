@@ -39,7 +39,7 @@
 
 ## 环境
 
-- Rust stable.
+- Rust stable(最低 1.100,`Cargo.toml` 的 `rust-version` 写着).
 - macOS 10.15 或更高版本(arm64 + x86_64 双架构均支持;universal binary 一份覆盖两平台).
 - 源码编译和构建安装包都需要 Xcode Command Line Tools(`clang`,`codesign` + `hdiutil` + `lipo`,系统自带).
 - sccache / lld:仓库的 [`.cargo/config.toml`](../.cargo/config.toml) 把 `rustc-wrapper` 设为 `sccache`,并为两个 Darwin target 指定 clang + lld 链接,本地构建(含 `make app-*` 打包)默认需要:
@@ -119,8 +119,11 @@ make dev-inspect ARGS="form examples/schema.example.json"   # ARGS 原样透传�
 `.rcgu.o`(增量编译漏出来的):macOS 的 `CFBundleGetMainBundle` 会在每次 notify
 `unwatch` 时 `readdir` 扫一遍整个目录,47 万条目下一条本该 0.01s 的测试要跑 5.9s.
 
-`make doctor` 几秒内报出每个 `target/*/deps` 的条目数、增量编译是否被打开、磁盘余量;
-超阈值时直接给出清理命令.阈值可用 `make doctor DEPS_WARN_THRESHOLD=20000` 覆盖.
+Rust 1.100 起 Cargo 换了 build 目录布局:中间产物不再平铺在 `target/<profile>/deps/`,
+而在 `target/<profile>/build/<crate>/<hash>/out/`(最终二进制仍在 `target/<profile>/configen`).
+`make doctor` 按新布局扫所有 `target/*/build/*/*/out`,几秒内报出 out 目录数、条目数、
+最坏目录、增量编译是否被打开、磁盘余量;超阈值时直接给出清理命令.
+阈值可用 `make doctor DEPS_WARN_THRESHOLD=20000` 覆盖.
 
 ### CLI 子命令的耗时基线
 

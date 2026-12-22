@@ -466,7 +466,7 @@ pub fn parse_color_rgba(s: &str) -> Option<[u8; 4]> {
     if let Some(rgba) = named_color(s) {
         return Some(rgba);
     }
-    let hex = s.strip_prefix('#').unwrap_or(s);
+    let hex = s.trim_prefix('#');
     parse_hex_bytes(hex, true)
 }
 
