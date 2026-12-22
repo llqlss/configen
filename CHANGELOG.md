@@ -3,6 +3,18 @@
 本文件记录 Configen 的所有重要变更.格式基于 [Keep a Changelog](https://keepachangelog.com/),
 版本遵循 [Semantic Versioning](https://semver.org/).
 
+## [0.51.0] - 2026-12-22
+
+### Changed
+
+- **最低 Rust 版本升到 1.100** —— `Cargo.toml` 声明 `rust-version = "1.100"`，启用 Cargo 1.100 的 `[lints.cargo] unused_dependencies = "deny"`：声明了却没被任何 target 用到的依赖直接报错。`make doctor` 改扫 Rust 1.100 新 build 布局的 `target/*/build/*/*/out`；用 `str::trim_prefix`、`bool::toggle`、`Vec::from_fn`、`String::from_utf8_lossy_owned` 简化调用。
+- **全部依赖升级到最新版** —— egui / eframe / egui_extras 0.38.1、jiff 1.1.1、notify 9.0.0、rfd 0.18.0、toml 1.2.3、toml_edit 0.25.22、clap 4.6.10、clap_complete 4.6.12、indexmap 2.15.0、serde 1.0.230、serde_json 1.0.157、anyhow 1.0.105、regex 1.13.2；适配 jiff 的 `ZonedDateTime` 命名。
+- **配置向导 skill 补全校验与主题 UI 指引** —— 修正 `verify-schema.sh` 在隔离 cwd 下的二进制回退，补充 `doctor` 退出码与 `--json` 说明，新增主题、色彩与 UI 全表。
+
+### Fixed
+
+- **开发者检查器「重绘原因」区不再逐帧跳动** —— 固定四行高度；超出时末行显示「还有 n 条」，悬停可看被折叠的原因。
+
 ## [0.50.1] - 2026-12-17
 
 ### Fixed

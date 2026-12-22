@@ -3,7 +3,7 @@
 
 [package]
 name = "configen"
-version = "0.50.1"
+version = "0.51.0"
 edition = "2024"
 # 最低 Rust 1.100:用到 1.100 稳定的 API(str::trim_prefix / bool::toggle / Vec::from_fn 等)
 # 与 Cargo 的 build 目录新布局(make doctor 按它扫描).
